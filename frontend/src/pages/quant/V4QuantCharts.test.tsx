@@ -981,13 +981,18 @@ describe('MonteCarloPanel', () => {
     expect(auditDisc).toHaveTextContent('GARCH(1,1) Student-t 厚尾压力测试')
   })
 
-  test('renders ghost-wireframe preview and honest CLI hint card when /api/simulations returns 404 or empty list', async () => {
+  test('purges fake ghost-wireframe SVG and renders Live Interactive MC Preview Bar + honest CLI hint when /api/simulations returns 404 or empty list', async () => {
     vi.stubGlobal('fetch', vi.fn(async () => new Response('{}', { status: 404 })))
 
     renderWithQuery(<MonteCarloPanel strategyId={5} strategyKey="spy_sma200" version={2} />)
     const panel = await screen.findByRole('region', { name: '蒙特卡洛模拟' })
-    expect(within(panel).getByTestId('mc-ghost-preview')).toBeInTheDocument()
-    expect(panel).toHaveTextContent('已完成 0/3 组必需压测')
+    // Fake static wireframe SVG polygon MUST be deleted in v8!
+    expect(within(panel).queryByTestId('mc-ghost-preview')).toBeNull()
+    expect(within(panel).getByTestId('mc-live-preview-bar')).toBeInTheDocument()
+    expect(within(panel).getByRole('button', { name: /实时跑一次模拟/ })).toBeInTheDocument()
+    expect(within(panel).getByRole('button', { name: /保存此压测快照/ })).toBeInTheDocument()
+    expect(within(panel).getByTestId('mc-honest-empty-state')).toBeInTheDocument()
+    expect(panel).toHaveTextContent('已入库 0/3 组压测')
     expect(panel).toHaveTextContent('tb strategies qualify --spec spy_sma200.json --commit')
     expect(panel).toHaveTextContent('tb simulate run --strategy spy_sma200 --save')
   })

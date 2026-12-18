@@ -3,18 +3,27 @@ import { Archive, ArrowRight, ChevronDown, ChevronUp, Clock, Lock, Radar, Radio,
 import { useState } from 'react'
 import {
   type ConfluenceHorizonStatsModel,
-  type EventsRadarResponse,
   type EventTimelinePoint,
   eventTimelineQuery,
   type PublishedRadarEventItem,
   type WatchPoolRadarItem,
 } from '@/api/queries'
+import type { components } from '@/api/schema'
 import { DataTable, type DataTableColumn, Disclosure, Section, StatusBadge } from '@/components/Primitives'
 import { ESC_PRIORITY, useEscHandler } from '@/lib/hotkeysStore'
 import { CoOccurrenceMatrixCard } from '@/pages/market/CoOccurrenceMatrixCard'
 import { fmtSignedPct, fmtSignedPp } from '@/pages/market/marketFormat'
-import { formatPatternKindBadge, type RadarPatternKind, resolvePatternKind } from './radarContracts'
 import { ConfluenceMeterRing, EventSignalConeChart } from './EventSignalConeChart'
+import {
+  type EnrichedEventsRadarResponse,
+  type EnrichedPublishedRadarEventItem,
+  type EpisodeForwardPathModel,
+  formatPatternKindBadge,
+  type RadarPatternKind,
+  resolvePatternKind,
+} from './radarContracts'
+
+type EnrichedTimeline = components['schemas']['EnrichedEventTimelineResponse']
 
 const CONFLUENCE_COLS: readonly DataTableColumn<ConfluenceHorizonStatsModel>[] = [
   { id: 'h', header: '窗口', render: (r) => <span className="font-medium text-primary">{r.horizon_days}日</span> },
@@ -74,7 +83,7 @@ function WatchPoolEmptyVisual({
   const preview = (activeWatch.length > 0 ? activeWatch : combined).slice(0, 6)
 
   return (
-    <div aria-label="宏观事件观察池雷达" className="tb-glass flex flex-col gap-3.5 rounded-xl p-5 text-table">
+    <div aria-label="宏观事件观察池雷达" className="tb-plate flex flex-col gap-3.5 p-5 text-table">
       <div className="flex flex-wrap items-center justify-between gap-2">
         <div className="flex flex-col gap-0.5">
           <div className="flex items-center gap-2">
@@ -130,14 +139,16 @@ function WatchPoolEmptyVisual({
 export function RadarActiveEventsPanel({
   radar,
   eventTraces,
+  eventForwardPaths,
   warningKindByEventId,
   isPending,
   onSelectEvent,
   onPrefetchEvent,
   onOpenQuantEvents,
 }: {
-  radar: EventsRadarResponse | undefined
+  radar: EnrichedEventsRadarResponse | undefined
   eventTraces?: Record<number, readonly EventTimelinePoint[]>
+  eventForwardPaths?: Record<number, readonly EpisodeForwardPathModel[]>
   warningKindByEventId?: Record<number, RadarPatternKind>
   isPending: boolean
   onSelectEvent: (k: string, v: number) => void
@@ -146,7 +157,7 @@ export function RadarActiveEventsPanel({
 }) {
   const [showAll, setShowAll] = useState(false)
   const [showConfHist, setShowConfHist] = useState(false)
-  const [coOccEvent, setCoOccEvent] = useState<PublishedRadarEventItem | null>(null)
+  const [coOccEvent, setCoOccEvent] = useState<EnrichedPublishedRadarEventItem | null>(null)
 
   useEscHandler(ESC_PRIORITY.POPOVER, coOccEvent !== null, () => setCoOccEvent(null))
 
@@ -197,7 +208,7 @@ export function RadarActiveEventsPanel({
       divided={false}
     >
       {showConfluenceRing && conf && (
-        <div className="tb-glass flex flex-col gap-2.5 rounded-xl px-4 py-3 text-xs">
+        <div className="tb-plate flex flex-col gap-2.5 px-4 py-3 text-xs">
           <div className="flex flex-wrap items-center justify-between gap-2">
             <ConfluenceMeterRing confluence={conf} />
             <button
@@ -230,7 +241,7 @@ export function RadarActiveEventsPanel({
       )}
 
       {isPending ? (
-        <div className="tb-glass h-56 animate-pulse rounded-xl" />
+        <div className="tb-plate h-56 animate-pulse" />
       ) : displayed.length === 0 ? (
         <WatchPoolEmptyVisual
           waitingPool={radar?.waiting_oos_pool ?? []}
@@ -242,8 +253,11 @@ export function RadarActiveEventsPanel({
         <div className="flex flex-col gap-4">
           {displayed.map((item, idx) => {
             const tlQ = timelineQueries[idx]
+            const tlData = tlQ?.data as unknown as EnrichedTimeline | undefined
             const bffTrace = eventTraces?.[item.event_id]
-            const trace = bffTrace ?? tlQ?.data?.price_series
+            const trace = bffTrace ?? tlData?.price_series
+            const forwardPaths =
+              eventForwardPaths?.[item.event_id] ?? item.episode_forward_paths ?? tlData?.episode_forward_paths
             const resolvedKind = warningKindByEventId?.[item.event_id] ?? resolvePatternKind(item)
             const patternBadge = formatPatternKindBadge(resolvedKind)
             return (
@@ -252,6 +266,7 @@ export function RadarActiveEventsPanel({
                 item={item}
                 patternBadge={patternBadge}
                 priceTrace={trace}
+                episodeForwardPaths={forwardPaths}
                 tracePending={!bffTrace && Boolean(tlQ?.isPending)}
                 onSelectEvent={onSelectEvent}
                 onOpenCoOccurrence={setCoOccEvent}
@@ -262,7 +277,7 @@ export function RadarActiveEventsPanel({
         </div>
       )}
 
-      {/* Full-width Modal Dialog for 8-Column Co-Occurrence Matrix (never cramped inside 6-col card) */}
+      {/* Full-width Modal Dialog for 8-Column Co-Occurrence Matrix */}
       {coOccEvent && (
         <div
           role="dialog"
@@ -290,7 +305,10 @@ export function RadarActiveEventsPanel({
               </button>
             </div>
             <div className="min-h-0 flex-1 overflow-y-auto bg-canvas/85">
-              <CoOccurrenceMatrixCard defaultEventId={coOccEvent.event_id} publishedEvents={all} />
+              <CoOccurrenceMatrixCard
+                defaultEventId={coOccEvent.event_id}
+                publishedEvents={all as unknown as PublishedRadarEventItem[]}
+              />
             </div>
           </div>
         </div>

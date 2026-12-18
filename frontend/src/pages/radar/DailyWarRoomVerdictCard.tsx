@@ -1,23 +1,26 @@
 import { AlertTriangle, ArrowRight, ExternalLink, Newspaper, Radio, Sparkles } from 'lucide-react'
 import { Link } from 'react-router'
 import { PILLAR_STATE_STYLE, type PillarRiskState, type RadarMarketAnchorModel } from '@/api/queries'
+import { useAiWorkspace } from '@/components/AiWorkspaceContext'
 import { AmbientSparklineSvg } from '@/components/charts/AmbientSparklineSvg'
 import { CHART_COLORS } from '@/components/charts/chartTheme'
 import { MethodologyPopover, StatusBadge } from '@/components/Primitives'
 import { cn } from '@/lib/utils'
 import { FUNDING_STATE_STYLE, isNum, STATE_TONE } from '@/pages/market/marketFormat'
 import {
+  formatCollateralBadgeCode,
   formatPillarLabel,
   formatPublishedTimeShort,
   POSTURE_STYLE,
+  type RadarCollateralStateModel,
   type RadarDailyVerdict,
   type RadarMacroCatalyst,
   type RadarResolvedMarketVerdict,
+  type RadarVolTermHysteresisModel,
   safeExternalUrl,
 } from './radarContracts'
 
 const NAV_LINKS = [
-  { to: '/valuation?filter=attention', label: '估值关注' },
   { to: '/market', label: '市场全景' },
   { to: '/quant', label: '量化验证' },
 ] as const
@@ -51,15 +54,61 @@ function sentimentMeta(sentiment: number): { dot: string; label: string; text: s
   return { dot: 'bg-slate-400', label: '中性', text: 'text-secondary' }
 }
 
+function VolTermHysteresisGauge({ volTerm }: { volTerm: RadarVolTermHysteresisModel }) {
+  const total = Math.max(1, volTerm.unlock_required || 2)
+  const filled = Math.max(0, Math.min(total, volTerm.contango_streak || 0))
+  const label = volTerm.streak_label || `${filled}/${total}`
+  const ratioText = isNum(volTerm.ratio) ? volTerm.ratio.toFixed(2) : '—'
+
+  return (
+    <div
+      data-testid="vol-term-hysteresis-gauge"
+      title={volTerm.summary_zh || `VIX/VIX3M=${ratioText} · 连续贴水解锁 ${label}`}
+      className={cn(
+        'inline-flex items-center gap-2 rounded-md border px-2.5 py-1 text-xs tabular-nums',
+        volTerm.throttle_active
+          ? 'border-amber-500/35 bg-amber-500/10 text-warn'
+          : volTerm.tone === 'pos'
+            ? 'border-emerald-500/30 bg-emerald-500/10 text-pos'
+            : 'border-border-strong bg-canvas/80 text-secondary',
+      )}
+    >
+      <span className="font-mono font-medium text-primary">vol_term {label}</span>
+      <span aria-hidden="true" className="inline-flex items-center gap-0.5">
+        {Array.from({ length: total }, (_, idx) => (
+          <span
+            key={idx}
+            className={cn(
+              'h-2.5 w-3 rounded-[2px]',
+              idx < filled
+                ? 'bg-emerald-400'
+                : volTerm.throttle_active
+                  ? 'bg-amber-400/30 ring-1 ring-amber-400/50'
+                  : 'bg-elevated',
+            )}
+          />
+        ))}
+      </span>
+      <span className="font-mono text-xs text-muted">
+        {ratioText}
+        {volTerm.throttle_active ? ' · 节流中' : volTerm.term_state === 'contango' ? ' · 贴水' : ''}
+      </span>
+    </div>
+  )
+}
+
 /**
- * Layer 1 of the v7.0 `/radar` 3-Layer Battle Desk (今日作战决策台):
- * - Deterministic Daily Posture Verdict (`posture_label`, 1-line `headline`, 2-4 `drivers`, optional Warning Banner)
- * - 4-Pillar macro status strip + 4 Macro Anchors (`SPX / VIX / HY_OAS / US10Y` sparkline pills)
- * - Top 3 GrokBot Macro Catalysts with sentiment dots & source links
+ * Layer 1 of the v8.0 Obsidian `/radar` Battle Desk:
+ * - Razor-thin `#0A0D16` hairline layout (zero box-in-box nesting)
+ * - `--text-hero` (36px) primary posture + `State 1/2/3` Collateral Badge + `vol_term 0/2` Hysteresis Gauge
+ * - 4-Pillar macro status strip + 4 Macro Anchors (`SPX / VIX / HY_OAS / US10Y`)
+ * - Top 3 GrokBot Macro Catalysts
  */
 export function DailyWarRoomVerdictCard({
   dailyVerdict,
   marketVerdict,
+  collateralState,
+  volTermHysteresis,
   rawFundingKey,
   showFundingBadge,
   macroCatalysts,
@@ -70,6 +119,8 @@ export function DailyWarRoomVerdictCard({
 }: {
   dailyVerdict: RadarDailyVerdict | null
   marketVerdict: RadarResolvedMarketVerdict | null
+  collateralState?: RadarCollateralStateModel | null
+  volTermHysteresis?: RadarVolTermHysteresisModel | null
   rawFundingKey: string
   showFundingBadge: boolean
   macroCatalysts: readonly RadarMacroCatalyst[]
@@ -78,6 +129,7 @@ export function DailyWarRoomVerdictCard({
   allEventCount: number
   asOf: string | null
 }) {
+  const { openCopilot } = useAiWorkspace()
   const fundingKey: keyof typeof FUNDING_STATE_STYLE =
     rawFundingKey in FUNDING_STATE_STYLE ? (rawFundingKey as keyof typeof FUNDING_STATE_STYLE) : 'unknown'
   const funding = FUNDING_STATE_STYLE[fundingKey]
@@ -88,39 +140,45 @@ export function DailyWarRoomVerdictCard({
   const banner = dailyVerdict?.warning_banner ?? null
   const topCatalysts = macroCatalysts.slice(0, 3)
   const anchors = marketVerdict?.anchors ?? []
+  const isStressed =
+    dailyVerdict?.posture_code === 'defensive' ||
+    collateralState?.state_code === 'state_2_centripetal' ||
+    collateralState?.state_code === 'state_3_macro_washout'
 
   return (
     <section
       aria-label="实战雷达概览"
+      data-tone={dailyVerdict?.posture_code === 'cautious' ? 'warn' : undefined}
       className={cn(
-        'tb-glass flex flex-col gap-3.5 rounded-xl p-4',
+        'tb-plate flex flex-col overflow-hidden',
         postureStyle && `border-l-2 ${postureStyle.accent}`,
+        isStressed && 'tb-glow-stress',
       )}
     >
-      {/* Row 1: Cockpit Title + Posture Badge + Funding/Regime + Counters + Nav */}
-      <div className="flex flex-wrap items-center justify-between gap-3">
+      {/* Header Rail: Title + Collateral State 1/2/3 + vol_term 0/2 Hysteresis + Actions */}
+      <div className="flex flex-wrap items-center justify-between gap-3 border-b border-border px-5 py-3">
         <div className="flex flex-wrap items-center gap-2.5 tabular-nums">
           <h1 className="inline-flex items-center gap-2 text-heading font-semibold tracking-tight text-primary">
             <Radio className="h-4 w-4 text-pos" aria-hidden="true" />
             <span>今日作战决策台</span>
           </h1>
-          {dailyVerdict && postureStyle && (
-            <span
-              data-testid="daily-posture-badge"
-              data-posture={dailyVerdict.posture_code}
-              className={cn(
-                'inline-flex items-center gap-1.5 rounded-md border px-2.5 py-0.5 text-xs font-semibold',
-                postureStyle.ring,
-              )}
-            >
-              <span aria-hidden="true" className={cn('h-2 w-2 rounded-full', postureStyle.dot)} />
-              <span>{dailyVerdict.posture_label || postureStyle.label}</span>
-            </span>
-          )}
           {marketVerdict?.regimeLabel && (
             <StatusBadge tone={STATE_TONE[marketVerdict.overallState]}>{marketVerdict.regimeLabel}</StatusBadge>
           )}
           {showFundingBadge && <StatusBadge tone={funding.tone}>资金{funding.shortLabel}</StatusBadge>}
+          {collateralState && (
+            <span
+              data-testid="collateral-state-badge"
+              data-collateral-state={collateralState.state_code}
+              title={collateralState.summary_zh}
+              className="inline-flex items-center"
+            >
+              <StatusBadge tone={collateralState.tone}>
+                {formatCollateralBadgeCode(collateralState.state_code)} · {collateralState.label_zh}
+              </StatusBadge>
+            </span>
+          )}
+          {volTermHysteresis && <VolTermHysteresisGauge volTerm={volTermHysteresis} />}
         </div>
 
         <div className="flex flex-wrap items-center gap-2 text-xs tabular-nums">
@@ -131,14 +189,28 @@ export function DailyWarRoomVerdictCard({
             </strong>
           </span>
           {asOf && <span className="font-mono text-muted">截至 {asOf}</span>}
+          <button
+            type="button"
+            onClick={() =>
+              openCopilot({
+                prompt: '请结合今日实战雷达的宏观态势、抵押品状态、波动期限滞回与自选告警，给我 3 条今日优先核查清单。',
+              })
+            }
+            className="inline-flex h-7 items-center gap-1.5 rounded-md border border-accent-violet/35 bg-accent-violet/10 px-2.5 font-medium text-primary transition-colors hover:border-accent-violet/65 hover:bg-accent-violet/18"
+          >
+            <span aria-hidden="true" className="text-accent-violet">
+              ✦
+            </span>
+            <span>AI 解读雷达</span>
+          </button>
           <MethodologyPopover
             label="口径"
             title="实战雷达口径与风控边界"
             items={[
               {
-                label: '三层今日作战决策台',
+                label: 'Obsidian 今日作战决策台',
                 detail:
-                  '第 1 层汇总确定性宏观态势、四大锚点与 GrokBot 宏观催化；第 2 层聚合实盘/样本内策略暴露与风险预警 Pattern；第 3 层跟踪自选观察池个股条件提醒。',
+                  '第 1 层汇总确定性宏观态势、抵押品三态机、vol_term 2 日滞回门控、四大锚点与 GrokBot 宏观催化；第 2 层聚合 AI 待审研报、实盘策略敞口与风险预警 Pattern；第 3 层提供自选作战清单与提醒中心。',
               },
               {
                 label: '风险预警 Pattern 与策略边界',
@@ -148,7 +220,7 @@ export function DailyWarRoomVerdictCard({
               {
                 label: '样本外零泄漏与纯只读',
                 detail:
-                  'Top Dev 观察名单仅展示截断至样本内末日的单点暴露，严禁渲染任何样本外曲线；Web 看板 100% 纯只读。',
+                  '样本内候选严禁渲染任何未揭封样本外曲线；Web 看板 100% 纯只读，所有写操作仅经 Copilot 确认卡授权。',
               },
             ]}
           />
@@ -165,18 +237,36 @@ export function DailyWarRoomVerdictCard({
         </div>
       </div>
 
-      {/* Row 2: Deterministic Daily Verdict Headline + 2-4 Drivers + Optional Warning Banner */}
-      {dailyVerdict && (
-        <div
-          aria-label="今日态势综合结论"
-          className="flex flex-col gap-2.5 rounded-lg border border-border bg-canvas/80 px-3.5 py-3"
-        >
-          <p className="text-body font-semibold text-primary">{dailyVerdict.headline}</p>
+      {/* Hero Posture Row: 36px `--text-hero` Primary Posture + Headline + Concise Drivers */}
+      {dailyVerdict && postureStyle && (
+        <div aria-label="今日态势综合结论" className="flex flex-col gap-3 border-b border-border px-5 py-4">
+          <div className="flex flex-wrap items-baseline justify-between gap-4">
+            <div className="flex min-w-0 flex-wrap items-baseline gap-3.5">
+              <span
+                data-testid="daily-posture-badge"
+                data-posture={dailyVerdict.posture_code}
+                className={cn('text-hero font-semibold tracking-tight', postureStyle.heroText)}
+              >
+                {dailyVerdict.posture_label || postureStyle.label}
+              </span>
+              <p className="min-w-0 flex-1 text-body font-medium leading-snug text-primary">{dailyVerdict.headline}</p>
+            </div>
+            {collateralState && (collateralState.cashification_signals?.length ?? 0) > 0 && (
+              <div className="flex flex-wrap items-center gap-1.5 text-xs">
+                {collateralState.cashification_signals!.slice(0, 3).map((sig) => (
+                  <StatusBadge key={sig} tone={collateralState.tone}>
+                    {sig}
+                  </StatusBadge>
+                ))}
+              </div>
+            )}
+          </div>
+
           {(dailyVerdict.drivers?.length ?? 0) > 0 && (
             <ul className="grid gap-1.5 text-xs text-secondary md:grid-cols-2">
               {(dailyVerdict.drivers ?? []).slice(0, 4).map((drv, idx) => (
                 <li key={`${idx}-${drv.slice(0, 16)}`} className="flex items-start gap-2">
-                  <span aria-hidden="true" className="mt-1.5 h-1.5 w-1.5 shrink-0 rounded-full bg-sky-400/80" />
+                  <span aria-hidden="true" className={cn('mt-1.5 h-1.5 w-1.5 shrink-0 rounded-full', postureStyle.dot)} />
                   <span className="leading-relaxed">{drv}</span>
                 </li>
               ))}
@@ -188,12 +278,12 @@ export function DailyWarRoomVerdictCard({
               role="status"
               aria-label="风险与抄底模式横幅"
               className={cn(
-                'mt-0.5 flex flex-wrap items-start justify-between gap-2 rounded-lg border px-3 py-2 text-xs',
+                'flex flex-wrap items-start justify-between gap-2 rounded-md border px-3 py-2 text-xs',
                 banner.kind === 'bottom_fishing'
-                  ? 'border-emerald-500/35 bg-emerald-500/10 text-pos'
+                  ? 'border-emerald-500/30 bg-emerald-500/[0.07] text-pos'
                   : banner.kind === 'mixed'
-                    ? 'border-amber-500/35 bg-amber-500/12 text-warn'
-                    : 'border-rose-500/35 bg-rose-500/12 text-neg',
+                    ? 'border-amber-500/30 bg-amber-500/[0.08] text-warn'
+                    : 'border-rose-500/30 bg-rose-500/[0.08] text-neg',
               )}
             >
               <div className="flex min-w-0 items-start gap-2">
@@ -220,105 +310,107 @@ export function DailyWarRoomVerdictCard({
         </div>
       )}
 
-      {/* Row 3: 4-Pillar Status Strip + 4 Macro Anchor Sparkline Pills (SPX / VIX / HY_OAS / US10Y) */}
-      <div className="flex flex-col gap-2.5">
-        {marketVerdict && marketVerdict.pillars.length > 0 && (
-          <div
-            role="region"
-            aria-label="四支柱宏观状态条"
-            className="flex flex-wrap items-center gap-1.5 text-xs"
-          >
-            {marketVerdict.pillars.map((p) => {
-              const st = PILLAR_STATE_STYLE[p.state] ?? PILLAR_STATE_STYLE.unknown
-              return (
-                <Link
-                  key={p.key}
-                  to="/market"
-                  title={`${p.title}：${p.stateLabel}`}
-                  className="inline-flex items-center gap-1.5 rounded-md border border-border bg-canvas/85 px-2.5 py-1 text-primary transition-colors hover:border-border-strong hover:bg-hover"
-                >
-                  <span className={cn('h-2 w-2 rounded-full', st.dot)} aria-hidden="true" />
-                  <span className="font-medium">{p.title}</span>
-                  <span className={cn('text-xs font-medium', st.text)}>{p.stateLabel}</span>
-                  {p.sparkline.length >= 2 && (
-                    <AmbientSparklineSvg
-                      values={p.sparkline}
-                      color={sparkColorForState(p.state)}
-                      width={42}
-                      height={16}
-                      showEndDot={false}
-                      interactive={false}
-                      glow={false}
-                      ariaLabel={`${p.title} 30日走势`}
-                    />
-                  )}
-                </Link>
-              )
-            })}
-          </div>
-        )}
+      {/* Flat Hairline Telemetry Strip: 4-Pillar Status + 4 Macro Anchors */}
+      {((marketVerdict && marketVerdict.pillars.length > 0) || anchors.length > 0) && (
+        <div className="flex flex-col divide-y divide-border">
+          {marketVerdict && marketVerdict.pillars.length > 0 && (
+            <div
+              role="region"
+              aria-label="四支柱宏观状态条"
+              className="flex flex-wrap items-center gap-x-5 gap-y-2 px-5 py-2.5 text-xs"
+            >
+              {marketVerdict.pillars.map((p) => {
+                const st = PILLAR_STATE_STYLE[p.state] ?? PILLAR_STATE_STYLE.unknown
+                return (
+                  <Link
+                    key={p.key}
+                    to="/market"
+                    title={`${p.title}：${p.stateLabel}`}
+                    className="inline-flex items-center gap-1.5 text-primary transition-colors hover:text-info"
+                  >
+                    <span className={cn('h-2 w-2 rounded-full', st.dot)} aria-hidden="true" />
+                    <span className="font-medium">{p.title}</span>
+                    <span className={cn('text-xs font-medium', st.text)}>{p.stateLabel}</span>
+                    {p.sparkline.length >= 2 && (
+                      <AmbientSparklineSvg
+                        values={p.sparkline}
+                        color={sparkColorForState(p.state)}
+                        width={40}
+                        height={15}
+                        showEndDot={false}
+                        interactive={false}
+                        glow={false}
+                        ariaLabel={`${p.title} 30日走势`}
+                      />
+                    )}
+                  </Link>
+                )
+              })}
+            </div>
+          )}
 
-        {anchors.length > 0 && (
-          <div
-            role="region"
-            aria-label="四大宏观锚点"
-            className="grid grid-cols-2 gap-2.5 lg:grid-cols-4 tabular-nums"
-          >
-            {anchors.map((anchor) => {
-              const st = PILLAR_STATE_STYLE[anchor.state ?? 'unknown'] ?? PILLAR_STATE_STYLE.unknown
-              const deltaText = formatAnchorDelta(anchor)
-              return (
-                <Link
-                  key={anchor.key}
-                  to="/market"
-                  aria-label={`宏观锚点 ${anchor.key}`}
-                  className="flex items-center justify-between gap-2 rounded-lg border border-border bg-canvas/85 px-3 py-2 text-xs transition-colors hover:border-border-strong hover:bg-hover/60"
-                >
-                  <div className="min-w-0">
-                    <div className="flex items-center gap-1.5">
-                      <span className={cn('h-2 w-2 shrink-0 rounded-full', st.dot)} aria-hidden="true" />
-                      <span className="font-mono font-semibold text-primary">{anchor.key}</span>
-                      <span className="truncate text-muted">{anchor.label}</span>
+          {anchors.length > 0 && (
+            <div
+              role="region"
+              aria-label="四大宏观锚点"
+              className="grid grid-cols-2 divide-y divide-border sm:divide-y-0 lg:grid-cols-4 lg:divide-x tabular-nums"
+            >
+              {anchors.map((anchor) => {
+                const st = PILLAR_STATE_STYLE[anchor.state ?? 'unknown'] ?? PILLAR_STATE_STYLE.unknown
+                const deltaText = formatAnchorDelta(anchor)
+                return (
+                  <Link
+                    key={anchor.key}
+                    to="/market"
+                    aria-label={`宏观锚点 ${anchor.key}`}
+                    className="flex items-center justify-between gap-2 px-5 py-2.5 text-xs transition-colors hover:bg-hover/45"
+                  >
+                    <div className="min-w-0">
+                      <div className="flex items-center gap-1.5">
+                        <span className={cn('h-2 w-2 shrink-0 rounded-full', st.dot)} aria-hidden="true" />
+                        <span className="font-mono font-semibold text-primary">{anchor.key}</span>
+                        <span className="truncate text-muted">{anchor.label}</span>
+                      </div>
+                      <div className="mt-0.5 flex items-baseline gap-2 font-mono">
+                        <span className="text-table font-semibold text-primary">{formatAnchorValue(anchor)}</span>
+                        {deltaText && <span className="text-xs text-secondary">{deltaText}</span>}
+                      </div>
                     </div>
-                    <div className="mt-0.5 flex items-baseline gap-2 font-mono">
-                      <span className="text-table font-semibold text-primary">{formatAnchorValue(anchor)}</span>
-                      {deltaText && <span className="text-xs text-secondary">{deltaText}</span>}
-                    </div>
-                  </div>
-                  {anchor.sparkline && anchor.sparkline.length >= 2 && (
-                    <AmbientSparklineSvg
-                      values={anchor.sparkline}
-                      color={sparkColorForState(anchor.state)}
-                      width={64}
-                      height={22}
-                      showEndDot={false}
-                      interactive={false}
-                      glow={false}
-                      ariaLabel={`${anchor.key} 近期走势`}
-                    />
-                  )}
-                </Link>
-              )
-            })}
-          </div>
-        )}
-      </div>
+                    {anchor.sparkline && anchor.sparkline.length >= 2 && (
+                      <AmbientSparklineSvg
+                        values={anchor.sparkline}
+                        color={sparkColorForState(anchor.state)}
+                        width={60}
+                        height={20}
+                        showEndDot={false}
+                        interactive={false}
+                        glow={false}
+                        ariaLabel={`${anchor.key} 近期走势`}
+                      />
+                    )}
+                  </Link>
+                )
+              })}
+            </div>
+          )}
+        </div>
+      )}
 
-      {/* Row 4: Top 3 GrokBot Macro Catalysts */}
+      {/* Top 3 GrokBot Macro Catalysts (Hairline Divided) */}
       {topCatalysts.length > 0 && (
         <div
           role="region"
           aria-label="GrokBot 宏观催化"
-          className="flex flex-col gap-2 border-t border-border pt-3"
+          className="flex flex-col border-t border-border"
         >
-          <div className="flex items-center justify-between gap-2 text-xs">
+          <div className="flex items-center justify-between gap-2 border-b border-border/70 px-5 py-2 text-xs">
             <span className="inline-flex items-center gap-1.5 font-semibold text-primary">
               <Newspaper className="h-3.5 w-3.5 text-info" aria-hidden="true" />
               <span>GrokBot 宏观催化</span>
             </span>
             <span className="font-mono text-muted">Top {topCatalysts.length}</span>
           </div>
-          <div className="grid gap-2.5 lg:grid-cols-3">
+          <div className="grid divide-y divide-border lg:grid-cols-3 lg:divide-x lg:divide-y-0">
             {topCatalysts.map((cat) => {
               const sm = sentimentMeta(cat.sentiment)
               const pillarZh = formatPillarLabel(cat.pillar)
@@ -327,7 +419,7 @@ export function DailyWarRoomVerdictCard({
                 <article
                   key={cat.id}
                   aria-label={`宏观催化 ${cat.title}`}
-                  className="flex flex-col justify-between gap-1.5 rounded-lg border border-border bg-canvas/85 p-3 text-xs"
+                  className="flex flex-col justify-between gap-1.5 px-5 py-3 text-xs"
                 >
                   <div className="space-y-1">
                     <div className="flex items-center justify-between gap-2">
@@ -345,7 +437,7 @@ export function DailyWarRoomVerdictCard({
                     </h3>
                     <p className="line-clamp-2 leading-relaxed text-secondary">{cat.summary}</p>
                   </div>
-                  <div className="flex items-center justify-between gap-2 border-t border-border/70 pt-1.5 text-xs text-muted">
+                  <div className="flex items-center justify-between gap-2 pt-1 text-xs text-muted">
                     <span className="truncate font-mono">
                       {cat.source_name}
                       {cat.published_at ? ` · ${formatPublishedTimeShort(cat.published_at)}` : ''}

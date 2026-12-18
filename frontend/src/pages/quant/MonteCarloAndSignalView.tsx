@@ -1,7 +1,10 @@
 import { useQuery } from '@tanstack/react-query'
-import { Check, Copy, Dices, Radio, ShieldAlert } from 'lucide-react'
+import { Check, Copy, Dices, Loader2, Play, Radio, ShieldAlert, X } from 'lucide-react'
 import { useId, useMemo, useState } from 'react'
+import { api } from '@/api/client'
 import {
+  type DrawdownFanPoint,
+  type EquityFanPoint,
   type QuantileStats,
   type SimulationHistogram,
   type SimulationReport,
@@ -11,22 +14,35 @@ import {
   type TearsheetFreq,
   type TearsheetSeries,
 } from '@/api/queries'
+import { useAiWorkspace } from '@/components/AiWorkspaceContext'
 import { CATEGORICAL_8, CHART_COLORS } from '@/components/charts/chartTheme'
 import { ExposureArcGauge } from '@/components/charts/ExposureArcGauge'
 import { ResponsiveSvgChart, type SvgTooltipState } from '@/components/charts/ResponsiveSvgChart'
 import { WarRoomSvgDefs } from '@/components/charts/warRoomSvg'
-import { Disclosure, KpiMetric, type MethodologyItem, MethodologyPopover, StatusBadge } from '@/components/Primitives'
+import {
+  Disclosure,
+  KpiMetric,
+  type MethodologyItem,
+  MethodologyPopover,
+  Segmented,
+  type SegmentedOption,
+  StatusBadge,
+} from '@/components/Primitives'
 import { useQuickFact } from '@/components/QuickFactContext'
 import { cn } from '@/lib/utils'
+import type { MonteCarloPreviewResponse, RealizedComparisonCurveModel } from './quantContracts'
 import { fmtExposurePct, fmtFixed } from './quantHelpers'
 import { QuantileFanChart } from './QuantileFanChart'
 import {
+  computeSamplePathStats,
+  type ExtendedSimulationRunItem,
   extractSamplePaths,
   extractSamplePathSteps,
   extractSamplePathTags,
   extractTuwHistogram,
   fmtCashYield,
   fmtDrawdownMag,
+  fmtEquityMultiple,
   fmtFillConvention,
   fmtFiniteFixed,
   fmtFinitePct,
@@ -35,15 +51,46 @@ import {
   fmtProbPct,
   fmtSessions,
   formatScenarioLabel,
+  HIST_SOURCE_LABEL,
   isFiniteNum,
   MC_ENGINE_GROUPS,
   MC_ENGINE_META,
   type McEngineGroupKey,
+  resolveHistSource,
   SPLIT_MODE_META,
   synthesizeQuantileHistogram,
 } from './v4QuantFormat'
 
 const EMPTY_RUNS: SimulationRunItem[] = []
+
+type LivePreviewHorizon = '252' | '756' | '1260'
+type LivePreviewMethod = 'block_bootstrap' | 'regime_stress' | 'garch_fhs'
+type LivePreviewVolScale = '1.0' | '1.5'
+
+const HORIZON_OPTIONS: readonly SegmentedOption<LivePreviewHorizon>[] = [
+  { value: '252', label: '1Y 252d' },
+  { value: '756', label: '3Y 756d' },
+  { value: '1260', label: '5Y 1260d' },
+]
+
+const METHOD_OPTIONS: readonly SegmentedOption<LivePreviewMethod>[] = [
+  { value: 'block_bootstrap', label: 'Block Bootstrap' },
+  { value: 'regime_stress', label: '危机加权' },
+  { value: 'garch_fhs', label: 'GARCH-FHS' },
+]
+
+const VOL_SCALE_OPTIONS: readonly SegmentedOption<LivePreviewVolScale>[] = [
+  { value: '1.0', label: '1.0×' },
+  { value: '1.5', label: '1.5×' },
+]
+
+const PATH_TAG_LABEL: Record<string, string> = {
+  p05: 'P05 悲观路径',
+  p50: 'P50 中位路径',
+  p95: 'P95 乐观路径',
+  worst_mdd: '最大回撤路径',
+  longest_tuw: '最长水下路径',
+}
 
 function readDdProb(map: Record<string, number | null> | null | undefined, k: '15' | '20' | '30'): number | null {
   if (!map) return null
@@ -51,15 +98,20 @@ function readDdProb(map: Record<string, number | null> | null | undefined, k: '1
   return isFiniteNum(v) ? v : null
 }
 
-/** Ghost wireframe fan silhouette shown when 0 Monte Carlo runs exist for a strategy. */
-function GhostMonteCarloEmptyState({
+function formatPathTag(tag: string | null | undefined, idx: number): string {
+  if (tag && tag in PATH_TAG_LABEL) return PATH_TAG_LABEL[tag]!
+  if (tag) return `路径 #${idx + 1} (${tag})`
+  return `模拟路径 #${idx + 1}`
+}
+
+/** Honest empty card (ZERO fake hardcoded wireframe polygons!) shown when 0 saved MC snapshots exist and live preview hasn't been triggered. */
+function HonestEmptyMonteCarloCard({
   strategyKey,
   strategyId,
 }: {
   strategyKey?: string
   strategyId: number
 }) {
-  const uid = useId().replace(/:/g, '')
   const [copiedCmd, setCopiedCmd] = useState<'qualify' | 'sim' | null>(null)
   const slug = strategyKey ?? String(strategyId)
   const qualifyCmd = `tb strategies qualify --spec ${slug}.json --commit`
@@ -76,65 +128,43 @@ function GhostMonteCarloEmptyState({
   }
 
   return (
-    <section aria-label="蒙特卡洛模拟" className="tb-glass relative overflow-hidden rounded-xl p-5 text-xs">
-      {/* Subtle ghost wireframe fan preview */}
-      <div className="pointer-events-none select-none opacity-25" aria-hidden="true" data-testid="mc-ghost-preview">
-        <div className="grid grid-cols-1 gap-4 lg:grid-cols-2">
-          <svg viewBox="0 0 460 220" className="h-[220px] w-full rounded-lg border border-border bg-canvas">
-            <WarRoomSvgDefs prefix={`${uid}-ghost-eq`} />
-            <polygon
-              points="36,145 140,112 280,74 430,38 430,178 280,168 140,158 36,145"
-              fill={`url(#${uid}-ghost-eq-grad-cyan)`}
-            />
-            <polyline points="36,145 140,132 280,115 430,96" fill="none" stroke="#38BDF8" strokeWidth="2" strokeDasharray="6 4" />
-            <polyline points="36,145 140,126 280,104 430,84" fill="none" stroke="#E6EDF3" strokeWidth="1.5" strokeOpacity="0.6" />
-          </svg>
-          <svg viewBox="0 0 460 220" className="h-[220px] w-full rounded-lg border border-border bg-canvas">
-            <polygon points="36,28 140,62 280,104 430,146 430,186 280,148 140,98 36,28" fill="rgba(251,113,133,0.18)" />
-            <line x1="36" x2="430" y1="138" y2="138" stroke="#F43F5E" strokeWidth="1.8" strokeDasharray="6 4" />
-            <polyline points="36,28 140,56 280,82 430,108" fill="none" stroke="#FBBF24" strokeWidth="2" strokeDasharray="5 4" />
-          </svg>
+    <div
+      data-testid="mc-honest-empty-state"
+      className="tb-plate-hairline flex flex-col items-center gap-3 px-6 py-6 text-center text-xs"
+    >
+      <div className="flex flex-wrap items-center justify-center gap-2">
+        <Dices className="h-4 w-4 text-info" aria-hidden="true" />
+        <h3 className="text-sm font-semibold text-primary">尚未保存蒙特卡洛压力测试快照</h3>
+        <StatusBadge tone="warn">已入库 0/3 组压测</StatusBadge>
+      </div>
+      <p className="max-w-xl leading-relaxed text-secondary">
+        可直接点击上方 <strong className="text-primary">▶ 实时跑一次模拟</strong> 在 &lt;1s 内实时生成 1,000 条真实经验路径与 25 条可点轨迹；或运行 CLI 持久化三组必需压测：
+      </p>
+      <div className="flex w-full max-w-xl flex-col gap-2">
+        <div className="flex items-center justify-between gap-2 rounded-lg border border-border-strong bg-canvas/90 px-3 py-2 font-mono text-xs text-primary">
+          <code className="truncate">{qualifyCmd}</code>
+          <button
+            type="button"
+            onClick={() => void copyCommand('qualify', qualifyCmd)}
+            className="inline-flex shrink-0 items-center gap-1 rounded border border-border bg-elevated px-2 py-0.5 font-sans text-xs text-secondary hover:text-primary"
+          >
+            {copiedCmd === 'qualify' ? <Check className="h-3.5 w-3.5 text-pos" /> : <Copy className="h-3.5 w-3.5" />}
+            <span>{copiedCmd === 'qualify' ? '已复制' : '复制'}</span>
+          </button>
+        </div>
+        <div className="flex items-center justify-between gap-2 rounded-lg border border-border bg-canvas/70 px-3 py-1.5 font-mono text-xs text-secondary">
+          <code className="truncate">{simCmd}</code>
+          <button
+            type="button"
+            onClick={() => void copyCommand('sim', simCmd)}
+            className="inline-flex shrink-0 items-center gap-1 rounded border border-border bg-elevated px-2 py-0.5 font-sans text-xs text-secondary hover:text-primary"
+          >
+            {copiedCmd === 'sim' ? <Check className="h-3.5 w-3.5 text-pos" /> : <Copy className="h-3.5 w-3.5" />}
+            <span>{copiedCmd === 'sim' ? '已复制' : '复制'}</span>
+          </button>
         </div>
       </div>
-
-      {/* Centered glass empty overlay */}
-      <div className="absolute inset-0 flex items-center justify-center p-4">
-        <div className="tb-glass flex max-w-xl flex-col items-center gap-3 rounded-xl px-6 py-5 text-center">
-          <div className="flex flex-wrap items-center justify-center gap-2">
-            <Dices className="h-4 w-4 text-info" aria-hidden="true" />
-            <h3 className="text-sm font-semibold text-primary">尚未生成蒙特卡洛压力测试快照</h3>
-            <StatusBadge tone="warn">已完成 0/3 组必需压测</StatusBadge>
-          </div>
-          <p className="text-xs text-secondary">
-            运行一次资格验证流水线即可自动持久化稳态块自助、时滞摩擦与 2× 危机状态三组蒙特卡洛压力测试，并解锁双扇形路径与三分布直方图。
-          </p>
-          <div className="flex w-full flex-col gap-2">
-            <div className="flex items-center justify-between gap-2 rounded-lg border border-border-strong bg-canvas/90 px-3 py-2 font-mono text-xs text-primary">
-              <code className="truncate">{qualifyCmd}</code>
-              <button
-                type="button"
-                onClick={() => void copyCommand('qualify', qualifyCmd)}
-                className="inline-flex shrink-0 items-center gap-1 rounded border border-border bg-elevated px-2 py-0.5 font-sans text-xs text-secondary hover:text-primary"
-              >
-                {copiedCmd === 'qualify' ? <Check className="h-3.5 w-3.5 text-pos" /> : <Copy className="h-3.5 w-3.5" />}
-                <span>{copiedCmd === 'qualify' ? '已复制' : '复制'}</span>
-              </button>
-            </div>
-            <div className="flex items-center justify-between gap-2 rounded-lg border border-border bg-canvas/70 px-3 py-1.5 font-mono text-xs text-secondary">
-              <code className="truncate">{simCmd}</code>
-              <button
-                type="button"
-                onClick={() => void copyCommand('sim', simCmd)}
-                className="inline-flex shrink-0 items-center gap-1 rounded border border-border bg-elevated px-2 py-0.5 font-sans text-xs text-secondary hover:text-primary"
-              >
-                {copiedCmd === 'sim' ? <Check className="h-3.5 w-3.5 text-pos" /> : <Copy className="h-3.5 w-3.5" />}
-                <span>{copiedCmd === 'sim' ? '已复制' : '复制'}</span>
-              </button>
-            </div>
-          </div>
-        </div>
-      </div>
-    </section>
+    </div>
   )
 }
 
@@ -173,7 +203,7 @@ function MultiEngineStressStrip({
     <div
       role="region"
       aria-label="多引擎压力回撤横向对照"
-      className="flex flex-col gap-2 rounded-xl border border-border bg-canvas/85 p-3 text-xs"
+      className="tb-plate-hairline flex flex-col gap-2 p-3 text-xs"
     >
       <div className="flex flex-wrap items-center justify-between gap-2">
         <span className="font-semibold text-primary">多引擎压力回撤横向对照（P50 圆点 · P95 条尾）</span>
@@ -258,12 +288,6 @@ type PlacedHistogramPin = HistogramPinInput & {
   halfW: number
 }
 
-/**
- * Deterministic anti-collision layout for histogram marker labels.
- * Sorts visible pins by x, clamps labels inside chart horizontal bounds,
- * and staggers adjacent colliding labels (<32px or overlapping bounds) into clean rows
- * with expanded top padding so labels never overlap or clip.
- */
 function layoutHistogramPinLabels(
   pins: ReadonlyArray<HistogramPinInput>,
   bounds: { minX: number; maxX: number; width: number; padL: number; padR: number; toX: (v: number) => number },
@@ -335,7 +359,7 @@ function DistributionHistogramCard({
   ariaLabel: string
   kind: 'cagr' | 'mdd' | 'tuw'
   hist: SimulationHistogram | null
-  histSource: 'backend' | 'quantile-fallback'
+  histSource: 'empirical' | 'synthetic_quantile'
   cornerKpi: string
   cornerTone?: 'neutral' | 'pos' | 'neg' | 'warn'
   pins: ReadonlyArray<{ label: string; value: number; color: string }>
@@ -368,11 +392,21 @@ function DistributionHistogramCard({
       aria-label={ariaLabel}
       data-dist-hist={kind}
       data-hist-source={histSource}
-      className="flex flex-col gap-2 rounded-xl border border-border bg-canvas/90 p-3 text-xs"
+      className="tb-plate-hairline flex flex-col gap-2 p-3 text-xs"
     >
-      <header className="flex items-center justify-between gap-2">
-        <span className="font-semibold text-primary">{title}</span>
-        <StatusBadge tone={cornerTone}>{cornerKpi}</StatusBadge>
+      <header className="flex flex-col gap-1">
+        <div className="flex items-center justify-between gap-2">
+          <span className="font-semibold text-primary">{title}</span>
+          <StatusBadge tone={cornerTone}>{cornerKpi}</StatusBadge>
+        </div>
+        <span
+          className={cn(
+            'text-xs',
+            histSource === 'empirical' ? 'text-pos/90' : 'text-warn/90',
+          )}
+        >
+          {HIST_SOURCE_LABEL[histSource]}
+        </span>
       </header>
       {bins.length === 0 ? (
         <div className="flex h-[154px] items-center justify-center rounded border border-dashed border-border text-xs text-muted">
@@ -431,6 +465,7 @@ function DistributionHistogramCard({
                       height={Math.max(2, padT + plotH - y)}
                       rx={1.5}
                       fill={fill}
+                      fillOpacity={histSource === 'empirical' ? 1 : 0.72}
                       onMouseEnter={() =>
                         setTip({
                           x: (x1 + x2) / 2,
@@ -501,12 +536,12 @@ function DistributionHistogramCard({
 }
 
 /**
- * Showcase Hero Monte Carlo Studio:
- * - Dual side-by-side luminous Equity + Drawdown fans with synchronized crosshair scrubbing & up to 20 spaghetti paths
- * - 4-engine switcher + multi-engine stress redline comparison strip
- * - 3 terminal distribution histograms (CAGR / MaxDD w/ redline / TUW)
- * - 4 crisp survival KPIs + ghost wireframe empty state
- * - Zero raw debug chips on primary canvas (seed/version/assumptions folded into `ⓘ 溯源与口径` + collapsed audit disclosure)
+ * v8.0 Obsidian Hero Monte Carlo Studio:
+ * - Live Interactive `<1s` MC Preview Bar (`GET /api/math/monte-carlo/preview`, 100% pure GET!)
+ * - ZERO fake hardcoded wireframe empty-state polygons
+ * - Honest `hist_source` labeling (`真实经验分布` vs `分位数估算轮廓（旧缓存·点上方试跑生成真实路径）`)
+ * - All 25 real clickable `sample_paths` with synchronized path highlight + CAGR & MaxDD inspector
+ * - Accurate trailing realized path comparison (`preview.realized_curve` or `series.slice(-xMax)`)
  */
 export function MonteCarloPanel({
   strategyId,
@@ -523,12 +558,49 @@ export function MonteCarloPanel({
   tearsheetFreq?: TearsheetFreq
   maxTolerableDdPct?: number | null
 }) {
+  const { openCopilot } = useAiWorkspace()
   const [selectedGroup, setSelectedGroup] = useState<McEngineGroupKey | null>(null)
   const [selectedRunId, setSelectedRunId] = useState<number | null>(null)
   const [syncedHoverStep, setSyncedHoverStep] = useState<number | null>(null)
+  const [selectedPathIdx, setSelectedPathIdx] = useState<number | null>(null)
+
+  // Live Interactive `<1s` MC Preview Bar state (pure GET-only useQuery)
+  const [previewActive, setPreviewActive] = useState(false)
+  const [previewHorizon, setPreviewHorizon] = useState<LivePreviewHorizon>('756')
+  const [previewMethod, setPreviewMethod] = useState<LivePreviewMethod>('block_bootstrap')
+  const [previewVolScale, setPreviewVolScale] = useState<LivePreviewVolScale>('1.0')
+  const [previewSeed, setPreviewSeed] = useState(42)
 
   const query = useQuery({ ...simulationsQuery(strategyId, 20), enabled: strategyId > 0 })
   const items = query.data?.items ?? EMPTY_RUNS
+
+  const previewQuery = useQuery({
+    queryKey: ['mc-live-preview', strategyId, previewMethod, previewHorizon, previewVolScale, previewSeed],
+    staleTime: 60_000,
+    retry: false,
+    enabled: previewActive && strategyId > 0,
+    queryFn: async ({ signal }): Promise<MonteCarloPreviewResponse> => {
+      const res = await api.GET('/api/math/monte-carlo/preview', {
+        params: {
+          query: {
+            strategy_id: strategyId,
+            method: previewMethod,
+            horizon_sessions: Number(previewHorizon),
+            n_paths: 1000,
+            vol_scale: Number(previewVolScale),
+            seed: previewSeed,
+          },
+        },
+        signal,
+      })
+      if (res.error !== undefined || res.data === undefined) {
+        const errDetail = (res.error as { detail?: unknown } | undefined)?.detail
+        const msg = typeof errDetail === 'string' && errDetail.trim() ? errDetail : '实时蒙特卡洛试跑失败'
+        throw new Error(msg)
+      }
+      return res.data
+    },
+  })
 
   const runsByGroup = useMemo(() => {
     const grouped: Record<McEngineGroupKey, SimulationRunItem[]> = {
@@ -552,64 +624,265 @@ export function MonteCarloPanel({
     [groupRuns, selectedRunId],
   )
 
-  if (query.isPending) {
+  const livePreviewData = previewActive ? (previewQuery.data ?? null) : null
+  const isShowingLivePreview = livePreviewData != null
+
+  const triggerLivePreview = () => {
+    setSelectedPathIdx(null)
+    setSyncedHoverStep(null)
+    if (previewActive) {
+      setPreviewSeed((s) => s + 1)
+    } else {
+      setPreviewActive(true)
+    }
+  }
+
+  const handleSaveSnapshotPrompt = () => {
+    const methodName = METHOD_OPTIONS.find((m) => m.value === previewMethod)?.label ?? previewMethod
+    openCopilot({
+      prompt: `请调用 propose_save_monte_carlo 为策略 ${strategyKey ?? `#${strategyId}`} (strategy_id=${strategyId}) 保存本次蒙特卡洛压测快照：method="${previewMethod}" (${methodName}), horizon_sessions=${previewHorizon}, n_paths=1000, vol_scale=${previewVolScale}, seed=${previewSeed}。请先展示 Ring-1 确认卡待我一键确认。`,
+    })
+  }
+
+  const previewControlBar = (
+    <div
+      role="region"
+      aria-label="实时交互式蒙特卡洛试跑栏"
+      data-testid="mc-live-preview-bar"
+      className="tb-plate-hairline flex flex-wrap items-center justify-between gap-2.5 p-3 text-xs"
+    >
+      <div className="flex flex-wrap items-center gap-2">
+        <Segmented
+          ariaLabel="试跑预测窗口"
+          size="xs"
+          value={previewHorizon}
+          options={HORIZON_OPTIONS}
+          onChange={(next) => {
+            setPreviewHorizon(next)
+            setSelectedPathIdx(null)
+          }}
+        />
+        <Segmented
+          ariaLabel="试跑压测引擎"
+          size="xs"
+          value={previewMethod}
+          options={METHOD_OPTIONS}
+          onChange={(next) => {
+            setPreviewMethod(next)
+            setSelectedPathIdx(null)
+          }}
+        />
+        <Segmented
+          ariaLabel="波动放大倍数"
+          size="xs"
+          value={previewVolScale}
+          options={VOL_SCALE_OPTIONS}
+          onChange={(next) => {
+            setPreviewVolScale(next)
+            setSelectedPathIdx(null)
+          }}
+        />
+      </div>
+
+      <div className="flex flex-wrap items-center gap-2">
+        <button
+          type="button"
+          onClick={triggerLivePreview}
+          disabled={previewQuery.isFetching}
+          className="inline-flex h-7 items-center gap-1.5 rounded-md border border-sky-400/55 bg-sky-500/18 px-3 text-xs font-semibold text-info transition-colors hover:bg-sky-500/26 disabled:opacity-60"
+        >
+          {previewQuery.isFetching ? (
+            <Loader2 className="h-3.5 w-3.5 animate-spin" aria-hidden="true" />
+          ) : (
+            <Play className="h-3.5 w-3.5 fill-current" aria-hidden="true" />
+          )}
+          <span>▶ 实时跑一次模拟</span>
+        </button>
+        <button
+          type="button"
+          onClick={handleSaveSnapshotPrompt}
+          className="inline-flex h-7 items-center gap-1.5 rounded-md border border-accent-violet/40 bg-accent-violet/12 px-3 text-xs font-medium text-primary transition-colors hover:border-accent-violet/70 hover:bg-accent-violet/20"
+        >
+          <span aria-hidden="true" className="text-accent-violet">
+            ✦
+          </span>
+          <span>保存此压测快照</span>
+        </button>
+        {previewActive && activeRun && (
+          <button
+            type="button"
+            onClick={() => {
+              setPreviewActive(false)
+              setSelectedPathIdx(null)
+            }}
+            className="inline-flex h-7 items-center gap-1 rounded-md border border-border-strong bg-canvas px-2.5 text-xs text-secondary hover:bg-hover hover:text-primary"
+          >
+            <span>返回已保存快照</span>
+          </button>
+        )}
+      </div>
+    </div>
+  )
+
+  if (query.isPending && !isShowingLivePreview) {
     return (
       <div
         role="status"
         aria-busy="true"
         aria-label="蒙特卡洛模拟加载中"
-        className="tb-glass h-72 animate-pulse rounded-xl p-5 text-xs text-secondary"
+        className="tb-plate h-72 animate-pulse p-5 text-xs text-secondary"
       >
         蒙特卡洛压力测试加载中…
       </div>
     )
   }
 
-  if (query.isError || !activeRun) {
-    return <GhostMonteCarloEmptyState strategyKey={strategyKey} strategyId={strategyId} />
+  // If 0 saved snapshots exist AND live preview hasn't succeeded yet: show Live Bar + Honest Empty Card (ZERO fake polygons!)
+  if ((query.isError || !activeRun) && !isShowingLivePreview) {
+    return (
+      <section aria-label="蒙特卡洛模拟" className="tb-plate flex flex-col gap-4 p-5 text-xs">
+        <div className="flex flex-wrap items-center justify-between gap-2 border-b border-border pb-3">
+          <div className="flex items-center gap-2">
+            <Dices className="h-4 w-4 text-info" aria-hidden="true" />
+            <h3 className="text-heading font-semibold text-primary">蒙特卡洛压力测试工作室</h3>
+            <StatusBadge tone="neutral">实时试跑免入库 · &lt;1s</StatusBadge>
+          </div>
+        </div>
+        {previewControlBar}
+        {previewQuery.isFetching && (
+          <div role="status" aria-busy="true" className="flex items-center justify-center gap-2 py-8 text-secondary">
+            <Loader2 className="h-4 w-4 animate-spin text-info" aria-hidden="true" />
+            <span>正在实时计算 1,000 条真实蒙特卡洛路径…</span>
+          </div>
+        )}
+        {previewQuery.isError && (
+          <div role="alert" className="rounded-lg border border-rose-500/35 bg-rose-500/12 px-3.5 py-2.5 text-neg">
+            实时蒙特卡洛试跑失败：{previewQuery.error instanceof Error ? previewQuery.error.message : '未知错误'}
+          </div>
+        )}
+        <HonestEmptyMonteCarloCard strategyKey={strategyKey} strategyId={strategyId} />
+      </section>
+    )
   }
 
-  const report = activeRun.report
-  const engineMeta = MC_ENGINE_META[activeRun.engine] ?? MC_ENGINE_META.block_bootstrap
-  const splitMeta = SPLIT_MODE_META[activeRun.split] ?? SPLIT_MODE_META.dev_only
-  const isJoint = activeRun.engine === 'joint_param' || activeRun.scenario_id === 'joint_param_perturbation'
+  // Unified presentation model for EITHER Live Interactive Preview OR Saved Snapshot
+  const activeRunExt = activeRun as ExtendedSimulationRunItem | null
+  const report: SimulationReport = isShowingLivePreview
+    ? (livePreviewData.report as unknown as SimulationReport)
+    : activeRun!.report
+  const resolvedEngine = isShowingLivePreview ? livePreviewData.method : activeRun!.engine
+  const resolvedSplit = isShowingLivePreview ? livePreviewData.split : activeRun!.split
+  const resolvedNPaths = isShowingLivePreview ? livePreviewData.n_paths : activeRun!.n_paths
+  const resolvedHorizon = isShowingLivePreview ? livePreviewData.horizon_sessions : activeRun!.horizon_sessions
+  const resolvedScenarioId = isShowingLivePreview
+    ? `${livePreviewData.method}_vol${livePreviewData.vol_scale}x_seed${livePreviewData.seed}`
+    : activeRun!.scenario_id
+  const resolvedRunKey = isShowingLivePreview
+    ? `live-${livePreviewData.method}-${livePreviewData.horizon_sessions}-${livePreviewData.vol_scale}-${livePreviewData.seed}`
+    : `saved-${activeRun!.id}`
+
+  const engineMeta = MC_ENGINE_META[resolvedEngine] ?? MC_ENGINE_META.block_bootstrap
+  const splitMeta = SPLIT_MODE_META[resolvedSplit] ?? SPLIT_MODE_META.dev_only
+  const isJoint =
+    !isShowingLivePreview &&
+    (activeRun!.engine === 'joint_param' || activeRun!.scenario_id === 'joint_param_perturbation')
   const dailySeries = tearsheetFreq === 'daily' ? tearsheetSeries : null
+  const realizedCurve: RealizedComparisonCurveModel | null = isShowingLivePreview
+    ? (livePreviewData.realized_curve ?? null)
+    : null
+
   const obsRank = report.observed_path_percentile_rank
   const isLucky = isFiniteNum(obsRank) && obsRank > 90
   const mdd = report.max_drawdown_pct
   const tuw = report.time_under_water_sessions
-  const redlineBreached = isFiniteNum(maxTolerableDdPct) && isFiniteNum(mdd?.p95) && Math.abs(mdd.p95) > maxTolerableDdPct
+  const redlineBreached =
+    isFiniteNum(maxTolerableDdPct) && isFiniteNum(mdd?.p95) && Math.abs(mdd.p95) > maxTolerableDdPct
 
-  const eqSpaghetti = extractSamplePaths(report, 'equity')
-  const ddSpaghetti = extractSamplePaths(report, 'drawdown')
-  const samplePathSteps = extractSamplePathSteps(report)
-  const samplePathTags = extractSamplePathTags(report)
+  const eqFanPoints: EquityFanPoint[] = isShowingLivePreview
+    ? ((livePreviewData.equity_fan as unknown as EquityFanPoint[])?.length
+        ? (livePreviewData.equity_fan as unknown as EquityFanPoint[])
+        : (report.equity_fan ?? []))
+    : (report.equity_fan ?? [])
+  const ddFanPoints: DrawdownFanPoint[] = isShowingLivePreview
+    ? ((livePreviewData.drawdown_fan as unknown as DrawdownFanPoint[])?.length
+        ? (livePreviewData.drawdown_fan as unknown as DrawdownFanPoint[])
+        : (report.drawdown_fan ?? []))
+    : (report.drawdown_fan ?? [])
 
-  const cagrBackendHist = activeRun.terminal_cagr_hist ?? report.terminal_cagr_hist ?? null
-  const cagrHist = cagrBackendHist ?? synthesizeQuantileHistogram(report.cagr_pct, activeRun.n_paths)
-  const mddBackendHist = activeRun.terminal_mdd_hist ?? report.terminal_mdd_hist ?? null
+  const eqSpaghetti = isShowingLivePreview
+    ? (livePreviewData.sample_paths ?? extractSamplePaths(report, 'equity'))
+    : extractSamplePaths(report, 'equity')
+  const ddSpaghetti = isShowingLivePreview
+    ? (livePreviewData.sample_dd_paths ?? extractSamplePaths(report, 'drawdown'))
+    : extractSamplePaths(report, 'drawdown')
+  const samplePathSteps = isShowingLivePreview
+    ? (livePreviewData.sample_path_steps ?? extractSamplePathSteps(report))
+    : extractSamplePathSteps(report)
+  const samplePathTags = isShowingLivePreview
+    ? (livePreviewData.sample_path_tags ?? extractSamplePathTags(report))
+    : extractSamplePathTags(report)
+
+  const cagrBackendHist = isShowingLivePreview
+    ? (livePreviewData.terminal_cagr_hist ?? report.terminal_cagr_hist ?? null)
+    : (activeRun!.terminal_cagr_hist ?? report.terminal_cagr_hist ?? null)
+  const cagrHist = cagrBackendHist ?? synthesizeQuantileHistogram(report.cagr_pct, resolvedNPaths)
+  const cagrHistSource = resolveHistSource(isShowingLivePreview ? livePreviewData : activeRunExt, cagrBackendHist != null)
+
+  const mddBackendHist = isShowingLivePreview
+    ? (livePreviewData.terminal_mdd_hist ?? report.terminal_mdd_hist ?? null)
+    : (activeRun!.terminal_mdd_hist ?? report.terminal_mdd_hist ?? null)
   const mddHist =
-    mddBackendHist ?? synthesizeQuantileHistogram(report.max_drawdown_pct, activeRun.n_paths, { lowerClip: 0, upperClip: 100, absValues: true })
-  const tuwBackendHist = extractTuwHistogram(activeRun)
-  const tuwHist = tuwBackendHist ?? synthesizeQuantileHistogram(report.time_under_water_sessions, activeRun.n_paths, { lowerClip: 0 })
+    mddBackendHist ??
+    synthesizeQuantileHistogram(report.max_drawdown_pct, resolvedNPaths, {
+      lowerClip: 0,
+      upperClip: 100,
+      absValues: true,
+    })
+  const mddHistSource = resolveHistSource(isShowingLivePreview ? livePreviewData : activeRunExt, mddBackendHist != null)
+
+  const tuwBackendHist = isShowingLivePreview
+    ? (livePreviewData.terminal_tuw_hist ?? report.terminal_tuw_hist ?? null)
+    : extractTuwHistogram(activeRun)
+  const tuwHist =
+    tuwBackendHist ?? synthesizeQuantileHistogram(report.time_under_water_sessions, resolvedNPaths, { lowerClip: 0 })
+  const tuwHistSource = resolveHistSource(isShowingLivePreview ? livePreviewData : activeRunExt, tuwBackendHist != null)
+
+  const selectedPathStats =
+    selectedPathIdx != null && selectedPathIdx >= 0 && selectedPathIdx < eqSpaghetti.length
+      ? computeSamplePathStats(eqSpaghetti[selectedPathIdx], ddSpaghetti[selectedPathIdx], resolvedHorizon)
+      : null
 
   const provenanceItems: MethodologyItem[] = [
     {
       label: '压测引擎与场景',
-      detail: `${engineMeta.label} · ${formatScenarioLabel(activeRun.scenario_id)}（${engineMeta.description}）`,
+      detail: `${engineMeta.label} · ${isShowingLivePreview ? `实时试跑 (vol ${livePreviewData.vol_scale}×, seed=${livePreviewData.seed})` : formatScenarioLabel(resolvedScenarioId)}（${engineMeta.description}）`,
     },
     {
       label: '确定性参数与样本',
-      detail: `${activeRun.n_paths.toLocaleString('en-US')} 条路径 · ${fmtHorizonWindow(activeRun.horizon_sessions)} · ${splitMeta.label}${isFiniteNum(report.mean_block_length) ? ` · 平均块长 ${report.mean_block_length} 日` : ''}`,
+      detail: `${resolvedNPaths.toLocaleString('en-US')} 条路径 · ${fmtHorizonWindow(resolvedHorizon)} · ${splitMeta.label}${isFiniteNum(report.mean_block_length) ? ` · 平均块长 ${report.mean_block_length} 日` : ''}`,
     },
-    ...(report.assumptions_note ? [{ label: '建模假设边界', detail: report.assumptions_note }] : []),
+    ...((isShowingLivePreview ? livePreviewData.assumptions_note : report.assumptions_note)
+      ? [
+          {
+            label: '建模假设边界',
+            detail: isShowingLivePreview ? livePreviewData.assumptions_note : report.assumptions_note,
+          },
+        ]
+      : []),
     {
       label: '可复现溯源',
-      detail: `版本 ${report.mc_version || '—'} · 确定性种子 ${report.mc_seed ? report.mc_seed.slice(0, 16) : '—'} · 快照 #${activeRun.id}`,
+      detail: isShowingLivePreview
+        ? `实时预览 · seed=${livePreviewData.seed} (${livePreviewData.mc_seed.slice(0, 16)}) · 零落库`
+        : `版本 ${report.mc_version || '—'} · 确定性种子 ${report.mc_seed ? report.mc_seed.slice(0, 16) : '—'} · 快照 #${activeRun!.id}`,
     },
   ]
 
-  const quantileRows: Array<{ k: string; label: string; stats: QuantileStats | null; fmt: (v: number | null | undefined) => string }> = [
+  const quantileRows: Array<{
+    k: string
+    label: string
+    stats: QuantileStats | null
+    fmt: (v: number | null | undefined) => string
+  }> = [
     { k: 'ret', label: '期末累计收益', stats: report.terminal_return_pct, fmt: (v) => fmtFinitePct(v, 1, true) },
     { k: 'cagr', label: '年化复利 (CAGR)', stats: report.cagr_pct, fmt: (v) => fmtFinitePct(v, 2, true) },
     { k: 'act', label: '相对基准 B 主动', stats: report.active_cagr_pp, fmt: (v) => fmtFinitePp(v, 2, true) },
@@ -618,11 +891,11 @@ export function MonteCarloPanel({
     { k: 'sh', label: '年化夏普比率', stats: report.sharpe_ann, fmt: (v) => fmtFiniteFixed(v, 2, true) },
   ]
 
-  const summaryChip = `${activeRun.n_paths.toLocaleString('en-US')} 路径 · ${fmtHorizonWindow(activeRun.horizon_sessions)} · ${splitMeta.shortLabel}`
+  const summaryChip = `${resolvedNPaths.toLocaleString('en-US')} 路径 · ${fmtHorizonWindow(resolvedHorizon)} · ${splitMeta.shortLabel}`
 
   return (
-    <section aria-label="蒙特卡洛模拟" className="tb-glass flex flex-col gap-4 rounded-xl p-5 text-xs">
-      {/* Header Row: Zero raw key=value dumps */}
+    <section aria-label="蒙特卡洛模拟" className="tb-plate flex flex-col gap-4 p-5 text-xs">
+      {/* Header Row */}
       <div className="flex flex-col gap-3 border-b border-border pb-3.5">
         <div className="flex flex-wrap items-center justify-between gap-2">
           <div className="flex flex-wrap items-center gap-2">
@@ -630,7 +903,10 @@ export function MonteCarloPanel({
               <Dices className="h-4 w-4 text-info" aria-hidden="true" />
               <span>蒙特卡洛压力测试工作室</span>
             </h3>
-            <StatusBadge tone={activeRun.split === 'full_unsealed' ? 'pos' : 'info'}>{summaryChip}</StatusBadge>
+            <StatusBadge tone={resolvedSplit === 'full_unsealed' ? 'pos' : 'info'}>{summaryChip}</StatusBadge>
+            {isShowingLivePreview && (
+              <StatusBadge tone="violet">实时试跑预览 · seed #{livePreviewData.seed}</StatusBadge>
+            )}
             {isLucky && <StatusBadge tone="warn">幸运路径警示 (&gt;P90)</StatusBadge>}
             {redlineBreached && (
               <StatusBadge tone="neg" className="tb-pulse-redline">
@@ -648,122 +924,184 @@ export function MonteCarloPanel({
           </div>
         </div>
 
-        {/* 4-Engine Hero Switcher */}
-        <div className="flex flex-wrap items-center justify-between gap-2">
-          <div role="group" aria-label="蒙特卡洛引擎切换" className="flex flex-wrap items-center gap-1.5">
-            {MC_ENGINE_GROUPS.map((g) => {
-              const count = runsByGroup[g.key].length
-              const active = activeGroup === g.key
-              return (
-                <button
-                  key={g.key}
-                  type="button"
-                  disabled={count === 0}
-                  aria-pressed={active}
-                  onClick={() => {
-                    setSelectedGroup(g.key)
-                    setSelectedRunId(runsByGroup[g.key][0]?.id ?? null)
-                    setSyncedHoverStep(null)
-                  }}
-                  className={cn(
-                    'inline-flex items-center gap-1.5 rounded-lg border px-3 py-1.5 text-xs transition-colors tabular-nums',
-                    active
-                      ? 'border-sky-400/55 bg-sky-500/16 font-medium text-info shadow-[0_0_14px_rgba(56,189,248,0.16)]'
-                      : count === 0
-                        ? 'cursor-not-allowed border-dashed border-border text-muted/50'
-                        : 'border-border bg-elevated/80 text-secondary hover:border-border-strong hover:text-primary',
-                  )}
-                >
-                  <span>{g.label}</span>
-                  <span className="font-mono text-xs opacity-80">{count === 0 ? '未运行' : count}</span>
-                </button>
-              )
-            })}
+        {/* Live Interactive `<1s` MC Preview Bar */}
+        {previewControlBar}
+        {previewQuery.isError && (
+          <div role="alert" className="rounded-lg border border-rose-500/35 bg-rose-500/12 px-3.5 py-2 text-neg">
+            实时试跑请求失败：{previewQuery.error instanceof Error ? previewQuery.error.message : '未知错误'}
           </div>
+        )}
 
-          {groupRuns.length > 1 && (
-            <div role="group" aria-label="模拟情景切换" className="flex flex-wrap items-center gap-1.5 text-xs">
-              {groupRuns.map((run) => (
-                <button
-                  key={run.id}
-                  type="button"
-                  aria-pressed={run.id === activeRun.id}
-                  onClick={() => {
-                    setSelectedRunId(run.id)
-                    setSyncedHoverStep(null)
-                  }}
-                  className={cn(
-                    'rounded-md border px-2.5 py-1 text-xs transition-colors',
-                    run.id === activeRun.id
-                      ? 'border-sky-400/50 bg-sky-500/15 font-medium text-info'
-                      : 'border-border bg-elevated text-secondary hover:text-primary',
-                  )}
-                >
-                  {formatScenarioLabel(run.scenario_id)}
-                </button>
-              ))}
+        {/* 4-Engine Saved Snapshot Switcher */}
+        {!isShowingLivePreview && activeRun && (
+          <div className="flex flex-wrap items-center justify-between gap-2">
+            <div role="group" aria-label="蒙特卡洛引擎切换" className="flex flex-wrap items-center gap-1.5">
+              {MC_ENGINE_GROUPS.map((g) => {
+                const count = runsByGroup[g.key].length
+                const active = activeGroup === g.key
+                return (
+                  <button
+                    key={g.key}
+                    type="button"
+                    disabled={count === 0}
+                    aria-pressed={active}
+                    onClick={() => {
+                      setSelectedGroup(g.key)
+                      setSelectedRunId(runsByGroup[g.key][0]?.id ?? null)
+                      setSyncedHoverStep(null)
+                      setSelectedPathIdx(null)
+                    }}
+                    className={cn(
+                      'inline-flex items-center gap-1.5 rounded-lg border px-3 py-1.5 text-xs transition-colors tabular-nums',
+                      active
+                        ? 'border-sky-400/55 bg-sky-500/16 font-medium text-info'
+                        : count === 0
+                          ? 'cursor-not-allowed border-dashed border-border text-muted/50'
+                          : 'border-border bg-elevated/80 text-secondary hover:border-border-strong hover:text-primary',
+                    )}
+                  >
+                    <span>{g.label}</span>
+                    <span className="font-mono text-xs opacity-80">{count === 0 ? '未运行' : count}</span>
+                  </button>
+                )
+              })}
             </div>
-          )}
-        </div>
+
+            {groupRuns.length > 1 && (
+              <div role="group" aria-label="模拟情景切换" className="flex flex-wrap items-center gap-1.5 text-xs">
+                {groupRuns.map((run) => (
+                  <button
+                    key={run.id}
+                    type="button"
+                    aria-pressed={run.id === activeRun.id}
+                    onClick={() => {
+                      setSelectedRunId(run.id)
+                      setSyncedHoverStep(null)
+                      setSelectedPathIdx(null)
+                    }}
+                    className={cn(
+                      'rounded-md border px-2.5 py-1 text-xs transition-colors',
+                      run.id === activeRun.id
+                        ? 'border-sky-400/50 bg-sky-500/15 font-medium text-info'
+                        : 'border-border bg-elevated text-secondary hover:text-primary',
+                    )}
+                  >
+                    {formatScenarioLabel(run.scenario_id)}
+                  </button>
+                ))}
+              </div>
+            )}
+          </div>
+        )}
       </div>
 
       {/* Multi-Engine Simultaneous Stress Comparison Bar */}
-      <MultiEngineStressStrip
-        runsByGroup={runsByGroup}
-        activeGroup={activeGroup}
-        maxTolerableDdPct={maxTolerableDdPct}
-        onSelectGroup={(g) => {
-          setSelectedGroup(g)
-          setSelectedRunId(runsByGroup[g][0]?.id ?? null)
-          setSyncedHoverStep(null)
-        }}
-      />
+      {!isShowingLivePreview && (
+        <MultiEngineStressStrip
+          runsByGroup={runsByGroup}
+          activeGroup={activeGroup}
+          maxTolerableDdPct={maxTolerableDdPct}
+          onSelectGroup={(g) => {
+            setSelectedGroup(g)
+            setSelectedRunId(runsByGroup[g][0]?.id ?? null)
+            setSyncedHoverStep(null)
+            setSelectedPathIdx(null)
+          }}
+        />
+      )}
 
-      {isJoint ? (
+      {isJoint && activeRun ? (
         <JointParamView run={activeRun} report={report} />
       ) : (
         <>
-          {/* Dual Side-by-Side Luminous Fans (Equity Left + Drawdown Right Simultaneously!) */}
+          {/* Dual Side-by-Side Luminous Fans (25 Clickable Real Paths + Trailing Realized Curve) */}
           <div className="grid grid-cols-1 gap-4 lg:grid-cols-2" data-testid="mc-dual-fans">
             <QuantileFanChart
-              key={`eq-${activeRun.id}`}
+              key={`eq-${resolvedRunKey}`}
               mode="equity"
-              equityPoints={report.equity_fan ?? []}
+              equityPoints={eqFanPoints}
               samplePaths={eqSpaghetti}
               samplePathSteps={samplePathSteps}
               samplePathTags={samplePathTags}
               es95Value={report.es_95_terminal_return_pct}
+              realizedCurve={realizedCurve}
               realizedSeries={dailySeries?.equity_b}
               backendHist={cagrBackendHist}
-              horizonSessions={activeRun.horizon_sessions}
+              histSource={cagrHistSource}
+              horizonSessions={resolvedHorizon}
               hoveredStepIdx={syncedHoverStep}
               onHoverStepIdxChange={setSyncedHoverStep}
+              selectedPathIdx={selectedPathIdx}
+              onSelectPathIdxChange={setSelectedPathIdx}
             />
             <QuantileFanChart
-              key={`dd-${activeRun.id}`}
+              key={`dd-${resolvedRunKey}`}
               mode="drawdown"
-              drawdownPoints={report.drawdown_fan ?? []}
+              drawdownPoints={ddFanPoints}
               samplePaths={ddSpaghetti}
               samplePathSteps={samplePathSteps}
               samplePathTags={samplePathTags}
               es95Value={report.es_95_max_drawdown_pct}
+              realizedCurve={realizedCurve}
               realizedSeries={dailySeries?.underwater_dd_b}
               backendHist={mddBackendHist}
-              horizonSessions={activeRun.horizon_sessions}
+              histSource={mddHistSource}
+              horizonSessions={resolvedHorizon}
               maxTolerableDdPct={maxTolerableDdPct}
               hoveredStepIdx={syncedHoverStep}
               onHoverStepIdxChange={setSyncedHoverStep}
+              selectedPathIdx={selectedPathIdx}
+              onSelectPathIdxChange={setSelectedPathIdx}
             />
           </div>
 
-          {/* 3 Terminal Distribution Histograms: CAGR / MaxDD w/ redline / TUW */}
+          {/* Click-to-Inspect Highlighted Path Readout */}
+          {selectedPathIdx != null && selectedPathStats && (
+            <div
+              role="status"
+              data-testid="mc-selected-path-inspector"
+              className="flex flex-wrap items-center justify-between gap-2 rounded-lg border border-accent-violet/45 bg-accent-violet/10 px-3.5 py-2 text-xs tabular-nums"
+            >
+              <div className="flex flex-wrap items-center gap-4">
+                <span className="font-semibold text-primary">
+                  已高亮 {formatPathTag(samplePathTags[selectedPathIdx], selectedPathIdx)}
+                </span>
+                <span className="font-mono text-secondary">
+                  期末净值 <strong className="text-primary">{fmtEquityMultiple(selectedPathStats.terminalMultiple)}</strong>
+                </span>
+                <span className="font-mono text-secondary">
+                  期末年化 CAGR{' '}
+                  <strong
+                    className={
+                      selectedPathStats.cagrPct != null && selectedPathStats.cagrPct >= 0 ? 'text-pos' : 'text-neg'
+                    }
+                  >
+                    {fmtFinitePct(selectedPathStats.cagrPct, 2, true)}
+                  </strong>
+                </span>
+                <span className="font-mono text-secondary">
+                  路径最大回撤 <strong className="text-neg">{fmtDrawdownMag(selectedPathStats.maxDdPct, 1)}</strong>
+                </span>
+              </div>
+              <button
+                type="button"
+                onClick={() => setSelectedPathIdx(null)}
+                className="inline-flex items-center gap-1 rounded border border-border-strong bg-canvas px-2 py-0.5 text-xs text-secondary hover:text-primary"
+              >
+                <X className="h-3 w-3" aria-hidden="true" />
+                <span>清除高亮</span>
+              </button>
+            </div>
+          )}
+
+          {/* 3 Terminal Distribution Histograms with Honest Provenance Labeling */}
           <div role="region" aria-label="蒙特卡洛三分布直方图" className="grid grid-cols-1 gap-3 md:grid-cols-3">
             <DistributionHistogramCard
               title="期末年化收益 (CAGR)"
               ariaLabel="期末年化收益分布直方图"
               kind="cagr"
               hist={cagrHist}
-              histSource={cagrBackendHist ? 'backend' : 'quantile-fallback'}
+              histSource={cagrHistSource}
               cornerKpi={`亏损概率 ${fmtProbPct(report.prob_loss, 1)}`}
               cornerTone={isFiniteNum(report.prob_loss) && report.prob_loss > 0.25 ? 'warn' : 'neutral'}
               pins={[
@@ -776,7 +1114,7 @@ export function MonteCarloPanel({
               ariaLabel="最大回撤分布直方图"
               kind="mdd"
               hist={mddHist}
-              histSource={mddBackendHist ? 'backend' : 'quantile-fallback'}
+              histSource={mddHistSource}
               cornerKpi={`ES95 ${fmtDrawdownMag(report.es_95_max_drawdown_pct, 1)}`}
               cornerTone={redlineBreached ? 'neg' : 'warn'}
               pins={[
@@ -791,7 +1129,7 @@ export function MonteCarloPanel({
               ariaLabel="水下回撤时长分布直方图"
               kind="tuw"
               hist={tuwHist}
-              histSource={tuwBackendHist ? 'backend' : 'quantile-fallback'}
+              histSource={tuwHistSource}
               cornerKpi={`超1年 ${fmtProbPct(report.prob_tuw_exceeds_1y, 1)}`}
               cornerTone={isFiniteNum(report.prob_tuw_exceeds_1y) && report.prob_tuw_exceeds_1y > 0.35 ? 'warn' : 'neutral'}
               pins={[
@@ -806,8 +1144,8 @@ export function MonteCarloPanel({
           <div role="region" aria-label="尾部风险与生存概率指标" className="grid grid-cols-2 gap-3 lg:grid-cols-4">
             <KpiMetric
               className={cn(
-                'rounded-xl border p-3.5',
-                redlineBreached ? 'border-rose-500/40 bg-rose-500/10' : 'border-border bg-elevated/80',
+                'rounded-lg border p-3.5',
+                redlineBreached ? 'border-rose-500/40 bg-rose-500/10' : 'border-border bg-canvas/70',
               )}
               label="P95 回撤"
               value={fmtDrawdownMag(mdd?.p95, 1)}
@@ -815,14 +1153,14 @@ export function MonteCarloPanel({
               meta={`P50 ${fmtDrawdownMag(mdd?.p50, 1)} · P99 ${fmtDrawdownMag(mdd?.p99, 1)}`}
             />
             <KpiMetric
-              className="rounded-xl border border-border bg-elevated/80 p-3.5"
+              className="rounded-lg border border-border bg-canvas/70 p-3.5"
               label="ES95 尾部回撤"
               value={fmtDrawdownMag(report.es_95_max_drawdown_pct, 1)}
               valueClassName="text-heading font-mono text-neg"
               meta={`尾部收益 ${fmtFinitePct(report.es_95_terminal_return_pct, 1, true)} · 回撤>20% ${fmtProbPct(readDdProb(report.prob_dd_exceeds, '20'), 1)}`}
             />
             <KpiMetric
-              className="rounded-xl border border-border bg-elevated/80 p-3.5"
+              className="rounded-lg border border-border bg-canvas/70 p-3.5"
               label="亏损概率"
               value={fmtProbPct(report.prob_loss, 1)}
               valueClassName="text-heading font-mono"
@@ -830,8 +1168,8 @@ export function MonteCarloPanel({
             />
             <KpiMetric
               className={cn(
-                'rounded-xl border p-3.5',
-                isLucky ? 'border-amber-500/35 bg-amber-500/10' : 'border-border bg-elevated/80',
+                'rounded-lg border p-3.5',
+                isLucky ? 'border-amber-500/35 bg-amber-500/10' : 'border-border bg-canvas/70',
               )}
               label="P95 水下天数"
               value={fmtSessions(tuw?.p95)}
@@ -881,18 +1219,27 @@ export function MonteCarloPanel({
       <Disclosure
         ariaLabel="模拟溯源与假设说明"
         label="技术审计详情"
-        summary={`${engineMeta.label} · ${formatScenarioLabel(activeRun.scenario_id)} · 快照 #${activeRun.id}`}
+        summary={
+          isShowingLivePreview
+            ? `${engineMeta.label} · 实时试跑 seed #${livePreviewData.seed}`
+            : `${engineMeta.label} · ${formatScenarioLabel(activeRun!.scenario_id)} · 快照 #${activeRun!.id}`
+        }
       >
         <div className="flex flex-col gap-1.5 p-3.5 text-xs text-secondary">
           <div className="flex flex-wrap items-center gap-x-4 gap-y-1 font-mono tabular-nums">
-            <span>引擎标识：{activeRun.engine}</span>
-            <span>情景编号：{activeRun.scenario_id}</span>
+            <span>引擎标识：{resolvedEngine}</span>
+            <span>情景编号：{resolvedScenarioId}</span>
+            <span>分布口径：{cagrHistSource}</span>
             <span>版本：{report.mc_version || '—'}</span>
-            <span>确定性种子：{report.mc_seed ? report.mc_seed.slice(0, 16) : '—'}</span>
+            <span>确定性种子：{(isShowingLivePreview ? livePreviewData.mc_seed : report.mc_seed || '').slice(0, 16) || '—'}</span>
             <span>样本口径：{splitMeta.label}</span>
             {isFiniteNum(report.mean_block_length) && <span>平均块长：{report.mean_block_length}日</span>}
           </div>
-          {report.assumptions_note && <p className="text-muted">{report.assumptions_note}</p>}
+          {(isShowingLivePreview ? livePreviewData.assumptions_note : report.assumptions_note) && (
+            <p className="text-muted">
+              {isShowingLivePreview ? livePreviewData.assumptions_note : report.assumptions_note}
+            </p>
+          )}
         </div>
       </Disclosure>
     </section>
@@ -908,25 +1255,25 @@ function JointParamView({ run, report }: { run: SimulationRunItem; report: Simul
     <div role="region" aria-label="联合参数扰动稳健性摘要" className="flex flex-col gap-3">
       <div className="grid grid-cols-2 gap-3 lg:grid-cols-4">
         <KpiMetric
-          className="rounded-xl border border-border bg-elevated/80 p-3.5"
+          className="rounded-lg border border-border bg-canvas/70 p-3.5"
           label="基准 / 最差邻域"
           value={`${fmtFiniteFixed(report.base_stat, 3, true)} / ${fmtFiniteFixed(report.worst_neighbor_stat, 3, true)}`}
           valueClassName="text-heading font-mono"
         />
         <KpiMetric
-          className="rounded-xl border border-border bg-elevated/80 p-3.5"
+          className="rounded-lg border border-border bg-canvas/70 p-3.5"
           label="留存率 (P50 / P10 / 最低)"
           value={`${fmtRet(report.param_retention_p50)} / ${fmtRet(report.param_retention_p10)} / ${fmtRet(report.param_retention_min)}`}
           valueClassName="text-heading font-mono"
         />
         <KpiMetric
-          className="rounded-xl border border-border bg-elevated/80 p-3.5"
+          className="rounded-lg border border-border bg-canvas/70 p-3.5"
           label="正向概率 · 达半概率"
           value={`${fmtProbPct(report.prob_positive_under_joint_perturbation, 1)} · ${fmtProbPct(report.prob_above_half_base, 1)}`}
           valueClassName="text-heading font-mono"
         />
         <KpiMetric
-          className="rounded-xl border border-border bg-elevated/80 p-3.5"
+          className="rounded-lg border border-border bg-canvas/70 p-3.5"
           label="联合抽样有效数"
           value={`${report.n_valid_draws ?? run.n_paths}/${report.n_draws ?? run.n_paths} 有效`}
           valueClassName="text-heading font-mono"
@@ -968,7 +1315,7 @@ export function StrategySignalCard({ strategyId, strategyKey, version }: { strat
   const cashWeight = sig && sig.complete ? Math.max(0, 1 - sig.legs.reduce((acc, l) => acc + Math.max(0, l.weight), 0)) : 0
 
   return (
-    <section aria-label="实时只读信号契约预览" className="tb-glass flex flex-col gap-3.5 rounded-xl p-5 text-xs">
+    <section aria-label="实时只读信号契约预览" className="tb-plate flex flex-col gap-3.5 p-5 text-xs">
       <div className="flex flex-wrap items-center justify-between gap-2 border-b border-border pb-2.5">
         <div className="flex flex-wrap items-center gap-2">
           <Radio className="h-4 w-4 text-info" aria-hidden="true" />
@@ -1046,8 +1393,8 @@ export function StrategySignalCard({ strategyId, strategyKey, version }: { strat
             </div>
           )}
 
-          <div className="grid gap-4 rounded-xl border border-border bg-elevated/70 p-4 md:grid-cols-[196px_minmax(0,1fr)]">
-            <div className="flex items-center justify-center rounded-lg border border-border bg-canvas/90 p-2">
+          <div className="grid gap-4 rounded-lg border border-border bg-canvas/70 p-4 md:grid-cols-[196px_minmax(0,1fr)]">
+            <div className="flex items-center justify-center rounded-lg border border-border bg-surface p-2">
               <ExposureArcGauge
                 exposure={sig.sleeve_exposure}
                 prevExposure={sig.prev_sleeve_exposure}
