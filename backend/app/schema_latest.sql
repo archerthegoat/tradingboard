@@ -1,6 +1,6 @@
--- Canonical squashed TradingBoard SQLite schema at user_version = 27.
+-- Canonical squashed TradingBoard SQLite schema at user_version = 28.
 -- Used exclusively for fresh/empty DB initialization (zero migration replay).
--- Existing v0..v26 databases continue to upgrade step-by-step via db.MIGRATIONS.
+-- Existing v0..v27 databases continue to upgrade step-by-step via db.MIGRATIONS.
 
 BEGIN;
 
@@ -181,11 +181,13 @@ CREATE TABLE edgar_submissions (
         facts_synced_at TEXT
     );
 
-CREATE TABLE valuation_dossiers (
+CREATE TABLE "valuation_dossiers" (
         id INTEGER PRIMARY KEY,
         symbol TEXT NOT NULL,
         version INTEGER NOT NULL,
-        status TEXT NOT NULL CHECK (status IN ('active', 'superseded', 'archived')),
+        status TEXT NOT NULL CHECK (
+            status IN ('pending_review', 'active', 'superseded', 'archived', 'rejected')
+        ),
         schema_version TEXT NOT NULL,
         content_json TEXT NOT NULL,
         content_sha256 TEXT NOT NULL,
@@ -194,6 +196,15 @@ CREATE TABLE valuation_dossiers (
         published_at TEXT NOT NULL,
         price_at_publish REAL,
         price_as_of_at_publish TEXT,
+        delta_summary_json TEXT CHECK (
+            delta_summary_json IS NULL OR json_valid(delta_summary_json)
+        ),
+        critic_json TEXT CHECK (
+            critic_json IS NULL OR json_valid(critic_json)
+        ),
+        trigger_reason TEXT,
+        reviewed_at TEXT,
+        review_note TEXT,
         UNIQUE (symbol, version)
     );
 
@@ -674,12 +685,13 @@ CREATE TABLE screen_snapshots (
         updated_at TEXT NOT NULL
     );
 
-CREATE TABLE watchlist_triggers (
+CREATE TABLE "watchlist_triggers" (
         id INTEGER PRIMARY KEY AUTOINCREMENT,
         symbol TEXT NOT NULL,
         metric TEXT NOT NULL CHECK (
             metric IN (
-                'price', 'pe_pct_5y', 'ev_sales', 'pb_now', 'eps_rev_90d', 'days_to_earnings'
+                'price', 'pe_pct_5y', 'ev_sales', 'pb_now', 'eps_rev_90d',
+                'days_to_earnings', 'ma200_pct', 'dd_52w_pct', 'ret_1d_pct'
             )
         ),
         op TEXT NOT NULL CHECK (op IN ('lt', 'le', 'gt', 'ge')),
@@ -687,6 +699,30 @@ CREATE TABLE watchlist_triggers (
         note TEXT NOT NULL DEFAULT '',
         active INTEGER NOT NULL DEFAULT 1,
         created_at TEXT NOT NULL,
+        updated_at TEXT NOT NULL
+    );
+
+CREATE TABLE pinned_portfolio_presets (
+        preset_key TEXT PRIMARY KEY,
+        strategy_ids_json TEXT NOT NULL CHECK (json_valid(strategy_ids_json)),
+        weighting TEXT NOT NULL CHECK (weighting IN ('equal_weight', 'inverse_vol', 'erc')),
+        rebalance TEXT NOT NULL CHECK (rebalance IN ('monthly', 'weekly')),
+        cov_window INTEGER NOT NULL DEFAULT 126 CHECK (cov_window BETWEEN 60 AND 504),
+        actor TEXT NOT NULL DEFAULT 'agent',
+        updated_at TEXT NOT NULL
+    );
+
+CREATE TABLE sector_playbooks (
+        sector_key TEXT PRIMARY KEY,
+        title TEXT NOT NULL,
+        primary_multiple TEXT NOT NULL,
+        secondary_drivers_json TEXT NOT NULL CHECK (json_valid(secondary_drivers_json)),
+        peer_symbols_json TEXT NOT NULL CHECK (json_valid(peer_symbols_json)),
+        thesis_md TEXT NOT NULL,
+        three_proofs_json TEXT NOT NULL CHECK (json_valid(three_proofs_json)),
+        status TEXT NOT NULL CHECK (status IN ('pending_review', 'active', 'archived')),
+        version INTEGER NOT NULL DEFAULT 1,
+        actor TEXT NOT NULL DEFAULT 'agent',
         updated_at TEXT NOT NULL
     );
 
@@ -720,6 +756,9 @@ CREATE INDEX idx_valuation_dossiers_symbol_status
 
 CREATE UNIQUE INDEX idx_valuation_dossiers_one_active
         ON valuation_dossiers (symbol) WHERE status = 'active';
+
+CREATE INDEX idx_valuation_dossiers_status_published
+        ON valuation_dossiers (status, published_at DESC);
 
 CREATE INDEX idx_event_trials_spec_hash
         ON event_trials (spec_hash);
@@ -795,6 +834,9 @@ CREATE INDEX idx_news_briefs_symbol_published_at
 
 CREATE INDEX idx_news_briefs_scope_importance_published_at
         ON news_briefs (scope, importance, published_at DESC);
+
+CREATE INDEX idx_sector_playbooks_status_updated
+        ON sector_playbooks (status, updated_at DESC);
 
 CREATE TRIGGER trg_event_trials_no_update
     BEFORE UPDATE ON event_trials
@@ -1011,5 +1053,5 @@ CREATE TRIGGER trg_series_points_news_no_delete
 
 INSERT OR IGNORE INTO meta (key, value) VALUES ('generation', '1');
 
-PRAGMA user_version = 27;
+PRAGMA user_version = 28;
 COMMIT;

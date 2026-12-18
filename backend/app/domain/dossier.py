@@ -46,6 +46,7 @@ GroundingViolationCode = Literal[
 ]
 
 DossierStatus = Literal["active", "superseded", "archived"]
+DossierWorkflowStatus = Literal["pending_review", "active", "superseded", "archived", "rejected"]
 FreshnessState = Literal["fresh", "review_due", "stale"]
 TriggerEffect = Literal["rerate_up", "rerate_down", "invalidate"]
 TriggerState = Literal["fired", "armed", "unknown", "review_due", "manual"]
@@ -526,6 +527,80 @@ def _lint_text(value: str, field: str, *, strict_action_words: bool = False) -> 
                 pass
     else:
         pass
+
+
+def lint_research_text(
+    value: str,
+    field: str,
+    *,
+    max_len: int | None = None,
+    allow_empty: bool = False,
+    strict_action_words: bool = False,
+) -> str:
+    """Validate and privacy-lint freeform research/review/playbook text (pure, zero I/O)."""
+    cleaned = value.replace("\x00", "").strip()
+    if not allow_empty and not cleaned:
+        raise ValueError(f"{field} 不能为空")
+    else:
+        pass
+    if max_len is not None and len(cleaned) > max_len:
+        raise ValueError(f"{field} 长度超过上限 {max_len} 字")
+    else:
+        pass
+    if cleaned:
+        _lint_text(cleaned, field, strict_action_words=strict_action_words)
+    else:
+        pass
+    return cleaned
+
+
+def lint_research_json_value(value: Any, field: str, *, max_depth: int = 8) -> None:
+    """Recursively validate JSON-like research metadata (no NaN/Inf, no paths/position words)."""
+    if max_depth < 0:
+        raise ValueError(f"{field} 嵌套层级过深")
+    else:
+        pass
+    if value is None or isinstance(value, bool):
+        return
+    elif isinstance(value, (int, float)):
+        if not math.isfinite(float(value)):
+            raise ValueError(f"{field} 包含非有限数值")
+        else:
+            return
+    elif isinstance(value, str):
+        cleaned = value.replace("\x00", "")
+        if cleaned.strip():
+            _lint_text(cleaned, field)
+        else:
+            pass
+        return
+    elif isinstance(value, Mapping):
+        for k, v_item in value.items():
+            if not isinstance(k, str):
+                raise ValueError(f"{field} 的键必须为字符串")
+            else:
+                pass
+            _lint_text(k, f"{field}.{k}")
+            lint_research_json_value(v_item, f"{field}.{k}", max_depth=max_depth - 1)
+        return
+    elif isinstance(value, (list, tuple)):
+        for idx, elem in enumerate(value):
+            lint_research_json_value(elem, f"{field}[{idx}]", max_depth=max_depth - 1)
+        return
+    else:
+        raise ValueError(f"{field} 包含不支持的类型：{type(value).__name__}")
+
+
+def compute_target_delta_pct(candidate: float | None, baseline: float | None) -> float | None:
+    """Return percentage change from `baseline` to `candidate` (rounded to 2dp), or None."""
+    if candidate is None or baseline is None:
+        return None
+    else:
+        pass
+    if not (math.isfinite(candidate) and math.isfinite(baseline)) or baseline <= 0.0:
+        return None
+    else:
+        return round((candidate / baseline - 1.0) * 100.0, 2)
 
 
 def _validate_https_url(url: str | None, field: str) -> str | None:
