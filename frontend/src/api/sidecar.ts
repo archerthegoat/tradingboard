@@ -16,6 +16,49 @@ export type SidecarHealthResponse = {
   active_jobs?: number
 }
 
+export type SidecarPortfolioPosition = {
+  symbol: string
+  name?: string | null
+  weight_pct: number
+  asset_class?: string | null
+  sector?: string | null
+  pnl_1d_pct?: number | null
+  ret_1d_pct?: number | null
+  notes?: string | null
+}
+
+export type SidecarPortfolioSummary = {
+  active: boolean
+  as_of?: string | null
+  updated_at?: string | null
+  cash_pct?: number | null
+  invested_pct?: number | null
+  position_count?: number
+  positions: SidecarPortfolioPosition[]
+  sector_weights?: Record<string, number>
+  asset_class_weights?: Record<string, number>
+  top_concentration_pct?: number | null
+  summary_note?: string | null
+  tb_data_hash?: string | null
+  citation?: string | null
+}
+
+export type SidecarMorningBriefStructured = {
+  headline?: string | null
+  regime_verdict?: string | null
+  posture?: string | null
+  key_risks?: string[]
+  action_items?: string[]
+  watchlist_highlights?: Array<{
+    symbol: string
+    note: string
+    tone?: string | null
+  }>
+  portfolio_notes?: string[]
+  invalidations?: string[]
+  [key: string]: unknown
+}
+
 export type SidecarMorningBriefResponse = {
   cached: boolean
   generation: number | null
@@ -25,6 +68,7 @@ export type SidecarMorningBriefResponse = {
   model: string
   generated_at: string
   brief_md: string
+  structured?: SidecarMorningBriefStructured | null
   holdings_overlay_active: boolean
   oos_accessed: boolean
 }
@@ -373,6 +417,17 @@ export async function fetchSidecarMorningBrief(
   const base = await resolveSidecarBase(signal)
   const path = refresh ? '/ai/morning-brief?refresh=1' : '/ai/morning-brief'
   return requestSidecarJson<SidecarMorningBriefResponse>(base, path, { method: 'GET', signal })
+}
+
+/** Fetches sanitized percentage-only portfolio summary via `GET /ai/portfolio/summary` (strict GET). */
+export async function fetchSidecarPortfolioSummary(
+  signal?: AbortSignal,
+): Promise<SidecarPortfolioSummary> {
+  const base = await resolveSidecarBase(signal)
+  return requestSidecarJson<SidecarPortfolioSummary>(base, '/ai/portfolio/summary', {
+    method: 'GET',
+    signal,
+  })
 }
 
 function tryParseJson(raw: string): Record<string, unknown> | null {
@@ -749,6 +804,8 @@ const SCOPE_TO_QUERY_KEYS: Record<string, readonly (readonly string[])[]> = {
   generation: [['status'], ['status-stale']],
   morning_brief: [['ai-morning-brief']],
   ai_brief: [['ai-morning-brief']],
+  portfolio_summary: [['ai-portfolio-summary']],
+  portfolio: [['ai-portfolio-summary'], ['radar-screen']],
 }
 
 /**

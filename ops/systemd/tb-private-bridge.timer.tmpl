@@ -1,0 +1,15 @@
+# Template: render placeholders __PREMARKET_CALENDAR__ (e.g. Mon..Fri 12:15:00 UTC) and
+# __POSTCLOSE_CALENDAR__ (e.g. Mon..Fri 21:30:00 UTC) before installing into
+# /etc/systemd/system/tb-private-bridge.timer.
+[Unit]
+Description=Run TradingBoard Opt-In Private Sync Bridge on Weekday Pre-Market & Post-Close Schedules
+
+[Timer]
+OnCalendar=__PREMARKET_CALENDAR__
+OnCalendar=__POSTCLOSE_CALENDAR__
+RandomizedDelaySec=60
+Persistent=true
+Unit=tb-private-bridge.service
+
+[Install]
+WantedBy=timers.target

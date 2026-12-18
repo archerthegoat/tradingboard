@@ -1,6 +1,6 @@
 import { type QueryClient, useQuery, useQueryClient } from '@tanstack/react-query'
-import { Search, Sparkles } from 'lucide-react'
-import { lazy, Suspense, useEffect, useState } from 'react'
+import { Search, X } from 'lucide-react'
+import { lazy, Suspense, useCallback, useEffect, useRef, useState } from 'react'
 import { Navigate, NavLink, Route, Routes, useLocation, useNavigate } from 'react-router'
 import {
   breadthQuery,
@@ -16,9 +16,9 @@ import { fetchSidecarHealth } from '@/api/sidecar'
 import { AiWorkspaceProvider, useAiWorkspace } from '@/components/AiWorkspaceContext'
 import { FreshnessIndicator } from '@/components/FreshnessIndicator'
 import { PageSkeleton } from '@/components/Primitives'
-import { QuickFactProvider } from '@/components/QuickFactContext'
+import { QuickFactProvider, useQuickFact } from '@/components/QuickFactContext'
 import { HotkeysProvider } from '@/lib/hotkeys'
-import { isTypingTarget, useHotkeys, useHotkeysContext } from '@/lib/hotkeysStore'
+import { ESC_PRIORITY, isTypingTarget, useEscHandler, useHotkeys, useHotkeysContext } from '@/lib/hotkeysStore'
 import { cn } from '@/lib/utils'
 import { ValuationPage } from '@/pages/valuation/ValuationPage'
 
@@ -27,6 +27,7 @@ const loadRadarPage = () => import('@/pages/radar/RadarPage')
 const loadQuantPage = () => import('@/pages/quant/QuantPage')
 const loadCommandPalette = () => import('@/components/CommandPalette')
 const loadAiSynthesisDrawer = () => import('@/components/AiSynthesisDrawer')
+const loadQuickFactDrawer = () => import('@/components/QuickFactDrawer')
 
 const MarketPage = lazy(() => loadMarketPage().then((m) => ({ default: m.MarketPage })))
 const RadarPage = lazy(() => loadRadarPage().then((m) => ({ default: m.RadarPage })))
@@ -34,6 +35,7 @@ const QuantPage = lazy(() => loadQuantPage().then((m) => ({ default: m.QuantPage
 const CommandPalette = lazy(() => loadCommandPalette().then((m) => ({ default: m.CommandPalette })))
 const ShortcutSheet = lazy(() => loadCommandPalette().then((m) => ({ default: m.ShortcutSheet })))
 const AiSynthesisDrawer = lazy(() => loadAiSynthesisDrawer().then((m) => ({ default: m.AiSynthesisDrawer })))
+const QuickFactDrawer = lazy(() => loadQuickFactDrawer().then((m) => ({ default: m.QuickFactDrawer })))
 
 const IDLE_BOOTSTRAP_TIMEOUT_MS = 1200
 
@@ -63,9 +65,16 @@ type WorkbenchNavItem = {
 
 const WORKBENCHES: readonly WorkbenchNavItem[] = [
   {
-    to: '/market',
-    label: '市场',
+    to: '/radar',
+    label: '今日决策',
     hotkey: '1',
+    preloadChunk: () => void loadRadarPage().catch(() => undefined),
+    prefetch: (qc) => void qc.prefetchQuery(radarScreenQuery),
+  },
+  {
+    to: '/market',
+    label: '市场归因',
+    hotkey: '2',
     preloadChunk: () => void loadMarketPage().catch(() => undefined),
     prefetch: (qc) => {
       void qc.prefetchQuery(marketQuery)
@@ -73,13 +82,6 @@ const WORKBENCHES: readonly WorkbenchNavItem[] = [
       void qc.prefetchQuery(sectorsQuery)
       void qc.prefetchQuery(volatilityQuery)
     },
-  },
-  {
-    to: '/radar',
-    label: '实战雷达',
-    hotkey: '2',
-    preloadChunk: () => void loadRadarPage().catch(() => undefined),
-    prefetch: (qc) => void qc.prefetchQuery(radarScreenQuery),
   },
   {
     to: '/quant',
@@ -150,11 +152,11 @@ type SidecarDotState = 'online' | 'degraded' | 'offline' | 'idle'
 
 const SIDECAR_DOT_STYLE: Record<SidecarDotState, { cls: string; title: string }> = {
   online: {
-    cls: 'bg-emerald-400 shadow-[0_0_8px_rgba(52,211,153,0.9)]',
+    cls: 'bg-emerald-400',
     title: 'DeepSeek Copilot 在线',
   },
   degraded: {
-    cls: 'bg-amber-400 shadow-[0_0_8px_rgba(251,191,36,0.75)]',
+    cls: 'bg-amber-400',
     title: 'Sidecar 已连通（待配置 Key 或降级）',
   },
   offline: {
@@ -162,19 +164,50 @@ const SIDECAR_DOT_STYLE: Record<SidecarDotState, { cls: string; title: string }>
     title: 'Sidecar 当前离线（核心数据不受影响）',
   },
   idle: {
-    cls: 'bg-accent-violet/80',
+    cls: 'bg-slate-400',
     title: 'DeepSeek AI Copilot (⌘I)',
   },
 }
+
+const RIGHT_RAIL_ESC_PRIORITY = ESC_PRIORITY.POPOVER + 5
 
 function AppShell({ enableIdleBootstrap }: { enableIdleBootstrap: boolean }) {
   useGenerationSync()
   const queryClient = useQueryClient()
   const navigate = useNavigate()
   const hotkeysCtx = useHotkeysContext()
-  const { drawerOpen: aiOpen, setDrawerOpen: setAiOpen } = useAiWorkspace()
+  const { drawerOpen: aiOpen, setDrawerOpen: setAiOpen, openCopilot, pendingPrompt } = useAiWorkspace()
+  const { symbol: quickFactSymbol, openQuickFact, closeQuickFact } = useQuickFact()
+  const [railTab, setRailTab] = useState<'copilot' | 'inspector'>('copilot')
   const [paletteOpen, setPaletteOpen] = useState(false)
   const [shortcutsOpen, setShortcutsOpen] = useState(false)
+
+  const railOpen = aiOpen || quickFactSymbol != null
+  const prevAiOpenRef = useRef(aiOpen)
+  const prevSymbolRef = useRef(quickFactSymbol)
+
+  useEffect(() => {
+    const prevSymbol = prevSymbolRef.current
+    const prevAiOpen = prevAiOpenRef.current
+    prevSymbolRef.current = quickFactSymbol
+    prevAiOpenRef.current = aiOpen
+
+    if (quickFactSymbol && quickFactSymbol !== prevSymbol) {
+      setRailTab('inspector')
+    } else if ((aiOpen && !prevAiOpen) || pendingPrompt) {
+      setRailTab('copilot')
+    }
+  }, [aiOpen, pendingPrompt, quickFactSymbol])
+
+  const effectiveTab: 'copilot' | 'inspector' =
+    railTab === 'inspector' ? 'inspector' : aiOpen ? 'copilot' : 'inspector'
+
+  const closeRightRail = useCallback(() => {
+    setAiOpen(false)
+    closeQuickFact()
+  }, [closeQuickFact, setAiOpen])
+
+  useEscHandler(RIGHT_RAIL_ESC_PRIORITY, railOpen, closeRightRail)
 
   const sidecarHealthQuery = useQuery({
     queryKey: ['ai-health'],
@@ -215,7 +248,6 @@ function AppShell({ enableIdleBootstrap }: { enableIdleBootstrap: boolean }) {
     if ((e.metaKey || e.ctrlKey) && e.key.toLowerCase() === 'k') {
       e.preventDefault()
       setShortcutsOpen(false)
-      setAiOpen(false)
       setPaletteOpen((v) => !v)
       return true
     }
@@ -224,14 +256,19 @@ function AppShell({ enableIdleBootstrap }: { enableIdleBootstrap: boolean }) {
       e.preventDefault()
       setShortcutsOpen(false)
       setPaletteOpen(false)
-      setAiOpen((v) => !v)
+      if (railOpen && effectiveTab === 'copilot') {
+        closeRightRail()
+      } else {
+        setAiOpen(true)
+        setRailTab('copilot')
+      }
       return true
     }
 
     if (e.metaKey || e.ctrlKey || e.altKey) return
     if (isTypingTarget(e.target)) return
 
-    if (e.key === '?' && !paletteOpen && !aiOpen) {
+    if (e.key === '?' && !paletteOpen && !railOpen) {
       e.preventDefault()
       setShortcutsOpen((v) => !v)
       return true
@@ -256,19 +293,16 @@ function AppShell({ enableIdleBootstrap }: { enableIdleBootstrap: boolean }) {
   const dotMeta = SIDECAR_DOT_STYLE[sidecarDotState]
 
   return (
-    <div className="flex h-screen flex-col bg-canvas tb-warroom-bg text-primary">
-      <header className="flex h-12 shrink-0 items-center justify-between gap-4 border-b border-border bg-surface/90 px-4 backdrop-blur-md shadow-[inset_0_-1px_0_rgba(255,255,255,0.035)]">
+    <div className="flex h-screen flex-col bg-canvas text-primary">
+      <header className="flex h-12 shrink-0 items-center justify-between gap-4 border-b border-border bg-surface px-4">
         <div className="flex shrink-0 items-center gap-4">
           <div className="flex shrink-0 items-center gap-2">
-            <span
-              aria-hidden="true"
-              className="h-2 w-2 rounded-full bg-info shadow-[0_0_10px_rgba(56,189,248,0.8)]"
-            />
+            <span aria-hidden="true" className="h-2 w-2 rounded-full bg-info" />
             <span className="text-base font-semibold tracking-tight text-primary">tradingboard</span>
           </div>
           <nav
             aria-label="主导航"
-            className="inline-flex h-8 shrink-0 items-center gap-1 rounded-md border border-border bg-canvas/85 p-0.5"
+            className="inline-flex h-8 shrink-0 items-center gap-1 rounded-md border border-border bg-canvas p-0.5"
           >
             {WORKBENCHES.map((item) => (
               <NavLink
@@ -300,19 +334,24 @@ function AppShell({ enableIdleBootstrap }: { enableIdleBootstrap: boolean }) {
             onClick={() => {
               setPaletteOpen(false)
               setShortcutsOpen(false)
-              setAiOpen((v) => !v)
+              if (railOpen && effectiveTab === 'copilot') {
+                closeRightRail()
+              } else {
+                setAiOpen(true)
+                setRailTab('copilot')
+              }
             }}
             onMouseEnter={() => void loadAiSynthesisDrawer().catch(() => undefined)}
             aria-label="打开 AI Copilot"
-            aria-expanded={aiOpen}
+            aria-expanded={railOpen && effectiveTab === 'copilot'}
             aria-keyshortcuts="Meta+I Control+I"
             title={`${dotMeta.title} (⌘I)`}
             data-sidecar-health={sidecarDotState}
             className={cn(
-              'inline-flex h-8 shrink-0 items-center gap-1.5 rounded-md border px-3 text-xs font-medium transition-colors',
-              aiOpen
-                ? 'border-accent-violet/70 bg-accent-violet/22 text-primary shadow-[0_0_20px_rgba(154,107,255,0.34)]'
-                : 'border-accent-violet/45 bg-accent-violet/12 text-primary shadow-[0_0_16px_rgba(154,107,255,0.22)] hover:border-accent-violet/70 hover:bg-accent-violet/20',
+              'inline-flex h-8 shrink-0 items-center gap-1.5 rounded-md border px-2.5 text-xs font-medium transition-colors',
+              railOpen && effectiveTab === 'copilot'
+                ? 'border-border-strong bg-hover text-primary'
+                : 'border-border bg-canvas text-secondary hover:border-border-strong hover:bg-hover hover:text-primary',
             )}
           >
             <span
@@ -321,68 +360,166 @@ function AppShell({ enableIdleBootstrap }: { enableIdleBootstrap: boolean }) {
               aria-hidden="true"
               className={cn('h-2 w-2 shrink-0 rounded-full transition-colors', dotMeta.cls)}
             />
-            <Sparkles className="h-3.5 w-3.5 text-accent-violet" aria-hidden="true" />
             <span>AI Copilot</span>
-            <kbd className="hidden font-mono text-xs text-secondary sm:inline">⌘I</kbd>
+            <kbd className="hidden font-mono text-xs text-muted sm:inline">⌘I</kbd>
           </button>
           <button
             type="button"
             onClick={() => setPaletteOpen(true)}
             aria-label="打开命令面板"
-            title="打开命令面板 (⌘K)"
-            className="inline-flex h-8 shrink-0 items-center gap-2 rounded-md border border-border-strong bg-canvas px-3 text-xs text-secondary transition-colors hover:bg-hover hover:text-primary"
+            title="搜索标的 / 跳转 (⌘K)"
+            className="inline-flex h-8 w-8 shrink-0 items-center justify-center rounded-md border border-border bg-canvas text-secondary transition-colors hover:border-border-strong hover:bg-hover hover:text-primary"
           >
-            <Search className="h-3.5 w-3.5 text-muted" aria-hidden="true" />
-            <span className="hidden sm:inline">搜索标的 / 跳转</span>
-            <kbd className="font-mono text-xs text-muted">⌘K</kbd>
+            <Search className="h-3.5 w-3.5" aria-hidden="true" />
           </button>
           <button
             type="button"
             onClick={() => setShortcutsOpen((v) => !v)}
             aria-label="快捷键速查表"
             title="快捷键速查表 (?)"
-            className="inline-flex h-8 w-8 shrink-0 items-center justify-center rounded-md border border-border-strong bg-canvas font-mono text-xs text-secondary transition-colors hover:bg-hover hover:text-primary"
+            className="inline-flex h-8 w-8 shrink-0 items-center justify-center rounded-md border border-border bg-canvas font-mono text-xs text-secondary transition-colors hover:border-border-strong hover:bg-hover hover:text-primary"
           >
             ?
           </button>
         </div>
       </header>
-      <Routes>
-        <Route path="/" element={<Navigate to="/market" replace />} />
-        <Route
-          path="/market"
-          element={
-            <Suspense fallback={<PageSkeleton variant="overview" />}>
-              <MarketPage />
-            </Suspense>
-          }
-        />
-        <Route path="/overview" element={<LegacyRedirect toBase="/market" />} />
-        <Route path="/breadth" element={<LegacyRedirect toBase="/market" defaultTab="breadth" />} />
-        <Route path="/volatility" element={<LegacyRedirect toBase="/market" defaultTab="volatility" />} />
-        <Route path="/sectors" element={<LegacyRedirect toBase="/market" defaultTab="sectors" />} />
-        <Route path="/screener" element={<Navigate to="/market" replace />} />
-        <Route path="/momentum" element={<Navigate to="/market" replace />} />
-        <Route path="/valuation" element={<ValuationPage />} />
-        <Route
-          path="/radar"
-          element={
-            <Suspense fallback={<PageSkeleton />}>
-              <RadarPage />
-            </Suspense>
-          }
-        />
-        <Route
-          path="/quant"
-          element={
-            <Suspense fallback={<PageSkeleton />}>
-              <QuantPage />
-            </Suspense>
-          }
-        />
-        <Route path="/events" element={<EventsLegacyRedirect />} />
-        <Route path="*" element={<Navigate to="/market" replace />} />
-      </Routes>
+      <div className="flex min-h-0 flex-1 overflow-hidden">
+        <div className="flex min-h-0 min-w-0 flex-1 flex-col overflow-hidden">
+          <Routes>
+            <Route path="/" element={<Navigate to="/radar" replace />} />
+            <Route
+              path="/radar"
+              element={
+                <Suspense fallback={<PageSkeleton />}>
+                  <RadarPage />
+                </Suspense>
+              }
+            />
+            <Route
+              path="/market"
+              element={
+                <Suspense fallback={<PageSkeleton variant="overview" />}>
+                  <MarketPage />
+                </Suspense>
+              }
+            />
+            <Route path="/overview" element={<LegacyRedirect toBase="/market" />} />
+            <Route path="/breadth" element={<LegacyRedirect toBase="/market" defaultTab="breadth" />} />
+            <Route path="/volatility" element={<LegacyRedirect toBase="/market" defaultTab="volatility" />} />
+            <Route path="/sectors" element={<LegacyRedirect toBase="/market" defaultTab="sectors" />} />
+            <Route path="/screener" element={<Navigate to="/market" replace />} />
+            <Route path="/momentum" element={<Navigate to="/market" replace />} />
+            <Route path="/valuation" element={<ValuationPage />} />
+            <Route path="/valuation/:symbol" element={<ValuationPage />} />
+            <Route
+              path="/quant"
+              element={
+                <Suspense fallback={<PageSkeleton />}>
+                  <QuantPage />
+                </Suspense>
+              }
+            />
+            <Route path="/events" element={<EventsLegacyRedirect />} />
+            <Route path="*" element={<Navigate to="/radar" replace />} />
+          </Routes>
+        </div>
+        {railOpen && (
+          <div
+            data-testid="docked-right-rail"
+            aria-label="右侧协同面板"
+            className="fixed inset-y-0 right-0 z-40 flex w-full max-w-[95vw] flex-col border-l border-border bg-surface lg:static lg:z-auto lg:w-[440px] lg:max-w-none lg:shrink-0 xl:w-[500px]"
+          >
+            <div className="flex h-11 shrink-0 items-center justify-between gap-2 border-b border-border bg-surface px-3">
+              <div
+                role="tablist"
+                aria-label="右侧面板切换"
+                className="inline-flex items-center gap-1 rounded-md border border-border bg-canvas p-0.5"
+              >
+                <button
+                  type="button"
+                  role="tab"
+                  aria-selected={effectiveTab === 'copilot'}
+                  onClick={() => {
+                    setAiOpen(true)
+                    setRailTab('copilot')
+                  }}
+                  className={cn(
+                    'inline-flex h-7 items-center rounded px-2.5 text-xs font-medium transition-colors',
+                    effectiveTab === 'copilot'
+                      ? 'bg-hover text-primary ring-1 ring-border-strong'
+                      : 'text-secondary hover:text-primary',
+                  )}
+                >
+                  Copilot
+                </button>
+                <button
+                  type="button"
+                  role="tab"
+                  aria-selected={effectiveTab === 'inspector'}
+                  onClick={() => setRailTab('inspector')}
+                  className={cn(
+                    'inline-flex h-7 items-center gap-1.5 rounded px-2.5 text-xs font-medium transition-colors',
+                    effectiveTab === 'inspector'
+                      ? 'bg-hover text-primary ring-1 ring-border-strong'
+                      : 'text-secondary hover:text-primary',
+                  )}
+                >
+                  <span>标的检视</span>
+                  {quickFactSymbol && (
+                    <span className="font-mono text-xs text-info">{quickFactSymbol}</span>
+                  )}
+                </button>
+              </div>
+              <button
+                type="button"
+                onClick={closeRightRail}
+                aria-label="关闭右侧面板"
+                title="关闭右侧面板 (Esc)"
+                className="inline-flex h-7 w-7 shrink-0 items-center justify-center rounded text-secondary transition-colors hover:bg-hover hover:text-primary"
+              >
+                <X className="h-4 w-4" aria-hidden="true" />
+              </button>
+            </div>
+            <div className="flex min-h-0 flex-1 flex-col overflow-hidden">
+              {effectiveTab === 'copilot' ? (
+                <Suspense fallback={null}>
+                  <AiSynthesisDrawer
+                    open
+                    docked
+                    onOpenChange={(next) => {
+                      if (!next) closeRightRail()
+                    }}
+                  />
+                </Suspense>
+              ) : quickFactSymbol ? (
+                <Suspense fallback={null}>
+                  <QuickFactDrawer
+                    symbol={quickFactSymbol}
+                    docked
+                    onSelectSymbol={openQuickFact}
+                    onAskCopilot={(sym, prompt) => {
+                      openCopilot({ focusSymbol: sym, prompt })
+                      setRailTab('copilot')
+                    }}
+                    onClose={closeRightRail}
+                  />
+                </Suspense>
+              ) : (
+                <div className="flex flex-1 flex-col items-center justify-center gap-2 px-6 text-center text-xs text-secondary">
+                  <p className="text-table font-medium text-primary">未选中标的</p>
+                  <p className="leading-relaxed text-muted">
+                    点击左侧任意标的或按{' '}
+                    <kbd className="rounded border border-border bg-canvas px-1.5 py-0.5 font-mono text-xs text-primary">
+                      ⌘K
+                    </kbd>{' '}
+                    搜索代码，即可在此检视 5Y 估值、财报排雷与买方研报。
+                  </p>
+                </div>
+              )}
+            </div>
+          </div>
+        )}
+      </div>
       {paletteOpen && (
         <Suspense fallback={null}>
           <CommandPalette open={paletteOpen} onOpenChange={setPaletteOpen} />
@@ -393,11 +530,6 @@ function AppShell({ enableIdleBootstrap }: { enableIdleBootstrap: boolean }) {
           <ShortcutSheet open={shortcutsOpen} onOpenChange={setShortcutsOpen} />
         </Suspense>
       )}
-      {aiOpen && (
-        <Suspense fallback={null}>
-          <AiSynthesisDrawer open={aiOpen} onOpenChange={setAiOpen} />
-        </Suspense>
-      )}
     </div>
   )
 }
@@ -406,7 +538,7 @@ export default function App({ enableIdleBootstrap = import.meta.env.MODE !== 'te
   return (
     <HotkeysProvider>
       <AiWorkspaceProvider>
-        <QuickFactProvider>
+        <QuickFactProvider renderDrawer={() => null}>
           <AppShell enableIdleBootstrap={enableIdleBootstrap} />
         </QuickFactProvider>
       </AiWorkspaceProvider>

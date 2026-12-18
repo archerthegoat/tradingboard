@@ -1031,3 +1031,71 @@ def test_daily_flow_plan_promotes_all_us_custom_basket_members_into_core(isolate
         assert tight_tail == frozenset()
     finally:
         conn.close()
+
+
+def test_news_briefs_v9_provenance_read_and_write(isolated_env: Path) -> None:
+    """v9: optional provenance in POST/GET /api/news/briefs with zero DB migration."""
+    mini = _build_news_app(isolated_env)
+    headers = {"X-TB-Agent-Token": "agent-secret-v7"}
+
+    with TestClient(mini) as client:
+        r_post = client.post(
+            "/api/news/briefs",
+            headers=headers,
+            json={
+                "briefs": [
+                    {
+                        "scope": "macro",
+                        "pillar": "rates",
+                        "catalyst_type": "policy",
+                        "sentiment": 0,
+                        "importance": 3,
+                        "title": "FOMC holds policy rate steady",
+                        "summary": "Official statement keeps target range unchanged.",
+                        "source_name": "Federal Reserve",
+                        "published_at": "2026-12-18T10:00:00Z",
+                    },
+                    {
+                        "scope": "sector",
+                        "symbol": "XLK",
+                        "catalyst_type": "sector",
+                        "sentiment": -1,
+                        "importance": 2,
+                        "title": "AI capex rotation chatter intensifies",
+                        "summary": "Market desks debate cloud capex pacing.",
+                        "source_name": "GrokBot",
+                        "published_at": "2026-12-18T09:00:00Z",
+                    },
+                    {
+                        "scope": "macro",
+                        "pillar": "credit",
+                        "catalyst_type": "macro",
+                        "sentiment": -1,
+                        "importance": 2,
+                        "title": "Credit desk notes wider IG spreads",
+                        "summary": "Desk commentary attributes move to issuance.",
+                        "source_name": "GrokBot",
+                        "published_at": "2026-12-18T08:00:00Z",
+                        "provenance": "attribution_hypothesis",
+                    },
+                ]
+            },
+        )
+        assert r_post.status_code == 200, r_post.text
+        post_body = r_post.json()
+        assert post_body["provenances"] == [
+            "fact",
+            "attribution_hypothesis",
+            "attribution_hypothesis",
+        ]
+
+        r_get = client.get("/api/news/briefs?hours=72")
+        assert r_get.status_code == 200, r_get.text
+        items_by_title = {it["title"]: it for it in r_get.json()["items"]}
+        assert items_by_title["FOMC holds policy rate steady"]["provenance"] == "fact"
+        assert (
+            items_by_title["AI capex rotation chatter intensifies"]["provenance"]
+            == "attribution_hypothesis"
+        )
+        assert items_by_title["Credit desk notes wider IG spreads"]["provenance"] == "mixed"
+

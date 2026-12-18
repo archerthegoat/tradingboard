@@ -24,6 +24,7 @@ Hard isolation & 3-Ring security guarantees (`BARE_IF_LIMIT = 0`):
 
 from __future__ import annotations
 
+import hashlib
 import hmac
 import json
 import logging
@@ -238,7 +239,7 @@ class SidecarRuntime:
         self.holdings_file = holdings_file
         self.inbox_dir = inbox_dir
         self.cache_dir = cache_dir
-        self.morning_brief_cache: dict[int, dict[str, Any]] = {}
+        self.morning_brief_cache: dict[tuple[int, str, str], dict[str, Any]] = {}
         self.cached_morning_brief_gen: int | None = None
         self._action_store = (
             proposals
@@ -302,9 +303,39 @@ class SidecarRuntime:
         else:
             return Path(raw)
 
-    def load_cached_brief(self, generation: int) -> dict[str, Any] | None:
-        if generation in self.morning_brief_cache:
-            return dict(self.morning_brief_cache[generation])
+    @staticmethod
+    def _brief_cache_key(
+        generation: int,
+        *,
+        holdings_as_of: str | None = None,
+        latest_news_id: str | None = None,
+    ) -> tuple[int, str, str]:
+        return (
+            int(generation),
+            str(holdings_as_of or "").strip(),
+            str(latest_news_id or "").strip(),
+        )
+
+    @staticmethod
+    def _brief_cache_filename(key: tuple[int, str, str]) -> str:
+        raw = f"{key[0]}|{key[1]}|{key[2]}"
+        digest = hashlib.sha256(raw.encode("utf-8")).hexdigest()[:12]
+        return f"morning_brief_gen_{key[0]}_{digest}.json"
+
+    def load_cached_brief(
+        self,
+        generation: int,
+        *,
+        holdings_as_of: str | None = None,
+        latest_news_id: str | None = None,
+    ) -> dict[str, Any] | None:
+        key = self._brief_cache_key(
+            generation,
+            holdings_as_of=holdings_as_of,
+            latest_news_id=latest_news_id,
+        )
+        if key in self.morning_brief_cache:
+            return dict(self.morning_brief_cache[key])
         else:
             pass
         cdir = self.get_cache_dir()
@@ -312,7 +343,7 @@ class SidecarRuntime:
             return None
         else:
             pass
-        cache_file = cdir / f"morning_brief_gen_{generation}.json"
+        cache_file = cdir / self._brief_cache_filename(key)
         if not cache_file.is_file():
             return None
         else:
@@ -322,14 +353,26 @@ class SidecarRuntime:
         except (OSError, ValueError):
             return None
         if isinstance(loaded, dict) and loaded.get("generation") == generation:
-            self.morning_brief_cache[generation] = loaded
+            self.morning_brief_cache[key] = loaded
             self.cached_morning_brief_gen = generation
             return dict(loaded)
         else:
             return None
 
-    def store_cached_brief(self, generation: int, payload: dict[str, Any]) -> None:
-        self.morning_brief_cache[generation] = dict(payload)
+    def store_cached_brief(
+        self,
+        generation: int,
+        payload: dict[str, Any],
+        *,
+        holdings_as_of: str | None = None,
+        latest_news_id: str | None = None,
+    ) -> None:
+        key = self._brief_cache_key(
+            generation,
+            holdings_as_of=holdings_as_of,
+            latest_news_id=latest_news_id,
+        )
+        self.morning_brief_cache[key] = dict(payload)
         self.cached_morning_brief_gen = generation
         cdir = self.get_cache_dir()
         if cdir is None:
@@ -338,7 +381,7 @@ class SidecarRuntime:
             pass
         try:
             cdir.mkdir(parents=True, exist_ok=True)
-            cache_file = cdir / f"morning_brief_gen_{generation}.json"
+            cache_file = cdir / self._brief_cache_filename(key)
             tmp_file = cache_file.with_suffix(f".json.tmp.{os.getpid()}")
             tmp_file.write_text(
                 json.dumps(payload, ensure_ascii=False, indent=2) + "\n",
@@ -557,11 +600,18 @@ def create_app(
             ds_configured = False
 
         holdings_active = False
+        holdings_as_of: str | None = None
         try:
             loaded_overlay = holdings_overlay.load_holdings_overlay(rt.holdings_file)
-            holdings_active = loaded_overlay is not None
+            if loaded_overlay is not None:
+                holdings_active = True
+                raw_as_of = str(loaded_overlay.get("as_of") or "").strip()
+                holdings_as_of = raw_as_of if raw_as_of else None
+            else:
+                holdings_active = False
         except holdings_overlay.HoldingsPrivacyError:
             holdings_active = False
+            holdings_as_of = None
 
         overall_status = "ok" if (tb_reachable and ds_configured) else "degraded"
         jobs = rt.get_job_queue()
@@ -570,6 +620,7 @@ def create_app(
             "tb_reachable": tb_reachable,
             "deepseek_configured": ds_configured,
             "holdings_overlay_active": holdings_active,
+            "holdings_as_of": holdings_as_of,
             "cached_morning_brief_gen": rt.cached_morning_brief_gen,
             "fast_model": fast_model,
             "deep_model": deep_model,
@@ -580,6 +631,55 @@ def create_app(
             "running_job_id": jobs.running_job_id(),
             "active_jobs": jobs.active_jobs_count(),
         }
+
+    @api.get("/ai/portfolio/summary")
+    def ai_portfolio_summary() -> JSONResponse:
+        try:
+            loaded_overlay = holdings_overlay.load_holdings_overlay(rt.holdings_file)
+        except holdings_overlay.HoldingsPrivacyError as exc:
+            raise HTTPException(
+                status_code=422,
+                detail=_safe_http_detail(
+                    "Holdings overlay invalid or unreadable",
+                    exc,
+                    sensitive_paths=_sensitive_paths(),
+                ),
+            ) from exc
+
+        if loaded_overlay is None:
+            return JSONResponse(content=holdings_overlay.empty_portfolio_summary())
+        else:
+            pass
+
+        client = rt.get_tb_client()
+        extra_warnings: list[str] = []
+        radar_payload: Any = None
+        news_payload: Any = None
+        valuation_payload: Any = None
+
+        try:
+            radar_payload = client.get_json("/api/screens/radar")
+        except (context_pack.TradingBoardReadError, context_pack.SidecarIsolationError):
+            extra_warnings.append("Core radar screen unavailable; joined metrics are partial")
+
+        try:
+            news_payload = client.get_json("/api/news/briefs?hours=72")
+        except (context_pack.TradingBoardReadError, context_pack.SidecarIsolationError):
+            extra_warnings.append("Core news briefs unavailable; 72h catalyst counts omitted")
+
+        try:
+            valuation_payload = client.get_json("/api/screens/valuation")
+        except (context_pack.TradingBoardReadError, context_pack.SidecarIsolationError):
+            valuation_payload = None
+
+        summary = holdings_overlay.build_portfolio_summary(
+            loaded_overlay,
+            radar_payload=radar_payload if isinstance(radar_payload, dict) else None,
+            news_payload=news_payload,
+            valuation_payload=valuation_payload if isinstance(valuation_payload, dict) else None,
+            extra_warnings=extra_warnings,
+        )
+        return JSONResponse(content=summary)
 
     @api.get("/ai/morning-brief")
     def ai_morning_brief(refresh: int = Query(default=0, ge=0, le=1)) -> JSONResponse:
@@ -594,16 +694,17 @@ def create_app(
                 ),
             ) from exc
 
-        gen, as_of = context_pack._extract_generation_and_as_of(status_payload)
-        if not refresh and gen is not None:
-            cached = rt.load_cached_brief(gen)
-            if cached is not None:
-                cached["cached"] = True
-                return JSONResponse(content=cached)
-            else:
-                pass
-        else:
-            pass
+        try:
+            loaded_overlay = holdings_overlay.load_holdings_overlay(rt.holdings_file)
+        except holdings_overlay.HoldingsPrivacyError as exc:
+            raise HTTPException(
+                status_code=422,
+                detail=_safe_http_detail(
+                    "Holdings overlay invalid or unreadable",
+                    exc,
+                    sensitive_paths=_sensitive_paths(),
+                ),
+            ) from exc
 
         try:
             ds_client = rt.get_ds_client()
@@ -614,8 +715,31 @@ def create_app(
                     "DeepSeek configuration error", exc, sensitive_paths=_sensitive_paths()
                 ),
             ) from exc
-        if not ds_client.is_configured():
-            raise HTTPException(status_code=503, detail="DeepSeek API key not configured")
+
+        gen, as_of = context_pack._extract_generation_and_as_of(status_payload)
+        holdings_as_of = (
+            str(loaded_overlay.get("as_of") or "").strip() or None
+            if loaded_overlay is not None
+            else None
+        )
+        latest_news_id: str | None = None
+        try:
+            probe_news = client.get_json("/api/news/briefs?hours=72")
+            latest_news_id = context_pack.extract_latest_news_id(probe_news)
+        except (context_pack.TradingBoardReadError, context_pack.SidecarIsolationError):
+            latest_news_id = None
+
+        if not refresh and gen is not None:
+            cached = rt.load_cached_brief(
+                gen,
+                holdings_as_of=holdings_as_of,
+                latest_news_id=latest_news_id,
+            )
+            if cached is not None:
+                cached["cached"] = True
+                return JSONResponse(content=cached)
+            else:
+                pass
         else:
             pass
 
@@ -644,37 +768,81 @@ def create_app(
                 ),
             ) from exc
 
-        messages = context_pack.build_llm_messages(pack, mode="fast", morning_brief=True)
-        try:
-            ds_resp = ds_client.chat_complete(
-                messages,
-                model=ds_client.config.fast_model,
-                temperature=0.2,
-                max_tokens=1600,
-            )
-        except (deepseek_client.DeepSeekAPIError, deepseek_client.DeepSeekConfigError) as exc:
-            raise HTTPException(
-                status_code=502,
-                detail=_safe_http_detail(
-                    "Upstream DeepSeek request failed", exc, sensitive_paths=_sensitive_paths()
-                ),
-            ) from exc
+        radar_fact = pack.facts.get("radar") if isinstance(pack.facts.get("radar"), dict) else None
+        val_fact = (
+            pack.facts.get("valuation") if isinstance(pack.facts.get("valuation"), dict) else None
+        )
+        portfolio_summary = holdings_overlay.build_portfolio_summary(
+            pack.holdings_weights,
+            radar_payload=radar_fact,
+            news_payload=pack.news_items,
+            valuation_payload=val_fact,
+        )
+        fallback_md, fallback_structured = context_pack.build_deterministic_morning_brief(
+            pack,
+            portfolio_summary=portfolio_summary,
+        )
+
+        brief_md = fallback_md
+        structured = fallback_structured
+        used_model = "deterministic_fallback"
+
+        if ds_client.is_configured():
+            messages = context_pack.build_llm_messages(pack, mode="fast", morning_brief=True)
+            try:
+                ds_resp = ds_client.chat_complete(
+                    messages,
+                    model=ds_client.config.fast_model,
+                    temperature=0.2,
+                    max_tokens=1600,
+                )
+                brief_md, structured = context_pack.parse_llm_morning_brief(
+                    ds_resp.content,
+                    fallback_structured=fallback_structured,
+                )
+                used_model = ds_resp.model
+            except (deepseek_client.DeepSeekAPIError, deepseek_client.DeepSeekConfigError) as exc:
+                logger.warning(
+                    "Morning brief DeepSeek call failed (%s); serving deterministic_fallback",
+                    type(exc).__name__,
+                )
+                brief_md = fallback_md
+                structured = fallback_structured
+                used_model = "deterministic_fallback"
+        else:
+            pass
 
         effective_gen = pack.generation if pack.generation is not None else gen
+        effective_holdings_as_of = (
+            str(pack.holdings_weights.get("as_of") or "").strip() or None
+            if pack.holdings_weights is not None
+            else holdings_as_of
+        )
+        effective_news_id = (
+            latest_news_id
+            if latest_news_id is not None
+            else context_pack.extract_latest_news_id(pack.news_items)
+        )
         result: dict[str, Any] = {
             "cached": False,
             "generation": effective_gen,
             "as_of": pack.as_of or as_of,
             "tb_data_hash": pack.pack_hash,
             "citation": f"[tb_data_hash:{pack.pack_hash[:12]}]",
-            "model": ds_resp.model,
+            "model": used_model,
             "generated_at": datetime.now(UTC).isoformat(timespec="seconds"),
-            "brief_md": ds_resp.content,
+            "brief_md": brief_md,
             "holdings_overlay_active": pack.holdings_overlay_active,
             "oos_accessed": False,
+            "structured": structured,
         }
         if effective_gen is not None:
-            rt.store_cached_brief(effective_gen, result)
+            rt.store_cached_brief(
+                effective_gen,
+                result,
+                holdings_as_of=effective_holdings_as_of,
+                latest_news_id=effective_news_id,
+            )
         else:
             pass
         return JSONResponse(content=result)

@@ -7,7 +7,7 @@ import re
 import sqlite3
 from collections.abc import Callable, Mapping, Sequence
 from dataclasses import dataclass
-from datetime import date
+from datetime import UTC, date, datetime, timedelta
 from pathlib import Path
 from typing import Annotated, Literal
 
@@ -16,13 +16,14 @@ from pydantic import BaseModel, Field
 
 from app.data import cftc, store
 from app.data import shiller as shiller_data
-from app.deps import ReadConn
+from app.deps import Now, ReadConn
 from app.domain import breadth, macro_dimensions, market, plumbing, positioning, risk, volatility
 from app.domain import quant_math as qm
 from app.domain import regime_stability as rs
 from app.domain.calendar import available_on
 from app.domain.market import ChangeMode, Series
 from app.screens import memo
+from app.screens import news as news_screen
 from app.screens.events import EventPrompt, evaluate_published_prompts
 from app.screens.memo import remember
 from app.screens.plumbing import PlumbingSummaryModel, load_plumbing_summary
@@ -438,6 +439,12 @@ class OctantAxisModel(BaseModel):
     explainer_zh: str
 
 
+class OctantSingleAxisBreachModel(BaseModel):
+    key: macro_dimensions.OctantAxisKey
+    label_zh: str
+    stress_score: float
+
+
 class OctantTelemetryModel(BaseModel):
     axes: list[OctantAxisModel] = Field(default_factory=list)
     composite_stress_score: float | None = None
@@ -446,6 +453,8 @@ class OctantTelemetryModel(BaseModel):
     most_worsened_axis: macro_dimensions.OctantAxisKey | None = None
     most_improved_axis: macro_dimensions.OctantAxisKey | None = None
     available_axes: int
+    single_axis_breaches: list[OctantSingleAxisBreachModel] = Field(default_factory=list)
+    has_single_axis_breach: bool = False
 
 
 NarrativePinKind = Literal[
@@ -606,6 +615,7 @@ class MarketScreen(BaseModel):
     narrative_timeline: NarrativeTimelineModel | None = None
     plumbing: PlumbingSummaryModel
     event_prompts: list[EventPrompt] = Field(default_factory=list)
+    macro_catalysts: list[news_screen.NewsBriefItem] = Field(default_factory=list)
     groups: list[Group]
     sectors: list[SectorCell]
     charts: list[MiniChart]
@@ -1783,6 +1793,15 @@ def octant_telemetry_to_model(
         most_worsened_axis=res.most_worsened_axis,
         most_improved_axis=res.most_improved_axis,
         available_axes=res.available_axes,
+        single_axis_breaches=[
+            OctantSingleAxisBreachModel(
+                key=b.key,
+                label_zh=b.label_zh,
+                stress_score=b.stress_score,
+            )
+            for b in res.single_axis_breaches
+        ],
+        has_single_axis_breach=res.has_single_axis_breach,
     )
 
 
@@ -1938,6 +1957,33 @@ def _trailing_corr_at_ptr(
         return round(max(-1.0, min(1.0, cov / denom)), 4)
 
 
+_MILESTONE_PIN_COOLDOWN_SESSIONS = 21
+
+
+def _denoise_milestone_pins(
+    pins: Sequence[NarrativeMilestonePinModel],
+    date_to_session_idx: Mapping[str, int],
+    *,
+    min_cooldown_sessions: int = _MILESTONE_PIN_COOLDOWN_SESSIONS,
+) -> list[NarrativeMilestonePinModel]:
+    """Cluster/deduplicate milestone pins per kind with a >= 21-session cooldown."""
+    ordered = sorted(pins, key=lambda p: (p.date, p.kind))
+    kept: list[NarrativeMilestonePinModel] = []
+    last_idx_by_kind: dict[NarrativePinKind, int] = {}
+    for pin in ordered:
+        cur_idx = date_to_session_idx.get(pin.date)
+        if cur_idx is None:
+            kept.append(pin)
+        else:
+            prev_idx = last_idx_by_kind.get(pin.kind)
+            if prev_idx is None or (cur_idx - prev_idx) >= min_cooldown_sessions:
+                kept.append(pin)
+                last_idx_by_kind[pin.kind] = cur_idx
+            else:
+                pass
+    return kept
+
+
 def _build_narrative_timeline(
     x: Loader,
     *,
@@ -2044,6 +2090,9 @@ def _build_narrative_timeline(
     cur_sofr: float | None = None
 
     prev_regime: risk.State | None = None
+    prev_vix_high = False
+    prev_hy_high = False
+    prev_s2_active = False
     last_regime_pin_i: int | None = None
     last_vix_pin_i: int | None = None
     last_hy_pin_i: int | None = None
@@ -2148,17 +2197,17 @@ def _build_narrative_timeline(
             entering_high = day_regime == "high"
             recovering_normal = prev_regime == "high" and day_regime == "normal"
             if (entering_high or recovering_normal) and (
-                last_regime_pin_i is None or (idx - last_regime_pin_i) >= 15
+                last_regime_pin_i is None
+                or (idx - last_regime_pin_i) >= _MILESTONE_PIN_COOLDOWN_SESSIONS
             ):
                 last_regime_pin_i = idx
-                pin_dates.add(day)
                 if entering_high:
                     milestone_pins.append(
                         NarrativeMilestonePinModel(
                             date=day,
                             kind="regime_switch",
                             label_zh="切换高压区",
-                            detail_zh=f"宏观综合状态切换至高压避险（SPX {spx_c:.0f}）",
+                            detail_zh=f"宏观综合状态切换至高压防守区间（SPX {spx_c:.0f}）",
                             tone="neg",
                             spx_close=spx_c,
                         )
@@ -2180,11 +2229,14 @@ def _build_narrative_timeline(
             pass
         prev_regime = day_regime
 
-        # Pin 2: VIX >= 30 shock episode onset.
-        if cur_vix is not None and cur_vix >= 30.0:
-            if last_vix_pin_i is None or (idx - last_vix_pin_i) >= 20:
+        # Pin 2: VIX >= 30 shock episode onset (transition from <30 -> >=30 + >=21-session cooldown).
+        cur_vix_high = cur_vix is not None and cur_vix >= 30.0
+        if cur_vix_high and not prev_vix_high and cur_vix is not None:
+            if (
+                last_vix_pin_i is None
+                or (idx - last_vix_pin_i) >= _MILESTONE_PIN_COOLDOWN_SESSIONS
+            ):
                 last_vix_pin_i = idx
-                pin_dates.add(day)
                 milestone_pins.append(
                     NarrativeMilestonePinModel(
                         date=day,
@@ -2199,12 +2251,16 @@ def _build_narrative_timeline(
                 pass
         else:
             pass
+        prev_vix_high = cur_vix_high
 
-        # Pin 3: HY OAS >= 5.0% credit stress onset.
-        if cur_hy is not None and cur_hy >= 5.0:
-            if last_hy_pin_i is None or (idx - last_hy_pin_i) >= 20:
+        # Pin 3: HY OAS >= 5.0% credit stress onset (transition from <5% -> >=5% + >=21-session cooldown).
+        cur_hy_high = cur_hy is not None and cur_hy >= 5.0
+        if cur_hy_high and not prev_hy_high and cur_hy is not None:
+            if (
+                last_hy_pin_i is None
+                or (idx - last_hy_pin_i) >= _MILESTONE_PIN_COOLDOWN_SESSIONS
+            ):
                 last_hy_pin_i = idx
-                pin_dates.add(day)
                 milestone_pins.append(
                     NarrativeMilestonePinModel(
                         date=day,
@@ -2219,17 +2275,21 @@ def _build_narrative_timeline(
                 pass
         else:
             pass
+        prev_hy_high = cur_hy_high
 
-        # Pin 4: Collateral State 2 episode onset.
-        if state2_quad or state2_corr:
-            if last_s2_pin_i is None or (idx - last_s2_pin_i) >= 15:
+        # Pin 4: Collateral State 2 episode onset (transition + >=21-session cooldown).
+        cur_s2_active = state2_quad or state2_corr
+        if cur_s2_active and not prev_s2_active:
+            if (
+                last_s2_pin_i is None
+                or (idx - last_s2_pin_i) >= _MILESTONE_PIN_COOLDOWN_SESSIONS
+            ):
                 last_s2_pin_i = idx
-                pin_dates.add(day)
                 milestone_pins.append(
                     NarrativeMilestonePinModel(
                         date=day,
                         kind="collateral_state_2",
-                        label_zh="状态二 · 美元向心现金化",
+                        label_zh="状态二 · 跨资产同步抛售（美元现金化）",
                         detail_zh="美元与美债利率走高叠加股金承压或对冲相关性转正，传统分散对冲阶段失灵",
                         tone="neg",
                         spx_close=spx_c,
@@ -2239,6 +2299,7 @@ def _build_narrative_timeline(
                 pass
         else:
             pass
+        prev_s2_active = cur_s2_active
 
         daily_rows.append(
             {
@@ -2280,12 +2341,11 @@ def _build_narrative_timeline(
         b_three = macro_dimensions.classify_breadth_three_state(
             b_rows,
             rsp_spy_by_date=rsp_spy_map if rsp_spy_map else None,
-            cooldown_days=10,
+            cooldown_days=_MILESTONE_PIN_COOLDOWN_SESSIONS,
             as_of=eff_as_of,
         )
         for w_day in b_three.washout_dates:
             if w_day in spx_date_set:
-                pin_dates.add(w_day)
                 milestone_pins.append(
                     NarrativeMilestonePinModel(
                         date=w_day,
@@ -2300,7 +2360,6 @@ def _build_narrative_timeline(
                 pass
         for t_day in b_three.thrust_dates:
             if t_day in spx_date_set:
-                pin_dates.add(t_day)
                 milestone_pins.append(
                     NarrativeMilestonePinModel(
                         date=t_day,
@@ -2315,6 +2374,14 @@ def _build_narrative_timeline(
                 pass
     else:
         pass
+
+    date_to_session_idx = {d: i for i, d in enumerate(spx_reg.dates)}
+    milestone_pins = _denoise_milestone_pins(
+        milestone_pins,
+        date_to_session_idx,
+        min_cooldown_sessions=_MILESTONE_PIN_COOLDOWN_SESSIONS,
+    )
+    pin_dates = {p.date for p in milestone_pins}
 
     # Sample weekly (last session of each ISO week) + first/last + every milestone pin date.
     n_days = len(daily_rows)
@@ -2433,16 +2500,42 @@ def _build_market_timeline_uncached(
 
 
 def _market_cache_key() -> str:
-    return f"market:{risk.RISK_COPY_VERSION}:4p:v8"
+    return f"market:{risk.RISK_COPY_VERSION}:4p:v9"
 
 
-def market_screen(conn: sqlite3.Connection) -> MarketScreen:
-    return remember(conn, _market_cache_key(), lambda: _market_screen(conn))
+def _load_market_macro_catalysts(
+    conn: sqlite3.Connection,
+    now: datetime | None = None,
+) -> list[news_screen.NewsBriefItem]:
+    """Load top 5 recent 72h macro news briefs (read-only, zero DB migration)."""
+    ref_now = now.astimezone(UTC) if now is not None else datetime.now(UTC)
+    since_iso = (
+        (ref_now - timedelta(hours=72))
+        .isoformat(timespec="seconds")
+        .replace("+00:00", "Z")
+    )
+    try:
+        rows = store.list_news_briefs(
+            conn,
+            scope="macro",
+            min_importance=1,
+            since_iso=since_iso,
+            limit=5,
+        )
+    except sqlite3.OperationalError:
+        return []
+    return [news_screen._row_to_brief_item(r) for r in rows]
+
+
+def market_screen(conn: sqlite3.Connection, *, now: datetime | None = None) -> MarketScreen:
+    return remember(conn, _market_cache_key(), lambda: _market_screen(conn, now=now))
 
 
 @router.get("/api/screens/market", operation_id="getMarketScreen", response_model=MarketScreen)
-def get_market_screen(request: Request, conn: ReadConn) -> Response:
-    return memo.cached_response(request, conn, _market_cache_key(), lambda: _market_screen(conn))
+def get_market_screen(request: Request, conn: ReadConn, now: Now) -> Response:
+    return memo.cached_response(
+        request, conn, _market_cache_key(), lambda: _market_screen(conn, now=now)
+    )
 
 
 @router.get(
@@ -2494,7 +2587,7 @@ _MARKET_PRELOAD_SYMBOLS: tuple[str, ...] = (
 )
 
 
-def _market_screen(conn: sqlite3.Connection) -> MarketScreen:
+def _market_screen(conn: sqlite3.Connection, *, now: datetime | None = None) -> MarketScreen:
     x = Loader(conn)
     x.preload_bars(list(_MARKET_PRELOAD_SYMBOLS))
     spx_members = _spx_members()
@@ -2678,6 +2771,7 @@ def _market_screen(conn: sqlite3.Connection) -> MarketScreen:
         narrative_timeline=narrative_timeline,
         plumbing=plumbing_summary,
         event_prompts=evaluate_published_prompts(conn, screen_as_of),
+        macro_catalysts=_load_market_macro_catalysts(conn, now=now),
         groups=groups,
         sectors=sectors,
         charts=_charts(x, by_key, series),

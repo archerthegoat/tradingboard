@@ -38,11 +38,11 @@ const STRESS_GLOW_TONE: Partial<Record<ObsidianBadgeTone, 'warn' | 'info' | 'vio
 }
 
 /**
- * Universal v8.0 Obsidian Telemetry Plate:
+ * Universal v9.0 Charcoal Institutional Telemetry Plate:
  * - Razor-thin hairline outer plate with breathing room (no box-in-box nesting)
  * - Optional 1-line dynamic Chinese verdict ribbon directly under header
  * - Built-in `? 怎么看` Base UI Popover reading guide
- * - Built-in `✦ AI 解读此图` Copilot context trigger wired into `AiWorkspaceContext`
+ * - Built-in quiet `AI 解读` Copilot context trigger wired into `AiWorkspaceContext`
  */
 export function TelemetryPlate({
   title,
@@ -139,12 +139,9 @@ export function TelemetryPlate({
               type="button"
               onClick={() => openWithChartFocus(chartFocus)}
               aria-label={`AI 解读此图：${chartFocus.title}`}
-              className="inline-flex h-7 items-center gap-1.5 rounded-md border border-accent-violet/35 bg-accent-violet/10 px-2.5 text-xs font-medium text-primary transition-colors hover:border-accent-violet/65 hover:bg-accent-violet/18"
+              className="inline-flex h-7 items-center rounded-md px-2 text-xs font-medium text-secondary transition-colors hover:bg-hover hover:text-primary"
             >
-              <span aria-hidden="true" className="text-accent-violet">
-                ✦
-              </span>
-              <span>AI 解读此图</span>
+              <span>AI 解读</span>
             </button>
           )}
         </div>
