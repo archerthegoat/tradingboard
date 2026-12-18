@@ -1060,14 +1060,46 @@ test('v9.0 Unified Command Desk renders percentage-only portfolio overlay, feed 
         return json({
           active: true,
           as_of: '2026-12-10',
-          cash_pct: 22.5,
-          invested_pct: 77.5,
-          top_concentration_pct: 48.0,
-          sector_weights: { 科技: 42, 医疗: 18 },
-          positions: [
-            { symbol: 'NVDA', name: 'NVIDIA Corp.', weight_pct: 16.4, sector: '科技' },
-            { symbol: 'MSFT', name: 'Microsoft Corp.', weight_pct: 12.1, sector: '科技' },
+          stale_days: 0,
+          cash_weight_pct: 22.5,
+          invested_weight_pct: 77.5,
+          top3_weight_pct: 48.0,
+          top5_weight_pct: 48.0,
+          promoted_target_exposure_pct: 65.0,
+          exposure_gap_pct: 12.5,
+          sector_weights: [
+            { sector: '科技', weight_pct: 42.0, count: 2 },
+            { sector: '医疗', weight_pct: 18.0, count: 1 },
           ],
+          positions: [
+            {
+              ticker: 'NVDA',
+              asset_class: 'equity',
+              weight_pct: 16.4,
+              sector: '科技',
+              bucket: 'portfolio',
+              ret_1d_pct: 1.8,
+              fired_trigger_count: 1,
+              active_trigger_count: 1,
+              has_pending_dossier: false,
+              catalyst_count_72h: 1,
+              severity: 'red',
+            },
+            {
+              ticker: 'MSFT',
+              asset_class: 'equity',
+              weight_pct: 12.1,
+              sector: '科技',
+              bucket: 'portfolio',
+              ret_1d_pct: 0.4,
+              fired_trigger_count: 0,
+              active_trigger_count: 0,
+              has_pending_dossier: false,
+              catalyst_count_72h: 0,
+              severity: 'green',
+            },
+          ],
+          warnings: [],
         })
       }
       if (url.pathname === '/ai/morning-brief') {

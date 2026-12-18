@@ -172,22 +172,23 @@ export function WatchlistSymbolAlertsPanel({
     const weightBySymbol = new Map<string, SidecarPortfolioPosition>()
     const sortedPositions = [...(portfolio.positions ?? [])].sort((a, b) => b.weight_pct - a.weight_pct)
     for (const pos of sortedPositions) {
-      const sym = pos.symbol.trim().toUpperCase()
+      const sym = typeof pos.ticker === 'string' ? pos.ticker.trim().toUpperCase() : ''
       if (sym) weightBySymbol.set(sym, pos)
     }
-    const top3Pct = isNum(portfolio.top_concentration_pct)
-      ? portfolio.top_concentration_pct
+    const top3Pct = isNum(portfolio.top3_weight_pct)
+      ? portfolio.top3_weight_pct
       : sortedPositions.length > 0
         ? sortedPositions.slice(0, 3).reduce((acc, p) => acc + p.weight_pct, 0)
         : null
-    const sectorChips = Object.entries(portfolio.sector_weights ?? {})
-      .filter(([, v]) => typeof v === 'number' && Number.isFinite(v) && v > 0)
-      .map(([sector, pct]) => ({ sector, pct }))
+    const sectorChips = (Array.isArray(portfolio.sector_weights) ? portfolio.sector_weights : [])
+      .filter((item) => item && typeof item.sector === 'string' && isNum(item.weight_pct) && item.weight_pct > 0)
+      .map((item) => ({ sector: item.sector, pct: item.weight_pct }))
       .sort((a, b) => b.pct - a.pct)
       .slice(0, 4)
-    const exposureDiffPp =
-      isNum(portfolio.invested_pct) && isNum(combinedExposurePct)
-        ? portfolio.invested_pct - combinedExposurePct
+    const exposureDiffPp = isNum(portfolio.exposure_gap_pct)
+      ? portfolio.exposure_gap_pct
+      : isNum(portfolio.invested_weight_pct) && isNum(combinedExposurePct)
+        ? portfolio.invested_weight_pct - combinedExposurePct
         : null
     return { weightBySymbol, top3Pct, sectorChips, exposureDiffPp }
   }, [combinedExposurePct, portfolio])
@@ -235,9 +236,15 @@ export function WatchlistSymbolAlertsPanel({
       const pos = portfolioMeta.weightBySymbol.get(sym) ?? null
       const hasPendingDossier = Boolean(ov?.has_pending_dossier || pendingSymSet.has(sym))
       const hasActiveDossier = Boolean(ov?.has_active_dossier)
-      const list_bucket = ov?.list_bucket ?? symAlerts[0]?.list_bucket ?? (pos ? 'portfolio' : 'watch')
-      const name = ov?.name ?? symAlerts[0]?.name ?? pos?.name ?? null
-      const tier = classifyTier(ov, symAlerts, symCatalysts, hasPendingDossier)
+      const list_bucket = ov?.list_bucket ?? symAlerts[0]?.list_bucket ?? pos?.bucket ?? (pos ? 'portfolio' : 'watch')
+      const name = ov?.name ?? symAlerts[0]?.name ?? null
+      const baseTier = classifyTier(ov, symAlerts, symCatalysts, hasPendingDossier)
+      const tier: TriageTier =
+        baseTier === 'red' || pos?.severity === 'red'
+          ? 'red'
+          : baseTier === 'yellow' || pos?.severity === 'yellow'
+            ? 'yellow'
+            : 'green'
 
       rows.push({
         symbol: sym,
@@ -442,11 +449,11 @@ export function WatchlistSymbolAlertsPanel({
               <span>持仓占比叠加</span>
             </span>
             <span className="font-mono text-secondary">
-              现金 <strong className="text-primary">{isNum(portfolio.cash_pct) ? `${portfolio.cash_pct.toFixed(1)}%` : '—'}</strong>
+              现金 <strong className="text-primary">{isNum(portfolio.cash_weight_pct) ? `${portfolio.cash_weight_pct.toFixed(1)}%` : '—'}</strong>
             </span>
             <span className="text-muted">·</span>
             <span className="font-mono text-secondary">
-              已投资 <strong className="text-primary">{isNum(portfolio.invested_pct) ? `${portfolio.invested_pct.toFixed(1)}%` : '—'}</strong>
+              已投资 <strong className="text-primary">{isNum(portfolio.invested_weight_pct) ? `${portfolio.invested_weight_pct.toFixed(1)}%` : '—'}</strong>
             </span>
             <span className="text-muted">·</span>
             <span className="font-mono text-secondary">

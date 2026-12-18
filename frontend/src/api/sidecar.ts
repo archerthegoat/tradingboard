@@ -17,45 +17,61 @@ export type SidecarHealthResponse = {
 }
 
 export type SidecarPortfolioPosition = {
-  symbol: string
-  name?: string | null
-  weight_pct: number
+  ticker: string
   asset_class?: string | null
+  weight_pct: number
   sector?: string | null
-  pnl_1d_pct?: number | null
+  bucket?: string | null
   ret_1d_pct?: number | null
-  notes?: string | null
+  fired_trigger_count?: number
+  active_trigger_count?: number
+  has_pending_dossier?: boolean
+  catalyst_count_72h?: number
+  severity?: 'red' | 'yellow' | 'green'
+}
+
+export type SidecarPortfolioSectorWeight = {
+  sector: string
+  weight_pct: number
+  count: number
 }
 
 export type SidecarPortfolioSummary = {
   active: boolean
-  as_of?: string | null
-  updated_at?: string | null
-  cash_pct?: number | null
-  invested_pct?: number | null
-  position_count?: number
+  as_of: string | null
+  stale_days?: number | null
+  cash_weight_pct: number | null
+  invested_weight_pct: number | null
+  top3_weight_pct?: number | null
+  top5_weight_pct?: number | null
+  promoted_target_exposure_pct?: number | null
+  exposure_gap_pct?: number | null
   positions: SidecarPortfolioPosition[]
-  sector_weights?: Record<string, number>
-  asset_class_weights?: Record<string, number>
-  top_concentration_pct?: number | null
-  summary_note?: string | null
-  tb_data_hash?: string | null
-  citation?: string | null
+  sector_weights?: SidecarPortfolioSectorWeight[]
+  warnings?: string[]
+}
+
+export type SidecarMorningBriefImpactRow = {
+  ticker: string
+  weight_pct: number | null
+  severity: 'red' | 'yellow' | 'green'
+  summary: string
+  catalyst_type?: string | null
+}
+
+export type SidecarMorningBriefAction = {
+  label: string
+  prompt: string
+  tool_hint?: string | null
 }
 
 export type SidecarMorningBriefStructured = {
-  headline?: string | null
-  regime_verdict?: string | null
-  posture?: string | null
-  key_risks?: string[]
-  action_items?: string[]
-  watchlist_highlights?: Array<{
-    symbol: string
-    note: string
-    tone?: string | null
-  }>
-  portfolio_notes?: string[]
-  invalidations?: string[]
+  source?: 'llm' | 'deterministic_fallback'
+  delta_points?: string[]
+  impact_rows?: SidecarMorningBriefImpactRow[]
+  prior_verdict_check?: string | null
+  bear_case?: string[]
+  suggested_actions?: SidecarMorningBriefAction[]
   [key: string]: unknown
 }
 
