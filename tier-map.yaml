@@ -30,6 +30,7 @@ gate_infra:
   - backend/tests/test_land_gate.py
   - backend/tests/test_bot_pr_guard.py
   - backend/tests/test_downstream_contract.py
+  - frontend/src/readonlyGuard.test.ts
 
 tiers:
   T1:
@@ -40,6 +41,7 @@ tiers:
     - backend/app/data/**
     - backend/app/domain/**
     - backend/app/actions/**
+    - backend/app/actions/watchlist.py
     - backend/scripts/refresh.py
     - backend/scripts/import_legacy.py
     - backend/app/screens/valuation.py
@@ -58,9 +60,12 @@ tiers:
     - backend/app/cli/transport.py
     - ops/launchd/**
     - ops/systemd/**
+    - ops/caddy/**
     - sidecar/**
     - scripts/deploy-linux.sh
+    - scripts/install-sidecar-linux.sh
     - scripts/sync_private_bridge.py
+    - frontend/src/api/sidecar.ts
     - .env.example
     - .gitignore
   T2:
