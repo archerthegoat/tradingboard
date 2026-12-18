@@ -1,0 +1,38 @@
+# Template: render placeholders __USER__, __STATE_DIR__, and __PATH__ before installing
+# into /etc/systemd/system/tb-caddy-proxy.service.
+#
+# Security & loopback-only contract:
+# - Listens strictly on 127.0.0.1:4200 (zero public ports, auto_https off, zero injected tokens).
+# - Routes `/ai/*` -> 127.0.0.1:4201 (unbuffered SSE) and `/*` -> TradingBoard Core (default 127.0.0.1:4202).
+[Unit]
+Description=TradingBoard Single-Port Loopback Caddy Reverse Proxy (127.0.0.1:4200)
+After=network-online.target tradingboard-server.service tb-ai-sidecar.service
+Wants=network-online.target
+
+[Service]
+Type=simple
+User=__USER__
+Environment=PATH=__PATH__
+Environment=HOME=__STATE_DIR__/caddy
+Environment=XDG_DATA_HOME=__STATE_DIR__/caddy/data
+Environment=XDG_CONFIG_HOME=__STATE_DIR__/caddy/config
+ExecStart=/usr/bin/env caddy run --config __STATE_DIR__/Caddyfile --adapter caddyfile
+ExecReload=/usr/bin/env caddy reload --config __STATE_DIR__/Caddyfile --adapter caddyfile
+Restart=always
+RestartSec=3
+MemoryMax=128M
+TasksMax=32
+TimeoutStartSec=30
+TimeoutStopSec=15
+UMask=0077
+NoNewPrivileges=true
+ProtectSystem=strict
+ProtectHome=read-only
+PrivateTmp=true
+RestrictAddressFamilies=AF_UNIX AF_INET AF_INET6
+ReadWritePaths=__STATE_DIR__/caddy
+StandardOutput=journal
+StandardError=journal
+
+[Install]
+WantedBy=multi-user.target
