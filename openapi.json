@@ -19530,7 +19530,7 @@
           "cov_window": {
             "type": "integer",
             "maximum": 504.0,
-            "minimum": 20.0,
+            "minimum": 60.0,
             "title": "Cov Window",
             "default": 126
           },

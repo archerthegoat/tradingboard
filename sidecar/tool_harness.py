@@ -57,10 +57,12 @@ VALID_TRIGGER_METRICS: frozenset[str] = frozenset(
     }
 )
 VALID_TRIGGER_OPS: frozenset[str] = frozenset({"lt", "le", "gt", "ge"})
-VALID_COMBINER_WEIGHTINGS: frozenset[str] = frozenset(
-    {"equal_weight", "inv_vol", "erc", "min_var", "hrp"}
-)
-VALID_COMBINER_REBALANCES: frozenset[str] = frozenset({"daily", "weekly", "monthly", "quarterly"})
+VALID_COMBINER_WEIGHTINGS: frozenset[str] = frozenset({"equal_weight", "inverse_vol", "erc"})
+COMBINER_WEIGHTING_ALIASES: Mapping[str, str] = {"inv_vol": "inverse_vol"}
+VALID_COMBINER_REBALANCES: frozenset[str] = frozenset({"monthly", "weekly", "daily"})
+VALID_PRESET_REBALANCES: frozenset[str] = frozenset({"monthly", "weekly"})
+MIN_PRESET_COV_WINDOW = 60
+MAX_PRESET_COV_WINDOW = 504
 VALID_SCREENS: Mapping[str, str] = {
     "radar": "/api/screens/radar",
     "market": "/api/screens/market",
@@ -164,12 +166,15 @@ OPENAI_TOOLS: tuple[dict[str, Any], ...] = (
     ),
     _fn_tool(
         "tb_combine_strategies",
-        "[Ring 0 只读] 对 2..5 个策略进行因果多策略组合分析并读取当前钉选预设。",
+        (
+            "[Ring 0 只读] 对 2..5 个策略进行因果多策略组合分析并读取当前钉选预设"
+            "（支持 equal_weight/inverse_vol/erc）。"
+        ),
         {
             "ids": {"type": "array", "items": {"type": "integer"}},
             "weighting": {"type": "string", "enum": sorted(VALID_COMBINER_WEIGHTINGS)},
             "rebalance": {"type": "string", "enum": sorted(VALID_COMBINER_REBALANCES)},
-            "cov_window": {"type": "integer"},
+            "cov_window": {"type": "integer", "minimum": 20, "maximum": 504},
         },
         ["ids"],
     ),
@@ -285,12 +290,19 @@ OPENAI_TOOLS: tuple[dict[str, Any], ...] = (
     ),
     _fn_tool(
         "propose_pin_combiner_preset",
-        "[Ring 1 提案] 生成将多策略组合器配置钉选到 /radar 首页的确认卡片。",
+        (
+            "[Ring 1 提案] 生成将多策略组合器配置钉选到 /radar 首页的确认卡片"
+            "（权重 equal_weight/inverse_vol/erc，再平衡 monthly/weekly，cov_window 60..504）。"
+        ),
         {
             "strategy_ids": {"type": "array", "items": {"type": "integer"}},
             "weighting": {"type": "string", "enum": sorted(VALID_COMBINER_WEIGHTINGS)},
-            "rebalance": {"type": "string", "enum": sorted(VALID_COMBINER_REBALANCES)},
-            "cov_window": {"type": "integer"},
+            "rebalance": {"type": "string", "enum": sorted(VALID_PRESET_REBALANCES)},
+            "cov_window": {
+                "type": "integer",
+                "minimum": MIN_PRESET_COV_WINDOW,
+                "maximum": MAX_PRESET_COV_WINDOW,
+            },
             "preset_key": {"type": "string"},
         },
         ["strategy_ids"],
@@ -441,6 +453,19 @@ def _validate_finite_float(raw: Any, name: str) -> float:
         raise ValueError(f"{name} must be finite")
     else:
         return fv
+
+
+def _normalize_combiner_weighting(raw: Any, *, strict: bool) -> str:
+    cand = str(raw or "equal_weight").strip().lower()
+    cand = COMBINER_WEIGHTING_ALIASES.get(cand, cand)
+    if cand in VALID_COMBINER_WEIGHTINGS:
+        return cand
+    elif strict:
+        raise ValueError(
+            f"Unsupported weighting: {raw!r}; allowed: {sorted(VALID_COMBINER_WEIGHTINGS)}"
+        )
+    else:
+        return "equal_weight"
 
 
 def _safe_tool_error(exc: Exception) -> str:
@@ -627,17 +652,19 @@ def _execute_ring0_tool(
         else:
             pass
         ids_clean = [_validate_positive_int(x, "ids[]") for x in raw_ids]
-        weighting = str(args.get("weighting") or "equal_weight").strip().lower()
-        if weighting not in VALID_COMBINER_WEIGHTINGS:
-            weighting = "equal_weight"
-        else:
-            pass
+        weighting = _normalize_combiner_weighting(args.get("weighting"), strict=False)
         rebalance = str(args.get("rebalance") or "monthly").strip().lower()
         if rebalance not in VALID_COMBINER_REBALANCES:
             rebalance = "monthly"
         else:
             pass
-        cov_window = max(20, min(504, int(args.get("cov_window") or 126)))
+        raw_cw = args.get("cov_window")
+        if raw_cw is None:
+            cov_window = 126
+        elif isinstance(raw_cw, bool):
+            raise ValueError("cov_window must be an integer")
+        else:
+            cov_window = max(20, min(504, int(raw_cw)))
         qs = urllib.parse.urlencode(
             {
                 "ids": ",".join(str(i) for i in ids_clean),
@@ -1164,17 +1191,24 @@ def _propose_ring1_tool(
         else:
             pass
         ids_clean = [_validate_positive_int(x, "strategy_ids[]") for x in raw_ids]
-        weighting = str(args.get("weighting") or "equal_weight").strip().lower()
-        if weighting not in VALID_COMBINER_WEIGHTINGS:
-            raise ValueError(f"Unsupported weighting: {weighting!r}")
-        else:
-            pass
+        weighting = _normalize_combiner_weighting(args.get("weighting"), strict=True)
         rebalance = str(args.get("rebalance") or "monthly").strip().lower()
-        if rebalance not in VALID_COMBINER_REBALANCES:
-            raise ValueError(f"Unsupported rebalance: {rebalance!r}")
+        if rebalance not in VALID_PRESET_REBALANCES:
+            raise ValueError(
+                f"Unsupported rebalance: {rebalance!r}; allowed: {sorted(VALID_PRESET_REBALANCES)}"
+            )
         else:
             pass
-        cov_window = max(20, min(504, int(args.get("cov_window") or 126)))
+        raw_cw = args.get("cov_window")
+        if raw_cw is None:
+            cov_window = 126
+        elif isinstance(raw_cw, bool):
+            raise ValueError("cov_window must be an integer")
+        else:
+            cov_window = max(
+                MIN_PRESET_COV_WINDOW,
+                min(MAX_PRESET_COV_WINDOW, int(raw_cw)),
+            )
         preset_key = str(args.get("preset_key") or "radar_default").strip() or "radar_default"
         body = {
             "preset_key": preset_key,

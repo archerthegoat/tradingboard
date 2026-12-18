@@ -20,7 +20,7 @@ from app.universe import TRACKED
 router = APIRouter()
 
 SPX_MEMBERS = Path(__file__).resolve().parents[1] / "data" / "spx_members.json"
-CONSTITUENT_BAR_LIMIT = 540
+CONSTITUENT_BAR_LIMIT = 520
 INTERNAL_FALLBACK_LOOKBACK = 5
 THREE_STATE_COOLDOWN_DAYS = 10
 LABELS = {sym: label for sym, label, _ in TRACKED}
