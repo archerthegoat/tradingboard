@@ -1148,3 +1148,87 @@ def test_macro_dimensions_ast_string_literals_free_of_forbidden_words() -> None:
                     f"macro_dimensions.py:{node.lineno} literal matched forbidden word "
                     f"{word!r}: {node.value!r}"
                 )
+
+
+def test_octant_v9_composite_band_unified_75_and_single_axis_breaches() -> None:
+    """v9 fix: 53-score alert + 1 axis >= 75 MUST stay `alert`, never forced to `high`."""
+    # 7 axes near alert (~48) + 1 axis high (VIX=36 -> 85.0) -> composite ~53.0 (alert, NOT high!)
+    axes_53 = {
+        "trend_spx": -1.0,  # ~48.8
+        "breadth_ma50": 38.0,  # ~49.0
+        "vix_level": 36.0,  # 85.0 (>=75 breach)
+        "vix_term": 0.96,  # ~51.0
+        "hy_oas": 3.7,  # ~49.0
+        "sofr_iorb": 0.5,  # ~48.0
+        "real10y_chg63d": 0.32,  # ~48.0
+        "usdjpy_carry": -2.1,  # ~48.0
+    }
+    res_53 = md.compute_octant_telemetry(axes_53)
+    assert res_53.composite_stress_score is not None
+    assert 45.0 <= res_53.composite_stress_score < 75.0
+    assert res_53.composite_band == "alert"
+    assert res_53.has_single_axis_breach is True
+    assert len(res_53.single_axis_breaches) == 1
+    assert res_53.single_axis_breaches[0].key == "vix_level"
+    assert res_53.single_axis_breaches[0].stress_score >= 75.0
+    assert res_53.composite_regime_zh == "多项指标警戒（单轴超阈）"
+
+    # Composite in [70.0, 75.0) MUST be `alert` (70-vs-75 threshold drift unified to >= 75.0).
+    axes_72 = {
+        "trend_spx": -7.2,  # 72.0
+        "breadth_ma50": 26.5,  # 72.0
+        "vix_level": 29.0,  # 72.0
+        "vix_term": 0.995,  # 72.0
+        "hy_oas": 4.85,  # 72.0
+        "sofr_iorb": 4.5,  # 72.0
+        "real10y_chg63d": 0.48,  # 72.0
+        "usdjpy_carry": -2.9,  # 72.0
+    }
+    res_72 = md.compute_octant_telemetry(axes_72)
+    assert res_72.composite_stress_score is not None
+    assert 70.0 <= res_72.composite_stress_score < 75.0
+    assert res_72.composite_band == "alert"
+    assert res_72.has_single_axis_breach is False
+    assert "多项指标进入警戒区" in res_72.composite_regime_zh
+
+    # All 8 axes calm -> `normal` + clean institutional copy.
+    axes_calm = {
+        "trend_spx": 8.0,
+        "breadth_ma50": 72.0,
+        "vix_level": 13.0,
+        "vix_term": 0.85,
+        "hy_oas": 2.8,
+        "sofr_iorb": -5.0,
+        "real10y_chg63d": -0.1,
+        "usdjpy_carry": 1.0,
+    }
+    res_calm = md.compute_octant_telemetry(axes_calm)
+    assert res_calm.composite_band == "normal"
+    assert res_calm.has_single_axis_breach is False
+    assert res_calm.single_axis_breaches == ()
+    assert res_calm.composite_regime_zh == "宏观压力平稳（8项常态）"
+
+    # Multiple breaches sorted descending by stress_score.
+    axes_multi = dict(axes_calm)
+    axes_multi["vix_level"] = 36.0  # 85.0
+    axes_multi["hy_oas"] = 8.0  # 100.0
+    res_multi = md.compute_octant_telemetry(axes_multi)
+    assert res_multi.has_single_axis_breach is True
+    assert [b.key for b in res_multi.single_axis_breaches] == ["hy_oas", "vix_level"]
+    assert res_multi.composite_band == "normal"
+
+    # Institutional terminology cleanup spot-check.
+    col_s2 = md.classify_collateral_state(
+        dxy_5d_pct=1.2, us10y_5d_bp=12.0, spy_5d_pct=-2.0, gld_5d_pct=-1.8
+    )
+    assert col_s2.state_code == "state_2_centripetal"
+    assert col_s2.label_zh == "状态二 · 跨资产同步抛售（美元现金化）"
+
+    rmp_res = md.evaluate_rmp_vs_qe_and_fed_pivots(us3m_chg_21d_bp=-12.0, us10y_chg_21d_bp=2.0)
+    assert rmp_res.rmp_vs_qe_test.code == "rmp_tail_insurance"
+    assert rmp_res.rmp_vs_qe_test.label_zh == "短端利率下行（流动性托底）"
+
+    qe_res = md.evaluate_rmp_vs_qe_and_fed_pivots(us3m_chg_21d_bp=-10.0, us10y_chg_21d_bp=-20.0)
+    assert qe_res.rmp_vs_qe_test.code == "duration_easing"
+    assert qe_res.rmp_vs_qe_test.label_zh == "长端利率下行（估值压力缓和）"
+
