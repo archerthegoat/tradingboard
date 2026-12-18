@@ -431,8 +431,9 @@ test('v8 Global Ticker Inspector renders 3 Obsidian tabs (Tab 1 triggers + 4 pre
   const drawer = await screen.findByRole('complementary', { name: '标的速览 NVDA' })
   await waitFor(() => expect(drawer).toHaveTextContent('NVIDIA Corp.'))
 
-  // Wide Obsidian drawer (max-w-2xl), zero TradingView link, zero /valuation redirect, zero forbidden wording
-  expect(drawer.className).toContain('max-w-2xl')
+  // Precision zero-blur drawer (w-[500px]), zero TradingView link, zero /valuation redirect, zero forbidden wording
+  expect(drawer.className).toContain('w-[500px]')
+  expect(screen.queryByTestId('quick-fact-scrim')).toBeNull()
   expect(within(drawer).queryByRole('link', { name: /TradingView/i })).toBeNull()
   expect(within(drawer).queryByRole('link', { name: /估值事实|前往估值台/ })).toBeNull()
   expect(drawer.textContent ?? '').not.toMatch(FORBIDDEN_WORDING_RE)
@@ -927,9 +928,8 @@ test('QuickFactDrawer layers above ResearchDrawer (z-[44]/z-[45]) and cachedFall
 
   await user.click(screen.getByRole('button', { name: '打开 CYCLE_TEST' }))
   const drawer = await screen.findByRole('complementary', { name: '标的速览 CYCLE_TEST' })
-  const scrim = screen.getByTestId('quick-fact-scrim')
-
-  expect(scrim.className).toContain('z-[44]')
+  // Zero-blur contract: no dimmed backdrop-blur scrim overlay
+  expect(screen.queryByTestId('quick-fact-scrim')).toBeNull()
   expect(drawer.className).toContain('z-[45]')
 
   const techRegion = within(drawer).getByRole('region', { name: '量价技术位' })

@@ -1,6 +1,6 @@
 import { Dialog } from '@base-ui/react/dialog'
 import { useQuery, useQueryClient } from '@tanstack/react-query'
-import { Search, Sparkles, X } from 'lucide-react'
+import { Search, X } from 'lucide-react'
 import { useEffect, useMemo, useRef, useState } from 'react'
 import { useNavigate } from 'react-router'
 import {
@@ -30,11 +30,11 @@ type PaletteEntry = {
 }
 
 const PAGES: readonly PaletteEntry[] = [
-  { id: 'page:/market', kind: 'page', code: '1', label: '市场 · 概览与双平面雷达', subtitle: '市场裁决 · 四支柱雷达 · 宏观叙事时间轴', badges: ['工作台'], defaultTo: '/market' },
+  { id: 'page:/radar', kind: 'page', code: '1', label: '今日决策 · 实战雷达', subtitle: '生效事件、待审买方研报、自选作战清单与组合暴露', badges: ['工作台'], defaultTo: '/radar' },
+  { id: 'page:/market', kind: 'page', code: '2', label: '市场归因 · 概览与双平面雷达', subtitle: '市场裁决 · 四支柱雷达 · 宏观叙事时间轴', badges: ['工作台'], defaultTo: '/market' },
   { id: 'page:/market?tab=macro', kind: 'page', code: 'M2', label: '市场 · 宏观与流动性', subtitle: '资金管道拓扑、SPX 周期、国债曲线与信用利差', badges: ['市场视角'], defaultTo: '/market?tab=macro' },
   { id: 'page:/market?tab=cross_asset', kind: 'page', code: 'M3', label: '市场 · 波动与跨资产', subtitle: '36 ETF 跨资产记分板、CBOE IV 期限结构与 PCA', badges: ['市场视角'], defaultTo: '/market?tab=cross_asset' },
   { id: 'page:/market?tab=breadth_sectors', kind: 'page', code: 'M4', label: '市场 · 广度与板块轮动', subtitle: '标普 500 252 日广度门禁 · RRG 轮动 · 伸展分位', badges: ['市场视角'], defaultTo: '/market?tab=breadth_sectors' },
-  { id: 'page:/radar', kind: 'page', code: '2', label: '实战雷达', subtitle: '生效事件、待审买方研报、自选作战清单与组合暴露', badges: ['工作台'], defaultTo: '/radar' },
   { id: 'page:/quant', kind: 'page', code: '3', label: '量化验证 · 事件验证', subtitle: '事件标点图、Dev/OOS 记分卡与晋升档案', badges: ['工作台'], defaultTo: '/quant?tab=events' },
   { id: 'page:/quant?tab=strategies', kind: 'page', code: 'Q2', label: '量化验证 · 策略验证', subtitle: '声明式策略双基准、Tearsheet、实时蒙特卡洛与危机解剖', badges: ['量化视角'], defaultTo: '/quant?tab=strategies' },
   { id: 'page:/quant?tab=ledger', kind: 'page', code: 'Q3', label: '量化验证 · 不可篡改账本', subtitle: '事件与策略双哈希链审计与两级 FDR', badges: ['量化视角'], defaultTo: '/quant?tab=ledger' },
@@ -339,11 +339,11 @@ function CommandPaletteDialog({ onClose }: { onClose: () => void }) {
 
   return (
     <Dialog.Portal>
-      <Dialog.Backdrop className="fixed inset-0 z-50 bg-black/65 backdrop-blur-[2px]" />
+      <Dialog.Backdrop className="fixed inset-0 z-50 bg-transparent" />
       <Dialog.Popup
         aria-label="命令面板"
         finalFocus={false}
-        className="fixed top-[14%] left-1/2 z-50 flex w-full max-w-xl -translate-x-1/2 flex-col overflow-hidden rounded-lg border border-border-strong bg-elevated text-primary shadow-2xl"
+        className="fixed top-14 left-1/2 z-50 flex w-full max-w-xl -translate-x-1/2 flex-col overflow-hidden rounded-lg border border-border-strong bg-elevated text-primary shadow-xl"
       >
         <Dialog.Title className="sr-only">命令面板</Dialog.Title>
         <div className="flex items-center gap-2.5 border-b border-border bg-surface px-3.5 py-3">
@@ -431,9 +431,8 @@ function CommandPaletteDialog({ onClose }: { onClose: () => void }) {
                         e.stopPropagation()
                         commitQuickFact(item)
                       }}
-                      className="inline-flex items-center gap-1 rounded border border-sky-500/30 bg-sky-500/14 px-2 py-0.5 text-xs font-medium text-info transition-colors hover:border-sky-400/50 hover:bg-sky-500/25"
+                      className="inline-flex items-center rounded border border-border-strong bg-surface px-2 py-0.5 text-xs font-medium text-info transition-colors hover:bg-hover hover:text-primary"
                     >
-                      <Sparkles className="h-3 w-3" aria-hidden="true" />
                       <span>快速体检</span>
                     </button>
                   )}
@@ -459,13 +458,13 @@ function CommandPaletteDialog({ onClose }: { onClose: () => void }) {
 
 const SHORTCUTS = [
   ['⌘K / Ctrl+K', '打开或关闭命令面板'],
-  ['⌘I / Ctrl+I', '打开或关闭 DeepSeek AI Copilot 抽屉'],
+  ['⌘I / Ctrl+I', '打开或关闭 DeepSeek AI Copilot 面板'],
   ['Shift+Enter', '在命令面板中直接打开全局标的检视器'],
-  ['1 – 3', '直达工作台：1 市场 · 2 实战雷达 · 3 量化验证'],
+  ['1 – 3', '直达工作台：1 今日决策 · 2 市场归因 · 3 量化验证'],
   ['/', '聚焦页内搜索（其他页打开命令面板）'],
   ['↑ / ↓ 或 j / k', '在主表中移动行光标（检视器打开时联动切换）'],
   ['Enter', '打开当前光标行详情'],
-  ['Esc', '按层关闭：命令面板 → 快捷键表 → AI 抽屉 → 弹层 → 检视器 → 行光标'],
+  ['Esc', '按层关闭：命令面板 → 快捷键表 → 右侧面板 → 弹层 → 检视器 → 行光标'],
   ['?', '显示或关闭此快捷键速查表'],
 ] as const
 
@@ -481,10 +480,10 @@ export function ShortcutSheet({ open, onOpenChange }: { open: boolean; onOpenCha
       }}
     >
       <Dialog.Portal>
-        <Dialog.Backdrop className="fixed inset-0 z-50 bg-black/65 backdrop-blur-[2px]" />
+        <Dialog.Backdrop className="fixed inset-0 z-50 bg-transparent" />
         <Dialog.Popup
           aria-label="快捷键速查表"
-          className="fixed top-[18%] left-1/2 z-50 w-full max-w-md -translate-x-1/2 rounded-lg border border-border-strong bg-elevated p-4 text-table text-primary shadow-2xl"
+          className="fixed top-16 left-1/2 z-50 w-full max-w-md -translate-x-1/2 rounded-lg border border-border-strong bg-elevated p-4 text-table text-primary shadow-xl"
         >
           <div className="mb-3 flex items-center justify-between">
             <Dialog.Title className="text-heading font-semibold text-primary">键盘快捷键</Dialog.Title>

@@ -451,38 +451,42 @@ test('v8 3-tab Obsidian nav exposes 1-3 hotkeys, removes READ-ONLY & /valuation,
   expect(await screen.findByRole('button', { name: '数据新鲜度账本' })).toHaveTextContent('收盘 11-06')
   expect(screen.queryByText('READ-ONLY')).toBeNull()
 
-  // Top nav renders strictly 3 Obsidian workbenches with zero visible leading digits, preserving aria-keyshortcuts & title.
+  // Top nav renders strictly 3 Decision-Funnel-First workbenches with zero visible leading digits, preserving aria-keyshortcuts & title.
   const nav = screen.getByRole('navigation', { name: '主导航' })
   const navLinks = within(nav).getAllByRole('link')
   expect(navLinks).toHaveLength(3)
-  expect(navLinks.map((l) => l.textContent)).toEqual(['市场', '实战雷达', '量化验证'])
+  expect(navLinks.map((l) => l.textContent)).toEqual(['今日决策', '市场归因', '量化验证'])
   for (const link of navLinks) {
     expect(link.textContent ?? '').not.toMatch(/^[1-7]\b/)
   }
   expect(within(nav).queryByRole('link', { name: '估值事实' })).toBeNull()
   expect(within(nav).queryByRole('link', { name: '选股器' })).toBeNull()
-  const radarLink = within(nav).getByRole('link', { name: '实战雷达' })
-  expect(radarLink).toHaveAttribute('aria-keyshortcuts', '2')
-  expect(radarLink).toHaveAttribute('title', '实战雷达 · 2')
+  const radarLink = within(nav).getByRole('link', { name: '今日决策' })
+  expect(radarLink).toHaveAttribute('aria-keyshortcuts', '1')
+  expect(radarLink).toHaveAttribute('title', '今日决策 · 1')
+  const marketLink = within(nav).getByRole('link', { name: '市场归因' })
+  expect(marketLink).toHaveAttribute('aria-keyshortcuts', '2')
+  expect(marketLink).toHaveAttribute('title', '市场归因 · 2')
   const quantLink = within(nav).getByRole('link', { name: '量化验证' })
   expect(quantLink).toHaveAttribute('aria-keyshortcuts', '3')
   expect(quantLink).toHaveAttribute('title', '量化验证 · 3')
 
-  // Glowing AI Copilot trigger button replaces old AI 研判 & READ-ONLY chrome.
+  // Restrained precision AI Copilot trigger button replaces old neon chrome; right rail is collapsed by default.
   const copilotBtn = screen.getByRole('button', { name: '打开 AI Copilot' })
   expect(copilotBtn).toHaveTextContent('AI Copilot')
   expect(within(copilotBtn).getByTestId('sidecar-health-dot')).toBeInTheDocument()
+  expect(screen.queryByTestId('docked-right-rail')).toBeNull()
 
-  // Press '2' -> switches to /radar
-  await userEvent.keyboard('2')
+  // Press '1' -> switches to /radar
+  await userEvent.keyboard('1')
   await waitFor(() => expect(screen.getByTestId('location')).toHaveTextContent('/radar'))
 
   // Press '3' -> switches to /quant
   await userEvent.keyboard('3')
   await waitFor(() => expect(screen.getByTestId('location')).toHaveTextContent('/quant'))
 
-  // Press '1' -> switches back to /market
-  await userEvent.keyboard('1')
+  // Press '2' -> switches back to /market
+  await userEvent.keyboard('2')
   await waitFor(() => expect(screen.getByTestId('location')).toHaveTextContent('/market'))
 
   // Focus inside command palette search input and type '波动' -> must NOT navigate away, surfaces Market sub-view & zero /valuation entry!
@@ -501,7 +505,7 @@ test('v8 3-tab Obsidian nav exposes 1-3 hotkeys, removes READ-ONLY & /valuation,
   await userEvent.keyboard('?')
   const shortcutDialog = await screen.findByRole('dialog', { name: '键盘快捷键' })
   expect(shortcutDialog).toBeInTheDocument()
-  expect(shortcutDialog).toHaveTextContent('1 市场 · 2 实战雷达 · 3 量化验证')
+  expect(shortcutDialog).toHaveTextContent('1 今日决策 · 2 市场归因 · 3 量化验证')
   await userEvent.keyboard('?')
   expect(screen.queryByRole('dialog', { name: '键盘快捷键' })).toBeNull()
 
@@ -1237,17 +1241,20 @@ test('v8.0: hovering 实战雷达 prefetches radarScreenQuery, lean idle bootstr
   renderShell('/sectors')
   await screen.findByRole('region', { name: '强弱排名' })
 
-  // Hovering 实战雷达 warms `/api/screens/radar` and NEVER calls legacy `/api/events/radar`.
-  await userEvent.hover(screen.getByRole('link', { name: '实战雷达' }))
+  // Hovering 今日决策 warms `/api/screens/radar` and NEVER calls legacy `/api/events/radar`.
+  await userEvent.hover(screen.getByRole('link', { name: '今日决策' }))
   await waitFor(() => expect(fetchedUrls).toContain('/api/screens/radar'))
   expect(fetchedUrls).not.toContain('/api/events/radar')
 
-  // Header AI Copilot button & Ctrl+I open AI Copilot drawer cleanly and reflect offline Sidecar dot; Esc closes it.
+  // Header AI Copilot button & Ctrl+I open docked right split-pane cleanly with zero blur scrim; Esc collapses it.
   await userEvent.keyboard('{Control>}i{/Control}')
   expect(await screen.findByRole('dialog', { name: 'DeepSeek AI Copilot 抽屉' })).toBeInTheDocument()
+  expect(screen.getByTestId('docked-right-rail')).toBeInTheDocument()
+  expect(screen.queryByTestId('ai-drawer-scrim')).toBeNull()
   await waitFor(() => expect(screen.getByTestId('sidecar-health-dot')).toHaveAttribute('data-status', 'offline'))
   await userEvent.keyboard('{Escape}')
   expect(screen.queryByRole('dialog', { name: 'DeepSeek AI Copilot 抽屉' })).toBeNull()
+  expect(screen.queryByTestId('docked-right-rail')).toBeNull()
 
   // ShortcutSheet includes ⌘I entry.
   await userEvent.keyboard('?')
@@ -1440,4 +1447,35 @@ test('v7.0: quickFactQuery staleTime/placeholderData fix and new read-only GET q
     { method: 'GET', url: '/api/strategies/combine/preset?preset_key=radar_default' },
     { method: 'GET', url: '/api/math/monte-carlo/preview?strategy_id=7&method=regime_stress&horizon_sessions=756&n_paths=1000&vol_scale=1.5&seed=99' },
   ])
+})
+
+test('v9.0: default "/" redirects to /radar, docked split-pane [Copilot | 标的检视] opens zero-blur and hands off focusSymbol via "问 Copilot 此标的"', async () => {
+  renderShell('/')
+  await waitFor(() => expect(screen.getByTestId('location')).toHaveTextContent('/radar'))
+
+  // Default state: right rail is collapsed
+  expect(screen.queryByTestId('docked-right-rail')).toBeNull()
+
+  // Quiet search icon opens zero-blur CommandPalette -> selecting NVDA docks [标的检视]
+  await userEvent.click(screen.getByRole('button', { name: '打开命令面板' }))
+  const searchInput = await screen.findByLabelText('命令搜索')
+  await userEvent.type(searchInput, 'NVDA')
+  await userEvent.keyboard('{Enter}')
+
+  const rail = await screen.findByTestId('docked-right-rail')
+  expect(screen.queryByTestId('quick-fact-scrim')).toBeNull()
+  const tablist = within(rail).getByRole('tablist', { name: '右侧面板切换' })
+  expect(within(tablist).getByRole('tab', { name: /标的检视/ })).toHaveAttribute('aria-selected', 'true')
+  expect(await within(rail).findByRole('complementary', { name: '标的速览 NVDA' })).toBeInTheDocument()
+
+  // Clicking "问 Copilot 此标的" switches right rail tab to [Copilot] with focusSymbol=NVDA
+  const askBtn = await within(rail).findByRole('button', { name: '问 Copilot 此标的' })
+  await userEvent.click(askBtn)
+  expect(within(tablist).getByRole('tab', { name: 'Copilot' })).toHaveAttribute('aria-selected', 'true')
+  const copilotDialog = await within(rail).findByRole('dialog', { name: 'DeepSeek AI Copilot 抽屉' })
+  expect(within(copilotDialog).getByLabelText('当前上下文')).toHaveTextContent('NVDA')
+
+  // Esc collapses docked right rail cleanly
+  await userEvent.keyboard('{Escape}')
+  await waitFor(() => expect(screen.queryByTestId('docked-right-rail')).toBeNull())
 })
