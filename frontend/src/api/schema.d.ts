@@ -679,6 +679,26 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/strategies/combine": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Combine Strategies Endpoint
+         * @description Combine 2..5 strategies causally (forces `dev_only` unless all are `promoted_verified`).
+         */
+        get: operations["combineStrategies"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/strategies/compare": {
         parameters: {
             query?: never;
@@ -793,6 +813,70 @@ export interface paths {
         get: operations["getSearchIndex"];
         put?: never;
         post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/screens/research-inbox": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Get Research Inbox
+         * @description Read-only Loop (b) Daily Human OOS Review Inbox (`TB_RESEARCH_INBOX_DIR`, 0 OOS access).
+         */
+        get: operations["getResearchInbox"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/news/briefs": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * List News Briefs
+         * @description List cached GrokBot news briefs filtered by scope, symbol, pillar, importance, hours.
+         */
+        get: operations["listNewsBriefs"];
+        put?: never;
+        /**
+         * Ingest News Briefs
+         * @description Ingest sanitized GrokBot news briefs idempotently by `dedup_hash` (token-gated).
+         */
+        post: operations["ingestNewsBriefs"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/news/metrics": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Ingest News Metrics
+         * @description Write daily point-in-time `NEWS_*` counters into `series_points` (blocks >2d backfill).
+         */
+        post: operations["ingestNewsMetrics"];
         delete?: never;
         options?: never;
         head?: never;
@@ -992,7 +1076,7 @@ export interface paths {
         };
         /**
          * List Simulations Endpoint
-         * @description List persisted Monte Carlo simulation snapshots (newest first).
+         * @description List persisted Monte Carlo simulation snapshots (newest first, memo-cached).
          */
         get: operations["listSimulations"];
         put?: never;
@@ -1016,7 +1100,7 @@ export interface paths {
         };
         /**
          * Compare Simulations Endpoint
-         * @description Compare two persisted simulation runs (`deltas_b_minus_a` across key risk quantiles).
+         * @description Compare two persisted simulation runs (`deltas_b_minus_a`, memo-cached).
          */
         get: operations["compareSimulations"];
         put?: never;
@@ -1036,7 +1120,7 @@ export interface paths {
         };
         /**
          * Get Simulation Endpoint
-         * @description Fetch a single persisted Monte Carlo simulation snapshot by ID.
+         * @description Fetch a single persisted Monte Carlo simulation snapshot by ID (memo-cached).
          */
         get: operations["getSimulation"];
         put?: never;
@@ -1076,6 +1160,70 @@ export interface paths {
         /** Add */
         post: operations["addToWatchlist"];
         delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/watchlist/sync": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        /**
+         * Sync Watchlist
+         * @description Sync TradingView `portfolio` and `plan` symbol lists with `portfolio > plan` precedence.
+         */
+        put: operations["syncWatchlist"];
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/watchlist/triggers": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * List Triggers
+         * @description List persisted watchlist triggers (filterable by `symbol` and `active_only`).
+         */
+        get: operations["listWatchlistTriggers"];
+        put?: never;
+        /**
+         * Create Trigger
+         * @description Create a watchlist alert trigger (token-gated, privacy-linted).
+         */
+        post: operations["createWatchlistTrigger"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/watchlist/triggers/{trigger_id}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        post?: never;
+        /**
+         * Delete Trigger
+         * @description Delete a watchlist alert trigger by ID (token-gated).
+         */
+        delete: operations["deleteWatchlistTrigger"];
         options?: never;
         head?: never;
         patch?: never;
@@ -1327,6 +1475,22 @@ export interface components {
             /** Gate Reason */
             gate_reason: string | null;
         };
+        /** BreadthExtremeSpanModel */
+        BreadthExtremeSpanModel: {
+            /** Start */
+            start: string;
+            /** End */
+            end: string;
+            /**
+             * Kind
+             * @enum {string}
+             */
+            kind: "overbought_gt80" | "oversold_lt20";
+            /** Label */
+            label: string;
+            /** Peak Pct */
+            peak_pct: number;
+        };
         /** BreadthHistoryPointModel */
         BreadthHistoryPointModel: {
             /** Date */
@@ -1343,6 +1507,8 @@ export interface components {
             above_ma200_pct: number | null;
             /** Net New High 52W */
             net_new_high_52w: number | null;
+            /** Spx Close */
+            spx_close?: number | null;
         };
         /** BreadthScreen */
         BreadthScreen: {
@@ -1355,6 +1521,8 @@ export interface components {
             internal: components["schemas"]["InternalBreadthModel"];
             /** History */
             history: components["schemas"]["BreadthHistoryPointModel"][];
+            /** Top Divergence Dates */
+            top_divergence_dates?: string[];
             /** Indices */
             indices: components["schemas"]["IndexSnapshotModel"][];
             /** Divergence Ratios */
@@ -1538,6 +1706,34 @@ export interface components {
             /** Similarity Score */
             similarity_score: number;
         };
+        /** CombineCorrelationMatrixModel */
+        CombineCorrelationMatrixModel: {
+            /** Keys */
+            keys: string[];
+            /** Strategy Ids */
+            strategy_ids: number[];
+            /** N Obs */
+            n_obs: number;
+            /** Shrinkage Delta */
+            shrinkage_delta?: number | null;
+            /** Lw Shrunk */
+            lw_shrunk?: number[][] | null;
+            /** Raw Pearson */
+            raw_pearson: (number | null)[][];
+        };
+        /** CombineDiversificationModel */
+        CombineDiversificationModel: {
+            /** N Strategies */
+            n_strategies: number;
+            /** N Eff */
+            n_eff?: number | null;
+            /** N Eff Ratio */
+            n_eff_ratio?: number | null;
+            /** N Eff Pr */
+            n_eff_pr?: number | null;
+            /** Diversification Ratio */
+            diversification_ratio?: number | null;
+        };
         /** CombineNodeInput */
         CombineNodeInput: {
             /**
@@ -1554,6 +1750,30 @@ export interface components {
             children: (components["schemas"]["PrimitiveNodeInput"] | components["schemas"]["CombineNodeInput"])[];
             /** K */
             k?: number | null;
+        };
+        /** CombinePortfolioMetricsModel */
+        CombinePortfolioMetricsModel: {
+            /** Cagr Pct */
+            cagr_pct?: number | null;
+            /** Ann Vol Pct */
+            ann_vol_pct?: number | null;
+            /** Hac Sharpe */
+            hac_sharpe?: number | null;
+            /** Max Dd Pct */
+            max_dd_pct: number;
+            /** Tuw Max Sessions */
+            tuw_max_sessions: number;
+            /** Avg Exposure Pct */
+            avg_exposure_pct: number;
+        };
+        /** CombineStrategyIdentityModel */
+        CombineStrategyIdentityModel: {
+            /** Strategy Id */
+            strategy_id: number;
+            /** Key */
+            key: string;
+            /** Name */
+            name: string;
         };
         /** Conclusion */
         Conclusion: {
@@ -1676,6 +1896,36 @@ export interface components {
             history_risk_warning: components["schemas"]["ConfluencePolarityHistoryModel"];
             history_opportunity: components["schemas"]["ConfluencePolarityHistoryModel"];
         };
+        /** CoreAnchorModel */
+        CoreAnchorModel: {
+            /** Symbol */
+            symbol: string;
+            /** Label */
+            label: string;
+            /** Asset Class */
+            asset_class: string;
+            /** As Of */
+            as_of?: string | null;
+            /** Price */
+            price?: number | null;
+            /** Ret 1M Pct */
+            ret_1m_pct?: number | null;
+            /** Ret 6M Pct */
+            ret_6m_pct?: number | null;
+            /** Max Dd 1Y Pct */
+            max_dd_1y_pct?: number | null;
+            /** Rv20 Pct */
+            rv20_pct?: number | null;
+            /** Rv20 Series */
+            rv20_series?: components["schemas"]["CoreAnchorRvPointModel"][];
+        };
+        /** CoreAnchorRvPointModel */
+        CoreAnchorRvPointModel: {
+            /** Date */
+            date: string;
+            /** Rv20 Pct */
+            rv20_pct: number;
+        };
         /** CostAssumptionsModel */
         CostAssumptionsModel: {
             /** Commission Bps */
@@ -1704,6 +1954,31 @@ export interface components {
             crowd: string | null;
             /** As Of */
             as_of: string | null;
+        };
+        /**
+         * CreateTriggerRequest
+         * @description Strict payload for `POST /api/watchlist/triggers`.
+         */
+        CreateTriggerRequest: {
+            /** Symbol */
+            symbol: string;
+            /**
+             * Metric
+             * @enum {string}
+             */
+            metric: "price" | "pe_pct_5y" | "ev_sales" | "pb_now" | "eps_rev_90d" | "days_to_earnings";
+            /**
+             * Op
+             * @enum {string}
+             */
+            op: "lt" | "le" | "gt" | "ge";
+            /** Value */
+            value: number;
+            /**
+             * Note
+             * @default
+             */
+            note: string;
         };
         /** CreditLiquidityCard */
         CreditLiquidityCard: {
@@ -1783,6 +2058,7 @@ export interface components {
             pca: {
                 [key: string]: unknown;
             } | null;
+            pca_verdict?: components["schemas"]["PcaVerdictModel"] | null;
             ledoit_wolf: components["schemas"]["LedoitWolfSummaryModel"] | null;
             /** Vol Series */
             vol_series: components["schemas"]["VolSeriesItemModel"][];
@@ -2339,6 +2615,42 @@ export interface components {
             coverage_note: string;
             /** Holdings */
             holdings: components["schemas"]["HoldingConstituentModel"][];
+        };
+        /**
+         * EvaluatedWatchlistTriggerModel
+         * @description Live point-in-time evaluation of a persisted `watchlist_triggers` rule.
+         */
+        EvaluatedWatchlistTriggerModel: {
+            /** Id */
+            id: number;
+            /** Symbol */
+            symbol: string;
+            /**
+             * Metric
+             * @enum {string}
+             */
+            metric: "price" | "pe_pct_5y" | "ev_sales" | "pb_now" | "eps_rev_90d" | "days_to_earnings";
+            /**
+             * Op
+             * @enum {string}
+             */
+            op: "lt" | "le" | "gt" | "ge";
+            /** Value */
+            value: number;
+            /** Current Value */
+            current_value?: number | null;
+            /**
+             * Triggered
+             * @default false
+             */
+            triggered: boolean;
+            /**
+             * Note
+             * @default
+             */
+            note: string;
+            /** Updated At */
+            updated_at?: string | null;
         };
         /** EventBacktestResponse */
         EventBacktestResponse: {
@@ -3289,6 +3601,44 @@ export interface components {
             /** Vs Ma200 */
             vs_ma200: number | null;
         };
+        /** IndexStructureKeyLevelsModel */
+        IndexStructureKeyLevelsModel: {
+            /** Close */
+            close?: number | null;
+            /** Sma20 */
+            sma20?: number | null;
+            /** Sma50 */
+            sma50?: number | null;
+            /** Sma200 */
+            sma200?: number | null;
+            /** High 52W */
+            high_52w?: number | null;
+            /** Low 52W */
+            low_52w?: number | null;
+        };
+        /** IndexStructureSeriesModel */
+        IndexStructureSeriesModel: {
+            /**
+             * Symbol
+             * @enum {string}
+             */
+            symbol: "SPY" | "QQQ";
+            /** Label */
+            label: string;
+            /** As Of */
+            as_of?: string | null;
+            /** Dates */
+            dates?: string[];
+            /** Closes */
+            closes?: number[];
+            /** Sma20 */
+            sma20?: (number | null)[];
+            /** Sma50 */
+            sma50?: (number | null)[];
+            /** Sma200 */
+            sma200?: (number | null)[];
+            key_levels?: components["schemas"]["IndexStructureKeyLevelsModel"];
+        };
         /** InternalBreadthModel */
         InternalBreadthModel: {
             /** As Of */
@@ -3675,6 +4025,7 @@ export interface components {
             slow_cycle_footnote?: components["schemas"]["SlowCycleFootnoteModel"] | null;
             /** Trend Benchmarks */
             trend_benchmarks?: components["schemas"]["TrendBenchmark"][];
+            spy_qqq_structure?: components["schemas"]["SpyQqqStructureModel"] | null;
             plumbing: components["schemas"]["PlumbingSummaryModel"];
             /** Event Prompts */
             event_prompts?: components["schemas"]["EventPrompt"][];
@@ -4335,6 +4686,165 @@ export interface components {
             /** Stale */
             stale: number;
         };
+        /** NewsBriefBatchRequest */
+        NewsBriefBatchRequest: {
+            /** Briefs */
+            briefs: components["schemas"]["NewsBriefInput"][];
+        };
+        /** NewsBriefIngestResponse */
+        NewsBriefIngestResponse: {
+            /** Inserted */
+            inserted: number;
+            /** Updated */
+            updated: number;
+            /** Pruned */
+            pruned: number;
+            /** Generation */
+            generation: number;
+            /** Dedup Hashes */
+            dedup_hashes: string[];
+        };
+        /** NewsBriefInput */
+        NewsBriefInput: {
+            /**
+             * Scope
+             * @enum {string}
+             */
+            scope: "macro" | "sector" | "ticker";
+            /** Symbol */
+            symbol?: string | null;
+            /** Pillar */
+            pillar?: ("trend" | "vol" | "credit" | "rates" | "cross") | null;
+            /**
+             * Catalyst Type
+             * @enum {string}
+             */
+            catalyst_type: "macro" | "policy" | "earnings" | "guidance" | "sector" | "geopolitics" | "risk";
+            /**
+             * Sentiment
+             * @enum {integer}
+             */
+            sentiment: -1 | 0 | 1;
+            /** Importance */
+            importance: number;
+            /** Title */
+            title: string;
+            /** Summary */
+            summary: string;
+            /** Tags */
+            tags?: string[];
+            /** Source Name */
+            source_name: string;
+            /** Source Url */
+            source_url?: string | null;
+            /** Published At */
+            published_at: string;
+            /** Dedup Hash */
+            dedup_hash?: string | null;
+            /**
+             * Ttl Days
+             * @default 90
+             */
+            ttl_days: number;
+        };
+        /** NewsBriefItem */
+        NewsBriefItem: {
+            /** Id */
+            id: number;
+            /** Dedup Hash */
+            dedup_hash: string;
+            /**
+             * Scope
+             * @enum {string}
+             */
+            scope: "macro" | "sector" | "ticker";
+            /** Symbol */
+            symbol: string | null;
+            /** Pillar */
+            pillar: ("trend" | "vol" | "credit" | "rates" | "cross") | null;
+            /**
+             * Catalyst Type
+             * @enum {string}
+             */
+            catalyst_type: "macro" | "policy" | "earnings" | "guidance" | "sector" | "geopolitics" | "risk";
+            /** Sentiment */
+            sentiment: number;
+            /** Importance */
+            importance: number;
+            /** Title */
+            title: string;
+            /** Summary */
+            summary: string;
+            /** Tags */
+            tags: string[];
+            /** Source Name */
+            source_name: string;
+            /** Source Url */
+            source_url: string | null;
+            /** Published At */
+            published_at: string;
+            /** Ingested At */
+            ingested_at: string;
+            /** Expires At */
+            expires_at: string;
+        };
+        /** NewsBriefListResponse */
+        NewsBriefListResponse: {
+            /**
+             * Schema Version
+             * @default tb.news.briefs/1
+             * @constant
+             */
+            schema_version: "tb.news.briefs/1";
+            /** As Of */
+            as_of: string | null;
+            /** Count */
+            count: number;
+            /** Items */
+            items: components["schemas"]["NewsBriefItem"][];
+        };
+        /** NewsMetricInput */
+        NewsMetricInput: {
+            /** Series */
+            series: string;
+            /** Obs Date */
+            obs_date: string;
+            /** Value */
+            value: number;
+            /**
+             * Source
+             * @default grokbot
+             */
+            source: string;
+        };
+        /** NewsMetricsBatchRequest */
+        NewsMetricsBatchRequest: {
+            /** Metrics */
+            metrics: components["schemas"]["NewsMetricInput"][];
+        };
+        /** NewsMetricsIngestResponse */
+        NewsMetricsIngestResponse: {
+            /** Written */
+            written: number;
+            /** Series */
+            series: string[];
+            /** Generation */
+            generation: number;
+        };
+        /** PcaVerdictModel */
+        PcaVerdictModel: {
+            /**
+             * Verdict Level
+             * @enum {string}
+             */
+            verdict_level: "red" | "amber" | "green";
+            /** Verdict Headline */
+            verdict_headline: string;
+            /** Spy Tlt Corr */
+            spy_tlt_corr?: number | null;
+            /** Spy Tlt Hedge Label */
+            spy_tlt_hedge_label: string;
+        };
         /** PeerEntryModel */
         PeerEntryModel: {
             /** Symbol */
@@ -4812,6 +5322,10 @@ export interface components {
             name?: string | null;
             /** Kind */
             kind: string;
+            /** List Bucket */
+            list_bucket?: ("plan" | "portfolio" | "watch") | null;
+            /** Primary Multiple Rule */
+            primary_multiple_rule?: ("PE" | "PB" | "EV/Sales") | null;
             /** As Of */
             as_of?: string | null;
             /** Price */
@@ -4838,6 +5352,10 @@ export interface components {
             reverse_dcf?: components["schemas"]["QuickFactReverseDcfModel"] | null;
             /** Auto Peers */
             auto_peers?: components["schemas"]["QuickFactPeerModel"][];
+            /** Active Triggers */
+            active_triggers?: components["schemas"]["EvaluatedWatchlistTriggerModel"][];
+            /** Recent Briefs */
+            recent_briefs?: components["schemas"]["NewsBriefItem"][];
         };
         /** QuickFactReverseDcfModel */
         QuickFactReverseDcfModel: {
@@ -4879,6 +5397,12 @@ export interface components {
         /** RadarActiveEventItemModel */
         RadarActiveEventItemModel: {
             event: components["schemas"]["PublishedRadarEventItem"];
+            /**
+             * Pattern Kind
+             * @default neutral
+             * @enum {string}
+             */
+            pattern_kind: "risk_warning" | "bottom_fishing" | "neutral";
             price_series: components["schemas"]["RadarEventPriceSeriesModel"];
             /** Trigger Dates */
             trigger_dates?: string[];
@@ -4909,6 +5433,94 @@ export interface components {
              * @default 0
              */
             unreviewed_dev_ready: number;
+        };
+        /** RadarDailyVerdictModel */
+        RadarDailyVerdictModel: {
+            /**
+             * Version
+             * @default radar-synthesis-v1.0
+             */
+            version: string;
+            /**
+             * Posture Code
+             * @enum {string}
+             */
+            posture_code: "offensive" | "balanced" | "cautious" | "defensive";
+            /** Posture Label */
+            posture_label: string;
+            /** Headline */
+            headline: string;
+            /** Drivers */
+            drivers?: string[];
+            warning_banner?: components["schemas"]["RadarWarningBannerModel"] | null;
+            /**
+             * Stress Score
+             * @default 0
+             */
+            stress_score: number;
+            /**
+             * N Risk Warnings
+             * @default 0
+             */
+            n_risk_warnings: number;
+            /**
+             * N Bottom Fishing
+             * @default 0
+             */
+            n_bottom_fishing: number;
+            /** Combined Exposure Pct */
+            combined_exposure_pct?: number | null;
+            /** Exposure Delta Pp */
+            exposure_delta_pp?: number | null;
+            /**
+             * Watchlist Alert Count
+             * @default 0
+             */
+            watchlist_alert_count: number;
+            /**
+             * Macro Catalyst Count
+             * @default 0
+             */
+            macro_catalyst_count: number;
+        };
+        /**
+         * RadarDevWatchlistItemModel
+         * @description 0-peek-safe Dev-only preview (`< FINAL_OOS_START`, strictly ZERO 2023+ OOS data).
+         */
+        RadarDevWatchlistItemModel: {
+            /** Strategy Id */
+            strategy_id: number;
+            /** Key */
+            key: string;
+            /** Version */
+            version: number;
+            /** Name */
+            name: string;
+            /** Hypothesis Family */
+            hypothesis_family?: string | null;
+            /** Dev Cutoff Date */
+            dev_cutoff_date?: string | null;
+            /** Dev Exposure Pct */
+            dev_exposure_pct?: number | null;
+            /** Primary Symbol */
+            primary_symbol?: string | null;
+            /** Dev Sharpe */
+            dev_sharpe?: number | null;
+            /**
+             * Promote Eligible
+             * @default false
+             */
+            promote_eligible: boolean;
+            /** Block Code */
+            block_code?: string | null;
+            /** Block Badge */
+            block_badge: string;
+            /**
+             * Oos Sealed
+             * @default true
+             * @constant
+             */
+            oos_sealed: true;
         };
         /** RadarEventPriceSeriesModel */
         RadarEventPriceSeriesModel: {
@@ -5069,13 +5681,79 @@ export interface components {
             chain_valid: boolean;
             /** Chain Errors */
             chain_errors?: string[];
+            daily_verdict?: components["schemas"]["RadarDailyVerdictModel"] | null;
             market_summary: components["schemas"]["RadarMarketSummaryModel"];
             /** Active Events */
             active_events?: components["schemas"]["RadarActiveEventItemModel"][];
+            /** Warning Events */
+            warning_events?: components["schemas"]["RadarActiveEventItemModel"][];
             /** Promoted Strategies */
             promoted_strategies?: components["schemas"]["RadarPromotedStrategyItemModel"][];
+            /** Combined Exposure Pct */
+            combined_exposure_pct?: number | null;
+            /** Combined Symbol Weights */
+            combined_symbol_weights?: {
+                [key: string]: number;
+            };
+            /** Cash Weight */
+            cash_weight?: number | null;
+            /** Top Dev Watchlist */
+            top_dev_watchlist?: components["schemas"]["RadarDevWatchlistItemModel"][];
+            /** Macro Catalysts */
+            macro_catalysts?: components["schemas"]["NewsBriefItem"][];
+            /** Watchlist Alerts */
+            watchlist_alerts?: components["schemas"]["RadarWatchlistAlertModel"][];
             backlog_counts: components["schemas"]["RadarBacklogCountsModel"];
             events_radar: components["schemas"]["EventsRadarResponse"];
+        };
+        /** RadarWarningBannerModel */
+        RadarWarningBannerModel: {
+            /**
+             * Kind
+             * @enum {string}
+             */
+            kind: "risk_warning" | "bottom_fishing" | "mixed";
+            /** Title */
+            title: string;
+            /** Detail */
+            detail: string;
+            /** Event Keys */
+            event_keys?: string[];
+            /**
+             * Count
+             * @default 0
+             */
+            count: number;
+        };
+        /** RadarWatchlistAlertModel */
+        RadarWatchlistAlertModel: {
+            /** Symbol */
+            symbol: string;
+            /** Name */
+            name?: string | null;
+            /**
+             * List Bucket
+             * @enum {string}
+             */
+            list_bucket: "plan" | "portfolio" | "watch";
+            /**
+             * Kind
+             * @enum {string}
+             */
+            kind: "trigger_hit" | "valuation_extreme_low" | "valuation_extreme_high" | "earnings_soon" | "ticker_catalyst";
+            /**
+             * Severity
+             * @enum {string}
+             */
+            severity: "high" | "medium" | "info";
+            /** Title */
+            title: string;
+            /** Detail */
+            detail: string;
+            /** Metric Value */
+            metric_value?: number | null;
+            /** As Of */
+            as_of?: string | null;
         };
         /** ReferenceStopModel */
         ReferenceStopModel: {
@@ -5258,6 +5936,114 @@ export interface components {
             level: "normal" | "alert" | "high" | "unknown";
             /** Label */
             label: string;
+        };
+        /** ResearchInboxCardMetricsModel */
+        ResearchInboxCardMetricsModel: {
+            /** Dev Sharpe B */
+            dev_sharpe_b?: number | null;
+            /** Dev Max Dd Pct */
+            dev_max_dd_pct?: number | null;
+            /** Fdr Q */
+            fdr_q?: number | null;
+            /** Worst Mc Mdd P95 Pct */
+            worst_mc_mdd_p95_pct?: number | null;
+            /** Min Trl Passed */
+            min_trl_passed?: boolean | null;
+        };
+        /** ResearchInboxCardModel */
+        ResearchInboxCardModel: {
+            /** Utc Date */
+            utc_date: string;
+            /**
+             * Kind
+             * @default strategy
+             */
+            kind: string;
+            /** Name */
+            name: string;
+            /**
+             * Spec Hash
+             * @default
+             */
+            spec_hash: string;
+            /** Strategy Id */
+            strategy_id?: number | null;
+            /** Event Id */
+            event_id?: number | null;
+            /** Hypothesis Family */
+            hypothesis_family?: string | null;
+            /**
+             * Oos Accessed
+             * @default false
+             * @constant
+             */
+            oos_accessed: false;
+            metrics?: components["schemas"]["ResearchInboxCardMetricsModel"];
+            /** Critic */
+            critic?: {
+                [key: string]: unknown;
+            } | string | null;
+            /** Human Next Command */
+            human_next_command?: string | null;
+        };
+        /** ResearchInboxDayModel */
+        ResearchInboxDayModel: {
+            /** Utc Date */
+            utc_date: string;
+            /** Status */
+            status?: string | null;
+            /** Generated At */
+            generated_at?: string | null;
+            /**
+             * Run Count
+             * @default 1
+             */
+            run_count: number;
+            /**
+             * Oos Accessed
+             * @default false
+             * @constant
+             */
+            oos_accessed: false;
+            /** Budget */
+            budget?: {
+                [key: string]: unknown;
+            };
+            /** Counts */
+            counts?: {
+                [key: string]: unknown;
+            };
+        };
+        /** ResearchInboxResponse */
+        ResearchInboxResponse: {
+            /**
+             * Schema Version
+             * @default tb.research_inbox/1
+             * @constant
+             */
+            schema_version: "tb.research_inbox/1";
+            /**
+             * Configured
+             * @default false
+             */
+            configured: boolean;
+            /**
+             * Days Requested
+             * @default 7
+             */
+            days_requested: number;
+            /**
+             * Oos Accessed
+             * @default false
+             * @constant
+             */
+            oos_accessed: false;
+            /** As Of */
+            as_of?: string | null;
+            /** Days */
+            days?: components["schemas"]["ResearchInboxDayModel"][];
+            /** Promote Ready Cards */
+            promote_ready_cards?: components["schemas"]["ResearchInboxCardModel"][];
         };
         /** ReverseDcfCellModel */
         ReverseDcfCellModel: {
@@ -5563,6 +6349,10 @@ export interface components {
             large_net: number | null;
             /** Large Net 5D */
             large_net_5d: number | null;
+            /** Large Net 5D Days */
+            large_net_5d_days?: number | null;
+            /** Large Net Pct Dv */
+            large_net_pct_dv?: number | null;
             /** Flow Date */
             flow_date: string | null;
             /** Quadrant */
@@ -5571,6 +6361,10 @@ export interface components {
             as_of: string | null;
             /** Gap */
             gap?: string | null;
+            /** Prev 1W Rel 1M */
+            prev_1w_rel_1m?: number | null;
+            /** Prev 1W Rel 3M */
+            prev_1w_rel_3m?: number | null;
             stretch?: components["schemas"]["SectorStretch"] | null;
             /** Cluster */
             cluster?: ("ai_infra" | "software_frontier" | "consumer_defense" | "cyclical_bio") | null;
@@ -6068,6 +6862,13 @@ export interface components {
             /** Regime Zones */
             regime_zones: components["schemas"]["RegimeZoneModel"][];
         };
+        /** SpyQqqStructureModel */
+        SpyQqqStructureModel: {
+            spy: components["schemas"]["IndexStructureSeriesModel"];
+            qqq: components["schemas"]["IndexStructureSeriesModel"];
+            /** Breadth Extreme Spans */
+            breadth_extreme_spans?: components["schemas"]["BreadthExtremeSpanModel"][];
+        };
         /** StateChange */
         StateChange: {
             /** Label */
@@ -6231,6 +7032,96 @@ export interface components {
             report: {
                 [key: string]: unknown;
             };
+        };
+        /** StrategyCombineResponse */
+        StrategyCombineResponse: {
+            /**
+             * Schema Version
+             * @default tb.strategies.combine/1
+             * @constant
+             */
+            schema_version: "tb.strategies.combine/1";
+            /** Version */
+            version: string;
+            /**
+             * Split
+             * @enum {string}
+             */
+            split: "dev_only" | "full_unsealed";
+            /**
+             * Oos Start
+             * @default 2022-12-01
+             */
+            oos_start: string;
+            /** All Promoted Verified */
+            all_promoted_verified: boolean;
+            /**
+             * Weighting
+             * @enum {string}
+             */
+            weighting: "equal_weight" | "inverse_vol" | "erc";
+            /**
+             * Rebalance
+             * @enum {string}
+             */
+            rebalance: "monthly" | "weekly" | "daily";
+            /** Cov Window */
+            cov_window: number;
+            /** N Common Sessions */
+            n_common_sessions: number;
+            /** Common Start */
+            common_start: string;
+            /** Common End */
+            common_end: string;
+            /** Strategies */
+            strategies: components["schemas"]["CombineStrategyIdentityModel"][];
+            /** Dates */
+            dates: string[];
+            /** Combined Returns */
+            combined_returns: number[];
+            /** Combined Exposures */
+            combined_exposures: number[];
+            /** Weights History */
+            weights_history: number[][];
+            /** Combined Equity */
+            combined_equity: number[];
+            /** Combined Drawdown Pct */
+            combined_drawdown_pct: number[];
+            /** Individual Equities */
+            individual_equities: {
+                [key: string]: number[];
+            };
+            /** Individual Drawdowns Pct */
+            individual_drawdowns_pct: {
+                [key: string]: number[];
+            };
+            combined_metrics: components["schemas"]["CombinePortfolioMetricsModel"];
+            /** Individual Metrics */
+            individual_metrics: {
+                [key: string]: components["schemas"]["CombinePortfolioMetricsModel"];
+            };
+            /** Delta Vs Best Single Dd Pp */
+            delta_vs_best_single_dd_pp: number;
+            /** Delta Vs Avg Sharpe */
+            delta_vs_avg_sharpe?: number | null;
+            /** Latest Weights */
+            latest_weights: {
+                [key: string]: number;
+            };
+            /** Risk Contributions Pct */
+            risk_contributions_pct: {
+                [key: string]: number;
+            };
+            correlation_matrix: components["schemas"]["CombineCorrelationMatrixModel"];
+            diversification: components["schemas"]["CombineDiversificationModel"];
+            /** Combined Target Exposure */
+            combined_target_exposure: number;
+            /** Combined Symbol Weights */
+            combined_symbol_weights: {
+                [key: string]: number;
+            };
+            /** Cash Weight */
+            cash_weight: number;
         };
         /** StrategyCompareCorrelationModel */
         StrategyCompareCorrelationModel: {
@@ -6795,6 +7686,36 @@ export interface components {
             /** Calendar Message */
             calendar_message?: string | null;
         };
+        /**
+         * SyncWatchlistRequest
+         * @description Strict payload for `PUT /api/watchlist/sync` (rejects holding/shares/cost fields).
+         */
+        SyncWatchlistRequest: {
+            /** Plan */
+            plan?: string[];
+            /** Portfolio */
+            portfolio?: string[];
+            /**
+             * Prune
+             * @default false
+             */
+            prune: boolean;
+        };
+        /** SyncWatchlistResponse */
+        SyncWatchlistResponse: {
+            /** Plan */
+            plan: string[];
+            /** Portfolio */
+            portfolio: string[];
+            /** Added */
+            added: string[];
+            /** Moved */
+            moved: string[];
+            /** Pruned */
+            pruned: string[];
+            /** Generation */
+            generation: number;
+        };
         /** TargetExposureLegModel */
         TargetExposureLegModel: {
             /** Symbol */
@@ -7276,6 +8197,8 @@ export interface components {
             symbol: string;
             /** Name */
             name: string | null;
+            /** List Bucket */
+            list_bucket?: ("plan" | "portfolio" | "watch") | null;
             /** Sector */
             sector: string | null;
             /** Industry */
@@ -7298,6 +8221,8 @@ export interface components {
              * @enum {string}
              */
             active_model: "growth" | "cycle" | "saas_capex" | "new";
+            /** Primary Multiple Rule */
+            primary_multiple_rule?: ("PE" | "PB" | "EV/Sales") | null;
             /** Model Label */
             model_label: string;
             /** Model Reason */
@@ -7421,6 +8346,10 @@ export interface components {
             price_bands: components["schemas"]["ValuationPriceBandsModel"];
             reverse_dcf_range: components["schemas"]["ReverseDcfRangeModel"];
             sector_context: components["schemas"]["ValuationSectorContextModel"];
+            /** Active Triggers */
+            active_triggers?: components["schemas"]["EvaluatedWatchlistTriggerModel"][];
+            /** Recent Briefs */
+            recent_briefs?: components["schemas"]["NewsBriefItem"][];
             /** Limitations */
             limitations: string[];
             /** Facts Source */
@@ -7608,6 +8537,25 @@ export interface components {
             credit_liquidity: components["schemas"]["CreditLiquidityCard"][];
             funding_credit_leverage: components["schemas"]["PlumbingPanelModel"];
             etf_flow_proxy: components["schemas"]["EtfFlowProxyPanel"];
+            /** Vrp Series */
+            vrp_series?: components["schemas"]["VrpPointModel"][];
+            /** Implied Daily Move Pct */
+            implied_daily_move_pct?: number | null;
+            /** Core Anchors */
+            core_anchors?: components["schemas"]["CoreAnchorModel"][];
+            /** Rotation Verdict */
+            rotation_verdict?: string | null;
+        };
+        /** VrpPointModel */
+        VrpPointModel: {
+            /** Date */
+            date: string;
+            /** Vix */
+            vix: number;
+            /** Rv20 */
+            rv20: number;
+            /** Vrp */
+            vrp: number;
         };
         /**
          * WatchPoolRadarItem
@@ -7713,6 +8661,38 @@ export interface components {
         WatchlistScreen: {
             /** Lists */
             lists: components["schemas"]["Watchlist"][];
+        };
+        /** WatchlistTriggerItem */
+        WatchlistTriggerItem: {
+            /** Id */
+            id: number;
+            /** Symbol */
+            symbol: string;
+            /**
+             * Metric
+             * @enum {string}
+             */
+            metric: "price" | "pe_pct_5y" | "ev_sales" | "pb_now" | "eps_rev_90d" | "days_to_earnings";
+            /**
+             * Op
+             * @enum {string}
+             */
+            op: "lt" | "le" | "gt" | "ge";
+            /** Value */
+            value: number;
+            /** Note */
+            note: string;
+            /** Active */
+            active: boolean;
+            /** Created At */
+            created_at: string;
+            /** Updated At */
+            updated_at: string;
+        };
+        /** WatchlistTriggerListResponse */
+        WatchlistTriggerListResponse: {
+            /** Items */
+            items: components["schemas"]["WatchlistTriggerItem"][];
         };
         /** WeeklyDeltaEntryModel */
         WeeklyDeltaEntryModel: {
@@ -9150,6 +10130,41 @@ export interface operations {
             };
         };
     };
+    combineStrategies: {
+        parameters: {
+            query: {
+                /** @description Comma-separated 2..5 integer strategy IDs */
+                ids: string;
+                weighting?: "equal_weight" | "inverse_vol" | "erc";
+                rebalance?: "monthly" | "weekly" | "daily";
+                cov_window?: number;
+            };
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["StrategyCombineResponse"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
     compareStrategies: {
         parameters: {
             query: {
@@ -9315,6 +10330,139 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["SearchIndexResponse"];
+                };
+            };
+        };
+    };
+    getResearchInbox: {
+        parameters: {
+            query?: {
+                days?: number;
+            };
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ResearchInboxResponse"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    listNewsBriefs: {
+        parameters: {
+            query?: {
+                scope?: ("macro" | "sector" | "ticker") | null;
+                symbol?: string | null;
+                pillar?: ("trend" | "vol" | "credit" | "rates" | "cross") | null;
+                min_importance?: number;
+                hours?: number;
+                limit?: number;
+            };
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["NewsBriefListResponse"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    ingestNewsBriefs: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["NewsBriefBatchRequest"] | components["schemas"]["NewsBriefInput"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["NewsBriefIngestResponse"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    ingestNewsMetrics: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["NewsMetricsBatchRequest"] | components["schemas"]["NewsMetricInput"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["NewsMetricsIngestResponse"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
                 };
             };
         };
@@ -9822,6 +10970,133 @@ export interface operations {
                 content: {
                     "application/json": components["schemas"]["AddResult"];
                 };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    syncWatchlist: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["SyncWatchlistRequest"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["SyncWatchlistResponse"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    listWatchlistTriggers: {
+        parameters: {
+            query?: {
+                symbol?: string | null;
+                active_only?: boolean;
+            };
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["WatchlistTriggerListResponse"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    createWatchlistTrigger: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["CreateTriggerRequest"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            201: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["WatchlistTriggerItem"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    deleteWatchlistTrigger: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                trigger_id: number;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            204: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
             };
             /** @description Validation Error */
             422: {

@@ -2584,6 +2584,90 @@
         }
       }
     },
+    "/api/strategies/combine": {
+      "get": {
+        "summary": "Combine Strategies Endpoint",
+        "description": "Combine 2..5 strategies causally (forces `dev_only` unless all are `promoted_verified`).",
+        "operationId": "combineStrategies",
+        "parameters": [
+          {
+            "name": "ids",
+            "in": "query",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "description": "Comma-separated 2..5 integer strategy IDs",
+              "title": "Ids"
+            },
+            "description": "Comma-separated 2..5 integer strategy IDs"
+          },
+          {
+            "name": "weighting",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "enum": [
+                "equal_weight",
+                "inverse_vol",
+                "erc"
+              ],
+              "type": "string",
+              "default": "equal_weight",
+              "title": "Weighting"
+            }
+          },
+          {
+            "name": "rebalance",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "enum": [
+                "monthly",
+                "weekly",
+                "daily"
+              ],
+              "type": "string",
+              "default": "monthly",
+              "title": "Rebalance"
+            }
+          },
+          {
+            "name": "cov_window",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "integer",
+              "maximum": 504,
+              "minimum": 20,
+              "default": 126,
+              "title": "Cov Window"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/StrategyCombineResponse"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
     "/api/strategies/compare": {
       "get": {
         "summary": "Compare Strategies Endpoint",
@@ -2819,6 +2903,268 @@
               "application/json": {
                 "schema": {
                   "$ref": "#/components/schemas/SearchIndexResponse"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/screens/research-inbox": {
+      "get": {
+        "summary": "Get Research Inbox",
+        "description": "Read-only Loop (b) Daily Human OOS Review Inbox (`TB_RESEARCH_INBOX_DIR`, 0 OOS access).",
+        "operationId": "getResearchInbox",
+        "parameters": [
+          {
+            "name": "days",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "integer",
+              "maximum": 30,
+              "minimum": 1,
+              "default": 7,
+              "title": "Days"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ResearchInboxResponse"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/news/briefs": {
+      "post": {
+        "summary": "Ingest News Briefs",
+        "description": "Ingest sanitized GrokBot news briefs idempotently by `dedup_hash` (token-gated).",
+        "operationId": "ingestNewsBriefs",
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "anyOf": [
+                  {
+                    "$ref": "#/components/schemas/NewsBriefBatchRequest"
+                  },
+                  {
+                    "$ref": "#/components/schemas/NewsBriefInput"
+                  }
+                ],
+                "title": "Body"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/NewsBriefIngestResponse"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      },
+      "get": {
+        "summary": "List News Briefs",
+        "description": "List cached GrokBot news briefs filtered by scope, symbol, pillar, importance, hours.",
+        "operationId": "listNewsBriefs",
+        "parameters": [
+          {
+            "name": "scope",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "enum": [
+                    "macro",
+                    "sector",
+                    "ticker"
+                  ],
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Scope"
+            }
+          },
+          {
+            "name": "symbol",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Symbol"
+            }
+          },
+          {
+            "name": "pillar",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "enum": [
+                    "trend",
+                    "vol",
+                    "credit",
+                    "rates",
+                    "cross"
+                  ],
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Pillar"
+            }
+          },
+          {
+            "name": "min_importance",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "integer",
+              "maximum": 3,
+              "minimum": 1,
+              "default": 1,
+              "title": "Min Importance"
+            }
+          },
+          {
+            "name": "hours",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "integer",
+              "maximum": 2160,
+              "minimum": 1,
+              "default": 72,
+              "title": "Hours"
+            }
+          },
+          {
+            "name": "limit",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "integer",
+              "maximum": 200,
+              "minimum": 1,
+              "default": 50,
+              "title": "Limit"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/NewsBriefListResponse"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/news/metrics": {
+      "post": {
+        "summary": "Ingest News Metrics",
+        "description": "Write daily point-in-time `NEWS_*` counters into `series_points` (blocks >2d backfill).",
+        "operationId": "ingestNewsMetrics",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "anyOf": [
+                  {
+                    "$ref": "#/components/schemas/NewsMetricsBatchRequest"
+                  },
+                  {
+                    "$ref": "#/components/schemas/NewsMetricInput"
+                  }
+                ],
+                "title": "Body"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/NewsMetricsIngestResponse"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
                 }
               }
             }
@@ -3347,7 +3693,7 @@
       },
       "get": {
         "summary": "List Simulations Endpoint",
-        "description": "List persisted Monte Carlo simulation snapshots (newest first).",
+        "description": "List persisted Monte Carlo simulation snapshots (newest first, memo-cached).",
         "operationId": "listSimulations",
         "parameters": [
           {
@@ -3462,7 +3808,7 @@
     "/api/simulations/compare": {
       "get": {
         "summary": "Compare Simulations Endpoint",
-        "description": "Compare two persisted simulation runs (`deltas_b_minus_a` across key risk quantiles).",
+        "description": "Compare two persisted simulation runs (`deltas_b_minus_a`, memo-cached).",
         "operationId": "compareSimulations",
         "parameters": [
           {
@@ -3513,7 +3859,7 @@
     "/api/simulations/{run_id}": {
       "get": {
         "summary": "Get Simulation Endpoint",
-        "description": "Fetch a single persisted Monte Carlo simulation snapshot by ID.",
+        "description": "Fetch a single persisted Monte Carlo simulation snapshot by ID (memo-cached).",
         "operationId": "getSimulation",
         "parameters": [
           {
@@ -3592,6 +3938,172 @@
                 }
               }
             }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/watchlist/sync": {
+      "put": {
+        "summary": "Sync Watchlist",
+        "description": "Sync TradingView `portfolio` and `plan` symbol lists with `portfolio > plan` precedence.",
+        "operationId": "syncWatchlist",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/SyncWatchlistRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/SyncWatchlistResponse"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/watchlist/triggers": {
+      "get": {
+        "summary": "List Triggers",
+        "description": "List persisted watchlist triggers (filterable by `symbol` and `active_only`).",
+        "operationId": "listWatchlistTriggers",
+        "parameters": [
+          {
+            "name": "symbol",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Symbol"
+            }
+          },
+          {
+            "name": "active_only",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "boolean",
+              "default": true,
+              "title": "Active Only"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/WatchlistTriggerListResponse"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      },
+      "post": {
+        "summary": "Create Trigger",
+        "description": "Create a watchlist alert trigger (token-gated, privacy-linted).",
+        "operationId": "createWatchlistTrigger",
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/CreateTriggerRequest"
+              }
+            }
+          }
+        },
+        "responses": {
+          "201": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/WatchlistTriggerItem"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/watchlist/triggers/{trigger_id}": {
+      "delete": {
+        "summary": "Delete Trigger",
+        "description": "Delete a watchlist alert trigger by ID (token-gated).",
+        "operationId": "deleteWatchlistTrigger",
+        "parameters": [
+          {
+            "name": "trigger_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "integer",
+              "title": "Trigger Id"
+            }
+          }
+        ],
+        "responses": {
+          "204": {
+            "description": "Successful Response"
           },
           "422": {
             "description": "Validation Error",
@@ -4198,6 +4710,43 @@
         ],
         "title": "BreadthCoverageModel"
       },
+      "BreadthExtremeSpanModel": {
+        "properties": {
+          "start": {
+            "type": "string",
+            "title": "Start"
+          },
+          "end": {
+            "type": "string",
+            "title": "End"
+          },
+          "kind": {
+            "type": "string",
+            "enum": [
+              "overbought_gt80",
+              "oversold_lt20"
+            ],
+            "title": "Kind"
+          },
+          "label": {
+            "type": "string",
+            "title": "Label"
+          },
+          "peak_pct": {
+            "type": "number",
+            "title": "Peak Pct"
+          }
+        },
+        "type": "object",
+        "required": [
+          "start",
+          "end",
+          "kind",
+          "label",
+          "peak_pct"
+        ],
+        "title": "BreadthExtremeSpanModel"
+      },
       "BreadthHistoryPointModel": {
         "properties": {
           "date": {
@@ -4255,6 +4804,17 @@
               }
             ],
             "title": "Net New High 52W"
+          },
+          "spx_close": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Spx Close"
           }
         },
         "type": "object",
@@ -4299,6 +4859,13 @@
             },
             "type": "array",
             "title": "History"
+          },
+          "top_divergence_dates": {
+            "items": {
+              "type": "string"
+            },
+            "type": "array",
+            "title": "Top Divergence Dates"
           },
           "indices": {
             "items": {
@@ -4867,6 +5434,138 @@
         ],
         "title": "CoOccurrenceTriggerModel"
       },
+      "CombineCorrelationMatrixModel": {
+        "properties": {
+          "keys": {
+            "items": {
+              "type": "string"
+            },
+            "type": "array",
+            "title": "Keys"
+          },
+          "strategy_ids": {
+            "items": {
+              "type": "integer"
+            },
+            "type": "array",
+            "title": "Strategy Ids"
+          },
+          "n_obs": {
+            "type": "integer",
+            "title": "N Obs"
+          },
+          "shrinkage_delta": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Shrinkage Delta"
+          },
+          "lw_shrunk": {
+            "anyOf": [
+              {
+                "items": {
+                  "items": {
+                    "type": "number"
+                  },
+                  "type": "array"
+                },
+                "type": "array"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Lw Shrunk"
+          },
+          "raw_pearson": {
+            "items": {
+              "items": {
+                "anyOf": [
+                  {
+                    "type": "number"
+                  },
+                  {
+                    "type": "null"
+                  }
+                ]
+              },
+              "type": "array"
+            },
+            "type": "array",
+            "title": "Raw Pearson"
+          }
+        },
+        "type": "object",
+        "required": [
+          "keys",
+          "strategy_ids",
+          "n_obs",
+          "raw_pearson"
+        ],
+        "title": "CombineCorrelationMatrixModel"
+      },
+      "CombineDiversificationModel": {
+        "properties": {
+          "n_strategies": {
+            "type": "integer",
+            "title": "N Strategies"
+          },
+          "n_eff": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "N Eff"
+          },
+          "n_eff_ratio": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "N Eff Ratio"
+          },
+          "n_eff_pr": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "N Eff Pr"
+          },
+          "diversification_ratio": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Diversification Ratio"
+          }
+        },
+        "type": "object",
+        "required": [
+          "n_strategies"
+        ],
+        "title": "CombineDiversificationModel"
+      },
       "CombineNodeInput": {
         "properties": {
           "type": {
@@ -4925,6 +5624,85 @@
           "children"
         ],
         "title": "CombineNodeInput"
+      },
+      "CombinePortfolioMetricsModel": {
+        "properties": {
+          "cagr_pct": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Cagr Pct"
+          },
+          "ann_vol_pct": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Ann Vol Pct"
+          },
+          "hac_sharpe": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Hac Sharpe"
+          },
+          "max_dd_pct": {
+            "type": "number",
+            "title": "Max Dd Pct"
+          },
+          "tuw_max_sessions": {
+            "type": "integer",
+            "title": "Tuw Max Sessions"
+          },
+          "avg_exposure_pct": {
+            "type": "number",
+            "title": "Avg Exposure Pct"
+          }
+        },
+        "type": "object",
+        "required": [
+          "max_dd_pct",
+          "tuw_max_sessions",
+          "avg_exposure_pct"
+        ],
+        "title": "CombinePortfolioMetricsModel"
+      },
+      "CombineStrategyIdentityModel": {
+        "properties": {
+          "strategy_id": {
+            "type": "integer",
+            "title": "Strategy Id"
+          },
+          "key": {
+            "type": "string",
+            "title": "Key"
+          },
+          "name": {
+            "type": "string",
+            "title": "Name"
+          }
+        },
+        "type": "object",
+        "required": [
+          "strategy_id",
+          "key",
+          "name"
+        ],
+        "title": "CombineStrategyIdentityModel"
       },
       "Conclusion": {
         "properties": {
@@ -5311,6 +6089,120 @@
         ],
         "title": "ConfluenceReportModel"
       },
+      "CoreAnchorModel": {
+        "properties": {
+          "symbol": {
+            "type": "string",
+            "title": "Symbol"
+          },
+          "label": {
+            "type": "string",
+            "title": "Label"
+          },
+          "asset_class": {
+            "type": "string",
+            "title": "Asset Class"
+          },
+          "as_of": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "As Of"
+          },
+          "price": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Price"
+          },
+          "ret_1m_pct": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Ret 1M Pct"
+          },
+          "ret_6m_pct": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Ret 6M Pct"
+          },
+          "max_dd_1y_pct": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Max Dd 1Y Pct"
+          },
+          "rv20_pct": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Rv20 Pct"
+          },
+          "rv20_series": {
+            "items": {
+              "$ref": "#/components/schemas/CoreAnchorRvPointModel"
+            },
+            "type": "array",
+            "title": "Rv20 Series"
+          }
+        },
+        "type": "object",
+        "required": [
+          "symbol",
+          "label",
+          "asset_class"
+        ],
+        "title": "CoreAnchorModel"
+      },
+      "CoreAnchorRvPointModel": {
+        "properties": {
+          "date": {
+            "type": "string",
+            "title": "Date"
+          },
+          "rv20_pct": {
+            "type": "number",
+            "title": "Rv20 Pct"
+          }
+        },
+        "type": "object",
+        "required": [
+          "date",
+          "rv20_pct"
+        ],
+        "title": "CoreAnchorRvPointModel"
+      },
       "CostAssumptionsModel": {
         "properties": {
           "commission_bps": {
@@ -5409,6 +6301,55 @@
           "as_of"
         ],
         "title": "CotRow"
+      },
+      "CreateTriggerRequest": {
+        "properties": {
+          "symbol": {
+            "type": "string",
+            "title": "Symbol"
+          },
+          "metric": {
+            "type": "string",
+            "enum": [
+              "price",
+              "pe_pct_5y",
+              "ev_sales",
+              "pb_now",
+              "eps_rev_90d",
+              "days_to_earnings"
+            ],
+            "title": "Metric"
+          },
+          "op": {
+            "type": "string",
+            "enum": [
+              "lt",
+              "le",
+              "gt",
+              "ge"
+            ],
+            "title": "Op"
+          },
+          "value": {
+            "type": "number",
+            "title": "Value"
+          },
+          "note": {
+            "type": "string",
+            "title": "Note",
+            "default": ""
+          }
+        },
+        "additionalProperties": false,
+        "type": "object",
+        "required": [
+          "symbol",
+          "metric",
+          "op",
+          "value"
+        ],
+        "title": "CreateTriggerRequest",
+        "description": "Strict payload for `POST /api/watchlist/triggers`."
       },
       "CreditLiquidityCard": {
         "properties": {
@@ -5681,6 +6622,16 @@
               }
             ],
             "title": "Pca"
+          },
+          "pca_verdict": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/PcaVerdictModel"
+              },
+              {
+                "type": "null"
+              }
+            ]
           },
           "ledoit_wolf": {
             "anyOf": [
@@ -7536,6 +8487,86 @@
           "holdings"
         ],
         "title": "EtfHoldingsSnapshotModel"
+      },
+      "EvaluatedWatchlistTriggerModel": {
+        "properties": {
+          "id": {
+            "type": "integer",
+            "title": "Id"
+          },
+          "symbol": {
+            "type": "string",
+            "title": "Symbol"
+          },
+          "metric": {
+            "type": "string",
+            "enum": [
+              "price",
+              "pe_pct_5y",
+              "ev_sales",
+              "pb_now",
+              "eps_rev_90d",
+              "days_to_earnings"
+            ],
+            "title": "Metric"
+          },
+          "op": {
+            "type": "string",
+            "enum": [
+              "lt",
+              "le",
+              "gt",
+              "ge"
+            ],
+            "title": "Op"
+          },
+          "value": {
+            "type": "number",
+            "title": "Value"
+          },
+          "current_value": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Current Value"
+          },
+          "triggered": {
+            "type": "boolean",
+            "title": "Triggered",
+            "default": false
+          },
+          "note": {
+            "type": "string",
+            "title": "Note",
+            "default": ""
+          },
+          "updated_at": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Updated At"
+          }
+        },
+        "type": "object",
+        "required": [
+          "id",
+          "symbol",
+          "metric",
+          "op",
+          "value"
+        ],
+        "title": "EvaluatedWatchlistTriggerModel",
+        "description": "Live point-in-time evaluation of a persisted `watchlist_triggers` rule."
       },
       "EventBacktestResponse": {
         "properties": {
@@ -10635,6 +11666,170 @@
         ],
         "title": "IndexSnapshotModel"
       },
+      "IndexStructureKeyLevelsModel": {
+        "properties": {
+          "close": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Close"
+          },
+          "sma20": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Sma20"
+          },
+          "sma50": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Sma50"
+          },
+          "sma200": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Sma200"
+          },
+          "high_52w": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "High 52W"
+          },
+          "low_52w": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Low 52W"
+          }
+        },
+        "type": "object",
+        "title": "IndexStructureKeyLevelsModel"
+      },
+      "IndexStructureSeriesModel": {
+        "properties": {
+          "symbol": {
+            "type": "string",
+            "enum": [
+              "SPY",
+              "QQQ"
+            ],
+            "title": "Symbol"
+          },
+          "label": {
+            "type": "string",
+            "title": "Label"
+          },
+          "as_of": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "As Of"
+          },
+          "dates": {
+            "items": {
+              "type": "string"
+            },
+            "type": "array",
+            "title": "Dates"
+          },
+          "closes": {
+            "items": {
+              "type": "number"
+            },
+            "type": "array",
+            "title": "Closes"
+          },
+          "sma20": {
+            "items": {
+              "anyOf": [
+                {
+                  "type": "number"
+                },
+                {
+                  "type": "null"
+                }
+              ]
+            },
+            "type": "array",
+            "title": "Sma20"
+          },
+          "sma50": {
+            "items": {
+              "anyOf": [
+                {
+                  "type": "number"
+                },
+                {
+                  "type": "null"
+                }
+              ]
+            },
+            "type": "array",
+            "title": "Sma50"
+          },
+          "sma200": {
+            "items": {
+              "anyOf": [
+                {
+                  "type": "number"
+                },
+                {
+                  "type": "null"
+                }
+              ]
+            },
+            "type": "array",
+            "title": "Sma200"
+          },
+          "key_levels": {
+            "$ref": "#/components/schemas/IndexStructureKeyLevelsModel"
+          }
+        },
+        "type": "object",
+        "required": [
+          "symbol",
+          "label"
+        ],
+        "title": "IndexStructureSeriesModel"
+      },
       "InternalBreadthModel": {
         "properties": {
           "as_of": {
@@ -11911,6 +13106,16 @@
             },
             "type": "array",
             "title": "Trend Benchmarks"
+          },
+          "spy_qqq_structure": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/SpyQqqStructureModel"
+              },
+              {
+                "type": "null"
+              }
+            ]
           },
           "plumbing": {
             "$ref": "#/components/schemas/PlumbingSummaryModel"
@@ -14082,6 +15287,481 @@
         ],
         "title": "NaReasonCountsModel"
       },
+      "NewsBriefBatchRequest": {
+        "properties": {
+          "briefs": {
+            "items": {
+              "$ref": "#/components/schemas/NewsBriefInput"
+            },
+            "type": "array",
+            "maxItems": 100,
+            "minItems": 1,
+            "title": "Briefs"
+          }
+        },
+        "additionalProperties": false,
+        "type": "object",
+        "required": [
+          "briefs"
+        ],
+        "title": "NewsBriefBatchRequest"
+      },
+      "NewsBriefIngestResponse": {
+        "properties": {
+          "inserted": {
+            "type": "integer",
+            "title": "Inserted"
+          },
+          "updated": {
+            "type": "integer",
+            "title": "Updated"
+          },
+          "pruned": {
+            "type": "integer",
+            "title": "Pruned"
+          },
+          "generation": {
+            "type": "integer",
+            "title": "Generation"
+          },
+          "dedup_hashes": {
+            "items": {
+              "type": "string"
+            },
+            "type": "array",
+            "title": "Dedup Hashes"
+          }
+        },
+        "type": "object",
+        "required": [
+          "inserted",
+          "updated",
+          "pruned",
+          "generation",
+          "dedup_hashes"
+        ],
+        "title": "NewsBriefIngestResponse"
+      },
+      "NewsBriefInput": {
+        "properties": {
+          "scope": {
+            "type": "string",
+            "enum": [
+              "macro",
+              "sector",
+              "ticker"
+            ],
+            "title": "Scope"
+          },
+          "symbol": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Symbol"
+          },
+          "pillar": {
+            "anyOf": [
+              {
+                "type": "string",
+                "enum": [
+                  "trend",
+                  "vol",
+                  "credit",
+                  "rates",
+                  "cross"
+                ]
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Pillar"
+          },
+          "catalyst_type": {
+            "type": "string",
+            "enum": [
+              "macro",
+              "policy",
+              "earnings",
+              "guidance",
+              "sector",
+              "geopolitics",
+              "risk"
+            ],
+            "title": "Catalyst Type"
+          },
+          "sentiment": {
+            "type": "integer",
+            "enum": [
+              -1,
+              0,
+              1
+            ],
+            "title": "Sentiment"
+          },
+          "importance": {
+            "type": "integer",
+            "maximum": 3.0,
+            "minimum": 1.0,
+            "title": "Importance"
+          },
+          "title": {
+            "type": "string",
+            "title": "Title"
+          },
+          "summary": {
+            "type": "string",
+            "title": "Summary"
+          },
+          "tags": {
+            "items": {
+              "type": "string"
+            },
+            "type": "array",
+            "title": "Tags"
+          },
+          "source_name": {
+            "type": "string",
+            "title": "Source Name"
+          },
+          "source_url": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Source Url"
+          },
+          "published_at": {
+            "type": "string",
+            "title": "Published At"
+          },
+          "dedup_hash": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Dedup Hash"
+          },
+          "ttl_days": {
+            "type": "integer",
+            "maximum": 90.0,
+            "minimum": 1.0,
+            "title": "Ttl Days",
+            "default": 90
+          }
+        },
+        "additionalProperties": false,
+        "type": "object",
+        "required": [
+          "scope",
+          "catalyst_type",
+          "sentiment",
+          "importance",
+          "title",
+          "summary",
+          "source_name",
+          "published_at"
+        ],
+        "title": "NewsBriefInput"
+      },
+      "NewsBriefItem": {
+        "properties": {
+          "id": {
+            "type": "integer",
+            "title": "Id"
+          },
+          "dedup_hash": {
+            "type": "string",
+            "title": "Dedup Hash"
+          },
+          "scope": {
+            "type": "string",
+            "enum": [
+              "macro",
+              "sector",
+              "ticker"
+            ],
+            "title": "Scope"
+          },
+          "symbol": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Symbol"
+          },
+          "pillar": {
+            "anyOf": [
+              {
+                "type": "string",
+                "enum": [
+                  "trend",
+                  "vol",
+                  "credit",
+                  "rates",
+                  "cross"
+                ]
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Pillar"
+          },
+          "catalyst_type": {
+            "type": "string",
+            "enum": [
+              "macro",
+              "policy",
+              "earnings",
+              "guidance",
+              "sector",
+              "geopolitics",
+              "risk"
+            ],
+            "title": "Catalyst Type"
+          },
+          "sentiment": {
+            "type": "integer",
+            "title": "Sentiment"
+          },
+          "importance": {
+            "type": "integer",
+            "title": "Importance"
+          },
+          "title": {
+            "type": "string",
+            "title": "Title"
+          },
+          "summary": {
+            "type": "string",
+            "title": "Summary"
+          },
+          "tags": {
+            "items": {
+              "type": "string"
+            },
+            "type": "array",
+            "title": "Tags"
+          },
+          "source_name": {
+            "type": "string",
+            "title": "Source Name"
+          },
+          "source_url": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Source Url"
+          },
+          "published_at": {
+            "type": "string",
+            "title": "Published At"
+          },
+          "ingested_at": {
+            "type": "string",
+            "title": "Ingested At"
+          },
+          "expires_at": {
+            "type": "string",
+            "title": "Expires At"
+          }
+        },
+        "type": "object",
+        "required": [
+          "id",
+          "dedup_hash",
+          "scope",
+          "symbol",
+          "pillar",
+          "catalyst_type",
+          "sentiment",
+          "importance",
+          "title",
+          "summary",
+          "tags",
+          "source_name",
+          "source_url",
+          "published_at",
+          "ingested_at",
+          "expires_at"
+        ],
+        "title": "NewsBriefItem"
+      },
+      "NewsBriefListResponse": {
+        "properties": {
+          "schema_version": {
+            "type": "string",
+            "const": "tb.news.briefs/1",
+            "title": "Schema Version",
+            "default": "tb.news.briefs/1"
+          },
+          "as_of": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "As Of"
+          },
+          "count": {
+            "type": "integer",
+            "title": "Count"
+          },
+          "items": {
+            "items": {
+              "$ref": "#/components/schemas/NewsBriefItem"
+            },
+            "type": "array",
+            "title": "Items"
+          }
+        },
+        "type": "object",
+        "required": [
+          "as_of",
+          "count",
+          "items"
+        ],
+        "title": "NewsBriefListResponse"
+      },
+      "NewsMetricInput": {
+        "properties": {
+          "series": {
+            "type": "string",
+            "title": "Series"
+          },
+          "obs_date": {
+            "type": "string",
+            "title": "Obs Date"
+          },
+          "value": {
+            "type": "number",
+            "title": "Value"
+          },
+          "source": {
+            "type": "string",
+            "title": "Source",
+            "default": "grokbot"
+          }
+        },
+        "additionalProperties": false,
+        "type": "object",
+        "required": [
+          "series",
+          "obs_date",
+          "value"
+        ],
+        "title": "NewsMetricInput"
+      },
+      "NewsMetricsBatchRequest": {
+        "properties": {
+          "metrics": {
+            "items": {
+              "$ref": "#/components/schemas/NewsMetricInput"
+            },
+            "type": "array",
+            "maxItems": 200,
+            "minItems": 1,
+            "title": "Metrics"
+          }
+        },
+        "additionalProperties": false,
+        "type": "object",
+        "required": [
+          "metrics"
+        ],
+        "title": "NewsMetricsBatchRequest"
+      },
+      "NewsMetricsIngestResponse": {
+        "properties": {
+          "written": {
+            "type": "integer",
+            "title": "Written"
+          },
+          "series": {
+            "items": {
+              "type": "string"
+            },
+            "type": "array",
+            "title": "Series"
+          },
+          "generation": {
+            "type": "integer",
+            "title": "Generation"
+          }
+        },
+        "type": "object",
+        "required": [
+          "written",
+          "series",
+          "generation"
+        ],
+        "title": "NewsMetricsIngestResponse"
+      },
+      "PcaVerdictModel": {
+        "properties": {
+          "verdict_level": {
+            "type": "string",
+            "enum": [
+              "red",
+              "amber",
+              "green"
+            ],
+            "title": "Verdict Level"
+          },
+          "verdict_headline": {
+            "type": "string",
+            "title": "Verdict Headline"
+          },
+          "spy_tlt_corr": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Spy Tlt Corr"
+          },
+          "spy_tlt_hedge_label": {
+            "type": "string",
+            "title": "Spy Tlt Hedge Label"
+          }
+        },
+        "type": "object",
+        "required": [
+          "verdict_level",
+          "verdict_headline",
+          "spy_tlt_hedge_label"
+        ],
+        "title": "PcaVerdictModel"
+      },
       "PeerEntryModel": {
         "properties": {
           "symbol": {
@@ -15883,6 +17563,38 @@
             "type": "string",
             "title": "Kind"
           },
+          "list_bucket": {
+            "anyOf": [
+              {
+                "type": "string",
+                "enum": [
+                  "plan",
+                  "portfolio",
+                  "watch"
+                ]
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "List Bucket"
+          },
+          "primary_multiple_rule": {
+            "anyOf": [
+              {
+                "type": "string",
+                "enum": [
+                  "PE",
+                  "PB",
+                  "EV/Sales"
+                ]
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Primary Multiple Rule"
+          },
           "as_of": {
             "anyOf": [
               {
@@ -16001,6 +17713,20 @@
             },
             "type": "array",
             "title": "Auto Peers"
+          },
+          "active_triggers": {
+            "items": {
+              "$ref": "#/components/schemas/EvaluatedWatchlistTriggerModel"
+            },
+            "type": "array",
+            "title": "Active Triggers"
+          },
+          "recent_briefs": {
+            "items": {
+              "$ref": "#/components/schemas/NewsBriefItem"
+            },
+            "type": "array",
+            "title": "Recent Briefs"
           }
         },
         "type": "object",
@@ -16184,6 +17910,16 @@
           "event": {
             "$ref": "#/components/schemas/PublishedRadarEventItem"
           },
+          "pattern_kind": {
+            "type": "string",
+            "enum": [
+              "risk_warning",
+              "bottom_fishing",
+              "neutral"
+            ],
+            "title": "Pattern Kind",
+            "default": "neutral"
+          },
           "price_series": {
             "$ref": "#/components/schemas/RadarEventPriceSeriesModel"
           },
@@ -16241,6 +17977,215 @@
         },
         "type": "object",
         "title": "RadarBacklogCountsModel"
+      },
+      "RadarDailyVerdictModel": {
+        "properties": {
+          "version": {
+            "type": "string",
+            "title": "Version",
+            "default": "radar-synthesis-v1.0"
+          },
+          "posture_code": {
+            "type": "string",
+            "enum": [
+              "offensive",
+              "balanced",
+              "cautious",
+              "defensive"
+            ],
+            "title": "Posture Code"
+          },
+          "posture_label": {
+            "type": "string",
+            "title": "Posture Label"
+          },
+          "headline": {
+            "type": "string",
+            "title": "Headline"
+          },
+          "drivers": {
+            "items": {
+              "type": "string"
+            },
+            "type": "array",
+            "title": "Drivers"
+          },
+          "warning_banner": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/RadarWarningBannerModel"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "stress_score": {
+            "type": "integer",
+            "title": "Stress Score",
+            "default": 0
+          },
+          "n_risk_warnings": {
+            "type": "integer",
+            "title": "N Risk Warnings",
+            "default": 0
+          },
+          "n_bottom_fishing": {
+            "type": "integer",
+            "title": "N Bottom Fishing",
+            "default": 0
+          },
+          "combined_exposure_pct": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Combined Exposure Pct"
+          },
+          "exposure_delta_pp": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Exposure Delta Pp"
+          },
+          "watchlist_alert_count": {
+            "type": "integer",
+            "title": "Watchlist Alert Count",
+            "default": 0
+          },
+          "macro_catalyst_count": {
+            "type": "integer",
+            "title": "Macro Catalyst Count",
+            "default": 0
+          }
+        },
+        "type": "object",
+        "required": [
+          "posture_code",
+          "posture_label",
+          "headline"
+        ],
+        "title": "RadarDailyVerdictModel"
+      },
+      "RadarDevWatchlistItemModel": {
+        "properties": {
+          "strategy_id": {
+            "type": "integer",
+            "title": "Strategy Id"
+          },
+          "key": {
+            "type": "string",
+            "title": "Key"
+          },
+          "version": {
+            "type": "integer",
+            "title": "Version"
+          },
+          "name": {
+            "type": "string",
+            "title": "Name"
+          },
+          "hypothesis_family": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Hypothesis Family"
+          },
+          "dev_cutoff_date": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Dev Cutoff Date"
+          },
+          "dev_exposure_pct": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Dev Exposure Pct"
+          },
+          "primary_symbol": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Primary Symbol"
+          },
+          "dev_sharpe": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Dev Sharpe"
+          },
+          "promote_eligible": {
+            "type": "boolean",
+            "title": "Promote Eligible",
+            "default": false
+          },
+          "block_code": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Block Code"
+          },
+          "block_badge": {
+            "type": "string",
+            "title": "Block Badge"
+          },
+          "oos_sealed": {
+            "type": "boolean",
+            "const": true,
+            "title": "Oos Sealed",
+            "default": true
+          }
+        },
+        "type": "object",
+        "required": [
+          "strategy_id",
+          "key",
+          "version",
+          "name",
+          "block_badge"
+        ],
+        "title": "RadarDevWatchlistItemModel",
+        "description": "0-peek-safe Dev-only preview (`< FINAL_OOS_START`, strictly ZERO 2023+ OOS data)."
       },
       "RadarEventPriceSeriesModel": {
         "properties": {
@@ -16767,6 +18712,16 @@
             "type": "array",
             "title": "Chain Errors"
           },
+          "daily_verdict": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/RadarDailyVerdictModel"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
           "market_summary": {
             "$ref": "#/components/schemas/RadarMarketSummaryModel"
           },
@@ -16777,12 +18732,69 @@
             "type": "array",
             "title": "Active Events"
           },
+          "warning_events": {
+            "items": {
+              "$ref": "#/components/schemas/RadarActiveEventItemModel"
+            },
+            "type": "array",
+            "title": "Warning Events"
+          },
           "promoted_strategies": {
             "items": {
               "$ref": "#/components/schemas/RadarPromotedStrategyItemModel"
             },
             "type": "array",
             "title": "Promoted Strategies"
+          },
+          "combined_exposure_pct": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Combined Exposure Pct"
+          },
+          "combined_symbol_weights": {
+            "additionalProperties": {
+              "type": "number"
+            },
+            "type": "object",
+            "title": "Combined Symbol Weights"
+          },
+          "cash_weight": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Cash Weight"
+          },
+          "top_dev_watchlist": {
+            "items": {
+              "$ref": "#/components/schemas/RadarDevWatchlistItemModel"
+            },
+            "type": "array",
+            "title": "Top Dev Watchlist"
+          },
+          "macro_catalysts": {
+            "items": {
+              "$ref": "#/components/schemas/NewsBriefItem"
+            },
+            "type": "array",
+            "title": "Macro Catalysts"
+          },
+          "watchlist_alerts": {
+            "items": {
+              "$ref": "#/components/schemas/RadarWatchlistAlertModel"
+            },
+            "type": "array",
+            "title": "Watchlist Alerts"
           },
           "backlog_counts": {
             "$ref": "#/components/schemas/RadarBacklogCountsModel"
@@ -16798,6 +18810,134 @@
           "events_radar"
         ],
         "title": "RadarScreenResponse"
+      },
+      "RadarWarningBannerModel": {
+        "properties": {
+          "kind": {
+            "type": "string",
+            "enum": [
+              "risk_warning",
+              "bottom_fishing",
+              "mixed"
+            ],
+            "title": "Kind"
+          },
+          "title": {
+            "type": "string",
+            "title": "Title"
+          },
+          "detail": {
+            "type": "string",
+            "title": "Detail"
+          },
+          "event_keys": {
+            "items": {
+              "type": "string"
+            },
+            "type": "array",
+            "title": "Event Keys"
+          },
+          "count": {
+            "type": "integer",
+            "title": "Count",
+            "default": 0
+          }
+        },
+        "type": "object",
+        "required": [
+          "kind",
+          "title",
+          "detail"
+        ],
+        "title": "RadarWarningBannerModel"
+      },
+      "RadarWatchlistAlertModel": {
+        "properties": {
+          "symbol": {
+            "type": "string",
+            "title": "Symbol"
+          },
+          "name": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Name"
+          },
+          "list_bucket": {
+            "type": "string",
+            "enum": [
+              "plan",
+              "portfolio",
+              "watch"
+            ],
+            "title": "List Bucket"
+          },
+          "kind": {
+            "type": "string",
+            "enum": [
+              "trigger_hit",
+              "valuation_extreme_low",
+              "valuation_extreme_high",
+              "earnings_soon",
+              "ticker_catalyst"
+            ],
+            "title": "Kind"
+          },
+          "severity": {
+            "type": "string",
+            "enum": [
+              "high",
+              "medium",
+              "info"
+            ],
+            "title": "Severity"
+          },
+          "title": {
+            "type": "string",
+            "title": "Title"
+          },
+          "detail": {
+            "type": "string",
+            "title": "Detail"
+          },
+          "metric_value": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Metric Value"
+          },
+          "as_of": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "As Of"
+          }
+        },
+        "type": "object",
+        "required": [
+          "symbol",
+          "list_bucket",
+          "kind",
+          "severity",
+          "title",
+          "detail"
+        ],
+        "title": "RadarWatchlistAlertModel"
       },
       "ReferenceStopModel": {
         "properties": {
@@ -17323,6 +19463,272 @@
           "label"
         ],
         "title": "RegimeZoneModel"
+      },
+      "ResearchInboxCardMetricsModel": {
+        "properties": {
+          "dev_sharpe_b": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Dev Sharpe B"
+          },
+          "dev_max_dd_pct": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Dev Max Dd Pct"
+          },
+          "fdr_q": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Fdr Q"
+          },
+          "worst_mc_mdd_p95_pct": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Worst Mc Mdd P95 Pct"
+          },
+          "min_trl_passed": {
+            "anyOf": [
+              {
+                "type": "boolean"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Min Trl Passed"
+          }
+        },
+        "type": "object",
+        "title": "ResearchInboxCardMetricsModel"
+      },
+      "ResearchInboxCardModel": {
+        "properties": {
+          "utc_date": {
+            "type": "string",
+            "title": "Utc Date"
+          },
+          "kind": {
+            "type": "string",
+            "title": "Kind",
+            "default": "strategy"
+          },
+          "name": {
+            "type": "string",
+            "title": "Name"
+          },
+          "spec_hash": {
+            "type": "string",
+            "title": "Spec Hash",
+            "default": ""
+          },
+          "strategy_id": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Strategy Id"
+          },
+          "event_id": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Event Id"
+          },
+          "hypothesis_family": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Hypothesis Family"
+          },
+          "oos_accessed": {
+            "type": "boolean",
+            "const": false,
+            "title": "Oos Accessed",
+            "default": false
+          },
+          "metrics": {
+            "$ref": "#/components/schemas/ResearchInboxCardMetricsModel"
+          },
+          "critic": {
+            "anyOf": [
+              {
+                "additionalProperties": true,
+                "type": "object"
+              },
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Critic"
+          },
+          "human_next_command": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Human Next Command"
+          }
+        },
+        "type": "object",
+        "required": [
+          "utc_date",
+          "name"
+        ],
+        "title": "ResearchInboxCardModel"
+      },
+      "ResearchInboxDayModel": {
+        "properties": {
+          "utc_date": {
+            "type": "string",
+            "title": "Utc Date"
+          },
+          "status": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Status"
+          },
+          "generated_at": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Generated At"
+          },
+          "run_count": {
+            "type": "integer",
+            "title": "Run Count",
+            "default": 1
+          },
+          "oos_accessed": {
+            "type": "boolean",
+            "const": false,
+            "title": "Oos Accessed",
+            "default": false
+          },
+          "budget": {
+            "additionalProperties": true,
+            "type": "object",
+            "title": "Budget"
+          },
+          "counts": {
+            "additionalProperties": true,
+            "type": "object",
+            "title": "Counts"
+          }
+        },
+        "type": "object",
+        "required": [
+          "utc_date"
+        ],
+        "title": "ResearchInboxDayModel"
+      },
+      "ResearchInboxResponse": {
+        "properties": {
+          "schema_version": {
+            "type": "string",
+            "const": "tb.research_inbox/1",
+            "title": "Schema Version",
+            "default": "tb.research_inbox/1"
+          },
+          "configured": {
+            "type": "boolean",
+            "title": "Configured",
+            "default": false
+          },
+          "days_requested": {
+            "type": "integer",
+            "title": "Days Requested",
+            "default": 7
+          },
+          "oos_accessed": {
+            "type": "boolean",
+            "const": false,
+            "title": "Oos Accessed",
+            "default": false
+          },
+          "as_of": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "As Of"
+          },
+          "days": {
+            "items": {
+              "$ref": "#/components/schemas/ResearchInboxDayModel"
+            },
+            "type": "array",
+            "title": "Days"
+          },
+          "promote_ready_cards": {
+            "items": {
+              "$ref": "#/components/schemas/ResearchInboxCardModel"
+            },
+            "type": "array",
+            "title": "Promote Ready Cards"
+          }
+        },
+        "type": "object",
+        "title": "ResearchInboxResponse"
       },
       "ReverseDcfCellModel": {
         "properties": {
@@ -18352,6 +20758,28 @@
             ],
             "title": "Large Net 5D"
           },
+          "large_net_5d_days": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Large Net 5D Days"
+          },
+          "large_net_pct_dv": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Large Net Pct Dv"
+          },
           "flow_date": {
             "anyOf": [
               {
@@ -18401,6 +20829,28 @@
               }
             ],
             "title": "Gap"
+          },
+          "prev_1w_rel_1m": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Prev 1W Rel 1M"
+          },
+          "prev_1w_rel_3m": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Prev 1W Rel 3M"
           },
           "stretch": {
             "anyOf": [
@@ -20078,6 +22528,29 @@
         ],
         "title": "SpxRegimeChartModel"
       },
+      "SpyQqqStructureModel": {
+        "properties": {
+          "spy": {
+            "$ref": "#/components/schemas/IndexStructureSeriesModel"
+          },
+          "qqq": {
+            "$ref": "#/components/schemas/IndexStructureSeriesModel"
+          },
+          "breadth_extreme_spans": {
+            "items": {
+              "$ref": "#/components/schemas/BreadthExtremeSpanModel"
+            },
+            "type": "array",
+            "title": "Breadth Extreme Spans"
+          }
+        },
+        "type": "object",
+        "required": [
+          "spy",
+          "qqq"
+        ],
+        "title": "SpyQqqStructureModel"
+      },
       "StateChange": {
         "properties": {
           "label": {
@@ -20545,6 +23018,235 @@
           "report"
         ],
         "title": "StrategyBacktestResponse"
+      },
+      "StrategyCombineResponse": {
+        "properties": {
+          "schema_version": {
+            "type": "string",
+            "const": "tb.strategies.combine/1",
+            "title": "Schema Version",
+            "default": "tb.strategies.combine/1"
+          },
+          "version": {
+            "type": "string",
+            "title": "Version"
+          },
+          "split": {
+            "type": "string",
+            "enum": [
+              "dev_only",
+              "full_unsealed"
+            ],
+            "title": "Split"
+          },
+          "oos_start": {
+            "type": "string",
+            "title": "Oos Start",
+            "default": "2022-12-01"
+          },
+          "all_promoted_verified": {
+            "type": "boolean",
+            "title": "All Promoted Verified"
+          },
+          "weighting": {
+            "type": "string",
+            "enum": [
+              "equal_weight",
+              "inverse_vol",
+              "erc"
+            ],
+            "title": "Weighting"
+          },
+          "rebalance": {
+            "type": "string",
+            "enum": [
+              "monthly",
+              "weekly",
+              "daily"
+            ],
+            "title": "Rebalance"
+          },
+          "cov_window": {
+            "type": "integer",
+            "title": "Cov Window"
+          },
+          "n_common_sessions": {
+            "type": "integer",
+            "title": "N Common Sessions"
+          },
+          "common_start": {
+            "type": "string",
+            "title": "Common Start"
+          },
+          "common_end": {
+            "type": "string",
+            "title": "Common End"
+          },
+          "strategies": {
+            "items": {
+              "$ref": "#/components/schemas/CombineStrategyIdentityModel"
+            },
+            "type": "array",
+            "title": "Strategies"
+          },
+          "dates": {
+            "items": {
+              "type": "string"
+            },
+            "type": "array",
+            "title": "Dates"
+          },
+          "combined_returns": {
+            "items": {
+              "type": "number"
+            },
+            "type": "array",
+            "title": "Combined Returns"
+          },
+          "combined_exposures": {
+            "items": {
+              "type": "number"
+            },
+            "type": "array",
+            "title": "Combined Exposures"
+          },
+          "weights_history": {
+            "items": {
+              "items": {
+                "type": "number"
+              },
+              "type": "array"
+            },
+            "type": "array",
+            "title": "Weights History"
+          },
+          "combined_equity": {
+            "items": {
+              "type": "number"
+            },
+            "type": "array",
+            "title": "Combined Equity"
+          },
+          "combined_drawdown_pct": {
+            "items": {
+              "type": "number"
+            },
+            "type": "array",
+            "title": "Combined Drawdown Pct"
+          },
+          "individual_equities": {
+            "additionalProperties": {
+              "items": {
+                "type": "number"
+              },
+              "type": "array"
+            },
+            "type": "object",
+            "title": "Individual Equities"
+          },
+          "individual_drawdowns_pct": {
+            "additionalProperties": {
+              "items": {
+                "type": "number"
+              },
+              "type": "array"
+            },
+            "type": "object",
+            "title": "Individual Drawdowns Pct"
+          },
+          "combined_metrics": {
+            "$ref": "#/components/schemas/CombinePortfolioMetricsModel"
+          },
+          "individual_metrics": {
+            "additionalProperties": {
+              "$ref": "#/components/schemas/CombinePortfolioMetricsModel"
+            },
+            "type": "object",
+            "title": "Individual Metrics"
+          },
+          "delta_vs_best_single_dd_pp": {
+            "type": "number",
+            "title": "Delta Vs Best Single Dd Pp"
+          },
+          "delta_vs_avg_sharpe": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Delta Vs Avg Sharpe"
+          },
+          "latest_weights": {
+            "additionalProperties": {
+              "type": "number"
+            },
+            "type": "object",
+            "title": "Latest Weights"
+          },
+          "risk_contributions_pct": {
+            "additionalProperties": {
+              "type": "number"
+            },
+            "type": "object",
+            "title": "Risk Contributions Pct"
+          },
+          "correlation_matrix": {
+            "$ref": "#/components/schemas/CombineCorrelationMatrixModel"
+          },
+          "diversification": {
+            "$ref": "#/components/schemas/CombineDiversificationModel"
+          },
+          "combined_target_exposure": {
+            "type": "number",
+            "title": "Combined Target Exposure"
+          },
+          "combined_symbol_weights": {
+            "additionalProperties": {
+              "type": "number"
+            },
+            "type": "object",
+            "title": "Combined Symbol Weights"
+          },
+          "cash_weight": {
+            "type": "number",
+            "title": "Cash Weight"
+          }
+        },
+        "type": "object",
+        "required": [
+          "version",
+          "split",
+          "all_promoted_verified",
+          "weighting",
+          "rebalance",
+          "cov_window",
+          "n_common_sessions",
+          "common_start",
+          "common_end",
+          "strategies",
+          "dates",
+          "combined_returns",
+          "combined_exposures",
+          "weights_history",
+          "combined_equity",
+          "combined_drawdown_pct",
+          "individual_equities",
+          "individual_drawdowns_pct",
+          "combined_metrics",
+          "individual_metrics",
+          "delta_vs_best_single_dd_pp",
+          "latest_weights",
+          "risk_contributions_pct",
+          "correlation_matrix",
+          "diversification",
+          "combined_target_exposure",
+          "combined_symbol_weights",
+          "cash_weight"
+        ],
+        "title": "StrategyCombineResponse"
       },
       "StrategyCompareCorrelationModel": {
         "properties": {
@@ -22352,6 +25054,86 @@
         ],
         "title": "SymbolRefreshResponse"
       },
+      "SyncWatchlistRequest": {
+        "properties": {
+          "plan": {
+            "items": {
+              "type": "string"
+            },
+            "type": "array",
+            "title": "Plan"
+          },
+          "portfolio": {
+            "items": {
+              "type": "string"
+            },
+            "type": "array",
+            "title": "Portfolio"
+          },
+          "prune": {
+            "type": "boolean",
+            "title": "Prune",
+            "default": false
+          }
+        },
+        "additionalProperties": false,
+        "type": "object",
+        "title": "SyncWatchlistRequest",
+        "description": "Strict payload for `PUT /api/watchlist/sync` (rejects holding/shares/cost fields)."
+      },
+      "SyncWatchlistResponse": {
+        "properties": {
+          "plan": {
+            "items": {
+              "type": "string"
+            },
+            "type": "array",
+            "title": "Plan"
+          },
+          "portfolio": {
+            "items": {
+              "type": "string"
+            },
+            "type": "array",
+            "title": "Portfolio"
+          },
+          "added": {
+            "items": {
+              "type": "string"
+            },
+            "type": "array",
+            "title": "Added"
+          },
+          "moved": {
+            "items": {
+              "type": "string"
+            },
+            "type": "array",
+            "title": "Moved"
+          },
+          "pruned": {
+            "items": {
+              "type": "string"
+            },
+            "type": "array",
+            "title": "Pruned"
+          },
+          "generation": {
+            "type": "integer",
+            "title": "Generation"
+          }
+        },
+        "type": "object",
+        "required": [
+          "plan",
+          "portfolio",
+          "added",
+          "moved",
+          "pruned",
+          "generation"
+        ],
+        "title": "SyncWatchlistResponse"
+      },
       "TargetExposureLegModel": {
         "properties": {
           "symbol": {
@@ -24059,6 +26841,22 @@
             ],
             "title": "Name"
           },
+          "list_bucket": {
+            "anyOf": [
+              {
+                "type": "string",
+                "enum": [
+                  "plan",
+                  "portfolio",
+                  "watch"
+                ]
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "List Bucket"
+          },
           "sector": {
             "anyOf": [
               {
@@ -24144,6 +26942,22 @@
               "new"
             ],
             "title": "Active Model"
+          },
+          "primary_multiple_rule": {
+            "anyOf": [
+              {
+                "type": "string",
+                "enum": [
+                  "PE",
+                  "PB",
+                  "EV/Sales"
+                ]
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Primary Multiple Rule"
           },
           "model_label": {
             "type": "string",
@@ -24750,6 +27564,20 @@
           },
           "sector_context": {
             "$ref": "#/components/schemas/ValuationSectorContextModel"
+          },
+          "active_triggers": {
+            "items": {
+              "$ref": "#/components/schemas/EvaluatedWatchlistTriggerModel"
+            },
+            "type": "array",
+            "title": "Active Triggers"
+          },
+          "recent_briefs": {
+            "items": {
+              "$ref": "#/components/schemas/NewsBriefItem"
+            },
+            "type": "array",
+            "title": "Recent Briefs"
           },
           "limitations": {
             "items": {
@@ -25634,6 +28462,42 @@
           },
           "etf_flow_proxy": {
             "$ref": "#/components/schemas/EtfFlowProxyPanel"
+          },
+          "vrp_series": {
+            "items": {
+              "$ref": "#/components/schemas/VrpPointModel"
+            },
+            "type": "array",
+            "title": "Vrp Series"
+          },
+          "implied_daily_move_pct": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Implied Daily Move Pct"
+          },
+          "core_anchors": {
+            "items": {
+              "$ref": "#/components/schemas/CoreAnchorModel"
+            },
+            "type": "array",
+            "title": "Core Anchors"
+          },
+          "rotation_verdict": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Rotation Verdict"
           }
         },
         "type": "object",
@@ -25647,6 +28511,34 @@
           "etf_flow_proxy"
         ],
         "title": "VolatilityScreen"
+      },
+      "VrpPointModel": {
+        "properties": {
+          "date": {
+            "type": "string",
+            "title": "Date"
+          },
+          "vix": {
+            "type": "number",
+            "title": "Vix"
+          },
+          "rv20": {
+            "type": "number",
+            "title": "Rv20"
+          },
+          "vrp": {
+            "type": "number",
+            "title": "Vrp"
+          }
+        },
+        "type": "object",
+        "required": [
+          "date",
+          "vix",
+          "rv20",
+          "vrp"
+        ],
+        "title": "VrpPointModel"
       },
       "WatchPoolRadarItem": {
         "properties": {
@@ -25973,6 +28865,89 @@
           "lists"
         ],
         "title": "WatchlistScreen"
+      },
+      "WatchlistTriggerItem": {
+        "properties": {
+          "id": {
+            "type": "integer",
+            "title": "Id"
+          },
+          "symbol": {
+            "type": "string",
+            "title": "Symbol"
+          },
+          "metric": {
+            "type": "string",
+            "enum": [
+              "price",
+              "pe_pct_5y",
+              "ev_sales",
+              "pb_now",
+              "eps_rev_90d",
+              "days_to_earnings"
+            ],
+            "title": "Metric"
+          },
+          "op": {
+            "type": "string",
+            "enum": [
+              "lt",
+              "le",
+              "gt",
+              "ge"
+            ],
+            "title": "Op"
+          },
+          "value": {
+            "type": "number",
+            "title": "Value"
+          },
+          "note": {
+            "type": "string",
+            "title": "Note"
+          },
+          "active": {
+            "type": "boolean",
+            "title": "Active"
+          },
+          "created_at": {
+            "type": "string",
+            "title": "Created At"
+          },
+          "updated_at": {
+            "type": "string",
+            "title": "Updated At"
+          }
+        },
+        "type": "object",
+        "required": [
+          "id",
+          "symbol",
+          "metric",
+          "op",
+          "value",
+          "note",
+          "active",
+          "created_at",
+          "updated_at"
+        ],
+        "title": "WatchlistTriggerItem"
+      },
+      "WatchlistTriggerListResponse": {
+        "properties": {
+          "items": {
+            "items": {
+              "$ref": "#/components/schemas/WatchlistTriggerItem"
+            },
+            "type": "array",
+            "title": "Items"
+          }
+        },
+        "type": "object",
+        "required": [
+          "items"
+        ],
+        "title": "WatchlistTriggerListResponse"
       },
       "WeeklyDeltaEntryModel": {
         "properties": {

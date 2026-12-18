@@ -66,10 +66,19 @@ _EXPLICIT_SCRUB_ENV_KEYS = frozenset(
         "TB_WRITE_TOKEN",
         "GITHUB_TOKEN",
         "GH_TOKEN",
+        "DEEPSEEK_API_KEY",
         "OPENAI_API_KEY",
         "ANTHROPIC_API_KEY",
         "GEMINI_API_KEY",
         "GOOGLE_API_KEY",
+    }
+)
+_EXPLICIT_ALLOW_ENV_KEYS = frozenset(
+    {
+        "DEEPSEEK_KEY_FILE",
+        "DEEPSEEK_API_BASE",
+        "DEEPSEEK_FAST_MODEL",
+        "DEEPSEEK_DEEP_MODEL",
     }
 )
 _SCRUB_ENV_SUFFIXES = ("_API_KEY", "_SECRET", "_SECRET_KEY", "_ACCESS_TOKEN")
@@ -111,19 +120,30 @@ def _scrubbed_agent_env(
     *,
     strip_agent_token: bool = False,
 ) -> dict[str, str]:
-    """Build a child subprocess env stripping human/write/VCS/API credentials."""
+    """Build a child subprocess env stripping human/write/VCS/API credentials.
+
+    Safely preserves `DEEPSEEK_KEY_FILE`, `DEEPSEEK_API_BASE`, `DEEPSEEK_FAST_MODEL`,
+    and `DEEPSEEK_DEEP_MODEL` while strictly scrubbing `DEEPSEEK_API_KEY`, `TB_HUMAN_TOKEN`,
+    `TB_WRITE_TOKEN`, `GITHUB_TOKEN`, `GH_TOKEN`, other `*_API_KEY`/`*_SECRET` vars, and
+    (when `strip_agent_token=True` for Role-3 critic) `TB_AGENT_TOKEN`.
+    """
+
+    def _should_strip(key_upper: str) -> bool:
+        if key_upper in _EXPLICIT_ALLOW_ENV_KEYS:
+            return False
+        else:
+            return (
+                key_upper in _EXPLICIT_SCRUB_ENV_KEYS
+                or (strip_agent_token and key_upper == "TB_AGENT_TOKEN")
+                or (
+                    key_upper != "TB_AGENT_TOKEN"
+                    and any(key_upper.endswith(sfx) for sfx in _SCRUB_ENV_SUFFIXES)
+                )
+            )
+
     env: dict[str, str] = {}
     for key, val in os.environ.items():
-        upper = key.upper()
-        should_strip = (
-            upper in _EXPLICIT_SCRUB_ENV_KEYS
-            or (strip_agent_token and upper == "TB_AGENT_TOKEN")
-            or (
-                upper != "TB_AGENT_TOKEN"
-                and any(upper.endswith(sfx) for sfx in _SCRUB_ENV_SUFFIXES)
-            )
-        )
-        if should_strip:
+        if _should_strip(key.upper()):
             continue
         else:
             env[key] = val
@@ -133,8 +153,7 @@ def _scrubbed_agent_env(
     env.setdefault("MKL_NUM_THREADS", "1")
     if extra is not None:
         for k, v in extra.items():
-            k_up = k.upper()
-            if k_up in _EXPLICIT_SCRUB_ENV_KEYS or (strip_agent_token and k_up == "TB_AGENT_TOKEN"):
+            if _should_strip(k.upper()):
                 continue
             else:
                 env[k] = v

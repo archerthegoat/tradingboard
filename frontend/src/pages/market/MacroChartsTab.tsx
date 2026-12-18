@@ -18,6 +18,7 @@ import {
   type SegmentedOption,
   StatusBadge,
 } from '@/components/Primitives'
+import { filterPointsByRange } from '@/lib/chartRange'
 import { PlumbingPanel } from '@/pages/volatility/PlumbingPanel'
 import { FUNDING_STATE_STYLE, isNum, zipPoints } from './marketFormat'
 import { TermCurveSvg, ToggleChip } from './marketUi'
@@ -50,7 +51,8 @@ export function MacroChartsTab() {
   const [showBands, setShowBands] = useState(false)
   const [showFedSpx, setShowFedSpx] = useState(false)
 
-  const macroQuery = useQuery(macroChartsQuery(range))
+  // Fetch range='MAX' ONCE and slice 3M/6M/1Y/3Y/5Y/MAX locally in JS for 0ms range clicks.
+  const macroQuery = useQuery(macroChartsQuery('MAX'))
   const volQuery = useQuery(volatilityQuery)
   const wantPlumbing = location.hash === '#plumbing'
 
@@ -64,9 +66,19 @@ export function MacroChartsTab() {
   const panes = useMemo<SyncedGroupPane[]>(() => {
     if (!data) return []
 
-    // Pane 1: SPX + 200DMA + Shaded Pressure Zones
+    // Pane 1: SPX + 200DMA + Shaded Pressure Zones (local 0ms slice for pressure count & visible bands)
     const spxModel = data.spx_regime
     const fmtSpx = (v: number) => v.toLocaleString('en-US', { maximumFractionDigits: 1 })
+    const spxClosePts = zipPoints(spxModel.dates, spxModel.spx_close)
+    const slicedSpx = filterPointsByRange(spxClosePts, range)
+    const visibleStart = slicedSpx[0]?.time ?? null
+    const visibleEnd = slicedSpx[slicedSpx.length - 1]?.time ?? null
+    const visibleZonesRaw = spxModel.regime_zones.filter((z) => {
+      if (z.level !== 'high' && z.level !== 'alert') return false
+      if (visibleStart && z.end < visibleStart) return false
+      if (visibleEnd && z.start > visibleEnd) return false
+      return true
+    })
     const spxSma = zipPoints(spxModel.dates, spxModel.sma200)
     const spxSeries: ChartSeriesConfig[] = [
       {
@@ -76,7 +88,7 @@ export function MacroChartsTab() {
         color: CHART_COLORS.info,
         glow: true,
         lineWidth: 2,
-        data: zipPoints(spxModel.dates, spxModel.spx_close),
+        data: spxClosePts,
         formatValue: fmtSpx,
       },
       ...(spxSma.length > 0
@@ -95,15 +107,13 @@ export function MacroChartsTab() {
         : []),
     ]
     const spxZones: ShadedZone[] = showPressureZones
-      ? spxModel.regime_zones
-          .filter((z) => z.level === 'high' || z.level === 'alert')
-          .map((z) => ({
-            start: z.start,
-            end: z.end,
-            fill: z.level === 'high' ? 'rgba(244, 63, 94, 0.12)' : 'rgba(245, 158, 11, 0.07)',
-            label: z.level === 'high' ? z.label : undefined,
-            labelColor: 'rgba(251, 113, 133, 0.85)',
-          }))
+      ? visibleZonesRaw.map((z) => ({
+          start: z.start,
+          end: z.end,
+          fill: z.level === 'high' ? 'rgba(244, 63, 94, 0.12)' : 'rgba(245, 158, 11, 0.07)',
+          label: z.level === 'high' ? z.label : undefined,
+          labelColor: 'rgba(251, 113, 133, 0.85)',
+        }))
       : []
 
     // Pane 2: Yield Curve (default synced 2s10s / 3m10s spread; toggleable to 3M–30Y curve SVG via customBody)
@@ -233,7 +243,7 @@ export function MacroChartsTab() {
       }
     }
 
-    const pressureCount = spxModel.regime_zones.filter((z) => z.level === 'high' || z.level === 'alert').length
+    const pressureCount = visibleZonesRaw.length
 
     return [
       {
@@ -318,7 +328,7 @@ export function MacroChartsTab() {
         ),
       },
     ]
-  }, [data, showBands, showFedSpx, showPressureZones, spxScale, yieldView])
+  }, [data, range, showBands, showFedSpx, showPressureZones, spxScale, yieldView])
 
   return (
     <div className="flex flex-col gap-4">
@@ -370,7 +380,7 @@ export function MacroChartsTab() {
         </section>
       ) : (
         <section aria-label="多年度宏观联动图表组" className="tb-glass rounded-xl p-3.5">
-          <SyncedPaneGroup panes={panes} layout="grid" showZones={showPressureZones} />
+          <SyncedPaneGroup panes={panes} range={range} layout="grid" showZones={showPressureZones} />
         </section>
       )}
 

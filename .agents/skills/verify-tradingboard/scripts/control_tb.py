@@ -50,6 +50,8 @@ PATH_OPTIONS: frozenset[str] = frozenset(
         "--file",
         "--symbols-file",
         "--budget-file",
+        "--plan",
+        "--portfolio",
     }
 )
 DIGESTED_PATH_OPTIONS: frozenset[str] = frozenset(
@@ -166,9 +168,13 @@ KNOWN_FULL_FLAGS: frozenset[str] = frozenset(
         "--panel",
         "--per-sector-cap",
         "--period",
+        "--persist-snapshots",
         "--pick-count",
         "--pick-top-pool",
+        "--plan",
+        "--portfolio",
         "--protocol-version",
+        "--prune",
         "--purge",
         "--require-positive-net-income",
         "--require-positive-ocf",
@@ -1622,6 +1628,9 @@ def cmd_smoke(args: argparse.Namespace) -> int:
             "/api/strategies",
             "/api/strategies/trials",
             "/api/strategies/1/signal",
+            "/api/news/briefs",
+            "/api/watchlist/triggers",
+            "/api/screens/research-inbox",
         }
         http_strategy_signal: dict[str, Any] | None = None
         for api_path, name in (
@@ -1635,6 +1644,9 @@ def cmd_smoke(args: argparse.Namespace) -> int:
             ("/api/screens/valuation", "api-valuation"),
             ("/api/screens/radar", "api-radar"),
             ("/api/screens/search-index", "api-search-index"),
+            ("/api/screens/research-inbox", "api-research-inbox"),
+            ("/api/news/briefs", "api-news-briefs"),
+            ("/api/watchlist/triggers", "api-watchlist-triggers"),
             ("/api/valuation/dossiers", "api-valuation-dossiers"),
             ("/api/events", "api-events"),
             ("/api/events/radar", "api-events-radar"),
@@ -1713,6 +1725,31 @@ def cmd_smoke(args: argparse.Namespace) -> int:
                     failures.append(
                         "GET /api/screens/search-index invalid tb.search_index/1 response"
                     )
+                else:
+                    pass
+            elif api_path == "/api/screens/research-inbox":
+                if (
+                    payload.get("schema_version") != "tb.research_inbox/1"
+                    or payload.get("oos_accessed") is not False
+                    or not isinstance(payload.get("days"), list)
+                    or not isinstance(payload.get("promote_ready_cards"), list)
+                ):
+                    failures.append(
+                        "GET /api/screens/research-inbox invalid tb.research_inbox/1 response"
+                    )
+                else:
+                    pass
+            elif api_path == "/api/news/briefs":
+                if (
+                    payload.get("schema_version") != "tb.news.briefs/1"
+                    or not isinstance(payload.get("items"), list)
+                ):
+                    failures.append("GET /api/news/briefs invalid tb.news.briefs/1 response")
+                else:
+                    pass
+            elif api_path == "/api/watchlist/triggers":
+                if not isinstance(payload.get("items"), list):
+                    failures.append("GET /api/watchlist/triggers missing items list")
                 else:
                     pass
             elif api_path == "/api/valuation/dossiers":

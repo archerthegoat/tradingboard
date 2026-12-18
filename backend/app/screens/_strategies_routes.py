@@ -6,6 +6,7 @@ import json
 import math
 import sqlite3
 import sys
+from datetime import UTC
 from typing import Annotated, Any
 
 from fastapi import APIRouter, Depends, HTTPException, Query, Request
@@ -20,6 +21,7 @@ from app.deps import (
     require_write_token,
     resolve_request_actor,
 )
+from app.domain import portfolio_combiner as pc
 from app.domain import strategy_spec as sp
 from app.domain import strategy_validation as sv
 from app.domain import verify_core
@@ -53,6 +55,7 @@ from app.screens._strategies_models import (
     StrategyActor,
     StrategyBacktestRequest,
     StrategyBacktestResponse,
+    StrategyCombineResponse,
     StrategyCompareResponse,
     StrategyCreateRequest,
     StrategyListResponse,
@@ -72,8 +75,10 @@ from app.screens._strategies_models import (
     validate_optional_iso_day,
 )
 from app.screens._strategies_tearsheet import (
+    _build_combine_strategies,
     _build_compare_strategies,
     _build_strategy_tearsheet,
+    _parse_combine_ids,
     _parse_compare_ids,
     build_stateless_strategy_backtest,
 )
@@ -924,37 +929,53 @@ def unpublish_strategy_endpoint(
     )
 
 
-@router.get("/api/strategies/{strategy_id}/signal", operation_id="getStrategySignal")
+@router.get(
+    "/api/strategies/{strategy_id}/signal",
+    operation_id="getStrategySignal",
+    response_model=TargetExposureSignalResponse,
+)
 def get_strategy_signal_endpoint(
     strategy_id: int,
     conn: ReadConn,
     now: Now,
     as_of: Annotated[str | None, Query()] = None,
-) -> TargetExposureSignalResponse:
+    request: Request = None,  # type: ignore[assignment]
+) -> Any:
     try:
         validated_as_of = validate_optional_iso_day(as_of)
     except ValueError as exc:
         raise HTTPException(status_code=422, detail=str(exc)) from exc
 
-    row = store.get_strategy(conn, strategy_id)
-    if row is None:
-        raise HTTPException(status_code=404, detail=f"策略 #{strategy_id} 不存在")
-    else:
-        pass
-
-    try:
-        parsed_spec = sp.parse_strategy_spec_json(str(row["definition_json"]))
-    except (ValueError, sp.StrategySpecError) as exc:
-        raise HTTPException(status_code=422, detail=f"策略定义解析失败：{exc}") from exc
-
-    payload = build_target_exposure_signal(
-        conn,
-        spec=parsed_spec,
-        strategy_row=row,
-        as_of=validated_as_of,
-        now=now,
+    wm = _strategies_db_watermark(conn)
+    ref_day = now.astimezone(UTC).date().isoformat()
+    cache_key = (
+        f"strategy:signal:v1:id={strategy_id}:a={validated_as_of or ''}:day={ref_day}:"
+        f"wm={wm[0]}:{wm[1]}:{wm[2]}:{wm[3]}:sv={wm[4]}"
     )
-    return TargetExposureSignalResponse.model_validate(payload)
+
+    def _build() -> TargetExposureSignalResponse:
+        row = store.get_strategy(conn, strategy_id)
+        if row is None:
+            raise HTTPException(status_code=404, detail=f"策略 #{strategy_id} 不存在")
+        else:
+            pass
+        try:
+            parsed_spec = sp.parse_strategy_spec_json(str(row["definition_json"]))
+        except (ValueError, sp.StrategySpecError) as exc:
+            raise HTTPException(status_code=422, detail=f"策略定义解析失败：{exc}") from exc
+        payload = build_target_exposure_signal(
+            conn,
+            spec=parsed_spec,
+            strategy_row=row,
+            as_of=validated_as_of,
+            now=now,
+        )
+        return TargetExposureSignalResponse.model_validate(payload)
+
+    if request is not None:
+        return memo.cached_response(request, conn, cache_key, _build)
+    else:
+        return memo.remember(conn, cache_key, _build)
 
 
 @router.post(
@@ -972,6 +993,43 @@ def backtest_strategy_stateless_endpoint(
         return build_stateless_strategy_backtest(conn, parsed_spec, as_of=body.as_of)
     except (ValueError, sp.StrategySpecError) as exc:
         raise HTTPException(status_code=422, detail=str(exc)) from exc
+
+
+@router.get(
+    "/api/strategies/combine",
+    operation_id="combineStrategies",
+    response_model=StrategyCombineResponse,
+)
+def combine_strategies_endpoint(
+    conn: ReadConn,
+    ids: Annotated[str, Query(description="Comma-separated 2..5 integer strategy IDs")],
+    weighting: Annotated[pc.WeightingMethod, Query()] = "equal_weight",
+    rebalance: Annotated[pc.RebalanceFreq, Query()] = "monthly",
+    cov_window: Annotated[int, Query(ge=pc.MIN_COV_WINDOW, le=504)] = pc.DEFAULT_COV_WINDOW,
+    request: Request = None,  # type: ignore[assignment]
+) -> Any:
+    """Combine 2..5 strategies causally (forces `dev_only` unless all are `promoted_verified`)."""
+    parsed_ids = _parse_combine_ids(ids)
+    wm = _strategies_db_watermark(conn)
+    norm_ids = ",".join(str(i) for i in parsed_ids)
+    cache_key = (
+        f"strategies:combine:v1:ids={norm_ids}:w={weighting}:reb={rebalance}:cw={cov_window}:"
+        f"wm={wm[0]}:{wm[1]}:{wm[2]}:{wm[3]}:sv={wm[4]}"
+    )
+
+    def _build() -> StrategyCombineResponse:
+        return _build_combine_strategies(
+            conn,
+            ids_raw=norm_ids,
+            weighting=weighting,
+            rebalance=rebalance,
+            cov_window=cov_window,
+        )
+
+    if request is not None:
+        return memo.cached_response(request, conn, cache_key, _build)
+    else:
+        return memo.remember(conn, cache_key, _build)
 
 
 @router.get(

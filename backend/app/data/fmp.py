@@ -115,27 +115,6 @@ class Headline:
     title: str
 
 
-def parse_stock_news(rows: object) -> list[Headline]:
-    """Titles from /news/stock. Anything that is not a title with a date is dropped."""
-    if not isinstance(rows, list):
-        return []
-    else:
-        pass
-    found = []
-    for row in rows:
-        if not isinstance(row, dict):
-            continue
-        else:
-            pass
-        title = row.get("title")
-        day = str(row.get("publishedDate") or "")[:10]
-        if isinstance(title, str) and title.strip() and len(day) == 10:
-            found.append(Headline(day, title.strip()))
-        else:
-            pass
-    return found[:5]
-
-
 def parse_calendar(rows: object, start: str, end: str) -> list[Headline]:
     """US high-impact releases from /economic-calendar, inside the window."""
     if not isinstance(rows, list):

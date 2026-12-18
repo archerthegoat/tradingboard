@@ -934,11 +934,24 @@ def list_dossiers(
     state: str | None = None,
     include_archived: bool = False,
     as_of: str | None = None,
-) -> DossierListResponse:
-    try:
+    request: Request = None,  # type: ignore[assignment]
+) -> Any:
+    cache_key = (
+        f"dossier:list:st={(state or '').strip().lower()}:arch={int(include_archived)}:"
+        f"as_of={(as_of or '').strip()}"
+    )
+    day_bucket = memo.ny_session_day(now)
+
+    def _build() -> DossierListResponse:
         return read_dossier_list(
             conn, now, state=state, include_archived=include_archived, as_of=as_of
         )
+
+    try:
+        if request is not None:
+            return memo.cached_response(request, conn, cache_key, _build, session_day=day_bucket)
+        else:
+            return memo.remember(conn, cache_key, _build, session_day=day_bucket)
     except ValueError as exc:
         raise HTTPException(422, str(exc)) from exc
 
@@ -1000,16 +1013,35 @@ def get_dossier(
     now: Now,
     include_archived: bool = False,
     as_of: str | None = None,
-) -> DossierViewResponse:
+    request: Request = None,  # type: ignore[assignment]
+) -> Any:
+    sym = symbol.strip().upper()
+    cache_key = f"dossier:view:{sym}:arch={int(include_archived)}:as_of={(as_of or '').strip()}"
+    day_bucket = memo.ny_session_day(now)
+
+    def _build() -> DossierViewResponse:
+        view = read_dossier_view(conn, sym, now, include_archived=include_archived, as_of=as_of)
+        if view is None:
+            raise HTTPException(404, f"未找到 {sym} 的生效研究档案")
+        else:
+            return view
+
     try:
-        view = read_dossier_view(conn, symbol, now, include_archived=include_archived, as_of=as_of)
+        if request is not None:
+            return memo.cached_response(
+                request,
+                conn,
+                cache_key,
+                _build,
+                session_day=day_bucket,
+                etag_fn=lambda v: f'"{v.dossier.version}"',
+            )
+        else:
+            view = memo.remember(conn, cache_key, _build, session_day=day_bucket)
+            response.headers["ETag"] = f'"{view.dossier.version}"'
+            return view
     except ValueError as exc:
         raise HTTPException(422, str(exc)) from exc
-    if view is None:
-        raise HTTPException(404, f"未找到 {symbol.strip().upper()} 的生效研究档案")
-    else:
-        response.headers["ETag"] = f'"{view.dossier.version}"'
-        return view
 
 
 @router.get(
@@ -1017,12 +1049,25 @@ def get_dossier(
     operation_id="listValuationDossierVersions",
     response_model=DossierVersionsResponse,
 )
-def list_versions(symbol: str, conn: ReadConn) -> DossierVersionsResponse:
-    res = read_dossier_versions(conn, symbol)
-    if res is None:
-        raise HTTPException(404, f"未找到 {symbol.strip().upper()} 的研究档案历史版本")
+def list_versions(
+    symbol: str,
+    conn: ReadConn,
+    request: Request = None,  # type: ignore[assignment]
+) -> Any:
+    sym = symbol.strip().upper()
+    cache_key = f"dossier:versions:{sym}"
+
+    def _build() -> DossierVersionsResponse:
+        res = read_dossier_versions(conn, sym)
+        if res is None:
+            raise HTTPException(404, f"未找到 {sym} 的研究档案历史版本")
+        else:
+            return res
+
+    if request is not None:
+        return memo.cached_response(request, conn, cache_key, _build)
     else:
-        return res
+        return memo.remember(conn, cache_key, _build)
 
 
 @router.get(
@@ -1036,15 +1081,26 @@ def get_version(
     conn: ReadConn,
     now: Now,
     as_of: str | None = None,
-) -> DossierViewResponse:
+    request: Request = None,  # type: ignore[assignment]
+) -> Any:
+    sym = symbol.strip().upper()
+    cache_key = f"dossier:version:{sym}:v={version}:as_of={(as_of or '').strip()}"
+    day_bucket = memo.ny_session_day(now)
+
+    def _build() -> DossierViewResponse:
+        view = read_dossier_view(conn, sym, now, version=version, as_of=as_of)
+        if view is None:
+            raise HTTPException(404, f"未找到 {sym} v{version} 研究档案")
+        else:
+            return view
+
     try:
-        view = read_dossier_view(conn, symbol, now, version=version, as_of=as_of)
+        if request is not None:
+            return memo.cached_response(request, conn, cache_key, _build, session_day=day_bucket)
+        else:
+            return memo.remember(conn, cache_key, _build, session_day=day_bucket)
     except ValueError as exc:
         raise HTTPException(422, str(exc)) from exc
-    if view is None:
-        raise HTTPException(404, f"未找到 {symbol.strip().upper()} v{version} 研究档案")
-    else:
-        return view
 
 
 @router.put(

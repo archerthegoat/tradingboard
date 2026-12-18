@@ -14,6 +14,7 @@ import type {
 import App from '@/App'
 import { QuickFactProvider } from '@/components/QuickFactContext'
 import { FourPillarRadar } from './FourPillarRadar'
+import { buildBreadthExtremeZones } from './marketFormat'
 
 const FORBIDDEN_WORDING_RE = /买入|卖出|加仓|逃顶|推荐配置|保底|稳赚|\bvalidated\b/i
 
@@ -526,41 +527,44 @@ test('C1/C2: renders explicit four_pillars (incl. rates_carry) + slow_cycle_foot
   expect(screen.getByRole('main').textContent ?? '').not.toMatch(FORBIDDEN_WORDING_RE)
 })
 
-test('C2: MacroChartsTab (Subtab 2) switches ranges via GET and renders all 4 multi-year charts with zero synthetic Fed net liquidity', async () => {
-  const fetchedUrls: string[] = []
+test('v7.0 MacroChartsTab fetches range=MAX ONCE and slices 3M/6M/1Y/3Y/5Y/MAX locally in 0ms with zero extra network calls', async () => {
+  const macroUrls: string[] = []
   const macroPayload = (range: MacroChartsResponse['range']): MacroChartsResponse => ({
     range,
     as_of: '2026-11-05',
     spx_regime: {
-      dates: ['2026-11-03', '2026-11-04', '2026-11-05'],
-      spx_close: [5800, 5850, 5900],
-      sma200: [5400, 5410, 5420],
-      regime_zones: [{ start: '2026-11-03', end: '2026-11-04', level: 'high', label: '压力' }],
+      dates: ['2020-03-16', '2026-11-03', '2026-11-04', '2026-11-05'],
+      spx_close: [2400, 5800, 5850, 5900],
+      sma200: [2900, 5400, 5410, 5420],
+      regime_zones: [
+        { start: '2020-03-10', end: '2020-04-01', level: 'high', label: '2020压力' },
+        { start: '2026-11-03', end: '2026-11-04', level: 'high', label: '近期压力' },
+      ],
     },
     yield_curve: {
       tenors: ['3M', '2Y', '5Y', '10Y', '30Y'],
       today: [4.5, 4.2, 4.15, 4.35, 4.55],
       ago_1m: [4.6, 4.0, 3.95, 4.1, 4.3],
       ago_1y: [5.3, 4.9, 4.6, 4.5, 4.7],
-      spread_dates: ['2026-11-03', '2026-11-04', '2026-11-05'],
-      spread_2s10s: [-0.12, 0.05, 0.15],
-      spread_3m10s: [-0.25, -0.2, -0.15],
+      spread_dates: ['2020-03-16', '2026-11-03', '2026-11-04', '2026-11-05'],
+      spread_2s10s: [0.35, -0.12, 0.05, 0.15],
+      spread_3m10s: [0.22, -0.25, -0.2, -0.15],
     },
     credit_spreads: {
-      dates: ['2026-11-03', '2026-11-04', '2026-11-05'],
-      hy_oas: [3.2, 3.3, 3.18],
-      baa10y: [1.6, 1.62, 1.59],
-      hy_oas_p20: [3.1, 3.1, 3.1],
-      hy_oas_p50: [4.2, 4.2, 4.2],
-      hy_oas_p80: [5.8, 5.8, 5.8],
+      dates: ['2020-03-16', '2026-11-03', '2026-11-04', '2026-11-05'],
+      hy_oas: [8.8, 3.2, 3.3, 3.18],
+      baa10y: [3.4, 1.6, 1.62, 1.59],
+      hy_oas_p20: [3.1, 3.1, 3.1, 3.1],
+      hy_oas_p50: [4.2, 4.2, 4.2, 4.2],
+      hy_oas_p80: [5.8, 5.8, 5.8, 5.8],
     },
     fed_balance_sheet: {
-      dates: ['2026-11-03', '2026-11-04', '2026-11-05'],
-      walcl_t: [6.9, 6.88, 6.85],
-      wresbal_t: [3.22, 3.24, 3.25],
-      wdtgal_t: [0.75, 0.74, 0.72],
-      rrpontsyd_t: [0.1, 0.095, 0.092],
-      spx_close: [5800, 5850, 5900],
+      dates: ['2020-03-16', '2026-11-03', '2026-11-04', '2026-11-05'],
+      walcl_t: [4.6, 6.9, 6.88, 6.85],
+      wresbal_t: [1.8, 3.22, 3.24, 3.25],
+      wdtgal_t: [0.4, 0.75, 0.74, 0.72],
+      rrpontsyd_t: [0.05, 0.1, 0.095, 0.092],
+      spx_close: [2400, 5800, 5850, 5900],
     },
     cross_asset_36: [],
   })
@@ -569,13 +573,13 @@ test('C2: MacroChartsTab (Subtab 2) switches ranges via GET and renders all 4 mu
     'fetch',
     vi.fn(async (request: Request) => {
       expect(request.method).toBe('GET')
-      fetchedUrls.push(request.url)
       const url = new URL(request.url)
       if (url.pathname === '/api/screens/market') return json(market)
       if (url.pathname === '/api/screens/breadth') return json(breadth)
       if (url.pathname === '/api/status') return json(statusPayload)
       if (url.pathname === '/api/screens/macro-charts') {
-        const r = (url.searchParams.get('range') ?? '5Y') as MacroChartsResponse['range']
+        macroUrls.push(request.url)
+        const r = (url.searchParams.get('range') ?? 'MAX') as MacroChartsResponse['range']
         return json(macroPayload(r))
       }
       return new Response('{}', { status: 404 })
@@ -585,7 +589,6 @@ test('C2: MacroChartsTab (Subtab 2) switches ranges via GET and renders all 4 mu
   renderAt('/market?tab=macro')
   const toolbar = await screen.findByRole('region', { name: '宏观图表控制栏' })
   expect(toolbar).toHaveTextContent('多年度宏观与流动性联动图')
-  // All 4 multi-year charts sit inside one synced 2x2 SyncedPaneGroup grid; zero raw API endpoint leaks!
   const mainEl = screen.getByRole('main')
   expect(await screen.findByTestId('macro-spx-regime-chart')).toBeInTheDocument()
   expect(screen.getByTestId('macro-yield-spread-chart')).toBeInTheDocument()
@@ -598,6 +601,11 @@ test('C2: MacroChartsTab (Subtab 2) switches ranges via GET and renders all 4 mu
   expect(mainEl).not.toHaveTextContent('GET /api/screens/macro-charts')
   expect(mainEl).not.toHaveTextContent(/WALCL\s*[-−]\s*TGA/i)
 
+  // Initial load fetches range=MAX ONCE; default view 5Y shows only the 1 pressure zone inside 5Y!
+  expect(macroUrls).toHaveLength(1)
+  expect(macroUrls[0]).toContain('/api/screens/macro-charts?range=MAX')
+  expect(mainEl).toHaveTextContent('共 1 段')
+
   // Toggle Yield Curve Card from synced 2s10s/3m10s spread mode to 3M-30Y TermCurveSvg customBody mode!
   await userEvent.click(screen.getByRole('button', { name: '曲线形态 3M–30Y' }))
   const ycSvg = await screen.findByRole('img', { name: '美债收益率曲线对比图' })
@@ -605,9 +613,14 @@ test('C2: MacroChartsTab (Subtab 2) switches ranges via GET and renders all 4 mu
   expect(ycSvg.querySelector('[data-curve="yc-1m"]')).not.toBeNull()
   expect(ycSvg.querySelector('[data-curve="yc-1y"]')).not.toBeNull()
 
-  // Switch range from 5Y to MAX via shared Segmented control
+  // Switch range locally across MAX -> 3M -> 1Y: 0ms JS slicing emits ZERO additional network fetches!
   await userEvent.click(within(toolbar).getByRole('button', { name: 'MAX' }))
-  expect(fetchedUrls.some((u) => u.includes('/api/screens/macro-charts?range=MAX'))).toBe(true)
+  expect(toolbar).toHaveTextContent('区间 MAX')
+  expect(mainEl).toHaveTextContent('共 2 段')
+  await userEvent.click(within(toolbar).getByRole('button', { name: '3M' }))
+  expect(toolbar).toHaveTextContent('区间 3M')
+  expect(mainEl).toHaveTextContent('共 1 段')
+  expect(macroUrls).toHaveLength(1)
   expect(screen.getByRole('main').textContent ?? '').not.toMatch(FORBIDDEN_WORDING_RE)
 })
 
@@ -1206,4 +1219,111 @@ test('FourPillarRadar strips all raw tail-state prefixes and maps missing/raw fu
   expect(creditCard).toHaveTextContent('充裕')
   expect(creditCard).toHaveTextContent('边际收紧')
   expect(creditCard).toHaveTextContent('融资承压')
+})
+
+test('v7.0 SpyQqqStructureCard switches SPY/QQQ, displays 20/50/200DMA + 52W levels, links TradingView, and copies key levels', async () => {
+  const writeText = vi.fn().mockResolvedValue(undefined)
+  Object.defineProperty(navigator, 'clipboard', {
+    value: { writeText },
+    configurable: true,
+  })
+
+  const withStructure: MarketScreenWithPillars = {
+    ...market,
+    spy_qqq_structure: {
+      spy: {
+        symbol: 'SPY',
+        label: '标普 500 ETF',
+        as_of: '2026-11-05',
+        dates: ['2026-11-03', '2026-11-04', '2026-11-05'],
+        closes: [598.1, 600.4, 602.4],
+        sma20: [594.0, 595.1, 596.2],
+        sma50: [586.5, 587.2, 588.1],
+        sma200: [550.2, 551.1, 552.0],
+        key_levels: {
+          close: 602.4,
+          sma20: 596.2,
+          sma50: 588.1,
+          sma200: 552.0,
+          high_52w: 609.8,
+          low_52w: 495.2,
+        },
+      },
+      qqq: {
+        symbol: 'QQQ',
+        label: '纳指 100 ETF',
+        as_of: '2026-11-05',
+        dates: ['2026-11-03', '2026-11-04', '2026-11-05'],
+        closes: [490.0, 492.5, 495.1],
+        sma20: [496.0, 496.5, 497.0],
+        sma50: [498.0, 498.5, 499.0],
+        sma200: [501.0, 501.6, 502.2],
+        key_levels: {
+          close: 495.1,
+          sma20: 497.0,
+          sma50: 499.0,
+          sma200: 502.2,
+          high_52w: 520.0,
+          low_52w: 412.5,
+        },
+      },
+      breadth_extreme_spans: [
+        { start: '2026-11-03', end: '2026-11-04', kind: 'overbought_gt80', label: '广度过热 (>80%)', peak_pct: 84.5 },
+        { start: '2026-11-04', end: '2026-11-05', kind: 'oversold_lt20', label: '广度超卖 (<20%)', peak_pct: 16.2 },
+      ],
+    },
+  }
+
+  vi.stubGlobal(
+    'fetch',
+    vi.fn(async (request: Request) => {
+      const url = new URL(request.url)
+      if (url.pathname === '/api/screens/market') return json(withStructure)
+      if (url.pathname === '/api/screens/breadth') return json(breadth)
+      if (url.pathname === '/api/status') return json(statusPayload)
+      return new Response('{}', { status: 404 })
+    }),
+  )
+
+  renderAt('/market')
+  const card = await screen.findByRole('region', { name: 'SPY 与 QQQ 自动结构分析图' })
+  expect(card).toHaveTextContent('SPY 指数自动结构分析')
+  const hud = within(card).getByTestId('spy-qqq-structure-chart-hud')
+  expect(hud).toHaveTextContent('20DMA')
+  expect(hud).toHaveTextContent('50DMA')
+  expect(hud).toHaveTextContent('200DMA')
+
+  const levels = within(card).getByRole('region', { name: '指数关键位' })
+  expect(within(levels).getByRole('article', { name: '20DMA' })).toHaveTextContent('596.20')
+  expect(within(levels).getByRole('article', { name: '200DMA' })).toHaveTextContent('552.00')
+  expect(within(levels).getByRole('article', { name: '52W 高' })).toHaveTextContent('609.80')
+  expect(within(levels).getByRole('article', { name: '52W 低' })).toHaveTextContent('495.20')
+
+  const tvLink = within(card).getByRole('link', { name: /在 TradingView 打开/ })
+  expect(tvLink).toHaveAttribute('href', 'https://www.tradingview.com/chart/?symbol=SPY')
+  expect(tvLink).toHaveAttribute('target', '_blank')
+
+  // Switch to QQQ -> updates levels & TradingView link dynamically
+  await userEvent.click(within(card).getByRole('button', { name: 'QQQ' }))
+  expect(card).toHaveTextContent('QQQ 指数自动结构分析')
+  expect(within(levels).getByRole('article', { name: '200DMA' })).toHaveTextContent('502.20')
+  expect(within(card).getByRole('link', { name: /在 TradingView 打开/ })).toHaveAttribute(
+    'href',
+    'https://www.tradingview.com/chart/?symbol=QQQ',
+  )
+
+  // Copy key levels -> writes structured QQQ key levels to clipboard
+  await userEvent.click(within(card).getByRole('button', { name: '复制关键位' }))
+  expect(writeText).toHaveBeenCalledWith(expect.stringContaining('QQQ (2026-11-05)'))
+  expect(writeText).toHaveBeenCalledWith(expect.stringContaining('200DMA 502.20'))
+  expect(within(card).getByText('已复制')).toBeInTheDocument()
+  expect(screen.getByRole('main').textContent ?? '').not.toMatch(FORBIDDEN_WORDING_RE)
+
+  // Verify schema-aligned `overbought_gt80` -> rose shading vs `oversold_lt20` -> teal shading
+  const mappedZones = buildBreadthExtremeZones(withStructure.spy_qqq_structure?.breadth_extreme_spans)
+  expect(mappedZones).toHaveLength(2)
+  expect(mappedZones[0]?.fill).toContain('244, 63, 94')
+  expect(mappedZones[0]?.label).toBe('广度过热 (>80%)')
+  expect(mappedZones[1]?.fill).toContain('45, 212, 191')
+  expect(mappedZones[1]?.label).toBe('广度超卖 (<20%)')
 })

@@ -1,9 +1,8 @@
-"""Longbridge CLI environment, auth error remediation, and news/macro parsing."""
+"""Longbridge CLI environment, auth error remediation, and capital/symbol helpers."""
 
 import pytest
 
 from app.data import longbridge
-from app.data.longbridge import parse_macro, parse_news
 
 
 def test_run_cli_defaults_longbridge_region_to_global_and_allows_override(monkeypatch):
@@ -51,34 +50,12 @@ def test_run_cli_auth_error_includes_global_auth_code_remediation(monkeypatch):
     assert "LONGBRIDGE_REGION=global longbridge auth login --auth-code" in message
 
 
-def test_news_keeps_the_chinese_title_and_macro_keeps_eight():
-    articles = parse_news(
-        """
-        [
-          {
-            "id": "1",
-            "title": "黄仁勋个人丑闻叠加内部调查 英伟达股价夜盘跳水",
-            "url": "https://longbridge.cn/news/1",
-            "published_at": "2026-11-09T06:34:02Z"
-          },
-          {"id": "2", "title": "  ", "published_at": "2026-11-09T06:00:00Z"}
-        ]
-        """,
-        "NVDA",
-    )
-    assert len(articles) == 1
-    assert articles[0].symbol == "NVDA"
-    assert articles[0].title.startswith("黄仁勋")
-    macro = parse_macro(
-        """
-        {"date": "2026-11-09", "list": [
-          {"date": "2026-11-09", "infos": [
-            {"content": "美国, 消费者物价指数(CPI)", "date": "20:30", "star": 3},
-            {"content": "", "date": "08:30", "star": 3}
-          ]}
-        ]}
-        """
-    )
-    assert [(item.date, item.clock, item.text) for item in macro] == [
-        ("2026-11-09", "20:30", "美国, 消费者物价指数(CPI)")
-    ]
+def test_dead_news_parsers_removed_and_daily_symbol_preserved():
+    assert not hasattr(longbridge, "fetch_news")
+    assert not hasattr(longbridge, "fetch_macro")
+    assert not hasattr(longbridge, "parse_news")
+    assert not hasattr(longbridge, "parse_macro")
+    assert longbridge.daily_symbol("NVDA") == "NVDA.US"
+    assert longbridge.daily_symbol("BRK-B") == "BRK.B.US"
+    assert longbridge.daily_symbol("SPX") == ".SPX.US"
+    assert longbridge.daily_symbol("YCA.L") is None

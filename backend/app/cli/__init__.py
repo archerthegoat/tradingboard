@@ -45,6 +45,7 @@ _LAZY_SUBMODULES: frozenset[str] = frozenset(
         "transport",
         "valuation",
         "warm",
+        "watchlist",
     }
 )
 
@@ -280,7 +281,14 @@ def _build_parser(
     )
     if _expand("watchlist"):
         wl_actions = wl_cmd.add_subparsers(dest="kind", required=True, metavar="<action>")
-        _mod("ops_cmd").add_watchlist_subcommands(wl_actions, _common)
+        if full_mode or only_subcommand != "sync-tv":
+            _mod("ops_cmd").add_watchlist_subcommands(wl_actions, _common)
+        else:
+            pass
+        if full_mode or only_subcommand in (None, "sync-tv"):
+            _mod("watchlist").add_sync_tv_subcommand(wl_actions, _common)
+        else:
+            pass
     else:
         pass
 
@@ -647,6 +655,7 @@ _API_SUPPORTED_COMMANDS: frozenset[str] = frozenset(
         "watchlist add",
         "watchlist star",
         "watchlist remove",
+        "watchlist sync-tv",
         "market sector",
         "valuation history",
         "valuation dossier verify-grounding",
@@ -1031,6 +1040,53 @@ def _run(args: argparse.Namespace, runtime: CliRuntime, now: datetime) -> tuple[
         )
         out = (
             qualify_mod.qualify_markdown(payload)
+            if fmt == "md"
+            else to_json(payload, compact=compact) + "\n"
+        )
+        return out, err_mod.EXIT_OK
+    else:
+        pass
+
+    if cmd_label == "watchlist sync-tv":
+        wl_mod = _mod("watchlist")
+        conn_wl: sqlite3.Connection | None = None
+        if not runtime.use_api():
+            conn_wl = _open(runtime.db_path) if runtime.dry_run else _open_rw(runtime.db_path)
+        else:
+            pass
+        try:
+            as_of, data, warnings, db_gen, replayed = wl_mod.run_sync_tv(
+                runtime, args, now, conn=conn_wl
+            )
+        except sqlite3.Error as exc:
+            raise err_mod.data_or_sla_error(
+                f"无法访问数据库 {runtime.db_path or _db_mod().db_path()}：{exc}",
+                code="db_unreadable",
+                retryable=False,
+            ) from exc
+        finally:
+            if conn_wl is not None:
+                conn_wl.close()
+            else:
+                pass
+        eff_actor_dict = {
+            "type": runtime.resolve_effective_actor(privileged=False),
+            "id": runtime.actor.id,
+        }
+        payload = envelope(
+            "watchlist sync-tv",
+            as_of,
+            data,
+            warnings,
+            now,
+            ok=True,
+            dry_run=runtime.dry_run,
+            idempotent_replay=replayed,
+            db_generation=db_gen,
+            actor=eff_actor_dict,
+        )
+        out = (
+            wl_mod.sync_tv_markdown(payload)
             if fmt == "md"
             else to_json(payload, compact=compact) + "\n"
         )

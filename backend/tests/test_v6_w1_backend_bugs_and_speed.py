@@ -812,11 +812,11 @@ def test_migration_24_to_25_preserves_financial_facts_row_for_row_and_matches_fr
     finally:
         raw.close()
 
-    # Upgrade v24 -> v26 via normal db.connect (and verify idempotency)
+    # Upgrade v24 -> v27 via normal db.connect (and verify idempotency)
     conn = db.connect(v24_file)
     try:
         db._ensure_schema(conn, memory=False)
-        assert conn.execute("PRAGMA user_version").fetchone()[0] == 26
+        assert conn.execute("PRAGMA user_version").fetchone()[0] == 27
         assert conn.execute("PRAGMA foreign_key_check").fetchall() == []
 
         ddl = conn.execute(

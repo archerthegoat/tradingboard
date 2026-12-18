@@ -13,6 +13,7 @@ import { DataTable, type DataTableColumn, Disclosure, Section, StatusBadge } fro
 import { ESC_PRIORITY, useEscHandler } from '@/lib/hotkeysStore'
 import { CoOccurrenceMatrixCard } from '@/pages/market/CoOccurrenceMatrixCard'
 import { fmtSignedPct, fmtSignedPp } from '@/pages/market/marketFormat'
+import { formatPatternKindBadge, type RadarPatternKind, resolvePatternKind } from './radarContracts'
 import { ConfluenceMeterRing, EventSignalConeChart } from './EventSignalConeChart'
 
 const CONFLUENCE_COLS: readonly DataTableColumn<ConfluenceHorizonStatsModel>[] = [
@@ -78,9 +79,9 @@ function WatchPoolEmptyVisual({
         <div className="flex flex-col gap-0.5">
           <div className="flex items-center gap-2">
             <Radar className="h-4 w-4 text-pos" aria-hidden="true" />
-            <span className="font-semibold text-primary">宏观事件观察池雷达</span>
+            <span className="font-semibold text-primary">风险预警 / 抄底时机 Pattern 观察池</span>
           </div>
-          <span className="text-xs text-muted">当前暂无已通过完整验证并挂出可用的事件（0 项）</span>
+          <span className="text-xs text-muted">当前暂无已通过完整验证并挂出的历史预警模式（0 项 · 非交易执行）</span>
         </div>
         <StatusBadge tone="neutral">
           已生效 0 · 观察中 {combined.length}
@@ -129,6 +130,7 @@ function WatchPoolEmptyVisual({
 export function RadarActiveEventsPanel({
   radar,
   eventTraces,
+  warningKindByEventId,
   isPending,
   onSelectEvent,
   onPrefetchEvent,
@@ -136,6 +138,7 @@ export function RadarActiveEventsPanel({
 }: {
   radar: EventsRadarResponse | undefined
   eventTraces?: Record<number, readonly EventTimelinePoint[]>
+  warningKindByEventId?: Record<number, RadarPatternKind>
   isPending: boolean
   onSelectEvent: (k: string, v: number) => void
   onPrefetchEvent: (id: number) => void
@@ -151,6 +154,7 @@ export function RadarActiveEventsPanel({
   const all = radar?.published_all ?? []
   const displayed = showAll ? all : active.length > 0 ? active : all
   const conf = radar?.confluence
+  const showConfluenceRing = Boolean(conf && all.length >= 3)
 
   const timelineQueries = useQueries({
     queries: displayed.map((ev) => ({
@@ -165,10 +169,10 @@ export function RadarActiveEventsPanel({
       title={
         <span className="inline-flex items-center gap-2">
           <Radio className="h-4 w-4 text-pos" aria-hidden="true" />
-          <span>生效宏观事件信号</span>
+          <span>风险预警 / 抄底时机 Pattern（非交易执行）</span>
         </span>
       }
-      subtitle={`近期生效 ${active.length} / 已挂出 ${all.length}`}
+      subtitle={`近期触发 ${active.length} / 已挂出 ${all.length}`}
       actions={
         <div className="flex flex-wrap items-center gap-2 text-xs">
           {all.length > active.length && active.length > 0 && (
@@ -192,7 +196,7 @@ export function RadarActiveEventsPanel({
       }
       divided={false}
     >
-      {conf && all.length > 0 && (
+      {showConfluenceRing && conf && (
         <div className="tb-glass flex flex-col gap-2.5 rounded-xl px-4 py-3 text-xs">
           <div className="flex flex-wrap items-center justify-between gap-2">
             <ConfluenceMeterRing confluence={conf} />
@@ -208,11 +212,20 @@ export function RadarActiveEventsPanel({
           {showConfHist && (
             <div className="grid gap-2 border-t border-border pt-2.5 md:grid-cols-2">
               <ConfluenceTable title={`风险预警 · 样本内 (< ${conf.oos_start})`} rows={conf.history_risk_warning.dev} />
-              <ConfluenceTable title={`机会窗口 · 样本内 (< ${conf.oos_start})`} rows={conf.history_opportunity.dev} />
+              <ConfluenceTable title={`抄底时机 · 样本内 (< ${conf.oos_start})`} rows={conf.history_opportunity.dev} />
               <ConfluenceTable title={`风险预警 · 样本外 (≥ ${conf.oos_start})`} rows={conf.history_risk_warning.oos} />
-              <ConfluenceTable title={`机会窗口 · 样本外 (≥ ${conf.oos_start})`} rows={conf.history_opportunity.oos} />
+              <ConfluenceTable title={`抄底时机 · 样本外 (≥ ${conf.oos_start})`} rows={conf.history_opportunity.oos} />
             </div>
           )}
+        </div>
+      )}
+      {conf && all.length > 0 && all.length < 3 && (
+        <div
+          aria-label="多支柱共振折叠摘要"
+          className="flex items-center justify-between rounded-lg border border-border bg-surface/75 px-3 py-1.5 text-xs text-muted tabular-nums"
+        >
+          <span>已挂出模式 {all.length} 项（不足 3 项，多支柱共振环已自动折叠）</span>
+          <span>非交易执行 · 历史赔率参考</span>
         </div>
       )}
 
@@ -231,10 +244,13 @@ export function RadarActiveEventsPanel({
             const tlQ = timelineQueries[idx]
             const bffTrace = eventTraces?.[item.event_id]
             const trace = bffTrace ?? tlQ?.data?.price_series
+            const resolvedKind = warningKindByEventId?.[item.event_id] ?? resolvePatternKind(item)
+            const patternBadge = formatPatternKindBadge(resolvedKind)
             return (
               <EventSignalConeChart
                 key={`${item.key}-v${item.version}`}
                 item={item}
+                patternBadge={patternBadge}
                 priceTrace={trace}
                 tracePending={!bffTrace && Boolean(tlQ?.isPending)}
                 onSelectEvent={onSelectEvent}

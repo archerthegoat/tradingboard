@@ -1,4 +1,5 @@
-import type { PillarState, PlumbingPanel as PlumbingPanelData } from '@/api/queries'
+import type { BreadthExtremeSpanModel, PillarState, PlumbingPanel as PlumbingPanelData } from '@/api/queries'
+import type { ShadedZone } from '@/components/charts/chartPrimitives'
 import type { ChartPoint } from '@/components/charts/LightweightChartWrapper'
 import type { StatusBadgeTone } from '@/components/Primitives'
 
@@ -24,6 +25,14 @@ export function sanitizeRegimeLabel(raw: string | null | undefined): string | nu
   if (!raw) return null
   const cleaned = raw.replace(/^[a-z0-9_]+\s*[:：]\s*/i, '').trim()
   return cleaned || raw.trim()
+}
+
+/** Derives semantic badge tone from backend `rotation_verdict` summary copy. */
+export function deriveVerdictToneFromText(verdict: string): 'pos' | 'neg' | 'neutral' {
+  if (/risk[\s-]*on\s*\/\s*off/i.test(verdict)) return 'neutral'
+  if (/risk[\s-]*off|防守|防御|避险|承压|偏弱/i.test(verdict)) return 'neg'
+  if (/risk[\s-]*on|进攻|偏强|风险偏好.*扩张|权益资产占优/i.test(verdict)) return 'pos'
+  return 'neutral'
 }
 
 export function isNum(v: number | null | undefined): v is number {
@@ -54,4 +63,22 @@ export function zipPoints(dates: readonly string[], values: readonly (number | n
     if (t && isNum(v)) out.push({ time: t, value: v })
   }
   return out
+}
+
+export function buildBreadthExtremeZones(
+  spans: readonly BreadthExtremeSpanModel[] | null | undefined,
+): ShadedZone[] {
+  return (spans ?? [])
+    .filter((s) => Boolean(s.start) && Boolean(s.end))
+    .map((s) => {
+      const isOverbought = s.kind === 'overbought_gt80'
+      return {
+        key: `bext-${s.kind}-${s.start}`,
+        start: s.start,
+        end: s.end,
+        fill: isOverbought ? 'rgba(244, 63, 94, 0.14)' : 'rgba(45, 212, 191, 0.14)',
+        label: s.label?.trim() || (isOverbought ? '广度>80% 过热' : '广度<20% 抄底区'),
+        labelColor: isOverbought ? 'rgba(251, 113, 133, 0.90)' : 'rgba(45, 212, 191, 0.92)',
+      }
+    })
 }

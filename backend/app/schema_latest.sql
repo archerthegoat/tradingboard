@@ -1,6 +1,6 @@
--- Canonical squashed TradingBoard SQLite schema at user_version = 26.
+-- Canonical squashed TradingBoard SQLite schema at user_version = 27.
 -- Used exclusively for fresh/empty DB initialization (zero migration replay).
--- Existing v0..v25 databases continue to upgrade step-by-step via db.MIGRATIONS.
+-- Existing v0..v26 databases continue to upgrade step-by-step via db.MIGRATIONS.
 
 BEGIN;
 
@@ -19,7 +19,7 @@ CREATE TABLE daily_bars (
 
 CREATE TABLE "watchlist" (
         symbol TEXT PRIMARY KEY REFERENCES instruments (symbol),
-        list TEXT NOT NULL CHECK (list IN ('index', 'watch')),
+        list TEXT NOT NULL CHECK (list IN ('index', 'plan', 'portfolio', 'watch')),
         holding INTEGER NOT NULL DEFAULT 0,
         starred INTEGER NOT NULL DEFAULT 0,
         added_at TEXT NOT NULL
@@ -407,7 +407,7 @@ CREATE TABLE simulation_runs (
 CREATE TABLE "dataset_freshness" (
         dataset_key TEXT PRIMARY KEY,
         dataset_group TEXT NOT NULL CHECK (
-            dataset_group IN ('bars', 'macro', 'iv', 'positioning', 'fundamentals')
+            dataset_group IN ('bars', 'macro', 'iv', 'positioning', 'fundamentals', 'news')
         ),
         source TEXT NOT NULL,
         as_of TEXT,
@@ -664,6 +664,57 @@ CREATE TABLE splits (
         PRIMARY KEY (symbol, ex_date)
     );
 
+CREATE TABLE screen_snapshots (
+        key TEXT PRIMARY KEY,
+        generation INTEGER NOT NULL,
+        session_day TEXT NOT NULL,
+        etag TEXT NOT NULL,
+        content_type TEXT NOT NULL,
+        gzip_blob BLOB NOT NULL,
+        updated_at TEXT NOT NULL
+    );
+
+CREATE TABLE watchlist_triggers (
+        id INTEGER PRIMARY KEY AUTOINCREMENT,
+        symbol TEXT NOT NULL,
+        metric TEXT NOT NULL CHECK (
+            metric IN (
+                'price', 'pe_pct_5y', 'ev_sales', 'pb_now', 'eps_rev_90d', 'days_to_earnings'
+            )
+        ),
+        op TEXT NOT NULL CHECK (op IN ('lt', 'le', 'gt', 'ge')),
+        value REAL NOT NULL,
+        note TEXT NOT NULL DEFAULT '',
+        active INTEGER NOT NULL DEFAULT 1,
+        created_at TEXT NOT NULL,
+        updated_at TEXT NOT NULL
+    );
+
+CREATE TABLE news_briefs (
+        id INTEGER PRIMARY KEY AUTOINCREMENT,
+        dedup_hash TEXT NOT NULL UNIQUE,
+        scope TEXT NOT NULL CHECK (scope IN ('macro', 'sector', 'ticker')),
+        symbol TEXT,
+        pillar TEXT CHECK (
+            pillar IS NULL OR pillar IN ('trend', 'vol', 'credit', 'rates', 'cross')
+        ),
+        catalyst_type TEXT NOT NULL CHECK (
+            catalyst_type IN (
+                'macro', 'policy', 'earnings', 'guidance', 'sector', 'geopolitics', 'risk'
+            )
+        ),
+        sentiment INTEGER NOT NULL CHECK (sentiment IN (-1, 0, 1)),
+        importance INTEGER NOT NULL CHECK (importance BETWEEN 1 AND 3),
+        title TEXT NOT NULL,
+        summary TEXT NOT NULL,
+        tags_json TEXT NOT NULL CHECK (json_valid(tags_json)),
+        source_name TEXT NOT NULL,
+        source_url TEXT,
+        published_at TEXT NOT NULL,
+        ingested_at TEXT NOT NULL,
+        expires_at TEXT NOT NULL
+    );
+
 CREATE INDEX idx_valuation_dossiers_symbol_status
         ON valuation_dossiers (symbol, status);
 
@@ -732,6 +783,18 @@ CREATE INDEX idx_financial_facts_symbol_filed
 
 CREATE INDEX idx_screening_audit_kind_family_stage
         ON screening_audit (kind, hypothesis_family, stage);
+
+CREATE INDEX idx_watchlist_triggers_symbol_active
+        ON watchlist_triggers (symbol, active);
+
+CREATE INDEX idx_news_briefs_published_at
+        ON news_briefs (published_at DESC);
+
+CREATE INDEX idx_news_briefs_symbol_published_at
+        ON news_briefs (symbol, published_at DESC);
+
+CREATE INDEX idx_news_briefs_scope_importance_published_at
+        ON news_briefs (scope, importance, published_at DESC);
 
 CREATE TRIGGER trg_event_trials_no_update
     BEFORE UPDATE ON event_trials
@@ -930,7 +993,23 @@ CREATE TRIGGER trg_screening_audit_no_delete
         SELECT RAISE(ABORT, 'screening_audit is append-only');
     END;
 
+CREATE TRIGGER trg_series_points_news_no_update
+    BEFORE UPDATE ON series_points
+    WHEN OLD.series LIKE 'NEWS\_%' ESCAPE '\'
+      AND OLD.date < date('now', '-2 days')
+    BEGIN
+        SELECT RAISE(ABORT, 'NEWS_* series_points older than 2 days are immutable');
+    END;
+
+CREATE TRIGGER trg_series_points_news_no_delete
+    BEFORE DELETE ON series_points
+    WHEN OLD.series LIKE 'NEWS\_%' ESCAPE '\'
+      AND OLD.date < date('now', '-2 days')
+    BEGIN
+        SELECT RAISE(ABORT, 'NEWS_* series_points older than 2 days are immutable');
+    END;
+
 INSERT OR IGNORE INTO meta (key, value) VALUES ('generation', '1');
 
-PRAGMA user_version = 26;
+PRAGMA user_version = 27;
 COMMIT;

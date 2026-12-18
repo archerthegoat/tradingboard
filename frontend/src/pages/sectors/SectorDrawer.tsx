@@ -2,7 +2,7 @@ import { useQuery } from '@tanstack/react-query'
 import { ArrowUpRight } from 'lucide-react'
 import { useMemo, useState } from 'react'
 import { Link } from 'react-router'
-import { type Period, type SectorDetail, sectorQuery } from '@/api/queries'
+import { type Period, type SectorDetail, type SectorStretch, sectorQuery } from '@/api/queries'
 import { CHART_COLORS } from '@/components/charts/chartTheme'
 import { type SyncedGroupPane, SyncedPaneGroup } from '@/components/charts/SyncedPaneGroup'
 import { Inspector, Segmented, SortHeader, StatusBadge, type StatusBadgeTone } from '@/components/Primitives'
@@ -138,12 +138,14 @@ export function SectorDrawer({
   symbol,
   period,
   onPeriodChange,
+  stretch,
   variant = 'docked',
   onClose,
 }: {
   symbol: string
   period: Period
   onPeriodChange: (next: Period) => void
+  stretch?: SectorStretch | null
   variant?: 'docked' | 'overlay'
   onClose: () => void
 }) {
@@ -191,14 +193,14 @@ export function SectorDrawer({
           <div data-testid="sector-synced-charts">
             <SyncedPaneGroup panes={panes} layout="stacked" showZones={false} />
           </div>
-          <Holdings key={query.data.symbol} data={query.data} />
+          <Holdings key={query.data.symbol} data={query.data} stretch={stretch} />
         </div>
       )}
     </Inspector>
   )
 }
 
-function Holdings({ data }: { data: SectorDetail }) {
+function Holdings({ data, stretch }: { data: SectorDetail; stretch?: SectorStretch | null }) {
   const { openQuickFact } = useQuickFact()
   const [view, setView] = useState<HoldingView>('strength')
   const [hideSpec, setHideSpec] = useState(false)
@@ -206,6 +208,22 @@ function Holdings({ data }: { data: SectorDetail }) {
 
   const pw = data.pullback_window
   const specCount = data.holdings.filter((h) => h.tier === 'speculative').length
+  const ext200Pct = useMemo(() => {
+    if (stretch?.ext200_pct != null && Number.isFinite(stretch.ext200_pct)) return stretch.ext200_pct
+    const lastClose = data.candles[data.candles.length - 1]?.close
+    const lastMaLong = data.ma_long[data.ma_long.length - 1]?.value
+    if (
+      data.ma_labels[1]?.includes('200') &&
+      lastClose != null &&
+      lastMaLong != null &&
+      Number.isFinite(lastClose) &&
+      Number.isFinite(lastMaLong) &&
+      lastMaLong > 0
+    ) {
+      return ((lastClose - lastMaLong) / lastMaLong) * 100
+    }
+    return null
+  }, [data.candles, data.ma_labels, data.ma_long, stretch?.ext200_pct])
   const toggleSort = (key: HoldingSortKey) =>
     setSort((p) => (p.key === key ? { key, dir: p.dir === 'desc' ? 'asc' : 'desc' } : { key, dir: key === 'symbol' ? 'asc' : 'desc' }))
 
@@ -248,6 +266,14 @@ function Holdings({ data }: { data: SectorDetail }) {
         <span>情绪股 <strong className="font-mono text-primary">{data.spec_count ?? '—'}</strong> 只</span>
         <span>·</span>
         <span>站上 EMA20 <strong className="font-mono text-primary">{data.breadth_ema20_pct != null ? `${Math.round(data.breadth_ema20_pct)}%` : '—'}</strong></span>
+        {ext200Pct != null && (
+          <StatusBadge
+            tone="neutral"
+            title={stretch?.ext200_pct_rank != null ? `距 200 日均线偏离 ${percent(ext200Pct)} · 历史分位 ${stretch.ext200_pct_rank.toFixed(0)}%` : `距 200 日均线偏离 ${percent(ext200Pct)}`}
+          >
+            <span aria-label="200D偏离">200D偏离 {percent(ext200Pct)}</span>
+          </StatusBadge>
+        )}
         <span>·</span>
         <span className={pw?.active ? (pw.phase === 'rebound' ? 'font-medium text-info' : 'font-medium text-warn') : undefined}>
           {pw?.active ? (pw.phase === 'rebound' ? `反弹期 ${percent(pw.spx_drawdown_pct)}/${percent(pw.spx_rebound_pct)}` : `下跌期 ${percent(pw.spx_drawdown_pct)}`) : '无回调窗口'}

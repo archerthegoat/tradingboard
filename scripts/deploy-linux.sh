@@ -27,6 +27,9 @@ HEALTH_URL="${TB_HEALTH_URL:-http://127.0.0.1:4200/api/screens/market}"
 HEALTH_RETRIES="${TB_HEALTH_RETRIES:-60}"
 HEALTH_SLEEP="${TB_HEALTH_SLEEP:-1}"
 HEALTH_TIMEOUT="${TB_HEALTH_TIMEOUT:-15}"
+WARM_BASE="${TB_WARM_BASE:-http://127.0.0.1:4200}"
+WARM_TIMEOUT="${TB_WARM_TIMEOUT:-90}"
+SKIP_WARM="${TB_SKIP_WARM:-0}"
 REFRESH_WAIT_SECONDS="${TB_REFRESH_WAIT_SECONDS:-60}"
 REFRESH_POLL_SECONDS="${TB_REFRESH_POLL_SECONDS:-2}"
 USE_SUDO="${TB_USE_SUDO:-auto}"
@@ -43,6 +46,7 @@ for pair in \
   "TB_HEALTH_RETRIES:$HEALTH_RETRIES" \
   "TB_HEALTH_SLEEP:$HEALTH_SLEEP" \
   "TB_HEALTH_TIMEOUT:$HEALTH_TIMEOUT" \
+  "TB_WARM_TIMEOUT:$WARM_TIMEOUT" \
   "TB_REFRESH_WAIT_SECONDS:$REFRESH_WAIT_SECONDS" \
   "TB_REFRESH_POLL_SECONDS:$REFRESH_POLL_SECONDS"
 do
@@ -61,6 +65,11 @@ fi
 
 if [ "$HEALTH_TIMEOUT" -lt 1 ]; then
   echo "DEPLOY FAIL: TB_HEALTH_TIMEOUT must be >= 1" >&2
+  exit 2
+fi
+
+if [ "$WARM_TIMEOUT" -lt 1 ]; then
+  echo "DEPLOY FAIL: TB_WARM_TIMEOUT must be >= 1" >&2
   exit 2
 fi
 
@@ -255,6 +264,12 @@ restart_server
 attempt=1
 while [ "$attempt" -le "$HEALTH_RETRIES" ]; do
   if "$CURL_BIN" -sf --max-time "$HEALTH_TIMEOUT" "$HEALTH_URL" >/dev/null; then
+    if [ "$SKIP_WARM" != "1" ] && [ -d "$REPO_ROOT/backend" ] && command -v "$UV_BIN" >/dev/null 2>&1; then
+      echo "[deploy] warming live screen cache & persisting snapshots ($WARM_BASE)..."
+      if ! (cd "$REPO_ROOT/backend" && "$UV_BIN" run tb warm --base "$WARM_BASE" --timeout "$WARM_TIMEOUT" --persist-snapshots --format json >/dev/null); then
+        echo "[deploy] WARN: post-deploy tb warm failed or timed out (non-fatal; server is live)" >&2
+      fi
+    fi
     echo "DEPLOY PASS: $prev_head -> $new_head ($HEALTH_URL HTTP 200 on attempt $attempt/$HEALTH_RETRIES)"
     exit 0
   fi

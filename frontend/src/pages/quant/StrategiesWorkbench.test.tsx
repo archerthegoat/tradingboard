@@ -653,17 +653,18 @@ test('keeps 4 top-level read-only workbenches, shows unified Quant sub-tab count
   const nav = screen.getByRole('navigation')
   expect(within(nav).getAllByRole('link')).toHaveLength(4)
 
-  // Unified Quant sub-tab counts include strategy count & combined (event + strategy) ledger count
+  // Unified Quant sub-tabs strictly expose ONLY 2 top tabs (策略流水线 & 风险预警验证); Ledger is demoted to header audit pill!
   await waitFor(() => {
-    expect(within(viewSwitch).getByRole('button', { name: '事件验证 (1)' })).toBeInTheDocument()
-    expect(within(viewSwitch).getByRole('button', { name: '策略验证 (2)' })).toBeInTheDocument()
-    expect(within(viewSwitch).getByRole('button', { name: '不可篡改账本 (1)' })).toBeInTheDocument()
+    expect(within(viewSwitch).getByRole('button', { name: '策略流水线 (2)' })).toBeInTheDocument()
+    expect(within(viewSwitch).getByRole('button', { name: '风险预警验证 (1)' })).toBeInTheDocument()
+    expect(within(viewSwitch).getAllByRole('button')).toHaveLength(2)
   })
+  expect(screen.getByRole('button', { name: '打开不可篡改账本审计抽屉' })).toHaveTextContent('防过拟合链 ✓')
   // Heavy strategy detail endpoints stay lazy until /quant?tab=strategies is opened
   expect(heavyStrategyRequests.filter((p) => p.includes('/signal') || p.includes('/simulations'))).toHaveLength(0)
 
-  // Switch to the Strategies tab: 策略验证 (2)
-  await user.click(within(viewSwitch).getByRole('button', { name: '策略验证 (2)' }))
+  // Switch to the Strategies tab: 策略流水线 (2)
+  await user.click(within(viewSwitch).getByRole('button', { name: '策略流水线 (2)' }))
   await waitFor(() => expect(screen.getByTestId('location')).toHaveTextContent('/quant?tab=strategies'))
 
   // Workbench header keeps compact single header bar with MethodologyPopover (no redundant second engine banner)
@@ -695,9 +696,11 @@ test('keeps 4 top-level read-only workbenches, shows unified Quant sub-tab count
   expect(specCard).toHaveTextContent('ATR 跟踪止损 (3×ATR(14))')
   expect(specCard).toHaveTextContent('"schema_version": "strategy/1"')
 
-  // Unified Gate Funnel + Dual Benchmark Audit on Tab 1 (回测对比与曲线)
+  // Unified Gate Funnel + Dual Benchmark Audit on Tab 1 (回测对比与曲线): 1-line gate summary pill expands on click!
   const gateFunnel = screen.getByRole('region', { name: '策略门控漏斗与双基准审计' })
   expect(gateFunnel).toHaveTextContent('Benchmark B（暴露匹配）')
+  expect(within(gateFunnel).getByTestId('gate-summary-pill')).toHaveTextContent('8/8 PASS')
+  await user.click(within(gateFunnel).getByRole('button', { name: '展开或收起策略门控明细' }))
   expect(gateFunnel).toHaveTextContent('3/3 折')
   // Expand Stage B gate row to verify Lo(2002) HAC & Politis-Romano 95% CI
   await user.click(within(gateFunnel).getByRole('button', { name: /Stage B 含摩擦净边际/ }))
@@ -727,7 +730,8 @@ test('keeps 4 top-level read-only workbenches, shows unified Quant sub-tab count
   expect(crisisTable).not.toHaveTextContent('synthetic_tr')
   expect(crisisTable).toHaveTextContent('截尾')
 
-  // Select blocked strategy #2 in left strategy rail and verify sleek status pill + popover gate detail + zero raw bloat/mutation buttons
+  // Expand collapsed Swimlane ③ (研发淘汰 / 研究池) in left rail, select blocked strategy #2, and verify sleek status pill + popover gate detail + zero raw bloat/mutation buttons
+  await user.click(within(strategyRail).getByRole('button', { name: /研发淘汰 \/ 研究池/ }))
   await user.click(within(strategyRail).getByRole('button', { name: /index_drawdown_guard/i }))
   expect(screen.getByText('晋升门控未齐')).toBeInTheDocument()
   expect(screen.queryByText('survivorship_unverified')).toBeNull()
@@ -896,10 +900,10 @@ test('renders OOS non-contradiction + sign-flip sensitivity warning, immutable t
   await user.click(within(auditDisc).getByRole('button'))
   expect(auditDisc).toHaveTextContent('missing_dividend_coverage')
 
-  // Deep-link cleanly to unified /quant?tab=ledger&scope=strategies and verify immutable hash-chain row
+  // Open demoted slide-over Ledger Audit Drawer directly from Strategy Hero Strip and verify immutable hash-chain row
   await user.click(screen.getByRole('button', { name: /策略不可篡改账本 \(2\)/ }))
-  await waitFor(() => expect(screen.getByTestId('location')).toHaveTextContent('/quant?tab=ledger&scope=strategies'))
-  const ledgerRoot = await screen.findByRole('region', { name: '不可篡改账本' })
+  const ledgerDialog = await screen.findByRole('dialog', { name: '不可篡改账本审计抽屉' })
+  const ledgerRoot = within(ledgerDialog).getByRole('region', { name: '不可篡改账本' })
   await user.click(within(ledgerRoot).getByRole('button', { name: /哈希链流水/ }))
   const stream = await within(ledgerRoot).findByRole('region', { name: '哈希链流水' })
   expect(stream).toHaveTextContent('#302')
@@ -1136,6 +1140,7 @@ test('regression: CompareOp rendering, FDR-failed event exclusion, stale signal 
   )
 
   const strategyRail = screen.getByRole('complementary', { name: '策略排行榜矩阵' })
+  await user.click(within(strategyRail).getByRole('button', { name: /研发淘汰 \/ 研究池/ }))
   await user.click(within(strategyRail).getByRole('button', { name: /index_drawdown_guard/i }))
   await waitFor(() =>
     expect(signalCalls.some((c) => c.path === '/api/strategies/2/signal' && c.asOf === null)).toBe(true),
@@ -1481,15 +1486,15 @@ test('UI polish: sorts tested/promoted strategies ahead of untested draft, rende
   await userEvent.click(within(specCard).getByRole('button', { name: /策略规则摘要与技术审计/ }))
   expect(specCard).toHaveTextContent('"schema_version": "strategy/2"')
 
-  // /radar renders War-Room empty promoted strategies card (4-pillar risk proximity + queue count, zero raw Dev/OOS jargon) with link to /quant?tab=strategies
+  // /radar renders honest v7.0 empty promoted-strategies card (fake 4-pillar proximity bars CUT!) with link to /quant?tab=strategies
   const user = userEvent.setup()
   await user.click(within(screen.getByRole('navigation', { name: '主导航' })).getByRole('link', { name: '实战雷达' }))
   const monitor = await screen.findByRole('region', { name: '已晋升策略实时暴露监控' }, { timeout: 5000 })
-  expect(monitor).toHaveTextContent('四柱风险接近度与策略检验进度')
+  expect(monitor).toHaveTextContent('暂无已晋升实盘策略')
   expect(monitor).toHaveTextContent('已晋升 0 · 研究队列 2')
-  expect(monitor).toHaveTextContent('仅通过样本内稳健性、压力测试与样本外验收的策略会展示实时仓位信号')
+  expect(monitor).not.toHaveTextContent('四柱风险接近度与策略检验进度')
   expect(monitor.textContent ?? '').not.toMatch(/PRAGMA query_only = ON|Fail-Closed/)
-  const link = within(monitor).getByRole('link', { name: /查看策略验证/ })
+  const link = within(monitor).getByRole('link', { name: /进入策略流水线/ })
   expect(link).toHaveAttribute('href', '/quant?tab=strategies')
 })
 
@@ -1539,11 +1544,12 @@ test('B3 + B4: landing on /quant?tab=strategies skips unrelated events queries a
 
   renderApp('/quant?tab=strategies')
   const viewSwitch = await screen.findByRole('group', { name: '量化验证子视图' }, { timeout: 5000 })
-  await waitFor(() => expect(within(viewSwitch).getByRole('button', { name: '策略验证 (1)' })).toBeInTheDocument())
+  await waitFor(() => expect(within(viewSwitch).getByRole('button', { name: '策略流水线 (1)' })).toBeInTheDocument())
 
-  // B3: Ledger tab must NOT falsely show (0) before event trials have been loaded
-  expect(within(viewSwitch).getByRole('button', { name: '不可篡改账本' })).toBeInTheDocument()
-  expect(within(viewSwitch).queryByRole('button', { name: '不可篡改账本 (0)' })).toBeNull()
+  // Top tab bar strictly has ONLY 2 tabs (Ledger demoted to compact header status pill!)
+  expect(within(viewSwitch).getAllByRole('button')).toHaveLength(2)
+  expect(within(viewSwitch).queryByRole('button', { name: /不可篡改账本/ })).toBeNull()
+  expect(screen.getByRole('button', { name: '打开不可篡改账本审计抽屉' })).toHaveTextContent('防过拟合链 ✓')
 
   // B4: Unrelated /api/events and /api/events/trials must NOT starve HTTP/1.1 sockets on /quant?tab=strategies
   expect(requestedPaths).not.toContain('/api/events')

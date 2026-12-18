@@ -1,9 +1,19 @@
-"""Bounded, single-flight, generation-aware screen cache with pre-serialized bytes and ETags.
+"""Bounded, single-flight, generation-aware screen cache with pre-gzipped bytes, ETags,
+pinned core screen namespaces, and SQLite `screen_snapshots` read-through/write-through.
 
 Daily pages only change when new data is committed (bumping `meta.generation`) or when a
 session-date-sensitive screen rolls over to a new New York trading day or close boundary.
-Pre-serializing Pydantic payloads once per generation avoids repeated JSON serialization
-and allows instant ETag / 304 responses.
+Pre-serializing and pre-gzipping payloads once per generation avoids repeated JSON serialization
+and gzip compression, supports instant ETag / 304 and pre-compressed 200 responses, and survives
+process restarts via `screen_snapshots`.
+
+Stamp discipline:
+- Keyed purely on `(meta.generation, db_inode, PRAGMA schema_version)` (NO `wal_size` or
+  `mtime_ns`, and NO connection-local `PRAGMA data_version` which differs across pooled read
+  connections and increments on WAL TRUNCATE checkpoints or `screen_snapshots` writes).
+- Consequently, SQLite WAL checkpoints (`PASSIVE` / `TRUNCATE`) and snapshot writes never nuke
+  the in-process RAM cache, while every app mutation (`meta.generation`), file replacement
+  (`db_inode`), and DDL change (`PRAGMA schema_version`) invalidates immediately.
 
 Locking discipline (AB-BA deadlock-free by construction):
 - Fast path (cache hit): acquires only `_LOCK`.
@@ -18,14 +28,16 @@ Locking discipline (AB-BA deadlock-free by construction):
 
 from __future__ import annotations
 
+import gzip
 import hashlib
 import json
 import sqlite3
 import threading
+import zlib
 from collections import OrderedDict
 from collections.abc import Callable
 from dataclasses import dataclass
-from datetime import datetime
+from datetime import UTC, datetime
 from pathlib import Path
 from typing import Any
 
@@ -35,10 +47,65 @@ from pydantic import BaseModel
 from app.data import store
 from app.domain.bars import DAILY_BAR_FINAL, MARKET_CLOSE, NEW_YORK
 
-MAX_ENTRIES = 64
-MAX_BYTES = 64 * 1024 * 1024
+MAX_ENTRIES = 512
+MAX_BYTES = 256 * 1024 * 1024
+SCREEN_CACHE_CONTROL = "private, max-age=60, stale-while-revalidate=3600"
 
-Stamp = tuple[int, int, int, int]
+Stamp = tuple[int, int, int]
+
+_NO_VALUE = object()
+
+_DRILLDOWN_PREFIXES: tuple[str, ...] = (
+    "macro-charts:vol:",
+    "sector:",
+    "valuation:history:",
+    "valuation:peer-mult:",
+    "valuation:quick-fact:",
+    "dossier:view:",
+    "dossier:versions:",
+    "dossier:version:",
+    "strategy:",
+    "strategies:get:",
+    "strategies:tearsheet:",
+    "strategies:compare:",
+    "strategies:combine:",
+    "events:get:",
+    "event-timeline:",
+    "simulations:",
+)
+
+_PINNED_CORE_EXACT: frozenset[str] = frozenset(
+    {
+        "market",
+        "breadth",
+        "volatility",
+        "sectors",
+        "momentum",
+        "screen_radar",
+        "search_index",
+        "events-radar",
+        "status:freshness",
+        "valuation:s=:o=:a=",
+        "valuation:facts:s=:o=:a=",
+    }
+)
+
+_PINNED_CORE_PREFIXES: tuple[str, ...] = (
+    "market:",
+    "macro-charts:r=",
+    "macro-charts:ca36:",
+    "sectors:",
+    "momentum:",
+    "screen_radar:",
+    "search_index:",
+    "events:list",
+    "events:trials",
+    "strategies:list",
+    "strategies:trials",
+    "dossier:list",
+    "news:briefs",
+    "math:cross_asset",
+)
 
 
 @dataclass(frozen=True)
@@ -48,6 +115,9 @@ class CacheEntry:
     json_bytes: bytes
     etag: str
     size_bytes: int
+    gzip_bytes: bytes = b""
+    pinned: bool = False
+    has_value: bool = True
 
 
 _LOCK = threading.Lock()
@@ -71,6 +141,26 @@ def ny_session_day(now: datetime) -> str:
     return f"{local.date().isoformat()}:{phase}"
 
 
+def is_pinned_key(key: str) -> bool:
+    """Return True when `key` belongs to a core screen namespace protected from drilldowns."""
+    base = key.split("|", 1)[0]
+    for dp in _DRILLDOWN_PREFIXES:
+        if base.startswith(dp):
+            return False
+        else:
+            pass
+    if base in _PINNED_CORE_EXACT:
+        return True
+    else:
+        pass
+    for pp in _PINNED_CORE_PREFIXES:
+        if base.startswith(pp):
+            return True
+        else:
+            pass
+    return False
+
+
 def _db_file(conn: sqlite3.Connection) -> str:
     row = conn.execute("PRAGMA database_list").fetchone()
     if row is None or not row[2]:
@@ -80,22 +170,19 @@ def _db_file(conn: sqlite3.Connection) -> str:
 
 
 def _stamp(conn: sqlite3.Connection, path: str) -> Stamp:
-    """Explicit generation counter plus inode/mtime/WAL size belt-and-suspenders."""
+    """DB-global `(meta.generation, db_inode, PRAGMA schema_version)` stamp (WAL safe)."""
     gen = store.read_generation(conn)
     file = Path(path)
     try:
-        st = file.stat()
-        ino = st.st_ino
-        mtime_ns = st.st_mtime_ns
+        ino = file.stat().st_ino
     except OSError:
         ino = 0
-        mtime_ns = 0
-    wal = Path(path + "-wal")
     try:
-        wal_size = wal.stat().st_size if wal.is_file() else 0
-    except OSError:
-        wal_size = 0
-    return gen, ino, mtime_ns, wal_size
+        sv_row = conn.execute("PRAGMA schema_version").fetchone()
+        schema_ver = int(sv_row[0]) if sv_row is not None else 0
+    except sqlite3.Error:
+        schema_ver = 0
+    return gen, ino, schema_ver
 
 
 def _serialize(value: Any) -> bytes:
@@ -105,14 +192,32 @@ def _serialize(value: Any) -> bytes:
         return json.dumps(value, ensure_ascii=False, separators=(",", ":")).encode("utf-8")
 
 
+def _gzip_compress(payload: bytes) -> bytes:
+    return gzip.compress(payload, compresslevel=6)
+
+
 def _etag(payload: bytes) -> str:
     return f'"{hashlib.sha256(payload).hexdigest()[:16]}"'
 
 
-def _evict_locked(max_entries: int, max_bytes: int) -> None:
+def _evict_locked(max_entries: int, max_bytes: int, *, allow_evict_pinned: bool) -> None:
     global _total_bytes
     while _CACHE and (len(_CACHE) > max_entries or _total_bytes > max_bytes):
-        _, evicted = _CACHE.popitem(last=False)
+        victim: tuple[str, str] | None = None
+        for ck, ent in _CACHE.items():
+            if not ent.pinned:
+                victim = ck
+                break
+            else:
+                pass
+        if victim is None:
+            if allow_evict_pinned:
+                victim = next(iter(_CACHE))
+            else:
+                break
+        else:
+            pass
+        evicted = _CACHE.pop(victim)
         _total_bytes -= evicted.size_bytes
 
 
@@ -135,9 +240,140 @@ def _put_locked(
         return
     else:
         pass
+    if not entry.pinned:
+        pinned_count = sum(1 for ent in _CACHE.values() if ent.pinned)
+        pinned_bytes = sum(ent.size_bytes for ent in _CACHE.values() if ent.pinned)
+        if pinned_count >= entry_cap or (pinned_bytes + entry.size_bytes) > byte_cap:
+            return
+        else:
+            pass
+    else:
+        pass
     _CACHE[cache_key] = entry
     _total_bytes += entry.size_bytes
-    _evict_locked(entry_cap, byte_cap)
+    _evict_locked(entry_cap, byte_cap, allow_evict_pinned=entry.pinned)
+
+
+def load_persisted_snapshot(
+    conn: sqlite3.Connection,
+    key: str,
+    *,
+    session_day: str | None = None,
+    path: str | None = None,
+) -> CacheEntry | None:
+    """Read-only lookup of a persisted pre-gzipped snapshot from SQLite `screen_snapshots`."""
+    eff_path = _db_file(conn) if path is None else path
+    if not eff_path:
+        return None
+    else:
+        pass
+    stamp = _stamp(conn, eff_path)
+    eff_day = session_day or ""
+    row = store.get_screen_snapshot(conn, key, generation=stamp[0], session_day=eff_day)
+    if row is None:
+        return None
+    else:
+        pass
+    gz_bytes = bytes(row["gzip_blob"])
+    try:
+        raw_bytes = gzip.decompress(gz_bytes)
+    except (OSError, zlib.error, EOFError):
+        return None
+    return CacheEntry(
+        stamp=stamp,
+        value=_NO_VALUE,
+        json_bytes=raw_bytes,
+        etag=str(row["etag"]),
+        size_bytes=len(raw_bytes) + len(gz_bytes),
+        gzip_bytes=gz_bytes,
+        pinned=is_pinned_key(key),
+        has_value=False,
+    )
+
+
+def preload_persisted_snapshots(conn: sqlite3.Connection) -> int:
+    """Bulk-load matching-generation SQLite `screen_snapshots` into in-process `memo` RAM cache."""
+    path = _db_file(conn)
+    if not path:
+        return 0
+    else:
+        pass
+    stamp = _stamp(conn, path)
+    if stamp[0] <= 0:
+        return 0
+    else:
+        pass
+    rows = store.list_screen_snapshots(conn, generation=stamp[0])
+    if not rows:
+        return 0
+    else:
+        pass
+    loaded = 0
+    for row in rows:
+        key = str(row["key"])
+        sess_day = str(row["session_day"] or "")
+        full_key = f"{key}|day={sess_day}" if sess_day else key
+        gz_bytes = bytes(row["gzip_blob"])
+        try:
+            raw_bytes = gzip.decompress(gz_bytes)
+        except (OSError, zlib.error, EOFError):
+            continue
+        entry = CacheEntry(
+            stamp=stamp,
+            value=_NO_VALUE,
+            json_bytes=raw_bytes,
+            etag=str(row["etag"]),
+            size_bytes=len(raw_bytes) + len(gz_bytes),
+            gzip_bytes=gz_bytes,
+            pinned=is_pinned_key(full_key),
+            has_value=False,
+        )
+        with _LOCK:
+            _put_locked((path, full_key), entry)
+        loaded += 1
+    return loaded
+
+
+def save_persisted_snapshot(
+    conn: sqlite3.Connection,
+    key: str,
+    entry: CacheEntry,
+    *,
+    session_day: str | None = None,
+    content_type: str = "application/json",
+    updated_at: str | None = None,
+    commit: bool = True,
+) -> bool:
+    """Persist a pre-gzipped `CacheEntry` into SQLite `screen_snapshots` (no-op on query_only)."""
+    try:
+        qo = conn.execute("PRAGMA query_only").fetchone()
+        if qo is not None and int(qo[0]) == 1:
+            return False
+        else:
+            pass
+    except sqlite3.Error:
+        return False
+    gen = entry.stamp[0] if entry.stamp[0] > 0 else store.read_generation(conn)
+    gz_blob = entry.gzip_bytes if entry.gzip_bytes else _gzip_compress(entry.json_bytes)
+    ts = updated_at or datetime.now(UTC).isoformat(timespec="seconds")
+    try:
+        store.upsert_screen_snapshot(
+            conn,
+            key=key,
+            generation=gen,
+            session_day=session_day or "",
+            etag=entry.etag,
+            content_type=content_type,
+            gzip_blob=gz_blob,
+            updated_at=ts,
+        )
+        if commit:
+            conn.commit()
+        else:
+            pass
+    except sqlite3.Error:
+        return False
+    return True
 
 
 def remember_entry(
@@ -147,13 +383,27 @@ def remember_entry(
     *,
     session_day: str | None = None,
     cacheable: bool = True,
+    require_value: bool = True,
+    persist: bool = False,
+    etag_fn: Callable[[Any], str] | None = None,
 ) -> CacheEntry:
-    """Return a cached (or single-flight built) CacheEntry with pre-serialized bytes and ETag."""
+    """Return a cached (or single-flight built) CacheEntry with pre-gzipped bytes and ETag."""
     path = _db_file(conn)
     if not path or not cacheable:
         value = build()
         raw = _serialize(value)
-        return CacheEntry((0, 0, 0, 0), value, raw, _etag(raw), len(raw))
+        gz = _gzip_compress(raw)
+        entry_etag = etag_fn(value) if etag_fn is not None else _etag(raw)
+        return CacheEntry(
+            (0, 0, 0),
+            value,
+            raw,
+            entry_etag,
+            len(raw) + len(gz),
+            gzip_bytes=gz,
+            pinned=False,
+            has_value=True,
+        )
     else:
         pass
 
@@ -163,7 +413,7 @@ def remember_entry(
 
     with _LOCK:
         found = _CACHE.get(cache_key)
-        if found is not None and found.stamp == stamp:
+        if found is not None and found.stamp == stamp and (not require_value or found.has_value):
             _CACHE.move_to_end(cache_key)
             return found
         else:
@@ -183,16 +433,45 @@ def remember_entry(
             stamp = _stamp(conn, path)
             with _LOCK:
                 found = _CACHE.get(cache_key)
-                if found is not None and found.stamp == stamp:
+                if (
+                    found is not None
+                    and found.stamp == stamp
+                    and (not require_value or found.has_value)
+                ):
                     _CACHE.move_to_end(cache_key)
                     return found
                 else:
                     pass
+            if not require_value:
+                snap = load_persisted_snapshot(conn, key, session_day=session_day, path=path)
+                if snap is not None and snap.stamp == stamp:
+                    with _LOCK:
+                        _put_locked(cache_key, snap)
+                    return snap
+                else:
+                    pass
+            else:
+                pass
             value = build()
             raw = _serialize(value)
-            entry = CacheEntry(stamp, value, raw, _etag(raw), len(raw))
+            gz = _gzip_compress(raw)
+            entry_etag = etag_fn(value) if etag_fn is not None else _etag(raw)
+            entry = CacheEntry(
+                stamp=stamp,
+                value=value,
+                json_bytes=raw,
+                etag=entry_etag,
+                size_bytes=len(raw) + len(gz),
+                gzip_bytes=gz,
+                pinned=is_pinned_key(full_key),
+                has_value=True,
+            )
             with _LOCK:
                 _put_locked(cache_key, entry)
+            if persist:
+                save_persisted_snapshot(conn, key, entry, session_day=session_day)
+            else:
+                pass
             return entry
     finally:
         with _LOCKS_GUARD:
@@ -224,7 +503,7 @@ def peek(
     stamp = _stamp(conn, path)
     with _LOCK:
         found = _CACHE.get(cache_key)
-        if found is not None and found.stamp == stamp:
+        if found is not None and found.stamp == stamp and found.has_value:
             _CACHE.move_to_end(cache_key)
             return True, found.value
         else:
@@ -240,7 +519,9 @@ def remember[T](
     cacheable: bool = True,
 ) -> T:
     """Return the last computed model value for this database generation."""
-    return remember_entry(conn, key, build, session_day=session_day, cacheable=cacheable).value
+    return remember_entry(
+        conn, key, build, session_day=session_day, cacheable=cacheable, require_value=True
+    ).value
 
 
 def _etag_matches(header_value: str | None, etag: str) -> bool:
@@ -265,6 +546,49 @@ def _etag_matches(header_value: str | None, etag: str) -> bool:
     return False
 
 
+def _accepts_gzip(request: Request | None) -> bool:
+    """Return True when the client advertises `gzip` with positive quality in Accept-Encoding."""
+    if request is None:
+        return False
+    else:
+        pass
+    raw = request.headers.get("accept-encoding")
+    if not raw:
+        return False
+    else:
+        pass
+    gzip_q: float | None = None
+    star_q: float | None = None
+    for part in raw.split(","):
+        pieces = [p.strip().lower() for p in part.split(";") if p.strip()]
+        if not pieces:
+            continue
+        else:
+            pass
+        encoding = pieces[0]
+        q_val = 1.0
+        for param in pieces[1:]:
+            if param.startswith("q="):
+                try:
+                    q_val = float(param[2:])
+                except ValueError:
+                    q_val = 0.0
+            else:
+                pass
+        if encoding == "gzip":
+            gzip_q = q_val
+        elif encoding == "*":
+            star_q = q_val
+        else:
+            pass
+    if gzip_q is not None:
+        return gzip_q > 0.0
+    elif star_q is not None:
+        return star_q > 0.0
+    else:
+        return False
+
+
 def cached_response(
     request: Request | None,
     conn: sqlite3.Connection,
@@ -273,13 +597,41 @@ def cached_response(
     *,
     session_day: str | None = None,
     cacheable: bool = True,
+    persist: bool = False,
+    etag_fn: Callable[[Any], str] | None = None,
+    cache_control: str | None = None,
 ) -> Response:
-    """Serve pre-serialized JSON bytes with ETag / 304 Not Modified support."""
-    entry = remember_entry(conn, key, build, session_day=session_day, cacheable=cacheable)
-    headers = {"ETag": entry.etag, "Cache-Control": "no-cache"}
+    """Serve pre-serialized / pre-gzipped JSON bytes with ETag, 304, and SWR Cache-Control."""
+    entry = remember_entry(
+        conn,
+        key,
+        build,
+        session_day=session_day,
+        cacheable=cacheable,
+        require_value=False,
+        persist=persist,
+        etag_fn=etag_fn,
+    )
+    if cache_control is not None:
+        cc_value = cache_control
+    elif cacheable and entry.stamp[0] > 0:
+        cc_value = SCREEN_CACHE_CONTROL
+    else:
+        cc_value = "no-cache"
+    headers = {
+        "ETag": entry.etag,
+        "Cache-Control": cc_value,
+        "Vary": "Accept-Encoding",
+        "X-TB-Cache-Key": key,
+        "X-TB-Session-Day": session_day or "",
+        "X-TB-Generation": str(entry.stamp[0]),
+    }
     inm = request.headers.get("if-none-match") if request is not None else None
     if _etag_matches(inm, entry.etag):
         return Response(status_code=304, headers=headers)
+    elif _accepts_gzip(request) and entry.gzip_bytes:
+        headers["Content-Encoding"] = "gzip"
+        return Response(content=entry.gzip_bytes, media_type="application/json", headers=headers)
     else:
         return Response(content=entry.json_bytes, media_type="application/json", headers=headers)
 

@@ -356,7 +356,7 @@ test('Obsidian Dark font-floor guard: zero <12px Tailwind classes, SVG fontSize 
   expect(violations).toEqual([])
 })
 
-test('v6.1 War-Room empty-state Radar shows 4-pillar risk proximity & human-readable Watch-Pool visual with zero snake_case keys', async () => {
+test('v7.0 empty-state Radar cuts fake 4-pillar proximity bars and shows honest empty promoted card + human-readable Watch-Pool visual', async () => {
   vi.stubGlobal(
     'fetch',
     vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
@@ -391,15 +391,14 @@ test('v6.1 War-Room empty-state Radar shows 4-pillar risk proximity & human-read
     </QueryClientProvider>,
   )
 
-  const prox = await screen.findByLabelText('四柱风险接近度与策略管线')
-  expect(prox).toHaveTextContent('已晋升 0 · 研究队列 2')
-  expect(prox).toHaveTextContent('趋势 & 广度')
-  expect(prox).toHaveTextContent('利率 & 套息')
+  const emptyPromo = await screen.findByLabelText('实盘策略空态提示')
+  expect(emptyPromo).toHaveTextContent('已晋升 0 · 研究队列 2')
+  // Fake hardcoded {26, 64, 94} 4-pillar duplicate progress bars MUST stay cut!
+  expect(screen.queryByLabelText('四柱风险接近度与策略管线')).toBeNull()
 
   const watchVisual = screen.getByLabelText('宏观事件观察池雷达')
   expect(watchVisual).toHaveTextContent('高收益利差走阔候选')
   expect(watchVisual).toHaveTextContent('美债利率脉冲观察')
-  // Empty-state watch-pool radar cards show clean Chinese titles, NOT raw snake_case keys
   expect(watchVisual.textContent ?? '').not.toContain('hy_oas_spike')
   expect(watchVisual.textContent ?? '').not.toContain('rates_shock')
 })
@@ -495,7 +494,7 @@ test('v6.1 1-trip /api/screens/radar BFF renders 4-pillar sparklines, 90d signal
   expect(verdict).toHaveTextContent('常态扩张')
   expect(verdict).toHaveTextContent('资金充裕')
   expect(verdict).toHaveTextContent('已晋升策略 1')
-  expect(verdict).toHaveTextContent('生效事件 1/1')
+  expect(verdict).toHaveTextContent('预警模式 1/1')
 
   const monitor = await screen.findByRole('region', { name: '已晋升策略实时暴露监控' })
   const completeCard = await within(monitor).findByRole('article', { name: '策略暴露 spx_trend_sleeve' })
@@ -506,6 +505,9 @@ test('v6.1 1-trip /api/screens/radar BFF renders 4-pillar sparklines, 90d signal
 
   const eventsPanel = screen.getByRole('region', { name: '生效事件雷达' })
   expect(within(eventsPanel).getByRole('article', { name: '事件 vix_term_stress' })).toHaveTextContent('今日已触发')
+  // <3 published events collapses ConfluenceMeterRing into a 1-line summary
+  expect(within(eventsPanel).queryByRole('img', { name: /四支柱共振环/ })).toBeNull()
+  expect(within(eventsPanel).getByLabelText('多支柱共振折叠摘要')).toBeInTheDocument()
 
   // Strictly 1-trip BFF: ZERO legacy screen, per-strategy signal/tearsheet, or per-event timeline fetches!
   expect(fetchedPaths).toContain('/api/screens/radar')
@@ -515,4 +517,323 @@ test('v6.1 1-trip /api/screens/radar BFF renders 4-pillar sparklines, 90d signal
   expect(fetchedPaths).not.toContain('/api/strategies/101/signal')
   expect(fetchedPaths).not.toContain('/api/strategies/101/tearsheet')
   expect(fetchedPaths).not.toContain('/api/events/17/timeline')
+})
+
+test('v7.0 3-Layer Radar Battle Desk renders daily_verdict, 4 macro anchors, GrokBot catalysts, auto-selected Top Dev watchlist (zero OOS curves), aggregate exposure weights, and Watchlist alerts with TradingView link', async () => {
+  const user = userEvent.setup()
+  const fetchedPaths: string[] = []
+  vi.stubGlobal(
+    'fetch',
+    vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
+      const req = input instanceof Request ? input : new Request(input, init)
+      const url = new URL(req.url)
+      fetchedPaths.push(url.pathname)
+      if (url.pathname === '/api/screens/radar') {
+        return json({
+          schema_version: 'tb.radar/1',
+          as_of: '2026-12-10',
+          oos_start: '2022-12-01',
+          chain_valid: true,
+          chain_errors: [],
+          daily_verdict: {
+            version: 'radar-synthesis-v1.0',
+            posture_code: 'cautious',
+            posture_label: '谨慎防御',
+            headline: '宏观呈「信用警戒」且触发 1 项风险预警模式，整体处于谨慎防御状态。',
+            drivers: [
+              '宏观四支柱（信用警戒）：趋势平稳 · 波动平稳 · 信用警戒 · 利率平稳；资金面充裕。',
+              '历史模式信号：风险预警 1 项（波动期限压力；21D 中位收益 -3.1%）。',
+              '观察池触发 2 项计划/持仓监控条件提醒，待逐项核对。',
+            ],
+            warning_banner: {
+              kind: 'risk_warning',
+              title: '风险预警模式触发（1 项）',
+              detail: '风险预警模式「波动期限压力」已触发；历史统计：21D 中位收益 -3.1% / 中位回撤 -6.4%。',
+              event_keys: ['vix_term_stress'],
+              count: 1,
+            },
+            stress_score: 2,
+            n_risk_warnings: 1,
+            n_bottom_fishing: 0,
+            combined_exposure_pct: 55.0,
+            exposure_delta_pp: -10.0,
+            watchlist_alert_count: 2,
+            macro_catalyst_count: 3,
+          },
+          combined_exposure_pct: 55.0,
+          combined_symbol_weights: { SPY: 0.4, GLD: 0.15 },
+          cash_weight: 0.45,
+          top_dev_watchlist: [
+            {
+              strategy_id: 201,
+              key: 'spy_gld_vol_guard',
+              version: 2,
+              name: '股金波动护盾',
+              hypothesis_family: 'strategy:drawdown:multi_asset',
+              dev_cutoff_date: '2022-11-30',
+              dev_exposure_pct: 62.5,
+              primary_symbol: 'SPY',
+              dev_sharpe: 1.14,
+              promote_eligible: true,
+              block_code: null,
+              block_badge: '待人工解封 OOS',
+              oos_sealed: true,
+            },
+          ],
+          macro_catalysts: [
+            {
+              id: 1,
+              dedup_hash: 'macro-1',
+              scope: 'macro',
+              symbol: null,
+              catalyst_type: 'macro',
+              title: '美债 10Y 拍卖尾部收窄',
+              summary: '长端利率波动回落，缓解权益久期压力。',
+              tags: ['rates'],
+              pillar: 'rates',
+              sentiment: 1,
+              importance: 3,
+              source_name: 'GrokBot Macro',
+              source_url: 'https://example.com/rates-1',
+              published_at: '2026-12-10T13:30:00Z',
+              ingested_at: '2026-12-10T13:35:00Z',
+              expires_at: '2027-03-10T13:30:00Z',
+            },
+            {
+              id: 2,
+              dedup_hash: 'macro-2',
+              scope: 'macro',
+              symbol: null,
+              catalyst_type: 'risk',
+              title: '高收益信用利差小幅走阔',
+              summary: '能源与周期发行人二级利差走阔 12bp。',
+              tags: ['credit'],
+              pillar: 'credit',
+              sentiment: -1,
+              importance: 2,
+              source_name: 'GrokBot Credit',
+              source_url: 'https://example.com/credit-2',
+              published_at: '2026-12-10T12:15:00Z',
+              ingested_at: '2026-12-10T12:20:00Z',
+              expires_at: '2027-03-10T12:15:00Z',
+            },
+            {
+              id: 3,
+              dedup_hash: 'macro-3',
+              scope: 'macro',
+              symbol: null,
+              catalyst_type: 'macro',
+              title: '标普盈利预期维持稳定',
+              summary: '四季度 EPS 一致预期周环比持平。',
+              tags: ['trend'],
+              pillar: 'trend',
+              sentiment: 0,
+              importance: 1,
+              source_name: 'GrokBot Equity',
+              source_url: null,
+              published_at: '2026-12-10T10:00:00Z',
+              ingested_at: '2026-12-10T10:05:00Z',
+              expires_at: '2027-03-10T10:00:00Z',
+            },
+          ],
+          watchlist_alerts: [
+            {
+              symbol: 'NVDA',
+              name: 'NVIDIA Corp.',
+              list_bucket: 'portfolio',
+              kind: 'trigger_hit',
+              severity: 'high',
+              title: '前瞻 PE 触及 5Y 低位关注区',
+              detail: '当前 28.4x，进入计划观察区间下沿。',
+              metric_value: 28.4,
+              as_of: '2026-12-10',
+            },
+            {
+              symbol: 'MSFT',
+              name: 'Microsoft Corp.',
+              list_bucket: 'plan',
+              kind: 'earnings_soon',
+              severity: 'info',
+              title: '财报窗口临近（11 交易日）',
+              detail: '即将进入财报静默观察期。',
+              metric_value: 11,
+              as_of: '2026-12-10',
+            },
+          ],
+          warning_events: [
+            {
+              event: radarPayload.published_active[0],
+              pattern_kind: 'risk_warning',
+              price_series: { dates: ['2026-12-08', '2026-12-10'], closes: [5860, 5950] },
+              trigger_dates: ['2026-12-10'],
+              episode_start_dates: ['2026-12-10'],
+              price_trace: [
+                { date: '2026-12-08', close: 5860, triggered: false, episode_start: false },
+                { date: '2026-12-10', close: 5950, triggered: true, episode_start: true },
+              ],
+            },
+          ],
+          market_summary: {
+            as_of: '2026-12-10',
+            overall_state: 'alert',
+            regime_label: '信用警戒',
+            funding_state: 'ample',
+            pillars: [
+              { key: 'trend_breadth', title: '趋势 & 广度', state: 'normal', state_label: '正常', summary: '', sparkline: [5800, 5950] },
+              { key: 'vol_tail', title: '波动 & 尾部', state: 'normal', state_label: '正常', summary: '', sparkline: [16.2, 14.9] },
+              { key: 'credit_funding', title: '信用 & 资金', state: 'alert', state_label: '警戒', summary: '', sparkline: [3.2, 3.8] },
+              { key: 'rates_carry', title: '利率 & 套息', state: 'normal', state_label: '正常', summary: '', sparkline: [4.1, 4.2] },
+            ],
+            anchors: [
+              { key: 'SPX', label: '标普 500', value: 5950, unit: '', change_1d: 0.4, change_1w: 1.2, state: 'normal', as_of: '2026-12-10', sparkline: [5800, 5950] },
+              { key: 'VIX', label: '恐慌指数', value: 16.4, unit: '', change_1d: 0.8, change_1w: 1.1, state: 'normal', as_of: '2026-12-10', sparkline: [15.1, 16.4] },
+              { key: 'HY_OAS', label: '高收益利差', value: 3.85, unit: '%', change_1d: 0.12, change_1w: 0.25, state: 'alert', as_of: '2026-12-10', sparkline: [3.5, 3.85] },
+              { key: 'US10Y', label: '10Y 美债', value: 4.22, unit: '%', change_1d: -0.04, change_1w: 0.02, state: 'normal', as_of: '2026-12-10', sparkline: [4.26, 4.22] },
+            ],
+          },
+          active_events: [
+            {
+              event: radarPayload.published_active[0],
+              pattern_kind: 'risk_warning',
+              price_series: { dates: ['2026-12-08', '2026-12-10'], closes: [5860, 5950] },
+              trigger_dates: ['2026-12-10'],
+              episode_start_dates: ['2026-12-10'],
+              price_trace: [
+                { date: '2026-12-08', close: 5860, triggered: false, episode_start: false },
+                { date: '2026-12-10', close: 5950, triggered: true, episode_start: true },
+              ],
+            },
+          ],
+          promoted_strategies: [],
+          backlog_counts: {
+            dev_strategies: 5,
+            published_events: 1,
+            promoted_strategies: 0,
+            unreviewed_dev_ready: 1,
+          },
+          events_radar: radarPayload,
+        })
+      }
+      if (url.pathname === '/api/screens/quick-fact/NVDA') {
+        return json({
+          symbol: 'NVDA',
+          name: 'NVIDIA Corp.',
+          kind: 'stock',
+          as_of: '2026-12-10',
+          price: 142.5,
+          ret_1d_pct: 1.2,
+          ret_1m_pct: 5.4,
+          ret_3m_pct: 12.1,
+          sector_etf: 'XLK',
+          technicals: { ema20: 140, ma50: 135, ma200: 120, atr14_pct: 3.1, dd_52w_pct: -4.2, vs_ema20_pct: 1.8 },
+          checkup_chips: [],
+          auto_peers: [],
+        })
+      }
+      if (url.pathname === '/api/status') {
+        return json({ generation: 3, as_of: '2026-12-10', generated_at: '2026-12-10T18:00:00Z', cache_entries: 1, cache_bytes: 1000, freshness: { expected_session: '2026-12-10', groups: [], stale: [] } })
+      }
+      return json({}, 404)
+    }),
+  )
+
+  render(
+    <QueryClientProvider client={new QueryClient({ defaultOptions: { queries: { retry: false } } })}>
+      <MemoryRouter initialEntries={['/radar']}>
+        <App />
+      </MemoryRouter>
+    </QueryClientProvider>,
+  )
+
+  // Layer 1: DailyWarRoomVerdictCard
+  const verdict = await screen.findByRole('region', { name: '实战雷达概览' })
+  expect(await within(verdict).findByTestId('daily-posture-badge')).toHaveTextContent('谨慎防御')
+  expect(verdict).toHaveTextContent('宏观呈「信用警戒」且触发 1 项风险预警模式')
+  expect(within(verdict).getByRole('status', { name: '风险与抄底模式横幅' })).toHaveTextContent('风险预警模式触发（1 项）')
+
+  // 4 Macro Anchors (SPX / VIX / HY_OAS / US10Y)
+  const anchors = within(verdict).getByRole('region', { name: '四大宏观锚点' })
+  expect(anchors).toHaveTextContent('SPX')
+  expect(anchors).toHaveTextContent('VIX')
+  expect(anchors).toHaveTextContent('HY_OAS')
+  expect(anchors).toHaveTextContent('US10Y')
+
+  // Top 3 GrokBot Macro Catalysts
+  const catalysts = within(verdict).getByRole('region', { name: 'GrokBot 宏观催化' })
+  expect(catalysts).toHaveTextContent('美债 10Y 拍卖尾部收窄')
+  expect(catalysts).toHaveTextContent('高收益信用利差小幅走阔')
+  expect(catalysts).toHaveTextContent('标普盈利预期维持稳定')
+  expect(within(catalysts).getAllByRole('link', { name: /来源/ })[0]).toHaveAttribute('href', 'https://example.com/rates-1')
+
+  // Layer 2 Left: Aggregate Exposure Gauge + Merged ETF Weights + Auto-selected Top Dev Watchlist (ZERO OOS curves!)
+  const monitor = screen.getByRole('region', { name: '已晋升策略实时暴露监控' })
+  expect(within(monitor).getByRole('img', { name: '实盘组合汇总目标敞口' })).toBeInTheDocument()
+  expect(monitor).toHaveTextContent('SPY')
+  expect(monitor).toHaveTextContent('40%')
+  expect(monitor).toHaveTextContent('GLD')
+  expect(monitor).toHaveTextContent('15%')
+  expect(monitor).toHaveTextContent('现金 45%')
+
+  const devWatch = within(monitor).getByLabelText('Top Dev 观察名单')
+  expect(devWatch).toHaveTextContent('样本内试运行 · 未过OOS · 非实盘')
+  expect(devWatch).toHaveTextContent('股金波动护盾')
+  expect(devWatch).toHaveTextContent('62.5%')
+  expect(devWatch).toHaveTextContent('1.14')
+  expect(devWatch).toHaveTextContent('OOS 封存')
+  expect(fetchedPaths).not.toContain('/api/strategies/201/tearsheet')
+
+  // Layer 2 Right: Risk/Bottom-Fishing Pattern framing
+  const eventsPanel = screen.getByRole('region', { name: '生效事件雷达' })
+  expect(eventsPanel).toHaveTextContent('风险预警 / 抄底时机 Pattern（非交易执行）')
+  expect(eventsPanel).toHaveTextContent('风险预警 Pattern')
+
+  // Layer 3: Watchlist Symbol Alerts + QuickFactDrawer + Valuation + TradingView link
+  const alertsPanel = screen.getByRole('region', { name: '自选观察池条件提醒' })
+  expect(alertsPanel).toHaveTextContent('前瞻 PE 触及 5Y 低位关注区')
+  expect(alertsPanel).toHaveTextContent('条件触发')
+  expect(alertsPanel).toHaveTextContent('财报窗口临近（11 交易日）')
+  expect(alertsPanel).toHaveTextContent('财报临近')
+  expect(alertsPanel.textContent ?? '').not.toContain('trigger_hit')
+  expect(alertsPanel.textContent ?? '').not.toContain('earnings_soon')
+  const nvdaCard = within(alertsPanel).getByRole('article', { name: '自选提醒 NVDA' })
+  expect(within(nvdaCard).getByRole('link', { name: /估值事实/ })).toHaveAttribute('href', '/valuation?symbol=NVDA')
+  expect(within(nvdaCard).getByRole('link', { name: /在 TradingView 打开/ })).toHaveAttribute(
+    'href',
+    'https://www.tradingview.com/chart/?symbol=NVDA',
+  )
+  await user.click(within(nvdaCard).getByRole('button', { name: '打开 NVDA 标的速览' }))
+  expect(await screen.findByRole('complementary', { name: '标的速览 NVDA' })).toBeInTheDocument()
+  expect(document.body.textContent ?? '').not.toMatch(FORBIDDEN_WORDING_RE)
+})
+
+test('v7.0 Radar surfaces graceful error state when /api/screens/radar returns HTTP 500 without legacy 3-route storm', async () => {
+  const fetchedPaths: string[] = []
+  vi.stubGlobal(
+    'fetch',
+    vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
+      const req = input instanceof Request ? input : new Request(input, init)
+      const url = new URL(req.url)
+      fetchedPaths.push(url.pathname)
+      if (url.pathname === '/api/screens/radar') return json({ detail: '雷达快照服务暂时不可用' }, 500)
+      if (url.pathname === '/api/status') {
+        return json({ generation: 1, as_of: '2026-12-10', generated_at: '2026-12-10T18:00:00Z', cache_entries: 1, cache_bytes: 1000, freshness: { expected_session: '2026-12-10', groups: [], stale: [] } })
+      }
+      return json({}, 404)
+    }),
+  )
+
+  render(
+    <QueryClientProvider client={new QueryClient({ defaultOptions: { queries: { retry: false } } })}>
+      <MemoryRouter initialEntries={['/radar']}>
+        <App />
+      </MemoryRouter>
+    </QueryClientProvider>,
+  )
+
+  const errAlert = await screen.findByRole('alert')
+  expect(errAlert).toHaveTextContent('实战雷达数据读取失败')
+  expect(fetchedPaths).toContain('/api/screens/radar')
+  expect(fetchedPaths).not.toContain('/api/screens/market')
+  expect(fetchedPaths).not.toContain('/api/events/radar')
+  expect(fetchedPaths).not.toContain('/api/strategies')
 })

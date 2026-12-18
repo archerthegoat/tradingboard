@@ -1,31 +1,39 @@
-"""`tb warm`: sequentially warm the live server's in-process screen cache over loopback HTTP."""
+"""`tb warm`: sequentially warm the live server's screen cache and optionally persist
+pre-gzipped snapshots into SQLite `screen_snapshots` so cache survives restarts/deploys."""
 
 from __future__ import annotations
 
 import argparse
+import gzip
+import sqlite3
 import time
-from datetime import datetime
+from datetime import UTC, datetime
 from typing import Any
 
 import httpx
 
+from app import db as db_mod
 from app.cli.envelope import markdown_header, markdown_warnings, table
 from app.cli.transport import CliRuntime
+from app.data import store
 
 DEFAULT_BASE_URL = "http://127.0.0.1:4200"
 DEFAULT_TIMEOUT_SECONDS = 120.0
 MAX_WARM_TEARSHEETS = 5
 
-# Ordered so sectors populates Memo v2 before momentum reads sectors.read_screen.
+# Ordered so sectors populates Memo v2 before momentum reads sectors.read_screen;
+# `status` stays last so it reports final warmed generation and as_of.
 WARM_ENDPOINTS: tuple[tuple[str, str], ...] = (
     ("market", "/api/screens/market"),
     ("macro_charts", "/api/screens/macro-charts?range=5Y"),
+    ("macro_charts_max", "/api/screens/macro-charts?range=MAX"),
     ("breadth", "/api/screens/breadth"),
     ("volatility", "/api/screens/volatility"),
     ("sectors", "/api/screens/sectors"),
     ("momentum", "/api/screens/momentum?sector_scope=all&only_pullback=false&top_n=0"),
     ("momentum_default", "/api/screens/momentum"),
     ("valuation", "/api/screens/valuation"),
+    ("dossiers", "/api/valuation/dossiers"),
     ("radar", "/api/screens/radar"),
     ("search_index", "/api/screens/search-index"),
     ("events_radar", "/api/events/radar"),
@@ -33,6 +41,7 @@ WARM_ENDPOINTS: tuple[tuple[str, str], ...] = (
     ("events_trials", "/api/events/trials?limit=500"),
     ("strategies", "/api/strategies"),
     ("strategies_trials", "/api/strategies/trials?limit=500"),
+    ("simulations", "/api/simulations"),
     ("cross_asset_profile", "/api/math/cross-asset-profile?window=252"),
     ("status", "/api/status"),
 )
@@ -53,6 +62,70 @@ def add_arguments(sub: argparse.ArgumentParser) -> None:
         default=DEFAULT_TIMEOUT_SECONDS,
         help=f"单接口最大超时秒数（默认 {int(DEFAULT_TIMEOUT_SECONDS)}）",
     )
+    sub.add_argument(
+        "--persist-snapshots",
+        action="store_true",
+        help="将预热响应预压缩后落盘到 SQLite `screen_snapshots` 表（重启/部署后零冷启动）",
+    )
+
+
+def persist_warm_snapshots(
+    conn: sqlite3.Connection,
+    snapshots: list[tuple[str, int, str, str, str, bytes]],
+    *,
+    keep_generation: int | None = None,
+) -> int:
+    """Persist pre-gzipped warm snapshots into `screen_snapshots` (never bumps generation)."""
+    if not snapshots:
+        return 0
+    else:
+        pass
+    now_iso = datetime.now(UTC).isoformat(timespec="seconds")
+    written = 0
+    for key, gen, session_day, etag, content_type, raw_bytes in snapshots:
+        if not key or gen <= 0 or not etag:
+            continue
+        else:
+            pass
+        gz_blob = gzip.compress(raw_bytes, compresslevel=6)
+        store.upsert_screen_snapshot(
+            conn,
+            key=key,
+            generation=gen,
+            session_day=session_day,
+            etag=etag,
+            content_type=content_type,
+            gzip_blob=gz_blob,
+            updated_at=now_iso,
+        )
+        written += 1
+    if keep_generation is not None and keep_generation > 0:
+        store.delete_stale_screen_snapshots(conn, keep_generation=keep_generation)
+    else:
+        pass
+    conn.commit()
+    return written
+
+
+def _capture_snapshot_record(
+    resp: httpx.Response,
+    collected: list[tuple[str, int, str, str, str, bytes]],
+) -> None:
+    cache_key = (resp.headers.get("x-tb-cache-key") or "").strip()
+    etag = (resp.headers.get("etag") or "").strip()
+    gen_raw = (resp.headers.get("x-tb-generation") or "").strip()
+    session_day = resp.headers.get("x-tb-session-day") or ""
+    content_type = (resp.headers.get("content-type") or "application/json").split(";", 1)[0].strip()
+    if not cache_key or not etag or not gen_raw.isdigit():
+        return
+    else:
+        pass
+    gen_val = int(gen_raw)
+    if gen_val <= 0:
+        return
+    else:
+        pass
+    collected.append((cache_key, gen_val, session_day, etag, content_type, resp.content))
 
 
 def run_warm(
@@ -60,6 +133,7 @@ def run_warm(
     *,
     runtime: CliRuntime | None = None,
     client: httpx.Client | None = None,
+    persist_conn: sqlite3.Connection | None = None,
 ) -> tuple[str | None, dict[str, Any], list[str], bool]:
     raw_base = getattr(args, "base", None)
     if raw_base is not None:
@@ -77,12 +151,14 @@ def run_warm(
         raise ValueError("--timeout 必须大于 0")
     else:
         pass
+    want_persist = bool(getattr(args, "persist_snapshots", False)) or persist_conn is not None
 
     results: list[dict[str, Any]] = []
     warnings: list[str] = []
     as_of: str | None = None
     generation: int | None = None
     all_ok = True
+    collected_snapshots: list[tuple[str, int, str, str, str, bytes]] = []
 
     owns_client = client is None
     http = client if client is not None else httpx.Client(base_url=base, timeout=timeout)
@@ -102,6 +178,10 @@ def run_warm(
                     "ms": elapsed_ms,
                     "ok": ok,
                 }
+                if ok and want_persist:
+                    _capture_snapshot_record(resp, collected_snapshots)
+                else:
+                    pass
                 if ok and name == "status":
                     body = resp.json()
                     as_of = body.get("as_of")
@@ -162,6 +242,10 @@ def run_warm(
                 resp = http.get(ts_path)
                 elapsed_ms = round((time.perf_counter() - started) * 1000.0, 1)
                 ok = resp.status_code == 200
+                if ok and want_persist:
+                    _capture_snapshot_record(resp, collected_snapshots)
+                else:
+                    pass
                 if not ok:
                     warnings.append(f"{ts_name} 预热失败（HTTP {resp.status_code}）")
                 else:
@@ -195,6 +279,39 @@ def run_warm(
             http.close()
         else:
             pass
+
+    if want_persist and collected_snapshots:
+        if persist_conn is not None:
+            try:
+                persist_warm_snapshots(
+                    persist_conn, collected_snapshots, keep_generation=generation
+                )
+            except sqlite3.Error as exc:
+                warnings.append(f"screen_snapshots 持久化失败（非致命）：{exc}")
+        else:
+            target_db = (
+                runtime.db_path
+                if runtime is not None and runtime.db_path is not None
+                else db_mod.db_path()
+            )
+            if target_db.is_file():
+                owned_conn: sqlite3.Connection | None = None
+                try:
+                    owned_conn = db_mod.connect(target_db, readonly=False)
+                    persist_warm_snapshots(
+                        owned_conn, collected_snapshots, keep_generation=generation
+                    )
+                except sqlite3.Error as exc:
+                    warnings.append(f"screen_snapshots 持久化失败（非致命）：{exc}")
+                finally:
+                    if owned_conn is not None:
+                        owned_conn.close()
+                    else:
+                        pass
+            else:
+                warnings.append(f"未找到本地 SQLite 文件 {target_db}，跳过 screen_snapshots 持久化")
+    else:
+        pass
 
     total_ms = round(sum(float(r["ms"]) for r in results), 1)
     data = {

@@ -1,12 +1,13 @@
 """Market breadth & internal health screen (SP500 >=95% gate, divergence, offense/defense)."""
 
 import json
+import math
 import sqlite3
 from datetime import date
 from pathlib import Path
 
 from fastapi import APIRouter, HTTPException, Request, Response
-from pydantic import BaseModel
+from pydantic import BaseModel, Field
 
 from app.data import store
 from app.deps import ReadConn
@@ -66,6 +67,7 @@ class BreadthHistoryPointModel(BaseModel):
     above_ma50_pct: float | None
     above_ma200_pct: float | None
     net_new_high_52w: int | None
+    spx_close: float | None = None
 
 
 class IndexSnapshotModel(BaseModel):
@@ -100,6 +102,7 @@ class BreadthScreen(BaseModel):
     survivor_bias_warning: str
     internal: InternalBreadthModel
     history: list[BreadthHistoryPointModel]
+    top_divergence_dates: list[str] = Field(default_factory=list)
     indices: list[IndexSnapshotModel]
     divergence_ratios: list[StructureRatioModel]
     offense_defense: list[StructureRatioModel]
@@ -128,6 +131,58 @@ def validate_as_of(as_of: str | None) -> str | None:
     except ValueError as exc:
         raise ValueError(f"无效日期格式 {as_of!r}（应为 YYYY-MM-DD）") from exc
     return text
+
+
+TOP_DIVERGENCE_WINDOW = 63
+TOP_DIVERGENCE_MIN_DROP_PP = 5.0
+
+
+def _compute_top_divergence_dates(
+    history: list[breadth.BreadthHistoryPoint],
+    spx_series: Series,
+) -> list[str]:
+    """Identify causal SPX 63d-high days where `above_ma50_pct` is >=5pp below its 63d peak."""
+    clean_spx = [(d[:10], float(v)) for d, v in spx_series if math.isfinite(v) and v > 0.0]
+    if len(clean_spx) < TOP_DIVERGENCE_WINDOW or not history:
+        return []
+    else:
+        pass
+    spx_closes = [v for _, v in clean_spx]
+    spx_idx_by_date = {d: idx for idx, (d, _) in enumerate(clean_spx)}
+
+    out: list[str] = []
+    for i, pt in enumerate(history):
+        if not pt.gate_passed or pt.above_ma50_pct is None:
+            continue
+        else:
+            pass
+        spx_idx = spx_idx_by_date.get(pt.date[:10])
+        if spx_idx is None or spx_idx < TOP_DIVERGENCE_WINDOW - 1:
+            continue
+        else:
+            pass
+        spx_win = spx_closes[spx_idx - TOP_DIVERGENCE_WINDOW + 1 : spx_idx + 1]
+        spx_cur = spx_closes[spx_idx]
+        if spx_cur < max(spx_win) - 1e-9:
+            continue
+        else:
+            pass
+        win_start = max(0, i - TOP_DIVERGENCE_WINDOW + 1)
+        sma50_win = [
+            float(history[k].above_ma50_pct)
+            for k in range(win_start, i + 1)
+            if history[k].gate_passed and history[k].above_ma50_pct is not None
+        ]
+        if len(sma50_win) < 2:
+            continue
+        else:
+            pass
+        peak_sma50 = max(sma50_win)
+        if float(pt.above_ma50_pct) <= peak_sma50 - TOP_DIVERGENCE_MIN_DROP_PP + 1e-9:
+            out.append(pt.date)
+        else:
+            pass
+    return out
 
 
 def _build_breadth_screen(conn: sqlite3.Connection, as_of: str | None = None) -> BreadthScreen:
@@ -231,6 +286,13 @@ def _build_breadth_screen(conn: sqlite3.Connection, as_of: str | None = None) ->
         ),
     ]
 
+    spx_all = closes("SPX")
+    spx_series = [pt for pt in spx_all if cutoff is None or pt[0] <= cutoff]
+    spx_by_date = {
+        d[:10]: round(float(v), 4) for d, v in spx_series if math.isfinite(v) and v > 0.0
+    }
+    top_divergence_dates = _compute_top_divergence_dates(history, spx_series)
+
     return BreadthScreen(
         as_of=target_day,
         breadth_version=breadth.VERSION,
@@ -266,9 +328,11 @@ def _build_breadth_screen(conn: sqlite3.Connection, as_of: str | None = None) ->
                 above_ma50_pct=p.above_ma50_pct,
                 above_ma200_pct=p.above_ma200_pct,
                 net_new_high_52w=p.net_new_high_52w,
+                spx_close=spx_by_date.get(p.date[:10]),
             )
             for p in history
         ],
+        top_divergence_dates=top_divergence_dates,
         indices=[
             IndexSnapshotModel(
                 symbol=item.symbol,

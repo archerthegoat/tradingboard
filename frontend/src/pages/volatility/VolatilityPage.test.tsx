@@ -3,9 +3,10 @@ import { render, screen, within } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
 import { MemoryRouter } from 'react-router'
 import { afterEach, expect, test, vi } from 'vitest'
-import type { StatusResponse, VolatilityScreen } from '@/api/queries'
+import type { CrossAssetProfileResponse, StatusResponse, VolatilityScreen } from '@/api/queries'
 import App from '@/App'
 import type { SyncedGroupPane } from '@/components/charts/SyncedPaneGroup'
+import { deriveVerdictToneFromText } from '@/pages/market/marketFormat'
 
 vi.mock('@/components/charts/SyncedPaneGroup', () => ({
   SyncedPaneGroup: ({ panes, range }: { panes: SyncedGroupPane[]; range?: string }) => (
@@ -30,6 +31,78 @@ vi.mock('@/components/charts/SyncedPaneGroup', () => ({
 const volScreen: VolatilityScreen = {
   as_of: '2026-11-27',
   volatility_version: 'volatility-v1',
+  implied_daily_move_pct: 1.49,
+  rotation_verdict: 'Risk-On 主导：美股成长领涨，长债与美元相对走弱',
+  vrp_series: [
+    { date: '2026-11-25', vix: 22.8, rv20: 17.5, vrp: 5.3 },
+    { date: '2026-11-26', vix: 23.6, rv20: 18.2, vrp: 5.4 },
+    { date: '2026-11-27', vix: 23.81, rv20: 18.91, vrp: 4.9 },
+  ],
+  core_anchors: [
+    {
+      symbol: 'SPY',
+      label: '标普 500',
+      asset_class: 'equities',
+      as_of: '2026-11-27',
+      price: 602.5,
+      ret_1m_pct: 3.4,
+      ret_6m_pct: 14.5,
+      max_dd_1y_pct: -8.4,
+      rv20_pct: 14.2,
+      rv20_series: [
+        { date: '2026-11-25', rv20_pct: 13.8 },
+        { date: '2026-11-26', rv20_pct: 14.0 },
+        { date: '2026-11-27', rv20_pct: 14.2 },
+      ],
+    },
+    {
+      symbol: 'TLT',
+      label: '20年+ 长期美债',
+      asset_class: 'bonds_credit',
+      as_of: '2026-11-27',
+      price: 91.4,
+      ret_1m_pct: -2.1,
+      ret_6m_pct: -6.2,
+      max_dd_1y_pct: -14.2,
+      rv20_pct: 16.5,
+      rv20_series: [
+        { date: '2026-11-25', rv20_pct: 15.9 },
+        { date: '2026-11-26', rv20_pct: 16.2 },
+        { date: '2026-11-27', rv20_pct: 16.5 },
+      ],
+    },
+    {
+      symbol: 'GLD',
+      label: '现货黄金',
+      asset_class: 'commodities',
+      as_of: '2026-11-27',
+      price: 248.1,
+      ret_1m_pct: 6.8,
+      ret_6m_pct: 21.5,
+      max_dd_1y_pct: -5.1,
+      rv20_pct: 13.8,
+      rv20_series: [
+        { date: '2026-11-25', rv20_pct: 13.4 },
+        { date: '2026-11-26', rv20_pct: 13.6 },
+        { date: '2026-11-27', rv20_pct: 13.8 },
+      ],
+    },
+    {
+      symbol: 'UUP',
+      label: '美元指数',
+      asset_class: 'usd',
+      as_of: '2026-11-27',
+      price: 28.9,
+      ret_1m_pct: -1.1,
+      ret_6m_pct: 1.4,
+      max_dd_1y_pct: -4.2,
+      rv20_pct: 6.4,
+      rv20_series: [
+        { date: '2026-11-26', rv20_pct: 6.3 },
+        { date: '2026-11-27', rv20_pct: 6.4 },
+      ],
+    },
+  ],
   iv_curve: {
     regime: 'flat',
     regime_note: '期限结构趋平（Flat）：VIX ÷ VIX3M 处于 0.95–1.00 过渡警戒区',
@@ -279,13 +352,30 @@ function renderVol(payload: VolatilityScreen) {
 
 afterEach(() => vi.unstubAllGlobals())
 
-test('volatility page renders 3-curve IV term structure, inline ratios, desaturated stale credit rows, collapsed IV nodes, and honest GEX footnote', async () => {
+test('v7.0 volatility page renders VRP hero chart, Rule-of-16 implied daily move pill, 3-curve IV term structure, desaturated stale credit rows, and deletes dead GEX card', async () => {
   renderVol(volScreen)
   const header = await screen.findByRole('region', { name: '波动顶部' })
   expect(header).toHaveTextContent('波动、信用与期权 IV 曲线')
   expect(header).toHaveTextContent('趋平（Flat）')
+  expect(within(header).getByLabelText('日均隐含振幅')).toHaveTextContent('日均隐含振幅 ±1.49%')
+  expect(header).toHaveTextContent('VRP +4.9pt')
 
-  // Term-structure SVG renders today (solid), 1W-ago (dashed, value - change_1w), and 1M-ago (dotted, value - change_1m).
+  // Hero single VRP chart renders VIX, RV20, and VRP spread in its external HUD.
+  const vrpHero = screen.getByRole('region', { name: 'VRP 恐慌溢价主图' })
+  const hud = within(vrpHero).getByTestId('vrp-hero-chart-hud')
+  expect(hud).toHaveTextContent('VIX vs 20 日已实现波动率 (VRP 恐慌溢价)')
+  expect(hud).toHaveTextContent('VIX (30日隐含)')
+  expect(hud).toHaveTextContent('RV20 (20日已实现)')
+  expect(hud).toHaveTextContent('VRP 溢价 (VIX−RV20)')
+  expect(hud).toHaveTextContent('23.81')
+  expect(hud).toHaveTextContent('18.91')
+  expect(hud).toHaveTextContent('+4.90pt')
+
+  // Dead SPX GEX placeholder card is permanently deleted.
+  expect(screen.queryByRole('region', { name: 'SPX GEX 扩展槽' })).toBeNull()
+  expect(screen.queryByText(/暂未接入 · 预留扩展槽/)).toBeNull()
+
+  // Term-structure SVG renders today (solid), 1W-ago (dashed), and 1M-ago (dotted).
   const curveSvg = screen.getByRole('img', { name: 'CBOE IV 期限结构图' })
   expect(curveSvg).toHaveTextContent('24.10')
   expect(curveSvg).toHaveTextContent('VIX9D')
@@ -309,15 +399,7 @@ test('volatility page renders 3-curve IV term structure, inline ratios, desatura
   expect(within(nodesDisclosure).getByText('9,326')).toBeInTheDocument()
   expect(within(nodesDisclosure).getByText('SKEW')).toBeInTheDocument()
 
-  // Focused Volatility IV view renders ONLY its 2 synced IV history charts (zero vertically stacked Plumbing/PCA sprawl).
-  expect(screen.getAllByTestId('line-chart')).toHaveLength(2)
-  expect(screen.queryByRole('region', { name: '流动性与融资环境' })).toBeNull()
-
-  const gex = screen.getByRole('region', { name: 'SPX GEX 扩展槽' })
-  expect(gex).toHaveTextContent('暂未接入 · 预留扩展槽')
-  expect(gex).toHaveTextContent('暂不估算填充')
-
-  // Credit table is cleanly collapsed by default and expands to verify MOVE fresh, NFCI weekly, SOFR stale & desaturated (A9).
+  // Credit table is cleanly collapsed by default and expands to verify MOVE fresh, NFCI weekly, SOFR stale & desaturated.
   const creditDisclosure = screen.getByRole('region', { name: '信用与跨资产流动性折叠栏' })
   await userEvent.click(within(creditDisclosure).getByRole('button', { name: /信用、利率与跨资产流动性明细/ }))
   const credit = screen.getByRole('region', { name: '信用与跨资产流动性' })
@@ -335,12 +417,11 @@ test('volatility page renders 3-curve IV term structure, inline ratios, desatura
   expect(sofrRow).toHaveTextContent('截至 11-26')
   expect(sofrRow.innerHTML).not.toMatch(/text-(emerald|red|amber|pos|neg)-?/)
 
-  // Clicking a credit row expands inline source & cadence details.
   await userEvent.click(sofrRow)
   expect(within(credit).getByText(/FRED T\+1 延迟/)).toBeInTheDocument()
 })
 
-test('PlumbingPanel inside /market?tab=macro#plumbing renders 6 KPIs, NFCILEVERAGE sign legend, and only 2 unique charts (no duplicate BAA10Y/H.4.1)', async () => {
+test('PlumbingPanel inside /market?tab=macro#plumbing renders 6 KPIs, NFCILEVERAGE sign legend, and only 2 unique charts', async () => {
   window.localStorage.clear()
   vi.stubGlobal(
     'fetch',
@@ -355,7 +436,7 @@ test('PlumbingPanel inside /market?tab=macro#plumbing renders 6 KPIs, NFCILEVERA
       if (url.pathname === '/api/screens/macro-charts') {
         return new Response(
           JSON.stringify({
-            range: '5Y',
+            range: 'MAX',
             as_of: '2026-11-27',
             spx_regime: { dates: [], spx_close: [], sma200: [], regime_zones: [] },
             yield_curve: { tenors: [], today: [], ago_1m: [], ago_1y: [], spread_dates: [], spread_2s10s: [], spread_3m10s: [] },
@@ -391,13 +472,14 @@ test('PlumbingPanel inside /market?tab=macro#plumbing renders 6 KPIs, NFCILEVERA
   expect(signLegend).toHaveTextContent('正值（> 0）：杠杆紧绷 / 去杠杆压力态')
   expect(signLegend).toHaveTextContent('负值（< 0）：杠杆宽松 / 债务扩张态')
   expect(signLegend).toHaveTextContent('每周重估全历史')
-  // Only the 2 plumbing-unique charts (SOFR-IORB + ANFCI/NFCILEVERAGE); BAA10Y & H.4.1 are never duplicated!
   expect(within(plumbing).getAllByTestId('line-chart')).toHaveLength(2)
 })
 
-test('volatility page handles empty CBOE history gracefully without crashing', async () => {
+test('volatility page handles empty VRP and CBOE history gracefully without crashing', async () => {
   renderVol({
     ...volScreen,
+    vrp_series: [],
+    implied_daily_move_pct: null,
     iv_curve: {
       ...volScreen.iv_curve,
       regime: 'unknown',
@@ -406,12 +488,10 @@ test('volatility page handles empty CBOE history gracefully without crashing', a
     },
   })
   expect(await screen.findByText('CBOE 期限节点数据不足')).toBeInTheDocument()
-  expect(screen.getByText('暂无 CBOE 历史序列')).toBeInTheDocument()
-  expect(screen.getByText('暂无 SKEW 历史序列')).toBeInTheDocument()
-  expect(screen.queryByText('● SKEW')).toBeNull()
+  expect(screen.getByText('暂无 VRP / CBOE 历史序列')).toBeInTheDocument()
 })
 
-test('C2: cross_asset tab renders 36-ETF 7-class filterable/sortable scoreboard, 252d vol drilldown GET, and QuickFactDrawer badge', async () => {
+test('v7.0 cross_asset tab renders 11-anchor 4-class heatmap, 0ms inline RV20 clicks (zero vol drilldown GETs), and collapsed 36-ETF table without EWMA/GARCH/TSMOM', async () => {
   const fetchedUrls: string[] = []
   window.localStorage.clear()
   vi.stubGlobal(
@@ -429,7 +509,7 @@ test('C2: cross_asset tab renders 36-ETF 7-class filterable/sortable scoreboard,
       if (url.pathname === '/api/screens/macro-charts') {
         return new Response(
           JSON.stringify({
-            range: '5Y',
+            range: 'MAX',
             as_of: '2026-11-27',
             spx_regime: { dates: [], spx_close: [], sma200: [], regime_zones: [] },
             yield_curve: { tenors: [], today: [], ago_1m: [], ago_1y: [], spread_dates: [], spread_2s10s: [], spread_3m10s: [] },
@@ -489,21 +569,188 @@ test('C2: cross_asset tab renders 36-ETF 7-class filterable/sortable scoreboard,
           { headers: { 'content-type': 'application/json' } },
         )
       }
-      if (url.pathname.startsWith('/api/screens/macro-charts/vol/')) {
-        const sym = url.pathname.split('/').pop() ?? 'SPY'
-        return new Response(
-          JSON.stringify({
-            symbol: sym,
-            as_of: '2026-11-27',
-            window: 252,
-            dates: ['2026-11-25', '2026-11-26', '2026-11-27'],
-            ewma_vol_pct: [15.1, 15.4, 15.8],
-            rv21_vol_pct: [14.0, 14.5, 14.9],
-            garch_latest_pct: 16.3,
-            regime_zones: [{ start: '2026-11-25', end: '2026-11-27', regime: 'high_vol', label: '高波' }],
-          }),
-          { headers: { 'content-type': 'application/json' } },
-        )
+      return new Response('{}', { status: 404 })
+    }),
+  )
+
+  render(
+    <QueryClientProvider client={new QueryClient({ defaultOptions: { queries: { retry: false } } })}>
+      <MemoryRouter initialEntries={['/market?tab=cross_asset']}>
+        <App />
+      </MemoryRouter>
+    </QueryClientProvider>,
+  )
+
+  const verdictBanner = await screen.findByRole('status', { name: '跨资产轮动判词' })
+  const board = screen.getByRole('region', { name: '跨资产 ETF 记分牌' })
+  expect(verdictBanner).toHaveTextContent('Risk-On 主导')
+
+  const anchorsRegion = within(board).getByRole('region', { name: '11 核心锚跨资产热力条' })
+  expect(anchorsRegion).toHaveTextContent('权益 · Equities')
+  expect(anchorsRegion).toHaveTextContent('债券与信用 · Bonds/Credit')
+  expect(anchorsRegion).toHaveTextContent('大宗商品 · Commodities')
+  expect(anchorsRegion).toHaveTextContent('美元 · USD')
+  expect(board.textContent ?? '').not.toMatch(/GARCH|EWMA|TSMOM|波动分期|买入|卖出|加仓|逃顶|推荐配置|保底|稳赚|\bvalidated\b/i)
+
+  // Clicking TLT anchor updates inline 1Y RV20 chart in 0ms with ZERO network round-trip!
+  const tltBtn = anchorsRegion.querySelector('button[data-anchor-symbol="TLT"]') as HTMLElement
+  expect(tltBtn).not.toBeNull()
+  await userEvent.click(tltBtn)
+  expect(tltBtn).toHaveAttribute('aria-pressed', 'true')
+  const rv20Hud = screen.getByTestId('cross-asset-rv20-chart-hud')
+  expect(rv20Hud).toHaveTextContent('TLT RV20')
+  expect(rv20Hud).toHaveTextContent('16.5%')
+  expect(fetchedUrls.some((u) => u.includes('/api/screens/macro-charts/vol/'))).toBe(false)
+
+  // Separate QuickFact button on GLD opens QuickFactDrawer cleanly without conflict!
+  await userEvent.click(within(anchorsRegion).getByRole('button', { name: '打开 GLD 标的速览' }))
+  expect(await screen.findByRole('complementary', { name: '标的速览 GLD' })).toBeInTheDocument()
+  await userEvent.keyboard('{Escape}')
+
+  // Full 36-ETF detail table starts collapsed and expands cleanly with 6M & RV20 (no EWMA/GARCH/TSMOM/波动分期)
+  const detailDisclosure = within(board).getByRole('region', { name: '全部跨资产 ETF 明细折叠栏' })
+  expect(within(detailDisclosure).queryByRole('table')).toBeNull()
+  await userEvent.click(within(detailDisclosure).getByRole('button', { name: /全部跨资产 ETF 明细/ }))
+  const headers = within(detailDisclosure)
+    .getAllByRole('columnheader')
+    .map((th) => th.textContent?.replace(/[↑↓]/g, '').trim())
+  expect(headers).toEqual(['标的', '价格', '1W', '1M', '3M', '6M', '1Y', 'RV20', '1Y 最大回撤'])
+
+  // Filter by 黄金贵金属 -> shows only GLD
+  const filterGroup = within(detailDisclosure).getByRole('group', { name: '资产类别筛选' })
+  await userEvent.click(within(filterGroup).getByRole('button', { name: /黄金贵金属/ }))
+  expect(within(detailDisclosure).queryByRole('row', { name: /TLT/ })).toBeNull()
+  expect(within(detailDisclosure).getByRole('row', { name: /GLD/ })).toBeInTheDocument()
+})
+
+test('v7.0 CrossAssetPcaPanel renders top verdict banner + SPY↔TLT hedge check, cuts δ&κ card into MethodologyPopover, and cuts bottom VolBenchmarkCards', async () => {
+  const pcaPayload: CrossAssetProfileResponse = {
+    schema_version: 'tb.math.cross_asset/1',
+    as_of: '2026-11-27',
+    window: 252,
+    return_basis: 'total_return',
+    symbols: ['SPY', 'TLT', 'GLD'],
+    asset_classes: { SPY: 'us_equities', TLT: 'treasuries', GLD: 'gold_metals' },
+    pca_verdict: {
+      verdict_level: 'amber',
+      verdict_headline: '跨资产相关性温和抬升：主因子解释度偏高',
+      spy_tlt_corr: -0.34,
+      spy_tlt_hedge_label: '股债对冲有效',
+    },
+    pca: {
+      n_assets: 3,
+      explained_variance_ratios: [0.542, 0.248, 0.145],
+      pc1_explained_pct: 54.2,
+      top3_explained_pct: 93.5,
+      n_eff_pr: 2.63,
+      n_eff_shannon: 3.12,
+      absorption_ratio: 0.79,
+      n_signal_components: 2,
+      top_loadings: [
+        { component: 1, explained_variance_pct: 54.2, loadings: { SPY: 0.78, TLT: -0.42 } },
+      ],
+    },
+    ledoit_wolf: {
+      shrinkage_delta: 0.184,
+      cond_sample: 38.4,
+      cond_shrunk: 7.2,
+      symbols: ['SPY', 'TLT', 'GLD'],
+      corr_matrix: [
+        [1, -0.34, 0.12],
+        [-0.34, 1, 0.25],
+        [0.12, 0.25, 1],
+      ],
+    },
+    vol_series: [
+      {
+        symbol: 'SPY',
+        ann_vol_pct: 15.0,
+        ewma_vol_pct: 16.4,
+        garch_vol_pct: 17.1,
+        vol_drag_pct: 1.22,
+        regime_label: 'normal_vol',
+        recent_points: [],
+      },
+    ],
+  }
+
+  window.localStorage.clear()
+  vi.stubGlobal(
+    'fetch',
+    vi.fn(async (request: Request) => {
+      const url = new URL(request.url)
+      if (url.pathname === '/api/math/cross-asset-profile') {
+        return new Response(JSON.stringify(pcaPayload), { headers: { 'content-type': 'application/json' } })
+      }
+      if (url.pathname === '/api/status') {
+        return new Response(JSON.stringify(statusPayload), { headers: { 'content-type': 'application/json' } })
+      }
+      return new Response('{}', { status: 404 })
+    }),
+  )
+
+  render(
+    <QueryClientProvider client={new QueryClient({ defaultOptions: { queries: { retry: false } } })}>
+      <MemoryRouter initialEntries={['/market?tab=cross_asset&sub=pca']}>
+        <App />
+      </MemoryRouter>
+    </QueryClientProvider>,
+  )
+
+  const panel = await screen.findByRole('region', { name: '跨资产 PCA 与因果波动率' })
+  const banner = within(panel).getByRole('status', { name: '跨资产 PCA 情绪判词' })
+  expect(banner).toHaveAttribute('data-verdict-level', 'amber')
+  expect(banner).toHaveTextContent('跨资产相关性温和抬升：主因子解释度偏高')
+
+  const hedge = within(panel).getByLabelText('SPY与TLT股债对冲体检')
+  expect(hedge).toHaveTextContent('SPY↔TLT ρ = -0.34')
+  expect(hedge).toHaveTextContent('股债对冲有效')
+
+  // Only 3 core KPI cards; δ & κ card and bottom 4 VolBenchmarkCards are deleted.
+  expect(within(panel).getByRole('article', { name: '有效独立赌注' })).toHaveTextContent('3.12')
+  expect(within(panel).getByRole('article', { name: 'PC1 方差占比' })).toHaveTextContent('54.2%')
+  expect(within(panel).getByRole('article', { name: 'Kritzman 吸收率' })).toHaveTextContent('79.0%')
+  expect(within(panel).queryByRole('article', { name: 'Ledoit-Wolf 收缩与条件数' })).toBeNull()
+  expect(within(panel).queryByRole('article', { name: 'SPY 因果波动率' })).toBeNull()
+  expect(panel.textContent ?? '').not.toMatch(/EWMA|GARCH/i)
+
+  // δ & κ footnote lives cleanly inside MethodologyPopover.
+  await userEvent.click(within(panel).getByRole('button', { name: '跨资产 PCA 谱分解与 Ledoit-Wolf 收缩口径' }))
+  expect(await screen.findByText(/δ = 0\.184/)).toBeInTheDocument()
+  expect(screen.getByText(/38\.4 → 7\.2/)).toBeInTheDocument()
+})
+
+test('CrossAssetScoreboard derives verdictTone from backend rotation_verdict instead of fallbackVerdict.tone', async () => {
+  expect(deriveVerdictToneFromText('Risk-On 主导：美股成长领涨')).toBe('pos')
+  expect(deriveVerdictToneFromText('跨资产风险偏好温和扩张：近 1M 领涨 SPY（+3.0%），权益资产占优。')).toBe('pos')
+  expect(deriveVerdictToneFromText('进攻态势偏强')).toBe('pos')
+  expect(deriveVerdictToneFromText('Risk-Off 防守占优')).toBe('neg')
+  expect(deriveVerdictToneFromText('跨资产股债同步承压：近 1M 领涨 GLD（+1.0%），久期缓冲效力走弱。')).toBe('neg')
+  expect(deriveVerdictToneFromText('跨资产呈避险防御轮动：防御资产相对占优。')).toBe('neg')
+  expect(deriveVerdictToneFromText('跨资产呈结构分化轮动：近 1M 领涨 GLD，领跌 UUP。')).toBe('neutral')
+  expect(deriveVerdictToneFromText('跨资产温和分化：暂未出现单边 Risk-On/Off 共振')).toBe('neutral')
+
+  const riskOffVolScreen: VolatilityScreen = {
+    ...volScreen,
+    // Backend verdict is Risk-Off/承压 even though core_anchors fixture has SPY +3.4% (bullish fallback).
+    rotation_verdict: '跨资产股债同步承压：近 1M 领涨 GLD（+6.8%），领跌 TLT（-2.1%），久期缓冲效力走弱。',
+  }
+
+  vi.stubGlobal(
+    'fetch',
+    vi.fn(async (input: RequestInfo | URL) => {
+      const request = input instanceof Request ? input : new Request(input)
+      const url = new URL(request.url)
+      if (url.pathname === '/api/screens/volatility') {
+        return new Response(JSON.stringify(riskOffVolScreen), { headers: { 'content-type': 'application/json' } })
+      }
+      if (url.pathname === '/api/screens/macro-charts') {
+        return new Response(JSON.stringify({ as_of: '2026-11-27', cross_asset_36: [] }), {
+          headers: { 'content-type': 'application/json' },
+        })
+      }
+      if (url.pathname === '/api/status') {
+        return new Response(JSON.stringify(statusPayload), { headers: { 'content-type': 'application/json' } })
       }
       return new Response('{}', { status: 404 })
     }),
@@ -517,41 +764,7 @@ test('C2: cross_asset tab renders 36-ETF 7-class filterable/sortable scoreboard,
     </QueryClientProvider>,
   )
 
-  await screen.findByText('跨资产动量与因果波动记分牌（共 3 只跨资产 ETF）')
-  const board = screen.getByRole('region', { name: '跨资产 ETF 记分牌' })
-  // Default slim 8-column scoreboard (no horizontal sprawl), expandable to all 12 columns on demand.
-  const scoreboardHeaders = within(board)
-    .getAllByRole('columnheader')
-    .map((th) => th.textContent?.replace(/[↑↓]/g, '').trim())
-  expect(scoreboardHeaders).toEqual(['标的', '1M', '3M', '1Y', 'TSMOM', 'EWMA', 'MaxDD', '波动分期'])
-  await userEvent.click(within(board).getByRole('button', { name: '展开全部 12 列' }))
-  expect(
-    within(board)
-      .getAllByRole('columnheader')
-      .map((th) => th.textContent?.replace(/[↑↓]/g, '').trim()),
-  ).toEqual(['标的', '价格', '1W', '1M', '3M', '1Y', 'TSMOM', '年化波', 'EWMA', 'GARCH', 'MaxDD', '波动分期'])
-  expect(board).toHaveTextContent('SPY')
-  expect(board).toHaveTextContent('+14.50%')
-  expect(board).toHaveTextContent('TLT')
-  expect(board).toHaveTextContent('-6.20%')
-  expect(board).toHaveTextContent('GLD')
-  expect(board).toHaveTextContent('+21.50%')
-  expect(board.textContent ?? '').not.toMatch(/买入|卖出|加仓|逃顶|推荐配置|保底|稳赚|\bvalidated\b/i)
-
-  // Click TLT row -> triggers GET /api/screens/macro-charts/vol/TLT?window=252
-  const tltRow = within(board).getByRole('row', { name: /TLT/ })
-  await userEvent.click(tltRow)
-  expect(tltRow).toHaveAttribute('aria-selected', 'true')
-  expect(fetchedUrls.some((u) => u.includes('/api/screens/macro-charts/vol/TLT?window=252'))).toBe(true)
-
-  // Filter by 黄金贵金属 -> shows only GLD
-  const filterGroup = within(board).getByRole('group', { name: '资产类别筛选' })
-  await userEvent.click(within(filterGroup).getByRole('button', { name: /黄金贵金属/ }))
-  expect(within(board).queryByRole('row', { name: /TLT/ })).toBeNull()
-  const gldRow = within(board).getByRole('row', { name: /GLD/ })
-  expect(gldRow).toBeInTheDocument()
-
-  // Click GLD ticker badge -> opens QuickFactDrawer
-  await userEvent.click(within(gldRow).getByRole('button', { name: 'GLD' }))
-  expect(await screen.findByRole('complementary', { name: '标的速览 GLD' })).toBeInTheDocument()
+  const verdictBanner = await screen.findByRole('status', { name: '跨资产轮动判词' })
+  expect(verdictBanner).toHaveTextContent('Risk-Off')
+  expect(verdictBanner).toHaveTextContent('跨资产股债同步承压')
 })

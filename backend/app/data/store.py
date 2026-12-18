@@ -1227,12 +1227,45 @@ def list_edgar_submissions(
     return out
 
 
-def watchlist_stocks(conn: sqlite3.Connection) -> list[str]:
+def watchlist_stocks(
+    conn: sqlite3.Connection,
+    lists: Sequence[str] | None = ("plan", "portfolio"),
+) -> list[str]:
+    """Return stock symbols from requested watchlist `lists`.
+
+    Defaults to `('plan', 'portfolio')`, falling back to legacy `'watch'` ONLY when both
+    `'plan'` and `'portfolio'` are empty (preserving backward compatibility on pre-v7 DBs).
+    """
+    if lists is None:
+        rows = conn.execute(
+            "SELECT w.symbol FROM watchlist w JOIN instruments i ON i.symbol = w.symbol "
+            "WHERE i.kind = 'stock' ORDER BY w.rowid"
+        ).fetchall()
+        return [str(r[0]) for r in rows]
+    else:
+        pass
+    cleaned = tuple(dict.fromkeys(str(item).strip() for item in lists if str(item).strip()))
+    if not cleaned:
+        return []
+    else:
+        pass
+    ph = ",".join("?" for _ in cleaned)
     rows = conn.execute(
         "SELECT w.symbol FROM watchlist w JOIN instruments i ON i.symbol = w.symbol "
-        "WHERE i.kind = 'stock' ORDER BY w.rowid"
-    )
-    return [r[0] for r in rows]
+        f"WHERE i.kind = 'stock' AND w.list IN ({ph}) "
+        "ORDER BY CASE w.list WHEN 'portfolio' THEN 0 WHEN 'plan' THEN 1 ELSE 2 END, w.rowid",
+        cleaned,
+    ).fetchall()
+    if rows:
+        return [str(r[0]) for r in rows]
+    elif set(cleaned) == {"plan", "portfolio"}:
+        fallback = conn.execute(
+            "SELECT w.symbol FROM watchlist w JOIN instruments i ON i.symbol = w.symbol "
+            "WHERE i.kind = 'stock' AND w.list = 'watch' ORDER BY w.rowid"
+        ).fetchall()
+        return [str(r[0]) for r in fallback]
+    else:
+        return []
 
 
 def watchlist_rows(conn: sqlite3.Connection) -> list[sqlite3.Row]:
@@ -3447,18 +3480,32 @@ def find_promotable_strategy_trial(
     conn: sqlite3.Connection,
     *,
     spec_hash: str,
-    protocol_version: str = _DEFAULT_STRATEGY_PROTOCOL_VERSION,
+    protocol_version: str | None = None,
 ) -> sqlite3.Row | None:
-    return conn.execute(
-        "SELECT * FROM strategy_trials "
-        "WHERE spec_hash = ? AND protocol_version = ? AND oos_start = ? "
-        "AND verdict = 'promotable' AND mode = 'promote_check' "
-        "AND dev_pass = 1 AND fdr_pass = 1 AND oos_pass = 1 "
-        "AND data_tier = 'tradeable_etf' AND survivorship_unverified = 0 "
-        "AND evidence_grade = 'dev_significant_oos_consistent' "
-        "ORDER BY id DESC LIMIT 1",
-        (spec_hash, protocol_version, verify_core.FINAL_OOS_START),
-    ).fetchone()
+    if protocol_version is None:
+        active_protos = sorted(sp.ACTIVE_WRITE_PROTOCOL_VERSIONS)
+        ph = ",".join("?" for _ in active_protos)
+        return conn.execute(
+            "SELECT * FROM strategy_trials "
+            f"WHERE spec_hash = ? AND protocol_version IN ({ph}) AND oos_start = ? "
+            "AND verdict = 'promotable' AND mode = 'promote_check' "
+            "AND dev_pass = 1 AND fdr_pass = 1 AND oos_pass = 1 "
+            "AND data_tier = 'tradeable_etf' AND survivorship_unverified = 0 "
+            "AND evidence_grade = 'dev_significant_oos_consistent' "
+            "ORDER BY id DESC LIMIT 1",
+            (spec_hash, *active_protos, verify_core.FINAL_OOS_START),
+        ).fetchone()
+    else:
+        return conn.execute(
+            "SELECT * FROM strategy_trials "
+            "WHERE spec_hash = ? AND protocol_version = ? AND oos_start = ? "
+            "AND verdict = 'promotable' AND mode = 'promote_check' "
+            "AND dev_pass = 1 AND fdr_pass = 1 AND oos_pass = 1 "
+            "AND data_tier = 'tradeable_etf' AND survivorship_unverified = 0 "
+            "AND evidence_grade = 'dev_significant_oos_consistent' "
+            "ORDER BY id DESC LIMIT 1",
+            (spec_hash, protocol_version, verify_core.FINAL_OOS_START),
+        ).fetchone()
 
 
 def get_latest_strategy_trial_for_hash(
@@ -6175,3 +6222,339 @@ def get_splits(
             (sym, as_of),
         ).fetchall()
     return [(str(r[0]), float(r[1])) for r in rows]
+
+
+# ---------------------------------------------------------------------------
+# v7.0 Persistent Screen Snapshots, Watchlist Sync/Triggers & News Briefs
+# ---------------------------------------------------------------------------
+
+
+def get_screen_snapshot(
+    conn: sqlite3.Connection,
+    key: str,
+    *,
+    generation: int,
+    session_day: str,
+) -> sqlite3.Row | None:
+    """Load a persisted pre-gzipped HTTP screen snapshot if generation & session_day match."""
+    try:
+        return conn.execute(
+            "SELECT key, generation, session_day, etag, content_type, gzip_blob, updated_at "
+            "FROM screen_snapshots "
+            "WHERE key = ? AND generation = ? AND session_day = ?",
+            (key, int(generation), session_day),
+        ).fetchone()
+    except sqlite3.OperationalError:
+        return None
+
+
+def list_screen_snapshots(
+    conn: sqlite3.Connection,
+    *,
+    generation: int,
+) -> list[sqlite3.Row]:
+    """Load all persisted pre-gzipped HTTP screen snapshots for `generation`."""
+    try:
+        return conn.execute(
+            "SELECT key, generation, session_day, etag, content_type, gzip_blob, updated_at "
+            "FROM screen_snapshots "
+            "WHERE generation = ? "
+            "ORDER BY updated_at DESC, key ASC",
+            (int(generation),),
+        ).fetchall()
+    except sqlite3.OperationalError:
+        return []
+
+
+def upsert_screen_snapshot(
+    conn: sqlite3.Connection,
+    *,
+    key: str,
+    generation: int,
+    session_day: str,
+    etag: str,
+    content_type: str,
+    gzip_blob: bytes,
+    updated_at: str,
+) -> None:
+    """Persist a pre-gzipped HTTP screen snapshot cleanly (caller commits)."""
+    conn.execute(
+        "INSERT INTO screen_snapshots "
+        "(key, generation, session_day, etag, content_type, gzip_blob, updated_at) "
+        "VALUES (?, ?, ?, ?, ?, ?, ?) "
+        "ON CONFLICT (key) DO UPDATE SET "
+        "generation = excluded.generation, session_day = excluded.session_day, "
+        "etag = excluded.etag, content_type = excluded.content_type, "
+        "gzip_blob = excluded.gzip_blob, updated_at = excluded.updated_at",
+        (
+            key,
+            int(generation),
+            session_day,
+            etag,
+            content_type,
+            sqlite3.Binary(gzip_blob),
+            updated_at,
+        ),
+    )
+
+
+def delete_stale_screen_snapshots(conn: sqlite3.Connection, *, keep_generation: int) -> int:
+    """Remove persisted screen snapshots from superseded generations (caller commits)."""
+    cur = conn.execute(
+        "DELETE FROM screen_snapshots WHERE generation != ?",
+        (int(keep_generation),),
+    )
+    return int(cur.rowcount or 0)
+
+
+def sync_watchlist_lists(
+    conn: sqlite3.Connection,
+    *,
+    plan_symbols: Sequence[str],
+    portfolio_symbols: Sequence[str],
+    prune: bool,
+    added_at: str,
+) -> tuple[list[str], list[str], list[str]]:
+    """Sync `'portfolio'` and `'plan'` lists with `portfolio > plan` precedence (caller commits).
+
+    Returns `(added, moved, pruned)`. Never deletes or modifies `'index'` rows.
+    """
+    existing = {
+        str(r["symbol"]): str(r["list"])
+        for r in conn.execute("SELECT symbol, list FROM watchlist").fetchall()
+    }
+    desired: dict[str, str] = {}
+    for sym in portfolio_symbols:
+        desired[sym] = "portfolio"
+    for sym in plan_symbols:
+        if sym not in desired:
+            desired[sym] = "plan"
+        else:
+            pass
+
+    added: list[str] = []
+    moved: list[str] = []
+    pruned: list[str] = []
+
+    for sym, target_list in desired.items():
+        cur_list = existing.get(sym)
+        if cur_list == "index":
+            continue
+        elif cur_list is None:
+            if instrument(conn, sym) is None:
+                upsert_instrument(conn, sym, "stock", None)
+            else:
+                pass
+            conn.execute(
+                "INSERT INTO watchlist (symbol, list, holding, starred, added_at) "
+                "VALUES (?, ?, 0, 0, ?)",
+                (sym, target_list, added_at),
+            )
+            added.append(sym)
+        elif cur_list != target_list:
+            conn.execute(
+                "UPDATE watchlist SET list = ?, holding = 0 WHERE symbol = ?",
+                (target_list, sym),
+            )
+            moved.append(sym)
+        else:
+            pass
+
+    if prune:
+        for sym, cur_list in existing.items():
+            if cur_list in ("plan", "portfolio", "watch") and sym not in desired:
+                conn.execute("DELETE FROM watchlist WHERE symbol = ?", (sym,))
+                pruned.append(sym)
+            else:
+                pass
+    else:
+        pass
+
+    return added, moved, pruned
+
+
+def list_watchlist_triggers(
+    conn: sqlite3.Connection,
+    *,
+    symbol: str | None = None,
+    active_only: bool = True,
+) -> list[sqlite3.Row]:
+    """List persisted watchlist alert triggers ordered by symbol and id."""
+    clauses: list[str] = []
+    params: list[Any] = []
+    if symbol is not None and symbol.strip():
+        clauses.append("symbol = ?")
+        params.append(symbol.strip().upper())
+    else:
+        pass
+    if active_only:
+        clauses.append("active = 1")
+    else:
+        pass
+    where_sql = f"WHERE {' AND '.join(clauses)} " if clauses else ""
+    return conn.execute(
+        "SELECT id, symbol, metric, op, value, note, active, created_at, updated_at "
+        f"FROM watchlist_triggers {where_sql}"
+        "ORDER BY symbol ASC, id ASC",
+        params,
+    ).fetchall()
+
+
+def get_watchlist_trigger(conn: sqlite3.Connection, trigger_id: int) -> sqlite3.Row | None:
+    return conn.execute(
+        "SELECT id, symbol, metric, op, value, note, active, created_at, updated_at "
+        "FROM watchlist_triggers WHERE id = ?",
+        (int(trigger_id),),
+    ).fetchone()
+
+
+def create_watchlist_trigger(
+    conn: sqlite3.Connection,
+    *,
+    symbol: str,
+    metric: str,
+    op: str,
+    value: float,
+    note: str,
+    created_at: str,
+) -> sqlite3.Row:
+    """Insert a watchlist alert trigger and return the newly created row (caller commits)."""
+    cur = conn.execute(
+        "INSERT INTO watchlist_triggers "
+        "(symbol, metric, op, value, note, active, created_at, updated_at) "
+        "VALUES (?, ?, ?, ?, ?, 1, ?, ?)",
+        (symbol.strip().upper(), metric, op, float(value), note, created_at, created_at),
+    )
+    row = get_watchlist_trigger(conn, int(cur.lastrowid))
+    assert row is not None
+    return row
+
+
+def delete_watchlist_trigger(conn: sqlite3.Connection, trigger_id: int) -> bool:
+    """Delete a watchlist alert trigger by ID; returns True if a row was deleted."""
+    cur = conn.execute("DELETE FROM watchlist_triggers WHERE id = ?", (int(trigger_id),))
+    return int(cur.rowcount or 0) > 0
+
+
+def upsert_news_briefs(
+    conn: sqlite3.Connection,
+    briefs: Sequence[Mapping[str, Any]],
+) -> tuple[int, int, list[str]]:
+    """Idempotently upsert GrokBot news briefs by `dedup_hash` (caller commits).
+
+    Returns `(inserted_count, updated_count, dedup_hashes)`.
+    """
+    if not briefs:
+        return 0, 0, []
+    else:
+        pass
+    hashes = [str(b["dedup_hash"]) for b in briefs]
+    unique_hashes = list(dict.fromkeys(hashes))
+    ph = ",".join("?" for _ in unique_hashes)
+    existing = {
+        str(r[0])
+        for r in conn.execute(
+            f"SELECT dedup_hash FROM news_briefs WHERE dedup_hash IN ({ph})",
+            unique_hashes,
+        ).fetchall()
+    }
+    inserted = 0
+    updated = 0
+    seen_in_batch: set[str] = set()
+    for item in briefs:
+        dh = str(item["dedup_hash"])
+        if dh in existing or dh in seen_in_batch:
+            updated += 1
+        else:
+            inserted += 1
+        seen_in_batch.add(dh)
+        conn.execute(
+            "INSERT INTO news_briefs ("
+            "dedup_hash, scope, symbol, pillar, catalyst_type, sentiment, importance, "
+            "title, summary, tags_json, source_name, source_url, published_at, "
+            "ingested_at, expires_at"
+            ") VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?) "
+            "ON CONFLICT (dedup_hash) DO UPDATE SET "
+            "scope = excluded.scope, symbol = excluded.symbol, pillar = excluded.pillar, "
+            "catalyst_type = excluded.catalyst_type, sentiment = excluded.sentiment, "
+            "importance = excluded.importance, title = excluded.title, summary = excluded.summary, "
+            "tags_json = excluded.tags_json, source_name = excluded.source_name, "
+            "source_url = excluded.source_url, published_at = excluded.published_at, "
+            "ingested_at = excluded.ingested_at, expires_at = excluded.expires_at",
+            (
+                dh,
+                str(item["scope"]),
+                item.get("symbol"),
+                item.get("pillar"),
+                str(item["catalyst_type"]),
+                int(item["sentiment"]),
+                int(item["importance"]),
+                str(item["title"]),
+                str(item["summary"]),
+                str(item["tags_json"]),
+                str(item["source_name"]),
+                item.get("source_url"),
+                str(item["published_at"]),
+                str(item["ingested_at"]),
+                str(item["expires_at"]),
+            ),
+        )
+    return inserted, updated, unique_hashes
+
+
+def prune_expired_news_briefs(
+    conn: sqlite3.Connection,
+    *,
+    now_iso: str,
+    max_age_cutoff_iso: str,
+) -> int:
+    """Delete expired or >90-day-old rows from `news_briefs` (caller commits)."""
+    cur = conn.execute(
+        "DELETE FROM news_briefs WHERE expires_at < ? OR ingested_at < ?",
+        (now_iso, max_age_cutoff_iso),
+    )
+    return int(cur.rowcount or 0)
+
+
+def list_news_briefs(
+    conn: sqlite3.Connection,
+    *,
+    scope: str | None = None,
+    symbol: str | None = None,
+    pillar: str | None = None,
+    min_importance: int = 1,
+    since_iso: str | None = None,
+    limit: int = 50,
+) -> list[sqlite3.Row]:
+    """Query `news_briefs` ordered newest-first using Migration #27 indexes."""
+    clauses: list[str] = ["importance >= ?"]
+    params: list[Any] = [int(min_importance)]
+    if scope is not None:
+        clauses.append("scope = ?")
+        params.append(scope)
+    else:
+        pass
+    if symbol is not None and symbol.strip():
+        clauses.append("symbol = ?")
+        params.append(symbol.strip().upper())
+    else:
+        pass
+    if pillar is not None:
+        clauses.append("pillar = ?")
+        params.append(pillar)
+    else:
+        pass
+    if since_iso is not None:
+        clauses.append("published_at >= ?")
+        params.append(since_iso)
+    else:
+        pass
+    where_sql = " AND ".join(clauses)
+    params.append(int(limit))
+    return conn.execute(
+        "SELECT id, dedup_hash, scope, symbol, pillar, catalyst_type, sentiment, importance, "
+        "title, summary, tags_json, source_name, source_url, published_at, ingested_at, expires_at "
+        f"FROM news_briefs WHERE {where_sql} "
+        "ORDER BY published_at DESC, id DESC LIMIT ?",
+        params,
+    ).fetchall()

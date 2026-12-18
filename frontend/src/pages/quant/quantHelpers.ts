@@ -1181,7 +1181,7 @@ export function computeStrategyGateProgress(
   }
 }
 
-export const MAX_STRATEGY_OVERLAY = 4
+export const MAX_STRATEGY_OVERLAY = 5
 
 export type EnrichedStrategyRow = {
   group: StrategyGroup
