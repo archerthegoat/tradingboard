@@ -63,6 +63,7 @@ DIGESTED_PATH_OPTIONS: frozenset[str] = frozenset(
 )
 KNOWN_FULL_FLAGS: frozenset[str] = frozenset(
     {
+        "--active",
         "--actor",
         "--actor-id",
         "--adf-autolag",
@@ -115,6 +116,7 @@ KNOWN_FULL_FLAGS: frozenset[str] = frozenset(
         "--if-exists",
         "--if-match",
         "--if-not-exists",
+        "--inactive",
         "--include-archived",
         "--include-cross-asset",
         "--innovations",
@@ -141,6 +143,7 @@ KNOWN_FULL_FLAGS: frozenset[str] = frozenset(
         "--mc-paths",
         "--mean-block-length",
         "--method",
+        "--metric",
         "--min-active-ratio",
         "--min-adr20",
         "--min-adv",
@@ -163,8 +166,10 @@ KNOWN_FULL_FLAGS: frozenset[str] = frozenset(
         "--no-hac",
         "--no-lw",
         "--no-validate-stock",
+        "--note",
         "--off",
         "--only-pullback",
+        "--op",
         "--panel",
         "--per-sector-cap",
         "--period",
@@ -209,6 +214,7 @@ KNOWN_FULL_FLAGS: frozenset[str] = frozenset(
         "--top",
         "--top-n",
         "--use-returns",
+        "--value",
         "--version",
         "--vol-scale",
         "--w126",

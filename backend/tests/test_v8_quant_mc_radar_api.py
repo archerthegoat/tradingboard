@@ -1004,7 +1004,7 @@ def test_hydrogen_security_catch_full_unsealed_privilege(v8_env: tuple[TestClien
     )
     assert res_unprom.status_code == 409
 
-    # TB_HUMAN_TOKEN on promoted strategy -> 200 full_unsealed!
+    # TB_HUMAN_TOKEN on promoted strategy -> 200 full_unsealed (persisted)!
     res_ok = client.post(
         "/api/simulations",
         headers=HUMAN_HEADERS,
@@ -1014,10 +1014,96 @@ def test_hydrogen_security_catch_full_unsealed_privilege(v8_env: tuple[TestClien
             "n_paths": 100,
             "horizon_sessions": 63,
             "split": "full_unsealed",
+            "save": True,
         },
     )
     assert res_ok.status_code == 200, res_ok.text
-    assert res_ok.json()["split"] == "full_unsealed"
+    full_sim_body = res_ok.json()
+    assert full_sim_body["split"] == "full_unsealed"
+    full_sim_id = full_sim_body["id"]
+    assert full_sim_id is not None
+
+    # Save a dev_only simulation on the same strategy for comparison / filtering proofs.
+    res_dev = client.post(
+        "/api/simulations",
+        headers=AGENT_HEADERS,
+        json={
+            "strategy_id": prom_id,
+            "method": "block_bootstrap",
+            "n_paths": 100,
+            "horizon_sessions": 63,
+            "split": "dev_only",
+            "save": True,
+        },
+    )
+    assert res_dev.status_code == 200, res_dev.text
+    dev_sim_id = res_dev.json()["id"]
+    assert dev_sim_id is not None
+
+    # Human/UI (no agent token) sees full_unsealed in list, get, and compare — warming memo cache!
+    r_list_ui = client.get("/api/simulations", params={"strategy_id": prom_id})
+    assert r_list_ui.status_code == 200, r_list_ui.text
+    ui_ids = [it["id"] for it in r_list_ui.json()["items"]]
+    assert full_sim_id in ui_ids and dev_sim_id in ui_ids
+
+    r_get_ui = client.get(f"/api/simulations/{full_sim_id}")
+    assert r_get_ui.status_code == 200, r_get_ui.text
+    assert r_get_ui.json()["split"] == "full_unsealed"
+
+    r_cmp_ui = client.get(
+        "/api/simulations/compare",
+        params={"a": dev_sim_id, "b": full_sim_id},
+    )
+    assert r_cmp_ui.status_code == 200, r_cmp_ui.text
+    assert r_cmp_ui.json()["run_b"]["split"] == "full_unsealed"
+
+    # OOS Iron Wall: TB_AGENT_TOKEN / Bearer / X-TB-Actor: agent MUST NEVER see full_unsealed
+    # snapshots even immediately after human memo cache was warmed!
+    agent_variants = (
+        AGENT_HEADERS,
+        {"Authorization": f"Bearer {AGENT_TOKEN}"},
+        {"X-TB-Actor": "agent"},
+    )
+    for hdrs in agent_variants:
+        r_list_ag = client.get(
+            "/api/simulations",
+            headers=hdrs,
+            params={"strategy_id": prom_id},
+        )
+        assert r_list_ag.status_code == 200, r_list_ag.text
+        ag_items = r_list_ag.json()["items"]
+        ag_ids = [it["id"] for it in ag_items]
+        assert full_sim_id not in ag_ids
+        assert dev_sim_id in ag_ids
+        assert all(it["split"] != "full_unsealed" for it in ag_items)
+
+        r_get_full_ag = client.get(f"/api/simulations/{full_sim_id}", headers=hdrs)
+        assert r_get_full_ag.status_code == 403
+
+        r_get_dev_ag = client.get(f"/api/simulations/{dev_sim_id}", headers=hdrs)
+        assert r_get_dev_ag.status_code == 200
+        assert r_get_dev_ag.json()["split"] == "dev_only"
+
+        r_cmp_ab = client.get(
+            "/api/simulations/compare",
+            headers=hdrs,
+            params={"a": dev_sim_id, "b": full_sim_id},
+        )
+        assert r_cmp_ab.status_code == 403
+
+        r_cmp_ba = client.get(
+            "/api/simulations/compare",
+            headers=hdrs,
+            params={"a": full_sim_id, "b": dev_sim_id},
+        )
+        assert r_cmp_ba.status_code == 403
+
+        r_cmp_dev = client.get(
+            "/api/simulations/compare",
+            headers=hdrs,
+            params={"a": dev_sim_id, "b": dev_sim_id},
+        )
+        assert r_cmp_dev.status_code == 200
 
     # Strategy tearsheet & combine OOS wall against TB_AGENT_TOKEN
     res_ts_agent = client.get(
@@ -1127,6 +1213,47 @@ def test_pinned_combiner_preset_api_and_radar_integration(v8_env: tuple[TestClie
     # Only SPY (prom1_id) should be in combined_symbol_weights (NOT QQQ or unpromoted TLT)
     assert "QQQ" not in rad1["combined_symbol_weights"]
     assert "TLT" not in rad1["combined_symbol_weights"]
+
+    # cov_window lower bound tightened to 60..504 (matching Migration #28 SQLite CHECK)
+    r_cw_bad_lo = client.put(
+        "/api/strategies/combine/preset",
+        headers=AGENT_HEADERS,
+        json={
+            "preset_key": "radar_default",
+            "strategy_ids": [prom1_id, prom2_id],
+            "weighting": "inverse_vol",
+            "rebalance": "monthly",
+            "cov_window": 59,
+        },
+    )
+    assert r_cw_bad_lo.status_code == 422
+
+    r_cw_bad_hi = client.put(
+        "/api/strategies/combine/preset",
+        headers=AGENT_HEADERS,
+        json={
+            "preset_key": "radar_default",
+            "strategy_ids": [prom1_id, prom2_id],
+            "weighting": "inverse_vol",
+            "rebalance": "monthly",
+            "cov_window": 505,
+        },
+    )
+    assert r_cw_bad_hi.status_code == 422
+
+    r_cw_60 = client.put(
+        "/api/strategies/combine/preset",
+        headers=AGENT_HEADERS,
+        json={
+            "preset_key": "radar_default",
+            "strategy_ids": [prom1_id, prom2_id],
+            "weighting": "inverse_vol",
+            "rebalance": "weekly",
+            "cov_window": 60,
+        },
+    )
+    assert r_cw_60.status_code == 200, r_cw_60.text
+    assert r_cw_60.json()["preset"]["cov_window"] == 60
 
     # Update preset to [prom1_id, prom2_id] with inverse_vol -> combines BOTH promoted strategies
     r_put2 = client.put(
@@ -1427,3 +1554,81 @@ def test_valuation_ret1m_technical_triggers_quick_fact_and_radar_v8_upgrades(
     assert ov0["fired_trigger_count"] == 3
     assert ov0["has_active_dossier"] is True
     assert ov0["has_pending_dossier"] is True
+
+
+def test_market_octant_breadth_ma50_fallback_within_5_sessions(
+    v8_env: tuple[TestClient, Path],
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """Octant 50MA breadth falls back to gate-passed history within 5 trading days on 1d lag."""
+    from app.screens import market as market_screen_mod
+
+    client, db_file = v8_env
+    days = _trading_days(260, end_day=date(2026, 12, 16))
+    constituents = [f"OCT{i:02d}" for i in range(20)]
+    monkeypatch.setattr(market_screen_mod, "_spx_members", lambda: constituents)
+
+    conn = db.connect(db_file, readonly=False)
+    try:
+        spx_vals = [5200.0 + i * 2.0 for i in range(260)]
+        _seed_bars(conn, "SPX", days, spx_vals, kind="index")
+        _seed_bars(conn, "SPY", days, [v / 10.0 for v in spx_vals], kind="etf")
+        _seed_bars(conn, "QQQ", days, [440.0 + i * 0.25 for i in range(260)], kind="etf")
+        _seed_bars(conn, "VIX", days, [16.5] * 260, kind="index")
+        _seed_bars(conn, "USDJPY", days, [152.0] * 260, kind="fx")
+        _seed_bars(conn, "DXY", days, [103.0] * 260, kind="index")
+        _seed_bars(conn, "US10Y", days, [4.2] * 260, kind="rate")
+        _seed_bars(conn, "GLD", days, [230.0] * 260, kind="etf")
+        _seed_bars(conn, "TLT", days, [92.0] * 260, kind="etf")
+        _seed_series(conn, "CBOE_VIX3M", days, [20.0] * 260, source="cboe")
+        _seed_series(conn, "HY_OAS", days, [3.2] * 260, source="fred")
+        _seed_series(conn, "REAL10Y", days, [1.8] * 260, source="fred")
+        _seed_series(conn, "SOFR", days, [4.42] * 260, source="fred")
+        _seed_series(conn, "IORB", days, [4.40] * 260, source="fred")
+
+        # Seed constituents lagging SPX/SPY by 1 trading session (latest day missing!).
+        lag_1d_days = days[:-1]
+        for idx_c, sym in enumerate(constituents):
+            c_vals = [80.0 + (0.2 if idx_c < 15 else -0.15) * i for i in range(len(lag_1d_days))]
+            _seed_bars(conn, sym, lag_1d_days, c_vals, kind="stock")
+        store.bump_generation(conn)
+        conn.commit()
+    finally:
+        conn.close()
+
+    r_lag1 = client.get("/api/screens/market")
+    assert r_lag1.status_code == 200, r_lag1.text
+    b1 = r_lag1.json()
+    fp_ma50 = next(
+        m["value"]
+        for m in b1["four_pillars"]["trend_breadth"]["metrics"]
+        if m["key"] == "SPX_ABOVE_50DMA"
+    )
+    assert fp_ma50 is None
+    oct1 = b1["octant_telemetry"]
+    assert oct1["available_axes"] == 8
+    br_ax1 = next(ax for ax in oct1["axes"] if ax["key"] == "breadth_ma50")
+    assert br_ax1["raw_value"] == pytest.approx(75.0, abs=0.5)
+    assert br_ax1["stress_score"] is not None
+
+    # Delete trailing 6 trading days of constituent bars -> outside 5-day fallback -> fail-closed!
+    conn2 = db.connect(db_file, readonly=False)
+    try:
+        stale_cutoff = days[-6]
+        placeholders = ",".join("?" for _ in constituents)
+        conn2.execute(
+            f"DELETE FROM daily_bars WHERE symbol IN ({placeholders}) AND date >= ?",
+            (*constituents, stale_cutoff),
+        )
+        store.bump_generation(conn2)
+        conn2.commit()
+    finally:
+        conn2.close()
+
+    r_lag6 = client.get("/api/screens/market")
+    assert r_lag6.status_code == 200, r_lag6.text
+    oct6 = r_lag6.json()["octant_telemetry"]
+    assert oct6["available_axes"] == 7
+    br_ax6 = next(ax for ax in oct6["axes"] if ax["key"] == "breadth_ma50")
+    assert br_ax6["raw_value"] is None
+    assert br_ax6["stress_score"] is None

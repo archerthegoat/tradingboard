@@ -4631,6 +4631,11 @@ def run_simulation_endpoint(
         raise HTTPException(status_code=422, detail=str(exc)) from exc
 
 
+def _sim_row_is_full_unsealed(row: sqlite3.Row | Mapping[str, Any]) -> bool:
+    raw_split = row.get("split") if isinstance(row, Mapping) else row["split"]
+    return str(raw_split or "").strip() == "full_unsealed"
+
+
 @router.get(
     "/api/simulations",
     operation_id="listSimulations",
@@ -4646,9 +4651,10 @@ def list_simulations_endpoint(
     request: Request = None,  # type: ignore[assignment]
 ) -> Any:
     """List persisted Monte Carlo simulation snapshots (newest first, memo-cached)."""
+    is_agent = _is_agent_token_request(request)
     cache_key = (
         f"simulations:list:sid={strategy_id}:eid={event_id}:sh={spec_hash or ''}:"
-        f"eng={engine or ''}:lim={limit}"
+        f"eng={engine or ''}:lim={limit}:agent={1 if is_agent else 0}"
     )
 
     def _build() -> SimulationsListResponse:
@@ -4661,18 +4667,27 @@ def list_simulations_endpoint(
                 engine="timing_jitter",
                 limit=min(500, max(limit * 5, 100)),
             )
+            if is_agent:
+                rows = [r for r in rows if not _sim_row_is_full_unsealed(r)]
+            else:
+                pass
             items = [_simulation_row_to_item(r) for r in rows]
             filtered = [it for it in items if it.engine == engine][:limit]
             return SimulationsListResponse(items=filtered)
         else:
+            fetch_limit = min(500, max(limit * 5, 100)) if is_agent else limit
             rows = store.list_simulation_runs(
                 conn,
                 strategy_id=strategy_id,
                 event_id=event_id,
                 spec_hash=spec_hash,
                 engine=engine,
-                limit=limit,
+                limit=fetch_limit,
             )
+            if is_agent:
+                rows = [r for r in rows if not _sim_row_is_full_unsealed(r)][:limit]
+            else:
+                pass
             return SimulationsListResponse(items=[_simulation_row_to_item(r) for r in rows])
 
     if request is not None:
@@ -4693,17 +4708,28 @@ def compare_simulations_endpoint(
     request: Request = None,  # type: ignore[assignment]
 ) -> Any:
     """Compare two persisted simulation runs (`deltas_b_minus_a`, memo-cached)."""
-    cache_key = f"simulations:compare:a={a}:b={b}"
+    is_agent = _is_agent_token_request(request)
+    cache_key = f"simulations:compare:a={a}:b={b}:agent={1 if is_agent else 0}"
 
     def _build() -> SimulationCompareResponse:
         row_a = store.get_simulation_run(conn, a)
         if row_a is None:
             raise HTTPException(status_code=404, detail=f"模拟快照 #{a} 不存在")
+        elif is_agent and _sim_row_is_full_unsealed(row_a):
+            raise HTTPException(
+                status_code=403,
+                detail="禁止 agent / TB_AGENT_TOKEN 读取 full_unsealed OOS 模拟快照",
+            )
         else:
             pass
         row_b = store.get_simulation_run(conn, b)
         if row_b is None:
             raise HTTPException(status_code=404, detail=f"模拟快照 #{b} 不存在")
+        elif is_agent and _sim_row_is_full_unsealed(row_b):
+            raise HTTPException(
+                status_code=403,
+                detail="禁止 agent / TB_AGENT_TOKEN 读取 full_unsealed OOS 模拟快照",
+            )
         else:
             pass
         item_a = _simulation_row_to_item(row_a)
@@ -4741,12 +4767,18 @@ def get_simulation_endpoint(
     request: Request = None,  # type: ignore[assignment]
 ) -> Any:
     """Fetch a single persisted Monte Carlo simulation snapshot by ID (memo-cached)."""
-    cache_key = f"simulations:get:{run_id}"
+    is_agent = _is_agent_token_request(request)
+    cache_key = f"simulations:get:{run_id}:agent={1 if is_agent else 0}"
 
     def _build() -> SimulationRunItem:
         row = store.get_simulation_run(conn, run_id)
         if row is None:
             raise HTTPException(status_code=404, detail=f"模拟快照 #{run_id} 不存在")
+        elif is_agent and _sim_row_is_full_unsealed(row):
+            raise HTTPException(
+                status_code=403,
+                detail="禁止 agent / TB_AGENT_TOKEN 读取 full_unsealed OOS 模拟快照",
+            )
         else:
             return _simulation_row_to_item(row)
 

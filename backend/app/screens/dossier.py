@@ -22,6 +22,9 @@ from app.deps import (
     Conn,
     Now,
     ReadConn,
+    _configured_tokens,
+    _request_presents_agent_token,
+    _request_presents_human_token,
     check_write_token,
     enforce_cli_human_privilege,
     require_human_privilege,
@@ -591,6 +594,32 @@ def _check_write_token(
     authorization: str | None,
 ) -> None:
     check_write_token(x_tb_write_token, authorization)
+
+
+def _is_agent_caller(request: Request | None) -> bool:
+    """True when request presents `TB_AGENT_TOKEN`, `X-TB-Agent-Token`, or `X-TB-Actor: agent`."""
+    if request is None:
+        return False
+    else:
+        pass
+    actor_hdr = (request.headers.get("X-TB-Actor") or "").strip().lower()
+    if actor_hdr == "agent":
+        return True
+    else:
+        pass
+    agent_tok, human_tok, _ = _configured_tokens()
+    if _request_presents_agent_token(request, agent_tok):
+        return True
+    else:
+        pass
+    if (request.headers.get("X-TB-Agent-Token") or "").strip():
+        return True
+    else:
+        pass
+    if _request_presents_human_token(request, human_tok, agent_tok):
+        return False
+    else:
+        return False
 
 
 def _parse_if_match(raw: str | None) -> int | None:
@@ -2005,6 +2034,16 @@ def put_sector_playbook_endpoint(
     """Create or update a buy-side sector research playbook (token-gated, privacy-linted)."""
     _check_write_token(x_tb_write_token, authorization)
     key = _validate_sector_key(sector_key)
+    if body.status == "active" and _is_agent_caller(request):
+        raise HTTPException(
+            status_code=403,
+            detail=(
+                "禁止 agent / TB_AGENT_TOKEN 直接将行业研究框架设为 active，"
+                "必须提交为 pending_review 并经人工审阅"
+            ),
+        )
+    else:
+        pass
     eff_actor = resolve_request_actor(request, explicit_actor=body.actor, default="agent")
     updated_at = now.isoformat().replace("+00:00", "Z")
     drivers_json = json.dumps(body.secondary_drivers, ensure_ascii=False, separators=(",", ":"))

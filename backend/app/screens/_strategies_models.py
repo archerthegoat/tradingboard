@@ -655,7 +655,7 @@ class PinnedCombinerPresetRequest(_StrictModel):
     strategy_ids: list[int] = Field(default_factory=list)
     weighting: pc.WeightingMethod = "equal_weight"
     rebalance: pc.RebalanceFreq = "monthly"
-    cov_window: int = Field(default=pc.DEFAULT_COV_WINDOW, ge=pc.MIN_COV_WINDOW, le=504)
+    cov_window: int = Field(default=pc.DEFAULT_COV_WINDOW, ge=60, le=504)
     actor: StrategyActor | None = None
 
 

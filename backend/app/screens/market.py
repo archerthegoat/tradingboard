@@ -2633,6 +2633,19 @@ def _market_screen(conn: sqlite3.Connection) -> MarketScreen:
         (m.value for m in four_pillars.trend_breadth.metrics if m.key == "SPX_ABOVE_50DMA"),
         None,
     )
+    if breadth_now_ma50 is None and breadth_ma50_by_date:
+        recent_days = (
+            [d[:10] for d in calendar[-6:]] if calendar else [pt.date[:10] for pt in b_hist[-6:]]
+        )
+        for cand_day in reversed(recent_days):
+            cand_val = breadth_ma50_by_date.get(cand_day)
+            if cand_val is not None:
+                breadth_now_ma50 = cand_val
+                break
+            else:
+                pass
+    else:
+        pass
     octant_telemetry = _build_octant_telemetry(
         x,
         as_of=screen_as_of,

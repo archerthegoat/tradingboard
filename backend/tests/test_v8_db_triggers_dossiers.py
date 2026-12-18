@@ -1175,7 +1175,11 @@ def test_dossier_pending_review_grounding_gate_decide_and_memo_invalidation(v8_e
         assert status_by_ver == {3: "rejected", 2: "active", 1: "superseded"}
 
 
-def test_sector_playbooks_http_api_lifecycle_auth_and_privacy(v8_env: Path):
+def test_sector_playbooks_http_api_lifecycle_auth_and_privacy(
+    v8_env: Path, monkeypatch: pytest.MonkeyPatch
+):
+    monkeypatch.setenv("TB_HUMAN_TOKEN", "human-secret-v8")
+    human_headers = {"X-TB-Human-Token": "human-secret-v8"}
     payload: dict[str, Any] = {
         "title": "AI Infrastructure & Semiconductors Framework",
         "primary_multiple": "forward_pe",
@@ -1230,6 +1234,22 @@ def test_sector_playbooks_http_api_lifecycle_auth_and_privacy(v8_env: Path):
             ).status_code
             == 422
         )
+
+        # Fail-closed Material M2: agent callers MUST NOT directly set status='active' (HTTP 403)!
+        active_payload = copy.deepcopy(payload)
+        active_payload["status"] = "active"
+        for agent_hdrs in (
+            AUTH_HEADERS,
+            {"Authorization": "Bearer agent-secret-v8"},
+            {"X-TB-Human-Token": "human-secret-v8", "X-TB-Actor": "agent"},
+            {"X-TB-Human-Token": "human-secret-v8", "X-TB-Agent-Token": "agent-secret-v8"},
+        ):
+            r_forbid = client.put(
+                "/api/research/playbooks/SMH", headers=agent_hdrs, json=active_payload
+            )
+            assert r_forbid.status_code == 403, (
+                f"expected 403 for agent headers={agent_hdrs}, got {r_forbid.status_code}"
+            )
 
         # Create v1 -> upsert v2.
         r1 = client.put("/api/research/playbooks/SMH", headers=AUTH_HEADERS, json=payload)
@@ -1287,3 +1307,13 @@ def test_sector_playbooks_http_api_lifecycle_auth_and_privacy(v8_env: Path):
             ).status_code
             == 404
         )
+
+        # Human caller with TB_HUMAN_TOKEN CAN directly upsert status='active'.
+        r_human_active = client.put(
+            "/api/research/playbooks/CLOUD", headers=human_headers, json=active_payload
+        )
+        assert r_human_active.status_code == 200, r_human_active.text
+        pb_h = r_human_active.json()
+        assert pb_h["sector_key"] == "CLOUD"
+        assert pb_h["status"] == "active"
+        assert pb_h["actor"] == "human"

@@ -295,6 +295,17 @@ def test_tb_client_ring2_iron_wall_and_allowlist_enforcement(monkeypatch):
     assert "submit_as_pending=true" in seen[-1][1]
     assert seen[-1][3] is not None and seen[-1][3]["submit_as_pending"] is True
 
+    # PUT /api/research/playbooks/* MUST ALWAYS coerce status to "pending_review"!
+    client.request_json(
+        "PUT",
+        "/api/research/playbooks/SMH",
+        json_body={"title": "Semi Playbook", "status": "active"},
+        ring=1,
+    )
+    assert seen[-1][0] == "PUT"
+    assert seen[-1][1].endswith("/api/research/playbooks/SMH")
+    assert seen[-1][3] is not None and seen[-1][3]["status"] == "pending_review"
+
     for _m, _u, hdrs, _b in seen:
         assert hdrs.get("x-tb-agent-token") == "agent-token-xyz"
         assert hdrs.get("x-tb-actor") == "agent"
@@ -1725,6 +1736,154 @@ def test_all_ring0_and_ring1_tools_fast_mode_and_sse_error_path_scrubbing(
         assert "event: error" in r_err.text
         assert "vault_sentinel_8822" not in r_err.text
         assert str(tmp_path) not in r_err.text
+
+
+def test_combiner_and_preset_enums_alias_and_cov_window_alignment(tmp_path: Path):
+    """Verify Sidecar <-> Core combiner/preset enums, `inv_vol` alias & `cov_window` 60..504."""
+    assert set(tool_harness.VALID_COMBINER_WEIGHTINGS) == {"equal_weight", "inverse_vol", "erc"}
+    assert set(tool_harness.VALID_COMBINER_REBALANCES) == {"monthly", "weekly", "daily"}
+    assert set(tool_harness.VALID_PRESET_REBALANCES) == {"monthly", "weekly"}
+
+    tool_by_name = {
+        t["function"]["name"]: t["function"]["parameters"] for t in tool_harness.OPENAI_TOOLS
+    }
+    comb_props = tool_by_name["tb_combine_strategies"]["properties"]
+    assert comb_props["weighting"]["enum"] == ["equal_weight", "erc", "inverse_vol"]
+    assert comb_props["rebalance"]["enum"] == ["daily", "monthly", "weekly"]
+
+    preset_props = tool_by_name["propose_pin_combiner_preset"]["properties"]
+    assert preset_props["weighting"]["enum"] == ["equal_weight", "erc", "inverse_vol"]
+    assert preset_props["rebalance"]["enum"] == ["monthly", "weekly"]
+    assert preset_props["cov_window"]["minimum"] == 60
+    assert preset_props["cov_window"]["maximum"] == 504
+
+    seen_calls: list[tuple[str, str, dict[str, Any] | None]] = []
+
+    def _opener(req: Any, timeout: float = 20.0) -> _FakeHTTPResponse:
+        body = json.loads(req.data.decode("utf-8")) if req.data else None
+        seen_calls.append((req.get_method(), req.full_url, body))
+        parsed = urllib.parse.urlsplit(req.full_url)
+        if parsed.path == "/api/strategies/combine":
+            return _FakeHTTPResponse(
+                {"portfolio_metrics": {"sharpe": 1.25, "max_dd_pct": -9.8, "cagr_pct": 15.1}}
+            )
+        elif parsed.path == "/api/strategies/combine/preset":
+            return _FakeHTTPResponse({"preset_key": "radar_default", "configured": True})
+        else:
+            return _FakeHTTPResponse({"generation": 77})
+
+    client = tb_client.TradingBoardClient(
+        base_url="http://127.0.0.1:4200", agent_token="agent-tok", opener=_opener
+    )
+    store = action_store.ActionStore(cache_dir=tmp_path / "cache")
+    jq = action_store.SingleSlotJobQueue()
+    ds_dummy = deepseek_client.DeepSeekClient(
+        deepseek_client.DeepSeekConfig(
+            api_base="https://api.deepseek.com",
+            fast_model="deepseek-chat",
+            deep_model="deepseek-reasoner",
+            api_key="sk-mock",
+        )
+    )
+
+    try:
+        # 1. `tb_combine_strategies` accepts canonical `inverse_vol` AND alias `inv_vol`.
+        for raw_w in ("inverse_vol", "inv_vol"):
+            payload, summary, card = tool_harness._execute_ring0_tool(
+                "tb_combine_strategies",
+                {"ids": [1, 2], "weighting": raw_w, "rebalance": "daily", "cov_window": 90},
+                client=client,
+                inbox_reader=None,
+                citation="[tb_data_hash:abcdef012345]",
+            )
+            assert payload is not None
+            assert "inverse_vol" in summary
+            assert card is not None
+            comb_urls = [
+                u for m, u, _ in seen_calls if m == "GET" and "/api/strategies/combine?" in u
+            ]
+            assert "weighting=inverse_vol" in comb_urls[-1]
+            assert "rebalance=daily" in comb_urls[-1]
+
+        # 2. `propose_pin_combiner_preset`: `inverse_vol` + `inv_vol` alias & cov_window clamp.
+        p_exact = tool_harness._propose_ring1_tool(
+            "propose_pin_combiner_preset",
+            {
+                "strategy_ids": [1, 2],
+                "weighting": "inverse_vol",
+                "rebalance": "weekly",
+                "cov_window": 60,
+            },
+            client=client,
+            store=store,
+        )
+        assert p_exact.payload["body"]["weighting"] == "inverse_vol"
+        assert p_exact.payload["body"]["rebalance"] == "weekly"
+        assert p_exact.payload["body"]["cov_window"] == 60
+        consumed = store.consume_for_confirm(p_exact.proposal_id, p_exact.confirm_nonce)
+        exec_res = tool_harness.execute_confirmed_proposal(
+            consumed, client=client, ds_client=ds_dummy, job_queue=jq
+        )
+        assert exec_res["ok"] is True
+        put_calls = [(m, u, b) for m, u, b in seen_calls if m == "PUT" and "combine/preset" in u]
+        assert put_calls[-1][2] is not None
+        assert put_calls[-1][2]["weighting"] == "inverse_vol"
+        assert put_calls[-1][2]["cov_window"] == 60
+
+        p_alias_clamp = tool_harness._propose_ring1_tool(
+            "propose_pin_combiner_preset",
+            {
+                "strategy_ids": [1, 3],
+                "weighting": "inv_vol",
+                "rebalance": "monthly",
+                "cov_window": 59,
+            },
+            client=client,
+            store=store,
+        )
+        assert p_alias_clamp.payload["body"]["weighting"] == "inverse_vol"
+        assert p_alias_clamp.payload["body"]["cov_window"] == 60
+
+        p_zero_clamp = tool_harness._propose_ring1_tool(
+            "propose_pin_combiner_preset",
+            {"strategy_ids": [2, 3], "weighting": "erc", "rebalance": "monthly", "cov_window": 0},
+            client=client,
+            store=store,
+        )
+        assert p_zero_clamp.payload["body"]["cov_window"] == 60
+
+        p_hi_clamp = tool_harness._propose_ring1_tool(
+            "propose_pin_combiner_preset",
+            {"strategy_ids": [2, 4], "weighting": "erc", "rebalance": "monthly", "cov_window": 999},
+            client=client,
+            store=store,
+        )
+        assert p_hi_clamp.payload["body"]["cov_window"] == 504
+
+        # Unsupported preset weighting & rebalance must fail closed.
+        with pytest.raises(ValueError, match="Unsupported weighting"):
+            tool_harness._propose_ring1_tool(
+                "propose_pin_combiner_preset",
+                {"strategy_ids": [1, 2], "weighting": "hrp", "rebalance": "monthly"},
+                client=client,
+                store=store,
+            )
+        with pytest.raises(ValueError, match="Unsupported rebalance"):
+            tool_harness._propose_ring1_tool(
+                "propose_pin_combiner_preset",
+                {"strategy_ids": [1, 2], "weighting": "inverse_vol", "rebalance": "daily"},
+                client=client,
+                store=store,
+            )
+        with pytest.raises(ValueError, match="Unsupported rebalance"):
+            tool_harness._propose_ring1_tool(
+                "propose_pin_combiner_preset",
+                {"strategy_ids": [1, 2], "weighting": "inverse_vol", "rebalance": "quarterly"},
+                client=client,
+                store=store,
+            )
+    finally:
+        jq.shutdown(wait=True)
 
 
 # ---------------------------------------------------------------------------

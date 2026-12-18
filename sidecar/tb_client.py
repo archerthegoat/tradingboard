@@ -120,6 +120,7 @@ _DEV_SPLIT_REQUIRED_GET_PATTERNS: tuple[re.Pattern[str], ...] = (
 )
 
 _PUT_DOSSIER_RE = re.compile(r"^/api/valuation/dossiers/[A-Za-z0-9._-]+$")
+_PUT_PLAYBOOK_RE = re.compile(r"^/api/research/playbooks/[A-Za-z0-9._-]+$")
 _SIMULATIONS_POST_RE = re.compile(r"^/api/simulations$")
 _TRIALS_POST_RE = re.compile(r"^/api/(?:strategies|events)/trials$")
 _MATH_REGIME_POST_RE = re.compile(r"^/api/math/regime-matrix$")
@@ -391,6 +392,16 @@ def validate_and_normalize_core_request(
         ]
         filtered_pairs.append(("submit_as_pending", "true"))
         query_pairs = filtered_pairs
+    else:
+        pass
+
+    if norm_method == "PUT" and _PUT_PLAYBOOK_RE.fullmatch(path_only) is not None:
+        if normalized_body is None:
+            raise context_pack.SidecarIsolationError("PUT sector playbook requires a JSON body")
+        else:
+            pass
+        # AI sidecar runs ALWAYS submit playbooks as pending_review; NEVER activate directly!
+        normalized_body["status"] = "pending_review"
     else:
         pass
 
