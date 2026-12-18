@@ -80,13 +80,19 @@ describe('v9.0 Sidecar portfolio summary & structured morning brief contract', (
     const payload: SidecarPortfolioSummary = {
       active: true,
       as_of: '2026-12-18',
-      cash_pct: 18.5,
-      invested_pct: 81.5,
-      position_count: 2,
+      stale_days: 0,
+      cash_weight_pct: 18.5,
+      invested_weight_pct: 81.5,
+      top3_weight_pct: 20.6,
+      top5_weight_pct: 20.6,
+      promoted_target_exposure_pct: 70.0,
+      exposure_gap_pct: 11.5,
       positions: [
-        { symbol: 'NVDA', weight_pct: 12.4, sector: 'Technology' },
-        { symbol: 'GLD', weight_pct: 8.2, asset_class: 'gold_metals' },
+        { ticker: 'NVDA', weight_pct: 12.4, sector: 'Technology' },
+        { ticker: 'GLD', weight_pct: 8.2, asset_class: 'gold_metals' },
       ],
+      sector_weights: [{ sector: 'Technology', weight_pct: 12.4, count: 1 }],
+      warnings: [],
     }
 
     vi.stubGlobal(

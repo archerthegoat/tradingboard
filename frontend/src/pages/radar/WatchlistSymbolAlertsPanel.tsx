@@ -510,7 +510,7 @@ export function WatchlistSymbolAlertsPanel({
             持仓%：
             <strong className="font-mono font-medium text-secondary">
               {portfolio
-                ? (portfolio.as_of ?? (portfolio.updated_at ? formatPublishedTimeShort(portfolio.updated_at) : '已接入'))
+                ? (portfolio.as_of ?? '已接入')
                 : '未接入'}
             </strong>
           </span>
