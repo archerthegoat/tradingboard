@@ -610,7 +610,9 @@ def build_llm_messages(
             "3. 近 72h 外部新闻催化与潜在证伪风险\n"
             "4. 若存在脱敏百分比持仓权重，仅做集中度与宏观暴露风险对照"
             "（严禁给出买卖下单或金额建议）\n"
-            f"最后必须附带 `[tb_data_hash:{pack.pack_hash[:12]}]`。"
+            f"最后必须附带 `[tb_data_hash:{pack.pack_hash[:12]}]`，并在末尾附加一个 "
+            "```json 代码块（仅包含 delta_points, impact_rows, prior_verdict_check, "
+            "bear_case, suggested_actions 字段；严禁包含任何金额/股数/成本/账号字段）。"
         )
     elif clean_q:
         task_instruction = (
@@ -645,3 +647,556 @@ def build_llm_messages(
         {"role": "system", "content": ANTI_INJECTION_SYSTEM_PROMPT},
         {"role": "user", "content": user_content},
     ]
+
+
+_JSON_FENCE_RE = re.compile(r"```json\s*(\{.*?\})\s*```", re.DOTALL | re.IGNORECASE)
+_VALID_SEVERITIES: frozenset[str] = frozenset({"red", "yellow", "green"})
+
+
+def extract_latest_news_id(raw_news: Any) -> str | None:
+    """Derive a deterministic cache-key token representing the latest news brief."""
+    items_raw: list[Any]
+    if isinstance(raw_news, list):
+        items_raw = raw_news
+    elif isinstance(raw_news, Mapping):
+        cand = raw_news.get("briefs")
+        if not isinstance(cand, list):
+            cand = raw_news.get("items")
+        else:
+            pass
+        items_raw = cand if isinstance(cand, list) else []
+    else:
+        items_raw = []
+
+    if not items_raw:
+        return None
+    else:
+        pass
+
+    int_ids: list[int] = []
+    str_ids: list[str] = []
+    fingerprint_parts: list[str] = []
+    for item in items_raw[:MAX_NEWS_ITEMS]:
+        if not isinstance(item, Mapping):
+            continue
+        else:
+            pass
+        raw_id = item.get("id")
+        if isinstance(raw_id, int) and not isinstance(raw_id, bool):
+            int_ids.append(raw_id)
+        elif isinstance(raw_id, str) and raw_id.strip():
+            str_ids.append(raw_id.strip())
+        else:
+            dedup = str(item.get("dedup_hash") or "").strip()
+            if dedup:
+                str_ids.append(dedup[:16])
+            else:
+                pass
+        fingerprint_parts.append(
+            f"{item.get('published_at') or ''}|{item.get('symbol') or ''}|{item.get('title') or ''}"
+        )
+
+    if int_ids:
+        return str(max(int_ids))
+    elif str_ids:
+        return str_ids[0]
+    elif fingerprint_parts:
+        digest = hashlib.sha256("\n".join(fingerprint_parts).encode("utf-8")).hexdigest()
+        return digest[:12]
+    else:
+        return None
+
+
+def _coerce_severity(raw: Any, *, default: str = "green") -> str:
+    val = str(raw or "").strip().lower()
+    if val in _VALID_SEVERITIES:
+        return val
+    elif val == "high":
+        return "red"
+    elif val == "medium":
+        return "yellow"
+    else:
+        return default
+
+
+def _sanitize_impact_rows(raw_rows: Any, *, fallback: list[dict[str, Any]]) -> list[dict[str, Any]]:
+    if not isinstance(raw_rows, list):
+        return list(fallback)
+    else:
+        pass
+    cleaned: list[dict[str, Any]] = []
+    for item in raw_rows[:12]:
+        if not isinstance(item, Mapping):
+            continue
+        else:
+            pass
+        ticker = _clean_text(item.get("ticker") or item.get("symbol"), max_len=24).upper()
+        if not ticker:
+            continue
+        else:
+            pass
+        summary = _clean_text(item.get("summary"), max_len=220)
+        if not summary:
+            continue
+        else:
+            pass
+        raw_w = item.get("weight_pct")
+        weight_pct: float | None = None
+        if isinstance(raw_w, (int, float)) and not isinstance(raw_w, bool):
+            fval = float(raw_w)
+            if 0.0 <= fval <= 100.0:
+                weight_pct = round(fval, 4)
+            else:
+                pass
+        else:
+            pass
+        cat_raw = _clean_text(item.get("catalyst_type"), max_len=32)
+        cleaned.append(
+            {
+                "ticker": ticker,
+                "weight_pct": weight_pct,
+                "severity": _coerce_severity(item.get("severity"), default="yellow"),
+                "summary": summary,
+                "catalyst_type": cat_raw if cat_raw else None,
+            }
+        )
+    if cleaned:
+        return cleaned
+    else:
+        return list(fallback)
+
+
+def _sanitize_suggested_actions(
+    raw_actions: Any, *, fallback: list[dict[str, Any]]
+) -> list[dict[str, Any]]:
+    if not isinstance(raw_actions, list):
+        return list(fallback)
+    else:
+        pass
+    cleaned: list[dict[str, Any]] = []
+    for item in raw_actions[:6]:
+        if not isinstance(item, Mapping):
+            continue
+        else:
+            pass
+        label = _clean_text(item.get("label"), max_len=64)
+        prompt = _clean_text(item.get("prompt"), max_len=280)
+        if not label or not prompt:
+            continue
+        else:
+            pass
+        hint_raw = _clean_text(item.get("tool_hint"), max_len=64)
+        cleaned.append(
+            {
+                "label": label,
+                "prompt": prompt,
+                "tool_hint": hint_raw if hint_raw else None,
+            }
+        )
+    if cleaned:
+        return cleaned
+    else:
+        return list(fallback)
+
+
+def _sanitize_str_list(
+    raw_list: Any, *, fallback: list[str], max_items: int = 6, max_len: int = 240
+) -> list[str]:
+    if not isinstance(raw_list, list):
+        return list(fallback)
+    else:
+        pass
+    cleaned = [_clean_text(x, max_len=max_len) for x in raw_list[:max_items]]
+    filtered = [x for x in cleaned if x]
+    if filtered:
+        return filtered
+    else:
+        return list(fallback)
+
+
+def build_deterministic_morning_brief(
+    pack: ContextPack,
+    *,
+    portfolio_summary: Mapping[str, Any] | None = None,
+) -> tuple[str, dict[str, Any]]:
+    """Build a grounded Chinese morning brief + structured payload with zero LLM dependency."""
+    radar = pack.facts.get("radar") if isinstance(pack.facts.get("radar"), Mapping) else {}
+    verdict = radar.get("daily_verdict") if isinstance(radar.get("daily_verdict"), Mapping) else {}
+    collateral = (
+        radar.get("collateral_state") if isinstance(radar.get("collateral_state"), Mapping) else {}
+    )
+    vol_term = (
+        radar.get("vol_term_hysteresis")
+        if isinstance(radar.get("vol_term_hysteresis"), Mapping)
+        else {}
+    )
+    alerts = radar.get("watchlist_alerts") if isinstance(radar.get("watchlist_alerts"), list) else []
+
+    as_of_label = pack.as_of or "缺失"
+    citation = f"[tb_data_hash:{pack.pack_hash[:12]}]"
+
+    # 1. Delta points
+    delta_points: list[str] = []
+    posture_label = _clean_text(verdict.get("posture_label"), max_len=64)
+    headline = _clean_text(verdict.get("headline"), max_len=160)
+    comb_exp = radar.get("combined_exposure_pct")
+    if comb_exp is None:
+        comb_exp = verdict.get("combined_exposure_pct")
+    else:
+        pass
+    exp_delta = verdict.get("exposure_delta_pp")
+    if posture_label or headline:
+        exp_str = f"，组合目标暴露 {float(comb_exp):.1f}%" if isinstance(comb_exp, (int, float)) else ""
+        delta_str = (
+            f"（较前日 {float(exp_delta):+.1f}pp）"
+            if isinstance(exp_delta, (int, float))
+            else ""
+        )
+        delta_points.append(
+            f"市场姿态：{posture_label or '中性观察'} — {headline or '以核心数据为准'}{exp_str}{delta_str}"
+        )
+    else:
+        delta_points.append(f"当前数据基准日 {as_of_label}，宏观姿态结论缺失（待 Core 刷新）。")
+
+    if collateral:
+        c_lbl = _clean_text(collateral.get("label_zh") or collateral.get("state_code"), max_len=64)
+        c_sum = _clean_text(collateral.get("summary_zh"), max_len=140)
+        delta_points.append(f"抵押品三态：{c_lbl}{(' — ' + c_sum) if c_sum else ''}")
+    else:
+        pass
+
+    if vol_term:
+        vt_state = _clean_text(vol_term.get("term_state"), max_len=32)
+        vt_streak = _clean_text(vol_term.get("streak_label"), max_len=16)
+        vt_throttle = "已开启节流" if bool(vol_term.get("throttle_active")) else "未节流"
+        delta_points.append(
+            f"波动率期限结构：{vt_state or '缺失'}（连续升水 {vt_streak or '0/2'}，{vt_throttle}）"
+        )
+    else:
+        pass
+
+    port_active = bool(isinstance(portfolio_summary, Mapping) and portfolio_summary.get("active"))
+    if port_active and isinstance(portfolio_summary, Mapping):
+        inv_w = portfolio_summary.get("invested_weight_pct")
+        cash_w = portfolio_summary.get("cash_weight_pct")
+        top3_w = portfolio_summary.get("top3_weight_pct")
+        gap_w = portfolio_summary.get("exposure_gap_pct")
+        gap_txt = f"，较晋升目标缺口 {float(gap_w):+.1f}pp" if isinstance(gap_w, (int, float)) else ""
+        delta_points.append(
+            f"脱敏权重对照：已投 {float(inv_w or 0.0):.1f}% / 现金 {float(cash_w or 0.0):.1f}%，"
+            f"Top3 集中度 {float(top3_w or 0.0):.1f}%{gap_txt}"
+        )
+    else:
+        pass
+
+    if alerts or pack.news_items:
+        delta_points.append(
+            f"异动与催化：观察池告警 {len(alerts)} 条，近 72h 外部新闻 {len(pack.news_items)} 条。"
+        )
+    else:
+        pass
+
+    # 2. Impact rows (join portfolio positions + radar alerts + news)
+    news_by_sym: dict[str, dict[str, Any]] = {}
+    for item in pack.news_items:
+        sym = str(item.get("symbol") or "").strip().upper()
+        if sym and sym not in news_by_sym:
+            news_by_sym[sym] = item
+        else:
+            pass
+
+    alert_by_sym: dict[str, dict[str, Any]] = {}
+    for a in alerts:
+        if not isinstance(a, Mapping):
+            continue
+        else:
+            pass
+        sym = str(a.get("symbol") or "").strip().upper()
+        if sym and sym not in alert_by_sym:
+            alert_by_sym[sym] = dict(a)
+        else:
+            pass
+
+    impact_rows: list[dict[str, Any]] = []
+    seen_impact_syms: set[str] = set()
+    if port_active and isinstance(portfolio_summary, Mapping):
+        raw_pos = portfolio_summary.get("positions")
+        if isinstance(raw_pos, list):
+            for pos in raw_pos[:6]:
+                if not isinstance(pos, Mapping):
+                    continue
+                else:
+                    pass
+                sym = str(pos.get("ticker") or "").strip().upper()
+                if not sym:
+                    continue
+                else:
+                    pass
+                seen_impact_syms.add(sym)
+                al = alert_by_sym.get(sym)
+                nw = news_by_sym.get(sym)
+                cat_type: str | None = None
+                parts: list[str] = []
+                fired = int(pos.get("fired_trigger_count") or 0)
+                if fired > 0:
+                    parts.append(f"已触发 {fired} 个观察条件")
+                else:
+                    pass
+                if al is not None:
+                    al_title = _clean_text(al.get("title"), max_len=96)
+                    if al_title:
+                        parts.append(al_title)
+                    else:
+                        pass
+                else:
+                    pass
+                if nw is not None:
+                    cat_raw = _clean_text(nw.get("catalyst_type"), max_len=32)
+                    cat_type = cat_raw if cat_raw else None
+                    nw_title = _clean_text(nw.get("title"), max_len=96)
+                    if nw_title:
+                        parts.append(nw_title)
+                    else:
+                        pass
+                else:
+                    pass
+                if bool(pos.get("has_pending_dossier")):
+                    parts.append("存在待审估值档案")
+                else:
+                    pass
+                ret_1d = pos.get("ret_1d_pct")
+                if isinstance(ret_1d, (int, float)):
+                    parts.append(f"1D {float(ret_1d):+.2f}%")
+                else:
+                    pass
+                summary_txt = "；".join(parts) if parts else "权重正常跟踪，暂无高危异动"
+                impact_rows.append(
+                    {
+                        "ticker": sym,
+                        "weight_pct": round(float(pos["weight_pct"]), 4)
+                        if isinstance(pos.get("weight_pct"), (int, float))
+                        else None,
+                        "severity": _coerce_severity(pos.get("severity"), default="green"),
+                        "summary": _clean_text(summary_txt, max_len=200),
+                        "catalyst_type": cat_type,
+                    }
+                )
+        else:
+            pass
+    else:
+        pass
+
+    for a in alerts:
+        if len(impact_rows) >= 8:
+            break
+        else:
+            pass
+        if not isinstance(a, Mapping):
+            continue
+        else:
+            pass
+        sym = str(a.get("symbol") or "").strip().upper()
+        if not sym or sym in seen_impact_syms:
+            continue
+        else:
+            pass
+        seen_impact_syms.add(sym)
+        nw = news_by_sym.get(sym)
+        cat_raw = _clean_text(nw.get("catalyst_type"), max_len=32) if nw is not None else ""
+        impact_rows.append(
+            {
+                "ticker": sym,
+                "weight_pct": None,
+                "severity": _coerce_severity(a.get("severity"), default="yellow"),
+                "summary": _clean_text(a.get("title") or a.get("detail") or "观察池告警", max_len=200),
+                "catalyst_type": cat_raw if cat_raw else _clean_text(a.get("kind"), max_len=32) or None,
+            }
+        )
+
+    # 3. Prior verdict check
+    prior_verdict_check: str | None = None
+    if verdict:
+        wb = verdict.get("warning_banner") if isinstance(verdict.get("warning_banner"), Mapping) else None
+        wb_txt = f"；风控横幅：{_clean_text(wb.get('title'), max_len=80)}" if wb else ""
+        prior_verdict_check = (
+            f"当前综合姿态「{posture_label or '未知'}」，压力分 {int(verdict.get('stress_score') or 0)}"
+            f"，风险事件 {int(verdict.get('n_risk_warnings') or 0)} 项{wb_txt}。"
+        )
+    else:
+        pass
+
+    # 4. Bear case / falsification risks
+    bear_case: list[str] = []
+    wb = verdict.get("warning_banner") if isinstance(verdict.get("warning_banner"), Mapping) else None
+    if wb:
+        wb_detail = _clean_text(wb.get("detail") or wb.get("title"), max_len=180)
+        if wb_detail:
+            bear_case.append(f"系统风控横幅：{wb_detail}")
+        else:
+            pass
+    else:
+        pass
+    if bool(vol_term.get("throttle_active")):
+        bear_case.append("波动率期限结构处于节流状态，未连续 2 日回到 <0.95 升水前需防范二次冲高。")
+    else:
+        pass
+    cash_sigs = collateral.get("cashification_signals")
+    if isinstance(cash_sigs, list) and cash_sigs:
+        bear_case.append(
+            f"抵押品现金化信号：{', '.join(_clean_text(s, max_len=48) for s in cash_sigs[:3])}"
+        )
+    else:
+        pass
+    if port_active and isinstance(portfolio_summary, Mapping):
+        for w_msg in (portfolio_summary.get("warnings") or [])[:2]:
+            cleaned_w = _clean_text(w_msg, max_len=160)
+            if cleaned_w:
+                bear_case.append(cleaned_w)
+            else:
+                pass
+    else:
+        pass
+    for n_item in pack.news_items:
+        sent = n_item.get("sentiment")
+        if isinstance(sent, (int, float)) and float(sent) < 0:
+            bear_case.append(f"负面催化：{_clean_text(n_item.get('title'), max_len=140)}")
+            if len(bear_case) >= 4:
+                break
+            else:
+                pass
+        else:
+            pass
+    if not bear_case:
+        bear_case.append("当前未触发高危风控横幅，仍需持续跟踪宏观信用利差与波动率期限结构变化。")
+    else:
+        pass
+
+    # 5. Suggested actions (Ring 0 / Ring 1 prompts, zero order language)
+    suggested_actions: list[dict[str, Any]] = []
+    focus_row = impact_rows[0] if impact_rows else None
+    if focus_row is not None:
+        focus_sym = str(focus_row["ticker"])
+        suggested_actions.append(
+            {
+                "label": f"复核 {focus_sym} 异动与触发位",
+                "prompt": f"请核查 {focus_sym} 的最新估值分位、触发器状态与近 72h 新闻催化，评估是否需要补充观察触发条件。",
+                "tool_hint": "tb_get_quick_fact",
+            }
+        )
+    else:
+        pass
+    if port_active:
+        suggested_actions.append(
+            {
+                "label": "核对组合暴露与集中度",
+                "prompt": "结合当前脱敏百分比持仓权重与已晋升策略组合暴露，分析集中度与行业分布风险。",
+                "tool_hint": "tb_get_radar",
+            }
+        )
+    else:
+        pass
+    suggested_actions.append(
+        {
+            "label": "巡检待审估值档案",
+            "prompt": "列出当前 pending_review 状态的估值档案与板块研究手册，汇总核心假设变化。",
+            "tool_hint": "tb_list_pending_dossiers",
+        }
+    )
+
+    structured: dict[str, Any] = {
+        "source": "deterministic_fallback",
+        "delta_points": delta_points[:6],
+        "impact_rows": impact_rows[:8],
+        "prior_verdict_check": prior_verdict_check,
+        "bear_case": bear_case[:5],
+        "suggested_actions": suggested_actions[:4],
+    }
+
+    md_lines: list[str] = [
+        f"## 今日盘前综合晨报（确定性降级模式 · as_of: {as_of_label}）",
+        "",
+        "### 核心变化与姿态",
+    ]
+    for pt in structured["delta_points"]:
+        md_lines.append(f"- {pt}")
+    if structured["impact_rows"]:
+        md_lines.append("")
+        md_lines.append("### 重点标的与观察池影响")
+        for row in structured["impact_rows"][:6]:
+            w_txt = f" ({row['weight_pct']:.1f}%)" if row["weight_pct"] is not None else ""
+            md_lines.append(f"- [{row['severity'].upper()}] {row['ticker']}{w_txt}：{row['summary']}")
+    else:
+        pass
+    md_lines.append("")
+    md_lines.append("### 证伪与风险观察")
+    for b_pt in structured["bear_case"]:
+        md_lines.append(f"- {b_pt}")
+    md_lines.append("")
+    md_lines.append(f"{citation}")
+
+    return "\n".join(md_lines), structured
+
+
+def parse_llm_morning_brief(
+    raw_content: str,
+    *,
+    fallback_structured: Mapping[str, Any],
+) -> tuple[str, dict[str, Any]]:
+    """Extract optional structured JSON block from LLM morning brief with fail-safe fallback."""
+    base_structured: dict[str, Any] = {
+        "source": "llm",
+        "delta_points": list(fallback_structured.get("delta_points") or []),
+        "impact_rows": list(fallback_structured.get("impact_rows") or []),
+        "prior_verdict_check": fallback_structured.get("prior_verdict_check"),
+        "bear_case": list(fallback_structured.get("bear_case") or []),
+        "suggested_actions": list(fallback_structured.get("suggested_actions") or []),
+    }
+
+    matches = list(_JSON_FENCE_RE.finditer(raw_content))
+    if not matches:
+        return raw_content, base_structured
+    else:
+        pass
+
+    last_match = matches[-1]
+    parsed_obj: Any = None
+    try:
+        parsed_obj = json.loads(last_match.group(1))
+    except ValueError:
+        return raw_content, base_structured
+
+    if not isinstance(parsed_obj, Mapping):
+        return raw_content, base_structured
+    else:
+        pass
+
+    pvc_raw = parsed_obj.get("prior_verdict_check")
+    pvc_clean = (
+        _clean_text(pvc_raw, max_len=240)
+        if isinstance(pvc_raw, str) and pvc_raw.strip()
+        else base_structured["prior_verdict_check"]
+    )
+    structured_out: dict[str, Any] = {
+        "source": "llm",
+        "delta_points": _sanitize_str_list(
+            parsed_obj.get("delta_points"),
+            fallback=base_structured["delta_points"],
+        ),
+        "impact_rows": _sanitize_impact_rows(
+            parsed_obj.get("impact_rows"),
+            fallback=base_structured["impact_rows"],
+        ),
+        "prior_verdict_check": pvc_clean,
+        "bear_case": _sanitize_str_list(
+            parsed_obj.get("bear_case"),
+            fallback=base_structured["bear_case"],
+        ),
+        "suggested_actions": _sanitize_suggested_actions(
+            parsed_obj.get("suggested_actions"),
+            fallback=base_structured["suggested_actions"],
+        ),
+    }
+
+    cleaned_md = (raw_content[: last_match.start()] + raw_content[last_match.end() :]).strip()
+    final_md = cleaned_md if cleaned_md else raw_content
+    return final_md, structured_out
