@@ -1,0 +1,44 @@
+# Template: render placeholders __USER__, __REPO__, __STATE_DIR__, __TB_API_URL__,
+# __SIDECAR_URL__, and __PATH__ before installing into /etc/systemd/system/tb-daily-digest.service.
+#
+# Security & privacy contract:
+# - Loads ONLY __STATE_DIR__/sidecar.env (TB_AGENT_TOKEN) and __STATE_DIR__/smtp.env (chmod 600).
+# - NEVER place TB_HUMAN_TOKEN, TB_WRITE_TOKEN, GITHUB_TOKEN, or personal holdings dollar files
+#   in either env file (`sidecar.notifier` refuses to run fail-closed if detected).
+[Unit]
+Description=TradingBoard Pre-Market War-Room Digest & Alert Notifier (SMTP / Gmail)
+After=network-online.target tradingboard-server.service tb-ai-sidecar.service
+Wants=network-online.target
+
+[Service]
+Type=oneshot
+User=__USER__
+WorkingDirectory=__REPO__
+Environment=PATH=__PATH__
+Environment=PYTHONPATH=__REPO__
+Environment=UV_PYTHON_PREFERENCE=managed
+Environment=UV_CACHE_DIR=__STATE_DIR__/uv-cache
+Environment=OPENBLAS_NUM_THREADS=1
+Environment=OMP_NUM_THREADS=1
+Environment=MKL_NUM_THREADS=1
+Environment=TB_ACTOR=agent
+Environment=TB_API_URL=__TB_API_URL__
+Environment=TB_SIDECAR_URL=__SIDECAR_URL__
+Environment=TB_NOTIFIER_STATE_DIR=__STATE_DIR__
+EnvironmentFile=-__STATE_DIR__/sidecar.env
+EnvironmentFile=-__STATE_DIR__/smtp.env
+ExecStart=/usr/bin/env uv run --project __REPO__/backend --no-sync python -m sidecar.notifier --mode morning --tb-url __TB_API_URL__ --sidecar-url __SIDECAR_URL__ --state-file __STATE_DIR__/notifier_state.json
+Nice=10
+MemoryMax=256M
+TasksMax=32
+TimeoutStartSec=120
+TimeoutStopSec=30
+UMask=0077
+NoNewPrivileges=true
+ProtectSystem=strict
+ProtectHome=read-only
+PrivateTmp=true
+RestrictAddressFamilies=AF_UNIX AF_INET AF_INET6
+ReadWritePaths=__STATE_DIR__
+StandardOutput=journal
+StandardError=journal

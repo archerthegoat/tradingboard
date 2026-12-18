@@ -1,0 +1,28 @@
+# Template: render placeholder __CORE_PORT__ (default 4202) before installing
+# into <state-dir>/Caddyfile (managed by scripts/install-sidecar-linux.sh --with-caddy).
+#
+# Single-Port Loopback Reverse Proxy Topology:
+# - Strictly binds loopback http://127.0.0.1:4200 (auto_https off, zero public ports).
+# - Zero injected auth headers (never attaches TB_HUMAN_TOKEN or TB_AGENT_TOKEN).
+# - True unbuffered SSE for Sidecar `/ai/*` (`flush_interval -1`).
+# - Works seamlessly with SSH port forwarding (`ssh -L 4200:127.0.0.1:4200`) and Tailscale Serve.
+{
+	auto_https off
+	admin off
+}
+
+# Listens strictly on loopback 127.0.0.1:4200 via `bind 127.0.0.1` while accepting
+# Host headers from 127.0.0.1, localhost (SSH tunnel), and Tailscale Serve HTTPS proxying.
+http://:4200 {
+	bind 127.0.0.1
+
+	handle /ai/* {
+		reverse_proxy 127.0.0.1:4201 {
+			flush_interval -1
+		}
+	}
+
+	handle {
+		reverse_proxy 127.0.0.1:__CORE_PORT__
+	}
+}
