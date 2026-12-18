@@ -18,38 +18,42 @@
   --font-heading: var(--font-sans);
   --font-mono: 'SF Mono', ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace;
 
-  /* 4-Tier Refined High-Legibility Obsidian Dark Surfaces */
-  --color-canvas: var(--tb-canvas);              /* #0D1117 */
-  --color-surface: var(--tb-surface);            /* #161B22 */
-  --color-elevated: var(--tb-elevated);          /* #1F2630 */
-  --color-hover: var(--tb-hover);                /* #28313E */
+  /* 4-Tier v8.0 Deep Cosmic Obsidian Telemetry Surfaces */
+  --color-canvas: var(--tb-canvas);              /* #03050F */
+  --color-surface: var(--tb-surface);            /* #0A0D16 */
+  --color-elevated: var(--tb-elevated);          /* #121726 */
+  --color-hover: var(--tb-hover);                /* #1A2135 */
   /* Legacy alias mapped onto canvas (no 5th mud tier) for un-migrated page classes */
   --color-inset: var(--tb-canvas);
 
-  /* Hairline Borders & Focus Ring */
+  /* Razor-Thin Hairline Borders & Focus Ring */
   --color-border: var(--tb-border);
   --color-border-strong: var(--tb-border-strong);
   --color-ring: var(--tb-ring);
 
   /* 3-Tier Exposed Ink Hierarchy (text-primary / text-secondary / text-muted) */
-  --color-primary: var(--tb-text-primary);          /* #E6EDF3 — also emits bg-primary / border-primary */
-  --text-color-primary: var(--tb-text-primary);     /* #E6EDF3 (~13.5:1 on surface) */
-  --text-color-secondary: var(--tb-text-secondary); /* #A8B5C8 (~7.8:1 on surface) */
-  --text-color-muted: var(--tb-text-muted);         /* #8B99AE (~5.7:1 on surface, AA on hover) */
+  --color-primary: var(--tb-text-primary);          /* #EEF2FF — also emits bg-primary / border-primary */
+  --text-color-primary: var(--tb-text-primary);     /* #EEF2FF (~16.5:1 on surface) */
+  --text-color-secondary: var(--tb-text-secondary); /* #9CA9BE (~8.2:1 on surface) */
+  --text-color-muted: var(--tb-text-muted);         /* #8492AA (~6.0:1 on surface, >=5.1:1 AA on hover) */
 
   /* Back-compat aliases for existing page classes */
   --color-foreground: var(--tb-text-primary);
   --color-muted-foreground: var(--tb-text-muted);
 
-  /* Semantic Financial Ink (restrained accents) */
+  /* Semantic Financial Ink + Brand Violet Accent (strict glow budget) */
   --color-pos: var(--tb-pos);                    /* #34D399 */
   --color-neg: var(--tb-neg);                    /* #FB7185 */
   --color-warn: var(--tb-warn);                  /* #FBBF24 */
   --color-info: var(--tb-info);                  /* #38BDF8 */
   --color-accent-strat: var(--tb-strat);         /* #60A5FA */
+  --color-accent-violet: var(--tb-violet);       /* #9A6BFF */
 
   /* Typography Scale (Hard Floor = 12px) */
-  --text-kpi: 1.625rem;                          /* 26px KPI hero */
+  --text-hero: 2.25rem;                          /* 36px Obsidian hero telemetry readout */
+  --text-hero--line-height: 1.08;
+  --text-hero--letter-spacing: -0.025em;
+  --text-kpi: 1.625rem;                          /* 26px KPI readout */
   --text-kpi--line-height: 1.15;
   --text-heading: 1.0625rem;                     /* 17px section heading */
   --text-heading--line-height: 1.35;
@@ -72,35 +76,37 @@
   color-scheme: dark;
   --radius: 0.375rem;
 
-  /* 4-Tier Obsidian Luminance Scale */
-  --tb-canvas: #0D1117;                          /* app viewport backdrop & recessed wells */
-  --tb-surface: #161B22;                         /* primary panels, header rail, table headers */
-  --tb-elevated: #1F2630;                        /* drawers, CommandPalette, popovers */
-  --tb-hover: #28313E;                           /* row hover, active pill, selected list item */
+  /* 4-Tier v8.0 Deep Cosmic Obsidian Luminance Scale */
+  --tb-canvas: #03050F;                          /* deep cosmic viewport backdrop & recessed wells */
+  --tb-surface: #0A0D16;                         /* primary telemetry plates, header rail, table headers */
+  --tb-elevated: #121726;                        /* drawers, CommandPalette, popovers */
+  --tb-hover: #1A2135;                           /* row hover, active pill, selected list item */
 
-  /* Subtle Hairline Borders */
-  --tb-border: rgba(148, 163, 184, 0.16);
-  --tb-border-strong: rgba(148, 163, 184, 0.26);
+  /* Razor-Thin Hairline Borders */
+  --tb-border: rgba(255, 255, 255, 0.068);
+  --tb-border-strong: rgba(255, 255, 255, 0.13);
   --tb-ring: rgba(56, 189, 248, 0.45);
 
   /* 3-Tier High-Legibility Ink Hierarchy (WCAG AA+ across all 4 surfaces) */
-  --tb-text-primary: #E6EDF3;                    /* ~13.5:1 on surface (softer than #FFF to curb halation) */
-  --tb-text-secondary: #A8B5C8;                  /* ~7.8:1 on surface — labels, table headers, secondary prose */
-  --tb-text-muted: #8B99AE;                      /* ~5.7:1 on surface / ≥4.5:1 on hover — timestamps, axes */
+  --tb-text-primary: #EEF2FF;                    /* ~16.5:1 on surface (crisp cool white, curbs halation) */
+  --tb-text-secondary: #9CA9BE;                  /* ~8.2:1 on surface — labels, table headers, secondary prose */
+  --tb-text-muted: #8492AA;                      /* ~6.0:1 on surface / >=5.1:1 on hover — timestamps, axes */
 
-  /* Restrained Semantic Financial Palette */
+  /* Restrained Semantic Financial Palette + Subtle Brand Violet */
   --tb-pos: #34D399;
   --tb-neg: #FB7185;
   --tb-warn: #FBBF24;
   --tb-info: #38BDF8;
+  --tb-violet: #9A6BFF;
   --tb-strat: #60A5FA;
   --tb-bench: #94A3B8;
 
-  /* Luminous War-Room Glow Tokens */
+  /* Strict Semantic Glow Tokens (reserved strictly for stressed states / active cursors / drawers) */
   --color-glow-info: rgba(56, 189, 248, 0.55);
   --color-glow-pos: rgba(52, 211, 153, 0.55);
   --color-glow-neg: rgba(244, 63, 94, 0.65);
   --color-glow-warn: rgba(251, 191, 36, 0.55);
+  --color-glow-violet: rgba(154, 107, 255, 0.48);
 }
 
 @keyframes tb-redline-pulse {
@@ -115,17 +121,75 @@
 
 @layer components {
   .tb-warroom-bg {
-    background-image: radial-gradient(ellipse 80% 42% at 50% -10%, rgba(56, 189, 248, 0.065), transparent 72%);
+    background-image:
+      radial-gradient(ellipse 72% 38% at 50% -12%, rgba(56, 189, 248, 0.055), transparent 70%),
+      radial-gradient(ellipse 46% 28% at 82% -8%, rgba(154, 107, 255, 0.045), transparent 68%);
   }
 
   .tb-glass {
-    background-color: rgba(22, 27, 34, 0.85);
-    backdrop-filter: blur(12px);
-    -webkit-backdrop-filter: blur(12px);
-    border: 1px solid rgba(148, 163, 184, 0.15);
+    background-color: rgba(10, 13, 22, 0.88);
+    backdrop-filter: blur(14px);
+    -webkit-backdrop-filter: blur(14px);
+    border: 1px solid var(--tb-border-strong);
     box-shadow:
-      0 8px 32px rgba(0, 0, 0, 0.42),
+      0 12px 36px rgba(0, 0, 0, 0.56),
       inset 0 1px 0 rgba(255, 255, 255, 0.05);
+  }
+
+  /* Primary Obsidian telemetry plate: razor-thin hairline, zero heavy plastic bevel */
+  .tb-plate {
+    background-color: var(--tb-surface);
+    border: 1px solid var(--tb-border);
+    border-radius: var(--radius-lg);
+    box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.035);
+  }
+
+  /* Weightless hairline sub-plate for flat breathing-room layout without box-in-box nesting */
+  .tb-plate-hairline {
+    background-color: rgba(10, 13, 22, 0.55);
+    border: 1px solid var(--tb-border);
+    border-radius: var(--radius-md);
+  }
+
+  /* Strict semantic glow reserved strictly for stressed states, active cursors, or focused drawers */
+  .tb-glow-stress {
+    border-color: rgba(251, 113, 133, 0.36);
+    box-shadow:
+      0 0 0 1px rgba(251, 113, 133, 0.14),
+      0 0 24px -6px var(--color-glow-neg);
+  }
+
+  .tb-glow-stress[data-tone='warn'] {
+    border-color: rgba(251, 191, 36, 0.36);
+    box-shadow:
+      0 0 0 1px rgba(251, 191, 36, 0.14),
+      0 0 24px -6px var(--color-glow-warn);
+  }
+
+  .tb-glow-stress[data-tone='info'] {
+    border-color: rgba(56, 189, 248, 0.36);
+    box-shadow:
+      0 0 0 1px rgba(56, 189, 248, 0.14),
+      0 0 24px -6px var(--color-glow-info);
+  }
+
+  .tb-glow-stress[data-tone='violet'] {
+    border-color: rgba(154, 107, 255, 0.42);
+    box-shadow:
+      0 0 0 1px rgba(154, 107, 255, 0.16),
+      0 0 26px -6px var(--color-glow-violet);
+  }
+
+  /* Floating pill for offscreen outlier beacons and active scrub cursor callouts */
+  .tb-offscreen-pill {
+    background-color: rgba(18, 23, 38, 0.92);
+    backdrop-filter: blur(8px);
+    -webkit-backdrop-filter: blur(8px);
+    border: 1px solid var(--tb-border-strong);
+    border-radius: 9999px;
+    box-shadow:
+      0 6px 20px rgba(0, 0, 0, 0.48),
+      inset 0 1px 0 rgba(255, 255, 255, 0.06);
   }
 
   .tb-pulse-redline {

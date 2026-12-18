@@ -100,4 +100,49 @@ describe('v6.1 War-Room CSS token & Tailwind compilation invariants', () => {
     expect(compiledBodyBlocks.some((b) => /font-size\s*:\s*(?:var\(--text-body\)|0\.875rem)/.test(b))).toBe(true)
     expect(output).toMatch(/--text-xs\s*:\s*0\.75rem/)
   })
+
+  test('v8.0 deep cosmic Obsidian telemetry tokens, --text-hero, --tb-violet, and plate/stress utilities compile cleanly', async () => {
+    const css = readFileSync(INDEX_CSS_PATH, 'utf8')
+    expect(css).toContain('--tb-canvas: #03050F')
+    expect(css).toContain('--tb-surface: #0A0D16')
+    expect(css).toContain('--tb-elevated: #121726')
+    expect(css).toContain('--tb-hover: #1A2135')
+    expect(css).toContain('--tb-border: rgba(255, 255, 255, 0.068)')
+    expect(css).toContain('--tb-border-strong: rgba(255, 255, 255, 0.13)')
+    expect(css).toContain('--tb-violet: #9A6BFF')
+    expect(css).toMatch(/--text-hero\s*:\s*2\.25rem/)
+    expect(css).toMatch(/--text-hero--letter-spacing\s*:\s*-0\.025em/)
+    expect(css).toContain('.tb-plate')
+    expect(css).toContain('.tb-plate-hairline')
+    expect(css).toContain('.tb-glow-stress')
+    expect(css).toContain('.tb-offscreen-pill')
+
+    const compiled = await compile(css, {
+      loadStylesheet: async (id) => {
+        if (id === 'tailwindcss') {
+          return {
+            path: TAILWIND_CSS_PATH,
+            base: dirname(TAILWIND_CSS_PATH),
+            content: readFileSync(TAILWIND_CSS_PATH, 'utf8'),
+          }
+        }
+        throw new Error(`Unexpected stylesheet import: ${id}`)
+      },
+    })
+    const output = compiled.build([
+      'text-hero',
+      'text-accent-violet',
+      'tb-plate',
+      'tb-plate-hairline',
+      'tb-glow-stress',
+      'tb-offscreen-pill',
+    ])
+    expect(output).toMatch(/\.text-hero\s*\{[^}]*font-size:\s*(?:var\(--text-hero\)|2\.25rem)/)
+    expect(output).toMatch(/\.text-hero\s*\{[^}]*letter-spacing:\s*(?:var\(--tw-tracking,\s*-0\.025em\)|var\(--text-hero--letter-spacing\)|-0\.025em)/)
+    expect(output).toMatch(/\.text-accent-violet\s*\{\s*color:\s*var\(--tb-violet\)/)
+    expect(output).toContain('.tb-plate')
+    expect(output).toContain('.tb-plate-hairline')
+    expect(output).toContain('.tb-glow-stress')
+    expect(output).toContain('.tb-offscreen-pill')
+  })
 })
