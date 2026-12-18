@@ -4761,6 +4761,8 @@ export interface components {
             plumbing: components["schemas"]["PlumbingSummaryModel"];
             /** Event Prompts */
             event_prompts?: components["schemas"]["EventPrompt"][];
+            /** Macro Catalysts */
+            macro_catalysts?: components["schemas"]["NewsBriefItem"][];
             /** Groups */
             groups: components["schemas"]["Group"][];
             /** Sectors */
@@ -5591,6 +5593,8 @@ export interface components {
             generation: number;
             /** Dedup Hashes */
             dedup_hashes: string[];
+            /** Provenances */
+            provenances?: ("fact" | "attribution_hypothesis" | "mixed")[];
         };
         /** NewsBriefInput */
         NewsBriefInput: {
@@ -5634,6 +5638,8 @@ export interface components {
              * @default 90
              */
             ttl_days: number;
+            /** Provenance */
+            provenance?: ("fact" | "attribution_hypothesis" | "mixed") | null;
         };
         /** NewsBriefItem */
         NewsBriefItem: {
@@ -5675,6 +5681,12 @@ export interface components {
             ingested_at: string;
             /** Expires At */
             expires_at: string;
+            /**
+             * Provenance
+             * @default fact
+             * @enum {string}
+             */
+            provenance: "fact" | "attribution_hypothesis" | "mixed";
         };
         /** NewsBriefListResponse */
         NewsBriefListResponse: {
@@ -5751,6 +5763,18 @@ export interface components {
             /** Explainer Zh */
             explainer_zh: string;
         };
+        /** OctantSingleAxisBreachModel */
+        OctantSingleAxisBreachModel: {
+            /**
+             * Key
+             * @enum {string}
+             */
+            key: "trend_spx" | "breadth_ma50" | "vix_level" | "vix_term" | "hy_oas" | "sofr_iorb" | "real10y_chg63d" | "usdjpy_carry";
+            /** Label Zh */
+            label_zh: string;
+            /** Stress Score */
+            stress_score: number;
+        };
         /** OctantTelemetryModel */
         OctantTelemetryModel: {
             /** Axes */
@@ -5770,6 +5794,13 @@ export interface components {
             most_improved_axis?: ("trend_spx" | "breadth_ma50" | "vix_level" | "vix_term" | "hy_oas" | "sofr_iorb" | "real10y_chg63d" | "usdjpy_carry") | null;
             /** Available Axes */
             available_axes: number;
+            /** Single Axis Breaches */
+            single_axis_breaches?: components["schemas"]["OctantSingleAxisBreachModel"][];
+            /**
+             * Has Single Axis Breach
+             * @default false
+             */
+            has_single_axis_breach: boolean;
         };
         /** PcaVerdictModel */
         PcaVerdictModel: {
@@ -6839,6 +6870,18 @@ export interface components {
             /** Closes */
             closes?: number[];
         };
+        /** RadarFeedFreshnessModel */
+        RadarFeedFreshnessModel: {
+            /** Watchlist Updated At */
+            watchlist_updated_at?: string | null;
+            /** News Latest At */
+            news_latest_at?: string | null;
+            /**
+             * News Count 72H
+             * @default 0
+             */
+            news_count_72h: number;
+        };
         /** RadarHistoricalAnalog */
         RadarHistoricalAnalog: {
             /** Start Date */
@@ -7021,6 +7064,7 @@ export interface components {
             /** Pending Dossier Reviews */
             pending_dossier_reviews?: components["schemas"]["QuickFactPendingDossierReviewModel"][];
             backlog_counts: components["schemas"]["RadarBacklogCountsModel"];
+            feed_freshness?: components["schemas"]["RadarFeedFreshnessModel"];
             events_radar: components["schemas"]["EnrichedEventsRadarResponse"];
         };
         /**

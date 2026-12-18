@@ -15698,6 +15698,13 @@
             "type": "array",
             "title": "Event Prompts"
           },
+          "macro_catalysts": {
+            "items": {
+              "$ref": "#/components/schemas/NewsBriefItem"
+            },
+            "type": "array",
+            "title": "Macro Catalysts"
+          },
           "groups": {
             "items": {
               "$ref": "#/components/schemas/Group"
@@ -18356,6 +18363,18 @@
             },
             "type": "array",
             "title": "Dedup Hashes"
+          },
+          "provenances": {
+            "items": {
+              "type": "string",
+              "enum": [
+                "fact",
+                "attribution_hypothesis",
+                "mixed"
+              ]
+            },
+            "type": "array",
+            "title": "Provenances"
           }
         },
         "type": "object",
@@ -18487,6 +18506,22 @@
             "minimum": 1.0,
             "title": "Ttl Days",
             "default": 90
+          },
+          "provenance": {
+            "anyOf": [
+              {
+                "type": "string",
+                "enum": [
+                  "fact",
+                  "attribution_hypothesis",
+                  "mixed"
+                ]
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Provenance"
           }
         },
         "additionalProperties": false,
@@ -18613,6 +18648,16 @@
           "expires_at": {
             "type": "string",
             "title": "Expires At"
+          },
+          "provenance": {
+            "type": "string",
+            "enum": [
+              "fact",
+              "attribution_hypothesis",
+              "mixed"
+            ],
+            "title": "Provenance",
+            "default": "fact"
           }
         },
         "type": "object",
@@ -18853,6 +18898,39 @@
         ],
         "title": "OctantAxisModel"
       },
+      "OctantSingleAxisBreachModel": {
+        "properties": {
+          "key": {
+            "type": "string",
+            "enum": [
+              "trend_spx",
+              "breadth_ma50",
+              "vix_level",
+              "vix_term",
+              "hy_oas",
+              "sofr_iorb",
+              "real10y_chg63d",
+              "usdjpy_carry"
+            ],
+            "title": "Key"
+          },
+          "label_zh": {
+            "type": "string",
+            "title": "Label Zh"
+          },
+          "stress_score": {
+            "type": "number",
+            "title": "Stress Score"
+          }
+        },
+        "type": "object",
+        "required": [
+          "key",
+          "label_zh",
+          "stress_score"
+        ],
+        "title": "OctantSingleAxisBreachModel"
+      },
       "OctantTelemetryModel": {
         "properties": {
           "axes": {
@@ -18932,6 +19010,18 @@
           "available_axes": {
             "type": "integer",
             "title": "Available Axes"
+          },
+          "single_axis_breaches": {
+            "items": {
+              "$ref": "#/components/schemas/OctantSingleAxisBreachModel"
+            },
+            "type": "array",
+            "title": "Single Axis Breaches"
+          },
+          "has_single_axis_breach": {
+            "type": "boolean",
+            "title": "Has Single Axis Breach",
+            "default": false
           }
         },
         "type": "object",
@@ -22586,6 +22676,39 @@
         "type": "object",
         "title": "RadarEventPriceSeriesModel"
       },
+      "RadarFeedFreshnessModel": {
+        "properties": {
+          "watchlist_updated_at": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Watchlist Updated At"
+          },
+          "news_latest_at": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "News Latest At"
+          },
+          "news_count_72h": {
+            "type": "integer",
+            "title": "News Count 72H",
+            "default": 0
+          }
+        },
+        "type": "object",
+        "title": "RadarFeedFreshnessModel"
+      },
       "RadarHistoricalAnalog": {
         "properties": {
           "start_date": {
@@ -23221,6 +23344,9 @@
           },
           "backlog_counts": {
             "$ref": "#/components/schemas/RadarBacklogCountsModel"
+          },
+          "feed_freshness": {
+            "$ref": "#/components/schemas/RadarFeedFreshnessModel"
           },
           "events_radar": {
             "$ref": "#/components/schemas/EnrichedEventsRadarResponse"
