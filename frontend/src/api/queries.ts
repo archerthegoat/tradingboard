@@ -119,6 +119,9 @@ export type QuickFactCheckupChipModel = S<'QuickFactCheckupChipModel'>
 export type QuickFactValuationBandModel = S<'QuickFactValuationBandModel'>
 export type QuickFactReverseDcfModel = S<'QuickFactReverseDcfModel'>
 export type QuickFactPeerModel = S<'QuickFactPeerModel'>
+export type QuickFactActiveDossierSummaryModel = S<'QuickFactActiveDossierSummaryModel'>
+export type QuickFactPendingDossierReviewModel = S<'QuickFactPendingDossierReviewModel'>
+export type QuickFactSectorPlaybookSummaryModel = S<'QuickFactSectorPlaybookSummaryModel'>
 export type QuickFactResponse = S<'QuickFactResponse'>
 
 export type BreadthScreen = S<'BreadthScreen'>
@@ -179,8 +182,11 @@ export type LiveTriggerEvalModel = S<'LiveTriggerEvalModel'>
 export type LivePeerRowModel = S<'LivePeerRowModel'>
 export type LiveFreshnessModel = S<'LiveFreshnessModel'>
 
-export type EventsListResponse = S<'EventsListResponse'>
-export type EventRecordModel = S<'EventRecordModel'>
+export type EventsListResponse = S<'EnrichedEventsListResponse'>
+export type EventRecordModel = S<'EnrichedEventRecordModel'>
+export type EventLineageRefModel = S<'EventLineageRefModel'>
+export type EventConditionSeriesModel = S<'EventConditionSeriesModel'>
+export type EpisodeForwardPathModel = S<'EpisodeForwardPathModel'>
 export type EventOosSnapshotModel = S<'EventOosSnapshotModel'>
 export type LegacyTrialSummaryModel = S<'LegacyTrialSummaryModel'>
 export type CatalogItem = S<'CatalogItem'>
@@ -189,11 +195,11 @@ export type GateConfigModel = S<'GateConfigModel'>
 export type EventTrialModel = S<'EventTrialModel'>
 export type EventTrialFamilySummary = S<'EventTrialFamilySummary'>
 export type EventTrialsListResponse = S<'EventTrialsListResponse'>
-export type EventTimelineResponse = S<'EventTimelineResponse'>
+export type EventTimelineResponse = S<'EnrichedEventTimelineResponse'>
 export type EventTimelinePoint = S<'EventTimelinePoint'>
 export type EventEpisodeRecord = S<'EventEpisodeRecord'>
-export type EventsRadarResponse = S<'EventsRadarResponse'>
-export type PublishedRadarEventItem = S<'PublishedRadarEventItem'>
+export type EventsRadarResponse = S<'EnrichedEventsRadarResponse'>
+export type PublishedRadarEventItem = S<'EnrichedPublishedRadarEventItem'>
 export type WatchPoolRadarItem = S<'WatchPoolRadarItem'>
 export type RadarHorizonImpact = S<'RadarHorizonImpact'>
 export type RadarHistoricalAnalog = S<'RadarHistoricalAnalog'>
@@ -365,6 +371,47 @@ export type WatchlistTriggersQueryParams = {
   symbol?: string
   activeOnly?: boolean
   active_only?: boolean
+}
+
+// ---------------------------------------------------------------------------
+// v8.0 OpenAPI Schema Types (Timeline, Pending Dossiers, Playbooks, Preset, MC Preview)
+// ---------------------------------------------------------------------------
+
+export type NarrativeTimelineModel = S<'NarrativeTimelineModel'>
+export type MarketTimelineResponse = NarrativeTimelineModel
+export type MarketTimelineRange = NarrativeTimelineModel['range']
+export type NarrativeTimelinePointModel = S<'NarrativeTimelinePointModel'>
+export type NarrativeMilestonePinModel = S<'NarrativeMilestonePinModel'>
+
+export type PendingDossierItem = S<'PendingDossierItem'>
+export type PendingDossierTargetDeltaModel = S<'PendingDossierTargetDeltaModel'>
+export type PendingDossierListResponse = S<'PendingDossierListResponse'>
+
+export type SectorPlaybookItem = S<'SectorPlaybookItem'>
+export type SectorPlaybookStatus = SectorPlaybookItem['status']
+export type SectorPlaybookListResponse = S<'SectorPlaybookListResponse'>
+export type SectorPlaybooksQueryParams = {
+  status?: SectorPlaybookStatus | null
+  includeArchived?: boolean
+  include_archived?: boolean
+}
+
+export type PinnedCombinerPresetModel = S<'PinnedCombinerPresetModel'>
+export type PinnedCombinerPresetResponse = S<'PinnedCombinerPresetResponse'>
+
+export type MonteCarloPreviewResponse = S<'MonteCarloPreviewResponse'>
+export type MonteCarloPreviewMethod = MonteCarloPreviewResponse['method']
+export type MonteCarloPreviewQueryParams = {
+  strategyId?: number
+  strategy_id?: number
+  method?: MonteCarloPreviewMethod
+  horizonSessions?: number
+  horizon_sessions?: number
+  nPaths?: number
+  n_paths?: number
+  volScale?: number
+  vol_scale?: number
+  seed?: number
 }
 
 // ---------------------------------------------------------------------------
@@ -554,7 +601,6 @@ export const eventTimelineQuery = (eventId: number) =>
     staleTime: Infinity,
     gcTime: PARAMETERIZED_GC_TIME_MS,
     retry: false,
-    placeholderData: keepPreviousData,
     queryFn: async ({ signal }): Promise<EventTimelineResponse> =>
       unwrap(await api.GET('/api/events/{event_id}/timeline', { params: { path: { event_id: eventId } }, signal }), '事件历史触发时间轴读取失败'),
   })
@@ -841,6 +887,122 @@ export const watchlistTriggersQuery = (params: WatchlistTriggersQueryParams = {}
         }),
         '观察池触发器读取失败',
       ),
+  })
+}
+
+export const marketTimelineQuery = (range: MarketTimelineRange = '5Y') =>
+  queryOptions({
+    queryKey: ['market-timeline', range],
+    staleTime: Infinity,
+    gcTime: PARAMETERIZED_GC_TIME_MS,
+    retry: false,
+    queryFn: async ({ signal }): Promise<MarketTimelineResponse | null> =>
+      unwrapOptional(
+        await api.GET('/api/screens/market-timeline', {
+          params: { query: { range } },
+          signal,
+        }),
+        '宏观周期叙事时间轴读取失败',
+      ),
+  })
+
+export const pendingDossiersQuery = (asOf?: string | null) => {
+  const cleanedAsOf = asOf?.trim() || ''
+  return queryOptions({
+    queryKey: cleanedAsOf ? ['dossiers-pending', cleanedAsOf] : ['dossiers-pending'],
+    staleTime: Infinity,
+    gcTime: PARAMETERIZED_GC_TIME_MS,
+    retry: false,
+    queryFn: async ({ signal }): Promise<PendingDossierListResponse | null> =>
+      unwrapOptional(
+        await api.GET('/api/valuation/dossiers/pending', {
+          params: cleanedAsOf ? { query: { as_of: cleanedAsOf } } : undefined,
+          signal,
+        }),
+        '待审增量重估档案列表读取失败',
+      ),
+  })
+}
+
+export const sectorPlaybooksQuery = (params: SectorPlaybooksQueryParams = {}) => {
+  const status = params.status ?? null
+  const includeArchived = params.includeArchived ?? params.include_archived ?? false
+  return queryOptions({
+    queryKey: ['sector-playbooks', status ?? 'all', includeArchived ? 'with-archived' : 'active-only'],
+    staleTime: Infinity,
+    gcTime: PARAMETERIZED_GC_TIME_MS,
+    retry: false,
+    queryFn: async ({ signal }): Promise<SectorPlaybookListResponse | null> =>
+      unwrapOptional(
+        await api.GET('/api/research/playbooks', {
+          params: {
+            query: {
+              ...(status ? { status } : {}),
+              ...(includeArchived ? { include_archived: true } : {}),
+            },
+          },
+          signal,
+        }),
+        '买方行业研究手册列表读取失败',
+      ),
+  })
+}
+
+export const combinerPresetQuery = (presetKey = 'radar_default') => {
+  const cleanedKey = presetKey.trim() || 'radar_default'
+  return queryOptions({
+    queryKey: ['pinned-portfolio-preset', cleanedKey],
+    staleTime: Infinity,
+    gcTime: PARAMETERIZED_GC_TIME_MS,
+    retry: false,
+    queryFn: async ({ signal }): Promise<PinnedCombinerPresetResponse | null> =>
+      unwrapOptional(
+        await api.GET('/api/strategies/combine/preset', {
+          params: { query: { preset_key: cleanedKey } },
+          signal,
+        }),
+        '钉选多策略组合配方读取失败',
+      ),
+  })
+}
+
+export const monteCarloPreviewQuery = (params: MonteCarloPreviewQueryParams) => {
+  const rawStrategyId = params.strategyId ?? params.strategy_id ?? 0
+  const strategyId = Number.isInteger(rawStrategyId) && rawStrategyId > 0 ? rawStrategyId : 0
+  const method: MonteCarloPreviewMethod = params.method ?? 'block_bootstrap'
+  const rawHorizon = params.horizonSessions ?? params.horizon_sessions
+  const horizonSessions =
+    rawHorizon != null && Number.isFinite(rawHorizon) ? Math.max(21, Math.min(2520, Math.round(rawHorizon))) : 252
+  const rawPaths = params.nPaths ?? params.n_paths
+  const nPaths = rawPaths != null && Number.isFinite(rawPaths) ? Math.max(100, Math.min(5000, Math.round(rawPaths))) : 1000
+  const rawVolScale = params.volScale ?? params.vol_scale
+  const volScale = rawVolScale != null && Number.isFinite(rawVolScale) ? Math.max(0.25, Math.min(3.0, rawVolScale)) : 1.0
+  const seed = params.seed != null && Number.isInteger(params.seed) ? params.seed : 42
+
+  return queryOptions({
+    queryKey: ['monte-carlo-preview', strategyId, method, horizonSessions, nPaths, volScale, seed],
+    staleTime: Infinity,
+    gcTime: PARAMETERIZED_GC_TIME_MS,
+    retry: false,
+    queryFn: async ({ signal }): Promise<MonteCarloPreviewResponse | null> =>
+      strategyId > 0
+        ? unwrapOptional(
+            await api.GET('/api/math/monte-carlo/preview', {
+              params: {
+                query: {
+                  strategy_id: strategyId,
+                  method,
+                  horizon_sessions: horizonSessions,
+                  n_paths: nPaths,
+                  vol_scale: volScale,
+                  seed,
+                },
+              },
+              signal,
+            }),
+            '蒙特卡洛实时预览计算失败',
+          )
+        : null,
   })
 }
 

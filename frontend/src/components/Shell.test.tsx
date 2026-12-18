@@ -5,19 +5,24 @@ import { MemoryRouter, useLocation } from 'react-router'
 import { afterEach, beforeEach, expect, test, vi } from 'vitest'
 import {
   PARAMETERIZED_GC_TIME_MS,
+  combinerPresetQuery,
   crossAssetProfileQuery,
   dossierQuery,
   eventCoOccurrenceQuery,
   eventTimelineQuery,
   macroChartsQuery,
   macroVolDrilldownQuery,
+  marketTimelineQuery,
   type MomentumScreen,
+  monteCarloPreviewQuery,
   newsBriefsQuery,
+  pendingDossiersQuery,
   quickFactQuery,
   radarScreenQuery,
   researchInboxQuery,
   searchIndexQuery,
   type SectorDetail,
+  sectorPlaybooksQuery,
   type SectorsScreen,
   sectorQuery,
   simulationsQuery,
@@ -29,6 +34,7 @@ import {
   valuationHistoryQuery,
   watchlistTriggersQuery,
 } from '@/api/queries'
+import { resetSidecarBaseCache } from '@/api/sidecar'
 import App from '@/App'
 import {
   attachQueryPersistence,
@@ -86,6 +92,7 @@ const sectorsPayload: SectorsScreen = {
           as_of: '2026-11-06',
           gap: null,
           weighting_mode: 'etf',
+          flow_regime: 'sustained_inflow',
         },
       ],
     },
@@ -279,6 +286,7 @@ const detailPayload: SectorDetail = {
 const json = (body: unknown) => new Response(JSON.stringify(body), { headers: { 'content-type': 'application/json' } })
 
 beforeEach(() => {
+  resetSidecarBaseCache()
   window.localStorage.clear()
   vi.stubGlobal(
     'fetch',
@@ -288,6 +296,24 @@ beforeEach(() => {
       if (url.pathname === '/api/screens/sector') return json(detailPayload)
       if (url.pathname === '/api/screens/momentum') return json(momentumPayload)
       if (url.pathname === '/api/screens/valuation') return json(valuationPayload)
+      if (url.pathname === '/api/screens/quick-fact/NVDA') {
+        return json({
+          symbol: 'NVDA',
+          name: 'NVIDIA Corp.',
+          kind: 'stock',
+          as_of: '2026-11-06',
+          price: 140.0,
+          ret_1d_pct: 1.5,
+          ret_1m_pct: 12.0,
+          ret_3m_pct: 25.0,
+          sector_etf: 'XLK',
+          technicals: { ema20: 135.0, ma50: 128.0, ma200: 112.0, ma200_pct: 25.0, atr14_pct: 3.8, dd_52w_pct: -3.4, vs_ema20_pct: 3.7 },
+          checkup_chips: [],
+          auto_peers: [],
+          active_triggers: [],
+          recent_briefs: [],
+        })
+      }
       if (url.pathname === '/api/events') return json({ events_version: 'v2.1', catalog: [], events: [] })
       if (url.pathname === '/api/events/trials') {
         return json({
@@ -365,6 +391,7 @@ beforeEach(() => {
 })
 
 afterEach(() => {
+  resetSidecarBaseCache()
   vi.unstubAllGlobals()
   window.localStorage.clear()
 })
@@ -402,62 +429,63 @@ test('A7: ⌘K navigates to sectors and valuation directly and Esc closes only t
     expect(screen.getByTestId('location')).toHaveTextContent('/market?tab=breadth_sectors&group=themes&symbol=SMH')
   })
 
-  // Re-open palette, search 'nvda' + Enter -> jumps straight to /valuation?symbols=NVDA&symbol=NVDA
+  // Re-open palette, search 'nvda' + Enter -> opens Global Ticker Inspector Drawer directly (NEVER navigates to retired /valuation!)
   await userEvent.keyboard('{Control>}k{/Control}')
   const searchInput = await screen.findByLabelText('命令搜索')
   await userEvent.type(searchInput, 'nvda')
   expect(await screen.findByText('动量 #1')).toBeInTheDocument()
   await userEvent.keyboard('{Enter}')
+  const nvdaDrawer = await screen.findByRole('complementary', { name: '标的速览 NVDA' })
   await waitFor(() => {
     expect(screen.queryByRole('dialog', { name: '命令面板' })).toBeNull()
-    expect(screen.getByTestId('location')).toHaveTextContent('/valuation?symbols=NVDA&symbol=NVDA')
+    expect(nvdaDrawer).toHaveTextContent('NVIDIA Corp.')
+    expect(screen.getByTestId('location')).toHaveTextContent('/market?tab=breadth_sectors&group=themes&symbol=SMH')
   })
 })
 
-test('v4 4-workbench read-only pill nav exposes 1-4 hotkeys, READ-ONLY badge, redirects legacy routes cleanly, and opens ShortcutSheet', async () => {
+test('v8 3-tab Obsidian nav exposes 1-3 hotkeys, removes READ-ONLY & /valuation, shows AI Copilot trigger, and opens ShortcutSheet', async () => {
   renderShell('/sectors?group=themes&symbol=SMH')
   await screen.findByRole('region', { name: '强弱排名' })
   // Legacy /sectors deep-link redirects to canonical /market?tab=sectors preserving group & symbol.
   expect(screen.getByTestId('location')).toHaveTextContent('/market?tab=sectors&group=themes&symbol=SMH')
   expect(await screen.findByRole('button', { name: '数据新鲜度账本' })).toHaveTextContent('收盘 11-06')
-  expect(screen.getByText('READ-ONLY')).toBeInTheDocument()
+  expect(screen.queryByText('READ-ONLY')).toBeNull()
 
-  // Top nav renders strictly 4 read-only workbenches with zero visible leading digits, preserving aria-keyshortcuts & title.
+  // Top nav renders strictly 3 Obsidian workbenches with zero visible leading digits, preserving aria-keyshortcuts & title.
   const nav = screen.getByRole('navigation', { name: '主导航' })
   const navLinks = within(nav).getAllByRole('link')
-  expect(navLinks).toHaveLength(4)
-  expect(navLinks.map((l) => l.textContent)).toEqual(['市场', '估值事实', '实战雷达', '量化验证'])
+  expect(navLinks).toHaveLength(3)
+  expect(navLinks.map((l) => l.textContent)).toEqual(['市场', '实战雷达', '量化验证'])
   for (const link of navLinks) {
     expect(link.textContent ?? '').not.toMatch(/^[1-7]\b/)
   }
+  expect(within(nav).queryByRole('link', { name: '估值事实' })).toBeNull()
   expect(within(nav).queryByRole('link', { name: '选股器' })).toBeNull()
-  const valuationLink = within(nav).getByRole('link', { name: '估值事实' })
-  expect(valuationLink).toHaveAttribute('aria-keyshortcuts', '2')
-  expect(valuationLink).toHaveAttribute('title', '估值事实 · 2')
   const radarLink = within(nav).getByRole('link', { name: '实战雷达' })
-  expect(radarLink).toHaveAttribute('aria-keyshortcuts', '3')
-  expect(radarLink).toHaveAttribute('title', '实战雷达 · 3')
+  expect(radarLink).toHaveAttribute('aria-keyshortcuts', '2')
+  expect(radarLink).toHaveAttribute('title', '实战雷达 · 2')
   const quantLink = within(nav).getByRole('link', { name: '量化验证' })
-  expect(quantLink).toHaveAttribute('aria-keyshortcuts', '4')
-  expect(quantLink).toHaveAttribute('title', '量化验证 · 4')
+  expect(quantLink).toHaveAttribute('aria-keyshortcuts', '3')
+  expect(quantLink).toHaveAttribute('title', '量化验证 · 3')
 
-  // Press '2' -> switches to /valuation
+  // Glowing AI Copilot trigger button replaces old AI 研判 & READ-ONLY chrome.
+  const copilotBtn = screen.getByRole('button', { name: '打开 AI Copilot' })
+  expect(copilotBtn).toHaveTextContent('AI Copilot')
+  expect(within(copilotBtn).getByTestId('sidecar-health-dot')).toBeInTheDocument()
+
+  // Press '2' -> switches to /radar
   await userEvent.keyboard('2')
-  await waitFor(() => expect(screen.getByTestId('location')).toHaveTextContent('/valuation'))
-
-  // Press '3' -> switches to /radar
-  await userEvent.keyboard('3')
   await waitFor(() => expect(screen.getByTestId('location')).toHaveTextContent('/radar'))
 
-  // Press '4' -> switches to /quant
-  await userEvent.keyboard('4')
+  // Press '3' -> switches to /quant
+  await userEvent.keyboard('3')
   await waitFor(() => expect(screen.getByTestId('location')).toHaveTextContent('/quant'))
 
   // Press '1' -> switches back to /market
   await userEvent.keyboard('1')
   await waitFor(() => expect(screen.getByTestId('location')).toHaveTextContent('/market'))
 
-  // Focus inside command palette search input and type '波动' -> must NOT navigate away, surfaces Market sub-view!
+  // Focus inside command palette search input and type '波动' -> must NOT navigate away, surfaces Market sub-view & zero /valuation entry!
   await userEvent.keyboard('{Control>}k{/Control}')
   const input = await screen.findByLabelText('命令搜索')
   await userEvent.type(input, '波动')
@@ -465,14 +493,15 @@ test('v4 4-workbench read-only pill nav exposes 1-4 hotkeys, READ-ONLY badge, re
   expect(screen.getByTestId('location')).toHaveTextContent('/market')
   const list = within(screen.getByRole('dialog', { name: '命令面板' })).getByRole('listbox')
   expect(list).toHaveTextContent('市场 · 波动与跨资产')
+  expect(list).not.toHaveTextContent('估值事实')
   expect(list).not.toHaveTextContent('选股器')
 
-  // Close palette with Esc, then verify `?` key & header `?` button toggle ShortcutSheet with 1-4 workbench mappings.
+  // Close palette with Esc, then verify `?` key & header `?` button toggle ShortcutSheet with 1-3 workbench mappings.
   await userEvent.keyboard('{Escape}')
   await userEvent.keyboard('?')
   const shortcutDialog = await screen.findByRole('dialog', { name: '键盘快捷键' })
   expect(shortcutDialog).toBeInTheDocument()
-  expect(shortcutDialog).toHaveTextContent('1 市场 · 2 估值事实 · 3 实战雷达 · 4 量化验证')
+  expect(shortcutDialog).toHaveTextContent('1 市场 · 2 实战雷达 · 3 量化验证')
   await userEvent.keyboard('?')
   expect(screen.queryByRole('dialog', { name: '键盘快捷键' })).toBeNull()
 
@@ -489,6 +518,7 @@ test('legacy routes (/volatility#plumbing, /events*) redirect preserving query/h
     ['/volatility#plumbing', /^\/market\?tab=volatility$/],
     ['/momentum?sector=XLI', /^\/market$/],
     ['/screener?preset=garp&sector=XLK', /^\/market$/],
+    ['/valuation', /^\/radar$/],
     ['/events', /^\/radar$/],
     ['/events?view=radar', /^\/radar$/],
     ['/events?view=strategies&skey=foo&sv=2&stab=signal', /^\/quant\?tab=strategies&skey=foo&sv=2&stab=signal$/],
@@ -997,7 +1027,10 @@ test('Cache hygiene + B4 + B8: no boot prefetch storm, generation sync invalidat
   ])
   expect([macroCalls, volDrillCalls, coOccCalls, quickFactCalls]).toEqual([1, 1, 1, 1])
 
-  // Verify parameterized queries all cap gcTime <= 15 min (never Infinity)
+  // Verify eventTimelineQuery removes placeholderData (eliminates 5-8s silent Event #17 freeze)
+  expect(eventTimelineQuery(17).placeholderData).toBeUndefined()
+
+  // Verify parameterized queries (incl. all 5 v8 queries) all cap gcTime <= 15 min (never Infinity)
   const cappedQueries = [
     sectorQuery('XLK', 'day'),
     valuationHistoryQuery('NVDA'),
@@ -1012,6 +1045,11 @@ test('Cache hygiene + B4 + B8: no boot prefetch storm, generation sync invalidat
     macroVolDrilldownQuery('SPY', 252),
     eventCoOccurrenceQuery(17),
     quickFactQuery('NVDA'),
+    marketTimelineQuery('5Y'),
+    pendingDossiersQuery(),
+    sectorPlaybooksQuery(),
+    combinerPresetQuery(),
+    monteCarloPreviewQuery({ strategyId: 7 }),
   ]
   for (const qOpt of cappedQueries) {
     expect(qOpt.gcTime).toBeLessThanOrEqual(PARAMETERIZED_GC_TIME_MS)
@@ -1153,8 +1191,9 @@ function createMockIndexedDB(): { idb: IDBFactory; stores: Map<string, Map<strin
   return { idb, stores }
 }
 
-test('v7.0: hovering 实战雷达 prefetches radarScreenQuery (not legacy events-radar), idle bootstrap warms all 10 core queries, and ⌘I opens AI drawer', async () => {
+test('v8.0: hovering 实战雷达 prefetches radarScreenQuery, lean idle bootstrap warms 7 core queries (zero /valuation), ⌘I opens AI Copilot with live Sidecar health dot', async () => {
   const fetchedUrls: string[] = []
+  let sidecarOnline = false
   vi.stubGlobal(
     'fetch',
     vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
@@ -1164,14 +1203,23 @@ test('v7.0: hovering 实战雷达 prefetches radarScreenQuery (not legacy events
       if (url.pathname === '/api/screens/sectors') return json(sectorsPayload)
       if (url.pathname === '/api/screens/radar') return json({ schema_version: 'tb.radar/1', as_of: '2026-11-06' })
       if (url.pathname === '/api/screens/market') return json({ as_of: '2026-11-06', cards: [], pillars: null, positioning: { note: '', rows: [] } })
-      if (url.pathname === '/api/screens/macro-charts') return json({ range: 'MAX', as_of: '2026-11-06' })
       if (url.pathname === '/api/screens/volatility') return json({ as_of: '2026-11-06', etf_flow_proxy: null })
       if (url.pathname === '/api/screens/breadth') return json({ as_of: '2026-11-06', internal: { coverage: { gate_passed: true }, above_ma50_pct: 62 } })
-      if (url.pathname === '/api/screens/valuation') return json(valuationPayload)
-      if (url.pathname === '/api/screens/search-index') return json({ schema_version: 'tb.search_index/1', stocks: [], etfs: [], strategies: [], events: [] })
       if (url.pathname === '/api/strategies') return json({ items: [] })
       if (url.pathname === '/api/events') return json({ catalog: [], events: [] })
-      if (url.pathname === '/ai/health') return new Response('Offline', { status: 502 })
+      if (url.pathname === '/ai/health') {
+        if (!sidecarOnline) return new Response('Offline', { status: 502 })
+        return json({
+          status: 'ok',
+          tb_reachable: true,
+          deepseek_configured: true,
+          holdings_overlay_active: false,
+          cached_morning_brief_gen: null,
+          fast_model: 'deepseek-chat',
+          deep_model: 'deepseek-reasoner',
+          tools_enabled: true,
+        })
+      }
       if (url.pathname === '/api/status') {
         return json({
           generation: 42,
@@ -1194,18 +1242,21 @@ test('v7.0: hovering 实战雷达 prefetches radarScreenQuery (not legacy events
   await waitFor(() => expect(fetchedUrls).toContain('/api/screens/radar'))
   expect(fetchedUrls).not.toContain('/api/events/radar')
 
-  // Header AI 研判 button & Ctrl+I open AI drawer cleanly; Esc closes it.
+  // Header AI Copilot button & Ctrl+I open AI Copilot drawer cleanly and reflect offline Sidecar dot; Esc closes it.
   await userEvent.keyboard('{Control>}i{/Control}')
-  expect(await screen.findByRole('dialog', { name: 'DeepSeek AI 研判抽屉' })).toBeInTheDocument()
+  expect(await screen.findByRole('dialog', { name: 'DeepSeek AI Copilot 抽屉' })).toBeInTheDocument()
+  await waitFor(() => expect(screen.getByTestId('sidecar-health-dot')).toHaveAttribute('data-status', 'offline'))
   await userEvent.keyboard('{Escape}')
-  expect(screen.queryByRole('dialog', { name: 'DeepSeek AI 研判抽屉' })).toBeNull()
+  expect(screen.queryByRole('dialog', { name: 'DeepSeek AI Copilot 抽屉' })).toBeNull()
 
   // ShortcutSheet includes ⌘I entry.
   await userEvent.keyboard('?')
   expect(await screen.findByRole('dialog', { name: '键盘快捷键' })).toHaveTextContent('⌘I / Ctrl+I')
   await userEvent.keyboard('{Escape}')
 
-  // Idle bootstrap with requestIdleCallback warms all 10 core workbench queries when enabled.
+  // Lean idle bootstrap with requestIdleCallback warms 7 core workbench queries (zero retired /valuation) & updates health dot to online!
+  sidecarOnline = true
+  resetSidecarBaseCache()
   fetchedUrls.length = 0
   let capturedIdleCb: (() => void) | null = null
   vi.stubGlobal('requestIdleCallback', (cb: () => void) => {
@@ -1229,16 +1280,17 @@ test('v7.0: hovering 实战雷达 prefetches radarScreenQuery (not legacy events
 
   await waitFor(() => {
     expect(fetchedUrls).toContain('/api/screens/market')
-    expect(fetchedUrls).toContain('/api/screens/macro-charts?range=MAX')
-    expect(fetchedUrls).toContain('/api/screens/volatility')
-    expect(fetchedUrls).toContain('/api/screens/breadth')
-    expect(fetchedUrls).toContain('/api/screens/sectors')
-    expect(fetchedUrls).toContain('/api/screens/valuation')
     expect(fetchedUrls).toContain('/api/screens/radar')
+    expect(fetchedUrls).toContain('/api/screens/sectors')
+    expect(fetchedUrls).toContain('/api/screens/breadth')
+    expect(fetchedUrls).toContain('/api/screens/volatility')
     expect(fetchedUrls).toContain('/api/strategies?limit=200')
     expect(fetchedUrls).toContain('/api/events')
-    expect(fetchedUrls).toContain('/api/screens/search-index')
+    expect(screen.getAllByTestId('sidecar-health-dot').some((el) => el.getAttribute('data-status') === 'online')).toBe(
+      true,
+    )
   })
+  expect(fetchedUrls).not.toContain('/api/screens/valuation')
   unmount()
 })
 
@@ -1305,6 +1357,39 @@ test('v7.0: quickFactQuery staleTime/placeholderData fix and new read-only GET q
       if (u.pathname === '/api/watchlist/triggers') {
         return json({ items: [] })
       }
+      if (u.pathname === '/api/screens/market-timeline') {
+        return json({ range: '3Y', cadence: 'weekly_plus_milestones', as_of: '2026-11-06', points: [], regime_zones: [], milestone_pins: [] })
+      }
+      if (u.pathname === '/api/valuation/dossiers/pending') {
+        return json({ dossier_version: 'v1.0', as_of: '2026-11-06', count: 0, items: [] })
+      }
+      if (u.pathname === '/api/research/playbooks') {
+        return json({ count: 0, items: [] })
+      }
+      if (u.pathname === '/api/strategies/combine/preset') {
+        return json({ preset_key: 'radar_default', configured: false, preset: null })
+      }
+      if (u.pathname === '/api/math/monte-carlo/preview') {
+        return json({
+          schema_version: 'tb.math.mc_preview/1',
+          strategy_id: 7,
+          strategy_key: 'evt17',
+          strategy_name: 'Event17',
+          method: 'regime_stress',
+          split: 'dev_only',
+          oos_start: '2022-12-01',
+          horizon_sessions: 756,
+          n_paths: 1000,
+          vol_scale: 1.5,
+          seed: 99,
+          mc_seed: '99',
+          n_obs_input: 500,
+          assumptions_note: 'dev only',
+          hist_source: 'empirical',
+          has_sample_paths: true,
+          report: {},
+        })
+      }
       return new Response('{}', { status: 404 })
     }),
   )
@@ -1315,8 +1400,9 @@ test('v7.0: quickFactQuery staleTime/placeholderData fix and new read-only GET q
   expect(qf.gcTime).toBeLessThanOrEqual(PARAMETERIZED_GC_TIME_MS)
 
   const qc = new QueryClient({ defaultOptions: { queries: { retry: false } } })
-  // <2 strategy IDs returns null without hitting network.
+  // <2 strategy IDs or invalid MC strategyId returns null without hitting network.
   expect(await qc.fetchQuery(strategyCombineQuery([1], 'equal_weight', 'monthly'))).toBeNull()
+  expect(await qc.fetchQuery(monteCarloPreviewQuery({ strategyId: 0 }))).toBeNull()
   expect(requests).toHaveLength(0)
 
   const combined = await qc.fetchQuery(strategyCombineQuery([3, 1, 1], 'inverse_vol', 'weekly'))
@@ -1329,6 +1415,18 @@ test('v7.0: quickFactQuery staleTime/placeholderData fix and new read-only GET q
   expect(triggersAll?.items).toEqual([])
   const triggersNvda = await qc.fetchQuery(watchlistTriggersQuery({ symbol: 'nvda', activeOnly: false }))
   expect(triggersNvda?.items).toEqual([])
+  const timeline = await qc.fetchQuery(marketTimelineQuery('3Y'))
+  expect(timeline?.range).toBe('3Y')
+  const pending = await qc.fetchQuery(pendingDossiersQuery())
+  expect(pending?.count).toBe(0)
+  const playbooks = await qc.fetchQuery(sectorPlaybooksQuery({ status: 'active' }))
+  expect(playbooks?.count).toBe(0)
+  const preset = await qc.fetchQuery(combinerPresetQuery())
+  expect(preset?.preset_key).toBe('radar_default')
+  const mc = await qc.fetchQuery(
+    monteCarloPreviewQuery({ strategyId: 7, method: 'regime_stress', horizonSessions: 756, nPaths: 1000, volScale: 1.5, seed: 99 }),
+  )
+  expect(mc?.hist_source).toBe('empirical')
 
   expect(requests).toEqual([
     { method: 'GET', url: '/api/strategies/combine?ids=1%2C3&weighting=inverse_vol&rebalance=weekly' },
@@ -1336,5 +1434,10 @@ test('v7.0: quickFactQuery staleTime/placeholderData fix and new read-only GET q
     { method: 'GET', url: '/api/news/briefs?scope=macro&min_importance=2&hours=72' },
     { method: 'GET', url: '/api/watchlist/triggers' },
     { method: 'GET', url: '/api/watchlist/triggers?symbol=NVDA&active_only=false' },
+    { method: 'GET', url: '/api/screens/market-timeline?range=3Y' },
+    { method: 'GET', url: '/api/valuation/dossiers/pending' },
+    { method: 'GET', url: '/api/research/playbooks?status=active' },
+    { method: 'GET', url: '/api/strategies/combine/preset?preset_key=radar_default' },
+    { method: 'GET', url: '/api/math/monte-carlo/preview?strategy_id=7&method=regime_stress&horizon_sessions=756&n_paths=1000&vol_scale=1.5&seed=99' },
   ])
 })

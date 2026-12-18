@@ -25,19 +25,18 @@ type PaletteEntry = {
   label: string
   subtitle: string
   badges: string[]
-  defaultTo: string
+  defaultTo?: string
   quickFactSymbol?: string
 }
 
 const PAGES: readonly PaletteEntry[] = [
-  { id: 'page:/market', kind: 'page', code: '1', label: '市场 · 概览与双平面雷达', subtitle: '市场裁决 · 四支柱雷达 · 核心锚点', badges: ['工作台'], defaultTo: '/market' },
-  { id: 'page:/market?tab=macro', kind: 'page', code: 'M2', label: '市场 · 宏观与流动性', subtitle: 'SPX 周期、国债曲线、信用利差与联储资产负债表', badges: ['市场视角'], defaultTo: '/market?tab=macro' },
-  { id: 'page:/market?tab=cross_asset', kind: 'page', code: 'M3', label: '市场 · 波动与跨资产', subtitle: '36 ETF 跨资产记分板、CBOE IV 期限结构、PCA 与资金管道', badges: ['市场视角'], defaultTo: '/market?tab=cross_asset' },
+  { id: 'page:/market', kind: 'page', code: '1', label: '市场 · 概览与双平面雷达', subtitle: '市场裁决 · 四支柱雷达 · 宏观叙事时间轴', badges: ['工作台'], defaultTo: '/market' },
+  { id: 'page:/market?tab=macro', kind: 'page', code: 'M2', label: '市场 · 宏观与流动性', subtitle: '资金管道拓扑、SPX 周期、国债曲线与信用利差', badges: ['市场视角'], defaultTo: '/market?tab=macro' },
+  { id: 'page:/market?tab=cross_asset', kind: 'page', code: 'M3', label: '市场 · 波动与跨资产', subtitle: '36 ETF 跨资产记分板、CBOE IV 期限结构与 PCA', badges: ['市场视角'], defaultTo: '/market?tab=cross_asset' },
   { id: 'page:/market?tab=breadth_sectors', kind: 'page', code: 'M4', label: '市场 · 广度与板块轮动', subtitle: '标普 500 252 日广度门禁 · RRG 轮动 · 伸展分位', badges: ['市场视角'], defaultTo: '/market?tab=breadth_sectors' },
-  { id: 'page:/valuation', kind: 'page', code: '2', label: '估值事实', subtitle: '零手工客观财务事实、历史估值分位与只读 Agent 档案', badges: ['工作台'], defaultTo: '/valuation' },
-  { id: 'page:/radar', kind: 'page', code: '3', label: '实战雷达', subtitle: '生效事件、正交多支柱共振与已晋升策略实时暴露', badges: ['工作台'], defaultTo: '/radar' },
-  { id: 'page:/quant', kind: 'page', code: '4', label: '量化验证 · 事件验证', subtitle: '事件标点图、Dev/OOS 记分卡与晋升档案', badges: ['工作台'], defaultTo: '/quant?tab=events' },
-  { id: 'page:/quant?tab=strategies', kind: 'page', code: 'Q2', label: '量化验证 · 策略验证', subtitle: '声明式策略双基准、Tearsheet、蒙特卡洛与危机解剖', badges: ['量化视角'], defaultTo: '/quant?tab=strategies' },
+  { id: 'page:/radar', kind: 'page', code: '2', label: '实战雷达', subtitle: '生效事件、待审买方研报、自选作战清单与组合暴露', badges: ['工作台'], defaultTo: '/radar' },
+  { id: 'page:/quant', kind: 'page', code: '3', label: '量化验证 · 事件验证', subtitle: '事件标点图、Dev/OOS 记分卡与晋升档案', badges: ['工作台'], defaultTo: '/quant?tab=events' },
+  { id: 'page:/quant?tab=strategies', kind: 'page', code: 'Q2', label: '量化验证 · 策略验证', subtitle: '声明式策略双基准、Tearsheet、实时蒙特卡洛与危机解剖', badges: ['量化视角'], defaultTo: '/quant?tab=strategies' },
   { id: 'page:/quant?tab=ledger', kind: 'page', code: 'Q3', label: '量化验证 · 不可篡改账本', subtitle: '事件与策略双哈希链审计与两级 FDR', badges: ['量化视角'], defaultTo: '/quant?tab=ledger' },
 ]
 
@@ -92,10 +91,9 @@ function rankEntries(entries: PaletteEntry[], rawQuery: string): PaletteEntry[] 
       id: `adhoc:${upper}`,
       kind: 'stock',
       code: upper,
-      label: `直接查询 ${upper}`,
-      subtitle: '估值事实或标的速览',
-      badges: ['直达'],
-      defaultTo: `/valuation?symbols=${encodeURIComponent(upper)}&symbol=${encodeURIComponent(upper)}`,
+      label: `打开 ${upper} 标的检视器`,
+      subtitle: '速览提醒 · 5Y 估值河流 · AI 买方研报',
+      badges: ['标的检视器'],
       quickFactSymbol: upper,
     })
   }
@@ -128,7 +126,7 @@ function CommandPaletteDialog({ onClose }: { onClose: () => void }) {
   const [loadingLegacy, setLoadingLegacy] = useState(false)
   const [, setTick] = useState(0)
 
-  // Compact 1-trip `/api/screens/search-index` (~8–15 KB gz); only falls back to 4 heavy screens if unavailable (404).
+  // Compact 1-trip `/api/screens/search-index` (~8–15 KB gz); only falls back to legacy screens if unavailable (404).
   const indexQuery = useQuery(searchIndexQuery)
   const searchIndex = indexQuery.data ?? null
   const useLegacyFallback = indexQuery.isError || (indexQuery.isSuccess && searchIndex === null)
@@ -201,7 +199,7 @@ function CommandPaletteDialog({ onClose }: { onClose: () => void }) {
           badges: [isSectorGroup ? '板块' : '跨资产 ETF'],
           defaultTo: isSectorGroup
             ? `/market?tab=breadth_sectors&group=${encodeURIComponent(etf.group ?? 'xl')}&symbol=${encodeURIComponent(sym)}`
-            : `/valuation?symbols=${encodeURIComponent(sym)}&symbol=${encodeURIComponent(sym)}`,
+            : undefined,
           quickFactSymbol: sym,
         })
       }
@@ -218,9 +216,6 @@ function CommandPaletteDialog({ onClose }: { onClose: () => void }) {
           label: stock.name,
           subtitle: subParts.join(' · ') || (stock.in_watchlist ? '自选观察池' : '美股'),
           badges: stock.in_watchlist ? ['自选'] : [],
-          defaultTo: stock.in_watchlist
-            ? `/valuation?symbol=${encodeURIComponent(sym)}`
-            : `/valuation?symbols=${encodeURIComponent(sym)}&symbol=${encodeURIComponent(sym)}`,
           quickFactSymbol: sym,
         })
       }
@@ -284,7 +279,6 @@ function CommandPaletteDialog({ onClose }: { onClose: () => void }) {
         label: `${sym} ETF`,
         subtitle: (rawClass && ASSET_CLASS_LABELS[rawClass]) || '跨资产 ETF',
         badges: ['跨资产 ETF'],
-        defaultTo: `/valuation?symbols=${encodeURIComponent(sym)}&symbol=${encodeURIComponent(sym)}`,
         quickFactSymbol: sym,
       })
     }
@@ -312,9 +306,6 @@ function CommandPaletteDialog({ onClose }: { onClose: () => void }) {
         label: valRow?.name ?? sym,
         subtitle: m?.sectorLabel || (inWatchlist ? '自选观察池' : '美股'),
         badges,
-        defaultTo: inWatchlist
-          ? `/valuation?symbol=${encodeURIComponent(sym)}`
-          : `/valuation?symbols=${encodeURIComponent(sym)}&symbol=${encodeURIComponent(sym)}`,
         quickFactSymbol: sym,
       })
     }
@@ -328,7 +319,11 @@ function CommandPaletteDialog({ onClose }: { onClose: () => void }) {
   const commit = (entry: PaletteEntry | undefined) => {
     if (!entry) return
     onClose()
-    navigate(entry.defaultTo)
+    if (entry.kind === 'stock' || !entry.defaultTo) {
+      if (entry.quickFactSymbol) openQuickFact(entry.quickFactSymbol)
+      return
+    }
+    void navigate(entry.defaultTo)
   }
 
   const commitQuickFact = (entry: PaletteEntry | undefined) => {
@@ -376,7 +371,7 @@ function CommandPaletteDialog({ onClose }: { onClose: () => void }) {
                 else commit(active)
               }
             }}
-            placeholder="跳转页面、跨资产 ETF、全市场个股、策略或事件…"
+            placeholder="跳转工作台、打开个股/ETF 检视器、搜索策略或事件…"
             aria-label="命令搜索"
             className="w-full bg-transparent text-sm text-primary outline-none placeholder:text-muted"
           />
@@ -431,7 +426,7 @@ function CommandPaletteDialog({ onClose }: { onClose: () => void }) {
                     <button
                       type="button"
                       aria-label={`快速体检 ${item.code}`}
-                      title={`在当前页打开 ${item.code} 标的速览 (Shift+Enter)`}
+                      title={`在当前页打开 ${item.code} 全局标的检视器 (Shift+Enter)`}
                       onClick={(e) => {
                         e.stopPropagation()
                         commitQuickFact(item)
@@ -449,7 +444,7 @@ function CommandPaletteDialog({ onClose }: { onClose: () => void }) {
         </ul>
         <footer className="flex flex-wrap items-center justify-between gap-2 border-t border-border bg-canvas px-3.5 py-2 text-xs text-muted">
           <span>
-            Enter 直达 · Shift+Enter /「快速体检」标的速览
+            个股/ETF Enter 直开标的检视器 · 页面/策略/事件 Enter 跳转
             {stockCount > 0 ? ` · 已索引 ${stockCount} 股` : ''}
             {etfCount > 0 ? ` · ${etfCount} ETF` : ''}
             {strategyCount > 0 ? ` · ${strategyCount} 策略` : ''}
@@ -464,9 +459,9 @@ function CommandPaletteDialog({ onClose }: { onClose: () => void }) {
 
 const SHORTCUTS = [
   ['⌘K / Ctrl+K', '打开或关闭命令面板'],
-  ['⌘I / Ctrl+I', '打开或关闭 DeepSeek AI 研判抽屉'],
-  ['Shift+Enter', '在命令面板中直接打开标的速览抽屉'],
-  ['1 – 4', '直达工作台：1 市场 · 2 估值事实 · 3 实战雷达 · 4 量化验证'],
+  ['⌘I / Ctrl+I', '打开或关闭 DeepSeek AI Copilot 抽屉'],
+  ['Shift+Enter', '在命令面板中直接打开全局标的检视器'],
+  ['1 – 3', '直达工作台：1 市场 · 2 实战雷达 · 3 量化验证'],
   ['/', '聚焦页内搜索（其他页打开命令面板）'],
   ['↑ / ↓ 或 j / k', '在主表中移动行光标（检视器打开时联动切换）'],
   ['Enter', '打开当前光标行详情'],
