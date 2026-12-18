@@ -199,10 +199,6 @@ export function safeExternalUrl(raw: string | null | undefined): string | null {
   return null
 }
 
-export function tradingViewChartUrl(symbol: string): string {
-  return `https://www.tradingview.com/chart/?symbol=${encodeURIComponent(symbol.trim().toUpperCase())}`
-}
-
 export function resolvePatternKind(
   item: EnrichedPublishedRadarEventItem,
   explicitKind?: RadarPatternKind | null,

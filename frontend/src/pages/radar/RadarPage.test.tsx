@@ -526,7 +526,7 @@ test('v6.1 1-trip /api/screens/radar BFF renders 4-pillar sparklines, 90d signal
   expect(fetchedPaths).not.toContain('/api/events/17/timeline')
 })
 
-test('v7.0 3-Layer Radar Battle Desk renders daily_verdict, 4 macro anchors, GrokBot catalysts, auto-selected Top Dev watchlist (zero OOS curves), aggregate exposure weights, and Watchlist alerts with TradingView link', async () => {
+test('v7.0 3-Layer Radar Battle Desk renders daily_verdict, 4 macro anchors, GrokBot catalysts, auto-selected Top Dev watchlist (zero OOS curves), aggregate exposure weights, and Watchlist alerts with QuickFact drawer trigger', async () => {
   const user = userEvent.setup()
   const fetchedPaths: string[] = []
   vi.stubGlobal(
@@ -813,6 +813,7 @@ test('v7.0 3-Layer Radar Battle Desk renders daily_verdict, 4 macro anchors, Gro
   const nvdaCard = within(alertsPanel).getByRole('article', { name: '自选提醒 NVDA' })
   expect(within(nvdaCard).getByRole('button', { name: /标的详情/ })).toBeInTheDocument()
   expect(within(nvdaCard).getByRole('button', { name: /AI 核查/ })).toBeInTheDocument()
+  expect(within(alertsPanel).queryByRole('link', { name: /TradingView/i })).toBeNull()
   await user.click(within(nvdaCard).getByRole('button', { name: '打开 NVDA 标的速览' }))
   expect(await screen.findByRole('complementary', { name: '标的速览 NVDA' })).toBeInTheDocument()
   expect(document.body.textContent ?? '').not.toMatch(FORBIDDEN_WORDING_RE)

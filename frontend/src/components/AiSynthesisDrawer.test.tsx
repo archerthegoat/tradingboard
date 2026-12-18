@@ -8,7 +8,6 @@ import { AiActionConfirmCard } from '@/components/AiActionConfirmCard'
 import { AiSynthesisDrawer } from '@/components/AiSynthesisDrawer'
 import { AiWorkspaceProvider, type AiWorkspaceUiContext } from '@/components/AiWorkspaceContext'
 import { QuickFactProvider } from '@/components/QuickFactProvider'
-import { TradingViewLink } from '@/components/TradingViewLink'
 import { HotkeysProvider } from '@/lib/hotkeys'
 
 const json = (body: unknown, status = 200) =>
@@ -675,62 +674,254 @@ describe('v8 Active DeepSeek Command Copilot Drawer (AiSynthesisDrawer + AiActio
     expect(await screen.findByText(/核心数据与图表不受影响/)).toBeInTheDocument()
     expect(requestedRemote).toEqual(['https://board.example.ts.net/ai/health'])
   })
-})
-
-describe('TradingViewLink', () => {
-  test('renders external TradingView link with safe rel/target and copies formatted key levels on click', async () => {
-    const writeText = vi.fn().mockResolvedValue(undefined)
-    Object.defineProperty(navigator, 'clipboard', {
-      configurable: true,
-      value: { writeText },
-    })
-
-    render(
-      <TradingViewLink
-        symbol=" spy "
-        keyLevels={{ sma20: 580.2, sma50: 571.5, sma200: 540.1, high_52w: 601.0 }}
-      />,
+  test('prefills all 6 slash commands from live AiWorkspaceContext and enables quick-chip submission', async () => {
+    const sentMessages: string[] = []
+    vi.stubGlobal(
+      'fetch',
+      vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
+        const req = input instanceof Request ? input : new Request(input, init)
+        const url = new URL(req.url)
+        if (url.pathname === '/ai/health') return json(ONLINE_HEALTH)
+        if (url.pathname === '/ai/morning-brief') return json({ detail: '未生成' }, 503)
+        if (url.pathname === '/ai/chat') {
+          const bodyText = init?.body ? String(init.body) : await req.text()
+          const parsed = JSON.parse(bodyText) as { message?: string }
+          sentMessages.push(parsed.message ?? '')
+          return sseResponse([
+            { event: 'meta', data: { model: 'deepseek-chat', conversation_id: 'conv_slash_1' } },
+            { event: 'delta', data: { text: '已结合图表上下文完成解读。' } },
+            { event: 'done', data: {} },
+          ])
+        }
+        return new Response('{}', { status: 404 })
+      }),
     )
 
-    const link = screen.getByRole('link', { name: '在 TradingView 打开 SPY' })
-    expect(link).toHaveAttribute('href', 'https://www.tradingview.com/chart/?symbol=SPY')
-    expect(link).toHaveAttribute('target', '_blank')
-    expect(link).toHaveAttribute('rel', 'noopener noreferrer')
-    expect(link).toHaveTextContent('在 TradingView 打开 ↗')
+    renderDrawer('/quant?tab=strategies', {
+      initialContext: {
+        page: 'quant',
+        subTab: 'strategies',
+        timeRange: '5Y',
+        focusSymbol: 'AVGO',
+        focusStrategy: { id: 12, key: 'spx_trend_v2', version: 2, name: '标普趋势守卫' },
+        combinerState: { ids: [12, 15], weighting: 'inverse_vol', rebalance: 'monthly' },
+        chartFocus: { chartId: 'mc-dd-fan', title: '回撤风险扇形' },
+      },
+    })
 
-    const copyBtn = screen.getByRole('button', { name: '复制 SPY 关键位' })
-    await userEvent.click(copyBtn)
-    expect(writeText).toHaveBeenCalledWith('SPY | 20DMA 580.20 | 50DMA 571.50 | 200DMA 540.10 | 52W高 601.00')
-    expect(await screen.findByText('已复制')).toBeInTheDocument()
+    const textarea = await screen.findByLabelText('向 DeepSeek Copilot 发送指令或提问')
+    const slashBar = screen.getByLabelText('斜杠快捷指令')
+
+    await userEvent.click(within(slashBar).getByRole('button', { name: /\/alert/ }))
+    expect(textarea).toHaveValue('/alert AVGO ')
+
+    await userEvent.clear(textarea)
+    await userEvent.click(within(slashBar).getByRole('button', { name: /\/watch/ }))
+    expect(textarea).toHaveValue('/watch 把 AVGO 加入 Plan 观察池')
+
+    await userEvent.clear(textarea)
+    await userEvent.click(within(slashBar).getByRole('button', { name: /\/combine/ }))
+    expect(textarea).toHaveValue('/combine 试算并评估当前策略组合 [12,15] (inverse_vol, monthly)')
+
+    await userEvent.clear(textarea)
+    await userEvent.click(within(slashBar).getByRole('button', { name: /\/mc/ }))
+    expect(textarea).toHaveValue('/mc 对策略 #12 运行 3Y 危机加权蒙特卡洛压测')
+
+    await userEvent.clear(textarea)
+    await userEvent.click(within(slashBar).getByRole('button', { name: /\/research/ }))
+    expect(textarea).toHaveValue('/research AVGO ')
+
+    await userEvent.clear(textarea)
+    await userEvent.click(within(slashBar).getByRole('button', { name: /\/explain/ }))
+    expect(textarea).toHaveValue('/explain 请解读「回撤风险扇形」当前读数、历史位置与证伪风险')
+
+    // Quick-chip reflects chartFocus and submits directly via POST /ai/chat
+    const quickChips = screen.getByLabelText('场景快捷提问')
+    const explainChip = within(quickChips).getByRole('button', { name: /回撤风险扇形/ })
+    expect(explainChip).toBeInTheDocument()
+    await userEvent.click(explainChip)
+    expect(await screen.findByText('已结合图表上下文完成解读。')).toBeInTheDocument()
+    expect(sentMessages).toEqual(['请解读「回撤风险扇形」的当前位置与潜在风险点'])
   })
 
-  test('supports array keyLevels and omits copy button when levels are empty', async () => {
-    const writeText = vi.fn().mockResolvedValue(undefined)
-    Object.defineProperty(navigator, 'clipboard', {
-      configurable: true,
-      value: { writeText },
+  test('AiActionConfirmCard renders rose ledger_warning alert, recovers from transient cancel error, and tracks multi-stage job_id progress bar + onResolved callbacks', async () => {
+    const futureIso = new Date(Date.now() + 5 * 60_000).toISOString()
+    let cancelAttempts = 0
+    let jobPollStep = 0
+    const resolvedEvents: Array<{ proposalId: string; status: string; jobId?: string | null }> = []
+
+    vi.stubGlobal(
+      'fetch',
+      vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
+        const req = input instanceof Request ? input : new Request(input, init)
+        const url = new URL(req.url)
+        if (url.pathname === '/ai/health') return json(ONLINE_HEALTH)
+        if (url.pathname === '/ai/actions/prop_fdr_cancel/cancel') {
+          cancelAttempts += 1
+          if (cancelAttempts === 1) {
+            return json({ detail: '侧车临时繁忙，请重试取消' }, 503)
+          }
+          return json({ ok: true, proposal_id: 'prop_fdr_cancel', status: 'cancelled' })
+        }
+        if (url.pathname === '/ai/actions/prop_progress_job/confirm') {
+          return json({
+            ok: true,
+            result: null,
+            invalidate_scopes: ['radar'],
+            job_id: 'job_buy_side_9001',
+          })
+        }
+        if (url.pathname === '/ai/jobs/job_buy_side_9001') {
+          jobPollStep += 1
+          if (jobPollStep === 1) {
+            return json({
+              job_id: 'job_buy_side_9001',
+              tool_name: 'propose_research_run',
+              status: 'running',
+              progress_pct: 32,
+              stage: 'Stage 1 · 读取 SEC 财报事实',
+              summary: '正在拉取 AVGO 5Y 财务与同业锚定',
+              created_at: '2026-12-18T08:00:00Z',
+              updated_at: '2026-12-18T08:00:05Z',
+            })
+          }
+          return json({
+            job_id: 'job_buy_side_9001',
+            tool_name: 'propose_research_run',
+            status: 'succeeded',
+            progress_pct: 100,
+            stage: '完成',
+            summary: 'AVGO 买方重估草案已入待审队列',
+            new_generation: 37,
+            invalidate_scopes: ['dossiers_pending', 'quick_fact:AVGO'],
+            created_at: '2026-12-18T08:00:00Z',
+            updated_at: '2026-12-18T08:00:22Z',
+          })
+        }
+        return new Response('{}', { status: 404 })
+      }),
+    )
+
+    const qc = new QueryClient({ defaultOptions: { queries: { retry: false } } })
+    qc.setQueryData(['radar-screen'], { as_of: '2026-12-18' })
+    qc.setQueryData(['dossiers-pending'], { items: [] })
+    qc.setQueryData(['quick-fact', 'AVGO'], { symbol: 'AVGO' })
+
+    const fdrProposal: SidecarActionProposal = {
+      proposal_id: 'prop_fdr_cancel',
+      confirm_nonce: 'nonce_fdr_1',
+      tool_name: 'propose_save_simulation',
+      title: '写入不可篡改模拟压测快照',
+      summary: '将当前 3Y 危机加权蒙特卡洛参数持久化入库。',
+      diff_lines: ['+ simulation horizon=756 method=crisis_weighted', '- 无回滚删除接口'],
+      ledger_warning: '该写入将永久记入不可篡改压测/FDR 审计账本，请谨慎核对参数！',
+      expires_at: futureIso,
+      status: 'pending',
+    }
+
+    const progressProposal: SidecarActionProposal = {
+      proposal_id: 'prop_progress_job',
+      confirm_nonce: 'nonce_prog_1',
+      tool_name: 'propose_research_run',
+      title: '执行 AVGO 买方增量重估',
+      summary: '运行 Stage 1-3 买方分析与 Critic 复核。',
+      diff_lines: ['+ AVGO pending_review v2'],
+      expires_at: futureIso,
+      status: 'pending',
+    }
+
+    render(
+      <QueryClientProvider client={qc}>
+        <AiActionConfirmCard
+          proposal={fdrProposal}
+          jobPollIntervalMs={50}
+          onResolved={(u) => resolvedEvents.push({ proposalId: u.proposalId, status: u.status, jobId: u.jobId })}
+        />
+        <AiActionConfirmCard
+          proposal={progressProposal}
+          jobPollIntervalMs={50}
+          onResolved={(u) => resolvedEvents.push({ proposalId: u.proposalId, status: u.status, jobId: u.jobId })}
+        />
+      </QueryClientProvider>,
+    )
+
+    const cards = screen.getAllByTestId('ai-action-confirm-card')
+    const fdrCard = cards[0]!
+    const progCard = cards[1]!
+
+    // Ledger warning card renders red alert banner & rose confirm button, omits violet data-tone
+    expect(fdrCard).not.toHaveAttribute('data-tone', 'violet')
+    expect(progCard).toHaveAttribute('data-tone', 'violet')
+    const ledgerAlert = within(fdrCard).getByTestId('proposal-ledger-warning')
+    expect(ledgerAlert).toHaveAttribute('role', 'alert')
+    expect(ledgerAlert).toHaveTextContent('不可篡改账本 / FDR 写入警示')
+    expect(ledgerAlert).toHaveTextContent('永久记入不可篡改压测/FDR 审计账本')
+    expect(within(fdrCard).getByRole('button', { name: '确认执行' }).className).toContain('bg-rose-500')
+
+    // First cancel hits 503 -> returns to pending with error alert; second click cancels cleanly
+    await userEvent.click(within(fdrCard).getByRole('button', { name: '取消' }))
+    expect(await within(fdrCard).findByText('侧车临时繁忙，请重试取消')).toBeInTheDocument()
+    expect(fdrCard).toHaveAttribute('data-phase', 'pending')
+
+    await userEvent.click(within(fdrCard).getByRole('button', { name: '取消' }))
+    await waitFor(() => expect(fdrCard).toHaveAttribute('data-phase', 'cancelled'))
+    expect(fdrCard).toHaveTextContent('已取消')
+    expect(within(fdrCard).queryByRole('button', { name: '确认执行' })).toBeNull()
+    expect(within(fdrCard).queryByRole('button', { name: '取消' })).toBeNull()
+
+    // Async job card renders live progress bar (32% + stage + job id) then finishes and invalidates merged scopes
+    await userEvent.click(within(progCard).getByRole('button', { name: '确认执行' }))
+    const progBox = await within(progCard).findByTestId('proposal-job-progress')
+    expect(progBox).toHaveTextContent('Stage 1 · 读取 SEC 财报事实')
+    expect(progBox).toHaveTextContent('32%')
+    expect(progBox).toHaveTextContent('job:job_buy_side')
+
+    await waitFor(() => {
+      expect(progCard).toHaveAttribute('data-phase', 'job_succeeded')
+      expect(progCard).toHaveTextContent('AVGO 买方重估草案已入待审队列')
+      expect(progCard).toHaveTextContent('快照 #37')
+      expect(progCard).toHaveTextContent('刷新 3 作用域')
     })
 
-    const { rerender } = render(
-      <TradingViewLink
-        symbol="^GSPC"
-        keyLevels={[
-          { label: '20DMA', value: 5900.5 },
-          { label: '空值', value: null },
-          { label: '触发位', value: '5800 支撑' },
-        ]}
-      />,
+    expect(qc.getQueryState(['radar-screen'])?.isInvalidated).toBe(true)
+    expect(qc.getQueryState(['dossiers-pending'])?.isInvalidated).toBe(true)
+    expect(qc.getQueryState(['quick-fact', 'AVGO'])?.isInvalidated).toBe(true)
+    expect(resolvedEvents).toEqual([
+      { proposalId: 'prop_fdr_cancel', status: 'cancelled', jobId: undefined },
+      { proposalId: 'prop_progress_job', status: 'job_running', jobId: 'job_buy_side_9001' },
+      { proposalId: 'prop_progress_job', status: 'job_succeeded', jobId: 'job_buy_side_9001' },
+    ])
+  })
+
+  test('offline drawer disables chat form until retry button succeeds and surfaces restored online health + model badge', async () => {
+    let sidecarOnline = false
+    let healthCalls = 0
+    vi.stubGlobal(
+      'fetch',
+      vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
+        const req = input instanceof Request ? input : new Request(input, init)
+        const url = new URL(req.url)
+        if (url.pathname === '/ai/health') {
+          healthCalls += 1
+          if (!sidecarOnline) return new Response('Service Unavailable', { status: 503 })
+          return json(ONLINE_HEALTH)
+        }
+        if (url.pathname === '/ai/morning-brief') return json({ detail: '未生成' }, 503)
+        return new Response('{}', { status: 404 })
+      }),
     )
 
-    expect(screen.getByRole('link', { name: '在 TradingView 打开 SPX' })).toHaveAttribute(
-      'href',
-      'https://www.tradingview.com/chart/?symbol=SPX',
-    )
-    await userEvent.click(screen.getByRole('button', { name: '复制 SPX 关键位' }))
-    expect(writeText).toHaveBeenCalledWith('SPX | 20DMA 5900.50 | 触发位 5800 支撑')
+    renderDrawer('/market')
+    const offlineBanner = await screen.findByRole('status', { name: 'AI 服务离线提示' })
+    expect(offlineBanner).toHaveTextContent('DeepSeek AI Copilot 当前离线')
+    expect(screen.queryByLabelText('向 DeepSeek Copilot 发送指令或提问')).toBeNull()
+    const callsBeforeRetry = healthCalls
 
-    rerender(<TradingViewLink symbol="QQQ" keyLevels={{ sma20: null }} />)
-    expect(screen.getByRole('link', { name: '在 TradingView 打开 QQQ' })).toBeInTheDocument()
-    expect(screen.queryByRole('button', { name: /复制/ })).toBeNull()
+    sidecarOnline = true
+    await userEvent.click(within(offlineBanner).getByRole('button', { name: '重试连接' }))
+    expect(await screen.findByLabelText('向 DeepSeek Copilot 发送指令或提问')).toBeInTheDocument()
+    expect(screen.getByLabelText('当前上下文')).toHaveTextContent('deepseek-chat')
+    expect(screen.getByText('Ring 0/1 命令引擎')).toBeInTheDocument()
+    expect(healthCalls).toBeGreaterThan(callsBeforeRetry)
   })
 })

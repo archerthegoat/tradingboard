@@ -696,7 +696,7 @@ export function MonteCarloPanel({
           ) : (
             <Play className="h-3.5 w-3.5 fill-current" aria-hidden="true" />
           )}
-          <span>▶ 实时跑一次模拟</span>
+          <span>实时跑一次模拟</span>
         </button>
         <button
           type="button"
