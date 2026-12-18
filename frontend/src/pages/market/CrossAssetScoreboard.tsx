@@ -8,20 +8,22 @@ import {
   macroChartsQuery,
   volatilityQuery,
 } from '@/api/queries'
+import { useReportAiContext } from '@/components/AiWorkspaceContext'
 import { CHART_COLORS } from '@/components/charts/chartTheme'
 import { type ChartSeriesConfig, LightweightChartWrapper } from '@/components/charts/LightweightChartWrapper'
 import {
   ChartCard,
   Disclosure,
   MethodologyPopover,
-  Section,
   SortHeader,
   StatusBadge,
 } from '@/components/Primitives'
 import { useQuickFact } from '@/components/QuickFactContext'
+import { TelemetryPlate } from '@/components/TelemetryPlate'
 import { changeColor, percent, price } from '@/lib/format'
 import { cn } from '@/lib/utils'
 import { deriveVerdictToneFromText, fmtPct, isNum } from './marketFormat'
+import { CollateralStateBadge } from './marketUi'
 
 type AssetClassFilter = 'all' | CrossAssetClassKey
 type SortKey = 'ret_1w' | 'ret_1m' | 'ret_3m' | 'tsmom_126' | 'ret_1y' | 'rv20' | 'max_dd_1y'
@@ -72,6 +74,12 @@ const CLASS_KEYS: readonly AssetClassFilter[] = [
   'precious_metals',
   'commodities_fx',
   'international',
+]
+
+const SCOREBOARD_EXPLAINER: readonly string[] = [
+  '11 核心锚覆盖权益、美债信用、大宗黄金与美元四大类资产，横向热力条宽度直观映射近 1 个月涨跌强弱。',
+  '点击任意核心锚卡片可在下方 0ms 切换该资产近 1 年的 20 日已实现波动率（RV20）走势，无需额外等待或切换页面。',
+  '当权益下跌而美债/黄金/美元同步走弱时，留意「State 2 向心清算」跨资产流动性挤压特征；完整 36 只 ETF 收纳于底部折叠表。',
 ]
 
 function rowRv20(row: CrossAssetRowModel): number | null {
@@ -177,7 +185,6 @@ export function CrossAssetScoreboard() {
   const coreAnchors = useMemo<CoreAnchorModel[]>(() => {
     if (volData?.core_anchors?.length) return volData.core_anchors
 
-    // Graceful deterministic fallback from cross_asset_36 before backend v7.0 merges.
     const rowBySym = new Map(rows.map((r) => [r.symbol.toUpperCase(), r]))
     const built: CoreAnchorModel[] = []
     for (const grp of ANCHOR_GROUPS) {
@@ -211,6 +218,12 @@ export function CrossAssetScoreboard() {
     if (anchorBySym.has('SPY')) return 'SPY'
     return coreAnchors[0]?.symbol.toUpperCase() ?? rows[0]?.symbol.toUpperCase() ?? 'SPY'
   }, [anchorBySym, coreAnchors, rows, selectedSymbol])
+
+  useReportAiContext({
+    page: 'market',
+    subTab: 'cross_asset:scoreboard',
+    focusSymbol: activeSymbol,
+  })
 
   const activeAnchor = anchorBySym.get(activeSymbol) ?? null
 
@@ -266,14 +279,14 @@ export function CrossAssetScoreboard() {
   const isLoading = volQuery.isPending && macroQuery.isPending
   if (isLoading) {
     return (
-      <section aria-label="跨资产 ETF 记分牌" className="tb-glass rounded-xl p-4 text-table text-secondary">
+      <section aria-label="跨资产 ETF 记分牌" className="tb-plate p-4 text-table text-secondary">
         正在加载 11 核心锚跨资产热力条与 RV20 序列…
       </section>
     )
   }
   if (coreAnchors.length === 0 && rows.length === 0) {
     return (
-      <section aria-label="跨资产 ETF 记分牌" className="tb-glass flex flex-wrap items-center justify-between gap-2 rounded-xl px-4 py-3 text-table text-secondary">
+      <section aria-label="跨资产 ETF 记分牌" className="tb-plate flex flex-wrap items-center justify-between gap-2 px-4 py-3 text-table text-secondary">
         <span className="inline-flex items-center gap-2">
           <Activity className="h-4 w-4 text-muted" aria-hidden="true" />
           <span>{macroQuery.isError ? macroQuery.error.message : '跨资产核心锚序列暂未就绪，请切换查看期权 IV 或相关性矩阵。'}</span>
@@ -287,285 +300,303 @@ export function CrossAssetScoreboard() {
   const verdictHeadline = backendVerdict ?? fallbackVerdict.headline
   const verdictTone = backendVerdict ? deriveVerdictToneFromText(backendVerdict) : fallbackVerdict.tone
   const asOf = volData?.as_of ?? macroData?.as_of ?? '—'
+  const isState2 = volData?.collateral_state?.state_code === 'state_2_centripetal'
 
   return (
-    <Section
+    <TelemetryPlate
       ariaLabel="跨资产 ETF 记分牌"
-      title={`11 核心锚跨资产 Risk-On / Off 热力条`}
+      title="11 核心锚跨资产 Risk-On / Off 热力条"
       subtitle={`四大类资产客观对比 · 点击任意核心锚 0ms 切换 1Y RV20 走势 · 截至 ${asOf}`}
+      verdictTone={verdictTone}
+      stressed={isState2 || verdictTone === 'neg'}
+      explainerTitle="11 核心锚跨资产热力条 · 怎么看"
+      explainerSteps={SCOREBOARD_EXPLAINER}
+      chartFocus={{
+        chartId: 'cross-asset-11-anchors',
+        title: '11 核心锚跨资产 Risk-On / Off 热力条',
+        summaryMetrics: {
+          active_symbol: activeSymbol,
+          active_rv20: activeAnchor?.rv20_pct ?? null,
+          active_ret_1m: activeAnchor?.ret_1m_pct ?? null,
+          collateral_state: volData?.collateral_state?.state_code ?? null,
+        },
+      }}
       actions={
-        <MethodologyPopover
-          label="口径"
-          title="11 核心锚热力条与 RV20 波动口径"
-          items={[
-            {
-              label: '0ms 内联 RV20 走势',
-              detail: '点击任意核心锚卡片直接绘制后端预计算内联的近 1 年 20 日已实现波动率（RV20），零额外网络往返，剔除冗余 EWMA / GARCH 曲线。',
-            },
-            {
-              label: '客观描述口径',
-              detail: '热力条宽度映射 1M 涨跌幅度，同时展示 6M 动量、1Y 最大回撤与 RV20；完整 36 只跨资产 ETF 明细收纳于下方折叠栏。',
-            },
-          ]}
-        />
-      }
-      glass
-    >
-      <div
-        role="status"
-        aria-label="跨资产轮动判词"
-        className={cn(
-          'flex flex-wrap items-center justify-between gap-2 rounded-lg border px-3.5 py-2.5 text-table',
-          verdictTone === 'pos'
-            ? 'border-emerald-500/30 bg-emerald-500/10 text-primary'
-            : verdictTone === 'neg'
-              ? 'border-rose-500/30 bg-rose-500/10 text-primary'
-              : verdictTone === 'warn'
-                ? 'border-amber-500/30 bg-amber-500/10 text-primary'
-                : verdictTone === 'neutral'
-                  ? 'border-border-strong bg-surface/80 text-primary'
-                  : 'border-sky-500/30 bg-sky-500/10 text-primary',
-        )}
-      >
-        <div className="flex items-center gap-2.5">
-          <StatusBadge tone={verdictTone}>
-            {verdictTone === 'pos' ? 'Risk-On' : verdictTone === 'neg' ? 'Risk-Off' : verdictTone === 'warn' ? '实物/通胀' : '分化震荡'}
-          </StatusBadge>
-          <span className="font-medium text-primary">{verdictHeadline}</span>
+        <div className="flex flex-wrap items-center gap-2">
+          {volData?.collateral_state && <CollateralStateBadge collateral={volData.collateral_state} compact />}
+          <MethodologyPopover
+            label="口径"
+            title="11 核心锚热力条与 RV20 波动口径"
+            items={[
+              {
+                label: '0ms 内联 RV20 走势',
+                detail: '点击任意核心锚卡片直接绘制后端预计算内联的近 1 年 20 日已实现波动率（RV20），零额外网络往返。',
+              },
+              {
+                label: '客观描述口径',
+                detail: '热力条宽度映射 1M 涨跌幅度，同时展示 6M 动量、1Y 最大回撤与 RV20；完整 36 只跨资产 ETF 明细收纳于下方折叠栏。',
+              },
+            ]}
+          />
         </div>
-        <span className="font-mono text-xs text-muted tabular-nums">11 核心锚 · 4 大类</span>
-      </div>
+      }
+    >
+      <div className="flex flex-col gap-4">
+        <div
+          role="status"
+          aria-label="跨资产轮动判词"
+          className={cn(
+            'flex flex-wrap items-center justify-between gap-2 rounded-lg border px-3.5 py-2.5 text-table',
+            verdictTone === 'pos'
+              ? 'border-emerald-500/25 bg-emerald-500/[0.07] text-primary'
+              : verdictTone === 'neg'
+                ? 'border-rose-500/30 bg-rose-500/[0.09] text-primary'
+                : verdictTone === 'warn'
+                  ? 'border-amber-500/30 bg-amber-500/[0.08] text-primary'
+                  : verdictTone === 'neutral'
+                    ? 'border-border bg-canvas/70 text-primary'
+                    : 'border-sky-500/30 bg-sky-500/[0.08] text-primary',
+          )}
+        >
+          <div className="flex items-center gap-2.5">
+            <StatusBadge tone={verdictTone}>
+              {verdictTone === 'pos' ? 'Risk-On' : verdictTone === 'neg' ? 'Risk-Off' : verdictTone === 'warn' ? '实物/通胀' : '分化震荡'}
+            </StatusBadge>
+            <span className="font-medium text-primary">{verdictHeadline}</span>
+          </div>
+          <span className="font-mono text-xs text-muted tabular-nums">11 核心锚 · 4 大类</span>
+        </div>
 
-      <div aria-label="11 核心锚跨资产热力条" role="region" className="grid gap-3 lg:grid-cols-2">
-        {ANCHOR_GROUPS.map((grp) => {
-          const items = grp.symbols
-            .map((sym) => anchorBySym.get(sym))
-            .filter((x): x is CoreAnchorModel => x != null)
-          if (items.length === 0) return null
-          const avg1m = avgFinite(items.map((a) => a.ret_1m_pct))
-          return (
-            <div key={grp.key} className="flex flex-col gap-2 rounded-xl border border-border bg-canvas/85 p-3">
-              <div className="flex items-center justify-between gap-2 border-b border-border pb-1.5 text-xs">
-                <div className="flex items-center gap-2">
-                  <span className="text-table font-semibold text-primary">{grp.label}</span>
-                  <StatusBadge tone="neutral">{grp.tag}</StatusBadge>
+        <div aria-label="11 核心锚跨资产热力条" role="region" className="grid gap-3 lg:grid-cols-2">
+          {ANCHOR_GROUPS.map((grp) => {
+            const items = grp.symbols
+              .map((sym) => anchorBySym.get(sym))
+              .filter((x): x is CoreAnchorModel => x != null)
+            if (items.length === 0) return null
+            const avg1m = avgFinite(items.map((a) => a.ret_1m_pct))
+            return (
+              <div key={grp.key} className="tb-plate-hairline flex flex-col gap-2 p-3">
+                <div className="flex items-center justify-between gap-2 border-b border-border pb-1.5 text-xs">
+                  <div className="flex items-center gap-2">
+                    <span className="text-table font-semibold text-primary">{grp.label}</span>
+                    <StatusBadge tone="neutral">{grp.tag}</StatusBadge>
+                  </div>
+                  <span className={cn('font-mono font-medium tabular-nums', changeColor(avg1m))}>
+                    1M 均值 {percent(avg1m)}
+                  </span>
                 </div>
-                <span className={cn('font-mono font-medium tabular-nums', changeColor(avg1m))}>
-                  1M 均值 {percent(avg1m)}
-                </span>
-              </div>
 
-              <div className="flex flex-col gap-1.5">
-                {items.map((anchor) => {
-                  const isSel = anchor.symbol.toUpperCase() === activeSymbol
+                <div className="flex flex-col gap-1.5">
+                  {items.map((anchor) => {
+                    const isSel = anchor.symbol.toUpperCase() === activeSymbol
+                    return (
+                      <div key={anchor.symbol} className="flex items-stretch gap-1.5">
+                        <button
+                          type="button"
+                          data-anchor-symbol={anchor.symbol}
+                          aria-pressed={isSel}
+                          onClick={() => setSelectedSymbol(anchor.symbol)}
+                          className={cn(
+                            'relative flex min-w-0 flex-1 items-center justify-between gap-2 overflow-hidden rounded-md border px-3 py-2 text-left text-xs tabular-nums transition-colors',
+                            isSel
+                              ? 'border-sky-400/60 bg-hover ring-1 ring-sky-400/30'
+                              : 'border-border bg-canvas/75 hover:border-border-strong hover:bg-hover/60',
+                          )}
+                        >
+                          <span
+                            aria-hidden="true"
+                            className="pointer-events-none absolute inset-y-0 left-0 transition-all"
+                            style={heatBarStyle(anchor.ret_1m_pct)}
+                          />
+                          <div className="relative flex min-w-0 items-baseline gap-2">
+                            <span className="font-mono text-table font-semibold text-primary">{anchor.symbol}</span>
+                            <span className="truncate text-secondary">{anchor.label || ANCHOR_DEFAULT_LABELS[anchor.symbol] || anchor.symbol}</span>
+                          </div>
+                          <div className="relative grid shrink-0 grid-cols-4 items-center gap-2.5 text-right font-mono">
+                            <div>
+                              <div className="text-muted">1M</div>
+                              <div className={cn('font-semibold', changeColor(anchor.ret_1m_pct))}>{percent(anchor.ret_1m_pct)}</div>
+                            </div>
+                            <div>
+                              <div className="text-muted">6M</div>
+                              <div className={changeColor(anchor.ret_6m_pct)}>{percent(anchor.ret_6m_pct)}</div>
+                            </div>
+                            <div>
+                              <div className="text-muted">1Y回撤</div>
+                              <div className="text-neg">{fmtDrawdown(anchor.max_dd_1y_pct)}</div>
+                            </div>
+                            <div>
+                              <div className="text-muted">RV20</div>
+                              <div className="font-medium text-info">{fmtPct(anchor.rv20_pct)}</div>
+                            </div>
+                          </div>
+                        </button>
+                        <button
+                          type="button"
+                          onClick={() => openQuickFact(anchor.symbol)}
+                          aria-label={`打开 ${anchor.symbol} 标的速览`}
+                          title={`打开 ${anchor.symbol} 标的速览`}
+                          className="inline-flex shrink-0 items-center justify-center rounded-md border border-border bg-canvas/80 px-2 text-xs text-secondary transition-colors hover:border-sky-400/60 hover:bg-hover hover:text-info"
+                        >
+                          <ArrowUpRight className="h-3.5 w-3.5" aria-hidden="true" />
+                        </button>
+                      </div>
+                    )
+                  })}
+                </div>
+              </div>
+            )
+          })}
+        </div>
+
+        <div role="region" aria-label="核心锚 1Y 波动率走势">
+          <ChartCard
+            title={
+              <div className="flex flex-wrap items-center gap-2">
+                <span className="font-mono text-table font-semibold text-primary">{activeSymbol}</span>
+                {activeAnchor && (
+                  <>
+                    <span className="text-secondary">{activeAnchor.label}</span>
+                    <StatusBadge tone="info">RV20 {fmtPct(activeAnchor.rv20_pct)}</StatusBadge>
+                    <StatusBadge tone="neutral">1Y 回撤 {fmtDrawdown(activeAnchor.max_dd_1y_pct)}</StatusBadge>
+                  </>
+                )}
+              </div>
+            }
+            subtitle={
+              activeAnchor
+                ? `1M ${percent(activeAnchor.ret_1m_pct)} · 6M ${percent(activeAnchor.ret_6m_pct)} · 0ms 本地内联 1Y RV20 序列`
+                : '点击上方核心锚立即切换 1Y RV20 走势'
+            }
+            actions={
+              <button
+                type="button"
+                onClick={() => openQuickFact(activeSymbol)}
+                className="inline-flex items-center gap-1 rounded border border-sky-500/35 bg-sky-500/14 px-2.5 py-0.5 font-mono text-xs font-medium text-info hover:bg-sky-500/24"
+              >
+                <span>{activeSymbol} 速览</span>
+                <ArrowUpRight className="h-3.5 w-3.5" aria-hidden="true" />
+              </button>
+            }
+          >
+            <LightweightChartWrapper
+              series={inlineRv20Series}
+              height={224}
+              testId="cross-asset-rv20-chart"
+              emptyMessage={`暂无 ${activeSymbol} 内联 1Y RV20 波动轨迹`}
+              className="rounded-none border-0"
+            />
+          </ChartCard>
+        </div>
+
+        {rows.length > 0 && (
+          <Disclosure
+            ariaLabel="全部跨资产 ETF 明细折叠栏"
+            label={`全部跨资产 ETF 明细（共 ${rows.length} 只）`}
+            summary="按 7 大资产类别筛选与排序 · 6M 动量 / RV20 / 1Y 最大回撤（默认折叠）"
+            badge={<StatusBadge tone="neutral">{rows.length} ETF</StatusBadge>}
+          >
+            <div className="flex flex-col gap-3 p-3.5">
+              <div role="group" aria-label="资产类别筛选" className="flex flex-wrap items-center gap-1.5">
+                {CLASS_KEYS.map((key) => {
+                  const count = counts[key]
+                  if (key !== 'all' && count === 0) return null
+                  const active = classFilter === key
                   return (
-                    <div key={anchor.symbol} className="flex items-stretch gap-1.5">
-                      <button
-                        type="button"
-                        data-anchor-symbol={anchor.symbol}
-                        aria-pressed={isSel}
-                        onClick={() => setSelectedSymbol(anchor.symbol)}
-                        className={cn(
-                          'relative flex min-w-0 flex-1 items-center justify-between gap-2 overflow-hidden rounded-lg border px-3 py-2 text-left text-xs tabular-nums transition-colors',
-                          isSel
-                            ? 'border-sky-400/60 bg-hover ring-1 ring-sky-400/30'
-                            : 'border-border bg-surface/80 hover:border-border-strong hover:bg-hover/60',
-                        )}
-                      >
-                        <span
-                          aria-hidden="true"
-                          className="pointer-events-none absolute inset-y-0 left-0 transition-all"
-                          style={heatBarStyle(anchor.ret_1m_pct)}
-                        />
-                        <div className="relative flex min-w-0 items-baseline gap-2">
-                          <span className="font-mono text-table font-semibold text-primary">{anchor.symbol}</span>
-                          <span className="truncate text-secondary">{anchor.label || ANCHOR_DEFAULT_LABELS[anchor.symbol] || anchor.symbol}</span>
-                        </div>
-                        <div className="relative grid shrink-0 grid-cols-4 items-center gap-2.5 text-right font-mono">
-                          <div>
-                            <div className="text-muted">1M</div>
-                            <div className={cn('font-semibold', changeColor(anchor.ret_1m_pct))}>{percent(anchor.ret_1m_pct)}</div>
-                          </div>
-                          <div>
-                            <div className="text-muted">6M</div>
-                            <div className={changeColor(anchor.ret_6m_pct)}>{percent(anchor.ret_6m_pct)}</div>
-                          </div>
-                          <div>
-                            <div className="text-muted">1Y回撤</div>
-                            <div className="text-neg">{fmtDrawdown(anchor.max_dd_1y_pct)}</div>
-                          </div>
-                          <div>
-                            <div className="text-muted">RV20</div>
-                            <div className="font-medium text-info">{fmtPct(anchor.rv20_pct)}</div>
-                          </div>
-                        </div>
-                      </button>
-                      <button
-                        type="button"
-                        onClick={() => openQuickFact(anchor.symbol)}
-                        aria-label={`打开 ${anchor.symbol} 标的速览`}
-                        title={`打开 ${anchor.symbol} 标的速览`}
-                        className="inline-flex shrink-0 items-center justify-center rounded-lg border border-border bg-surface px-2 text-xs text-secondary transition-colors hover:border-sky-400/60 hover:bg-hover hover:text-info"
-                      >
-                        <ArrowUpRight className="h-3.5 w-3.5" aria-hidden="true" />
-                      </button>
-                    </div>
+                    <button
+                      key={key}
+                      type="button"
+                      aria-pressed={active}
+                      onClick={() => setClassFilter(key)}
+                      className={cn(
+                        'inline-flex items-center gap-1.5 rounded-full border px-2.5 py-1 text-xs whitespace-nowrap transition-colors',
+                        active
+                          ? 'border-sky-400/50 bg-sky-500/15 font-medium text-sky-200'
+                          : 'border-border bg-canvas text-secondary hover:border-border-strong hover:text-primary',
+                      )}
+                    >
+                      <span>{key === 'all' ? '全部' : CLASS_LABELS[key]}</span>
+                      <span className="font-mono tabular-nums opacity-75">{count}</span>
+                    </button>
                   )
                 })}
               </div>
-            </div>
-          )
-        })}
-      </div>
 
-      <div role="region" aria-label="核心锚 1Y 波动率走势">
-        <ChartCard
-          glass
-          title={
-            <div className="flex flex-wrap items-center gap-2">
-              <span className="font-mono text-table font-semibold text-primary">{activeSymbol}</span>
-              {activeAnchor && (
-                <>
-                  <span className="text-secondary">{activeAnchor.label}</span>
-                  <StatusBadge tone="info">RV20 {fmtPct(activeAnchor.rv20_pct)}</StatusBadge>
-                  <StatusBadge tone="neutral">1Y 回撤 {fmtDrawdown(activeAnchor.max_dd_1y_pct)}</StatusBadge>
-                </>
-              )}
-            </div>
-          }
-          subtitle={
-            activeAnchor
-              ? `1M ${percent(activeAnchor.ret_1m_pct)} · 6M ${percent(activeAnchor.ret_6m_pct)} · 0ms 本地内联 1Y RV20 序列`
-              : '点击上方核心锚立即切换 1Y RV20 走势'
-          }
-          actions={
-            <button
-              type="button"
-              onClick={() => openQuickFact(activeSymbol)}
-              className="inline-flex items-center gap-1 rounded border border-sky-500/35 bg-sky-500/14 px-2.5 py-0.5 font-mono text-xs font-medium text-info hover:bg-sky-500/24"
-            >
-              <span>{activeSymbol} 速览</span>
-              <ArrowUpRight className="h-3.5 w-3.5" aria-hidden="true" />
-            </button>
-          }
-        >
-          <LightweightChartWrapper
-            series={inlineRv20Series}
-            height={224}
-            testId="cross-asset-rv20-chart"
-            emptyMessage={`暂无 ${activeSymbol} 内联 1Y RV20 波动轨迹`}
-            className="rounded-none border-0"
-          />
-        </ChartCard>
-      </div>
-
-      {rows.length > 0 && (
-        <Disclosure
-          ariaLabel="全部跨资产 ETF 明细折叠栏"
-          label={`全部跨资产 ETF 明细（共 ${rows.length} 只）`}
-          summary="按 7 大资产类别筛选与排序 · 6M 动量 / RV20 / 1Y 最大回撤（默认折叠）"
-          badge={<StatusBadge tone="neutral">{rows.length} ETF</StatusBadge>}
-        >
-          <div className="flex flex-col gap-3 p-3.5">
-            <div role="group" aria-label="资产类别筛选" className="flex flex-wrap items-center gap-1.5">
-              {CLASS_KEYS.map((key) => {
-                const count = counts[key]
-                if (key !== 'all' && count === 0) return null
-                const active = classFilter === key
-                return (
-                  <button
-                    key={key}
-                    type="button"
-                    aria-pressed={active}
-                    onClick={() => setClassFilter(key)}
-                    className={cn(
-                      'inline-flex items-center gap-1.5 rounded-full border px-2.5 py-1 text-xs whitespace-nowrap transition-colors',
-                      active
-                        ? 'border-sky-400/50 bg-sky-500/15 font-medium text-sky-200'
-                        : 'border-border bg-canvas text-secondary hover:border-border-strong hover:text-primary',
-                    )}
-                  >
-                    <span>{key === 'all' ? '全部' : CLASS_LABELS[key]}</span>
-                    <span className="font-mono tabular-nums opacity-75">{count}</span>
-                  </button>
-                )
-              })}
-            </div>
-
-            <div className="overflow-x-auto rounded-md border border-border bg-canvas/70">
-              <table className="w-full border-collapse text-table tabular-nums">
-                <thead className="sticky top-0 z-10 bg-surface text-xs text-secondary">
-                  <tr className="border-b border-border">
-                    <th className="h-9 px-3 text-left font-medium whitespace-nowrap">标的</th>
-                    {DETAIL_COLS.map((c) => (
-                      <th key={c.id} title={c.title} className="h-9 px-2.5 text-right font-medium whitespace-nowrap last:px-3">
-                        {c.sortKey ? (
-                          <SortHeader
-                            label={c.label}
-                            active={sortKey === c.sortKey}
-                            direction={sortDir}
-                            onClick={() =>
-                              sortKey === c.sortKey
-                                ? setSortDir((d) => (d === 'desc' ? 'asc' : 'desc'))
-                                : (setSortKey(c.sortKey!), setSortDir('desc'))
-                            }
-                          />
-                        ) : (
-                          c.label
-                        )}
-                      </th>
-                    ))}
-                  </tr>
-                </thead>
-                <tbody>
-                  {visibleRows.map((row) => {
-                    const isAnchor = anchorBySym.has(row.symbol.toUpperCase())
-                    const isSelected = row.symbol.toUpperCase() === activeSymbol
-                    return (
-                      <tr
-                        key={row.symbol}
-                        data-etf-symbol={row.symbol}
-                        aria-selected={isSelected}
-                        onClick={isAnchor ? () => setSelectedSymbol(row.symbol) : undefined}
-                        className={cn(
-                          'h-10 border-b border-border last:border-b-0 transition-colors',
-                          isAnchor && 'cursor-pointer',
-                          isSelected ? 'bg-hover ring-1 ring-inset ring-sky-400/40' : 'even:bg-elevated/35 hover:bg-hover/60',
-                        )}
-                      >
-                        <td className="px-3 py-2 whitespace-nowrap">
-                          <div className="flex items-center gap-2">
-                            <button
-                              type="button"
-                              onClick={(e) => {
-                                e.stopPropagation()
-                                openQuickFact(row.symbol)
-                              }}
-                              title={`打开 ${row.symbol} 标的速览`}
-                              className="rounded border border-border-strong bg-canvas px-2 py-0.5 font-mono text-xs font-semibold text-primary hover:border-sky-400/60 hover:text-info"
-                            >
-                              {row.symbol}
-                            </button>
-                            <span className="max-w-[160px] truncate text-secondary" title={row.name}>
-                              {row.name}
-                            </span>
-                            <StatusBadge tone="neutral">{CLASS_LABELS[row.asset_class]}</StatusBadge>
-                          </div>
-                        </td>
-                        {DETAIL_COLS.map((c) => (
-                          <td key={c.id} className="px-2.5 py-2 text-right font-mono whitespace-nowrap last:px-3">
-                            {c.render(row)}
+              <div className="overflow-x-auto rounded-md border border-border bg-canvas/70">
+                <table className="w-full border-collapse text-table tabular-nums">
+                  <thead className="sticky top-0 z-10 bg-surface text-xs text-secondary">
+                    <tr className="border-b border-border">
+                      <th className="h-9 px-3 text-left font-medium whitespace-nowrap">标的</th>
+                      {DETAIL_COLS.map((c) => (
+                        <th key={c.id} title={c.title} className="h-9 px-2.5 text-right font-medium whitespace-nowrap last:px-3">
+                          {c.sortKey ? (
+                            <SortHeader
+                              label={c.label}
+                              active={sortKey === c.sortKey}
+                              direction={sortDir}
+                              onClick={() =>
+                                sortKey === c.sortKey
+                                  ? setSortDir((d) => (d === 'desc' ? 'asc' : 'desc'))
+                                  : (setSortKey(c.sortKey!), setSortDir('desc'))
+                              }
+                            />
+                          ) : (
+                            c.label
+                          )}
+                        </th>
+                      ))}
+                    </tr>
+                  </thead>
+                  <tbody>
+                    {visibleRows.map((row) => {
+                      const isAnchor = anchorBySym.has(row.symbol.toUpperCase())
+                      const isSelected = row.symbol.toUpperCase() === activeSymbol
+                      return (
+                        <tr
+                          key={row.symbol}
+                          data-etf-symbol={row.symbol}
+                          aria-selected={isSelected}
+                          onClick={isAnchor ? () => setSelectedSymbol(row.symbol) : undefined}
+                          className={cn(
+                            'h-10 border-b border-border last:border-b-0 transition-colors',
+                            isAnchor && 'cursor-pointer',
+                            isSelected ? 'bg-hover ring-1 ring-inset ring-sky-400/40' : 'even:bg-elevated/35 hover:bg-hover/60',
+                          )}
+                        >
+                          <td className="px-3 py-2 whitespace-nowrap">
+                            <div className="flex items-center gap-2">
+                              <button
+                                type="button"
+                                onClick={(e) => {
+                                  e.stopPropagation()
+                                  openQuickFact(row.symbol)
+                                }}
+                                title={`打开 ${row.symbol} 标的速览`}
+                                className="rounded border border-border-strong bg-canvas px-2 py-0.5 font-mono text-xs font-semibold text-primary hover:border-sky-400/60 hover:text-info"
+                              >
+                                {row.symbol}
+                              </button>
+                              <span className="max-w-[160px] truncate text-secondary" title={row.name}>
+                                {row.name}
+                              </span>
+                              <StatusBadge tone="neutral">{CLASS_LABELS[row.asset_class]}</StatusBadge>
+                            </div>
                           </td>
-                        ))}
-                      </tr>
-                    )
-                  })}
-                </tbody>
-              </table>
+                          {DETAIL_COLS.map((c) => (
+                            <td key={c.id} className="px-2.5 py-2 text-right font-mono whitespace-nowrap last:px-3">
+                              {c.render(row)}
+                            </td>
+                          ))}
+                        </tr>
+                      )
+                    })}
+                  </tbody>
+                </table>
+              </div>
             </div>
-          </div>
-        </Disclosure>
-      )}
-    </Section>
+          </Disclosure>
+        )}
+      </div>
+    </TelemetryPlate>
   )
 }

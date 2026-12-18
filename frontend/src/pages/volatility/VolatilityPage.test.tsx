@@ -5,6 +5,7 @@ import { MemoryRouter } from 'react-router'
 import { afterEach, expect, test, vi } from 'vitest'
 import type { CrossAssetProfileResponse, StatusResponse, VolatilityScreen } from '@/api/queries'
 import App from '@/App'
+import { AiWorkspaceProvider, useAiWorkspace } from '@/components/AiWorkspaceContext'
 import type { SyncedGroupPane } from '@/components/charts/SyncedPaneGroup'
 import { deriveVerdictToneFromText } from '@/pages/market/marketFormat'
 
@@ -767,4 +768,160 @@ test('CrossAssetScoreboard derives verdictTone from backend rotation_verdict ins
   const verdictBanner = await screen.findByRole('status', { name: '跨资产轮动判词' })
   expect(verdictBanner).toHaveTextContent('Risk-Off')
   expect(verdictBanner).toHaveTextContent('跨资产股债同步承压')
+})
+
+test('v8.0 Volatility, 11-Anchor Heat Strip & PCA panels wrap in TelemetryPlate (? 怎么看 + ✦ AI 解读此图), surface vol_term_hysteresis & collateral_state, and report live AiWorkspaceContext', async () => {
+  const user = userEvent.setup()
+  const v8VolScreen: VolatilityScreen = {
+    ...volScreen,
+    vol_term_hysteresis: {
+      as_of: '2026-11-27',
+      ratio: 0.935,
+      term_state: 'contango',
+      throttle_active: true,
+      missing_fail_closed: false,
+      contango_streak: 1,
+      unlock_required: 2,
+      streak_label: '1/2',
+      tone: 'warn',
+      summary_zh: 'VIX/VIX3M 回落至升水区（0.935），波动节流处于滞回解锁确认期（1/2）。',
+      history: [],
+    },
+    collateral_state: {
+      as_of: '2026-11-27',
+      state_code: 'state_3_macro_washout',
+      label_zh: '状态三 · 宏观出清',
+      summary_zh: '权益回撤与波动抬升进入广谱出清观察阶段。',
+      tone: 'warn',
+    },
+  }
+
+  const pcaPayload: CrossAssetProfileResponse = {
+    schema_version: 'tb.math.cross_asset/1',
+    as_of: '2026-11-27',
+    window: 252,
+    return_basis: 'total_return',
+    symbols: ['SPY', 'TLT', 'GLD'],
+    asset_classes: { SPY: 'us_equities', TLT: 'treasuries', GLD: 'gold_metals' },
+    pca_verdict: {
+      verdict_level: 'green',
+      verdict_headline: '跨资产结构保持分散',
+      spy_tlt_corr: -0.31,
+      spy_tlt_hedge_label: '对冲有效（负相关）',
+    },
+    pca: {
+      n_assets: 3,
+      explained_variance_ratios: [0.42, 0.31, 0.27],
+      pc1_explained_pct: 42.0,
+      top3_explained_pct: 100.0,
+      n_eff_pr: 2.85,
+      n_eff_shannon: 2.95,
+      absorption_ratio: 0.65,
+      n_signal_components: 1,
+      top_loadings: [{ component: 1, explained_variance_pct: 42.0, loadings: { SPY: 0.72, TLT: -0.51 } }],
+    },
+    ledoit_wolf: {
+      shrinkage_delta: 0.14,
+      cond_sample: 18.2,
+      cond_shrunk: 5.4,
+      symbols: ['SPY', 'TLT', 'GLD'],
+      corr_matrix: [
+        [1, -0.31, 0.1],
+        [-0.31, 1, 0.2],
+        [0.1, 0.2, 1],
+      ],
+    },
+    vol_series: [],
+  }
+
+  window.localStorage.clear()
+  vi.stubGlobal(
+    'fetch',
+    vi.fn(async (request: Request) => {
+      const url = new URL(request.url)
+      if (url.pathname === '/api/screens/volatility') {
+        return new Response(JSON.stringify(v8VolScreen), { headers: { 'content-type': 'application/json' } })
+      }
+      if (url.pathname === '/api/screens/macro-charts') {
+        return new Response(JSON.stringify({ range: 'MAX', as_of: '2026-11-27', cross_asset_36: [] }), {
+          headers: { 'content-type': 'application/json' },
+        })
+      }
+      if (url.pathname === '/api/math/cross-asset-profile') {
+        return new Response(JSON.stringify(pcaPayload), { headers: { 'content-type': 'application/json' } })
+      }
+      if (url.pathname === '/api/status') {
+        return new Response(JSON.stringify(statusPayload), { headers: { 'content-type': 'application/json' } })
+      }
+      return new Response('{}', { status: 404 })
+    }),
+  )
+
+  let ctxSnap: { page: string | null; subTab: string | null; timeRange: string | null; chartId: string | null; drawerOpen: boolean } = {
+    page: null,
+    subTab: null,
+    timeRange: null,
+    chartId: null,
+    drawerOpen: false,
+  }
+  function ContextProbe() {
+    const ws = useAiWorkspace()
+    ctxSnap = {
+      page: ws.context.page,
+      subTab: ws.context.subTab,
+      timeRange: ws.context.timeRange,
+      chartId: ws.context.chartFocus?.chartId ?? null,
+      drawerOpen: ws.drawerOpen,
+    }
+    return null
+  }
+
+  render(
+    <QueryClientProvider client={new QueryClient({ defaultOptions: { queries: { retry: false } } })}>
+      <AiWorkspaceProvider>
+        <ContextProbe />
+        <MemoryRouter initialEntries={['/market?tab=cross_asset&sub=iv']}>
+          <App />
+        </MemoryRouter>
+      </AiWorkspaceProvider>
+    </QueryClientProvider>,
+  )
+
+  const volHeader = await screen.findByRole('region', { name: '波动顶部' })
+  expect(within(volHeader).getByTestId('vol-term-hysteresis-gauge')).toHaveTextContent('1/2')
+  expect(within(volHeader).getByTestId('vol-term-hysteresis-gauge')).toHaveTextContent('节流锁定')
+  expect(within(volHeader).getByTestId('collateral-state-badge')).toHaveTextContent('State 3 宏观出清')
+
+  // Live context reported for Volatility subtab
+  expect(ctxSnap.page).toBe('market')
+  expect(ctxSnap.subTab).toBe('cross_asset:iv')
+  expect(ctxSnap.timeRange).toBe('6M')
+
+  // VRP TelemetryPlate `? 怎么看` + `✦ AI 解读此图`
+  const vrpPlate = screen.getByRole('region', { name: 'VRP 恐慌溢价主图' })
+  await user.click(within(vrpPlate).getByRole('button', { name: /怎么看/ }))
+  expect(await screen.findByRole('dialog', { name: 'VIX vs RV20 (VRP) · 怎么看' })).toBeInTheDocument()
+  await user.keyboard('{Escape}')
+  await user.click(within(vrpPlate).getByRole('button', { name: /AI 解读此图/ }))
+  expect(ctxSnap.drawerOpen).toBe(true)
+  expect(ctxSnap.chartId).toBe('volatility-vrp-hero')
+
+  // Switch to 11-Anchor Scoreboard -> verify TelemetryPlate `? 怎么看` + `✦ AI 解读此图`
+  await user.click(screen.getByRole('button', { name: '跨资产记分板' }))
+  const board = await screen.findByRole('region', { name: '跨资产 ETF 记分牌' })
+  expect(within(board).getByTestId('collateral-state-badge')).toHaveTextContent('State 3 宏观出清')
+  await user.click(within(board).getByRole('button', { name: /AI 解读此图/ }))
+  expect(ctxSnap.chartId).toBe('cross-asset-11-anchors')
+  expect(ctxSnap.subTab).toBe('cross_asset:scoreboard')
+
+  // Switch to PCA Panel -> verify TelemetryPlate `? 怎么看` + `✦ AI 解读此图` + live window timeRange
+  await user.click(screen.getByRole('button', { name: '跨资产相关性 & PCA' }))
+  const pcaPlate = await screen.findByRole('region', { name: '跨资产 PCA 与因果波动率' })
+  await user.click(within(pcaPlate).getByRole('button', { name: /怎么看/ }))
+  expect(await screen.findByRole('dialog', { name: '跨资产 PCA 与相关性 · 怎么看' })).toBeInTheDocument()
+  await user.keyboard('{Escape}')
+  await user.click(within(pcaPlate).getByRole('button', { name: /AI 解读此图/ }))
+  expect(ctxSnap.chartId).toBe('cross-asset-pca')
+  expect(ctxSnap.subTab).toBe('cross_asset:pca')
+  expect(ctxSnap.timeRange).toBe('252D')
 })

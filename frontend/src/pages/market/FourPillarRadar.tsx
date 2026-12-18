@@ -16,7 +16,7 @@ import {
 } from '@/api/queries'
 import { AmbientSparklineSvg } from '@/components/charts/AmbientSparklineSvg'
 import { CHART_COLORS } from '@/components/charts/chartTheme'
-import { KpiMetric, MethodologyPopover, Section, StatusBadge } from '@/components/Primitives'
+import { KpiMetric, MethodologyPopover, StatusBadge } from '@/components/Primitives'
 import { useQuickFact } from '@/components/QuickFactContext'
 import { percent, reading } from '@/lib/format'
 import type { StaleStatus } from '@/lib/stale'
@@ -226,10 +226,16 @@ export function FourPillarRadar({
   fourPillars,
   slowCycleFootnote,
   fallback,
+  embedded = false,
+  activeQuadrant = null,
+  onHoverQuadrant,
 }: {
   fourPillars?: FourPillarsRadarModel | null
   slowCycleFootnote?: SlowCycleFootnoteModel | null
   fallback?: FourPillarFallbackContext
+  embedded?: boolean
+  activeQuadrant?: FourPillarKey | null
+  onHoverQuadrant?: (q: FourPillarKey | null) => void
 }) {
   const { openQuickFact } = useQuickFact()
   const rawPillars = fourPillars?.pillars?.length ? fourPillars.pillars : fallback ? deriveFallbackPillars(fallback) : []
@@ -254,16 +260,17 @@ export function FourPillarRadar({
   }
 
   return (
-    <Section
-      ariaLabel="四柱双平面雷达"
-      title="四柱宏观雷达"
-      subtitle={
-        cleanRegimeLabel ? (
-          <StatusBadge tone={STATE_TONE[fourPillars!.overall_state]}>{cleanRegimeLabel}</StatusBadge>
-        ) : undefined
-      }
-      actions={
-        <div className="flex items-center gap-2 text-xs text-muted tabular-nums">
+    <section aria-label="四柱双平面雷达" className="flex flex-col gap-3">
+      <div className="flex flex-wrap items-center justify-between gap-2 text-xs tabular-nums">
+        <div className="flex flex-wrap items-center gap-2">
+          <h3 className={`${embedded ? 'text-table' : 'text-heading'} font-semibold tracking-tight text-primary`}>
+            四柱宏观雷达
+          </h3>
+          {cleanRegimeLabel && (
+            <StatusBadge tone={STATE_TONE[fourPillars!.overall_state]}>{cleanRegimeLabel}</StatusBadge>
+          )}
+        </div>
+        <div className="flex items-center gap-2 text-muted">
           {fourPillars?.as_of && <span className="font-mono">截至 {fourPillars.as_of}</span>}
           <MethodologyPopover
             label="口径"
@@ -284,10 +291,9 @@ export function FourPillarRadar({
             ]}
           />
         </div>
-      }
-      divided={false}
-    >
-      <div className="grid grid-cols-1 gap-4 sm:grid-cols-2 lg:grid-cols-4">
+      </div>
+
+      <div className={cn('grid grid-cols-1 gap-3 sm:grid-cols-2', !embedded && 'lg:grid-cols-4')}>
         {pillars.map((pillar) => {
           const st = PILLAR_STATE_STYLE[pillar.state] ?? PILLAR_STATE_STYLE.unknown
           const dest = PILLAR_DEST[pillar.key]
@@ -297,16 +303,29 @@ export function FourPillarRadar({
           const leadQuick = lead ? quickTicker(lead.key) : null
           const spark = resolveSparkline(pillar.key)
           const sparkColor = sparkColorForPillar(pillar.state)
+          const isHighlighted = activeQuadrant === pillar.key
+          const isHighStress = pillar.state === 'high'
 
           return (
             <article
               key={pillar.key}
               aria-label={`${pillar.title}雷达卡`}
               data-pillar={pillar.key}
-              className="tb-glass flex flex-col overflow-hidden rounded-xl transition-colors hover:border-border-strong"
+              data-highlighted={isHighlighted ? 'true' : 'false'}
+              data-tone={isHighStress ? undefined : isHighlighted ? 'info' : undefined}
+              onMouseEnter={() => onHoverQuadrant?.(pillar.key)}
+              onMouseLeave={() => onHoverQuadrant?.(null)}
+              onFocus={() => onHoverQuadrant?.(pillar.key)}
+              onBlur={() => onHoverQuadrant?.(null)}
+              className={cn(
+                'tb-plate-hairline flex flex-col overflow-hidden transition-colors',
+                isHighStress && 'tb-glow-stress',
+                isHighlighted && 'border-sky-400/55 bg-hover/65 ring-1 ring-sky-400/30',
+                !isHighlighted && !isHighStress && 'hover:border-border-strong',
+              )}
             >
               <div className={cn('h-0.5 w-full shrink-0', st.bar)} aria-hidden="true" />
-              <div className="flex flex-1 flex-col gap-3 p-4">
+              <div className="flex flex-1 flex-col gap-2.5 p-3.5">
                 <div className="flex items-center justify-between gap-2">
                   <Link
                     to={dest.to}
@@ -358,7 +377,7 @@ export function FourPillarRadar({
                     <AmbientSparklineSvg
                       values={spark.values}
                       color={sparkColor}
-                      height={48}
+                      height={42}
                       ariaLabel={spark.label}
                       formatValue={(v) =>
                         spark.unit === '%'
@@ -372,7 +391,7 @@ export function FourPillarRadar({
                 )}
 
                 {rest.length > 0 && (
-                  <dl className="flex flex-col gap-1.5 border-t border-border pt-2.5 text-table tabular-nums">
+                  <dl className="flex flex-col gap-1.5 border-t border-border pt-2 text-table tabular-nums">
                     {rest.map((m) => {
                       const ms = m.state ? PILLAR_STATE_STYLE[m.state] : null
                       const qt = quickTicker(m.key)
@@ -415,7 +434,7 @@ export function FourPillarRadar({
         <section
           aria-label="慢周期估值注脚"
           title={slowCycleFootnote.disclaimer}
-          className="flex flex-wrap items-center justify-between gap-x-4 gap-y-1 rounded-lg border border-border bg-surface/75 px-3.5 py-2 text-xs text-secondary tabular-nums"
+          className="tb-plate-hairline flex flex-wrap items-center justify-between gap-x-4 gap-y-1 px-3.5 py-2 text-xs text-secondary tabular-nums"
         >
           <div className="flex flex-wrap items-center gap-x-3 gap-y-1">
             <span>
@@ -438,6 +457,6 @@ export function FourPillarRadar({
           <span className="text-muted">长周期估值背景（非择时）</span>
         </section>
       )}
-    </Section>
+    </section>
   )
 }
