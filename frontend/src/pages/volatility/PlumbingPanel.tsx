@@ -81,6 +81,7 @@ export function PlumbingPanel({
     : null
   const missing = summary.missing_inputs ?? []
   const stale = summary.stale_inputs ?? []
+  const isStressed = summary.funding_state === 'stressed'
 
   const kpis = [
     {
@@ -90,6 +91,7 @@ export function PlumbingPanel({
       val: fmtOpt(summary.sofr_iorb_5d_median_bp, 1, ' bp', true),
       sub: `单日 ${fmtOpt(summary.sofr_iorb_bp, 1, ' bp', true)} · ${fmtPctMeta(spread)}`,
       date: `观测 ${spread?.obs_date ?? '—'} (T+1)`,
+      stressed: isNum(summary.sofr_iorb_5d_median_bp) && summary.sofr_iorb_5d_median_bp > 5,
     },
     {
       aria: 'SRF 动用',
@@ -98,6 +100,7 @@ export function PlumbingPanel({
       val: summary.srf_takeup_bn == null ? '—' : `$${summary.srf_takeup_bn.toFixed(3)}B`,
       sub: `近 252 日动用 ${data.srf_takeup_days_252 ?? '—'} 天`,
       date: `观测 ${srf?.obs_date ?? '—'} (T+1)`,
+      stressed: !summary.is_period_end_window && isNum(summary.srf_takeup_bn) && summary.srf_takeup_bn > 0.5,
     },
     {
       aria: 'ON RRP 缓冲',
@@ -106,6 +109,7 @@ export function PlumbingPanel({
       val: summary.rrp_buffer_bn == null ? '—' : `$${summary.rrp_buffer_bn.toFixed(2)}B`,
       sub: `1M ${fmtOpt(rrp?.change_1m, 1, 'B', true)} · ${fmtPctMeta(rrp)}`,
       date: `观测 ${rrp?.obs_date ?? '—'} (T+1)`,
+      stressed: false,
     },
     {
       aria: '银行准备金',
@@ -114,6 +118,7 @@ export function PlumbingPanel({
       val: summary.reserves_tn == null ? '—' : `$${summary.reserves_tn.toFixed(3)}T`,
       sub: `13周 ${fmtOpt(data.reserves_13w_change_tn, 3, 'T', true)} · 4周 ${fmtOpt(data.reserves_4w_change_tn, 3, 'T', true)}`,
       date: `观测 ${res?.obs_date ?? '—'} (H.4.1)`,
+      stressed: false,
     },
     {
       aria: 'BAA10Y 投资级利差',
@@ -122,6 +127,7 @@ export function PlumbingPanel({
       val: fmtOpt(summary.baa10y_pct, 2, '%'),
       sub: `1M ${fmtOpt(baa?.change_1m, 2, 'pp', true)} · ${fmtPctMeta(baa)}`,
       date: `观测 ${baa?.obs_date ?? '—'} (T+1)`,
+      stressed: false,
     },
   ]
 
@@ -129,7 +135,11 @@ export function PlumbingPanel({
     <section
       id={embeddedInDisclosure ? undefined : 'plumbing'}
       aria-label="流动性与融资环境"
-      className={cn('flex flex-col gap-3', !embeddedInDisclosure && 'tb-glass rounded-xl p-4')}
+      className={cn(
+        'flex flex-col gap-3',
+        !embeddedInDisclosure && 'tb-plate p-4',
+        !embeddedInDisclosure && isStressed && 'tb-glow-stress',
+      )}
     >
       <div className="flex flex-wrap items-center justify-between gap-2 border-b border-border pb-2.5 text-xs">
         <div className="flex flex-wrap items-center gap-2">
@@ -154,7 +164,7 @@ export function PlumbingPanel({
               },
               {
                 label: '非预测性边界',
-                detail: `${data.predictive_validity ? `${data.predictive_validity} · ` : ''}管道水位仅作客观描述性观测（规则 ${data.methodology_version}），严禁加减构造 WALCL − TGA − RRP 合成净流动性指数。`,
+                detail: `${data.predictive_validity ? `${data.predictive_validity} · ` : ''}管道水位仅作客观描述性观测（规则 ${data.methodology_version}），严禁加减构造合成净流动性指数。`,
               },
             ]}
           />
@@ -163,7 +173,14 @@ export function PlumbingPanel({
 
       <div className="grid gap-2.5 sm:grid-cols-2 lg:grid-cols-3">
         {kpis.map((item) => (
-          <article key={item.aria} aria-label={item.aria} className="flex flex-col gap-1 rounded-md border border-border bg-canvas p-3 text-xs tabular-nums">
+          <article
+            key={item.aria}
+            aria-label={item.aria}
+            className={cn(
+              'tb-plate-hairline flex flex-col gap-1 p-3 text-xs tabular-nums',
+              item.stressed && 'tb-glow-stress',
+            )}
+          >
             <div className="flex items-center justify-between gap-2 text-secondary">
               <span>{item.label}</span>
               <span className="font-mono text-muted">{item.tag}</span>
@@ -173,7 +190,7 @@ export function PlumbingPanel({
             <div className="text-muted">{item.date}</div>
           </article>
         ))}
-        <article aria-label="ANFCI 与 NFCILEVERAGE" className="flex flex-col gap-1 rounded-md border border-border bg-canvas p-3 text-xs tabular-nums">
+        <article aria-label="ANFCI 与 NFCILEVERAGE" className="tb-plate-hairline flex flex-col gap-1 p-3 text-xs tabular-nums">
           <div className="flex items-center justify-between gap-2 text-secondary">
             <span>ANFCI / 杠杆</span>
             <span className="text-muted">周度重估</span>

@@ -7,10 +7,12 @@ import {
   crossAssetProfileQuery,
   type PcaVerdictModel,
 } from '@/api/queries'
+import { useReportAiContext } from '@/components/AiWorkspaceContext'
 import { CHART_COLORS, darkCorrCellStyle } from '@/components/charts/chartTheme'
 import { ResponsiveSvgChart } from '@/components/charts/ResponsiveSvgChart'
-import { KpiMetric, MethodologyPopover, Section, Segmented, StatusBadge, type StatusBadgeTone } from '@/components/Primitives'
+import { KpiMetric, MethodologyPopover, Segmented, StatusBadge, type StatusBadgeTone } from '@/components/Primitives'
 import { useQuickFact } from '@/components/QuickFactContext'
+import { TelemetryPlate } from '@/components/TelemetryPlate'
 import { cn } from '@/lib/utils'
 import { fmtFixed, fmtPct, isNum } from '@/pages/market/marketFormat'
 import { ToggleChip } from '@/pages/market/marketUi'
@@ -37,6 +39,12 @@ const RETURN_BASIS_ZH: Record<string, string> = {
   log_return: '对数收益口径',
 }
 
+const PCA_EXPLAINER: readonly string[] = [
+  '有效独立赌注（N_eff）衡量跨资产组合实际存在多少个独立风险源；数值越低说明各类资产趋同共振，分散保护减弱。',
+  'Kritzman 吸收率（AR ≥ 80%）与 PC1 占比（≥ 65%）越高，说明市场被单一宏观因子主导（常见于通胀冲击或流动性紧缩）。',
+  'SPY↔TLT 相关系数体检股债传统对冲是否有效：负相关代表美债能缓冲股市下跌，正相关则提示股债同向风险。',
+]
+
 const VERDICT_STYLE: Record<
   PcaVerdictModel['verdict_level'],
   { badge: string; tone: StatusBadgeTone; banner: string; dot: string }
@@ -44,19 +52,19 @@ const VERDICT_STYLE: Record<
   red: {
     badge: '高度共振',
     tone: 'neg',
-    banner: 'border-rose-500/35 bg-rose-500/12',
+    banner: 'border-rose-500/35 bg-rose-500/10',
     dot: 'bg-rose-400',
   },
   amber: {
     badge: '温和集中',
     tone: 'warn',
-    banner: 'border-amber-500/35 bg-amber-500/12',
+    banner: 'border-amber-500/35 bg-amber-500/10',
     dot: 'bg-amber-400',
   },
   green: {
     badge: '结构分散',
     tone: 'pos',
-    banner: 'border-emerald-500/35 bg-emerald-500/12',
+    banner: 'border-emerald-500/35 bg-emerald-500/10',
     dot: 'bg-emerald-400',
   },
 }
@@ -136,19 +144,26 @@ export function CrossAssetPcaPanel() {
   const [windowChoice, setWindowChoice] = useState<WindowChoice>('252')
   const windowNum = Number(windowChoice)
   const query = useQuery(crossAssetProfileQuery(windowNum))
+
+  useReportAiContext({
+    page: 'market',
+    subTab: 'cross_asset:pca',
+    timeRange: `${windowChoice}D`,
+  })
+
   const data = query.data
   const hasAny = Boolean(data && (data.pca != null || data.ledoit_wolf != null))
 
   if (query.isPending) {
     return (
-      <div role="status" aria-busy="true" aria-label="跨资产 PCA 加载中" className="tb-glass rounded-xl p-4 text-table text-secondary">
+      <div role="status" aria-busy="true" aria-label="跨资产 PCA 加载中" className="tb-plate p-4 text-table text-secondary">
         正在加载跨资产 PCA 与 Ledoit-Wolf 相关性矩阵…
       </div>
     )
   }
   if (query.isError || !hasAny || !data) {
     return (
-      <section aria-label="跨资产 PCA 与因果波动率" className="tb-glass flex flex-col gap-2.5 rounded-xl p-4 text-table">
+      <section aria-label="跨资产 PCA 与因果波动率" className="tb-plate flex flex-col gap-2.5 p-4 text-table">
         <div className="flex flex-wrap items-center justify-between gap-2">
           <span className="inline-flex items-center gap-2 font-semibold text-primary">
             <Layers className="h-4 w-4 text-muted" aria-hidden="true" />
@@ -171,10 +186,25 @@ export function CrossAssetPcaPanel() {
   const hedgeTone = hedgeBadgeTone(verdict.spy_tlt_corr)
 
   return (
-    <Section
+    <TelemetryPlate
       ariaLabel="跨资产 PCA 与因果波动率"
       title="跨资产 PCA 与 Ledoit-Wolf 相关性结构"
       subtitle={`窗口 ${data.window}日 · 共 ${data.symbols.length} 只跨资产 ETF · 截至 ${data.as_of ?? '—'}`}
+      verdictTone={verdictUi.tone}
+      stressed={verdict.verdict_level === 'red'}
+      explainerTitle="跨资产 PCA 与相关性 · 怎么看"
+      explainerSteps={PCA_EXPLAINER}
+      chartFocus={{
+        chartId: 'cross-asset-pca',
+        title: '跨资产 PCA 与 Ledoit-Wolf 相关性结构',
+        summaryMetrics: {
+          window: data.window,
+          n_eff_shannon: pca?.n_eff_shannon ?? null,
+          pc1_explained_pct: pca?.pc1_explained_pct ?? null,
+          absorption_ratio: pca?.absorption_ratio ?? null,
+          spy_tlt_corr: verdict.spy_tlt_corr ?? null,
+        },
+      }}
       actions={
         <div className="flex flex-wrap items-center gap-2">
           <MethodologyPopover
@@ -198,64 +228,65 @@ export function CrossAssetPcaPanel() {
           <Segmented ariaLabel="跨资产回看窗口" value={windowChoice} options={WINDOW_OPTIONS} onChange={setWindowChoice} size="xs" />
         </div>
       }
-      glass
     >
-      <div
-        role="status"
-        aria-label="跨资产 PCA 情绪判词"
-        data-verdict-level={verdict.verdict_level}
-        className={cn('flex flex-wrap items-center justify-between gap-3 rounded-xl border px-4 py-3', verdictUi.banner)}
-      >
-        <div className="flex min-w-0 flex-wrap items-center gap-2.5">
-          <StatusBadge tone={verdictUi.tone}>
-            <span className={cn('h-1.5 w-1.5 rounded-full', verdictUi.dot)} aria-hidden="true" />
-            <span>{verdictUi.badge}</span>
-          </StatusBadge>
-          <p className="text-table font-semibold text-primary">{verdict.verdict_headline}</p>
-        </div>
-
+      <div className="flex flex-col gap-4">
         <div
-          aria-label="SPY与TLT股债对冲体检"
-          className="inline-flex shrink-0 flex-wrap items-center gap-2 rounded-lg border border-border-strong bg-canvas/85 px-3 py-1.5 text-xs tabular-nums"
+          role="status"
+          aria-label="跨资产 PCA 情绪判词"
+          data-verdict-level={verdict.verdict_level}
+          className={cn('flex flex-wrap items-center justify-between gap-3 rounded-lg border px-4 py-3', verdictUi.banner)}
         >
-          <span className="font-mono font-semibold text-primary">
-            SPY↔TLT ρ = {fmtFixed(verdict.spy_tlt_corr, 2, true)}
-          </span>
-          <StatusBadge tone={hedgeTone}>{verdict.spy_tlt_hedge_label ?? '—'}</StatusBadge>
+          <div className="flex min-w-0 flex-wrap items-center gap-2.5">
+            <StatusBadge tone={verdictUi.tone}>
+              <span className={cn('h-1.5 w-1.5 rounded-full', verdictUi.dot)} aria-hidden="true" />
+              <span>{verdictUi.badge}</span>
+            </StatusBadge>
+            <p className="text-table font-semibold text-primary">{verdict.verdict_headline}</p>
+          </div>
+
+          <div
+            aria-label="SPY与TLT股债对冲体检"
+            className="inline-flex shrink-0 flex-wrap items-center gap-2 rounded-md border border-border-strong bg-canvas/85 px-3 py-1.5 text-xs tabular-nums"
+          >
+            <span className="font-mono font-semibold text-primary">
+              SPY↔TLT ρ = {fmtFixed(verdict.spy_tlt_corr, 2, true)}
+            </span>
+            <StatusBadge tone={hedgeTone}>{verdict.spy_tlt_hedge_label ?? '—'}</StatusBadge>
+          </div>
         </div>
-      </div>
 
-      <div className="grid grid-cols-1 gap-3 sm:grid-cols-3">
-        <article aria-label="有效独立赌注" className="rounded-lg border border-border bg-canvas/85 p-3.5">
-          <div className="flex items-center justify-between gap-2">
-            <span className="text-xs text-secondary">有效独立赌注 (N_eff)</span>
-            {isNum(pca?.n_signal_components) && <StatusBadge tone="info">MP 信号 {pca.n_signal_components}</StatusBadge>}
-          </div>
-          <KpiMetric
-            label=""
-            value={fmtFixed(pca?.n_eff_shannon, 2)}
-            delta={<span className="text-xs text-muted">/ {isNum(pca?.n_assets) ? `${pca.n_assets} 资产` : '—'}</span>}
-            meta={`参与率 PR = ${fmtFixed(pca?.n_eff_pr, 2)}`}
-          />
-        </article>
-        <article aria-label="PC1 方差占比" className="rounded-lg border border-border bg-canvas/85 p-3.5">
-          <div className="flex items-center justify-between gap-2">
-            <span className="text-xs text-secondary">PC1 方差占比</span>
-            {isNum(pca?.pc1_explained_pct) && pca.pc1_explained_pct >= 65 && <StatusBadge tone="warn">主因子聚焦</StatusBadge>}
-          </div>
-          <KpiMetric label="" value={fmtPct(pca?.pc1_explained_pct)} meta={`前 3 主成分累计 ${fmtPct(pca?.top3_explained_pct)}`} />
-        </article>
-        <article aria-label="Kritzman 吸收率" className="rounded-lg border border-border bg-canvas/85 p-3.5">
-          <KpiMetric label="Kritzman 吸收率 (AR)" value={fmtProb(pca?.absorption_ratio)} />
-          <div className="mt-2 h-1.5 w-full overflow-hidden rounded-full bg-elevated">
-            <div className={cn('h-full rounded-full', absFill >= 80 ? 'bg-amber-400' : 'bg-sky-400')} style={{ width: `${absFill}%` }} />
-          </div>
-        </article>
-      </div>
+        <div className="grid grid-cols-1 gap-3 sm:grid-cols-3">
+          <article aria-label="有效独立赌注" className="tb-plate-hairline p-3.5">
+            <div className="flex items-center justify-between gap-2">
+              <span className="text-xs text-secondary">有效独立赌注 (N_eff)</span>
+              {isNum(pca?.n_signal_components) && <StatusBadge tone="info">MP 信号 {pca.n_signal_components}</StatusBadge>}
+            </div>
+            <KpiMetric
+              label=""
+              value={fmtFixed(pca?.n_eff_shannon, 2)}
+              delta={<span className="text-xs text-muted">/ {isNum(pca?.n_assets) ? `${pca.n_assets} 资产` : '—'}</span>}
+              meta={`参与率 PR = ${fmtFixed(pca?.n_eff_pr, 2)}`}
+            />
+          </article>
+          <article aria-label="PC1 方差占比" className="tb-plate-hairline p-3.5">
+            <div className="flex items-center justify-between gap-2">
+              <span className="text-xs text-secondary">PC1 方差占比</span>
+              {isNum(pca?.pc1_explained_pct) && pca.pc1_explained_pct >= 65 && <StatusBadge tone="warn">主因子聚焦</StatusBadge>}
+            </div>
+            <KpiMetric label="" value={fmtPct(pca?.pc1_explained_pct)} meta={`前 3 主成分累计 ${fmtPct(pca?.top3_explained_pct)}`} />
+          </article>
+          <article aria-label="Kritzman 吸收率" className="tb-plate-hairline p-3.5">
+            <KpiMetric label="Kritzman 吸收率 (AR)" value={fmtProb(pca?.absorption_ratio)} />
+            <div className="mt-2 h-1.5 w-full overflow-hidden rounded-full bg-elevated">
+              <div className={cn('h-full rounded-full', absFill >= 80 ? 'bg-amber-400' : 'bg-sky-400')} style={{ width: `${absFill}%` }} />
+            </div>
+          </article>
+        </div>
 
-      <PcaSpectrumBand pca={pca} assetClasses={data.asset_classes} />
-      <LedoitWolfHeatmapCard ledoitWolf={lw} assetClasses={data.asset_classes} />
-    </Section>
+        <PcaSpectrumBand pca={pca} assetClasses={data.asset_classes} />
+        <LedoitWolfHeatmapCard ledoitWolf={lw} assetClasses={data.asset_classes} />
+      </div>
+    </TelemetryPlate>
   )
 }
 
@@ -307,7 +338,7 @@ function PcaSpectrumBand({ pca, assetClasses }: { pca: CrossAssetPcaSummary | nu
 
   return (
     <div className="grid items-stretch gap-3 lg:grid-cols-12">
-      <div className="flex flex-col justify-between gap-2.5 rounded-lg border border-border bg-canvas/85 p-3.5 lg:col-span-7">
+      <div className="tb-plate-hairline flex flex-col justify-between gap-2.5 p-3.5 lg:col-span-7">
         <div className="flex flex-wrap items-center justify-between gap-2 text-xs">
           <h4 className="text-table font-semibold text-primary">PCA 碎石图与累计解释方差</h4>
           <div className="flex items-center gap-3 text-secondary">
@@ -315,7 +346,7 @@ function PcaSpectrumBand({ pca, assetClasses }: { pca: CrossAssetPcaSummary | nu
             <span className="inline-flex items-center gap-1.5"><span className="h-0.5 w-3.5 bg-slate-200" />累计占比</span>
           </div>
         </div>
-        <div role="status" aria-live="polite" data-testid="pca-scree-tooltip" className="flex flex-wrap items-center justify-between gap-2 rounded border border-border bg-surface px-3 py-1.5 text-xs tabular-nums">
+        <div role="status" aria-live="polite" data-testid="pca-scree-tooltip" className="flex flex-wrap items-center justify-between gap-2 rounded border border-border bg-canvas/85 px-3 py-1.5 text-xs tabular-nums">
           {activeBar ? (
             <>
               <span className="font-mono font-medium text-primary">PC{activeBar.component}：单项 {activeBar.pct.toFixed(1)}% · 累计 {activeBar.cumPct.toFixed(1)}%</span>
@@ -370,7 +401,7 @@ function PcaSpectrumBand({ pca, assetClasses }: { pca: CrossAssetPcaSummary | nu
         ) : <div className="flex h-52 items-center justify-center text-xs text-muted">有效资产不足，暂无法绘制 PCA 碎石图</div>}
       </div>
 
-      <div role="region" aria-label="主成分载荷拆解" className="flex flex-col gap-2.5 rounded-lg border border-border bg-canvas/85 p-3.5 lg:col-span-5">
+      <div role="region" aria-label="主成分载荷拆解" className="tb-plate-hairline flex flex-col gap-2.5 p-3.5 lg:col-span-5">
         <div className="flex items-center justify-between gap-2 text-xs">
           <h4 className="text-table font-semibold text-primary">PC1 / PC2 / PC3 主载荷拆解</h4>
           <span className="text-muted">蓝正载荷 · 琥珀负载荷</span>
@@ -386,7 +417,7 @@ function PcaSpectrumBand({ pca, assetClasses }: { pca: CrossAssetPcaSummary | nu
                   key={comp.component}
                   onMouseEnter={() => { if (compIdx >= 0) setHoveredIdx(compIdx) }}
                   onClick={() => { if (compIdx >= 0) setHoveredIdx(compIdx) }}
-                  className={cn('rounded-md border bg-surface px-3 py-2 text-xs tabular-nums transition-colors', compIdx >= 0 && 'cursor-pointer', activeBar?.component === comp.component ? 'border-sky-400/60 ring-1 ring-sky-400/30' : 'border-border')}
+                  className={cn('rounded-md border bg-canvas/80 px-3 py-2 text-xs tabular-nums transition-colors', compIdx >= 0 && 'cursor-pointer', activeBar?.component === comp.component ? 'border-sky-400/60 ring-1 ring-sky-400/30' : 'border-border')}
                 >
                   <div className="flex items-center justify-between gap-2">
                     <span className="font-mono text-table font-semibold text-primary">PC{comp.component}</span>
@@ -441,7 +472,7 @@ function LedoitWolfHeatmapCard({ ledoitWolf, assetClasses }: { ledoitWolf: Cross
   const activePair = hasMatrix ? { a: symbols[validHover?.row ?? 0]!, b: symbols[validHover?.col ?? 1]!, rho: matrix[validHover?.row ?? 0]?.[validHover?.col ?? 1] } : null
 
   return (
-    <div role="region" aria-label="Ledoit-Wolf 收缩相关系数矩阵" className="flex flex-col gap-2.5 rounded-lg border border-border bg-canvas/85 p-3.5">
+    <div role="region" aria-label="Ledoit-Wolf 收缩相关系数矩阵" className="tb-plate-hairline flex flex-col gap-2.5 p-3.5">
       <div className="flex flex-wrap items-center justify-between gap-2 text-xs">
         <div className="flex flex-wrap items-center gap-2">
           <h4 className="text-table font-semibold text-primary">Ledoit-Wolf 收缩相关性热力矩阵</h4>
@@ -454,7 +485,7 @@ function LedoitWolfHeatmapCard({ ledoitWolf, assetClasses }: { ledoitWolf: Cross
         </div>
       </div>
 
-      <div role="status" aria-live="polite" data-testid="lw-corr-tooltip" className="flex flex-wrap items-center justify-between gap-2 rounded border border-border bg-surface px-3 py-1.5 text-xs tabular-nums">
+      <div role="status" aria-live="polite" data-testid="lw-corr-tooltip" className="flex flex-wrap items-center justify-between gap-2 rounded border border-border bg-canvas/85 px-3 py-1.5 text-xs tabular-nums">
         {activePair ? (
           <>
             <span className="font-mono font-medium text-primary">{activePair.a} × {activePair.b}：ρ = {fmtFixed(activePair.rho, 3, true)}</span>

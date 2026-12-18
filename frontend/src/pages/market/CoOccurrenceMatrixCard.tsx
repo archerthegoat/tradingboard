@@ -7,11 +7,17 @@ import {
   eventCoOccurrenceQuery,
   PILLAR_STATE_STYLE,
   type PillarState,
-  type PublishedRadarEventItem,
 } from '@/api/queries'
 import { DataTable, type DataTableColumn, MethodologyPopover, Segmented, StatusBadge, type StatusBadgeTone } from '@/components/Primitives'
 import { cn } from '@/lib/utils'
 import { fmtSignedPct, isNum, STATE_TONE } from './marketFormat'
+
+type CoOccurrencePublishedEvent = {
+  event_id: number
+  name: string
+  triggered_today?: boolean
+  status?: string
+}
 
 type SortMode = 'similarity' | 'date'
 const SORT_OPTIONS = [
@@ -52,7 +58,7 @@ export function CoOccurrenceMatrixCard({
   defaultEventId,
 }: {
   eventPrompts?: readonly EventPrompt[]
-  publishedEvents?: readonly PublishedRadarEventItem[]
+  publishedEvents?: readonly CoOccurrencePublishedEvent[]
   defaultEventId?: number
 }) {
   const options = useMemo(() => {
