@@ -304,7 +304,6 @@ export function QuantPage() {
         {activeTab === 'events' && (
           <>
             <EventsVerificationView
-              key={urlSub === 'review' ? 'events-review' : 'events-default'}
               events={events}
               groups={groups}
               catalog={catalog}

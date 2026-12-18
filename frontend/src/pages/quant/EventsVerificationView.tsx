@@ -124,6 +124,11 @@ export function EventsVerificationView({
   const [filterKey, setFilterKey] = useState('all')
   const [searchText, setSearchText] = useState('')
   const [groupByStage, setGroupByStage] = useState(initialGroupByStage)
+  const [prevInitialGroupByStage, setPrevInitialGroupByStage] = useState(initialGroupByStage)
+  if (initialGroupByStage !== prevInitialGroupByStage) {
+    setPrevInitialGroupByStage(initialGroupByStage)
+    if (initialGroupByStage) setGroupByStage(true)
+  }
   const [showFailed, setShowFailed] = useState(false)
   const [focusedEp, setFocusedEp] = useState<number | null>(null)
 
