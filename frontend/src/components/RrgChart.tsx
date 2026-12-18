@@ -1,14 +1,61 @@
-import { memo, useId, useState } from 'react'
-import type { Trail } from '@/api/queries'
-import { CATEGORICAL_12, CHART_COLORS, DARK_RRG_QUADRANTS } from '@/components/charts/chartTheme'
+import { Pause, Play, RotateCcw } from 'lucide-react'
+import { memo, useCallback, useEffect, useId, useMemo, useRef, useState } from 'react'
+import type { SectorRow, Trail } from '@/api/queries'
+import { CATEGORICAL_12, CHART_COLORS } from '@/components/charts/chartTheme'
 import { ResponsiveSvgChart, type SvgTooltipState } from '@/components/charts/ResponsiveSvgChart'
 import { WarRoomSvgDefs } from '@/components/charts/warRoomSvg'
-import { formatRrgLabel } from '@/pages/sectors/sectorDisplay'
+import { cn } from '@/lib/utils'
+import { FLOW_REGIME_META, formatRrgLabel } from '@/pages/sectors/sectorDisplay'
 
 const PAD = 38
 const LABEL_MIN_GAP_Y = 14
 const LABEL_HEIGHT = 13
 const TICK_STEPS = [0.2, 0.5, 1, 2, 3, 5, 8, 10, 15, 20, 30, 50, 100] as const
+const PLAYBACK_SPEEDS = [0.5, 1, 2] as const
+type PlaybackSpeed = (typeof PLAYBACK_SPEEDS)[number]
+
+const OBSIDIAN_PLOT_BG = '#0A0D16'
+const OBSIDIAN_FRAME_BORDER = 'rgba(255, 255, 255, 0.09)'
+const OBSIDIAN_AXIS_STROKE = 'rgba(238, 242, 255, 0.24)'
+
+const OBSIDIAN_RRG_QUADRANTS = [
+  {
+    key: 'improving',
+    label: '改善',
+    subtitle: '改善：仍弱于 SPY 但动量转强，留意左侧启动',
+    x: 0,
+    y: 0,
+    fill: 'rgba(56, 189, 248, 0.06)',
+    text: '#38BDF8',
+  },
+  {
+    key: 'leading',
+    label: '领先',
+    subtitle: '领先：跑赢 SPY 且动量加速，主线强势',
+    x: 1,
+    y: 0,
+    fill: 'rgba(52, 211, 153, 0.065)',
+    text: '#34D399',
+  },
+  {
+    key: 'lagging',
+    label: '落后',
+    subtitle: '落后：跑输 SPY 且动量走弱，资金流出区间',
+    x: 0,
+    y: 1,
+    fill: 'rgba(251, 113, 133, 0.06)',
+    text: '#FB7185',
+  },
+  {
+    key: 'weakening',
+    label: '转弱',
+    subtitle: '转弱：仍跑赢 SPY 但动量减速，留意派发',
+    x: 1,
+    y: 1,
+    fill: 'rgba(251, 191, 36, 0.065)',
+    text: '#FBBF24',
+  },
+] as const
 
 const RRG_QUADRANT_ZH: Record<string, string> = {
   leading: '领先',
@@ -21,6 +68,13 @@ const RRG_QUADRANT_ZH: Record<string, string> = {
   改善: '改善',
 }
 
+const QUADRANT_SUBTITLE_BY_ZH: Record<string, string> = {
+  领先: '跑赢 SPY 且动量加速',
+  转弱: '仍跑赢 SPY 但动量减速，留意派发',
+  落后: '跑输 SPY 且动量走弱',
+  改善: '仍弱于 SPY 但动量转强',
+}
+
 function formatQuadrantZh(quadrant: string | null | undefined, ratio: number, momentum: number): string {
   if (quadrant) {
     const trimmed = quadrant.trim()
@@ -31,6 +85,18 @@ function formatQuadrantZh(quadrant: string | null | undefined, ratio: number, mo
   if (ratio >= 100 && momentum < 100) return '转弱'
   if (ratio < 100 && momentum < 100) return '落后'
   return '改善'
+}
+
+function quadrantFromCoords(ratio: number, momentum: number): string {
+  if (ratio >= 100 && momentum >= 100) return '领先'
+  if (ratio >= 100 && momentum < 100) return '转弱'
+  if (ratio < 100 && momentum < 100) return '落后'
+  return '改善'
+}
+
+function prefersReducedMotion(): boolean {
+  if (typeof window === 'undefined' || typeof window.matchMedia !== 'function') return false
+  return window.matchMedia('(prefers-reduced-motion: reduce)').matches
 }
 
 function percentile(sorted: number[], p: number, fallback: number): number {
@@ -124,10 +190,10 @@ function layoutHeadLabels2D(
 
   // Reserve the 4 corner quadrant badges so labels never cover `领先/转弱/落后/改善`.
   const cornerObstacles: Box[] = [
-    { xMin: plotLeft + 4, xMax: plotLeft + 42, yMin: plotTop + 4, yMax: plotTop + 22 },
-    { xMin: plotRight - 42, xMax: plotRight - 4, yMin: plotTop + 4, yMax: plotTop + 22 },
-    { xMin: plotLeft + 4, xMax: plotLeft + 42, yMin: plotBottom - 22, yMax: plotBottom - 4 },
-    { xMin: plotRight - 42, xMax: plotRight - 4, yMin: plotBottom - 22, yMax: plotBottom - 4 },
+    { xMin: plotLeft + 4, xMax: plotLeft + 44, yMin: plotTop + 4, yMax: plotTop + 22 },
+    { xMin: plotRight - 44, xMax: plotRight - 4, yMin: plotTop + 4, yMax: plotTop + 22 },
+    { xMin: plotLeft + 4, xMax: plotLeft + 44, yMin: plotBottom - 22, yMax: plotBottom - 4 },
+    { xMin: plotRight - 44, xMax: plotRight - 4, yMin: plotBottom - 22, yMax: plotBottom - 4 },
   ]
 
   const boundsYFor = (cy: number): [number, number] =>
@@ -135,8 +201,6 @@ function layoutHeadLabels2D(
       ? [labelMinY, Math.max(labelMinY, centerY - 6)]
       : [Math.min(labelMaxY, centerY + 14), labelMaxY]
 
-  // Place outliers furthest from (centerX, centerY) first so edge flips anchor cleanly,
-  // then spiral clustered inner heads into clean 2D pockets.
   const ordered = [...heads].sort((a, b) => {
     const da = Math.hypot(a.cx - centerX, a.cy - centerY)
     const db = Math.hypot(b.cx - centerX, b.cy - centerY)
@@ -145,7 +209,6 @@ function layoutHeadLabels2D(
 
   const placed: LabelLayout[] = []
 
-  // Spiral candidate vectors: primary offset first, then expanding 2D spiral rings.
   const spiralRings: readonly { dx: number; dy: number; flip?: boolean }[] = [
     { dx: 8, dy: 4 },
     { dx: 8, dy: -11 },
@@ -195,23 +258,19 @@ function layoutHeadLabels2D(
       const box: Box = { xMin, xMax, yMin: ty - LABEL_HEIGHT + 2, yMax: ty + 2 }
 
       let score = 0
-      // Prefer staying close to the head and honoring the natural quadrant anchor.
       const dist = Math.hypot((xMin + xMax) / 2 - h.cx, ty - (h.cy + 4))
       score += dist * 0.45
       if (anchor !== preferredAnchor) score += 16
 
-      // Penalize crossing center vertical axis into the opposite horizontal half-plane.
       if ((h.cx < centerX && xMax > centerX - 1) || (h.cx >= centerX && xMin < centerX + 1)) {
         score += 180
       }
 
-      // Avoid covering corner quadrant labels.
       for (const corner of cornerObstacles) {
         const area = boxesOverlapArea(box, corner, 2, 2)
         if (area > 0) score += 260 + area * 2
       }
 
-      // Avoid covering comet head dots (self or other themes).
       for (const other of heads) {
         const dotBox: Box = {
           xMin: other.cx - 6,
@@ -223,8 +282,6 @@ function layoutHeadLabels2D(
         if (area > 0) score += (other.symbol === h.symbol ? 320 : 420) + area * 3
       }
 
-      // Strong penalty for overlapping any already-placed label, plus gentle vertical
-      // separation incentive within tight horizontal neighborhoods.
       for (const prev of placed) {
         const prevBox: Box = { xMin: prev.xMin, xMax: prev.xMax, yMin: prev.ty - LABEL_HEIGHT + 2, yMax: prev.ty + 2 }
         const area = boxesOverlapArea(box, prevBox, 3, 2)
@@ -256,7 +313,6 @@ function layoutHeadLabels2D(
     if (best) placed.push(best)
   }
 
-  // Final vertical relaxation pass guarantees clean separation for dense clusters.
   const sorted = [...placed].sort((a, b) => a.ty - b.ty || a.cx - b.cx || a.symbol.localeCompare(b.symbol))
   for (let pass = 0; pass < 16; pass += 1) {
     let moved = false
@@ -288,6 +344,52 @@ function layoutHeadLabels2D(
   return new Map(sorted.map((item) => [item.symbol, item]))
 }
 
+type TrailPt = { date: string; ratio: number; momentum: number }
+
+function sliceTrailAtPlayhead(
+  points: readonly TrailPt[],
+  timelineDates: readonly string[],
+  playhead: number,
+  count: number,
+  isAtLatest: boolean,
+): TrailPt[] {
+  if (points.length === 0) return []
+  const maxLen = Math.max(1, count)
+  if (isAtLatest || timelineDates.length <= 1) {
+    return points.slice(-maxLen)
+  }
+
+  const floorIdx = Math.max(0, Math.min(timelineDates.length - 1, Math.floor(playhead)))
+  const ceilIdx = Math.max(0, Math.min(timelineDates.length - 1, Math.ceil(playhead)))
+  const frac = playhead - floorIdx
+  const floorDate = timelineDates[floorIdx]!
+  const ceilDate = timelineDates[ceilIdx]!
+
+  const upToFloor = points.filter((p) => p.date <= floorDate)
+  if (frac <= 0.001 || ceilIdx === floorIdx) {
+    return upToFloor.slice(-maxLen)
+  }
+
+  const nextPt = points.find((p) => p.date > floorDate && p.date <= ceilDate)
+  const prevPt = upToFloor.at(-1)
+  if (!prevPt || !nextPt) {
+    return upToFloor.slice(-maxLen)
+  }
+
+  const interpHead: TrailPt = {
+    date: ceilDate,
+    ratio: prevPt.ratio + (nextPt.ratio - prevPt.ratio) * frac,
+    momentum: prevPt.momentum + (nextPt.momentum - prevPt.momentum) * frac,
+  }
+  const combined = [...upToFloor, interpHead]
+  return combined.slice(-maxLen)
+}
+
+export type RrgFlowResonanceMeta = {
+  flow_regime?: SectorRow['flow_regime']
+  is_local_hype?: boolean | null
+}
+
 type Props = {
   trails: Trail[]
   count: number
@@ -295,6 +397,12 @@ type Props = {
   hovered?: string | null
   selected?: string | null
   onHover?: (symbol: string | null) => void
+  /** Optional decoupled flow/hype metadata for subtle outer resonance rings around comet heads. */
+  flowMetaBySymbol?: Readonly<Record<string, RrgFlowResonanceMeta>>
+  /** Optional period indicator ('week' | 'day') for timeline playback readout. */
+  period?: 'day' | 'week'
+  /** Render the interactive 12-week/20-day orbital playback bar (default true). */
+  showPlaybackBar?: boolean
 }
 
 export const RrgChart = memo(function RrgChart({
@@ -304,297 +412,711 @@ export const RrgChart = memo(function RrgChart({
   hovered,
   selected,
   onHover,
+  flowMetaBySymbol,
+  period,
+  showPlaybackBar = true,
 }: Props) {
   const uid = useId().replace(/:/g, '')
   const [tooltip, setTooltip] = useState<SvgTooltipState | null>(null)
+  const [showResonance, setShowResonance] = useState(true)
+  const [playing, setPlaying] = useState(false)
+  const [speed, setSpeed] = useState<PlaybackSpeed>(1)
+  const [scrub, setScrub] = useState<{ sig: string; pos: number } | null>(null)
+  const rafRef = useRef<number | null>(null)
+  const lastTsRef = useRef<number | null>(null)
 
-  const visible = trails.map((t) => ({
-    ...t,
-    points: t.points.slice(-count).filter((p) => Number.isFinite(p.ratio) && Number.isFinite(p.momentum)),
-  }))
-  const all = visible.flatMap((t) => t.points)
-  const absDx = all.map((p) => Math.abs(p.ratio - 100)).sort((a, b) => a - b)
-  const absDy = all.map((p) => Math.abs(p.momentum - 100)).sort((a, b) => a - b)
+  const cleanedTrails = useMemo(
+    () =>
+      trails.map((t) => ({
+        ...t,
+        points: t.points.filter((p) => Number.isFinite(p.ratio) && Number.isFinite(p.momentum)),
+      })),
+    [trails],
+  )
+
+  const timelineDates = useMemo(() => {
+    const dates = new Set<string>()
+    for (const t of cleanedTrails) {
+      for (const p of t.points) dates.add(p.date)
+    }
+    return [...dates].sort()
+  }, [cleanedTrails])
+
+  const maxFrame = Math.max(0, timelineDates.length - 1)
+  const timelineSig = `${timelineDates[0] ?? ''}|${timelineDates.at(-1) ?? ''}|${timelineDates.length}`
+  const resolvedPeriod: 'day' | 'week' = period ?? cleanedTrails[0]?.period ?? 'week'
+  const unitLabel = resolvedPeriod === 'week' ? '周' : '日'
+
+  const playhead =
+    scrub && scrub.sig === timelineSig ? Math.min(maxFrame, Math.max(0, scrub.pos)) : maxFrame
+  const isAtLatest = !playing && playhead >= maxFrame - 0.001
+  const activeFrameIdx = Math.min(maxFrame, Math.max(0, Math.round(playhead)))
+  const activeDate = timelineDates[activeFrameIdx] ?? null
+
+  const stopPlayback = useCallback(() => {
+    setPlaying(false)
+    if (rafRef.current != null) {
+      cancelAnimationFrame(rafRef.current)
+      rafRef.current = null
+    }
+    lastTsRef.current = null
+  }, [])
+
+  // Smooth orbital requestAnimationFrame loop (respects prefers-reduced-motion via discrete steps).
+  useEffect(() => {
+    if (!playing || maxFrame <= 0) {
+      if (rafRef.current != null) {
+        cancelAnimationFrame(rafRef.current)
+        rafRef.current = null
+      }
+      lastTsRef.current = null
+      return
+    }
+
+    const reduced = prefersReducedMotion()
+    const framesPerSec = 1.15 * speed
+    let accumSec = 0
+
+    const tick = (ts: number) => {
+      if (lastTsRef.current == null) {
+        lastTsRef.current = ts
+        rafRef.current = requestAnimationFrame(tick)
+        return
+      }
+      const dtSec = Math.min(0.25, Math.max(0, (ts - lastTsRef.current) / 1000))
+      lastTsRef.current = ts
+
+      if (reduced) {
+        accumSec += dtSec
+        const stepInterval = 1 / framesPerSec
+        if (accumSec >= stepInterval) {
+          const steps = Math.max(1, Math.floor(accumSec / stepInterval))
+          accumSec -= steps * stepInterval
+          let reachedEnd = false
+          setScrub((prev) => {
+            const cur = prev && prev.sig === timelineSig ? prev.pos : 0
+            const next = Math.min(maxFrame, Math.floor(cur) + steps)
+            if (next >= maxFrame) reachedEnd = true
+            return { sig: timelineSig, pos: next }
+          })
+          if (reachedEnd) {
+            setPlaying(false)
+            rafRef.current = null
+            return
+          }
+        }
+      } else {
+        let reachedEnd = false
+        setScrub((prev) => {
+          const cur = prev && prev.sig === timelineSig ? prev.pos : 0
+          const next = cur + dtSec * framesPerSec
+          if (next >= maxFrame) {
+            reachedEnd = true
+            return { sig: timelineSig, pos: maxFrame }
+          }
+          return { sig: timelineSig, pos: next }
+        })
+        if (reachedEnd) {
+          setPlaying(false)
+          rafRef.current = null
+          return
+        }
+      }
+
+      rafRef.current = requestAnimationFrame(tick)
+    }
+
+    rafRef.current = requestAnimationFrame(tick)
+    return () => {
+      if (rafRef.current != null) {
+        cancelAnimationFrame(rafRef.current)
+        rafRef.current = null
+      }
+      lastTsRef.current = null
+    }
+  }, [maxFrame, playing, speed, timelineSig])
+
+  const handleTogglePlay = useCallback(() => {
+    if (maxFrame <= 0) return
+    if (playing) {
+      stopPlayback()
+      return
+    }
+    if (playhead >= maxFrame - 0.01) {
+      setScrub({ sig: timelineSig, pos: 0 })
+    }
+    setPlaying(true)
+  }, [maxFrame, playhead, playing, stopPlayback, timelineSig])
+
+  const handleScrubSlider = useCallback(
+    (nextFrame: number) => {
+      stopPlayback()
+      const clamped = Math.min(maxFrame, Math.max(0, nextFrame))
+      setScrub({ sig: timelineSig, pos: clamped })
+    },
+    [maxFrame, stopPlayback, timelineSig],
+  )
+
+  const handleResetLatest = useCallback(() => {
+    stopPlayback()
+    setScrub({ sig: timelineSig, pos: maxFrame })
+  }, [maxFrame, stopPlayback, timelineSig])
+
+  const visible = useMemo(
+    () =>
+      cleanedTrails.map((t) => ({
+        ...t,
+        points: sliceTrailAtPlayhead(t.points, timelineDates, playhead, count, isAtLatest),
+      })),
+    [cleanedTrails, count, isAtLatest, playhead, timelineDates],
+  )
+
+  // Compute balanced scale across full timeline so axes stay rock-steady during 12-week orbital playback!
+  const scaleSourcePoints = useMemo(() => {
+    if (isAtLatest) {
+      return visible.flatMap((t) => t.points)
+    }
+    return cleanedTrails.flatMap((t) => t.points)
+  }, [cleanedTrails, isAtLatest, visible])
+
+  const absDx = useMemo(
+    () => scaleSourcePoints.map((p) => Math.abs(p.ratio - 100)).sort((a, b) => a - b),
+    [scaleSourcePoints],
+  )
+  const absDy = useMemo(
+    () => scaleSourcePoints.map((p) => Math.abs(p.momentum - 100)).sort((a, b) => a - b),
+    [scaleSourcePoints],
+  )
+
   const focus = hovered ?? selected ?? null
+  const hasAnyResonanceMeta = useMemo(() => {
+    if (!flowMetaBySymbol) return false
+    return cleanedTrails.some((t) => {
+      const m = flowMetaBySymbol[t.symbol]
+      return Boolean(
+        m && (m.flow_regime === 'sustained_inflow' || m.flow_regime === 'distribution' || m.is_local_hype),
+      )
+    })
+  }, [cleanedTrails, flowMetaBySymbol])
+
+  const reducedMotion = prefersReducedMotion()
 
   return (
-    <ResponsiveSvgChart
-      defaultWidth={440}
-      minWidth={320}
-      height={(w) => Math.max(320, Math.min(w, 480))}
-      ariaLabel="RRG 轮动图"
-      className="mx-auto max-w-[480px]"
-      svgProps={{ 'data-scale': 'balanced' }}
-      tooltip={tooltip}
-    >
-      {({ width, height }) => {
-        const size = Math.min(width, height)
-        const half = (size - 2 * PAD) / 2
-        const centerX = width / 2
-        const centerY = height / 2
-        const plotLeft = centerX - half
-        const plotTop = centerY - half
-        const plotRight = centerX + half
-        const plotBottom = centerY + half
+    <div className="flex flex-col gap-3">
+      <ResponsiveSvgChart
+        defaultWidth={440}
+        minWidth={320}
+        height={(w) => Math.max(320, Math.min(w, 500))}
+        ariaLabel="RRG 轮动图"
+        className="mx-auto max-w-[500px]"
+        svgProps={{
+          'data-scale': 'balanced',
+          'data-playhead-date': activeDate ?? '',
+          'data-playing': playing ? 'true' : 'false',
+        }}
+        tooltip={tooltip}
+      >
+        {({ width, height }) => {
+          const size = Math.min(width, height)
+          const half = (size - 2 * PAD) / 2
+          const centerX = width / 2
+          const centerY = height / 2
+          const plotLeft = centerX - half
+          const plotTop = centerY - half
+          const plotRight = centerX + half
+          const plotBottom = centerY + half
 
-        // Locked permanently to balanced (asinh) coordinate mode so dense inner clusters stay readable alongside outliers.
-        const kneeX = Math.max(1.0, percentile(absDx, 0.75, 1.0) * 0.5)
-        const kneeY = Math.max(0.25, percentile(absDy, 0.75, 0.5) * 0.5)
-        const maxUX = Math.max(Math.asinh(1 / kneeX), ...absDx.map((d) => Math.asinh(d / kneeX))) * 1.15
-        const maxUY = Math.max(Math.asinh(0.5 / kneeY), ...absDy.map((d) => Math.asinh(d / kneeY))) * 1.15
-        const mapDx = (d: number) => (Math.asinh(d / kneeX) / maxUX) * half
-        const mapDy = (d: number) => (Math.asinh(d / kneeY) / maxUY) * half
+          // Locked permanently to balanced (asinh) coordinate mode so dense inner clusters stay readable alongside outliers.
+          const kneeX = Math.max(1.0, percentile(absDx, 0.75, 1.0) * 0.5)
+          const kneeY = Math.max(0.25, percentile(absDy, 0.75, 0.5) * 0.5)
+          const maxUX = Math.max(Math.asinh(1 / kneeX), ...absDx.map((d) => Math.asinh(d / kneeX))) * 1.15
+          const maxUY = Math.max(Math.asinh(0.5 / kneeY), ...absDy.map((d) => Math.asinh(d / kneeY))) * 1.15
+          const mapDx = (d: number) => (Math.asinh(d / kneeX) / maxUX) * half
+          const mapDy = (d: number) => (Math.asinh(d / kneeY) / maxUY) * half
 
-        const x = (v: number) => centerX + mapDx(v - 100)
-        const y = (v: number) => centerY - mapDy(v - 100)
-        const xTicks = pickSymmetricTicks(mapDx, half)
-        const yTicks = pickSymmetricTicks(mapDy, half)
+          const x = (v: number) => centerX + mapDx(v - 100)
+          const y = (v: number) => centerY - mapDy(v - 100)
+          const xTicks = pickSymmetricTicks(mapDx, half)
+          const yTicks = pickSymmetricTicks(mapDy, half)
+          const orbitRadius = Math.max(36, Math.min(68, half * 0.36))
 
-        const rawHeads: RawHead[] = []
-        visible.forEach((t, i) => {
-          const last = t.points.at(-1)
-          if (!last) return
-          const text = formatRrgLabel(t.symbol)
-          rawHeads.push({
-            symbol: t.symbol,
-            text,
-            estW: estimateLabelWidth(text),
-            cx: x(last.ratio),
-            cy: y(last.momentum),
-            color: CATEGORICAL_12[i % CATEGORICAL_12.length] ?? CHART_COLORS.benchB,
-            isActive: focus === t.symbol,
+          const rawHeads: RawHead[] = []
+          visible.forEach((t, i) => {
+            const last = t.points.at(-1)
+            if (!last) return
+            const text = formatRrgLabel(t.symbol)
+            rawHeads.push({
+              symbol: t.symbol,
+              text,
+              estW: estimateLabelWidth(text),
+              cx: x(last.ratio),
+              cy: y(last.momentum),
+              color: CATEGORICAL_12[i % CATEGORICAL_12.length] ?? CHART_COLORS.benchB,
+              isActive: focus === t.symbol,
+            })
           })
-        })
-        const labelMap = layoutHeadLabels2D(rawHeads, {
-          plotLeft,
-          plotRight,
-          plotTop,
-          plotBottom,
-          centerX,
-          centerY,
-        })
+          const labelMap = layoutHeadLabels2D(rawHeads, {
+            plotLeft,
+            plotRight,
+            plotTop,
+            plotBottom,
+            centerX,
+            centerY,
+          })
 
-        return (
-          <>
-            <WarRoomSvgDefs prefix={uid} />
-            <rect
-              x={plotLeft}
-              y={plotTop}
-              width={half * 2}
-              height={half * 2}
-              fill={CHART_COLORS.canvas}
-              stroke={CHART_COLORS.border}
-              strokeWidth="1"
-            />
-            {DARK_RRG_QUADRANTS.map((q) => (
-              <g key={q.label}>
-                <rect x={plotLeft + q.x * half} y={plotTop + q.y * half} width={half} height={half} fill={q.fill} />
-                <text
-                  x={q.x ? plotRight - 8 : plotLeft + 8}
-                  y={q.y ? plotBottom - 8 : plotTop + 16}
-                  textAnchor={q.x ? 'end' : 'start'}
-                  fontSize="12"
-                  fontWeight="600"
-                  fill={q.text}
-                >
-                  {q.label}
-                </text>
-              </g>
-            ))}
-
-            {/* Clean uncluttered (100,100) crosshairs — ticks live on the outer plot frame */}
-            <line
-              x1={centerX}
-              x2={centerX}
-              y1={plotTop}
-              y2={plotBottom}
-              stroke={CHART_COLORS.gridStrong}
-              strokeWidth="1"
-              strokeDasharray="3 3"
-            />
-            <line
-              x1={plotLeft}
-              x2={plotRight}
-              y1={centerY}
-              y2={centerY}
-              stroke={CHART_COLORS.gridStrong}
-              strokeWidth="1"
-              strokeDasharray="3 3"
-            />
-
-            {/* Outer plot-frame axis ticks (bottom for RS-Ratio, left for RS-Momentum) */}
-            <g data-role="outer-axis-ticks" className="pointer-events-none select-none" aria-hidden="true">
-              <line x1={centerX} x2={centerX} y1={plotBottom} y2={plotBottom + 4} stroke={CHART_COLORS.gridStrong} strokeWidth="1" />
-              <text x={centerX} y={plotBottom + 16} textAnchor="middle" fontSize="12" fill={CHART_COLORS.axisText}>
-                100
-              </text>
-              {xTicks.map((step) => {
-                const rightX = x(100 + step)
-                const leftX = x(100 - step)
-                return (
-                  <g key={`xt-${step}`}>
-                    <line x1={rightX} x2={rightX} y1={plotBottom} y2={plotBottom + 4} stroke={CHART_COLORS.axisText} strokeWidth="1" />
-                    <text x={rightX} y={plotBottom + 16} textAnchor="middle" fontSize="12" fill={CHART_COLORS.axisText}>
-                      {formatTickValue(100 + step)}
-                    </text>
-                    <line x1={leftX} x2={leftX} y1={plotBottom} y2={plotBottom + 4} stroke={CHART_COLORS.axisText} strokeWidth="1" />
-                    <text x={leftX} y={plotBottom + 16} textAnchor="middle" fontSize="12" fill={CHART_COLORS.axisText}>
-                      {formatTickValue(100 - step)}
-                    </text>
-                  </g>
-                )
-              })}
-
-              <line x1={plotLeft - 4} x2={plotLeft} y1={centerY} y2={centerY} stroke={CHART_COLORS.gridStrong} strokeWidth="1" />
-              <text x={plotLeft - 6} y={centerY + 4} textAnchor="end" fontSize="12" fill={CHART_COLORS.axisText}>
-                100
-              </text>
-              {yTicks.map((step) => {
-                const topY = y(100 + step)
-                const botY = y(100 - step)
-                return (
-                  <g key={`yt-${step}`}>
-                    <line x1={plotLeft - 4} x2={plotLeft} y1={topY} y2={topY} stroke={CHART_COLORS.axisText} strokeWidth="1" />
-                    <text x={plotLeft - 6} y={topY + 4} textAnchor="end" fontSize="12" fill={CHART_COLORS.axisText}>
-                      {formatTickValue(100 + step)}
-                    </text>
-                    <line x1={plotLeft - 4} x2={plotLeft} y1={botY} y2={botY} stroke={CHART_COLORS.axisText} strokeWidth="1" />
-                    <text x={plotLeft - 6} y={botY + 4} textAnchor="end" fontSize="12" fill={CHART_COLORS.axisText}>
-                      {formatTickValue(100 - step)}
-                    </text>
-                  </g>
-                )
-              })}
-            </g>
-
-            <text x={plotRight} y={height - 4} textAnchor="end" fontSize="12" fill={CHART_COLORS.axisText}>
-              RS-Ratio →
-            </text>
-            <text x={plotLeft} y={plotTop - 12} fontSize="12" fill={CHART_COLORS.axisText}>
-              ↑ RS-Momentum
-            </text>
-
-            {visible.map((t, i) => {
-              const color = CATEGORICAL_12[i % CATEGORICAL_12.length] ?? CHART_COLORS.benchB
-              const last = t.points.at(-1)
-              const layout = labelMap.get(t.symbol)
-              if (!last || !layout) return null
-              const isActive = focus === t.symbol
-              const dimmed = focus !== null && !isActive
-              const anchorX = layout.anchor === 'start' ? layout.tx : layout.tx
-              const distFromHead = Math.hypot(anchorX - layout.cx, layout.ty - (layout.cy + 4))
-              const showLeader = distFromHead > 11 || Math.abs(layout.ty - (layout.cy + 4)) > 6
-              const leaderEndX = layout.anchor === 'start' ? layout.tx - 2 : layout.tx + 2
-              const quadrantZh = formatQuadrantZh(t.quadrant, last.ratio, last.momentum)
-              const tailPoints = t.points.slice(0, -1)
-
-              const showTip = () =>
-                setTooltip({
-                  x: layout.cx,
-                  y: layout.cy,
-                  content: (
-                    <div className="space-y-0.5">
-                      <div className="flex items-center gap-1.5 font-medium">
-                        <span className="inline-block h-2 w-2 rounded-full" style={{ backgroundColor: color }} />
-                        <span className="font-mono">{t.symbol}</span>
-                        <span className="text-secondary">{t.label}</span>
-                      </div>
-                      <div className="font-mono text-secondary">
-                        Ratio {last.ratio.toFixed(2)} · Mom {last.momentum.toFixed(2)}
-                      </div>
-                      <div className="text-muted">
-                        {last.date} · {quadrantZh}
-                      </div>
-                    </div>
-                  ),
-                })
-
-              return (
-                <g
-                  key={t.symbol}
-                  data-symbol={t.symbol}
-                  opacity={dimmed ? 0.25 : 1}
-                  className="cursor-pointer transition-opacity duration-100"
-                  onMouseEnter={() => {
-                    onHover?.(t.symbol)
-                    showTip()
-                  }}
-                  onMouseLeave={() => {
-                    onHover?.(null)
-                    setTooltip(null)
-                  }}
-                  onClick={() => onSelect(t.symbol)}
-                >
-                  <polyline
-                    points={t.points.map((p) => `${x(p.ratio).toFixed(1)},${y(p.momentum).toFixed(1)}`).join(' ')}
-                    fill="none"
-                    stroke={color}
-                    strokeWidth={isActive ? '2.25' : '1.45'}
-                    strokeOpacity={isActive ? '0.98' : '0.78'}
-                    strokeLinecap="round"
-                    strokeLinejoin="round"
-                  />
-                  {tailPoints.map((p, idx) => {
-                    const frac = tailPoints.length > 1 ? (idx + 1) / tailPoints.length : 1
-                    const r = 1.4 + frac * 1.1
-                    const op = 0.25 + frac * 0.45
-                    return (
-                      <circle
-                        key={p.date}
-                        cx={x(p.ratio)}
-                        cy={y(p.momentum)}
-                        r={r.toFixed(2)}
-                        fill={color}
-                        fillOpacity={op.toFixed(2)}
-                      />
-                    )
-                  })}
-                  {showLeader && (
-                    <line
-                      x1={layout.cx}
-                      y1={layout.cy}
-                      x2={leaderEndX}
-                      y2={layout.ty - 4}
-                      stroke={color}
-                      strokeWidth="1"
-                      strokeOpacity="0.68"
-                      strokeDasharray="2 1.5"
-                    />
-                  )}
-                  <circle
-                    data-role="head-halo"
-                    cx={layout.cx}
-                    cy={layout.cy}
-                    r={isActive ? '10.5' : '7.5'}
-                    fill={color}
-                    fillOpacity={isActive ? '0.30' : '0.16'}
-                  />
-                  <circle
-                    data-role="head"
-                    cx={layout.cx}
-                    cy={layout.cy}
-                    r={isActive ? '5.5' : '4.25'}
-                    fill={color}
-                    stroke={CHART_COLORS.canvas}
-                    strokeWidth="1.35"
-                    filter={isActive ? `url(#${uid}-glow-white)` : undefined}
-                  />
+          return (
+            <>
+              <WarRoomSvgDefs prefix={uid} />
+              <rect
+                x={plotLeft}
+                y={plotTop}
+                width={half * 2}
+                height={half * 2}
+                fill={OBSIDIAN_PLOT_BG}
+                stroke={OBSIDIAN_FRAME_BORDER}
+                strokeWidth="1"
+              />
+              {OBSIDIAN_RRG_QUADRANTS.map((q) => (
+                <g key={q.key}>
+                  <rect x={plotLeft + q.x * half} y={plotTop + q.y * half} width={half} height={half} fill={q.fill} />
                   <text
-                    x={layout.tx}
-                    y={layout.ty}
-                    textAnchor={layout.anchor}
+                    x={q.x ? plotRight - 8 : plotLeft + 8}
+                    y={q.y ? plotBottom - 8 : plotTop + 16}
+                    textAnchor={q.x ? 'end' : 'start'}
                     fontSize="12"
-                    fontWeight={isActive ? '700' : '500'}
-                    fill={color}
+                    fontWeight="600"
+                    fill={q.text}
                   >
-                    {layout.text}
+                    {q.label}
                   </text>
                 </g>
-              )
-            })}
-          </>
-        )
-      }}
-    </ResponsiveSvgChart>
+              ))}
+
+              {/* Subtle Obsidian clockwise orbital rotation watermark around (100, 100) */}
+              <g data-role="clockwise-watermark" className="pointer-events-none select-none" aria-hidden="true">
+                <circle
+                  cx={centerX}
+                  cy={centerY}
+                  r={orbitRadius}
+                  fill="none"
+                  stroke="rgba(156, 169, 190, 0.14)"
+                  strokeWidth="1"
+                  strokeDasharray="3 4"
+                />
+                {/* Clockwise directional chevrons at N, E, S, W on the orbital ring */}
+                <polygon
+                  points={`${(centerX + 4).toFixed(1)},${(centerY - orbitRadius).toFixed(1)} ${(centerX - 2.5).toFixed(1)},${(centerY - orbitRadius - 3).toFixed(1)} ${(centerX - 2.5).toFixed(1)},${(centerY - orbitRadius + 3).toFixed(1)}`}
+                  fill="rgba(156, 169, 190, 0.28)"
+                />
+                <polygon
+                  points={`${(centerX + orbitRadius).toFixed(1)},${(centerY + 4).toFixed(1)} ${(centerX + orbitRadius - 3).toFixed(1)},${(centerY - 2.5).toFixed(1)} ${(centerX + orbitRadius + 3).toFixed(1)},${(centerY - 2.5).toFixed(1)}`}
+                  fill="rgba(156, 169, 190, 0.28)"
+                />
+                <polygon
+                  points={`${(centerX - 4).toFixed(1)},${(centerY + orbitRadius).toFixed(1)} ${(centerX + 2.5).toFixed(1)},${(centerY + orbitRadius - 3).toFixed(1)} ${(centerX + 2.5).toFixed(1)},${(centerY + orbitRadius + 3).toFixed(1)}`}
+                  fill="rgba(156, 169, 190, 0.28)"
+                />
+                <polygon
+                  points={`${(centerX - orbitRadius).toFixed(1)},${(centerY - 4).toFixed(1)} ${(centerX - orbitRadius - 3).toFixed(1)},${(centerY + 2.5).toFixed(1)} ${(centerX - orbitRadius + 3).toFixed(1)},${(centerY + 2.5).toFixed(1)}`}
+                  fill="rgba(156, 169, 190, 0.28)"
+                />
+                <text
+                  x={centerX}
+                  y={centerY + orbitRadius + 15}
+                  textAnchor="middle"
+                  fontSize="12"
+                  fill="rgba(156, 169, 190, 0.42)"
+                >
+                  改善 ↻ 领先 ↻ 转弱 ↻ 落后
+                </text>
+              </g>
+
+              {/* Crisp 1px (100,100) crosshairs */}
+              <line
+                x1={centerX}
+                x2={centerX}
+                y1={plotTop}
+                y2={plotBottom}
+                stroke={OBSIDIAN_AXIS_STROKE}
+                strokeWidth="1"
+                strokeDasharray="3 3"
+              />
+              <line
+                x1={plotLeft}
+                x2={plotRight}
+                y1={centerY}
+                y2={centerY}
+                stroke={OBSIDIAN_AXIS_STROKE}
+                strokeWidth="1"
+                strokeDasharray="3 3"
+              />
+
+              {/* Outer plot-frame axis ticks (bottom for RS-Ratio, left for RS-Momentum) */}
+              <g data-role="outer-axis-ticks" className="pointer-events-none select-none" aria-hidden="true">
+                <line x1={centerX} x2={centerX} y1={plotBottom} y2={plotBottom + 4} stroke={OBSIDIAN_AXIS_STROKE} strokeWidth="1" />
+                <text x={centerX} y={plotBottom + 16} textAnchor="middle" fontSize="12" fill={CHART_COLORS.axisText}>
+                  100
+                </text>
+                {xTicks.map((step) => {
+                  const rightX = x(100 + step)
+                  const leftX = x(100 - step)
+                  return (
+                    <g key={`xt-${step}`}>
+                      <line x1={rightX} x2={rightX} y1={plotBottom} y2={plotBottom + 4} stroke={CHART_COLORS.axisText} strokeWidth="1" />
+                      <text x={rightX} y={plotBottom + 16} textAnchor="middle" fontSize="12" fill={CHART_COLORS.axisText}>
+                        {formatTickValue(100 + step)}
+                      </text>
+                      <line x1={leftX} x2={leftX} y1={plotBottom} y2={plotBottom + 4} stroke={CHART_COLORS.axisText} strokeWidth="1" />
+                      <text x={leftX} y={plotBottom + 16} textAnchor="middle" fontSize="12" fill={CHART_COLORS.axisText}>
+                        {formatTickValue(100 - step)}
+                      </text>
+                    </g>
+                  )
+                })}
+
+                <line x1={plotLeft - 4} x2={plotLeft} y1={centerY} y2={centerY} stroke={OBSIDIAN_AXIS_STROKE} strokeWidth="1" />
+                <text x={plotLeft - 6} y={centerY + 4} textAnchor="end" fontSize="12" fill={CHART_COLORS.axisText}>
+                  100
+                </text>
+                {yTicks.map((step) => {
+                  const topY = y(100 + step)
+                  const botY = y(100 - step)
+                  return (
+                    <g key={`yt-${step}`}>
+                      <line x1={plotLeft - 4} x2={plotLeft} y1={topY} y2={topY} stroke={CHART_COLORS.axisText} strokeWidth="1" />
+                      <text x={plotLeft - 6} y={topY + 4} textAnchor="end" fontSize="12" fill={CHART_COLORS.axisText}>
+                        {formatTickValue(100 + step)}
+                      </text>
+                      <line x1={plotLeft - 4} x2={plotLeft} y1={botY} y2={botY} stroke={CHART_COLORS.axisText} strokeWidth="1" />
+                      <text x={plotLeft - 6} y={botY + 4} textAnchor="end" fontSize="12" fill={CHART_COLORS.axisText}>
+                        {formatTickValue(100 - step)}
+                      </text>
+                    </g>
+                  )
+                })}
+              </g>
+
+              <text x={plotRight} y={height - 4} textAnchor="end" fontSize="12" fill={CHART_COLORS.axisText}>
+                RS-Ratio →
+              </text>
+              <text x={plotLeft} y={plotTop - 12} fontSize="12" fill={CHART_COLORS.axisText}>
+                ↑ RS-Momentum
+              </text>
+
+              {visible.map((t, i) => {
+                const color = CATEGORICAL_12[i % CATEGORICAL_12.length] ?? CHART_COLORS.benchB
+                const last = t.points.at(-1)
+                const layout = labelMap.get(t.symbol)
+                if (!last || !layout) return null
+                const isActive = focus === t.symbol
+                const dimmed = focus !== null && !isActive
+                const distFromHead = Math.hypot(layout.tx - layout.cx, layout.ty - (layout.cy + 4))
+                const showLeader = distFromHead > 11 || Math.abs(layout.ty - (layout.cy + 4)) > 6
+                const leaderEndX = layout.anchor === 'start' ? layout.tx - 2 : layout.tx + 2
+                const quadrantZh = isAtLatest
+                  ? formatQuadrantZh(t.quadrant, last.ratio, last.momentum)
+                  : quadrantFromCoords(last.ratio, last.momentum)
+                const tailPoints = t.points.slice(0, -1)
+                const flowMeta = showResonance ? flowMetaBySymbol?.[t.symbol] : undefined
+                const isInflowHalo = isAtLatest && flowMeta?.flow_regime === 'sustained_inflow'
+                const isCautionHalo =
+                  isAtLatest && Boolean(flowMeta?.is_local_hype || flowMeta?.flow_regime === 'distribution')
+                const resonanceKind = isCautionHalo
+                  ? flowMeta?.is_local_hype
+                    ? 'local_hype'
+                    : 'distribution'
+                  : isInflowHalo
+                    ? 'sustained_inflow'
+                    : null
+
+                const showTip = () =>
+                  setTooltip({
+                    x: layout.cx,
+                    y: layout.cy,
+                    content: (
+                      <div className="space-y-0.5">
+                        <div className="flex items-center gap-1.5 font-medium">
+                          <span className="inline-block h-2 w-2 rounded-full" style={{ backgroundColor: color }} />
+                          <span className="font-mono">{t.symbol}</span>
+                          <span className="text-secondary">{t.label}</span>
+                        </div>
+                        <div className="font-mono text-secondary">
+                          Ratio {last.ratio.toFixed(2)} · Mom {last.momentum.toFixed(2)}
+                        </div>
+                        <div className="text-secondary">
+                          {last.date} · {quadrantZh}（{QUADRANT_SUBTITLE_BY_ZH[quadrantZh] ?? ''}）
+                        </div>
+                        {isAtLatest && flowMeta && (flowMeta.flow_regime || flowMeta.is_local_hype) && (
+                          <div className="text-muted">
+                            {flowMeta.flow_regime && flowMeta.flow_regime !== 'unavailable'
+                              ? `资金共振：${FLOW_REGIME_META[flowMeta.flow_regime].badge}`
+                              : ''}
+                            {flowMeta.is_local_hype ? ' · 🔥局部情绪' : ''}
+                          </div>
+                        )}
+                      </div>
+                    ),
+                  })
+
+                return (
+                  <g
+                    key={t.symbol}
+                    data-symbol={t.symbol}
+                    opacity={dimmed ? 0.25 : 1}
+                    className="cursor-pointer transition-opacity duration-100"
+                    onMouseEnter={() => {
+                      onHover?.(t.symbol)
+                      showTip()
+                    }}
+                    onMouseLeave={() => {
+                      onHover?.(null)
+                      setTooltip(null)
+                    }}
+                    onClick={() => onSelect(t.symbol)}
+                  >
+                    {/* Tapered glowing comet trail segments */}
+                    {t.points.length >= 2 &&
+                      t.points.slice(0, -1).map((p, idx) => {
+                        const nextPt = t.points[idx + 1]!
+                        const segFrac = (idx + 1) / (t.points.length - 1)
+                        const segWidth = (isActive ? 1.5 : 1.0) + segFrac * (isActive ? 1.6 : 1.15)
+                        const segOp = (isActive ? 0.35 : 0.22) + segFrac * (isActive ? 0.65 : 0.66)
+                        return (
+                          <line
+                            key={`${p.date}-${idx}`}
+                            x1={x(p.ratio)}
+                            y1={y(p.momentum)}
+                            x2={x(nextPt.ratio)}
+                            y2={y(nextPt.momentum)}
+                            stroke={color}
+                            strokeWidth={segWidth.toFixed(2)}
+                            strokeOpacity={segOp.toFixed(2)}
+                            strokeLinecap="round"
+                          />
+                        )
+                      })}
+                    {tailPoints.map((p, idx) => {
+                      const frac = tailPoints.length > 1 ? (idx + 1) / tailPoints.length : 1
+                      const r = 1.4 + frac * 1.25
+                      const op = 0.22 + frac * 0.52
+                      return (
+                        <circle
+                          key={`${p.date}-${idx}`}
+                          cx={x(p.ratio)}
+                          cy={y(p.momentum)}
+                          r={r.toFixed(2)}
+                          fill={color}
+                          fillOpacity={op.toFixed(2)}
+                        />
+                      )
+                    })}
+                    {showLeader && (
+                      <line
+                        x1={layout.cx}
+                        y1={layout.cy}
+                        x2={leaderEndX}
+                        y2={layout.ty - 4}
+                        stroke={color}
+                        strokeWidth="1"
+                        strokeOpacity="0.68"
+                        strokeDasharray="2 1.5"
+                      />
+                    )}
+                    {/* Optional decoupled outer flow-resonance halo (price comet stays clean) */}
+                    {resonanceKind === 'sustained_inflow' && (
+                      <circle
+                        data-role="flow-resonance-halo"
+                        data-resonance="sustained_inflow"
+                        cx={layout.cx}
+                        cy={layout.cy}
+                        r={isActive ? '13' : '10.5'}
+                        fill="none"
+                        stroke="#34D399"
+                        strokeWidth="1.4"
+                        strokeOpacity={isActive ? '0.92' : '0.68'}
+                        className={reducedMotion ? undefined : 'tb-pulse-redline'}
+                      />
+                    )}
+                    {(resonanceKind === 'local_hype' || resonanceKind === 'distribution') && (
+                      <circle
+                        data-role="flow-resonance-halo"
+                        data-resonance={resonanceKind}
+                        cx={layout.cx}
+                        cy={layout.cy}
+                        r={isActive ? '13' : '10.5'}
+                        fill="none"
+                        stroke="#FBBF24"
+                        strokeWidth="1.35"
+                        strokeOpacity={isActive ? '0.92' : '0.72'}
+                        strokeDasharray="3 2.5"
+                      />
+                    )}
+                    <circle
+                      data-role="head-halo"
+                      cx={layout.cx}
+                      cy={layout.cy}
+                      r={isActive ? '10.5' : '7.5'}
+                      fill={color}
+                      fillOpacity={isActive ? '0.32' : '0.18'}
+                    />
+                    <circle
+                      data-role="head"
+                      cx={layout.cx}
+                      cy={layout.cy}
+                      r={isActive ? '5.5' : '4.35'}
+                      fill={color}
+                      stroke={OBSIDIAN_PLOT_BG}
+                      strokeWidth="1.35"
+                      filter={isActive || playing ? `url(#${uid}-glow-white)` : undefined}
+                    />
+                    <text
+                      x={layout.tx}
+                      y={layout.ty}
+                      textAnchor={layout.anchor}
+                      fontSize="12"
+                      fontWeight={isActive ? '700' : '500'}
+                      fill={color}
+                    >
+                      {layout.text}
+                    </text>
+                  </g>
+                )
+              })}
+            </>
+          )
+        }}
+      </ResponsiveSvgChart>
+
+      {/* Interactive 12-Week / 20-Day Orbital Timeline Playback Bar */}
+      {showPlaybackBar && timelineDates.length >= 2 && (
+        <div
+          data-testid="rrg-playback-bar"
+          aria-label="RRG 星轨时间轴回放"
+          className="tb-plate-hairline flex flex-col gap-2 px-3 py-2.5 text-xs tabular-nums"
+        >
+          <div className="flex flex-wrap items-center justify-between gap-2">
+            <div className="flex items-center gap-2">
+              <button
+                type="button"
+                onClick={handleTogglePlay}
+                aria-label={playing ? '暂停轮动回放' : '播放轮动回放'}
+                className={cn(
+                  'inline-flex h-7 items-center gap-1.5 rounded-md border px-2.5 text-xs font-medium transition-colors',
+                  playing
+                    ? 'border-sky-400/50 bg-sky-500/15 text-sky-200'
+                    : 'border-border-strong bg-surface text-primary hover:bg-hover',
+                )}
+              >
+                {playing ? (
+                  <>
+                    <Pause className="h-3.5 w-3.5" aria-hidden="true" />
+                    <span>暂停</span>
+                  </>
+                ) : (
+                  <>
+                    <Play className="h-3.5 w-3.5" aria-hidden="true" />
+                    <span>播放</span>
+                  </>
+                )}
+              </button>
+
+              <div role="group" aria-label="回放倍速" className="inline-flex items-center gap-0.5 rounded-md border border-border bg-canvas p-0.5">
+                {PLAYBACK_SPEEDS.map((spd) => (
+                  <button
+                    key={spd}
+                    type="button"
+                    aria-pressed={speed === spd}
+                    onClick={() => setSpeed(spd)}
+                    className={cn(
+                      'rounded px-2 py-0.5 font-mono text-xs transition-colors',
+                      speed === spd
+                        ? 'bg-hover font-medium text-primary ring-1 ring-border-strong'
+                        : 'text-secondary hover:text-primary',
+                    )}
+                  >
+                    {spd}×
+                  </button>
+                ))}
+              </div>
+
+              <button
+                type="button"
+                onClick={handleResetLatest}
+                disabled={isAtLatest}
+                aria-label="重置至最新帧"
+                className={cn(
+                  'inline-flex h-7 items-center gap-1 rounded-md border px-2 text-xs transition-colors',
+                  isAtLatest
+                    ? 'cursor-not-allowed border-border bg-canvas/40 text-muted opacity-60'
+                    : 'border-border-strong bg-surface text-secondary hover:bg-hover hover:text-primary',
+                )}
+              >
+                <RotateCcw className="h-3.5 w-3.5" aria-hidden="true" />
+                <span>最新</span>
+              </button>
+            </div>
+
+            <div className="flex flex-wrap items-center gap-2">
+              {hasAnyResonanceMeta && (
+                <button
+                  type="button"
+                  aria-pressed={showResonance}
+                  onClick={() => setShowResonance((v) => !v)}
+                  className={cn(
+                    'inline-flex h-7 items-center gap-1.5 rounded-md border px-2 text-xs transition-colors',
+                    showResonance
+                      ? 'border-emerald-400/35 bg-emerald-500/10 text-pos'
+                      : 'border-border bg-canvas text-secondary hover:text-primary',
+                  )}
+                  title="外圈可选叠加资金流共振光环（绿环 = 持续流入，琥珀虚线 = 高位派发或局部情绪）"
+                >
+                  <span>资金光环</span>
+                </button>
+              )}
+              <span data-testid="rrg-playhead-readout" className="font-mono text-primary">
+                {activeDate ?? '—'} · 第 {activeFrameIdx + 1}/{timelineDates.length} {unitLabel}
+              </span>
+              {isAtLatest && (
+                <span className="rounded border border-emerald-400/25 bg-emerald-500/10 px-1.5 py-0.5 text-xs font-medium text-pos">
+                  当前最新
+                </span>
+              )}
+            </div>
+          </div>
+
+          <div className="flex items-center gap-2.5">
+            <span className="shrink-0 font-mono text-xs text-muted">{timelineDates[0]?.slice(5) ?? ''}</span>
+            <input
+              type="range"
+              aria-label="轮动时间轴滑块"
+              className="h-1.5 flex-1 cursor-pointer accent-sky-400"
+              min={0}
+              max={maxFrame}
+              step={1}
+              value={activeFrameIdx}
+              onChange={(e) => handleScrubSlider(Number(e.target.value))}
+            />
+            <span className="shrink-0 font-mono text-xs text-muted">{timelineDates.at(-1)?.slice(5) ?? ''}</span>
+          </div>
+        </div>
+      )}
+
+      {/* Concise plain-Chinese quadrant reading strip (zero SVG collision, >=12px) */}
+      <div
+        data-testid="rrg-quadrant-guide"
+        className="grid grid-cols-1 gap-1.5 rounded-md border border-border bg-canvas/70 px-3 py-2 text-xs sm:grid-cols-2"
+      >
+        {OBSIDIAN_RRG_QUADRANTS.map((q) => (
+          <div key={q.key} className="flex items-start gap-1.5 leading-snug">
+            <span
+              aria-hidden="true"
+              className="mt-1.5 h-2 w-2 shrink-0 rounded-full"
+              style={{ backgroundColor: q.text }}
+            />
+            <span className="text-secondary">{q.subtitle}</span>
+          </div>
+        ))}
+      </div>
+    </div>
   )
 })
