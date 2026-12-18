@@ -1231,4 +1231,3 @@ def test_octant_v9_composite_band_unified_75_and_single_axis_breaches() -> None:
     qe_res = md.evaluate_rmp_vs_qe_and_fed_pivots(us3m_chg_21d_bp=-10.0, us10y_chg_21d_bp=-20.0)
     assert qe_res.rmp_vs_qe_test.code == "duration_easing"
     assert qe_res.rmp_vs_qe_test.label_zh == "长端利率下行（估值压力缓和）"
-

@@ -830,7 +830,9 @@ def build_deterministic_morning_brief(
         if isinstance(radar.get("vol_term_hysteresis"), Mapping)
         else {}
     )
-    alerts = radar.get("watchlist_alerts") if isinstance(radar.get("watchlist_alerts"), list) else []
+    alerts = (
+        radar.get("watchlist_alerts") if isinstance(radar.get("watchlist_alerts"), list) else []
+    )
 
     as_of_label = pack.as_of or "缺失"
     citation = f"[tb_data_hash:{pack.pack_hash[:12]}]"
@@ -846,11 +848,11 @@ def build_deterministic_morning_brief(
         pass
     exp_delta = verdict.get("exposure_delta_pp")
     if posture_label or headline:
-        exp_str = f"，组合目标暴露 {float(comb_exp):.1f}%" if isinstance(comb_exp, (int, float)) else ""
+        exp_str = (
+            f"，组合目标暴露 {float(comb_exp):.1f}%" if isinstance(comb_exp, (int, float)) else ""
+        )
         delta_str = (
-            f"（较前日 {float(exp_delta):+.1f}pp）"
-            if isinstance(exp_delta, (int, float))
-            else ""
+            f"（较前日 {float(exp_delta):+.1f}pp）" if isinstance(exp_delta, (int, float)) else ""
         )
         delta_points.append(
             f"市场姿态：{posture_label or '中性观察'} — {headline or '以核心数据为准'}{exp_str}{delta_str}"
@@ -881,7 +883,9 @@ def build_deterministic_morning_brief(
         cash_w = portfolio_summary.get("cash_weight_pct")
         top3_w = portfolio_summary.get("top3_weight_pct")
         gap_w = portfolio_summary.get("exposure_gap_pct")
-        gap_txt = f"，较晋升目标缺口 {float(gap_w):+.1f}pp" if isinstance(gap_w, (int, float)) else ""
+        gap_txt = (
+            f"，较晋升目标缺口 {float(gap_w):+.1f}pp" if isinstance(gap_w, (int, float)) else ""
+        )
         delta_points.append(
             f"脱敏权重对照：已投 {float(inv_w or 0.0):.1f}% / 现金 {float(cash_w or 0.0):.1f}%，"
             f"Top3 集中度 {float(top3_w or 0.0):.1f}%{gap_txt}"
@@ -1008,15 +1012,23 @@ def build_deterministic_morning_brief(
                 "ticker": sym,
                 "weight_pct": None,
                 "severity": _coerce_severity(a.get("severity"), default="yellow"),
-                "summary": _clean_text(a.get("title") or a.get("detail") or "观察池告警", max_len=200),
-                "catalyst_type": cat_raw if cat_raw else _clean_text(a.get("kind"), max_len=32) or None,
+                "summary": _clean_text(
+                    a.get("title") or a.get("detail") or "观察池告警", max_len=200
+                ),
+                "catalyst_type": cat_raw
+                if cat_raw
+                else _clean_text(a.get("kind"), max_len=32) or None,
             }
         )
 
     # 3. Prior verdict check
     prior_verdict_check: str | None = None
     if verdict:
-        wb = verdict.get("warning_banner") if isinstance(verdict.get("warning_banner"), Mapping) else None
+        wb = (
+            verdict.get("warning_banner")
+            if isinstance(verdict.get("warning_banner"), Mapping)
+            else None
+        )
         wb_txt = f"；风控横幅：{_clean_text(wb.get('title'), max_len=80)}" if wb else ""
         prior_verdict_check = (
             f"当前综合姿态「{posture_label or '未知'}」，压力分 {int(verdict.get('stress_score') or 0)}"
@@ -1027,7 +1039,11 @@ def build_deterministic_morning_brief(
 
     # 4. Bear case / falsification risks
     bear_case: list[str] = []
-    wb = verdict.get("warning_banner") if isinstance(verdict.get("warning_banner"), Mapping) else None
+    wb = (
+        verdict.get("warning_banner")
+        if isinstance(verdict.get("warning_banner"), Mapping)
+        else None
+    )
     if wb:
         wb_detail = _clean_text(wb.get("detail") or wb.get("title"), max_len=180)
         if wb_detail:
@@ -1124,7 +1140,9 @@ def build_deterministic_morning_brief(
         md_lines.append("### 重点标的与观察池影响")
         for row in structured["impact_rows"][:6]:
             w_txt = f" ({row['weight_pct']:.1f}%)" if row["weight_pct"] is not None else ""
-            md_lines.append(f"- [{row['severity'].upper()}] {row['ticker']}{w_txt}：{row['summary']}")
+            md_lines.append(
+                f"- [{row['severity'].upper()}] {row['ticker']}{w_txt}：{row['summary']}"
+            )
     else:
         pass
     md_lines.append("")

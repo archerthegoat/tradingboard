@@ -126,6 +126,7 @@ def _derive_news_provenance(
     else:
         return "mixed"
 
+
 MAX_TITLE_LEN = 200
 MAX_SUMMARY_LEN = 600
 MAX_SOURCE_NAME_LEN = 80

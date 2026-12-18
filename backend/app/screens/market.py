@@ -2232,10 +2232,7 @@ def _build_narrative_timeline(
         # Pin 2: VIX >= 30 shock onset (transition <30 -> >=30 + >=21-session cooldown).
         cur_vix_high = cur_vix is not None and cur_vix >= 30.0
         if cur_vix_high and not prev_vix_high and cur_vix is not None:
-            if (
-                last_vix_pin_i is None
-                or (idx - last_vix_pin_i) >= _MILESTONE_PIN_COOLDOWN_SESSIONS
-            ):
+            if last_vix_pin_i is None or (idx - last_vix_pin_i) >= _MILESTONE_PIN_COOLDOWN_SESSIONS:
                 last_vix_pin_i = idx
                 milestone_pins.append(
                     NarrativeMilestonePinModel(
@@ -2256,10 +2253,7 @@ def _build_narrative_timeline(
         # Pin 3: HY OAS >= 5.0% credit onset (transition <5% -> >=5% + >=21-session cooldown).
         cur_hy_high = cur_hy is not None and cur_hy >= 5.0
         if cur_hy_high and not prev_hy_high and cur_hy is not None:
-            if (
-                last_hy_pin_i is None
-                or (idx - last_hy_pin_i) >= _MILESTONE_PIN_COOLDOWN_SESSIONS
-            ):
+            if last_hy_pin_i is None or (idx - last_hy_pin_i) >= _MILESTONE_PIN_COOLDOWN_SESSIONS:
                 last_hy_pin_i = idx
                 milestone_pins.append(
                     NarrativeMilestonePinModel(
@@ -2280,10 +2274,7 @@ def _build_narrative_timeline(
         # Pin 4: Collateral State 2 episode onset (transition + >=21-session cooldown).
         cur_s2_active = state2_quad or state2_corr
         if cur_s2_active and not prev_s2_active:
-            if (
-                last_s2_pin_i is None
-                or (idx - last_s2_pin_i) >= _MILESTONE_PIN_COOLDOWN_SESSIONS
-            ):
+            if last_s2_pin_i is None or (idx - last_s2_pin_i) >= _MILESTONE_PIN_COOLDOWN_SESSIONS:
                 last_s2_pin_i = idx
                 milestone_pins.append(
                     NarrativeMilestonePinModel(
@@ -2509,11 +2500,7 @@ def _load_market_macro_catalysts(
 ) -> list[news_screen.NewsBriefItem]:
     """Load top 5 recent 72h macro news briefs (read-only, zero DB migration)."""
     ref_now = now.astimezone(UTC) if now is not None else datetime.now(UTC)
-    since_iso = (
-        (ref_now - timedelta(hours=72))
-        .isoformat(timespec="seconds")
-        .replace("+00:00", "Z")
-    )
+    since_iso = (ref_now - timedelta(hours=72)).isoformat(timespec="seconds").replace("+00:00", "Z")
     try:
         rows = store.list_news_briefs(
             conn,

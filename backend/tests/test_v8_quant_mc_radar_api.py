@@ -1646,4 +1646,3 @@ def test_v9_radar_screen_includes_feed_freshness(
     assert set(ff.keys()) == {"watchlist_updated_at", "news_latest_at", "news_count_72h"}
     assert isinstance(ff["news_count_72h"], int)
     assert ff["news_count_72h"] >= 0
-

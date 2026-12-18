@@ -2089,9 +2089,7 @@ def compute_octant_telemetry(
             composite_regime_zh = "多项指标进入警戒区"
     else:
         if has_single_axis_breach:
-            composite_regime_zh = (
-                f"宏观压力平稳（单轴超阈：{single_axis_breaches[0].label_zh}）"
-            )
+            composite_regime_zh = f"宏观压力平稳（单轴超阈：{single_axis_breaches[0].label_zh}）"
         elif len(alert_labels) >= 1:
             composite_regime_zh = f"宏观压力平稳（局部警戒：{' / '.join(alert_labels[:2])}）"
         else:

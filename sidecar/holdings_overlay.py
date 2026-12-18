@@ -420,7 +420,9 @@ def _extract_news_list(news_payload: Any) -> list[dict[str, Any]]:
     return [item for item in raw_items if isinstance(item, dict)]
 
 
-def _extract_valuation_rows(valuation_payload: Mapping[str, Any] | None) -> dict[str, dict[str, Any]]:
+def _extract_valuation_rows(
+    valuation_payload: Mapping[str, Any] | None,
+) -> dict[str, dict[str, Any]]:
     by_sym: dict[str, dict[str, Any]] = {}
     if not isinstance(valuation_payload, Mapping):
         return by_sym
@@ -472,9 +474,7 @@ def _resolve_sector_label(
             pass
         sctx = val_row.get("sector_context")
         if isinstance(sctx, Mapping):
-            sec_lbl = str(
-                sctx.get("sector_etf_label") or sctx.get("sector_etf") or ""
-            ).strip()
+            sec_lbl = str(sctx.get("sector_etf_label") or sctx.get("sector_etf") or "").strip()
             if sec_lbl:
                 return sec_lbl
             else:
@@ -636,7 +636,11 @@ def build_portfolio_summary(
 
         has_high_alert = any(str(a.get("severity") or "") == "high" for a in sym_alerts)
         has_med_alert = any(str(a.get("severity") or "") == "medium" for a in sym_alerts)
-        if fired_trigger_count > 0 or has_high_alert or (ret_1d_pct is not None and ret_1d_pct <= -4.0):
+        if (
+            fired_trigger_count > 0
+            or has_high_alert
+            or (ret_1d_pct is not None and ret_1d_pct <= -4.0)
+        ):
             severity = "red"
         elif (
             has_pending_dossier
@@ -688,9 +692,7 @@ def build_portfolio_summary(
 
     warnings: list[str] = list(extra_warnings) if extra_warnings else []
     if stale_days is not None and stale_days >= STALE_HOLDINGS_WARN_DAYS:
-        warnings.append(
-            f"Holdings overlay snapshot is {stale_days} days old (as_of={as_of})"
-        )
+        warnings.append(f"Holdings overlay snapshot is {stale_days} days old (as_of={as_of})")
     else:
         pass
     if top3_weight_pct >= 50.0:

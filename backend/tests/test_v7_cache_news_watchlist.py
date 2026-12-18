@@ -1098,4 +1098,3 @@ def test_news_briefs_v9_provenance_read_and_write(isolated_env: Path) -> None:
             == "attribution_hypothesis"
         )
         assert items_by_title["Credit desk notes wider IG spreads"]["provenance"] == "mixed"
-
