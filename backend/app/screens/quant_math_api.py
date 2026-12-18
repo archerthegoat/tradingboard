@@ -4569,10 +4569,10 @@ def get_math_regime_matrix_endpoint(
 def compute_math_regime_matrix_endpoint(
     body: MathRegimeMatrixRequest,
     conn: ReadConn,
-    request: Request,
+    request: Request = None,  # type: ignore[assignment]
 ) -> RegimeMatrixResponse:
     """Stateless read-only volatility-regime & cross-asset stability matrix calculator."""
-    if body.split == "full_unsealed" and _is_agent_token_request(request):
+    if request is not None and body.split == "full_unsealed" and _is_agent_token_request(request):
         raise HTTPException(
             status_code=403,
             detail="禁止 agent / TB_AGENT_TOKEN 访问 split=full_unsealed（OOS 零偷看铁律）",
