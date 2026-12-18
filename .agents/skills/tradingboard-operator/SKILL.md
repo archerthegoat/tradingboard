@@ -44,9 +44,7 @@ is not enabled), and the Active DeepSeek Command Harness & Notifier Sidecar
 - **Deterministic Quant Core (`127.0.0.1:4202` / direct `:4200`)**: `0 LLM`,
   `0 personal holdings` (zero dollar/account/cost/share/PnL columns), browser-side
   `0 useMutation` / `0 /api/*` writes, and `0 built-in` news/social scrapers.
-  Hosts **3-Tab Core Navigation** (`Market` `/market`, `Radar` `/radar`, `Quant Lab`
-  `/quant`; standalone `/valuation` tab is retired and redirected to `/radar` +
-  global Ticker Inspector Drawer + AI Buy-Side Analyst panel). Exposes passive
+  Hosts **3-Tab Decision-Funnel Navigation** (v9.0: default `/` -> Tab 1 `今日决策` `/radar`, Tab 2 `市场归因` `/market`, Tab 3 `量化验证` `/quant`; standalone `/valuation` tab stays retired and redirected to `/radar` + zero-blur docked right rail `[Copilot | 标的检视]`). Exposes passive
   `TB_AGENT_TOKEN`-gated push/auxiliary APIs (`PUT /api/watchlist/sync`,
   `POST/PATCH/DELETE /api/watchlist/triggers*`, `POST /api/news/{briefs,metrics}`,
   `GET/PUT/POST /api/research/playbooks*`, `GET /api/valuation/dossiers/pending`,
@@ -62,7 +60,7 @@ is not enabled), and the Active DeepSeek Command Harness & Notifier Sidecar
   and direct SQLite writes. Browser access to Sidecar mutations is locked to the
   single T1 client `frontend/src/api/sidecar.ts` (enforced by `gate_infra`
   `frontend/src/readonlyGuard.test.ts`), strictly sending CSRF-protected
-  `POST /ai/chat` and `POST /ai/actions/{id}/{confirm,cancel}` under **3 Permission
+  `POST /ai/chat` and `POST /ai/actions/{id}/{confirm,cancel}` (plus strict-GET `GET /ai/portfolio/summary` percentage-only overlay and structured `GET /ai/morning-brief`) under **3 Permission
   Rings**:
   - **Ring 0**: automatic read-only Core BFF fetches & stateless `tb math` /
     Monte Carlo preview (zero DB/ledger writes).

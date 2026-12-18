@@ -1334,22 +1334,25 @@ test('renders v3.1 Dual-Layer Active Radar, orthogonal confluence, 6-category fi
 
   renderEvents('/events')
 
-  // Dual-Layer Active Radar + Orthogonal Confluence + collapsed Research Backlog (OOS-safe Watch Pool)
+  // Active Radar + Orthogonal Confluence on /radar (v9 moved Research Backlog into /quant?tab=events)
   const radar = await screen.findByRole('region', { name: '生效事件雷达' })
   await waitFor(() => expect(radar).toHaveTextContent('2026-11-03'))
   expect(radar).toHaveTextContent('机会窗口支柱 2 · 共振激活')
-  const backlog = screen.getByRole('region', { name: '研究候补池' })
-  expect(backlog).toHaveTextContent('严禁泄露 ≥ 2022-12-01 OOS 收益')
-  expect(within(backlog).queryByText('2026-10-29')).toBeNull()
-  await userEvent.click(within(backlog).getByRole('button', { expanded: false }))
-  expect(backlog).toHaveTextContent('研究观察池（未挂出 · 共 1 项）')
-  expect(backlog).toHaveTextContent('严禁泄露 OOS 收益')
-  expect(backlog).toHaveTextContent('2026-10-29')
 
-  // Switch to Quant Lab workbench -> default tab is 策略流水线, then click 风险预警验证 to inspect Event Definition Card & diagnostics
+  // Switch to Quant Lab workbench -> default tab is 策略流水线, then click 风险预警验证 to inspect Research Backlog & Event Definition Card
   await userEvent.click(within(screen.getByRole('navigation', { name: '主导航' })).getByRole('link', { name: '量化验证' }))
   const quantTabs = await screen.findByRole('group', { name: '量化验证子视图' })
   await userEvent.click(within(quantTabs).getByRole('button', { name: /风险预警验证/ }))
+
+  const backlogSection = await screen.findByRole('region', { name: '研究候补池与历史四柱共现对照' })
+  expect(backlogSection).toHaveTextContent('严守 OOS 零泄漏边界')
+  expect(within(backlogSection).queryByText('2026-10-29')).toBeNull()
+  await userEvent.click(within(backlogSection).getByRole('button', { name: /研究候补池与历史四柱共现对照矩阵/ }))
+  const backlog = await screen.findByRole('region', { name: '研究候补池' })
+  expect(backlog).toHaveTextContent('OOS ≥ 2022-12-01')
+  expect(backlog).toHaveTextContent('研究观察池（未挂出 · 共 1 项）')
+  expect(backlog).toHaveTextContent('严禁泄露 OOS 收益')
+  expect(backlog).toHaveTextContent('2026-10-29')
 
   // Inline Event Rule Definition visible immediately in headline workspace card
   const ws = await screen.findByRole('region', { name: '事件工作区' })
@@ -1629,13 +1632,16 @@ test('v3.2 Slice A1 read-only: separates Clean Radar (waiting_oos_pool), Promoti
   renderEvents('/events')
   const radar = await screen.findByRole('region', { name: '生效事件雷达' })
   expect(screen.queryByRole('complementary', { name: '事件列表' })).not.toBeInTheDocument()
-  await waitFor(() => expect(radar).toHaveTextContent('当前暂无已通过完整验证并挂出的历史预警模式（0 项 · 非交易执行）'))
+  await waitFor(() => expect(radar).toHaveTextContent('暂无已通过验证并挂出的历史风险/低位特征'))
 
-  // Collapsed OOS-safe Research Backlog discloses waiting_oos_pool (frozen snapshot only) & watch_pool on 1 click
-  const backlog = screen.getByRole('region', { name: '研究候补池' })
-  expect(backlog).toHaveTextContent('严禁泄露 ≥ 2022-12-01 OOS 收益')
-  expect(within(backlog).queryByText('VOL_VIX_PANIC_DD63')).toBeNull()
-  await userEvent.click(within(backlog).getByRole('button', { expanded: false }))
+  // 2. Navigate to /quant?tab=events where collapsed OOS-safe Research Backlog lives in v9
+  await userEvent.click(within(radar).getByRole('button', { name: /前往事件验证实验室/ }))
+  const backlogSection = await screen.findByRole('region', { name: '研究候补池与历史四柱共现对照' })
+  expect(backlogSection).toHaveTextContent('严守 OOS 零泄漏边界')
+  expect(within(backlogSection).queryByText('VOL_VIX_PANIC_DD63')).toBeNull()
+  await userEvent.click(within(backlogSection).getByRole('button', { name: /研究候补池与历史四柱共现对照矩阵/ }))
+  const backlog = await screen.findByRole('region', { name: '研究候补池' })
+  expect(backlog).toHaveTextContent('OOS ≥ 2022-12-01')
   expect(backlog).toHaveTextContent('Dev+FDR 已通过 · 待 OOS 样本（1 项）')
   expect(backlog).toHaveTextContent('仅展示上次入账冻结快照，零新增泄漏')
   expect(backlog).toHaveTextContent('VOL_VIX_PANIC_DD63')
@@ -1644,7 +1650,7 @@ test('v3.2 Slice A1 read-only: separates Clean Radar (waiting_oos_pool), Promoti
   expect(backlog).toHaveTextContent('严禁泄露 OOS 收益')
   expect(backlog).toHaveTextContent('v2.0 归档')
 
-  // 2. Click "查看审核档案" -> opens unified Events Verification view in stage-grouped mode on VOL_VIX_PANIC_DD63
+  // 3. Click "查看审核档案" -> opens unified Events Verification view in stage-grouped mode on VOL_VIX_PANIC_DD63
   await userEvent.click(within(backlog).getByRole('button', { name: /查看审核档案/ }))
   const ws = await screen.findByRole('region', { name: '事件工作区' })
   const sidebar = screen.getByRole('complementary', { name: '事件列表' })

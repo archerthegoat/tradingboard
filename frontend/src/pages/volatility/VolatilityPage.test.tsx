@@ -890,37 +890,36 @@ test('v8.0 Volatility, 11-Anchor Heat Strip & PCA panels wrap in TelemetryPlate 
   const volHeader = await screen.findByRole('region', { name: '波动顶部' })
   expect(within(volHeader).getByTestId('vol-term-hysteresis-gauge')).toHaveTextContent('1/2')
   expect(within(volHeader).getByTestId('vol-term-hysteresis-gauge')).toHaveTextContent('节流锁定')
-  expect(within(volHeader).getByTestId('collateral-state-badge')).toHaveTextContent('State 3 宏观出清')
+  expect(within(volHeader).getByTestId('collateral-state-badge')).toHaveTextContent('状态三 · 宏观出清')
 
   // Live context reported for Volatility subtab
   expect(ctxSnap.page).toBe('market')
-  expect(ctxSnap.subTab).toBe('cross_asset:iv')
+  expect(ctxSnap.subTab).toBe('volatility')
   expect(ctxSnap.timeRange).toBe('6M')
 
-  // VRP TelemetryPlate `? 怎么看` + `✦ AI 解读此图`
+  // VRP TelemetryPlate `? 怎么看` + quiet `AI 解读`
   const vrpPlate = screen.getByRole('region', { name: 'VRP 恐慌溢价主图' })
   await user.click(within(vrpPlate).getByRole('button', { name: /怎么看/ }))
   expect(await screen.findByRole('dialog', { name: 'VIX vs RV20 (VRP) · 怎么看' })).toBeInTheDocument()
   await user.keyboard('{Escape}')
-  await user.click(within(vrpPlate).getByRole('button', { name: /AI 解读此图/ }))
+  await user.click(within(vrpPlate).getByRole('button', { name: /AI 解读/ }))
   expect(ctxSnap.drawerOpen).toBe(true)
   expect(ctxSnap.chartId).toBe('volatility-vrp-hero')
 
-  // Switch to 11-Anchor Scoreboard -> verify TelemetryPlate `? 怎么看` + `✦ AI 解读此图`
-  await user.click(screen.getByRole('button', { name: '跨资产记分板' }))
+  // 11-Anchor Scoreboard is rendered directly on unified 跨资产与波动 tab
   const board = await screen.findByRole('region', { name: '跨资产 ETF 记分牌' })
-  expect(within(board).getByTestId('collateral-state-badge')).toHaveTextContent('State 3 宏观出清')
-  await user.click(within(board).getByRole('button', { name: /AI 解读此图/ }))
+  expect(within(board).getByTestId('collateral-state-badge')).toHaveTextContent('状态三 · 宏观出清')
+  await user.click(within(board).getByRole('button', { name: /AI 解读/ }))
   expect(ctxSnap.chartId).toBe('cross-asset-11-anchors')
-  expect(ctxSnap.subTab).toBe('cross_asset:scoreboard')
 
-  // Switch to PCA Panel -> verify TelemetryPlate `? 怎么看` + `✦ AI 解读此图` + live window timeRange
-  await user.click(screen.getByRole('button', { name: '跨资产相关性 & PCA' }))
+  // Expand collapsible PCA disclosure -> verify TelemetryPlate `? 怎么看` + `AI 解读` + live window timeRange
+  const pcaDisclosure = screen.getByRole('region', { name: '跨资产相关性与 PCA 主成分' })
+  await user.click(within(pcaDisclosure).getByRole('button', { name: /跨资产相关性矩阵与 PCA 宏观主成分/ }))
   const pcaPlate = await screen.findByRole('region', { name: '跨资产 PCA 与因果波动率' })
   await user.click(within(pcaPlate).getByRole('button', { name: /怎么看/ }))
   expect(await screen.findByRole('dialog', { name: '跨资产 PCA 与相关性 · 怎么看' })).toBeInTheDocument()
   await user.keyboard('{Escape}')
-  await user.click(within(pcaPlate).getByRole('button', { name: /AI 解读此图/ }))
+  await user.click(within(pcaPlate).getByRole('button', { name: /AI 解读/ }))
   expect(ctxSnap.chartId).toBe('cross-asset-pca')
   expect(ctxSnap.subTab).toBe('cross_asset:pca')
   expect(ctxSnap.timeRange).toBe('252D')

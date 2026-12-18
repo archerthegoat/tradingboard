@@ -1266,10 +1266,10 @@ test('v4 unified /radar displays Promoted Active Strategies live target_exposure
   renderApp('/radar')
 
   const header = await screen.findByRole('region', { name: '实战雷达概览' }, { timeout: 5000 })
-  await waitFor(() => expect(header).toHaveTextContent('已晋升策略 2'))
+  await waitFor(() => expect(header).toHaveTextContent('已上线策略 2'))
 
   const monitor = await screen.findByRole('region', { name: '已晋升策略实时暴露监控' })
-  expect(monitor).toHaveTextContent('已晋升生效 2 项')
+  expect(monitor).toHaveTextContent('已上线生效 2 项')
   expect(monitor).not.toHaveTextContent('index_drawdown_guard')
 
   // Healthy promoted strategy card shows clean Chinese status badge (zero raw debug/command strings), normalized exposure, per-leg weight & raw-price ATR reference stop
@@ -1501,11 +1501,11 @@ test('UI polish: sorts tested/promoted strategies ahead of untested draft, rende
   await user.click(within(screen.getByRole('navigation', { name: '主导航' })).getByRole('link', { name: '今日决策' }))
   const monitor = await screen.findByRole('region', { name: '已晋升策略实时暴露监控' }, { timeout: 5000 })
   expect(within(monitor).getByTestId('zero-promoted-pipeline-bar')).toBeInTheDocument()
-  expect(monitor).toHaveTextContent('实盘策略 0')
+  expect(monitor).toHaveTextContent('暂无已上线策略')
   expect(monitor).toHaveTextContent('研究中 2')
   expect(monitor).not.toHaveTextContent('四柱风险接近度与策略检验进度')
   expect(monitor.textContent ?? '').not.toMatch(/PRAGMA query_only = ON|Fail-Closed/)
-  const link = within(monitor).getByRole('link', { name: /进入量化验证/ })
+  const link = within(monitor).getByRole('link', { name: /前往量化验证查看候选/ })
   expect(link).toHaveAttribute('href', '/quant?tab=strategies')
 })
 

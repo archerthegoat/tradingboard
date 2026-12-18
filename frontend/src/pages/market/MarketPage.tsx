@@ -154,9 +154,8 @@ export function MarketPage() {
     }
   }
 
-  if (activeTab === 'macro') {
-    if (query.isPending) return <PageSkeleton variant="overview" />
-    if (query.isError) return <p className="p-6 text-body text-neg">{query.error.message}</p>
+  if (activeTab === 'macro' && query.isPending && location.hash !== '#plumbing') {
+    return <PageSkeleton variant="overview" />
   }
 
   const prompts = data?.event_prompts ?? []
@@ -229,30 +228,37 @@ export function MarketPage() {
           </div>
         </div>
 
-        {activeTab === 'macro' && data && (
+        {activeTab === 'macro' && (
           <>
-            {macroCatalysts.length > 0 && <MacroNewsCatalystStrip catalysts={macroCatalysts} />}
+            {query.isError && !data && (
+              <p role="alert" className="rounded-lg border border-neg/40 bg-neg-soft/20 px-4 py-3 text-body text-neg">
+                {query.error.message}
+              </p>
+            )}
+            {data && (
+              <>
+                {macroCatalysts.length > 0 && <MacroNewsCatalystStrip catalysts={macroCatalysts} />}
 
-            {/* Hero 1: 2.5D Precision Gyroscopic Octant Compass paired with spatially aligned FourPillarRadar */}
-            <TelemetryPlate
-              title="八维宏观压力罗盘 & 四柱雷达"
-              ariaLabel="八维宏观压力罗盘与四柱雷达"
-              subtitle={`截至 ${data.as_of ?? '—'} · 双向悬停联动`}
-              verdictHeadline={heroHeadline}
-              verdictTone={heroVerdictTone}
-              stressed={heroStressed}
-              explainerTitle="八维宏观压力罗盘 · 怎么看"
-              explainerSteps={HERO_OCTANT_EXPLAINER}
-              chartFocus={{
-                chartId: 'market-octant-compass',
-                title: '八维宏观压力罗盘 & 四柱雷达',
-                summaryMetrics: {
-                  as_of: scrubbedPoint?.date ?? data.as_of ?? null,
-                  composite_stress: activeCompositeScore,
-                  regime: data.summary.conclusion.name,
-                  collateral: data.collateral_state?.state_code ?? null,
-                },
-              }}
+                {/* Hero 1: 2.5D Precision Gyroscopic Octant Compass paired with spatially aligned FourPillarRadar */}
+                <TelemetryPlate
+                  title="八维宏观压力罗盘 & 四柱雷达"
+                  ariaLabel="八维宏观压力罗盘与四柱雷达"
+                  subtitle={`截至 ${data.as_of ?? '—'} · 双向悬停联动`}
+                  verdictHeadline={heroHeadline}
+                  verdictTone={heroVerdictTone}
+                  stressed={heroStressed}
+                  explainerTitle="八维宏观压力罗盘 · 怎么看"
+                  explainerSteps={HERO_OCTANT_EXPLAINER}
+                  chartFocus={{
+                    chartId: 'market-octant-compass',
+                    title: '八维宏观压力罗盘 & 四柱雷达',
+                    summaryMetrics: {
+                      as_of: scrubbedPoint?.date ?? data.as_of ?? null,
+                      composite_stress: activeCompositeScore,
+                      regime: data.summary.conclusion.name,
+                      collateral: data.collateral_state?.state_code ?? null,
+                    },
+                  }}
             >
               <div className="grid items-start gap-6 xl:grid-cols-12">
                 <div className="xl:col-span-5">
@@ -290,19 +296,21 @@ export function MarketPage() {
               </div>
             </TelemetryPlate>
 
-            {/* Hero 2: Clean Single-Purpose SPX Macro Regime Replay Timeline */}
-            <MacroNarrativeTimeline
-              timeline={data.narrative_timeline}
-              selectedPoint={scrubbedPoint}
-              onSelectPoint={setScrubbedPoint}
-            />
+                {/* Hero 2: Clean Single-Purpose SPX Macro Regime Replay Timeline */}
+                <MacroNarrativeTimeline
+                  timeline={data.narrative_timeline}
+                  selectedPoint={scrubbedPoint}
+                  onSelectPoint={setScrubbedPoint}
+                />
+              </>
+            )}
 
             {/* Fed Pivots & Carry + Multi-Year Macro LWC Charts + Plumbing Flow */}
-            <MacroChartsTab />
+            <MacroChartsTab marketDataOverride={data ?? null} />
 
-            {prompts.length > 0 && <MacroEventPrompts prompts={prompts} />}
+            {data && prompts.length > 0 && <MacroEventPrompts prompts={prompts} />}
 
-            {totalReadings > 0 && (
+            {data && totalReadings > 0 && (
               <Disclosure
                 ariaLabel="核心宏观读数明细"
                 label="核心风险与利率锚明细"

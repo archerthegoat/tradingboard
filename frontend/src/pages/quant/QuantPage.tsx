@@ -304,6 +304,7 @@ export function QuantPage() {
         {activeTab === 'events' && (
           <>
             <EventsVerificationView
+              key={urlSub === 'review' ? 'events-review' : 'events-default'}
               events={events}
               groups={groups}
               catalog={catalog}
@@ -413,6 +414,10 @@ type BacklogPoolItem = {
   version: number
   name: string
   target_symbol: string
+  legacy_version?: string | null
+  events_version?: string | null
+  protocol_version?: string | null
+  recent_trigger_date?: string | null
   triggered_today?: boolean
   triggered_last_30d?: boolean
   oos_peek_count?: number
@@ -500,7 +505,8 @@ function QuantResearchBacklog({
         <div aria-label="冻结观察池" className="flex flex-col gap-2">
           <div className="flex flex-wrap items-center gap-2 text-secondary">
             <Lock className="h-3.5 w-3.5 text-muted" aria-hidden="true" />
-            <span className="font-semibold text-primary">冻结观察池（{watchPool.length} 项）</span>
+            <span className="font-semibold text-primary">研究观察池（未挂出 · 共 {watchPool.length} 项）</span>
+            <span className="text-muted">严禁泄露 OOS 收益</span>
           </div>
           <div className="grid gap-2 md:grid-cols-2 lg:grid-cols-3">
             {watchPool.map((item) => (
@@ -514,6 +520,8 @@ function QuantResearchBacklog({
                   <div className="truncate font-medium text-primary">{item.name}</div>
                   <div className="font-mono text-muted">
                     {item.key} v{item.version} · {item.target_symbol}
+                    {item.recent_trigger_date ? ` · ${item.recent_trigger_date}` : ''}
+                    {item.legacy_version ? ` · ${item.legacy_version} 归档` : (item.events_version === 'v2.0' || item.protocol_version === 'v2.0') ? ' · v2.0 归档' : ''}
                   </div>
                 </div>
                 <StatusBadge tone={item.triggered_today ? 'info' : 'neutral'}>

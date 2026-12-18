@@ -417,7 +417,7 @@ function FairValueDumbbell({
         {geom.basePct != null && (
           <div
             title={`Base 目标 $${price(base)}`}
-            className="absolute h-3.5 w-3.5 -translate-x-1/2 rounded-full border-2 border-accent-violet bg-elevated shadow-[0_0_10px_rgba(154,107,255,0.7)]"
+            className="absolute h-3.5 w-3.5 -translate-x-1/2 rounded-full border-2 border-accent-violet bg-elevated"
             style={{ left: `${geom.basePct}%` }}
           />
         )}
@@ -425,7 +425,7 @@ function FairValueDumbbell({
           <div
             data-testid="dossier-current-price-marker"
             title={`现价 $${price(currentPrice)}`}
-            className="absolute h-4 w-[2.5px] -translate-x-1/2 rounded bg-info shadow-[0_0_10px_rgba(56,189,248,0.85)]"
+            className="absolute h-4 w-[2.5px] -translate-x-1/2 rounded bg-info"
             style={{ left: `${geom.currPct}%` }}
           />
         )}
@@ -1361,7 +1361,7 @@ export function QuickFactDrawer({
                         {bandGeom.currPct != null && (
                           <div
                             data-testid="quick-fact-current-dot"
-                            className="absolute h-3.5 w-3.5 -translate-x-1/2 rounded-full border-2 border-sky-300 bg-primary ring-4 ring-sky-400/25 shadow-[0_0_12px_rgba(56,189,248,0.85)]"
+                            className="absolute h-3.5 w-3.5 -translate-x-1/2 rounded-full border-2 border-sky-300 bg-primary ring-2 ring-sky-400/25"
                             style={{ left: `${bandGeom.currPct}%` }}
                           />
                         )}
