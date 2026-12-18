@@ -11,7 +11,7 @@ from pydantic import BaseModel, Field
 
 from app.data import store
 from app.deps import ReadConn
-from app.domain import breadth
+from app.domain import breadth, macro_dimensions
 from app.domain.market import Series
 from app.screens import memo
 from app.screens.memo import remember
@@ -20,8 +20,9 @@ from app.universe import TRACKED
 router = APIRouter()
 
 SPX_MEMBERS = Path(__file__).resolve().parents[1] / "data" / "spx_members.json"
-CONSTITUENT_BAR_LIMIT = 520
+CONSTITUENT_BAR_LIMIT = 540
 INTERNAL_FALLBACK_LOOKBACK = 5
+THREE_STATE_COOLDOWN_DAYS = 10
 LABELS = {sym: label for sym, label, _ in TRACKED}
 LABELS.update(
     {
@@ -68,6 +69,7 @@ class BreadthHistoryPointModel(BaseModel):
     above_ma200_pct: float | None
     net_new_high_52w: int | None
     spx_close: float | None = None
+    rsp_spy_ratio: float | None = None
 
 
 class IndexSnapshotModel(BaseModel):
@@ -103,6 +105,13 @@ class BreadthScreen(BaseModel):
     internal: InternalBreadthModel
     history: list[BreadthHistoryPointModel]
     top_divergence_dates: list[str] = Field(default_factory=list)
+    breadth_state: macro_dimensions.BreadthStateCode = "unknown"
+    breadth_state_label_zh: str = ""
+    breadth_state_explainer_zh: str = ""
+    breadth_state_tone: macro_dimensions.Tone = "neutral"
+    narrowing_dates: list[str] = Field(default_factory=list)
+    thrust_dates: list[str] = Field(default_factory=list)
+    washout_dates: list[str] = Field(default_factory=list)
     indices: list[IndexSnapshotModel]
     divergence_ratios: list[StructureRatioModel]
     offense_defense: list[StructureRatioModel]
@@ -133,53 +142,39 @@ def validate_as_of(as_of: str | None) -> str | None:
     return text
 
 
-TOP_DIVERGENCE_WINDOW = 63
-TOP_DIVERGENCE_MIN_DROP_PP = 5.0
+def _build_rsp_spy_by_date(
+    rsp_series: Series,
+    spy_series: Series,
+    *,
+    cutoff: str | None,
+) -> dict[str, float]:
+    """Compute exact-date aligned `RSP / SPY` across full causal history (`<= cutoff`)."""
+    spy_map: dict[str, float] = {}
+    for d, v in spy_series:
+        day = d[:10]
+        if cutoff is not None and day > cutoff:
+            continue
+        else:
+            pass
+        if math.isfinite(v) and v > 0.0:
+            spy_map[day] = float(v)
+        else:
+            pass
 
-
-def _compute_top_divergence_dates(
-    history: list[breadth.BreadthHistoryPoint],
-    spx_series: Series,
-) -> list[str]:
-    """Identify causal SPX 63d-high days where `above_ma50_pct` is >=5pp below its 63d peak."""
-    clean_spx = [(d[:10], float(v)) for d, v in spx_series if math.isfinite(v) and v > 0.0]
-    if len(clean_spx) < TOP_DIVERGENCE_WINDOW or not history:
-        return []
-    else:
-        pass
-    spx_closes = [v for _, v in clean_spx]
-    spx_idx_by_date = {d: idx for idx, (d, _) in enumerate(clean_spx)}
-
-    out: list[str] = []
-    for i, pt in enumerate(history):
-        if not pt.gate_passed or pt.above_ma50_pct is None:
+    out: dict[str, float] = {}
+    for d, rv in rsp_series:
+        day = d[:10]
+        if cutoff is not None and day > cutoff:
             continue
         else:
             pass
-        spx_idx = spx_idx_by_date.get(pt.date[:10])
-        if spx_idx is None or spx_idx < TOP_DIVERGENCE_WINDOW - 1:
+        if not math.isfinite(rv) or rv <= 0.0:
             continue
         else:
             pass
-        spx_win = spx_closes[spx_idx - TOP_DIVERGENCE_WINDOW + 1 : spx_idx + 1]
-        spx_cur = spx_closes[spx_idx]
-        if spx_cur < max(spx_win) - 1e-9:
-            continue
-        else:
-            pass
-        win_start = max(0, i - TOP_DIVERGENCE_WINDOW + 1)
-        sma50_win = [
-            float(history[k].above_ma50_pct)
-            for k in range(win_start, i + 1)
-            if history[k].gate_passed and history[k].above_ma50_pct is not None
-        ]
-        if len(sma50_win) < 2:
-            continue
-        else:
-            pass
-        peak_sma50 = max(sma50_win)
-        if float(pt.above_ma50_pct) <= peak_sma50 - TOP_DIVERGENCE_MIN_DROP_PP + 1e-9:
-            out.append(pt.date)
+        sv = spy_map.get(day)
+        if sv is not None and sv > 0.0:
+            out[day] = float(rv) / sv
         else:
             pass
     return out
@@ -291,7 +286,33 @@ def _build_breadth_screen(conn: sqlite3.Connection, as_of: str | None = None) ->
     spx_by_date = {
         d[:10]: round(float(v), 4) for d, v in spx_series if math.isfinite(v) and v > 0.0
     }
-    top_divergence_dates = _compute_top_divergence_dates(history, spx_series)
+    rsp_spy_by_date = _build_rsp_spy_by_date(closes("RSP"), spy_all, cutoff=cutoff)
+
+    if cutoff_arg is None and internal.coverage.gate_passed and internal.as_of is not None:
+        three_state_as_of: str | None = internal.as_of
+    else:
+        three_state_as_of = cutoff
+
+    three_state_rows = [
+        {
+            "date": p.date,
+            "gate_passed": p.gate_passed,
+            "spx_close": spx_by_date.get(p.date[:10]),
+            "above_ema20_pct": p.above_ema20_pct,
+            "above_ma50_pct": p.above_ma50_pct,
+        }
+        for p in history
+    ]
+    three_state = macro_dimensions.classify_breadth_three_state(
+        three_state_rows,
+        rsp_spy_by_date=rsp_spy_by_date if rsp_spy_by_date else None,
+        cooldown_days=THREE_STATE_COOLDOWN_DAYS,
+        as_of=three_state_as_of,
+    )
+    narrowing_dates = list(three_state.narrowing_dates)
+    thrust_dates = list(three_state.thrust_dates)
+    washout_dates = list(three_state.washout_dates)
+    top_divergence_dates = list(narrowing_dates)
 
     return BreadthScreen(
         as_of=target_day,
@@ -329,10 +350,22 @@ def _build_breadth_screen(conn: sqlite3.Connection, as_of: str | None = None) ->
                 above_ma200_pct=p.above_ma200_pct,
                 net_new_high_52w=p.net_new_high_52w,
                 spx_close=spx_by_date.get(p.date[:10]),
+                rsp_spy_ratio=(
+                    round(rsp_spy_by_date[p.date[:10]], 4)
+                    if p.date[:10] in rsp_spy_by_date
+                    else None
+                ),
             )
             for p in history
         ],
         top_divergence_dates=top_divergence_dates,
+        breadth_state=three_state.current_state,
+        breadth_state_label_zh=three_state.current_label_zh,
+        breadth_state_explainer_zh=three_state.current_explainer_zh,
+        breadth_state_tone=three_state.current_tone,
+        narrowing_dates=narrowing_dates,
+        thrust_dates=thrust_dates,
+        washout_dates=washout_dates,
         indices=[
             IndexSnapshotModel(
                 symbol=item.symbol,
@@ -384,7 +417,7 @@ def _build_breadth_screen(conn: sqlite3.Connection, as_of: str | None = None) ->
 
 def breadth_screen(conn: sqlite3.Connection, *, as_of: str | None = None) -> BreadthScreen:
     validated = validate_as_of(as_of)
-    key = "breadth" if validated is None else f"breadth:{validated}"
+    key = "breadth:v8" if validated is None else f"breadth:v8:{validated}"
     return remember(conn, key, lambda: _build_breadth_screen(conn, validated))
 
 
@@ -394,5 +427,5 @@ def get_breadth_screen(request: Request, conn: ReadConn, as_of: str | None = Non
         validated = validate_as_of(as_of)
     except ValueError as exc:
         raise HTTPException(400, str(exc)) from exc
-    key = "breadth" if validated is None else f"breadth:{validated}"
+    key = "breadth:v8" if validated is None else f"breadth:v8:{validated}"
     return memo.cached_response(request, conn, key, lambda: _build_breadth_screen(conn, validated))

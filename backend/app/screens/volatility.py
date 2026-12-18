@@ -14,6 +14,12 @@ from app.deps import ReadConn
 from app.domain import market, volatility
 from app.domain.market import ChangeMode, Series
 from app.screens import memo
+from app.screens.market import (
+    CollateralStateModel,
+    VolTermHysteresisModel,
+    build_collateral_state_model,
+    build_vol_term_hysteresis_model,
+)
 from app.screens.memo import remember
 from app.screens.plumbing import PlumbingPanelModel, load_plumbing_panel
 from app.universe import (
@@ -181,6 +187,8 @@ class VolatilityScreen(BaseModel):
     implied_daily_move_pct: float | None = None
     core_anchors: list[CoreAnchorModel] = Field(default_factory=list)
     rotation_verdict: str | None = None
+    vol_term_hysteresis: VolTermHysteresisModel | None = None
+    collateral_state: CollateralStateModel | None = None
 
 
 class _Loader:
@@ -605,6 +613,28 @@ def _build_volatility_screen(conn: sqlite3.Connection) -> VolatilityScreen:
         pass
     as_of = max(candidate_dates) if candidate_dates else None
 
+    vol_term_hysteresis = build_vol_term_hysteresis_model(
+        iv_series_map.get("VIX", []),
+        iv_series_map.get("VIX3M", []),
+        as_of=as_of,
+        history_limit=HISTORY_POINTS,
+    )
+    gld_series = loader.bars("GLD") if loader.bars("GLD") else loader.bars("GOLD")
+    slv_series = loader.bars("SLV") if loader.bars("SLV") else loader.bars("SILVER")
+    collateral_state = build_collateral_state_model(
+        dxy=loader.bars("DXY"),
+        us10y=loader.bars("US10Y"),
+        spy=spy_series,
+        gld=gld_series,
+        tlt=loader.bars("TLT"),
+        us30y=loader.bars("US30Y"),
+        slv=slv_series,
+        wti=loader.bars("WTI"),
+        vix=iv_series_map.get("VIX", []),
+        hy_oas=loader.series("HY_OAS"),
+        as_of=as_of,
+    )
+
     return VolatilityScreen(
         as_of=as_of,
         volatility_version=volatility.VERSION,
@@ -623,15 +653,19 @@ def _build_volatility_screen(conn: sqlite3.Connection) -> VolatilityScreen:
         implied_daily_move_pct=implied_daily_move_pct,
         core_anchors=core_anchors,
         rotation_verdict=rotation_verdict,
+        vol_term_hysteresis=vol_term_hysteresis,
+        collateral_state=collateral_state,
     )
 
 
 def volatility_screen(conn: sqlite3.Connection) -> VolatilityScreen:
-    return remember(conn, "volatility", lambda: _build_volatility_screen(conn))
+    return remember(conn, "volatility:v8", lambda: _build_volatility_screen(conn))
 
 
 @router.get(
     "/api/screens/volatility", operation_id="getVolatilityScreen", response_model=VolatilityScreen
 )
 def get_volatility_screen(request: Request, conn: ReadConn) -> Response:
-    return memo.cached_response(request, conn, "volatility", lambda: _build_volatility_screen(conn))
+    return memo.cached_response(
+        request, conn, "volatility:v8", lambda: _build_volatility_screen(conn)
+    )
