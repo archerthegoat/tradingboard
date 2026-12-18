@@ -1,6 +1,5 @@
 import { useId, useMemo, useState } from 'react'
 import type { MacroChartsResponse, MarketScreen, PlumbingPanel as PlumbingPanelData } from '@/api/queries'
-import { WarRoomSvgDefs } from '@/components/charts/warRoomSvg'
 import { type ObsidianBadgeTone, StatusBadge } from '@/components/Primitives'
 import { TelemetryPlate } from '@/components/TelemetryPlate'
 import {
@@ -610,7 +609,7 @@ export function MacroPlumbingFlow({
         reading: collateral ? COLLATERAL_STATE_META[collateral.state_code].shortBadge : '—',
         subLabel: collateral?.state_code === 'state_2_centripetal' ? '股债金同步承压' : collateral ? '跨资产相关性体检' : '抵押品遥测',
         tone: collateralTone,
-        meaningZh: collateral?.summary_zh ?? '区分 State 1 常规避险、State 2 四杀向心清算与 State 3 宏观出清，识别传统分散对冲是否失灵。',
+        meaningZh: collateral?.summary_zh ?? '区分状态一（常规对冲有效）、状态二（跨资产同步抛售）与状态三（宏观出清），识别传统分散对冲是否失灵。',
       },
     ]
   }, [
@@ -706,7 +705,6 @@ export function MacroPlumbingFlow({
             viewBox="0 0 1120 364"
             className="block h-auto w-full min-w-[840px] select-none"
           >
-            <WarRoomSvgDefs prefix={uid} />
             <style>{`
               @keyframes tb-plumbing-flow-${uid} {
                 from { stroke-dashoffset: 0; }
@@ -789,7 +787,6 @@ export function MacroPlumbingFlow({
               const vis = toneVisual(node.tone)
               const isActive = activeNodeId === node.id
               const isRelated = activeNodeId == null || highlighted.nodes.has(node.id)
-              const showGlow = node.tone === 'stress' || isActive
 
               return (
                 <g
@@ -816,15 +813,6 @@ export function MacroPlumbingFlow({
                     fill={vis.fill}
                     stroke={isActive ? '#38BDF8' : vis.border}
                     strokeWidth={isActive || node.tone === 'stress' ? 1.6 : 1}
-                    filter={
-                      showGlow
-                        ? node.tone === 'stress'
-                          ? `url(#${uid}-glow-rose)`
-                          : node.tone === 'warn'
-                            ? `url(#${uid}-glow-amber)`
-                            : `url(#${uid}-glow-cyan)`
-                        : undefined
-                    }
                   />
 
                   {/* Status dot */}

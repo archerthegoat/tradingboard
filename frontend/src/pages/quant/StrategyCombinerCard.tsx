@@ -433,7 +433,7 @@ export function StrategyCombinerCard({
             className="inline-flex h-7 items-center gap-1.5 rounded-md border border-accent-violet/40 bg-accent-violet/12 px-2.5 text-xs font-medium text-primary transition-colors hover:border-accent-violet/70 hover:bg-accent-violet/20"
           >
             <Pin className="h-3.5 w-3.5 text-accent-violet" aria-hidden="true" />
-            <span>✦ 钉选为 /radar 组合配方</span>
+            <span>钉选为 /radar 组合配方</span>
           </button>
           <button
             type="button"

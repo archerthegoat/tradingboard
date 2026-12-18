@@ -521,9 +521,6 @@ export function StrategiesWorkbenchPanel({
                       }
                       className="inline-flex h-7 items-center gap-1.5 rounded-md border border-accent-violet/35 bg-accent-violet/10 px-2.5 text-xs font-medium text-primary transition-colors hover:border-accent-violet/65 hover:bg-accent-violet/18"
                     >
-                      <span aria-hidden="true" className="text-accent-violet">
-                        ✦
-                      </span>
                       <span>问 DeepSeek：怎么改进？</span>
                     </button>
                     <MethodologyPopover

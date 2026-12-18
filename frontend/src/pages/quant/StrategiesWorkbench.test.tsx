@@ -1498,7 +1498,7 @@ test('UI polish: sorts tested/promoted strategies ahead of untested draft, rende
 
   // /radar collapses 0-promoted into sleek 1-line R&D Pipeline Status Bar with link to /quant?tab=strategies
   const user = userEvent.setup()
-  await user.click(within(screen.getByRole('navigation', { name: '主导航' })).getByRole('link', { name: '实战雷达' }))
+  await user.click(within(screen.getByRole('navigation', { name: '主导航' })).getByRole('link', { name: '今日决策' }))
   const monitor = await screen.findByRole('region', { name: '已晋升策略实时暴露监控' }, { timeout: 5000 })
   expect(within(monitor).getByTestId('zero-promoted-pipeline-bar')).toBeInTheDocument()
   expect(monitor).toHaveTextContent('实盘策略 0')

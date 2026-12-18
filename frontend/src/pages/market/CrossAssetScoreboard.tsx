@@ -79,7 +79,7 @@ const CLASS_KEYS: readonly AssetClassFilter[] = [
 const SCOREBOARD_EXPLAINER: readonly string[] = [
   '11 核心锚覆盖权益、美债信用、大宗黄金与美元四大类资产，横向热力条宽度直观映射近 1 个月涨跌强弱。',
   '点击任意核心锚卡片可在下方 0ms 切换该资产近 1 年的 20 日已实现波动率（RV20）走势，无需额外等待或切换页面。',
-  '当权益下跌而美债/黄金/美元同步走弱时，留意「State 2 向心清算」跨资产流动性挤压特征；完整 36 只 ETF 收纳于底部折叠表。',
+  '当权益下跌而美债/黄金/美元同步走弱时，留意「状态二 · 跨资产同步抛售」跨资产流动性挤压特征；完整 36 只 ETF 收纳于底部折叠表。',
 ]
 
 function rowRv20(row: CrossAssetRowModel): number | null {

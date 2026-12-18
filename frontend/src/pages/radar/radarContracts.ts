@@ -39,6 +39,7 @@ export type EpisodeForwardPathModel = S<'EpisodeForwardPathModel'>
 export type RadarCollateralStateModel = S<'RadarCollateralStateModel'>
 export type RadarVolTermHysteresisModel = S<'RadarVolTermHysteresisModel'>
 export type RadarWatchlistOverviewItemModel = S<'RadarWatchlistOverviewItemModel'>
+export type RadarFeedFreshnessModel = S<'RadarFeedFreshnessModel'>
 export type QuickFactPendingDossierReviewModel = S<'QuickFactPendingDossierReviewModel'>
 export type PinnedCombinerPresetModel = S<'PinnedCombinerPresetModel'>
 
@@ -212,9 +213,9 @@ export function resolvePatternKind(
 }
 
 export function formatPatternKindBadge(kind: RadarPatternKind): { label: string; tone: StatusBadgeTone } {
-  if (kind === 'risk_warning') return { label: '风险预警 Pattern', tone: 'warn' }
-  if (kind === 'bottom_fishing') return { label: '抄底时机 Pattern', tone: 'pos' }
-  return { label: '历史特征 Pattern', tone: 'neutral' }
+  if (kind === 'risk_warning') return { label: '历史风险特征', tone: 'warn' }
+  if (kind === 'bottom_fishing') return { label: '历史低位特征', tone: 'pos' }
+  return { label: '历史统计特征', tone: 'neutral' }
 }
 
 /**
@@ -498,6 +499,7 @@ export function useRadarBattleDeskData() {
     watchlistAlerts: bff?.watchlist_alerts ?? [],
     watchlistOverview: bff?.watchlist_overview ?? [],
     pendingDossierReviews: bff?.pending_dossier_reviews ?? [],
+    feedFreshness: bff?.feed_freshness ?? null,
     backlogCounts,
     ...resolvedStrategies,
   }
