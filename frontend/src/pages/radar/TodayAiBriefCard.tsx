@@ -112,9 +112,9 @@ function parseStructuredBrief(structured: SidecarMorningBriefStructured | null |
 }
 
 function severityDotClass(sev: 'red' | 'yellow' | 'green'): string {
-  if (sev === 'red') return 'bg-rose-400'
-  if (sev === 'green') return 'bg-emerald-400'
-  return 'bg-amber-400'
+  if (sev === 'red') return 'bg-neg'
+  if (sev === 'green') return 'bg-pos'
+  return 'bg-warn'
 }
 
 /**
@@ -207,10 +207,10 @@ export function TodayAiBriefCard() {
       data-testid="today-ai-brief-card"
       className="tb-plate flex flex-col overflow-hidden"
     >
-      {/* Header Rail: Title + <=2 StatusBadge pills + quiet action buttons */}
-      <header className="flex flex-wrap items-center justify-between gap-3 border-b border-border px-5 py-2.5">
+      {/* Header Rail: Frosted Quartz breathing room + quiet action controls */}
+      <header className="flex flex-wrap items-center justify-between gap-3 border-b border-white/10 px-6 py-4">
         <div className="flex flex-wrap items-center gap-2.5">
-          <h2 className="inline-flex items-center gap-2 text-heading font-semibold tracking-tight text-primary">
+          <h2 className="inline-flex items-center gap-2 text-heading font-medium tracking-tight text-primary">
             <FileText className="h-4 w-4 text-info" aria-hidden="true" />
             <span>今日 AI 升维简报</span>
           </h2>
@@ -226,7 +226,7 @@ export function TodayAiBriefCard() {
           <button
             type="button"
             onClick={handleAskDetail}
-            className="inline-flex h-7 items-center gap-1.5 rounded-md border border-border-strong bg-canvas px-2.5 text-xs font-medium text-primary transition-colors hover:bg-hover"
+            className="inline-flex h-7 items-center gap-1.5 rounded-full border border-white/14 bg-white/[0.05] px-3 text-xs font-medium text-primary transition-colors hover:border-white/24 hover:bg-white/[0.10]"
           >
             <MessageSquare className="h-3.5 w-3.5 text-info" aria-hidden="true" />
             <span>追问细节</span>
@@ -235,7 +235,7 @@ export function TodayAiBriefCard() {
             type="button"
             onClick={handleRefresh}
             disabled={briefQuery.isFetching}
-            className="inline-flex h-7 items-center gap-1.5 rounded-md border border-border-strong bg-canvas px-2.5 text-xs font-medium text-secondary transition-colors hover:bg-hover hover:text-primary disabled:opacity-50"
+            className="inline-flex h-7 items-center gap-1.5 rounded-full border border-white/12 bg-white/[0.04] px-3 text-xs font-medium text-secondary transition-colors hover:border-white/22 hover:bg-white/[0.09] hover:text-primary disabled:opacity-50"
           >
             <RefreshCw className={cn('h-3.5 w-3.5', briefQuery.isFetching && 'animate-spin')} aria-hidden="true" />
             <span>{briefQuery.isFetching ? '刷新中' : '刷新简报'}</span>
@@ -243,20 +243,22 @@ export function TodayAiBriefCard() {
         </div>
       </header>
 
-      {/* Structured Synthesis Body */}
-      <div className="flex flex-col gap-4 px-5 py-4 text-xs">
+      {/* Structured Synthesis Body: Generous p-6 Frosted Quartz editorial layout */}
+      <div className="flex flex-col gap-5 p-6 text-xs">
         {parsed ? (
           <>
-            {/* Top 2-Column Synthesis: Delta Points + Prior Verdict & Bear Case */}
-            <div className="grid gap-4 lg:grid-cols-12">
+            {/* Top 2-Column Hairline Split: Numbered 01/02/03 Deltas + Prior Verdict & Bear Case (ZERO dark inner boxes!) */}
+            <div className="grid gap-8 lg:grid-cols-12">
               {parsed.delta_points.length > 0 && (
-                <div className="flex flex-col gap-2 lg:col-span-7">
-                  <h3 className="text-xs font-semibold tracking-wide text-secondary">较昨日变化</h3>
-                  <ul className="space-y-1.5 text-table text-primary">
+                <div className="flex flex-col gap-3 lg:col-span-7">
+                  <h3 className="text-xs font-medium tracking-[0.06em] text-muted">较昨日变化</h3>
+                  <ul className="space-y-3 text-body text-secondary">
                     {parsed.delta_points.map((pt, idx) => (
-                      <li key={`${idx}-${pt.slice(0, 18)}`} className="flex items-start gap-2">
-                        <span aria-hidden="true" className="mt-2 h-1.5 w-1.5 shrink-0 rounded-full bg-sky-400" />
-                        <span className="leading-relaxed">{pt}</span>
+                      <li key={`${idx}-${pt.slice(0, 18)}`} className="flex items-start gap-3">
+                        <span aria-hidden="true" className="font-mono text-xs text-muted">
+                          {String(idx + 1).padStart(2, '0')}
+                        </span>
+                        <span className="leading-relaxed text-primary">{pt}</span>
                       </li>
                     ))}
                   </ul>
@@ -264,23 +266,23 @@ export function TodayAiBriefCard() {
               )}
 
               {(parsed.prior_verdict_check || parsed.bear_case.length > 0) && (
-                <div className="flex flex-col gap-3 rounded-lg border border-border bg-canvas/65 p-3.5 lg:col-span-5">
+                <div className="flex flex-col gap-4 lg:col-span-5 lg:border-l lg:border-white/10 lg:pl-7">
                   {parsed.prior_verdict_check && (
-                    <div className="space-y-1">
-                      <h3 className="text-xs font-semibold text-secondary">昨日判断复盘</h3>
-                      <p className="leading-relaxed text-primary">{parsed.prior_verdict_check}</p>
+                    <div className="space-y-1.5">
+                      <h3 className="text-xs font-medium tracking-[0.06em] text-muted">昨日判断复盘</h3>
+                      <p className="text-body leading-relaxed text-secondary">{parsed.prior_verdict_check}</p>
                     </div>
                   )}
                   {parsed.bear_case.length > 0 && (
-                    <div className={cn('space-y-1.5', parsed.prior_verdict_check && 'border-t border-border pt-2.5')}>
-                      <h3 className="inline-flex items-center gap-1.5 text-xs font-semibold text-warn">
+                    <div className={cn('space-y-2', parsed.prior_verdict_check && 'border-t border-white/10 pt-4')}>
+                      <h3 className="inline-flex items-center gap-1.5 text-xs font-medium tracking-[0.06em] text-warn">
                         <ShieldAlert className="h-3.5 w-3.5" aria-hidden="true" />
                         <span>最强反方风险</span>
                       </h3>
-                      <ul className="space-y-1 text-secondary">
+                      <ul className="space-y-2 text-body text-secondary">
                         {parsed.bear_case.map((risk, idx) => (
-                          <li key={`${idx}-${risk.slice(0, 18)}`} className="flex items-start gap-2">
-                            <span aria-hidden="true" className="mt-1.5 h-1.5 w-1.5 shrink-0 rounded-full bg-amber-400" />
+                          <li key={`${idx}-${risk.slice(0, 18)}`} className="flex items-start gap-2.5">
+                            <span aria-hidden="true" className="mt-2 h-1.5 w-1.5 shrink-0 rounded-full bg-warn" />
                             <span className="leading-relaxed">{risk}</span>
                           </li>
                         ))}
@@ -291,42 +293,42 @@ export function TodayAiBriefCard() {
               )}
             </div>
 
-            {/* Impact Rows Table: Holdings & Watchlist Impact */}
-            {parsed.impact_rows.length > 0 && (
-              <div className="flex flex-col gap-2">
-                <h3 className="text-xs font-semibold tracking-wide text-secondary">持仓与自选冲击表</h3>
-                <div className="overflow-x-auto rounded-md border border-border">
+            {/* Impact Rows Table: Holdings & Watchlist Impact (or Honest 1-Line Empty Note) */}
+            {parsed.impact_rows.length > 0 ? (
+              <div className="flex flex-col gap-2.5 border-t border-white/10 pt-5">
+                <h3 className="text-xs font-medium tracking-[0.06em] text-muted">持仓与自选冲击表</h3>
+                <div className="overflow-x-auto">
                   <table aria-label="持仓与自选冲击表" className="w-full border-collapse text-xs tabular-nums">
-                    <thead className="border-b border-border bg-canvas/75 text-muted">
+                    <thead className="border-b border-white/10 text-muted">
                       <tr>
                         <th className="px-3 py-2 text-left font-medium">标的</th>
                         <th className="px-3 py-2 text-right font-medium">持仓占比</th>
                         <th className="px-3 py-2 text-left font-medium">冲击摘要</th>
                       </tr>
                     </thead>
-                    <tbody className="divide-y divide-border">
+                    <tbody className="divide-y divide-white/[0.07]">
                       {parsed.impact_rows.map((row, idx) => (
-                        <tr key={`${row.ticker}-${idx}`} className="transition-colors hover:bg-hover/40">
-                          <td className="whitespace-nowrap px-3 py-2">
+                        <tr key={`${row.ticker}-${idx}`} className="transition-colors hover:bg-white/[0.04]">
+                          <td className="whitespace-nowrap px-3 py-2.5">
                             <div className="inline-flex items-center gap-2">
                               <span
                                 aria-label={`严重度 ${row.severity}`}
-                                className={cn('h-2 w-2 shrink-0 rounded-full', severityDotClass(row.severity))}
+                                className={cn('h-1.5 w-1.5 shrink-0 rounded-full', severityDotClass(row.severity))}
                               />
                               <button
                                 type="button"
                                 onClick={() => openQuickFact(row.ticker)}
                                 aria-label={`打开 ${row.ticker} 标的速览`}
-                                className="rounded border border-border-strong bg-canvas px-2 py-0.5 font-mono text-xs font-semibold text-info transition-colors hover:border-sky-400/60 hover:bg-hover"
+                                className="rounded-full border border-white/12 bg-white/[0.05] px-2.5 py-0.5 font-mono text-xs font-medium text-info transition-colors hover:border-white/24 hover:bg-white/[0.10]"
                               >
                                 {row.ticker}
                               </button>
                             </div>
                           </td>
-                          <td className="whitespace-nowrap px-3 py-2 text-right font-mono text-secondary">
+                          <td className="whitespace-nowrap px-3 py-2.5 text-right font-mono text-secondary">
                             {row.weight_pct != null ? `${row.weight_pct.toFixed(1)}%` : '—'}
                           </td>
-                          <td className="px-3 py-2 leading-relaxed text-primary">
+                          <td className="px-3 py-2.5 leading-relaxed text-primary">
                             <span>{row.summary}</span>
                             {row.catalyst_type && (
                               <span className="ml-2 font-mono text-xs text-muted">[{row.catalyst_type}]</span>
@@ -338,18 +340,25 @@ export function TodayAiBriefCard() {
                   </table>
                 </div>
               </div>
+            ) : (
+              <p
+                data-testid="today-ai-brief-impact-empty"
+                className="border-t border-white/10 pt-4 text-xs text-muted"
+              >
+                尚未同步持仓权重或 Plan / Portfolio 观察池，完成同步后将仅聚焦你的核心标的
+              </p>
             )}
 
             {/* One-Click Suggested Actions (Prefill Copilot without autoSend) */}
             {parsed.suggested_actions.length > 0 && (
-              <div className="flex flex-wrap items-center gap-2 border-t border-border/70 pt-3">
+              <div className="flex flex-wrap items-center gap-2 border-t border-white/10 pt-4">
                 <span className="text-xs font-medium text-muted">一键核查行动：</span>
                 {parsed.suggested_actions.map((action, idx) => (
                   <button
                     key={`${action.label}-${idx}`}
                     type="button"
                     onClick={() => openCopilot({ prompt: action.prompt })}
-                    className="rounded-md border border-border-strong bg-canvas px-2.5 py-1 text-xs font-medium text-primary transition-colors hover:border-sky-400/60 hover:bg-hover hover:text-info"
+                    className="rounded-full border border-white/12 bg-white/[0.04] px-3 py-1 text-xs font-medium text-primary transition-colors hover:border-white/24 hover:bg-white/[0.10] hover:text-info"
                   >
                     {action.label}
                   </button>
@@ -363,12 +372,12 @@ export function TodayAiBriefCard() {
 
         {/* Full Markdown Toggle (when structured view is active and brief_md exists) */}
         {parsed && brief.brief_md && (
-          <div className="border-t border-border/70 pt-2.5">
+          <div className="border-t border-white/10 pt-3">
             <button
               type="button"
               aria-expanded={showFullMd}
               onClick={() => setShowFullMd((v) => !v)}
-              className="inline-flex items-center gap-1.5 text-xs font-medium text-info hover:underline"
+              className="inline-flex items-center gap-1.5 text-xs font-medium text-info transition-colors hover:text-primary"
             >
               <span>{showFullMd ? '收起完整简报全文' : '展开完整简报全文'}</span>
               {showFullMd ? (
@@ -378,7 +387,7 @@ export function TodayAiBriefCard() {
               )}
             </button>
             {showFullMd && (
-              <div className="mt-3 rounded-lg border border-border bg-canvas/70 p-4">
+              <div className="mt-3 border-t border-white/10 pt-4">
                 <CopilotMarkdown content={brief.brief_md} onSelectSymbol={openQuickFact} />
               </div>
             )}

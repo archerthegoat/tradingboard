@@ -40,16 +40,16 @@ export type StatusBadgeTone = 'neutral' | 'pos' | 'neg' | 'warn' | 'info' | 'sta
 export type ObsidianBadgeTone = StatusBadgeTone | 'violet'
 
 const STATUS_BADGE_TONE: Record<ObsidianBadgeTone, string> = {
-  neutral: 'border-border-strong bg-elevated/80 text-secondary',
-  pos: 'border-emerald-400/25 bg-emerald-500/10 text-pos',
-  neg: 'border-rose-400/30 bg-rose-500/10 text-neg',
-  warn: 'border-amber-400/30 bg-amber-500/10 text-warn',
-  info: 'border-sky-400/30 bg-sky-500/10 text-info',
-  violet: 'border-accent-violet/35 bg-accent-violet/12 text-accent-violet',
-  stale: 'border-dashed border-border-strong bg-transparent text-muted',
+  neutral: 'border-white/12 bg-white/[0.05] text-secondary',
+  pos: 'border-white/12 bg-emerald-400/[0.09] text-pos',
+  neg: 'border-white/12 bg-rose-400/[0.10] text-neg',
+  warn: 'border-white/12 bg-amber-300/[0.09] text-warn',
+  info: 'border-white/12 bg-sky-300/[0.09] text-info',
+  violet: 'border-white/12 bg-accent-violet/[0.11] text-accent-violet',
+  stale: 'border-dashed border-white/16 bg-transparent text-muted',
 }
 
-/** Unified 12px semantic status pill — razor-thin hairline, restrained accent palette, hard 12px floor. */
+/** Quiet 12px translucent glacial micro-chip — soft tint, clean hairline border, zero loud neon. */
 export function StatusBadge({
   tone = 'neutral',
   children,
@@ -65,7 +65,7 @@ export function StatusBadge({
     <span
       title={title}
       className={cn(
-        'inline-flex items-center gap-1 rounded border px-2 py-0.5 text-xs font-medium tabular-nums whitespace-nowrap',
+        'inline-flex items-center gap-1.5 rounded-full border px-2.5 py-0.5 text-xs font-medium tabular-nums whitespace-nowrap',
         STATUS_BADGE_TONE[tone],
         className,
       )}
@@ -348,8 +348,8 @@ export function DataTable<T>({
   return (
     <div className={cn('w-full overflow-x-auto', className)}>
       <table aria-label={ariaLabel} className="w-full border-collapse text-table tabular-nums">
-        <thead className={cn(stickyHeader && 'sticky top-0 z-10', 'bg-surface text-xs text-secondary')}>
-          <tr className="border-b border-border">
+        <thead className={cn(stickyHeader && 'sticky top-0 z-10', 'bg-white/[0.03] text-xs text-secondary')}>
+          <tr className="border-b border-white/10">
             {columns.map((col) => {
               const isRight = col.align === 'right' || (col.align === undefined && col.numeric)
               return (
@@ -384,9 +384,9 @@ export function DataTable<T>({
                   key={key}
                   onClick={onRowClick ? () => onRowClick(row, idx) : undefined}
                   className={cn(
-                    'h-10 border-b border-border last:border-b-0 transition-colors',
+                    'h-10 border-b border-white/[0.07] last:border-b-0 transition-colors',
                     onRowClick && 'cursor-pointer',
-                    active ? 'bg-hover text-primary' : 'hover:bg-hover/60',
+                    active ? 'bg-white/[0.08] text-primary' : 'hover:bg-white/[0.04]',
                   )}
                 >
                   {columns.map((col) => {
@@ -474,7 +474,7 @@ export function Segmented<T extends string>({
     <div
       role="group"
       aria-label={ariaLabel}
-      className={cn('inline-flex items-center gap-0.5 rounded-md border border-border bg-canvas p-0.5', className)}
+      className={cn('inline-flex items-center gap-0.5 rounded-full border border-white/12 bg-white/[0.04] p-0.5', className)}
     >
       {options.map((opt) => {
         const active = opt.value === value
@@ -485,10 +485,10 @@ export function Segmented<T extends string>({
             aria-pressed={active}
             onClick={() => onChange(opt.value)}
             className={cn(
-              'rounded whitespace-nowrap transition-colors',
-              size === 'xs' ? 'px-2.5 py-0.5 text-xs' : 'px-3 py-1 text-table',
+              'rounded-full whitespace-nowrap transition-all',
+              size === 'xs' ? 'px-3 py-0.5 text-xs' : 'px-3.5 py-1 text-table',
               active
-                ? 'bg-hover font-medium text-primary ring-1 ring-border-strong'
+                ? 'bg-white/[0.14] font-medium text-primary shadow-[inset_0_1px_0_rgba(255,255,255,0.22)]'
                 : 'text-secondary hover:text-primary',
             )}
           >
@@ -578,12 +578,12 @@ export function Disclosure({
   const [open, setOpen] = useState(defaultOpen)
   const activeBadge = open && openBadge !== undefined ? openBadge : badge
   return (
-    <section aria-label={ariaLabel} className={cn('rounded-lg border border-border bg-surface', className)}>
+    <section aria-label={ariaLabel} className={cn('tb-plate overflow-hidden', className)}>
       <button
         type="button"
         aria-expanded={open}
         onClick={() => setOpen((v) => !v)}
-        className="flex w-full items-center justify-between gap-3 px-3.5 py-2 text-left text-table transition-colors hover:bg-hover/60"
+        className="flex w-full items-center justify-between gap-3 px-4 py-2.5 text-left text-table transition-colors hover:bg-white/[0.04]"
       >
         <div className="flex min-w-0 flex-1 items-center gap-2">
           {open ? (
@@ -686,7 +686,7 @@ export function MethodologyPopover({
         type="button"
         aria-label={title}
         className={cn(
-          'inline-flex h-7 items-center gap-1.5 rounded-md border border-border bg-surface/80 px-2.5 text-xs text-secondary transition-colors hover:border-border-strong hover:bg-hover hover:text-primary',
+          'inline-flex h-7 items-center gap-1.5 rounded-full border border-white/12 bg-white/[0.04] px-2.5 text-xs text-secondary transition-colors hover:border-white/22 hover:bg-white/[0.09] hover:text-primary',
           className,
         )}
       >

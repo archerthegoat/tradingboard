@@ -18,40 +18,40 @@
   --font-heading: var(--font-sans);
   --font-mono: 'SF Mono', ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace;
 
-  /* 4-Tier v9.0 Neutral Charcoal Precision Surfaces */
-  --color-canvas: var(--tb-canvas);                  /* #090A0D */
-  --color-surface: var(--tb-surface);                /* #111318 */
-  --color-elevated: var(--tb-elevated);              /* #161920 */
-  --color-surface-elevated: var(--tb-elevated);      /* #161920 */
-  --color-hover: var(--tb-hover);                    /* #1D212B */
-  /* Legacy alias mapped onto canvas (no 5th mud tier) for un-migrated page classes */
+  /* v10.0 Frosted Quartz (冰川磨砂) Slate-Blue Translucent Surfaces */
+  --color-canvas: var(--tb-canvas);                  /* #0B1019 */
+  --color-surface: var(--tb-surface);                /* #111927 */
+  --color-elevated: var(--tb-elevated);              /* #172234 */
+  --color-surface-elevated: var(--tb-elevated);      /* #172234 */
+  --color-hover: var(--tb-hover);                    /* #1F2D42 */
+  /* Legacy alias mapped onto canvas for un-migrated page classes */
   --color-inset: var(--tb-canvas);
 
-  /* Razor-Thin Hairline Borders & Focus Ring */
+  /* Crisp Glacial Hairline Borders & Focus Ring */
   --color-border: var(--tb-border);
   --color-border-strong: var(--tb-border-strong);
   --color-ring: var(--tb-ring);
 
   /* 3-Tier Exposed Ink Hierarchy (text-primary / text-secondary / text-muted) */
-  --color-primary: var(--tb-text-primary);          /* #EEF2FF — also emits bg-primary / border-primary */
-  --text-color-primary: var(--tb-text-primary);     /* #EEF2FF (~16.5:1 on surface) */
-  --text-color-secondary: var(--tb-text-secondary); /* #9CA9BE (~8.2:1 on surface) */
-  --text-color-muted: var(--tb-text-muted);         /* #8492AA (~6.0:1 on surface, >=5.1:1 AA on hover) */
+  --color-primary: var(--tb-text-primary);          /* #F8FAFC — also emits bg-primary / border-primary */
+  --text-color-primary: var(--tb-text-primary);     /* #F8FAFC */
+  --text-color-secondary: var(--tb-text-secondary); /* rgba(232, 241, 252, 0.78) */
+  --text-color-muted: var(--tb-text-muted);         /* rgba(208, 224, 244, 0.52) */
 
   /* Back-compat aliases for existing page classes */
   --color-foreground: var(--tb-text-primary);
   --color-muted-foreground: var(--tb-text-muted);
 
-  /* Semantic Financial Ink + Brand Violet Accent (strict glow budget) */
-  --color-pos: var(--tb-pos);                    /* #34D399 */
-  --color-neg: var(--tb-neg);                    /* #FB7185 */
-  --color-warn: var(--tb-warn);                  /* #FBBF24 */
-  --color-info: var(--tb-info);                  /* #38BDF8 */
-  --color-accent-strat: var(--tb-strat);         /* #60A5FA */
-  --color-accent-violet: var(--tb-violet);       /* #9A6BFF */
+  /* Desaturated Luxury Semantics: Jade, Champagne Amber, Muted Crimson, Ice */
+  --color-pos: var(--tb-pos);                    /* #6AE5BC */
+  --color-neg: var(--tb-neg);                    /* #F28295 */
+  --color-warn: var(--tb-warn);                  /* #F0C67B */
+  --color-info: var(--tb-info);                  /* #CFE3FF */
+  --color-accent-strat: var(--tb-strat);         /* #93C5FD */
+  --color-accent-violet: var(--tb-violet);       /* #B794F6 */
 
   /* Typography Scale (Hard Floor = 12px) */
-  --text-hero: 2.25rem;                          /* 36px Obsidian hero telemetry readout */
+  --text-hero: 2.25rem;                          /* 36px Swiss-light hero telemetry readout */
   --text-hero--line-height: 1.08;
   --text-hero--letter-spacing: -0.025em;
   --text-kpi: 1.625rem;                          /* 26px KPI readout */
@@ -65,49 +65,51 @@
   --text-caption: 0.75rem;                       /* 12px hard floor (axes, captions, badges) */
   --text-caption--line-height: 1.4;
 
-  /* Crisp Institutional Radii */
-  --radius-sm: 4px;
-  --radius-md: 6px;
-  --radius-lg: 8px;
-  --radius-xl: 10px;
+  /* Frosted Quartz Radii */
+  --radius-sm: 6px;
+  --radius-md: 10px;
+  --radius-lg: 14px;
+  --radius-xl: 16px;
 }
 
 :root,
 .dark {
   color-scheme: dark;
-  --radius: 0.375rem;
+  --radius: 0.625rem;
+  --tb-ease-apple: cubic-bezier(0.22, 1, 0.36, 1);
 
-  /* 4-Tier v9.0 Neutral Charcoal Institutional Luminance Scale */
-  --tb-canvas: #090A0D;                          /* deep charcoal viewport backdrop & recessed wells */
-  --tb-surface: #111318;                         /* primary telemetry plates, header rail, table headers */
-  --tb-elevated: #161920;                        /* docked rails, CommandPalette, popovers */
-  --tb-hover: #1D212B;                           /* row hover, active pill, selected list item */
+  /* v10.0 Frosted Quartz (冰川磨砂) Slate-Blue Luminance Scale */
+  --tb-canvas: #0B1019;                          /* airy glacial slate-blue viewport base */
+  --tb-surface: #111927;                         /* opaque fallback for sticky headers & chart wells */
+  --tb-elevated: #172234;                        /* elevated menus & popovers fallback */
+  --tb-hover: #1F2D42;                           /* subtle glacial hover */
 
-  /* Neutral Razor-Thin Hairline Borders */
-  --tb-border: rgba(255, 255, 255, 0.08);
-  --tb-border-strong: rgba(255, 255, 255, 0.14);
-  --tb-ring: rgba(56, 189, 248, 0.42);
+  /* Glacial Hairline Borders */
+  --tb-border: rgba(228, 240, 255, 0.11);
+  --tb-border-strong: rgba(235, 245, 255, 0.18);
+  --tb-ring: rgba(207, 227, 255, 0.42);
 
-  /* 3-Tier High-Legibility Ink Hierarchy (WCAG AA+ across all 4 surfaces) */
-  --tb-text-primary: #EEF2FF;                    /* ~16.5:1 on surface (crisp cool white, curbs halation) */
-  --tb-text-secondary: #9CA9BE;                  /* ~8.2:1 on surface — labels, table headers, secondary prose */
-  --tb-text-muted: #8492AA;                      /* ~6.0:1 on surface / >=5.1:1 on hover — timestamps, axes */
+  /* 3-Tier High-Legibility Glacial Ink Hierarchy */
+  --tb-text-primary: #F8FAFC;
+  --tb-text-secondary: rgba(232, 241, 252, 0.78);
+  --tb-text-muted: rgba(208, 224, 244, 0.52);
 
-  /* Restrained Semantic Financial Palette + Subtle Brand Violet */
-  --tb-pos: #34D399;
-  --tb-neg: #FB7185;
-  --tb-warn: #FBBF24;
-  --tb-info: #38BDF8;
-  --tb-violet: #9A6BFF;
-  --tb-strat: #60A5FA;
+  /* Desaturated Luxury Semantic Palette */
+  --tb-pos: #6AE5BC;                             /* Jade */
+  --tb-neg: #F28295;                             /* Muted Crimson */
+  --tb-warn: #F0C67B;                            /* Champagne Amber */
+  --tb-info: #CFE3FF;                            /* Glacial Ice */
+  --tb-ice: #CFE3FF;
+  --tb-violet: #B794F6;
+  --tb-strat: #93C5FD;
   --tb-bench: #94A3B8;
 
-  /* Strict Semantic Glow Tokens (reserved strictly for stressed states / active cursors / drawers) */
-  --color-glow-info: rgba(56, 189, 248, 0.55);
-  --color-glow-pos: rgba(52, 211, 153, 0.55);
-  --color-glow-neg: rgba(244, 63, 94, 0.65);
-  --color-glow-warn: rgba(251, 191, 36, 0.55);
-  --color-glow-violet: rgba(154, 107, 255, 0.48);
+  /* Restrained Semantic Accent Tokens (strictly no loud 24px neon outer shadows) */
+  --color-glow-info: rgba(207, 227, 255, 0.45);
+  --color-glow-pos: rgba(106, 229, 188, 0.45);
+  --color-glow-neg: rgba(242, 130, 149, 0.52);
+  --color-glow-warn: rgba(240, 198, 123, 0.45);
+  --color-glow-violet: rgba(183, 148, 246, 0.45);
 }
 
 @keyframes tb-redline-pulse {
@@ -121,57 +123,151 @@
 }
 
 @layer components {
+  /* Airy glacial slate-blue studio lighting + delicate 28px micro-dot atmosphere */
   .tb-warroom-bg {
     background-color: var(--tb-canvas);
+    background-image:
+      radial-gradient(75% 58% at 50% -8%, rgba(190, 220, 255, 0.20) 0%, rgba(125, 168, 218, 0.075) 46%, transparent 78%),
+      radial-gradient(45% 45% at 12% 70%, rgba(126, 200, 224, 0.10) 0%, transparent 72%),
+      radial-gradient(45% 42% at 88% 34%, rgba(175, 198, 242, 0.10) 0%, transparent 70%),
+      radial-gradient(rgba(225, 238, 255, 0.042) 1px, transparent 1px);
+    background-size: 100% 100%, 100% 100%, 100% 100%, 28px 28px;
   }
 
-  .tb-glass {
-    background-color: var(--tb-elevated);
-    border: 1px solid var(--tb-border-strong);
-    box-shadow: 0 8px 24px rgba(0, 0, 0, 0.45);
-  }
-
-  /* Primary Charcoal telemetry plate: razor-thin hairline, zero heavy plastic bevel */
+  /* Frosted Quartz Translucent Glass Plate with Top Specular Ice Rim */
   .tb-plate {
-    background-color: var(--tb-surface);
-    border: 1px solid var(--tb-border);
-    border-radius: var(--radius-lg);
+    background: linear-gradient(
+      162deg,
+      rgba(255, 255, 255, 0.105) 0%,
+      rgba(225, 238, 255, 0.042) 60%,
+      rgba(255, 255, 255, 0.055) 100%
+    );
+    backdrop-filter: blur(28px) saturate(180%);
+    -webkit-backdrop-filter: blur(28px) saturate(180%);
+    border: 1px solid rgba(235, 245, 255, 0.16);
+    border-radius: 16px;
+    box-shadow:
+      inset 0 1px 0 0 rgba(255, 255, 255, 0.28),
+      inset 1px 0 0 0 rgba(255, 255, 255, 0.08),
+      0 24px 60px -24px rgba(2, 8, 20, 0.72);
+    transition: border-color 260ms var(--tb-ease-apple);
   }
 
-  /* Weightless hairline sub-plate for flat breathing-room layout without box-in-box nesting */
+  .tb-plate:hover {
+    border-color: rgba(235, 245, 255, 0.24);
+  }
+
+  /* Weightless frosted sub-plate for flat breathing-room layout without box-in-box clutter */
   .tb-plate-hairline {
-    background-color: var(--tb-surface);
-    border: 1px solid var(--tb-border);
-    border-radius: var(--radius-md);
+    background: rgba(235, 245, 255, 0.036);
+    border: 1px solid rgba(228, 240, 255, 0.10);
+    border-radius: 12px;
+    transition: border-color 220ms var(--tb-ease-apple), background-color 220ms var(--tb-ease-apple);
   }
 
-  /* Restrained institutional stress indicator: crisp left accent rail + hairline border (zero outer glow) */
+  /* Elevated Frosted Quartz Glass for popovers, tooltips, and dialogs */
+  .tb-glass {
+    background: linear-gradient(
+      162deg,
+      rgba(24, 36, 56, 0.88) 0%,
+      rgba(14, 22, 36, 0.86) 60%,
+      rgba(20, 31, 48, 0.90) 100%
+    );
+    backdrop-filter: blur(28px) saturate(180%);
+    -webkit-backdrop-filter: blur(28px) saturate(180%);
+    border: 1px solid rgba(235, 245, 255, 0.18);
+    border-radius: 16px;
+    box-shadow:
+      inset 0 1px 0 0 rgba(255, 255, 255, 0.28),
+      inset 1px 0 0 0 rgba(255, 255, 255, 0.08),
+      0 24px 60px -20px rgba(2, 8, 20, 0.78);
+  }
+
+  /* Top Frosted Quartz Translucent Header Bar */
+  .tb-quartz-bar {
+    background: linear-gradient(
+      162deg,
+      rgba(255, 255, 255, 0.105) 0%,
+      rgba(225, 238, 255, 0.042) 60%,
+      rgba(255, 255, 255, 0.055) 100%
+    );
+    backdrop-filter: blur(28px) saturate(180%);
+    -webkit-backdrop-filter: blur(28px) saturate(180%);
+    border-bottom: 1px solid rgba(235, 245, 255, 0.15);
+    box-shadow: inset 0 -1px 0 0 rgba(255, 255, 255, 0.05);
+  }
+
+  /* Docked Side-by-Side Frosted Quartz Right Rail (ZERO full-screen scrim over <main>) */
+  .tb-quartz-rail {
+    background: linear-gradient(
+      162deg,
+      rgba(255, 255, 255, 0.115) 0%,
+      rgba(225, 238, 255, 0.048) 60%,
+      rgba(255, 255, 255, 0.06) 100%
+    );
+    backdrop-filter: blur(36px) saturate(180%);
+    -webkit-backdrop-filter: blur(36px) saturate(180%);
+    border-left: 1px solid rgba(235, 245, 255, 0.16);
+    box-shadow:
+      inset 1px 0 0 0 rgba(255, 255, 255, 0.22),
+      -24px 0 60px -28px rgba(2, 8, 20, 0.72);
+  }
+
+  /* Restrained institutional stress indicator: crisp left accent rail + hairline border (zero loud outer glow) */
   .tb-glow-stress {
-    border-color: rgba(251, 113, 133, 0.34);
+    border-color: rgba(242, 130, 149, 0.34);
     border-left: 2px solid var(--tb-neg);
   }
 
   .tb-glow-stress[data-tone='warn'] {
-    border-color: rgba(251, 191, 36, 0.34);
+    border-color: rgba(240, 198, 123, 0.34);
     border-left: 2px solid var(--tb-warn);
   }
 
   .tb-glow-stress[data-tone='info'] {
-    border-color: rgba(56, 189, 248, 0.34);
+    border-color: rgba(207, 227, 255, 0.34);
     border-left: 2px solid var(--tb-info);
   }
 
   .tb-glow-stress[data-tone='violet'] {
-    border-color: rgba(154, 107, 255, 0.34);
+    border-color: rgba(183, 148, 246, 0.34);
     border-left: 2px solid var(--tb-violet);
   }
 
   /* Floating pill for offscreen outlier beacons and active scrub cursor callouts */
   .tb-offscreen-pill {
-    background-color: var(--tb-elevated);
-    border: 1px solid var(--tb-border-strong);
+    background: rgba(23, 34, 52, 0.90);
+    border: 1px solid rgba(235, 245, 255, 0.18);
     border-radius: 9999px;
-    box-shadow: 0 4px 14px rgba(0, 0, 0, 0.42);
+    box-shadow: inset 0 1px 0 0 rgba(255, 255, 255, 0.18), 0 6px 18px rgba(2, 8, 20, 0.45);
+  }
+
+  /* Ambient glacial refraction orb behind the 3D Optical Compass dial */
+  .tb-hero-refraction {
+    position: absolute;
+    width: 320px;
+    height: 320px;
+    border-radius: 9999px;
+    background: radial-gradient(
+      circle,
+      rgba(190, 220, 255, 0.18) 0%,
+      rgba(106, 229, 188, 0.06) 46%,
+      transparent 72%
+    );
+    filter: blur(42px);
+    pointer-events: none;
+    z-index: 0;
+  }
+
+  /* 3D Optical Instrument Perspective Stage */
+  .tb-compass-3d-stage {
+    perspective: 1100px;
+  }
+
+  .tb-compass-3d-card {
+    transform-style: preserve-3d;
+    transition: transform 240ms var(--tb-ease-apple);
+    will-change: transform;
   }
 
   .tb-pulse-redline {
@@ -187,13 +283,13 @@
     @apply font-sans antialiased bg-canvas text-primary;
   }
   body {
-    @apply bg-canvas text-primary text-body selection:bg-sky-500/25 selection:text-sky-100;
+    @apply bg-canvas text-primary text-body selection:bg-sky-400/25 selection:text-sky-100;
   }
   .tabular-nums {
     font-variant-numeric: tabular-nums;
   }
   * {
-    scrollbar-color: rgba(148, 163, 184, 0.24) transparent;
+    scrollbar-color: rgba(208, 224, 244, 0.22) transparent;
     scrollbar-width: thin;
   }
 }
