@@ -73,9 +73,9 @@ function provenanceBadge(raw: string | null | undefined): { label: string; tone:
 }
 
 function tierStyle(tier: TriageTier): { dot: string; border: string; label: string } {
-  if (tier === 'red') return { dot: 'bg-rose-400', border: 'border-l-rose-400', label: '重点异常' }
-  if (tier === 'yellow') return { dot: 'bg-amber-400', border: 'border-l-amber-400', label: '关注提醒' }
-  return { dot: 'bg-emerald-400', border: 'border-l-emerald-400', label: '平稳' }
+  if (tier === 'red') return { dot: 'bg-neg', border: 'border-l-rose-400/70', label: '重点异常' }
+  if (tier === 'yellow') return { dot: 'bg-warn', border: 'border-l-amber-300/70', label: '关注提醒' }
+  return { dot: 'bg-pos', border: 'border-l-emerald-400/70', label: '平稳' }
 }
 
 function classifyTier(
@@ -291,6 +291,15 @@ export function WatchlistSymbolAlertsPanel({
   const exceptionRows = useMemo(() => filteredRows.filter((r) => r.tier !== 'green'), [filteredRows])
   const greenRows = useMemo(() => filteredRows.filter((r) => r.tier === 'green'), [filteredRows])
 
+  const hasOnlyLegacyWatch = useMemo(() => {
+    if (unifiedRows.length === 0) return false
+    const hasCoreBucket = unifiedRows.some((r) => {
+      const b = (r.list_bucket || 'watch').trim().toLowerCase()
+      return b === 'portfolio' || b === 'plan'
+    })
+    return !hasCoreBucket
+  }, [unifiedRows])
+
   const greenColumns = useMemo<readonly DataTableColumn<UnifiedDeskRow>[]>(
     () => [
       {
@@ -298,7 +307,7 @@ export function WatchlistSymbolAlertsPanel({
         header: '标的 / 分组',
         render: (row) => (
           <div className="flex min-w-0 items-center gap-2">
-            <span className="h-2 w-2 shrink-0 rounded-full bg-emerald-400" aria-hidden="true" />
+            <span className="h-1.5 w-1.5 shrink-0 rounded-full bg-pos" aria-hidden="true" />
             <button
               type="button"
               onClick={(e) => {
@@ -306,7 +315,7 @@ export function WatchlistSymbolAlertsPanel({
                 openQuickFact(row.symbol)
               }}
               aria-label={`打开 ${row.symbol} 标的速览`}
-              className="rounded border border-border-strong bg-canvas px-2 py-0.5 font-mono text-table font-semibold text-info transition-colors hover:border-sky-400/60 hover:bg-hover"
+              className="rounded-full border border-white/12 bg-white/[0.05] px-2.5 py-0.5 font-mono text-table font-medium text-info transition-colors hover:border-white/24 hover:bg-white/[0.10]"
             >
               {row.symbol}
             </button>
@@ -423,7 +432,7 @@ export function WatchlistSymbolAlertsPanel({
                 prompt: '/alert 请查看当前自选观察池与已配置提醒，帮我新增或调整条件提醒。',
               })
             }
-            className="inline-flex h-7 items-center gap-1.5 rounded-md border border-border-strong bg-canvas px-2.5 text-xs font-medium text-primary transition-colors hover:bg-hover"
+            className="inline-flex h-7 items-center gap-1.5 rounded-full border border-white/14 bg-white/[0.05] px-3 text-xs font-medium text-primary transition-colors hover:border-white/24 hover:bg-white/[0.10]"
           >
             <SlidersHorizontal className="h-3.5 w-3.5 text-info" aria-hidden="true" />
             <span>AI 管理提醒</span>
@@ -493,7 +502,7 @@ export function WatchlistSymbolAlertsPanel({
         role="region"
         aria-label="数据源同步新鲜度"
         data-testid="feed-freshness-strip"
-        className="flex flex-wrap items-center justify-between gap-2 rounded-md border border-border bg-canvas/70 px-3.5 py-2 text-xs text-muted tabular-nums"
+        className="flex flex-wrap items-center justify-between gap-2 rounded-xl border border-white/10 bg-white/[0.03] px-4 py-2.5 text-xs text-muted tabular-nums"
       >
         <div className="flex flex-wrap items-center gap-x-4 gap-y-1">
           <span>
@@ -506,6 +515,11 @@ export function WatchlistSymbolAlertsPanel({
                   : '未同步'}
             </strong>
           </span>
+          {hasOnlyLegacyWatch && (
+            <span data-testid="legacy-watch-only-hint" className="text-muted">
+              当前仅含旧观察池 · 待同步 Plan/Portfolio
+            </span>
+          )}
           <span>
             持仓%：
             <strong className="font-mono font-medium text-secondary">
@@ -531,7 +545,7 @@ export function WatchlistSymbolAlertsPanel({
               key={preset.label}
               type="button"
               onClick={() => openCopilot({ prompt: preset.prompt })}
-              className="rounded border border-border bg-surface px-2 py-0.5 text-xs text-secondary transition-colors hover:border-border-strong hover:bg-hover hover:text-primary"
+              className="rounded-full border border-white/12 bg-white/[0.04] px-2.5 py-0.5 text-xs text-secondary transition-colors hover:border-white/22 hover:bg-white/[0.09] hover:text-primary"
             >
               + {preset.label}
             </button>
@@ -551,7 +565,7 @@ export function WatchlistSymbolAlertsPanel({
                 aria-label={`异常关注 ${row.symbol}`}
                 data-triage-tier={row.tier}
                 className={cn(
-                  'tb-plate flex flex-col gap-2.5 border-l-2 px-4 py-3 text-xs transition-colors hover:border-border-strong',
+                  'tb-plate flex flex-col gap-2.5 border-l-2 px-5 py-3.5 text-xs transition-colors hover:bg-white/[0.04]',
                   st.border,
                 )}
               >
@@ -560,13 +574,13 @@ export function WatchlistSymbolAlertsPanel({
                   <div className="flex min-w-0 flex-wrap items-center gap-2">
                     <span
                       aria-label={st.label}
-                      className={cn('h-2 w-2 shrink-0 rounded-full', st.dot)}
+                      className={cn('h-1.5 w-1.5 shrink-0 rounded-full', st.dot)}
                     />
                     <button
                       type="button"
                       onClick={() => openQuickFact(row.symbol)}
                       aria-label={`打开 ${row.symbol} 标的速览`}
-                      className="rounded border border-border-strong bg-canvas px-2 py-0.5 font-mono text-table font-semibold text-info transition-colors hover:border-sky-400/60 hover:bg-hover"
+                      className="rounded-full border border-white/12 bg-white/[0.05] px-2.5 py-0.5 font-mono text-table font-medium text-info transition-colors hover:border-white/24 hover:bg-white/[0.10]"
                     >
                       {row.symbol}
                     </button>
@@ -712,10 +726,10 @@ export function WatchlistSymbolAlertsPanel({
             aria-expanded={showGreenRows}
             data-testid="toggle-green-watchlist-rows"
             onClick={() => setShowGreenRows((v) => !v)}
-            className="tb-plate flex items-center justify-between gap-2 px-4 py-2.5 text-left text-xs text-secondary transition-colors hover:bg-hover/60 hover:text-primary"
+            className="tb-plate flex items-center justify-between gap-2 px-5 py-3 text-left text-xs text-secondary transition-colors hover:bg-white/[0.04] hover:text-primary"
           >
             <span className="inline-flex items-center gap-2">
-              <span className="h-2 w-2 rounded-full bg-emerald-400" aria-hidden="true" />
+              <span className="h-1.5 w-1.5 rounded-full bg-pos" aria-hidden="true" />
               <span>
                 {showGreenRows
                   ? `收起 ${greenRows.length} 只平稳标的`
