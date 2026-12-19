@@ -618,3 +618,351 @@ def test_bridge_scheduler_templates_and_style_privacy_gates() -> None:
     assert holdings_overlay.compute_stale_days("2026-12-17", now=ref_now) == 3
     assert holdings_overlay.compute_stale_days("2026-12-22", now=ref_now) == 0
     assert holdings_overlay.compute_stale_days(None, now=ref_now) is None
+
+
+def _legacy_watch_only_radar_payload() -> dict[str, Any]:
+    return {
+        "schema_version": "tb.radar/1",
+        "as_of": "2026-12-17",
+        "combined_exposure_pct": 55.0,
+        "daily_verdict": {
+            "posture_code": "neutral",
+            "posture_label": "中性观察",
+            "headline": "仅存在历史 watch 观察池记录",
+            "stress_score": 2,
+            "n_risk_warnings": 0,
+            "combined_exposure_pct": 55.0,
+            "exposure_delta_pp": 0.0,
+        },
+        "watchlist_overview": [
+            {
+                "symbol": "STOCK_LEGACY_WATCH",
+                "list_bucket": "watch",
+                "ret_1d_pct": -5.2,
+                "fired_trigger_count": 2,
+                "active_trigger_count": 3,
+                "has_pending_dossier": True,
+            },
+            {
+                "symbol": "STOCK_LEGACY_TWO",
+                "bucket": "watch",
+                "ret_1d_pct": -3.1,
+                "fired_trigger_count": 1,
+                "active_trigger_count": 1,
+                "has_pending_dossier": False,
+            },
+        ],
+        "watchlist_alerts": [
+            {
+                "symbol": "STOCK_LEGACY_WATCH",
+                "list_bucket": "watch",
+                "kind": "trigger_hit",
+                "severity": "high",
+                "title": "STOCK_LEGACY_WATCH 历史观察池异动",
+                "detail": "不应出现在核心持仓与自选冲击表",
+            },
+            {
+                "symbol": "STOCK_LEGACY_TWO",
+                "bucket": "watch",
+                "kind": "valuation_extreme_low",
+                "severity": "medium",
+                "title": "STOCK_LEGACY_TWO 历史观察池估值提醒",
+                "detail": "不应出现在核心持仓与自选冲击表",
+            },
+        ],
+    }
+
+
+def test_morning_brief_excludes_legacy_watch_only_alerts_deterministic_and_llm(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    for key in (
+        "TB_HUMAN_TOKEN",
+        "TB_WRITE_TOKEN",
+        "GITHUB_TOKEN",
+        "GH_TOKEN",
+        "DEEPSEEK_API_KEY",
+        "DEEPSEEK_KEY_FILE",
+        holdings_overlay.PRIVATE_HOLDINGS_ENV,
+    ):
+        monkeypatch.delenv(key, raising=False)
+
+    def _tb_opener(req: Any, timeout: float = 15.0) -> _FakeHTTPResponse:
+        url = req.full_url
+        if url.endswith("/api/status"):
+            return _FakeHTTPResponse({"generation": 88, "as_of": "2026-12-17"})
+        elif url.endswith("/api/screens/radar"):
+            return _FakeHTTPResponse(_legacy_watch_only_radar_payload())
+        elif "/api/news/briefs" in url:
+            return _FakeHTTPResponse({"briefs": []})
+        else:
+            return _FakeHTTPResponse({"ok": True})
+
+    tb_cli = context_pack.TradingBoardReadClient(
+        base_url="http://127.0.0.1:4200", opener=_tb_opener
+    )
+
+    # 1. Verify LLM prompt carries strict core-bucket constraint.
+    pack = context_pack.build_context_pack(tb_cli, page="morning", holdings_file=None)
+    msgs = context_pack.build_llm_messages(pack, mode="fast", morning_brief=True)
+    assert "portfolio" in msgs[1]["content"] and "plan" in msgs[1]["content"]
+    assert "watch" in msgs[1]["content"]
+
+    # 2. Deterministic fallback (no holdings, no portfolio/plan) -> impact_rows == [] + sync notice.
+    rt_det = server.SidecarRuntime(
+        tb_client=tb_cli,
+        holdings_file=None,
+        cache_dir=tmp_path / "cache_det",
+    )
+    app_det = server.create_app(rt_det, enforce_isolation=True)
+    with TestClient(app_det) as tc:
+        r_det = tc.get("/ai/morning-brief")
+        assert r_det.status_code == 200
+        d_det = r_det.json()
+        assert d_det["holdings_overlay_active"] is False
+        assert d_det["structured"]["source"] == "deterministic_fallback"
+        assert d_det["structured"]["impact_rows"] == []
+        assert any(
+            "尚未同步持仓权重或 Plan/Portfolio 观察池，冲击表待同步后自动聚焦核心标的" in pt
+            for pt in d_det["structured"]["delta_points"]
+        )
+        assert "STOCK_LEGACY_WATCH" not in d_det["brief_md"]
+
+    # 3. LLM hallucinating legacy watch tickers into impact_rows -> strictly stripped to [].
+    llm_hallucinated_md = (
+        "# 盘前晨报\n核心结论：中性观察。[tb_data_hash:abc123456789]\n\n"
+        "```json\n"
+        + json.dumps(
+            {
+                "delta_points": ["宏观维持中性观察"],
+                "impact_rows": [
+                    {
+                        "ticker": "STOCK_LEGACY_WATCH",
+                        "weight_pct": None,
+                        "severity": "red",
+                        "summary": "历史 watch 标的误入冲击表",
+                        "catalyst_type": "trigger_hit",
+                    },
+                    {
+                        "ticker": "STOCK_LEGACY_TWO",
+                        "weight_pct": None,
+                        "severity": "yellow",
+                        "summary": "另一个历史 watch 标的",
+                        "catalyst_type": "valuation_extreme_low",
+                    },
+                ],
+                "prior_verdict_check": "维持中性。",
+                "bear_case": ["留意波动率回升"],
+                "suggested_actions": [],
+            },
+            ensure_ascii=False,
+        )
+        + "\n```"
+    )
+
+    def _ds_opener(req: Any, timeout: float = 30.0) -> _FakeHTTPResponse:
+        return _FakeHTTPResponse(
+            {
+                "model": "deepseek-chat",
+                "choices": [{"message": {"content": llm_hallucinated_md}, "finish_reason": "stop"}],
+                "usage": {"total_tokens": 90},
+            }
+        )
+
+    ds_cli = deepseek_client.DeepSeekClient(
+        deepseek_client.DeepSeekConfig(
+            api_base="https://api.deepseek.com",
+            fast_model="deepseek-chat",
+            deep_model="deepseek-reasoner",
+            api_key="sk-synthetic-test",
+        ),
+        opener=_ds_opener,
+    )
+    rt_llm = server.SidecarRuntime(
+        tb_client=tb_cli,
+        ds_client=ds_cli,
+        holdings_file=None,
+        cache_dir=tmp_path / "cache_llm",
+    )
+    app_llm = server.create_app(rt_llm, enforce_isolation=True)
+    with TestClient(app_llm) as tc:
+        r_llm = tc.get("/ai/morning-brief")
+        assert r_llm.status_code == 200
+        d_llm = r_llm.json()
+        assert d_llm["structured"]["source"] == "llm"
+        assert d_llm["structured"]["impact_rows"] == []
+
+
+def test_morning_brief_includes_holdings_portfolio_and_plan_while_dropping_legacy_watch(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    for key in ("TB_HUMAN_TOKEN", "TB_WRITE_TOKEN", "GITHUB_TOKEN", "GH_TOKEN"):
+        monkeypatch.delenv(key, raising=False)
+
+    holdings_file = tmp_path / "weights_core.json"
+    holdings_file.write_text(
+        json.dumps(
+            {
+                "as_of": "2026-12-17",
+                "cash_weight_pct": 40.0,
+                "positions": [
+                    {"ticker": "STOCK_A", "asset_class": "equity", "weight_pct": 35.0},
+                    {"ticker": "ETF_BROAD", "asset_class": "etf", "weight_pct": 25.0},
+                ],
+            }
+        ),
+        encoding="utf-8",
+    )
+
+    mixed_radar = {
+        "schema_version": "tb.radar/1",
+        "as_of": "2026-12-17",
+        "combined_exposure_pct": 60.0,
+        "daily_verdict": {
+            "posture_code": "cautious",
+            "posture_label": "谨慎防守",
+            "headline": "核心标的分化，严守边界",
+            "stress_score": 3,
+            "n_risk_warnings": 1,
+            "combined_exposure_pct": 60.0,
+            "exposure_delta_pp": -5.0,
+        },
+        "watchlist_overview": [
+            {
+                "symbol": "STOCK_A",
+                "list_bucket": "portfolio",
+                "ret_1d_pct": -3.2,
+                "fired_trigger_count": 1,
+                "active_trigger_count": 2,
+                "has_pending_dossier": False,
+            },
+            {
+                "symbol": "STOCK_PORT_ONLY",
+                "list_bucket": "portfolio",
+                "ret_1d_pct": 1.1,
+                "fired_trigger_count": 0,
+                "active_trigger_count": 1,
+                "has_pending_dossier": True,
+            },
+            {
+                "symbol": "STOCK_LEGACY_WATCH",
+                "list_bucket": "watch",
+                "ret_1d_pct": -8.0,
+                "fired_trigger_count": 3,
+                "active_trigger_count": 3,
+                "has_pending_dossier": True,
+            },
+        ],
+        "watchlist_alerts": [
+            {
+                "symbol": "STOCK_A",
+                "list_bucket": "portfolio",
+                "kind": "trigger_hit",
+                "severity": "high",
+                "title": "STOCK_A 触发下沿观察位",
+                "detail": "回撤触发复核",
+            },
+            {
+                "symbol": "STOCK_PLAN",
+                "bucket": "plan",
+                "kind": "valuation_extreme_low",
+                "severity": "medium",
+                "title": "STOCK_PLAN 进入低估观察区间",
+                "detail": "PE 分位 10%",
+            },
+            {
+                "symbol": "STOCK_LEGACY_WATCH",
+                "list_bucket": "watch",
+                "kind": "trigger_hit",
+                "severity": "high",
+                "title": "STOCK_LEGACY_WATCH 历史观察池告警",
+                "detail": "严禁混入核心冲击表",
+            },
+        ],
+    }
+
+    def _tb_opener(req: Any, timeout: float = 15.0) -> _FakeHTTPResponse:
+        url = req.full_url
+        if url.endswith("/api/status"):
+            return _FakeHTTPResponse({"generation": 91, "as_of": "2026-12-17"})
+        elif url.endswith("/api/screens/radar"):
+            return _FakeHTTPResponse(mixed_radar)
+        elif "/api/news/briefs" in url:
+            return _FakeHTTPResponse(_sample_news_payload(401))
+        else:
+            return _FakeHTTPResponse({"ok": True})
+
+    tb_cli = context_pack.TradingBoardReadClient(
+        base_url="http://127.0.0.1:4200", opener=_tb_opener
+    )
+    pack = context_pack.build_context_pack(tb_cli, page="morning", holdings_file=holdings_file)
+    portfolio_summary = holdings_overlay.build_portfolio_summary(
+        pack.holdings_weights,
+        radar_payload=pack.facts.get("radar"),
+        news_payload=pack.news_items,
+    )
+
+    # 1. Deterministic brief keeps holdings (weights), portfolio & plan; drops legacy watch.
+    det_md, det_st = context_pack.build_deterministic_morning_brief(
+        pack,
+        portfolio_summary=portfolio_summary,
+    )
+    det_by_ticker = {row["ticker"]: row for row in det_st["impact_rows"]}
+    assert "STOCK_A" in det_by_ticker
+    assert det_by_ticker["STOCK_A"]["weight_pct"] == 35.0
+    assert "STOCK_A 触发下沿观察位" in det_by_ticker["STOCK_A"]["summary"]
+    assert "ETF_BROAD" in det_by_ticker
+    assert det_by_ticker["ETF_BROAD"]["weight_pct"] == 25.0
+    assert "STOCK_PLAN" in det_by_ticker
+    assert det_by_ticker["STOCK_PLAN"]["weight_pct"] is None
+    assert "STOCK_PLAN 进入低估观察区间" in det_by_ticker["STOCK_PLAN"]["summary"]
+    assert "STOCK_PORT_ONLY" in det_by_ticker
+    assert "STOCK_LEGACY_WATCH" not in det_by_ticker
+    assert "STOCK_LEGACY_WATCH" not in det_md
+    assert not any("尚未同步持仓权重" in pt for pt in det_st["delta_points"])
+
+    # 2. LLM output mixing core + legacy watch -> keeps core tickers, drops legacy watch!
+    llm_mixed_md = (
+        "# 盘前晨报\n核心结论：聚焦持仓与计划池。[tb_data_hash:abc123456789]\n\n"
+        "```json\n"
+        + json.dumps(
+            {
+                "delta_points": ["维持防御姿态"],
+                "impact_rows": [
+                    {
+                        "ticker": "STOCK_A",
+                        "weight_pct": 35.0,
+                        "severity": "red",
+                        "summary": "持仓触发下沿观察位",
+                        "catalyst_type": "earnings",
+                    },
+                    {
+                        "ticker": "STOCK_LEGACY_WATCH",
+                        "weight_pct": None,
+                        "severity": "red",
+                        "summary": "历史 watch 标的应被过滤",
+                        "catalyst_type": "trigger_hit",
+                    },
+                    {
+                        "ticker": "STOCK_PLAN",
+                        "weight_pct": None,
+                        "severity": "yellow",
+                        "summary": "计划池进入低估区间",
+                        "catalyst_type": "valuation_extreme_low",
+                    },
+                ],
+                "prior_verdict_check": "维持谨慎。",
+                "bear_case": ["留意风险敞口"],
+                "suggested_actions": [],
+            },
+            ensure_ascii=False,
+        )
+        + "\n```"
+    )
+    _, llm_st = context_pack.parse_llm_morning_brief(
+        llm_mixed_md,
+        fallback_structured=det_st,
+    )
+    llm_tickers = [row["ticker"] for row in llm_st["impact_rows"]]
+    assert llm_tickers == ["STOCK_A", "STOCK_PLAN"]
+    assert "STOCK_LEGACY_WATCH" not in llm_tickers
