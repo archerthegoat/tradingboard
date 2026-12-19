@@ -25,12 +25,12 @@ function VolTermHysteresisGauge({ volTerm }: { volTerm: RadarVolTermHysteresisMo
       data-testid="vol-term-hysteresis-gauge"
       title={volTerm.summary_zh || `VIX/VIX3M=${ratioText} · VIX期限结构（远高近低）解锁 ${label}`}
       className={cn(
-        'inline-flex items-center gap-2 rounded-md border px-2.5 py-1 text-xs tabular-nums',
+        'inline-flex items-center gap-2 text-xs tabular-nums',
         volTerm.throttle_active
-          ? 'border-amber-500/35 bg-amber-500/10 text-warn'
+          ? 'text-warn'
           : volTerm.tone === 'pos'
-            ? 'border-emerald-500/30 bg-emerald-500/10 text-pos'
-            : 'border-border-strong bg-canvas/80 text-secondary',
+            ? 'text-pos'
+            : 'text-secondary',
       )}
     >
       <span className="font-medium text-primary">VIX期限结构（远高近低）解锁 {label}</span>
@@ -39,12 +39,12 @@ function VolTermHysteresisGauge({ volTerm }: { volTerm: RadarVolTermHysteresisMo
           <span
             key={idx}
             className={cn(
-              'h-2.5 w-3 rounded-[2px]',
+              'h-2 w-2.5 rounded-[2px]',
               idx < filled
-                ? 'bg-emerald-400'
+                ? 'bg-pos'
                 : volTerm.throttle_active
-                  ? 'bg-amber-400/30 ring-1 ring-amber-400/50'
-                  : 'bg-elevated',
+                  ? 'bg-warn/30 ring-1 ring-warn/50'
+                  : 'bg-white/10',
             )}
           />
         ))}
@@ -116,11 +116,11 @@ export function DailyWarRoomVerdictCard({
         isStressed && 'tb-glow-stress',
       )}
     >
-      {/* Row 1: Compact Institutional Header Rail (<= 2 StatusBadge pills) */}
-      <div className="flex flex-wrap items-center justify-between gap-3 border-b border-border px-5 py-2.5">
+      {/* Row 1: Editorial Frosted-Quartz Header Rail (<= 2 StatusBadge pills) */}
+      <div className="flex flex-wrap items-center justify-between gap-3 border-b border-white/10 px-6 py-3">
         <div className="flex flex-wrap items-center gap-2.5 tabular-nums">
-          <h1 className="inline-flex items-center gap-2 text-heading font-semibold tracking-tight text-primary">
-            <Radio className="h-4 w-4 text-pos" aria-hidden="true" />
+          <h1 className="inline-flex items-center gap-2 text-table font-medium tracking-tight text-secondary">
+            <Radio className="h-3.5 w-3.5 text-pos" aria-hidden="true" />
             <span>今日宏观与监控概览</span>
           </h1>
           {showRegimePill && marketVerdict?.regimeLabel && (
@@ -131,12 +131,21 @@ export function DailyWarRoomVerdictCard({
 
         <div className="flex flex-wrap items-center gap-3 text-xs tabular-nums">
           <span className="text-secondary">
-            已上线策略 <strong className="font-mono text-primary">{promotedCount}</strong> · 历史特征{' '}
-            <strong className="font-mono text-primary">
+            已上线策略 <strong className="font-mono font-medium text-primary">{promotedCount}</strong>
+          </span>
+          <span aria-hidden="true" className="h-3.5 w-px bg-white/10" />
+          <span className="text-secondary">
+            历史特征{' '}
+            <strong className="font-mono font-medium text-primary">
               {activeEventCount}/{allEventCount}
             </strong>
           </span>
-          {asOf && <span className="font-mono text-muted">截至 {asOf}</span>}
+          {asOf && (
+            <>
+              <span aria-hidden="true" className="h-3.5 w-px bg-white/10" />
+              <span className="font-mono text-muted">截至 {asOf}</span>
+            </>
+          )}
           <MethodologyPopover
             label="口径"
             title="今日宏观与监控口径"
@@ -160,7 +169,7 @@ export function DailyWarRoomVerdictCard({
           />
           <Link
             to="/market"
-            className="inline-flex items-center gap-1 font-medium text-info transition-colors hover:underline"
+            className="inline-flex items-center gap-1 font-medium text-info transition-colors hover:text-primary"
           >
             <span>查看市场归因</span>
             <ArrowRight className="h-3.5 w-3.5" aria-hidden="true" />
@@ -168,28 +177,28 @@ export function DailyWarRoomVerdictCard({
         </div>
       </div>
 
-      {/* Row 2: Verdict Headline + 2-3 Drivers + Compact 1-Line Status Pills + Optional Warning Banner */}
-      <div aria-label="今日态势综合结论" className="flex flex-col gap-3 px-5 py-3.5">
+      {/* Row 2: Swiss-Light Editorial Posture Headline + Hairline-Separated Telemetry */}
+      <div aria-label="今日态势综合结论" className="flex flex-col gap-4 px-6 py-5">
         {dailyVerdict && postureStyle && (
-          <div className="flex flex-wrap items-baseline gap-3">
+          <div className="flex flex-wrap items-baseline gap-4">
             <span
               data-testid="daily-posture-badge"
               data-posture={dailyVerdict.posture_code}
-              className={cn('text-heading font-semibold tracking-tight sm:text-hero', postureStyle.heroText)}
+              className={cn('text-3xl font-light tracking-[-0.03em]', postureStyle.heroText)}
             >
               {dailyVerdict.posture_label || postureStyle.label}
             </span>
-            <p className="min-w-0 flex-1 text-body font-medium leading-snug text-primary">{dailyVerdict.headline}</p>
+            <p className="min-w-0 flex-1 text-body leading-relaxed text-secondary">{dailyVerdict.headline}</p>
           </div>
         )}
 
         {dailyVerdict && (dailyVerdict.drivers?.length ?? 0) > 0 && (
-          <ul className="grid gap-1.5 text-xs text-secondary md:grid-cols-3">
+          <ul className="grid gap-3 border-t border-white/10 pt-3.5 text-xs text-secondary md:grid-cols-3">
             {(dailyVerdict.drivers ?? []).slice(0, 3).map((drv, idx) => (
-              <li key={`${idx}-${drv.slice(0, 16)}`} className="flex items-start gap-2">
+              <li key={`${idx}-${drv.slice(0, 16)}`} className="flex items-start gap-2.5">
                 <span
                   aria-hidden="true"
-                  className={cn('mt-1.5 h-1.5 w-1.5 shrink-0 rounded-full', postureStyle?.dot ?? 'bg-sky-400')}
+                  className={cn('mt-1.5 h-1.5 w-1.5 shrink-0 rounded-full', postureStyle?.dot ?? 'bg-info')}
                 />
                 <span className="leading-relaxed">{drv}</span>
               </li>
@@ -197,11 +206,11 @@ export function DailyWarRoomVerdictCard({
           </ul>
         )}
 
-        {/* Compact 1-Line Status Pills: Collateral State + VIX Term Structure Hysteresis + Post-Close 4-Column Confirmation */}
+        {/* Hairline-Separated Macro Gate Telemetry (ZERO box-in-box clutter) */}
         {(collateralState || volTermHysteresis || pillars.length > 0) && (
           <div
             aria-label="宏观状态门控条"
-            className="flex flex-wrap items-center gap-2 border-t border-border/70 pt-2.5 text-xs tabular-nums"
+            className="flex flex-wrap items-center gap-x-5 gap-y-2 border-t border-white/10 pt-3.5 text-xs tabular-nums"
           >
             {collateralState && (
               <span
@@ -209,16 +218,29 @@ export function DailyWarRoomVerdictCard({
                 data-collateral-state={collateralState.state_code}
                 title={collateralState.summary_zh}
                 className={cn(
-                  'inline-flex items-center gap-1.5 rounded-md border px-2.5 py-1 text-xs font-medium',
+                  'inline-flex items-center gap-1.5 text-xs font-medium',
                   collateralState.tone === 'neg'
-                    ? 'border-rose-500/35 bg-rose-500/10 text-neg'
+                    ? 'text-neg'
                     : collateralState.tone === 'warn'
-                      ? 'border-amber-500/35 bg-amber-500/10 text-warn'
+                      ? 'text-warn'
                       : collateralState.tone === 'pos'
-                        ? 'border-emerald-500/30 bg-emerald-500/10 text-pos'
-                        : 'border-border-strong bg-canvas/80 text-secondary',
+                        ? 'text-pos'
+                        : 'text-secondary',
                 )}
               >
+                <span
+                  aria-hidden="true"
+                  className={cn(
+                    'h-1.5 w-1.5 rounded-full',
+                    collateralState.tone === 'neg'
+                      ? 'bg-neg'
+                      : collateralState.tone === 'warn'
+                        ? 'bg-warn'
+                        : collateralState.tone === 'pos'
+                          ? 'bg-pos'
+                          : 'bg-slate-400',
+                  )}
+                />
                 <span>
                   {formatCollateralBadgeCode(collateralState.state_code)} · {collateralState.label_zh}
                 </span>
@@ -230,13 +252,19 @@ export function DailyWarRoomVerdictCard({
               </span>
             )}
 
+            {collateralState && volTermHysteresis && <span aria-hidden="true" className="h-3.5 w-px bg-white/12" />}
+
             {volTermHysteresis && <VolTermHysteresisGauge volTerm={volTermHysteresis} />}
+
+            {(collateralState || volTermHysteresis) && pillars.length > 0 && (
+              <span aria-hidden="true" className="h-3.5 w-px bg-white/12" />
+            )}
 
             {pillars.length > 0 && (
               <Link
                 to="/market"
                 aria-label="盘后四柱确认摘要"
-                className="inline-flex flex-wrap items-center gap-2 rounded-md border border-border bg-canvas/80 px-2.5 py-1 text-xs text-secondary transition-colors hover:border-border-strong hover:text-primary"
+                className="inline-flex flex-wrap items-center gap-2.5 text-xs text-secondary transition-colors hover:text-primary"
               >
                 <span className="font-medium text-muted">盘后四柱确认</span>
                 {pillars.slice(0, 4).map((p) => {
@@ -259,12 +287,12 @@ export function DailyWarRoomVerdictCard({
             role="status"
             aria-label="历史风险与低位特征横幅"
             className={cn(
-              'flex flex-wrap items-start justify-between gap-2 rounded-md border px-3 py-2 text-xs',
+              'flex flex-wrap items-start justify-between gap-2 rounded-xl border border-white/10 px-4 py-2.5 text-xs',
               banner.kind === 'bottom_fishing'
-                ? 'border-emerald-500/30 bg-emerald-500/[0.07] text-pos'
+                ? 'bg-emerald-400/[0.07] text-pos'
                 : banner.kind === 'mixed'
-                  ? 'border-amber-500/30 bg-amber-500/[0.08] text-warn'
-                  : 'border-rose-500/30 bg-rose-500/[0.08] text-neg',
+                  ? 'bg-amber-300/[0.07] text-warn'
+                  : 'bg-rose-400/[0.08] text-neg',
             )}
           >
             <div className="flex min-w-0 items-start gap-2">

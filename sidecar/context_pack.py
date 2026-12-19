@@ -23,7 +23,7 @@ import re
 import urllib.error
 import urllib.parse
 import urllib.request
-from collections.abc import Callable, Mapping
+from collections.abc import Callable, Collection, Mapping
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Any
@@ -606,13 +606,17 @@ def build_llm_messages(
         task_instruction = (
             "请生成今日 TradingBoard 盘前综合晨报（中文 Markdown），结构包含：\n"
             "1. 宏观四柱与当前市场姿态结论（引用核心数值，缺失写「缺失」）\n"
-            "2. 板块轮动与观察池异动/触发点摘要\n"
+            "2. 板块轮动与核心观察池（仅限持仓与 portfolio/plan 池）异动/触发点摘要\n"
             "3. 近 72h 外部新闻催化与潜在证伪风险\n"
             "4. 若存在脱敏百分比持仓权重，仅做集中度与宏观暴露风险对照"
             "（严禁给出买卖下单或金额建议）\n"
             f"最后必须附带 `[tb_data_hash:{pack.pack_hash[:12]}]`，并在末尾附加一个 "
             "```json 代码块（仅包含 delta_points, impact_rows, prior_verdict_check, "
-            "bear_case, suggested_actions 字段；严禁包含任何金额/股数/成本/账号字段）。"
+            "bear_case, suggested_actions 字段；严禁包含任何金额/股数/成本/账号字段）。\n"
+            "严格约束：`impact_rows` 仅允许包含脱敏持仓权重中的标的，或 `watchlist_overview` / "
+            "`watchlist_alerts` 中 `list_bucket`/`bucket` 为 `portfolio` 或 `plan` 的核心标的；"
+            "严禁将历史 `watch` 池标的放入 `impact_rows`。若当前无持仓权重且无 "
+            "`portfolio`/`plan` 标的，`impact_rows` 必须输出空数组 `[]`。"
         )
     elif clean_q:
         task_instruction = (
@@ -651,6 +655,95 @@ def build_llm_messages(
 
 _JSON_FENCE_RE = re.compile(r"```json\s*(\{.*?\})\s*```", re.DOTALL | re.IGNORECASE)
 _VALID_SEVERITIES: frozenset[str] = frozenset({"red", "yellow", "green"})
+_CORE_IMPACT_BUCKETS: frozenset[str] = frozenset({"portfolio", "plan"})
+
+
+class _StructuredBriefPayload(dict[str, Any]):
+    """Structured morning brief dict carrying internal allowed core impact tickers."""
+
+    def __init__(
+        self,
+        *args: Any,
+        allowed_impact_tickers: frozenset[str],
+        **kwargs: Any,
+    ) -> None:
+        super().__init__(*args, **kwargs)
+        self.allowed_impact_tickers: frozenset[str] = allowed_impact_tickers
+
+
+def _extract_item_bucket(item: Mapping[str, Any]) -> str:
+    raw = item.get("list_bucket")
+    if raw is None or not str(raw).strip():
+        raw = item.get("bucket")
+    else:
+        pass
+    return str(raw or "").strip().lower()
+
+
+def _collect_core_impact_symbols(
+    pack: ContextPack,
+    *,
+    portfolio_summary: Mapping[str, Any] | None = None,
+) -> frozenset[str]:
+    """Collect core symbols strictly from holdings overlay or `portfolio`/`plan` watchlist items."""
+    allowed: set[str] = set()
+
+    if isinstance(pack.holdings_weights, Mapping):
+        raw_hw_pos = pack.holdings_weights.get("positions")
+        if isinstance(raw_hw_pos, list):
+            for pos in raw_hw_pos:
+                if not isinstance(pos, Mapping):
+                    continue
+                else:
+                    pass
+                sym = str(pos.get("ticker") or pos.get("symbol") or "").strip().upper()
+                if sym:
+                    allowed.add(sym)
+                else:
+                    pass
+        else:
+            pass
+    else:
+        pass
+
+    if isinstance(portfolio_summary, Mapping) and bool(portfolio_summary.get("active")):
+        raw_ps_pos = portfolio_summary.get("positions")
+        if isinstance(raw_ps_pos, list):
+            for pos in raw_ps_pos:
+                if not isinstance(pos, Mapping):
+                    continue
+                else:
+                    pass
+                sym = str(pos.get("ticker") or pos.get("symbol") or "").strip().upper()
+                if sym:
+                    allowed.add(sym)
+                else:
+                    pass
+        else:
+            pass
+    else:
+        pass
+
+    radar = pack.facts.get("radar") if isinstance(pack.facts.get("radar"), Mapping) else {}
+    for list_key in ("watchlist_overview", "watchlist_alerts"):
+        items = radar.get(list_key)
+        if not isinstance(items, list):
+            continue
+        else:
+            pass
+        for item in items:
+            if not isinstance(item, Mapping):
+                continue
+            else:
+                pass
+            sym = str(item.get("symbol") or item.get("ticker") or "").strip().upper()
+            bucket = _extract_item_bucket(item)
+            if sym and bucket in _CORE_IMPACT_BUCKETS:
+                allowed.add(sym)
+            else:
+                pass
+
+    return frozenset(allowed)
 
 
 def extract_latest_news_id(raw_news: Any) -> str | None:
@@ -719,9 +812,41 @@ def _coerce_severity(raw: Any, *, default: str = "green") -> str:
         return default
 
 
-def _sanitize_impact_rows(raw_rows: Any, *, fallback: list[dict[str, Any]]) -> list[dict[str, Any]]:
+def _filter_impact_rows_by_allowed(
+    rows: list[dict[str, Any]],
+    allowed_tickers: frozenset[str] | None,
+) -> list[dict[str, Any]]:
+    if allowed_tickers is None:
+        return list(rows)
+    else:
+        pass
+    if not allowed_tickers:
+        return []
+    else:
+        pass
+    filtered: list[dict[str, Any]] = []
+    for row in rows:
+        ticker = str(row.get("ticker") or row.get("symbol") or "").strip().upper()
+        if ticker and ticker in allowed_tickers:
+            filtered.append(row)
+        else:
+            pass
+    return filtered
+
+
+def _sanitize_impact_rows(
+    raw_rows: Any,
+    *,
+    fallback: list[dict[str, Any]],
+    allowed_tickers: frozenset[str] | None = None,
+) -> list[dict[str, Any]]:
+    safe_fallback = _filter_impact_rows_by_allowed(list(fallback), allowed_tickers)
+    if allowed_tickers is not None and not allowed_tickers:
+        return []
+    else:
+        pass
     if not isinstance(raw_rows, list):
-        return list(fallback)
+        return safe_fallback
     else:
         pass
     cleaned: list[dict[str, Any]] = []
@@ -732,6 +857,10 @@ def _sanitize_impact_rows(raw_rows: Any, *, fallback: list[dict[str, Any]]) -> l
             pass
         ticker = _clean_text(item.get("ticker") or item.get("symbol"), max_len=24).upper()
         if not ticker:
+            continue
+        else:
+            pass
+        if allowed_tickers is not None and ticker not in allowed_tickers:
             continue
         else:
             pass
@@ -763,7 +892,7 @@ def _sanitize_impact_rows(raw_rows: Any, *, fallback: list[dict[str, Any]]) -> l
     if cleaned:
         return cleaned
     else:
-        return list(fallback)
+        return safe_fallback
 
 
 def _sanitize_suggested_actions(
@@ -833,6 +962,37 @@ def build_deterministic_morning_brief(
     alerts = (
         radar.get("watchlist_alerts") if isinstance(radar.get("watchlist_alerts"), list) else []
     )
+    overview = (
+        radar.get("watchlist_overview") if isinstance(radar.get("watchlist_overview"), list) else []
+    )
+    allowed_core_symbols = _collect_core_impact_symbols(
+        pack,
+        portfolio_summary=portfolio_summary,
+    )
+
+    core_alerts: list[dict[str, Any]] = []
+    for a in alerts:
+        if not isinstance(a, Mapping):
+            continue
+        else:
+            pass
+        sym = str(a.get("symbol") or a.get("ticker") or "").strip().upper()
+        if sym and sym in allowed_core_symbols:
+            core_alerts.append(dict(a))
+        else:
+            pass
+
+    core_overview: list[dict[str, Any]] = []
+    for ov in overview:
+        if not isinstance(ov, Mapping):
+            continue
+        else:
+            pass
+        sym = str(ov.get("symbol") or ov.get("ticker") or "").strip().upper()
+        if sym and _extract_item_bucket(ov) in _CORE_IMPACT_BUCKETS:
+            core_overview.append(dict(ov))
+        else:
+            pass
 
     as_of_label = pack.as_of or "缺失"
     citation = f"[tb_data_hash:{pack.pack_hash[:12]}]"
@@ -855,7 +1015,8 @@ def build_deterministic_morning_brief(
             f"（较前日 {float(exp_delta):+.1f}pp）" if isinstance(exp_delta, (int, float)) else ""
         )
         delta_points.append(
-            f"市场姿态：{posture_label or '中性观察'} — {headline or '以核心数据为准'}{exp_str}{delta_str}"
+            f"市场姿态：{posture_label or '中性观察'} — "
+            f"{headline or '以核心数据为准'}{exp_str}{delta_str}"
         )
     else:
         delta_points.append(f"当前数据基准日 {as_of_label}，宏观姿态结论缺失（待 Core 刷新）。")
@@ -893,14 +1054,22 @@ def build_deterministic_morning_brief(
     else:
         pass
 
-    if alerts or pack.news_items:
+    if not allowed_core_symbols:
         delta_points.append(
-            f"异动与催化：观察池告警 {len(alerts)} 条，近 72h 外部新闻 {len(pack.news_items)} 条。"
+            "尚未同步持仓权重或 Plan/Portfolio 观察池，冲击表待同步后自动聚焦核心标的"
         )
     else:
         pass
 
-    # 2. Impact rows (join portfolio positions + radar alerts + news)
+    if core_alerts or pack.news_items:
+        delta_points.append(
+            f"异动与催化：观察池告警 {len(core_alerts)} 条，"
+            f"近 72h 外部新闻 {len(pack.news_items)} 条。"
+        )
+    else:
+        pass
+
+    # 2. Impact rows (strictly holdings + portfolio/plan buckets; NEVER legacy watch)
     news_by_sym: dict[str, dict[str, Any]] = {}
     for item in pack.news_items:
         sym = str(item.get("symbol") or "").strip().upper()
@@ -910,14 +1079,10 @@ def build_deterministic_morning_brief(
             pass
 
     alert_by_sym: dict[str, dict[str, Any]] = {}
-    for a in alerts:
-        if not isinstance(a, Mapping):
-            continue
-        else:
-            pass
-        sym = str(a.get("symbol") or "").strip().upper()
+    for a in core_alerts:
+        sym = str(a.get("symbol") or a.get("ticker") or "").strip().upper()
         if sym and sym not in alert_by_sym:
-            alert_by_sym[sym] = dict(a)
+            alert_by_sym[sym] = a
         else:
             pass
 
@@ -987,19 +1152,69 @@ def build_deterministic_morning_brief(
                 )
         else:
             pass
+    elif isinstance(pack.holdings_weights, Mapping) and isinstance(
+        pack.holdings_weights.get("positions"), list
+    ):
+        for pos in pack.holdings_weights["positions"][:6]:
+            if not isinstance(pos, Mapping):
+                continue
+            else:
+                pass
+            sym = str(pos.get("ticker") or pos.get("symbol") or "").strip().upper()
+            if not sym or sym in seen_impact_syms:
+                continue
+            else:
+                pass
+            seen_impact_syms.add(sym)
+            al = alert_by_sym.get(sym)
+            nw = news_by_sym.get(sym)
+            cat_type = None
+            parts = []
+            severity = "green"
+            if al is not None:
+                al_title = _clean_text(al.get("title") or al.get("detail"), max_len=96)
+                if al_title:
+                    parts.append(al_title)
+                else:
+                    pass
+                severity = _coerce_severity(al.get("severity"), default="yellow")
+            else:
+                pass
+            if nw is not None:
+                cat_raw = _clean_text(nw.get("catalyst_type"), max_len=32)
+                cat_type = cat_raw if cat_raw else None
+                nw_title = _clean_text(nw.get("title"), max_len=96)
+                if nw_title:
+                    parts.append(nw_title)
+                else:
+                    pass
+                if severity == "green":
+                    severity = "yellow"
+                else:
+                    pass
+            else:
+                pass
+            summary_txt = "；".join(parts) if parts else "权重正常跟踪，暂无高危异动"
+            impact_rows.append(
+                {
+                    "ticker": sym,
+                    "weight_pct": round(float(pos["weight_pct"]), 4)
+                    if isinstance(pos.get("weight_pct"), (int, float))
+                    else None,
+                    "severity": severity,
+                    "summary": _clean_text(summary_txt, max_len=200),
+                    "catalyst_type": cat_type,
+                }
+            )
     else:
         pass
 
-    for a in alerts:
+    for a in core_alerts:
         if len(impact_rows) >= 8:
             break
         else:
             pass
-        if not isinstance(a, Mapping):
-            continue
-        else:
-            pass
-        sym = str(a.get("symbol") or "").strip().upper()
+        sym = str(a.get("symbol") or a.get("ticker") or "").strip().upper()
         if not sym or sym in seen_impact_syms:
             continue
         else:
@@ -1021,6 +1236,61 @@ def build_deterministic_morning_brief(
             }
         )
 
+    for ov in core_overview:
+        if len(impact_rows) >= 8:
+            break
+        else:
+            pass
+        sym = str(ov.get("symbol") or ov.get("ticker") or "").strip().upper()
+        if not sym or sym in seen_impact_syms:
+            continue
+        else:
+            pass
+        seen_impact_syms.add(sym)
+        nw = news_by_sym.get(sym)
+        cat_type = None
+        parts = []
+        fired = int(ov.get("fired_trigger_count") or 0)
+        if fired > 0:
+            parts.append(f"已触发 {fired} 个观察条件")
+        else:
+            pass
+        if nw is not None:
+            cat_raw = _clean_text(nw.get("catalyst_type"), max_len=32)
+            cat_type = cat_raw if cat_raw else None
+            nw_title = _clean_text(nw.get("title"), max_len=96)
+            if nw_title:
+                parts.append(nw_title)
+            else:
+                pass
+        else:
+            pass
+        if bool(ov.get("has_pending_dossier")):
+            parts.append("存在待审估值档案")
+        else:
+            pass
+        ret_1d = ov.get("ret_1d_pct")
+        if isinstance(ret_1d, (int, float)):
+            parts.append(f"1D {float(ret_1d):+.2f}%")
+        else:
+            pass
+        if fired > 0:
+            ov_severity = "red"
+        elif bool(ov.get("has_pending_dossier")) or nw is not None:
+            ov_severity = "yellow"
+        else:
+            ov_severity = "green"
+        summary_txt = "；".join(parts) if parts else "核心观察池正常跟踪，暂无高危异动"
+        impact_rows.append(
+            {
+                "ticker": sym,
+                "weight_pct": None,
+                "severity": ov_severity,
+                "summary": _clean_text(summary_txt, max_len=200),
+                "catalyst_type": cat_type,
+            }
+        )
+
     # 3. Prior verdict check
     prior_verdict_check: str | None = None
     if verdict:
@@ -1031,7 +1301,8 @@ def build_deterministic_morning_brief(
         )
         wb_txt = f"；风控横幅：{_clean_text(wb.get('title'), max_len=80)}" if wb else ""
         prior_verdict_check = (
-            f"当前综合姿态「{posture_label or '未知'}」，压力分 {int(verdict.get('stress_score') or 0)}"
+            f"当前综合姿态「{posture_label or '未知'}」，"
+            f"压力分 {int(verdict.get('stress_score') or 0)}"
             f"，风险事件 {int(verdict.get('n_risk_warnings') or 0)} 项{wb_txt}。"
         )
     else:
@@ -1095,7 +1366,10 @@ def build_deterministic_morning_brief(
         suggested_actions.append(
             {
                 "label": f"复核 {focus_sym} 异动与触发位",
-                "prompt": f"请核查 {focus_sym} 的最新估值分位、触发器状态与近 72h 新闻催化，评估是否需要补充观察触发条件。",
+                "prompt": (
+                    f"请核查 {focus_sym} 的最新估值分位、触发器状态与近 72h 新闻催化，"
+                    "评估是否需要补充观察触发条件。"
+                ),
                 "tool_hint": "tb_get_quick_fact",
             }
         )
@@ -1105,7 +1379,9 @@ def build_deterministic_morning_brief(
         suggested_actions.append(
             {
                 "label": "核对组合暴露与集中度",
-                "prompt": "结合当前脱敏百分比持仓权重与已晋升策略组合暴露，分析集中度与行业分布风险。",
+                "prompt": (
+                    "结合当前脱敏百分比持仓权重与已晋升策略组合暴露，分析集中度与行业分布风险。"
+                ),
                 "tool_hint": "tb_get_radar",
             }
         )
@@ -1119,14 +1395,17 @@ def build_deterministic_morning_brief(
         }
     )
 
-    structured: dict[str, Any] = {
-        "source": "deterministic_fallback",
-        "delta_points": delta_points[:6],
-        "impact_rows": impact_rows[:8],
-        "prior_verdict_check": prior_verdict_check,
-        "bear_case": bear_case[:5],
-        "suggested_actions": suggested_actions[:4],
-    }
+    structured: dict[str, Any] = _StructuredBriefPayload(
+        {
+            "source": "deterministic_fallback",
+            "delta_points": delta_points[:6],
+            "impact_rows": impact_rows[:8],
+            "prior_verdict_check": prior_verdict_check,
+            "bear_case": bear_case[:5],
+            "suggested_actions": suggested_actions[:4],
+        },
+        allowed_impact_tickers=allowed_core_symbols,
+    )
 
     md_lines: list[str] = [
         f"## 今日盘前综合晨报（确定性降级模式 · as_of: {as_of_label}）",
@@ -1155,16 +1434,54 @@ def build_deterministic_morning_brief(
     return "\n".join(md_lines), structured
 
 
+def _resolve_allowed_impact_tickers(
+    fallback_structured: Mapping[str, Any],
+    allowed_tickers: Collection[str] | None,
+) -> frozenset[str] | None:
+    if allowed_tickers is not None:
+        return frozenset(str(t).strip().upper() for t in allowed_tickers if str(t).strip())
+    else:
+        pass
+    attached = getattr(fallback_structured, "allowed_impact_tickers", None)
+    if isinstance(attached, (set, frozenset)):
+        return frozenset(str(t).strip().upper() for t in attached if str(t).strip())
+    else:
+        pass
+    if "impact_rows" in fallback_structured and isinstance(
+        fallback_structured.get("impact_rows"), list
+    ):
+        derived: set[str] = set()
+        for row in fallback_structured["impact_rows"]:
+            if not isinstance(row, Mapping):
+                continue
+            else:
+                pass
+            sym = str(row.get("ticker") or row.get("symbol") or "").strip().upper()
+            if sym:
+                derived.add(sym)
+            else:
+                pass
+        return frozenset(derived)
+    else:
+        return None
+
+
 def parse_llm_morning_brief(
     raw_content: str,
     *,
     fallback_structured: Mapping[str, Any],
+    allowed_tickers: Collection[str] | None = None,
 ) -> tuple[str, dict[str, Any]]:
     """Extract optional structured JSON block from LLM morning brief with fail-safe fallback."""
+    effective_allowed = _resolve_allowed_impact_tickers(fallback_structured, allowed_tickers)
+    fallback_rows = _filter_impact_rows_by_allowed(
+        list(fallback_structured.get("impact_rows") or []),
+        effective_allowed,
+    )
     base_structured: dict[str, Any] = {
         "source": "llm",
         "delta_points": list(fallback_structured.get("delta_points") or []),
-        "impact_rows": list(fallback_structured.get("impact_rows") or []),
+        "impact_rows": fallback_rows,
         "prior_verdict_check": fallback_structured.get("prior_verdict_check"),
         "bear_case": list(fallback_structured.get("bear_case") or []),
         "suggested_actions": list(fallback_structured.get("suggested_actions") or []),
@@ -1203,6 +1520,7 @@ def parse_llm_morning_brief(
         "impact_rows": _sanitize_impact_rows(
             parsed_obj.get("impact_rows"),
             fallback=base_structured["impact_rows"],
+            allowed_tickers=effective_allowed,
         ),
         "prior_verdict_check": pvc_clean,
         "bear_case": _sanitize_str_list(

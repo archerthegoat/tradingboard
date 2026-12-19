@@ -101,24 +101,26 @@ describe('v6.1 War-Room CSS token & Tailwind compilation invariants', () => {
     expect(output).toMatch(/--text-xs\s*:\s*0\.75rem/)
   })
 
-  test('v9.0 neutral charcoal precision tokens, --text-hero, --color-surface-elevated, and zero-blur/zero-glow plate utilities compile cleanly', async () => {
+  test('v10.0 Frosted Quartz tokens, --text-hero, --color-surface-elevated, and translucent quartz plate/bar/rail utilities compile cleanly with zero 24px neon glow', async () => {
     const css = readFileSync(INDEX_CSS_PATH, 'utf8')
-    expect(css).toContain('--tb-canvas: #090A0D')
-    expect(css).toContain('--tb-surface: #111318')
-    expect(css).toContain('--tb-elevated: #161920')
-    expect(css).toContain('--tb-hover: #1D212B')
-    expect(css).toContain('--tb-border: rgba(255, 255, 255, 0.08)')
-    expect(css).toContain('--tb-border-strong: rgba(255, 255, 255, 0.14)')
+    expect(css).toContain('--tb-canvas: #0B1019')
+    expect(css).toContain('--tb-text-primary: #F8FAFC')
+    expect(css).toContain('--tb-pos: #6AE5BC')
+    expect(css).toContain('--tb-warn: #F0C67B')
+    expect(css).toContain('--tb-neg: #F28295')
+    expect(css).toContain('--tb-info: #CFE3FF')
     expect(css).toContain('--color-surface-elevated: var(--tb-elevated)')
     expect(css).toMatch(/--text-hero\s*:\s*2\.25rem/)
     expect(css).toMatch(/--text-hero--letter-spacing\s*:\s*-0\.025em/)
     expect(css).toContain('.tb-plate')
     expect(css).toContain('.tb-plate-hairline')
+    expect(css).toContain('.tb-quartz-bar')
+    expect(css).toContain('.tb-quartz-rail')
     expect(css).toContain('.tb-glow-stress')
     expect(css).toContain('.tb-offscreen-pill')
-    // Anti-AI-slop: zero radial nebula fog, zero backdrop-filter blur, zero 24px outer glow shadows
-    expect(css).not.toMatch(/radial-gradient/)
-    expect(css).not.toMatch(/backdrop-filter/)
+    expect(css).toContain('backdrop-filter: blur(28px) saturate(180%)')
+    expect(css).toContain('backdrop-filter: blur(36px) saturate(180%)')
+    // Strict anti-neon guard: zero loud 24px colored outer neon glow shadows
     expect(css).not.toMatch(/0\s+0\s+24px/)
 
     const compiled = await compile(css, {
@@ -138,6 +140,8 @@ describe('v6.1 War-Room CSS token & Tailwind compilation invariants', () => {
       'bg-surface-elevated',
       'tb-plate',
       'tb-plate-hairline',
+      'tb-quartz-bar',
+      'tb-quartz-rail',
       'tb-glow-stress',
       'tb-offscreen-pill',
     ])
@@ -146,6 +150,8 @@ describe('v6.1 War-Room CSS token & Tailwind compilation invariants', () => {
     expect(output).toMatch(/\.bg-surface-elevated\s*\{\s*background-color:\s*var\(--tb-elevated\)/)
     expect(output).toContain('.tb-plate')
     expect(output).toContain('.tb-plate-hairline')
+    expect(output).toContain('.tb-quartz-bar')
+    expect(output).toContain('.tb-quartz-rail')
     expect(output).toContain('.tb-glow-stress')
     expect(output).toContain('.tb-offscreen-pill')
   })

@@ -49,11 +49,6 @@ import {
   scoreToOctantBand,
   STATE_TONE,
 } from './marketFormat'
-import {
-  CollateralStateBadge,
-  PostcloseConfirmationPills,
-  VolTermHysteresisGauge,
-} from './marketUi'
 
 const loadBreadth = () => import('@/pages/breadth/BreadthPage')
 const loadVol = () => import('@/pages/volatility/VolatilityPage')
@@ -194,12 +189,12 @@ export function MarketPage() {
   const wantPcaOpen = rawSub === 'pca' || location.hash === '#cross-asset'
 
   return (
-    <main className="tb-warroom-bg min-h-0 flex-1 overflow-y-auto bg-canvas">
-      <div className="mx-auto flex max-w-[1440px] flex-col gap-5 p-4">
+    <main className="tb-warroom-bg min-h-0 flex-1 overflow-y-auto">
+      <div className="mx-auto flex max-w-[1440px] flex-col gap-5 px-6 py-5">
         {data?.summary?.conclusion && <RegimeHeadlineStrip data={data} breadth={breadth.data} prompts={prompts} />}
 
-        <div className="sticky top-0 z-20 -mx-4 flex flex-wrap items-center justify-between gap-2 border-y border-border bg-canvas/95 px-4 py-2">
-          <div role="tablist" aria-label="市场工作台视角" className="inline-flex flex-wrap items-center gap-1 rounded-md border border-border bg-surface p-0.5">
+        <div className="sticky top-0 z-20 -mx-6 flex flex-wrap items-center justify-between gap-2 border-y border-white/10 bg-[#0B1019]/85 px-6 py-2 backdrop-blur-md">
+          <div role="tablist" aria-label="市场工作台视角" className="inline-flex flex-wrap items-center gap-0.5 rounded-full border border-white/12 bg-white/[0.04] p-0.5">
             {TABS.map((tab) => {
               const active = tab.key === activeTab
               return (
@@ -212,13 +207,15 @@ export function MarketPage() {
                   onMouseEnter={() => warmTab(tab.key)}
                   onClick={() => activeTab !== tab.key && navigate(tab.key === 'macro' ? '/market' : `/market?tab=${tab.key}`)}
                   className={cn(
-                    'inline-flex h-8 items-center gap-2 rounded px-3 text-table transition-colors',
-                    active ? 'bg-hover font-medium text-primary ring-1 ring-border-strong' : 'text-secondary hover:text-primary',
+                    'inline-flex h-8 items-center gap-2 rounded-full px-3.5 text-table transition-all',
+                    active
+                      ? 'bg-white/[0.14] font-medium text-primary shadow-[inset_0_1px_0_rgba(255,255,255,0.22)]'
+                      : 'text-secondary hover:text-primary',
                   )}
                 >
                   <span>{tab.label}</span>
                   {tab.key === 'sectors' && bTag && (
-                    <span className="rounded border border-border bg-elevated px-1.5 font-mono text-xs font-normal text-secondary tabular-nums">
+                    <span className="rounded-full border border-white/12 bg-white/[0.06] px-2 font-mono text-xs font-normal text-secondary tabular-nums">
                       {bTag}
                     </span>
                   )}
@@ -442,29 +439,100 @@ function RegimeHeadlineStrip({
   const fundingMeta = plumbing ? FUNDING_STATE_STYLE[plumbing.funding_state] : null
   const dur = conclusion.since ? (conclusion.duration_days != null ? `第 ${conclusion.duration_days} 日（自 ${conclusion.since}）` : `自 ${conclusion.since}`) : null
   const isStressed = conclusion.level === 'high' || data.collateral_state?.state_code === 'state_2_centripetal'
-  const hasTelemetryRow = Boolean(data.collateral_state || data.vol_term_hysteresis || data.postclose_confirmation)
+  const col = data.collateral_state
+  const hyst = data.vol_term_hysteresis
+  const post = data.postclose_confirmation
+  const colLabel =
+    col?.state_code === 'state_3_macro_washout'
+      ? '状态三 · 宏观通胀/衰退共振抛售'
+      : col?.state_code === 'state_2_centripetal'
+        ? '状态二 · 跨资产同步抛售（美元现金化）'
+        : col?.state_code === 'state_1_normal_hedge'
+          ? '状态一 · 常规避险有效'
+          : (col?.label_zh ?? '')
 
   return (
     <section
       aria-label="今日"
       className={cn(
-        'tb-plate flex flex-col gap-3 px-5 py-4',
-        isStressed && 'border-rose-500/45',
+        'tb-plate flex flex-col gap-2 px-5 py-3',
+        isStressed && 'border-rose-400/35',
       )}
     >
-      <div className="flex flex-wrap items-center justify-between gap-x-4 gap-y-2.5">
-        <div className="flex flex-wrap items-baseline gap-3 tabular-nums">
-          <h1 className={`text-hero ${cn('font-semibold tracking-tight tabular-nums', levelStyle.text)}`}>{cleanName}</h1>
-          <StatusBadge tone={STATE_TONE[conclusion.level]}>{levelStyle.label}</StatusBadge>
+      {/* Row 1: Sleek Editorial Verdict Ribbon (puts 3D Compass prominently above the fold) */}
+      <div className="flex flex-wrap items-center justify-between gap-x-4 gap-y-1.5 tabular-nums">
+        <div className="flex flex-wrap items-baseline gap-3">
+          <span aria-hidden="true" className={cn('h-2 w-2 self-center rounded-full', levelStyle.dot)} />
+          <h1 className={`text-hero ${cn('font-light leading-none tracking-tight tabular-nums', levelStyle.text)}`}>
+            {cleanName}
+          </h1>
           {dur && <span className="font-mono text-xs text-muted">{dur}</span>}
-          {conclusion.note && <span className="text-table text-secondary">— {conclusion.note}</span>}
+          {col && (
+            <span
+              data-testid="collateral-state-badge"
+              data-state-code={col.state_code}
+              title={col.summary_zh}
+              className={cn(
+                'inline-flex items-center gap-1.5 text-xs font-medium',
+                col.tone === 'neg' ? 'text-neg' : col.tone === 'warn' ? 'text-warn' : col.tone === 'pos' ? 'text-pos' : 'text-secondary',
+              )}
+            >
+              <span className="text-white/20">·</span>
+              <span
+                aria-hidden="true"
+                className={cn(
+                  'h-1.5 w-1.5 rounded-full',
+                  col.state_code === 'state_2_centripetal' ? 'bg-neg tb-pulse-redline' : col.tone === 'pos' ? 'bg-pos' : 'bg-warn',
+                )}
+              />
+              <span>{colLabel}</span>
+            </span>
+          )}
+          {hyst && (
+            <span
+              data-testid="vol-term-hysteresis-gauge"
+              data-term-state={hyst.term_state}
+              title={hyst.summary_zh}
+              className="inline-flex items-center gap-1.5 font-mono text-xs text-secondary"
+            >
+              <span className="text-white/20">·</span>
+              <span data-testid="vol-term-pointer" aria-hidden="true" className={cn('h-1.5 w-1.5 rounded-full', hyst.throttle_active ? 'bg-warn' : 'bg-pos')} />
+              <span>
+                VIX 升水 {hyst.streak_label}
+              </span>
+              {hyst.ratio != null && <span className="text-primary">{hyst.ratio.toFixed(3)}×</span>}
+              <span className="text-muted">({hyst.term_state})</span>
+              {hyst.throttle_active && <span className="text-warn">节流锁定</span>}
+            </span>
+          )}
+          {post && (
+            <span
+              data-testid="postclose-confirmation-strip"
+              title={post.summary_zh}
+              className="inline-flex flex-wrap items-center gap-1.5 font-mono text-xs text-secondary"
+            >
+              <span className="text-white/20">·</span>
+              <span>
+                盘后四柱 {post.verdict_label_zh}{' '}
+                <strong className="text-primary">
+                  {post.passed_count}/{post.available_count}
+                </strong>
+              </span>
+              {(post.columns ?? []).map((c) => (
+                <span key={c.key} className={cn('text-xs', c.passed ? 'text-pos' : 'text-muted')}>
+                  {c.label_zh}
+                </span>
+              ))}
+            </span>
+          )}
         </div>
-        <div className="flex flex-wrap items-center gap-2 text-xs tabular-nums">
+
+        <div className="flex flex-wrap items-center gap-2.5 text-xs tabular-nums">
           {fundingMeta && plumbing && (
             <Link
               to="/market?tab=macro#plumbing"
               title={`SOFR−IORB 5d ${plumbing.sofr_iorb_5d_median_bp != null ? `${plumbing.sofr_iorb_5d_median_bp.toFixed(1)}bp` : '—'} · 准备金 ${plumbing.reserves_tn != null ? `$${plumbing.reserves_tn.toFixed(2)}T` : '—'}`}
-              className="inline-flex items-center gap-1.5 rounded-md border border-border bg-canvas/85 px-2.5 py-1 text-secondary transition-colors hover:border-border-strong hover:bg-hover hover:text-primary"
+              className="inline-flex items-center gap-1.5 text-secondary transition-colors hover:text-primary"
             >
               <span>资金面</span>
               <span
@@ -483,47 +551,20 @@ function RegimeHeadlineStrip({
               </span>
             </Link>
           )}
+          <span className="text-white/15">|</span>
           <Link
             to="/radar"
             className={cn(
-              'inline-flex items-center gap-1 rounded-md border px-2.5 py-1 font-medium transition-colors',
-              triggered > 0
-                ? 'border-sky-500/35 bg-sky-500/14 text-info hover:bg-sky-500/22'
-                : 'border-border bg-canvas/85 text-secondary hover:bg-hover hover:text-primary',
+              'inline-flex items-center gap-1 font-medium transition-colors',
+              triggered > 0 ? 'text-info hover:underline' : 'text-secondary hover:text-primary',
             )}
           >
             {prompts.length === 0 ? '宏观事件：无挂出规则' : `宏观事件：${triggered}/${prompts.length} 已触发`}
           </Link>
-        </div>
-      </div>
-
-      {/* Collateral 3-State + vol_term 2-Day Hysteresis + Post-Close 4-Column */}
-      {hasTelemetryRow && (
-        <div
-          aria-label="核心体制遥测条"
-          className="flex flex-wrap items-center gap-2.5 border-t border-border pt-3"
-        >
-          {data.collateral_state && <CollateralStateBadge collateral={data.collateral_state} />}
-          {data.vol_term_hysteresis && <VolTermHysteresisGauge hysteresis={data.vol_term_hysteresis} />}
-          {data.postclose_confirmation && <PostcloseConfirmationPills confirmation={data.postclose_confirmation} />}
-        </div>
-      )}
-
-      <div className="flex flex-wrap items-center justify-between gap-x-4 gap-y-1.5 border-t border-border pt-2.5 text-xs text-secondary tabular-nums">
-        <div className="flex flex-wrap items-center gap-x-2 gap-y-1">
-          <span>
-            {data.summary.channels.map((ch) => `${ch.title} ${PILLAR_STATE_STYLE[ch.state].label}`).join(' · ')} · 广度 {breadthTag(breadth) ?? '—'}
-          </span>
-          <span className="text-border-strong">|</span>
-          <span>
-            {ep63 && ep63.episodes > 0 && ep63.excess_median_return_pp != null
-              ? `历史参照（63日）：${ep63.episodes} 轮独立样本，相对基准中位超额 ${fmtSignedPp(ep63.excess_median_return_pp)}（${EP_STATUS[ep63.status]}）`
-              : '历史参照（63日）：独立样本不足'}
-          </span>
           <MethodologyPopover
             label="口径"
             title="市场客观状态与独立轮次历史口径"
-            align="start"
+            align="end"
             items={[
               {
                 label: '纯事实状态口径',
@@ -547,6 +588,21 @@ function RegimeHeadlineStrip({
                 : []),
             ]}
           />
+        </div>
+      </div>
+
+      {/* Row 2: Compact hairline metadata & delta vs prior day */}
+      <div className="flex flex-wrap items-center justify-between gap-x-4 gap-y-1 border-t border-white/10 pt-2 text-xs text-secondary tabular-nums">
+        <div className="flex flex-wrap items-center gap-x-2 gap-y-0.5">
+          <span>
+            {data.summary.channels.map((ch) => `${ch.title} ${PILLAR_STATE_STYLE[ch.state].label}`).join(' · ')} · 广度 {breadthTag(breadth) ?? '—'}
+          </span>
+          <span className="text-white/15">|</span>
+          <span>
+            {ep63 && ep63.episodes > 0 && ep63.excess_median_return_pp != null
+              ? `历史参照（63日）：${ep63.episodes} 轮独立样本，相对基准中位超额 ${fmtSignedPp(ep63.excess_median_return_pp)}（${EP_STATUS[ep63.status]}）`
+              : '历史参照（63日）：独立样本不足'}
+          </span>
         </div>
 
         <div aria-label="与上一交易日相比" className="text-muted">

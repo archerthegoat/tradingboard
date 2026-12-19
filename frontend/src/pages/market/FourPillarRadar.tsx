@@ -335,7 +335,7 @@ export function FourPillarRadar({
         </div>
       </div>
 
-      <div className={cn('grid grid-cols-1 gap-3 sm:grid-cols-2', !embedded && 'lg:grid-cols-4')}>
+      <div className={cn('grid grid-cols-1 gap-x-8 gap-y-6 sm:grid-cols-2', !embedded && 'lg:grid-cols-4')}>
         {pillars.map((pillar) => {
           const st = PILLAR_STATE_STYLE[pillar.state] ?? PILLAR_STATE_STYLE.unknown
           const dest = PILLAR_DEST[pillar.key]
@@ -351,12 +351,12 @@ export function FourPillarRadar({
           const stressBand = stressScore != null ? scoreToOctantBand(stressScore) : pillar.state
           const stressBarFill =
             stressBand === 'high'
-              ? 'bg-rose-400'
+              ? 'bg-neg'
               : stressBand === 'alert'
-                ? 'bg-amber-400'
+                ? 'bg-warn'
                 : stressBand === 'normal'
-                  ? 'bg-emerald-400'
-                  : 'bg-slate-500'
+                  ? 'bg-pos'
+                  : 'bg-slate-400'
 
           return (
             <article
@@ -370,137 +370,135 @@ export function FourPillarRadar({
               onFocus={() => onHoverQuadrant?.(pillar.key)}
               onBlur={() => onHoverQuadrant?.(null)}
               className={cn(
-                'tb-plate-hairline flex flex-col overflow-hidden transition-colors',
-                isHighStress && 'border-rose-500/45',
-                isHighlighted && 'border-sky-400/55 bg-hover/65 ring-1 ring-sky-400/30',
-                !isHighlighted && !isHighStress && 'hover:border-border-strong',
+                'flex flex-col gap-3 rounded-xl border-b border-white/10 pb-5 transition-all',
+                isHighlighted
+                  ? 'bg-white/[0.06] px-3.5 pt-3 ring-1 ring-info/35'
+                  : 'px-1.5 pt-1 hover:bg-white/[0.03]',
               )}
             >
-              <div className={cn('h-0.5 w-full shrink-0', st.bar)} aria-hidden="true" />
-              <div className="flex flex-1 flex-col gap-2.5 p-3.5">
-                <div className="flex items-center justify-between gap-2">
-                  <Link
-                    to={dest.to}
-                    title={dest.cta}
-                    className="inline-flex min-w-0 items-center gap-1 text-table font-semibold text-primary hover:text-info"
-                  >
-                    <span className="truncate">{pillar.title}</span>
-                    <ArrowUpRight className="h-3.5 w-3.5 shrink-0 text-muted" aria-hidden="true" />
-                  </Link>
-                  <div className="flex shrink-0 items-center gap-1.5">
-                    {staleKeys.length > 0 && (
-                      <StatusBadge tone="stale" title={`含滞后输入：${staleKeys.join('、')}`}>
-                        <Clock className="h-3 w-3" aria-hidden="true" />
-                        <span>滞后</span>
-                      </StatusBadge>
-                    )}
-                    <StatusBadge tone={STATE_TONE[pillar.state] ?? 'neutral'}>
-                      <span className={cn('h-1.5 w-1.5 rounded-full', st.dot)} aria-hidden="true" />
-                      <span>{pillar.state_label || st.label}</span>
+              <div className="flex items-center justify-between gap-2">
+                <Link
+                  to={dest.to}
+                  title={dest.cta}
+                  className="inline-flex min-w-0 items-center gap-1 text-xs font-medium tracking-[0.04em] text-secondary transition-colors hover:text-primary"
+                >
+                  <span className="truncate">{pillar.title}</span>
+                  <ArrowUpRight className="h-3.5 w-3.5 shrink-0 text-muted" aria-hidden="true" />
+                </Link>
+                <div className="flex shrink-0 items-center gap-2">
+                  {staleKeys.length > 0 && (
+                    <StatusBadge tone="stale" title={`含滞后输入：${staleKeys.join('、')}`}>
+                      <Clock className="h-3 w-3" aria-hidden="true" />
+                      <span>滞后</span>
                     </StatusBadge>
-                  </div>
+                  )}
+                  <span className={cn('inline-flex items-center gap-1.5 font-mono text-xs', st.text)}>
+                    <span className={cn('h-1.5 w-1.5 rounded-full', st.dot)} aria-hidden="true" />
+                    <span>{pillar.state_label || st.label}</span>
+                  </span>
                 </div>
+              </div>
 
-                {stressScore != null && (
-                  <div
-                    data-testid={`pillar-stress-bar-${pillar.key}`}
-                    className="flex items-center gap-2 text-xs tabular-nums"
-                  >
-                    <div
-                      aria-hidden="true"
-                      className="relative h-1.5 flex-1 overflow-hidden rounded-full bg-canvas"
-                    >
-                      <span
-                        className="absolute inset-y-0 left-[45%] w-px bg-border-strong"
-                      />
-                      <span
-                        className="absolute inset-y-0 left-[75%] w-px bg-border-strong"
-                      />
-                      <div
-                        className={cn('h-full rounded-full transition-all duration-300', stressBarFill)}
-                        style={{ width: `${Math.max(2, Math.min(100, stressScore)).toFixed(1)}%` }}
-                      />
-                    </div>
-                    <span className="shrink-0 font-mono text-secondary">{stressScore.toFixed(0)}/100</span>
+              {stressScore != null && (
+                <div
+                  data-testid={`pillar-stress-bar-${pillar.key}`}
+                  className="flex items-baseline justify-between gap-3 tabular-nums"
+                >
+                  <div className="font-mono text-2xl font-light tracking-tight text-primary">
+                    {stressScore.toFixed(1)} <span className="text-xs font-normal text-muted">分</span>
                   </div>
-                )}
-
-                {lead ? (
-                  <KpiMetric
-                    label={
-                      leadQuick ? (
-                        <button
-                          type="button"
-                          onClick={() => openQuickFact(leadQuick)}
-                          title={`打开 ${leadQuick} 标的速览`}
-                          className="text-left text-secondary hover:text-info hover:underline"
-                        >
-                          {lead.label}
-                        </button>
-                      ) : (
-                        lead.label
-                      )
-                    }
-                    value={fmtMetric(lead)}
-                    valueClassName={leadStale ? 'text-muted' : lead.state ? PILLAR_STATE_STYLE[lead.state].text : 'text-primary'}
-                  />
-                ) : (
-                  <p className="text-table text-muted">暂无该支柱细分读数</p>
-                )}
-
-                {spark && (
-                  <div className="-mx-1 my-0.5" data-testid={`pillar-sparkline-${pillar.key}`}>
-                    <AmbientSparklineSvg
-                      values={spark.values}
-                      color={sparkColor}
-                      height={42}
-                      ariaLabel={spark.label}
-                      formatValue={(v) =>
-                        spark.unit === '%'
-                          ? `${v.toFixed(2)}%`
-                          : Math.abs(v) >= 1000
-                            ? v.toLocaleString('en-US', { maximumFractionDigits: 1 })
-                            : v.toFixed(2)
-                      }
+                  <div
+                    aria-hidden="true"
+                    className="relative h-1 w-24 overflow-hidden rounded-full bg-white/10"
+                  >
+                    <span className="absolute inset-y-0 left-[45%] w-px bg-white/25" />
+                    <span className="absolute inset-y-0 left-[75%] w-px bg-white/25" />
+                    <div
+                      className={cn('h-full rounded-full transition-all duration-300', stressBarFill)}
+                      style={{ width: `${Math.max(2, Math.min(100, stressScore)).toFixed(1)}%` }}
                     />
                   </div>
-                )}
+                </div>
+              )}
 
-                {rest.length > 0 && (
-                  <dl className="flex flex-col gap-1.5 border-t border-border pt-2 text-table tabular-nums">
-                    {rest.map((m) => {
-                      const ms = m.state ? PILLAR_STATE_STYLE[m.state] : null
-                      const qt = quickTicker(m.key)
-                      const isStale = Boolean(fallback?.staleByCardKey.get(m.key)?.stale)
-                      return (
-                        <div key={m.key} className="flex items-baseline justify-between gap-2">
-                          <dt className="flex min-w-0 items-center gap-1.5 text-secondary">
-                            {ms && <span className={cn('h-1.5 w-1.5 shrink-0 rounded-full', ms.dot)} aria-hidden="true" />}
-                            {qt ? (
-                              <button
-                                type="button"
-                                onClick={() => openQuickFact(qt)}
-                                title={`打开 ${qt} 标的速览`}
-                                className="truncate text-left hover:text-info hover:underline"
-                              >
-                                {m.label}
-                              </button>
-                            ) : (
-                              <span className="truncate">{m.label}</span>
-                            )}
-                          </dt>
-                          <dd
-                            className={cn('shrink-0 font-mono font-medium', isStale ? 'text-muted' : ms ? ms.text : 'text-primary')}
-                            title={m.as_of ? `截至 ${m.as_of}` : undefined}
-                          >
-                            {fmtMetric(m)}
-                          </dd>
-                        </div>
-                      )
-                    })}
-                  </dl>
-                )}
-              </div>
+              {lead ? (
+                <KpiMetric
+                  label={
+                    leadQuick ? (
+                      <button
+                        type="button"
+                        onClick={() => openQuickFact(leadQuick)}
+                        title={`打开 ${leadQuick} 标的速览`}
+                        className="text-left text-secondary hover:text-info hover:underline"
+                      >
+                        {lead.label}
+                      </button>
+                    ) : (
+                      lead.label
+                    )
+                  }
+                  value={fmtMetric(lead)}
+                  valueClassName={cn(
+                    'font-light text-2xl',
+                    leadStale ? 'text-muted' : lead.state ? PILLAR_STATE_STYLE[lead.state].text : 'text-primary',
+                  )}
+                />
+              ) : (
+                <p className="text-table text-muted">暂无该支柱细分读数</p>
+              )}
+
+              {spark && (
+                <div className="-mx-1 my-0.5" data-testid={`pillar-sparkline-${pillar.key}`}>
+                  <AmbientSparklineSvg
+                    values={spark.values}
+                    color={sparkColor}
+                    height={38}
+                    ariaLabel={spark.label}
+                    formatValue={(v) =>
+                      spark.unit === '%'
+                        ? `${v.toFixed(2)}%`
+                        : Math.abs(v) >= 1000
+                          ? v.toLocaleString('en-US', { maximumFractionDigits: 1 })
+                          : v.toFixed(2)
+                    }
+                  />
+                </div>
+              )}
+
+              {rest.length > 0 && (
+                <dl className="flex flex-col gap-1.5 border-t border-white/10 pt-2.5 text-xs tabular-nums">
+                  {rest.map((m) => {
+                    const ms = m.state ? PILLAR_STATE_STYLE[m.state] : null
+                    const qt = quickTicker(m.key)
+                    const isStale = Boolean(fallback?.staleByCardKey.get(m.key)?.stale)
+                    return (
+                      <div key={m.key} className="flex items-baseline justify-between gap-2">
+                        <dt className="flex min-w-0 items-center gap-1.5 text-secondary">
+                          {ms && <span className={cn('h-1.5 w-1.5 shrink-0 rounded-full', ms.dot)} aria-hidden="true" />}
+                          {qt ? (
+                            <button
+                              type="button"
+                              onClick={() => openQuickFact(qt)}
+                              title={`打开 ${qt} 标的速览`}
+                              className="truncate text-left hover:text-info hover:underline"
+                            >
+                              {m.label}
+                            </button>
+                          ) : (
+                            <span className="truncate">{m.label}</span>
+                          )}
+                        </dt>
+                        <dd
+                          className={cn('shrink-0 font-mono font-medium', isStale ? 'text-muted' : ms ? ms.text : 'text-primary')}
+                          title={m.as_of ? `截至 ${m.as_of}` : undefined}
+                        >
+                          {fmtMetric(m)}
+                        </dd>
+                      </div>
+                    )
+                  })}
+                </dl>
+              )}
             </article>
           )
         })}

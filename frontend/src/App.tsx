@@ -293,16 +293,16 @@ function AppShell({ enableIdleBootstrap }: { enableIdleBootstrap: boolean }) {
   const dotMeta = SIDECAR_DOT_STYLE[sidecarDotState]
 
   return (
-    <div className="flex h-screen flex-col bg-canvas text-primary">
-      <header className="flex h-12 shrink-0 items-center justify-between gap-4 border-b border-border bg-surface px-4">
-        <div className="flex shrink-0 items-center gap-4">
-          <div className="flex shrink-0 items-center gap-2">
+    <div className="tb-warroom-bg flex h-screen flex-col text-primary">
+      <header className="tb-quartz-bar flex h-13 shrink-0 items-center justify-between gap-4 px-5">
+        <div className="flex shrink-0 items-center gap-6">
+          <div className="flex shrink-0 items-center gap-2.5">
             <span aria-hidden="true" className="h-2 w-2 rounded-full bg-info" />
-            <span className="text-base font-semibold tracking-tight text-primary">tradingboard</span>
+            <span className="text-sm font-medium tracking-[0.04em] text-primary">tradingboard</span>
           </div>
           <nav
             aria-label="主导航"
-            className="inline-flex h-8 shrink-0 items-center gap-1 rounded-md border border-border bg-canvas p-0.5"
+            className="inline-flex h-8 shrink-0 items-center gap-0.5 rounded-full border border-white/12 bg-white/[0.04] p-0.5"
           >
             {WORKBENCHES.map((item) => (
               <NavLink
@@ -317,8 +317,8 @@ function AppShell({ enableIdleBootstrap }: { enableIdleBootstrap: boolean }) {
                 }}
                 className={({ isActive }) =>
                   isActive
-                    ? 'inline-flex h-7 shrink-0 items-center rounded bg-hover px-3.5 text-sm font-medium text-primary ring-1 ring-border-strong transition-colors'
-                    : 'inline-flex h-7 shrink-0 items-center rounded px-3.5 text-sm text-secondary transition-colors hover:text-primary'
+                    ? 'inline-flex h-7 shrink-0 items-center rounded-full bg-white/[0.14] px-3.5 text-sm font-medium text-primary shadow-[inset_0_1px_0_rgba(255,255,255,0.24)] transition-all'
+                    : 'inline-flex h-7 shrink-0 items-center rounded-full px-3.5 text-sm text-secondary transition-colors hover:text-primary'
                 }
               >
                 {item.label}
@@ -327,7 +327,7 @@ function AppShell({ enableIdleBootstrap }: { enableIdleBootstrap: boolean }) {
           </nav>
         </div>
 
-        <div className="flex min-w-0 shrink items-center justify-end gap-2">
+        <div className="flex min-w-0 shrink items-center justify-end gap-2.5">
           <FreshnessIndicator />
           <button
             type="button"
@@ -348,17 +348,17 @@ function AppShell({ enableIdleBootstrap }: { enableIdleBootstrap: boolean }) {
             title={`${dotMeta.title} (⌘I)`}
             data-sidecar-health={sidecarDotState}
             className={cn(
-              'inline-flex h-8 shrink-0 items-center gap-1.5 rounded-md border px-2.5 text-xs font-medium transition-colors',
+              'inline-flex h-8 shrink-0 items-center gap-2 rounded-full border px-3.5 text-xs font-medium transition-all',
               railOpen && effectiveTab === 'copilot'
-                ? 'border-border-strong bg-hover text-primary'
-                : 'border-border bg-canvas text-secondary hover:border-border-strong hover:bg-hover hover:text-primary',
+                ? 'border-white/25 bg-white/[0.14] text-primary shadow-[inset_0_1px_0_rgba(255,255,255,0.24)]'
+                : 'border-white/14 bg-white/[0.05] text-secondary hover:border-white/22 hover:bg-white/[0.10] hover:text-primary',
             )}
           >
             <span
               data-testid="sidecar-health-dot"
               data-status={sidecarDotState}
               aria-hidden="true"
-              className={cn('h-2 w-2 shrink-0 rounded-full transition-colors', dotMeta.cls)}
+              className={cn('h-1.5 w-1.5 shrink-0 rounded-full transition-colors', dotMeta.cls)}
             />
             <span>AI Copilot</span>
             <kbd className="hidden font-mono text-xs text-muted sm:inline">⌘I</kbd>
@@ -368,7 +368,7 @@ function AppShell({ enableIdleBootstrap }: { enableIdleBootstrap: boolean }) {
             onClick={() => setPaletteOpen(true)}
             aria-label="打开命令面板"
             title="搜索标的 / 跳转 (⌘K)"
-            className="inline-flex h-8 w-8 shrink-0 items-center justify-center rounded-md border border-border bg-canvas text-secondary transition-colors hover:border-border-strong hover:bg-hover hover:text-primary"
+            className="inline-flex h-8 w-8 shrink-0 items-center justify-center rounded-full border border-white/12 bg-white/[0.04] text-secondary transition-colors hover:border-white/22 hover:bg-white/[0.10] hover:text-primary"
           >
             <Search className="h-3.5 w-3.5" aria-hidden="true" />
           </button>
@@ -377,7 +377,7 @@ function AppShell({ enableIdleBootstrap }: { enableIdleBootstrap: boolean }) {
             onClick={() => setShortcutsOpen((v) => !v)}
             aria-label="快捷键速查表"
             title="快捷键速查表 (?)"
-            className="inline-flex h-8 w-8 shrink-0 items-center justify-center rounded-md border border-border bg-canvas font-mono text-xs text-secondary transition-colors hover:border-border-strong hover:bg-hover hover:text-primary"
+            className="inline-flex h-8 w-8 shrink-0 items-center justify-center rounded-full border border-white/12 bg-white/[0.04] font-mono text-xs text-secondary transition-colors hover:border-white/22 hover:bg-white/[0.10] hover:text-primary"
           >
             ?
           </button>
@@ -427,13 +427,13 @@ function AppShell({ enableIdleBootstrap }: { enableIdleBootstrap: boolean }) {
           <div
             data-testid="docked-right-rail"
             aria-label="右侧协同面板"
-            className="fixed inset-y-0 right-0 z-40 flex w-full max-w-[95vw] flex-col border-l border-border bg-surface lg:static lg:z-auto lg:w-[440px] lg:max-w-none lg:shrink-0 xl:w-[500px]"
+            className="tb-quartz-rail fixed inset-y-0 right-0 z-40 flex w-full max-w-[95vw] flex-col lg:static lg:z-auto lg:w-[440px] lg:max-w-none lg:shrink-0 xl:w-[500px]"
           >
-            <div className="flex h-11 shrink-0 items-center justify-between gap-2 border-b border-border bg-surface px-3">
+            <div className="flex h-12 shrink-0 items-center justify-between gap-2 border-b border-white/10 px-4">
               <div
                 role="tablist"
                 aria-label="右侧面板切换"
-                className="inline-flex items-center gap-1 rounded-md border border-border bg-canvas p-0.5"
+                className="inline-flex items-center gap-0.5 rounded-full border border-white/12 bg-white/[0.04] p-0.5"
               >
                 <button
                   type="button"
@@ -444,9 +444,9 @@ function AppShell({ enableIdleBootstrap }: { enableIdleBootstrap: boolean }) {
                     setRailTab('copilot')
                   }}
                   className={cn(
-                    'inline-flex h-7 items-center rounded px-2.5 text-xs font-medium transition-colors',
+                    'inline-flex h-7 items-center rounded-full px-3 text-xs font-medium transition-all',
                     effectiveTab === 'copilot'
-                      ? 'bg-hover text-primary ring-1 ring-border-strong'
+                      ? 'bg-white/[0.14] text-primary shadow-[inset_0_1px_0_rgba(255,255,255,0.22)]'
                       : 'text-secondary hover:text-primary',
                   )}
                 >
@@ -458,9 +458,9 @@ function AppShell({ enableIdleBootstrap }: { enableIdleBootstrap: boolean }) {
                   aria-selected={effectiveTab === 'inspector'}
                   onClick={() => setRailTab('inspector')}
                   className={cn(
-                    'inline-flex h-7 items-center gap-1.5 rounded px-2.5 text-xs font-medium transition-colors',
+                    'inline-flex h-7 items-center gap-1.5 rounded-full px-3 text-xs font-medium transition-all',
                     effectiveTab === 'inspector'
-                      ? 'bg-hover text-primary ring-1 ring-border-strong'
+                      ? 'bg-white/[0.14] text-primary shadow-[inset_0_1px_0_rgba(255,255,255,0.22)]'
                       : 'text-secondary hover:text-primary',
                   )}
                 >
@@ -475,7 +475,7 @@ function AppShell({ enableIdleBootstrap }: { enableIdleBootstrap: boolean }) {
                 onClick={closeRightRail}
                 aria-label="关闭右侧面板"
                 title="关闭右侧面板 (Esc)"
-                className="inline-flex h-7 w-7 shrink-0 items-center justify-center rounded text-secondary transition-colors hover:bg-hover hover:text-primary"
+                className="inline-flex h-7 w-7 shrink-0 items-center justify-center rounded-full text-secondary transition-colors hover:bg-white/[0.08] hover:text-primary"
               >
                 <X className="h-4 w-4" aria-hidden="true" />
               </button>
