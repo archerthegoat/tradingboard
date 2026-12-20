@@ -508,7 +508,7 @@ function AppShell({ enableIdleBootstrap }: { enableIdleBootstrap: boolean }) {
             hidden={!railOpen}
             aria-hidden={!railOpen}
             className={cn(
-              'tb-quartz-rail fixed top-[52px] right-0 bottom-0 z-40 flex w-full max-w-[95vw] flex-col lg:static lg:top-auto lg:bottom-auto lg:z-auto lg:w-[440px] lg:max-w-none lg:shrink-0 xl:w-[500px]',
+              'tb-quartz-rail max-lg:bg-[#0D1422]/94 fixed top-[52px] right-0 bottom-0 z-40 flex w-full max-w-[95vw] flex-col lg:static lg:top-auto lg:bottom-auto lg:z-auto lg:w-[440px] lg:max-w-none lg:shrink-0 xl:w-[500px]',
               !railOpen && 'hidden',
             )}
           >

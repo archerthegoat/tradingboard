@@ -3,6 +3,7 @@ write-side materialization into `instruments(kind='basket')` + `basket_constitue
 
 from __future__ import annotations
 
+import json
 import math
 import sqlite3
 from collections.abc import Mapping, Sequence
@@ -30,6 +31,7 @@ MIN_CAPPED_CW_BARS = sectors.STRETCH_MIN_PCT_OBS
 MIN_BAR_COVERAGE_RATIO = 0.70
 BASKET_V2_SOURCE = "basket-v2:capped_cw"
 BASKET_EW_SOURCE = "basket"
+BASKET_MCAP_FALLBACK_META_PREFIX = "basket_mcap_fallback:"
 
 
 @dataclass(frozen=True, slots=True)
@@ -56,6 +58,81 @@ def get_basket_constituents(conn: sqlite3.Connection, basket: str) -> list[sqlit
         "WHERE basket = ? ORDER BY weight DESC, asset ASC",
         (basket,),
     ).fetchall()
+
+
+def _mcap_fallback_meta_key(symbol: str) -> str:
+    return f"{BASKET_MCAP_FALLBACK_META_PREFIX}{symbol}"
+
+
+def get_basket_mcap_fallback_members(
+    conn: sqlite3.Connection,
+    symbol: str,
+) -> tuple[str, ...]:
+    """Read persisted mcap-fallback member symbols for a materialized basket from `meta`."""
+    row = conn.execute(
+        "SELECT value FROM meta WHERE key = ?",
+        (_mcap_fallback_meta_key(symbol),),
+    ).fetchone()
+    if row is None or not row[0]:
+        return ()
+    else:
+        pass
+    try:
+        raw = json.loads(str(row[0]))
+    except (TypeError, ValueError):
+        return ()
+    if isinstance(raw, list):
+        return tuple(str(s) for s in raw if isinstance(s, str) and s)
+    else:
+        return ()
+
+
+def get_basket_mcap_fallback_members_batch(
+    conn: sqlite3.Connection,
+    symbols: Sequence[str],
+) -> dict[str, tuple[str, ...]]:
+    """Batch-read persisted mcap-fallback member symbols for materialized baskets from `meta`."""
+    if not symbols:
+        return {}
+    else:
+        pass
+    keys = [_mcap_fallback_meta_key(sym) for sym in symbols]
+    out: dict[str, tuple[str, ...]] = {}
+    prefix_len = len(BASKET_MCAP_FALLBACK_META_PREFIX)
+    for key, val in conn.execute(
+        "SELECT key, value FROM meta WHERE key IN (SELECT DISTINCT value FROM json_each(?))",
+        (json.dumps(keys),),
+    ):
+        sym = str(key)[prefix_len:]
+        if not val:
+            out[sym] = ()
+            continue
+        else:
+            pass
+        try:
+            raw = json.loads(str(val))
+        except (TypeError, ValueError):
+            out[sym] = ()
+            continue
+        if isinstance(raw, list):
+            out[sym] = tuple(str(s) for s in raw if isinstance(s, str) and s)
+        else:
+            out[sym] = ()
+    return out
+
+
+def set_basket_mcap_fallback_members(
+    conn: sqlite3.Connection,
+    symbol: str,
+    members: Sequence[str],
+) -> None:
+    """Persist sorted mcap-fallback member list for a materialized basket in `meta`."""
+    payload = json.dumps(sorted(set(members)))
+    conn.execute(
+        "INSERT INTO meta (key, value) VALUES (?, ?) "
+        "ON CONFLICT(key) DO UPDATE SET value = excluded.value",
+        (_mcap_fallback_meta_key(symbol), payload),
+    )
 
 
 def replace_basket_constituents(
@@ -557,13 +634,24 @@ def materialize_baskets(conn: sqlite3.Connection, fetched_at: str) -> int:
             and all(abs(stored_weights[k] - desired_weights[k]) < 1e-4 for k in desired_weights)
         )
 
-        if bars_match and holdings_match and kind_match:
+        desired_fallback = tuple(sorted(set(built.mcap_fallback_members)))
+        desired_fallback_json = json.dumps(list(desired_fallback))
+        stored_fallback_row = conn.execute(
+            "SELECT value FROM meta WHERE key = ?",
+            (_mcap_fallback_meta_key(symbol),),
+        ).fetchone()
+        fallback_match = (
+            stored_fallback_row is not None and str(stored_fallback_row[0]) == desired_fallback_json
+        )
+
+        if bars_match and holdings_match and kind_match and fallback_match:
             continue
         else:
             pass
         store.upsert_instrument(conn, symbol, "basket", BASKET_LABELS[symbol])
         store.replace_bars(conn, symbol, series, source, fetched_at)
         replace_basket_constituents(conn, symbol, desired, fetched_at)
+        set_basket_mcap_fallback_members(conn, symbol, desired_fallback)
         updated += 1
     if updated > 0:
         store.bump_generation(conn)
