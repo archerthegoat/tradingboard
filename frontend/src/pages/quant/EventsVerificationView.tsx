@@ -163,10 +163,19 @@ export function EventsVerificationView({
     return { visibleGroups: kept, hiddenFailedCount: base.length - kept.length, autoShowingArchived: false }
   }, [filterKey, groups, searchText, showFailed, urlKey])
 
-  const selectedGroup = useMemo(
-    () => (urlKey ? groups.find((g) => g.key === urlKey) : null) ?? visibleGroups[0] ?? groups[0] ?? null,
-    [groups, urlKey, visibleGroups],
-  )
+  const hasActiveFilter = searchText.trim().length > 0 || filterKey !== 'all'
+  const selectedGroup = useMemo(() => {
+    if (hasActiveFilter && visibleGroups.length === 0) return null
+    if (urlKey) {
+      const inVisible = visibleGroups.find((g) => g.key === urlKey)
+      if (inVisible) return inVisible
+      if (!hasActiveFilter) {
+        const inAll = groups.find((g) => g.key === urlKey)
+        if (inAll) return inAll
+      }
+    }
+    return visibleGroups[0] ?? (hasActiveFilter ? null : groups[0] ?? null)
+  }, [groups, hasActiveFilter, urlKey, visibleGroups])
   const selectedEvent = useMemo(() => {
     if (!selectedGroup) return null
     if (urlVersion != null) {
@@ -393,8 +402,30 @@ export function EventsVerificationView({
         </div>
 
         {!selectedEvent || !selectedGroup || !def ? (
-          <div className="tb-plate rounded-xl border-dashed p-8 text-center text-xs text-secondary">
-            暂无事件规格，请通过 CLI（<code className="font-mono text-primary">tb events explore</code>）提交。
+          <div
+            data-testid="events-empty-canvas"
+            className="tb-plate flex flex-col items-center gap-2 rounded-xl border-dashed p-8 text-center text-xs text-secondary"
+          >
+            {hasActiveFilter && groups.length > 0 ? (
+              <>
+                <p className="font-medium text-primary">当前搜索或筛选条件下无匹配事件</p>
+                <p className="text-muted">请调整关键词或切换状态/分类筛选条件。</p>
+                <button
+                  type="button"
+                  onClick={() => {
+                    setSearchText('')
+                    setFilterKey('all')
+                  }}
+                  className="mt-1 rounded-md border border-border-strong bg-canvas px-3 py-1 text-xs font-medium text-info hover:bg-hover"
+                >
+                  清除筛选
+                </button>
+              </>
+            ) : (
+              <span>
+                暂无事件规格，请通过 CLI（<code className="font-mono text-primary">tb events explore</code>）提交。
+              </span>
+            )}
           </div>
         ) : (
           <>
@@ -472,7 +503,18 @@ export function EventsVerificationView({
                   timelineData?.episode_horizons_dev?.find((h) => h.horizon_days === (timelineData.primary_horizon || 63)) ??
                   timelineData?.episode_horizons_dev?.[0] ??
                   null
-                const devExcess = v2?.stat_obs ?? primaryDevRow?.excess_median_return_pp ?? null
+                const isDrawdownMetric = def.gate.metric === 'drawdown' || primaryDevRow?.metric === 'drawdown'
+                const devExcess =
+                  timelineData?.headline_stat_obs_pp ??
+                  v2?.stat_obs ??
+                  primaryDevRow?.primary_excess_pp ??
+                  (isDrawdownMetric
+                    ? (primaryDevRow?.excess_mean_drawdown_pp ?? primaryDevRow?.excess_median_drawdown_pp)
+                    : primaryDevRow?.excess_median_return_pp) ??
+                  null
+                const basisLabel =
+                  timelineData?.headline_stat_basis?.trim() ||
+                  (isDrawdownMetric ? '回撤超额口径' : '收益超额口径')
                 const devMae = primaryDevRow?.max_drawdown_pct ?? null
                 const wfText = v2?.walk_forward
                   ? `3折滚动 ${v2.walk_forward.passing_folds}/${v2.walk_forward.evaluable_folds}`
@@ -494,12 +536,16 @@ export function EventsVerificationView({
                     className="grid grid-cols-2 gap-2.5 border-t border-border/80 pt-3 lg:grid-cols-4 tabular-nums"
                   >
                     <div className="tb-plate-hairline flex flex-col gap-0.5 px-3 py-2">
-                      <span className="text-xs text-secondary">赚不赚钱 / 有效度</span>
+                      <span className="text-xs text-secondary">
+                        {def.gate.direction === 'worse' ? '预警有效度 / 避险幅度' : '赚不赚钱 / 有效度'}
+                      </span>
                       <span className="font-mono text-table font-semibold text-primary">
                         {devExcess != null ? `超额 ${fmtSignedPp(devExcess, 1)}` : '待统计'}
                       </span>
                       <span className="text-xs text-muted">
-                        {v2 ? `Dev ${v2.n_episodes_dev} 轮 · 同向 ${v2.same_sign_count}/${v2.n_episodes_dev}` : '63日主窗口超额'}
+                        {v2
+                          ? `Dev ${v2.n_episodes_dev} 轮 · 同向 ${v2.same_sign_count}/${v2.n_episodes_dev}${v2.same_sign_required != null ? `（需≥${v2.same_sign_required}）` : ''} · ${basisLabel}`
+                          : `63日主窗口 · ${basisLabel}`}
                       </span>
                     </div>
                     <div className="tb-plate-hairline flex flex-col gap-0.5 px-3 py-2">
@@ -805,7 +851,7 @@ export function EventsVerificationView({
 
             {report && (
               <Disclosure
-                ariaLabel="历史 v1.1 重叠日旧口径折叠区"
+                ariaLabel={`历史 ${report.events_version} 重叠日旧口径折叠区`}
                 label={`历史 ${report.events_version} 重叠日对照表（仅供参考）`}
                 summary={`独立触发 ${report.independent_episodes} 轮 · ${report.gate.passed ? '通过' : '未通过'}`}
               >
@@ -999,6 +1045,7 @@ function HorizonMiniTable({
 }) {
   if (rows.length === 0)
     return <p className="rounded border border-dashed border-border p-3 text-center text-xs text-secondary">{emptyText}</p>
+  const isDrawdownBasis = rows.some((r) => r.metric === 'drawdown')
   return (
     <div className="overflow-x-auto rounded border border-border bg-surface">
       <table className="w-full text-xs tabular-nums">
@@ -1007,17 +1054,26 @@ function HorizonMiniTable({
             <th className="px-2.5 py-1.5 text-left font-medium">周期</th>
             <th className="px-2 py-1.5 text-right font-medium">轮次</th>
             <th className="px-2 py-1.5 text-right font-medium">胜率</th>
-            <th className="px-2 py-1.5 text-right font-medium">中位</th>
-            <th className="px-2 py-1.5 text-right font-medium">超额</th>
+            <th className="px-2 py-1.5 text-right font-medium">{isDrawdownBasis ? '中位回撤' : '中位'}</th>
+            <th className="px-2 py-1.5 text-right font-medium">{isDrawdownBasis ? '回撤超额' : '超额'}</th>
             <th className="px-2.5 py-1.5 text-right font-medium">MAE</th>
           </tr>
         </thead>
         <tbody>
           {rows.map((h) => {
             const isPrimary = h.horizon_days === primaryHorizon
-            const fav = h.median_return_pct != null && (direction === 'worse' ? h.median_return_pct < 0 : h.median_return_pct > 0)
+            const rowIsDd = h.metric === 'drawdown'
+            const midVal = rowIsDd ? (h.median_drawdown_pct ?? h.median_return_pct) : h.median_return_pct
+            const excessVal =
+              h.primary_excess_pp ??
+              (rowIsDd ? (h.excess_mean_drawdown_pp ?? h.excess_median_drawdown_pp) : h.excess_median_return_pp)
+            const fav = midVal != null && (direction === 'worse' ? midVal < 0 : midVal > 0)
             return (
-              <tr key={h.horizon_days} className={cn('border-b border-border last:border-b-0', isPrimary && 'bg-sky-500/10 font-medium')}>
+              <tr
+                key={h.horizon_days}
+                data-stat-basis={h.stat_basis}
+                className={cn('border-b border-border last:border-b-0', isPrimary && 'bg-sky-500/10 font-medium')}
+              >
                 <td className="px-2.5 py-1.5 text-primary whitespace-nowrap">
                   {h.horizon_days}日{isPrimary ? ' ★' : ''}
                 </td>
@@ -1026,12 +1082,14 @@ function HorizonMiniTable({
                 <td
                   className={cn(
                     'px-2 py-1.5 text-right font-mono',
-                    h.median_return_pct == null ? 'text-muted' : fav ? (direction === 'worse' ? 'text-warn' : 'text-pos') : 'text-neg',
+                    midVal == null ? 'text-muted' : fav ? (direction === 'worse' ? 'text-warn' : 'text-pos') : 'text-neg',
                   )}
                 >
-                  {fmtSignedPct(h.median_return_pct)}
+                  {fmtSignedPct(midVal)}
                 </td>
-                <td className="px-2 py-1.5 text-right font-mono text-primary">{fmtSignedPp(h.excess_median_return_pp)}</td>
+                <td className="px-2 py-1.5 text-right font-mono text-primary" title={h.stat_basis}>
+                  {fmtSignedPp(excessVal)}
+                </td>
                 <td className="px-2.5 py-1.5 text-right font-mono text-secondary">{fmtSignedPct(h.max_drawdown_pct)}</td>
               </tr>
             )
@@ -1055,6 +1113,8 @@ function DevVsOosCard({
         primary_horizon: number
         direction: 'better' | 'worse'
         oos_truncated: boolean
+        headline_stat_obs_pp?: number | null
+        headline_stat_basis?: string | null
         episode_horizons_dev?: RadarHorizonImpact[]
         episode_horizons_oos?: RadarHorizonImpact[]
         oos_snapshot?: EventOosSnapshotModel | null
@@ -1070,6 +1130,8 @@ function DevVsOosCard({
   const isUnsealed = timeline != null && !timeline.oos_truncated
   const isContaminated = Boolean(v2?.oos?.oos_contaminated)
   const latestVerdict = event.latest_trial?.verdict as TrialVerdict | undefined
+  const devHeadlineObs = timeline?.headline_stat_obs_pp ?? v2?.stat_obs ?? null
+  const devBasisText = timeline?.headline_stat_basis?.trim() || null
 
   return (
     <section aria-label="双阶段对照（回测 Dev vs 封存验证 OOS）" className="tb-plate rounded-xl p-4 text-xs">
@@ -1106,12 +1168,12 @@ function DevVsOosCard({
                 label="Dev 轮次"
                 value={`${v2.n_episodes_dev} 轮`}
                 valueClassName="text-heading font-mono"
-                meta={`同向 ${v2.same_sign_count}/${v2.n_episodes_dev}`}
+                meta={`同向 ${v2.same_sign_count}/${v2.n_episodes_dev}${v2.same_sign_required != null ? `（需≥${v2.same_sign_required}）` : ''}`}
               />
               <KpiMetric
                 className="rounded border border-border bg-surface p-2"
-                label="超额均值"
-                value={fmtSignedPp(v2.stat_obs)}
+                label={devBasisText ?? '超额均值'}
+                value={fmtSignedPp(devHeadlineObs)}
                 valueClassName="text-heading font-mono"
                 meta={`中位 ${fmtSignedPp(v2.median_excess_pp)}`}
               />

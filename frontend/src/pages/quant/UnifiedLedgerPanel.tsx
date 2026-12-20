@@ -328,7 +328,18 @@ export function UnifiedLedgerPanel({
                     const members = scopedTrials.filter((t) => t.kind === fam.kind && t.family === fam.family)
                     return (
                       <Fragment key={fam.id}>
-                        <tr onClick={() => setExpandedFamily(open ? null : fam.id)} className="cursor-pointer border-b border-border hover:bg-hover/50">
+                        <tr
+                          tabIndex={0}
+                          aria-expanded={open}
+                          onClick={() => setExpandedFamily(open ? null : fam.id)}
+                          onKeyDown={(e) => {
+                            if (e.key === 'Enter' || e.key === ' ') {
+                              e.preventDefault()
+                              setExpandedFamily(open ? null : fam.id)
+                            }
+                          }}
+                          className="cursor-pointer border-b border-border hover:bg-hover/50 focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-inset focus-visible:ring-sky-400/60"
+                        >
                           <td className="px-3 py-2.5 font-mono font-medium text-primary">
                             <span className="inline-flex items-center gap-1.5">
                               {open ? <ChevronDown className="h-3.5 w-3.5 text-muted" /> : <ChevronRight className="h-3.5 w-3.5 text-muted" />}
@@ -415,7 +426,18 @@ export function UnifiedLedgerPanel({
                     const open = expandedTrial === t.uid
                     return (
                       <Fragment key={t.uid}>
-                        <tr onClick={() => setExpandedTrial(open ? null : t.uid)} className="cursor-pointer border-b border-border hover:bg-hover/50">
+                        <tr
+                          tabIndex={0}
+                          aria-expanded={open}
+                          onClick={() => setExpandedTrial(open ? null : t.uid)}
+                          onKeyDown={(e) => {
+                            if (e.key === 'Enter' || e.key === ' ') {
+                              e.preventDefault()
+                              setExpandedTrial(open ? null : t.uid)
+                            }
+                          }}
+                          className="cursor-pointer border-b border-border hover:bg-hover/50 focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-inset focus-visible:ring-sky-400/60"
+                        >
                           <td className="px-3 py-2 whitespace-nowrap">
                             <div className="font-mono font-semibold text-primary">#{t.id}</div>
                             <div className="text-xs text-muted">{formatShortTimestamp(t.createdAt)}</div>

@@ -302,7 +302,8 @@ describe('v6.1 /quant Obsidian War-Room Showcase', () => {
     // Sleek 4-KPI Hero Strip sits directly above the fold without stacked lock banners / raw dev metadata
     const heroStrip = await screen.findByLabelText('策略核心概览带')
     expect(heroStrip).toHaveTextContent('年化 CAGR')
-    expect(heroStrip).toHaveTextContent('夏普 Sharpe')
+    expect(heroStrip).toHaveTextContent('总夏普')
+    expect(heroStrip).toHaveTextContent('超额 IR')
     expect(heroStrip).toHaveTextContent('最大回撤 MaxDD')
     expect(heroStrip).toHaveTextContent('门控进度')
     expect(heroStrip).not.toHaveTextContent('missing_matching_pass_dev')
@@ -1888,5 +1889,141 @@ describe('v6.1 /quant Obsidian War-Room Showcase', () => {
     })
     await user.click(within(combiner).getByRole('button', { name: /钉选为 \/radar 组合配方/ }))
     expect(screen.getByTestId('quant-ai-context-probe')).toHaveTextContent('propose_pin_combiner_preset')
+  })
+
+  test('v11.0 Strategy MaxDD + Total Sharpe/IR, pinned ?strategy=<id> across sub-tabs, single StrategyDirectory mount, locked Stage B toggle, and MC disabled save + diverged params banner', async () => {
+    const user = userEvent.setup()
+    const v1Hist = makeSampleStrategy(101, 'spx_guard', '标普防守 v1 历史', {
+      version: 1,
+      status: 'backtested',
+      max_dd_pct: -18.4,
+      total_sharpe_b: 1.12,
+      excess_ir_b: 0.48,
+      latest_report: {
+        verdict: 'pass_dev',
+        objective_enum: 'risk_adjusted',
+        data_tier: 'tradeable_etf',
+        reality_gap_dev: {
+          annualized_turnover: 1.2,
+          total_turnover: 12,
+          arithmetic: { n_return_sessions: 1000, ann_252_a: 0.12, ann_252_b: 0.11, ann_252_commission: 0.001, ann_252_spread: 0.002, ann_252_slippage: 0.002, arithmetic_residual: 0 },
+          compounded: { final_equity_a: 2.4, final_equity_b: 2.3, cagr_a: 0.12, cagr_b: 0.112, log_gap: 0.008, total_return_gap: 0.1 },
+        },
+        dev_benchmark: { e_bar: 0.7, cagr_b_stage_b_pct: 8.0, mdd_b_stage_b_frac: 0.34, mdd_a_stage_b_frac: 0.34 },
+        dev_hac_stage_b: { sr_ann: 0.48, eta: 1.0, lag_l: 5 },
+      },
+      latest_trial: null,
+    })
+    const v2Latest = makeSampleStrategy(102, 'spx_guard', '标普防守 v2 最新', {
+      version: 2,
+      status: 'promoted',
+      max_dd_pct: -12.6,
+      total_sharpe_b: 1.45,
+      excess_ir_b: 0.72,
+    })
+
+    vi.stubGlobal(
+      'fetch',
+      vi.fn(async (request: Request) => {
+        const url = new URL(request.url)
+        if (url.pathname === '/api/strategies') {
+          return jsonResponse({ items: [v1Hist, v2Latest], chain_valid: true, chain_errors: [], protocol_version: 'strategy-proto-v1.3' })
+        }
+        if (url.pathname === '/api/strategies/trials') {
+          return jsonResponse({ trials: [], families: [], chain_valid: true, chain_errors: [], fdr_m_families: 0, fdr_passing_families: 0 })
+        }
+        if (url.pathname === '/api/strategies/101/tearsheet' || url.pathname === '/api/strategies/102/tearsheet') {
+          return jsonResponse({
+            strategy_id: url.pathname.includes('/101/') ? 101 : 102,
+            strategy_key: 'spx_guard',
+            version: url.pathname.includes('/101/') ? 1 : 2,
+            split: 'dev_only',
+            oos_start: '2023-01-01',
+            freq: 'daily',
+            symbols: ['SPY'],
+            crisis_windows: [],
+            series: {
+              dates: ['2022-01-03', '2022-01-04', '2022-01-05'],
+              equity_a: [1.0, 1.02, 1.03],
+              equity_b: [1.0, 1.018, 1.028],
+              equity_bench_a: [1.0, 1.01, 1.015],
+              equity_bench_b: [1.0, 1.005, 1.01],
+              underwater_dd_b: [0, -0.05, -0.184],
+              underwater_dd_bench_b: [0, -0.04, -0.1],
+              exposure: [0.8, 0.8, 0.8],
+              weights_by_symbol: {},
+            },
+            calendar_returns: [],
+            top_drawdowns: [],
+            blotter: [],
+            blotter_total_events: 0,
+            leg_attribution: [],
+          })
+        }
+        if (url.pathname === '/api/simulations') {
+          return jsonResponse({ items: [] })
+        }
+        if (url.pathname === '/api/strategies/101/signal' || url.pathname === '/api/strategies/102/signal') {
+          return jsonResponse({
+            schema_version: 'target_exposure/1',
+            strategy_id: 101,
+            strategy_key: 'spx_guard',
+            version: 1,
+            strategy_spec_hash: 'abcdef123456',
+            data_as_of: '2026-11-05',
+            signal_for_session: '2026-11-06',
+            fill_convention: 'next_open',
+            complete: true,
+            actionable: false,
+            stale: false,
+            missing_reasons: [],
+            sleeve_exposure: 0.75,
+            prev_sleeve_exposure: 0.75,
+            legs: [],
+            trial: null,
+            cost_assumptions: { commission_bps: 1, spread_bps: 2, slippage_bps: 3, cash_yield: 'US3M' },
+          })
+        }
+        if (url.pathname === '/api/research/inbox') {
+          return jsonResponse({ days: [], promote_ready: [] })
+        }
+        return new Response('{}', { status: 404 })
+      }),
+    )
+
+    renderWrapped(<QuantPage />, ['/quant?tab=strategies&strategy=101'])
+    const hero = await screen.findByLabelText('策略核心概览带')
+    // Real MaxDD (-18.4%) + both Total Sharpe (+1.12) & Excess IR (+0.48) displayed clearly
+    expect(hero).toHaveTextContent('标普防守 v1 历史')
+    expect(hero).toHaveTextContent('-18.4%')
+    expect(within(hero).getByTestId('strategy-sharpe-ir-line')).toHaveTextContent('总夏普 +1.12 · 超额 IR +0.48')
+
+    // Single StrategyDirectory mount: clicking 排行表 unmounts rail and mounts only table
+    await user.click(screen.getByRole('button', { name: /排行表/ }))
+    expect(screen.queryByRole('complementary', { name: '策略排行榜矩阵' })).toBeNull()
+    expect(screen.getAllByRole('textbox', { name: '筛选策略' })).toHaveLength(1)
+    await user.click(screen.getByRole('button', { name: /关闭完整排行表/ }))
+    expect(screen.getByRole('complementary', { name: '策略排行榜矩阵' })).toBeInTheDocument()
+
+    // Stage B button locks as disabled & aria-pressed="true" when Bench B is turned off
+    const ts = await screen.findByRole('region', { name: '三联同步净值 Tearsheet' })
+    const benchBBtn = within(ts).getByRole('button', { name: 'Bench B' })
+    const stageBBtn = within(ts).getByRole('button', { name: 'Stage B' })
+    expect(stageBBtn).not.toBeDisabled()
+    await user.click(benchBBtn)
+    expect(stageBBtn).toBeDisabled()
+    expect(stageBBtn).toHaveAttribute('aria-pressed', 'true')
+
+    // Switching sub-tab to 蒙特卡洛模拟 preserves pinned ?strategy=101 (v1 历史, NOT jumped to v2!)
+    const subTabs = screen.getByRole('group', { name: '策略详情子视图' })
+    await user.click(within(subTabs).getByRole('button', { name: /蒙特卡洛模拟/ }))
+    expect(screen.getByLabelText('策略核心概览带')).toHaveTextContent('标普防守 v1 历史')
+
+    // MC: 保存此压测快照 disabled until 实时跑一次模拟; changing params shows diverged banner
+    const mcPanel = await screen.findByRole('region', { name: '蒙特卡洛模拟' })
+    const saveBtn = within(mcPanel).getByRole('button', { name: /保存此压测快照/ })
+    expect(saveBtn).toBeDisabled()
+    await user.click(within(mcPanel).getByRole('button', { name: '1.5×' }))
+    expect(within(mcPanel).getByTestId('mc-params-diverged-banner')).toHaveTextContent('参数已变更 · 点击实时跑一次更新图表')
   })
 })

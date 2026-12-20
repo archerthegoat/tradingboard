@@ -1,6 +1,6 @@
-import { useQueries, useQuery } from '@tanstack/react-query'
+import { keepPreviousData, useQueries, useQuery } from '@tanstack/react-query'
 import type { Time } from 'lightweight-charts'
-import { Layers, Lock, Pin, ShieldCheck } from 'lucide-react'
+import { Layers, Loader2, Lock, Pin, ShieldCheck } from 'lucide-react'
 import { useMemo, useState } from 'react'
 import {
   type QuantSplitMode,
@@ -101,6 +101,7 @@ export function StrategyCombinerCard({
 
   const combineQuery = useQuery({
     ...strategiesCombineQuery(ids, weighting, rebalance),
+    placeholderData: keepPreviousData,
     enabled: ids.length >= 2,
   })
   const combineData = combineQuery.data ?? null
@@ -394,6 +395,16 @@ export function StrategyCombinerCard({
         <div className="flex flex-wrap items-center gap-2">
           <Layers className="h-4 w-4 text-pos" aria-hidden="true" />
           <h3 className="text-body font-semibold text-primary">多策略组合试算 ({ids.length} 组)</h3>
+          {combineQuery.isFetching && (
+            <span
+              role="status"
+              aria-label="组合试算更新中"
+              className="inline-flex items-center gap-1 font-mono text-xs text-info"
+            >
+              <Loader2 className="h-3.5 w-3.5 animate-spin" aria-hidden="true" />
+              <span>更新中…</span>
+            </span>
+          )}
           {!allPromotedVerified ? (
             <StatusBadge tone="warn">
               <Lock className="h-3 w-3" aria-hidden="true" />
@@ -616,7 +627,7 @@ export function StrategyCombinerCard({
                   <th className="h-9 px-2 text-right font-medium whitespace-nowrap">权重</th>
                   <th className="h-9 px-2 text-right font-medium whitespace-nowrap">风险贡献</th>
                   <th className="h-9 px-2 text-right font-medium whitespace-nowrap">年化</th>
-                  <th className="h-9 px-2 text-right font-medium whitespace-nowrap">夏普</th>
+                  <th className="h-9 px-2 text-right font-medium whitespace-nowrap">总夏普</th>
                   <th className="h-9 px-2.5 text-right font-medium whitespace-nowrap">最大回撤</th>
                 </tr>
               </thead>
@@ -680,7 +691,7 @@ export function StrategyCombinerCard({
                   <th className="h-9 px-2.5 text-left font-medium whitespace-nowrap">策略</th>
                   <th className="h-9 px-2 text-right font-medium whitespace-nowrap">年化 CAGR</th>
                   <th className="h-9 px-2 text-right font-medium whitespace-nowrap">超额收益</th>
-                  <th className="h-9 px-2 text-right font-medium whitespace-nowrap">夏普</th>
+                  <th className="h-9 px-2 text-right font-medium whitespace-nowrap">总夏普</th>
                   <th className="h-9 px-2.5 text-right font-medium whitespace-nowrap">最大回撤</th>
                 </tr>
               </thead>

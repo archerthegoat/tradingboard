@@ -152,18 +152,42 @@ const RATIO_TUG_EXPLAINER = [
   '点击卡片标题可直接打开对应标的的全局速览抽屉，查看技术面与 5Y 估值位置。',
 ] as const
 
+const RATIO_PROXY_TICKERS: Record<string, string> = {
+  RUT: 'IWM',
+  NDX: 'QQQ',
+  SPX: 'SPY',
+}
+
 function parseRatioPoles(row: StructureRatio): { left: string; right: string; quickSym: string | null } {
   const parts = row.key.split('_').filter(Boolean)
   if (parts.length >= 2) {
     const num = parts[0]!.toUpperCase()
     const den = parts[1]!.toUpperCase()
+    const mappedSym = QUICK_RATIO_TICKERS.has(num) ? num : (RATIO_PROXY_TICKERS[num] ?? null)
     return {
       left: `${den} 占优`,
       right: `${num} 占优`,
-      quickSym: QUICK_RATIO_TICKERS.has(num) ? num : null,
+      quickSym: mappedSym,
     }
   }
   return { left: '低位 0%', right: '高位 100%', quickSym: null }
+}
+
+/** Cluster nearby beacon dates (within `cooldownDays`) so adjacent yellow `收窄` badges never stack/overlap. */
+function clusterBeaconDates(dates: readonly string[], cooldownDays = 14): string[] {
+  const sorted = [...dates].sort()
+  const kept: string[] = []
+  let lastMs = -Infinity
+  const cooldownMs = cooldownDays * 86_400_000
+  for (const d of sorted) {
+    const ms = Date.parse(`${d.slice(0, 10)}T00:00:00Z`)
+    if (!Number.isFinite(ms)) continue
+    if (ms - lastMs >= cooldownMs) {
+      kept.push(d)
+      lastMs = ms
+    }
+  }
+  return kept
 }
 
 /** Honest continuous breadth heatwave color (icy cyan <20% -> neutral slate 40-60% -> luminous emerald >=80%, NEVER red!). */
@@ -369,16 +393,22 @@ export function BreadthPage({ embedded = false }: { embedded?: boolean } = {}) {
     const thrustRaw = data.thrust_dates ?? []
     const washoutRaw = data.washout_dates ?? []
 
+    const narrowingInRange = narrowingRaw.filter((d) => rangedByDate.has(d))
+    const thrustInRange = thrustRaw.filter((d) => rangedByDate.has(d))
+    const washoutInRange = washoutRaw.filter((d) => rangedByDate.has(d))
+    const narrowingClustered = clusterBeaconDates(narrowingInRange, 14)
+    const thrustClustered = clusterBeaconDates(thrustInRange, 14)
+    const washoutClustered = clusterBeaconDates(washoutInRange, 14)
+
     const beacons: BeaconMarker[] = []
     const vLines: VerticalMarkerLine[] = []
-    let narrowingCount = 0
-    let thrustCount = 0
-    let washoutCount = 0
+    const narrowingCount = narrowingClustered.length
+    const thrustCount = thrustClustered.length
+    const washoutCount = washoutClustered.length
 
-    for (const d of narrowingRaw) {
+    for (const d of narrowingClustered) {
       const pt = rangedByDate.get(d)
       if (!pt) continue
-      narrowingCount += 1
       const leadVal = hasSpx ? pt.spx_close : pt.rsp_spy_ratio
       if (isNum(leadVal)) {
         beacons.push({
@@ -400,10 +430,9 @@ export function BreadthPage({ embedded = false }: { embedded?: boolean } = {}) {
       })
     }
 
-    for (const d of thrustRaw) {
+    for (const d of thrustClustered) {
       const pt = rangedByDate.get(d)
       if (!pt) continue
-      thrustCount += 1
       const leadVal = hasSpx ? pt.spx_close : pt.rsp_spy_ratio
       if (isNum(leadVal)) {
         beacons.push({
@@ -425,10 +454,9 @@ export function BreadthPage({ embedded = false }: { embedded?: boolean } = {}) {
       })
     }
 
-    for (const d of washoutRaw) {
+    for (const d of washoutClustered) {
       const pt = rangedByDate.get(d)
       if (!pt) continue
-      washoutCount += 1
       const leadVal = hasSpx ? pt.spx_close : pt.rsp_spy_ratio
       if (isNum(leadVal)) {
         beacons.push({

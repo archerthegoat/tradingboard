@@ -1,6 +1,6 @@
 import { useQuery } from '@tanstack/react-query'
 import { ArrowRight, ChevronDown, ChevronRight, Clock, Lock, ShieldAlert, ShieldCheck, X } from 'lucide-react'
-import { lazy, Suspense, useCallback, useEffect, useMemo, useState } from 'react'
+import { lazy, Suspense, useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { useSearchParams } from 'react-router'
 import {
   type CatalogItem,
@@ -91,6 +91,14 @@ export function QuantPage() {
   const [ledgerOpenLocal, setLedgerOpenLocal] = useState(false)
   const [ledgerScopeLocal, setLedgerScopeLocal] = useState<LedgerScope | null>(null)
   const [backlogCoOccOpen, setBacklogCoOccOpen] = useState(false)
+  const lastNonLedgerTabRef = useRef<QuantTab>(
+    rawTab === 'events' ? 'events' : rawTab === 'ledger' && urlScope === 'events' ? 'events' : 'strategies',
+  )
+  useEffect(() => {
+    if (rawTab === 'events' || rawTab === 'strategies') {
+      lastNonLedgerTabRef.current = rawTab
+    }
+  }, [rawTab])
 
   useReportAiContext({ page: 'quant', subTab: activeTab })
 
@@ -107,12 +115,15 @@ export function QuantPage() {
     setLedgerScopeLocal(null)
     if (urlWantsLedger) {
       const next = new URLSearchParams(searchParams)
-      next.set('tab', 'strategies')
+      if (rawTab === 'ledger') {
+        const restoreTab: QuantTab = urlScope === 'events' ? 'events' : lastNonLedgerTabRef.current
+        next.set('tab', restoreTab)
+      }
       next.delete('drawer')
       next.delete('scope')
       setSearchParams(next, { replace: true })
     }
-  }, [searchParams, setSearchParams, urlWantsLedger])
+  }, [rawTab, searchParams, setSearchParams, urlScope, urlWantsLedger])
 
   const hotkeysCtx = useHotkeysContext()
   useEscHandler(ESC_PRIORITY.INSPECTOR, ledgerOpen, closeLedgerDrawer)
@@ -161,10 +172,15 @@ export function QuantPage() {
     stTrialsQ.data?.chain_valid === false ||
     evTrialsQ.data?.chain_valid === false
 
-  const loadedTrialsCount =
-    (evTrialsQ.isSuccess ? evTrialsQ.data.trials.length : 0) +
-    (stTrialsQ.isSuccess ? stTrialsQ.data.trials.length : 0)
-  const hasLoadedAnyTrials = evTrialsQ.isSuccess || stTrialsQ.isSuccess
+  const activeTabTrialsCount =
+    activeTab === 'events'
+      ? evTrialsQ.isSuccess
+        ? evTrialsQ.data.trials.length
+        : null
+      : stTrialsQ.isSuccess
+        ? stTrialsQ.data.trials.length
+        : null
+  const activeTabTrialsScopeLabel = activeTab === 'events' ? '事件' : '策略'
 
   // Top tab bar strictly has ONLY 2 workbenches: `策略流水线` (NEW DEFAULT!) & `风险预警验证`
   const tabOptions: readonly SegmentedOption<QuantTab>[] = [
@@ -221,23 +237,10 @@ export function QuantPage() {
   const seriesCount = catalog.filter((c) => c.kind === 'series').length
   const stateCount = catalog.filter((c) => c.kind === 'state').length
 
-  if (activeTab === 'events' && evQ.isPending) return <PageSkeleton />
-  if (activeTab === 'events' && evQ.isError) {
-    return (
-      <main className="min-h-0 flex-1 overflow-y-auto tb-warroom-bg text-primary">
-        <div className="mx-auto max-w-[1440px] p-4 sm:p-5">
-          <div role="alert" className="rounded-xl border border-rose-500/35 bg-rose-500/10 p-4 text-xs text-neg">
-            量化验证数据加载失败：{evQ.error.message}
-          </div>
-        </div>
-      </main>
-    )
-  }
-
   return (
     <main className="min-h-0 flex-1 overflow-y-auto tb-warroom-bg text-primary">
       <div className="mx-auto max-w-[1440px] space-y-5 p-4 sm:p-5">
-        {/* War-Room Glass Header Bar: 2 Top Tabs + Compact Anti-Overfit Chain Audit Pill */}
+        {/* War-Room Glass Header Bar: ALWAYS rendered (incl. during Events loading/error) */}
         <section
           aria-label="量化验证概览"
           className="tb-plate flex flex-wrap items-center justify-between gap-3 px-4 py-2.5 text-xs"
@@ -254,7 +257,7 @@ export function QuantPage() {
             )}
             <button
               type="button"
-              onClick={() => openLedgerDrawer(activeTab === 'events' ? 'events' : 'all')}
+              onClick={() => openLedgerDrawer(activeTab === 'events' ? 'events' : 'strategies')}
               aria-expanded={ledgerOpen}
               aria-label="打开不可篡改账本审计抽屉"
               title="查看 SHA-256 防过拟合审计链与 FDR 家族账本"
@@ -276,9 +279,9 @@ export function QuantPage() {
                   <span>防过拟合链 ✓</span>
                 </>
               )}
-              {hasLoadedAnyTrials && loadedTrialsCount > 0 && (
-                <span className="rounded bg-canvas/70 px-1.5 py-0 font-mono text-xs text-secondary">
-                  {loadedTrialsCount}
+              {activeTabTrialsCount != null && activeTabTrialsCount > 0 && (
+                <span data-testid="ledger-header-count" className="rounded bg-canvas/70 px-1.5 py-0 font-mono text-xs text-secondary">
+                  {activeTabTrialsScopeLabel} {activeTabTrialsCount}
                 </span>
               )}
             </button>
@@ -302,6 +305,13 @@ export function QuantPage() {
         )}
 
         {activeTab === 'events' && (
+          evQ.isPending ? (
+            <PageSkeleton />
+          ) : evQ.isError ? (
+            <div role="alert" className="rounded-xl border border-rose-500/35 bg-rose-500/10 p-4 text-xs text-neg">
+              量化验证数据加载失败：{evQ.error.message}
+            </div>
+          ) : (
           <>
             <EventsVerificationView
               events={events}
@@ -358,6 +368,7 @@ export function QuantPage() {
               )}
             </section>
           </>
+          )
         )}
       </div>
 

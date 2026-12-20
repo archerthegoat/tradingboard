@@ -1,6 +1,6 @@
 import { useQuery, useQueryClient } from '@tanstack/react-query'
 import { ChevronDown, ChevronRight, ExternalLink, Newspaper } from 'lucide-react'
-import { Fragment, lazy, Suspense, useMemo, useState } from 'react'
+import { Fragment, lazy, Suspense, useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { Link, useLocation, useNavigate, useSearchParams } from 'react-router'
 import {
   type BreadthScreen,
@@ -110,9 +110,52 @@ export function MarketPage() {
   const rawSub = searchParams.get('sub')
   const activeTab = parseTab(rawTab)
 
+  const mainRef = useRef<HTMLElement>(null)
+  const prevTabRef = useRef<MarketTab>(activeTab)
   const [scrubbedPoint, setScrubbedPoint] = useState<NarrativeTimelinePointModel | null>(null)
   const [hoveredQuadrant, setHoveredQuadrant] = useState<FourPillarKey | null>(null)
   const [hoveredAxisKey, setHoveredAxisKey] = useState<OctantAxisKey | null>(null)
+  const [anchorRequest, setAnchorRequest] = useState<{ id: 'rates' | 'plumbing'; nonce: number } | null>(null)
+  const wantPcaOpen = rawSub === 'pca' || location.hash === '#cross-asset'
+  const pcaTriggerKey = `${location.key}:${rawSub ?? ''}:${location.hash}`
+  const [pcaOverride, setPcaOverride] = useState<{ key: string; open: boolean } | null>(null)
+  const pcaOpen = pcaOverride?.key === pcaTriggerKey ? pcaOverride.open : wantPcaOpen
+
+  const triggerAnchor = useCallback((id: 'rates' | 'plumbing') => {
+    setAnchorRequest((prev) => ({ id, nonce: (prev?.nonce ?? 0) + 1 }))
+  }, [])
+
+  useEffect(() => {
+    if (prevTabRef.current !== activeTab) {
+      prevTabRef.current = activeTab
+      if (mainRef.current) {
+        mainRef.current.scrollTop = 0
+      }
+    }
+  }, [activeTab])
+
+  useEffect(() => {
+    if (activeTab === 'volatility' && wantPcaOpen) {
+      document.getElementById('cross-asset')?.scrollIntoView?.({ behavior: 'smooth', block: 'start' })
+    }
+  }, [activeTab, wantPcaOpen, pcaTriggerKey])
+
+  const handleSelectCompassAxis = useCallback(
+    (_axisKey: OctantAxisKey, quadrant: FourPillarKey) => {
+      if (quadrant === 'trend_breadth') {
+        navigate('/market?tab=sectors')
+      } else if (quadrant === 'vol_tail') {
+        navigate('/market?tab=volatility')
+      } else if (quadrant === 'credit_funding') {
+        navigate('/market?tab=macro#plumbing')
+        triggerAnchor('plumbing')
+      } else {
+        navigate('/market?tab=macro#rates')
+        triggerAnchor('rates')
+      }
+    },
+    [navigate, triggerAnchor],
+  )
 
   useReportAiContext({
     page: 'market',
@@ -186,12 +229,18 @@ export function MarketPage() {
       : sanitizeRegimeLabel(data?.four_pillars?.regime_label) ?? '四柱正交宏观遥测与八维压力分布'
 
   const heroStressed = !scrubbedPoint && activeCompositeBand === 'high'
-  const wantPcaOpen = rawSub === 'pca' || location.hash === '#cross-asset'
 
   return (
-    <main className="tb-warroom-bg min-h-0 flex-1 overflow-y-auto">
+    <main ref={mainRef} className="tb-warroom-bg min-h-0 flex-1 overflow-y-auto">
       <div className="mx-auto flex max-w-[1440px] flex-col gap-5 px-6 py-5">
-        {data?.summary?.conclusion && <RegimeHeadlineStrip data={data} breadth={breadth.data} prompts={prompts} />}
+        {data?.summary?.conclusion && (
+          <RegimeHeadlineStrip
+            data={data}
+            breadth={breadth.data}
+            prompts={prompts}
+            onPlumbingClick={() => triggerAnchor('plumbing')}
+          />
+        )}
 
         <div className="sticky top-0 z-20 -mx-6 flex flex-wrap items-center justify-between gap-2 border-y border-white/10 bg-[#0B1019]/85 px-6 py-2 backdrop-blur-md">
           <div role="tablist" aria-label="市场工作台视角" className="inline-flex flex-wrap items-center gap-0.5 rounded-full border border-white/12 bg-white/[0.04] p-0.5">
@@ -267,6 +316,7 @@ export function MarketPage() {
                     hoveredAxisKey={hoveredAxisKey}
                     onHoverQuadrant={setHoveredQuadrant}
                     onHoverAxis={setHoveredAxisKey}
+                    onSelectAxis={handleSelectCompassAxis}
                   />
                 </div>
                 <div className="xl:col-span-7">
@@ -278,6 +328,7 @@ export function MarketPage() {
                     scrubbedPoint={scrubbedPoint}
                     activeQuadrant={hoveredQuadrant}
                     onHoverQuadrant={setHoveredQuadrant}
+                    onAnchorClick={triggerAnchor}
                     fallback={{
                       channels: data.summary.channels,
                       trendBenchmarks: data.trend_benchmarks ?? [],
@@ -303,7 +354,7 @@ export function MarketPage() {
             )}
 
             {/* Fed Pivots & Carry + Multi-Year Macro LWC Charts + Plumbing Flow */}
-            <MacroChartsTab marketDataOverride={data ?? null} />
+            <MacroChartsTab marketDataOverride={data ?? null} anchorRequest={anchorRequest} />
 
             {data && prompts.length > 0 && <MacroEventPrompts prompts={prompts} />}
 
@@ -322,17 +373,6 @@ export function MarketPage() {
 
         {activeTab === 'sectors' && (
           <div className="flex flex-col gap-5">
-            {breadth.data && (
-              <div className="flex flex-wrap items-center justify-between gap-2 rounded-lg border border-border bg-surface px-4 py-2 text-xs text-secondary tabular-nums">
-                <div className="flex flex-wrap items-center gap-2">
-                  <StatusBadge tone={breadth.data.internal.coverage.gate_passed ? 'pos' : 'neg'}>
-                    SP500 {breadth.data.internal.coverage.gate_passed ? '门禁通过' : '门禁阻断'} {breadth.data.internal.coverage.aligned}/{breadth.data.internal.coverage.total}
-                  </StatusBadge>
-                  <span>12W RRG 板块轮动 · 1D/5D 资金流 · 3 态广度同屏归因</span>
-                </div>
-                <span className="text-muted">静态成分·存在幸存者偏差</span>
-              </div>
-            )}
             <Suspense fallback={<PageSkeleton variant="sectors" />}><SectorsPage embedded /></Suspense>
             <Suspense fallback={<PageSkeleton />}><BreadthPage embedded /></Suspense>
           </div>
@@ -342,17 +382,38 @@ export function MarketPage() {
           <div className="flex flex-col gap-5">
             <CrossAssetScoreboard />
             <Suspense fallback={<PageSkeleton />}><VolatilityPage embedded /></Suspense>
-            <Disclosure
-              ariaLabel="跨资产相关性与 PCA 主成分"
-              label="跨资产相关性矩阵与 PCA 宏观主成分"
-              summary="默认折叠以保持主视图聚焦 · 展开查看 63D 相关性矩阵、SPY/TLT 股债对冲与 PC1 解释方差"
-              badge={<StatusBadge tone="neutral">PCA</StatusBadge>}
-              defaultOpen={wantPcaOpen}
+            <section
+              id="cross-asset"
+              aria-label="跨资产相关性与 PCA 主成分"
+              className="tb-plate scroll-mt-16 overflow-hidden"
             >
-              <div className="p-4">
-                <Suspense fallback={<PageSkeleton />}><CrossAssetPcaPanel /></Suspense>
-              </div>
-            </Disclosure>
+              <button
+                type="button"
+                aria-expanded={pcaOpen}
+                onClick={() => setPcaOverride({ key: pcaTriggerKey, open: !pcaOpen })}
+                className="flex w-full items-center justify-between gap-3 px-4 py-2.5 text-left text-table transition-colors hover:bg-white/[0.04]"
+              >
+                <div className="flex min-w-0 flex-1 items-center gap-2">
+                  {pcaOpen ? (
+                    <ChevronDown className="h-4 w-4 shrink-0 text-secondary" aria-hidden="true" />
+                  ) : (
+                    <ChevronRight className="h-4 w-4 shrink-0 text-secondary" aria-hidden="true" />
+                  )}
+                  <span className="shrink-0 font-medium text-primary">跨资产相关性矩阵与 PCA 宏观主成分</span>
+                  <span className="min-w-0 truncate text-xs text-secondary tabular-nums">
+                    默认折叠以保持主视图聚焦 · 展开查看 63D 相关性矩阵、SPY/TLT 股债对冲与 PC1 解释方差
+                  </span>
+                </div>
+                <span className="shrink-0">
+                  <StatusBadge tone="neutral">PCA</StatusBadge>
+                </span>
+              </button>
+              {pcaOpen && (
+                <div className="border-t border-border p-4">
+                  <Suspense fallback={<PageSkeleton />}><CrossAssetPcaPanel /></Suspense>
+                </div>
+              )}
+            </section>
           </div>
         )}
       </div>
@@ -425,10 +486,12 @@ function RegimeHeadlineStrip({
   data,
   breadth,
   prompts,
+  onPlumbingClick,
 }: {
   data: MarketScreenWithPillars
   breadth: BreadthScreen | undefined
   prompts: EventPrompt[]
+  onPlumbingClick?: () => void
 }) {
   const { conclusion, changes, previous_conclusion: prevConc, previous_date: prevDate, episode_stats_21: ep21, episode_stats_63: ep63 } = data.summary
   const cleanName = sanitizeRegimeLabel(conclusion.name) ?? conclusion.name
@@ -509,17 +572,21 @@ function RegimeHeadlineStrip({
             <span
               data-testid="postclose-confirmation-strip"
               title={post.summary_zh}
-              className="inline-flex flex-wrap items-center gap-1.5 font-mono text-xs text-secondary"
+              className="inline-flex flex-wrap items-center gap-x-2 gap-y-1 font-mono text-xs text-secondary"
             >
               <span className="text-white/20">·</span>
-              <span>
+              <span className="whitespace-nowrap">
                 盘后四柱 {post.verdict_label_zh}{' '}
                 <strong className="text-primary">
                   {post.passed_count}/{post.available_count}
                 </strong>
               </span>
               {(post.columns ?? []).map((c) => (
-                <span key={c.key} className={cn('text-xs', c.passed ? 'text-pos' : 'text-muted')}>
+                <span
+                  key={c.key}
+                  title={`${c.label_zh}：${c.note_zh}`}
+                  className={cn('whitespace-nowrap text-xs', c.passed ? 'text-pos' : 'text-muted')}
+                >
                   {c.label_zh}
                 </span>
               ))}
@@ -527,10 +594,11 @@ function RegimeHeadlineStrip({
           )}
         </div>
 
-        <div className="flex flex-wrap items-center gap-2.5 text-xs tabular-nums">
+        <div className="flex shrink-0 flex-wrap items-center gap-2.5 text-xs tabular-nums">
           {fundingMeta && plumbing && (
             <Link
               to="/market?tab=macro#plumbing"
+              onClick={() => onPlumbingClick?.()}
               title={`SOFR−IORB 5d ${plumbing.sofr_iorb_5d_median_bp != null ? `${plumbing.sofr_iorb_5d_median_bp.toFixed(1)}bp` : '—'} · 准备金 ${plumbing.reserves_tn != null ? `$${plumbing.reserves_tn.toFixed(2)}T` : '—'}`}
               className="inline-flex items-center gap-1.5 text-secondary transition-colors hover:text-primary"
             >

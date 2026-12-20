@@ -1,4 +1,4 @@
-import { useQuery } from '@tanstack/react-query'
+import { keepPreviousData, useQuery } from '@tanstack/react-query'
 import { Check, Copy, Dices, Loader2, Play, Radio, ShieldAlert, X } from 'lucide-react'
 import { useId, useMemo, useState } from 'react'
 import { api } from '@/api/client'
@@ -569,26 +569,41 @@ export function MonteCarloPanel({
   const [previewHorizon, setPreviewHorizon] = useState<LivePreviewHorizon>('756')
   const [previewMethod, setPreviewMethod] = useState<LivePreviewMethod>('block_bootstrap')
   const [previewVolScale, setPreviewVolScale] = useState<LivePreviewVolScale>('1.0')
-  const [previewSeed, setPreviewSeed] = useState(42)
+  const [submittedParams, setSubmittedParams] = useState<{
+    horizon: LivePreviewHorizon
+    method: LivePreviewMethod
+    volScale: LivePreviewVolScale
+    seed: number
+  } | null>(null)
+  const [paramsTouchedBeforeRun, setParamsTouchedBeforeRun] = useState(false)
 
   const query = useQuery({ ...simulationsQuery(strategyId, 20), enabled: strategyId > 0 })
   const items = query.data?.items ?? EMPTY_RUNS
 
   const previewQuery = useQuery({
-    queryKey: ['mc-live-preview', strategyId, previewMethod, previewHorizon, previewVolScale, previewSeed],
+    queryKey: [
+      'mc-live-preview',
+      strategyId,
+      submittedParams?.method ?? previewMethod,
+      submittedParams?.horizon ?? previewHorizon,
+      submittedParams?.volScale ?? previewVolScale,
+      submittedParams?.seed ?? 42,
+    ],
     staleTime: 60_000,
     retry: false,
-    enabled: previewActive && strategyId > 0,
+    placeholderData: keepPreviousData,
+    enabled: previewActive && submittedParams != null && strategyId > 0,
     queryFn: async ({ signal }): Promise<MonteCarloPreviewResponse> => {
+      const p = submittedParams ?? { horizon: previewHorizon, method: previewMethod, volScale: previewVolScale, seed: 42 }
       const res = await api.GET('/api/math/monte-carlo/preview', {
         params: {
           query: {
             strategy_id: strategyId,
-            method: previewMethod,
-            horizon_sessions: Number(previewHorizon),
+            method: p.method,
+            horizon_sessions: Number(p.horizon),
             n_paths: 1000,
-            vol_scale: Number(previewVolScale),
-            seed: previewSeed,
+            vol_scale: Number(p.volScale),
+            seed: p.seed,
           },
         },
         signal,
@@ -626,98 +641,142 @@ export function MonteCarloPanel({
 
   const livePreviewData = previewActive ? (previewQuery.data ?? null) : null
   const isShowingLivePreview = livePreviewData != null
+  const paramsDiverged = previewActive
+    ? submittedParams != null &&
+      (submittedParams.horizon !== previewHorizon ||
+        submittedParams.method !== previewMethod ||
+        submittedParams.volScale !== previewVolScale)
+    : paramsTouchedBeforeRun
 
   const triggerLivePreview = () => {
     setSelectedPathIdx(null)
     setSyncedHoverStep(null)
-    if (previewActive) {
-      setPreviewSeed((s) => s + 1)
-    } else {
-      setPreviewActive(true)
-    }
+    setParamsTouchedBeforeRun(false)
+    setSubmittedParams((prev) => {
+      const sameSpec =
+        previewActive &&
+        prev != null &&
+        prev.horizon === previewHorizon &&
+        prev.method === previewMethod &&
+        prev.volScale === previewVolScale
+      return {
+        horizon: previewHorizon,
+        method: previewMethod,
+        volScale: previewVolScale,
+        seed: sameSpec ? prev.seed + 1 : 42,
+      }
+    })
+    setPreviewActive(true)
   }
 
   const handleSaveSnapshotPrompt = () => {
-    const methodName = METHOD_OPTIONS.find((m) => m.value === previewMethod)?.label ?? previewMethod
+    if (!previewActive) return
+    const p = submittedParams ?? { horizon: previewHorizon, method: previewMethod, volScale: previewVolScale, seed: 42 }
+    const methodName = METHOD_OPTIONS.find((m) => m.value === p.method)?.label ?? p.method
     openCopilot({
-      prompt: `请调用 propose_save_monte_carlo 为策略 ${strategyKey ?? `#${strategyId}`} (strategy_id=${strategyId}) 保存本次蒙特卡洛压测快照：method="${previewMethod}" (${methodName}), horizon_sessions=${previewHorizon}, n_paths=1000, vol_scale=${previewVolScale}, seed=${previewSeed}。请先展示 Ring-1 确认卡待我一键确认。`,
+      prompt: `请调用 propose_save_monte_carlo 为策略 ${strategyKey ?? `#${strategyId}`} (strategy_id=${strategyId}) 保存本次蒙特卡洛压测快照：method="${p.method}" (${methodName}), horizon_sessions=${p.horizon}, n_paths=1000, vol_scale=${p.volScale}, seed=${p.seed}。请先展示 Ring-1 确认卡待我一键确认。`,
     })
   }
 
   const previewControlBar = (
-    <div
-      role="region"
-      aria-label="实时交互式蒙特卡洛试跑栏"
-      data-testid="mc-live-preview-bar"
-      className="tb-plate-hairline flex flex-wrap items-center justify-between gap-2.5 p-3 text-xs"
-    >
-      <div className="flex flex-wrap items-center gap-2">
-        <Segmented
-          ariaLabel="试跑预测窗口"
-          size="xs"
-          value={previewHorizon}
-          options={HORIZON_OPTIONS}
-          onChange={(next) => {
-            setPreviewHorizon(next)
-            setSelectedPathIdx(null)
-          }}
-        />
-        <Segmented
-          ariaLabel="试跑压测引擎"
-          size="xs"
-          value={previewMethod}
-          options={METHOD_OPTIONS}
-          onChange={(next) => {
-            setPreviewMethod(next)
-            setSelectedPathIdx(null)
-          }}
-        />
-        <Segmented
-          ariaLabel="波动放大倍数"
-          size="xs"
-          value={previewVolScale}
-          options={VOL_SCALE_OPTIONS}
-          onChange={(next) => {
-            setPreviewVolScale(next)
-            setSelectedPathIdx(null)
-          }}
-        />
-      </div>
-
-      <div className="flex flex-wrap items-center gap-2">
-        <button
-          type="button"
-          onClick={triggerLivePreview}
-          disabled={previewQuery.isFetching}
-          className="inline-flex h-7 items-center gap-1.5 rounded-md border border-sky-400/55 bg-sky-500/18 px-3 text-xs font-semibold text-info transition-colors hover:bg-sky-500/26 disabled:opacity-60"
-        >
-          {previewQuery.isFetching ? (
-            <Loader2 className="h-3.5 w-3.5 animate-spin" aria-hidden="true" />
-          ) : (
-            <Play className="h-3.5 w-3.5 fill-current" aria-hidden="true" />
-          )}
-          <span>实时跑一次模拟</span>
-        </button>
-        <button
-          type="button"
-          onClick={handleSaveSnapshotPrompt}
-          className="inline-flex h-7 items-center gap-1.5 rounded-md border border-accent-violet/40 bg-accent-violet/12 px-3 text-xs font-medium text-primary transition-colors hover:border-accent-violet/70 hover:bg-accent-violet/20"
-        >
-          <span>保存此压测快照</span>
-        </button>
-        {previewActive && activeRun && (
-          <button
-            type="button"
-            onClick={() => {
-              setPreviewActive(false)
+    <div className="flex flex-col gap-2">
+      <div
+        role="region"
+        aria-label="实时交互式蒙特卡洛试跑栏"
+        data-testid="mc-live-preview-bar"
+        className="tb-plate-hairline flex flex-wrap items-center justify-between gap-2.5 p-3 text-xs"
+      >
+        <div className="flex flex-wrap items-center gap-2">
+          <Segmented
+            ariaLabel="试跑预测窗口"
+            size="xs"
+            value={previewHorizon}
+            options={HORIZON_OPTIONS}
+            onChange={(next) => {
+              setPreviewHorizon(next)
+              if (!previewActive) setParamsTouchedBeforeRun(true)
               setSelectedPathIdx(null)
             }}
-            className="inline-flex h-7 items-center gap-1 rounded-md border border-border-strong bg-canvas px-2.5 text-xs text-secondary hover:bg-hover hover:text-primary"
+          />
+          <Segmented
+            ariaLabel="试跑压测引擎"
+            size="xs"
+            value={previewMethod}
+            options={METHOD_OPTIONS}
+            onChange={(next) => {
+              setPreviewMethod(next)
+              if (!previewActive) setParamsTouchedBeforeRun(true)
+              setSelectedPathIdx(null)
+            }}
+          />
+          <Segmented
+            ariaLabel="波动放大倍数"
+            size="xs"
+            value={previewVolScale}
+            options={VOL_SCALE_OPTIONS}
+            onChange={(next) => {
+              setPreviewVolScale(next)
+              if (!previewActive) setParamsTouchedBeforeRun(true)
+              setSelectedPathIdx(null)
+            }}
+          />
+        </div>
+
+        <div className="flex flex-wrap items-center gap-2">
+          <button
+            type="button"
+            onClick={triggerLivePreview}
+            disabled={previewQuery.isFetching}
+            className="inline-flex h-7 items-center gap-1.5 rounded-md border border-sky-400/55 bg-sky-500/18 px-3 text-xs font-semibold text-info transition-colors hover:bg-sky-500/26 disabled:opacity-60"
           >
-            <span>返回已保存快照</span>
+            {previewQuery.isFetching ? (
+              <Loader2 className="h-3.5 w-3.5 animate-spin" aria-hidden="true" />
+            ) : (
+              <Play className="h-3.5 w-3.5 fill-current" aria-hidden="true" />
+            )}
+            <span>实时跑一次模拟</span>
           </button>
-        )}
+          <button
+            type="button"
+            onClick={handleSaveSnapshotPrompt}
+            disabled={!previewActive}
+            title={!previewActive ? '请先点击「实时跑一次模拟」生成可保存的压测结果' : '保存本次实时试跑压测快照'}
+            className="inline-flex h-7 items-center gap-1.5 rounded-md border border-accent-violet/40 bg-accent-violet/12 px-3 text-xs font-medium text-primary transition-colors hover:border-accent-violet/70 hover:bg-accent-violet/20 disabled:cursor-not-allowed disabled:opacity-45"
+          >
+            <span>保存此压测快照</span>
+          </button>
+          {previewActive && activeRun && (
+            <button
+              type="button"
+              onClick={() => {
+                setPreviewActive(false)
+                setParamsTouchedBeforeRun(false)
+                setSelectedPathIdx(null)
+              }}
+              className="inline-flex h-7 items-center gap-1 rounded-md border border-border-strong bg-canvas px-2.5 text-xs text-secondary hover:bg-hover hover:text-primary"
+            >
+              <span>返回已保存快照</span>
+            </button>
+          )}
+        </div>
       </div>
+      {paramsDiverged && (
+        <div
+          role="status"
+          data-testid="mc-params-diverged-banner"
+          className="flex flex-wrap items-center justify-between gap-2 rounded-lg border border-amber-400/35 bg-amber-500/10 px-3 py-1.5 text-xs text-warn"
+        >
+          <span>参数已变更 · 点击实时跑一次更新图表</span>
+          <button
+            type="button"
+            onClick={triggerLivePreview}
+            disabled={previewQuery.isFetching}
+            className="font-semibold text-info hover:underline disabled:opacity-50"
+          >
+            立即试跑 →
+          </button>
+        </div>
+      )}
     </div>
   )
 

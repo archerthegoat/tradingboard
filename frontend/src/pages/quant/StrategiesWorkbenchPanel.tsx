@@ -90,7 +90,7 @@ const STRESS_EXPLAINER = [
 
 function parseDetailTab(raw: string | null): StrategyDetailTab {
   if (raw === 'friction_regime' || raw === 'reality_gap' || raw === 'crisis') return 'friction_regime'
-  if (raw === 'mc_signal' || raw === 'monte_carlo' || raw === 'signal') return 'mc_signal'
+  if (raw === 'mc_signal' || raw === 'monte_carlo') return 'mc_signal'
   return 'tearsheet'
 }
 
@@ -234,6 +234,14 @@ export function StrategiesWorkbenchPanel({
     setSearchParams(next)
   }
 
+  /** Switch sub-tabs while preserving pinned `?strategy=<id>` or `?skey=...&sv=...` historical version! */
+  const switchDetailTab = (tab: StrategyDetailTab) => {
+    const next = new URLSearchParams(searchParams)
+    next.set(urlTabParam.key, urlTabParam.value)
+    next.set('stab', tab)
+    setSearchParams(next)
+  }
+
   const openStrategyLedger = () => {
     if (onOpenLedgerDrawer) {
       onOpenLedgerDrawer('strategies')
@@ -288,8 +296,30 @@ export function StrategiesWorkbenchPanel({
   const cagrBPct = report?.reality_gap_dev?.compounded.cagr_b != null ? report.reality_gap_dev.compounded.cagr_b * 100 : null
   const benchBCagrPct = report?.dev_benchmark?.cagr_b_stage_b_pct ?? null
   const activeCagrPp = cagrBPct != null && benchBCagrPct != null ? cagrBPct - benchBCagrPct : null
-  const sharpeB = report?.dev_hac_stage_b?.sr_ann ?? null
-  const mddBPct = report?.mdd_strat_dev_stage_b_frac != null ? Math.abs(report.mdd_strat_dev_stage_b_frac) * 100 : null
+  const totalSharpeB = selectedStrategy?.total_sharpe_b ?? report?.total_sharpe_stage_b ?? null
+  const excessIrB = selectedStrategy?.excess_ir_b ?? report?.excess_ir_stage_b ?? report?.dev_hac_stage_b?.sr_ann ?? null
+  const sharpeB = totalSharpeB ?? excessIrB
+  const tearsheetMinDdPct = (() => {
+    const arr = tearsheet?.series?.underwater_dd_b
+    if (!arr || arr.length === 0) return null
+    let maxMag = 0
+    let found = false
+    for (const v of arr) {
+      if (typeof v === 'number' && Number.isFinite(v)) {
+        found = true
+        const mag = Math.abs(v)
+        if (mag > maxMag) maxMag = mag
+      }
+    }
+    if (!found) return null
+    return maxMag <= 1.0001 ? maxMag * 100 : maxMag
+  })()
+  const mddBPct =
+    selectedStrategy?.max_dd_pct != null && Number.isFinite(selectedStrategy.max_dd_pct)
+      ? Math.abs(selectedStrategy.max_dd_pct)
+      : report?.mdd_strat_dev_stage_b_frac != null
+        ? Math.abs(report.mdd_strat_dev_stage_b_frac) * 100
+        : tearsheetMinDdPct
   const benchBMddPct = report?.dev_benchmark?.mdd_b_stage_b_frac != null ? Math.abs(report.dev_benchmark.mdd_b_stage_b_frac) * 100 : null
 
   const mechanismSummary = (() => {
@@ -375,7 +405,7 @@ export function StrategiesWorkbenchPanel({
         </div>
       )}
 
-      {/* Optional On-Demand Full 8-Column Leaderboard Drawer */}
+      {/* Mount ONLY ONE StrategyDirectory at a time (mode toggle: table vs rail) to prevent duplicate `/` & `j`/`k` hotkey listeners! */}
       {fullTableOpen && (
         <div className="flex flex-col gap-2">
           <div className="flex items-center justify-end">
@@ -404,14 +434,14 @@ export function StrategiesWorkbenchPanel({
         </div>
       )}
 
-      {/* Main Grid: Collapsible Sticky 276px Left Rail + 3-Layer Progressive Disclosure Workspace */}
+      {/* Main Grid: Collapsible Sticky 276px Left Rail (unmounted while fullTableOpen) + 3-Layer Progressive Disclosure Workspace */}
       <div
         className={cn(
           'grid grid-cols-1 gap-5',
-          !railCollapsed && 'xl:grid-cols-[276px_minmax(0,1fr)]',
+          !railCollapsed && !fullTableOpen && 'xl:grid-cols-[276px_minmax(0,1fr)]',
         )}
       >
-        {!railCollapsed && (
+        {!railCollapsed && !fullTableOpen && (
           <StrategyDirectory
             variant="rail"
             groups={groups}
@@ -422,7 +452,7 @@ export function StrategiesWorkbenchPanel({
             overlayIds={validOverlayIds}
             onOverlayIdsChange={setOverlayIds}
             onCollapseRail={() => setRailCollapsed(true)}
-            onOpenFullTable={() => setFullTableOpen((v) => !v)}
+            onOpenFullTable={() => setFullTableOpen(true)}
           />
         )}
 
@@ -528,14 +558,6 @@ export function StrategiesWorkbenchPanel({
                       title={`${readStrategyName(selectedStrategy)} · 规格与门控详情`}
                       items={specAndGateDetails}
                     />
-                    <button
-                      type="button"
-                      onClick={openStrategyLedger}
-                      className="inline-flex h-7 items-center gap-1 rounded-md border border-border bg-surface/80 px-2.5 text-xs font-medium text-info transition-colors hover:border-border-strong hover:bg-hover"
-                    >
-                      <span>策略不可篡改账本 ({totalTrials})</span>
-                      <ArrowRight className="h-3.5 w-3.5" aria-hidden="true" />
-                    </button>
                   </div>
                 </div>
 
@@ -585,7 +607,9 @@ export function StrategiesWorkbenchPanel({
                         </span>
                       )}
                     </div>
-                    <span className="font-mono text-xs text-muted">年化 CAGR · 夏普 Sharpe {fmtFixed(sharpeB, 2, true)}</span>
+                    <span data-testid="strategy-sharpe-ir-line" className="font-mono text-xs text-muted">
+                      年化 CAGR · 总夏普 {fmtFixed(totalSharpeB, 2, true)} · 超额 IR {fmtFixed(excessIrB, 2, true)}
+                    </span>
                   </div>
 
                   <div className="tb-plate-hairline flex flex-col gap-0.5 px-3 py-2">
@@ -629,7 +653,7 @@ export function StrategiesWorkbenchPanel({
                     </div>
                     <span
                       className={cn(
-                        'truncate text-sm font-semibold',
+                        'line-clamp-2 break-words text-sm leading-snug font-semibold',
                         selectedStrategy.status === 'promoted'
                           ? 'text-pos'
                           : selectedStrategy.promote_eligible || canPromote
@@ -663,7 +687,7 @@ export function StrategiesWorkbenchPanel({
                   <button
                     type="button"
                     aria-pressed={activeTab === 'tearsheet'}
-                    onClick={() => selectTarget(selectedGroup.key, urlVer ?? undefined, 'tearsheet')}
+                    onClick={() => switchDetailTab('tearsheet')}
                     className={cn(
                       'inline-flex items-center gap-1.5 rounded-md px-3 py-1.5 text-table transition-colors',
                       activeTab === 'tearsheet'
@@ -678,7 +702,7 @@ export function StrategiesWorkbenchPanel({
                     type="button"
                     aria-pressed={activeTab === 'mc_signal'}
                     aria-label={mcRunCount > 0 ? `蒙特卡洛模拟 (${mcRunCount})` : '蒙特卡洛模拟'}
-                    onClick={() => selectTarget(selectedGroup.key, urlVer ?? undefined, 'mc_signal')}
+                    onClick={() => switchDetailTab('mc_signal')}
                     className={cn(
                       'inline-flex items-center gap-1.5 rounded-md px-3 py-1.5 text-table transition-colors',
                       activeTab === 'mc_signal'
@@ -701,7 +725,7 @@ export function StrategiesWorkbenchPanel({
                   <button
                     type="button"
                     aria-pressed={activeTab === 'friction_regime'}
-                    onClick={() => selectTarget(selectedGroup.key, urlVer ?? undefined, 'friction_regime')}
+                    onClick={() => switchDetailTab('friction_regime')}
                     className={cn(
                       'inline-flex items-center gap-1.5 rounded-md px-3 py-1.5 text-table transition-colors',
                       activeTab === 'friction_regime'
@@ -713,23 +737,17 @@ export function StrategiesWorkbenchPanel({
                     <span>压力与危机</span>
                   </button>
                 </div>
-
-                {activeTab !== 'mc_signal' && (
-                  <button
-                    type="button"
-                    onClick={() => selectTarget(selectedGroup.key, urlVer ?? undefined, 'mc_signal')}
-                    className="inline-flex items-center gap-1.5 rounded-lg border border-sky-500/35 bg-sky-500/10 px-3 py-1.5 text-xs font-medium text-info transition-colors hover:bg-sky-500/18"
-                  >
-                    <Dices className="h-3.5 w-3.5" aria-hidden="true" />
-                    <span>{mcRunCount > 0 ? `查看 ${mcRunCount} 组蒙特卡洛路径图` : '进入蒙特卡洛实时试跑'}</span>
-                    <ArrowRight className="h-3.5 w-3.5" aria-hidden="true" />
-                  </button>
-                )}
               </div>
 
-              {/* LAYER 2 (Default Open): 1 Hero Interactive Chart inside <TelemetryPlate> */}
+              {/* LAYER 2 (Default Open): Live Target Exposure Signal + 1 Hero Interactive Tearsheet inside <TelemetryPlate> */}
               {activeTab === 'tearsheet' && (
                 <div className="flex flex-col gap-4">
+                  <StrategySignalCard
+                    key={`sig-${selectedStrategy.id}`}
+                    strategyId={selectedStrategy.id}
+                    strategyKey={selectedStrategy.key}
+                    version={selectedStrategy.version}
+                  />
                   <TelemetryPlate
                     title="策略净值、回撤与仓位暴露"
                     subtitle={`${selectedStrategy.key} v${selectedStrategy.version}`}
@@ -742,7 +760,8 @@ export function StrategiesWorkbenchPanel({
                       title: `${readStrategyName(selectedStrategy)} 净值与回撤曲线`,
                       summaryMetrics: {
                         cagr_b_pct: cagrBPct,
-                        sharpe_b: sharpeB,
+                        total_sharpe_b: totalSharpeB,
+                        excess_ir_b: excessIrB,
                         mdd_b_pct: mddBPct,
                       },
                     }}
@@ -777,7 +796,7 @@ export function StrategiesWorkbenchPanel({
                         strategyId={selectedStrategy.id}
                         report={report}
                         maxTolerableDdPct={maxTolerableDdPct}
-                        onOpenStressTab={() => selectTarget(selectedGroup.key, urlVer ?? undefined, 'friction_regime')}
+                        onOpenStressTab={() => switchDetailTab('friction_regime')}
                       />
                       <StrategyGateFunnel strategy={selectedStrategy} report={report} familyFdr={familyFdr} />
                       <MonthlyReturnHeatmap rows={tearsheet?.calendar_returns} isPending={tearsheetQuery.isPending} />
@@ -795,7 +814,7 @@ export function StrategiesWorkbenchPanel({
                 </div>
               )}
 
-              {/* Sub-View 2: Live Interactive Monte Carlo Studio + Live Target Exposure Signal */}
+              {/* Sub-View 2: Live Interactive Monte Carlo Studio */}
               {activeTab === 'mc_signal' && (
                 <div className="flex flex-col gap-4">
                   <TelemetryPlate
@@ -822,12 +841,6 @@ export function StrategiesWorkbenchPanel({
                       maxTolerableDdPct={maxTolerableDdPct}
                     />
                   </TelemetryPlate>
-                  <StrategySignalCard
-                    key={`sig-${selectedStrategy.id}`}
-                    strategyId={selectedStrategy.id}
-                    strategyKey={selectedStrategy.key}
-                    version={selectedStrategy.version}
-                  />
                 </div>
               )}
 

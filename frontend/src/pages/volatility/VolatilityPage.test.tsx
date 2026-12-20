@@ -473,7 +473,8 @@ test('PlumbingPanel inside /market?tab=macro#plumbing renders 6 KPIs, NFCILEVERA
   expect(signLegend).toHaveTextContent('正值（> 0）：杠杆紧绷 / 去杠杆压力态')
   expect(signLegend).toHaveTextContent('负值（< 0）：杠杆宽松 / 债务扩张态')
   expect(signLegend).toHaveTextContent('每周重估全历史')
-  expect(within(plumbing).getAllByTestId('line-chart')).toHaveLength(2)
+  expect(within(plumbing).getByTestId('synced-pane-plumbing-sofr-iorb')).toBeInTheDocument()
+  expect(within(plumbing).getByTestId('synced-pane-plumbing-nfci-leverage')).toBeInTheDocument()
 })
 
 test('volatility page handles empty VRP and CBOE history gracefully without crashing', async () => {
@@ -888,9 +889,9 @@ test('v8.0 Volatility, 11-Anchor Heat Strip & PCA panels wrap in TelemetryPlate 
   )
 
   const volHeader = await screen.findByRole('region', { name: '波动顶部' })
-  expect(within(volHeader).getByTestId('vol-term-hysteresis-gauge')).toHaveTextContent('1/2')
-  expect(within(volHeader).getByTestId('vol-term-hysteresis-gauge')).toHaveTextContent('节流锁定')
-  expect(within(volHeader).getByTestId('collateral-state-badge')).toHaveTextContent('状态三 · 宏观出清')
+  // Embedded inside MarketPage: duplicate collateral & hysteresis badges are suppressed in VolatilityPage & CrossAssetScoreboard (shown once in MarketPage header).
+  expect(within(volHeader).queryByTestId('vol-term-hysteresis-gauge')).toBeNull()
+  expect(within(volHeader).queryByTestId('collateral-state-badge')).toBeNull()
 
   // Live context reported for Volatility subtab
   expect(ctxSnap.page).toBe('market')
@@ -906,9 +907,9 @@ test('v8.0 Volatility, 11-Anchor Heat Strip & PCA panels wrap in TelemetryPlate 
   expect(ctxSnap.drawerOpen).toBe(true)
   expect(ctxSnap.chartId).toBe('volatility-vrp-hero')
 
-  // 11-Anchor Scoreboard is rendered directly on unified 跨资产与波动 tab
+  // 11-Anchor Scoreboard is rendered directly on unified 跨资产与波动 tab without duplicate collateral badge
   const board = await screen.findByRole('region', { name: '跨资产 ETF 记分牌' })
-  expect(within(board).getByTestId('collateral-state-badge')).toHaveTextContent('状态三 · 宏观出清')
+  expect(within(board).queryByTestId('collateral-state-badge')).toBeNull()
   await user.click(within(board).getByRole('button', { name: /AI 解读/ }))
   expect(ctxSnap.chartId).toBe('cross-asset-11-anchors')
 
@@ -923,4 +924,126 @@ test('v8.0 Volatility, 11-Anchor Heat Strip & PCA panels wrap in TelemetryPlate 
   expect(ctxSnap.chartId).toBe('cross-asset-pca')
   expect(ctxSnap.subTab).toBe('cross_asset:pca')
   expect(ctxSnap.timeRange).toBe('252D')
+})
+
+test('v11.0 CrossAssetScoreboard binds canonical rv20_pct in 36-ETF table and VolatilityPage renders 4-decimal Copper/Gold, NFCI lag badge, and keyboard-accessible rows', async () => {
+  const user = userEvent.setup()
+  const v11Vol: VolatilityScreen = {
+    ...volScreen,
+    credit_liquidity: [
+      ...volScreen.credit_liquidity,
+      {
+        key: 'COPPER_GOLD',
+        label: '铜金比（Copper ÷ Gold）',
+        unit: '',
+        source: 'yahoo',
+        cadence: 'daily',
+        change_mode: 'pct',
+        as_of: '2026-11-27',
+        value: 0.00234,
+        change_1d: 0.4,
+        change_1w: 1.1,
+        change_1m: -2.0,
+        pct_1y: 28.0,
+      },
+    ],
+  }
+  const macroWithCanonicalRv20 = {
+    range: 'MAX',
+    as_of: '2026-11-27',
+    spx_regime: { dates: [], spx_close: [], sma200: [], regime_zones: [] },
+    yield_curve: { tenors: [], today: [], ago_1m: [], ago_1y: [], spread_dates: [], spread_2s10s: [], spread_3m10s: [] },
+    credit_spreads: { dates: [], hy_oas: [], baa10y: [], hy_oas_p20: [], hy_oas_p50: [], hy_oas_p80: [] },
+    fed_balance_sheet: { dates: [], walcl_t: [], wresbal_t: [], wdtgal_t: [], rrpontsyd_t: [], spx_close: [] },
+    cross_asset_36: [
+      {
+        symbol: 'SPY',
+        name: 'SPDR S&P 500',
+        asset_class: 'us_broad',
+        price: 602.5,
+        ret_1d: 0.4,
+        ret_1w: 1.2,
+        ret_1m: 3.4,
+        ret_3m: 7.1,
+        ret_1y: 22.0,
+        tsmom_126: 14.5,
+        ann_vol: 19.8,
+        rv20_pct: 14.2,
+        ewma_vol: 15.0,
+        garch_vol: 15.2,
+        max_dd_1y: -8.4,
+      },
+      {
+        symbol: 'XLE',
+        name: 'Energy Select',
+        asset_class: 'us_sector',
+        price: 92.1,
+        ret_1d: -0.2,
+        ret_1w: 0.5,
+        ret_1m: 1.1,
+        ret_3m: 2.0,
+        ret_1y: 8.0,
+        tsmom_126: 4.0,
+        ann_vol: 24.5,
+        rv20_pct: null,
+        ewma_vol: 22.0,
+        garch_vol: 21.0,
+        max_dd_1y: -15.0,
+      },
+    ],
+  }
+
+  vi.stubGlobal(
+    'fetch',
+    vi.fn(async (request: Request) => {
+      const url = new URL(request.url)
+      if (url.pathname === '/api/screens/volatility') {
+        return new Response(JSON.stringify(v11Vol), { headers: { 'content-type': 'application/json' } })
+      }
+      if (url.pathname === '/api/screens/macro-charts') {
+        return new Response(JSON.stringify(macroWithCanonicalRv20), { headers: { 'content-type': 'application/json' } })
+      }
+      if (url.pathname === '/api/status') {
+        return new Response(JSON.stringify(statusPayload), { headers: { 'content-type': 'application/json' } })
+      }
+      return new Response('{}', { status: 404 })
+    }),
+  )
+
+  render(
+    <QueryClientProvider client={new QueryClient({ defaultOptions: { queries: { retry: false } } })}>
+      <AiWorkspaceProvider>
+        <MemoryRouter initialEntries={['/market?tab=volatility']}>
+          <App />
+        </MemoryRouter>
+      </AiWorkspaceProvider>
+    </QueryClientProvider>,
+  )
+
+  await user.click(await screen.findByRole('button', { name: /全部跨资产 ETF 明细/ }))
+  const board = screen.getByRole('region', { name: '跨资产 ETF 记分牌' })
+  const spyRow = board.querySelector('tr[data-etf-symbol="SPY"]') as HTMLElement
+  const xleRow = board.querySelector('tr[data-etf-symbol="XLE"]') as HTMLElement
+  // Canonical rv20_pct (14.2%) takes precedence over ann_vol (19.8%), matching top 11 anchors identically!
+  expect(spyRow).toHaveTextContent('14.2%')
+  expect(spyRow).not.toHaveTextContent('19.8%')
+  expect(spyRow).toHaveAttribute('data-is-anchor', 'true')
+  // Fallback to ann_vol when rv20_pct is null; non-anchor row clearly marked
+  expect(xleRow).toHaveTextContent('24.5%')
+  expect(xleRow).toHaveAttribute('data-is-anchor', 'false')
+
+  // Credit table: 4-decimal Copper/Gold, NFCI weekly lag badge, keyboard Enter expand
+  const creditDisclosure = screen.getByRole('region', { name: '信用与跨资产流动性折叠栏' })
+  await user.click(within(creditDisclosure).getByRole('button', { name: /信用、利率与跨资产流动性明细/ }))
+  const credit = screen.getByRole('region', { name: '信用与跨资产流动性' })
+  const copperRow = within(credit).getByRole('row', { name: '铜金比（Copper ÷ Gold）' })
+  expect(copperRow).toHaveTextContent('0.0023')
+  const nfciRow = within(credit).getByRole('row', { name: '金融条件指数（NFCI）' })
+  expect(nfciRow).toHaveTextContent('滞后 · 11-20')
+  expect(nfciRow).toHaveAttribute('data-stale', 'false')
+  expect(nfciRow).toHaveAttribute('tabindex', '0')
+  expect(nfciRow).toHaveAttribute('aria-expanded', 'false')
+  nfciRow.focus()
+  await user.keyboard('{Enter}')
+  expect(nfciRow).toHaveAttribute('aria-expanded', 'true')
 })
