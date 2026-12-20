@@ -1635,7 +1635,21 @@ def _load_single_basket_live(
                 cov_cnt = len(active_members)
                 cov_ratio = cov_cnt / len(members) if members else 0.0
                 incomplete = cov_ratio < baskets.MIN_BAR_COVERAGE_RATIO
-                cov_stat: baskets.CoverageStatus = "data_incomplete" if incomplete else "complete"
+                if w_mode == "capped_cw":
+                    active_set = set(active_members)
+                    mcap_fb = tuple(
+                        m
+                        for m in baskets.get_basket_mcap_fallback_members(conn, symbol)
+                        if m in active_set
+                    )
+                else:
+                    mcap_fb = ()
+                if incomplete:
+                    cov_stat: baskets.CoverageStatus = "data_incomplete"
+                elif mcap_fb:
+                    cov_stat = "partial_mcap_fallback"
+                else:
+                    cov_stat = "complete"
                 return BuiltBasket(
                     symbol=symbol,
                     bars=stored,
@@ -1648,6 +1662,7 @@ def _load_single_basket_live(
                     bar_coverage_ratio=round(cov_ratio, 4),
                     coverage_status=cov_stat,
                     data_incomplete=incomplete,
+                    mcap_fallback_members=mcap_fb,
                 )
             else:
                 pass
@@ -2263,6 +2278,7 @@ def _load_screen_baskets_live(
     else:
         pass
     facts_sym_frozen = frozenset(symbols_with_facts)
+    basket_mcap_fallbacks = baskets.get_basket_mcap_fallback_members_batch(conn, basket_syms)
 
     out_bars: dict[str, list[Bar]] = {}
     built_map: dict[str, BuiltBasket] = {}
@@ -2284,12 +2300,23 @@ def _load_screen_baskets_live(
             )
             b_members = BASKET_MEMBERS[sym]
             latest_d = stored[-1].date[:10]
-            cov_cnt = sum(
-                1 for m in b_members if m in member_stats and member_stats[m][1][:10] >= latest_d
-            )
+            active_b_members = [
+                m for m in b_members if m in member_stats and member_stats[m][1][:10] >= latest_d
+            ]
+            cov_cnt = len(active_b_members)
             cov_ratio = cov_cnt / len(b_members) if b_members else 0.0
             incomplete = cov_ratio < baskets.MIN_BAR_COVERAGE_RATIO
-            cov_stat: baskets.CoverageStatus = "data_incomplete" if incomplete else "complete"
+            if w_mode == "capped_cw":
+                active_set = set(active_b_members)
+                mcap_fb = tuple(m for m in basket_mcap_fallbacks.get(sym, ()) if m in active_set)
+            else:
+                mcap_fb = ()
+            if incomplete:
+                cov_stat: baskets.CoverageStatus = "data_incomplete"
+            elif mcap_fb:
+                cov_stat = "partial_mcap_fallback"
+            else:
+                cov_stat = "complete"
             out_bars[sym] = stored
             built_map[sym] = BuiltBasket(
                 symbol=sym,
@@ -2303,6 +2330,7 @@ def _load_screen_baskets_live(
                 bar_coverage_ratio=round(cov_ratio, 4),
                 coverage_status=cov_stat,
                 data_incomplete=incomplete,
+                mcap_fallback_members=mcap_fb,
             )
         else:
             stale_baskets.append(sym)

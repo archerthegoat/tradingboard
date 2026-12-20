@@ -65,7 +65,7 @@ _SECTOR_FUND_CACHE_LOCK = threading.Lock()
 
 _SECTOR_FUND_CACHE: OrderedDict[tuple[object, ...], Series] = OrderedDict()
 
-_SECTOR_FUND_CACHE_EPOCH = 0
+_SECTOR_FUND_CACHE_EPOCH: list[int] = [0]
 _SECTOR_FUND_KEY_LOCKS_GUARD = threading.Lock()
 _SECTOR_FUND_KEY_LOCKS: dict[tuple[object, ...], tuple[threading.RLock, int]] = {}
 
@@ -103,10 +103,9 @@ def _release_sector_fund_key_lock(key: tuple[object, ...], lock: threading.RLock
 
 def clear_sector_fundamental_cache() -> None:
     """Clear the bounded in-process sector-fundamental series cache (used by tests)."""
-    global _SECTOR_FUND_CACHE_EPOCH
     with _SECTOR_FUND_CACHE_LOCK:
         _SECTOR_FUND_CACHE.clear()
-        _SECTOR_FUND_CACHE_EPOCH += 1
+        _SECTOR_FUND_CACHE_EPOCH[0] += 1
 
 
 def _db_file_path(conn: sqlite3.Connection) -> str:
@@ -557,7 +556,7 @@ def load_event_inputs(
             missing_by_grp: dict[str, set[sec_fund.SectorFundamentalMetric]] = {}
             group_fingerprints: dict[tuple[str, bool], tuple[object, ...]] = {}
             with _SECTOR_FUND_CACHE_LOCK:
-                cur_epoch = _SECTOR_FUND_CACHE_EPOCH
+                cur_epoch = _SECTOR_FUND_CACHE_EPOCH[0]
 
             def _memo_sf_key(
                 g_sym: str,

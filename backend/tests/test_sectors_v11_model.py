@@ -810,3 +810,66 @@ def test_resolve_diagnostic_members_falls_back_when_stored_holdings_have_no_us_s
         "NVDA",
         "AVGO",
     ]
+
+
+def test_materialized_live_basket_preserves_partial_mcap_fallback_parity(isolated_client) -> None:
+    """Materialized live `/screens/sectors` & `/screens/sector` match `?as_of=` on mcap fallback."""
+    client, db_path = isolated_client
+    days = _trading_days(40)
+    as_of = days[-1]
+
+    conn = db.connect(db_path)
+    try:
+        _seed_bars(conn, "SPY", _bars(days, [100.0] * len(days)), kind="etf")
+        for idx, sym in enumerate(BASKET_MEMBERS["AIDC"]):
+            _seed_bars(conn, sym, _bars(days, [60.0 + 0.15 * i + idx for i in range(len(days))]))
+            if sym != "NBIS":
+                _seed_quarterly_sec(
+                    conn,
+                    sym,
+                    shares=(5.0 - 0.5 * idx) * 100_000_000.0,
+                    q_rev=5_000_000_000.0,
+                    q_ni=800_000_000.0,
+                    q_opinc=1_000_000_000.0,
+                    q_ocf=1_100_000_000.0,
+                    q_capex=150_000_000.0,
+                    as_of_day=as_of,
+                )
+            else:
+                pass
+        conn.commit()
+
+        updated = data_baskets.materialize_baskets(conn, "2026-11-20T22:00:00+00:00")
+        assert updated >= 1
+        assert data_baskets.get_basket_mcap_fallback_members(conn, "AIDC") == ("NBIS",)
+        assert data_baskets.materialize_baskets(conn, "2026-11-20T22:05:00+00:00") == 0
+    finally:
+        conn.close()
+
+    memo.clear()
+    sectors_screen_mod._clear_tier_cache()
+
+    live_screen = client.get("/api/screens/sectors").json()
+    as_of_screen = client.get("/api/screens/sectors", params={"as_of": as_of}).json()
+    live_rows = {r["symbol"]: r for g in live_screen["groups"] for r in g["rows"]}
+    as_of_rows = {r["symbol"]: r for g in as_of_screen["groups"] for r in g["rows"]}
+
+    assert live_rows["AIDC"]["coverage_status"] == "partial_mcap_fallback"
+    assert live_rows["AIDC"]["coverage_status"] == as_of_rows["AIDC"]["coverage_status"]
+
+    live_detail = client.get("/api/screens/sector", params={"symbol": "AIDC"}).json()
+    as_of_detail = client.get(
+        "/api/screens/sector", params={"symbol": "AIDC", "as_of": as_of}
+    ).json()
+
+    assert live_detail["coverage_status"] == "partial_mcap_fallback"
+    assert live_detail["coverage_status"] == as_of_detail["coverage_status"]
+    live_by_sym = {h["symbol"]: h for h in live_detail["holdings"]}
+    as_of_by_sym = {h["symbol"]: h for h in as_of_detail["holdings"]}
+    assert "mcap_fallback_ew" in live_by_sym["NBIS"]["flags"]
+    assert "mcap_fallback_ew" in as_of_by_sym["NBIS"]["flags"]
+    assert all(
+        "mcap_fallback_ew" not in live_by_sym[sym]["flags"]
+        for sym in BASKET_MEMBERS["AIDC"]
+        if sym != "NBIS"
+    )
