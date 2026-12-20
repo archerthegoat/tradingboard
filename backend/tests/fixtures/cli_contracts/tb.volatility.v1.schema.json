@@ -941,6 +941,253 @@
             }
           },
           "additionalProperties": true
+        },
+        "vvix": {
+          "type": [
+            "object",
+            "null"
+          ],
+          "required": [
+            "key",
+            "label",
+            "source",
+            "as_of",
+            "value",
+            "change_1d",
+            "change_1w",
+            "change_1m",
+            "pct_1y",
+            "pct_5y",
+            "obs_count"
+          ],
+          "properties": {
+            "key": {
+              "type": "string"
+            },
+            "label": {
+              "type": "string"
+            },
+            "source": {
+              "type": "string"
+            },
+            "as_of": {
+              "type": [
+                "string",
+                "null"
+              ]
+            },
+            "value": {
+              "type": [
+                "number",
+                "null"
+              ]
+            },
+            "change_1d": {
+              "type": [
+                "number",
+                "null"
+              ]
+            },
+            "change_1w": {
+              "type": [
+                "number",
+                "null"
+              ]
+            },
+            "change_1m": {
+              "type": [
+                "number",
+                "null"
+              ]
+            },
+            "pct_1y": {
+              "type": [
+                "number",
+                "null"
+              ]
+            },
+            "pct_5y": {
+              "type": [
+                "number",
+                "null"
+              ]
+            },
+            "obs_count": {
+              "type": "integer"
+            }
+          },
+          "additionalProperties": true
+        },
+        "vix1d": {
+          "type": [
+            "object",
+            "null"
+          ],
+          "required": [
+            "key",
+            "label",
+            "source",
+            "as_of",
+            "value",
+            "change_1d",
+            "change_1w",
+            "change_1m",
+            "pct_1y",
+            "pct_5y",
+            "obs_count"
+          ],
+          "properties": {
+            "key": {
+              "type": "string"
+            },
+            "label": {
+              "type": "string"
+            },
+            "source": {
+              "type": "string"
+            },
+            "as_of": {
+              "type": [
+                "string",
+                "null"
+              ]
+            },
+            "value": {
+              "type": [
+                "number",
+                "null"
+              ]
+            },
+            "change_1d": {
+              "type": [
+                "number",
+                "null"
+              ]
+            },
+            "change_1w": {
+              "type": [
+                "number",
+                "null"
+              ]
+            },
+            "change_1m": {
+              "type": [
+                "number",
+                "null"
+              ]
+            },
+            "pct_1y": {
+              "type": [
+                "number",
+                "null"
+              ]
+            },
+            "pct_5y": {
+              "type": [
+                "number",
+                "null"
+              ]
+            },
+            "obs_count": {
+              "type": "integer"
+            }
+          },
+          "additionalProperties": true
+        },
+        "vix1d_vix_ratio": {
+          "type": [
+            "object",
+            "null"
+          ],
+          "required": [
+            "key",
+            "label",
+            "as_of",
+            "ratio",
+            "spread",
+            "inverted",
+            "pct_1y",
+            "pct_5y",
+            "obs_count"
+          ],
+          "properties": {
+            "key": {
+              "type": "string"
+            },
+            "label": {
+              "type": "string"
+            },
+            "as_of": {
+              "type": [
+                "string",
+                "null"
+              ]
+            },
+            "ratio": {
+              "type": [
+                "number",
+                "null"
+              ]
+            },
+            "spread": {
+              "type": [
+                "number",
+                "null"
+              ]
+            },
+            "inverted": {
+              "type": [
+                "boolean",
+                "null"
+              ]
+            },
+            "pct_1y": {
+              "type": [
+                "number",
+                "null"
+              ]
+            },
+            "pct_5y": {
+              "type": [
+                "number",
+                "null"
+              ]
+            },
+            "obs_count": {
+              "type": "integer"
+            }
+          },
+          "additionalProperties": true
+        },
+        "weekly_implied_move_pct": {
+          "type": [
+            "object",
+            "null"
+          ],
+          "required": [
+            "spx_1w_pct",
+            "ndx_1w_pct",
+            "basis"
+          ],
+          "properties": {
+            "spx_1w_pct": {
+              "type": [
+                "number",
+                "null"
+              ]
+            },
+            "ndx_1w_pct": {
+              "type": [
+                "number",
+                "null"
+              ]
+            },
+            "basis": {
+              "type": "string",
+              "const": "risk_neutral_implied_dispersion_not_sr_wall"
+            }
+          },
+          "additionalProperties": true
         }
       },
       "additionalProperties": true

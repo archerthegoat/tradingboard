@@ -643,6 +643,8 @@ def test_zero_fmp_calls_with_default_env_and_sla_exit_codes(tmp_path, monkeypatc
                     text=(
                         "DATE,SKEW\n11/05/2026,142.0\n"
                         if r.url.path.endswith("SKEW_History.csv")
+                        else "DATE,VVIX\n11/05/2026,102.0\n"
+                        if r.url.path.endswith("VVIX_History.csv")
                         else "DATE,OPEN,HIGH,LOW,CLOSE\n11/05/2026,18,19,17,18.2\n"
                     ),
                 )
@@ -943,6 +945,8 @@ def test_catchup_refreshes_lagging_cboe_iv_and_daily_fred_not_weekly_nfci(conn):
         cboe_calls.append(req.url.path)
         if req.url.path.endswith("SKEW_History.csv"):
             return httpx.Response(200, text="DATE,SKEW\n11/05/2026,155.0\n")
+        if req.url.path.endswith("VVIX_History.csv"):
+            return httpx.Response(200, text="DATE,VVIX\n11/05/2026,104.0\n")
         return httpx.Response(200, text="DATE,OPEN,HIGH,LOW,CLOSE\n11/05/2026,18,19,17,18.5\n")
 
     fr_http = httpx.Client(

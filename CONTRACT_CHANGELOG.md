@@ -179,6 +179,15 @@ for redesign while objective channel & reading facts remain stable:
 - **Non-breaking display label clarification on `risk_conclusion` (`code: "risk_off"`)**:
   - Preserved ASCII snake_case `code: "risk_off"` and backward-compatible input alias `全面避险` unchanged; clarified Chinese display label from `全面避险` to `多渠道同步承压` across `domain/risk.py`, `cli/contracts.py`, and committed golden fixtures (`tb.market.v1.schema.json`, `tb.valuation.facts.v1.schema.json`, `tb.schema.v1.payload.json`).
 
+### `tb.volatility/1` (Additive Update · `v3.2-lite`)
+
+- **Additive optional CBOE free volatility fields on `snapshot volatility` (`tb.volatility/1`)** (no major bump; fully backward-compatible):
+  - `data.vvix`: nullable `IvPointModel` sourced from official CBOE `VVIX_History.csv` (`CBOE_VVIX`, column `VVIX`).
+  - `data.vix1d`: nullable `IvPointModel` sourced from official CBOE `VIX1D_History.csv` (`CBOE_VIX1D`, column `CLOSE`).
+  - `data.vix1d_vix_ratio`: nullable `TermRatioModel` (`VIX1D ÷ VIX`, never enters `iv_curve.ratios` or `curve_regime`).
+  - `data.weekly_implied_move_pct`: nullable `{spx_1w_pct, ndx_1w_pct, basis}` (`round(VIX / sqrt(52), 2)`, `round(VXN / sqrt(52), 2)`, `basis: "risk_neutral_implied_dispersion_not_sr_wall"`).
+  - Updated `data.gex.note` copy (keeping `available=false, value=null, as_of=null` unchanged) and synced `tb.volatility.v1.schema.json` + `tb.volatility.v1.payload.json`.
+
 ### `tb.strategy.{backtest,signal}/1` & `target_exposure/1` (Additive Experimental Release · `v3.3-p3`)
 
 - **Added two strictly read-only experimental CLI commands** (`PRAGMA query_only = ON`, never write to SQLite):

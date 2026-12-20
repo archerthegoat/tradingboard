@@ -386,11 +386,32 @@ _NODES: dict[str, Any] = {
     "etf_flow_proxy": _o(
         "flow_kind:^flow_kind label:s disclaimer:s connected:b rows:[^rows_item_2]"
     ),
+    "iv_point_nullable": _o(
+        "key:s label:s source:s as_of:s? value:n? change_1d:n? change_1w:n? "
+        "change_1m:n? pct_1y:n? pct_5y:n? obs_count:i",
+        nullable=True,
+    ),
+    "term_ratio_nullable": _o(
+        "key:s label:s as_of:s? ratio:n? spread:n? inverted:b? pct_1y:n? pct_5y:n? obs_count:i",
+        nullable=True,
+    ),
+    "weekly_implied_move_basis": {
+        "type": "string",
+        "const": "risk_neutral_implied_dispersion_not_sr_wall",
+    },
+    "weekly_implied_move_pct": _o(
+        "spx_1w_pct:n? ndx_1w_pct:n? basis:^weekly_implied_move_basis",
+        nullable=True,
+    ),
     "snapshot_volatility": _o(
         "volatility_version:s iv_curve:^iv_curve gex:^gex "
         "credit_liquidity:[^credit_liquidity_item] "
         "funding_credit_leverage:^funding_credit_leverage "
-        "etf_flow_proxy:^etf_flow_proxy"
+        "etf_flow_proxy:^etf_flow_proxy "
+        "vvix:^iv_point_nullable vix1d:^iv_point_nullable "
+        "vix1d_vix_ratio:^term_ratio_nullable "
+        "weekly_implied_move_pct:^weekly_implied_move_pct",
+        opt="vvix vix1d vix1d_vix_ratio weekly_implied_move_pct",
     ),
     "pullback_window": _o(
         "version:s active:b phase:=pullback_phase phase_enum:@pullback_phase "

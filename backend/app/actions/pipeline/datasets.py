@@ -796,7 +796,7 @@ def refresh_cboe(
     *,
     keys: list[str] | tuple[str, ...] | None = None,
 ) -> list[SymbolResult]:
-    """CBOE official free daily index CSVs (VIX9D/VIX/VIX3M/VIX6M/VXN/SKEW)."""
+    """CBOE official free daily index CSVs (VIX9D/VIX/VIX3M/VIX6M/VXN/SKEW/VIX1D/VVIX)."""
     target_keys = list(cboe.SERIES) if keys is None else [k for k in keys if k in cboe.SERIES]
     results: list[SymbolResult] = []
     fetched_at = now.isoformat(timespec="seconds")
