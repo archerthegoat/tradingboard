@@ -711,42 +711,66 @@ def _m_len(val: Any) -> int | None:
     return len(val) if isinstance(val, (list, Mapping)) else None
 
 
+def _sub_map(r: Mapping[str, Any], key: str) -> Mapping[str, Any]:
+    val = r.get(key)
+    return val if isinstance(val, Mapping) else {}
+
+
+_MATH_SPECS: dict[str, str] = {
+    "metrics": "夏普/HAC:min_trl.sr_ann_hac::2|MinTRL:min_trl.min_trl_sessions:日:0|"
+    "95% VaR:var_es.var_95_pct:%:2|波动拖累:vol_drag.exact_drag_pct:%:2",
+    "factors": "Alpha年化:factor_ols.alpha_ann_pct:%:2|R²:factor_ols.r_squared::2|"
+    "样本天数:factor_ols.n_obs::0|因子数:factor_ols.factors:#len:0",
+    "vol": "EWMA年化:.ewma_vol_ann_pct:%:2|GARCH年化:.garch_vol_ann_pct:%:2|"
+    "持续性:garch_fit.persistence::2|半衰期:garch_fit.vol_half_life_sessions:日:1",
+    "cov": "收缩系数δ:ledoit_wolf.shrinkage_delta::2|资产数:ledoit_wolf.symbols:#len:0|"
+    "条件数:ledoit_wolf.cond_shrunk::1|样本窗口:ledoit_wolf.n_obs:日:0",
+    "pca": "PC1占比:pca.pc1_explained_pct:%:1|有效维度:pca.n_eff_pr::2|"
+    "资产数:pca.symbols:#len:0|Ledoit-Wolf:pca.use_ledoit_wolf:#yn:0",
+    "stationarity": "ADF p:stationarity.adf_p_value::4|平稳:stationarity.adf_stationary_5pct:#yn:0|"
+    "OU β:stationarity.ou_beta::2|半衰期:stationarity.half_life_sessions:日:1",
+}
+
+
 def _build_math_metrics(op: str, r: Mapping[str, Any]) -> list[dict[str, str]]:
-    v = r.get("var_es") if isinstance(r.get("var_es"), Mapping) else {}
-    evr = r.get("explained_variance_ratio")
-    e0 = evr[0] if isinstance(evr, list) and evr else None
-    pc1 = e0 * 100.0 if isinstance(e0, (int, float)) and not isinstance(e0, bool) else None
-    st, regs, fn = r.get("is_stationary"), r.get("regimes"), _fmt_opt_num
-    n_sym, st_s = (
-        fn(_m_len(r.get("symbols")), "", 0),
-        ("是" if st is True else ("否" if st is False else "缺失")),
-    )
-    lw = "是" if r.get("use_ledoit_wolf", True) else "否"
-    specs = {
-        "metrics": f"夏普/DSR|{fn(r.get('sharpe_ann'))}|MinTRL|{fn(r.get('min_trl'), '日', 0)}|"
-        f"95% VaR|{fn(v.get('var_95_pct', r.get('var_95_pct')), '%')}|"
-        f"波动拖累|{fn(r.get('vol_drag_pct'), '%')}",
-        "factors": f"Alpha年化|{fn(r.get('alpha_ann_pct'), '%')}|R²|{fn(r.get('r_squared'))}|"
-        f"样本天数|{fn(r.get('n_obs'), '', 0)}|因子数|{fn(_m_len(r.get('betas')), '', 0)}",
-        "vol": f"EWMA年化|{fn(r.get('ewma_vol_ann_pct', r.get('current_ewma_vol_pct')), '%')}|"
-        f"GARCH年化|{fn(r.get('garch_vol_ann_pct'), '%')}|"
-        f"持续性|{fn(r.get('persistence'))}|半衰期|{fn(r.get('half_life_days'), '日', 1)}",
-        "cov": f"收缩系数δ|{fn(r.get('shrinkage', r.get('delta')))}|资产数|{n_sym}|"
-        f"条件数|{fn(r.get('condition_number'), '', 1)}|"
-        f"样本窗口|{fn(r.get('window', r.get('n_obs')), '日', 0)}",
-        "pca": f"PC1占比|{fn(pc1, '%', 1)}|有效维度|{fn(r.get('effective_n_bets', r.get('enb')))}|"
-        f"资产数|{n_sym}|Ledoit-Wolf|{lw}",
-        "stationarity": f"ADF p|{fn(r.get('adf_pvalue', r.get('p_value')), '', 4)}|平稳|{st_s}|"
-        f"Hurst|{fn(r.get('hurst'))}|半衰期|{fn(r.get('half_life'), '日', 1)}",
-        "regime_matrix": f"样本拆分|dev_only|分期数|{len(regs) if isinstance(regs, list) else 0}|"
-        f"基准口径|{r.get('basis') or 'vix_hybrid'}|OOS访问|否",
-    }
-    dflt = (
-        f"窗口|{fn(r.get('window'), '日', 0)}|资产数|{n_sym}|"
-        f"基准日|{r.get('as_of') or '缺失'}|收缩模型|Ledoit-Wolf"
-    )
-    parts = specs.get(op, dflt).split("|")
-    return [{"label": parts[i], "value": parts[i + 1]} for i in range(0, len(parts), 2)]
+    if op == "regime_matrix":
+        stb = _sub_map(r, "stability")
+        cr = stb.get("covered_regimes")
+        n_reg = cr if type(cr) is int else (_m_len(stb.get("by_regime")) or 0)
+        basis = str(r.get("basis") or "vix_hybrid")
+        rows = [
+            ("样本拆分", "dev_only"),
+            ("分期数", str(n_reg)),
+            ("基准口径", basis),
+            ("OOS访问", "否"),
+        ]
+        return [{"label": k, "value": v} for k, v in rows]
+    elif op not in _MATH_SPECS:
+        lw = _sub_map(r, "ledoit_wolf")
+        dflt_lw = _fmt_opt_num(lw.get("shrinkage_delta")) if lw else "Ledoit-Wolf"
+        rows = [
+            ("窗口", _fmt_opt_num(r.get("window"), "日", 0)),
+            ("资产数", _fmt_opt_num(_m_len(r.get("symbols")), "", 0)),
+            ("基准日", str(r.get("as_of") or "缺失")),
+            ("收缩δ", dflt_lw),
+        ]
+        return [{"label": k, "value": v} for k, v in rows]
+    else:
+        out: list[dict[str, str]] = []
+        for item in _MATH_SPECS[op].split("|"):
+            lbl, path, unit, dec_s = item.split(":")
+            sec, fld = path.split(".")
+            src = _sub_map(r, sec) if sec else r
+            val = src.get(fld)
+            val = src.get("sr_ann_raw") if fld == "sr_ann_hac" and val is None else val
+            if unit == "#len":
+                txt = _fmt_opt_num(_m_len(val), "", 0)
+            elif unit == "#yn":
+                txt = {True: "是", False: "否"}.get(val, "缺失")
+            else:
+                txt = _fmt_opt_num(val, unit, int(dec_s))
+            out.append({"label": lbl, "value": txt})
+        return out
 
 
 def _execute_tb_run_math(

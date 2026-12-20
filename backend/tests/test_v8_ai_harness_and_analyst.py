@@ -900,55 +900,92 @@ def test_v9_tool_counts_and_ring0_superpowers():
         if parsed.path == "/api/math/metrics":
             return _FakeHTTPResponse(
                 {
-                    "sharpe_ann": 1.15,
-                    "min_trl": 420,
+                    "schema_version": "tb.math.metrics/1",
+                    "min_trl": {"sr_ann_hac": 1.15, "min_trl_sessions": 420},
                     "var_es": {"var_95_pct": -2.1},
-                    "vol_drag_pct": 1.4,
+                    "vol_drag": {"exact_drag_pct": 1.4},
                 }
             )
         elif parsed.path == "/api/math/factors":
             return _FakeHTTPResponse(
-                {"alpha_ann_pct": 3.2, "r_squared": 0.78, "n_obs": 252, "betas": {"MKT": 1.05}}
+                {
+                    "schema_version": "tb.math.factors/1",
+                    "factor_ols": {
+                        "alpha_ann_pct": 3.2,
+                        "r_squared": 0.78,
+                        "n_obs": 252,
+                        "factors": [{"name": "SPY", "beta": 1.05}],
+                    },
+                }
             )
         elif parsed.path == "/api/math/vol":
             return _FakeHTTPResponse(
                 {
+                    "schema_version": "tb.math.vol/1",
                     "ewma_vol_ann_pct": 21.5,
                     "garch_vol_ann_pct": 22.1,
-                    "persistence": 0.94,
-                    "half_life_days": 11.2,
+                    "garch_fit": {"persistence": 0.94, "vol_half_life_sessions": 11.2},
                 }
             )
         elif parsed.path == "/api/math/cov":
             return _FakeHTTPResponse(
                 {
-                    "shrinkage": 0.18,
-                    "symbols": ["SPY", "QQQ"],
-                    "condition_number": 4.2,
-                    "window": 126,
+                    "schema_version": "tb.math.cov/1",
+                    "ledoit_wolf": {
+                        "shrinkage_delta": 0.18,
+                        "symbols": ["SPY", "QQQ"],
+                        "cond_shrunk": 4.2,
+                        "n_obs": 126,
+                    },
                 }
             )
         elif parsed.path == "/api/math/pca":
             return _FakeHTTPResponse(
                 {
-                    "explained_variance_ratio": [0.642, 0.21],
-                    "effective_n_bets": 1.85,
-                    "symbols": ["SPY", "QQQ", "TLT"],
-                    "use_ledoit_wolf": True,
+                    "schema_version": "tb.math.pca/1",
+                    "pca": {
+                        "pc1_explained_pct": 64.2,
+                        "n_eff_pr": 1.85,
+                        "symbols": ["SPY", "QQQ", "TLT"],
+                        "use_ledoit_wolf": True,
+                    },
                 }
             )
         elif parsed.path == "/api/math/stationarity":
             return _FakeHTTPResponse(
-                {"adf_pvalue": 0.0123, "is_stationary": True, "hurst": 0.34, "half_life": 9.5}
+                {
+                    "schema_version": "tb.math.stationarity/1",
+                    "stationarity": {
+                        "adf_p_value": 0.0123,
+                        "adf_stationary_5pct": True,
+                        "ou_beta": 0.92,
+                        "half_life_sessions": 9.5,
+                    },
+                }
             )
         elif parsed.path == "/api/math/regime-matrix":
             assert body is not None and body["split"] == "dev_only"
+            assert body.get("strategy_id") == 1
             return _FakeHTTPResponse(
-                {"basis": "vix_hybrid", "regimes": [{"name": "low_vol"}, {"name": "high_vol"}]}
+                {
+                    "schema_version": "tb.math.regime_matrix/1",
+                    "split": "dev_only",
+                    "basis": "vix_hybrid",
+                    "stability": {
+                        "covered_regimes": 3,
+                        "by_regime": {"low_vol": {}, "normal_vol": {}, "high_vol": {}},
+                    },
+                }
             )
         elif parsed.path == "/api/math/cross-asset-profile":
             return _FakeHTTPResponse(
-                {"window": 126, "symbols": ["SPY", "TLT", "GLD"], "as_of": "2026-12-18"}
+                {
+                    "schema_version": "tb.math.cross_asset/1",
+                    "window": 126,
+                    "symbols": ["SPY", "TLT", "GLD"],
+                    "as_of": "2026-12-18",
+                    "ledoit_wolf": {"shrinkage_delta": 0.14},
+                }
             )
         elif parsed.path == "/api/screens/research-inbox":
             if inbox_fail["on"]:
@@ -1078,7 +1115,7 @@ def test_v9_tool_counts_and_ring0_superpowers():
         ("cov", {"symbols": ["SPY", "QQQ"]}),
         ("pca", {"symbols": ["SPY", "QQQ", "TLT"]}),
         ("stationarity", {"symbol": "GLD"}),
-        ("regime_matrix", {"symbol": "SPY", "params": {"split": "full_unsealed"}}),
+        ("regime_matrix", {"strategy_id": 1, "params": {"split": "full_unsealed"}}),
         ("cross_asset_profile", {"symbols": ["SPY", "TLT", "GLD"], "window": 126}),
     ]
     for op, extra in math_ops:
@@ -1095,6 +1132,11 @@ def test_v9_tool_counts_and_ring0_superpowers():
         assert card is not None and card["kind"] == "metric_grid"
         assert card["card_id"] == f"card_math_{op}"
         assert len(card["metrics"]) == 4
+        assert all(m["value"] != "缺失" for m in card["metrics"]), (op, card["metrics"])
+        if op == "regime_matrix":
+            assert dict((m["label"], m["value"]) for m in card["metrics"])["分期数"] == "3"
+        else:
+            pass
 
     rm_call = next(c for c in calls if "/api/math/regime-matrix" in c[1])
     assert rm_call[0] == "POST"
@@ -1105,7 +1147,7 @@ def test_v9_tool_counts_and_ring0_superpowers():
     assert "window=126" in cap_call[1]
     assert "symbols=SPY%2CTLT%2CGLD" in cap_call[1]
 
-    # Invalid op fails closed; bool explained_variance_ratio handled safely.
+    # Invalid op fails closed; bool/missing PCA fields render '缺失' instead of defaulting.
     with pytest.raises(ValueError, match="Unsupported math operation"):
         tool_harness._execute_ring0_tool(
             "tb_run_math",
@@ -1114,8 +1156,11 @@ def test_v9_tool_counts_and_ring0_superpowers():
             inbox_reader=None,
             citation=cit,
         )
-    bool_pca = tool_harness._build_math_metrics("pca", {"explained_variance_ratio": [True]})
+    bool_pca = tool_harness._build_math_metrics(
+        "pca", {"pca": {"pc1_explained_pct": True, "use_ledoit_wolf": None}}
+    )
     assert bool_pca[0]["value"] == "缺失"
+    assert bool_pca[3]["value"] == "缺失"
 
     # 2. `tb_get_research_inbox` — Core API hit, local fallback, bool days rejection.
     in_ok, in_sum, in_card = tool_harness._execute_ring0_tool(
