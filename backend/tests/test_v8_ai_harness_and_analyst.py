@@ -53,8 +53,6 @@ if str(REPO_ROOT) not in sys.path:
 else:
     pass
 
-from app.actions.watchlist import _lint_trigger_note  # noqa: E402
-
 from sidecar import (  # noqa: E402
     action_store,
     context_pack,
@@ -63,6 +61,8 @@ from sidecar import (  # noqa: E402
     tb_client,
     tool_harness,
 )
+
+from app.actions.watchlist import _lint_trigger_note  # noqa: E402
 
 
 class _FakeHTTPResponse:

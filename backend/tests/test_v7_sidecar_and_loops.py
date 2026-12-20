@@ -46,9 +46,9 @@ if str(REPO_ROOT) not in sys.path:
 else:
     pass
 
-from app import main as core_main  # noqa: E402
-
 from sidecar import context_pack, deepseek_client, server  # noqa: E402
+
+from app import main as core_main  # noqa: E402
 
 
 def _load_module(mod_name: str, rel_path: str) -> Any:
