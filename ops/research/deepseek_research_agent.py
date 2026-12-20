@@ -61,6 +61,30 @@ _VALID_RETURN_BASES: frozenset[str] = frozenset({"total_return", "price_return_o
 _VALID_VERDICTS: frozenset[str] = frozenset(
     {"pass_with_caution", "caution", "reject_thesis", "reviewed"}
 )
+_VALID_FACTOR_FAMILIES: frozenset[str] = frozenset({"trend", "vol_regime", "cross_sectional"})
+_FORBIDDEN_EXPR_TOKENS_RE = re.compile(
+    r"(__|import|lambda|exec|eval|open|getattr|setattr|delattr|globals|locals|\[|\])",
+    re.IGNORECASE,
+)
+
+_FACTOR_PROPOSE_SYSTEM_PROMPT = (
+    "You are an independent Stage-0 quantitative factor researcher for TradingBoard Loop (b). "
+    "You work strictly on Dev hypotheses (`oos_accessed=false`). Emit ONLY valid JSON matching "
+    '`{"factors": [<5 to 8 bounded causal factor objects>]}`.\n'
+    "Closed algebraic grammar (max AST depth 4, max AST nodes 12, ZERO eval/Python):\n"
+    "- Operators: `roc(w)`, `ema(w)`, `sma(w)`, `vol(w)`, `dd(w)`, `rs(w, bench)`, "
+    "`ts_zscore(expr, w)`, `cs_rank(expr)`, `clip(expr, lo, hi)`, binary `+ - * /`.\n"
+    "- Integer window bounds: `1 <= w <= 504` for `roc`, `2 <= w <= 504` otherwise.\n"
+    "Each factor object MUST contain:\n"
+    '- `"name"`: concise descriptive label (no trade-order verbs)\n'
+    '- `"expression"`: valid expression in the closed grammar (<= 256 chars)\n'
+    '- `"family"`: one of `"trend"`, `"vol_regime"`, `"cross_sectional"`\n'
+    '- `"economic_hypothesis"`: concise economic mechanism & expected sign\n'
+    '- `"strategy3_mapping"`: JSON object hinting how it lowers to strategy/3 primitives\n'
+    "Do NOT repeat any expression already listed in prior accepted/rejected registry entries "
+    "or mirror recently failed 7-day Loop (b) inbox ideas. Never include local paths or "
+    "trade-order verbs (buy/sell/order/shares/account/broker)."
+)
 
 _REQUIRED_STRATEGY_KEYS: frozenset[str] = frozenset(
     {
@@ -771,15 +795,240 @@ def run_critic_mode(
     }
 
 
+# ---------------------------------------------------------------------------
+# Mode 3: Stage-0 Factor Hypothesis Proposer (`--mode factor-propose`)
+# ---------------------------------------------------------------------------
+
+
+def load_factor_registry_summary(state_dir: Path | None) -> dict[str, Any]:
+    """Summarize `<state-dir>/factor_registry.json` so rejected/seen factors aren't repeated."""
+    summary: dict[str, Any] = {
+        "exists": False,
+        "daily_screened_count": 0,
+        "max_daily_candidates": 64,
+        "accepted_expressions": [],
+        "rejected_expressions": [],
+        "seen_expressions": [],
+    }
+    if state_dir is None:
+        return summary
+    else:
+        pass
+    reg_path = state_dir / "factor_registry.json"
+    if not reg_path.is_file():
+        return summary
+    else:
+        pass
+    try:
+        raw = json.loads(reg_path.read_text(encoding="utf-8"))
+    except (OSError, ValueError):
+        return summary
+    if not isinstance(raw, dict):
+        return summary
+    else:
+        pass
+    accepted: list[str] = []
+    rejected: list[str] = []
+    seen: list[str] = []
+    for entry in raw.get("factors") or []:
+        if not isinstance(entry, dict):
+            continue
+        else:
+            pass
+        expr = " ".join(str(entry.get("expression") or "").strip().split())
+        if not expr:
+            continue
+        else:
+            pass
+        seen.append(expr)
+        if entry.get("status") == "passed":
+            accepted.append(expr)
+        else:
+            rejected.append(expr)
+    summary["exists"] = True
+    summary["daily_screened_count"] = max(0, int(raw.get("daily_screened_count") or 0))
+    summary["max_daily_candidates"] = int(raw.get("max_daily_candidates") or 64)
+    summary["accepted_expressions"] = accepted[-40:]
+    summary["rejected_expressions"] = rejected[-80:]
+    summary["seen_expressions"] = sorted(set(seen))
+    return summary
+
+
+def validate_proposed_factor(item: Any) -> tuple[bool, str]:
+    """Fail-closed validation for LLM-proposed Stage-0 causal factor hypotheses."""
+    if not isinstance(item, dict):
+        return False, "factor entry must be a JSON object"
+    else:
+        pass
+    name = str(item.get("name") or "").strip()
+    expr = " ".join(str(item.get("expression") or "").strip().split())
+    family = str(item.get("family") or "").strip().lower()
+    hypothesis = str(item.get("economic_hypothesis") or "").strip()
+    mapping = item.get("strategy3_mapping")
+
+    if not name or not expr or not hypothesis:
+        return False, "name, expression, and economic_hypothesis must be non-empty"
+    else:
+        pass
+    if len(expr) > 256:
+        return False, f"expression length {len(expr)} exceeds 256 chars"
+    else:
+        pass
+    if family not in _VALID_FACTOR_FAMILIES:
+        return False, f"invalid factor family: {family!r}"
+    else:
+        pass
+    if not isinstance(mapping, dict):
+        return False, "strategy3_mapping must be a JSON object"
+    else:
+        pass
+    if _FORBIDDEN_EXPR_TOKENS_RE.search(expr):
+        return False, "forbidden token in factor expression"
+    else:
+        pass
+    serialized = json.dumps(item, ensure_ascii=False)
+    if _LOCAL_PATH_RE.search(serialized):
+        return False, "forbidden local path detected in factor proposal"
+    else:
+        pass
+    if _FORBIDDEN_WORDS_RE.search(f"{name} {hypothesis}"):
+        return False, "forbidden trade-order/account word in name/economic_hypothesis"
+    else:
+        return True, "ok"
+
+
+def run_factor_propose_mode(
+    *,
+    state_dir: Path | None,
+    utc_date: str,
+    target_count: int = 6,
+    proposals_out: Path | None = None,
+    model: str | None = None,
+    timeout: float = DEFAULT_TIMEOUT,
+    dry_run: bool = False,
+    environ: dict[str, str] | None = None,
+    opener: Callable[..., Any] | None = None,
+) -> dict[str, Any]:
+    """Propose 5-8 bounded causal factor expressions conditioned on registry & 7d inbox."""
+    env = os.environ if environ is None else environ
+    api_key = resolve_deepseek_key(dict(env))
+    api_base = _resolve_api_base(dict(env))
+    chosen_model = (
+        model.strip()
+        if isinstance(model, str) and model.strip()
+        else str(env.get("DEEPSEEK_FAST_MODEL") or DEFAULT_FAST_MODEL).strip() or DEFAULT_FAST_MODEL
+    )
+    clamped_count = max(5, min(8, int(target_count)))
+
+    reg_summary = load_factor_registry_summary(state_dir)
+    prior_deltas = load_prior_inbox_deltas(state_dir, days=7)
+    seen_exprs = {" ".join(str(e).strip().split()).lower() for e in reg_summary["seen_expressions"]}
+
+    user_prompt = (
+        f"UTC Date: {utc_date}\n"
+        f"Propose exactly {clamped_count} diverse, bounded, causal algebraic factor expressions "
+        "spanning trend, vol_regime, and cross_sectional families.\n\n"
+        f"## Prior Factor Registry (do NOT repeat these expressions)\n"
+        f"{json.dumps(reg_summary, ensure_ascii=False)}\n\n"
+        f"## Prior 7-Day Loop (b) Failure Deltas\n"
+        f"{json.dumps(prior_deltas, ensure_ascii=False)}\n\n"
+        f'Return strictly JSON: {{"factors": [ ...{clamped_count} factor objects... ]}}'
+    )
+    content, usage = call_deepseek_json(
+        messages=[
+            {"role": "system", "content": _FACTOR_PROPOSE_SYSTEM_PROMPT},
+            {"role": "user", "content": user_prompt},
+        ],
+        model=chosen_model,
+        api_key=api_key,
+        api_base=api_base,
+        use_json_format=True,
+        temperature=0.5,
+        max_tokens=4096,
+        timeout=timeout,
+        opener=opener,
+    )
+    parsed = _extract_json_payload(content)
+    if isinstance(parsed, dict) and isinstance(parsed.get("factors"), list):
+        raw_factors: list[Any] = parsed["factors"]
+    elif isinstance(parsed, list):
+        raw_factors = parsed
+    else:
+        raise ResearchAgentError("DeepSeek factor-propose output missing 'factors' list")
+
+    accepted: list[dict[str, Any]] = []
+    rejected: list[dict[str, str]] = []
+    skipped_duplicates = 0
+
+    for idx, candidate in enumerate(raw_factors[:clamped_count], start=1):
+        ok, reason = validate_proposed_factor(candidate)
+        if not ok:
+            rejected.append({"index": str(idx), "reason": reason})
+            continue
+        else:
+            pass
+        norm_expr = " ".join(str(candidate["expression"]).strip().split())
+        expr_key = norm_expr.lower()
+        if expr_key in seen_exprs:
+            skipped_duplicates += 1
+            continue
+        else:
+            seen_exprs.add(expr_key)
+        accepted.append(
+            {
+                "name": str(candidate["name"]).strip(),
+                "expression": norm_expr,
+                "family": str(candidate["family"]).strip().lower(),
+                "economic_hypothesis": str(candidate["economic_hypothesis"]).strip(),
+                "strategy3_mapping": dict(candidate["strategy3_mapping"]),
+            }
+        )
+
+    out_path = proposals_out
+    if out_path is None and state_dir is not None:
+        out_path = state_dir / "factor_proposals.json"
+    else:
+        pass
+
+    result_payload: dict[str, Any] = {
+        "schema_version": "tb.loop_b.factor_proposals/1",
+        "mode": "factor-propose",
+        "utc_date": utc_date,
+        "model": chosen_model,
+        "oos_accessed": False,
+        "dry_run": dry_run,
+        "registry_seen_count": len(reg_summary["seen_expressions"]),
+        "prior_days_loaded": prior_deltas["days_loaded"],
+        "candidates_received": len(raw_factors),
+        "accepted_count": len(accepted),
+        "skipped_duplicates": skipped_duplicates,
+        "rejected_count": len(rejected),
+        "rejected": rejected,
+        "factors": accepted,
+        "proposals_path": str(out_path) if out_path is not None else None,
+        "usage": usage,
+    }
+    if not dry_run and out_path is not None:
+        _atomic_write_json(out_path, result_payload)
+    else:
+        pass
+    return result_payload
+
+
 def build_parser() -> argparse.ArgumentParser:
     parser = argparse.ArgumentParser(
-        description="TradingBoard Loop (b) DeepSeek R&D Agent (`--mode generate|critic`)."
+        description=(
+            "TradingBoard Loop (b) DeepSeek R&D Agent (`--mode generate|critic|factor-propose`)."
+        )
     )
     parser.add_argument(
         "--mode",
         required=True,
-        choices=("generate", "critic"),
-        help="Agent role: generate bounded strategy/3 candidates or run Role-3 critic.",
+        choices=("generate", "critic", "factor-propose"),
+        help=(
+            "Agent role: generate strategy/3 candidates, run Role-3 critic, "
+            "or propose Stage-0 factors."
+        ),
     )
     parser.add_argument(
         "--queue-dir",
@@ -805,7 +1054,15 @@ def build_parser() -> argparse.ArgumentParser:
         "--count",
         type=int,
         default=4,
-        help="Number of strategy/3 candidates to generate (clamped 3..5; default: 4)",
+        help="Candidate count (generate: 3..5; factor-propose: 5..8; default: 4)",
+    )
+    parser.add_argument(
+        "--proposals-out",
+        default=None,
+        help=(
+            "Optional output path for --mode factor-propose "
+            "(default: $TB_STATE_DIR/factor_proposals.json)"
+        ),
     )
     parser.add_argument(
         "--critic-input",
@@ -846,6 +1103,22 @@ def main(argv: list[str] | None = None) -> int:
                 examples_dir=ex_dir,
                 utc_date=utc_date,
                 target_count=args.count,
+                model=args.model,
+                timeout=args.timeout,
+                dry_run=args.dry_run,
+            )
+        elif args.mode == "factor-propose":
+            s_raw = str(args.state_dir or os.environ.get("TB_STATE_DIR") or "").strip()
+            utc_date = (
+                str(args.utc_date or os.environ.get("TB_UTC_DATE") or "").strip()
+                or datetime.now(UTC).date().isoformat()
+            )
+            prop_count = args.count if args.count >= 5 else 6
+            result = run_factor_propose_mode(
+                state_dir=Path(s_raw) if s_raw else None,
+                utc_date=utc_date,
+                target_count=prop_count,
+                proposals_out=Path(args.proposals_out) if args.proposals_out else None,
                 model=args.model,
                 timeout=args.timeout,
                 dry_run=args.dry_run,

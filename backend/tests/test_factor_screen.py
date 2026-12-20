@@ -1,0 +1,337 @@
+"""Tests for Stage-0 causal factor AST, screener, and `/api/math/factor-screen` OOS seal."""
+
+from __future__ import annotations
+
+import ast
+import math
+from datetime import date, timedelta
+from pathlib import Path
+
+import numpy as np
+import pytest
+from fastapi.testclient import TestClient
+
+from app.data import store
+from app.db import connect
+from app.domain import factor_screen as fs
+from app.domain import verify_core
+from app.domain.bars import Bar
+from app.main import app
+from app.screens import memo
+
+REPO_ROOT = Path(__file__).resolve().parents[2]
+
+
+def _make_biz_dates(start: date, count: int) -> list[str]:
+    out: list[str] = []
+    cur = start
+    while len(out) < count:
+        if cur.weekday() < 5:
+            out.append(cur.isoformat())
+        else:
+            pass
+        cur += timedelta(days=1)
+    return out
+
+
+def _make_synthetic_panel(
+    *,
+    n_sessions: int = 320,
+    n_assets: int = 6,
+    end_before_oos: bool = True,
+    extra_oos_sessions: int = 0,
+    seed: int = 42,
+) -> tuple[list[str], list[str], np.ndarray, dict[str, np.ndarray]]:
+    rng = np.random.default_rng(seed)
+    symbols = ["SPY", "QQQ", "IWM", "TLT", "GLD", "DBC"][:n_assets]
+    if end_before_oos:
+        start = date(2021, 1, 4)
+        dates = _make_biz_dates(start, n_sessions)
+    else:
+        dates = _make_biz_dates(date(2021, 1, 4), n_sessions)
+    if extra_oos_sessions > 0:
+        oos_dates = _make_biz_dates(date(2022, 12, 1), extra_oos_sessions)
+        dates = dates + oos_dates
+    else:
+        pass
+    total_t = len(dates)
+    rets = rng.normal(0.0004, 0.012, size=(total_t, n_assets))
+    # Inject modest persistent trend drift so momentum signals carry realistic autocorrelation & IC.
+    drifts = np.linspace(-0.0005, 0.0012, n_assets)
+    for j in range(n_assets):
+        rets[:, j] += drifts[j]
+    # Add mild autocorrelation to first 220 rows to test smooth factor metrics.
+    for t in range(1, min(total_t, n_sessions)):
+        rets[t] = 0.20 * rets[t - 1] + 0.80 * rets[t]
+    bench = {
+        sym: rets[:, idx].copy()
+        for idx, sym in enumerate(symbols)
+        if sym in {"SPY", "QQQ", "IWM", "TLT"}
+    }
+    return dates, symbols, rets, bench
+
+
+def test_ast_parser_closed_ops_safety_depth_and_node_limits():
+    parsed = fs.parse_factor_expression("clip(cs_rank(ts_zscore(roc(21), 63)), 0.0, 1.0)")
+    assert parsed.depth == 4
+    assert parsed.node_count == 4
+
+    parsed_rs = fs.parse_factor_expression("rs(63, SPY) - rs(21, 'QQQ')")
+    assert parsed_rs.referenced_benchmarks == ("SPY", "QQQ")
+    assert parsed_rs.depth == 2
+    assert parsed_rs.node_count == 3
+
+    for bad_expr in (
+        "",
+        "__import__('os').system('echo hi')",
+        "eval('1+1')",
+        "exec('x=1')",
+        "open('/etc/passwd')",
+        "roc(21).__class__",
+        "roc(21)[0]",
+        "lambda x: x",
+        "roc(window=21)",
+        "unknown_op(21)",
+        "roc(0)",
+        "ema(1)",
+        "ema(505)",
+        "clip(roc(21), 2.0, 1.0)",
+        "rs(21, 'bad symbol!')",
+        # Depth > 4
+        "cs_rank(clip(ts_zscore(roc(21) / vol(21), 63), -2, 2))",
+        # Nodes > 12
+        " + ".join(["roc(5)"] * 7),
+        # Power operator disallowed
+        "roc(21) ** 2",
+        # Unknown bare variable
+        "close",
+    ):
+        with pytest.raises(fs.FactorExpressionError):
+            fs.parse_factor_expression(bad_expr)
+
+
+def test_evaluate_factor_expression_causality_and_nan_fail_closed():
+    rng = np.random.default_rng(7)
+    t_len = 160
+    prices = 100.0 * np.exp(np.cumsum(rng.normal(0.0005, 0.01, size=(t_len, 4)), axis=0))
+    prices_mut = prices.copy()
+    prices_mut[110:] = prices_mut[110:] * 100.0 + 9999.0
+    syms = ["SPY", "QQQ", "IWM", "TLT"]
+
+    for expr in (
+        "roc(21)",
+        "ema(16) - ema(64)",
+        "sma(20) / ema(50) - 1",
+        "vol(20)",
+        "dd(60)",
+        "rs(21, SPY)",
+        "ts_zscore(roc(21), 40)",
+        "cs_rank(roc(21) / vol(20))",
+        "clip(ts_zscore(dd(20), 40), -2, 2)",
+    ):
+        base = fs.evaluate_factor_expression(expr, prices, symbols=syms)
+        mut = fs.evaluate_factor_expression(expr, prices_mut, symbols=syms)
+        assert base.shape == (t_len, 4)
+        np.testing.assert_allclose(base[:110], mut[:110], rtol=0.0, atol=0.0, equal_nan=True)
+
+    # Strict NaN propagation (never zero-fill) and safe div-by-zero -> NaN.
+    prices_nan = prices.copy()
+    prices_nan[50, 1] = np.nan
+    roc_out = fs.evaluate_factor_expression("roc(5)", prices_nan, symbols=syms)
+    assert math.isnan(roc_out[50, 1])
+    assert math.isnan(roc_out[55, 1])
+    assert np.isfinite(roc_out[55, 0])
+
+    div_zero = fs.evaluate_factor_expression("roc(5) / (roc(5) - roc(5))", prices, symbols=syms)
+    assert np.all(np.isnan(div_zero))
+
+    cs_nan = fs.evaluate_factor_expression("cs_rank(roc(5))", prices_nan, symbols=syms)
+    assert math.isnan(cs_nan[50, 1])
+    assert np.all(np.isfinite(cs_nan[50, [0, 2, 3]]))
+
+
+def test_screen_factor_panel_oos_truncation_invariance_and_leak_rejection():
+    dates_dev, syms, rets_dev, bench_dev = _make_synthetic_panel(
+        n_sessions=360, end_before_oos=True, extra_oos_sessions=0, seed=11
+    )
+    # Keep only dates strictly < FINAL_OOS_START for the clean baseline.
+    dev_mask = [i for i, d in enumerate(dates_dev) if d < verify_core.FINAL_OOS_START]
+    dates_clean = [dates_dev[i] for i in dev_mask]
+    rets_clean = rets_dev[dev_mask]
+    bench_clean = {k: v[dev_mask] for k, v in bench_dev.items()}
+
+    # Append massive OOS shocks strictly >= 2022-12-01.
+    oos_dates = _make_biz_dates(date(2022, 12, 1), 80)
+    oos_rets = np.full((80, len(syms)), 0.15)
+    oos_rets[:, 0] = -0.35
+    dates_with_oos = dates_clean + oos_dates
+    rets_with_oos = np.vstack([rets_clean, oos_rets])
+    bench_with_oos = {
+        k: np.concatenate([v, oos_rets[:, syms.index(k)]]) for k, v in bench_clean.items()
+    }
+
+    r_clean = fs.screen_factor_panel(
+        "ts_zscore(roc(21), 63)",
+        dates_clean,
+        syms,
+        rets_clean,
+        benchmark_returns=bench_clean,
+        embargo_sessions=21,
+    )
+    r_oos = fs.screen_factor_panel(
+        "ts_zscore(roc(21), 63)",
+        dates_with_oos,
+        syms,
+        rets_with_oos,
+        benchmark_returns=bench_with_oos,
+        embargo_sessions=21,
+    )
+
+    assert r_clean.valid is True
+    assert r_oos.valid is True
+    assert r_clean.end_date is not None and r_clean.end_date < verify_core.FINAL_OOS_START
+    assert r_oos.end_date == r_clean.end_date
+    assert r_oos.n_sessions_used == r_clean.n_sessions_used
+    assert r_oos.rank_ic_mean == r_clean.rank_ic_mean
+    assert r_oos.rank_ic_ir == r_clean.rank_ic_ir
+    assert r_oos.ts_ic_mean == r_clean.ts_ic_mean
+    assert r_oos.lag1_autocorr == r_clean.lag1_autocorr
+    assert r_oos.hac_alpha_t_stat == r_clean.hac_alpha_t_stat
+
+    # Verify >= 21 session embargo gap strictly respected even if caller passes embargo < 21.
+    r_emb = fs.screen_factor_panel(
+        "roc(21)", dates_clean, syms, rets_clean, benchmark_returns=bench_clean, embargo_sessions=5
+    )
+    assert r_emb.embargo_sessions == 21
+    assert r_emb.n_sessions_used == len(dates_clean) - 21
+
+    # Explicitly asking for max_date_exclusive > FINAL_OOS_START MUST fail closed.
+    with pytest.raises(ValueError, match="OOS_SEAL_VIOLATION"):
+        fs.screen_factor_panel(
+            "roc(21)",
+            dates_with_oos,
+            syms,
+            rets_with_oos,
+            max_date_exclusive="2023-06-01",
+        )
+
+
+def test_screen_factor_panel_registry_orthogonality_dedup():
+    dates, syms, rets, bench = _make_synthetic_panel(n_sessions=360, seed=21)
+    dev_mask = [i for i, d in enumerate(dates) if d < verify_core.FINAL_OOS_START]
+    dates = [dates[i] for i in dev_mask]
+    rets = rets[dev_mask]
+    bench = {k: v[dev_mask] for k, v in bench.items()}
+
+    base = fs.screen_factor_panel("roc(21)", dates, syms, rets, benchmark_returns=bench)
+    assert base.valid is True
+
+    # Identical mimicking returns -> max_corr_registry == 1.0 -> orthogonality_ok is False!
+    dup = fs.screen_factor_panel(
+        "roc(21)",
+        dates,
+        syms,
+        rets,
+        benchmark_returns=bench,
+        registry_returns={"existing_f1": base.mimic_returns},
+    )
+    assert dup.valid is True
+    assert dup.max_corr_registry is not None and dup.max_corr_registry >= 0.99
+    assert dup.checks["orthogonality_ok"] is False
+    assert "orthogonality_ok" in dup.failed_reasons
+    assert dup.passed is False
+
+
+def test_api_factor_screen_agent_oos_seal_and_ast_gate(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+):
+    db_path = tmp_path / "factor-screen-api.sqlite"
+    monkeypatch.setenv("TRADINGBOARD_DB", str(db_path))
+    monkeypatch.setenv("TB_AGENT_TOKEN", "agent-test-tok")
+    monkeypatch.setenv("TB_HUMAN_TOKEN", "human-test-tok")
+    memo.clear()
+
+    dates_dev = _make_biz_dates(date(2020, 1, 2), 450)
+    dates_dev = [d for d in dates_dev if d < verify_core.FINAL_OOS_START]
+    dates_oos = _make_biz_dates(date(2022, 12, 1), 60)
+    all_dates = dates_dev + dates_oos
+
+    rng = np.random.default_rng(99)
+    syms = ["SPY", "QQQ", "IWM", "TLT", "GLD"]
+    conn = connect(db_path)
+    try:
+        for idx, sym in enumerate(syms):
+            store.upsert_instrument(conn, sym, "etf", None)
+            r_dev = rng.normal(0.0003 + 0.0002 * idx, 0.01, size=len(dates_dev))
+            # Extreme OOS returns that would change results massively if ever read.
+            r_oos = np.full(len(dates_oos), 0.25 if idx == 0 else -0.15)
+            closes = 100.0 * np.cumprod(1.0 + np.concatenate([r_dev, r_oos]))
+            bars = [
+                Bar(d, float(c), float(c * 1.01), float(c * 0.99), float(c), 1_000_000.0)
+                for d, c in zip(all_dates, closes, strict=True)
+            ]
+            store.upsert_bars(conn, sym, bars, "synthetic", "2026-12-01T00:00:00+00:00")
+        conn.commit()
+    finally:
+        conn.close()
+
+    with TestClient(app) as client:
+        # Agent token requesting as_of inside OOS -> strictly sealed < 2022-12-01.
+        res = client.post(
+            "/api/math/factor-screen",
+            headers={"Authorization": "Bearer agent-test-tok", "X-TB-Actor": "agent"},
+            json={
+                "expression": "ts_zscore(roc(21), 63)",
+                "name": "Mom Z",
+                "symbols": syms,
+                "as_of": "2026-06-01",
+                "embargo_sessions": 21,
+                "include_mimic_returns": True,
+            },
+        )
+        assert res.status_code == 200, res.text
+        body = res.json()
+        assert body["schema_version"] == "tb.math.factor_screen/1"
+        assert body["oos_accessed"] is False
+        assert body["dev_cutoff"] == "2022-12-01"
+        assert body["as_of"] is not None and body["as_of"] < "2022-12-01"
+        assert body["result"]["valid"] is True
+        assert body["result"]["end_date"] < "2022-12-01"
+        assert all(d < "2022-12-01" for d in body["result"]["mimic_dates"])
+
+        # Direct returns_2d spanning OOS also physically truncated.
+        res_raw = client.post(
+            "/api/math/factor-screen",
+            headers={"X-TB-Actor": "agent"},
+            json={
+                "expression": "roc(21)",
+                "symbols": syms[:4],
+                "dates": all_dates,
+                "returns_2d": [[0.001 * (j + 1) for j in range(4)] for _ in all_dates],
+            },
+        )
+        assert res_raw.status_code == 200, res_raw.text
+        raw_body = res_raw.json()
+        assert raw_body["oos_accessed"] is False
+        assert raw_body["as_of"] < "2022-12-01"
+
+        # Invalid expression rejected 422 fail-closed.
+        res_bad = client.post(
+            "/api/math/factor-screen",
+            headers={"Authorization": "Bearer agent-test-tok"},
+            json={"expression": "eval('1+1')", "symbols": syms},
+        )
+        assert res_bad.status_code == 422
+
+    memo.clear()
+
+    # Verify BARE_IF_LIMIT = 0 on new domain module and this test file.
+    for py_path in (
+        REPO_ROOT / "backend" / "app" / "domain" / "factor_screen.py",
+        Path(__file__).resolve(),
+    ):
+        tree = ast.parse(py_path.read_text(encoding="utf-8"))
+        bare_ifs = [
+            node.lineno for node in ast.walk(tree) if isinstance(node, ast.If) and not node.orelse
+        ]
+        assert bare_ifs == [], f"Bare if found in {py_path} at lines {bare_ifs}"

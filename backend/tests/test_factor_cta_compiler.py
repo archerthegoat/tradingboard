@@ -1,0 +1,388 @@
+"""Tests for Stage-0 Factor CTA Compiler, `--mode factor-propose`, and `--factor-mining`."""
+
+from __future__ import annotations
+
+import ast
+import importlib.util
+import json
+import math
+import re
+import sys
+from pathlib import Path
+from typing import Any
+
+import pytest
+
+from app.domain import strategy_spec as sp
+
+REPO_ROOT = Path(__file__).resolve().parents[2]
+
+
+def _load_module(name: str, path: Path) -> Any:
+    spec = importlib.util.spec_from_file_location(name, path)
+    assert spec is not None and spec.loader is not None
+    mod = importlib.util.module_from_spec(spec)
+    sys.modules[name] = mod
+    spec.loader.exec_module(mod)
+    return mod
+
+
+compiler_mod = _load_module(
+    "tb_test_factor_cta_compiler", REPO_ROOT / "ops" / "research" / "factor_cta_compiler.py"
+)
+agent_mod = _load_module(
+    "tb_test_ds_agent_factors", REPO_ROOT / "ops" / "research" / "deepseek_research_agent.py"
+)
+runner_mod = _load_module(
+    "tb_test_loop_b_factors", REPO_ROOT / "ops" / "research" / "loop_b_runner.py"
+)
+
+
+class _FakeHTTPResp:
+    def __init__(self, payload: dict[str, Any]) -> None:
+        self._buf = json.dumps(payload).encode("utf-8")
+
+    def read(self) -> bytes:
+        return self._buf
+
+    def __enter__(self) -> _FakeHTTPResp:
+        return self
+
+    def __exit__(self, *args: object) -> None:
+        return None
+
+
+def _orth_series(phase: float, n: int = 120) -> list[float]:
+    return [0.01 * math.sin(phase + 0.17 * i) for i in range(n)]
+
+
+def test_compile_factors_to_strategy3_deterministic_and_schema_valid():
+    surviving = [
+        {
+            "expr_hash": "1" * 64,
+            "expression": "ema(16) - ema(64)",
+            "name": "Dual EMA Trend",
+            "family": "trend",
+            "status": "passed",
+            "mimic_returns": _orth_series(0.0),
+        },
+        {
+            "expr_hash": "2" * 64,
+            "expression": "vol(20)",
+            "name": "Low Realized Vol",
+            "family": "vol_regime",
+            "status": "passed",
+            "mimic_returns": _orth_series(math.pi / 2.0),
+        },
+        {
+            "expr_hash": "3" * 64,
+            "expression": "cs_rank(rs(126, SPY))",
+            "name": "Sector RS Rank",
+            "family": "cross_sectional",
+            "status": "passed",
+            "mimic_returns": [0.008 * math.cos(0.41 * i) for i in range(120)],
+        },
+    ]
+
+    specs_a = compiler_mod.compile_factors_to_strategy3(
+        surviving, max_combos=3, utc_date="2026-12-20"
+    )
+    specs_b = compiler_mod.compile_factors_to_strategy3(
+        surviving, max_combos=3, utc_date="2026-12-20"
+    )
+    assert specs_a == specs_b
+    assert len(specs_a) == 3
+
+    for raw_spec in specs_a:
+        parsed = sp.parse_strategy_spec(raw_spec)
+        assert parsed.schema_version == "strategy/3"
+        assert parsed.execution.fill_convention == "next_open"
+        assert parsed.execution.rebalance_band == 0.05
+        assert parsed.execution.rebalance_cadence in {"weekly", "monthly"}
+        assert parsed.execution.defensive_asset in {"SHY", "IEF"}
+        assert parsed.execution.defensive_asset not in parsed.universe.symbols
+        assert parsed.sizing.mode in {"cov_vol_target", "vol_target", "inv_vol"}
+
+
+def test_factor_registry_enforces_daily_64_cap(tmp_path: Path):
+    reg_path = tmp_path / "factor_registry.json"
+    reg = compiler_mod.load_factor_registry(reg_path, "2026-12-20")
+    assert reg["schema_version"] == "tb.loop_b.factor_registry/1"
+    assert compiler_mod.remaining_daily_budget(reg) == 64
+
+    for idx in range(64):
+        compiler_mod.record_screened_factor(
+            reg,
+            utc_date="2026-12-20",
+            expression=f"roc({idx + 1})",
+            name=f"roc_{idx + 1}",
+            family="trend",
+            economic_hypothesis="momentum hypothesis",
+            strategy3_mapping={"role": "selection.filter_signal"},
+            screen_result={"valid": True, "passed": False, "failed_reasons": ["ic_mag_ok"]},
+        )
+    assert reg["daily_screened_count"] == 64
+    assert compiler_mod.remaining_daily_budget(reg) == 0
+
+    with pytest.raises(compiler_mod.FactorCapExceededError):
+        compiler_mod.record_screened_factor(
+            reg,
+            utc_date="2026-12-20",
+            expression="roc(65)",
+            name="roc_65",
+            family="trend",
+            economic_hypothesis="overflow",
+            strategy3_mapping={},
+            screen_result={"valid": True, "passed": False},
+        )
+
+    compiler_mod.save_factor_registry(reg_path, reg)
+    # Next UTC day resets daily counter while retaining registry history.
+    reg_next = compiler_mod.load_factor_registry(reg_path, "2026-12-21")
+    assert reg_next["daily_screened_count"] == 0
+    assert len(reg_next["factors"]) == 64
+
+
+def test_deepseek_factor_propose_mode_filters_duplicates_and_bad_tokens(tmp_path: Path):
+    key_file = tmp_path / "ds.key"
+    key_file.write_text("sk-fake-unit-key\n", encoding="utf-8")
+    state_dir = tmp_path / "state"
+    state_dir.mkdir()
+    (state_dir / "factor_registry.json").write_text(
+        json.dumps(
+            {
+                "schema_version": "tb.loop_b.factor_registry/1",
+                "utc_date": "2026-12-19",
+                "daily_screened_count": 3,
+                "max_daily_candidates": 64,
+                "factors": [
+                    {"expression": "roc(21)", "status": "rejected"},
+                ],
+            }
+        ),
+        encoding="utf-8",
+    )
+
+    payload = {
+        "factors": [
+            {
+                "name": "Already Rejected",
+                "expression": "roc(21)",
+                "family": "trend",
+                "economic_hypothesis": "dup test",
+                "strategy3_mapping": {"role": "selection.filter_signal"},
+            },
+            {
+                "name": "Unsafe Code",
+                "expression": "__import__('os')",
+                "family": "trend",
+                "economic_hypothesis": "unsafe",
+                "strategy3_mapping": {},
+            },
+            {
+                "name": "EMA Trend Spread",
+                "expression": "ema(16) - ema(64)",
+                "family": "trend",
+                "economic_hypothesis": "intermediate trend persistence",
+                "strategy3_mapping": {"primitive": "ema_cross"},
+            },
+            {
+                "name": "Vol Regime Filter",
+                "expression": "ts_zscore(vol(20), 63)",
+                "family": "vol_regime",
+                "economic_hypothesis": "calm regimes support trend carry",
+                "strategy3_mapping": {"primitive": "realized_vol"},
+            },
+            {
+                "name": "CS RS Rank",
+                "expression": "cs_rank(rs(126, SPY))",
+                "family": "cross_sectional",
+                "economic_hypothesis": "cross-asset relative strength rotation",
+                "strategy3_mapping": {"role": "selection.rank_by_rel_strength_benchmark"},
+            },
+        ]
+    }
+
+    def _opener(req: Any, timeout: float = 120.0) -> _FakeHTTPResp:
+        body = json.loads(req.data.decode("utf-8"))
+        assert "roc(21)" in body["messages"][1]["content"]
+        return _FakeHTTPResp(
+            {
+                "choices": [{"message": {"content": json.dumps(payload)}}],
+                "usage": {"total_tokens": 300},
+            }
+        )
+
+    res = agent_mod.run_factor_propose_mode(
+        state_dir=state_dir,
+        utc_date="2026-12-20",
+        target_count=6,
+        environ={"DEEPSEEK_KEY_FILE": str(key_file)},
+        opener=_opener,
+    )
+    assert res["oos_accessed"] is False
+    assert res["skipped_duplicates"] == 1
+    assert res["rejected_count"] == 1
+    assert res["accepted_count"] == 3
+    assert (state_dir / "factor_proposals.json").is_file()
+
+
+def test_loop_b_factor_mining_offline_round_trip(tmp_path: Path, monkeypatch: pytest.MonkeyPatch):
+    queue_dir = tmp_path / "queue"
+    state_dir = tmp_path / "state"
+    state_dir.mkdir()
+    cand_file = tmp_path / "proposals.json"
+    cand_file.write_text(
+        json.dumps(
+            {
+                "factors": [
+                    {
+                        "name": "EMA Trend",
+                        "expression": "ema(16) - ema(64)",
+                        "family": "trend",
+                        "economic_hypothesis": "trend carry",
+                        "strategy3_mapping": {"primitive": "ema_cross"},
+                    },
+                    {
+                        "name": "Low Vol",
+                        "expression": "vol(20)",
+                        "family": "vol_regime",
+                        "economic_hypothesis": "vol scaling",
+                        "strategy3_mapping": {"primitive": "realized_vol"},
+                    },
+                    {
+                        "name": "Rel Strength",
+                        "expression": "cs_rank(rs(63, SPY))",
+                        "family": "cross_sectional",
+                        "economic_hypothesis": "momentum rotation",
+                        "strategy3_mapping": {"role": "rank"},
+                    },
+                ]
+            }
+        ),
+        encoding="utf-8",
+    )
+
+    monkeypatch.setenv("TB_AGENT_TOKEN", "agent-loopb-tok")
+    monkeypatch.setenv("TB_HUMAN_TOKEN", "human-should-be-stripped")
+
+    mimic_map = {
+        "ema(16) - ema(64)": _orth_series(0.0),
+        "vol(20)": _orth_series(math.pi / 2.0),
+        "cs_rank(rs(63, SPY))": [0.008 * math.cos(0.41 * i) for i in range(120)],
+    }
+    captured_auth: list[str | None] = []
+
+    def _fake_http(req: Any, timeout: float = 60.0) -> _FakeHTTPResp:
+        captured_auth.append(req.get_header("Authorization"))
+        body = json.loads(req.data.decode("utf-8"))
+        expr = body["expression"]
+        return _FakeHTTPResp(
+            {
+                "schema_version": "tb.math.factor_screen/1",
+                "oos_accessed": False,
+                "dev_cutoff": "2022-12-01",
+                "result": {
+                    "valid": True,
+                    "passed": True,
+                    "rank_ic_mean": 0.05,
+                    "rank_ic_ir": 0.80,
+                    "ts_ic_mean": 0.04,
+                    "lag1_autocorr": 0.90,
+                    "max_corr_registry": 0.10,
+                    "hac_alpha_t_stat": 2.1,
+                    "failed_reasons": [],
+                    "mimic_returns": mimic_map[expr],
+                },
+            }
+        )
+
+    fm_res = runner_mod._run_factor_mining_stage(
+        queue_dir=queue_dir,
+        state_dir=state_dir,
+        utc_date="2026-12-20",
+        api_url="http://127.0.0.1:4200",
+        propose_cmd="",
+        candidates_file=cand_file,
+        timeout=60,
+        dry_run=False,
+        max_compiled=3,
+        opener=_fake_http,
+    )
+    assert fm_res["oos_accessed"] is False
+    assert fm_res["screened"] == 3
+    assert fm_res["passed_new"] == 3
+    assert fm_res["compiled"] == 3
+    assert captured_auth == ["Bearer agent-loopb-tok"] * 3
+
+    compiled_files = sorted((queue_dir / "strategies").glob("fm_*.json"))
+    assert len(compiled_files) == 3
+    for path in compiled_files:
+        spec_obj = json.loads(path.read_text(encoding="utf-8"))
+        parsed = sp.parse_strategy_spec(spec_obj)
+        assert parsed.schema_version == "strategy/3"
+        assert parsed.execution.fill_convention == "next_open"
+
+    # Round-trip through Loop (b) `run_cycle` with stubbed `tb` CLI (no TB_HUMAN_TOKEN, <=5 budget).
+    tb_stub = tmp_path / "tb_stub.py"
+    tb_stub.write_text(
+        "import json, os, sys\n"
+        "assert 'TB_HUMAN_TOKEN' not in os.environ\n"
+        "commit = '--commit' in sys.argv\n"
+        "h = sys.argv[2][:8] + '0' * 56\n"
+        "for a in sys.argv:\n"
+        "    if a.startswith('--spec='):\n"
+        "        import hashlib\n"
+        "        h = hashlib.sha256(a.encode()).hexdigest()\n"
+        "print(json.dumps({'data': {'spec_hash': h, 'ledger_touched': commit, "
+        "'promote_ready': False, 'stage': 'dev_done', 'prefilter': {'passed': True, "
+        "'observed': {'dev_sharpe_b': 0.7, 'dev_max_dd_pct': 12.0}}}}))\n",
+        encoding="utf-8",
+    )
+    args = runner_mod.build_parser().parse_args(
+        [
+            "--queue-dir",
+            str(queue_dir),
+            "--state-dir",
+            str(state_dir),
+            "--api",
+            "http://127.0.0.1:4200",
+            "--tb-cmd",
+            f"{sys.executable} {tb_stub}",
+            "--max-daily-trials",
+            "5",
+            "--utc-date",
+            "2026-12-20",
+            "--once",
+            "--json",
+        ]
+    )
+    cycle_summary = runner_mod.run_cycle(args)
+    assert cycle_summary["oos_accessed"] is False
+    assert cycle_summary["counts"]["queued"] == 3
+    assert cycle_summary["counts"]["stage1_passed"] == 3
+    assert cycle_summary["counts"]["stage2_committed"] == 3
+    assert cycle_summary["budget"]["used_after"] == 3
+    assert cycle_summary["budget"]["max_daily_trials"] == 5
+
+
+def test_bare_if_zero_and_privacy_all_new_and_edited_files():
+    checked_py = (
+        REPO_ROOT / "ops" / "research" / "factor_cta_compiler.py",
+        REPO_ROOT / "ops" / "research" / "deepseek_research_agent.py",
+        REPO_ROOT / "ops" / "research" / "loop_b_runner.py",
+        REPO_ROOT / "backend" / "app" / "domain" / "factor_screen.py",
+        Path(__file__).resolve(),
+    )
+    for py_path in checked_py:
+        tree = ast.parse(py_path.read_text(encoding="utf-8"))
+        bare_ifs = [
+            node.lineno for node in ast.walk(tree) if isinstance(node, ast.If) and not node.orelse
+        ]
+        assert bare_ifs == [], f"Bare if found in {py_path} at lines {bare_ifs}"
+
+    home_re = re.compile(
+        r"(?:^|[\s\"'=])(?:/[Uu]sers/|/[Hh]ome/)|BEGIN RSA " + r"PRIVATE KEY|sk-[A-Za-z0-9]{20,}"
+    )
+    for txt_path in (*checked_py, REPO_ROOT / "ops" / "systemd" / "tb-research-loop.service.tmpl"):
+        assert home_re.search(txt_path.read_text(encoding="utf-8")) is None, txt_path

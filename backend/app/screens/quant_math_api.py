@@ -44,6 +44,7 @@ from app.deps import (
     resolve_request_actor,
 )
 from app.domain import events as ev
+from app.domain import factor_screen as fs
 from app.domain import monte_carlo as mc
 from app.domain import quant_math as qm
 from app.domain import regime_stability as rs
@@ -257,6 +258,21 @@ class MathFactorsRequest(_BaseRequest):
     factor_symbols: list[str] | None = None
     as_of: str | None = None
     window: int | None = Field(default=None, ge=20, le=5000)
+
+
+class MathFactorScreenRequest(_BaseRequest):
+    expression: str = Field(min_length=1, max_length=fs.MAX_EXPR_CHARS)
+    name: str | None = Field(default=None, max_length=120)
+    symbols: list[str] = Field(default_factory=list)
+    returns_2d: list[list[float | None]] | None = None
+    dates: list[str] | None = None
+    benchmark_symbols: list[str] = Field(default_factory=lambda: list(DEFAULT_FACTOR_SYMBOLS))
+    benchmark_returns: dict[str, list[float | None]] | None = None
+    registry_returns: dict[str, list[float | None]] | None = None
+    embargo_sessions: int = Field(default=fs.MIN_EMBARGO_SESSIONS, ge=21, le=252)
+    as_of: str | None = None
+    window: int = Field(default=1500, ge=80, le=5000)
+    include_mimic_returns: bool = False
 
 
 class MathVolRequest(_BaseRequest):
@@ -3314,6 +3330,117 @@ def compute_math_factors_endpoint(
         return memo.remember(conn, cache_key, _compute)
     else:
         return _compute()
+
+
+@router.post("/api/math/factor-screen", operation_id="screenMathFactor")
+def screen_math_factor_endpoint(
+    body: MathFactorScreenRequest,
+    request: Request,
+    conn: ReadConn,
+) -> dict[str, Any]:
+    """Read-only Stage-0 causal factor screener strictly sealed `< FINAL_OOS_START`."""
+    try:
+        parsed_expr = fs.parse_factor_expression(body.expression)
+    except fs.FactorExpressionError as exc:
+        raise HTTPException(status_code=422, detail=f"非法因子表达式：{exc}") from exc
+
+    validated_as_of = _parse_as_of_422(body.as_of)
+    # Hard OOS seal: Stage-0 factor screening ALWAYS truncates strictly < FINAL_OOS_START
+    # (for TB_AGENT_TOKEN, non-human, and unsealed callers alike — zero OOS access).
+    _ = _is_agent_token_request(request)
+    sealed_cutoff = verify_core.FINAL_OOS_START
+    eff_as_of = (
+        validated_as_of
+        if (validated_as_of is not None and validated_as_of < sealed_cutoff)
+        else None
+    )
+
+    if body.returns_2d is not None:
+        if body.dates is None or len(body.dates) != len(body.returns_2d):
+            raise HTTPException(status_code=422, detail="returns_2d 必须与等长 dates 同时提供")
+        else:
+            pass
+        if not body.symbols:
+            raise HTTPException(status_code=422, detail="使用 returns_2d 时必须提供 symbols")
+        else:
+            pass
+        ordered_dates = list(body.dates)
+        eff_syms = [s.strip().upper() for s in body.symbols if s.strip()]
+        mat_raw: Any = body.returns_2d
+        ret_basis: str = "raw_input"
+        bench_map: dict[str, list[float | None]] = (
+            {k.strip().upper(): list(v) for k, v in body.benchmark_returns.items()}
+            if body.benchmark_returns is not None
+            else {}
+        )
+    else:
+        req_syms = (
+            [s.strip().upper() for s in body.symbols if s.strip()]
+            if body.symbols
+            else [s for s in DEFAULT_CROSS_ASSET_PANEL if store.has_bars(conn, s)]
+        )
+        if not req_syms:
+            raise HTTPException(status_code=422, detail="缺少可用标的日线用于因子筛选")
+        else:
+            pass
+        loaded_map: dict[str, tuple[list[str], list[float], tr.ReturnBasis]] = {}
+        ordered_dates, eff_syms, mat_np, ret_basis = _align_symbol_return_panel(
+            conn,
+            req_syms,
+            as_of=eff_as_of,
+            window=body.window,
+            max_date_exclusive=sealed_cutoff,
+            loaded_out=loaded_map,
+        )
+        if not ordered_dates or not eff_syms:
+            raise HTTPException(status_code=422, detail="标的面在 Dev 区间内无重叠交易日")
+        else:
+            pass
+        mat_raw = mat_np
+        wanted_benches = list(
+            dict.fromkeys(
+                [
+                    *(s.strip().upper() for s in body.benchmark_symbols if s.strip()),
+                    *parsed_expr.referenced_benchmarks,
+                ]
+            )
+        )
+        bench_map = {}
+        for b_sym in wanted_benches:
+            if b_sym in loaded_map:
+                bd, br, _ = loaded_map[b_sym]
+            else:
+                bd, br, _ = _load_symbol_returns(
+                    conn, b_sym, as_of=eff_as_of, max_date_exclusive=sealed_cutoff
+                )
+            if not bd:
+                continue
+            else:
+                pass
+            b_lookup = dict(zip(bd, br, strict=True))
+            bench_map[b_sym] = [b_lookup.get(d) for d in ordered_dates]
+
+    result = fs.screen_factor_panel(
+        parsed_expr.source,
+        ordered_dates,
+        eff_syms,
+        mat_raw,
+        benchmark_returns=bench_map if bench_map else None,
+        registry_returns=body.registry_returns,
+        max_date_exclusive=sealed_cutoff,
+        embargo_sessions=body.embargo_sessions,
+    )
+    return {
+        "schema_version": "tb.math.factor_screen/1",
+        "name": body.name,
+        "oos_accessed": False,
+        "dev_cutoff": sealed_cutoff,
+        "embargo_sessions": max(fs.MIN_EMBARGO_SESSIONS, int(body.embargo_sessions)),
+        "return_basis": ret_basis,
+        "as_of": result.end_date,
+        "symbols": eff_syms,
+        "result": result.to_dict(include_mimic_returns=body.include_mimic_returns),
+    }
 
 
 @router.post("/api/math/vol", operation_id="computeMathVol")

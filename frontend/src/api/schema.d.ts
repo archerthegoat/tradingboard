@@ -1131,6 +1131,26 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/math/factor-screen": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Screen Math Factor Endpoint
+         * @description Read-only Stage-0 causal factor screener strictly sealed `< FINAL_OOS_START`.
+         */
+        post: operations["screenMathFactor"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/math/vol": {
         parameters: {
             query?: never;
@@ -4869,6 +4889,46 @@ export interface components {
             window: number;
             /** Rolling Window */
             rolling_window?: number | null;
+        };
+        /** MathFactorScreenRequest */
+        MathFactorScreenRequest: {
+            /** Expression */
+            expression: string;
+            /** Name */
+            name?: string | null;
+            /** Symbols */
+            symbols?: string[];
+            /** Returns 2D */
+            returns_2d?: (number | null)[][] | null;
+            /** Dates */
+            dates?: string[] | null;
+            /** Benchmark Symbols */
+            benchmark_symbols?: string[];
+            /** Benchmark Returns */
+            benchmark_returns?: {
+                [key: string]: (number | null)[];
+            } | null;
+            /** Registry Returns */
+            registry_returns?: {
+                [key: string]: (number | null)[];
+            } | null;
+            /**
+             * Embargo Sessions
+             * @default 21
+             */
+            embargo_sessions: number;
+            /** As Of */
+            as_of?: string | null;
+            /**
+             * Window
+             * @default 1500
+             */
+            window: number;
+            /**
+             * Include Mimic Returns
+             * @default false
+             */
+            include_mimic_returns: boolean;
         };
         /** MathFactorsRequest */
         MathFactorsRequest: {
@@ -12841,6 +12901,41 @@ export interface operations {
         requestBody: {
             content: {
                 "application/json": components["schemas"]["MathFactorsRequest"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        [key: string]: unknown;
+                    };
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    screenMathFactor: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["MathFactorScreenRequest"];
             };
         };
         responses: {
