@@ -34,6 +34,7 @@ import argparse
 import contextlib
 import copy
 import hashlib
+import importlib.util
 import itertools
 import json
 import math
@@ -584,6 +585,200 @@ def _run_stage0_grid_sweep(
         "stage0_errors": stage0_errors,
         "queued_count": len(queued_files),
         "queued_files": queued_files,
+    }
+
+
+# ---------------------------------------------------------------------------
+# Optional Stage-0 Factor Mining & CTA Compiler Hook (`--factor-mining`)
+# ---------------------------------------------------------------------------
+
+
+def _load_factor_compiler_module() -> Any:
+    compiler_path = Path(__file__).resolve().parent / "factor_cta_compiler.py"
+    spec = importlib.util.spec_from_file_location("tb_factor_cta_compiler", compiler_path)
+    if spec is None or spec.loader is None:
+        raise RuntimeError(f"Cannot load factor compiler module from {compiler_path}")
+    else:
+        pass
+    mod = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(mod)
+    return mod
+
+
+def _run_factor_mining_stage(
+    *,
+    queue_dir: Path,
+    state_dir: Path,
+    utc_date: str,
+    api_url: str | None,
+    propose_cmd: str,
+    candidates_file: Path | None,
+    timeout: int,
+    dry_run: bool,
+    max_compiled: int = 3,
+    opener: Any = None,
+) -> dict[str, Any]:
+    """Screen Stage-0 factor candidates over HTTP and compile survivors to `strategy/3`."""
+    if not api_url:
+        return {
+            "invoked": True,
+            "status": "skipped_no_api",
+            "oos_accessed": False,
+            "screened": 0,
+            "passed": 0,
+            "compiled": 0,
+            "queued_files": [],
+        }
+    else:
+        pass
+
+    compiler = _load_factor_compiler_module()
+    registry_path = state_dir / "factor_registry.json"
+    registry = compiler.load_factor_registry(registry_path, utc_date)
+    propose_info: dict[str, Any] | None = None
+
+    if propose_cmd:
+        propose_info = _run_generator_hook(
+            propose_cmd,
+            queue_dir=queue_dir,
+            state_dir=state_dir,
+            utc_date=utc_date,
+            timeout=timeout,
+        )
+    else:
+        pass
+
+    source_file = (
+        candidates_file if candidates_file is not None else (state_dir / "factor_proposals.json")
+    )
+    raw_candidates: list[dict[str, Any]] = []
+    if source_file.is_file():
+        try:
+            loaded = json.loads(source_file.read_text(encoding="utf-8"))
+        except (OSError, ValueError):
+            loaded = None
+        if isinstance(loaded, dict) and isinstance(loaded.get("factors"), list):
+            raw_candidates = [x for x in loaded["factors"] if isinstance(x, dict)]
+        elif isinstance(loaded, list):
+            raw_candidates = [x for x in loaded if isinstance(x, dict)]
+        else:
+            raw_candidates = []
+    else:
+        pass
+
+    seen_hashes = compiler.registry_seen_hashes(registry)
+    screened = 0
+    passed_new = 0
+    skipped_seen = 0
+    cap_reached = False
+    mining_errors: list[dict[str, str]] = []
+    scrubbed_env = _scrubbed_agent_env()
+
+    for item in raw_candidates:
+        expr = compiler.normalize_expression(str(item.get("expression") or ""))
+        if not expr:
+            continue
+        else:
+            pass
+        e_hash = compiler.expression_hash(expr)
+        if e_hash in seen_hashes:
+            skipped_seen += 1
+            continue
+        else:
+            pass
+        if compiler.remaining_daily_budget(registry) <= 0:
+            cap_reached = True
+            break
+        else:
+            pass
+        name = str(item.get("name") or f"factor_{e_hash[:8]}")
+        family = str(item.get("family") or "")
+        hypothesis = str(item.get("economic_hypothesis") or "")
+        mapping = (
+            item.get("strategy3_mapping") if isinstance(item.get("strategy3_mapping"), dict) else {}
+        )
+        try:
+            resp = compiler.screen_factor_via_api(
+                api_url=api_url,
+                expression=expr,
+                name=name,
+                registry_returns=compiler.surviving_registry_returns(registry),
+                timeout=float(min(timeout, 120)),
+                environ=scrubbed_env,
+                opener=opener,
+            )
+            entry = compiler.record_screened_factor(
+                registry,
+                utc_date=utc_date,
+                expression=expr,
+                name=name,
+                family=family,
+                economic_hypothesis=hypothesis,
+                strategy3_mapping=mapping,
+                screen_result=resp["result"],
+            )
+            seen_hashes.add(e_hash)
+            screened += 1
+            if entry.get("status") == "passed":
+                passed_new += 1
+            else:
+                pass
+        except compiler.FactorCapExceededError:
+            cap_reached = True
+            break
+        except compiler.FactorCompilerError as exc:
+            mining_errors.append({"expression": expr[:120], "error": str(exc)[:300]})
+
+    survivors = [
+        f
+        for f in (registry.get("factors") or [])
+        if isinstance(f, dict) and f.get("status") == "passed"
+    ]
+    compiled_specs = compiler.compile_factors_to_strategy3(
+        survivors,
+        max_combos=max_compiled,
+        utc_date=utc_date,
+    )
+    existing_compiled = set(str(h) for h in (registry.get("compiled_strategy_hashes") or []))
+    strategies_dir = queue_dir / "strategies"
+    safe_date = re.sub(r"[^0-9\-]", "", utc_date) or "unknown"
+    queued_files: list[str] = []
+
+    for idx, spec in enumerate(compiled_specs, start=1):
+        s_hash = canonical_spec_hash(spec)
+        if s_hash in existing_compiled:
+            continue
+        else:
+            pass
+        fname = f"fm_{safe_date}_{idx:02d}_{s_hash[:8]}.json"
+        if not dry_run:
+            _atomic_write_json(strategies_dir / fname, spec)
+            existing_compiled.add(s_hash)
+            registry.setdefault("compiled_strategy_hashes", []).append(s_hash)
+        else:
+            pass
+        queued_files.append(fname)
+
+    if not dry_run:
+        compiler.save_factor_registry(registry_path, registry)
+    else:
+        pass
+
+    return {
+        "invoked": True,
+        "status": "daily_cap_reached" if cap_reached else "ok",
+        "oos_accessed": False,
+        "propose": propose_info,
+        "candidates_loaded": len(raw_candidates),
+        "skipped_seen": skipped_seen,
+        "screened": screened,
+        "passed_new": passed_new,
+        "daily_screened_count": int(registry.get("daily_screened_count") or 0),
+        "max_daily_candidates": int(registry.get("max_daily_candidates") or 64),
+        "total_survivors": len(survivors),
+        "compiled": len(queued_files),
+        "queued_files": queued_files,
+        "errors": mining_errors,
     }
 
 
@@ -1354,6 +1549,26 @@ def run_cycle(args: argparse.Namespace) -> dict[str, Any]:
     else:
         pass
 
+    # Optional Stage-0 RD-Agent factor screening & CTA compiler (`--factor-mining`).
+    factor_mining_result: dict[str, Any] | None = None
+    if getattr(args, "factor_mining", False):
+        propose_cmd = (
+            getattr(args, "factor_propose_cmd", None)
+            or os.environ.get("TB_RESEARCH_FACTOR_PROPOSE_CMD", "").strip()
+        )
+        factor_mining_result = _run_factor_mining_stage(
+            queue_dir=queue_dir,
+            state_dir=state_dir,
+            utc_date=utc_date,
+            api_url=args.api,
+            propose_cmd=propose_cmd,
+            candidates_file=getattr(args, "factor_candidates_file", None),
+            timeout=int(args.timeout),
+            dry_run=bool(args.dry_run),
+        )
+    else:
+        pass
+
     # Optional pluggable generator hook.
     generator_cmd = args.generator_cmd or os.environ.get("TB_RESEARCH_GENERATOR_CMD", "").strip()
     generator_result: dict[str, Any] | None = None
@@ -1667,6 +1882,7 @@ def run_cycle(args: argparse.Namespace) -> dict[str, Any]:
         "oos_accessed": False,
         "inbox_path": str(inbox_path),
         "grid_sweep": grid_result,
+        "factor_mining": factor_mining_result,
         "generator": generator_result,
         "budget": {
             "max_daily_trials": max_daily,
@@ -1751,6 +1967,25 @@ def build_parser() -> argparse.ArgumentParser:
         type=Path,
         default=None,
         help="Optional Stage-0 parameter-grid / orthogonal sweep JSON specification",
+    )
+    parser.add_argument(
+        "--factor-mining",
+        action="store_true",
+        help=(
+            "Run optional Stage-0 factor screening (/api/math/factor-screen) "
+            "& CTA compiler before Stage 1"
+        ),
+    )
+    parser.add_argument(
+        "--factor-propose-cmd",
+        default=None,
+        help="Optional Stage-0 factor proposer command (overrides TB_RESEARCH_FACTOR_PROPOSE_CMD)",
+    )
+    parser.add_argument(
+        "--factor-candidates-file",
+        type=Path,
+        default=None,
+        help="Optional JSON file of factor proposals for offline/replay Stage-0 screening",
     )
     parser.add_argument(
         "--max-daily-trials",

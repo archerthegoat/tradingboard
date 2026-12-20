@@ -1082,7 +1082,7 @@ def test_systemd_units_benchmarks_bare_if_privacy_and_openapi(capsys):
         "Environment=PATH=__PATH__",
         "Environment=UV_PYTHON_PREFERENCE=managed",
         "--tb-cmd __TB_CMD__",
-        "UMask=0077",
+        "UMask=0027",
         "ProtectHome=read-only",
         "Nice=15",
         "IOSchedulingClass=idle",

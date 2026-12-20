@@ -3955,6 +3955,47 @@
         }
       }
     },
+    "/api/math/factor-screen": {
+      "post": {
+        "summary": "Screen Math Factor Endpoint",
+        "description": "Read-only Stage-0 causal factor screener strictly sealed `< FINAL_OOS_START`.",
+        "operationId": "screenMathFactor",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/MathFactorScreenRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "additionalProperties": true,
+                  "type": "object",
+                  "title": "Response Screenmathfactor"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
     "/api/math/vol": {
       "post": {
         "summary": "Compute Math Vol Endpoint",
@@ -16079,6 +16120,164 @@
         "additionalProperties": false,
         "type": "object",
         "title": "MathCovRequest"
+      },
+      "MathFactorScreenRequest": {
+        "properties": {
+          "expression": {
+            "type": "string",
+            "maxLength": 256,
+            "minLength": 1,
+            "title": "Expression"
+          },
+          "name": {
+            "anyOf": [
+              {
+                "type": "string",
+                "maxLength": 120
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Name"
+          },
+          "symbols": {
+            "items": {
+              "type": "string"
+            },
+            "type": "array",
+            "title": "Symbols"
+          },
+          "returns_2d": {
+            "anyOf": [
+              {
+                "items": {
+                  "items": {
+                    "anyOf": [
+                      {
+                        "type": "number"
+                      },
+                      {
+                        "type": "null"
+                      }
+                    ]
+                  },
+                  "type": "array"
+                },
+                "type": "array"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Returns 2D"
+          },
+          "dates": {
+            "anyOf": [
+              {
+                "items": {
+                  "type": "string"
+                },
+                "type": "array"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Dates"
+          },
+          "benchmark_symbols": {
+            "items": {
+              "type": "string"
+            },
+            "type": "array",
+            "title": "Benchmark Symbols"
+          },
+          "benchmark_returns": {
+            "anyOf": [
+              {
+                "additionalProperties": {
+                  "items": {
+                    "anyOf": [
+                      {
+                        "type": "number"
+                      },
+                      {
+                        "type": "null"
+                      }
+                    ]
+                  },
+                  "type": "array"
+                },
+                "type": "object"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Benchmark Returns"
+          },
+          "registry_returns": {
+            "anyOf": [
+              {
+                "additionalProperties": {
+                  "items": {
+                    "anyOf": [
+                      {
+                        "type": "number"
+                      },
+                      {
+                        "type": "null"
+                      }
+                    ]
+                  },
+                  "type": "array"
+                },
+                "type": "object"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Registry Returns"
+          },
+          "embargo_sessions": {
+            "type": "integer",
+            "maximum": 252.0,
+            "minimum": 21.0,
+            "title": "Embargo Sessions",
+            "default": 21
+          },
+          "as_of": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "As Of"
+          },
+          "window": {
+            "type": "integer",
+            "maximum": 5000.0,
+            "minimum": 80.0,
+            "title": "Window",
+            "default": 1500
+          },
+          "include_mimic_returns": {
+            "type": "boolean",
+            "title": "Include Mimic Returns",
+            "default": false
+          }
+        },
+        "additionalProperties": false,
+        "type": "object",
+        "required": [
+          "expression"
+        ],
+        "title": "MathFactorScreenRequest"
       },
       "MathFactorsRequest": {
         "properties": {
