@@ -1072,9 +1072,11 @@ test('spec-only trials workspace renders cleanly on /quant?tab=ledger and naviga
   await userEvent.click(within(ledgerRoot).getByRole('button', { name: /展开失败归档/ }))
   await waitFor(() => expect(ledgerRoot).toHaveTextContent('spec-only-miner'))
 
-  // Switching to Radar workbench via top nav shows clean empty radar
+  // Switching to Radar workbench via top nav shows clean v11 Option B compact rail (zero empty apology block)
   await userEvent.click(within(screen.getByRole('navigation', { name: '主导航' })).getByRole('link', { name: '今日决策' }))
-  await screen.findByRole('region', { name: '生效事件雷达' })
+  const rail = await screen.findByRole('region', { name: '量化策略与历史特征简报条' })
+  expect(rail).toHaveTextContent('历史特征触发 (0)')
+  expect(screen.queryByRole('region', { name: '生效事件雷达' })).not.toBeInTheDocument()
   expect(screen.getByTestId('location')).toHaveTextContent('/radar')
 })
 
@@ -1635,14 +1637,17 @@ test('v3.2 Slice A1 read-only: separates Clean Radar (waiting_oos_pool), Promoti
     }),
   )
 
-  // 1. Landing on /events?view=radar redirects to clean Active Radar (/radar, no Research Lab sidebar!)
+  // 1. Landing on /events?view=radar redirects to clean Active Radar (/radar, Option B 1-line rail when 0 active!)
   renderEvents('/events?view=radar')
-  const radar = await screen.findByRole('region', { name: '生效事件雷达' })
+  const rail = await screen.findByRole('region', { name: '量化策略与历史特征简报条' })
   expect(screen.queryByRole('complementary', { name: '事件列表' })).not.toBeInTheDocument()
-  await waitFor(() => expect(radar).toHaveTextContent('暂无已通过验证并挂出的历史风险/低位特征'))
+  expect(screen.queryByRole('region', { name: '生效事件雷达' })).not.toBeInTheDocument()
+  await waitFor(() => expect(rail).toHaveTextContent('历史特征触发 (0)'))
 
-  // 2. Navigate to /quant?tab=events where collapsed OOS-safe Research Backlog lives in v9
-  await userEvent.click(within(radar).getByRole('button', { name: /前往事件验证实验室/ }))
+  // 2. Navigate to /quant?tab=events where collapsed OOS-safe Research Backlog lives
+  await userEvent.click(within(rail).getByRole('link', { name: /量化验证/ }))
+  const quantSwitch = await screen.findByRole('group', { name: '量化验证子视图' })
+  await userEvent.click(within(quantSwitch).getByRole('button', { name: /风险预警验证/ }))
   const backlogSection = await screen.findByRole('region', { name: '研究候补池与历史四柱共现对照' })
   expect(backlogSection).toHaveTextContent('严守 OOS 零泄漏边界')
   expect(within(backlogSection).queryByText('VOL_VIX_PANIC_DD63')).toBeNull()
