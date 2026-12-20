@@ -115,7 +115,7 @@ def list_strategies_endpoint(
     wm = _strategies_db_watermark(conn)
     ewm = _events_lineage_watermark(conn)
     cache_key = (
-        f"strategies:list:k={clean_key or ''}:s={status or ''}:"
+        f"strategies:list:v2:k={clean_key or ''}:s={status or ''}:"
         f"arch={int(bool(include_archived))}:lim={limit}:sum={int(bool(summary))}:"
         f"day={now.date().isoformat()}:wm={wm[0]}:{wm[1]}:{wm[2]}:{wm[3]}:sv={wm[4]}:sim={wm[5]}:"
         f"ewm={ewm[0]}:{ewm[1]}"
@@ -1268,7 +1268,7 @@ def get_strategy_endpoint(
     wm = _strategies_db_watermark(conn)
     ewm = _events_lineage_watermark(conn)
     cache_key = (
-        f"strategy:item:{strategy_id}:day={now.date().isoformat()}:"
+        f"strategy:item:v2:{strategy_id}:day={now.date().isoformat()}:"
         f"wm={wm[0]}:{wm[1]}:{wm[2]}:{wm[3]}:sv={wm[4]}:sim={wm[5]}:"
         f"ewm={ewm[0]}:{ewm[1]}"
     )

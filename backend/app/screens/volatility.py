@@ -15,10 +15,12 @@ from app.domain import market, volatility
 from app.domain.market import ChangeMode, Series
 from app.screens import memo
 from app.screens.market import (
+    RV20_WINDOW,
     CollateralStateModel,
     VolTermHysteresisModel,
     build_collateral_state_model,
     build_vol_term_hysteresis_model,
+    rolling_rv20_series,
 )
 from app.screens.memo import remember
 from app.screens.plumbing import PlumbingPanelModel, load_plumbing_panel
@@ -33,7 +35,6 @@ from app.universe import (
 router = APIRouter()
 
 HISTORY_POINTS = 252
-RV20_WINDOW = 20
 ANCHOR_BAR_LIMIT = HISTORY_POINTS + RV20_WINDOW + 30
 FLOW_LOOKBACK_SESSIONS = 20
 FLOW_RECENT_DAYS_WINDOW = 5
@@ -382,46 +383,8 @@ def _build_flow_panel(conn: sqlite3.Connection, spy_dates: list[str]) -> EtfFlow
 
 
 def _rolling_rv20_series(series: Series, *, limit: int = HISTORY_POINTS) -> list[tuple[str, float]]:
-    """Strictly causal 20-session log-return annualized realized volatility (`%`, ddof=1)."""
-    clean = [(d[:10], float(v)) for d, v in series if math.isfinite(v) and v > 0.0]
-    if len(clean) < RV20_WINDOW + 1:
-        return []
-    else:
-        pass
-    # Trim prefix cleanly so we compute only over the needed tail + 20-day warmup.
-    keep_len = limit + RV20_WINDOW + 1
-    if len(clean) > keep_len:
-        clean = clean[-keep_len:]
-    else:
-        pass
-    dates_ret: list[str] = []
-    log_rets: list[float] = []
-    for i in range(1, len(clean)):
-        lr = math.log(clean[i][1] / clean[i - 1][1])
-        if math.isfinite(lr):
-            dates_ret.append(clean[i][0])
-            log_rets.append(lr)
-        else:
-            pass
-    if len(log_rets) < RV20_WINDOW:
-        return []
-    else:
-        pass
-    ann_scale = math.sqrt(252.0) * 100.0
-    out: list[tuple[str, float]] = []
-    for idx in range(RV20_WINDOW - 1, len(log_rets)):
-        win = log_rets[idx - RV20_WINDOW + 1 : idx + 1]
-        mean = math.fsum(win) / float(RV20_WINDOW)
-        var = math.fsum((r - mean) * (r - mean) for r in win) / float(RV20_WINDOW - 1)
-        if math.isfinite(var) and var >= 0.0:
-            rv = math.sqrt(var) * ann_scale
-            if math.isfinite(rv):
-                out.append((dates_ret[idx], round(rv, 2)))
-            else:
-                pass
-        else:
-            pass
-    return out[-limit:]
+    """Delegate to canonical causal 20-session RV20 helper shared with `cross_asset_36`."""
+    return rolling_rv20_series(series, limit=limit)
 
 
 def _build_vrp_series(vix_series: Series, eq_series: Series) -> list[VrpPointModel]:
@@ -659,7 +622,7 @@ def _build_volatility_screen(conn: sqlite3.Connection) -> VolatilityScreen:
 
 
 def volatility_screen(conn: sqlite3.Connection) -> VolatilityScreen:
-    return remember(conn, "volatility:v8", lambda: _build_volatility_screen(conn))
+    return remember(conn, "volatility:v9", lambda: _build_volatility_screen(conn))
 
 
 @router.get(
@@ -667,5 +630,5 @@ def volatility_screen(conn: sqlite3.Connection) -> VolatilityScreen:
 )
 def get_volatility_screen(request: Request, conn: ReadConn) -> Response:
     return memo.cached_response(
-        request, conn, "volatility:v8", lambda: _build_volatility_screen(conn)
+        request, conn, "volatility:v9", lambda: _build_volatility_screen(conn)
     )

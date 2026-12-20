@@ -91,7 +91,7 @@ def list_events_endpoint(
     wm = _events_db_watermark(conn)
     sl_wm = _strategies_lineage_watermark(conn)
     cache_key = (
-        f"events:list:arch={int(bool(include_archived))}:"
+        f"events:list:v2:arch={int(bool(include_archived))}:"
         f"wm={wm[0]}:{wm[1]}:{wm[2]}:{wm[3]}:sv={wm[4]}:sl={sl_wm[0]}:{sl_wm[1]}"
     )
 
@@ -280,7 +280,7 @@ def list_event_trials_endpoint(
     )
     wm = _events_db_watermark(conn)
     cache_key = (
-        f"events:trials:sh={clean_sh or ''}:fam={clean_fam or ''}:ev={ver_filter}:"
+        f"events:trials:v2:sh={clean_sh or ''}:fam={clean_fam or ''}:ev={ver_filter}:"
         f"lim={limit}:wm={wm[0]}:{wm[1]}:{wm[2]}:{wm[3]}:sv={wm[4]}"
     )
 
@@ -1031,7 +1031,7 @@ def get_event_endpoint(
     wm = _events_db_watermark(conn)
     sl_wm = _strategies_lineage_watermark(conn)
     cache_key = (
-        f"events:item:{event_id}:wm={wm[0]}:{wm[1]}:{wm[2]}:{wm[3]}:sv={wm[4]}"
+        f"events:item:v2:{event_id}:wm={wm[0]}:{wm[1]}:{wm[2]}:{wm[3]}:sv={wm[4]}"
         f":sl={sl_wm[0]}:{sl_wm[1]}"
     )
 

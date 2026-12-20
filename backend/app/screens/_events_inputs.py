@@ -13,6 +13,8 @@ from dataclasses import dataclass
 from pathlib import Path
 from typing import Any
 
+from pydantic import BaseModel
+
 from app.data import baskets as data_baskets
 from app.data import fred as fred_data
 from app.data import shiller as shiller_data
@@ -24,6 +26,7 @@ from app.domain import sector_fundamentals as sec_fund
 from app.domain.bars import Bar
 from app.domain.calendar import AvailRule
 from app.domain.market import Series
+from app.screens import memo
 from app.screens import sectors as sectors_screen
 from app.screens._events_models import (
     CHANNEL_MEMBERS,
@@ -61,11 +64,48 @@ _SECTOR_FUND_CACHE_LOCK = threading.Lock()
 
 _SECTOR_FUND_CACHE: OrderedDict[tuple[object, ...], Series] = OrderedDict()
 
+_SECTOR_FUND_CACHE_EPOCH = 0
+_SECTOR_FUND_KEY_LOCKS_GUARD = threading.Lock()
+_SECTOR_FUND_KEY_LOCKS: dict[tuple[object, ...], tuple[threading.RLock, int]] = {}
+
+
+class _SectorFundSeriesSnapshot(BaseModel):
+    points: list[tuple[str, float]]
+
+
+def _acquire_sector_fund_key_lock(key: tuple[object, ...]) -> threading.RLock:
+    with _SECTOR_FUND_KEY_LOCKS_GUARD:
+        entry = _SECTOR_FUND_KEY_LOCKS.get(key)
+        if entry is None:
+            lock = threading.RLock()
+            _SECTOR_FUND_KEY_LOCKS[key] = (lock, 1)
+        else:
+            lock, cnt = entry
+            _SECTOR_FUND_KEY_LOCKS[key] = (lock, cnt + 1)
+    lock.acquire()
+    return lock
+
+
+def _release_sector_fund_key_lock(key: tuple[object, ...], lock: threading.RLock) -> None:
+    lock.release()
+    with _SECTOR_FUND_KEY_LOCKS_GUARD:
+        entry = _SECTOR_FUND_KEY_LOCKS.get(key)
+        if entry is not None:
+            cur_lock, cnt = entry
+            if cnt <= 1:
+                _SECTOR_FUND_KEY_LOCKS.pop(key, None)
+            else:
+                _SECTOR_FUND_KEY_LOCKS[key] = (cur_lock, cnt - 1)
+        else:
+            pass
+
 
 def clear_sector_fundamental_cache() -> None:
     """Clear the bounded in-process sector-fundamental series cache (used by tests)."""
+    global _SECTOR_FUND_CACHE_EPOCH
     with _SECTOR_FUND_CACHE_LOCK:
         _SECTOR_FUND_CACHE.clear()
+        _SECTOR_FUND_CACHE_EPOCH += 1
 
 
 def _db_file_path(conn: sqlite3.Connection) -> str:
@@ -515,6 +555,22 @@ def load_event_inputs(
 
             missing_by_grp: dict[str, set[sec_fund.SectorFundamentalMetric]] = {}
             group_fingerprints: dict[tuple[str, bool], tuple[object, ...]] = {}
+            with _SECTOR_FUND_CACHE_LOCK:
+                cur_epoch = _SECTOR_FUND_CACHE_EPOCH
+
+            def _memo_sf_key(
+                g_sym: str,
+                m_nm: str,
+                mem_list: Sequence[str],
+                fp_val: tuple[object, ...],
+            ) -> str:
+                sig_raw = json.dumps(
+                    [g_sym, m_nm, list(mem_list), list(cal_sig), list(fp_val)],
+                    sort_keys=True,
+                )
+                sig_hash = hashlib.sha256(sig_raw.encode("utf-8")).hexdigest()[:20]
+                return f"sector-fund:v1:e{cur_epoch}:{g_sym}:{m_nm}:{sig_hash}"
+
             for grp_sym, metrics_set in req_fund_metrics.items():
                 members = group_members.get(grp_sym, [])
                 for m_name in metrics_set:
@@ -553,68 +609,228 @@ def load_event_inputs(
                     missing_by_grp.setdefault(grp_sym, set()).add(m_name)
 
             if missing_by_grp:
-                all_constituents = sorted(
-                    {m for grp in missing_by_grp for m in group_members.get(grp, ())}
+                # Coalesce concurrent requests (e.g. `/timeline` + `/co-occurrence`) on the same
+                # sector-fundamental group so heavy SEC EDGAR aggregation runs once, and persist
+                # through `memo.remember` (`screen_snapshots`) so warm/restarted views stay <200ms.
+                sf_flight_key: tuple[object, ...] | None = (
+                    (db_path_key, tuple(sorted(missing_by_grp.keys())), cal_sig)
+                    if db_path_key
+                    else None
                 )
-                all_req_metrics = frozenset(
-                    m for metrics_set in missing_by_grp.values() for m in metrics_set
+                flight_lock = (
+                    _acquire_sector_fund_key_lock(sf_flight_key)
+                    if sf_flight_key is not None
+                    else None
                 )
-                facts_by_sym = (
-                    store.list_financial_facts_for_symbols(
-                        conn,
-                        all_constituents,
-                        concepts=sec_fund.concepts_for_metrics(all_req_metrics),
-                    )
-                    if all_constituents
-                    else {}
-                )
-                subs_by_sym = (
-                    store.list_edgar_submissions(conn, all_constituents) if all_constituents else {}
-                )
-                pe_members = sorted(
-                    {
-                        m
-                        for grp, metrics_set in missing_by_grp.items()
-                        if "pe" in metrics_set
-                        for m in group_members.get(grp, ())
-                    }
-                )
-                bars_by_sym = {m: get_bars(m) for m in pe_members}
-                for grp_sym, metrics_set in missing_by_grp.items():
-                    members = group_members.get(grp_sym, [])
-                    computed_map = sec_fund.compute_sector_fundamental_series(
-                        calendar=fund_calendar,
-                        constituents=members,
-                        bars_by_symbol=bars_by_sym,
-                        facts_by_symbol=facts_by_sym,
-                        submissions_by_symbol=subs_by_sym,
-                        metrics=frozenset(metrics_set),
-                    )
-                    for m_name, pts in computed_map.items():
-                        full_key = f"{metric_to_prefix[m_name]}{grp_sym}"
-                        series[full_key] = pts
-                        cadences[full_key] = "daily"
-                        if db_path_key:
-                            need_b = m_name == "pe"
-                            fp = group_fingerprints.get((grp_sym, need_b))
-                            if fp is not None:
-                                cache_key = (
-                                    db_path_key,
-                                    grp_sym,
-                                    m_name,
-                                    tuple(members),
-                                    cal_sig,
-                                    fp,
-                                )
-                                with _SECTOR_FUND_CACHE_LOCK:
-                                    _SECTOR_FUND_CACHE[cache_key] = list(pts)
-                                    _SECTOR_FUND_CACHE.move_to_end(cache_key)
-                                    while len(_SECTOR_FUND_CACHE) > _SECTOR_FUND_CACHE_MAX:
-                                        _SECTOR_FUND_CACHE.popitem(last=False)
+                try:
+                    # Re-check L1 RAM cache after acquiring single-flight lock.
+                    if db_path_key:
+                        still_missing: dict[str, set[sec_fund.SectorFundamentalMetric]] = {}
+                        for grp_sym, metrics_set in missing_by_grp.items():
+                            members = group_members.get(grp_sym, [])
+                            for m_name in metrics_set:
+                                fp = group_fingerprints.get((grp_sym, m_name == "pe"))
+                                if fp is not None:
+                                    cache_key = (
+                                        db_path_key,
+                                        grp_sym,
+                                        m_name,
+                                        tuple(members),
+                                        cal_sig,
+                                        fp,
+                                    )
+                                    with _SECTOR_FUND_CACHE_LOCK:
+                                        hit2 = _SECTOR_FUND_CACHE.get(cache_key)
+                                        if hit2 is not None:
+                                            _SECTOR_FUND_CACHE.move_to_end(cache_key)
+                                        else:
+                                            pass
+                                    if hit2 is not None:
+                                        full_key = f"{metric_to_prefix[m_name]}{grp_sym}"
+                                        series[full_key] = list(hit2)
+                                        cadences[full_key] = "daily"
+                                        continue
+                                    else:
+                                        pass
+                                else:
+                                    pass
+                                still_missing.setdefault(grp_sym, set()).add(m_name)
+                        missing_by_grp = still_missing
+                    else:
+                        pass
+
+                    if missing_by_grp:
+                        # Check SQLite `screen_snapshots` via `memo.remember` for single metrics,
+                        # or batch-compute all remaining missing metrics once.
+                        if db_path_key and len(missing_by_grp) == 1:
+                            only_grp, only_metrics = next(iter(missing_by_grp.items()))
+                            if len(only_metrics) == 1:
+                                only_m = next(iter(only_metrics))
+                                only_members = group_members.get(only_grp, [])
+                                only_fp = group_fingerprints.get((only_grp, only_m == "pe"))
+                                if only_fp is not None:
+                                    mkey = _memo_sf_key(only_grp, only_m, only_members, only_fp)
+
+                                    def _build_single_sf() -> _SectorFundSeriesSnapshot:
+                                        persisted = memo.load_persisted_snapshot(conn, mkey)
+                                        if persisted is not None:
+                                            try:
+                                                return (
+                                                    _SectorFundSeriesSnapshot.model_validate_json(
+                                                        persisted.json_bytes
+                                                    )
+                                                )
+                                            except ValueError:
+                                                pass
+                                        else:
+                                            pass
+                                        f_by_s = (
+                                            store.list_financial_facts_for_symbols(
+                                                conn,
+                                                only_members,
+                                                concepts=sec_fund.concepts_for_metrics(
+                                                    frozenset({only_m})
+                                                ),
+                                            )
+                                            if only_members
+                                            else {}
+                                        )
+                                        s_by_s = (
+                                            store.list_edgar_submissions(conn, only_members)
+                                            if only_members
+                                            else {}
+                                        )
+                                        b_by_s = (
+                                            {m: get_bars(m) for m in only_members}
+                                            if only_m == "pe"
+                                            else {}
+                                        )
+                                        c_map = sec_fund.compute_sector_fundamental_series(
+                                            calendar=fund_calendar,
+                                            constituents=only_members,
+                                            bars_by_symbol=b_by_s,
+                                            facts_by_symbol=f_by_s,
+                                            submissions_by_symbol=s_by_s,
+                                            metrics=frozenset({only_m}),
+                                        )
+                                        return _SectorFundSeriesSnapshot(
+                                            points=list(c_map.get(only_m, ()))
+                                        )
+
+                                    snap_obj = memo.remember_entry(
+                                        conn,
+                                        mkey,
+                                        _build_single_sf,
+                                        require_value=True,
+                                        persist=True,
+                                    ).value
+                                    pts_single = list(snap_obj.points)
+                                    full_key = f"{metric_to_prefix[only_m]}{only_grp}"
+                                    series[full_key] = pts_single
+                                    cadences[full_key] = "daily"
+                                    c_key = (
+                                        db_path_key,
+                                        only_grp,
+                                        only_m,
+                                        tuple(only_members),
+                                        cal_sig,
+                                        only_fp,
+                                    )
+                                    with _SECTOR_FUND_CACHE_LOCK:
+                                        _SECTOR_FUND_CACHE[c_key] = list(pts_single)
+                                        _SECTOR_FUND_CACHE.move_to_end(c_key)
+                                        while len(_SECTOR_FUND_CACHE) > _SECTOR_FUND_CACHE_MAX:
+                                            _SECTOR_FUND_CACHE.popitem(last=False)
+                                    missing_by_grp = {}
+                                else:
+                                    pass
                             else:
                                 pass
                         else:
                             pass
+                    else:
+                        pass
+
+                    if missing_by_grp:
+                        all_constituents = sorted(
+                            {m for grp in missing_by_grp for m in group_members.get(grp, ())}
+                        )
+                        all_req_metrics = frozenset(
+                            m for metrics_set in missing_by_grp.values() for m in metrics_set
+                        )
+                        facts_by_sym = (
+                            store.list_financial_facts_for_symbols(
+                                conn,
+                                all_constituents,
+                                concepts=sec_fund.concepts_for_metrics(all_req_metrics),
+                            )
+                            if all_constituents
+                            else {}
+                        )
+                        subs_by_sym = (
+                            store.list_edgar_submissions(conn, all_constituents)
+                            if all_constituents
+                            else {}
+                        )
+                        pe_members = sorted(
+                            {
+                                m
+                                for grp, metrics_set in missing_by_grp.items()
+                                if "pe" in metrics_set
+                                for m in group_members.get(grp, ())
+                            }
+                        )
+                        bars_by_sym = {m: get_bars(m) for m in pe_members}
+                        for grp_sym, metrics_set in missing_by_grp.items():
+                            members = group_members.get(grp_sym, [])
+                            computed_map = sec_fund.compute_sector_fundamental_series(
+                                calendar=fund_calendar,
+                                constituents=members,
+                                bars_by_symbol=bars_by_sym,
+                                facts_by_symbol=facts_by_sym,
+                                submissions_by_symbol=subs_by_sym,
+                                metrics=frozenset(metrics_set),
+                            )
+                            for m_name, pts in computed_map.items():
+                                full_key = f"{metric_to_prefix[m_name]}{grp_sym}"
+                                series[full_key] = pts
+                                cadences[full_key] = "daily"
+                                if db_path_key:
+                                    need_b = m_name == "pe"
+                                    fp = group_fingerprints.get((grp_sym, need_b))
+                                    if fp is not None:
+                                        cache_key = (
+                                            db_path_key,
+                                            grp_sym,
+                                            m_name,
+                                            tuple(members),
+                                            cal_sig,
+                                            fp,
+                                        )
+                                        with _SECTOR_FUND_CACHE_LOCK:
+                                            _SECTOR_FUND_CACHE[cache_key] = list(pts)
+                                            _SECTOR_FUND_CACHE.move_to_end(cache_key)
+                                            while len(_SECTOR_FUND_CACHE) > _SECTOR_FUND_CACHE_MAX:
+                                                _SECTOR_FUND_CACHE.popitem(last=False)
+                                        mkey = _memo_sf_key(grp_sym, m_name, members, fp)
+                                        memo.remember_entry(
+                                            conn,
+                                            mkey,
+                                            lambda p=list(pts): _SectorFundSeriesSnapshot(points=p),
+                                            require_value=True,
+                                            persist=True,
+                                        )
+                                    else:
+                                        pass
+                                else:
+                                    pass
+                    else:
+                        pass
+                finally:
+                    if sf_flight_key is not None and flight_lock is not None:
+                        _release_sector_fund_key_lock(sf_flight_key, flight_lock)
+                    else:
+                        pass
             else:
                 pass
         else:
