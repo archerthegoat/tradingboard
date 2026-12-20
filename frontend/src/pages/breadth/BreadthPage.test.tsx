@@ -541,3 +541,35 @@ test('B1: breadth charts emit shared-calendar whitespace points for missing net5
   expect(charts).toHaveTextContent('SP500 成分股站上均线占比 (%)（近 3M）')
   expect(charts).toHaveTextContent('SP500 52 周净新高 − 新低（近 3M）')
 })
+
+test('v11.0 BreadthPage makes RUT ÷ NDX clickable and clusters adjacent narrowing beacons without overlap', async () => {
+  const denseNarrowingBreadth: BreadthScreen = {
+    ...passingBreadth,
+    narrowing_dates: ['2026-11-23', '2026-11-24', '2026-11-25', '2026-11-26'],
+    divergence_ratios: [
+      ...passingBreadth.divergence_ratios,
+      {
+        key: 'RUT_NDX',
+        label: 'RUT ÷ NDX',
+        group: 'divergence',
+        value: 0.1142,
+        change_1d: -0.3,
+        change_1w: -0.8,
+        change_1m: -1.9,
+        pct_1y: 22,
+        above_ma50: false,
+        as_of: '2026-11-27',
+        sparkline: [0.116, 0.115, 0.1142],
+      },
+    ],
+  }
+  renderBreadth(denseNarrowingBreadth)
+  const charts = await screen.findByTestId('breadth-synced-tracks')
+  const spxPane = charts.querySelector('[data-pane-id="breadth-spx-chart"]') as HTMLElement
+  const beaconLabels = spxPane.getAttribute('data-beacon-labels') ?? ''
+  expect(beaconLabels.match(/收窄:/g)?.length ?? 0).toBe(1)
+
+  const ratiosRegion = screen.getByRole('region', { name: '市场结构比值' })
+  const rutCard = within(ratiosRegion).getByRole('article', { name: 'RUT ÷ NDX' })
+  expect(within(rutCard).getByRole('button', { name: 'RUT ÷ NDX' })).toBeInTheDocument()
+})

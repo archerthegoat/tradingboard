@@ -260,7 +260,7 @@ export function VolatilityPage({ embedded = false }: { embedded?: boolean } = {}
     data.vol_term_hysteresis?.throttle_active ||
     data.collateral_state?.state_code === 'state_2_centripetal'
 
-  const hasV8Telemetry = Boolean(data.vol_term_hysteresis || data.collateral_state)
+  const hasV8Telemetry = !embedded && Boolean(data.vol_term_hysteresis || data.collateral_state)
 
   const content = (
     <div className={cn('flex flex-col gap-4', !embedded && 'mx-auto max-w-[1440px] p-4')}>
@@ -501,6 +501,17 @@ export function VolatilityPage({ embedded = false }: { embedded?: boolean } = {}
   return embedded ? content : <main className="tb-warroom-bg min-h-0 flex-1 overflow-y-auto bg-canvas">{content}</main>
 }
 
+function formatCreditReading(item: CreditLiquidityCard): string {
+  if (item.value == null) return '—'
+  if (
+    item.unit === '' &&
+    (/COPPER|GOLD/i.test(item.key) || (Math.abs(item.value) > 0 && Math.abs(item.value) < 0.1))
+  ) {
+    return item.value.toFixed(4)
+  }
+  return reading(item.value, item.unit)
+}
+
 function CreditLiquidityTable({ items, statusData, screenAsOf }: { items: CreditLiquidityCard[]; statusData: StatusResponse | undefined; screenAsOf: string | null }) {
   const [expandedKey, setExpandedKey] = useState<string | null>(null)
   return (
@@ -522,6 +533,9 @@ function CreditLiquidityTable({ items, statusData, screenAsOf }: { items: Credit
             const sInfo = resolveStaleStatus(item.key, item.as_of, item.cadence, statusData, screenAsOf)
             const isStale = sInfo.stale
             const isWeekly = item.cadence === 'weekly'
+            const isWeeklyLag = isWeekly && !isStale && Boolean(item.as_of && screenAsOf && item.as_of < screenAsOf)
+            const isExpanded = expandedKey === item.key
+            const toggleRow = () => setExpandedKey((p) => (p === item.key ? null : item.key))
             const cellCls = cn('px-2.5 py-2 text-right font-mono whitespace-nowrap', isStale ? 'text-muted' : 'text-secondary')
             return (
               <Fragment key={item.key}>
@@ -529,23 +543,47 @@ function CreditLiquidityTable({ items, statusData, screenAsOf }: { items: Credit
                   aria-label={item.label}
                   data-key={item.key}
                   data-stale={isStale ? 'true' : 'false'}
-                  onClick={() => setExpandedKey((p) => (p === item.key ? null : item.key))}
-                  className={cn('h-10 cursor-pointer border-b border-border last:border-b-0 transition-colors hover:bg-hover/60', isStale && 'bg-canvas text-muted')}
+                  tabIndex={0}
+                  aria-expanded={isExpanded}
+                  onClick={toggleRow}
+                  onKeyDown={(e) => {
+                    if (e.key === 'Enter' || e.key === ' ') {
+                      e.preventDefault()
+                      toggleRow()
+                    }
+                  }}
+                  className={cn(
+                    'h-10 cursor-pointer border-b border-border last:border-b-0 transition-colors hover:bg-hover/60 focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-inset focus-visible:ring-sky-400/60',
+                    isStale && 'bg-canvas text-muted',
+                  )}
                 >
                   <td className="px-3 py-2 whitespace-nowrap">
                     <span className={cn('font-medium', isStale ? 'text-muted' : 'text-primary')}>{item.label}</span>
                     {isWeekly && <StatusBadge tone="neutral" className="ml-2">周度</StatusBadge>}
                   </td>
-                  <td className={cn('px-2.5 py-2 text-right font-mono font-semibold whitespace-nowrap', isStale ? 'text-muted' : 'text-primary')}>{reading(item.value, item.unit)}</td>
+                  <td className={cn('px-2.5 py-2 text-right font-mono font-semibold whitespace-nowrap', isStale ? 'text-muted' : 'text-primary')}>
+                    {formatCreditReading(item)}
+                  </td>
                   <td className={cellCls}>{isWeekly ? '—' : delta(item.change_1d, item.change_mode, item.unit)}</td>
                   <td className={cellCls}>{delta(item.change_1w, item.change_mode, item.unit)}</td>
                   <td className={cellCls}>{delta(item.change_1m, item.change_mode, item.unit)}</td>
                   <td className={cellCls}>{pct0(item.pct_1y)}</td>
                   <td className="px-3 py-2 text-right whitespace-nowrap">
-                    {isStale ? <StaleMark shortDate={sInfo.shortDate} state={sInfo.state === 'ok' ? 'stale' : sInfo.state} reason={sInfo.reason} /> : <span className="font-mono text-xs text-muted">{formatShortDate(item.as_of) ?? '—'}</span>}
+                    {isStale ? (
+                      <StaleMark shortDate={sInfo.shortDate} state={sInfo.state === 'ok' ? 'stale' : sInfo.state} reason={sInfo.reason} />
+                    ) : isWeeklyLag ? (
+                      <StatusBadge
+                        tone="neutral"
+                        title={`周度发布滞后 · 截至 ${item.as_of ?? '—'}（不按日度过期判定）`}
+                      >
+                        滞后 · {formatShortDate(item.as_of) ?? '—'}
+                      </StatusBadge>
+                    ) : (
+                      <span className="font-mono text-xs text-muted">{formatShortDate(item.as_of) ?? '—'}</span>
+                    )}
                   </td>
                 </tr>
-                {expandedKey === item.key && (
+                {isExpanded && (
                   <tr className="border-b border-border bg-canvas text-xs text-secondary">
                     <td colSpan={7} className="px-4 py-2">
                       <div className="flex flex-wrap items-center justify-between gap-2">

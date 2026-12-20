@@ -1,8 +1,13 @@
-import { useMemo } from 'react'
+import type { IRange, Time } from 'lightweight-charts'
+import { useCallback, useMemo, useRef, useState } from 'react'
 import type { PlumbingPanel as PlumbingPanelData, PlumbingSeries } from '@/api/queries'
-import { type SyncedGroupPane, SyncedPaneGroup } from '@/components/charts/SyncedPaneGroup'
+import {
+  type ChartReadyHandle,
+  type ChartSeriesConfig,
+  LightweightChartWrapper,
+} from '@/components/charts/LightweightChartWrapper'
 import { MethodologyPopover, StatusBadge } from '@/components/Primitives'
-import type { ChartRange } from '@/lib/chartRange'
+import { type ChartRange, filterPointsByRange } from '@/lib/chartRange'
 import { cn } from '@/lib/utils'
 import { FUNDING_STATE_STYLE, isNum } from '@/pages/market/marketFormat'
 
@@ -37,14 +42,99 @@ export function PlumbingPanel({
   const st = FUNDING_STATE_STYLE[summary.funding_state]
   const byKey = useMemo(() => new Map<string, PlumbingSeries>(data.series.map((s) => [s.key, s])), [data.series])
 
+  const [hoveredTime, setHoveredTime] = useState<string | null>(null)
+  const handlesRef = useRef<Map<string, ChartReadyHandle>>(new Map())
+  const rangeUnsubsRef = useRef<Map<string, () => void>>(new Map())
+  const syncingCrosshairRef = useRef(false)
+  const syncingRangeRef = useRef(false)
+
+  const handleChartReady = useCallback((paneId: string, handle: ChartReadyHandle | null) => {
+    const prevUnsub = rangeUnsubsRef.current.get(paneId)
+    if (prevUnsub) {
+      prevUnsub()
+      rangeUnsubsRef.current.delete(paneId)
+    }
+    if (!handle) {
+      handlesRef.current.delete(paneId)
+      return
+    }
+    handlesRef.current.set(paneId, handle)
+    const ts = handle.chart.timeScale?.()
+    if (ts && typeof ts.applyOptions === 'function') {
+      try {
+        ts.applyOptions({ rightOffset: 4 })
+      } catch {
+        // Safe under partial test mocks.
+      }
+    }
+    if (ts && typeof ts.subscribeVisibleTimeRangeChange === 'function') {
+      const onTimeRange = (nextRange: IRange<Time> | null) => {
+        if (!nextRange || syncingRangeRef.current || handle.isUpdatingData?.()) return
+        if (String(nextRange.from) > String(nextRange.to)) return
+        syncingRangeRef.current = true
+        try {
+          for (const [otherId, other] of handlesRef.current.entries()) {
+            if (otherId === paneId) continue
+            const otherTs = other.chart.timeScale?.()
+            if (!otherTs || typeof otherTs.setVisibleRange !== 'function') continue
+            try {
+              otherTs.setVisibleRange(nextRange)
+            } catch {
+              // Ignore non-overlapping ranges safely.
+            }
+          }
+        } finally {
+          syncingRangeRef.current = false
+        }
+      }
+      ts.subscribeVisibleTimeRangeChange(onTimeRange)
+      rangeUnsubsRef.current.set(paneId, () => {
+        ts.unsubscribeVisibleTimeRangeChange?.(onTimeRange)
+      })
+    }
+  }, [])
+
+  const handleCrosshairFromPane = useCallback((sourcePaneId: string, time: string | null) => {
+    if (syncingCrosshairRef.current) return
+    syncingCrosshairRef.current = true
+    try {
+      setHoveredTime(time)
+      for (const [otherId, other] of handlesRef.current.entries()) {
+        if (otherId === sourcePaneId) continue
+        if (!time || !other.leadSeries) {
+          other.chart.clearCrosshairPosition?.()
+          continue
+        }
+        const val = other.byTime.get(time)
+        if (val != null) {
+          other.chart.setCrosshairPosition?.(val, time as Time, other.leadSeries)
+        } else {
+          other.chart.clearCrosshairPosition?.()
+        }
+      }
+    } finally {
+      syncingCrosshairRef.current = false
+    }
+  }, [])
+
   // Only render the 2 plumbing-unique charts (BAA10Y & Fed H.4.1 live in MacroChartsTab without duplication).
-  const panes = useMemo<SyncedGroupPane[]>(() => {
-    const pts = (k: string) => (byKey.get(k)?.history ?? []).map((p) => ({ time: p.date, value: p.value }))
+  const panes = useMemo<
+    readonly {
+      id: string
+      title: string
+      emptyMessage: string
+      series: ChartSeriesConfig[]
+    }[]
+  >(() => {
+    const pts = (k: string) =>
+      filterPointsByRange(
+        (byKey.get(k)?.history ?? []).map((p) => ({ time: p.date, value: p.value })),
+        range,
+      )
     return [
       {
         id: 'plumbing-sofr-iorb',
         title: 'SOFR − IORB 利差与 5 日中位 (bp)',
-        height: 196,
         emptyMessage: '暂无 SOFR / IORB / IOER 历史序列',
         series: [
           { id: 'sofr-iorb', label: 'SOFR−IORB (bp)', kind: 'line', data: pts('SOFR_IORB_BP'), formatValue: (v) => `${v.toFixed(1)} bp` },
@@ -52,7 +142,10 @@ export function PlumbingPanel({
             id: 'sofr-iorb-5d',
             label: '5日中位 (bp)',
             kind: 'line',
-            data: (data.sofr_iorb_5d_median_history ?? []).map((p) => ({ time: p.date, value: p.value })),
+            data: filterPointsByRange(
+              (data.sofr_iorb_5d_median_history ?? []).map((p) => ({ time: p.date, value: p.value })),
+              range,
+            ),
             formatValue: (v) => `${v.toFixed(1)} bp`,
           },
         ],
@@ -60,7 +153,6 @@ export function PlumbingPanel({
       {
         id: 'plumbing-nfci-leverage',
         title: 'ANFCI & NFCILEVERAGE (Z 分数 · >0 紧绷 / <0 宽松)',
-        height: 196,
         emptyMessage: '暂无 ANFCI / NFCILEVERAGE 历史序列',
         series: [
           { id: 'anfci', label: 'ANFCI', kind: 'line', data: pts('ANFCI'), formatValue: (v) => v.toFixed(2) },
@@ -68,7 +160,7 @@ export function PlumbingPanel({
         ],
       },
     ]
-  }, [byKey, data.sofr_iorb_5d_median_history])
+  }, [byKey, data.sofr_iorb_5d_median_history, range])
 
   const spread = byKey.get('SOFR_IORB_BP')
   const srf = byKey.get('RPONTSYD')
@@ -225,7 +317,25 @@ export function PlumbingPanel({
         <span className="text-muted">{legend.methodology_caveat}</span>
       </section>
 
-      <SyncedPaneGroup panes={panes} range={range} layout="grid" />
+      <div className="grid gap-3 lg:grid-cols-2">
+        {panes.map((pane) => (
+          <figure key={pane.id} className="flex min-w-0 flex-col gap-1 px-0.5">
+            <LightweightChartWrapper
+              series={pane.series}
+              height={224}
+              scaleMargins={{ top: 0.16, bottom: 0.14 }}
+              rightPriceScaleMinWidth={64}
+              showTimeAxis
+              paneTitle={pane.title}
+              externalCrosshairTime={hoveredTime}
+              onCrosshairTimeChange={(t) => handleCrosshairFromPane(pane.id, t)}
+              onChartReady={(h) => handleChartReady(pane.id, h)}
+              emptyMessage={pane.emptyMessage}
+              testId={`synced-pane-${pane.id}`}
+            />
+          </figure>
+        ))}
+      </div>
 
       <div className="flex flex-wrap items-center justify-between gap-2 border-t border-border pt-2 text-xs text-muted">
         <span>{data.balance_sheet_note}</span>

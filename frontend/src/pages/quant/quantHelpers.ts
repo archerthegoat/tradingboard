@@ -252,6 +252,7 @@ export type ParsedValidationV2Report = {
   median_excess_pp: number | null
   min_spread_pp: number
   same_sign_count: number
+  same_sign_required: number | null
   same_sign_rate: number | null
   incremental: { status: 'ok' | 'insufficient'; passed: boolean; joint_onsets: number; n_onsets: number }
   walk_forward: { evaluable_folds: number; passing_folds: number; passed: boolean } | null
@@ -308,6 +309,9 @@ export function parseValidationV2Report(raw: unknown): ParsedValidationV2Report 
   const o = asObj(raw)
   if (!o || typeof o.verdict !== 'string' || !(o.verdict in TRIAL_VERDICT_META)) return null
   const inc = asObj(o.incremental) ?? {}
+  const sameSign = asObj(o.same_sign)
+  const devRange = asObj(o.dev_range)
+  const oosRange = asObj(o.oos_range)
   const wf = asObj(o.walk_forward)
   const loo = asObj(o.leave_one_episode_out)
   const loco = asObj(o.leave_one_crisis_out)
@@ -324,17 +328,18 @@ export function parseValidationV2Report(raw: unknown): ParsedValidationV2Report 
     verdict: o.verdict as TrialVerdict,
     spec_hash: strOr(o.spec_hash),
     hypothesis_family: strOrNull(o.hypothesis_family),
-    dev_start: strOrNull(o.dev_start),
-    dev_end: strOrNull(o.dev_end),
-    dev_purge_end: strOrNull(o.dev_purge_end),
-    oos_start: strOr(o.oos_start, PROTOCOL_V2_FINAL_OOS_START),
-    oos_end: strOrNull(o.oos_end),
+    dev_start: strOrNull(o.dev_start) ?? strOrNull(devRange?.start),
+    dev_end: strOrNull(o.dev_end) ?? strOrNull(devRange?.end),
+    dev_purge_end: strOrNull(o.dev_purge_end) ?? strOrNull(devRange?.purge_end),
+    oos_start: strOr(o.oos_start, strOr(oosRange?.start, PROTOCOL_V2_FINAL_OOS_START)),
+    oos_end: strOrNull(o.oos_end) ?? strOrNull(oosRange?.end),
     n_episodes_dev: intOr(o.n_episodes_dev) ?? 0,
     stat_obs: numOrNull(o.stat_obs),
     median_excess_pp: numOrNull(o.median_excess_pp),
     min_spread_pp: numOr(o.min_spread_pp, MIN_GATE_SPREAD_PP),
-    same_sign_count: intOr(o.same_sign_count) ?? 0,
-    same_sign_rate: numOrNull(o.same_sign_rate),
+    same_sign_count: intOr(o.same_sign_count) ?? intOr(sameSign?.count) ?? 0,
+    same_sign_required: intOr(o.same_sign_required) ?? intOr(sameSign?.required),
+    same_sign_rate: numOrNull(o.same_sign_rate) ?? numOrNull(sameSign?.rate),
     incremental: { status: inc.status === 'ok' ? 'ok' : 'insufficient', passed: inc.passed === true, joint_onsets: intOr(inc.joint_onsets) ?? 0, n_onsets: intOr(inc.n_onsets) ?? 0 },
     walk_forward: wf ? { evaluable_folds: intOr(wf.evaluable_folds) ?? 0, passing_folds: intOr(wf.passing_folds) ?? 0, passed: wf.passed === true } : null,
     leave_one_episode_out: loo ? { max_episode_share: numOrNull(loo.max_episode_share), mean_without_best_pp: numOrNull(loo.mean_without_best_pp), passed: loo.passed === true } : null,
@@ -804,6 +809,8 @@ export type ParsedStrategyReport = {
   mdd_strat_dev_stage_b_frac: number | null
   cagr_a_stage_b_pct: number | null
   ulcer_a_stage_b_pct: number | null
+  total_sharpe_stage_b: number | null
+  excess_ir_stage_b: number | null
   // Wave D2 / strategy-proto-v1.2 risk gates
   min_trl_sessions: number | null
   min_trl_passed: boolean | null
@@ -971,6 +978,8 @@ export function parseStrategyReport(raw: unknown): ParsedStrategyReport | null {
     mdd_strat_dev_stage_b_frac: numOrNull(o.mdd_strat_dev_stage_b_frac),
     cagr_a_stage_b_pct: numOrNull(o.cagr_a_stage_b_pct) ?? numOrNull(bench?.cagr_a_stage_b_pct),
     ulcer_a_stage_b_pct: numOrNull(o.ulcer_a_stage_b_pct) ?? numOrNull(bench?.ulcer_a_stage_b_pct),
+    total_sharpe_stage_b: numOrNull(o.total_sharpe_stage_b),
+    excess_ir_stage_b: numOrNull(o.excess_ir_stage_b) ?? parseHac(o.dev_hac_stage_b)?.sr_ann ?? null,
     min_trl_sessions: numOrNull(o.min_trl_sessions),
     min_trl_passed: boolOrNull(o.min_trl_passed),
     min_trl_reason: strOrNull(o.min_trl_reason),
@@ -1191,6 +1200,8 @@ export type EnrichedStrategyRow = {
   cagrBPct: number | null
   activeCagrPp: number | null
   sharpeB: number | null
+  totalSharpeB: number | null
+  excessIrB: number | null
   mddBPct: number | null
   latestVerdict: string | null
   reportProtocol: string | null
@@ -1214,6 +1225,24 @@ export function buildEnrichedStrategyRows(
     const cagrBPct = report?.reality_gap_dev?.compounded.cagr_b != null ? report.reality_gap_dev.compounded.cagr_b * 100 : null
     const benchB = report?.dev_benchmark?.cagr_b_stage_b_pct ?? null
     const rawMdd = report?.mdd_strat_dev_stage_b_frac ?? fallbackReport?.mdd_strat_dev_stage_b_frac ?? null
+    const mddBPct =
+      rec.max_dd_pct != null && Number.isFinite(rec.max_dd_pct)
+        ? Math.abs(rec.max_dd_pct)
+        : rawMdd != null
+          ? Math.abs(rawMdd) * 100
+          : null
+    const totalSharpeB =
+      rec.total_sharpe_b ??
+      report?.total_sharpe_stage_b ??
+      fallbackReport?.total_sharpe_stage_b ??
+      null
+    const excessIrB =
+      rec.excess_ir_b ??
+      report?.excess_ir_stage_b ??
+      report?.dev_hac_stage_b?.sr_ann ??
+      fallbackReport?.excess_ir_stage_b ??
+      fallbackReport?.dev_hac_stage_b?.sr_ann ??
+      null
     const latestVerdict = rec.latest_trial?.verdict ?? report?.verdict ?? null
     const reportProtocol = rec.latest_trial?.protocol_version ?? report?.protocol_version ?? null
     const isLegacyProtocol = Boolean(
@@ -1228,8 +1257,10 @@ export function buildEnrichedStrategyRows(
       symbols: readStrategySymbols(rec),
       cagrBPct,
       activeCagrPp: cagrBPct != null && benchB != null ? cagrBPct - benchB : null,
-      sharpeB: report?.dev_hac_stage_b?.sr_ann ?? null,
-      mddBPct: rawMdd != null ? rawMdd * 100 : null,
+      sharpeB: totalSharpeB ?? excessIrB,
+      totalSharpeB,
+      excessIrB,
+      mddBPct,
       latestVerdict,
       reportProtocol,
       isLegacyProtocol,

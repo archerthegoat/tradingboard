@@ -30,6 +30,9 @@ import {
   scoreToOctantBand,
   STATE_TONE,
 } from './marketFormat'
+import type { components } from '@/api/schema'
+
+type NarrativePillarSnapshotModel = components['schemas']['NarrativePillarSnapshotModel']
 
 /** Spatial 2x2 ordering mirroring the Octant Compass quadrants: TL rates_carry, TR trend_breadth, BL credit_funding, BR vol_tail. */
 const SPATIAL_PILLAR_ORDER: readonly FourPillarKey[] = [
@@ -39,11 +42,153 @@ const SPATIAL_PILLAR_ORDER: readonly FourPillarKey[] = [
   'vol_tail',
 ]
 
-const PILLAR_DEST: Record<FourPillarKey, { to: string; cta: string }> = {
+const PILLAR_DEST: Record<FourPillarKey, { to: string; cta: string; anchor?: 'rates' | 'plumbing' }> = {
   trend_breadth: { to: '/market?tab=sectors', cta: '板块与广度' },
   vol_tail: { to: '/market?tab=volatility', cta: '跨资产与波动' },
-  credit_funding: { to: '/market?tab=macro#plumbing', cta: '信用 & 管道' },
-  rates_carry: { to: '/market?tab=macro', cta: '宏观与流动性' },
+  credit_funding: { to: '/market?tab=macro#plumbing', cta: '信用 & 管道', anchor: 'plumbing' },
+  rates_carry: { to: '/market?tab=macro#rates', cta: '美债曲线 & 利率', anchor: 'rates' },
+}
+
+const TONE_TEXT_DOT: Record<NarrativePillarSnapshotModel['tone'], { text: string; dot: string }> = {
+  pos: { text: 'text-pos', dot: 'bg-emerald-400' },
+  warn: { text: 'text-warn', dot: 'bg-amber-400' },
+  neg: { text: 'text-neg', dot: 'bg-rose-400' },
+  neutral: { text: 'text-muted', dot: 'bg-slate-500' },
+}
+
+function resolveHistoricalMetric(
+  m: PillarMetricModel,
+  pt: NarrativeTimelinePointModel,
+  snap: NarrativePillarSnapshotModel | undefined,
+  isLead: boolean,
+): PillarMetricModel {
+  const k = m.key.toUpperCase()
+  const base: PillarMetricModel = {
+    ...m,
+    value: null,
+    detail: null,
+    state: null,
+    as_of: pt.date,
+  }
+
+  // Exact match to backend's point-in-time pillar snapshot lead metric.
+  if (snap && (isLead || k === snap.lead_key.toUpperCase())) {
+    const val = isNum(snap.lead_value) ? snap.lead_value : null
+    const unit = snap.lead_unit || m.unit
+    if (k.includes('VS_MA200')) {
+      return {
+        ...base,
+        value: val,
+        unit,
+        state: snap.state,
+        detail: val != null ? `${val < 0 ? '跌破' : '站上'} ${percent(val)}` : '历史暂缺',
+      }
+    }
+    if (k === 'FUNDING_STATE' && isNum(pt.sofr_iorb_bp)) {
+      return {
+        ...base,
+        value: pt.sofr_iorb_bp,
+        unit: 'bp',
+        state: snap.state,
+        detail: pt.sofr_iorb_bp > 5 ? '融资承压' : pt.sofr_iorb_bp > 0 ? '边际收紧' : '充裕',
+      }
+    }
+    return {
+      ...base,
+      value: val,
+      unit,
+      state: snap.state,
+      detail: val != null ? null : '历史暂缺',
+    }
+  }
+
+  if (k === 'SPY_VS_MA200') {
+    const val = isNum(pt.spy_vs_ma200_pct) ? pt.spy_vs_ma200_pct : isNum(pt.spx_vs_ma200_pct) ? pt.spx_vs_ma200_pct : null
+    return {
+      ...base,
+      value: val,
+      unit: '%',
+      state: val == null ? null : val < 0 ? 'alert' : 'normal',
+      detail: val != null ? `${val < 0 ? '跌破' : '站上'} ${percent(val)}` : '历史暂缺',
+    }
+  }
+  if (k === 'SPX_VS_MA200') {
+    const val = isNum(pt.spx_vs_ma200_pct) ? pt.spx_vs_ma200_pct : null
+    return {
+      ...base,
+      value: val,
+      unit: '%',
+      state: val == null ? null : val < 0 ? 'alert' : 'normal',
+      detail: val != null ? `${val < 0 ? '跌破' : '站上'} ${percent(val)}` : '历史暂缺',
+    }
+  }
+  if (k === 'SPX') {
+    return { ...base, value: isNum(pt.spx_close) ? pt.spx_close : null, unit: '' }
+  }
+  const tag = `${m.key} ${m.label}`.toUpperCase()
+  if (k === 'ABOVE_MA50' || (tag.includes('50') && (tag.includes('MA') || tag.includes('DMA') || tag.includes('BREADTH')))) {
+    const val50 = isNum(pt.breadth_ma50_pct) ? pt.breadth_ma50_pct : null
+    const val200 = isNum(pt.breadth_ma200_pct) ? pt.breadth_ma200_pct : null
+    const wantsBoth = tag.includes('200')
+    if (wantsBoth && (val50 !== null || val200 !== null)) {
+      return {
+        ...base,
+        value: val50 ?? val200,
+        unit: '%',
+        detail: `50MA ${val50 !== null ? `${val50.toFixed(1)}%` : '—'} · 200MA ${val200 !== null ? `${val200.toFixed(1)}%` : '—'}`,
+      }
+    }
+    return { ...base, value: val50, unit: '%', detail: val50 !== null ? null : '历史暂缺' }
+  }
+  if (k === 'ABOVE_MA200' || (tag.includes('200') && (tag.includes('BREADTH') || tag.includes('SP500')))) {
+    return { ...base, value: isNum(pt.breadth_ma200_pct) ? pt.breadth_ma200_pct : null, unit: '%', detail: isNum(pt.breadth_ma200_pct) ? null : '历史暂缺' }
+  }
+  if (k === 'VIX') {
+    return { ...base, value: isNum(pt.vix) ? pt.vix : null, unit: '' }
+  }
+  if (k === 'VIX_RATIO' || k === 'VIX_TERM') {
+    return { ...base, value: isNum(pt.vix_ratio) ? pt.vix_ratio : null, unit: '×' }
+  }
+  if (k === 'HY_OAS') {
+    const val = isNum(pt.hy_oas) ? pt.hy_oas : isNum(pt.hy_oas_bps) ? pt.hy_oas_bps / 100 : null
+    return { ...base, value: val, unit: '%' }
+  }
+  if (k === 'SOFR_IORB_5D' || k === 'SOFR_IORB') {
+    return { ...base, value: isNum(pt.sofr_iorb_bp) ? pt.sofr_iorb_bp : null, unit: 'bp' }
+  }
+  if (k === 'FUNDING_STATE') {
+    return {
+      ...base,
+      value: isNum(pt.sofr_iorb_bp) ? pt.sofr_iorb_bp : null,
+      unit: 'bp',
+      detail: isNum(pt.sofr_iorb_bp)
+        ? pt.sofr_iorb_bp > 5
+          ? '融资承压'
+          : pt.sofr_iorb_bp > 0
+            ? '边际收紧'
+            : '充裕'
+        : '历史暂缺',
+    }
+  }
+  if (k === 'US10Y') {
+    return { ...base, value: isNum(pt.us10y_pct) ? pt.us10y_pct : null, unit: '%' }
+  }
+  if (k === 'REAL10Y') {
+    return { ...base, value: isNum(pt.real10y_pct) ? pt.real10y_pct : null, unit: '%' }
+  }
+  if (k.includes('REAL10Y') && (k.includes('63') || k.includes('CHG') || k.includes('DELTA'))) {
+    return { ...base, value: isNum(pt.real10y_chg63d_pp) ? pt.real10y_chg63d_pp : null, unit: 'pp' }
+  }
+  if (k === 'YC_10Y2Y' || k === 'CURVE_2Y' || k === 'SPREAD_2S10S') {
+    return { ...base, value: isNum(pt.yc_10y2y_bps) ? pt.yc_10y2y_bps : null, unit: 'bp' }
+  }
+  if (k === 'USDJPY') {
+    return { ...base, value: isNum(pt.usdjpy) ? pt.usdjpy : null, unit: '' }
+  }
+  if (k === 'MOVE') {
+    return { ...base, value: isNum(pt.move) ? pt.move : null, unit: '' }
+  }
+  return { ...base, detail: '—' }
 }
 
 const PILLAR_SPARK_SPEC: Record<FourPillarKey, { keys: readonly string[]; label: string; unit: string }> = {
@@ -247,6 +392,7 @@ export function FourPillarRadar({
   embedded = false,
   activeQuadrant = null,
   onHoverQuadrant,
+  onAnchorClick,
 }: {
   fourPillars?: FourPillarsRadarModel | null
   slowCycleFootnote?: SlowCycleFootnoteModel | null
@@ -256,6 +402,7 @@ export function FourPillarRadar({
   embedded?: boolean
   activeQuadrant?: FourPillarKey | null
   onHoverQuadrant?: (q: FourPillarKey | null) => void
+  onAnchorClick?: (anchor: 'rates' | 'plumbing') => void
 }) {
   const { openQuickFact } = useQuickFact()
   const rawPillars = fourPillars?.pillars?.length ? fourPillars.pillars : fallback ? deriveFallbackPillars(fallback) : []
@@ -286,7 +433,14 @@ export function FourPillarRadar({
     return Math.round((scores.reduce((acc, s) => acc + s, 0) / scores.length) * 10) / 10
   }
 
-  const cleanRegimeLabel = sanitizeRegimeLabel(fourPillars?.regime_label)
+  const isScrubbed = scrubbedPoint != null
+  const activeOverallState: PillarState = scrubbedPoint
+    ? (scrubbedPoint.overall_state ?? scrubbedPoint.regime ?? 'unknown')
+    : (fourPillars?.overall_state ?? 'unknown')
+  const cleanRegimeLabel = scrubbedPoint
+    ? (sanitizeRegimeLabel(scrubbedPoint.regime_label) ?? PILLAR_STATE_STYLE[activeOverallState].label)
+    : sanitizeRegimeLabel(fourPillars?.regime_label)
+  const headerAsOf = scrubbedPoint ? scrubbedPoint.date : fourPillars?.as_of
 
   const resolveSparkline = (pillarKey: FourPillarKey): { values: readonly number[]; label: string; unit: string } | null => {
     const spec = PILLAR_SPARK_SPEC[pillarKey]
@@ -309,11 +463,18 @@ export function FourPillarRadar({
             四柱宏观雷达
           </h3>
           {cleanRegimeLabel && (
-            <StatusBadge tone={STATE_TONE[fourPillars!.overall_state]}>{cleanRegimeLabel}</StatusBadge>
+            <StatusBadge tone={STATE_TONE[activeOverallState]}>{cleanRegimeLabel}</StatusBadge>
+          )}
+          {isScrubbed && (
+            <StatusBadge tone="violet">历史回放</StatusBadge>
           )}
         </div>
         <div className="flex items-center gap-2 text-muted">
-          {fourPillars?.as_of && <span className="font-mono">截至 {fourPillars.as_of}</span>}
+          {headerAsOf && (
+            <span data-testid="four-pillar-as-of" className="font-mono">
+              {isScrubbed ? `回放 ${headerAsOf}` : `截至 ${headerAsOf}`}
+            </span>
+          )}
           <MethodologyPopover
             label="口径"
             title="四柱宏观遥测与慢周期背景口径"
@@ -337,18 +498,33 @@ export function FourPillarRadar({
 
       <div className={cn('grid grid-cols-1 gap-x-8 gap-y-6 sm:grid-cols-2', !embedded && 'lg:grid-cols-4')}>
         {pillars.map((pillar) => {
-          const st = PILLAR_STATE_STYLE[pillar.state] ?? PILLAR_STATE_STYLE.unknown
-          const dest = PILLAR_DEST[pillar.key]
-          const staleKeys = fallback ? pillar.metrics.map((m) => m.key).filter((k) => fallback.staleByCardKey.get(k)?.stale) : []
-          const [lead, ...rest] = pillar.metrics
-          const leadStale = lead ? Boolean(fallback?.staleByCardKey.get(lead.key)?.stale) : false
-          const leadQuick = lead ? quickTicker(lead.key) : null
-          const spark = resolveSparkline(pillar.key)
-          const sparkColor = sparkColorForPillar(pillar.state)
-          const isHighlighted = activeQuadrant === pillar.key
-          const isHighStress = pillar.state === 'high'
+          const histSnap = scrubbedPoint?.pillar_states?.[pillar.key]
           const stressScore = resolvePillarStressScore(pillar.key)
-          const stressBand = stressScore != null ? scoreToOctantBand(stressScore) : pillar.state
+          const effectiveState: PillarState = scrubbedPoint
+            ? (histSnap?.state ?? (stressScore != null ? scoreToOctantBand(stressScore) : 'unknown'))
+            : pillar.state
+          const stBase = PILLAR_STATE_STYLE[effectiveState] ?? PILLAR_STATE_STYLE.unknown
+          const toneStyle = histSnap?.tone ? TONE_TEXT_DOT[histSnap.tone] : null
+          const st = toneStyle ? { ...stBase, text: toneStyle.text, dot: toneStyle.dot } : stBase
+          const effectiveStateLabel = scrubbedPoint
+            ? (histSnap?.state_label || stBase.label)
+            : (pillar.state_label || stBase.label)
+          const dest = PILLAR_DEST[pillar.key]
+          const effectiveMetrics = scrubbedPoint
+            ? pillar.metrics.map((m, idx) => resolveHistoricalMetric(m, scrubbedPoint, histSnap, idx === 0))
+            : pillar.metrics
+          const staleKeys =
+            !scrubbedPoint && fallback
+              ? pillar.metrics.map((m) => m.key).filter((k) => fallback.staleByCardKey.get(k)?.stale)
+              : []
+          const [lead, ...rest] = effectiveMetrics
+          const leadStale = !scrubbedPoint && lead ? Boolean(fallback?.staleByCardKey.get(lead.key)?.stale) : false
+          const leadQuick = lead ? quickTicker(lead.key) : null
+          const spark = scrubbedPoint ? null : resolveSparkline(pillar.key)
+          const sparkColor = sparkColorForPillar(effectiveState)
+          const isHighlighted = activeQuadrant === pillar.key
+          const isHighStress = effectiveState === 'high'
+          const stressBand = stressScore != null ? scoreToOctantBand(stressScore) : effectiveState
           const stressBarFill =
             stressBand === 'high'
               ? 'bg-neg'
@@ -363,6 +539,7 @@ export function FourPillarRadar({
               key={pillar.key}
               aria-label={`${pillar.title}雷达卡`}
               data-pillar={pillar.key}
+              data-pillar-state={effectiveState}
               data-highlighted={isHighlighted ? 'true' : 'false'}
               data-tone={isHighStress ? undefined : isHighlighted ? 'info' : undefined}
               onMouseEnter={() => onHoverQuadrant?.(pillar.key)}
@@ -380,6 +557,9 @@ export function FourPillarRadar({
                 <Link
                   to={dest.to}
                   title={dest.cta}
+                  onClick={() => {
+                    if (dest.anchor) onAnchorClick?.(dest.anchor)
+                  }}
                   className="inline-flex min-w-0 items-center gap-1 text-xs font-medium tracking-[0.04em] text-secondary transition-colors hover:text-primary"
                 >
                   <span className="truncate">{pillar.title}</span>
@@ -392,9 +572,9 @@ export function FourPillarRadar({
                       <span>滞后</span>
                     </StatusBadge>
                   )}
-                  <span className={cn('inline-flex items-center gap-1.5 font-mono text-xs', st.text)}>
+                  <span data-testid={`pillar-state-badge-${pillar.key}`} className={cn('inline-flex items-center gap-1.5 font-mono text-xs', st.text)}>
                     <span className={cn('h-1.5 w-1.5 rounded-full', st.dot)} aria-hidden="true" />
-                    <span>{pillar.state_label || st.label}</span>
+                    <span>{effectiveStateLabel}</span>
                   </span>
                 </div>
               </div>
@@ -470,7 +650,7 @@ export function FourPillarRadar({
                   {rest.map((m) => {
                     const ms = m.state ? PILLAR_STATE_STYLE[m.state] : null
                     const qt = quickTicker(m.key)
-                    const isStale = Boolean(fallback?.staleByCardKey.get(m.key)?.stale)
+                    const isStale = !scrubbedPoint && Boolean(fallback?.staleByCardKey.get(m.key)?.stale)
                     return (
                       <div key={m.key} className="flex items-baseline justify-between gap-2">
                         <dt className="flex min-w-0 items-center gap-1.5 text-secondary">

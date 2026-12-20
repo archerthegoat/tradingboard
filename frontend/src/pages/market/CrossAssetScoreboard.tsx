@@ -1,6 +1,6 @@
 import { useQuery } from '@tanstack/react-query'
 import { Activity, ArrowUpRight } from 'lucide-react'
-import { useMemo, useState } from 'react'
+import { useMemo, useRef, useState } from 'react'
 import {
   type CoreAnchorModel,
   type CrossAssetClassKey,
@@ -23,7 +23,6 @@ import { TelemetryPlate } from '@/components/TelemetryPlate'
 import { changeColor, percent, price } from '@/lib/format'
 import { cn } from '@/lib/utils'
 import { deriveVerdictToneFromText, fmtPct, isNum } from './marketFormat'
-import { CollateralStateBadge } from './marketUi'
 
 type AssetClassFilter = 'all' | CrossAssetClassKey
 type SortKey = 'ret_1w' | 'ret_1m' | 'ret_3m' | 'tsmom_126' | 'ret_1y' | 'rv20' | 'max_dd_1y'
@@ -83,6 +82,7 @@ const SCOREBOARD_EXPLAINER: readonly string[] = [
 ]
 
 function rowRv20(row: CrossAssetRowModel): number | null {
+  if (isNum(row.rv20_pct)) return row.rv20_pct
   return isNum(row.ann_vol) ? row.ann_vol : null
 }
 
@@ -168,6 +168,7 @@ const DETAIL_COLS: readonly ColDef[] = [
 
 export function CrossAssetScoreboard() {
   const { openQuickFact } = useQuickFact()
+  const rv20ChartRef = useRef<HTMLDivElement>(null)
   const volQuery = useQuery(volatilityQuery)
   const macroQuery = useQuery(macroChartsQuery('MAX'))
   const [selectedSymbol, setSelectedSymbol] = useState<string | null>(null)
@@ -323,7 +324,6 @@ export function CrossAssetScoreboard() {
       }}
       actions={
         <div className="flex flex-wrap items-center gap-2">
-          {volData?.collateral_state && <CollateralStateBadge collateral={volData.collateral_state} compact />}
           <MethodologyPopover
             label="口径"
             title="11 核心锚热力条与 RV20 波动口径"
@@ -449,7 +449,7 @@ export function CrossAssetScoreboard() {
           })}
         </div>
 
-        <div role="region" aria-label="核心锚 1Y 波动率走势">
+        <div ref={rv20ChartRef} role="region" aria-label="核心锚 1Y 波动率走势" className="scroll-mt-16">
           <ChartCard
             title={
               <div className="flex flex-wrap items-center gap-2">
@@ -550,17 +550,34 @@ export function CrossAssetScoreboard() {
                   <tbody>
                     {visibleRows.map((row) => {
                       const isAnchor = anchorBySym.has(row.symbol.toUpperCase())
-                      const isSelected = row.symbol.toUpperCase() === activeSymbol
+                      const isSelected = isAnchor && row.symbol.toUpperCase() === activeSymbol
+                      const handleSelectAnchor = () => {
+                        setSelectedSymbol(row.symbol)
+                        rv20ChartRef.current?.scrollIntoView?.({ behavior: 'smooth', block: 'nearest' })
+                      }
                       return (
                         <tr
                           key={row.symbol}
                           data-etf-symbol={row.symbol}
-                          aria-selected={isSelected}
-                          onClick={isAnchor ? () => setSelectedSymbol(row.symbol) : undefined}
+                          data-is-anchor={isAnchor ? 'true' : 'false'}
+                          aria-selected={isAnchor ? isSelected : undefined}
+                          tabIndex={isAnchor ? 0 : undefined}
+                          title={isAnchor ? `点击切换上方 ${row.symbol} 1Y RV20 走势图` : undefined}
+                          onClick={isAnchor ? handleSelectAnchor : undefined}
+                          onKeyDown={
+                            isAnchor
+                              ? (e) => {
+                                  if (e.key === 'Enter' || e.key === ' ') {
+                                    e.preventDefault()
+                                    handleSelectAnchor()
+                                  }
+                                }
+                              : undefined
+                          }
                           className={cn(
                             'h-10 border-b border-border last:border-b-0 transition-colors',
-                            isAnchor && 'cursor-pointer',
-                            isSelected ? 'bg-hover ring-1 ring-inset ring-sky-400/40' : 'even:bg-elevated/35 hover:bg-hover/60',
+                            isAnchor ? 'cursor-pointer focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-sky-400/60' : 'cursor-default',
+                            isSelected ? 'bg-hover ring-1 ring-inset ring-sky-400/40' : isAnchor ? 'even:bg-elevated/35 hover:bg-hover/70' : 'even:bg-elevated/25',
                           )}
                         >
                           <td className="px-3 py-2 whitespace-nowrap">
@@ -580,6 +597,11 @@ export function CrossAssetScoreboard() {
                                 {row.name}
                               </span>
                               <StatusBadge tone="neutral">{CLASS_LABELS[row.asset_class]}</StatusBadge>
+                              {isAnchor && (
+                                <StatusBadge tone={isSelected ? 'info' : 'neutral'}>
+                                  {isSelected ? '当前 RV20' : '核心锚'}
+                                </StatusBadge>
+                              )}
                             </div>
                           </td>
                           {DETAIL_COLS.map((c) => (

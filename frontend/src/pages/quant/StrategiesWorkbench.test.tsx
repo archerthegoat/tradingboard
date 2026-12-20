@@ -880,9 +880,7 @@ test('renders OOS non-contradiction + sign-flip sensitivity warning, immutable t
   expect(screen.getByText('已晋升 · 实时生效')).toBeInTheDocument()
   expect(screen.queryByRole('button', { name: '撤下策略' })).toBeNull()
 
-  // Switch to Tab 2: 蒙特卡洛模拟 (read-only: zero manual 刷新 button, keeps ?as_of= replay + shared ExposureArcGauge + jargon-free pills!)
-  const subTabs = screen.getByRole('group', { name: '策略详情子视图' })
-  await user.click(within(subTabs).getByRole('button', { name: /蒙特卡洛模拟/ }))
+  // Live Target Exposure Signal Card is surfaced directly on the default 回测对比与曲线 tab (no hunting under MC histograms!)
   const signalPanel = await screen.findByRole('region', { name: '实时只读信号契约预览' })
   expect(within(signalPanel).getByRole('img', { name: '组合目标暴露仪表盘' })).toBeInTheDocument()
   expect(within(signalPanel).getByRole('img', { name: '成分标的权重堆叠条' })).toBeInTheDocument()
@@ -908,8 +906,8 @@ test('renders OOS non-contradiction + sign-flip sensitivity warning, immutable t
   await user.click(within(auditDisc).getByRole('button'))
   expect(auditDisc).toHaveTextContent('missing_dividend_coverage')
 
-  // Open demoted slide-over Ledger Audit Drawer directly from Strategy Hero Strip and verify immutable hash-chain row
-  await user.click(screen.getByRole('button', { name: /策略不可篡改账本 \(2\)/ }))
+  // Open demoted slide-over Ledger Audit Drawer via header 防过拟合链 pill (duplicate hero button removed)
+  await user.click(screen.getByRole('button', { name: '打开不可篡改账本审计抽屉' }))
   const ledgerDialog = await screen.findByRole('dialog', { name: '不可篡改账本审计抽屉' })
   const ledgerRoot = within(ledgerDialog).getByRole('region', { name: '不可篡改账本' })
   await user.click(within(ledgerRoot).getByRole('button', { name: /哈希链流水/ }))
@@ -1140,8 +1138,6 @@ test('regression: CompareOp rendering, FDR-failed event exclusion, stale signal 
   expect(gateFunnel).not.toHaveTextContent('-—')
 
   // Stale as_of replay date resets when switching from Strategy 1 to Strategy 2 (Material #3)
-  const subTabs = screen.getByRole('group', { name: '策略详情子视图' })
-  await user.click(within(subTabs).getByRole('button', { name: /蒙特卡洛模拟/ }))
   const asOfInput = await screen.findByRole('textbox', { name: '信号回放日期 as_of' })
   await user.type(asOfInput, '2026-10-15')
   await user.click(screen.getByRole('button', { name: '回放' }))
@@ -1157,8 +1153,8 @@ test('regression: CompareOp rendering, FDR-failed event exclusion, stale signal 
   )
   expect(screen.getByRole('textbox', { name: '信号回放日期 as_of' })).toHaveValue('')
 
-  // dip_buy trial stat_obs renders as '+4.25 pp/yr' in unified Ledger Stream via deep-link (Nit #4)
-  await user.click(screen.getByRole('button', { name: /策略不可篡改账本 \(1\)/ }))
+  // dip_buy trial stat_obs renders as '+4.25 pp/yr' in unified Ledger Stream via header audit pill
+  await user.click(screen.getByRole('button', { name: '打开不可篡改账本审计抽屉' }))
   const ledgerRoot = await screen.findByRole('region', { name: '不可篡改账本' })
   await user.click(within(ledgerRoot).getByRole('button', { name: /哈希链流水/ }))
   const stream = await within(ledgerRoot).findByRole('region', { name: '哈希链流水' })

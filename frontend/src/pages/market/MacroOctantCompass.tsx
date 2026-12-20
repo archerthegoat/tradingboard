@@ -225,6 +225,7 @@ export function MacroOctantCompass({
   hoveredAxisKey = null,
   onHoverQuadrant,
   onHoverAxis,
+  onSelectAxis,
 }: {
   octant?: OctantTelemetryModel | null
   scrubbedPoint?: NarrativeTimelinePointModel | null
@@ -233,6 +234,7 @@ export function MacroOctantCompass({
   hoveredAxisKey?: OctantAxisKey | null
   onHoverQuadrant?: (q: OctantQuadrant | null) => void
   onHoverAxis?: (k: OctantAxisKey | null) => void
+  onSelectAxis?: (axisKey: OctantAxisKey, quadrant: OctantQuadrant) => void
 }) {
   const uid = useId().replace(/:/g, '')
   const [localHoverAxis, setLocalHoverAxis] = useState<OctantAxisKey | null>(null)
@@ -252,7 +254,7 @@ export function MacroOctantCompass({
     if (!rect.width || !rect.height) return
     const nx = ((e.clientX - rect.left) / rect.width - 0.5) * 2
     const ny = ((e.clientY - rect.top) / rect.height - 0.5) * 2
-    setTiltTransform(`rotateY(${(nx * 9).toFixed(2)}deg) rotateX(${(-ny * 9).toFixed(2)}deg) translateZ(10px)`)
+    setTiltTransform(`rotateY(${(nx * 4).toFixed(2)}deg) rotateX(${(-ny * 4).toFixed(2)}deg) translateZ(4px)`)
   }
 
   const handleStagePointerLeave = () => {
@@ -288,17 +290,23 @@ export function MacroOctantCompass({
           refScore,
           band,
           rawFormatted:
-            meta.key === 'vix_level' && isNum(scrubbedPoint.vix)
-              ? scrubbedPoint.vix.toFixed(2)
-              : meta.key === 'vix_term' && isNum(scrubbedPoint.vix_ratio)
-                ? `${scrubbedPoint.vix_ratio.toFixed(3)}×`
-                : meta.key === 'hy_oas' && isNum(scrubbedPoint.hy_oas)
-                  ? `${scrubbedPoint.hy_oas.toFixed(2)}%`
-                  : meta.key === 'sofr_iorb' && isNum(scrubbedPoint.sofr_iorb_bp)
-                    ? `${scrubbedPoint.sofr_iorb_bp > 0 ? '+' : ''}${scrubbedPoint.sofr_iorb_bp.toFixed(1)} bp`
-                    : meta.key === 'breadth_ma50' && isNum(scrubbedPoint.breadth_ma50_pct)
-                      ? `${scrubbedPoint.breadth_ma50_pct.toFixed(1)}%`
-                      : '历史快照',
+            meta.key === 'trend_spx' && isNum(scrubbedPoint.spx_vs_ma200_pct)
+              ? `${scrubbedPoint.spx_vs_ma200_pct > 0 ? '+' : ''}${scrubbedPoint.spx_vs_ma200_pct.toFixed(2)}%`
+              : meta.key === 'vix_level' && isNum(scrubbedPoint.vix)
+                ? scrubbedPoint.vix.toFixed(2)
+                : meta.key === 'vix_term' && isNum(scrubbedPoint.vix_ratio)
+                  ? `${scrubbedPoint.vix_ratio.toFixed(3)}×`
+                  : meta.key === 'hy_oas' && isNum(scrubbedPoint.hy_oas)
+                    ? `${scrubbedPoint.hy_oas.toFixed(2)}%`
+                    : meta.key === 'sofr_iorb' && isNum(scrubbedPoint.sofr_iorb_bp)
+                      ? `${scrubbedPoint.sofr_iorb_bp > 0 ? '+' : ''}${scrubbedPoint.sofr_iorb_bp.toFixed(1)} bp`
+                      : meta.key === 'breadth_ma50' && isNum(scrubbedPoint.breadth_ma50_pct)
+                        ? `${scrubbedPoint.breadth_ma50_pct.toFixed(1)}%`
+                        : meta.key === 'real10y_chg63d' && isNum(scrubbedPoint.real10y_chg63d_pp)
+                          ? `${scrubbedPoint.real10y_chg63d_pp > 0 ? '+' : ''}${scrubbedPoint.real10y_chg63d_pp.toFixed(2)} pp`
+                          : meta.key === 'usdjpy_carry' && isNum(scrubbedPoint.usdjpy)
+                            ? scrubbedPoint.usdjpy.toFixed(2)
+                            : '历史快照',
           deltaScore: delta,
           explainerZh:
             score == null
@@ -791,6 +799,13 @@ export function MacroOctantCompass({
                 onMouseLeave={() => setHover(null, null)}
                 onFocus={() => setHover(ax.key, ax.quadrant)}
                 onBlur={() => setHover(null, null)}
+                onClick={() => onSelectAxis?.(ax.key, ax.quadrant)}
+                onKeyDown={(e) => {
+                  if (e.key === 'Enter' || e.key === ' ') {
+                    e.preventDefault()
+                    onSelectAxis?.(ax.key, ax.quadrant)
+                  }
+                }}
                 className="cursor-pointer outline-none"
               >
                 {/* Generous invisible hit target along outer spoke */}

@@ -428,6 +428,7 @@ test('renders scorecard with prominent independent_episodes warning, 3-group hor
 
   renderEvents('/events?view=lab')
   const overview = await screen.findByRole('region', { name: '量化验证概览' })
+  await screen.findByText(/3 序列 \/ 2 状态/)
   expect(overview).toHaveTextContent('3 序列 / 2 状态')
   expect(within(overview).getByRole('button', { name: '量化验证防过拟合口径与协议边界' })).toBeInTheDocument()
 
@@ -440,7 +441,7 @@ test('renders scorecard with prominent independent_episodes warning, 3-group hor
   // Workspace shows Protocol v2 promotable verdict and collapsed Legacy v1.1 disclosure
   const workspace = screen.getByRole('region', { name: '事件工作区' })
   expect(workspace).toHaveTextContent('可上线')
-  const legacyDisc = within(workspace).getByRole('region', { name: '历史 v1.1 重叠日旧口径折叠区' })
+  const legacyDisc = within(workspace).getByRole('region', { name: '历史 v2.0 重叠日旧口径折叠区' })
   await userEvent.click(within(legacyDisc).getByRole('button'))
   const scorecard = within(workspace).getByRole('region', { name: '历史旧口径记分卡' })
   expect(scorecard).toHaveTextContent('通过旧门控')
@@ -510,7 +511,7 @@ test('deep link /events?key=CREDIT_SHOCK opens that event directly', async () =>
   const workspace = await screen.findByRole('region', { name: '事件工作区' })
   expect(within(workspace).getByRole('heading', { level: 2 })).toHaveTextContent('信用利差聚集冲击')
   expect(workspace).toHaveTextContent('CREDIT_SHOCK v1')
-  const legacyDisc = within(workspace).getByRole('region', { name: '历史 v1.1 重叠日旧口径折叠区' })
+  const legacyDisc = within(workspace).getByRole('region', { name: '历史 v2.0 重叠日旧口径折叠区' })
   await userEvent.click(within(legacyDisc).getByRole('button'))
   expect(workspace).toHaveTextContent('<5 聚集风险')
 })
@@ -727,6 +728,8 @@ test('v3.0 Events Hub renders Active Event Radar, target-symbol timeline & 21/63
                 {
                   horizon_days: 63,
                   n_episodes: 10,
+                  metric: 'return',
+                  stat_basis: 'unconditional_median_return',
                   win_rate_pct: 80,
                   median_return_pct: 14.5,
                   mean_return_pct: 15.2,
@@ -1165,6 +1168,8 @@ test('renders v3.1 Dual-Layer Active Radar, orthogonal confluence, 6-category fi
           {
             horizon_days: 21,
             n_episodes: 12,
+            metric: 'return',
+            stat_basis: 'unconditional_median_return',
             win_rate_pct: 75,
             median_return_pct: 3.8,
             mean_return_pct: 4.0,
@@ -1489,6 +1494,8 @@ test('v3.2 Slice A1 read-only: separates Clean Radar (waiting_oos_pool), Promoti
   const fiveHorizonDev = [5, 21, 63, 126, 252].map((h) => ({
     horizon_days: h,
     n_episodes: 9,
+    metric: 'return' as const,
+    stat_basis: 'unconditional_median_return',
     win_rate_pct: 77.78,
     median_return_pct: h === 5 ? 2.55 : h === 252 ? 22.85 : 7.87,
     mean_return_pct: 5.2,
@@ -2042,4 +2049,173 @@ test('Phase 0: deep-link to collapsed fail_dev works in Lab & Review, and Review
   expect(within(labWs).getByRole('heading', { level: 2, name: '排序在前的失败事件' })).toBeInTheDocument()
   expect(labWs).toHaveTextContent('A_FAIL_DEV v1')
   expect(within(labWs).getByLabelText('事件四维白话体检')).toBeInTheDocument()
+})
+
+test('v11.0 EventsVerificationView binds hydrated same_sign_count, aligns drawdown Event #17 Dev header/primary row, labels worse tile accurately, uses v2.1 aria-label, and renders clean empty right canvas on non-matching search', async () => {
+  const user = userEvent.setup()
+  const event17: EventRecordModel = {
+    ...publishedEventV2,
+    id: 17,
+    key: 'VIX_BACKWARDATION_SHOCK',
+    version: 1,
+    status: 'backtested',
+    protocol_version: 'v2.1',
+    promotable_trial_id: null,
+    definition: {
+      ...(publishedEventV2.definition as Record<string, unknown>),
+      key: 'VIX_BACKWARDATION_SHOCK',
+      name: '波动期限倒挂预警 #17',
+      target_symbol: 'SPX',
+      gate: {
+        metric: 'drawdown',
+        direction: 'worse',
+        primary_horizon: 63,
+        min_samples: 8,
+        min_spread_pp: 3.0,
+      },
+    },
+    report: {
+      ...makeReport({ events_version: 'v2.1', event_key: 'VIX_BACKWARDATION_SHOCK' }),
+      protocol_v2: {
+        protocol_version: 'v2.1',
+        mode: 'explore',
+        verdict: 'pass_dev',
+        spec_hash: 'ev17hash',
+        hypothesis_family: 'vol_term_shock',
+        oos_start: '2022-12-01',
+        n_episodes_dev: 16,
+        stat_obs: 4.85,
+        median_excess_pp: 4.1,
+        same_sign_count: 13,
+        same_sign_required: 11,
+        same_sign_rate: 0.8125,
+        incremental: { status: 'ok', passed: true, joint_onsets: 2, n_onsets: 16 },
+        failure_reasons: [],
+      },
+    },
+    latest_trial: null,
+  }
+
+  vi.stubGlobal(
+    'fetch',
+    vi.fn(async (request: Request) => {
+      const url = new URL(request.url)
+      if (url.pathname === '/api/events') {
+        return json({
+          events_version: 'v2.1',
+          as_of: '2026-11-05',
+          events: [event17],
+          catalog: [],
+        })
+      }
+      if (url.pathname === '/api/events/17/timeline') {
+        return json({
+          event_id: 17,
+          key: 'VIX_BACKWARDATION_SHOCK',
+          version: 1,
+          name: '波动期限倒挂预警 #17',
+          category: 'volatility_tail',
+          target_symbol: 'SPX',
+          direction: 'worse',
+          metric: 'drawdown',
+          primary_horizon: 63,
+          oos_start: '2022-12-01',
+          oos_truncated: true,
+          as_of: '2022-11-30',
+          evaluated_days: 3200,
+          triggered_days: 64,
+          headline_stat_obs_pp: 4.85,
+          headline_stat_basis: '63日最大回撤超额均值',
+          price_series: [{ date: '2020-03-16', close: 2386.1, triggered: true, episode_start: true }],
+          episodes: [],
+          episode_horizons_dev: [
+            {
+              horizon_days: 63,
+              n_episodes: 16,
+              metric: 'drawdown',
+              stat_basis: 'unconditional_mean_drawdown',
+              win_rate_pct: 81.25,
+              median_return_pct: -4.2,
+              mean_return_pct: -5.0,
+              unconditional_median_return_pct: 3.0,
+              excess_median_return_pp: -7.2,
+              median_drawdown_pct: -12.4,
+              max_drawdown_pct: -28.5,
+              excess_mean_drawdown_pp: 4.85,
+              excess_median_drawdown_pp: 4.1,
+              primary_excess_pp: 4.85,
+              median_runup_pct: 2.0,
+              max_runup_pct: 5.0,
+              payoff_ratio: 1.5,
+              profit_factor: 2.1,
+            },
+          ],
+          episode_horizons_oos: [],
+          oos_snapshot: null,
+        } satisfies EventTimelineResponse)
+      }
+      if (url.pathname === '/api/events/trials') return json(emptyTrialsPayload)
+      if (url.pathname === '/api/strategies') return json({ items: [], chain_valid: true, chain_errors: [], protocol_version: 'strategy-proto-v1.3' })
+      if (url.pathname === '/api/strategies/trials') return json({ trials: [], families: [], chain_valid: true, chain_errors: [], fdr_m_families: 0, fdr_passing_families: 0 })
+      if (url.pathname === '/api/screens/market') return json(marketPayload)
+      if (url.pathname === '/api/status') return json(statusPayload)
+      return new Response('{}', { status: 404 })
+    }),
+  )
+
+  renderEvents('/quant?tab=events&key=VIX_BACKWARDATION_SHOCK')
+  const workspace = await screen.findByRole('region', { name: '事件工作区' })
+  const tiles = within(workspace).getByLabelText('事件四维白话体检')
+  // Hydrated same_sign_count 13/16 (never 0/16!), worse tile label, aligned drawdown excess +4.9pp / +4.85pp
+  expect(tiles).toHaveTextContent('预警有效度 / 避险幅度')
+  expect(tiles).not.toHaveTextContent('赚不赚钱')
+  expect(tiles).toHaveTextContent('同向 13/16（需≥11）')
+  expect(tiles).toHaveTextContent('63日最大回撤超额均值')
+  expect(tiles).toHaveTextContent('+4.8 pp')
+
+  // Dev card header and primary horizon row align on drawdown basis
+  const devCard = within(workspace).getByLabelText('回测阶段 Dev 表现')
+  expect(devCard).toHaveTextContent('同向 13/16（需≥11）')
+  expect(devCard).toHaveTextContent('63日最大回撤超额均值')
+  expect(devCard).toHaveTextContent('回撤超额')
+  expect(devCard).toHaveTextContent('+4.85 pp')
+
+  // v2.1 accordion aria-label (no hardcoded v1.1)
+  expect(within(workspace).getByRole('region', { name: '历史 v2.1 重叠日旧口径折叠区' })).toBeInTheDocument()
+
+  // Non-matching search renders clean empty right canvas instead of falling back to groups[0]
+  const searchInput = screen.getByRole('searchbox', { name: '搜索事件' })
+  await user.type(searchInput, 'NON_EXISTENT_EVENT_XYZ')
+  expect(within(workspace).getByTestId('events-empty-canvas')).toHaveTextContent('当前搜索或筛选条件下无匹配事件')
+  expect(within(workspace).queryByLabelText('事件核心概览卡')).toBeNull()
+})
+
+test('v11.0 QuantPage keeps header/tab bar during events error and restores events tab when closing ledger drawer', async () => {
+  const user = userEvent.setup()
+  vi.stubGlobal(
+    'fetch',
+    vi.fn(async (request: Request) => {
+      const url = new URL(request.url)
+      if (url.pathname === '/api/events') {
+        return new Response(JSON.stringify({ detail: 'events db locked' }), { status: 500, headers: { 'content-type': 'application/json' } })
+      }
+      if (url.pathname === '/api/events/trials') return json(emptyTrialsPayload)
+      if (url.pathname === '/api/strategies') return json({ items: [], chain_valid: true, chain_errors: [], protocol_version: 'strategy-proto-v1.3' })
+      if (url.pathname === '/api/strategies/trials') return json({ trials: [], families: [], chain_valid: true, chain_errors: [], fdr_m_families: 0, fdr_passing_families: 0 })
+      if (url.pathname === '/api/screens/market') return json(marketPayload)
+      if (url.pathname === '/api/status') return json(statusPayload)
+      return new Response('{}', { status: 404 })
+    }),
+  )
+
+  renderEvents('/quant?tab=events&drawer=ledger&scope=events')
+  // Header & tab bar are ALWAYS visible even when /api/events errors!
+  const overview = await screen.findByRole('region', { name: '量化验证概览' })
+  expect(within(overview).getByRole('group', { name: '量化验证子视图' })).toBeInTheDocument()
+  expect(await screen.findByRole('alert')).toHaveTextContent('量化验证数据加载失败')
+
+  // Closing ledger drawer preserves the events tab instead of hardcoding strategies!
+  const closeBtn = screen.getByRole('button', { name: '关闭审计账本抽屉' })
+  await user.click(closeBtn)
+  expect(within(overview).getByRole('button', { name: /风险预警验证/ })).toHaveAttribute('aria-pressed', 'true')
 })

@@ -385,6 +385,12 @@ export function StrategyTearsheetChart({
   const splitMeta = SPLIT_MODE_META[tearsheet.split] ?? SPLIT_MODE_META.dev_only
   const crisisWindows = tearsheet.crisis_windows ?? []
 
+  const visibleSeriesCount = Number(showStageB) + Number(showStageA) + Number(showBenchB) + Number(showBenchA)
+  const stageBLocked = showStageB && visibleSeriesCount <= 1
+  const stageALocked = showStageA && visibleSeriesCount <= 1
+  const benchBLocked = showBenchB && visibleSeriesCount <= 1
+  const benchALocked = showBenchA && visibleSeriesCount <= 1
+
   return (
     <section aria-label="三联同步净值 Tearsheet" className="tb-plate flex flex-col gap-3 rounded-xl p-4 text-xs">
       <div className="flex flex-wrap items-center justify-between gap-2 border-b border-border pb-2.5">
@@ -424,9 +430,13 @@ export function StrategyTearsheetChart({
           <button
             type="button"
             aria-pressed={showStageB}
-            onClick={() => setShowStageB((v) => !v)}
+            disabled={stageBLocked}
+            title={stageBLocked ? '至少保留一条净值曲线' : undefined}
+            onClick={() => {
+              if (!stageBLocked) setShowStageB((v) => !v)
+            }}
             className={cn(
-              'rounded border px-2 py-0.5 text-xs transition-colors',
+              'rounded border px-2 py-0.5 text-xs transition-colors disabled:cursor-not-allowed disabled:opacity-80',
               showStageB
                 ? 'border-emerald-500/45 bg-emerald-500/15 font-medium text-pos'
                 : 'border-border bg-elevated text-secondary hover:text-primary',
@@ -437,9 +447,13 @@ export function StrategyTearsheetChart({
           <button
             type="button"
             aria-pressed={showStageA}
-            onClick={() => setShowStageA((v) => !v)}
+            disabled={stageALocked}
+            title={stageALocked ? '至少保留一条净值曲线' : undefined}
+            onClick={() => {
+              if (!stageALocked) setShowStageA((v) => !v)
+            }}
             className={cn(
-              'rounded border px-2 py-0.5 text-xs transition-colors',
+              'rounded border px-2 py-0.5 text-xs transition-colors disabled:cursor-not-allowed disabled:opacity-80',
               showStageA
                 ? 'border-sky-500/45 bg-sky-500/15 font-medium text-info'
                 : 'border-border bg-elevated text-secondary hover:text-primary',
@@ -450,9 +464,13 @@ export function StrategyTearsheetChart({
           <button
             type="button"
             aria-pressed={showBenchB}
-            onClick={() => setShowBenchB((v) => !v)}
+            disabled={benchBLocked}
+            title={benchBLocked ? '至少保留一条净值曲线' : undefined}
+            onClick={() => {
+              if (!benchBLocked) setShowBenchB((v) => !v)
+            }}
             className={cn(
-              'rounded border px-2 py-0.5 text-xs transition-colors',
+              'rounded border px-2 py-0.5 text-xs transition-colors disabled:cursor-not-allowed disabled:opacity-80',
               showBenchB
                 ? 'border-border-strong bg-hover font-medium text-primary'
                 : 'border-border bg-elevated text-secondary hover:text-primary',
@@ -463,9 +481,13 @@ export function StrategyTearsheetChart({
           <button
             type="button"
             aria-pressed={showBenchA}
-            onClick={() => setShowBenchA((v) => !v)}
+            disabled={benchALocked}
+            title={benchALocked ? '至少保留一条净值曲线' : undefined}
+            onClick={() => {
+              if (!benchALocked) setShowBenchA((v) => !v)
+            }}
             className={cn(
-              'rounded border px-2 py-0.5 text-xs transition-colors',
+              'rounded border px-2 py-0.5 text-xs transition-colors disabled:cursor-not-allowed disabled:opacity-80',
               showBenchA
                 ? 'border-border-strong bg-hover font-medium text-primary'
                 : 'border-border bg-elevated text-secondary hover:text-primary',
