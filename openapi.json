@@ -3436,6 +3436,49 @@
         }
       }
     },
+    "/api/screens/instruments/snapshot": {
+      "get": {
+        "summary": "Get Instruments Snapshot",
+        "description": "Fast read-only batch snapshot of stocks & ETFs for enriching `holdings_overlay` rows.",
+        "operationId": "getInstrumentsSnapshot",
+        "parameters": [
+          {
+            "name": "symbols",
+            "in": "query",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "minLength": 1,
+              "description": "Comma-separated ticker list (<=60)",
+              "title": "Symbols"
+            },
+            "description": "Comma-separated ticker list (<=60)"
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/InstrumentSnapshotResponse"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
     "/api/screens/radar": {
       "get": {
         "summary": "Get Radar Screen",
@@ -5409,6 +5452,16 @@
             ],
             "title": "Kind",
             "default": "stock"
+          },
+          "list": {
+            "type": "string",
+            "enum": [
+              "portfolio",
+              "plan",
+              "watch"
+            ],
+            "title": "List",
+            "default": "watch"
           },
           "holding": {
             "type": "boolean",
@@ -8047,6 +8100,17 @@
             ],
             "title": "Ann Vol"
           },
+          "rv20_pct": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Rv20 Pct"
+          },
           "ewma_vol": {
             "anyOf": [
               {
@@ -9773,6 +9837,28 @@
                 "type": "null"
               }
             ]
+          },
+          "headline_stat_obs_pp": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Headline Stat Obs Pp"
+          },
+          "headline_stat_basis": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Headline Stat Basis"
           },
           "condition_series": {
             "items": {
@@ -14196,6 +14282,171 @@
         ],
         "title": "IndexStructureSeriesModel"
       },
+      "InstrumentSnapshotItemModel": {
+        "properties": {
+          "symbol": {
+            "type": "string",
+            "title": "Symbol"
+          },
+          "name": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Name"
+          },
+          "kind": {
+            "type": "string",
+            "title": "Kind"
+          },
+          "list_bucket": {
+            "anyOf": [
+              {
+                "type": "string",
+                "enum": [
+                  "portfolio",
+                  "plan",
+                  "watch",
+                  "index"
+                ]
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "List Bucket"
+          },
+          "as_of": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "As Of"
+          },
+          "price": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Price"
+          },
+          "close": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Close"
+          },
+          "ret_1d_pct": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Ret 1D Pct"
+          },
+          "ret_1m_pct": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Ret 1M Pct"
+          },
+          "ma200_pct": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Ma200 Pct"
+          },
+          "ma200_dist_pct": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Ma200 Dist Pct"
+          },
+          "dd_52w_pct": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Dd 52W Pct"
+          }
+        },
+        "type": "object",
+        "required": [
+          "symbol",
+          "kind"
+        ],
+        "title": "InstrumentSnapshotItemModel",
+        "description": "Lightweight price/technicals snapshot for enriching any stock/ETF (e.g. holdings overlay)."
+      },
+      "InstrumentSnapshotResponse": {
+        "properties": {
+          "schema_version": {
+            "type": "string",
+            "const": "tb.instruments_snapshot/1",
+            "title": "Schema Version",
+            "default": "tb.instruments_snapshot/1"
+          },
+          "as_of": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "As Of"
+          },
+          "items": {
+            "items": {
+              "$ref": "#/components/schemas/InstrumentSnapshotItemModel"
+            },
+            "type": "array",
+            "title": "Items"
+          }
+        },
+        "type": "object",
+        "title": "InstrumentSnapshotResponse"
+      },
       "InternalBreadthModel": {
         "properties": {
           "as_of": {
@@ -18133,6 +18384,63 @@
         ],
         "title": "NarrativeMilestonePinModel"
       },
+      "NarrativePillarSnapshotModel": {
+        "properties": {
+          "state": {
+            "type": "string",
+            "enum": [
+              "normal",
+              "alert",
+              "high",
+              "unknown"
+            ],
+            "title": "State"
+          },
+          "state_label": {
+            "type": "string",
+            "title": "State Label"
+          },
+          "tone": {
+            "type": "string",
+            "enum": [
+              "pos",
+              "neutral",
+              "warn",
+              "neg"
+            ],
+            "title": "Tone"
+          },
+          "lead_key": {
+            "type": "string",
+            "title": "Lead Key"
+          },
+          "lead_value": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Lead Value"
+          },
+          "lead_unit": {
+            "type": "string",
+            "title": "Lead Unit",
+            "default": ""
+          }
+        },
+        "type": "object",
+        "required": [
+          "state",
+          "state_label",
+          "tone",
+          "lead_key"
+        ],
+        "title": "NarrativePillarSnapshotModel",
+        "description": "Point-in-time historical snapshot for one of the 4 macro pillars (zero lookahead)."
+      },
       "NarrativeTimelineModel": {
         "properties": {
           "range": {
@@ -18213,6 +18521,34 @@
             ],
             "title": "Regime"
           },
+          "overall_state": {
+            "anyOf": [
+              {
+                "type": "string",
+                "enum": [
+                  "normal",
+                  "alert",
+                  "high",
+                  "unknown"
+                ]
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Overall State"
+          },
+          "regime_label": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Regime Label"
+          },
           "vix": {
             "anyOf": [
               {
@@ -18246,6 +18582,17 @@
             ],
             "title": "Hy Oas"
           },
+          "hy_oas_bps": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Hy Oas Bps"
+          },
           "sofr_iorb_bp": {
             "anyOf": [
               {
@@ -18267,6 +18614,105 @@
               }
             ],
             "title": "Breadth Ma50 Pct"
+          },
+          "breadth_ma200_pct": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Breadth Ma200 Pct"
+          },
+          "spy_vs_ma200_pct": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Spy Vs Ma200 Pct"
+          },
+          "spx_vs_ma200_pct": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Spx Vs Ma200 Pct"
+          },
+          "us10y_pct": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Us10Y Pct"
+          },
+          "real10y_pct": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Real10Y Pct"
+          },
+          "real10y_chg63d_pp": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Real10Y Chg63D Pp"
+          },
+          "yc_10y2y_bps": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Yc 10Y2Y Bps"
+          },
+          "usdjpy": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Usdjpy"
+          },
+          "move": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Move"
           },
           "collateral_state": {
             "anyOf": [
@@ -18310,6 +18756,21 @@
             },
             "type": "object",
             "title": "Octant Scores"
+          },
+          "pillar_states": {
+            "additionalProperties": {
+              "$ref": "#/components/schemas/NarrativePillarSnapshotModel"
+            },
+            "propertyNames": {
+              "enum": [
+                "trend_breadth",
+                "vol_tail",
+                "credit_funding",
+                "rates_carry"
+              ]
+            },
+            "type": "object",
+            "title": "Pillar States"
           }
         },
         "type": "object",
@@ -21465,6 +21926,69 @@
         "title": "QuickFactActiveDossierSummaryModel",
         "description": "Compact active `dossier/1` valuation summary embedded in Quick Fact Drawer."
       },
+      "QuickFactAlertModel": {
+        "properties": {
+          "kind": {
+            "type": "string",
+            "enum": [
+              "trigger_hit",
+              "valuation_extreme_low",
+              "valuation_extreme_high",
+              "earnings_soon",
+              "ticker_catalyst"
+            ],
+            "title": "Kind"
+          },
+          "severity": {
+            "type": "string",
+            "enum": [
+              "high",
+              "medium",
+              "info"
+            ],
+            "title": "Severity"
+          },
+          "title": {
+            "type": "string",
+            "title": "Title"
+          },
+          "detail": {
+            "type": "string",
+            "title": "Detail"
+          },
+          "metric_value": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Metric Value"
+          },
+          "as_of": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "As Of"
+          }
+        },
+        "type": "object",
+        "required": [
+          "kind",
+          "severity",
+          "title",
+          "detail"
+        ],
+        "title": "QuickFactAlertModel",
+        "description": "Active system/valuation/trigger/catalyst alert matching `/api/screens/radar` semantics."
+      },
       "QuickFactCheckupChipModel": {
         "properties": {
           "key": {
@@ -21880,6 +22404,13 @@
             },
             "type": "array",
             "title": "Active Triggers"
+          },
+          "system_alerts": {
+            "items": {
+              "$ref": "#/components/schemas/QuickFactAlertModel"
+            },
+            "type": "array",
+            "title": "System Alerts"
           },
           "recent_briefs": {
             "items": {
@@ -22828,6 +23359,15 @@
             "type": "integer",
             "title": "N Episodes"
           },
+          "metric": {
+            "type": "string",
+            "enum": [
+              "return",
+              "drawdown"
+            ],
+            "title": "Metric",
+            "default": "return"
+          },
           "win_rate_pct": {
             "anyOf": [
               {
@@ -22872,6 +23412,17 @@
             ],
             "title": "Unconditional Median Return Pct"
           },
+          "unconditional_mean_return_pct": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Unconditional Mean Return Pct"
+          },
           "excess_median_return_pp": {
             "anyOf": [
               {
@@ -22882,6 +23433,17 @@
               }
             ],
             "title": "Excess Median Return Pp"
+          },
+          "excess_mean_return_pp": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Excess Mean Return Pp"
           },
           "median_drawdown_pct": {
             "anyOf": [
@@ -22904,6 +23466,66 @@
               }
             ],
             "title": "Max Drawdown Pct"
+          },
+          "unconditional_median_drawdown_pct": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Unconditional Median Drawdown Pct"
+          },
+          "unconditional_mean_drawdown_pct": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Unconditional Mean Drawdown Pct"
+          },
+          "excess_median_drawdown_pp": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Excess Median Drawdown Pp"
+          },
+          "excess_mean_drawdown_pp": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Excess Mean Drawdown Pp"
+          },
+          "primary_excess_pp": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Primary Excess Pp"
+          },
+          "stat_basis": {
+            "type": "string",
+            "title": "Stat Basis",
+            "default": "unconditional_median_return"
           },
           "median_runup_pct": {
             "anyOf": [
@@ -23335,6 +23957,16 @@
             "type": "array",
             "title": "Watchlist Overview"
           },
+          "core_pool_empty": {
+            "type": "boolean",
+            "title": "Core Pool Empty",
+            "default": false
+          },
+          "legacy_watch_count": {
+            "type": "integer",
+            "title": "Legacy Watch Count",
+            "default": 0
+          },
           "pending_dossier_reviews": {
             "items": {
               "$ref": "#/components/schemas/QuickFactPendingDossierReviewModel"
@@ -23586,6 +24218,15 @@
             ],
             "title": "Name"
           },
+          "kind": {
+            "type": "string",
+            "enum": [
+              "stock",
+              "etf"
+            ],
+            "title": "Kind",
+            "default": "stock"
+          },
           "list_bucket": {
             "type": "string",
             "enum": [
@@ -23616,6 +24257,17 @@
               }
             ],
             "title": "Price"
+          },
+          "close": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Close"
           },
           "ret_1d_pct": {
             "anyOf": [
@@ -23649,6 +24301,17 @@
               }
             ],
             "title": "Ma200 Pct"
+          },
+          "ma200_dist_pct": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Ma200 Dist Pct"
           },
           "dd_52w_pct": {
             "anyOf": [
@@ -23748,7 +24411,7 @@
           "list_bucket"
         ],
         "title": "RadarWatchlistOverviewItemModel",
-        "description": "Compact `plan`/`portfolio` watchlist row for `/radar` Layer 3 toggle (zero missing 1M)."
+        "description": "Compact `plan`/`portfolio` watchlist row for `/radar` Layer 3 (supports stocks & ETFs)."
       },
       "RealizedComparisonCurveModel": {
         "properties": {
@@ -25303,6 +25966,15 @@
             "type": "string",
             "title": "Label"
           },
+          "asset_class": {
+            "type": "string",
+            "enum": [
+              "etf",
+              "basket"
+            ],
+            "title": "Asset Class",
+            "default": "etf"
+          },
           "period": {
             "type": "string",
             "enum": [
@@ -25399,6 +26071,30 @@
             "title": "Holdings Mode",
             "default": "issuer_official"
           },
+          "holdings_source": {
+            "type": "string",
+            "enum": [
+              "ssga_xlsx",
+              "sec_nport",
+              "ishares_csv",
+              "custom_basket",
+              "curated_proxy",
+              "legacy_snapshot",
+              "unavailable"
+            ],
+            "title": "Holdings Source",
+            "default": "unavailable"
+          },
+          "holdings_total_count": {
+            "type": "integer",
+            "title": "Holdings Total Count",
+            "default": 0
+          },
+          "holdings_weight_sum_pct": {
+            "type": "number",
+            "title": "Holdings Weight Sum Pct",
+            "default": 0.0
+          },
           "purity_note": {
             "anyOf": [
               {
@@ -25419,6 +26115,32 @@
             ],
             "title": "Weighting Mode",
             "default": "etf"
+          },
+          "coverage_status": {
+            "type": "string",
+            "enum": [
+              "complete",
+              "partial_mcap_fallback",
+              "data_incomplete"
+            ],
+            "title": "Coverage Status",
+            "default": "complete"
+          },
+          "data_incomplete": {
+            "type": "boolean",
+            "title": "Data Incomplete",
+            "default": false
+          },
+          "bar_coverage_pct": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Bar Coverage Pct"
           },
           "breadth_ema20_pct": {
             "anyOf": [
@@ -25937,6 +26659,15 @@
             ],
             "title": "Cluster"
           },
+          "asset_class": {
+            "type": "string",
+            "enum": [
+              "etf",
+              "basket"
+            ],
+            "title": "Asset Class",
+            "default": "etf"
+          },
           "weighting_mode": {
             "type": "string",
             "enum": [
@@ -25946,6 +26677,32 @@
             ],
             "title": "Weighting Mode",
             "default": "etf"
+          },
+          "coverage_status": {
+            "type": "string",
+            "enum": [
+              "complete",
+              "partial_mcap_fallback",
+              "data_incomplete"
+            ],
+            "title": "Coverage Status",
+            "default": "complete"
+          },
+          "data_incomplete": {
+            "type": "boolean",
+            "title": "Data Incomplete",
+            "default": false
+          },
+          "bar_coverage_pct": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Bar Coverage Pct"
           },
           "median_1w": {
             "anyOf": [
@@ -28777,6 +29534,39 @@
             ],
             "title": "Promote Recheck After"
           },
+          "max_dd_pct": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Max Dd Pct"
+          },
+          "total_sharpe_b": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Total Sharpe B"
+          },
+          "excess_ir_b": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Excess Ir B"
+          },
           "referenced_events": {
             "items": {
               "$ref": "#/components/schemas/StrategyLineageEventRefModel"
@@ -30064,6 +30854,11 @@
           "prune": {
             "type": "boolean",
             "title": "Prune",
+            "default": false
+          },
+          "prune_watch": {
+            "type": "boolean",
+            "title": "Prune Watch",
             "default": false
           }
         },
@@ -33993,8 +34788,10 @@
           "key": {
             "type": "string",
             "enum": [
-              "index",
-              "watch"
+              "portfolio",
+              "plan",
+              "watch",
+              "index"
             ],
             "title": "Key"
           },
