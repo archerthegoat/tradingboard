@@ -1311,12 +1311,15 @@ def test_real_repo_scanner_top10_signal_and_exclusions():
 
 
 def test_scripts_bare_if_zero_and_hardened_systemd_and_issue_template_contracts():
-    # 1. Zero bare `if` across all Mode B guard/worker/scanner scripts and this test suite.
+    # 1. Zero bare `if` across all Mode B guard/worker/scanner/miner/telemetry scripts and tests.
     for rel in (
         "scripts/check_bot_pr_guard.py",
         "scripts/mode_b_worker.py",
         "scripts/scan_agent_issues.py",
+        "scripts/mine_demand_issues.py",
+        "scripts/export_sanitized_telemetry.py",
         "backend/tests/test_mode_b_worker.py",
+        "backend/tests/test_bot_pr_guard.py",
     ):
         tree = ast.parse((REPO_ROOT / rel).read_text(encoding="utf-8"))
         bare = [
@@ -1329,6 +1332,12 @@ def test_scripts_bare_if_zero_and_hardened_systemd_and_issue_template_contracts(
         encoding="utf-8"
     )
     timer = (REPO_ROOT / "ops" / "systemd" / "tb-agent-pr-worker.timer").read_text(encoding="utf-8")
+    miner_svc = (REPO_ROOT / "ops" / "systemd" / "tb-demand-miner.service.tmpl").read_text(
+        encoding="utf-8"
+    )
+    miner_timer = (REPO_ROOT / "ops" / "systemd" / "tb-demand-miner.timer").read_text(
+        encoding="utf-8"
+    )
     runner_sh = (REPO_ROOT / "scripts" / "mode_b_runner.sh").read_text(encoding="utf-8")
     for token in (
         "User=__USER__",
@@ -1338,6 +1347,10 @@ def test_scripts_bare_if_zero_and_hardened_systemd_and_issue_template_contracts(
         "Environment=npm_config_cache=__STATE_DIR__/npm-cache",
         "Environment=PYTEST_ADDOPTS=-n 1",
         "Environment=TB_MODE_B_DAILY_CAP=2",
+        "Environment=TB_MODE_B_LANE_CAP=1",
+        "__STATE_DIR__/home/.gemini",
+        "TB_TRUSTED_PROPOSAL_BOT_ID",
+        "TB_MODE_B_AUDITOR_CMD",
         "UMask=0077",
         "Nice=19",
         "IOSchedulingClass=idle",
@@ -1355,13 +1368,30 @@ def test_scripts_bare_if_zero_and_hardened_systemd_and_issue_template_contracts(
     assert "Unit=tb-agent-pr-worker.service" in timer
     assert "Persistent=true" in timer
 
+    for token in (
+        "Nice=19",
+        "MemoryMax=512M",
+        "ReadOnlyPaths=__REPO__",
+        "ReadWritePaths=__STATE_DIR__",
+        "mine_demand_issues.py",
+        "__STATE_DIR__/home/.gemini",
+    ):
+        assert token in miner_svc
+    assert "ReadWritePaths=__STATE_DIR__ __REPO__" not in miner_svc
+    assert "02:45:00 Asia/Shanghai" in miner_timer
+    assert "Unit=tb-demand-miner.service" in miner_timer
+
     home_path_re = re.compile(r"(?:/Users/|/home/)[A-Za-z0-9._-]+/")
     for text in (
         svc,
         timer,
+        miner_svc,
+        miner_timer,
         runner_sh,
         (REPO_ROOT / "scripts" / "mode_b_worker.py").read_text(encoding="utf-8"),
         (REPO_ROOT / "scripts" / "scan_agent_issues.py").read_text(encoding="utf-8"),
+        (REPO_ROOT / "scripts" / "mine_demand_issues.py").read_text(encoding="utf-8"),
+        (REPO_ROOT / "scripts" / "export_sanitized_telemetry.py").read_text(encoding="utf-8"),
     ):
         assert not home_path_re.search(text)
 
@@ -1372,3 +1402,187 @@ def test_scripts_bare_if_zero_and_hardened_systemd_and_issue_template_contracts(
     assert "labels: [agent-candidate]" in issue_form
     assert "labels: [agent-ok]" not in issue_form
     assert not home_path_re.search(issue_form)
+
+
+def test_dual_lane_caps_mode_2b_auth_and_blind_auditor_hook(tmp_path, monkeypatch):
+    _, repo = _init_origin_and_clone(tmp_path)
+    state_dir = tmp_path / "state"
+    bot_id = 777001
+
+    auditor_env_probe = tmp_path / "auditor_env.json"
+    auditor_script = tmp_path / "blind_auditor.py"
+    auditor_script.write_text(
+        "import json, os, sys\n"
+        "from pathlib import Path\n"
+        "prompt = sys.stdin.read()\n"
+        f"Path({str(auditor_env_probe)!r}).write_text(json.dumps({{\n"
+        "  'has_github_token': 'GITHUB_TOKEN' in os.environ,\n"
+        "  'has_gh_token': 'GH_TOKEN' in os.environ,\n"
+        "  'has_human_token': 'TB_HUMAN_TOKEN' in os.environ,\n"
+        "  'has_api_key': 'DEEPSEEK_API_KEY' in os.environ,\n"
+        "  'has_diff_file': Path(os.environ['TB_AUDIT_DIFF_FILE']).is_file(),\n"
+        "  'has_guard_file': Path(os.environ['TB_AUDIT_GUARD_FILE']).is_file(),\n"
+        "  'prompt_has_diff': 'Git diff' in prompt,\n"
+        "}), encoding='utf-8')\n"
+        "print('Correctness: PASS\\nScope/Bounds: PASS\\nSecurity/Privacy: PASS\\nTests: PASS')\n",
+        encoding="utf-8",
+    )
+
+    runner_script = tmp_path / "lane_runner.py"
+    runner_script.write_text(
+        "import os\n"
+        "from pathlib import Path\n"
+        "num = os.environ['TB_ISSUE_NUMBER']\n"
+        "Path(f'docs/lane-{num}.md').write_text(f'change {num}\\n', encoding='utf-8')\n",
+        encoding="utf-8",
+    )
+
+    monkeypatch.setenv("GITHUB_TOKEN", "ghs_must_not_leak_to_auditor")
+    monkeypatch.setenv("GH_TOKEN", "ghp_must_not_leak_to_auditor")
+    monkeypatch.setenv("TB_HUMAN_TOKEN", "human_must_not_leak")
+    monkeypatch.setenv("DEEPSEEK_API_KEY", "sk_must_not_leak")
+    monkeypatch.setenv("TB_MODE_B_RUNNER_PASS_ENV", "DEEPSEEK_API_KEY")
+
+    # 1 hygiene issue (#10), 1 second hygiene issue (#11), 1 valid Mode 2B demand issue (#12),
+    # plus 3 invalid Mode 2B attack issues (#13 self-labeled, #14 owner unlabeled + bot relabel,
+    # #15 missing agent-demand-proposal).
+    issues = [
+        _make_issue(10, labels=["agent-ok"], title="Hygiene #10"),
+        _make_issue(11, labels=["agent-ok"], title="Hygiene #11"),
+        _make_issue(
+            12,
+            author_id=bot_id,
+            labels=["agent-demand-proposal", "lane:demand", "agent-ok"],
+            title="Demand #12",
+        ),
+        _make_issue(
+            13,
+            author_id=bot_id,
+            labels=["agent-demand-proposal", "lane:demand", "agent-ok"],
+            title="Self-labeled #13",
+        ),
+        _make_issue(
+            14,
+            author_id=bot_id,
+            labels=["agent-demand-proposal", "lane:demand", "agent-ok"],
+            title="Unlabel+relabel #14",
+        ),
+        _make_issue(
+            15,
+            author_id=bot_id,
+            labels=["lane:demand", "agent-ok"],
+            title="Missing proposal #15",
+        ),
+        _make_issue(
+            16,
+            author_id=999111,
+            labels=["agent-demand-proposal", "lane:demand", "agent-ok"],
+            title="Untrusted bot #16",
+        ),
+    ]
+    events_by_issue = {
+        12: [{"event": "labeled", "label": {"name": "agent-ok"}, "actor": {"id": OWNER_ID}}],
+        13: [{"event": "labeled", "label": {"name": "agent-ok"}, "actor": {"id": bot_id}}],
+        14: [
+            {"event": "labeled", "label": {"name": "agent-ok"}, "actor": {"id": OWNER_ID}},
+            {"event": "unlabeled", "label": {"name": "agent-ok"}, "actor": {"id": OWNER_ID}},
+            {"event": "labeled", "label": {"name": "agent-ok"}, "actor": {"id": bot_id}},
+        ],
+        15: [{"event": "labeled", "label": {"name": "agent-ok"}, "actor": {"id": OWNER_ID}}],
+        16: [{"event": "labeled", "label": {"name": "agent-ok"}, "actor": {"id": OWNER_ID}}],
+    }
+    gh = FakeGitHub(issues=issues, events_by_issue=events_by_issue)
+    cfg = worker.WorkerConfig(
+        repo_dir=repo,
+        state_dir=state_dir,
+        repo_slug=REPO_SLUG,
+        daily_cap=2,
+        lane_cap=1,
+        trusted_proposal_bot_id=bot_id,
+        runner_cmd=f"{sys.executable} {runner_script}",
+        auditor_cmd=f"{sys.executable} {auditor_script}",
+        check_cmd="",
+        guard_script=REPO_ROOT / "scripts" / "check_bot_pr_guard.py",
+        python_bin=sys.executable,
+    )
+
+    day1 = datetime(2026, 12, 20, 3, 30, tzinfo=UTC)
+    r1 = worker.run_once(cfg, gh, now_utc=day1)
+    assert r1["status"] == "PR_OPENED"
+    assert r1["issue_number"] == 10
+    assert r1["lane"] == "hygiene"
+    assert gh.created_prs[0]["draft"] is True
+
+    # Auditor ran secret-stripped (even DEEPSEEK_API_KEY stripped) and posted Draft PR comment.
+    probe = json.loads(auditor_env_probe.read_text(encoding="utf-8"))
+    assert probe == {
+        "has_github_token": False,
+        "has_gh_token": False,
+        "has_human_token": False,
+        "has_api_key": False,
+        "has_diff_file": True,
+        "has_guard_file": True,
+        "prompt_has_diff": True,
+    }
+    assert len(gh.posted_comments) == 1
+    assert gh.posted_comments[0][0] == 500
+    assert "Pre-PR Blind 4D Audit Scorecard" in gh.posted_comments[0][1]
+    assert "Correctness: PASS" in gh.posted_comments[0][1]
+
+    # Mark PR #500 open so #10 is skipped via open_pr_exists; #11 MUST be skipped via
+    # lane_cap_reached, while #12 (lane:demand) IS dispatched!
+    gh.pulls.append(gh.created_prs[0])
+    r2 = worker.run_once(cfg, gh, now_utc=datetime(2026, 12, 20, 4, 30, tzinfo=UTC))
+    assert r2["status"] == "PR_OPENED"
+    assert r2["issue_number"] == 12
+    assert r2["lane"] == "demand"
+
+    st = worker.load_state(state_dir, "2026-12-20")
+    assert st["daily_dispatches"] == 2
+    assert st["lane_dispatches"] == {"hygiene": 1, "demand": 1}
+
+    # Check attack reasons directly on #11, #13, #14, #15, #16.
+    _, skipped = worker.filter_eligible_issues(issues, gh.pulls, st, cfg, gh)
+    reasons = {item["issue_number"]: item["reason"] for item in skipped}
+    assert reasons[11] == "lane_cap_reached"
+    assert reasons[13] == "label_actor_not_owner"
+    assert reasons[14] == "label_actor_not_owner"
+    assert reasons[15] == "missing_proposal_label"
+    assert reasons[16] == "author_not_owner"
+
+    # 3rd run same day hits total daily_cap=2.
+    r3 = worker.run_once(cfg, gh, now_utc=datetime(2026, 12, 20, 5, 0, tzinfo=UTC))
+    assert r3["status"] == "DAILY_CAP_REACHED"
+
+    # Next UTC day resets BOTH daily_dispatches and lane_dispatches.
+    st_next = worker.load_state(state_dir, "2026-12-21")
+    assert st_next["daily_dispatches"] == 0
+    assert st_next["lane_dispatches"] == {"hygiene": 0, "demand": 0}
+
+    # Revoking agent-ok via Owner unlabel stops _verify_linked_issue_for_fix immediately.
+    gh.events_by_issue[12].append(
+        {"event": "unlabeled", "label": {"name": "agent-ok"}, "actor": {"id": OWNER_ID}}
+    )
+    assert worker._verify_linked_issue_for_fix(cfg, gh, 12) is None
+
+    # Failing auditor hook posts advisory note rather than blocking Draft PR creation.
+    bad_auditor = tmp_path / "fail_auditor.py"
+    bad_auditor.write_text("import sys; sys.exit(2)\n", encoding="utf-8")
+    cfg_fail_audit = worker.WorkerConfig(
+        repo_dir=repo,
+        state_dir=state_dir,
+        repo_slug=REPO_SLUG,
+        auditor_cmd=f"{sys.executable} {bad_auditor}",
+    )
+    advisory = worker._run_blind_auditor(
+        cfg=cfg_fail_audit,
+        worktree_dir=repo,
+        base_remote="origin/main",
+        branch="agent/issue-12",
+        issue=issues[2],
+        guard_report={"status": "PASS"},
+        logs_dir=tmp_path,
+        log_path=tmp_path / "audit.log",
+    )
+    assert advisory is not None
+    assert "exited with code `2`" in advisory

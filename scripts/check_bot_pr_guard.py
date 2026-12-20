@@ -48,6 +48,9 @@ from typing import Any
 REQUIRED_OWNER_ID = 122831462
 EXEMPT_HUMAN_OWNER_IDS: tuple[int, ...] = (REQUIRED_OWNER_ID,)
 REQUIRED_ISSUE_LABEL = "agent-ok"
+PROPOSAL_LABEL = "agent-demand-proposal"
+DEFAULT_API_BASE = "https://api.github.com"
+DEFAULT_MAX_EVENT_PAGES = 10
 MAX_NET_ADDED_PROD_LINES = 200
 MAX_NET_ADDED_TEST_LINES = 400
 MAX_NET_ADDED_LINES = MAX_NET_ADDED_PROD_LINES
@@ -100,6 +103,7 @@ ISSUE_LINK_URL_RE = re.compile(
 )
 AGENT_BRANCH_ISSUE_RE = re.compile(r"^agent/issue-(\d+)(?:[-/].*)?$", re.IGNORECASE)
 REPO_SLUG_RE = re.compile(r"^[A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+$")
+NEXT_LINK_RE = re.compile(r'<([^>]+)>\s*;\s*rel="next"')
 
 
 class GuardError(RuntimeError):
@@ -216,7 +220,10 @@ def is_exempt_human_pr(
         pass
 
     if not _is_valid_numeric_id(author_id):
-        return False, f"missing or invalid PR author numeric ID {author_id!r} (fail-closed)"
+        return (
+            False,
+            f"missing or invalid PR author numeric ID {author_id!r} (fail-closed)",
+        )
     elif author_id not in allowed_ids:
         return False, f"PR author ID {author_id} is not in explicit human allowlist"
     elif author_type.strip().lower() != "user":
@@ -227,7 +234,10 @@ def is_exempt_human_pr(
         pass
 
     if not _is_valid_numeric_id(sender_id):
-        return False, f"missing or invalid event sender numeric ID {sender_id!r} (fail-closed)"
+        return (
+            False,
+            f"missing or invalid event sender numeric ID {sender_id!r} (fail-closed)",
+        )
     elif sender_id not in allowed_ids:
         return False, f"event sender ID {sender_id} is not in explicit human allowlist"
     elif sender_type.strip().lower() != "user":
@@ -801,6 +811,156 @@ def _load_issue_fixture(path: Path) -> Callable[[int], dict[str, Any]]:
     return _lookup
 
 
+def _parse_optional_bot_id(raw: str | int | None) -> int | None:
+    if raw is None:
+        return None
+    elif isinstance(raw, bool):
+        raise GuardError(f"invalid trusted proposal bot ID: {raw!r}")
+    elif isinstance(raw, int):
+        if raw > 0:
+            return raw
+        else:
+            raise GuardError(f"trusted proposal bot ID must be positive, got {raw!r}")
+    else:
+        text = raw.strip()
+        if not text:
+            return None
+        elif not text.isdigit() or int(text) <= 0:
+            raise GuardError(f"invalid TB_TRUSTED_PROPOSAL_BOT_ID: {raw!r}")
+        else:
+            return int(text)
+
+
+def is_label_currently_applied_by_owner(
+    events: Sequence[dict[str, Any]], *, required_label: str, owner_id: int
+) -> tuple[bool, str]:
+    """Verify the MOST recent labeled/unlabeled event for `required_label` is labeled by owner."""
+    latest_event_type: str | None = None
+    latest_actor_id: Any = None
+    for event in events:
+        if not isinstance(event, dict):
+            continue
+        else:
+            pass
+        ev_type = event.get("event")
+        if ev_type not in {"labeled", "unlabeled"}:
+            continue
+        else:
+            pass
+        lbl = event.get("label")
+        lbl_name = lbl.get("name") if isinstance(lbl, dict) else None
+        if lbl_name != required_label:
+            continue
+        else:
+            pass
+        latest_event_type = str(ev_type)
+        actor = event.get("actor")
+        latest_actor_id = actor.get("id") if isinstance(actor, dict) else None
+
+    if latest_event_type is None:
+        return False, f"no labeled/unlabeled event found for {required_label!r}"
+    elif latest_event_type != "labeled":
+        return (
+            False,
+            f"most recent {required_label!r} event is {latest_event_type!r}, not 'labeled'",
+        )
+    elif isinstance(latest_actor_id, bool) or latest_actor_id != owner_id:
+        return (
+            False,
+            (
+                f"most recent {required_label!r} label actor ID {latest_actor_id!r} "
+                f"!= required owner ID {owner_id}"
+            ),
+        )
+    else:
+        return True, "ok"
+
+
+def fetch_github_issue_events(
+    repo_slug: str,
+    issue_number: int,
+    *,
+    token: str | None = None,
+    api_base: str = DEFAULT_API_BASE,
+    timeout: float = 15.0,
+    opener: Any = None,
+    max_pages: int = DEFAULT_MAX_EVENT_PAGES,
+) -> list[dict[str, Any]]:
+    """Fetch paginated GitHub Issue events via REST API with same-origin redirect guard."""
+    slug = repo_slug.strip()
+    if not REPO_SLUG_RE.match(slug):
+        raise GuardError(f"invalid GitHub repository slug: {repo_slug!r}")
+    else:
+        pass
+    base = api_base.rstrip("/")
+    next_target: str | None = f"{base}/repos/{slug}/issues/{issue_number}/events?per_page=100"
+    headers = {
+        "Accept": "application/vnd.github+json",
+        "X-GitHub-Api-Version": "2022-11-28",
+        "User-Agent": "tradingboard-bot-pr-guard",
+    }
+    if token and token.strip():
+        headers["Authorization"] = f"Bearer {token.strip()}"
+    else:
+        pass
+    url_open = opener if opener is not None else urllib.request.urlopen
+    events: list[dict[str, Any]] = []
+    pages = 0
+    while next_target is not None and pages < max_pages:
+        if not next_target.startswith(f"{base}/"):
+            raise GuardError(f"refusing off-origin GitHub events redirect URL: {next_target!r}")
+        else:
+            pass
+        req = urllib.request.Request(next_target, headers=headers, method="GET")
+        try:
+            with url_open(req, timeout=timeout) as resp:
+                raw = resp.read().decode("utf-8")
+                resp_headers = (
+                    {str(k).lower(): str(v) for k, v in resp.headers.items()}
+                    if getattr(resp, "headers", None) is not None
+                    else {}
+                )
+        except urllib.error.HTTPError as exc:
+            raise GuardError(
+                f"GitHub API returned HTTP {exc.code} for issue #{issue_number} events"
+            ) from exc
+        except (
+            urllib.error.URLError,
+            TimeoutError,
+            OSError,
+            UnicodeDecodeError,
+        ) as exc:
+            raise GuardError(f"failed to fetch GitHub issue #{issue_number} events: {exc}") from exc
+        try:
+            payload = json.loads(raw)
+        except json.JSONDecodeError as exc:
+            raise GuardError(
+                f"invalid JSON from GitHub API for issue #{issue_number} events: {exc}"
+            ) from exc
+        if not isinstance(payload, list):
+            raise GuardError(f"unexpected non-list JSON for issue #{issue_number} events")
+        else:
+            events.extend(item for item in payload if isinstance(item, dict))
+        link_match = NEXT_LINK_RE.search(resp_headers.get("link", ""))
+        next_target = link_match.group(1) if link_match is not None else None
+        pages += 1
+    return events
+
+
+def _load_issue_events_fixture(path: Path) -> Callable[[int], list[dict[str, Any]]]:
+    issue_lookup = _load_issue_fixture(path)
+
+    def _lookup_events(issue_number: int) -> list[dict[str, Any]]:
+        payload = issue_lookup(issue_number)
+        events = payload.get("events")
+        if not isinstance(events, list):
+            raise GuardError(f"issue #{issue_number} missing 'events' list in fixture {path}")
+        else:
+            return [item for item in events if isinstance(item, dict)]
+
+    return _lookup_events
+
+
 def validate_linked_issues(
     pr_body: str,
     head_ref: str,
@@ -809,9 +969,12 @@ def validate_linked_issues(
     owner_id: int,
     required_label: str,
     issue_fetcher: Callable[[int], dict[str, Any]],
+    trusted_proposal_bot_id: int | None = None,
+    issue_events_fetcher: Callable[[int], list[dict[str, Any]]] | None = None,
 ) -> tuple[list[int], list[str]]:
-    """Validate that every linked issue exists, is an Issue (not PR), owned by owner_id, labeled."""
+    """Validate linked issue provenance under Owner-only or Mode 2B dual-label + actor rules."""
     issue_numbers, violations = extract_linked_issues(pr_body, head_ref, repo_slug=repo_slug)
+    bot_id = _parse_optional_bot_id(trusted_proposal_bot_id)
     for num in issue_numbers:
         try:
             payload = issue_fetcher(num)
@@ -825,13 +988,6 @@ def validate_linked_issues(
             pass
         user = payload.get("user")
         author_id = user.get("id") if isinstance(user, dict) else None
-        if isinstance(author_id, bool) or author_id != owner_id:
-            violations.append(
-                f"linked issue #{num} author numeric ID {author_id!r} != required owner ID "
-                f"{owner_id}"
-            )
-        else:
-            pass
         labels_raw = payload.get("labels")
         label_names: set[str] = set()
         if isinstance(labels_raw, list):
@@ -842,13 +998,66 @@ def validate_linked_issues(
                     pass
         else:
             pass
-        if required_label not in label_names:
-            violations.append(
-                f"linked issue #{num} missing required label {required_label!r} "
-                f"(found: {sorted(label_names)})"
-            )
+
+        is_owner = not isinstance(author_id, bool) and author_id == owner_id
+        is_trusted_bot = (
+            bot_id is not None and not isinstance(author_id, bool) and author_id == bot_id
+        )
+        if is_owner:
+            if required_label not in label_names:
+                violations.append(
+                    f"linked issue #{num} missing required label {required_label!r} "
+                    f"(found: {sorted(label_names)})"
+                )
+            else:
+                pass
+        elif is_trusted_bot:
+            if PROPOSAL_LABEL not in label_names:
+                violations.append(
+                    f"linked Mode 2B issue #{num} missing required proposal label "
+                    f"{PROPOSAL_LABEL!r} (found: {sorted(label_names)})"
+                )
+            else:
+                pass
+            if required_label not in label_names:
+                violations.append(
+                    f"linked issue #{num} missing required label {required_label!r} "
+                    f"(found: {sorted(label_names)})"
+                )
+            else:
+                pass
+            if issue_events_fetcher is None:
+                violations.append(
+                    f"linked Mode 2B issue #{num} missing issue_events_fetcher to verify "
+                    f"{required_label!r} actor (fail-closed)"
+                )
+            else:
+                try:
+                    events = issue_events_fetcher(num)
+                except GuardError as exc:
+                    violations.append(
+                        f"linked Mode 2B issue #{num} events verification failed: {exc}"
+                    )
+                else:
+                    actor_ok, actor_reason = is_label_currently_applied_by_owner(
+                        events, required_label=required_label, owner_id=owner_id
+                    )
+                    if not actor_ok:
+                        violations.append(f"linked Mode 2B issue #{num} rejected: {actor_reason}")
+                    else:
+                        pass
         else:
-            pass
+            violations.append(
+                f"linked issue #{num} author numeric ID {author_id!r} != required owner ID "
+                f"{owner_id}"
+            )
+            if required_label not in label_names:
+                violations.append(
+                    f"linked issue #{num} missing required label {required_label!r} "
+                    f"(found: {sorted(label_names)})"
+                )
+            else:
+                pass
     return issue_numbers, violations
 
 
@@ -877,6 +1086,8 @@ def evaluate_pr_guard(
     force: bool = False,
     tier_map_path: Path | None = None,
     issue_fetcher: Callable[[int], dict[str, Any]] | None = None,
+    trusted_proposal_bot_id: int | None = None,
+    issue_events_fetcher: Callable[[int], list[dict[str, Any]]] | None = None,
 ) -> dict[str, Any]:
     """Evaluate all bot/agent PR guardrails (fail-closed) and return a structured verdict report."""
     effective_exempt_ids: Sequence[int] | set[int] = (
@@ -978,8 +1189,19 @@ def evaluate_pr_guard(
             return fetch_github_issue(repo_slug, num, token=token)
 
         active_fetcher = _default_fetcher
+        if issue_events_fetcher is None:
+
+            def _default_events_fetcher(num: int) -> list[dict[str, Any]]:
+                return fetch_github_issue_events(repo_slug, num, token=token)
+
+            active_events_fetcher: Callable[[int], list[dict[str, Any]]] | None = (
+                _default_events_fetcher
+            )
+        else:
+            active_events_fetcher = issue_events_fetcher
     else:
         active_fetcher = issue_fetcher
+        active_events_fetcher = issue_events_fetcher
 
     linked_issues, issue_violations = validate_linked_issues(
         pr_body,
@@ -988,6 +1210,8 @@ def evaluate_pr_guard(
         owner_id=owner_id,
         required_label=required_label,
         issue_fetcher=active_fetcher,
+        trusted_proposal_bot_id=trusted_proposal_bot_id,
+        issue_events_fetcher=active_events_fetcher,
     )
     violations.extend(issue_violations)
 
@@ -1075,6 +1299,11 @@ def build_parser() -> argparse.ArgumentParser:
     parser.add_argument("--tier-map", type=Path, default=None, help="Override tier-map.yaml path")
     parser.add_argument("--owner-id", type=int, default=REQUIRED_OWNER_ID)
     parser.add_argument(
+        "--trusted-proposal-bot-id",
+        default=os.environ.get("TB_TRUSTED_PROPOSAL_BOT_ID", ""),
+        help="Optional numeric bot ID allowed under Mode 2B (default: disabled / Owner-only)",
+    )
+    parser.add_argument(
         "--exempt-human-id",
         dest="exempt_human_ids",
         action="append",
@@ -1139,7 +1368,11 @@ def main(argv: list[str] | None = None) -> int:
         else:
             pass
 
+        trusted_bot_id = _parse_optional_bot_id(args.trusted_proposal_bot_id)
         fetcher = _load_issue_fixture(args.issue_json) if args.issue_json is not None else None
+        events_fetcher = (
+            _load_issue_events_fixture(args.issue_json) if args.issue_json is not None else None
+        )
         report = evaluate_pr_guard(
             args.repo.resolve(),
             base_ref=base_ref,
@@ -1164,6 +1397,8 @@ def main(argv: list[str] | None = None) -> int:
             force=args.force,
             tier_map_path=args.tier_map,
             issue_fetcher=fetcher,
+            trusted_proposal_bot_id=trusted_bot_id,
+            issue_events_fetcher=events_fetcher,
         )
     except GuardError as exc:
         print(f"bot-path-guard: ERROR: {exc}", file=sys.stderr)

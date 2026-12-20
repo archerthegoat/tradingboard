@@ -143,6 +143,28 @@ warm_cache() {
   fi
 }
 
+export_telemetry() {
+  if [ -n "${TB_TELEMETRY_EXPORT_PATH:-}" ]; then
+    if command -v "$PYTHON_BIN" >/dev/null 2>&1; then
+      local tel_args=(
+        "$REPO_ROOT/scripts/export_sanitized_telemetry.py"
+        --db "${TB_DB_PATH:-$REPO_ROOT/data/tradingboard.sqlite}"
+        --out "$TB_TELEMETRY_EXPORT_PATH"
+      )
+      if [ -n "${TB_LATENCY_LOG_PATH:-}" ]; then
+        tel_args+=(--latency-log "$TB_LATENCY_LOG_PATH")
+      fi
+      local tel_rc=0
+      "$PYTHON_BIN" "${tel_args[@]}" || tel_rc=$?
+      if [ "$tel_rc" -ne 0 ]; then
+        echo "WARN: sanitized telemetry export exited with $tel_rc (non-fatal)"
+      fi
+    else
+      echo "WARN: $PYTHON_BIN is unavailable; skipping sanitized telemetry export"
+    fi
+  fi
+}
+
 run_all() {
   local rc=0
   local step_rc=0
@@ -239,6 +261,8 @@ run_all() {
       echo "WARN: TB_GCS_BACKUP_BUCKET is set but $GCLOUD_BIN is unavailable; skipping upload"
     fi
   fi
+
+  export_telemetry
 
   echo "=== refresh-job end mode=$REFRESH_MODE $(date -u +%Y-%m-%dT%H:%M:%SZ) rc=$rc ==="
   return "$rc"
