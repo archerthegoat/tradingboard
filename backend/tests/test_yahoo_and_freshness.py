@@ -5,7 +5,7 @@ from __future__ import annotations
 
 import os
 import subprocess
-from datetime import UTC, datetime
+from datetime import UTC, datetime, timedelta
 from pathlib import Path
 
 import httpx
@@ -168,21 +168,23 @@ def test_yahoo_rate_limiter_pacing_and_429_circuit_breaker():
     assert limiter.acquire() == pytest.approx(1.30)
     assert waits == [pytest.approx(0.65), pytest.approx(1.30)]
 
-    # 429/999 backoff (5, 15, 30) and circuit breaker tripping on 5th consecutive 429.
+    # 429/999 backoff (5, 15, 30), query1/query2 failover, and breaker counting once per symbol.
     calls = 0
+    seen_hosts: list[str] = []
     backoff_sleeps: list[float] = []
 
     def handler_429(request: httpx.Request) -> httpx.Response:
         nonlocal calls
         calls += 1
+        seen_hosts.append(request.url.host)
         return httpx.Response(429 if calls % 2 else 999, request=request)
 
     http = httpx.Client(base_url="https://yahoo.test", transport=httpx.MockTransport(handler_429))
     breaker = yahoo.YahooCircuitBreaker(max_consecutive=5)
 
-    # First symbol burns 4 attempts (3 backoffs: 5, 15, 30), raising after retry exhaustion.
+    # First symbol burns 4 attempts (3 backoffs: 5, 15, 30), incrementing breaker ONLY ONCE.
     with pytest.raises(yahoo.YahooRateLimitError):
-        yahoo.fetch_daily_with_splits(
+        yahoo.fetch_daily_with_events(
             http,
             "AAPL",
             "2026-11-01",
@@ -190,28 +192,52 @@ def test_yahoo_rate_limiter_pacing_and_429_circuit_breaker():
             limiter=_fast_limiter(),
             breaker=breaker,
             sleeper=backoff_sleeps.append,
+            jitter_fn=lambda lo, hi: 1.0,
         )
     assert calls == 4
+    assert seen_hosts == [
+        "yahoo.test",
+        "query2.finance.yahoo.com",
+        "query1.finance.yahoo.com",
+        "query2.finance.yahoo.com",
+    ]
     assert backoff_sleeps == [5.0, 15.0, 30.0]
+    assert breaker.consecutive_rate_limits == 1
+    assert breaker.is_open is False
+
+    # Symbols 2..4 increment breaker to 4 (still closed).
+    for sym in ("MSFT", "AMZN", "META"):
+        with pytest.raises(yahoo.YahooRateLimitError):
+            yahoo.fetch_daily_with_events(
+                http,
+                sym,
+                "2026-11-01",
+                "2026-11-05",
+                limiter=_fast_limiter(),
+                breaker=breaker,
+                sleeper=backoff_sleeps.append,
+                jitter_fn=lambda lo, hi: 1.0,
+            )
     assert breaker.consecutive_rate_limits == 4
     assert breaker.is_open is False
 
-    # Second symbol hits the 5th consecutive 429 -> breaker trips immediately (0 extra sleeps).
+    # 5th consecutive exhausted symbol trips the breaker.
     with pytest.raises(yahoo.YahooRateLimitError):
-        yahoo.fetch_daily_with_splits(
+        yahoo.fetch_daily_with_events(
             http,
-            "MSFT",
+            "GOOGL",
             "2026-11-01",
             "2026-11-05",
             limiter=_fast_limiter(),
             breaker=breaker,
             sleeper=backoff_sleeps.append,
+            jitter_fn=lambda lo, hi: 1.0,
         )
-    assert calls == 5
+    assert calls == 20
+    assert breaker.consecutive_rate_limits == 5
     assert breaker.is_open is True
-    assert backoff_sleeps == [5.0, 15.0, 30.0]
 
-    # Third symbol is short-circuited before any HTTP request hits the transport.
+    # 6th symbol is short-circuited before any HTTP request hits the transport.
     with pytest.raises(yahoo.YahooRateLimitError):
         yahoo.fetch_daily_with_splits(
             http,
@@ -222,7 +248,91 @@ def test_yahoo_rate_limiter_pacing_and_429_circuit_breaker():
             breaker=breaker,
             sleeper=backoff_sleeps.append,
         )
-    assert calls == 5
+    assert calls == 20
+
+
+def test_yahoo_retry_after_parsing_jitter_and_endpoint_failover():
+    from email.utils import format_datetime
+
+    # Numeric Retry-After clamped to [1.0, 60.0] with ±25% jitter.
+    r_num = httpx.Response(429, headers={"Retry-After": "10"})
+    assert yahoo._compute_retry_delay(r_num, 5.0, lambda lo, hi: 1.0) == pytest.approx(10.0)
+    assert yahoo._compute_retry_delay(r_num, 5.0, lambda lo, hi: lo) == pytest.approx(7.5)
+    assert yahoo._compute_retry_delay(r_num, 5.0, lambda lo, hi: hi) == pytest.approx(12.5)
+    assert yahoo._compute_retry_delay(
+        httpx.Response(429, headers={"Retry-After": "0"}), 5.0, lambda lo, hi: 1.0
+    ) == pytest.approx(1.0)
+    assert yahoo._compute_retry_delay(
+        httpx.Response(429, headers={"Retry-After": "300"}), 5.0, lambda lo, hi: 1.0
+    ) == pytest.approx(60.0)
+
+    # HTTP-date Retry-After parses cleanly and clamps within [1.0, 60.0].
+    future_hdr = format_datetime(datetime.now(UTC) + timedelta(seconds=120), usegmt=True)
+    assert yahoo._compute_retry_delay(
+        httpx.Response(429, headers={"Retry-After": future_hdr}), 5.0, lambda lo, hi: 1.0
+    ) == pytest.approx(60.0)
+
+    # Missing/garbage Retry-After falls back to base_sec.
+    assert yahoo._compute_retry_delay(
+        httpx.Response(429, headers={"Retry-After": "not-a-delay"}), 5.0, lambda lo, hi: 1.0
+    ) == pytest.approx(5.0)
+
+    # fetch_instrument_meta & fetch_earnings_trend failover to query2 and count once per symbol.
+    meta_hosts: list[str] = []
+
+    def meta_handler(req: httpx.Request) -> httpx.Response:
+        meta_hosts.append(req.url.host)
+        if req.url.host == "query2.finance.yahoo.com":
+            return httpx.Response(
+                200,
+                json={
+                    "chart": {"result": [{"meta": {"instrumentType": "EQUITY", "shortName": "X"}}]}
+                },
+            )
+        return httpx.Response(429, headers={"Retry-After": "2"}, request=req)
+
+    meta_sleeps: list[float] = []
+    meta_http = httpx.Client(base_url=yahoo.BASE_URL, transport=httpx.MockTransport(meta_handler))
+    meta_breaker = yahoo.YahooCircuitBreaker(max_consecutive=2)
+    meta = yahoo.fetch_instrument_meta(
+        meta_http,
+        "AAPL",
+        limiter=_fast_limiter(),
+        breaker=meta_breaker,
+        sleeper=meta_sleeps.append,
+        backoff_seconds=(1.0, 2.0),
+        jitter_fn=lambda lo, hi: 1.0,
+    )
+    assert meta is not None and meta.instrument_type == "EQUITY"
+    assert meta_hosts == ["query1.finance.yahoo.com", "query2.finance.yahoo.com"]
+    assert meta_sleeps == [2.0]
+    assert meta_breaker.consecutive_rate_limits == 0
+
+    trend_hosts: list[str] = []
+
+    def trend_handler(req: httpx.Request) -> httpx.Response:
+        trend_hosts.append(req.url.host)
+        return httpx.Response(429, request=req)
+
+    trend_http = httpx.Client(base_url=yahoo.BASE_URL, transport=httpx.MockTransport(trend_handler))
+    with pytest.raises(yahoo.YahooRateLimitError):
+        yahoo.fetch_earnings_trend(
+            trend_http,
+            "AAPL",
+            NOW.date(),
+            limiter=_fast_limiter(),
+            breaker=meta_breaker,
+            sleeper=lambda _: None,
+            backoff_seconds=(0.0, 0.0),
+            jitter_fn=lambda lo, hi: 1.0,
+            crumb="test",
+        )
+    assert trend_hosts == [
+        "query1.finance.yahoo.com",
+        "query2.finance.yahoo.com",
+        "query1.finance.yahoo.com",
+    ]
+    assert meta_breaker.consecutive_rate_limits == 1
 
 
 def test_yahoo_split_self_healing_rewrites_atomically_and_heals_quarantine(conn):

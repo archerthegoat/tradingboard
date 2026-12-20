@@ -910,11 +910,14 @@ def refresh_holdings_free(
 
     results: list[SymbolResult] = []
     fetched_at = now.isoformat(timespec="seconds")
-    today_iso = now.astimezone(NEW_YORK).date().isoformat()
+    today_date = now.astimezone(NEW_YORK).date()
+    today_iso = today_date.isoformat()
+    max_as_of = (today_date + timedelta(days=7)).isoformat()
     owned_edgar: httpx.Client | None = None
     active_edgar: httpx.Client | None = edgar_http
-    mf_map_loaded = False
+    nport_lookups_loaded = False
     mf_map: dict[str, tuple[str, str | None]] = {}
+    ticker_resolver: holdings_free.NportTickerResolver | None = None
     submissions_cache: dict[str, dict[str, object]] = {}
 
     try:
@@ -955,14 +958,32 @@ def refresh_holdings_free(
                         active_edgar = owned_edgar
                 else:
                     pass
-                if not mf_map_loaded:
-                    mf_map_loaded = True
+                if not nport_lookups_loaded:
+                    nport_lookups_loaded = True
                     try:
                         mf_map = holdings_free.fetch_company_tickers_mf(
                             active_edgar, limiter=edgar_limiter
                         )
                     except (httpx.HTTPError, ValueError):
                         mf_map = {}
+                    try:
+                        company_tickers = edgar.fetch_company_tickers(
+                            active_edgar, limiter=edgar_limiter
+                        )
+                    except (httpx.HTTPError, ValueError):
+                        company_tickers = {}
+                    try:
+                        inst_rows = conn.execute(
+                            "SELECT symbol, name FROM instruments "
+                            "WHERE kind = 'stock' AND name IS NOT NULL AND TRIM(name) != ''"
+                        ).fetchall()
+                        local_instruments = {str(r[0]): str(r[1]) for r in inst_rows}
+                    except sqlite3.OperationalError:
+                        local_instruments = {}
+                    ticker_resolver = holdings_free.NportTickerResolver.build(
+                        company_tickers=company_tickers,
+                        local_instruments=local_instruments,
+                    )
                 else:
                     pass
             else:
@@ -973,11 +994,13 @@ def refresh_holdings_free(
                     http,
                     etf,
                     fallback_as_of=today_iso,
+                    today=today_date,
                     top_n=None,
                     edgar_http=active_edgar,
                     edgar_limiter=edgar_limiter,
                     mf_map=mf_map if src_kind == "sec_nport" else None,
                     submissions_cache=submissions_cache if src_kind == "sec_nport" else None,
+                    ticker_resolver=ticker_resolver if src_kind == "sec_nport" else None,
                 )
             except (httpx.HTTPError, ValueError, KeyError, OSError) as exc:
                 results.append(
@@ -1009,6 +1032,46 @@ def refresh_holdings_free(
                 continue
             else:
                 pass
+
+            new_total_weight = sum(h.weight for h in holdings)
+            new_count = len(holdings)
+            prev_rows = store.get_holdings(conn, etf)
+            prev_count = len(prev_rows)
+            prev_weight = sum(float(r["weight"]) for r in prev_rows)
+            reject_reason: str | None = None
+            if new_total_weight < 50.0:
+                reject_reason = (
+                    f"持仓总权重仅 {new_total_weight:.2f}% (<50%)，拒绝覆盖旧快照并保留既有持仓"
+                )
+            elif (
+                prev_count >= 10
+                and prev_weight >= 50.0
+                and new_count < max(5, int(prev_count * 0.5))
+            ):
+                reject_reason = (
+                    f"持仓数量骤降（{prev_count} -> {new_count}），拒绝覆盖旧快照并保留既有持仓"
+                )
+            elif holdings[0].as_of > max_as_of:
+                reject_reason = (
+                    f"持仓基准日异常（{holdings[0].as_of} > {max_as_of}），"
+                    "拒绝覆盖旧快照并保留既有持仓"
+                )
+            else:
+                pass
+            if reject_reason is not None:
+                results.append(
+                    SymbolResult(
+                        f"HOLDINGS_{etf}",
+                        "unchanged",
+                        0,
+                        reject_reason,
+                        non_blocking=(src_kind == "sec_nport"),
+                    )
+                )
+                continue
+            else:
+                pass
+
             store.replace_holdings(conn, etf, holdings, fetched_at)
             for h in holdings:
                 if longbridge.US_SYMBOL.match(h.asset):

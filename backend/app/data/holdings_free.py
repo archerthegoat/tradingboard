@@ -20,9 +20,9 @@ import re
 import xml.etree.ElementTree as ET
 import zipfile
 import zlib
-from collections.abc import Mapping
+from collections.abc import Iterator, Mapping
 from dataclasses import dataclass
-from datetime import datetime
+from datetime import date, datetime, timedelta
 from typing import Any
 
 import httpx
@@ -40,7 +40,9 @@ SSGA_URL_TEMPLATE = (
     "etfs/us/holdings-daily-us-en-{ticker}.xlsx"
 )
 SEC_MF_TICKERS_URL = "https://www.sec.gov/files/company_tickers_mf.json"
+SEC_EFTS_SEARCH_URL = "https://efts.sec.gov/LATEST/search-index"
 SEC_SUBMISSIONS_URL_TEMPLATE = "https://data.sec.gov/submissions/CIK{cik10}.json"
+SEC_SUBMISSIONS_FILE_URL_TEMPLATE = "https://data.sec.gov/submissions/{name}"
 SEC_ARCHIVES_URL_TEMPLATE = "https://www.sec.gov/Archives/edgar/data/{cik_int}/{accn_nodash}/{doc}"
 
 SSGA_ETFS: tuple[str, ...] = (
@@ -74,14 +76,31 @@ class SecNportSpec:
 
 
 SEC_NPORT_SPECS: dict[str, SecNportSpec] = {
-    "SMH": SecNportSpec("SMH", "VanEck", "0001137360", "semiconductor"),
-    "IGV": SecNportSpec("IGV", "iShares", "0001100663", "expanded tech-software"),
-    "ITA": SecNportSpec("ITA", "iShares", "0001100663", "aerospace & defense"),
-    "IWM": SecNportSpec("IWM", "iShares", "0001100663", "russell 2000"),
-    "MTUM": SecNportSpec("MTUM", "iShares", "0001100663", "msci usa momentum"),
-    "USMV": SecNportSpec("USMV", "iShares", "0001100663", "msci usa min vol"),
-    "QQQ": SecNportSpec("QQQ", "Invesco", "0001067839", "invesco qqq", single_series_trust=True),
-    "RSP": SecNportSpec("RSP", "Invesco", "0001209466", "s&p 500 equal weight"),
+    "SMH": SecNportSpec("SMH", "VanEck", "0001137360", "semiconductor", series_id="S000034411"),
+    "IGV": SecNportSpec(
+        "IGV", "iShares", "0001100663", "expanded tech-software", series_id="S000004355"
+    ),
+    "ITA": SecNportSpec(
+        "ITA", "iShares", "0001100663", "aerospace & defense", series_id="S000009423"
+    ),
+    "IWM": SecNportSpec("IWM", "iShares", "0001100663", "russell 2000", series_id="S000004344"),
+    "MTUM": SecNportSpec(
+        "MTUM", "iShares", "0001100663", "msci usa momentum", series_id="S000040316"
+    ),
+    "USMV": SecNportSpec(
+        "USMV", "iShares", "0001100663", "msci usa min vol", series_id="S000031838"
+    ),
+    "QQQ": SecNportSpec(
+        "QQQ",
+        "Invesco",
+        "0001067839",
+        "invesco qqq",
+        series_id="S000101292",
+        single_series_trust=True,
+    ),
+    "RSP": SecNportSpec(
+        "RSP", "Invesco", "0001209466", "s&p 500 equal weight", series_id="S000060812"
+    ),
 }
 SEC_NPORT_ETFS: tuple[str, ...] = tuple(SEC_NPORT_SPECS.keys())
 
@@ -181,6 +200,15 @@ _NPORT_CUSIP_TO_TICKER: dict[str, str] = {
     "871607107": "SNPS",
     "127387108": "CDNS",
     "573874104": "MRVL",
+    # Dual-class US share classes (disambiguate before issuer-name matching).
+    "02079K305": "GOOGL",
+    "02079K107": "GOOG",
+    "084670702": "BRK-B",
+    "084670108": "BRK-A",
+    "35137L105": "FOXA",
+    "35137L204": "FOX",
+    "65249B109": "NWSA",
+    "65249B208": "NWS",
 }
 _NPORT_ISIN_TO_TICKER: dict[str, str] = {
     "US8740391003": "TSM",
@@ -194,6 +222,8 @@ _NPORT_ISIN_TO_TICKER: dict[str, str] = {
     "US8610121027": "STM",
     "US9108734057": "UMC",
     "US00215W1009": "ASX",
+    "NL0013056914": "ESTC",
+    "CA8849038812": "TRI",
 }
 _NPORT_NAME_HINTS: tuple[tuple[str, str], ...] = (
     ("TAIWAN SEMICONDUCTOR", "TSM"),
@@ -202,6 +232,43 @@ _NPORT_NAME_HINTS: tuple[tuple[str, str], ...] = (
     ("ARM HOLDINGS", "ARM"),
     ("NXP SEMICONDUCTORS", "NXPI"),
     ("STMICROELECTRONICS", "STM"),
+)
+
+_APOSTROPHE_RE = re.compile(r"['’`]")
+_SEC_STATE_SLASH_RE = re.compile(r"\s*/\s*[A-Z]{2,6}/?\s*$")
+_NON_ALNUM_KEEP_DASH_RE = re.compile(r"[^A-Z0-9\s-]+")
+_SPACED_INITIALS_RE = re.compile(r"\b([A-Z])\s+(?=[A-Z]\b)")
+_COLLAPSE_SEP_RE = re.compile(r"[\s-]+")
+_DERIVATIVE_TICKER_SUFFIX_RE = re.compile(r"-(?:WT|WS|W|UN|U|RT|R|P[A-Z0-9]*)$")
+_PLAIN_US_COMMON_RE = re.compile(r"^[A-Z]{1,5}$")
+_CORP_SUFFIXES: frozenset[str] = frozenset(
+    {
+        "INCORPORATED",
+        "CORPORATION",
+        "COMPANY",
+        "LIMITED",
+        "HOLDINGS",
+        "HOLDING",
+        "CORP",
+        "INC",
+        "CO",
+        "LTD",
+        "LLC",
+        "PLC",
+        "LP",
+        "NV",
+        "SA",
+        "SE",
+        "AG",
+        "AB",
+        "SPA",
+        "BV",
+        "ASA",
+        "ADR",
+        "ADS",
+        "NEW",
+        "DEL",
+    }
 )
 
 
@@ -701,27 +768,245 @@ def _first_child_text(parent: ET.Element, tag_names: set[str]) -> str | None:
     return None
 
 
+def _is_sane_as_of(iso_date: str | None, today: date | None = None) -> bool:
+    """Reject missing, invalid, or future (> today + 7d) reporting dates."""
+    if not iso_date:
+        return False
+    else:
+        pass
+    cleaned = iso_date.strip()[:10]
+    try:
+        parsed = date.fromisoformat(cleaned)
+    except ValueError:
+        return False
+    ref = date.today() if today is None else today
+    return parsed.isoformat() <= (ref + timedelta(days=7)).isoformat()
+
+
+def normalize_issuer_name(raw: str) -> str:
+    """Normalize SEC / N-PORT issuer names deterministically for zero-paid-API matching."""
+    text = raw.strip().upper()
+    text = _APOSTROPHE_RE.sub("", text)
+    text = _SEC_STATE_SLASH_RE.sub("", text)
+    text = text.replace("&", " AND ")
+    text = _NON_ALNUM_KEEP_DASH_RE.sub(" ", text)
+    text = " ".join(text.split())
+    text = _SPACED_INITIALS_RE.sub(r"\1", text)
+    return text.strip()
+
+
+def _strip_corp_suffixes(normalized: str) -> str:
+    tokens = normalized.split()
+    if len(tokens) > 1 and tokens[0] == "THE":
+        tokens = tokens[1:]
+    else:
+        pass
+    while len(tokens) > 1 and tokens[-1] in _CORP_SUFFIXES:
+        tokens.pop()
+    return " ".join(tokens)
+
+
+def _collapse_name_key(normalized_or_stripped: str) -> str:
+    return _COLLAPSE_SEP_RE.sub("", normalized_or_stripped)
+
+
+def _ticker_preference_key(symbol: str, *, source_rank: int = 0) -> tuple[int, int, int, str]:
+    """Deterministic tie-break preferring plain US common tickers over `-WT`/`-U`/`-P`."""
+    norm = _normalize_holding_ticker(symbol)
+    if _DERIVATIVE_TICKER_SUFFIX_RE.search(norm) is not None:
+        tier = 3
+    elif _PLAIN_US_COMMON_RE.match(norm) is not None:
+        tier = 0
+    elif _US_SHARE_CLASS_RE.match(norm) is not None:
+        tier = 1
+    else:
+        tier = 2
+    return (tier, source_rank, len(norm), norm)
+
+
+def _store_best_candidate(
+    buckets: dict[str, tuple[tuple[int, int, int, str], str]],
+    key: str,
+    symbol: str,
+    *,
+    source_rank: int,
+) -> None:
+    if not key:
+        return
+    else:
+        pass
+    score = _ticker_preference_key(symbol, source_rank=source_rank)
+    prev = buckets.get(key)
+    if prev is None or score < prev[0]:
+        buckets[key] = (score, symbol)
+    else:
+        pass
+
+
+def _build_name_lookup(
+    name_map: Mapping[str, str],
+) -> tuple[dict[str, str], dict[str, str], dict[str, str]]:
+    exact_b: dict[str, tuple[tuple[int, int, int, str], str]] = {}
+    stripped_b: dict[str, tuple[tuple[int, int, int, str], str]] = {}
+    collapsed_b: dict[str, tuple[tuple[int, int, int, str], str]] = {}
+    for raw_name, raw_sym in name_map.items():
+        if not raw_name or not raw_sym:
+            continue
+        else:
+            pass
+        sym = _normalize_holding_ticker(raw_sym)
+        if not sym or sym in _SKIP_TICKERS or "CASH" in sym or " " in sym:
+            continue
+        else:
+            pass
+        norm = normalize_issuer_name(raw_name)
+        if not norm:
+            continue
+        else:
+            pass
+        stripped = _strip_corp_suffixes(norm)
+        collapsed = _collapse_name_key(stripped)
+        _store_best_candidate(exact_b, norm, sym, source_rank=0)
+        _store_best_candidate(stripped_b, stripped, sym, source_rank=0)
+        _store_best_candidate(collapsed_b, collapsed, sym, source_rank=0)
+    return (
+        {k: v[1] for k, v in exact_b.items()},
+        {k: v[1] for k, v in stripped_b.items()},
+        {k: v[1] for k, v in collapsed_b.items()},
+    )
+
+
+@dataclass(frozen=True, slots=True)
+class NportTickerResolver:
+    """Zero-paid-API ticker resolver backed by SEC `company_tickers` + local `instruments`."""
+
+    exact_map: dict[str, str]
+    stripped_map: dict[str, str]
+    collapsed_map: dict[str, str]
+    cusip_map: dict[str, str]
+    isin_map: dict[str, str]
+
+    @classmethod
+    def build(
+        cls,
+        company_tickers: Mapping[str, tuple[str, str]] | None = None,
+        local_instruments: Mapping[str, str | None] | None = None,
+        *,
+        cusip_map: Mapping[str, str] | None = None,
+        isin_map: Mapping[str, str] | None = None,
+    ) -> NportTickerResolver:
+        exact_b: dict[str, tuple[tuple[int, int, int, str], str]] = {}
+        stripped_b: dict[str, tuple[tuple[int, int, int, str], str]] = {}
+        collapsed_b: dict[str, tuple[tuple[int, int, int, str], str]] = {}
+
+        def _ingest(raw_sym: str, raw_name: str | None, source_rank: int) -> None:
+            if not raw_name:
+                return
+            else:
+                pass
+            sym = _normalize_holding_ticker(raw_sym)
+            if not sym or sym in _SKIP_TICKERS or "CASH" in sym or " " in sym:
+                return
+            else:
+                pass
+            norm = normalize_issuer_name(raw_name)
+            if not norm:
+                return
+            else:
+                pass
+            stripped = _strip_corp_suffixes(norm)
+            collapsed = _collapse_name_key(stripped)
+            _store_best_candidate(exact_b, norm, sym, source_rank=source_rank)
+            _store_best_candidate(stripped_b, stripped, sym, source_rank=source_rank)
+            _store_best_candidate(collapsed_b, collapsed, sym, source_rank=source_rank)
+
+        if local_instruments is not None:
+            for sym, name in local_instruments.items():
+                _ingest(sym, name, source_rank=0)
+        else:
+            pass
+        if company_tickers is not None:
+            for sym, entry in company_tickers.items():
+                _ingest(sym, entry[1], source_rank=1)
+        else:
+            pass
+
+        resolved_cusip = dict(_NPORT_CUSIP_TO_TICKER)
+        if cusip_map is not None:
+            for k, v in cusip_map.items():
+                resolved_cusip[k.strip().upper()] = _normalize_holding_ticker(v)
+        else:
+            pass
+        resolved_isin = dict(_NPORT_ISIN_TO_TICKER)
+        if isin_map is not None:
+            for k, v in isin_map.items():
+                resolved_isin[k.strip().upper()] = _normalize_holding_ticker(v)
+        else:
+            pass
+
+        return cls(
+            exact_map={k: v[1] for k, v in exact_b.items()},
+            stripped_map={k: v[1] for k, v in stripped_b.items()},
+            collapsed_map={k: v[1] for k, v in collapsed_b.items()},
+            cusip_map=resolved_cusip,
+            isin_map=resolved_isin,
+        )
+
+    def resolve_name(self, issuer_name: str | None) -> str | None:
+        if not issuer_name:
+            return None
+        else:
+            pass
+        norm = normalize_issuer_name(issuer_name)
+        if not norm:
+            return None
+        else:
+            pass
+        if norm in self.exact_map:
+            return self.exact_map[norm]
+        else:
+            pass
+        stripped = _strip_corp_suffixes(norm)
+        if stripped in self.stripped_map:
+            return self.stripped_map[stripped]
+        else:
+            pass
+        collapsed = _collapse_name_key(stripped)
+        if collapsed in self.collapsed_map:
+            return self.collapsed_map[collapsed]
+        else:
+            return None
+
+
 def extract_nport_metadata(raw_xml: bytes | str) -> tuple[str | None, str | None, str | None]:
     """Return `(series_id, series_name, rep_pd_date)` from a Form `N-PORT-P` XML document."""
     root = _parse_xml_root(raw_xml)
     series_id: str | None = None
     series_name: str | None = None
     rep_pd_date: str | None = None
+    rep_pd_end: str | None = None
     for el in root.iter():
         name = _strip_ns(el.tag)
         if name == "seriesId" and series_id is None and el.text and el.text.strip():
             series_id = el.text.strip().upper()
         elif name == "seriesName" and series_name is None and el.text and el.text.strip():
             series_name = el.text.strip()
-        elif name in {"repPdDate", "repPdEnd"} and rep_pd_date is None and el.text:
+        elif name == "repPdDate" and rep_pd_date is None and el.text:
             parsed = _extract_iso_date(el.text.strip())
             if parsed is not None:
                 rep_pd_date = parsed
             else:
                 pass
+        elif name == "repPdEnd" and rep_pd_end is None and el.text:
+            parsed = _extract_iso_date(el.text.strip())
+            if parsed is not None:
+                rep_pd_end = parsed
+            else:
+                pass
         else:
             pass
-    return series_id, series_name, rep_pd_date
+    resolved_date = rep_pd_date if rep_pd_date is not None else rep_pd_end
+    return series_id, series_name, resolved_date
 
 
 def _extract_nport_asset_cat(sec_el: ET.Element) -> str:
@@ -753,6 +1038,7 @@ def _resolve_nport_ticker(
     issuer_name: str | None,
     cusip_lookup: Mapping[str, str],
     isin_lookup: Mapping[str, str],
+    name_resolver: NportTickerResolver | None = None,
 ) -> str | None:
     # 1. Explicit `<ticker>` node (text or `value` attribute).
     for el in sec_el.iter():
@@ -804,7 +1090,17 @@ def _resolve_nport_ticker(
     else:
         pass
 
-    # 5. Prominent ADR/foreign issuer name fallback (e.g. TSM, ASML, SKHY).
+    # 5. Normalized issuer-name lookup (`company_tickers` + local `instruments`).
+    if name_resolver is not None:
+        resolved = name_resolver.resolve_name(issuer_name)
+        if resolved is not None:
+            return resolved
+        else:
+            pass
+    else:
+        pass
+
+    # 6. Prominent ADR/foreign issuer name fallback (e.g. TSM, ASML, SKHY).
     if issuer_name:
         upper_name = issuer_name.strip().upper()
         for prefix, ticker in _NPORT_NAME_HINTS:
@@ -821,22 +1117,52 @@ def parse_sec_nport_xml(
     raw_xml: bytes | str,
     *,
     fallback_as_of: str = "",
+    filing_date: str = "",
+    today: date | None = None,
     top_n: int | None = None,
+    name_map: Mapping[str, str] | NportTickerResolver | None = None,
     cusip_map: Mapping[str, str] | None = None,
     isin_map: Mapping[str, str] | None = None,
 ) -> list[Holding]:
     """Deterministically parse an official SEC Form `N-PORT-P` XML into full equity holdings."""
     root = _parse_xml_root(raw_xml)
     _, _, rep_pd_date = extract_nport_metadata(raw_xml)
-    resolved_as_of = rep_pd_date or fallback_as_of
+    if _is_sane_as_of(rep_pd_date, today):
+        resolved_as_of = rep_pd_date or ""
+    elif _is_sane_as_of(filing_date, today):
+        resolved_as_of = filing_date.strip()[:10]
+    elif _is_sane_as_of(fallback_as_of, today):
+        resolved_as_of = fallback_as_of.strip()[:10]
+    else:
+        resolved_as_of = ""
 
-    cusip_lookup = dict(_NPORT_CUSIP_TO_TICKER)
+    if isinstance(name_map, NportTickerResolver):
+        active_resolver: NportTickerResolver | None = name_map
+        base_cusip = name_map.cusip_map
+        base_isin = name_map.isin_map
+    elif name_map is not None:
+        exact_m, stripped_m, collapsed_m = _build_name_lookup(name_map)
+        active_resolver = NportTickerResolver(
+            exact_map=exact_m,
+            stripped_map=stripped_m,
+            collapsed_map=collapsed_m,
+            cusip_map=dict(_NPORT_CUSIP_TO_TICKER),
+            isin_map=dict(_NPORT_ISIN_TO_TICKER),
+        )
+        base_cusip = _NPORT_CUSIP_TO_TICKER
+        base_isin = _NPORT_ISIN_TO_TICKER
+    else:
+        active_resolver = None
+        base_cusip = _NPORT_CUSIP_TO_TICKER
+        base_isin = _NPORT_ISIN_TO_TICKER
+
+    cusip_lookup = dict(base_cusip)
     if cusip_map is not None:
         for k, v in cusip_map.items():
             cusip_lookup[k.strip().upper()] = _normalize_holding_ticker(v)
     else:
         pass
-    isin_lookup = dict(_NPORT_ISIN_TO_TICKER)
+    isin_lookup = dict(base_isin)
     if isin_map is not None:
         for k, v in isin_map.items():
             isin_lookup[k.strip().upper()] = _normalize_holding_ticker(v)
@@ -881,7 +1207,7 @@ def parse_sec_nport_xml(
         else:
             pass
 
-        ticker = _resolve_nport_ticker(el, issuer_name, cusip_lookup, isin_lookup)
+        ticker = _resolve_nport_ticker(el, issuer_name, cusip_lookup, isin_lookup, active_resolver)
         if not ticker or ticker in _SKIP_TICKERS or "CASH" in ticker or " " in ticker:
             continue
         else:
@@ -929,26 +1255,15 @@ def _strip_xsl_prefix(primary_doc: str) -> str:
         return cleaned
 
 
-def _iter_recent_nport_candidates(
-    submissions_payload: Mapping[str, Any],
+def _iter_block_nport_candidates(
+    block: Mapping[str, Any],
     *,
     max_candidates: int = 40,
 ) -> list[tuple[str, str, str]]:
-    """Return newest-first `(accn, primary_doc, filing_date)` tuples for Form `NPORT-P` filings."""
-    filings = submissions_payload.get("filings")
-    if not isinstance(filings, dict):
-        return []
-    else:
-        pass
-    recent = filings.get("recent")
-    if not isinstance(recent, dict):
-        return []
-    else:
-        pass
-    forms = recent.get("form")
-    accns = recent.get("accessionNumber")
-    docs = recent.get("primaryDocument")
-    dates = recent.get("filingDate")
+    forms = block.get("form")
+    accns = block.get("accessionNumber")
+    docs = block.get("primaryDocument")
+    dates = block.get("filingDate")
     if not isinstance(forms, list) or not isinstance(accns, list) or not isinstance(docs, list):
         return []
     else:
@@ -976,16 +1291,193 @@ def _iter_recent_nport_candidates(
     return out
 
 
+def _iter_recent_nport_candidates(
+    submissions_payload: Mapping[str, Any],
+    *,
+    max_candidates: int = 40,
+) -> list[tuple[str, str, str]]:
+    """Return newest-first `(accn, primary_doc, filing_date)` tuples for Form `NPORT-P` filings."""
+    filings = submissions_payload.get("filings")
+    if not isinstance(filings, dict):
+        return []
+    else:
+        pass
+    recent = filings.get("recent")
+    if not isinstance(recent, dict):
+        return []
+    else:
+        return _iter_block_nport_candidates(recent, max_candidates=max_candidates)
+
+
+def _search_efts_nport_candidates(
+    edgar_http: httpx.Client,
+    cik10: str,
+    series_id: str,
+    *,
+    limiter: edgar.EdgarRateLimiter | None = None,
+    max_hits: int = 3,
+) -> list[tuple[str, str, str]]:
+    """Primary O(1) discovery via SEC EFTS full-text index for Form `NPORT-P` matching `series_id`."""  # noqa: E501
+    bucket = edgar.RATE_LIMITER if limiter is None else limiter
+    req_headers: dict[str, str] = {}
+    existing_ua = edgar_http.headers.get("user-agent", "")
+    if (not existing_ua or existing_ua.startswith("python-httpx")) and edgar.is_configured():
+        req_headers["User-Agent"] = edgar.user_agent()
+    else:
+        pass
+    bucket.acquire()
+    try:
+        resp = edgar_http.get(
+            SEC_EFTS_SEARCH_URL,
+            params={"q": f'"{series_id}"', "forms": "NPORT-P"},
+            headers=req_headers if req_headers else None,
+        )
+        resp.raise_for_status()
+        payload = resp.json()
+    except (httpx.HTTPError, ValueError):
+        return []
+    if not isinstance(payload, dict):
+        return []
+    else:
+        pass
+    hits_wrap = payload.get("hits")
+    raw_hits = hits_wrap.get("hits") if isinstance(hits_wrap, dict) else None
+    if not isinstance(raw_hits, list) or not raw_hits:
+        return []
+    else:
+        pass
+
+    ranked: list[tuple[tuple[str, str, str], tuple[str, str, str]]] = []
+    for hit in raw_hits:
+        if not isinstance(hit, dict):
+            continue
+        else:
+            pass
+        source = hit.get("_source")
+        src = source if isinstance(source, dict) else {}
+        ciks = src.get("ciks")
+        if isinstance(ciks, list) and ciks:
+            norm_ciks: set[str] = set()
+            for raw_cik in ciks:
+                try:
+                    norm_ciks.add(edgar.format_cik(raw_cik))
+                except ValueError:
+                    continue
+            if cik10 not in norm_ciks:
+                continue
+            else:
+                pass
+        else:
+            pass
+        period_ending = str(src.get("period_ending") or "").strip()[:10]
+        file_date = str(src.get("file_date") or "").strip()[:10]
+        adsh_src = str(src.get("adsh") or "").strip()
+        raw_id = str(hit.get("_id") or "").strip()
+        if ":" in raw_id:
+            id_adsh, id_doc = raw_id.split(":", 1)
+            adsh = id_adsh.strip() or adsh_src
+            primary_doc = _strip_xsl_prefix(id_doc) or "primary_doc.xml"
+        else:
+            adsh = adsh_src or raw_id
+            primary_doc = "primary_doc.xml"
+        if not adsh:
+            continue
+        else:
+            pass
+        ranked.append(((period_ending, file_date, adsh), (adsh, primary_doc, file_date)))
+
+    ranked.sort(key=lambda item: item[0], reverse=True)
+    out: list[tuple[str, str, str]] = []
+    seen: set[tuple[str, str]] = set()
+    for _, cand in ranked:
+        key = (cand[0], cand[1])
+        if key in seen:
+            continue
+        else:
+            seen.add(key)
+            out.append(cand)
+            if len(out) >= max_hits:
+                break
+            else:
+                pass
+    return out
+
+
+def _iter_submissions_nport_candidates(
+    submissions_payload: Mapping[str, Any],
+    *,
+    edgar_http: httpx.Client | None = None,
+    limiter: edgar.EdgarRateLimiter | None = None,
+    submissions_cache: dict[str, dict[str, Any]] | None = None,
+    max_candidates: int = 40,
+    max_extra_files: int = 3,
+) -> Iterator[tuple[str, str, str]]:
+    """Yield `(accn, primary_doc, filing_date)` from `filings.recent` then `filings.files`."""
+    yield from _iter_recent_nport_candidates(submissions_payload, max_candidates=max_candidates)
+    if edgar_http is None or max_extra_files <= 0:
+        return
+    else:
+        pass
+    filings = submissions_payload.get("filings")
+    if not isinstance(filings, dict):
+        return
+    else:
+        pass
+    extra_files = filings.get("files")
+    if not isinstance(extra_files, list) or not extra_files:
+        return
+    else:
+        pass
+
+    bucket = edgar.RATE_LIMITER if limiter is None else limiter
+    cache = submissions_cache if submissions_cache is not None else {}
+    for entry in extra_files[:max_extra_files]:
+        if not isinstance(entry, dict):
+            continue
+        else:
+            pass
+        raw_name = entry.get("name")
+        if not isinstance(raw_name, str) or not raw_name.strip():
+            continue
+        else:
+            pass
+        fname = raw_name.strip()
+        cache_key = f"file:{fname}"
+        if cache_key in cache:
+            chunk = cache[cache_key]
+        else:
+            bucket.acquire()
+            try:
+                resp = edgar_http.get(SEC_SUBMISSIONS_FILE_URL_TEMPLATE.format(name=fname))
+                resp.raise_for_status()
+                parsed_chunk = resp.json()
+            except (httpx.HTTPError, ValueError):
+                continue
+            if not isinstance(parsed_chunk, dict):
+                continue
+            else:
+                pass
+            chunk = parsed_chunk
+            cache[cache_key] = chunk
+        if isinstance(chunk.get("form"), list):
+            yield from _iter_block_nport_candidates(chunk, max_candidates=max_candidates)
+        else:
+            yield from _iter_recent_nport_candidates(chunk, max_candidates=max_candidates)
+
+
 def fetch_sec_nport_holdings(
     edgar_http: httpx.Client,
     etf: str,
     *,
     fallback_as_of: str = "",
+    today: date | None = None,
     top_n: int | None = None,
     limiter: edgar.EdgarRateLimiter | None = None,
     mf_map: Mapping[str, tuple[str, str | None]] | None = None,
     submissions_cache: dict[str, dict[str, Any]] | None = None,
+    ticker_resolver: NportTickerResolver | None = None,
     max_candidates: int = 40,
+    max_extra_files: int = 3,
 ) -> list[Holding]:
     """Fetch full holdings for a supported ETF from its latest official SEC EDGAR `N-PORT-P` XML."""
     upper = etf.strip().upper()
@@ -1023,6 +1515,49 @@ def fetch_sec_nport_holdings(
         else:
             pass
 
+    cik_int = int(cik10)
+    hint = spec.series_name_hint.lower()
+    tried: set[tuple[str, str]] = set()
+    active_name_arg: NportTickerResolver | None = ticker_resolver
+    active_cusip_arg = ticker_resolver.cusip_map if ticker_resolver is not None else None
+    active_isin_arg = ticker_resolver.isin_map if ticker_resolver is not None else None
+
+    # Tier 1: O(1) EFTS search by quoted series_id (verify series_id inside XML).
+    if target_series_id is not None:
+        efts_candidates = _search_efts_nport_candidates(
+            edgar_http, cik10, target_series_id, limiter=bucket, max_hits=3
+        )
+        for accn, doc, filing_date in efts_candidates:
+            tried.add((accn, doc))
+            accn_nodash = accn.replace("-", "")
+            xml_url = SEC_ARCHIVES_URL_TEMPLATE.format(
+                cik_int=cik_int, accn_nodash=accn_nodash, doc=doc
+            )
+            bucket.acquire()
+            try:
+                xml_resp = edgar_http.get(xml_url)
+                xml_resp.raise_for_status()
+                raw_bytes = xml_resp.content
+                xml_series_id, _, _ = extract_nport_metadata(raw_bytes)
+            except (httpx.HTTPError, ValueError):
+                continue
+            if xml_series_id == target_series_id:
+                return parse_sec_nport_xml(
+                    raw_bytes,
+                    fallback_as_of=fallback_as_of,
+                    filing_date=filing_date,
+                    today=today,
+                    top_n=top_n,
+                    name_map=active_name_arg,
+                    cusip_map=active_cusip_arg,
+                    isin_map=active_isin_arg,
+                )
+            else:
+                continue
+    else:
+        pass
+
+    # Tier 2: Fallback submissions scan (`filings.recent` + up to `max_extra_files` chunks).
     cache = submissions_cache if submissions_cache is not None else {}
     if cik10 in cache:
         sub_payload = cache[cik10]
@@ -1038,11 +1573,18 @@ def fetch_sec_nport_holdings(
         sub_payload = parsed_sub
         cache[cik10] = sub_payload
 
-    candidates = _iter_recent_nport_candidates(sub_payload, max_candidates=max_candidates)
-    cik_int = int(cik10)
-    hint = spec.series_name_hint.lower()
-
-    for accn, doc, filing_date in candidates:
+    for accn, doc, filing_date in _iter_submissions_nport_candidates(
+        sub_payload,
+        edgar_http=edgar_http,
+        limiter=bucket,
+        submissions_cache=cache,
+        max_candidates=max_candidates,
+        max_extra_files=max_extra_files,
+    ):
+        if (accn, doc) in tried:
+            continue
+        else:
+            tried.add((accn, doc))
         accn_nodash = accn.replace("-", "")
         xml_url = SEC_ARCHIVES_URL_TEMPLATE.format(
             cik_int=cik_int, accn_nodash=accn_nodash, doc=doc
@@ -1069,8 +1611,13 @@ def fetch_sec_nport_holdings(
             pass
         return parse_sec_nport_xml(
             raw_bytes,
-            fallback_as_of=filing_date or fallback_as_of,
+            fallback_as_of=fallback_as_of,
+            filing_date=filing_date,
+            today=today,
             top_n=top_n,
+            name_map=active_name_arg,
+            cusip_map=active_cusip_arg,
+            isin_map=active_isin_arg,
         )
 
     return []
@@ -1081,11 +1628,13 @@ def fetch_holdings(
     etf: str,
     *,
     fallback_as_of: str = "",
+    today: date | None = None,
     top_n: int | None = None,
     edgar_http: httpx.Client | None = None,
     edgar_limiter: edgar.EdgarRateLimiter | None = None,
     mf_map: Mapping[str, tuple[str, str | None]] | None = None,
     submissions_cache: dict[str, dict[str, Any]] | None = None,
+    ticker_resolver: NportTickerResolver | None = None,
 ) -> tuple[str | None, list[Holding]]:
     """Fetch full holdings from a free official source; return `(source, holdings)` or `(None, [])`."""  # noqa: E501
     upper = etf.strip().upper()
@@ -1113,10 +1662,12 @@ def fetch_holdings(
                 active_edgar,
                 upper,
                 fallback_as_of=fallback_as_of,
+                today=today,
                 top_n=top_n,
                 limiter=edgar_limiter,
                 mf_map=mf_map,
                 submissions_cache=submissions_cache,
+                ticker_resolver=ticker_resolver,
             )
             return "sec_nport", holdings
         finally:
