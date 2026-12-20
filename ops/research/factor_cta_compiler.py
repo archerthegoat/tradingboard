@@ -704,7 +704,7 @@ def compile_factors_to_strategy3(
         spec: dict[str, Any] = {
             "schema_version": "strategy/3",
             "name": _sanitize_label(
-                f"Factor CTA {utc_date} {combo_sig}",
+                f"Factor CTA {combo_sig}",
                 fallback=f"Factor CTA {combo_sig}",
             ),
             "description": _sanitize_label(

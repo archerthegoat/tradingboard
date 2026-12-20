@@ -323,6 +323,72 @@ def test_api_factor_screen_agent_oos_seal_and_ast_gate(
         )
         assert res_bad.status_code == 422
 
+        # Ragged returns_2d rejected 422 (never HTTP 500).
+        res_ragged = client.post(
+            "/api/math/factor-screen",
+            headers={"Authorization": "Bearer agent-test-tok"},
+            json={
+                "expression": "roc(21)",
+                "symbols": syms[:3],
+                "dates": all_dates[:5],
+                "returns_2d": [[0.001, 0.002, 0.003], [0.001, 0.002], *([[0.0, 0.0, 0.0]] * 3)],
+            },
+        )
+        assert res_ragged.status_code == 422
+
+        # Non-ISO or unsorted dates rejected 422.
+        res_bad_date = client.post(
+            "/api/math/factor-screen",
+            headers={"Authorization": "Bearer agent-test-tok"},
+            json={
+                "expression": "roc(21)",
+                "symbols": syms[:3],
+                "dates": ["01-01-2025", "2020-01-02", "2020-01-03"],
+                "returns_2d": [[0.0, 0.0, 0.0]] * 3,
+            },
+        )
+        assert res_bad_date.status_code == 422
+        res_unsorted = client.post(
+            "/api/math/factor-screen",
+            headers={"Authorization": "Bearer agent-test-tok"},
+            json={
+                "expression": "roc(21)",
+                "symbols": syms[:3],
+                "dates": ["2020-01-03", "2020-01-02", "2020-01-04"],
+                "returns_2d": [[0.0, 0.0, 0.0]] * 3,
+            },
+        )
+        assert res_unsorted.status_code == 422
+
+        # Leading None in benchmark return must not poison subsequent price index.
+        idx_arr = fs._returns_to_price_index_1d(
+            np.asarray([np.nan, np.nan, 0.01, 0.02, -0.01], dtype=np.float64)
+        )
+        assert np.isnan(idx_arr[0]) and np.isnan(idx_arr[1])
+        assert np.isfinite(idx_arr[2]) and np.isfinite(idx_arr[3]) and np.isfinite(idx_arr[4])
+        # Mid-series NaN after started=True still latches broken=True fail-closed.
+        idx_broken = fs._returns_to_price_index_1d(
+            np.asarray([np.nan, 0.01, np.nan, 0.02], dtype=np.float64)
+        )
+        assert np.isnan(idx_broken[0]) and np.isfinite(idx_broken[1])
+        assert np.isnan(idx_broken[2]) and np.isnan(idx_broken[3])
+
+        # Direct domain call also fails closed on non-ISO / unsorted dates.
+        bad_dom = fs.screen_factor_panel(
+            "roc(21)",
+            ["01-01-2025", "2020-01-02"],
+            ["SPY", "QQQ", "IWM"],
+            np.zeros((2, 3)),
+        )
+        assert bad_dom.valid is False and "invalid_dates" in bad_dom.failed_reasons
+        unsorted_dom = fs.screen_factor_panel(
+            "roc(21)",
+            ["2020-01-03", "2020-01-02"],
+            ["SPY", "QQQ", "IWM"],
+            np.zeros((2, 3)),
+        )
+        assert unsorted_dom.valid is False and "unsorted_dates" in unsorted_dom.failed_reasons
+
     memo.clear()
 
     # Verify BARE_IF_LIMIT = 0 on new domain module and this test file.

@@ -18,6 +18,7 @@ import math
 import re
 from collections.abc import Mapping, Sequence
 from dataclasses import dataclass
+from datetime import date
 from typing import Any, Literal
 
 import numpy as np
@@ -607,10 +608,24 @@ def _returns_to_price_index_1d(rets: np.ndarray) -> np.ndarray:
     n = int(rets.size)
     out = np.full(n, np.nan, dtype=np.float64)
     level = 100.0
+    started = False
     broken = False
     for idx in range(n):
         rv = float(rets[idx])
-        if broken or not math.isfinite(rv) or rv <= -1.0:
+        if broken:
+            out[idx] = math.nan
+        elif not started:
+            if not math.isfinite(rv) or rv <= -1.0:
+                out[idx] = math.nan
+            else:
+                level = level * (1.0 + rv)
+                if math.isfinite(level) and level > 0.0:
+                    started = True
+                    out[idx] = level
+                else:
+                    broken = True
+                    out[idx] = math.nan
+        elif not math.isfinite(rv) or rv <= -1.0:
             broken = True
             out[idx] = math.nan
         else:
@@ -957,6 +972,40 @@ def screen_factor_panel(
             n_assets=n_assets,
             reason=f"invalid_expression: {exc}",
         )
+
+    # Validate strict ISO YYYY-MM-DD format and strictly ascending chronological order.
+    prev_date: str | None = None
+    for d_str in dates:
+        try:
+            iso_ok = len(d_str) == 10 and date.fromisoformat(d_str).isoformat() == d_str
+        except ValueError:
+            iso_ok = False
+        if not iso_ok:
+            return _empty_fail_result(
+                expression=parsed.source,
+                dev_cutoff=eff_cutoff,
+                embargo=eff_embargo,
+                n_input=n_input,
+                n_used=0,
+                n_assets=n_assets,
+                reason="invalid_dates",
+                ast_depth=parsed.depth,
+                ast_nodes=parsed.node_count,
+            )
+        elif prev_date is not None and d_str <= prev_date:
+            return _empty_fail_result(
+                expression=parsed.source,
+                dev_cutoff=eff_cutoff,
+                embargo=eff_embargo,
+                n_input=n_input,
+                n_used=0,
+                n_assets=n_assets,
+                reason="unsorted_dates",
+                ast_depth=parsed.depth,
+                ast_nodes=parsed.node_count,
+            )
+        else:
+            prev_date = d_str
 
     # Physical hard truncation: drop all dates >= eff_cutoff AND trailing eff_embargo sessions.
     keep_idx = [i for i, d_str in enumerate(dates) if d_str < eff_cutoff]

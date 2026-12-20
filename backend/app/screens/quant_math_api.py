@@ -3364,6 +3364,30 @@ def screen_math_factor_endpoint(
             raise HTTPException(status_code=422, detail="使用 returns_2d 时必须提供 symbols")
         else:
             pass
+        expected_cols = len([s for s in body.symbols if s.strip()])
+        for row_idx, row in enumerate(body.returns_2d):
+            if len(row) != expected_cols:
+                raise HTTPException(
+                    status_code=422,
+                    detail=(
+                        f"returns_2d 第 {row_idx} 行长度 {len(row)} "
+                        f"与 symbols 数量 {expected_cols} 不一致"
+                    ),
+                )
+            else:
+                pass
+        prev_d: str | None = None
+        for d_str in body.dates:
+            try:
+                iso_ok = len(d_str) == 10 and date.fromisoformat(d_str).isoformat() == d_str
+            except ValueError:
+                iso_ok = False
+            if not iso_ok:
+                raise HTTPException(status_code=422, detail=f"dates 必须为 YYYY-MM-DD：{d_str}")
+            elif prev_d is not None and d_str <= prev_d:
+                raise HTTPException(status_code=422, detail="dates 必须严格按时间升序排列且无重复")
+            else:
+                prev_d = d_str
         ordered_dates = list(body.dates)
         eff_syms = [s.strip().upper() for s in body.symbols if s.strip()]
         mat_raw: Any = body.returns_2d

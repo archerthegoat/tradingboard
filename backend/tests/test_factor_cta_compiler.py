@@ -365,6 +365,41 @@ def test_loop_b_factor_mining_offline_round_trip(tmp_path: Path, monkeypatch: py
     assert cycle_summary["budget"]["used_after"] == 3
     assert cycle_summary["budget"]["max_daily_trials"] == 5
 
+    # Cross-day dedup: identical surviving factors on next UTC date must emit identical spec hashes
+    # (no utc_date baked into spec['name']) and skip re-queuing duplicates.
+    spec_day1 = json.loads(compiled_files[0].read_text(encoding="utf-8"))
+    assert "2026-12-20" not in spec_day1["name"]
+    next_day_specs = compiler_mod.compile_factors_to_strategy3(
+        [
+            f
+            for f in compiler_mod.load_factor_registry(
+                state_dir / "factor_registry.json", "2026-12-21"
+            )["factors"]
+            if f["status"] == "passed"
+        ],
+        utc_date="2026-12-21",
+        max_combos=3,
+    )
+    assert len(next_day_specs) == 3
+    assert {compiler_mod._canonical_hash(s) for s in next_day_specs} == {
+        compiler_mod._canonical_hash(json.loads(p.read_text(encoding="utf-8")))
+        for p in compiled_files
+    }
+    fm_day2 = runner_mod._run_factor_mining_stage(
+        queue_dir=queue_dir,
+        state_dir=state_dir,
+        utc_date="2026-12-21",
+        api_url="http://127.0.0.1:4200",
+        propose_cmd="",
+        candidates_file=cand_file,
+        timeout=60,
+        dry_run=False,
+        max_compiled=3,
+        opener=_fake_http,
+    )
+    assert fm_day2["compiled"] == 0
+    assert list((queue_dir / "strategies").glob("fm_2026-12-21_*.json")) == []
+
 
 def test_bare_if_zero_and_privacy_all_new_and_edited_files():
     checked_py = (
