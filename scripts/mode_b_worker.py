@@ -349,7 +349,12 @@ class GitHubClient:
         return parsed
 
     def _request_paginated_list(
-        self, path: str, label: str, *, max_pages: int = DEFAULT_MAX_API_PAGES
+        self,
+        path: str,
+        label: str,
+        *,
+        max_pages: int = DEFAULT_MAX_API_PAGES,
+        fail_on_truncate: bool = False,
     ) -> list[dict[str, Any]]:
         items: list[dict[str, Any]] = []
         next_target: str | None = path
@@ -362,6 +367,12 @@ class GitHubClient:
                 items.extend(item for item in res if isinstance(item, dict))
             next_target = _parse_next_link(resp_headers.get("link", ""))
             page_count += 1
+        if fail_on_truncate and next_target is not None:
+            raise WorkerError(
+                f"GitHub {label} API pagination truncated after {max_pages} pages (fail-closed)"
+            )
+        else:
+            pass
         return items
 
     def list_open_issues(self, repo_slug: str, label: str) -> list[dict[str, Any]]:
@@ -387,6 +398,7 @@ class GitHubClient:
         return self._request_paginated_list(
             f"/repos/{repo_slug}/issues/{issue_number}/events?per_page=100",
             f"issue #{issue_number} events",
+            fail_on_truncate=True,
         )
 
     def list_open_pulls(self, repo_slug: str) -> list[dict[str, Any]]:

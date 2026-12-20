@@ -864,7 +864,7 @@ def is_label_currently_applied_by_owner(
             False,
             f"most recent {required_label!r} event is {latest_event_type!r}, not 'labeled'",
         )
-    elif isinstance(latest_actor_id, bool) or latest_actor_id != owner_id:
+    elif not _is_valid_numeric_id(latest_actor_id) or latest_actor_id != owner_id:
         return (
             False,
             (
@@ -944,6 +944,13 @@ def fetch_github_issue_events(
         link_match = NEXT_LINK_RE.search(resp_headers.get("link", ""))
         next_target = link_match.group(1) if link_match is not None else None
         pages += 1
+    if next_target is not None:
+        raise GuardError(
+            f"GitHub API pagination truncated for issue #{issue_number} events "
+            f"after {max_pages} pages (fail-closed)"
+        )
+    else:
+        pass
     return events
 
 
@@ -999,9 +1006,9 @@ def validate_linked_issues(
         else:
             pass
 
-        is_owner = not isinstance(author_id, bool) and author_id == owner_id
+        is_owner = _is_valid_numeric_id(author_id) and author_id == owner_id
         is_trusted_bot = (
-            bot_id is not None and not isinstance(author_id, bool) and author_id == bot_id
+            bot_id is not None and _is_valid_numeric_id(author_id) and author_id == bot_id
         )
         if is_owner:
             if required_label not in label_names:

@@ -1431,3 +1431,55 @@ def test_mode_2b_dual_label_and_latest_owner_event_authorization(tmp_path, capsy
 
     with pytest.raises(guard.GuardError, match="off-origin"):
         guard.fetch_github_issue_events(REPO_SLUG, 201, token="tok", opener=_evil_opener)
+
+    # W1B2-01: truncated pagination with remaining rel="next" MUST fail closed.
+    with pytest.raises(guard.GuardError, match="truncated"):
+        guard.fetch_github_issue_events(
+            REPO_SLUG,
+            201,
+            token="tok",
+            opener=_paginated_opener,
+            max_pages=1,
+        )
+
+    # W1B2-02: malformed float IDs must NOT match integer owner_id or bot_id.
+    assert (
+        guard.is_label_currently_applied_by_owner(
+            [{"event": "labeled", "label": {"name": "agent-ok"}, "actor": {"id": float(OWNER_ID)}}],
+            required_label="agent-ok",
+            owner_id=OWNER_ID,
+        )[0]
+        is False
+    )
+    _, float_viols = guard.validate_linked_issues(
+        "Fixes #202",
+        "agent/issue-202",
+        repo_slug=REPO_SLUG,
+        owner_id=OWNER_ID,
+        required_label="agent-ok",
+        trusted_proposal_bot_id=bot_id,
+        issue_fetcher=lambda _n: {
+            "number": 202,
+            "user": {"id": float(OWNER_ID)},
+            "labels": [{"name": "agent-ok"}],
+        },
+        issue_events_fetcher=lambda _n: [],
+    )
+    assert any("author numeric ID" in v for v in float_viols)
+    _, float_bot_viols = guard.validate_linked_issues(
+        "Fixes #203",
+        "agent/issue-203",
+        repo_slug=REPO_SLUG,
+        owner_id=OWNER_ID,
+        required_label="agent-ok",
+        trusted_proposal_bot_id=bot_id,
+        issue_fetcher=lambda _n: {
+            "number": 203,
+            "user": {"id": float(bot_id)},
+            "labels": [{"name": "agent-demand-proposal"}, {"name": "agent-ok"}],
+        },
+        issue_events_fetcher=lambda _n: [
+            {"event": "labeled", "label": {"name": "agent-ok"}, "actor": {"id": OWNER_ID}}
+        ],
+    )
+    assert any("author numeric ID" in v for v in float_bot_viols)

@@ -1586,3 +1586,25 @@ def test_dual_lane_caps_mode_2b_auth_and_blind_auditor_hook(tmp_path, monkeypatc
     )
     assert advisory is not None
     assert "exited with code `2`" in advisory
+
+    # W1B2-01: GitHubClient.list_issue_events must fail closed on pagination truncation.
+    trunc_client = worker.GitHubClient(
+        api_base="https://api.github.com",
+        token="tok",
+        timeout=5.0,
+    )
+    monkeypatch.setattr(
+        trunc_client,
+        "_request_with_headers",
+        lambda _m, _p, _payload=None: (
+            [{"event": "assigned", "actor": {"id": OWNER_ID}}],
+            {"link": '<https://api.github.com/repos/o/r/issues/1/events?page=2>; rel="next"'},
+        ),
+    )
+    with pytest.raises(worker.WorkerError, match="truncated"):
+        trunc_client._request_paginated_list(
+            "/repos/o/r/issues/1/events?per_page=100",
+            "issue #1 events",
+            max_pages=1,
+            fail_on_truncate=True,
+        )
