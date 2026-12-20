@@ -88,10 +88,11 @@ function resolveDefaultMultipleMetric(fact: QuickFactResponse | null): MultipleM
 }
 
 const KIND_META: Record<string, { label: string; tone: StatusBadgeTone }> = {
+  stock: { label: '个股', tone: 'pos' },
   etf: { label: 'ETF', tone: 'info' },
-  basket: { label: 'Basket', tone: 'neutral' },
-  theme_basket: { label: 'Basket', tone: 'neutral' },
-  index: { label: 'Index', tone: 'warn' },
+  basket: { label: '自建篮子', tone: 'neutral' },
+  theme_basket: { label: '自建篮子', tone: 'neutral' },
+  index: { label: '指数', tone: 'warn' },
 }
 
 const BUCKET_META: Record<string, { label: string; tone: StatusBadgeTone }> = {
@@ -141,6 +142,7 @@ function formatV8TriggerRule(t: Pick<EvaluatedWatchlistTriggerModel, 'metric' | 
 type AlertPreset = {
   key: string
   label: string
+  stockOnly?: boolean
   buildPrompt: (symbol: string) => string
 }
 
@@ -148,6 +150,7 @@ const ALERT_PRESETS: readonly AlertPreset[] = [
   {
     key: 'pe_p20',
     label: '5Y 低估 ≤P20',
+    stockOnly: true,
     buildPrompt: (sym) =>
       `/alert ${sym} 新增 5Y 历史估值低位提醒：pe_pct_5y <= 20（5Y 低估 ≤P20）`,
   },
@@ -160,6 +163,7 @@ const ALERT_PRESETS: readonly AlertPreset[] = [
   {
     key: 'earnings_5d',
     label: '财报前 5 天',
+    stockOnly: true,
     buildPrompt: (sym) =>
       `/alert ${sym} 新增财报窗口提醒：days_to_earnings <= 5（财报前 5 天）`,
   },
@@ -819,7 +823,7 @@ function SectorPlaybookSection({
   )
 }
 
-const QUICK_FACT_ESC_PRIORITY = ESC_PRIORITY.INSPECTOR + 25
+const QUICK_FACT_ESC_PRIORITY = ESC_PRIORITY.INSPECTOR + 15
 
 /**
  * Global Ticker Inspector Drawer (v8.0).
@@ -848,18 +852,24 @@ export function QuickFactDrawer({
   const queryClient = useQueryClient()
   const [activeTab, setActiveTab] = useState<InspectorTab>('overview')
 
-  const q = useQuery({ ...quickFactQuery(symbol ?? ''), enabled: Boolean(symbol) })
+  const upperSymbol = symbol ? symbol.trim().toUpperCase() : null
+  const q = useQuery({ ...quickFactQuery(upperSymbol ?? ''), enabled: Boolean(upperSymbol) })
   const cachedFallback = useMemo(
     () =>
       buildCachedFallback(
-        symbol,
+        upperSymbol,
         queryClient.getQueryData<ValuationScreen>(valuationQuery().queryKey),
         queryClient.getQueryData<MomentumScreen>(momentumQuery.queryKey),
       ),
-    [queryClient, symbol],
+    [queryClient, upperSymbol],
   )
 
-  const fact = q.data ?? cachedFallback
+  const liveFact =
+    q.data && upperSymbol && q.data.symbol.toUpperCase() === upperSymbol ? q.data : null
+  const isSymbolSwitching = Boolean(
+    upperSymbol && q.isFetching && q.data?.symbol?.toUpperCase() !== upperSymbol,
+  )
+  const fact = liveFact ?? cachedFallback
   const isStockLike = (fact?.kind ?? 'stock').toLowerCase() === 'stock'
 
   // Lazy load single-symbol valuation row ONLY when Tab 2 (`valuation`) is active for stock-like tickers.
@@ -913,14 +923,16 @@ export function QuickFactDrawer({
     [],
   )
 
-  if (!symbol) return null
+  if (!symbol || !upperSymbol) return null
 
-  const activeSymbol = fact?.symbol ?? symbol
-  const isLiveLoaded = q.data != null
+  const activeSymbol = upperSymbol
+  const isLiveLoaded = liveFact != null
+  const isLiveLoading = q.isPending || isSymbolSwitching
   const isCached = !isLiveLoaded && cachedFallback != null
   const liveErr = q.error instanceof Error ? q.error.message : '实时速览读取失败'
-  const kind = KIND_META[(fact?.kind ?? '').toLowerCase()] ?? { label: 'Stock', tone: 'pos' as StatusBadgeTone }
+  const kind = fact ? (KIND_META[(fact.kind ?? 'stock').toLowerCase()] ?? KIND_META.stock!) : null
   const bucketMeta = fact?.list_bucket ? BUCKET_META[fact.list_bucket] ?? null : null
+  const visibleAlertPresets = isStockLike ? ALERT_PRESETS : ALERT_PRESETS.filter((p) => !p.stockOnly)
   const tech = fact?.technicals
   const checkupChips = fact?.checkup_chips ?? []
   const valBand = fact?.valuation_band ?? null
@@ -997,25 +1009,30 @@ export function QuickFactDrawer({
   }
   if (fact?.as_of) headerMetaParts.push(`截至 ${fact.as_of}`)
   if (isCached) {
-    headerMetaParts.push(q.isPending ? '缓存预览 · 实时加载中' : q.isError ? '缓存预览 · 实时异常' : '缓存预览')
+    headerMetaParts.push(isLiveLoading ? '缓存预览 · 实时加载中' : q.isError ? '缓存预览 · 实时异常' : '缓存预览')
   }
 
   return (
     <aside
       aria-label={`标的速览 ${symbol}`}
       className={cn(
-        'flex flex-col bg-surface text-primary',
+        'flex flex-col text-primary',
         docked
-          ? 'min-h-0 flex-1'
-          : 'fixed inset-y-0 right-0 z-[45] w-[500px] max-w-[95vw] border-l border-border-strong shadow-xl',
+          ? 'min-h-0 flex-1 bg-transparent'
+          : 'fixed inset-y-0 right-0 z-[45] w-[500px] max-w-[95vw] border-l border-border-strong bg-surface shadow-xl',
       )}
     >
-      <header className="flex flex-col gap-2.5 border-b border-border bg-surface px-4 pt-3.5 pb-3">
+      <header
+        className={cn(
+          'flex flex-col gap-2.5 px-4 pt-3.5 pb-3',
+          docked ? 'border-b border-white/10 bg-transparent' : 'border-b border-border bg-surface',
+        )}
+      >
         <div className="flex items-start justify-between gap-2">
           <div className="min-w-0 space-y-1">
             <div className="flex flex-wrap items-center gap-2">
               <span className="font-mono text-lg font-semibold tracking-tight text-primary">{activeSymbol}</span>
-              <StatusBadge tone={kind.tone}>{kind.label}</StatusBadge>
+              {kind && <StatusBadge tone={kind.tone}>{kind.label}</StatusBadge>}
               {secondaryHeaderBadge && (
                 <StatusBadge tone={secondaryHeaderBadge.tone}>{secondaryHeaderBadge.label}</StatusBadge>
               )}
@@ -1031,7 +1048,11 @@ export function QuickFactDrawer({
               )}
             </div>
             <div className="flex flex-wrap items-center gap-x-1.5 gap-y-0.5 font-mono text-xs text-secondary tabular-nums">
-              {headerMetaParts.length > 0 ? headerMetaParts.join(' · ') : '全局标的检视器'}
+              {headerMetaParts.length > 0
+                ? headerMetaParts.join(' · ')
+                : isLiveLoading
+                  ? `正在加载 ${activeSymbol} 实时速览…`
+                  : '全局标的检视器'}
             </div>
           </div>
           {!docked && (
@@ -1049,13 +1070,28 @@ export function QuickFactDrawer({
         <div
           role="tablist"
           aria-label="标的检视器标签"
-          className="inline-flex items-center gap-1 rounded-md border border-border bg-canvas/85 p-0.5"
+          className="grid w-full grid-cols-3 gap-1 rounded-full border border-white/12 bg-white/[0.04] p-0.5"
         >
           {(
             [
-              { id: 'overview', label: '速览与提醒', badge: firedTriggerCount > 0 ? String(firedTriggerCount) : null },
-              { id: 'valuation', label: '5Y 估值河流 & 4Q 财报', badge: null },
-              { id: 'research', label: 'AI 买方研报 & 重估', badge: pendingReview ? '待审' : null },
+              {
+                id: 'overview',
+                label: '速览与提醒',
+                ariaLabel: firedTriggerCount > 0 ? `速览与提醒 (${firedTriggerCount})` : '速览与提醒',
+                badge: firedTriggerCount > 0 ? String(firedTriggerCount) : null,
+              },
+              {
+                id: 'valuation',
+                label: '估值与财报',
+                ariaLabel: '5Y 估值河流 & 4Q 财报',
+                badge: null,
+              },
+              {
+                id: 'research',
+                label: 'AI 研报',
+                ariaLabel: pendingReview ? 'AI 买方研报 & 重估 (待审)' : 'AI 买方研报 & 重估',
+                badge: pendingReview ? '待审' : null,
+              },
             ] as const
           ).map((tab) => {
             const selected = activeTab === tab.id
@@ -1065,17 +1101,19 @@ export function QuickFactDrawer({
                 type="button"
                 role="tab"
                 aria-selected={selected}
+                aria-label={tab.ariaLabel}
+                title={tab.ariaLabel}
                 onClick={() => setActiveTab(tab.id)}
                 className={cn(
-                  'inline-flex flex-1 items-center justify-center gap-1.5 rounded px-2 py-1.5 text-xs font-medium whitespace-nowrap transition-colors',
+                  'inline-flex min-w-0 items-center justify-center gap-1 rounded-full px-2 py-1.5 text-xs font-medium transition-colors',
                   selected
-                    ? 'bg-hover text-primary ring-1 ring-border-strong'
+                    ? 'bg-white/[0.14] text-primary shadow-[inset_0_1px_0_rgba(255,255,255,0.22)]'
                     : 'text-secondary hover:text-primary',
                 )}
               >
-                <span>{tab.label}</span>
+                <span className="truncate">{tab.label}</span>
                 {tab.badge && (
-                  <span className="rounded border border-border-strong bg-elevated px-1.5 py-0.5 font-mono text-xs text-info">
+                  <span className="shrink-0 rounded-full border border-white/15 bg-white/[0.08] px-1.5 py-0.5 font-mono text-xs text-info">
                     {tab.badge}
                   </span>
                 )}
@@ -1086,11 +1124,16 @@ export function QuickFactDrawer({
       </header>
 
         <div className="min-h-0 flex-1 overflow-y-auto px-5 pb-8 text-table">
-          {q.isPending && !fact ? (
-            <div role="status" aria-busy="true" className="space-y-3 py-4">
-              <div className="h-16 animate-pulse rounded-md bg-surface" />
-              <div className="h-24 animate-pulse rounded-md bg-surface" />
-              <div className="h-20 animate-pulse rounded-md bg-surface" />
+          {isLiveLoading && !fact ? (
+            <div
+              role="status"
+              aria-busy="true"
+              data-testid="quick-fact-loading-skeleton"
+              className="space-y-3 py-4"
+            >
+              <div className="h-16 animate-pulse rounded-xl bg-white/[0.06]" />
+              <div className="h-24 animate-pulse rounded-xl bg-white/[0.05]" />
+              <div className="h-20 animate-pulse rounded-xl bg-white/[0.05]" />
             </div>
           ) : q.isError && !fact ? (
             <div role="alert" className="my-4 space-y-2 rounded-md border border-rose-500/30 bg-rose-500/10 p-4 text-rose-200">
@@ -1107,7 +1150,7 @@ export function QuickFactDrawer({
               </div>
               <p className="text-xs text-rose-200/90">{liveErr}</p>
             </div>
-          ) : !fact ? (
+          ) : !fact || fact.symbol.toUpperCase() !== activeSymbol ? (
             <div className="py-5 leading-relaxed text-secondary">
               <p className="font-medium text-primary">暂无 {symbol} 速览快照</p>
               <p className="mt-1.5 text-xs text-muted">
@@ -1144,7 +1187,7 @@ export function QuickFactDrawer({
                 <div className="mb-2.5 flex items-center justify-between gap-2">
                   <h3 className="text-table font-semibold text-primary">量价技术位与波动</h3>
                   <div className="flex items-center gap-2 text-xs">
-                    {isCached && q.isPending && <span className="text-muted">实时均线加载中…</span>}
+                    {isCached && isLiveLoading && <span className="text-muted">实时均线加载中…</span>}
                     {tech?.vs_ema20_pct != null && (
                       <span className={cn('font-mono tabular-nums', changeColor(tech.vs_ema20_pct))}>
                         较 20EMA {fmtPct(tech.vs_ema20_pct, 1, true)}
@@ -1219,7 +1262,7 @@ export function QuickFactDrawer({
                     <Bell className="h-3 w-3 text-secondary" aria-hidden="true" />
                     <span>一键设提醒：</span>
                   </span>
-                  {ALERT_PRESETS.map((preset) => (
+                  {visibleAlertPresets.map((preset) => (
                     <button
                       key={preset.key}
                       type="button"
@@ -1238,7 +1281,7 @@ export function QuickFactDrawer({
                   <span className="text-xs text-muted">
                     {isLiveLoaded && checkupChips.length > 0
                       ? `${checkupChips.length} 项自动事实`
-                      : q.isPending
+                      : isLiveLoading
                         ? '实时加载中…'
                         : q.isError
                           ? '加载失败'
@@ -1278,9 +1321,9 @@ export function QuickFactDrawer({
                       )
                     })}
                   </ul>
-                ) : q.isPending ? (
+                ) : isLiveLoading ? (
                   <div role="status" aria-busy="true" className="space-y-2">
-                    <div className="h-9 animate-pulse rounded bg-surface" />
+                    <div className="h-9 animate-pulse rounded bg-white/[0.06]" />
                     <p className="text-xs text-muted">正在拉取实时 SEC 财报排雷与同业对比…</p>
                   </div>
                 ) : q.isError ? (
@@ -1634,12 +1677,21 @@ export function QuickFactDrawer({
           )}
         </div>
 
-        <footer className="flex flex-wrap items-center justify-between gap-3 border-t border-border bg-surface px-4 py-3">
+        <footer
+          className={cn(
+            'flex flex-wrap items-center justify-between gap-3 px-4 py-3',
+            docked ? 'border-t border-white/10 bg-transparent' : 'border-t border-border bg-surface',
+          )}
+        >
           <div className="flex flex-wrap items-center gap-2">
             <button
               type="button"
               onClick={() =>
-                triggerCopilot(`请结合当前实时事实、5Y 估值分位与近期新闻催化，全面解读 ${activeSymbol} 的关键观察位与风险点。`)
+                triggerCopilot(
+                  isStockLike
+                    ? `请结合当前实时事实、5Y 估值分位与近期新闻催化，全面解读 ${activeSymbol} 的关键观察位与风险点。`
+                    : `请结合当前量价均线、52W 回撤与跨资产资金流，全面解读 ${activeSymbol} 的关键观察位与风险点。`,
+                )
               }
               title={`在 AI Copilot 分析 ${activeSymbol}`}
               className="inline-flex h-8 items-center gap-1.5 rounded-md border border-border-strong bg-elevated px-3 text-xs font-medium text-primary transition-colors hover:bg-hover"

@@ -72,6 +72,41 @@ describe('v9.0 CopilotMarkdown (GFM tables, citations, ticker chips, XSS safety)
     expect(container.querySelector('script')).toBeNull()
     expect(container.querySelector('img')).toBeNull()
   })
+
+  test('v11.0 decorates $TICKER inside blockquote and nested emphasis without touching inline/fenced code, and wraps GFM td cells cleanly', async () => {
+    const user = userEvent.setup()
+    const selected: string[] = []
+
+    const md = [
+      '> 关注 **$NVDA** 与 _$AMD_ 的财报前波动。',
+      '',
+      '嵌套强调 ***$AVGO*** 与代码 `$SPY` 互不冲突。',
+      '',
+      '| 标的 | 备注 |',
+      '| --- | --- |',
+      '| $NVDA | 这是一段用于测试窄轨自动折行的较长说明文字 |',
+    ].join('\n')
+
+    const { container } = render(
+      <CopilotMarkdown content={md} onSelectSymbol={(sym) => selected.push(sym)} />,
+    )
+
+    const nvdaButtons = screen.getAllByRole('button', { name: '检视标的 NVDA' })
+    expect(nvdaButtons.length).toBeGreaterThanOrEqual(2)
+    await user.click(nvdaButtons[0]!)
+    await user.click(screen.getByRole('button', { name: '检视标的 AMD' }))
+    await user.click(screen.getByRole('button', { name: '检视标的 AVGO' }))
+    expect(selected).toEqual(['NVDA', 'AMD', 'AVGO'])
+
+    // Inline code `$SPY` must NOT be turned into a button
+    expect(screen.queryByRole('button', { name: '检视标的 SPY' })).toBeNull()
+    expect(container.querySelector('code')).toHaveTextContent('$SPY')
+
+    // GFM table cells carry break-words for readable 440px rail rendering
+    const cells = container.querySelectorAll('td')
+    expect(cells.length).toBe(2)
+    expect(cells[1]?.className).toContain('break-words')
+  })
 })
 
 describe('v9.0 Sidecar portfolio summary & structured morning brief contract', () => {

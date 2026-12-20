@@ -824,7 +824,7 @@ test('v3.0 Events Hub renders Active Event Radar, target-symbol timeline & 21/63
     }),
   )
 
-  renderEvents('/events')
+  renderEvents('/events?view=radar')
   const radar = await screen.findByRole('region', { name: '生效事件雷达' })
   await waitFor(() => expect(radar).toHaveTextContent('SMH_PE_COMPRESS'))
   expect(radar).toHaveTextContent('SMH')
@@ -1332,7 +1332,7 @@ test('renders v3.1 Dual-Layer Active Radar, orthogonal confluence, 6-category fi
     }),
   )
 
-  renderEvents('/events')
+  renderEvents('/events?view=radar')
 
   // Active Radar + Orthogonal Confluence on /radar (v9 moved Research Backlog into /quant?tab=events)
   const radar = await screen.findByRole('region', { name: '生效事件雷达' })
@@ -1628,8 +1628,8 @@ test('v3.2 Slice A1 read-only: separates Clean Radar (waiting_oos_pool), Promoti
     }),
   )
 
-  // 1. Landing on /events redirects to clean Active Radar (/radar, no Research Lab sidebar!)
-  renderEvents('/events')
+  // 1. Landing on /events?view=radar redirects to clean Active Radar (/radar, no Research Lab sidebar!)
+  renderEvents('/events?view=radar')
   const radar = await screen.findByRole('region', { name: '生效事件雷达' })
   expect(screen.queryByRole('complementary', { name: '事件列表' })).not.toBeInTheDocument()
   await waitFor(() => expect(radar).toHaveTextContent('暂无已通过验证并挂出的历史风险/低位特征'))

@@ -2,6 +2,7 @@ import { createContext, useContext } from 'react'
 
 export type QuickFactContextValue = {
   symbol: string | null
+  selectionSeq: number
   openQuickFact: (symbol: string) => void
   closeQuickFact: () => void
 }
@@ -17,6 +18,7 @@ export function useQuickFact(): QuickFactContextValue {
   if (ctx) return ctx
   return {
     symbol: null,
+    selectionSeq: 0,
     openQuickFact: () => {},
     closeQuickFact: () => {},
   }
