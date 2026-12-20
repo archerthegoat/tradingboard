@@ -36,6 +36,95 @@ from app.universe import (
 )
 
 
+def _normalize_v2_report_dict(raw: Any) -> Any:
+    """Hydrate flat top-level `same_sign_*` & `dev_*`/`oos_*` keys from nested v2 report dicts.
+
+    Older stored `event_trials.report_json` / `events.report` payloads serialized only nested
+    `same_sign: {count, required, rate}`, `dev_range`, and `oos_range`, causing clients reading
+    top-level `same_sign_count` / `same_sign_rate` to fall back to `0`. This read-side normalizer
+    preserves every nested key while populating the flat aliases in memory (zero DB mutation).
+    """
+    if not isinstance(raw, Mapping):
+        return raw
+    else:
+        pass
+    out: dict[str, Any] = dict(raw)
+    nested_v2 = out.get("protocol_v2")
+    if isinstance(nested_v2, Mapping):
+        out["protocol_v2"] = _normalize_v2_report_dict(nested_v2)
+    else:
+        pass
+
+    ss = out.get("same_sign")
+    if isinstance(ss, Mapping):
+        if out.get("same_sign_count") is None and isinstance(ss.get("count"), (int, float)):
+            if not isinstance(ss.get("count"), bool):
+                out["same_sign_count"] = int(ss["count"])
+            else:
+                pass
+        else:
+            pass
+        if out.get("same_sign_required") is None and isinstance(ss.get("required"), (int, float)):
+            if not isinstance(ss.get("required"), bool):
+                out["same_sign_required"] = int(ss["required"])
+            else:
+                pass
+        else:
+            pass
+        if out.get("same_sign_rate") is None and isinstance(ss.get("rate"), (int, float)):
+            if not isinstance(ss.get("rate"), bool):
+                out["same_sign_rate"] = float(ss["rate"])
+            else:
+                pass
+        else:
+            pass
+    elif out.get("same_sign_count") is None and isinstance(out.get("dev_onset_excess_pp"), list):
+        xs = [
+            float(x)
+            for x in out["dev_onset_excess_pp"]
+            if isinstance(x, (int, float)) and not isinstance(x, bool)
+        ]
+        cnt = sum(1 for x in xs if x > 0.0)
+        out["same_sign_count"] = cnt
+        if out.get("same_sign_rate") is None:
+            out["same_sign_rate"] = round(cnt / len(xs), 4) if xs else None
+        else:
+            pass
+    else:
+        pass
+
+    dev_r = out.get("dev_range")
+    if isinstance(dev_r, Mapping):
+        if out.get("dev_start") is None and isinstance(dev_r.get("start"), str):
+            out["dev_start"] = dev_r["start"]
+        else:
+            pass
+        if out.get("dev_end") is None and isinstance(dev_r.get("end"), str):
+            out["dev_end"] = dev_r["end"]
+        else:
+            pass
+        if out.get("dev_purge_end") is None and isinstance(dev_r.get("purge_end"), str):
+            out["dev_purge_end"] = dev_r["purge_end"]
+        else:
+            pass
+    else:
+        pass
+
+    oos_r = out.get("oos_range")
+    if isinstance(oos_r, Mapping):
+        if out.get("oos_start") is None and isinstance(oos_r.get("start"), str):
+            out["oos_start"] = oos_r["start"]
+        else:
+            pass
+        if out.get("oos_end") is None and isinstance(oos_r.get("end"), str):
+            out["oos_end"] = oos_r["end"]
+        else:
+            pass
+    else:
+        pass
+    return out
+
+
 def _trial_row_to_model(row: sqlite3.Row) -> EventTrialModel:
     return EventTrialModel(
         id=int(row["id"]),
@@ -68,7 +157,7 @@ def _trial_row_to_model(row: sqlite3.Row) -> EventTrialModel:
         oos_pass=bool(row["oos_pass"]) if row["oos_pass"] is not None else None,
         oos_peek_count=int(row["oos_peek_count"]),
         verdict=str(row["verdict"]),
-        report=json.loads(row["report_json"]),
+        report=_normalize_v2_report_dict(json.loads(row["report_json"])),
         prev_row_hash=str(row["prev_row_hash"]) if row["prev_row_hash"] is not None else None,
         row_hash=str(row["row_hash"]),
     )
@@ -630,7 +719,7 @@ def _row_to_model(
     trial_index: _EventTrialBatchIndex | None = None,
 ) -> EventRecordModel:
     definition = json.loads(row["definition"])
-    report = json.loads(row["report"]) if row["report"] else None
+    report = _normalize_v2_report_dict(json.loads(row["report"])) if row["report"] else None
     spec_hash: str | None = None
     protocol_version: str | None = None
     hypothesis_family: str | None = None

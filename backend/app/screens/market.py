@@ -313,6 +313,7 @@ class CrossAssetRowModel(BaseModel):
     ret_1y: float | None
     tsmom_126: float | None
     ann_vol: float | None
+    rv20_pct: float | None = None
     ewma_vol: float | None
     garch_vol: float | None
     max_dd_1y: float | None
@@ -467,17 +468,43 @@ NarrativePinKind = Literal[
 ]
 
 
+class NarrativePillarSnapshotModel(BaseModel):
+    """Point-in-time historical snapshot for one of the 4 macro pillars (zero lookahead)."""
+
+    state: risk.State
+    state_label: str
+    tone: macro_dimensions.Tone
+    lead_key: str
+    lead_value: float | None = None
+    lead_unit: str = ""
+
+
 class NarrativeTimelinePointModel(BaseModel):
     date: str
     spx_close: float
     regime: risk.State
+    overall_state: risk.State | None = None
+    regime_label: str | None = None
     vix: float | None = None
     vix_ratio: float | None = None
     hy_oas: float | None = None
+    hy_oas_bps: float | None = None
     sofr_iorb_bp: float | None = None
     breadth_ma50_pct: float | None = None
+    breadth_ma200_pct: float | None = None
+    spy_vs_ma200_pct: float | None = None
+    spx_vs_ma200_pct: float | None = None
+    us10y_pct: float | None = None
+    real10y_pct: float | None = None
+    real10y_chg63d_pp: float | None = None
+    yc_10y2y_bps: float | None = None
+    usdjpy: float | None = None
+    move: float | None = None
     collateral_state: macro_dimensions.CollateralStateCode | None = None
     octant_scores: dict[macro_dimensions.OctantAxisKey, float | None] = Field(default_factory=dict)
+    pillar_states: dict[market.PillarKey, NarrativePillarSnapshotModel] = Field(
+        default_factory=dict
+    )
 
 
 class NarrativeMilestonePinModel(BaseModel):
@@ -2006,13 +2033,21 @@ def _build_narrative_timeline(
     vix = x.bars("VIX") if x.bars("VIX") else x.fred("CBOE_VIX")
     vix3m = _vix3m(x)
     vix_ratio = market.ratio(vix, vix3m)
+    skew = x.fred("CBOE_SKEW")
     hy_oas = x.fred("HY_OAS")
     baa10y = x.fred("BAA10Y")
     real10y = x.fred("REAL10Y")
+    us2y = x.fred("US2Y")
     usdjpy = x.bars("USDJPY")
     dxy = x.bars("DXY")
     us10y = x.bars("US10Y")
+    move = x.bars("MOVE")
     spy = x.bars("SPY")
+    qqq = x.bars("QQQ")
+    rsp = x.bars("RSP")
+    hyg = x.bars("HYG")
+    ief = x.bars("IEF")
+    hyg_ief = market.ratio(hyg, ief)
     gld = x.bars("GLD") if x.bars("GLD") else x.bars("GOLD")
     tlt = x.bars("TLT")
 
@@ -2043,18 +2078,28 @@ def _build_narrative_timeline(
             regime_by_date[d] = "unknown"
 
     vix_vis = market.filter_causal(vix, "t0", eff_as_of)
+    vix3m_vis = market.filter_causal(vix3m, "t0", eff_as_of)
     vix_ratio_vis = market.filter_causal(vix_ratio, "t0", eff_as_of)
+    skew_vis = market.filter_causal(skew, "t0", eff_as_of)
     hy_vis = market.filter_causal(hy_oas, "t1", eff_as_of)
+    baa_vis = market.filter_causal(baa10y, "t1", eff_as_of)
     real_vis = market.filter_causal(real10y, "t1", eff_as_of)
+    us2y_vis = market.filter_causal(us2y, "t1", eff_as_of)
     jpy_vis = market.filter_causal(usdjpy, "t0", eff_as_of)
     dxy_vis = market.filter_causal(dxy, "t0", eff_as_of)
     us10y_vis = market.filter_causal(us10y, "t0", eff_as_of)
+    move_vis = market.filter_causal(move, "t0", eff_as_of)
     spy_vis = market.filter_causal(spy, "t0", eff_as_of)
+    qqq_vis = market.filter_causal(qqq, "t0", eff_as_of)
+    rsp_vis_all = market.filter_causal(rsp, "t0", eff_as_of)
+    hyg_ief_vis = market.filter_causal(hyg_ief, "t0", eff_as_of)
     gld_vis = market.filter_causal(gld, "t0", eff_as_of)
     tlt_vis = market.filter_causal(tlt, "t0", eff_as_of)
 
     hy_avail = [(available_on(d, "t1"), v) for d, v in hy_vis]
+    baa_avail = [(available_on(d, "t1"), v) for d, v in baa_vis]
     real_avail = [(available_on(d, "t1"), v) for d, v in real_vis]
+    us2y_avail = [(available_on(d, "t1"), v) for d, v in us2y_vis]
     if sofr_5d_avail is not None:
         sofr_avail = list(sofr_5d_avail)
     else:
@@ -2068,9 +2113,14 @@ def _build_narrative_timeline(
     tlt_spy_dates, tlt_ra, spy_t_rb = _aligned_daily_returns(tlt_vis, spy_vis)
 
     breadth_ma50_by_date: dict[str, float] = {}
+    breadth_ma200_by_date: dict[str, float] = {}
     for pt in breadth_history:
         if pt.gate_passed and pt.above_ma50_pct is not None:
             breadth_ma50_by_date[pt.date[:10]] = float(pt.above_ma50_pct)
+        else:
+            pass
+        if pt.gate_passed and pt.above_ma200_pct is not None:
+            breadth_ma200_by_date[pt.date[:10]] = float(pt.above_ma200_pct)
         else:
             pass
 
@@ -2082,12 +2132,18 @@ def _build_narrative_timeline(
     milestone_pins: list[NarrativeMilestonePinModel] = []
     pin_dates: set[str] = set()
 
-    vix_ptr = ratio_ptr = hy_ptr = real_ptr = sofr_ptr = jpy_ptr = 0
-    dxy_ptr = u10_ptr = spy_ptr = gld_ptr = gs_ptr = ts_ptr = 0
+    spx_ptr = vix_ptr = vix3m_ptr = ratio_ptr = skew_ptr = hy_ptr = baa_ptr = 0
+    real_ptr = us2y_ptr = sofr_ptr = jpy_ptr = move_ptr = 0
+    dxy_ptr = u10_ptr = spy_ptr = qqq_ptr = rsp_ptr = hyg_ptr = gld_ptr = gs_ptr = ts_ptr = 0
     cur_vix: float | None = None
     cur_ratio: float | None = None
     cur_hy: float | None = None
     cur_sofr: float | None = None
+    cur_us10y: float | None = None
+    cur_real10y: float | None = None
+    cur_us2y: float | None = None
+    cur_jpy: float | None = None
+    cur_move: float | None = None
 
     prev_regime: risk.State | None = None
     prev_vix_high = False
@@ -2101,28 +2157,51 @@ def _build_narrative_timeline(
     for idx, (day, spx_c, sma200_c) in enumerate(
         zip(spx_reg.dates, spx_reg.spx_close, spx_reg.sma200, strict=True)
     ):
+        while spx_ptr < len(spx_all_vis) and spx_all_vis[spx_ptr][0] <= day:
+            spx_ptr += 1
         while vix_ptr < len(vix_vis) and vix_vis[vix_ptr][0] <= day:
             cur_vix = vix_vis[vix_ptr][1]
             vix_ptr += 1
+        while vix3m_ptr < len(vix3m_vis) and vix3m_vis[vix3m_ptr][0] <= day:
+            vix3m_ptr += 1
         while ratio_ptr < len(vix_ratio_vis) and vix_ratio_vis[ratio_ptr][0] <= day:
             cur_ratio = vix_ratio_vis[ratio_ptr][1]
             ratio_ptr += 1
+        while skew_ptr < len(skew_vis) and skew_vis[skew_ptr][0] <= day:
+            skew_ptr += 1
         while hy_ptr < len(hy_avail) and hy_avail[hy_ptr][0] <= day:
             cur_hy = hy_avail[hy_ptr][1]
             hy_ptr += 1
+        while baa_ptr < len(baa_avail) and baa_avail[baa_ptr][0] <= day:
+            baa_ptr += 1
         while real_ptr < len(real_avail) and real_avail[real_ptr][0] <= day:
+            cur_real10y = real_avail[real_ptr][1]
             real_ptr += 1
+        while us2y_ptr < len(us2y_avail) and us2y_avail[us2y_ptr][0] <= day:
+            cur_us2y = us2y_avail[us2y_ptr][1]
+            us2y_ptr += 1
         while sofr_ptr < len(sofr_avail) and sofr_avail[sofr_ptr][0] <= day:
             cur_sofr = sofr_avail[sofr_ptr][1]
             sofr_ptr += 1
         while jpy_ptr < len(jpy_vis) and jpy_vis[jpy_ptr][0] <= day:
+            cur_jpy = jpy_vis[jpy_ptr][1]
             jpy_ptr += 1
         while dxy_ptr < len(dxy_vis) and dxy_vis[dxy_ptr][0] <= day:
             dxy_ptr += 1
         while u10_ptr < len(us10y_vis) and us10y_vis[u10_ptr][0] <= day:
+            cur_us10y = us10y_vis[u10_ptr][1]
             u10_ptr += 1
+        while move_ptr < len(move_vis) and move_vis[move_ptr][0] <= day:
+            cur_move = move_vis[move_ptr][1]
+            move_ptr += 1
         while spy_ptr < len(spy_vis) and spy_vis[spy_ptr][0] <= day:
             spy_ptr += 1
+        while qqq_ptr < len(qqq_vis) and qqq_vis[qqq_ptr][0] <= day:
+            qqq_ptr += 1
+        while rsp_ptr < len(rsp_vis_all) and rsp_vis_all[rsp_ptr][0] <= day:
+            rsp_ptr += 1
+        while hyg_ptr < len(hyg_ief_vis) and hyg_ief_vis[hyg_ptr][0] <= day:
+            hyg_ptr += 1
         while gld_ptr < len(gld_vis) and gld_vis[gld_ptr][0] <= day:
             gld_ptr += 1
         while gs_ptr < len(gld_spy_dates) and gld_spy_dates[gs_ptr] <= day:
@@ -2292,6 +2371,11 @@ def _build_narrative_timeline(
             pass
         prev_s2_active = cur_s2_active
 
+        yc_10y2y_bp: float | None = (
+            (cur_us10y - cur_us2y) * 100.0
+            if cur_us10y is not None and cur_us2y is not None
+            else None
+        )
         daily_rows.append(
             {
                 "date": day,
@@ -2302,15 +2386,35 @@ def _build_narrative_timeline(
                 "vix_ratio": cur_ratio,
                 "hy_oas": cur_hy,
                 "sofr_iorb_bp": cur_sofr,
+                "us10y": cur_us10y,
+                "real10y": cur_real10y,
                 "real10y_chg63d": real_63d,
+                "yc_10y2y_bp": yc_10y2y_bp,
+                "usdjpy": cur_jpy,
+                "move": cur_move,
                 "usdjpy_carry": jpy_5d,
                 "breadth_ma50": breadth_ma50_by_date.get(day),
+                "breadth_ma200": breadth_ma200_by_date.get(day),
                 "dxy_5d": dxy_5d,
                 "u10_5d_bp": u10_5d_bp,
                 "spy_5d": spy_5d,
                 "gld_5d": gld_5d,
                 "gs_ptr": gs_ptr,
                 "ts_ptr": ts_ptr,
+                "spx_ptr": spx_ptr,
+                "spy_ptr": spy_ptr,
+                "qqq_ptr": qqq_ptr,
+                "rsp_ptr": rsp_ptr,
+                "vix_ptr": vix_ptr,
+                "vix3m_ptr": vix3m_ptr,
+                "skew_ptr": skew_ptr,
+                "hy_ptr": hy_ptr,
+                "baa_ptr": baa_ptr,
+                "hyg_ptr": hyg_ptr,
+                "u10_ptr": u10_ptr,
+                "real_ptr": real_ptr,
+                "move_ptr": move_ptr,
+                "jpy_ptr": jpy_ptr,
             }
         )
 
@@ -2393,6 +2497,13 @@ def _build_narrative_timeline(
         else:
             pass
 
+    state_to_tone: dict[risk.State, macro_dimensions.Tone] = {
+        "normal": "pos",
+        "alert": "warn",
+        "high": "neg",
+        "unknown": "neutral",
+    }
+    pillar_window = 210
     points: list[NarrativeTimelinePointModel] = []
     for idx in selected_indices:
         row = daily_rows[idx]
@@ -2424,18 +2535,106 @@ def _build_narrative_timeline(
             hy_oas_pct=row["hy_oas"],  # type: ignore[arg-type]
             as_of=day_str,
         )
+
+        # Strictly causal point-in-time 4-pillar evaluation (trailing 210-obs slices <= day_str).
+        p_spx = int(row["spx_ptr"])  # type: ignore[arg-type]
+        p_spy = int(row["spy_ptr"])  # type: ignore[arg-type]
+        p_qqq = int(row["qqq_ptr"])  # type: ignore[arg-type]
+        p_rsp = int(row["rsp_ptr"])  # type: ignore[arg-type]
+        p_vix = int(row["vix_ptr"])  # type: ignore[arg-type]
+        p_vix3m = int(row["vix3m_ptr"])  # type: ignore[arg-type]
+        p_skew = int(row["skew_ptr"])  # type: ignore[arg-type]
+        p_hy = int(row["hy_ptr"])  # type: ignore[arg-type]
+        p_baa = int(row["baa_ptr"])  # type: ignore[arg-type]
+        p_hyg = int(row["hyg_ptr"])  # type: ignore[arg-type]
+        p_u10 = int(row["u10_ptr"])  # type: ignore[arg-type]
+        p_real = int(row["real_ptr"])  # type: ignore[arg-type]
+        p_move = int(row["move_ptr"])  # type: ignore[arg-type]
+        p_jpy = int(row["jpy_ptr"])  # type: ignore[arg-type]
+
+        sofr_val_pt = row["sofr_iorb_bp"]
+        if isinstance(sofr_val_pt, (int, float)) and math.isfinite(float(sofr_val_pt)):
+            sofr_num = float(sofr_val_pt)
+            if sofr_num > 5.0:
+                hist_funding_state: str | None = "stressed"
+            elif sofr_num > 0.0:
+                hist_funding_state = "tightening"
+            else:
+                hist_funding_state = "ample"
+        else:
+            hist_funding_state = None
+
+        fp_snap = market.evaluate_four_pillars(
+            as_of=day_str,
+            spx=spx_all_vis[max(0, p_spx - pillar_window) : p_spx],
+            spy=spy_vis[max(0, p_spy - pillar_window) : p_spy],
+            qqq=qqq_vis[max(0, p_qqq - pillar_window) : p_qqq],
+            rsp=rsp_vis_all[max(0, p_rsp - pillar_window) : p_rsp],
+            vix=vix_vis[max(0, p_vix - pillar_window) : p_vix],
+            vix3m=vix3m_vis[max(0, p_vix3m - pillar_window) : p_vix3m],
+            skew=skew_vis[max(0, p_skew - pillar_window) : p_skew],
+            hy_oas=hy_vis[max(0, p_hy - pillar_window) : p_hy],
+            baa10y=baa_vis[max(0, p_baa - pillar_window) : p_baa],
+            hyg_ief=hyg_ief_vis[max(0, p_hyg - pillar_window) : p_hyg],
+            us10y=us10y_vis[max(0, p_u10 - pillar_window) : p_u10],
+            real10y=real_vis[max(0, p_real - pillar_window) : p_real],
+            move=move_vis[max(0, p_move - pillar_window) : p_move],
+            usdjpy=jpy_vis[max(0, p_jpy - pillar_window) : p_jpy],
+            above_ma50_pct=row["breadth_ma50"],  # type: ignore[arg-type]
+            above_ma200_pct=row["breadth_ma200"],  # type: ignore[arg-type]
+            breadth_as_of=day_str if row["breadth_ma50"] is not None else None,
+            sofr_iorb_5d_median_bp=row["sofr_iorb_bp"],  # type: ignore[arg-type]
+            sofr_as_of=day_str if row["sofr_iorb_bp"] is not None else None,
+            funding_state=hist_funding_state,
+        )
+        pillar_states: dict[market.PillarKey, NarrativePillarSnapshotModel] = {}
+        spy_vs_200_pt: float | None = None
+        for p_item in fp_snap.pillars:
+            lead_m = p_item.metrics[0] if p_item.metrics else None
+            pillar_states[p_item.key] = NarrativePillarSnapshotModel(
+                state=p_item.state,
+                state_label=p_item.state_label,
+                tone=state_to_tone.get(p_item.state, "neutral"),
+                lead_key=lead_m.key if lead_m is not None else p_item.key,
+                lead_value=_opt_round(lead_m.value, 2) if lead_m is not None else None,
+                lead_unit=lead_m.unit if lead_m is not None else "",
+            )
+            if p_item.key == "trend_breadth" and lead_m is not None:
+                spy_vs_200_pt = _opt_round(lead_m.value, 2)
+            else:
+                pass
+
+        hy_val_raw = row["hy_oas"]
+        hy_bps_val = (
+            round(float(hy_val_raw) * 100.0, 1)
+            if isinstance(hy_val_raw, (int, float)) and math.isfinite(float(hy_val_raw))
+            else None
+        )
         points.append(
             NarrativeTimelinePointModel(
                 date=day_str,
                 spx_close=float(row["spx_close"]),  # type: ignore[arg-type]
                 regime=row["regime"],  # type: ignore[arg-type]
+                overall_state=fp_snap.overall_state,
+                regime_label=fp_snap.regime_label,
                 vix=_opt_round(row["vix"], 2),  # type: ignore[arg-type]
                 vix_ratio=_opt_round(row["vix_ratio"], 4),  # type: ignore[arg-type]
                 hy_oas=_opt_round(row["hy_oas"], 2),  # type: ignore[arg-type]
+                hy_oas_bps=hy_bps_val,
                 sofr_iorb_bp=_opt_round(row["sofr_iorb_bp"], 1),  # type: ignore[arg-type]
                 breadth_ma50_pct=_opt_round(row["breadth_ma50"], 2),  # type: ignore[arg-type]
+                breadth_ma200_pct=_opt_round(row["breadth_ma200"], 2),  # type: ignore[arg-type]
+                spy_vs_ma200_pct=spy_vs_200_pt,
+                spx_vs_ma200_pct=_opt_round(row["trend_spx"], 2),  # type: ignore[arg-type]
+                us10y_pct=_opt_round(row["us10y"], 2),  # type: ignore[arg-type]
+                real10y_pct=_opt_round(row["real10y"], 2),  # type: ignore[arg-type]
+                real10y_chg63d_pp=_opt_round(row["real10y_chg63d"], 2),  # type: ignore[arg-type]
+                yc_10y2y_bps=_opt_round(row["yc_10y2y_bp"], 1),  # type: ignore[arg-type]
+                usdjpy=_opt_round(row["usdjpy"], 2),  # type: ignore[arg-type]
+                move=_opt_round(row["move"], 1),  # type: ignore[arg-type]
                 collateral_state=col_res.state_code,
                 octant_scores=oct_scores,
+                pillar_states=pillar_states,
             )
         )
 
@@ -2456,9 +2655,9 @@ def _build_narrative_timeline(
 
 def _market_timeline_cache_key(chart_range: market.MacroChartRange, as_of: str | None) -> str:
     if as_of is None:
-        return f"market-timeline:v8:r={chart_range}"
+        return f"market-timeline:v9:r={chart_range}"
     else:
-        return f"market-timeline:v8:r={chart_range}:as_of={as_of[:10]}"
+        return f"market-timeline:v9:r={chart_range}:as_of={as_of[:10]}"
 
 
 def _build_market_timeline_uncached(
@@ -2468,7 +2667,24 @@ def _build_market_timeline_uncached(
     as_of: str | None = None,
 ) -> NarrativeTimelineModel:
     x = Loader(conn)
-    x.preload_bars(["SPX", "SPY", "RSP", "VIX", "USDJPY", "DXY", "US10Y", "GLD", "GOLD", "TLT"])
+    x.preload_bars(
+        [
+            "SPX",
+            "SPY",
+            "QQQ",
+            "RSP",
+            "VIX",
+            "HYG",
+            "IEF",
+            "MOVE",
+            "USDJPY",
+            "DXY",
+            "US10Y",
+            "GLD",
+            "GOLD",
+            "TLT",
+        ]
+    )
     spx = x.bars("SPX")
     eff_as_of = as_of[:10] if as_of is not None else (spx[-1][0] if spx else None)
     spx_members = _spx_members()
@@ -2491,7 +2707,7 @@ def _build_market_timeline_uncached(
 
 
 def _market_cache_key() -> str:
-    return f"market:{risk.RISK_COPY_VERSION}:4p:v9"
+    return f"market:{risk.RISK_COPY_VERSION}:4p:v10"
 
 
 def _load_market_macro_catalysts(
@@ -2781,6 +2997,64 @@ def _validate_symbol(raw: str) -> str:
         return cleaned
 
 
+RV20_WINDOW = 20
+
+
+def rolling_rv20_series(series: Series, *, limit: int = YEAR) -> list[tuple[str, float]]:
+    """Canonical strictly causal 20-session log-return annualized realized volatility (`%`, ddof=1).
+
+    Shared across `/api/screens/volatility` (core anchors + VRP) and `/api/screens/macro-charts`
+    (`cross_asset_36` `rv20_pct`) so every surface displays the identical RV20 for the same symbol.
+    """
+    clean = [(d[:10], float(v)) for d, v in series if math.isfinite(v) and v > 0.0]
+    if len(clean) < RV20_WINDOW + 1:
+        return []
+    else:
+        pass
+    keep_len = limit + RV20_WINDOW + 1
+    if len(clean) > keep_len:
+        clean = clean[-keep_len:]
+    else:
+        pass
+    dates_ret: list[str] = []
+    log_rets: list[float] = []
+    for i in range(1, len(clean)):
+        lr = math.log(clean[i][1] / clean[i - 1][1])
+        if math.isfinite(lr):
+            dates_ret.append(clean[i][0])
+            log_rets.append(lr)
+        else:
+            pass
+    if len(log_rets) < RV20_WINDOW:
+        return []
+    else:
+        pass
+    ann_scale = math.sqrt(float(YEAR)) * 100.0
+    out: list[tuple[str, float]] = []
+    for idx in range(RV20_WINDOW - 1, len(log_rets)):
+        win = log_rets[idx - RV20_WINDOW + 1 : idx + 1]
+        mean = math.fsum(win) / float(RV20_WINDOW)
+        var = math.fsum((r - mean) * (r - mean) for r in win) / float(RV20_WINDOW - 1)
+        if math.isfinite(var) and var >= 0.0:
+            rv = math.sqrt(var) * ann_scale
+            if math.isfinite(rv):
+                out.append((dates_ret[idx], round(rv, 2)))
+            else:
+                pass
+        else:
+            pass
+    return out[-limit:]
+
+
+def latest_rv20_pct(series: Series) -> float | None:
+    """Latest canonical 20-trading-day log-return annualized realized volatility (`%`, ddof=1)."""
+    pts = rolling_rv20_series(series, limit=1)
+    if not pts:
+        return None
+    else:
+        return pts[-1][1]
+
+
 def _sample_ann_vol_pct(returns: list[float]) -> float | None:
     if len(returns) < 20:
         return None
@@ -2811,6 +3085,7 @@ def _build_cross_asset_36(conn: sqlite3.Connection, as_of: str | None) -> list[C
         r_tail = rets[-756:]
 
         ann_vol = _sample_ann_vol_pct(rets[-YEAR:])
+        rv20_pct = latest_rv20_pct(series)
         if len(r_tail) >= 20:
             ewma_seq = qm.compute_causal_ewma_vol(r_tail, lam=0.94, seed_window=20)
             latest_ewma = next((v for v in reversed(ewma_seq) if v is not None), None)
@@ -2851,6 +3126,7 @@ def _build_cross_asset_36(conn: sqlite3.Connection, as_of: str | None) -> list[C
                 ret_1y=_opt_round(market.change(series, YEAR, "pct"), 2),
                 tsmom_126=_opt_round(market.change(series, 126, "pct"), 2),
                 ann_vol=ann_vol,
+                rv20_pct=rv20_pct,
                 ewma_vol=ewma_vol,
                 garch_vol=garch_vol,
                 max_dd_1y=market.max_drawdown_pct(closes[-YEAR:]),
@@ -2962,9 +3238,9 @@ def _build_fed_balance_sheet_delta_13w(
 
 def _macro_charts_cache_key(chart_range: market.MacroChartRange, as_of: str | None) -> str:
     if as_of is None:
-        return f"macro-charts:v8:r={chart_range}"
+        return f"macro-charts:v9:r={chart_range}"
     else:
-        return f"macro-charts:v8:r={chart_range}:as_of={as_of[:10]}"
+        return f"macro-charts:v9:r={chart_range}:as_of={as_of[:10]}"
 
 
 def _build_macro_charts_uncached(
@@ -3041,7 +3317,7 @@ def _build_macro_charts_uncached(
         as_of=eff_as_of,
         start_date=start_date,
     )
-    ca36_key = f"macro-charts:ca36:{eff_as_of or 'none'}"
+    ca36_key = f"macro-charts:ca36:v2:{eff_as_of or 'none'}"
     cross_asset_36 = remember(
         conn, ca36_key, lambda: _CrossAsset36Cache(rows=_build_cross_asset_36(conn, eff_as_of))
     ).rows

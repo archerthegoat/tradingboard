@@ -45,10 +45,29 @@ _DevFpCacheVal = tuple[str, str, str | None, str | None]
 _DEV_FP_CACHE: OrderedDict[_DevFpCacheKey, _DevFpCacheVal] = OrderedDict()
 
 
+@dataclass(frozen=True)
+class _DevStageBMetrics:
+    """Hydrated Stage B Dev risk/return metrics for legacy reports missing modern fields."""
+
+    mdd_strat_dev_stage_b_frac: float | None
+    cagr_a_stage_b_pct: float | None
+    ulcer_a_stage_b_pct: float | None
+    total_sharpe_stage_b: float | None
+    excess_ir_stage_b: float | None
+
+
+_DEV_STAGE_B_CACHE_MAX = 256
+_DEV_STAGE_B_CACHE_LOCK = threading.Lock()
+_DevStageBCacheKey = tuple[str, memo.Stamp, str, str]
+_DEV_STAGE_B_CACHE: OrderedDict[_DevStageBCacheKey, _DevStageBMetrics | None] = OrderedDict()
+
+
 def clear_strategy_dev_cache() -> None:
-    """Clear the bounded in-process Dev fingerprint cache (used by tests & invalidation)."""
+    """Clear bounded in-process Dev fingerprint & Stage B caches (tests & invalidation)."""
     with _DEV_FP_CACHE_LOCK:
         _DEV_FP_CACHE.clear()
+    with _DEV_STAGE_B_CACHE_LOCK:
+        _DEV_STAGE_B_CACHE.clear()
 
 
 def _invalidate_strategy_caches(conn: sqlite3.Connection) -> None:
@@ -884,6 +903,113 @@ def _cached_dev_fingerprint(
     else:
         pass
     return result
+
+
+def _finite_opt(val: float | None) -> float | None:
+    if val is None or isinstance(val, bool) or not math.isfinite(float(val)):
+        return None
+    else:
+        return float(val)
+
+
+def _cached_dev_stage_b_metrics(
+    conn: sqlite3.Connection,
+    spec: sp.StrategySpec,
+    *,
+    spec_hash: str,
+    dev_end_hint: str | None = None,
+    ctx: _StrategyReadContext | None = None,
+    db_path: str | None = None,
+    db_stamp: memo.Stamp | None = None,
+) -> _DevStageBMetrics | None:
+    """Compute or retrieve strictly Dev-only Stage B MDD, Benchmark A CAGR/Ulcer, and Sharpe/IR.
+
+    Used to hydrate legacy stored strategy reports that predate `mdd_strat_dev_stage_b_frac`,
+    `cagr_a_stage_b_pct`, `ulcer_a_stage_b_pct`, or `total_sharpe_stage_b` without mutating SQLite
+    or touching any sealed OOS (`>= FINAL_OOS_START`) observations.
+    """
+    eff_dev_end: str | None = None
+    if (
+        isinstance(dev_end_hint, str)
+        and len(dev_end_hint) >= 10
+        and dev_end_hint[:10] < verify_core.FINAL_OOS_START
+    ):
+        eff_dev_end = dev_end_hint[:10]
+    else:
+        try:
+            eff_dev_end, _ = _compute_dev_cutoff_from_bars(
+                conn,
+                spec,
+                oos_start=verify_core.FINAL_OOS_START,
+                ctx=ctx,
+            )
+        except (ValueError, sp.StrategySpecError):
+            return None
+
+    eff_path = memo._db_file(conn) if db_path is None else db_path
+    cache_key: _DevStageBCacheKey | None = None
+    if eff_path:
+        eff_stamp = memo._stamp(conn, eff_path) if db_stamp is None else db_stamp
+        cache_key = (eff_path, eff_stamp, spec_hash, eff_dev_end)
+        with _DEV_STAGE_B_CACHE_LOCK:
+            if cache_key in _DEV_STAGE_B_CACHE:
+                _DEV_STAGE_B_CACHE.move_to_end(cache_key)
+                return _DEV_STAGE_B_CACHE[cache_key]
+            else:
+                pass
+    else:
+        pass
+
+    computed: _DevStageBMetrics | None = None
+    try:
+        dev_bundle, _, _ = load_strategy_market_bundle(
+            conn,
+            spec,
+            as_of=eff_dev_end,
+            max_bar_date_exclusive=verify_core.FINAL_OOS_START,
+            event_cutoff=eff_dev_end,
+            require_event_ledger=False,
+            ctx=ctx,
+        )
+        bt = eng.run_strategy_backtest(spec, dev_bundle, as_of=eff_dev_end)
+        if len(bt.days) >= 3:
+            mats = sv._build_market_matrices(spec, dev_bundle, bt)
+            end_idx = len(bt.days) - 1
+            wb = sv.compute_window_benchmarks(
+                spec,
+                dev_bundle,
+                mats,
+                start_idx=2,
+                end_idx=end_idx,
+                include_uniform_tilt=False,
+            )
+            r_b_dev = [float(bt.days[k].r_stage_b) for k in range(2, end_idx + 1)]
+            _, _, mdd_s_b, _ = sv._curve_drawdown_ulcer_cagr(r_b_dev)
+            excess_rf = [r_b_dev[i] - float(mats.c_on[2 + i]) for i in range(len(r_b_dev))]
+            active_b = [r_b_dev[i] - float(wb.r_b_bench_b[i]) for i in range(len(r_b_dev))]
+            total_hac = sv.compute_hac_sharpe(excess_rf)
+            active_hac = sv.compute_hac_sharpe(active_b)
+            computed = _DevStageBMetrics(
+                mdd_strat_dev_stage_b_frac=_finite_opt(mdd_s_b),
+                cagr_a_stage_b_pct=_finite_opt(wb.cagr_a_stage_b_pct),
+                ulcer_a_stage_b_pct=_finite_opt(wb.ulcer_a_stage_b_pct),
+                total_sharpe_stage_b=_finite_opt(total_hac.sr_ann),
+                excess_ir_stage_b=_finite_opt(active_hac.sr_ann),
+            )
+        else:
+            computed = None
+    except (ValueError, sp.StrategySpecError):
+        computed = None
+
+    if cache_key is not None:
+        with _DEV_STAGE_B_CACHE_LOCK:
+            _DEV_STAGE_B_CACHE[cache_key] = computed
+            _DEV_STAGE_B_CACHE.move_to_end(cache_key)
+            while len(_DEV_STAGE_B_CACHE) > _DEV_STAGE_B_CACHE_MAX:
+                _DEV_STAGE_B_CACHE.popitem(last=False)
+    else:
+        pass
+    return computed
 
 
 def _verdict_enum_dict(verdict: str) -> dict[str, str]:
