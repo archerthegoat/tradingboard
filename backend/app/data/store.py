@@ -244,20 +244,34 @@ def recent_bars(
         else:
             pass
 
-        # Resolve tight lower date bound via a single PK right-edge seek on a reference symbol.
-        ref_sym = "SPY" if "SPY" in out else unique[0]
-        if as_of is None:
-            ref_row = cur.execute(
-                "SELECT date FROM daily_bars WHERE symbol = ? ORDER BY date DESC LIMIT 1 OFFSET ?",
-                (ref_sym, limit - 1),
-            ).fetchone()
-        else:
-            ref_row = cur.execute(
-                "SELECT date FROM daily_bars WHERE symbol = ? AND date <= ? "
-                "ORDER BY date DESC LIMIT 1 OFFSET ?",
-                (ref_sym, as_of, limit - 1),
-            ).fetchone()
-        min_date: str | None = str(ref_row[0]) if ref_row is not None else None
+        # Resolve tight lower date bound via a single PK right-edge seek.
+        # Always probe SPY first (even when SPY is not in `unique`) so a missing/short
+        # `unique[0]` symbol NEVER triggers an unbounded full-history scan over all symbols.
+        min_date: str | None = None
+        probe_syms: list[str] = ["SPY"] if "SPY" not in out else ["SPY"]
+        for cand in unique[:10]:
+            if cand != "SPY":
+                probe_syms.append(cand)
+            else:
+                pass
+        for ref_sym in probe_syms:
+            if as_of is None:
+                ref_row = cur.execute(
+                    "SELECT date FROM daily_bars WHERE symbol = ? "
+                    "ORDER BY date DESC LIMIT 1 OFFSET ?",
+                    (ref_sym, limit - 1),
+                ).fetchone()
+            else:
+                ref_row = cur.execute(
+                    "SELECT date FROM daily_bars WHERE symbol = ? AND date <= ? "
+                    "ORDER BY date DESC LIMIT 1 OFFSET ?",
+                    (ref_sym, as_of, limit - 1),
+                ).fetchone()
+            if ref_row is not None:
+                min_date = str(ref_row[0])
+                break
+            else:
+                pass
 
         # Chunked indexed range scan in exact `(symbol, date)` PK order (no temp B-tree).
         for chunk_start in range(0, len(unique), _RECENT_BARS_IN_CHUNK):
@@ -970,26 +984,47 @@ def list_financial_facts_for_symbols(
         else:
             pass
 
-        sym_json = json.dumps(unique_syms)
-        if concept_list is not None:
-            cids = sorted(concept_map)
-            cid_ph = ",".join("?" for _ in cids)
-            sql = (
-                "SELECT symbol, cik, concept_id, start_date, end_date, "
-                "value, unit, form, accn, filed "
-                "FROM financial_facts "
-                "WHERE symbol IN (SELECT DISTINCT value FROM json_each(?)) "
-                f"AND concept_id IN ({cid_ph})"
-            )
-            params: list[object] = [sym_json, *cids]
+        if len(unique_syms) <= 50:
+            sym_ph = ",".join("?" for _ in unique_syms)
+            if concept_list is not None:
+                cids = sorted(concept_map)
+                cid_ph = ",".join("?" for _ in cids)
+                sql = (
+                    "SELECT symbol, cik, concept_id, start_date, end_date, "
+                    "value, unit, form, accn, filed "
+                    "FROM financial_facts "
+                    f"WHERE symbol IN ({sym_ph}) AND concept_id IN ({cid_ph})"
+                )
+                params: list[object] = [*unique_syms, *cids]
+            else:
+                sql = (
+                    "SELECT symbol, cik, concept_id, start_date, end_date, "
+                    "value, unit, form, accn, filed "
+                    "FROM financial_facts "
+                    f"WHERE symbol IN ({sym_ph})"
+                )
+                params = list(unique_syms)
         else:
-            sql = (
-                "SELECT symbol, cik, concept_id, start_date, end_date, "
-                "value, unit, form, accn, filed "
-                "FROM financial_facts "
-                "WHERE symbol IN (SELECT DISTINCT value FROM json_each(?))"
-            )
-            params = [sym_json]
+            sym_json = json.dumps(unique_syms)
+            if concept_list is not None:
+                cids = sorted(concept_map)
+                cid_ph = ",".join("?" for _ in cids)
+                sql = (
+                    "SELECT symbol, cik, concept_id, start_date, end_date, "
+                    "value, unit, form, accn, filed "
+                    "FROM financial_facts "
+                    "WHERE symbol IN (SELECT DISTINCT value FROM json_each(?)) "
+                    f"AND concept_id IN ({cid_ph})"
+                )
+                params = [sym_json, *cids]
+            else:
+                sql = (
+                    "SELECT symbol, cik, concept_id, start_date, end_date, "
+                    "value, unit, form, accn, filed "
+                    "FROM financial_facts "
+                    "WHERE symbol IN (SELECT DISTINCT value FROM json_each(?))"
+                )
+                params = [sym_json]
 
         try:
             rows = cur.execute(sql, params).fetchall()
@@ -1230,11 +1265,14 @@ def list_edgar_submissions(
 def watchlist_stocks(
     conn: sqlite3.Connection,
     lists: Sequence[str] | None = ("plan", "portfolio"),
+    *,
+    allow_watch_fallback: bool = False,
 ) -> list[str]:
     """Return stock symbols from requested watchlist `lists`.
 
-    Defaults to `('plan', 'portfolio')`, falling back to legacy `'watch'` ONLY when both
-    `'plan'` and `'portfolio'` are empty (preserving backward compatibility on pre-v7 DBs).
+    Defaults to `('plan', 'portfolio')` with strict scoping (`allow_watch_fallback=False`)
+    so `/radar` NEVER silently dumps legacy `'watch'` rows when `plan`/`portfolio` are empty.
+    Pass `allow_watch_fallback=True` or explicit `lists=('watch',)` for legacy callers.
     """
     if lists is None:
         rows = conn.execute(
@@ -1258,7 +1296,7 @@ def watchlist_stocks(
     ).fetchall()
     if rows:
         return [str(r[0]) for r in rows]
-    elif set(cleaned) == {"plan", "portfolio"}:
+    elif allow_watch_fallback and set(cleaned) == {"plan", "portfolio"}:
         fallback = conn.execute(
             "SELECT w.symbol FROM watchlist w JOIN instruments i ON i.symbol = w.symbol "
             "WHERE i.kind = 'stock' AND w.list = 'watch' ORDER BY w.rowid"
@@ -1266,6 +1304,42 @@ def watchlist_stocks(
         return [str(r[0]) for r in fallback]
     else:
         return []
+
+
+def watchlist_core_instruments(
+    conn: sqlite3.Connection,
+    lists: Sequence[str] = ("portfolio", "plan"),
+    *,
+    include_etfs: bool = True,
+) -> list[sqlite3.Row]:
+    """Strictly return `(symbol, list, name, kind)` rows from core `portfolio`/`plan` buckets.
+
+    NEVER falls back to legacy `'watch'`. Includes both `'stock'` and `'etf'` when
+    `include_etfs=True`, ordered by bucket (`portfolio` first, then `plan`) and insertion order.
+    """
+    cleaned = tuple(dict.fromkeys(str(item).strip() for item in lists if str(item).strip()))
+    if not cleaned:
+        return []
+    else:
+        pass
+    ph = ",".join("?" for _ in cleaned)
+    kind_clause = "i.kind IN ('stock', 'etf')" if include_etfs else "i.kind = 'stock'"
+    return conn.execute(
+        "SELECT w.symbol, w.list, i.name, i.kind "
+        "FROM watchlist w JOIN instruments i ON i.symbol = w.symbol "
+        f"WHERE {kind_clause} AND w.list IN ({ph}) "
+        "ORDER BY CASE w.list WHEN 'portfolio' THEN 0 WHEN 'plan' THEN 1 ELSE 2 END, w.rowid",
+        cleaned,
+    ).fetchall()
+
+
+def count_watchlist_bucket(conn: sqlite3.Connection, list_key: str) -> int:
+    """Return row count for a single watchlist bucket (e.g. legacy `'watch'`)."""
+    row = conn.execute(
+        "SELECT COUNT(*) FROM watchlist WHERE list = ?",
+        (list_key,),
+    ).fetchone()
+    return int(row[0]) if row is not None and row[0] is not None else 0
 
 
 def watchlist_rows(conn: sqlite3.Connection) -> list[sqlite3.Row]:
@@ -1454,6 +1528,31 @@ def earnings_with_fetched_at(conn: sqlite3.Connection) -> tuple[list[tuple[str, 
     """Stored announcement dates and when that calendar was fetched (None when empty)."""
     row = conn.execute("SELECT MAX(fetched_at) FROM earnings_calendar").fetchone()
     return earnings_rows(conn), row[0]
+
+
+def symbol_earnings_with_fetched_at(
+    conn: sqlite3.Connection, symbol: str
+) -> tuple[list[str], str | None, bool]:
+    """Single-symbol earnings dates plus `(MAX(fetched_at), has_any_rows)` without full scan."""
+    cur = conn.cursor()
+    cur.row_factory = None
+    try:
+        dates = [
+            str(r[0])
+            for r in cur.execute(
+                "SELECT report_date FROM earnings_calendar WHERE symbol = ? ORDER BY report_date",
+                (symbol,),
+            ).fetchall()
+        ]
+        meta = cur.execute(
+            "SELECT MAX(fetched_at), EXISTS(SELECT 1 FROM earnings_calendar LIMIT 1) "
+            "FROM earnings_calendar"
+        ).fetchone()
+    finally:
+        cur.close()
+    fetched_at = str(meta[0]) if meta is not None and meta[0] is not None else None
+    has_any = bool(meta[1]) if meta is not None else False
+    return dates, fetched_at, has_any
 
 
 def insert_event_version(
@@ -6438,15 +6537,22 @@ def sync_watchlist_lists(
     portfolio_symbols: Sequence[str],
     prune: bool,
     added_at: str,
+    prune_watch: bool = False,
+    known_etf_symbols: Iterable[str] = (),
 ) -> tuple[list[str], list[str], list[str]]:
     """Sync `'portfolio'` and `'plan'` lists with `portfolio > plan` precedence (caller commits).
 
     Returns `(added, moved, pruned)`. Never deletes or modifies `'index'` rows.
+    Supports both stocks and ETFs (`kind IN ('stock', 'etf')`); preserves existing instrument kind
+    and classifies symbols in `known_etf_symbols` as `'etf'` on insert.
+    When `prune=True`, removes all unlisted `('plan', 'portfolio', 'watch')` rows.
+    When `prune=False` and `prune_watch=True`, removes ONLY unlisted legacy `'watch'` rows.
     """
     existing = {
         str(r["symbol"]): str(r["list"])
         for r in conn.execute("SELECT symbol, list FROM watchlist").fetchall()
     }
+    etf_set = {str(s).strip().upper() for s in known_etf_symbols if str(s).strip()}
     desired: dict[str, str] = {}
     for sym in portfolio_symbols:
         desired[sym] = "portfolio"
@@ -6466,7 +6572,8 @@ def sync_watchlist_lists(
             continue
         elif cur_list is None:
             if instrument(conn, sym) is None:
-                upsert_instrument(conn, sym, "stock", None)
+                default_kind = "etf" if sym in etf_set else "stock"
+                upsert_instrument(conn, sym, default_kind, None)
             else:
                 pass
             conn.execute(
@@ -6487,6 +6594,13 @@ def sync_watchlist_lists(
     if prune:
         for sym, cur_list in existing.items():
             if cur_list in ("plan", "portfolio", "watch") and sym not in desired:
+                conn.execute("DELETE FROM watchlist WHERE symbol = ?", (sym,))
+                pruned.append(sym)
+            else:
+                pass
+    elif prune_watch:
+        for sym, cur_list in existing.items():
+            if cur_list == "watch" and sym not in desired:
                 conn.execute("DELETE FROM watchlist WHERE symbol = ?", (sym,))
                 pruned.append(sym)
             else:

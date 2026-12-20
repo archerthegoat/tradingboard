@@ -61,7 +61,7 @@ GROUP_LABELS: dict[GroupKey, str] = {
     "bars": "日线",
     "macro": "宏观",
     "iv": "期权IV",
-    "positioning": "持仓",
+    "positioning": "期货持仓(CFTC)",
     "fundamentals": "财报",
 }
 
@@ -411,7 +411,7 @@ def evaluate_freshness(
     cboe_meta = store.series_as_of_map(conn, list(cboe.SERIES))
     cot_meta = store.cot_as_of_map(conn)
     holdings_meta = store.etf_holdings_as_of_map(conn, list(holdings_free.SUPPORTED_ETFS))
-    watch_stocks = store.watchlist_stocks(conn)
+    watch_stocks = store.watchlist_stocks(conn, allow_watch_fallback=True)
     fund_meta = store.fundamentals_as_of_map(conn, watch_stocks)
     edgar_subs = store.list_edgar_submissions(conn, watch_stocks)
     edgar_filed = store.financial_facts_max_filed_map(conn, watch_stocks)
