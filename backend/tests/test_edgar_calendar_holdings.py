@@ -2131,3 +2131,83 @@ def test_holdings_overwrite_guards_block_bad_snapshots_and_allow_broken_recovery
             ssga_dummy.close()
     finally:
         conn.close()
+
+
+def test_w1a_audit_ticker_preference_dot_derivatives_and_tier2_resilience():
+    # W1A-01: dot-alias derivatives (EF.WT, ACME.WT, BAC.PL, ABCDE.U) must land in tier 3,
+    # and normalized share classes (BRK-B, ABCD-B) must land in tier 1.
+    assert holdings_free._ticker_preference_key("ABCD-B")[0] == 1
+    assert holdings_free._ticker_preference_key("BRK.B")[0] == 1
+    for deriv in ("EF.WT", "ACME.WT", "ACME-WT", "BAC.PL", "ABCDE.U"):
+        assert holdings_free._ticker_preference_key(deriv)[0] == 3, deriv
+    assert holdings_free._ticker_preference_key("ABCD-B") < holdings_free._ticker_preference_key(
+        "EF.WT"
+    )
+    assert holdings_free._ticker_preference_key("ACME") < holdings_free._ticker_preference_key(
+        "ACME.WT"
+    )
+
+    resolver = holdings_free.NportTickerResolver.build(
+        company_tickers={
+            "EF.WT": ("0001000001", "Synthetic Multi Corp"),
+            "ABCD-B": ("0001000002", "Synthetic Multi Corp"),
+        }
+    )
+    assert resolver.resolve_name("Synthetic Multi Corp") == "ABCD-B"
+
+    # W1A-02: Tier-2 submissions fallback skips 404 / malformed XML and matches the valid filing.
+    valid_xml = _make_nport_xml(
+        series_id="S000034411",
+        series_name="VanEck Semiconductor ETF",
+        rep_pd_date="2026-09-30",
+        securities=[
+            {"name": "NVIDIA Corp", "ticker": "NVDA", "pct_val": "20.0"},
+            {"name": "Broadcom Inc", "ticker": "AVGO", "pct_val": "70.0"},
+        ],
+    )
+
+    def _handler(req: httpx.Request) -> httpx.Response:
+        url = str(req.url)
+        if "efts.sec.gov" in url:
+            return httpx.Response(200, json={"hits": {"hits": []}})
+        elif "submissions/CIK0001137360.json" in url:
+            return httpx.Response(
+                200,
+                json={
+                    "filings": {
+                        "recent": {
+                            "form": ["NPORT-P", "NPORT-P", "NPORT-P"],
+                            "accessionNumber": [
+                                "0001-26-000001",
+                                "0001-26-000002",
+                                "0001-26-000003",
+                            ],
+                            "filingDate": ["2026-11-01", "2026-10-30", "2026-10-28"],
+                            "primaryDocument": [
+                                "missing.xml",
+                                "broken.xml",
+                                "primary_doc.xml",
+                            ],
+                        },
+                        "files": [],
+                    }
+                },
+            )
+        elif url.endswith("/missing.xml"):
+            return httpx.Response(404)
+        elif url.endswith("/broken.xml"):
+            return httpx.Response(200, content=b"<not-closed-xml")
+        elif url.endswith("/primary_doc.xml"):
+            return httpx.Response(200, content=valid_xml)
+        else:
+            return httpx.Response(404)
+
+    with httpx.Client(transport=httpx.MockTransport(_handler)) as http:
+        rows = holdings_free.fetch_sec_nport_holdings(
+            http,
+            "SMH",
+            today=date(2026, 11, 15),
+            limiter=_fast_edgar_limiter(),
+        )
+    assert [r.asset for r in rows] == ["AVGO", "NVDA"]
+    assert rows[0].as_of == "2026-09-30"

@@ -239,7 +239,8 @@ _SEC_STATE_SLASH_RE = re.compile(r"\s*/\s*[A-Z]{2,6}/?\s*$")
 _NON_ALNUM_KEEP_DASH_RE = re.compile(r"[^A-Z0-9\s-]+")
 _SPACED_INITIALS_RE = re.compile(r"\b([A-Z])\s+(?=[A-Z]\b)")
 _COLLAPSE_SEP_RE = re.compile(r"[\s-]+")
-_DERIVATIVE_TICKER_SUFFIX_RE = re.compile(r"-(?:WT|WS|W|UN|U|RT|R|P[A-Z0-9]*)$")
+_DERIVATIVE_TICKER_SUFFIX_RE = re.compile(r"[.-](?:WT|WS|W|UN|U|RT|R|P[A-Z0-9]*)$")
+_NORMALIZED_SHARE_CLASS_RE = re.compile(r"^[A-Z]{1,4}-[A-Z]$")
 _PLAIN_US_COMMON_RE = re.compile(r"^[A-Z]{1,5}$")
 _CORP_SUFFIXES: frozenset[str] = frozenset(
     {
@@ -817,7 +818,7 @@ def _ticker_preference_key(symbol: str, *, source_rank: int = 0) -> tuple[int, i
         tier = 3
     elif _PLAIN_US_COMMON_RE.match(norm) is not None:
         tier = 0
-    elif _US_SHARE_CLASS_RE.match(norm) is not None:
+    elif _NORMALIZED_SHARE_CLASS_RE.match(norm) is not None:
         tier = 1
     else:
         tier = 2
@@ -1590,10 +1591,13 @@ def fetch_sec_nport_holdings(
             cik_int=cik_int, accn_nodash=accn_nodash, doc=doc
         )
         bucket.acquire()
-        xml_resp = edgar_http.get(xml_url)
-        xml_resp.raise_for_status()
-        raw_bytes = xml_resp.content
-        xml_series_id, xml_series_name, _ = extract_nport_metadata(raw_bytes)
+        try:
+            xml_resp = edgar_http.get(xml_url)
+            xml_resp.raise_for_status()
+            raw_bytes = xml_resp.content
+            xml_series_id, xml_series_name, _ = extract_nport_metadata(raw_bytes)
+        except (httpx.HTTPError, ValueError):
+            continue
 
         matched = False
         if target_series_id is not None and xml_series_id is not None:

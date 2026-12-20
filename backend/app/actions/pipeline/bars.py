@@ -1859,7 +1859,15 @@ def refresh_symbols(
                 else:
                     pass
                 if active_breaker.is_open:
-                    results.append(SymbolResult(symbol, "failed", 0, YAHOO_BREAKER_MESSAGE))
+                    results.append(
+                        SymbolResult(
+                            symbol,
+                            "failed",
+                            0,
+                            YAHOO_BREAKER_MESSAGE,
+                            non_blocking=symbol.strip().upper() in massive.NON_US_EXPLICIT_SYMBOLS,
+                        )
+                    )
                     continue
                 else:
                     pass
