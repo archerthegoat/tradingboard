@@ -3591,11 +3591,6 @@ def validation_v2_to_dict(report: EventValidationV2Report) -> dict[str, Any]:
         "direction": report.direction,
         "direction_sign": report.direction_sign,
         "control_mode": report.control_mode,
-        "dev_start": report.dev_start,
-        "dev_end": report.dev_end,
-        "dev_purge_end": report.dev_purge_end,
-        "oos_start": report.oos_start,
-        "oos_end": report.oos_end,
         "dev_range": {
             "start": report.dev_start,
             "end": report.dev_end,
@@ -3613,9 +3608,6 @@ def validation_v2_to_dict(report: EventValidationV2Report) -> dict[str, Any]:
         "stat_obs": report.stat_obs,
         "median_excess_pp": report.median_excess_pp,
         "min_spread_pp": report.min_spread_pp,
-        "same_sign_count": report.same_sign_count,
-        "same_sign_required": report.same_sign_required,
-        "same_sign_rate": report.same_sign_rate,
         "same_sign": {
             "count": report.same_sign_count,
             "required": report.same_sign_required,

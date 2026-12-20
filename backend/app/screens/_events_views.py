@@ -17,7 +17,6 @@ from app.data import store
 from app.domain import events as ev
 from app.domain import events_validation as ev_val
 from app.domain import market as market_domain
-from app.domain import plumbing as plumbing_domain
 from app.domain import sector_fundamentals as sec_fund
 from app.screens import memo
 from app.screens._events_eval import (
@@ -33,8 +32,13 @@ from app.screens._events_eval import (
     _safe_current_fdr,
 )
 from app.screens._events_inputs import (
+    _MACRO_INDEX_CACHE,
+    _MACRO_INDEX_CACHE_LOCK,
     EventInputs,
+    _acquire_key_lock,
     _collect_needed_readings,
+    _load_macro_index_for_co_occurrence,
+    _release_key_lock,
     catalog_keys,
     load_event_inputs,
 )
@@ -64,14 +68,6 @@ from app.universe import (
 
 _FwdMetricsEntry = tuple[list[float | None], list[float | None], list[float | None]]
 
-_MACRO_INDEX_CACHE_MAX = 8
-_MACRO_INDEX_CACHE_LOCK = threading.Lock()
-_MACRO_INDEX_CACHE: OrderedDict[
-    tuple[str, memo.Stamp], tuple[market_domain.PointInTimeMacroIndex, str | None]
-] = OrderedDict()
-_MACRO_INDEX_BUILD_LOCKS_GUARD = threading.Lock()
-_MACRO_INDEX_BUILD_LOCKS: dict[tuple[str, memo.Stamp], tuple[threading.RLock, int]] = {}
-
 
 @dataclass(frozen=True)
 class _CachedEventEvalSeries:
@@ -97,42 +93,6 @@ def clear_event_view_caches() -> None:
         _MACRO_INDEX_CACHE.clear()
     with _EVENT_EVAL_CACHE_LOCK:
         _EVENT_EVAL_CACHE.clear()
-
-
-def _acquire_key_lock(
-    guard: threading.Lock,
-    table: dict[Any, tuple[threading.RLock, int]],
-    key: Any,
-) -> threading.RLock:
-    with guard:
-        entry = table.get(key)
-        if entry is None:
-            lock = threading.RLock()
-            table[key] = (lock, 1)
-        else:
-            lock, cnt = entry
-            table[key] = (lock, cnt + 1)
-    lock.acquire()
-    return lock
-
-
-def _release_key_lock(
-    guard: threading.Lock,
-    table: dict[Any, tuple[threading.RLock, int]],
-    key: Any,
-    lock: threading.RLock,
-) -> None:
-    lock.release()
-    with guard:
-        entry = table.get(key)
-        if entry is not None:
-            _, cnt = entry
-            if cnt <= 1:
-                table.pop(key, None)
-            else:
-                table[key] = (lock, cnt - 1)
-        else:
-            pass
 
 
 def _load_or_eval_event_series(
@@ -1319,116 +1279,6 @@ def _co_occurrence_metrics_model(m: market_domain.CoOccurrenceMetrics) -> CoOccu
         move=m.move,
         spx_dd_63d=m.spx_dd_63d,
     )
-
-
-def _load_macro_index_for_co_occurrence(
-    conn: sqlite3.Connection,
-) -> tuple[market_domain.PointInTimeMacroIndex, str | None]:
-    db_path = memo._db_file(conn)
-    cache_key: tuple[str, memo.Stamp] | None = None
-    if db_path:
-        cache_key = (db_path, memo._stamp(conn, db_path))
-        with _MACRO_INDEX_CACHE_LOCK:
-            hit = _MACRO_INDEX_CACHE.get(cache_key)
-            if hit is not None:
-                _MACRO_INDEX_CACHE.move_to_end(cache_key)
-                return hit
-            else:
-                pass
-    else:
-        pass
-
-    flight_lock = (
-        _acquire_key_lock(_MACRO_INDEX_BUILD_LOCKS_GUARD, _MACRO_INDEX_BUILD_LOCKS, cache_key)
-        if cache_key is not None
-        else None
-    )
-    try:
-        if cache_key is not None:
-            with _MACRO_INDEX_CACHE_LOCK:
-                hit2 = _MACRO_INDEX_CACHE.get(cache_key)
-                if hit2 is not None:
-                    _MACRO_INDEX_CACHE.move_to_end(cache_key)
-                    return hit2
-                else:
-                    pass
-        else:
-            pass
-
-        bar_syms = [
-            "SPX",
-            "SPY",
-            "QQQ",
-            "RSP",
-            "VIX",
-            "HYG",
-            "IEF",
-            "US10Y",
-            "MOVE",
-            "USDJPY",
-        ]
-        closes_map = store.batch_closes(conn, bar_syms)
-        spx = closes_map.get("SPX", [])
-        vix3m_cboe = store.get_series(conn, "CBOE_VIX3M")
-        vix3m_fred = store.get_series(conn, "VIX3M")
-        if vix3m_cboe and (not vix3m_fred or vix3m_cboe[-1][0] >= vix3m_fred[-1][0]):
-            vix3m = vix3m_cboe
-        else:
-            vix3m = vix3m_fred
-
-        skew_cboe = store.get_series(conn, "CBOE_SKEW")
-        skew_fb = store.get_series(conn, "SKEW")
-        if skew_cboe and (not skew_fb or skew_cboe[-1][0] >= skew_fb[-1][0]):
-            skew = skew_cboe
-        else:
-            skew = skew_fb
-
-        sofr_rows = plumbing_domain.compute_sofr_iorb_spread(
-            store.get_series(conn, "SOFR"),
-            store.get_series(conn, "IOER"),
-            store.get_series(conn, "IORB"),
-            as_of=None,
-        )
-        sofr_5d = plumbing_domain.compute_rolling_median([(d, v) for d, v, _ in sofr_rows])
-
-        idx = market_domain.PointInTimeMacroIndex(
-            spx=spx,
-            spy=closes_map.get("SPY", []),
-            qqq=closes_map.get("QQQ", []),
-            rsp=closes_map.get("RSP", []),
-            vix=closes_map.get("VIX", []),
-            vix3m=vix3m,
-            skew=skew,
-            hy_oas=store.get_series(conn, "HY_OAS"),
-            baa10y=store.get_series(conn, "BAA10Y"),
-            hyg_ief=market_domain.ratio(closes_map.get("HYG", []), closes_map.get("IEF", [])),
-            us10y=closes_map.get("US10Y", []),
-            real10y=store.get_series(conn, "REAL10Y"),
-            move=closes_map.get("MOVE", []),
-            usdjpy=closes_map.get("USDJPY", []),
-            sofr_iorb_5d_series=sofr_5d,
-        )
-        spx_as_of = spx[-1][0] if spx else None
-        built = (idx, spx_as_of)
-        if cache_key is not None:
-            with _MACRO_INDEX_CACHE_LOCK:
-                _MACRO_INDEX_CACHE[cache_key] = built
-                _MACRO_INDEX_CACHE.move_to_end(cache_key)
-                while len(_MACRO_INDEX_CACHE) > _MACRO_INDEX_CACHE_MAX:
-                    _MACRO_INDEX_CACHE.popitem(last=False)
-        else:
-            pass
-        return built
-    finally:
-        if cache_key is not None and flight_lock is not None:
-            _release_key_lock(
-                _MACRO_INDEX_BUILD_LOCKS_GUARD,
-                _MACRO_INDEX_BUILD_LOCKS,
-                cache_key,
-                flight_lock,
-            )
-        else:
-            pass
 
 
 def _build_event_co_occurrence(
