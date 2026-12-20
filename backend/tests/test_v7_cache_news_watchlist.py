@@ -583,8 +583,11 @@ def test_watchlist_stocks_fallback_sync_precedence_triggers_and_cli(
     store.insert_watchlist(conn, "AAPL", "watch", False, NOW.isoformat(timespec="seconds"))
     conn.commit()
 
-    # Fallback to `'watch'` ONLY when both `plan` and `portfolio` are empty.
-    assert store.watchlist_stocks(conn) == ["AAPL"]
+    # Strict v11 default (`allow_watch_fallback=False`) NEVER silently dumps `'watch'`;
+    # explicit `allow_watch_fallback=True` or `lists=("watch",)` preserves legacy fallback.
+    assert store.watchlist_stocks(conn) == []
+    assert store.watchlist_stocks(conn, allow_watch_fallback=True) == ["AAPL"]
+    assert store.watchlist_stocks(conn, lists=("watch",)) == ["AAPL"]
     assert store.watchlist_stocks(conn, lists=("portfolio",)) == []
     conn.close()
 

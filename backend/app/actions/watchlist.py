@@ -17,6 +17,7 @@ from pydantic import AliasChoices, BaseModel, ConfigDict, Field, field_validator
 
 from app.data import store
 from app.deps import Conn, Now, ReadConn, require_write_token
+from app.domain import market as market_domain
 from app.domain.dossier import (
     FORBIDDEN_POSITION_WORDS_ZH,
     FORBIDDEN_TEXT_REGEXES_EN,
@@ -27,6 +28,11 @@ from app.screens import memo
 from app.universe import INDEX, INITIAL_WATCH, NON_STOCK_UNIVERSE, TRACKED
 
 SYMBOL = re.compile(r"^[A-Z][A-Z0-9._\-]{0,23}$")
+_KNOWN_ETF_SYMBOLS: frozenset[str] = frozenset(
+    {sym for sym, _, kind in TRACKED if kind == "etf"}
+    | {sym for sym, _ in market_domain.CROSS_ASSET_36_SPEC}
+)
+_NON_INVESTABLE_UNIVERSE: frozenset[str] = frozenset(NON_STOCK_UNIVERSE - _KNOWN_ETF_SYMBOLS)
 
 TriggerMetric = Literal[
     "price",
@@ -60,6 +66,7 @@ router = APIRouter()
 class AddRequest(BaseModel):
     symbol: str
     kind: Literal["stock", "etf"] = "stock"
+    list: Literal["portfolio", "plan", "watch"] = "watch"
     holding: bool = False
 
     @field_validator("symbol")
@@ -107,6 +114,7 @@ class SyncWatchlistRequest(BaseModel):
     plan: list[str] = Field(default_factory=list)
     portfolio: list[str] = Field(default_factory=list)
     prune: bool = False
+    prune_watch: bool = False
 
     @field_validator("plan", "portfolio")
     @classmethod
@@ -337,14 +345,22 @@ def resolve_sync_precedence(
     dependencies=[Depends(require_write_token)],
 )
 def add(body: AddRequest, conn: Conn, now: Now) -> AddResult:
-    if body.kind != "stock":
-        raise HTTPException(409, "观察池仅支持个股（kind='stock'），不支持 ETF 或指数")
+    target_list = body.list
+    allow_etf = target_list in ("portfolio", "plan")
+    if allow_etf:
+        if body.symbol in _NON_INVESTABLE_UNIVERSE:
+            raise HTTPException(409, f"{body.symbol} 属于指数/利率/外汇/期货标的，仅支持股票或 ETF")
+        else:
+            pass
     else:
-        pass
-    if body.symbol in NON_STOCK_UNIVERSE:
-        raise HTTPException(409, f"{body.symbol} 属于指数/ETF/宏观标的，观察池仅支持个股")
-    else:
-        pass
+        if body.kind != "stock":
+            raise HTTPException(409, "观察池仅支持个股（kind='stock'），不支持 ETF 或指数")
+        else:
+            pass
+        if body.symbol in NON_STOCK_UNIVERSE:
+            raise HTTPException(409, f"{body.symbol} 属于指数/ETF/宏观标的，观察池仅支持个股")
+        else:
+            pass
 
     if not conn.in_transaction:
         conn.execute("BEGIN IMMEDIATE")
@@ -356,17 +372,35 @@ def add(body: AddRequest, conn: Conn, now: Now) -> AddResult:
         else:
             pass
         existing_kind = store.instrument_kind(conn, body.symbol)
-        if existing_kind is not None and existing_kind != "stock":
-            raise HTTPException(
-                409, f"{body.symbol} 在库内类型为 {existing_kind}，观察池仅支持个股"
-            )
+        if allow_etf:
+            if existing_kind is not None and existing_kind not in ("stock", "etf"):
+                raise HTTPException(
+                    409,
+                    f"{body.symbol} 在库内类型为 {existing_kind}，仅支持股票或 ETF",
+                )
+            else:
+                pass
+            if existing_kind is None:
+                resolved_kind = (
+                    "etf" if (body.kind == "etf" or body.symbol in _KNOWN_ETF_SYMBOLS) else "stock"
+                )
+                store.upsert_instrument(conn, body.symbol, resolved_kind, None)
+            else:
+                pass
         else:
-            pass
-        if existing_kind is None:
-            store.upsert_instrument(conn, body.symbol, "stock", None)
-        else:
-            pass
-        store.insert_watchlist(conn, body.symbol, "watch", False, now.isoformat(timespec="seconds"))
+            if existing_kind is not None and existing_kind != "stock":
+                raise HTTPException(
+                    409, f"{body.symbol} 在库内类型为 {existing_kind}，观察池仅支持个股"
+                )
+            else:
+                pass
+            if existing_kind is None:
+                store.upsert_instrument(conn, body.symbol, "stock", None)
+            else:
+                pass
+        store.insert_watchlist(
+            conn, body.symbol, target_list, False, now.isoformat(timespec="seconds")
+        )
         store.bump_generation(conn)
         conn.commit()
     except HTTPException:
@@ -380,6 +414,7 @@ def add(body: AddRequest, conn: Conn, now: Now) -> AddResult:
         raise
     memo.invalidate(conn, "valuation")
     memo.invalidate(conn, "watchlist")
+    memo.invalidate(conn, "screen_radar")
     memo.invalidate(conn, "status")
     memo.invalidate(conn, "search_index")
     return AddResult(symbol=body.symbol, has_bars=store.has_bars(conn, body.symbol))
@@ -406,6 +441,8 @@ def sync_watchlist(body: SyncWatchlistRequest, conn: Conn, now: Now) -> SyncWatc
             plan_symbols=plan_clean,
             portfolio_symbols=port_clean,
             prune=body.prune,
+            prune_watch=body.prune_watch,
+            known_etf_symbols=_KNOWN_ETF_SYMBOLS,
             added_at=added_at,
         )
         gen = store.bump_generation(conn)
@@ -633,6 +670,7 @@ def update(symbol: str, body: UpdateRequest, conn: Conn) -> Response:
     conn.commit()
     memo.invalidate(conn, "valuation")
     memo.invalidate(conn, "watchlist")
+    memo.invalidate(conn, "screen_radar")
     memo.invalidate(conn, "status")
     memo.invalidate(conn, "search_index")
     return Response(status_code=204)
@@ -660,6 +698,7 @@ def remove(symbol: str, conn: Conn) -> Response:
     conn.commit()
     memo.invalidate(conn, "valuation")
     memo.invalidate(conn, "watchlist")
+    memo.invalidate(conn, "screen_radar")
     memo.invalidate(conn, "status")
     memo.invalidate(conn, "search_index")
     return Response(status_code=204)

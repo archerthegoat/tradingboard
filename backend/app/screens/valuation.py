@@ -537,6 +537,27 @@ class QuickFactPeerModel(BaseModel):
     ev_sales: float | None = None
 
 
+QuickFactAlertKind = Literal[
+    "trigger_hit",
+    "valuation_extreme_low",
+    "valuation_extreme_high",
+    "earnings_soon",
+    "ticker_catalyst",
+]
+QuickFactAlertSeverity = Literal["high", "medium", "info"]
+
+
+class QuickFactAlertModel(BaseModel):
+    """Active system/valuation/trigger/catalyst alert matching `/api/screens/radar` semantics."""
+
+    kind: QuickFactAlertKind
+    severity: QuickFactAlertSeverity
+    title: str
+    detail: str
+    metric_value: float | None = None
+    as_of: str | None = None
+
+
 class QuickFactResponse(BaseModel):
     symbol: str
     name: str | None = None
@@ -557,6 +578,7 @@ class QuickFactResponse(BaseModel):
     reverse_dcf: QuickFactReverseDcfModel | None = None
     auto_peers: list[QuickFactPeerModel] = Field(default_factory=list)
     active_triggers: list[EvaluatedWatchlistTriggerModel] = Field(default_factory=list)
+    system_alerts: list[QuickFactAlertModel] = Field(default_factory=list)
     recent_briefs: list[NewsBriefItem] = Field(default_factory=list)
     active_dossier_summary: QuickFactActiveDossierSummaryModel | None = None
     pending_dossier_review: QuickFactPendingDossierReviewModel | None = None
@@ -1101,6 +1123,11 @@ def _estimates_from_snapshots(
         return rows, f"{latest_source_pair[1]} · 历史快照"
 
 
+_VALUATION_EDGAR_CONCEPTS: frozenset[str] = frozenset(
+    ef.CURATED_CONCEPTS | ef.FINANCIAL_INDICATOR_CONCEPTS
+)
+
+
 def _load_symbol_valuation_inputs(
     conn: sqlite3.Connection,
     sym: str,
@@ -1127,7 +1154,9 @@ def _load_symbol_valuation_inputs(
     eligible_bars = [b for b in bars if cutoff is None or b.date <= cutoff]
     latest_bar_date = eligible_bars[-1].date if eligible_bars else cutoff
 
-    all_edgar_rows = store.get_financial_facts(conn, sym, as_of=None)
+    all_edgar_rows = store.list_financial_facts_for_symbols(
+        conn, [sym], concepts=_VALUATION_EDGAR_CONCEPTS
+    ).get(sym, [])
     basis = sb.infer_share_basis(all_edgar_rows, latest_bar_date=latest_bar_date)
     edgar_rows = [r for r in all_edgar_rows if cutoff is None or r.filed <= cutoff]
 
@@ -1327,7 +1356,7 @@ def _build_valuation_facts_uncached(
     target_symbols = (
         symbols
         if symbols is not None
-        else store.watchlist_stocks(conn, lists=("plan", "portfolio"))
+        else store.watchlist_stocks(conn, lists=("plan", "portfolio"), allow_watch_fallback=True)
     )
     wl_rows = store.watchlist_rows(conn)
     names = {r["symbol"]: r["name"] for r in wl_rows}
@@ -1944,8 +1973,7 @@ def _build_quick_fact_peers(
         bar_counts: dict[str, int] = {
             str(r[0]): int(r[1])
             for r in conn.execute(
-                f"SELECT symbol, COUNT(*) FROM daily_bars "
-                f"WHERE symbol IN ({m_ph}) AND close > 0 GROUP BY symbol",
+                f"SELECT symbol, COUNT(*) FROM daily_bars WHERE symbol IN ({m_ph}) GROUP BY symbol",
                 missed_peers,
             ).fetchall()
         }
@@ -2671,9 +2699,13 @@ def _resolve_sector_playbook_summary(
 
 
 def _quick_fact_watermark(conn: sqlite3.Connection, symbol: str) -> str:
-    """Lightweight per-symbol watermark over dossiers, playbooks, triggers & ticker briefs."""
+    """Lightweight per-symbol watermark over watchlist, dossiers, playbooks, triggers & briefs."""
     parts: list[str] = []
     queries = (
+        (
+            "SELECT list FROM watchlist WHERE symbol = ?",
+            (symbol,),
+        ),
         (
             "SELECT COUNT(*), COALESCE(MAX(version), 0), COALESCE(MAX(published_at), ''), "
             "COALESCE(MAX(reviewed_at), '') FROM valuation_dossiers WHERE symbol = ?",
@@ -2705,6 +2737,130 @@ def _quick_fact_watermark(conn: sqlite3.Connection, symbol: str) -> str:
     return "|".join(parts)
 
 
+def _resolve_quick_fact_kind(sym: str, inst: sqlite3.Row | None) -> str:
+    """Resolve canonical instrument kind (`stock`, `etf`, `basket`, `index`, etc.)."""
+    known_kind = _KNOWN_KINDS.get(sym)
+    if sym in BASKET_MEMBERS:
+        return "basket"
+    elif known_kind is not None:
+        return known_kind
+    elif inst is not None and inst["kind"]:
+        return str(inst["kind"])
+    elif sym in NON_STOCK_UNIVERSE:
+        return "etf"
+    else:
+        return "stock"
+
+
+def _build_quick_fact_system_alerts(
+    *,
+    sym: str,
+    as_of: str | None,
+    facts: v.SymbolValuationFacts | None,
+    primary_rule: PrimaryMultipleRule | None,
+    sym_triggers: list[EvaluatedWatchlistTriggerModel],
+    sym_briefs: list[NewsBriefItem],
+    now: datetime,
+) -> list[QuickFactAlertModel]:
+    """Build active system/valuation/trigger/catalyst alerts matching `/api/screens/radar`."""
+    alerts: list[QuickFactAlertModel] = []
+    for trig in sym_triggers:
+        if trig.triggered:
+            cur_txt = f"{trig.current_value:.2f}" if trig.current_value is not None else "—"
+            detail = trig.note or f"当前读数 {cur_txt} 满足条件 {trig.op} {trig.value}"
+            alerts.append(
+                QuickFactAlertModel(
+                    kind="trigger_hit",
+                    severity="high",
+                    title=f"{sym} 触发 {trig.metric} {trig.op} {trig.value}",
+                    detail=detail,
+                    metric_value=trig.current_value,
+                    as_of=as_of,
+                )
+            )
+        else:
+            pass
+
+    if facts is not None and primary_rule is not None:
+        pct_5y = facts.price_bands.primary_percentile_5y
+        if pct_5y is None:
+            if primary_rule == "PB":
+                pct_5y = facts.pb_5y.percentile_5y
+            elif primary_rule == "PE":
+                pct_5y = facts.pe_5y.percentile_5y
+            else:
+                pct_5y = facts.ps_5y.percentile_5y
+        else:
+            pass
+        if pct_5y is not None and math.isfinite(pct_5y):
+            if pct_5y < 20.0:
+                alerts.append(
+                    QuickFactAlertModel(
+                        kind="valuation_extreme_low",
+                        severity="medium",
+                        title=f"{sym} 5年估值分位低于 P20（P{pct_5y:.0f}）",
+                        detail=f"主口径 {primary_rule} 处于近 5 年 {pct_5y:.1f}% 分位",
+                        metric_value=round(float(pct_5y), 1),
+                        as_of=as_of,
+                    )
+                )
+            elif pct_5y > 80.0:
+                alerts.append(
+                    QuickFactAlertModel(
+                        kind="valuation_extreme_high",
+                        severity="medium",
+                        title=f"{sym} 5年估值分位高于 P80（P{pct_5y:.0f}）",
+                        detail=f"主口径 {primary_rule} 处于近 5 年 {pct_5y:.1f}% 分位",
+                        metric_value=round(float(pct_5y), 1),
+                        as_of=as_of,
+                    )
+                )
+            else:
+                pass
+        else:
+            pass
+
+        if facts.days_to_earnings is not None and 0 <= facts.days_to_earnings <= 7:
+            sev: QuickFactAlertSeverity = "high" if facts.days_to_earnings <= 2 else "medium"
+            alerts.append(
+                QuickFactAlertModel(
+                    kind="earnings_soon",
+                    severity=sev,
+                    title=f"{sym} 距财报窗口 {facts.days_to_earnings} 天",
+                    detail=f"预计财报日期 {facts.next_earnings or '待确认'}",
+                    metric_value=float(facts.days_to_earnings),
+                    as_of=as_of,
+                )
+            )
+        else:
+            pass
+    else:
+        pass
+
+    cutoff_72h = (
+        (now.astimezone(UTC) - timedelta(hours=72))
+        .isoformat(timespec="seconds")
+        .replace("+00:00", "Z")
+    )
+    fresh_briefs = [b for b in sym_briefs if b.published_at >= cutoff_72h]
+    for brief in fresh_briefs[:2]:
+        b_sev: QuickFactAlertSeverity = "high" if brief.importance >= 3 else "info"
+        alerts.append(
+            QuickFactAlertModel(
+                kind="ticker_catalyst",
+                severity=b_sev,
+                title=f"{sym} 催化：{brief.title}",
+                detail=brief.summary,
+                metric_value=float(brief.importance),
+                as_of=brief.published_at[:10],
+            )
+        )
+
+    sev_rank = {"high": 0, "medium": 1, "info": 2}
+    alerts.sort(key=lambda a: (sev_rank.get(a.severity, 3), a.kind))
+    return alerts
+
+
 def build_quick_fact(
     conn: sqlite3.Connection,
     now: datetime,
@@ -2712,27 +2868,17 @@ def build_quick_fact(
 ) -> QuickFactResponse:
     """Zero-404 global Quick Fact card for ANY stock, ETF, basket, or index in `daily_bars`."""
     sym = _validate_history_symbol(symbol)
-    wl_rows = store.watchlist_rows(conn)
-    names = {r["symbol"]: r["name"] for r in wl_rows}
+    wl_entry = store.watchlist_entry(conn, sym)
     list_bucket: WatchlistBucket | None = None
-    for wr in wl_rows:
-        if str(wr["symbol"]).upper() == sym and str(wr["list"]) in ("plan", "portfolio", "watch"):
-            list_bucket = str(wr["list"])  # type: ignore[assignment]
-            break
-        else:
-            pass
+    if wl_entry is not None and str(wl_entry["list"]) in ("plan", "portfolio", "watch"):
+        list_bucket = str(wl_entry["list"])  # type: ignore[assignment]
+    else:
+        pass
     inst = store.instrument(conn, sym)
-    kind = (
-        str(inst["kind"])
-        if inst is not None and inst["kind"]
-        else _KNOWN_KINDS.get(sym, "etf" if sym in NON_STOCK_UNIVERSE else "stock")
-    )
-    display_name = (
-        names.get(sym)
-        or _KNOWN_LABELS.get(sym)
-        or (str(inst["name"]) if inst is not None and inst["name"] else None)
-        or sym
-    )
+    kind = _resolve_quick_fact_kind(sym, inst)
+    inst_name = str(inst["name"]) if inst is not None and inst["name"] else None
+    display_name = inst_name or _KNOWN_LABELS.get(sym) or sym
+    names: dict[str, str | None] = {sym: inst_name}
 
     all_bars = [b for b in store.get_bars(conn, sym) if math.isfinite(b.close) and b.close > 0.0]
     series = [(b.date, b.close) for b in all_bars]
@@ -2792,9 +2938,10 @@ def build_quick_fact(
             display_name = loaded_name
         else:
             pass
-        earn_rows, fetched_at = store.earnings_with_fetched_at(conn)
-        sym_earnings = [day for s_row, day in earn_rows if s_row == sym]
-        earn_cov = earnings_coverage(earn_rows, fetched_at)
+        sym_earnings, fetched_at, has_any_earnings = store.symbol_earnings_with_fetched_at(
+            conn, sym
+        )
+        earn_cov = earnings_coverage([("__any__", "")] if has_any_earnings else [], fetched_at)
         if loaded_bars or (not missing_f and f_dict):
             if f_dict and _needs_fx_conversion(f_dict):
                 fx_bars = _fx_map(conn)
@@ -2911,6 +3058,15 @@ def build_quick_fact(
     primary_rule: PrimaryMultipleRule | None = (
         resolve_primary_multiple_rule(facts) if facts is not None else None
     )
+    system_alerts = _build_quick_fact_system_alerts(
+        sym=sym,
+        as_of=as_of,
+        facts=facts,
+        primary_rule=primary_rule,
+        sym_triggers=sym_triggers,
+        sym_briefs=sym_briefs,
+        now=now,
+    )
     active_dossier_summary = build_active_dossier_summary_model(
         dossier_row,
         current_price=price,
@@ -2961,6 +3117,7 @@ def build_quick_fact(
         reverse_dcf=rdcf_model,
         auto_peers=auto_peers,
         active_triggers=sym_triggers,
+        system_alerts=system_alerts,
         recent_briefs=sym_briefs,
         active_dossier_summary=active_dossier_summary,
         pending_dossier_review=pending_dossier_review,
