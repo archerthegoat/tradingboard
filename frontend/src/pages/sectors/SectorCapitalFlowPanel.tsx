@@ -6,11 +6,13 @@ import { changeColor, money } from '@/lib/format'
 import { cn } from '@/lib/utils'
 import { isNum } from '@/pages/market/marketFormat'
 import {
-  basketShortName,
+  describeAssetClassBadge,
   describeFlowSource,
   FLOW_REGIME_META,
   type FlowRegimeKey,
   formatBasketTooltip,
+  formatSectorIdentity,
+  resolveAssetClass,
   resolveFlowRegime,
 } from './sectorDisplay'
 
@@ -20,7 +22,7 @@ type RegimeFilter = 'all' | Exclude<FlowRegimeKey, 'unavailable'>
 const WINDOW_OPTIONS: readonly { value: FlowWindowMode; label: string }[] = [
   { value: '1d', label: '1D 当日' },
   { value: '5d', label: '5D 累计' },
-  { value: 'dual', label: '双窗对称对比' },
+  { value: 'dual', label: '双窗对比' },
 ]
 
 const REGIME_FILTER_OPTIONS: readonly { value: RegimeFilter; label: string }[] = [
@@ -32,7 +34,7 @@ const REGIME_FILTER_OPTIONS: readonly { value: RegimeFilter; label: string }[] =
 ]
 
 const FLOW_EXPLAINER_STEPS = [
-  '与价格轮动完全解耦：本面板仅追踪长桥盘中大单主动净流向，与 RRG / 1M×3M 价格强弱分开判读，避免单日资金噪声污染中周期轮动趋势。',
+  '与价格轮动完全解耦：本视图仅追踪长桥盘中大单主动净流向，与 RRG / 1M×3M 价格强弱分开判读，避免单日资金噪声污染中周期轮动趋势。',
   '四态资金流向体制：持续流入 (1D+5D+) = 当日与 5 日同步承接；短线回流 (1D+5D−) = 单日试探翻红；高位派发 (1D−5D+) = 5 日累计为正但当日转负，留意逢高兑现；持续流出 (1D−5D−) = 主动抛压延续。',
   '来源透明标注：实盘 ETF 标注「ETF 实盘大单」，自建篮子按成分采集比例标注「篮子覆盖率 xx%」；缺失快照严格留灰标注「无快照（不补零）」，不代表一级市场官方申赎。',
 ] as const
@@ -55,7 +57,7 @@ function DivergingBar({
   const halfPct = valid && maxAbs > 0 ? Math.min(50, Math.max(value === 0 ? 0 : 2.5, (Math.abs(value) / maxAbs) * 50)) : 0
 
   return (
-    <div className={cn('grid items-center gap-2', compact ? 'grid-cols-[28px_1fr_118px]' : 'grid-cols-[32px_1fr_132px]')}>
+    <div className={cn('grid items-center gap-2', compact ? 'grid-cols-[26px_1fr_114px]' : 'grid-cols-[30px_1fr_126px]')}>
       <span className="font-mono text-xs text-muted">{label}</span>
       <div className="relative h-3.5 w-full overflow-hidden rounded bg-canvas ring-1 ring-inset ring-border">
         <span aria-hidden="true" className="absolute inset-y-0 left-1/2 w-px bg-border-strong" />
@@ -116,9 +118,11 @@ export const SectorCapitalFlowPanel = memo(function SectorCapitalFlowPanel({
   const enriched = useMemo(
     () =>
       rows.map((row) => {
+        const assetClass = resolveAssetClass(row)
         const regime = resolveFlowRegime(row)
-        const source = describeFlowSource(row)
-        return { row, regime, source }
+        const source = describeFlowSource({ ...row, asset_class: assetClass })
+        const identity = formatSectorIdentity(row.symbol, row.label)
+        return { row, assetClass, regime, source, identity }
       }),
     [rows],
   )
@@ -186,14 +190,14 @@ export const SectorCapitalFlowPanel = memo(function SectorCapitalFlowPanel({
     const pos = enriched
       .filter((i) => isNum(i.row.large_net_5d) && i.row.large_net_5d > 0)
       .sort((a, b) => (b.row.large_net_5d ?? 0) - (a.row.large_net_5d ?? 0))[0]
-    return pos ? `${pos.row.symbol} ${money(pos.row.large_net_5d)}` : null
+    return pos ? `${pos.identity.dual} ${money(pos.row.large_net_5d)}` : null
   }, [enriched])
 
   const topOutflow = useMemo(() => {
     const neg = enriched
       .filter((i) => isNum(i.row.large_net_5d) && i.row.large_net_5d < 0)
       .sort((a, b) => (a.row.large_net_5d ?? 0) - (b.row.large_net_5d ?? 0))[0]
-    return neg ? `${neg.row.symbol} ${money(neg.row.large_net_5d)}` : null
+    return neg ? `${neg.identity.dual} ${money(neg.row.large_net_5d)}` : null
   }, [enriched])
 
   return (
@@ -244,7 +248,7 @@ export const SectorCapitalFlowPanel = memo(function SectorCapitalFlowPanel({
                   aria-pressed={active}
                   onClick={() => setRegimeFilter(opt.value)}
                   className={cn(
-                    'inline-flex items-center gap-1 rounded-full border px-2.5 py-0.5 text-xs whitespace-nowrap transition-colors',
+                    'inline-flex items-center gap-1 rounded-full border px-2 py-0.5 text-xs whitespace-nowrap transition-colors',
                     active
                       ? 'border-sky-400/50 bg-sky-500/15 font-medium text-sky-200'
                       : 'border-border bg-canvas/70 text-secondary hover:text-primary',
@@ -270,10 +274,14 @@ export const SectorCapitalFlowPanel = memo(function SectorCapitalFlowPanel({
             当前筛选体制下暂无板块记录
           </div>
         ) : (
-          <div data-testid="sector-capital-flow-list" data-flow-mode={mode} className="flex flex-col divide-y divide-border rounded-lg border border-border bg-canvas/55">
-            {filtered.map(({ row, regime, source }) => {
+          <div
+            data-testid="sector-capital-flow-list"
+            data-flow-mode={mode}
+            className="flex flex-col divide-y divide-border rounded-lg border border-border bg-canvas/55"
+          >
+            {filtered.map(({ row, assetClass, regime, source, identity }) => {
               const regimeMeta = FLOW_REGIME_META[regime]
-              const shortName = basketShortName(row.symbol)
+              const classBadge = describeAssetClassBadge(assetClass)
               const isSelected = selected === row.symbol
               const isHovered = hovered === row.symbol
               const pctDvText = isNum(row.large_net_pct_dv)
@@ -293,7 +301,7 @@ export const SectorCapitalFlowPanel = memo(function SectorCapitalFlowPanel({
                   onMouseLeave={() => onHover?.(null)}
                   onClick={() => onSelect(row.symbol)}
                   className={cn(
-                    'flex cursor-pointer flex-col gap-2 px-3 py-2.5 transition-colors lg:flex-row lg:items-center lg:gap-4',
+                    'flex cursor-pointer flex-col gap-1.5 px-3 py-2.5 transition-colors',
                     isSelected
                       ? 'bg-hover ring-1 ring-inset ring-sky-400/40'
                       : isHovered
@@ -301,29 +309,38 @@ export const SectorCapitalFlowPanel = memo(function SectorCapitalFlowPanel({
                         : 'hover:bg-hover/45',
                   )}
                 >
-                  <div className="flex min-w-0 shrink-0 flex-wrap items-center gap-1.5 lg:w-[270px]">
-                    {shortName ? (
+                  <div className="flex min-w-0 flex-wrap items-center justify-between gap-1.5">
+                    <div className="flex min-w-0 flex-wrap items-center gap-1.5">
                       <span
-                        className="text-table font-medium text-primary"
-                        title={formatBasketTooltip(row.symbol, row.label)}
+                        className="inline-flex items-baseline gap-1.5 text-table"
+                        title={assetClass === 'basket' ? formatBasketTooltip(row.symbol, row.label) : identity.dual}
                       >
-                        {shortName}
+                        <span className="font-medium text-primary">{identity.name}</span>
+                        <span className="text-xs text-muted">·</span>
+                        <span className="font-mono text-xs text-secondary">{identity.code}</span>
                       </span>
-                    ) : (
-                      <span className="inline-flex items-baseline gap-1.5 text-table">
-                        <span className="font-mono font-medium text-primary">{row.symbol}</span>
-                        <span className="text-xs text-secondary">{row.label}</span>
-                      </span>
-                    )}
-                    <StatusBadge tone={regimeMeta.tone} title={regimeMeta.desc}>
-                      {regimeMeta.badge}
-                    </StatusBadge>
-                    <StatusBadge tone={source.tone} title={source.title}>
-                      {source.label}
-                    </StatusBadge>
+                      <StatusBadge tone={classBadge.tone} title={classBadge.title}>
+                        {classBadge.label}
+                      </StatusBadge>
+                      {row.data_incomplete && (
+                        <span
+                          aria-label="数据未就绪"
+                          title={`数据未就绪 · K线覆盖 ${row.bar_coverage_pct != null ? `${Math.round(row.bar_coverage_pct)}%` : '—'}`}
+                          className="h-2 w-2 shrink-0 rounded-full bg-amber-400 ring-2 ring-amber-400/25"
+                        />
+                      )}
+                    </div>
+                    <div className="flex flex-wrap items-center gap-1.5">
+                      <StatusBadge tone={regimeMeta.tone} title={regimeMeta.desc}>
+                        {regimeMeta.badge}
+                      </StatusBadge>
+                      <StatusBadge tone={source.tone} title={source.title}>
+                        {source.label}
+                      </StatusBadge>
+                    </div>
                   </div>
 
-                  <div className="flex min-w-0 flex-1 flex-col gap-1.5">
+                  <div className="flex min-w-0 flex-col gap-1">
                     {(mode === 'dual' || mode === '1d') && (
                       <DivergingBar
                         value={row.large_net}

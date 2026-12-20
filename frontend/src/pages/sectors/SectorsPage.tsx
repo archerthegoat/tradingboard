@@ -1,6 +1,6 @@
 import { useQuery, useQueryClient } from '@tanstack/react-query'
 import { CheckCircle2, ChevronDown, ChevronRight, Info, MinusCircle, XCircle } from 'lucide-react'
-import { useCallback, useEffect, useMemo, useState, useSyncExternalStore } from 'react'
+import { useCallback, useEffect, useMemo, useState } from 'react'
 import { useSearchParams } from 'react-router'
 import {
   type CotRow,
@@ -27,7 +27,6 @@ import {
 import { RrgChart, type RrgFlowResonanceMeta } from '@/components/RrgChart'
 import { TelemetryPlate } from '@/components/TelemetryPlate'
 import { changeColor, money, percent } from '@/lib/format'
-import { ESC_PRIORITY, useEscHandler } from '@/lib/hotkeysStore'
 import { formatShortDate } from '@/lib/stale'
 import { useLocalStorageState } from '@/lib/urlState'
 import { useRowCursor } from '@/lib/useRowCursor'
@@ -36,18 +35,27 @@ import { fmtPct, isNum } from '@/pages/market/marketFormat'
 import { SectorCapitalFlowPanel } from './SectorCapitalFlowPanel'
 import { SectorDrawer } from './SectorDrawer'
 import { SectorMomentumScatter } from './SectorMomentumScatter'
-import { basketShortName, FLOW_REGIME_META, formatBasketTooltip, resolveFlowRegime } from './sectorDisplay'
+import {
+  describeAssetClassBadge,
+  FLOW_REGIME_META,
+  formatBasketTooltip,
+  formatSectorIdentity,
+  resolveAssetClass,
+  resolveFlowRegime,
+  type SectorAssetClass,
+} from './sectorDisplay'
 import { strength } from './sectorStyles'
 
 const SORT_KEYS = ['rel_1w', 'rel_1m', 'rel_3m', 'large_net', 'large_net_5d'] as const
 type SortKey = (typeof SORT_KEYS)[number]
 const GROUP_KEYS = ['themes', 'xl', 'styles'] as const
 type GroupKey = (typeof GROUP_KEYS)[number]
+const ASSET_CLASS_FILTERS = ['all', 'etf', 'basket'] as const
+type AssetClassFilter = (typeof ASSET_CLASS_FILTERS)[number]
 const CLUSTER_KEYS = ['all', 'ai_infra', 'software_frontier', 'consumer_defense', 'cyclical_bio'] as const
 type ClusterFilter = (typeof CLUSTER_KEYS)[number]
 const VIEW_KEYS = ['rrg', 'scatter', 'flows'] as const
 type SectorStageView = (typeof VIEW_KEYS)[number]
-type RightViewMode = SectorStageView | 'detail'
 type TrailPrefs = { periodByGroup: Record<GroupKey, 'day' | 'week'>; weeks: number; days: number }
 
 const TABS = [
@@ -55,6 +63,12 @@ const TABS = [
   { value: 'xl', label: '标准 11' },
   { value: 'styles', label: '风格' },
 ] as const
+
+const ASSET_CLASS_PILLS: readonly { value: AssetClassFilter; label: string }[] = [
+  { value: 'all', label: '全部' },
+  { value: 'etf', label: '官方行业 ETF' },
+  { value: 'basket', label: '主题精选篮子' },
+]
 
 const CLUSTER_PILLS: readonly { value: ClusterFilter; label: string }[] = [
   { value: 'all', label: '全部' },
@@ -74,13 +88,13 @@ const DEFAULT_TRAIL: TrailPrefs = {
 const RRG_VS_SCATTER_EXPLAINER = [
   'RRG 星轨 vs 1M×3M 动量散点的核心区别：RRG 以相对强弱比率 (RS-Ratio) 与相对动量加速度 (RS-Momentum) 刻画顺时针周期轮动（改善 ↻ 领先 ↻ 转弱 ↻ 落后），擅长提前发现二阶拐点与主线交接。',
   '1M×3M 动量散点直接映射近 1 个月 vs 近 3 个月的纯超额收益快照（附 1W 位移尾箭），无周线平滑滞后，适合横向筛选绝对领涨者与中期回撤位，并已彻底与盘中资金流着色解耦。',
-  '12 周轨道回放支持暂停、倍速与滑块逐周复盘；可选叠加外圈「资金光环」（绿环 = 1D+5D 持续流入，琥珀虚线 = 高位派发或局部情绪），完整大单对比请看下方独立「板块大单资金流」面板。',
+  '12 周轨道回放支持暂停、倍速与滑块逐周复盘；可选叠加外圈「资金光环」（绿环 = 1D+5D 持续流入，琥珀虚线 = 高位派发或局部情绪），完整大单对比请切至右侧「1D/5D 资金流」视图。',
 ] as const
 
 const SCATTER_EXPLAINER = [
   '1M×3M 动量散点 vs RRG 星轨的区别：散点图直接展示近 1 个月（纵轴）与近 3 个月（横轴）相对 SPY 超额收益，反映直观区间强弱，而 RRG 侧重顺时针动量周期拐点。',
   '本图已与盘中大单资金流完全解耦：气泡严格按自身 (3M, 1M) 象限着色（绿 = 强势延续、蓝 = 反转改善、琥珀 = 强势回撤、红 = 持续弱势），避免单日资金噪声混淆价格动量结构。',
-  '气泡面积映射 5 日量比 (RVOL 5D)，尾箭指向 1 周前 → 今日的动量位移方向；查看当日 vs 5 日大单承接请移步独立「板块大单资金流」面板。',
+  '气泡面积映射 5 日量比 (RVOL 5D)，尾箭指向 1 周前 → 今日的动量位移方向；查看当日 vs 5 日大单承接请切至右侧「1D/5D 资金流」视图。',
 ] as const
 
 const POSTCLOSE_SHORT_LABEL: Record<string, string> = {
@@ -106,21 +120,6 @@ const FLOW_COLS: readonly DataTableColumn<EtfFlowProxyRow>[] = [
   { id: 'asof', header: '截至', numeric: true, render: (r) => <span className="text-xs text-muted">{r.as_of ?? '—'}</span> },
 ]
 
-function subscribeDesktopXl(cb: () => void): () => void {
-  if (typeof window === 'undefined' || typeof window.matchMedia !== 'function') return () => {}
-  const mq = window.matchMedia('(min-width: 1280px)')
-  mq.addEventListener('change', cb)
-  return () => mq.removeEventListener('change', cb)
-}
-
-function useIsDesktopXl(): boolean {
-  return useSyncExternalStore(
-    subscribeDesktopXl,
-    () => (typeof window !== 'undefined' && typeof window.matchMedia === 'function' ? window.matchMedia('(min-width: 1280px)').matches : true),
-    () => true,
-  )
-}
-
 function sortDescNullLast<T>(items: readonly T[], get: (x: T) => number | null | undefined): T[] {
   return [...items].sort((a, b) => {
     const av = get(a)
@@ -135,18 +134,19 @@ function sortDescNullLast<T>(items: readonly T[], get: (x: T) => number | null |
 export function SectorsPage({ embedded = false }: { embedded?: boolean } = {}) {
   const query = useQuery(sectorsQuery)
   const market = useQuery(marketQuery)
-  const isDesktop = useIsDesktopXl()
   const [searchParams, setSearchParams] = useSearchParams()
 
   const rawGroup = searchParams.get('group')?.trim() ?? null
   const group: GroupKey = rawGroup && (GROUP_KEYS as readonly string[]).includes(rawGroup) ? (rawGroup as GroupKey) : 'themes'
+  const rawClass = searchParams.get('class')?.trim() ?? null
+  const parsedAssetClass: AssetClassFilter =
+    rawClass && (ASSET_CLASS_FILTERS as readonly string[]).includes(rawClass) ? (rawClass as AssetClassFilter) : 'all'
   const rawCluster = searchParams.get('cluster')?.trim() ?? null
   const parsedCluster: ClusterFilter = rawCluster && (CLUSTER_KEYS as readonly string[]).includes(rawCluster) ? (rawCluster as ClusterFilter) : 'all'
   const parsedSymbol = (searchParams.get('symbol') ?? searchParams.get('etf'))?.trim().toUpperCase() || null
   const rawSort = searchParams.get('sort')?.trim() ?? null
   const sort: SortKey = rawSort && (SORT_KEYS as readonly string[]).includes(rawSort) ? (rawSort as SortKey) : 'rel_1w'
   const rawView = searchParams.get('view')?.trim().toLowerCase() ?? null
-  // Restore RRG 星轨轮动 as the DEFAULT primary view (honors ?view=rrg|scatter|flows, default 'rrg')!
   const activeView: SectorStageView =
     rawView && (VIEW_KEYS as readonly string[]).includes(rawView) ? (rawView as SectorStageView) : 'rrg'
 
@@ -160,10 +160,22 @@ export function SectorsPage({ embedded = false }: { embedded?: boolean } = {}) {
 
   const selected = data ? (symbolOwnerGroup ? parsedSymbol : null) : parsedSymbol
   const effectiveGroup: GroupKey = symbolOwnerGroup ?? group
-  const selCluster =
-    data && selected && effectiveGroup === 'themes'
-      ? data.groups.find((g) => g.key === 'themes')?.rows.find((r) => r.symbol.toUpperCase() === selected)?.cluster ?? null
-      : null
+
+  const selectedThemesRow = useMemo(
+    () =>
+      data && selected && effectiveGroup === 'themes'
+        ? data.groups.find((g) => g.key === 'themes')?.rows.find((r) => r.symbol.toUpperCase() === selected) ?? null
+        : null,
+    [data, effectiveGroup, selected],
+  )
+  const selAssetClass: SectorAssetClass | null = selectedThemesRow ? resolveAssetClass(selectedThemesRow) : null
+  const selCluster = selectedThemesRow?.cluster ?? null
+
+  const effectiveAssetClass: AssetClassFilter =
+    effectiveGroup === 'themes' && !(data && parsedAssetClass !== 'all' && selected && selAssetClass !== parsedAssetClass)
+      ? parsedAssetClass
+      : 'all'
+
   const effectiveCluster: ClusterFilter =
     effectiveGroup === 'themes' && !(data && parsedCluster !== 'all' && selected && selCluster !== parsedCluster)
       ? parsedCluster
@@ -172,8 +184,7 @@ export function SectorsPage({ embedded = false }: { embedded?: boolean } = {}) {
   const [detailPeriod, setDetailPeriod] = useLocalStorageState<Period>('tb.sectors.detailPeriod', 'day')
   const [trailPrefs, setTrailPrefs] = useLocalStorageState<TrailPrefs>('tb.sectors.trail.v8', DEFAULT_TRAIL)
   const [hovered, setHovered] = useState<string | null>(null)
-  const [override, setOverride] = useState<{ symbol: string; view: SectorStageView } | null>(null)
-  const rightTab: RightViewMode = selected ? (override?.symbol === selected ? override.view : 'detail') : activeView
+  const [drawerFocusWithin, setDrawerFocusWithin] = useState(false)
 
   useReportAiContext({
     page: 'sectors',
@@ -184,6 +195,7 @@ export function SectorsPage({ embedded = false }: { embedded?: boolean } = {}) {
   const patchParams = useCallback(
     (patch: {
       group?: GroupKey
+      assetClass?: AssetClassFilter
       cluster?: ClusterFilter
       symbol?: string | null
       sort?: SortKey
@@ -196,7 +208,14 @@ export function SectorsPage({ embedded = false }: { embedded?: boolean } = {}) {
           if (patch.group !== undefined) {
             if (patch.group === 'themes') next.delete('group')
             else next.set('group', patch.group)
-            if (patch.group !== 'themes') next.delete('cluster')
+            if (patch.group !== 'themes') {
+              next.delete('class')
+              next.delete('cluster')
+            }
+          }
+          if (patch.assetClass !== undefined) {
+            if (patch.assetClass === 'all') next.delete('class')
+            else next.set('class', patch.assetClass)
           }
           if (patch.cluster !== undefined) {
             if (patch.cluster === 'all') next.delete('cluster')
@@ -228,6 +247,8 @@ export function SectorsPage({ embedded = false }: { embedded?: boolean } = {}) {
     if (effectiveGroup === 'themes') {
       if (searchParams.get('group') !== 'themes') d.delete('group')
     } else d.set('group', effectiveGroup)
+    if (effectiveAssetClass === 'all') d.delete('class')
+    else d.set('class', effectiveAssetClass)
     if (effectiveCluster === 'all') d.delete('cluster')
     else d.set('cluster', effectiveCluster)
     if (!selected) d.delete('symbol')
@@ -238,13 +259,15 @@ export function SectorsPage({ embedded = false }: { embedded?: boolean } = {}) {
       if (searchParams.get('view') !== 'rrg') d.delete('view')
     } else d.set('view', activeView)
     if (d.toString() !== searchParams.toString()) setSearchParams(d, { replace: true })
-  }, [activeView, effectiveCluster, effectiveGroup, searchParams, selected, setSearchParams, sort])
+  }, [activeView, effectiveAssetClass, effectiveCluster, effectiveGroup, searchParams, selected, setSearchParams, sort])
 
   const selectSymbol = useCallback(
     (sym: string | null) => {
       patchParams({ symbol: sym })
-      if (sym) setOverride(null)
-      else setHovered(null)
+      setHovered(null)
+      if (!sym) {
+        setDrawerFocusWithin(false)
+      }
     },
     [patchParams],
   )
@@ -252,12 +275,32 @@ export function SectorsPage({ embedded = false }: { embedded?: boolean } = {}) {
   const handleStageViewChange = useCallback(
     (next: SectorStageView) => {
       patchParams({ view: next })
-      if (selected) setOverride({ symbol: selected, view: next })
     },
-    [patchParams, selected],
+    [patchParams],
   )
 
-  useEscHandler(ESC_PRIORITY.INSPECTOR, isDesktop && Boolean(selected) && rightTab !== 'detail', () => selectSymbol(null))
+  const themesRows = useMemo(
+    () => data?.groups.find((g) => g.key === 'themes')?.rows ?? [],
+    [data],
+  )
+
+  const assetClassCounts = useMemo<Record<AssetClassFilter, number>>(() => {
+    let etf = 0
+    let basket = 0
+    for (const r of themesRows) {
+      if (resolveAssetClass(r) === 'basket') basket += 1
+      else etf += 1
+    }
+    return { all: themesRows.length, etf, basket }
+  }, [themesRows])
+
+  const classFilteredThemesRows = useMemo(
+    () =>
+      effectiveAssetClass === 'all'
+        ? themesRows
+        : themesRows.filter((r) => resolveAssetClass(r) === effectiveAssetClass),
+    [effectiveAssetClass, themesRows],
+  )
 
   const clusterCounts = useMemo(() => {
     const c: Record<ClusterFilter, number> = {
@@ -267,36 +310,46 @@ export function SectorsPage({ embedded = false }: { embedded?: boolean } = {}) {
       consumer_defense: 0,
       cyclical_bio: 0,
     }
-    const themes = data?.groups.find((g) => g.key === 'themes')
-    if (!themes) return c
-    c.all = themes.rows.length
-    for (const r of themes.rows) if (r.cluster && r.cluster in c) c[r.cluster as ClusterFilter] += 1
+    c.all = classFilteredThemesRows.length
+    for (const r of classFilteredThemesRows) {
+      if (r.cluster && r.cluster in c) c[r.cluster as ClusterFilter] += 1
+    }
     return c
-  }, [data])
+  }, [classFilteredThemesRows])
 
   const activeGroup = useMemo(() => {
     const found = data?.groups.find((g) => g.key === effectiveGroup)
     if (!found) return null
-    const rawRows = found.rows
-    const base =
-      effectiveGroup === 'themes' && effectiveCluster !== 'all'
-        ? rawRows.filter((r) => r.cluster === effectiveCluster)
-        : rawRows
+    let base = found.rows
+    if (effectiveGroup === 'themes') {
+      if (effectiveAssetClass !== 'all') {
+        base = base.filter((r) => resolveAssetClass(r) === effectiveAssetClass)
+      }
+      if (effectiveCluster !== 'all') {
+        base = base.filter((r) => r.cluster === effectiveCluster)
+      }
+    }
     const rows = sortDescNullLast(base, (r) => r[sort])
     return { ...found, rows }
-  }, [data, effectiveCluster, effectiveGroup, sort])
+  }, [data, effectiveAssetClass, effectiveCluster, effectiveGroup, sort])
 
-  const selectedRow = useMemo(
-    () => (selected ? activeGroup?.rows.find((r) => r.symbol.toUpperCase() === selected) ?? null : null),
-    [activeGroup, selected],
-  )
+  const selectedRow = useMemo(() => {
+    if (!selected) return null
+    const inActive = activeGroup?.rows.find((r) => r.symbol.toUpperCase() === selected)
+    if (inActive) return inActive
+    for (const g of data?.groups ?? []) {
+      const match = g.rows.find((r) => r.symbol.toUpperCase() === selected)
+      if (match) return match
+    }
+    return null
+  }, [activeGroup, data?.groups, selected])
 
   const rowKeys = useMemo(() => activeGroup?.rows.map((r) => r.symbol) ?? [], [activeGroup])
   const { cursorKey, rowRef, scrollRow } = useRowCursor({
     keys: rowKeys,
     selected,
     onSelect: selectSymbol,
-    enabled: Boolean(data),
+    enabled: Boolean(data) && !drawerFocusWithin,
   })
   useEffect(() => {
     if (selected && rowKeys.includes(selected)) scrollRow(selected)
@@ -313,6 +366,72 @@ export function SectorsPage({ embedded = false }: { embedded?: boolean } = {}) {
     return map
   }, [activeGroup])
 
+  const handleGroupChange = useCallback(
+    (next: GroupKey) => {
+      const targetGroup = data?.groups.find((g) => g.key === next)
+      const keepSymbol = Boolean(
+        selected && targetGroup?.rows.some((r) => r.symbol.toUpperCase() === selected),
+      )
+      patchParams({
+        group: next,
+        assetClass: 'all',
+        cluster: 'all',
+        ...(keepSymbol ? {} : { symbol: null }),
+      })
+      if (!keepSymbol) {
+        setHovered(null)
+        setDrawerFocusWithin(false)
+      }
+    },
+    [data, patchParams, selected],
+  )
+
+  const handleAssetClassChange = useCallback(
+    (next: AssetClassFilter) => {
+      const nextRows =
+        next === 'all' ? themesRows : themesRows.filter((r) => resolveAssetClass(r) === next)
+      const keepCluster =
+        effectiveCluster === 'all' || nextRows.some((r) => r.cluster === effectiveCluster)
+      const nextCluster: ClusterFilter = keepCluster ? effectiveCluster : 'all'
+      const finalRows =
+        nextCluster === 'all' ? nextRows : nextRows.filter((r) => r.cluster === nextCluster)
+      const keepSymbol = Boolean(
+        selected && finalRows.some((r) => r.symbol.toUpperCase() === selected),
+      )
+      patchParams({
+        assetClass: next,
+        cluster: nextCluster,
+        ...(keepSymbol ? {} : { symbol: null }),
+      })
+      if (!keepSymbol) {
+        setHovered(null)
+        setDrawerFocusWithin(false)
+      }
+    },
+    [effectiveCluster, patchParams, selected, themesRows],
+  )
+
+  const handleClusterChange = useCallback(
+    (next: ClusterFilter) => {
+      const finalRows =
+        next === 'all'
+          ? classFilteredThemesRows
+          : classFilteredThemesRows.filter((r) => r.cluster === next)
+      const keepSymbol = Boolean(
+        selected && finalRows.some((r) => r.symbol.toUpperCase() === selected),
+      )
+      patchParams({
+        cluster: next,
+        ...(keepSymbol ? {} : { symbol: null }),
+      })
+      if (!keepSymbol) {
+        setHovered(null)
+        setDrawerFocusWithin(false)
+      }
+    },
+    [classFilteredThemesRows, patchParams, selected],
+  )
+
   if (query.isPending) return <PageSkeleton variant="sectors" />
   if (query.isError || !data) {
     return (
@@ -325,13 +444,22 @@ export function SectorsPage({ embedded = false }: { embedded?: boolean } = {}) {
   const groupLabel = TABS.find((t) => t.value === effectiveGroup)?.label ?? effectiveGroup
   const preferredPeriod = trailPrefs.periodByGroup[effectiveGroup] ?? 'week'
   const visibleSet = new Set(rowKeys)
+  const isThemesFiltered =
+    effectiveGroup === 'themes' && (effectiveAssetClass !== 'all' || effectiveCluster !== 'all')
   const filterTrails = (p: 'day' | 'week') =>
-    data.trails.filter(
-      (t) =>
-        t.group === effectiveGroup &&
-        t.period === p &&
-        (effectiveGroup !== 'themes' || effectiveCluster === 'all' || visibleSet.has(t.symbol)),
-    )
+    data.trails
+      .filter(
+        (t) =>
+          t.group === effectiveGroup &&
+          t.period === p &&
+          (!isThemesFiltered || visibleSet.has(t.symbol)),
+      )
+      .map((t) => {
+        const identity = formatSectorIdentity(t.symbol, t.label)
+        return identity.extraSubtitle
+          ? { ...t, label: `${identity.name} · ${identity.extraSubtitle}` }
+          : t
+      })
   const preferredTrails = filterTrails(preferredPeriod)
   const altPeriod: 'day' | 'week' = preferredPeriod === 'week' ? 'day' : 'week'
   const altTrails = preferredTrails.length === 0 ? filterTrails(altPeriod) : []
@@ -379,14 +507,7 @@ export function SectorsPage({ embedded = false }: { embedded?: boolean } = {}) {
             ariaLabel="板块组"
             value={effectiveGroup}
             options={TABS}
-            onChange={(next) => {
-              const clear = Boolean(selected && symbolOwnerGroup !== next)
-              patchParams(clear ? { group: next, cluster: 'all', symbol: null } : { group: next, cluster: 'all' })
-              if (clear) {
-                setOverride(null)
-                setHovered(null)
-              }
-            }}
+            onChange={handleGroupChange}
             size="xs"
           />
           {pw?.active && (
@@ -414,8 +535,8 @@ export function SectorsPage({ embedded = false }: { embedded?: boolean } = {}) {
               detail: `截至 ${data.as_of ?? '—'} · 篮子 ${data.basket_version}。严格按纯价格 (3M, 1M) 相对强弱象限着色，尾箭标示 1W → 今日动量位移方向。`,
             },
             {
-              label: '独立 1D vs 5D 盘中大单资金流',
-              detail: '当日大单净额、%DV 与容错 5D 累计均基于长桥盘中大单快照聚合，标注「ETF 实盘大单」或「篮子覆盖率 xx%」，不代表 ETF 官方申赎流向。',
+              label: '二分类口径与 1D/5D 盘中大单',
+              detail: '核心赛道清晰区分「官方行业 ETF」（完整 SEC N-PORT / SSGA 官方持仓）与「主题精选篮子」（Capped-CW 合成），大单代理基于长桥盘中快照聚合，不代表官方申赎。',
             },
           ]}
         />
@@ -428,20 +549,12 @@ export function SectorsPage({ embedded = false }: { embedded?: boolean } = {}) {
       <div className="grid items-start gap-4 xl:grid-cols-2">
         <RankingTable
           effectiveGroup={effectiveGroup}
+          assetClass={effectiveAssetClass}
+          assetClassCounts={assetClassCounts}
+          onAssetClassChange={handleAssetClassChange}
           cluster={effectiveCluster}
           clusterCounts={clusterCounts}
-          onClusterChange={(next) => {
-            const themes = data.groups.find((g) => g.key === 'themes')
-            const keep =
-              !selected ||
-              next === 'all' ||
-              Boolean(themes?.rows.some((r) => r.symbol.toUpperCase() === selected && r.cluster === next))
-            patchParams(keep ? { cluster: next } : { cluster: next, symbol: null })
-            if (!keep) {
-              setOverride(null)
-              setHovered(null)
-            }
-          }}
+          onClusterChange={handleClusterChange}
           rows={activeGroup?.rows ?? []}
           flowsConnected={Boolean(data.flows_connected)}
           sort={sort}
@@ -455,55 +568,25 @@ export function SectorsPage({ embedded = false }: { embedded?: boolean } = {}) {
           onSelect={selectSymbol}
         />
 
-        <div className="flex flex-col gap-3 xl:sticky xl:top-3">
-          {isDesktop && selected ? (
-            <div className="flex flex-wrap items-center justify-between gap-2">
-              <Segmented<RightViewMode>
-                ariaLabel="右栏视图"
-                value={rightTab}
-                options={[
-                  { value: 'rrg', label: 'RRG 星轨' },
-                  { value: 'scatter', label: '动量散点' },
-                  { value: 'flows', label: '1D/5D 资金流' },
-                  { value: 'detail', label: `详情 · ${basketShortName(selected) ?? selected}` },
-                ]}
-                onChange={(n) =>
-                  n === 'detail'
-                    ? setOverride(null)
-                    : handleStageViewChange(n)
-                }
-                size="xs"
-              />
-              <span className="text-xs text-muted">↑/↓ 切换 · Esc 返回</span>
-            </div>
-          ) : (
-            <div className="flex flex-wrap items-center justify-between gap-2">
-              <Segmented<SectorStageView>
-                ariaLabel="轮动图表切换"
-                value={activeView}
-                options={[
-                  { value: 'rrg', label: 'RRG 星轨轮动' },
-                  { value: 'scatter', label: '1M×3M 动量散点' },
-                  { value: 'flows', label: '1D/5D 资金流' },
-                ]}
-                onChange={handleStageViewChange}
-                size="xs"
-              />
-              <span className="text-xs text-muted">悬停联动 · 点击开详情</span>
-            </div>
-          )}
-
-          {isDesktop && selected && rightTab === 'detail' ? (
-            <SectorDrawer
-              symbol={selected}
-              period={detailPeriod}
-              onPeriodChange={setDetailPeriod}
-              stretch={selectedRow?.stretch}
-              rowMeta={selectedRow}
-              variant="docked"
-              onClose={() => selectSymbol(null)}
+        <div className={cn('flex flex-col gap-3', embedded ? 'xl:sticky xl:top-[64px]' : 'xl:sticky xl:top-3')}>
+          <div className="flex flex-wrap items-center justify-between gap-2">
+            <Segmented<SectorStageView>
+              ariaLabel="轮动图表切换"
+              value={activeView}
+              options={[
+                { value: 'rrg', label: 'RRG 星轨轮动' },
+                { value: 'scatter', label: '1M×3M 动量散点' },
+                { value: 'flows', label: '1D/5D 资金流' },
+              ]}
+              onChange={handleStageViewChange}
+              size="xs"
             />
-          ) : rightTab === 'rrg' ? (
+            <span className="text-xs text-muted">
+              {selected ? '↑/↓ 切换 · Esc 关闭抽屉' : '悬停联动 · 点击滑出成分抽屉'}
+            </span>
+          </div>
+
+          {activeView === 'rrg' ? (
             <TelemetryPlate
               title="RRG 星轨轮动"
               subtitle={`${groupLabel} · ${period === 'week' ? '周线' : '日线'}（基准 SPY · 均衡坐标）`}
@@ -576,7 +659,7 @@ export function SectorsPage({ embedded = false }: { embedded?: boolean } = {}) {
                 />
               </div>
             </TelemetryPlate>
-          ) : rightTab === 'scatter' ? (
+          ) : activeView === 'scatter' ? (
             <TelemetryPlate
               title="1M vs 3M 纯动量散点"
               subtitle={`${groupLabel} · 纯价格相对强弱象限（已解耦资金流）`}
@@ -619,19 +702,6 @@ export function SectorsPage({ embedded = false }: { embedded?: boolean } = {}) {
         </div>
       </div>
 
-      {/* Prominent independent 1D vs 5D Capital Flow Panel below rotation stage unless already promoted to primary stage */}
-      {rightTab !== 'flows' && (
-        <SectorCapitalFlowPanel
-          rows={activeGroup?.rows ?? []}
-          groupLabel={groupLabel}
-          flowsConnected={Boolean(data.flows_connected)}
-          hovered={hovered}
-          selected={selected}
-          onHover={setHovered}
-          onSelect={selectSymbol}
-        />
-      )}
-
       <SmartMoneyDisclosure
         cotNote={market.data?.positioning.note}
         cotRows={market.data?.positioning.rows}
@@ -641,27 +711,27 @@ export function SectorsPage({ embedded = false }: { embedded?: boolean } = {}) {
     </div>
   )
 
-  const overlay =
-    !isDesktop && selected ? (
-      <SectorDrawer
-        symbol={selected}
-        period={detailPeriod}
-        onPeriodChange={setDetailPeriod}
-        stretch={selectedRow?.stretch}
-        rowMeta={selectedRow}
-        variant="overlay"
-        onClose={() => selectSymbol(null)}
-      />
-    ) : null
+  const drawer = selected ? (
+    <SectorDrawer
+      symbol={selected}
+      period={detailPeriod}
+      onPeriodChange={setDetailPeriod}
+      stretch={selectedRow?.stretch}
+      rowMeta={selectedRow}
+      onClose={() => selectSymbol(null)}
+      onFocusWithinChange={setDrawerFocusWithin}
+    />
+  ) : null
+
   return embedded ? (
     <>
       {content}
-      {overlay}
+      {drawer}
     </>
   ) : (
     <main className="tb-warroom-bg min-h-0 flex-1 overflow-y-auto bg-canvas">
       {content}
-      {overlay}
+      {drawer}
     </main>
   )
 }
@@ -754,6 +824,9 @@ function PostcloseConfirmationBar({
 
 function RankingTable(p: {
   effectiveGroup: GroupKey
+  assetClass: AssetClassFilter
+  assetClassCounts: Record<AssetClassFilter, number>
+  onAssetClassChange: (next: AssetClassFilter) => void
   cluster: ClusterFilter
   clusterCounts: Record<ClusterFilter, number>
   onClusterChange: (c: ClusterFilter) => void
@@ -773,16 +846,44 @@ function RankingTable(p: {
 
   return (
     <section aria-label="强弱排名" className="tb-plate overflow-hidden">
-      <div className="flex flex-wrap items-center justify-between gap-2 border-b border-border bg-canvas/75 px-3 py-2">
-        <div className="flex flex-wrap items-center gap-2 text-xs">
-          <span className="font-medium text-primary">强弱与资金流排名</span>
-          <StatusBadge
-            tone={p.flowsConnected ? 'info' : 'neutral'}
-            title="长桥盘中大单流向聚合代理，不代表 ETF 一级市场官方申赎净流入"
-          >
-            盘中大单代理
-          </StatusBadge>
+      <div className="flex flex-col gap-2 border-b border-border bg-canvas/75 px-3 py-2.5">
+        <div className="flex flex-wrap items-center justify-between gap-2">
+          <div className="flex flex-wrap items-center gap-2 text-xs">
+            <span className="font-medium text-primary">强弱与资金流排名</span>
+            <StatusBadge
+              tone={p.flowsConnected ? 'info' : 'neutral'}
+              title="长桥盘中大单流向聚合代理，不代表 ETF 一级市场官方申赎净流入"
+            >
+              盘中大单代理
+            </StatusBadge>
+          </div>
+          {p.effectiveGroup === 'themes' && (
+            <div role="group" aria-label="赛道分类筛选" className="flex flex-wrap items-center gap-1">
+              {ASSET_CLASS_PILLS.map((pill) => {
+                const active = p.assetClass === pill.value
+                return (
+                  <button
+                    key={pill.value}
+                    type="button"
+                    aria-pressed={active}
+                    onClick={() => p.onAssetClassChange(pill.value)}
+                    className={cn(
+                      'inline-flex items-center gap-1 rounded-full border px-2.5 py-0.5 text-xs whitespace-nowrap transition-colors',
+                      active
+                        ? 'border-sky-400/55 bg-sky-500/18 font-medium text-sky-200'
+                        : 'border-border bg-surface text-secondary hover:text-primary',
+                    )}
+                  >
+                    <span>
+                      {pill.label} ({p.assetClassCounts[pill.value]})
+                    </span>
+                  </button>
+                )
+              })}
+            </div>
+          )}
         </div>
+
         {p.effectiveGroup === 'themes' && (
           <div role="group" aria-label="赛道集群筛选" className="flex flex-wrap items-center gap-1">
             {CLUSTER_PILLS.map((pill) => (
@@ -842,7 +943,9 @@ function RankingTable(p: {
           <tbody>
             {p.rows.map((row) => {
               const sel = p.selected === row.symbol
-              const shortName = basketShortName(row.symbol)
+              const assetClass = resolveAssetClass(row)
+              const classBadge = describeAssetClassBadge(assetClass)
+              const identity = formatSectorIdentity(row.symbol, row.label)
               const hasPctDv = isNum(row.large_net_pct_dv)
               const days5 = isNum(row.large_net_5d_days) ? Math.round(row.large_net_5d_days) : null
               const regime = resolveFlowRegime(row)
@@ -852,6 +955,7 @@ function RankingTable(p: {
                   key={row.symbol}
                   id={`sector-row-${row.symbol}`}
                   data-symbol={row.symbol}
+                  data-asset-class={assetClass}
                   ref={p.rowRef(row.symbol)}
                   aria-selected={sel}
                   onClick={() => p.onSelect(row.symbol)}
@@ -873,15 +977,30 @@ function RankingTable(p: {
                 >
                   <td className="px-3 py-2 whitespace-nowrap">
                     <span className="inline-flex items-center gap-1.5">
-                      {shortName ? (
-                        <span className="font-medium text-primary" title={formatBasketTooltip(row.symbol, row.label)}>
-                          {shortName}
-                        </span>
-                      ) : (
-                        <>
-                          <span className="font-mono font-medium text-primary">{row.symbol}</span>
-                          <span className="text-secondary">{row.label}</span>
-                        </>
+                      <span
+                        className="inline-flex items-baseline gap-1"
+                        title={assetClass === 'basket' ? formatBasketTooltip(row.symbol, row.label) : identity.dual}
+                      >
+                        <span className="font-medium text-primary">{identity.name}</span>
+                        {identity.name !== identity.code && (
+                          <>
+                            <span className="text-xs text-muted">·</span>
+                            <span className="font-mono text-xs text-secondary">{identity.code}</span>
+                          </>
+                        )}
+                      </span>
+                      {p.effectiveGroup === 'themes' && (
+                        <StatusBadge tone={classBadge.tone} title={classBadge.title}>
+                          {classBadge.label}
+                        </StatusBadge>
+                      )}
+                      {row.data_incomplete && (
+                        <span
+                          data-incomplete="true"
+                          aria-label="数据未就绪"
+                          title={`数据未就绪 · K线覆盖 ${row.bar_coverage_pct != null ? `${Math.round(row.bar_coverage_pct)}%` : '—'}`}
+                          className="h-2 w-2 shrink-0 rounded-full bg-amber-400 ring-2 ring-amber-400/25"
+                        />
                       )}
                       {row.is_local_hype && (
                         <StatusBadge
