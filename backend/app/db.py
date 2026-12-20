@@ -2327,6 +2327,60 @@ MIGRATIONS = [
     CREATE INDEX IF NOT EXISTS idx_valuation_dossiers_status_published
         ON valuation_dossiers (status, published_at DESC);
     """,
+    # Migration #29 (v11.0): Separate custom theme baskets from official ETFs.
+    # - Widen `instruments.kind` CHECK to include `'basket'` and reclassify the 9 custom baskets.
+    # - Add dedicated `basket_constituents` table and move custom basket rows out of `etf_holdings`.
+    # - Purge retired ETFs (`CIBR`, `DTCR`, `GRID`, `SKYY`, `URA`) from `etf_holdings`.
+    """
+    CREATE TABLE instruments_new (
+        symbol TEXT PRIMARY KEY,
+        name TEXT,
+        kind TEXT NOT NULL CHECK (
+            kind IN ('stock', 'etf', 'basket', 'index', 'future', 'rate', 'fx')
+        ),
+        full_history_at TEXT
+    );
+    INSERT INTO instruments_new (symbol, name, kind, full_history_at)
+        SELECT
+            symbol,
+            name,
+            CASE
+                WHEN symbol IN (
+                    'MEM', 'OPTX', 'SERV', 'AIPOWER', 'AIDC',
+                    'CYBERSEC', 'QUANTUM', 'ORBITAL', 'RETAIL'
+                ) THEN 'basket'
+                ELSE kind
+            END,
+            full_history_at
+        FROM instruments;
+    DROP TABLE instruments;
+    ALTER TABLE instruments_new RENAME TO instruments;
+    CREATE INDEX IF NOT EXISTS idx_instruments_kind
+        ON instruments (kind);
+
+    CREATE TABLE IF NOT EXISTS basket_constituents (
+        basket TEXT NOT NULL,
+        asset TEXT NOT NULL,
+        name TEXT,
+        weight REAL NOT NULL,
+        as_of TEXT NOT NULL,
+        fetched_at TEXT NOT NULL,
+        PRIMARY KEY (basket, asset)
+    );
+    INSERT OR REPLACE INTO basket_constituents (basket, asset, name, weight, as_of, fetched_at)
+        SELECT etf, asset, name, weight, as_of, fetched_at
+        FROM etf_holdings
+        WHERE etf IN (
+            'MEM', 'OPTX', 'SERV', 'AIPOWER', 'AIDC',
+            'CYBERSEC', 'QUANTUM', 'ORBITAL', 'RETAIL'
+        );
+    DELETE FROM etf_holdings
+        WHERE etf IN (
+            'MEM', 'OPTX', 'SERV', 'AIPOWER', 'AIDC',
+            'CYBERSEC', 'QUANTUM', 'ORBITAL', 'RETAIL',
+            'CIBR', 'DTCR', 'GRID', 'SKYY', 'URA'
+        );
+    """,
 ]
 
 _INIT_LOCK = threading.Lock()

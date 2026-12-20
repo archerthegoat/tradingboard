@@ -401,9 +401,9 @@ def test_migration_28_exact_parity_live_upgrade_and_frozen_trigger_preservation(
             c_mig.executescript(f"BEGIN; {stmt} PRAGMA user_version = {i}; COMMIT;")
         c_snap.executescript(db.SCHEMA_LATEST.read_text(encoding="utf-8"))
 
-        assert c_mig.execute("PRAGMA user_version").fetchone()[0] == 28
-        assert c_snap.execute("PRAGMA user_version").fetchone()[0] == 28
-        assert len(db.MIGRATIONS) == 28
+        assert c_mig.execute("PRAGMA user_version").fetchone()[0] == 29
+        assert c_snap.execute("PRAGMA user_version").fetchone()[0] == 29
+        assert len(db.MIGRATIONS) == 29
 
         q = (
             "SELECT type, name, tbl_name, sql FROM sqlite_master "
@@ -448,10 +448,10 @@ def test_migration_28_exact_parity_live_upgrade_and_frozen_trigger_preservation(
         )
         frozen_before = [tuple(r) for r in c_up.execute(frozen_q).fetchall()]
 
-        # Apply Migration #28 and confirm idempotent re-run.
+        # Apply Migration #28..#29 and confirm idempotent re-run.
         db._ensure_schema(c_up, memory=True)
         db._ensure_schema(c_up, memory=True)
-        assert c_up.execute("PRAGMA user_version").fetchone()[0] == 28
+        assert c_up.execute("PRAGMA user_version").fetchone()[0] == 29
         assert c_up.execute("PRAGMA foreign_key_check").fetchall() == []
 
         # Frozen ledger chain & NEWS_* triggers are byte-identical.

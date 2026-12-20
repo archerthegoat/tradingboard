@@ -10,6 +10,7 @@ from pydantic import BaseModel
 
 from app.data import store
 from app.deps import ReadConn
+from app.universe import BASKET_MEMBERS, RETIRED_HOLDINGS_ETFS
 
 router = APIRouter()
 
@@ -58,9 +59,14 @@ def read_holdings_screen(
     *,
     etf_filter: str | None = None,
 ) -> HoldingsScreen:
-    """Read stored public ETF holdings snapshots on a read-only connection."""
+    """Read stored public ETF holdings snapshots on a read-only connection (no baskets/retired)."""
+    excluded = frozenset(BASKET_MEMBERS) | frozenset(RETIRED_HOLDINGS_ETFS)
     stored = store.list_holding_etfs(conn)
-    available = {etf: (cnt, as_of, fetched_at) for etf, cnt, as_of, fetched_at in stored}
+    available = {
+        etf: (cnt, as_of, fetched_at)
+        for etf, cnt, as_of, fetched_at in stored
+        if etf not in excluded
+    }
     if etf_filter is not None and etf_filter.strip():
         requested = list(
             dict.fromkeys(part.strip().upper() for part in etf_filter.split(",") if part.strip())

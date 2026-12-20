@@ -1,6 +1,6 @@
--- Canonical squashed TradingBoard SQLite schema at user_version = 28.
+-- Canonical squashed TradingBoard SQLite schema at user_version = 29.
 -- Used exclusively for fresh/empty DB initialization (zero migration replay).
--- Existing v0..v27 databases continue to upgrade step-by-step via db.MIGRATIONS.
+-- Existing v0..v28 databases continue to upgrade step-by-step via db.MIGRATIONS.
 
 BEGIN;
 
@@ -37,7 +37,9 @@ CREATE TABLE series_points (
 CREATE TABLE "instruments" (
         symbol TEXT PRIMARY KEY,
         name TEXT,
-        kind TEXT NOT NULL CHECK (kind IN ('stock', 'etf', 'index', 'future', 'rate', 'fx')),
+        kind TEXT NOT NULL CHECK (
+            kind IN ('stock', 'etf', 'basket', 'index', 'future', 'rate', 'fx')
+        ),
         full_history_at TEXT
     );
 
@@ -49,6 +51,16 @@ CREATE TABLE etf_holdings (
         as_of TEXT NOT NULL,
         fetched_at TEXT NOT NULL,
         PRIMARY KEY (etf, asset)
+    );
+
+CREATE TABLE basket_constituents (
+        basket TEXT NOT NULL,
+        asset TEXT NOT NULL,
+        name TEXT,
+        weight REAL NOT NULL,
+        as_of TEXT NOT NULL,
+        fetched_at TEXT NOT NULL,
+        PRIMARY KEY (basket, asset)
     );
 
 CREATE TABLE flow_snapshots (
@@ -1053,5 +1065,5 @@ CREATE TRIGGER trg_series_points_news_no_delete
 
 INSERT OR IGNORE INTO meta (key, value) VALUES ('generation', '1');
 
-PRAGMA user_version = 28;
+PRAGMA user_version = 29;
 COMMIT;
