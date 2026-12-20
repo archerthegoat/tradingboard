@@ -33,6 +33,7 @@ from app.screens._events_eval import (
     _invalidate_event_caches,
     _is_published_legacy_v11,
     _latest_specs_and_versions,
+    _normalize_v2_report_dict,
     _now_iso,
     _row_to_model,
     _safe_current_fdr,
@@ -754,7 +755,7 @@ def backtest_event_endpoint(event_id: int, conn: Conn, now: Now) -> EventBacktes
             event=_row_to_model(
                 row, conn=conn, latest_specs=refs, fdr_table=fdr_table, chain_ok=chain_ok
             ),
-            report=report_dict,
+            report=_normalize_v2_report_dict(report_dict),
         )
     else:
         pass
@@ -775,7 +776,7 @@ def backtest_event_endpoint(event_id: int, conn: Conn, now: Now) -> EventBacktes
         event=_row_to_model(
             updated, conn=conn, latest_specs=refs, fdr_table=fdr_table, chain_ok=chain_ok
         ),
-        report=report_dict,
+        report=_normalize_v2_report_dict(report_dict),
     )
 
 
