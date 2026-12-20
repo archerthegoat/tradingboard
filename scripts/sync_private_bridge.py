@@ -571,15 +571,21 @@ def build_watchlist_sync_payload(
     plan_symbols: list[str],
     portfolio_symbols: list[str],
     prune: bool = False,
+    prune_watch: bool = False,
 ) -> dict[str, Any]:
     """Apply `portfolio > plan` precedence (1 row/symbol, zero dupes, zero holding metadata)."""
     portfolio_set = set(portfolio_symbols)
     dedup_plan = [s for s in plan_symbols if s not in portfolio_set]
-    return {
+    payload: dict[str, Any] = {
         "plan": dedup_plan,
         "portfolio": list(portfolio_symbols),
         "prune": bool(prune),
     }
+    if prune_watch:
+        payload["prune_watch"] = True
+    else:
+        pass
+    return payload
 
 
 # ---------------------------------------------------------------------------
@@ -953,10 +959,13 @@ def run_bridge(
     if args.tv_plan or args.tv_portfolio:
         plan_syms = load_tv_file(Path(args.tv_plan)) if args.tv_plan else []
         port_syms = load_tv_file(Path(args.tv_portfolio)) if args.tv_portfolio else []
+        prune_flag = bool(args.prune)
+        prune_watch_flag = bool(getattr(args, "prune_watch", False))
         wl_payload = build_watchlist_sync_payload(
             plan_symbols=plan_syms,
             portfolio_symbols=port_syms,
-            prune=bool(args.prune),
+            prune=prune_flag,
+            prune_watch=prune_watch_flag,
         )
         pushed = False
         api_resp: dict[str, Any] | None = None
@@ -972,12 +981,31 @@ def run_bridge(
             pushed = True
         else:
             pass
+        if not prune_flag and not prune_watch_flag:
+            wl_guidance: str | None = (
+                "Tip: pass --prune-watch to remove legacy 'watch' rows (or --prune to remove "
+                "all unlisted symbols) so stale watch rows do not linger in Core SQLite."
+            )
+        else:
+            wl_guidance = None
+        pruned_count: int | None = None
+        if api_resp is not None and isinstance(api_resp.get("body"), dict):
+            raw_pruned = api_resp["body"].get("pruned")
+            if isinstance(raw_pruned, list):
+                pruned_count = len(raw_pruned)
+            else:
+                pass
+        else:
+            pass
         report["lanes"]["watchlist_sync"] = {
             "plan_count": len(wl_payload["plan"]),
             "portfolio_count": len(wl_payload["portfolio"]),
             "prune": wl_payload["prune"],
+            "prune_watch": prune_watch_flag,
             "pushed": pushed,
             "api_status": api_resp["status"] if api_resp is not None else None,
+            "pruned_count": pruned_count,
+            "guidance": wl_guidance,
         }
     else:
         pass
@@ -1091,7 +1119,14 @@ def build_parser() -> argparse.ArgumentParser:
         "--tv-portfolio", default=None, help="TradingView portfolio watchlist TXT/CSV file"
     )
     parser.add_argument(
-        "--prune", action="store_true", help="Prune removed symbols on /api/watchlist/sync"
+        "--prune",
+        action="store_true",
+        help="Prune all removed plan/portfolio/watch symbols on /api/watchlist/sync",
+    )
+    parser.add_argument(
+        "--prune-watch",
+        action="store_true",
+        help="Prune ONLY legacy 'watch' rows (keeping plan/portfolio) on /api/watchlist/sync",
     )
     parser.add_argument(
         "--grok-news-dir", default=None, help="Directory containing GrokBot JSON/Markdown briefs"

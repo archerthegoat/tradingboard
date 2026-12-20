@@ -37,7 +37,7 @@ def test_empty_database_lists_every_etf_without_values(client):
     body = client.get("/api/screens/sectors").json()
     assert [(g["key"], len(g["rows"]), g["computed"]) for g in body["groups"]] == [
         ("xl", 11, 0),
-        ("themes", 17, 0),
+        ("themes", 14, 0),
         ("styles", 7, 0),
     ]
     assert body["trails"] == []
@@ -125,7 +125,7 @@ def test_weekly_volume_average_skips_the_unfinished_week(client):
     assert body["volume_ma20"][-1]["value"] == pytest.approx(500)
 
 
-def test_drawer_lists_only_the_fifteen_heaviest(client):
+def test_drawer_lists_all_stored_holdings_without_top15_truncation(client):
     seed("SPY", [100.0] * 5)
     seed("XLK", [100.0] * 5)
     conn = connect()
@@ -137,7 +137,8 @@ def test_drawer_lists_only_the_fifteen_heaviest(client):
     )
     conn.commit()
     body = client.get("/api/screens/sector", params={"symbol": "XLK"}).json()
-    assert [h["symbol"] for h in body["holdings"]] == [f"S{i:02d}" for i in range(15)]
+    assert [h["symbol"] for h in body["holdings"]] == [f"S{i:02d}" for i in range(16)]
+    assert body["holdings_total_count"] == 16
 
 
 def test_drawer_is_only_for_sector_etfs(client):
@@ -161,8 +162,12 @@ def test_custom_basket_series_is_stored_on_materialize_not_on_get(client):
     updated = materialize_baskets(conn, "2026-11-06T22:00:00+00:00")
     assert updated >= 1
     assert store.read_generation(conn) == gen_before + 1
+    from app.data import baskets as data_baskets
+
     bars = store.get_bars(conn, "AIDC")
-    holdings = [row["asset"] for row in store.get_holdings(conn, "AIDC")]
+    holdings = [row["asset"] for row in data_baskets.get_basket_constituents(conn, "AIDC")]
+    assert store.get_holdings(conn, "AIDC") == []
+    assert store.instrument(conn, "AIDC")["kind"] == "basket"
     source = conn.execute(
         "SELECT source FROM daily_bars WHERE symbol = 'AIDC' ORDER BY date DESC LIMIT 1"
     ).fetchone()[0]

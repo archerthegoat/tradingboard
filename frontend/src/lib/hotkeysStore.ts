@@ -37,6 +37,11 @@ export function isTypingTarget(target: EventTarget | null): boolean {
   return target.closest('[contenteditable="true"]') !== null
 }
 
+/** True while an OS/CJK IME composition session (e.g. macOS Pinyin) is active on this keyboard event. */
+export function isImeComposingEvent(e: { isComposing?: boolean; key?: string; keyCode?: number }): boolean {
+  return Boolean(e.isComposing || e.key === 'Process' || e.keyCode === 229)
+}
+
 /** True when focus is inside a natively activatable link/button/tab so Enter must not be intercepted. */
 export function isInteractiveTarget(target: EventTarget | null): boolean {
   if (!(target instanceof HTMLElement)) return false

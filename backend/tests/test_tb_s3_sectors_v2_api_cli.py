@@ -27,7 +27,7 @@ import pytest
 from fastapi.testclient import TestClient
 
 from app.cli import snapshots as cli_snapshots
-from app.data import holdings_free, longbridge, store
+from app.data import longbridge, store
 from app.data.fmp import Holding
 from app.db import connect
 from app.deps import get_now
@@ -569,8 +569,10 @@ def test_sector_detail_pullback_resilience_proxy_mode_and_large_net_pct_dv(env, 
     assert smh_resp.status_code == 200
     smh = smh_resp.json()
     assert smh["holdings_mode"] == "curated_proxy"
+    assert smh["holdings_source"] == "curated_proxy"
     assert len(smh["holdings"]) == len(INDUSTRY_PROXY_MEMBERS["SMH"])
-    assert holdings_free.UNSUPPORTED_HOLDINGS_LABEL in (smh["holdings_note"] or "")
+    assert "N-PORT-P" in (smh["holdings_note"] or "")
+    assert "代理成分" in (smh["holdings_note"] or "")
 
     # 3) SMH switches cleanly back to issuer_official when official etf_holdings exist.
     conn = connect(db_path)

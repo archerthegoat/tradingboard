@@ -1273,6 +1273,7 @@ def test_free_issuer_holdings_ssga_xlsx_ishares_csv_and_unsupported_honest_note(
     http = httpx.Client(transport=httpx.MockTransport(handler))
     db_file = tmp_path / "holdings.sqlite"
     monkeypatch.setenv("TRADINGBOARD_DB", str(db_file))
+    monkeypatch.delenv("SEC_USER_AGENT", raising=False)
     conn = connect(db_file)
     try:
         results = refresh.refresh_holdings_free(
@@ -1281,13 +1282,13 @@ def test_free_issuer_holdings_ssga_xlsx_ishares_csv_and_unsupported_honest_note(
         by_sym = {r.symbol: r for r in results}
         assert by_sym["HOLDINGS_XLK"].status == "updated"
         assert by_sym["HOLDINGS_SPY"].status == "updated"
-        # Unsupported issuers (incl. BlackRock iShares, VanEck, Invesco) make ZERO HTTP calls
-        # and carry the honest `暂无免费持仓源` label with zero FMP fallback!
-        for unsupported_etf in ("SOXX", "IGV", "SMH", "QQQ"):
-            assert by_sym[unsupported_etf].status == "unchanged"
-            assert holdings_free.UNSUPPORTED_HOLDINGS_LABEL in (
-                by_sym[unsupported_etf].message or ""
-            )
+        # Unsupported issuers (e.g. SOXX) carry honest `暂无免费持仓源` label with zero HTTP calls;
+        # SEC N-PORT-P ETFs (IGV/SMH/QQQ) make zero HTTP calls when SEC_USER_AGENT is unset.
+        assert by_sym["SOXX"].status == "unchanged"
+        assert holdings_free.UNSUPPORTED_HOLDINGS_LABEL in (by_sym["SOXX"].message or "")
+        for nport_etf in ("IGV", "SMH", "QQQ"):
+            assert by_sym[nport_etf].status == "unchanged"
+            assert "SEC_USER_AGENT" in (by_sym[nport_etf].message or "")
         assert len(requested_urls) == 2
 
         xlk_h = store.get_holdings(conn, "XLK")
@@ -1316,12 +1317,14 @@ def test_free_issuer_holdings_ssga_xlsx_ishares_csv_and_unsupported_honest_note(
         with TestClient(app) as client:
             smh = client.get("/api/screens/sector", params={"symbol": "SMH"}).json()
             assert smh["holdings"] == []
-            assert holdings_free.UNSUPPORTED_HOLDINGS_LABEL in (smh["holdings_note"] or "")
+            assert "N-PORT-P" in (smh["holdings_note"] or "")
+            assert smh["holdings_source"] == "unavailable"
             igv = client.get("/api/screens/sector", params={"symbol": "IGV"}).json()
             assert igv["holdings"] == []
-            assert holdings_free.UNSUPPORTED_HOLDINGS_LABEL in (igv["holdings_note"] or "")
+            assert "N-PORT-P" in (igv["holdings_note"] or "")
             xlk = client.get("/api/screens/sector", params={"symbol": "XLK"}).json()
             assert xlk["holdings_note"] is None
+            assert xlk["holdings_source"] == "ssga_xlsx"
             assert len(xlk["holdings"]) == 3
     finally:
         app.dependency_overrides.clear()

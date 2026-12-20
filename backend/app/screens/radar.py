@@ -17,7 +17,7 @@ from functools import lru_cache
 from pathlib import Path
 from typing import Annotated, Any, Literal
 
-from fastapi import APIRouter, Query, Request, Response
+from fastapi import APIRouter, HTTPException, Query, Request, Response
 from pydantic import BaseModel, Field
 
 from app.data import store
@@ -197,16 +197,19 @@ class RadarVolTermHysteresisModel(BaseModel):
 
 
 class RadarWatchlistOverviewItemModel(BaseModel):
-    """Compact `plan`/`portfolio` watchlist row for `/radar` Layer 3 toggle (zero missing 1M)."""
+    """Compact `plan`/`portfolio` watchlist row for `/radar` Layer 3 (supports stocks & ETFs)."""
 
     symbol: str
     name: str | None = None
+    kind: Literal["stock", "etf"] = "stock"
     list_bucket: Literal["plan", "portfolio", "watch"]
     as_of: str | None = None
     price: float | None = None
+    close: float | None = None
     ret_1d_pct: float | None = None
     ret_1m_pct: float | None = None
     ma200_pct: float | None = None
+    ma200_dist_pct: float | None = None
     dd_52w_pct: float | None = None
     primary_multiple_rule: valuation_screen.PrimaryMultipleRule | None = None
     primary_multiple_value: float | None = None
@@ -217,6 +220,29 @@ class RadarWatchlistOverviewItemModel(BaseModel):
     fired_trigger_count: int = 0
     has_active_dossier: bool = False
     has_pending_dossier: bool = False
+
+
+class InstrumentSnapshotItemModel(BaseModel):
+    """Lightweight price/technicals snapshot for enriching any stock/ETF (e.g. holdings overlay)."""
+
+    symbol: str
+    name: str | None = None
+    kind: str
+    list_bucket: Literal["portfolio", "plan", "watch", "index"] | None = None
+    as_of: str | None = None
+    price: float | None = None
+    close: float | None = None
+    ret_1d_pct: float | None = None
+    ret_1m_pct: float | None = None
+    ma200_pct: float | None = None
+    ma200_dist_pct: float | None = None
+    dd_52w_pct: float | None = None
+
+
+class InstrumentSnapshotResponse(BaseModel):
+    schema_version: Literal["tb.instruments_snapshot/1"] = "tb.instruments_snapshot/1"
+    as_of: str | None = None
+    items: list[InstrumentSnapshotItemModel] = Field(default_factory=list)
 
 
 class RadarWarningBannerModel(BaseModel):
@@ -340,6 +366,8 @@ class RadarScreenResponse(BaseModel):
     macro_catalysts: list[NewsBriefItem] = Field(default_factory=list)
     watchlist_alerts: list[RadarWatchlistAlertModel] = Field(default_factory=list)
     watchlist_overview: list[RadarWatchlistOverviewItemModel] = Field(default_factory=list)
+    core_pool_empty: bool = False
+    legacy_watch_count: int = 0
     pending_dossier_reviews: list[valuation_screen.QuickFactPendingDossierReviewModel] = Field(
         default_factory=list
     )
@@ -1155,9 +1183,16 @@ def _build_layer3_watchlist_alerts_and_overview(
     list[RadarWatchlistAlertModel],
     list[RadarWatchlistOverviewItemModel],
     dict[str, valuation_screen.ValuationFactsRow],
+    bool,
+    int,
 ]:
-    """Assemble Layer 3 `plan`/`portfolio` alerts AND full watchlist overview in 1 pass."""
-    val_screen = valuation_screen.read_valuation_facts(conn, now)
+    """Assemble Layer 3 strictly for `portfolio`/`plan` stocks & ETFs (ZERO legacy `watch` dump)."""
+    core_rows = store.watchlist_core_instruments(
+        conn, lists=("portfolio", "plan"), include_etfs=True
+    )
+    legacy_watch_count = store.count_watchlist_bucket(conn, "watch")
+    core_pool_empty = len(core_rows) == 0
+
     cutoff_72h = (
         (now.astimezone(UTC) - timedelta(hours=_TICKER_ALERT_CATALYST_HOURS))
         .isoformat(timespec="seconds")
@@ -1166,10 +1201,40 @@ def _build_layer3_watchlist_alerts_and_overview(
     alerts: list[RadarWatchlistAlertModel] = []
     overview: list[RadarWatchlistOverviewItemModel] = []
     rows_by_sym: dict[str, valuation_screen.ValuationFactsRow] = {}
-    for row in val_screen.rows:
+
+    core_stock_syms: list[str] = []
+    core_bucket_by_sym: dict[str, Literal["plan", "portfolio"]] = {}
+    core_etf_rows: list[sqlite3.Row] = []
+    for cr in core_rows:
+        sym_up = str(cr["symbol"]).upper()
+        raw_bucket = str(cr["list"])
+        if raw_bucket not in ("plan", "portfolio"):
+            continue
+        else:
+            pass
+        bucket_lit: Literal["plan", "portfolio"] = raw_bucket  # type: ignore[assignment]
+        core_bucket_by_sym[sym_up] = bucket_lit
+        if str(cr["kind"]) == "etf":
+            core_etf_rows.append(cr)
+        else:
+            core_stock_syms.append(sym_up)
+
+    if core_stock_syms:
+        val_screen = valuation_screen.read_valuation_facts(conn, now, symbols=core_stock_syms)
+        val_rows = val_screen.rows
+    else:
+        val_rows = []
+
+    for row in val_rows:
         sym_up = row.symbol.upper()
         rows_by_sym[sym_up] = row
-        bucket: Literal["plan", "portfolio", "watch"] = row.list_bucket or "watch"
+        bucket: Literal["plan", "portfolio", "watch"] = core_bucket_by_sym.get(
+            sym_up, row.list_bucket or "plan"
+        )
+        if bucket not in ("plan", "portfolio"):
+            continue
+        else:
+            pass
 
         fired_count = 0
         for trig in row.active_triggers:
@@ -1276,12 +1341,15 @@ def _build_layer3_watchlist_alerts_and_overview(
             RadarWatchlistOverviewItemModel(
                 symbol=row.symbol,
                 name=row.name,
+                kind="stock",
                 list_bucket=bucket,
                 as_of=row.as_of,
                 price=row.price,
+                close=row.price,
                 ret_1d_pct=row.ret_1d_pct,
                 ret_1m_pct=row.ret_1m_pct,
                 ma200_pct=row.ma200_pct,
+                ma200_dist_pct=row.ma200_pct,
                 dd_52w_pct=row.dd_52w_pct,
                 primary_multiple_rule=row.primary_multiple_rule,
                 primary_multiple_value=_resolve_primary_multiple_value(row),
@@ -1296,6 +1364,108 @@ def _build_layer3_watchlist_alerts_and_overview(
                 has_pending_dossier=sym_up in pending_dossier_syms,
             )
         )
+
+    if core_etf_rows:
+        etf_syms = [str(r["symbol"]).upper() for r in core_etf_rows]
+        bars_by_etf = store.recent_bars(conn, etf_syms, limit=260)
+        triggers_by_etf: dict[str, list[sqlite3.Row]] = {}
+        for tr_row in store.list_watchlist_triggers(conn, active_only=True):
+            t_sym = str(tr_row["symbol"]).upper()
+            if t_sym in core_bucket_by_sym:
+                triggers_by_etf.setdefault(t_sym, []).append(tr_row)
+            else:
+                pass
+        briefs_by_etf = valuation_screen._recent_ticker_briefs_map(conn, now)
+        for etf_row in core_etf_rows:
+            sym_up = str(etf_row["symbol"]).upper()
+            etf_bucket = core_bucket_by_sym[sym_up]
+            etf_name = (
+                (str(etf_row["name"]).strip() if etf_row["name"] else "")
+                or _TRACKED_LABELS.get(sym_up)
+                or sym_up
+            )
+            valid_bars = [
+                b for b in bars_by_etf.get(sym_up, ()) if math.isfinite(b.close) and b.close > 0.0
+            ]
+            etf_as_of = valid_bars[-1].date if valid_bars else None
+            etf_close = round(float(valid_bars[-1].close), 4) if valid_bars else None
+            ret_1d_val, ret_1m_val, ma200_val, dd_52w_val = (
+                valuation_screen._compute_bar_technicals(valid_bars, None)
+            )
+            eval_triggers = valuation_screen.evaluate_watchlist_triggers(
+                triggers_by_etf.get(sym_up, []),
+                None,
+                price_fallback=etf_close,
+                ma200_pct=ma200_val,
+                dd_52w_pct=dd_52w_val,
+                ret_1d_pct=ret_1d_val,
+            )
+            fired_count = 0
+            for trig in eval_triggers:
+                if trig.triggered:
+                    fired_count += 1
+                    cur_txt = f"{trig.current_value:.2f}" if trig.current_value is not None else "—"
+                    detail = trig.note or f"当前读数 {cur_txt} 满足条件 {trig.op} {trig.value}"
+                    alerts.append(
+                        RadarWatchlistAlertModel(
+                            symbol=sym_up,
+                            name=etf_name,
+                            list_bucket=etf_bucket,
+                            kind="trigger_hit",
+                            severity="high",
+                            title=f"{sym_up} 触发 {trig.metric} {trig.op} {trig.value}",
+                            detail=detail,
+                            metric_value=trig.current_value,
+                            as_of=etf_as_of,
+                        )
+                    )
+                else:
+                    pass
+            fresh_etf_briefs = [
+                b for b in briefs_by_etf.get(sym_up, []) if b.published_at >= cutoff_72h
+            ]
+            for brief in fresh_etf_briefs[:2]:
+                b_sev_e: WatchlistAlertSeverity = "high" if brief.importance >= 3 else "info"
+                alerts.append(
+                    RadarWatchlistAlertModel(
+                        symbol=sym_up,
+                        name=etf_name,
+                        list_bucket=etf_bucket,
+                        kind="ticker_catalyst",
+                        severity=b_sev_e,
+                        title=f"{sym_up} 催化：{brief.title}",
+                        detail=brief.summary,
+                        metric_value=float(brief.importance),
+                        as_of=brief.published_at[:10],
+                    )
+                )
+            overview.append(
+                RadarWatchlistOverviewItemModel(
+                    symbol=sym_up,
+                    name=etf_name,
+                    kind="etf",
+                    list_bucket=etf_bucket,
+                    as_of=etf_as_of,
+                    price=etf_close,
+                    close=etf_close,
+                    ret_1d_pct=ret_1d_val,
+                    ret_1m_pct=ret_1m_val,
+                    ma200_pct=ma200_val,
+                    ma200_dist_pct=ma200_val,
+                    dd_52w_pct=dd_52w_val,
+                    primary_multiple_rule=None,
+                    primary_multiple_value=None,
+                    pe_pct_5y=None,
+                    primary_pct_5y=None,
+                    earnings_countdown_days=None,
+                    active_trigger_count=len(eval_triggers),
+                    fired_trigger_count=fired_count,
+                    has_active_dossier=sym_up in active_dossier_syms,
+                    has_pending_dossier=sym_up in pending_dossier_syms,
+                )
+            )
+    else:
+        pass
 
     bucket_rank = {"portfolio": 0, "plan": 1, "watch": 2}
     sev_rank = {"high": 0, "medium": 1, "info": 2}
@@ -1314,7 +1484,7 @@ def _build_layer3_watchlist_alerts_and_overview(
             o.symbol,
         )
     )
-    return alerts, overview, rows_by_sym
+    return alerts, overview, rows_by_sym, core_pool_empty, legacy_watch_count
 
 
 def _build_layer3_watchlist_alerts(
@@ -1322,7 +1492,7 @@ def _build_layer3_watchlist_alerts(
     now: datetime,
 ) -> list[RadarWatchlistAlertModel]:
     """Backwards-compatible wrapper returning Layer 3 watchlist alerts."""
-    alerts, _, _ = _build_layer3_watchlist_alerts_and_overview(
+    alerts, _, _, _, _ = _build_layer3_watchlist_alerts_and_overview(
         conn,
         now,
         active_dossier_syms=set(),
@@ -1619,13 +1789,17 @@ def _build_radar_screen_uncached(conn: sqlite3.Connection, now: datetime) -> Rad
         pending_dossier_rows = []
     pending_dossier_syms = {str(r["symbol"]).upper() for r in pending_dossier_rows}
 
-    watchlist_alerts, watchlist_overview, val_rows_by_sym = (
-        _build_layer3_watchlist_alerts_and_overview(
-            conn,
-            now,
-            active_dossier_syms=active_dossier_syms,
-            pending_dossier_syms=pending_dossier_syms,
-        )
+    (
+        watchlist_alerts,
+        watchlist_overview,
+        val_rows_by_sym,
+        core_pool_empty,
+        legacy_watch_count,
+    ) = _build_layer3_watchlist_alerts_and_overview(
+        conn,
+        now,
+        active_dossier_syms=active_dossier_syms,
+        pending_dossier_syms=pending_dossier_syms,
     )
     pending_dossier_reviews = _build_pending_dossier_reviews(
         conn,
@@ -1676,6 +1850,8 @@ def _build_radar_screen_uncached(conn: sqlite3.Connection, now: datetime) -> Rad
         macro_catalysts=macro_catalysts,
         watchlist_alerts=watchlist_alerts,
         watchlist_overview=watchlist_overview,
+        core_pool_empty=core_pool_empty,
+        legacy_watch_count=legacy_watch_count,
         pending_dossier_reviews=pending_dossier_reviews,
         backlog_counts=backlog_counts,
         feed_freshness=feed_freshness,
@@ -1760,7 +1936,7 @@ def _radar_cache_key(conn: sqlite3.Connection) -> str:
     ewm = _events_db_watermark(conn)
     xwm = _radar_extra_watermark(conn)
     return (
-        f"screen_radar:v3:s={swm[0]}:{swm[1]}:{swm[2]}:{swm[3]}:{swm[4]}:{swm[5]}"
+        f"screen_radar:v4:s={swm[0]}:{swm[1]}:{swm[2]}:{swm[3]}:{swm[4]}:{swm[5]}"
         f":e={ewm[0]}:{ewm[1]}:{ewm[2]}:{ewm[3]}:{ewm[4]}:x={xwm}"
     )
 
@@ -2020,6 +2196,129 @@ def read_search_index(conn: sqlite3.Connection) -> SearchIndexResponse:
 # ---------------------------------------------------------------------------
 # FastAPI Routes
 # ---------------------------------------------------------------------------
+
+
+_MAX_SNAPSHOT_SYMBOLS = 60
+
+
+def _build_instruments_snapshot_uncached(
+    conn: sqlite3.Connection,
+    symbols: list[str],
+) -> InstrumentSnapshotResponse:
+    """Batch-enrich arbitrary stocks/ETFs (e.g. `holdings_overlay` rows) with live bar metrics."""
+    if not symbols:
+        return InstrumentSnapshotResponse(as_of=None, items=[])
+    else:
+        pass
+    ph = ",".join("?" for _ in symbols)
+    inst_map: dict[str, tuple[str, str | None]] = {}
+    for r in conn.execute(
+        f"SELECT symbol, kind, name FROM instruments WHERE symbol IN ({ph})",
+        symbols,
+    ).fetchall():
+        inst_map[str(r["symbol"]).upper()] = (
+            str(r["kind"] or ""),
+            str(r["name"]) if r["name"] else None,
+        )
+    wl_map: dict[str, Literal["portfolio", "plan", "watch", "index"]] = {}
+    for wr in conn.execute(
+        f"SELECT symbol, list FROM watchlist WHERE symbol IN ({ph})",
+        symbols,
+    ).fetchall():
+        raw_l = str(wr["list"])
+        if raw_l in ("portfolio", "plan", "watch", "index"):
+            wl_map[str(wr["symbol"]).upper()] = raw_l  # type: ignore[assignment]
+        else:
+            pass
+
+    bars_by_sym = store.recent_bars(conn, symbols, limit=260)
+    items: list[InstrumentSnapshotItemModel] = []
+    latest_dates: list[str] = []
+    for sym in symbols:
+        valid_bars = [
+            b for b in bars_by_sym.get(sym, ()) if math.isfinite(b.close) and b.close > 0.0
+        ]
+        item_as_of = valid_bars[-1].date if valid_bars else None
+        if item_as_of is not None:
+            latest_dates.append(item_as_of)
+        else:
+            pass
+        px = round(float(valid_bars[-1].close), 4) if valid_bars else None
+        ret_1d_val, ret_1m_val, ma200_val, dd_52w_val = valuation_screen._compute_bar_technicals(
+            valid_bars, None
+        )
+        inst_kind, inst_name = inst_map.get(sym, ("", None))
+        known_kind = valuation_screen._KNOWN_KINDS.get(sym)
+        if known_kind is not None:
+            resolved_kind = known_kind
+        elif inst_kind:
+            resolved_kind = inst_kind
+        else:
+            resolved_kind = "stock"
+        display_name = inst_name or _TRACKED_LABELS.get(sym) or sym
+        items.append(
+            InstrumentSnapshotItemModel(
+                symbol=sym,
+                name=display_name,
+                kind=resolved_kind,
+                list_bucket=wl_map.get(sym),
+                as_of=item_as_of,
+                price=px,
+                close=px,
+                ret_1d_pct=ret_1d_val,
+                ret_1m_pct=ret_1m_val,
+                ma200_pct=ma200_val,
+                ma200_dist_pct=ma200_val,
+                dd_52w_pct=dd_52w_val,
+            )
+        )
+    eff_as_of = max(latest_dates) if latest_dates else None
+    return InstrumentSnapshotResponse(as_of=eff_as_of, items=items)
+
+
+@router.get(
+    "/api/screens/instruments/snapshot",
+    operation_id="getInstrumentsSnapshot",
+    response_model=InstrumentSnapshotResponse,
+)
+def get_instruments_snapshot(
+    request: Request,
+    conn: ReadConn,
+    now: Now,
+    symbols: Annotated[str, Query(min_length=1, description="Comma-separated ticker list (<=60)")],
+) -> Response:
+    """Fast read-only batch snapshot of stocks & ETFs for enriching `holdings_overlay` rows."""
+    parsed: list[str] = []
+    seen: set[str] = set()
+    for raw in symbols.split(","):
+        cleaned = raw.strip().upper()
+        if not cleaned:
+            continue
+        else:
+            pass
+        try:
+            valid = valuation_screen._validate_history_symbol(cleaned)
+        except ValueError as exc:
+            raise HTTPException(422, str(exc)) from exc
+        if valid not in seen:
+            seen.add(valid)
+            parsed.append(valid)
+        else:
+            pass
+    if not parsed:
+        raise HTTPException(422, "至少需要提供一个有效标的代码")
+    elif len(parsed) > _MAX_SNAPSHOT_SYMBOLS:
+        raise HTTPException(422, f"单次最多查询 {_MAX_SNAPSHOT_SYMBOLS} 个标的")
+    else:
+        pass
+    cache_key = f"instruments_snapshot:v1:s={','.join(parsed)}"
+    return memo.cached_response(
+        request,
+        conn,
+        cache_key,
+        lambda: _build_instruments_snapshot_uncached(conn, parsed),
+        session_day=memo.ny_session_day(now),
+    )
 
 
 @router.get(

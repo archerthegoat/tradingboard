@@ -257,6 +257,39 @@ export function formatPublishedTimeShort(iso: string | null | undefined): string
   return clean
 }
 
+function normalizeTextForDedup(raw: string): string {
+  return raw
+    .toLowerCase()
+    .replace(/[\s，。、；：！？「」『』（）()【】[\]"'.,;:!?·\-—_]/g, '')
+    .trim()
+}
+
+/**
+ * Deduplicates AI brief `delta_points` against the top HUD posture headline so the AI Edge
+ * column never parrots the exact macro posture line already displayed in the HUD ribbon.
+ */
+export function deduplicateDeltaPoints(
+  deltaPoints: readonly string[],
+  hudHeadline?: string | null,
+  hudPostureLabel?: string | null,
+): string[] {
+  const normHeadline = hudHeadline ? normalizeTextForDedup(hudHeadline) : ''
+  const normPosture = hudPostureLabel ? normalizeTextForDedup(hudPostureLabel) : ''
+  if (!normHeadline && !normPosture) return [...deltaPoints]
+
+  return deltaPoints.filter((pt) => {
+    const normPt = normalizeTextForDedup(pt)
+    if (!normPt) return false
+    if (normHeadline && normHeadline.length >= 6) {
+      if (normPt === normHeadline) return false
+      if (normPt.includes(normHeadline) && normPt.length <= normHeadline.length + 14) return false
+      if (normHeadline.includes(normPt) && normPt.length >= 6) return false
+    }
+    if (normPosture && normPt === normPosture) return false
+    return true
+  })
+}
+
 function extractMarketFromLegacy(market: MarketScreenWithPillars | undefined): RadarResolvedMarketVerdict | null {
   if (!market) return null
   const cardByKey = new Map<string, MarketCard>()
@@ -498,6 +531,8 @@ export function useRadarBattleDeskData() {
     macroCatalysts: bff?.macro_catalysts ?? [],
     watchlistAlerts: bff?.watchlist_alerts ?? [],
     watchlistOverview: bff?.watchlist_overview ?? [],
+    corePoolEmpty: bff?.core_pool_empty ?? false,
+    legacyWatchCount: bff?.legacy_watch_count ?? 0,
     pendingDossierReviews: bff?.pending_dossier_reviews ?? [],
     feedFreshness: bff?.feed_freshness ?? null,
     backlogCounts,

@@ -1,6 +1,10 @@
 """Instruments fixed in code: the index list, symbols tracked for the dashboard and sector pages,
 and the first-run watch list."""
 
+from typing import Literal
+
+SectorAssetClass = Literal["etf", "basket"]
+
 INDEX = [
     ("SPX", "标普500指数", "index"),
     ("NDX", "纳斯达克100指数", "index"),
@@ -121,9 +125,6 @@ THEMES = [
     "QUANTUM",
     "ORBITAL",
     "RETAIL",
-    "XLP",
-    "XLV",
-    "XLU",
     "XBI",
     "ITA",
     "KRE",
@@ -140,9 +141,6 @@ THEME_CLUSTERS: dict[str, str] = {
     "QUANTUM": "software_frontier",
     "ORBITAL": "software_frontier",
     "RETAIL": "consumer_defense",
-    "XLP": "consumer_defense",
-    "XLV": "consumer_defense",
-    "XLU": "consumer_defense",
     "XBI": "cyclical_bio",
     "ITA": "cyclical_bio",
     "KRE": "cyclical_bio",
@@ -153,12 +151,14 @@ CLUSTER_LABELS: dict[str, str] = {
     "consumer_defense": "消费防御",
     "cyclical_bio": "周期国防",
 }
-# Non-XL themes used by `screens/momentum.py` so defensive GICS ETFs (`XLP/XLV/XLU`) stay in `XL`
-# strong-group rankings without double-counting into `strong_themes`.
+# Non-XL themes used by `screens/momentum.py` (now identical to deduplicated `THEMES`, keeping
+# `XLP/XLV/XLU` exclusively in `XL` without double-counting into `THEMES` or `strong_themes`).
 MOMENTUM_THEMES: list[str] = [s for s in THEMES if s not in XL]
 # Retired legacy theme ETFs kept in `TRACKED` and `EVENT_TARGET_SYMBOLS` so historical bars and
 # published event backtests remain intact.
 RETIRED_THEME_ETFS: tuple[str, ...] = ("SKYY", "CIBR", "DTCR", "GRID")
+# Retired ETFs whose stale snapshots must be purged from `etf_holdings` during refresh/migration.
+RETIRED_HOLDINGS_ETFS: tuple[str, ...] = ("CIBR", "DTCR", "GRID", "SKYY", "URA")
 STYLE_ETFS = ["QQQ", "IWM", "RSP", "MTUM", "USMV"]
 # SPY is the benchmark, so its relative line is zero. DJI is the Dow, not an ETF.
 STYLES = [*STYLE_ETFS, "SPY", "DJI"]
@@ -168,7 +168,22 @@ SECTOR_GROUPS = [
     ("themes", "核心赛道", THEMES),
     ("styles", "风格对比", STYLES),
 ]
+CUSTOM_THEME_BASKETS: tuple[str, ...] = tuple(BASKET_MEMBERS.keys())
 SECTOR_ETFS = list(dict.fromkeys(s for s in XL + THEMES + STYLE_ETFS if s not in BASKET_MEMBERS))
+SECTOR_ASSET_CLASS: dict[str, SectorAssetClass] = {
+    sym: ("basket" if sym in BASKET_MEMBERS else "etf")
+    for _, _, members in SECTOR_GROUPS
+    for sym in members
+}
+
+
+def sector_asset_class(symbol: str) -> SectorAssetClass:
+    """Return `'basket'` for custom synthetic theme baskets and `'etf'` for official ETFs/styles."""
+    if symbol.strip().upper() in BASKET_MEMBERS:
+        return "basket"
+    else:
+        return "etf"
+
 
 # Curated US-GAAP S&P 500 industry proxy baskets for point-in-time sector/industry SEC aggregates
 # where ETF issuers publish no free direct holdings CSV (all members reside in `spx_members.json`).

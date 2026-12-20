@@ -45,6 +45,8 @@ from app.universe import (
     THEME_CLUSTERS,
     TRACKED,
     XL,
+    SectorAssetClass,
+    sector_asset_class,
 )
 
 router = APIRouter()
@@ -58,6 +60,8 @@ TRAIL_WEEKS = 12
 TRAIL_DAYS = 20
 SPARKLINE_POINTS = 60
 DETAIL_BAR_LIMIT: dict[str, int] = {"day": 520, "week": 320}
+DETAIL_FETCH_BAR_LIMIT: dict[str, int] = {"day": 750, "week": 1850}
+SPX_PULLBACK_BAR_LIMIT = 700
 # Covers 126-session max pullback episode + 201-bar Wilder ATR20 / 200-bar EMA20 warmup.
 HOLDINGS_BAR_LIMIT = 400
 # Covers 52-week hype volatility gate (266 sessions) + 200-bar EMA20 warmup + 63-day vol.
@@ -71,6 +75,15 @@ Period = Literal["day", "week"]
 ThemeCluster = Literal["ai_infra", "software_frontier", "consumer_defense", "cyclical_bio"]
 RowWeightingMode = Literal["etf", "capped_cw", "equal_weight_fallback"]
 HoldingsMode = Literal["issuer_official", "custom_basket", "curated_proxy"]
+HoldingsSource = Literal[
+    "ssga_xlsx",
+    "sec_nport",
+    "ishares_csv",
+    "custom_basket",
+    "curated_proxy",
+    "legacy_snapshot",
+    "unavailable",
+]
 FlowRegime = Literal[
     "sustained_inflow",
     "short_bounce",
@@ -83,7 +96,7 @@ _SECTORS_CACHE_TAG = (
     f"{sectors.STRETCH_VERSION}:"
     f"{constituent_tier.TIER_VERSION}:"
     f"{domain_baskets.BASKET_VERSION}:"
-    f"{resilience.RESILIENCE_VERSION}:v8"
+    f"{resilience.RESILIENCE_VERSION}:v11"
 )
 
 
@@ -160,7 +173,11 @@ class SectorRow(BaseModel):
     prev_1w_rel_3m: float | None = None
     stretch: SectorStretch | None = None
     cluster: ThemeCluster | None = None
+    asset_class: SectorAssetClass = "etf"
     weighting_mode: RowWeightingMode = "etf"
+    coverage_status: baskets.CoverageStatus = "complete"
+    data_incomplete: bool = False
+    bar_coverage_pct: float | None = None
     median_1w: float | None = None
     median_1m: float | None = None
     median_3m: float | None = None
@@ -585,14 +602,165 @@ def _build_tier_universe_snapshot(
 
 
 _TierCacheKey = tuple[str, str, str, str, str]
-_TIER_CACHE_MAX = 4
+_TIER_CACHE_MAX = 8
 _TIER_CACHE_LOCK = threading.Lock()
 _TIER_CACHE: OrderedDict[_TierCacheKey, tuple[memo.Stamp, _TierUniverseSnapshot]] = OrderedDict()
+
+
+@dataclass(frozen=True, slots=True)
+class _DetailSharedContext:
+    spy_bars: list[Bar]
+    spx_bars: list[Bar]
+    pullback_window: resilience.PullbackWindow
+    sessions: tuple[str, ...]
+    session: str | None
+
+
+_DetailCtxKey = tuple[str, str, str]
+_DETAIL_CTX_CACHE_MAX = 8
+_DETAIL_CTX_CACHE: OrderedDict[_DetailCtxKey, tuple[memo.Stamp, _DetailSharedContext]] = (
+    OrderedDict()
+)
 
 
 def _clear_tier_cache() -> None:
     with _TIER_CACHE_LOCK:
         _TIER_CACHE.clear()
+        _DETAIL_CTX_CACHE.clear()
+
+
+def _detail_shared_context(
+    conn: sqlite3.Connection,
+    *,
+    period: Period,
+    as_of: str | None,
+) -> _DetailSharedContext:
+    """Generation-keyed shared SPY/SPX/pullback context for single-sector drill-down."""
+    db_path = memo._db_file(conn)
+    cache_key: _DetailCtxKey | None = (db_path, as_of or "live", period) if db_path else None
+    stamp = memo._stamp(conn, db_path) if db_path else None
+    if cache_key is not None and stamp is not None:
+        with _TIER_CACHE_LOCK:
+            hit = _DETAIL_CTX_CACHE.get(cache_key)
+            if hit is not None and hit[0] == stamp:
+                _DETAIL_CTX_CACHE.move_to_end(cache_key)
+                return hit[1]
+            else:
+                pass
+    else:
+        pass
+
+    spy_limit = max(DETAIL_FETCH_BAR_LIMIT[period], TIER_BAR_LIMIT)
+    fetched = store.recent_bars(
+        conn,
+        ["SPY", "SPX"],
+        limit=max(spy_limit, SPX_PULLBACK_BAR_LIMIT),
+        as_of=as_of,
+    )
+    spy_bars = fetched.get("SPY", [])
+    if len(spy_bars) > spy_limit:
+        spy_bars = spy_bars[-spy_limit:]
+    else:
+        pass
+    spx_bars = fetched.get("SPX", [])
+    if len(spx_bars) > SPX_PULLBACK_BAR_LIMIT:
+        spx_bars = spx_bars[-SPX_PULLBACK_BAR_LIMIT:]
+    else:
+        pass
+    sessions = tuple(b.date for b in spy_bars)
+    session = sessions[-1] if sessions else None
+    eff_pw_as_of = as_of or session
+    pw_raw = resilience.detect_pullback_window(spx_bars, as_of=eff_pw_as_of)
+    ctx = _DetailSharedContext(
+        spy_bars=spy_bars,
+        spx_bars=spx_bars,
+        pullback_window=pw_raw,
+        sessions=sessions,
+        session=session,
+    )
+    if cache_key is not None and stamp is not None:
+        with _TIER_CACHE_LOCK:
+            _DETAIL_CTX_CACHE[cache_key] = (stamp, ctx)
+            _DETAIL_CTX_CACHE.move_to_end(cache_key)
+            while len(_DETAIL_CTX_CACHE) > _DETAIL_CTX_CACHE_MAX:
+                _DETAIL_CTX_CACHE.popitem(last=False)
+    else:
+        pass
+    return ctx
+
+
+def _put_tier_cache(
+    conn: sqlite3.Connection,
+    eff_as_of: str | None,
+    *,
+    cut_as_of: str | None,
+    snapshot: _TierUniverseSnapshot,
+) -> None:
+    if eff_as_of is None:
+        return
+    else:
+        pass
+    db_path = memo._db_file(conn)
+    if not db_path:
+        return
+    else:
+        pass
+    spx_sig = hashlib.sha256(",".join(_spx_members()).encode("utf-8")).hexdigest()[:12]
+    cache_key = (
+        db_path,
+        constituent_tier.TIER_VERSION,
+        cut_as_of or "live",
+        eff_as_of,
+        spx_sig,
+    )
+    stamp = memo._stamp(conn, db_path)
+    with _TIER_CACHE_LOCK:
+        _TIER_CACHE[cache_key] = (stamp, snapshot)
+        _TIER_CACHE.move_to_end(cache_key)
+        while len(_TIER_CACHE) > _TIER_CACHE_MAX:
+            _TIER_CACHE.popitem(last=False)
+
+
+def _resolve_tier_snapshot(
+    conn: sqlite3.Connection,
+    eff_as_of: str | None,
+    sessions: Sequence[str],
+    *,
+    cut_as_of: str | None,
+    preloaded_bars: Mapping[str, list[Bar]] | None = None,
+    preloaded_facts: Mapping[str, list[ef.FinancialFact]] | None = None,
+) -> _TierUniverseSnapshot:
+    """Resolve tier snapshot with live 5-session lag fallback and shared live-key caching."""
+    tier_snapshot = _tier_universe_snapshot(
+        conn,
+        eff_as_of,
+        cut_as_of=cut_as_of,
+        preloaded_bars=preloaded_bars,
+        preloaded_facts=preloaded_facts,
+    )
+    if (
+        cut_as_of is None
+        and eff_as_of is not None
+        and tier_snapshot.benchmarks.status != "ok"
+        and len(sessions) > 1
+    ):
+        prior_days = list(sessions[-2 : -(INTERNAL_FALLBACK_LOOKBACK + 2) : -1])
+        for cand_day in prior_days:
+            cand_snap = _tier_universe_snapshot(
+                conn,
+                cand_day,
+                cut_as_of=cand_day,
+                preloaded_bars=tier_snapshot.bars_by_symbol,
+                preloaded_facts=preloaded_facts,
+            )
+            if cand_snap.benchmarks.status == "ok":
+                _put_tier_cache(conn, eff_as_of, cut_as_of=None, snapshot=cand_snap)
+                return cand_snap
+            else:
+                pass
+    else:
+        pass
+    return tier_snapshot
 
 
 def _tier_cache_has_hit(
@@ -1013,9 +1181,12 @@ def _compute_row_diagnostics_fast(
             for sym in unique_members
             if tiers_map.get(sym) in {"leader", "core_mid", "speculative"}
         ]
-        if _passes_diag_coverage(len(classified), configured):
+        if classified:
             leader_count = sum(1 for t in classified if t == "leader")
             spec_count = sum(1 for t in classified if t == "speculative")
+        else:
+            pass
+        if _passes_diag_coverage(len(classified), configured):
             if w1_ok and start_1w is not None:
                 rets_1w, _ = domain_baskets._window_member_returns(
                     close_maps, sorted_members, start_1w, end_date
@@ -1163,9 +1334,12 @@ def _compute_row_diagnostics(
             for sym in unique_members
             if tiers_map.get(sym) in {"leader", "core_mid", "speculative"}
         ]
-        if _passes_diag_coverage(len(classified), configured):
+        if classified:
             leader_count = sum(1 for t in classified if t == "leader")
             spec_count = sum(1 for t in classified if t == "speculative")
+        else:
+            pass
+        if _passes_diag_coverage(len(classified), configured):
             if w1_ok:
                 hype_share_1w = diag.hype_share_1w
                 is_local_hype = diag.is_local_hype
@@ -1315,6 +1489,188 @@ def _batch_get_bars(conn: sqlite3.Connection, symbols: Sequence[str]) -> dict[st
     for r in rows:
         out[str(r[0])].append(Bar(r[1], r[2], r[3], r[4], r[5], r[6]))
     return out
+
+
+def _batch_stored_etf_holdings(
+    conn: sqlite3.Connection,
+    etfs: Sequence[str],
+) -> dict[str, list[sqlite3.Row]]:
+    """Load full stored `etf_holdings` rows for many ETFs in one SQL query (zero top-15 cap)."""
+    unique = [s for s in dict.fromkeys(etfs) if s not in BASKET_MEMBERS]
+    out: dict[str, list[sqlite3.Row]] = {sym: [] for sym in unique}
+    if not unique:
+        return out
+    else:
+        pass
+    rows = conn.execute(
+        "SELECT etf, asset, name, weight, as_of FROM etf_holdings "
+        "WHERE etf IN (SELECT DISTINCT value FROM json_each(?)) "
+        "ORDER BY etf ASC, weight DESC, asset ASC",
+        (json.dumps(unique),),
+    ).fetchall()
+    for row in rows:
+        out[str(row["etf"])].append(row)
+    return out
+
+
+def _batch_instrument_names(
+    conn: sqlite3.Connection,
+    symbols: Sequence[str],
+) -> dict[str, str | None]:
+    """Load `instruments.name` for many symbols in a single SQL query."""
+    unique = list(dict.fromkeys(symbols))
+    out: dict[str, str | None] = {sym: None for sym in unique}
+    if not unique:
+        return out
+    else:
+        pass
+    rows = conn.execute(
+        "SELECT symbol, name FROM instruments "
+        "WHERE symbol IN (SELECT DISTINCT value FROM json_each(?))",
+        (json.dumps(unique),),
+    ).fetchall()
+    for row in rows:
+        out[str(row["symbol"])] = row["name"]
+    return out
+
+
+def _resolve_diagnostic_members(
+    symbol: str,
+    stored_holdings_map: Mapping[str, Sequence[sqlite3.Row]],
+    xl_members_map: Mapping[str, tuple[str, ...]],
+) -> list[str]:
+    """Canonical constituent set shared by BOTH ranking table and detail drawer.
+
+    Precedence:
+    1. Custom baskets -> configured `BASKET_MEMBERS[symbol]`.
+    2. Official ETFs with US-listed stored `etf_holdings` -> full US holdings (no `[:15]` cap).
+    3. Proxy fallback when stored `etf_holdings` yields no US symbols -> proxy or SPX XL members.
+    """
+    if symbol in BASKET_MEMBERS:
+        return list(BASKET_MEMBERS[symbol])
+    else:
+        pass
+    stored = stored_holdings_map.get(symbol)
+    us_stored = (
+        [str(r["asset"]) for r in stored if longbridge.US_SYMBOL.match(str(r["asset"]))]
+        if stored
+        else []
+    )
+    if us_stored:
+        return us_stored
+    elif symbol in INDUSTRY_PROXY_MEMBERS:
+        return list(INDUSTRY_PROXY_MEMBERS[symbol])
+    elif symbol in XL:
+        return list(xl_members_map.get(symbol, ()))
+    else:
+        return []
+
+
+def _load_single_basket_live(
+    conn: sqlite3.Connection,
+    symbol: str,
+    *,
+    bar_limit: int,
+) -> BuiltBasket | None:
+    """Fast O(1) live loader for a single materialized custom basket, with build fallback."""
+    members = BASKET_MEMBERS.get(symbol)
+    if members is None:
+        return None
+    else:
+        pass
+    stored = store.recent_bars(conn, [symbol], limit=bar_limit).get(symbol, [])
+    meta_row = conn.execute(
+        "SELECT source, fetched_at FROM daily_bars WHERE symbol = ? ORDER BY date DESC LIMIT 1",
+        (symbol,),
+    ).fetchone()
+    stored_meta = (str(meta_row[0] or ""), str(meta_row[1] or "")) if meta_row is not None else None
+    m_json = json.dumps(list(members))
+    member_stats: dict[str, tuple[str, str, str]] = {}
+    for sym, min_d, max_d, max_f in conn.execute(
+        "SELECT symbol, MIN(date), MAX(date), MAX(fetched_at) "
+        "FROM daily_bars WHERE symbol IN (SELECT DISTINCT value FROM json_each(?)) "
+        "GROUP BY symbol",
+        (m_json,),
+    ):
+        member_stats[str(sym)] = (str(min_d), str(max_d), str(max_f or ""))
+
+    facts_synced: dict[str, str] = {}
+    for sym, synced_at in conn.execute(
+        "SELECT symbol, COALESCE(facts_synced_at, '') FROM edgar_submissions "
+        "WHERE symbol IN (SELECT DISTINCT value FROM json_each(?))",
+        (m_json,),
+    ):
+        facts_synced[str(sym)] = str(synced_at or "")
+
+    symbols_with_facts: set[str] = set()
+    if stored_meta is not None and stored_meta[0] == baskets.BASKET_EW_SOURCE:
+        for (sym,) in conn.execute(
+            "SELECT s.value FROM (SELECT DISTINCT value FROM json_each(?)) AS s "
+            "WHERE EXISTS (SELECT 1 FROM financial_facts f WHERE f.symbol = s.value)",
+            (m_json,),
+        ):
+            symbols_with_facts.add(str(sym))
+    else:
+        pass
+
+    if _is_materialized_basket_fresh(
+        symbol, stored, stored_meta, member_stats, facts_synced, frozenset(symbols_with_facts)
+    ):
+        assert stored_meta is not None
+        w_mode: RowWeightingMode = (
+            "capped_cw" if stored_meta[0] == baskets.BASKET_V2_SOURCE else "equal_weight_fallback"
+        )
+        constituents = baskets.get_basket_constituents(conn, symbol)
+        latest_day = stored[-1].date[:10]
+        active_members = [
+            m for m in members if m in member_stats and member_stats[m][1][:10] >= latest_day
+        ]
+        if constituents and str(constituents[0]["as_of"])[:10] == latest_day:
+            weights_map = {str(r["asset"]): float(r["weight"]) / 100.0 for r in constituents}
+            # If any active member still carries legacy 0.0% weight, rebuild with v11 blend!
+            has_zero_active = w_mode == "capped_cw" and any(
+                weights_map.get(m, 0.0) <= 0.0 for m in active_members
+            )
+            if not has_zero_active:
+                cov_cnt = len(active_members)
+                cov_ratio = cov_cnt / len(members) if members else 0.0
+                incomplete = cov_ratio < baskets.MIN_BAR_COVERAGE_RATIO
+                if w_mode == "capped_cw":
+                    active_set = set(active_members)
+                    mcap_fb = tuple(
+                        m
+                        for m in baskets.get_basket_mcap_fallback_members(conn, symbol)
+                        if m in active_set
+                    )
+                else:
+                    mcap_fb = ()
+                if incomplete:
+                    cov_stat: baskets.CoverageStatus = "data_incomplete"
+                elif mcap_fb:
+                    cov_stat = "partial_mcap_fallback"
+                else:
+                    cov_stat = "complete"
+                return BuiltBasket(
+                    symbol=symbol,
+                    bars=stored,
+                    weighting_mode=w_mode,
+                    latest_weights=weights_map,
+                    excluded_symbols=tuple(m for m in members if m not in active_members),
+                    has_segment_breaks=False,
+                    configured_count=len(members),
+                    bar_coverage_count=cov_cnt,
+                    bar_coverage_ratio=round(cov_ratio, 4),
+                    coverage_status=cov_stat,
+                    data_incomplete=incomplete,
+                    mcap_fallback_members=mcap_fb,
+                )
+            else:
+                pass
+        else:
+            pass
+    else:
+        pass
+    return baskets.build_basket(conn, symbol, as_of=None)
 
 
 def _full_membership_since_fast(
@@ -1628,6 +1984,9 @@ def _row(
     flow_coverage_pct: float | None = None
     large_net_5d_days: int | None = None
     large_net_pct_dv: float | None = None
+    coverage_status: baskets.CoverageStatus = "complete"
+    data_incomplete = False
+    bar_coverage_pct: float | None = None
     if is_custom_basket:
         b_members = BASKET_MEMBERS[symbol]
         parts = [member_bars[name] for name in b_members if member_bars.get(name)]
@@ -1647,6 +2006,15 @@ def _row(
         weighting_mode: RowWeightingMode = (
             built.weighting_mode if built is not None else "equal_weight_fallback"
         )
+        if built is not None and built.configured_count > 0:
+            coverage_status = built.coverage_status
+            data_incomplete = built.data_incomplete
+            bar_coverage_pct = round(built.bar_coverage_ratio * 100.0, 1)
+        else:
+            cov_r = len(parts) / len(b_members) if b_members else 0.0
+            bar_coverage_pct = round(cov_r * 100.0, 1) if b_members else None
+            data_incomplete = cov_r < baskets.MIN_BAR_COVERAGE_RATIO
+            coverage_status = "data_incomplete" if data_incomplete else "complete"
     else:
         if symbol_flows is not None:
             flows = symbol_flows.get(symbol, [])
@@ -1705,7 +2073,11 @@ def _row(
         prev_1w_rel_3m=prev_1w_rel_3m,
         stretch=_stretch_model(sc),
         cluster=cluster,
+        asset_class=sector_asset_class(symbol),
         weighting_mode=weighting_mode,
+        coverage_status=coverage_status,
+        data_incomplete=data_incomplete,
+        bar_coverage_pct=bar_coverage_pct,
         median_1w=diag.median_1w,
         median_1m=diag.median_1m,
         median_3m=diag.median_3m,
@@ -1906,6 +2278,7 @@ def _load_screen_baskets_live(
     else:
         pass
     facts_sym_frozen = frozenset(symbols_with_facts)
+    basket_mcap_fallbacks = baskets.get_basket_mcap_fallback_members_batch(conn, basket_syms)
 
     out_bars: dict[str, list[Bar]] = {}
     built_map: dict[str, BuiltBasket] = {}
@@ -1925,6 +2298,25 @@ def _load_screen_baskets_live(
             w_mode: RowWeightingMode = (
                 "capped_cw" if meta[0] == baskets.BASKET_V2_SOURCE else "equal_weight_fallback"
             )
+            b_members = BASKET_MEMBERS[sym]
+            latest_d = stored[-1].date[:10]
+            active_b_members = [
+                m for m in b_members if m in member_stats and member_stats[m][1][:10] >= latest_d
+            ]
+            cov_cnt = len(active_b_members)
+            cov_ratio = cov_cnt / len(b_members) if b_members else 0.0
+            incomplete = cov_ratio < baskets.MIN_BAR_COVERAGE_RATIO
+            if w_mode == "capped_cw":
+                active_set = set(active_b_members)
+                mcap_fb = tuple(m for m in basket_mcap_fallbacks.get(sym, ()) if m in active_set)
+            else:
+                mcap_fb = ()
+            if incomplete:
+                cov_stat: baskets.CoverageStatus = "data_incomplete"
+            elif mcap_fb:
+                cov_stat = "partial_mcap_fallback"
+            else:
+                cov_stat = "complete"
             out_bars[sym] = stored
             built_map[sym] = BuiltBasket(
                 symbol=sym,
@@ -1933,6 +2325,12 @@ def _load_screen_baskets_live(
                 latest_weights={},
                 excluded_symbols=(),
                 has_segment_breaks=False,
+                configured_count=len(b_members),
+                bar_coverage_count=cov_cnt,
+                bar_coverage_ratio=round(cov_ratio, 4),
+                coverage_status=cov_stat,
+                data_incomplete=incomplete,
+                mcap_fallback_members=mcap_fb,
             )
         else:
             stale_baskets.append(sym)
@@ -2163,39 +2561,67 @@ def _sectors_screen(
     pullback_window = _pullback_window_model(
         resilience.detect_pullback_window(spx_bars, as_of=pw_as_of)
     )
-    tier_snapshot = _tier_universe_snapshot(
+    tier_snapshot = _resolve_tier_snapshot(
         conn,
         eff_as_of,
+        sessions,
         cut_as_of=as_of,
         preloaded_bars=member_bars,
         preloaded_facts=preloaded_facts,
     )
-    if (
-        as_of is None
-        and eff_as_of is not None
-        and tier_snapshot.benchmarks.status != "ok"
-        and len(sessions) > 1
-    ):
-        prior_days = sessions[-2 : -(INTERNAL_FALLBACK_LOOKBACK + 2) : -1]
-        for cand_day in prior_days:
-            cand_snap = _tier_universe_snapshot(
-                conn,
-                cand_day,
-                cut_as_of=cand_day,
-                preloaded_bars=tier_snapshot.bars_by_symbol,
-                preloaded_facts=preloaded_facts,
-            )
-            if cand_snap.benchmarks.status == "ok":
-                tier_snapshot = cand_snap
-                break
-            else:
-                pass
-    else:
-        pass
     diag_bars_pool: dict[str, list[Bar]] = dict(tier_snapshot.bars_by_symbol)
     diag_bars_pool.update(member_bars)
 
     xl_members_map = _spx_sector_members_map()
+    stored_etf_holdings = _batch_stored_etf_holdings(conn, non_basket_row_syms)
+    all_ranked_syms = list(dict.fromkeys(s for _, _, members in SECTOR_GROUPS for s in members))
+    diag_members_by_sym: dict[str, list[str]] = {}
+    extra_diag_syms: list[str] = []
+    for sym in all_ranked_syms:
+        resolved_members = _resolve_diagnostic_members(sym, stored_etf_holdings, xl_members_map)
+        if resolved_members:
+            diag_members_by_sym[sym] = resolved_members
+            for m in resolved_members:
+                if m not in diag_bars_pool:
+                    extra_diag_syms.append(m)
+                else:
+                    pass
+        else:
+            pass
+
+    if extra_diag_syms:
+        extra_unique = list(dict.fromkeys(extra_diag_syms))
+        diag_bars_pool.update(
+            store.recent_bars(conn, extra_unique, limit=TIER_BAR_LIMIT, as_of=as_of)
+        )
+    else:
+        pass
+
+    extra_tier_syms = list(
+        dict.fromkeys(
+            m
+            for members in diag_members_by_sym.values()
+            for m in members
+            if m not in tier_snapshot.results_by_symbol and diag_bars_pool.get(m)
+        )
+    )
+    if extra_tier_syms and tier_snapshot.benchmarks.status == "ok":
+        extra_classified = _classify_extra_holdings(
+            conn,
+            extra_tier_syms,
+            diag_bars_pool,
+            tier_snapshot,
+            tier_snapshot.as_of or eff_as_of,
+        )
+        screen_tier_snapshot = _TierUniverseSnapshot(
+            as_of=tier_snapshot.as_of,
+            benchmarks=tier_snapshot.benchmarks,
+            results_by_symbol={**tier_snapshot.results_by_symbol, **extra_classified},
+            bars_by_symbol=tier_snapshot.bars_by_symbol,
+        )
+    else:
+        screen_tier_snapshot = tier_snapshot
+
     diagnostics_by_symbol: dict[str, _RowDiagnostics] = {}
     if eff_as_of is not None:
         precomputed_diag = _precompute_diag_cache(
@@ -2205,27 +2631,12 @@ def _sectors_screen(
             as_of=eff_as_of,
             allow_fallback=(as_of is None),
         )
-        for sym, members in BASKET_MEMBERS.items():
+        for sym, members in diag_members_by_sym.items():
             diagnostics_by_symbol[sym] = _compute_row_diagnostics_fast(
                 members,
                 precomputed_diag,
-                tier_snapshot,
+                screen_tier_snapshot,
             )
-        for sym, members in INDUSTRY_PROXY_MEMBERS.items():
-            diagnostics_by_symbol[sym] = _compute_row_diagnostics_fast(
-                members,
-                precomputed_diag,
-                tier_snapshot,
-            )
-        for xl_sym, members in xl_members_map.items():
-            if members:
-                diagnostics_by_symbol[xl_sym] = _compute_row_diagnostics_fast(
-                    members,
-                    precomputed_diag,
-                    tier_snapshot,
-                )
-            else:
-                pass
     else:
         pass
 
@@ -2343,6 +2754,7 @@ class HoldingRow(BaseModel):
 class SectorDetail(BaseModel):
     symbol: str
     label: str
+    asset_class: SectorAssetClass = "etf"
     period: Period
     candles: list[Candle]
     ma_short: list[Point]
@@ -2355,8 +2767,14 @@ class SectorDetail(BaseModel):
     holdings_as_of: str | None
     holdings_note: str | None = None
     holdings_mode: HoldingsMode = "issuer_official"
+    holdings_source: HoldingsSource = "unavailable"
+    holdings_total_count: int = 0
+    holdings_weight_sum_pct: float = 0.0
     purity_note: str | None = None
     weighting_mode: RowWeightingMode = "etf"
+    coverage_status: baskets.CoverageStatus = "complete"
+    data_incomplete: bool = False
+    bar_coverage_pct: float | None = None
     breadth_ema20_pct: float | None = None
     breadth_sma50_pct: float | None = None
     hype_share_1w: float | None = None
@@ -2411,11 +2829,30 @@ def _large_net_pct_dv(
             return round(pct, 4)
 
 
-def _earnings_by_symbol(conn: sqlite3.Connection) -> dict[str, list[str]]:
+def _earnings_by_symbol(
+    conn: sqlite3.Connection,
+    symbols: Sequence[str] | None = None,
+) -> dict[str, list[str]]:
     out: dict[str, list[str]] = {}
-    for sym, day in store.earnings_rows(conn):
-        out.setdefault(sym, []).append(day)
-    return out
+    if symbols is not None:
+        unique = list(dict.fromkeys(symbols))
+        if not unique:
+            return out
+        else:
+            pass
+        rows = conn.execute(
+            "SELECT symbol, report_date FROM earnings_calendar "
+            "WHERE symbol IN (SELECT DISTINCT value FROM json_each(?)) "
+            "ORDER BY symbol, report_date",
+            (json.dumps(unique),),
+        ).fetchall()
+        for sym, day in rows:
+            out.setdefault(str(sym), []).append(str(day))
+        return out
+    else:
+        for sym, day in store.earnings_rows(conn):
+            out.setdefault(sym, []).append(day)
+        return out
 
 
 def _holding(
@@ -2431,6 +2868,7 @@ def _holding(
     *,
     as_of: str | None = None,
     flows_by_symbol: Mapping[str, list[tuple[str, float]]] | None = None,
+    mcap_fallback_symbols: frozenset[str] = frozenset(),
 ) -> HoldingRow:
     symbol = str(row["asset"])
     us = bool(longbridge.US_SYMBOL.match(symbol))
@@ -2464,6 +2902,14 @@ def _holding(
     flags: list[str] = list(tier_res.flags) if tier_res is not None else []
     if res_item.event_gap_flag and "event_gap" not in flags:
         flags.append("event_gap")
+    else:
+        pass
+    if symbol in mcap_fallback_symbols and "mcap_fallback_ew" not in flags:
+        flags.append("mcap_fallback_ew")
+    else:
+        pass
+    if us and not bars and "missing_bars" not in flags:
+        flags.append("missing_bars")
     else:
         pass
     adr20 = momentum.adr20_pct(bars) if bars else None
@@ -2550,13 +2996,21 @@ def _build_sector_detail(
     period: Period,
     as_of: str | None = None,
 ) -> SectorDetail:
-    built_basket = baskets.build_basket(conn, symbol, as_of=as_of)
-    bars = (
-        _truncate_bars_le(store.get_bars(conn, symbol), as_of)
-        if built_basket is None
-        else built_basket.bars
-    )
-    spy_bars = _truncate_bars_le(store.get_bars(conn, "SPY"), as_of)
+    fetch_limit = DETAIL_FETCH_BAR_LIMIT[period]
+    if symbol in BASKET_MEMBERS:
+        if as_of is None:
+            built_basket = _load_single_basket_live(conn, symbol, bar_limit=fetch_limit)
+        else:
+            built_basket = baskets.build_basket(conn, symbol, as_of=as_of)
+        bars = built_basket.bars if built_basket is not None else []
+    else:
+        built_basket = None
+        bars = store.recent_bars(conn, [symbol], limit=fetch_limit, as_of=as_of).get(symbol, [])
+
+    ctx = _detail_shared_context(conn, period=period, as_of=as_of)
+    spy_bars = ctx.spy_bars
+    pw_raw = ctx.pullback_window
+    pullback_window = _pullback_window_model(pw_raw)
     if period == "week":
         rows = to_weekly(bars, now)
         candles = [
@@ -2581,50 +3035,63 @@ def _build_sector_detail(
     ma_known = [(d, v) for d, v in ma_volumes if v is not None]
     spy_daily = _closes(spy_bars)
     sector_daily = _closes(bars)
-    sessions = [d for d, _ in spy_daily]
-    session = spy_daily[-1][0] if spy_daily else None
+    sessions = list(ctx.sessions)
+    session = ctx.session
     eff_as_of = as_of or session or (bars[-1].date if bars else None)
 
-    spx_bars = store.get_bars(conn, "SPX")
-    pw_raw = resilience.detect_pullback_window(spx_bars, as_of=eff_as_of)
-    pullback_window = _pullback_window_model(pw_raw)
-    tier_snapshot = _tier_universe_snapshot(
+    tier_snapshot = _resolve_tier_snapshot(
         conn,
         eff_as_of,
+        sessions,
         cut_as_of=as_of,
     )
 
     purity_note = BASKET_PURITY_NOTES.get(symbol)
     weighting_mode: RowWeightingMode = "etf"
     holdings_mode: HoldingsMode = "issuer_official"
+    holdings_source: HoldingsSource = "unavailable"
     holdings: list[sqlite3.Row | dict] = []
     holdings_as_of: str | None = None
     holdings_note: str | None = None
+    coverage_status: baskets.CoverageStatus = "complete"
+    data_incomplete = False
+    bar_coverage_pct: float | None = None
+    mcap_fallback_set: frozenset[str] = frozenset()
 
     holding_bars_preload: dict[str, list[Bar]] | None = None
     if symbol in BASKET_MEMBERS:
+        b_members = BASKET_MEMBERS[symbol]
+        inst_names = _batch_instrument_names(conn, b_members)
         holdings_mode = "custom_basket"
+        holdings_source = "custom_basket"
         weighting_mode = (
             built_basket.weighting_mode if built_basket is not None else "equal_weight_fallback"
         )
+        if built_basket is not None and built_basket.configured_count > 0:
+            coverage_status = built_basket.coverage_status
+            data_incomplete = built_basket.data_incomplete
+            bar_coverage_pct = round(built_basket.bar_coverage_ratio * 100.0, 1)
+            mcap_fallback_set = frozenset(built_basket.mcap_fallback_members)
+        else:
+            pass
         if built_basket is not None and built_basket.weighting_mode == "capped_cw":
             live_rows: list[tuple[int, dict[str, object]]] = [
                 (
                     idx,
                     {
                         "asset": name,
-                        "name": store.instrument_name(conn, name),
+                        "name": inst_names.get(name),
                         "weight": round(built_basket.latest_weights.get(name, 0.0) * 100.0, 4),
                         "as_of": built_basket.bars[-1].date if built_basket.bars else None,
                     },
                 )
-                for idx, name in enumerate(BASKET_MEMBERS[symbol])
+                for idx, name in enumerate(b_members)
             ]
             live_rows.sort(key=lambda item: (-float(item[1]["weight"]), item[0]))
             holdings = [row for _, row in live_rows]
             holdings_as_of = built_basket.bars[-1].date if built_basket.bars else None
         else:
-            weight = 100 / len(BASKET_MEMBERS[symbol])
+            weight = 100.0 / len(b_members)
             ew_as_of = (
                 built_basket.bars[-1].date
                 if built_basket is not None and built_basket.bars
@@ -2633,36 +3100,55 @@ def _build_sector_detail(
             holdings = [
                 {
                     "asset": name,
-                    "name": store.instrument_name(conn, name),
+                    "name": inst_names.get(name),
                     "weight": weight,
                     "as_of": ew_as_of,
                 }
-                for name in BASKET_MEMBERS[symbol]
+                for name in b_members
             ]
             holdings_as_of = ew_as_of
         holdings_note = purity_note
     else:
-        stored_holdings = list(store.get_holdings(conn, symbol)[:15])
+        stored_holdings = list(store.get_holdings(conn, symbol))
         base_note = holdings_free.unsupported_holdings_note(symbol)
         if stored_holdings:
             holdings = stored_holdings
             holdings_as_of = holdings[0]["as_of"]
-            holdings_note = base_note
             holdings_mode = "issuer_official"
+            src_kind = holdings_free.issuer_source(symbol)
+            if src_kind == "ssga_xlsx":
+                holdings_source = "ssga_xlsx"
+                holdings_note = None
+            elif src_kind == "sec_nport":
+                holdings_source = "sec_nport"
+                holdings_note = "官方持仓来自 SEC EDGAR N-PORT-P 季报披露（可能滞后于最新交易日）"
+            elif src_kind == "ishares_csv":
+                holdings_source = "ishares_csv"
+                holdings_note = None
+            else:
+                holdings_source = "legacy_snapshot"
+                holdings_note = "已展示历史持仓快照（当前无自动刷新免费持仓源）"
         elif symbol in INDUSTRY_PROXY_MEMBERS:
             proxy_members = INDUSTRY_PROXY_MEMBERS[symbol]
             proxy_bars_probe = _load_bars_for_symbols(
                 conn,
                 proxy_members,
                 as_of=as_of,
-                limit=HOLDINGS_BAR_LIMIT,
+                limit=HOLDINGS_BAR_LIMIT if pw_raw.active else TIER_BAR_LIMIT,
+                preloaded=None if pw_raw.active else tier_snapshot.bars_by_symbol,
             )
             has_proxy_bars = any(bool(proxy_bars_probe.get(m)) for m in proxy_members)
             if has_proxy_bars:
+                inst_names = _batch_instrument_names(conn, proxy_members)
                 holding_bars_preload = proxy_bars_probe
                 holdings_mode = "curated_proxy"
+                holdings_source = "curated_proxy"
+                active_proxy = [m for m in proxy_members if proxy_bars_probe.get(m)]
+                cov_r = len(active_proxy) / len(proxy_members) if proxy_members else 0.0
+                bar_coverage_pct = round(cov_r * 100.0, 1) if proxy_members else None
+                data_incomplete = cov_r < baskets.MIN_BAR_COVERAGE_RATIO
                 mcaps: dict[str, float] = {}
-                for name in proxy_members:
+                for name in active_proxy:
                     tr = tier_snapshot.results_by_symbol.get(name)
                     if tr is not None and tr.mcap20d is not None and tr.mcap20d > 0.0:
                         mcaps[name] = tr.mcap20d
@@ -2673,13 +3159,21 @@ def _build_sector_detail(
                     and (len(mcaps) / len(proxy_members)) >= DIAG_MIN_COVERAGE_RATIO
                 ):
                     cw_map = domain_baskets.capped_weights(mcaps)
+                    blended_cw, proxy_fb = baskets.blend_missing_mcap_weights(active_proxy, cw_map)
+                    mcap_fallback_set = frozenset(proxy_fb)
+                    if data_incomplete:
+                        coverage_status = "data_incomplete"
+                    elif proxy_fb:
+                        coverage_status = "partial_mcap_fallback"
+                    else:
+                        coverage_status = "complete"
                     proxy_rows: list[tuple[int, dict[str, object]]] = [
                         (
                             idx,
                             {
                                 "asset": name,
-                                "name": store.instrument_name(conn, name),
-                                "weight": round(cw_map.get(name, 0.0) * 100.0, 2),
+                                "name": inst_names.get(name),
+                                "weight": round(blended_cw.get(name, 0.0) * 100.0, 2),
                                 "as_of": eff_as_of,
                             },
                         )
@@ -2688,51 +3182,89 @@ def _build_sector_detail(
                     proxy_rows.sort(key=lambda item: (-float(item[1]["weight"]), item[0]))
                     holdings = [row for _, row in proxy_rows]
                 else:
+                    coverage_status = "data_incomplete" if data_incomplete else "complete"
                     eq_w = round(100.0 / len(proxy_members), 2)
                     holdings = [
                         {
                             "asset": name,
-                            "name": store.instrument_name(conn, name),
+                            "name": inst_names.get(name),
                             "weight": eq_w,
                             "as_of": eff_as_of,
                         }
                         for name in proxy_members
                     ]
                 holdings_as_of = eff_as_of
-                if base_note is not None:
+                if holdings_free.is_sec_nport_etf(symbol):
+                    holdings_note = (
+                        "尚未同步 SEC EDGAR N-PORT-P 官方持仓；已展示标普 500 代理成分"
+                        "（非 ETF 官方持仓权重）"
+                    )
+                elif base_note is not None:
                     holdings_note = f"{base_note}；已展示标普 500 代理成分（非 ETF 官方持仓权重）"
                 else:
                     holdings_note = "已展示标普 500 代理成分（非 ETF 官方持仓权重）"
             else:
                 holdings = []
                 holdings_as_of = None
-                holdings_note = base_note
                 holdings_mode = "issuer_official"
+                holdings_source = "unavailable"
+                if holdings_free.is_sec_nport_etf(symbol):
+                    holdings_note = (
+                        "尚未同步 SEC EDGAR N-PORT-P 官方持仓"
+                        "（配置 SEC_USER_AGENT 并运行周度同步后自动拉取）"
+                    )
+                else:
+                    holdings_note = base_note
         else:
             holdings = []
             holdings_as_of = None
-            holdings_note = base_note
             holdings_mode = "issuer_official"
+            holdings_source = "unavailable"
+            if holdings_free.is_sec_nport_etf(symbol):
+                holdings_note = (
+                    "尚未同步 SEC EDGAR N-PORT-P 官方持仓"
+                    "（配置 SEC_USER_AGENT 并运行周度同步后自动拉取）"
+                )
+            else:
+                holdings_note = base_note
 
     us_holding_syms = [
         str(h["asset"]) for h in holdings if longbridge.US_SYMBOL.match(str(h["asset"]))
     ]
+    need_bar_limit = HOLDINGS_BAR_LIMIT if pw_raw.active else TIER_BAR_LIMIT
+    if holding_bars_preload is not None:
+        preload_source: Mapping[str, list[Bar]] | None = holding_bars_preload
+    elif not pw_raw.active:
+        preload_source = tier_snapshot.bars_by_symbol
+    else:
+        preload_source = None
+
     holding_bars = (
         _load_bars_for_symbols(
             conn,
             us_holding_syms,
             as_of=as_of,
-            limit=HOLDINGS_BAR_LIMIT,
-            preloaded=holding_bars_preload,
+            limit=need_bar_limit,
+            preloaded=preload_source,
         )
         if us_holding_syms
         else {}
     )
+    if symbol not in BASKET_MEMBERS and holdings_mode == "issuer_official" and us_holding_syms:
+        have_bars = sum(1 for sym in us_holding_syms if holding_bars.get(sym))
+        cov_r = have_bars / len(us_holding_syms)
+        bar_coverage_pct = round(cov_r * 100.0, 1)
+        data_incomplete = cov_r < baskets.MIN_BAR_COVERAGE_RATIO
+        coverage_status = "data_incomplete" if data_incomplete else "complete"
+    else:
+        pass
+
+    tier_as_of = tier_snapshot.as_of or eff_as_of
     raw_tiers = _classify_extra_holdings(
-        conn, us_holding_syms, holding_bars, tier_snapshot, eff_as_of
+        conn, us_holding_syms, holding_bars, tier_snapshot, tier_as_of
     )
     anchored_tiers = constituent_tier.assign_theme_anchors(list(raw_tiers.values()))
-    earnings_map = _earnings_by_symbol(conn) if us_holding_syms else {}
+    earnings_map = _earnings_by_symbol(conn, us_holding_syms) if us_holding_syms else {}
     holding_flows = _batch_large_net_flows(conn, us_holding_syms, as_of=as_of)
     holding_rows = [
         _holding(
@@ -2747,6 +3279,7 @@ def _build_sector_detail(
             earnings_map,
             as_of=as_of,
             flows_by_symbol=holding_flows,
+            mcap_fallback_symbols=mcap_fallback_set,
         )
         for h in holdings
     ]
@@ -2757,14 +3290,21 @@ def _build_sector_detail(
         results_by_symbol={**tier_snapshot.results_by_symbol, **anchored_tiers},
         bars_by_symbol=tier_snapshot.bars_by_symbol,
     )
-    diag = _compute_row_diagnostics(
-        us_holding_syms,
-        holding_bars,
-        spy_bars,
-        sessions,
-        detail_tier_snapshot,
-        as_of=eff_as_of,
-    )
+    if us_holding_syms and eff_as_of is not None:
+        detail_precomp = _precompute_diag_cache(
+            holding_bars,
+            spy_bars,
+            sessions,
+            as_of=eff_as_of,
+            allow_fallback=(as_of is None),
+        )
+        diag = _compute_row_diagnostics_fast(
+            us_holding_syms,
+            detail_precomp,
+            detail_tier_snapshot,
+        )
+    else:
+        diag = _RowDiagnostics()
     detail_leader_count = diag.leader_count
     detail_spec_count = diag.spec_count
 
@@ -2781,6 +3321,7 @@ def _build_sector_detail(
     return SectorDetail(
         symbol=symbol,
         label=LABELS.get(symbol, symbol),
+        asset_class=sector_asset_class(symbol),
         period=period,
         candles=trimmed_candles,
         ma_short=_trim_points(_points(market.moving_average(closes, short)), cutoff),
@@ -2793,8 +3334,14 @@ def _build_sector_detail(
         holdings_as_of=holdings_as_of,
         holdings_note=holdings_note,
         holdings_mode=holdings_mode,
+        holdings_source=holdings_source,
+        holdings_total_count=len(holding_rows),
+        holdings_weight_sum_pct=round(sum(h.weight for h in holding_rows), 2),
         purity_note=purity_note,
         weighting_mode=weighting_mode,
+        coverage_status=coverage_status,
+        data_incomplete=data_incomplete,
+        bar_coverage_pct=bar_coverage_pct,
         breadth_ema20_pct=diag.breadth_ema20_pct,
         breadth_sma50_pct=diag.breadth_sma50_pct,
         hype_share_1w=diag.hype_share_1w,

@@ -1012,7 +1012,7 @@ export const monteCarloPreviewQuery = (params: MonteCarloPreviewQueryParams) => 
 
 export const statusQuery = queryOptions({
   queryKey: ['status'],
-  staleTime: 0,
+  staleTime: 30_000,
   refetchInterval: 300_000,
   retry: false,
   queryFn: async ({ signal }) => unwrap(await api.GET('/api/status', { signal }), '状态读取失败'),
@@ -1034,27 +1034,46 @@ export function useGenerationSync() {
     [queryClient],
   )
   const lastGeneration = useRef<number | null>(null)
+  const invalidatedGeneration = useRef<number | null>(null)
   const debounceTimer = useRef<ReturnType<typeof setTimeout> | null>(null)
   const { data } = useQuery(statusQuery)
 
   useEffect(
     () => () => {
-      if (debounceTimer.current !== null) clearTimeout(debounceTimer.current)
+      if (debounceTimer.current !== null) {
+        clearTimeout(debounceTimer.current)
+        debounceTimer.current = null
+      }
     },
     [],
   )
 
   useEffect(() => {
     if (data == null) return
+    const nextGen = data.generation
     const prevGeneration = lastGeneration.current ?? getHydratedGeneration(queryClient)
-    void syncPersistedGeneration(queryClient, data.generation)
-    if (prevGeneration !== null && data.generation !== prevGeneration) {
+    const scheduleInvalidate = () => {
+      if (invalidatedGeneration.current === nextGen) return
+      invalidatedGeneration.current = nextGen
       if (debounceTimer.current !== null) clearTimeout(debounceTimer.current)
       debounceTimer.current = setTimeout(() => {
         debounceTimer.current = null
         void invalidate()
       }, 150)
     }
-    lastGeneration.current = data.generation
+
+    if (prevGeneration !== null && nextGen !== prevGeneration) {
+      scheduleInvalidate()
+    }
+    let cancelled = false
+    void syncPersistedGeneration(queryClient, nextGen).then(({ flushed }) => {
+      if (!cancelled && flushed) {
+        scheduleInvalidate()
+      }
+    })
+    lastGeneration.current = nextGen
+    return () => {
+      cancelled = true
+    }
   }, [data, invalidate, queryClient])
 }

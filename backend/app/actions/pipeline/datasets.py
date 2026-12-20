@@ -56,6 +56,7 @@ from app.universe import (
     BASKET_MEMBERS,
     CORE_INDEX_FLOW_ETFS,
     INDUSTRY_PROXY_MEMBERS,
+    RETIRED_HOLDINGS_ETFS,
     SECTOR_ETFS,
     TRACKED,
 )
@@ -874,6 +875,21 @@ def refresh_cftc(conn: sqlite3.Connection, http: httpx.Client, now: datetime) ->
 # ---------------------------------------------------------------------------
 
 
+def cleanup_retired_etf_holdings(conn: sqlite3.Connection) -> int:
+    """Remove retired ETFs (`CIBR/DTCR/GRID/SKYY/URA`) and baskets from `etf_holdings`."""
+    purge_syms = tuple(dict.fromkeys([*RETIRED_HOLDINGS_ETFS, *BASKET_MEMBERS]))
+    if not purge_syms:
+        return 0
+    else:
+        pass
+    placeholders = ",".join("?" * len(purge_syms))
+    cur = conn.execute(
+        f"DELETE FROM etf_holdings WHERE etf IN ({placeholders})",
+        purge_syms,
+    )
+    return int(cur.rowcount or 0)
+
+
 def refresh_holdings_free(
     conn: sqlite3.Connection,
     http: httpx.Client,
@@ -881,56 +897,133 @@ def refresh_holdings_free(
     now: datetime,
     *,
     force: bool = False,
+    edgar_http: httpx.Client | None = None,
+    edgar_limiter: edgar.EdgarRateLimiter | None = None,
 ) -> list[SymbolResult]:
-    """Refresh top-15 ETF holdings directly from free issuer files (SSGA daily .xlsx)."""
+    """Refresh full ETF holdings from free official sources (SSGA `.xlsx` + SEC `N-PORT-P` XML)."""
+    purged = cleanup_retired_etf_holdings(conn)
+    if purged > 0:
+        store.bump_generation(conn)
+        conn.commit()
+    else:
+        pass
+
     results: list[SymbolResult] = []
     fetched_at = now.isoformat(timespec="seconds")
     today_iso = now.astimezone(NEW_YORK).date().isoformat()
-    for raw_etf in etfs:
-        etf = raw_etf.strip().upper()
-        if holdings_free.issuer_source(etf) is None:
-            note = (
-                holdings_free.unsupported_holdings_note(etf)
-                or holdings_free.UNSUPPORTED_HOLDINGS_LABEL
-            )
-            results.append(SymbolResult(etf, "unchanged", 0, note))
-            continue
-        else:
-            pass
-        last = store.holdings_fetched_at(conn, etf)
-        if not force and last and now - datetime.fromisoformat(last) < WEEKLY_HOLDINGS_MAX_AGE:
-            results.append(SymbolResult(f"HOLDINGS_{etf}", "unchanged", 0))
-            continue
-        else:
-            pass
-        try:
-            src, holdings = holdings_free.fetch_holdings(http, etf, fallback_as_of=today_iso)
-        except (httpx.HTTPError, ValueError, KeyError, OSError) as exc:
-            results.append(
-                SymbolResult(
-                    f"HOLDINGS_{etf}",
-                    "failed",
-                    0,
-                    f"无法从发行方取得持仓（保留旧持仓）：{_safe_error(exc)}",
+    owned_edgar: httpx.Client | None = None
+    active_edgar: httpx.Client | None = edgar_http
+    mf_map_loaded = False
+    mf_map: dict[str, tuple[str, str | None]] = {}
+    submissions_cache: dict[str, dict[str, object]] = {}
+
+    try:
+        for raw_etf in etfs:
+            etf = raw_etf.strip().upper()
+            src_kind = holdings_free.issuer_source(etf)
+            if src_kind is None:
+                note = (
+                    holdings_free.unsupported_holdings_note(etf)
+                    or holdings_free.UNSUPPORTED_HOLDINGS_LABEL
                 )
-            )
-            continue
-        if not holdings:
-            results.append(
-                SymbolResult(f"HOLDINGS_{etf}", "failed", 0, "发行方持仓文件未解析出有效持仓")
-            )
-            continue
-        else:
-            pass
-        store.replace_holdings(conn, etf, holdings, fetched_at)
-        for h in holdings:
-            if longbridge.US_SYMBOL.match(h.asset):
-                store.ensure_instrument(conn, h.asset, "stock", h.name)
+                results.append(SymbolResult(etf, "unchanged", 0, note))
+                continue
             else:
                 pass
-        store.bump_generation(conn)
-        conn.commit()
-        results.append(SymbolResult(f"HOLDINGS_{etf}", "updated", len(holdings), src))
+
+            last = store.holdings_fetched_at(conn, etf)
+            if not force and last and now - datetime.fromisoformat(last) < WEEKLY_HOLDINGS_MAX_AGE:
+                results.append(SymbolResult(f"HOLDINGS_{etf}", "unchanged", 0))
+                continue
+            else:
+                pass
+
+            if src_kind == "sec_nport":
+                if active_edgar is None:
+                    if not edgar.is_configured():
+                        results.append(
+                            SymbolResult(
+                                etf,
+                                "unchanged",
+                                0,
+                                "未配置 SEC_USER_AGENT，跳过 SEC EDGAR N-PORT-P 持仓拉取",
+                            )
+                        )
+                        continue
+                    else:
+                        owned_edgar = edgar.client()
+                        active_edgar = owned_edgar
+                else:
+                    pass
+                if not mf_map_loaded:
+                    mf_map_loaded = True
+                    try:
+                        mf_map = holdings_free.fetch_company_tickers_mf(
+                            active_edgar, limiter=edgar_limiter
+                        )
+                    except (httpx.HTTPError, ValueError):
+                        mf_map = {}
+                else:
+                    pass
+            else:
+                pass
+
+            try:
+                src, holdings = holdings_free.fetch_holdings(
+                    http,
+                    etf,
+                    fallback_as_of=today_iso,
+                    top_n=None,
+                    edgar_http=active_edgar,
+                    edgar_limiter=edgar_limiter,
+                    mf_map=mf_map if src_kind == "sec_nport" else None,
+                    submissions_cache=submissions_cache if src_kind == "sec_nport" else None,
+                )
+            except (httpx.HTTPError, ValueError, KeyError, OSError) as exc:
+                results.append(
+                    SymbolResult(
+                        f"HOLDINGS_{etf}",
+                        "failed",
+                        0,
+                        f"无法从发行方取得持仓（保留旧持仓）：{_safe_error(exc)}",
+                        non_blocking=(src_kind == "sec_nport"),
+                    )
+                )
+                continue
+            if not holdings:
+                if src_kind == "sec_nport":
+                    results.append(
+                        SymbolResult(
+                            f"HOLDINGS_{etf}",
+                            "unchanged",
+                            0,
+                            "SEC EDGAR 近期申报未匹配到该 ETF 的 N-PORT-P 持仓（保留旧持仓）",
+                        )
+                    )
+                else:
+                    results.append(
+                        SymbolResult(
+                            f"HOLDINGS_{etf}", "failed", 0, "发行方持仓文件未解析出有效持仓"
+                        )
+                    )
+                continue
+            else:
+                pass
+            store.replace_holdings(conn, etf, holdings, fetched_at)
+            for h in holdings:
+                if longbridge.US_SYMBOL.match(h.asset):
+                    store.ensure_instrument(conn, h.asset, "stock", h.name)
+                else:
+                    pass
+            store.bump_generation(conn)
+            conn.commit()
+            results.append(SymbolResult(f"HOLDINGS_{etf}", "updated", len(holdings), src))
+    finally:
+        if owned_edgar is not None:
+            owned_edgar.close()
+        else:
+            pass
+
     return results
 
 

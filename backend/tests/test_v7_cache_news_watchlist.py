@@ -102,9 +102,9 @@ def test_migration_27_exact_parity_upgrade_preservation_and_pit_triggers():
             c_mig.execute(f"PRAGMA user_version = {i}")
         c_snap.executescript(db.SCHEMA_LATEST.read_text(encoding="utf-8"))
 
-        assert c_mig.execute("PRAGMA user_version").fetchone()[0] == 28
-        assert c_snap.execute("PRAGMA user_version").fetchone()[0] == 28
-        assert len(db.MIGRATIONS) == 28
+        assert c_mig.execute("PRAGMA user_version").fetchone()[0] == 29
+        assert c_snap.execute("PRAGMA user_version").fetchone()[0] == 29
+        assert len(db.MIGRATIONS) == 29
 
         q = (
             "SELECT type, name, tbl_name, sql FROM sqlite_master "
@@ -144,7 +144,7 @@ def test_migration_27_exact_parity_upgrade_preservation_and_pit_triggers():
 
         db._ensure_schema(c_up, memory=True)
         db._ensure_schema(c_up, memory=True)
-        assert c_up.execute("PRAGMA user_version").fetchone()[0] == 28
+        assert c_up.execute("PRAGMA user_version").fetchone()[0] == 29
         assert c_up.execute("PRAGMA foreign_key_check").fetchall() == []
 
         wl_rows = [
@@ -583,8 +583,11 @@ def test_watchlist_stocks_fallback_sync_precedence_triggers_and_cli(
     store.insert_watchlist(conn, "AAPL", "watch", False, NOW.isoformat(timespec="seconds"))
     conn.commit()
 
-    # Fallback to `'watch'` ONLY when both `plan` and `portfolio` are empty.
-    assert store.watchlist_stocks(conn) == ["AAPL"]
+    # Strict v11 default (`allow_watch_fallback=False`) NEVER silently dumps `'watch'`;
+    # explicit `allow_watch_fallback=True` or `lists=("watch",)` preserves legacy fallback.
+    assert store.watchlist_stocks(conn) == []
+    assert store.watchlist_stocks(conn, allow_watch_fallback=True) == ["AAPL"]
+    assert store.watchlist_stocks(conn, lists=("watch",)) == ["AAPL"]
     assert store.watchlist_stocks(conn, lists=("portfolio",)) == []
     conn.close()
 

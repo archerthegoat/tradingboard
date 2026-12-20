@@ -1,5 +1,5 @@
 import { ChevronLeft, ChevronRight, Pause, Play, RotateCcw } from 'lucide-react'
-import { useCallback, useEffect, useId, useMemo, useRef, useState } from 'react'
+import { memo, useCallback, useEffect, useId, useMemo, useRef, useState } from 'react'
 import { PILLAR_STATE_STYLE } from '@/api/queries'
 import { CHART_COLORS } from '@/components/charts/chartTheme'
 import { ResponsiveSvgChart, SvgChartAxes } from '@/components/charts/ResponsiveSvgChart'
@@ -15,16 +15,18 @@ import {
   STATE_TONE,
 } from './marketFormat'
 
-type TimelineSpan = '1Y' | '3Y' | '5Y'
+type TimelineSpan = '1Y' | '2Y' | '3Y' | '5Y'
 
 const SPAN_OPTIONS: readonly SegmentedOption<TimelineSpan>[] = [
   { value: '1Y', label: '1Y' },
+  { value: '2Y', label: '2Y' },
   { value: '3Y', label: '3Y' },
   { value: '5Y', label: '5Y' },
 ]
 
 const SPAN_DAYS: Record<TimelineSpan, number> = {
   '1Y': 366,
+  '2Y': 731,
   '3Y': 1096,
   '5Y': 1827,
 }
@@ -63,6 +65,7 @@ const PIN_KIND_PRIORITY: Record<NarrativeMilestonePinModel['kind'], number> = {
 
 const SPAN_PIN_CAP: Record<TimelineSpan, { maxPins: number; cooldownDays: number }> = {
   '1Y': { maxPins: 8, cooldownDays: 21 },
+  '2Y': { maxPins: 11, cooldownDays: 28 },
   '3Y': { maxPins: 14, cooldownDays: 35 },
   '5Y': { maxPins: 20, cooldownDays: 45 },
 }
@@ -159,6 +162,127 @@ function findNearestIndex(points: readonly NarrativeTimelinePointModel[], target
   }
   return bestIdx
 }
+
+type RegimeZoneItem = NonNullable<NarrativeTimelineModel['regime_zones']>[number]
+
+const TimelineStaticSvgLayer = memo(function TimelineStaticSvgLayer({
+  uid,
+  width,
+  padL,
+  padR,
+  padT,
+  plotW,
+  plotH,
+  yBounds,
+  visiblePoints,
+  visibleZones,
+}: {
+  uid: string
+  width: number
+  padL: number
+  padR: number
+  padT: number
+  plotW: number
+  plotH: number
+  yBounds: { yMin: number; yMax: number; tickValues: readonly number[] }
+  visiblePoints: readonly NarrativeTimelinePointModel[]
+  visibleZones: readonly RegimeZoneItem[]
+}) {
+  const { yMin, yMax, tickValues } = yBounds
+  const ySpan = Math.max(1, yMax - yMin)
+  const xAtIdx = (i: number) =>
+    visiblePoints.length <= 1 ? padL + plotW / 2 : padL + (plotW / (visiblePoints.length - 1)) * i
+  const yAtVal = (v: number) =>
+    Math.max(padT, Math.min(padT + plotH, padT + ((yMax - v) / ySpan) * plotH))
+
+  const areaPath = (() => {
+    const topPts = visiblePoints
+      .map((p, i) => `${i === 0 ? 'M' : 'L'} ${xAtIdx(i).toFixed(1)} ${yAtVal(p.spx_close).toFixed(1)}`)
+      .join(' ')
+    const lastX = xAtIdx(visiblePoints.length - 1).toFixed(1)
+    const firstX = xAtIdx(0).toFixed(1)
+    const baseY = (padT + plotH).toFixed(1)
+    return `${topPts} L ${lastX} ${baseY} L ${firstX} ${baseY} Z`
+  })()
+
+  const xTickCount = Math.min(6, visiblePoints.length)
+  const xTicks = Array.from({ length: xTickCount }, (_, k) => {
+    const idx = Math.round((k / Math.max(1, xTickCount - 1)) * (visiblePoints.length - 1))
+    const pt = visiblePoints[idx]!
+    return { x: xAtIdx(idx), label: pt.date.slice(0, 7) }
+  })
+  const yTickCount = Math.max(1, tickValues.length - 1)
+
+  return (
+    <>
+      <defs>
+        <linearGradient id={`${uid}-spx-area`} x1="0" y1="0" x2="0" y2="1">
+          <stop offset="0%" stopColor="#38BDF8" stopOpacity="0.14" />
+          <stop offset="100%" stopColor="#38BDF8" stopOpacity="0.01" />
+        </linearGradient>
+      </defs>
+      <text
+        x={padL}
+        y={16}
+        fontSize={12}
+        fontWeight="600"
+        fill="#9CA9BE"
+        data-testid="timeline-y-axis-label"
+      >
+        SPX 标普500
+      </text>
+      <SvgChartAxes
+        x1={padL}
+        x2={width - padR}
+        axisY={padT + plotH}
+        yTicks={tickValues.map((val, idx) => ({
+          y: padT + (idx / yTickCount) * plotH,
+          label: val.toLocaleString('en-US', { maximumFractionDigits: 0 }),
+        }))}
+        xTicks={xTicks}
+      />
+
+      {/* Objective Regime Stress Zones */}
+      {visibleZones.map((z) => {
+        const sIdx = findNearestIndex(visiblePoints, z.start)
+        const eIdx = findNearestIndex(visiblePoints, z.end)
+        const x1 = xAtIdx(sIdx)
+        const x2 = Math.max(x1 + 3, xAtIdx(eIdx))
+        return (
+          <rect
+            key={`zone-${z.start}-${z.end}-${z.level}`}
+            x={x1}
+            y={padT}
+            width={x2 - x1}
+            height={plotH}
+            fill={z.level === 'high' ? 'rgba(251, 113, 133, 0.11)' : 'rgba(251, 191, 36, 0.07)'}
+          />
+        )
+      })}
+
+      {/* Subtle translucent obsidian area */}
+      <path d={areaPath} fill={`url(#${uid}-spx-area)`} />
+
+      {/* Regime-colored SPX segments */}
+      {visiblePoints.slice(1).map((pt, i) => {
+        const prev = visiblePoints[i]!
+        return (
+          <line
+            key={`seg-${prev.date}-${pt.date}`}
+            data-role="spx-segment"
+            x1={xAtIdx(i)}
+            y1={yAtVal(prev.spx_close)}
+            x2={xAtIdx(i + 1)}
+            y2={yAtVal(pt.spx_close)}
+            stroke={REGIME_STROKE[pt.regime]}
+            strokeWidth="2.2"
+            strokeLinecap="round"
+          />
+        )
+      })}
+    </>
+  )
+})
 
 export function MacroNarrativeTimeline({
   timeline,
@@ -372,6 +496,21 @@ export function MacroNarrativeTimeline({
             onChange={(next) => {
               setPlaying(false)
               setSpan(next)
+              if (selectedPoint) {
+                const nextVisible = filterBySpan(allPoints, anchorDate, next)
+                if (nextVisible.length > 0) {
+                  const first = nextVisible[0]!
+                  const last = nextVisible[nextVisible.length - 1]!
+                  if (selectedPoint.date < first.date) {
+                    onSelectPoint(first)
+                  } else if (selectedPoint.date >= last.date) {
+                    onSelectPoint(null)
+                  } else {
+                    const nearest = nextVisible[findNearestIndex(nextVisible, selectedPoint.date)]!
+                    if (nearest.date !== selectedPoint.date) onSelectPoint(nearest)
+                  }
+                }
+              }
             }}
             size="xs"
           />
@@ -400,29 +539,12 @@ export function MacroNarrativeTimeline({
                 const [padL, padR, padT, padB] = [66, 22, 32, 30]
                 const plotW = Math.max(120, width - padL - padR)
                 const plotH = Math.max(90, height - padT - padB)
-                const { yMin, yMax, tickValues } = yBounds
+                const { yMin, yMax } = yBounds
                 const ySpan = Math.max(1, yMax - yMin)
                 const xAtIdx = (i: number) =>
                   visiblePoints.length <= 1 ? padL + plotW / 2 : padL + (plotW / (visiblePoints.length - 1)) * i
                 const yAtVal = (v: number) =>
                   Math.max(padT, Math.min(padT + plotH, padT + ((yMax - v) / ySpan) * plotH))
-
-                const areaPath = (() => {
-                  const topPts = visiblePoints
-                    .map((p, i) => `${i === 0 ? 'M' : 'L'} ${xAtIdx(i).toFixed(1)} ${yAtVal(p.spx_close).toFixed(1)}`)
-                    .join(' ')
-                  const lastX = xAtIdx(visiblePoints.length - 1).toFixed(1)
-                  const firstX = xAtIdx(0).toFixed(1)
-                  const baseY = (padT + plotH).toFixed(1)
-                  return `${topPts} L ${lastX} ${baseY} L ${firstX} ${baseY} Z`
-                })()
-
-                const xTickCount = Math.min(6, visiblePoints.length)
-                const xTicks = Array.from({ length: xTickCount }, (_, k) => {
-                  const idx = Math.round((k / Math.max(1, xTickCount - 1)) * (visiblePoints.length - 1))
-                  const pt = visiblePoints[idx]!
-                  return { x: xAtIdx(idx), label: pt.date.slice(0, 7) }
-                })
 
                 const handlePointer = (clientX: number, targetEl: SVGElement) => {
                   const svg = targetEl.closest('svg')
@@ -438,75 +560,21 @@ export function MacroNarrativeTimeline({
 
                 const curX = xAtIdx(activeIdx)
                 const curY = activePoint ? yAtVal(activePoint.spx_close) : padT + plotH / 2
-                const yTickCount = Math.max(1, tickValues.length - 1)
 
                 return (
                   <>
-                    <defs>
-                      <linearGradient id={`${uid}-spx-area`} x1="0" y1="0" x2="0" y2="1">
-                        <stop offset="0%" stopColor="#38BDF8" stopOpacity="0.14" />
-                        <stop offset="100%" stopColor="#38BDF8" stopOpacity="0.01" />
-                      </linearGradient>
-                    </defs>
-                    <text
-                      x={padL}
-                      y={16}
-                      fontSize={12}
-                      fontWeight="600"
-                      fill="#9CA9BE"
-                      data-testid="timeline-y-axis-label"
-                    >
-                      SPX 标普500
-                    </text>
-                    <SvgChartAxes
-                      x1={padL}
-                      x2={width - padR}
-                      axisY={padT + plotH}
-                      yTicks={tickValues.map((val, idx) => ({
-                        y: padT + (idx / yTickCount) * plotH,
-                        label: val.toLocaleString('en-US', { maximumFractionDigits: 0 }),
-                      }))}
-                      xTicks={xTicks}
+                    <TimelineStaticSvgLayer
+                      uid={uid}
+                      width={width}
+                      padL={padL}
+                      padR={padR}
+                      padT={padT}
+                      plotW={plotW}
+                      plotH={plotH}
+                      yBounds={yBounds}
+                      visiblePoints={visiblePoints}
+                      visibleZones={visibleZones}
                     />
-
-                    {/* Objective Regime Stress Zones */}
-                    {visibleZones.map((z) => {
-                      const sIdx = findNearestIndex(visiblePoints, z.start)
-                      const eIdx = findNearestIndex(visiblePoints, z.end)
-                      const x1 = xAtIdx(sIdx)
-                      const x2 = Math.max(x1 + 3, xAtIdx(eIdx))
-                      return (
-                        <rect
-                          key={`zone-${z.start}-${z.end}-${z.level}`}
-                          x={x1}
-                          y={padT}
-                          width={x2 - x1}
-                          height={plotH}
-                          fill={z.level === 'high' ? 'rgba(251, 113, 133, 0.11)' : 'rgba(251, 191, 36, 0.07)'}
-                        />
-                      )
-                    })}
-
-                    {/* Subtle translucent obsidian area */}
-                    <path d={areaPath} fill={`url(#${uid}-spx-area)`} />
-
-                    {/* Regime-colored SPX segments */}
-                    {visiblePoints.slice(1).map((pt, i) => {
-                      const prev = visiblePoints[i]!
-                      return (
-                        <line
-                          key={`seg-${prev.date}-${pt.date}`}
-                          data-role="spx-segment"
-                          x1={xAtIdx(i)}
-                          y1={yAtVal(prev.spx_close)}
-                          x2={xAtIdx(i + 1)}
-                          y2={yAtVal(pt.spx_close)}
-                          stroke={REGIME_STROKE[pt.regime]}
-                          strokeWidth="2.2"
-                          strokeLinecap="round"
-                        />
-                      )
-                    })}
 
                     {/* Interactive scrub surface */}
                     <rect
@@ -519,17 +587,29 @@ export function MacroNarrativeTimeline({
                       className="cursor-ew-resize"
                       onPointerDown={(e) => {
                         draggingRef.current = true
+                        e.currentTarget.setPointerCapture?.(e.pointerId)
                         handlePointer(e.clientX, e.currentTarget)
                       }}
                       onPointerMove={(e) => {
                         if (!draggingRef.current) return
                         handlePointer(e.clientX, e.currentTarget)
                       }}
-                      onPointerUp={() => {
+                      onPointerUp={(e) => {
                         draggingRef.current = false
+                        if (e.currentTarget.hasPointerCapture?.(e.pointerId)) {
+                          e.currentTarget.releasePointerCapture?.(e.pointerId)
+                        }
                       }}
-                      onPointerLeave={() => {
+                      onPointerCancel={(e) => {
                         draggingRef.current = false
+                        if (e.currentTarget.hasPointerCapture?.(e.pointerId)) {
+                          e.currentTarget.releasePointerCapture?.(e.pointerId)
+                        }
+                      }}
+                      onPointerLeave={(e) => {
+                        if (!e.currentTarget.hasPointerCapture?.(e.pointerId)) {
+                          draggingRef.current = false
+                        }
                       }}
                     />
 
@@ -591,6 +671,7 @@ export function MacroNarrativeTimeline({
                           }}
                           className="cursor-pointer outline-none"
                         >
+                          <circle cx={px} cy={badgeY} r={12} fill="transparent" data-role="pin-hit-target" />
                           <line
                             x1={px}
                             y1={py}

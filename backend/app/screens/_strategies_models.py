@@ -402,6 +402,9 @@ class StrategyRecordModel(BaseModel):
     promote_block_code: str | None = None
     promote_block_reason: str | None = None
     promote_recheck_after: str | None = None
+    max_dd_pct: float | None = None
+    total_sharpe_b: float | None = None
+    excess_ir_b: float | None = None
     referenced_events: list[StrategyLineageEventRefModel] = Field(default_factory=list)
     created_at: str
     updated_at: str

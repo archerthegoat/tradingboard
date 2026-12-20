@@ -924,4 +924,42 @@ describe('v8 Active DeepSeek Command Copilot Drawer (AiSynthesisDrawer + AiActio
     expect(screen.getByText('Ring 0/1 命令引擎')).toBeInTheDocument()
     expect(healthCalls).toBeGreaterThan(callsBeforeRetry)
   })
+
+  test('v11.0: renders clearable focusSymbol chip and blocks Enter submission during CJK IME composition', async () => {
+    let chatCalls = 0
+    vi.stubGlobal(
+      'fetch',
+      vi.fn(async (input: RequestInfo | URL) => {
+        const url = new URL(typeof input === 'string' ? input : input instanceof URL ? input.toString() : input.url)
+        if (url.pathname === '/ai/health') return json(ONLINE_HEALTH)
+        if (url.pathname === '/ai/morning-brief') return json({ detail: '未生成' }, 503)
+        if (url.pathname === '/ai/chat') {
+          chatCalls += 1
+          return sseResponse([{ event: 'done', data: {} }])
+        }
+        return new Response('{}', { status: 404 })
+      }),
+    )
+
+    renderDrawer('/radar', {
+      initialContext: {
+        page: 'radar',
+        focusSymbol: 'NVDA',
+      },
+    })
+
+    const textarea = await screen.findByLabelText('向 DeepSeek Copilot 发送指令或提问')
+    const chip = screen.getByTestId('copilot-focus-symbol-chip')
+    expect(chip).toHaveTextContent('标的：NVDA')
+
+    // Clearing focusSymbol chip removes it cleanly
+    await userEvent.click(within(chip).getByRole('button', { name: '清除聚焦标的' }))
+    expect(screen.queryByTestId('copilot-focus-symbol-chip')).toBeNull()
+
+    // IME composing Enter MUST NOT trigger POST /ai/chat
+    await userEvent.type(textarea, 'ni hao')
+    textarea.dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter', isComposing: true, bubbles: true }))
+    expect(chatCalls).toBe(0)
+    expect(textarea).toHaveValue('ni hao')
+  })
 })

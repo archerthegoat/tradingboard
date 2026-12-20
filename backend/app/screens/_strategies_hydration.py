@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import json
+import math
 import sqlite3
 from datetime import datetime
 from typing import Any
@@ -16,7 +17,11 @@ from app.screens import memo
 from app.screens._strategies_bundle import (
     _DEV_FP_CACHE,
     _DEV_FP_CACHE_LOCK,
+    _DEV_STAGE_B_CACHE,
+    _DEV_STAGE_B_CACHE_LOCK,
     _cached_dev_fingerprint,
+    _cached_dev_stage_b_metrics,
+    _DevStageBMetrics,
     _StrategyReadContext,
     resolve_universe_tiers_and_survivorship,
 )
@@ -158,6 +163,97 @@ def _safe_current_strategy_fdr(
         return empty, []
 
 
+def _finite_number(val: Any) -> float | None:
+    if isinstance(val, bool) or not isinstance(val, (int, float)):
+        return None
+    else:
+        fval = float(val)
+        return fval if math.isfinite(fval) else None
+
+
+def _report_needs_stage_b_hydration(rep: dict[str, Any] | None) -> bool:
+    if not isinstance(rep, dict) or not rep:
+        return False
+    else:
+        pass
+    bench = rep.get("dev_benchmark") if isinstance(rep.get("dev_benchmark"), dict) else {}
+    has_mdd = _finite_number(rep.get("mdd_strat_dev_stage_b_frac")) is not None
+    has_cagr_a = (
+        _finite_number(rep.get("cagr_a_stage_b_pct")) is not None
+        or _finite_number(bench.get("cagr_a_stage_b_pct")) is not None
+    )
+    has_ulcer_a = (
+        _finite_number(rep.get("ulcer_a_stage_b_pct")) is not None
+        or _finite_number(bench.get("ulcer_a_stage_b_pct")) is not None
+    )
+    has_total_sr = _finite_number(rep.get("total_sharpe_stage_b")) is not None
+    return not (has_mdd and has_cagr_a and has_ulcer_a and has_total_sr)
+
+
+def _hydrate_report_with_stage_b(
+    rep: dict[str, Any],
+    metrics: _DevStageBMetrics,
+) -> dict[str, Any]:
+    """Return a copy of `rep` with missing Stage B MDD / Bench A / Sharpe fields hydrated."""
+    out = dict(rep)
+    if (
+        _finite_number(out.get("mdd_strat_dev_stage_b_frac")) is None
+        and metrics.mdd_strat_dev_stage_b_frac is not None
+    ):
+        out["mdd_strat_dev_stage_b_frac"] = metrics.mdd_strat_dev_stage_b_frac
+    else:
+        pass
+
+    raw_bench = out.get("dev_benchmark")
+    bench_copy: dict[str, Any] | None = dict(raw_bench) if isinstance(raw_bench, dict) else None
+    if metrics.cagr_a_stage_b_pct is not None:
+        if _finite_number(out.get("cagr_a_stage_b_pct")) is None:
+            out["cagr_a_stage_b_pct"] = metrics.cagr_a_stage_b_pct
+        else:
+            pass
+        if bench_copy is not None and _finite_number(bench_copy.get("cagr_a_stage_b_pct")) is None:
+            bench_copy["cagr_a_stage_b_pct"] = metrics.cagr_a_stage_b_pct
+        else:
+            pass
+    else:
+        pass
+    if metrics.ulcer_a_stage_b_pct is not None:
+        if _finite_number(out.get("ulcer_a_stage_b_pct")) is None:
+            out["ulcer_a_stage_b_pct"] = metrics.ulcer_a_stage_b_pct
+        else:
+            pass
+        if bench_copy is not None and _finite_number(bench_copy.get("ulcer_a_stage_b_pct")) is None:
+            bench_copy["ulcer_a_stage_b_pct"] = metrics.ulcer_a_stage_b_pct
+        else:
+            pass
+    else:
+        pass
+    if bench_copy is not None:
+        out["dev_benchmark"] = bench_copy
+    else:
+        pass
+
+    if (
+        _finite_number(out.get("total_sharpe_stage_b")) is None
+        and metrics.total_sharpe_stage_b is not None
+    ):
+        out["total_sharpe_stage_b"] = round(metrics.total_sharpe_stage_b, 4)
+    else:
+        pass
+
+    hac_b = out.get("dev_hac_stage_b") if isinstance(out.get("dev_hac_stage_b"), dict) else {}
+    existing_ir = _finite_number(out.get("excess_ir_stage_b")) or _finite_number(
+        hac_b.get("sr_ann")
+    )
+    if existing_ir is not None:
+        out["excess_ir_stage_b"] = round(existing_ir, 4)
+    elif metrics.excess_ir_stage_b is not None:
+        out["excess_ir_stage_b"] = round(metrics.excess_ir_stage_b, 4)
+    else:
+        pass
+    return out
+
+
 def _strategy_row_to_model(
     conn: sqlite3.Connection,
     row: sqlite3.Row,
@@ -210,6 +306,104 @@ def _strategy_row_to_model(
             latest_report_obj = None
     else:
         pass
+
+    # Hydrate missing Stage B MDD / Bench A CAGR & Ulcer / Total Sharpe & Excess IR in memory
+    # so legacy stored reports never render `MaxDD = —` across overview, directory, combiner, or
+    # dual benchmark tables (strictly Dev-only, zero OOS access, zero SQLite mutation).
+    trial_rep = latest_trial_model.report if latest_trial_model is not None else None
+    need_stage_b = (
+        _report_needs_stage_b_hydration(trial_rep)
+        or _report_needs_stage_b_hydration(latest_report_obj)
+        or (summary and (latest_trial_row is not None or bool(row["latest_report_json"])))
+    )
+    stage_b_metrics: _DevStageBMetrics | None = None
+    if need_stage_b:
+        dev_end_hint: str | None = None
+        if isinstance(trial_rep, dict) and isinstance(trial_rep.get("dev_end"), str):
+            dev_end_hint = str(trial_rep["dev_end"])
+        elif isinstance(latest_report_obj, dict) and isinstance(
+            latest_report_obj.get("dev_end"), str
+        ):
+            dev_end_hint = str(latest_report_obj["dev_end"])
+        elif latest_trial_row is not None and latest_trial_row["dev_end"] is not None:
+            dev_end_hint = str(latest_trial_row["dev_end"])
+        else:
+            pass
+        stage_b_metrics = _cached_dev_stage_b_metrics(
+            conn,
+            parsed_spec,
+            spec_hash=spec_hash,
+            dev_end_hint=dev_end_hint,
+            ctx=ctx,
+            db_path=db_path,
+            db_stamp=db_stamp,
+        )
+        if stage_b_metrics is not None:
+            if latest_trial_model is not None and latest_trial_model.report:
+                latest_trial_model = latest_trial_model.model_copy(
+                    update={
+                        "report": _hydrate_report_with_stage_b(
+                            latest_trial_model.report, stage_b_metrics
+                        )
+                    }
+                )
+            else:
+                pass
+            if latest_report_obj is not None and latest_report_obj:
+                latest_report_obj = _hydrate_report_with_stage_b(latest_report_obj, stage_b_metrics)
+            else:
+                pass
+        else:
+            pass
+    else:
+        pass
+
+    prim_rep: dict[str, Any] | None = (
+        latest_trial_model.report
+        if (latest_trial_model is not None and latest_trial_model.report)
+        else latest_report_obj
+    )
+    raw_mdd_frac = (
+        _finite_number(prim_rep.get("mdd_strat_dev_stage_b_frac"))
+        if isinstance(prim_rep, dict)
+        else None
+    )
+    if raw_mdd_frac is None and isinstance(latest_report_obj, dict):
+        raw_mdd_frac = _finite_number(latest_report_obj.get("mdd_strat_dev_stage_b_frac"))
+    else:
+        pass
+    if raw_mdd_frac is None and stage_b_metrics is not None:
+        raw_mdd_frac = stage_b_metrics.mdd_strat_dev_stage_b_frac
+    else:
+        pass
+    max_dd_pct_out = round(abs(raw_mdd_frac) * 100.0, 2) if raw_mdd_frac is not None else None
+
+    raw_total_sr = (
+        _finite_number(prim_rep.get("total_sharpe_stage_b")) if isinstance(prim_rep, dict) else None
+    )
+    if raw_total_sr is None and stage_b_metrics is not None:
+        raw_total_sr = stage_b_metrics.total_sharpe_stage_b
+    else:
+        pass
+    total_sharpe_out = round(raw_total_sr, 4) if raw_total_sr is not None else None
+
+    prim_hac_b = (
+        prim_rep.get("dev_hac_stage_b")
+        if isinstance(prim_rep, dict) and isinstance(prim_rep.get("dev_hac_stage_b"), dict)
+        else {}
+    )
+    raw_excess_ir = (
+        _finite_number(prim_rep.get("excess_ir_stage_b")) if isinstance(prim_rep, dict) else None
+    )
+    if raw_excess_ir is None:
+        raw_excess_ir = _finite_number(prim_hac_b.get("sr_ann"))
+    else:
+        pass
+    if raw_excess_ir is None and stage_b_metrics is not None:
+        raw_excess_ir = stage_b_metrics.excess_ir_stage_b
+    else:
+        pass
+    excess_ir_out = round(raw_excess_ir, 4) if raw_excess_ir is not None else None
 
     # Derive hypothesis_family and promote eligibility safely without failing list endpoints.
     hypothesis_family: str | None = None
@@ -323,6 +517,9 @@ def _strategy_row_to_model(
         promote_block_code=promote_block_code,
         promote_block_reason=promote_block_reason,
         promote_recheck_after=promote_recheck_after,
+        max_dd_pct=max_dd_pct_out,
+        total_sharpe_b=total_sharpe_out,
+        excess_ir_b=excess_ir_out,
         created_at=str(row["created_at"]),
         updated_at=str(row["updated_at"]),
     )
@@ -362,6 +559,12 @@ def _build_list_strategies(
         need_us3m = False
         with _DEV_FP_CACHE_LOCK:
             cached_keys = set(_DEV_FP_CACHE.keys()) if (db_path and db_stamp is not None) else set()
+        with _DEV_STAGE_B_CACHE_LOCK:
+            cached_stage_b_hashes = (
+                {k[2] for k in _DEV_STAGE_B_CACHE if k[0] == db_path and k[1] == db_stamp}
+                if (db_path and db_stamp is not None)
+                else set()
+            )
         for r in rows:
             try:
                 ps = sp.parse_strategy_spec_json(str(r["definition_json"]))
@@ -371,7 +574,10 @@ def _build_list_strategies(
                 syms_to_preload.append(u_sym)
             sh = str(r["spec_hash"])
             is_cached = (
-                db_path and db_stamp is not None and (db_path, db_stamp, sh, wm_id) in cached_keys
+                db_path
+                and db_stamp is not None
+                and (db_path, db_stamp, sh, wm_id) in cached_keys
+                and sh in cached_stage_b_hashes
             )
             if not is_cached:
                 syms_to_preload.extend(sp.referenced_symbols(ps))

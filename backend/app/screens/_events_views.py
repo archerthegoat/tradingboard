@@ -5,7 +5,10 @@ from __future__ import annotations
 import json
 import math
 import sqlite3
+import threading
+from collections import OrderedDict
 from collections.abc import Mapping, Sequence
+from dataclasses import dataclass
 from typing import Any, Literal
 
 from fastapi import HTTPException
@@ -14,12 +17,12 @@ from app.data import store
 from app.domain import events as ev
 from app.domain import events_validation as ev_val
 from app.domain import market as market_domain
-from app.domain import plumbing as plumbing_domain
 from app.domain import sector_fundamentals as sec_fund
-from app.domain.market import Series
+from app.screens import memo
 from app.screens._events_eval import (
     _check_pinned_refs,
     _dev_cutoff_date,
+    _events_db_watermark,
     _EventTrialBatchIndex,
     _extract_uncontaminated_oos_snapshot,
     _gate_is_valid,
@@ -29,7 +32,13 @@ from app.screens._events_eval import (
     _safe_current_fdr,
 )
 from app.screens._events_inputs import (
+    _MACRO_INDEX_CACHE,
+    _MACRO_INDEX_CACHE_LOCK,
+    EventInputs,
+    _acquire_key_lock,
     _collect_needed_readings,
+    _load_macro_index_for_co_occurrence,
+    _release_key_lock,
     catalog_keys,
     load_event_inputs,
 )
@@ -60,15 +69,221 @@ from app.universe import (
 _FwdMetricsEntry = tuple[list[float | None], list[float | None], list[float | None]]
 
 
+@dataclass(frozen=True)
+class _CachedEventEvalSeries:
+    dates: tuple[str, ...]
+    prices: tuple[float, ...]
+    day_statuses: tuple[ev.DayStatus, ...]
+    clusters: tuple[tuple[int, int, int], ...]
+    eval_as_of: str | None
+    inputs: EventInputs
+
+
+_EVENT_EVAL_CACHE_MAX = 64
+_EVENT_EVAL_CACHE_LOCK = threading.Lock()
+_EventEvalCacheKey = tuple[str, memo.Stamp, int, tuple[int, str, str, str, int], bool]
+_EVENT_EVAL_CACHE: OrderedDict[_EventEvalCacheKey, _CachedEventEvalSeries] = OrderedDict()
+_EVENT_EVAL_LOCKS_GUARD = threading.Lock()
+_EVENT_EVAL_LOCKS: dict[_EventEvalCacheKey, tuple[threading.RLock, int]] = {}
+
+
+def clear_event_view_caches() -> None:
+    """Clear bounded in-process event evaluation & macro co-occurrence caches."""
+    with _MACRO_INDEX_CACHE_LOCK:
+        _MACRO_INDEX_CACHE.clear()
+    with _EVENT_EVAL_CACHE_LOCK:
+        _EVENT_EVAL_CACHE.clear()
+
+
+def _load_or_eval_event_series(
+    conn: sqlite3.Connection,
+    *,
+    event_id: int,
+    spec: ev.EventSpec,
+    eval_refs: Mapping[str, ev.EventSpec],
+    series_keys: frozenset[str],
+    oos_truncated: bool,
+) -> _CachedEventEvalSeries:
+    """Single-flight generation-keyed event series evaluation shared by timeline & co-occurrence."""
+    db_path = memo._db_file(conn)
+    cache_key: _EventEvalCacheKey | None = None
+    if db_path:
+        db_stamp = memo._stamp(conn, db_path)
+        wm = _events_db_watermark(conn)
+        cache_key = (db_path, db_stamp, event_id, wm, oos_truncated)
+        with _EVENT_EVAL_CACHE_LOCK:
+            hit = _EVENT_EVAL_CACHE.get(cache_key)
+            if hit is not None:
+                _EVENT_EVAL_CACHE.move_to_end(cache_key)
+                return hit
+            else:
+                pass
+    else:
+        pass
+
+    flight_lock = (
+        _acquire_key_lock(_EVENT_EVAL_LOCKS_GUARD, _EVENT_EVAL_LOCKS, cache_key)
+        if cache_key is not None
+        else None
+    )
+    try:
+        if cache_key is not None:
+            with _EVENT_EVAL_CACHE_LOCK:
+                hit2 = _EVENT_EVAL_CACHE.get(cache_key)
+                if hit2 is not None:
+                    _EVENT_EVAL_CACHE.move_to_end(cache_key)
+                    return hit2
+                else:
+                    pass
+        else:
+            pass
+
+        try:
+            needed = _collect_needed_readings(spec, eval_refs)
+            inputs = load_event_inputs(
+                conn,
+                needed_readings=needed,
+                target_symbol=spec.target_symbol,
+                include_regime_channels=False,
+            )
+        except ValueError as exc:
+            raise HTTPException(status_code=422, detail=str(exc)) from exc
+
+        raw_bench = inputs.benchmark_for(spec.target_symbol)
+        dedup_bench: dict[str, float] = {}
+        for d, p in raw_bench:
+            if p > 0.0 and math.isfinite(p):
+                dedup_bench[d] = float(p)
+            else:
+                pass
+        clean_bench = sorted(dedup_bench.items())
+
+        eval_as_of: str | None
+        if oos_truncated:
+            dev_cutoff = _dev_cutoff_date()
+            clean_bench = [(d, p) for d, p in clean_bench if d <= dev_cutoff]
+            eval_as_of = dev_cutoff
+        else:
+            eval_as_of = clean_bench[-1][0] if clean_bench else None
+
+        dates = [d for d, _ in clean_bench]
+        prices = [p for _, p in clean_bench]
+
+        if dates:
+            try:
+                statuses, _ = ev.evaluate_event_series(
+                    spec,
+                    calendar=dates,
+                    series=inputs.series,
+                    states=inputs.states,
+                    cadences=inputs.cadences,
+                    avail_rules=inputs.avail_rules,
+                    eligible_series=series_keys,
+                    state_members=inputs.state_members,
+                    referenced_events=eval_refs,
+                    as_of=eval_as_of,
+                )
+            except ValueError as exc:
+                raise HTTPException(status_code=422, detail=str(exc)) from exc
+        else:
+            statuses = []
+
+        status_by_date = dict(statuses)
+        day_statuses: list[ev.DayStatus] = [
+            status_by_date.get(d, "insufficient_data") for d in dates
+        ]
+        triggered_indices = [i for i, st in enumerate(day_statuses) if st == "triggered"]
+        gap = spec.gate.primary_horizon
+        clusters: list[list[int]] = []
+        last_trig: int | None = None
+        for idx in triggered_indices:
+            if last_trig is None or idx - last_trig >= gap:
+                clusters.append([idx, idx, 1])
+            else:
+                clusters[-1][1] = idx
+                clusters[-1][2] += 1
+            last_trig = idx
+
+        built = _CachedEventEvalSeries(
+            dates=tuple(dates),
+            prices=tuple(prices),
+            day_statuses=tuple(day_statuses),
+            clusters=tuple((c[0], c[1], c[2]) for c in clusters),
+            eval_as_of=eval_as_of,
+            inputs=inputs,
+        )
+        if cache_key is not None:
+            with _EVENT_EVAL_CACHE_LOCK:
+                _EVENT_EVAL_CACHE[cache_key] = built
+                _EVENT_EVAL_CACHE.move_to_end(cache_key)
+                while len(_EVENT_EVAL_CACHE) > _EVENT_EVAL_CACHE_MAX:
+                    _EVENT_EVAL_CACHE.popitem(last=False)
+        else:
+            pass
+        return built
+    finally:
+        if cache_key is not None and flight_lock is not None:
+            _release_key_lock(_EVENT_EVAL_LOCKS_GUARD, _EVENT_EVAL_LOCKS, cache_key, flight_lock)
+        else:
+            pass
+
+
+def _extract_v2_headline_stat_obs(
+    report: Mapping[str, Any] | None,
+    hash_trials: Sequence[sqlite3.Row],
+) -> float | None:
+    """Extract canonical Protocol v2 Dev headline `stat_obs` (pp) if recorded."""
+    if hash_trials:
+        latest_t = hash_trials[-1]
+        raw_stat = latest_t["stat_obs"]
+        if isinstance(raw_stat, (int, float)) and not isinstance(raw_stat, bool):
+            fval = float(raw_stat)
+            if math.isfinite(fval):
+                return round(fval, 2)
+            else:
+                pass
+        else:
+            pass
+    else:
+        pass
+    if isinstance(report, Mapping):
+        nested_v2 = report.get("protocol_v2")
+        v2_obj = nested_v2 if isinstance(nested_v2, Mapping) else report
+        raw_s = v2_obj.get("stat_obs")
+        if isinstance(raw_s, (int, float)) and not isinstance(raw_s, bool):
+            fval = float(raw_s)
+            if math.isfinite(fval):
+                return round(fval, 2)
+            else:
+                pass
+        else:
+            pass
+    else:
+        pass
+    return None
+
+
+def _format_headline_stat_basis(spec: ev.EventSpec) -> str:
+    metric_zh = "最大回撤" if spec.gate.metric == "drawdown" else "收益"
+    dir_zh = "偏强" if spec.gate.direction == "better" else "偏弱/避险"
+    return (
+        f"{spec.gate.primary_horizon}日{metric_zh} · 宏观状态对照均值超额"
+        f"（方向：{spec.gate.direction} / {dir_zh}）"
+    )
+
+
 def _build_radar_horizon_impacts(
     prices: Sequence[float],
     day_statuses: Sequence[ev.DayStatus],
     clusters: Sequence[Sequence[int]],
     *,
     direction: ev.GateDirection,
+    metric: ev.GateMetric = "return",
     horizons: Sequence[int] = ev.DEFAULT_HORIZONS,
     fwd_cache: dict[tuple[str, int], _FwdMetricsEntry] | None = None,
     cache_symbol: str = "",
+    primary_horizon: int | None = None,
+    primary_stat_obs_pp: float | None = None,
 ) -> list[RadarHorizonImpact]:
     """Compute non-overlapping episode-level 5/21/63/126/252D impact stats for a published event."""
     dir_sign = 1 if direction == "better" else -1
@@ -92,7 +307,15 @@ def _build_radar_horizon_impacts(
             for i in range(len(prices))
             if day_statuses[i] != "insufficient_data" and fwd_ret[i] is not None
         ]
+        uncond_dds = [
+            float(fwd_dd[i])
+            for i in range(len(prices))
+            if day_statuses[i] != "insufficient_data" and fwd_dd[i] is not None
+        ]
         uncond_med = round(ev._median(uncond_rets), 2) if uncond_rets else None
+        uncond_mean = round(math.fsum(uncond_rets) / len(uncond_rets), 2) if uncond_rets else None
+        uncond_med_dd = round(ev._median(uncond_dds), 2) if uncond_dds else None
+        uncond_mean_dd = round(math.fsum(uncond_dds) / len(uncond_dds), 2) if uncond_dds else None
 
         ep_rows: list[tuple[float, float, float]] = []
         for idx in onset_indices:
@@ -104,22 +327,62 @@ def _build_radar_horizon_impacts(
             else:
                 pass
         bucket = ev._summarize_bucket(ep_rows, dir_sign=dir_sign)
+        ep_mean_dd = (
+            round(math.fsum(d for _, d, _ in ep_rows) / len(ep_rows), 2) if ep_rows else None
+        )
         excess_med = (
             round(bucket.median_return_pct - uncond_med, 2)
             if bucket.median_return_pct is not None and uncond_med is not None
             else None
         )
+        excess_mean = (
+            round(bucket.mean_return_pct - uncond_mean, 2)
+            if bucket.mean_return_pct is not None and uncond_mean is not None
+            else None
+        )
+        excess_med_dd = (
+            round(bucket.median_drawdown_pct - uncond_med_dd, 2)
+            if bucket.median_drawdown_pct is not None and uncond_med_dd is not None
+            else None
+        )
+        excess_mean_dd = (
+            round(ep_mean_dd - uncond_mean_dd, 2)
+            if ep_mean_dd is not None and uncond_mean_dd is not None
+            else None
+        )
+
+        if primary_horizon is not None and h == primary_horizon and primary_stat_obs_pp is not None:
+            prim_excess: float | None = round(float(primary_stat_obs_pp), 2)
+            basis = f"protocol_v2_regime_adj_mean_{metric}"
+        elif metric == "drawdown":
+            prim_excess = (
+                round(dir_sign * excess_mean_dd, 2) if excess_mean_dd is not None else None
+            )
+            basis = "unconditional_mean_drawdown"
+        else:
+            prim_excess = round(dir_sign * excess_mean, 2) if excess_mean is not None else None
+            basis = "unconditional_mean_return"
+
         impacts.append(
             RadarHorizonImpact(
                 horizon_days=h,
                 n_episodes=bucket.sample_count,
+                metric=metric,
                 win_rate_pct=bucket.win_rate_pct,
                 median_return_pct=bucket.median_return_pct,
                 mean_return_pct=bucket.mean_return_pct,
                 unconditional_median_return_pct=uncond_med,
+                unconditional_mean_return_pct=uncond_mean,
                 excess_median_return_pp=excess_med,
+                excess_mean_return_pp=excess_mean,
                 median_drawdown_pct=bucket.median_drawdown_pct,
                 max_drawdown_pct=bucket.max_drawdown_pct,
+                unconditional_median_drawdown_pct=uncond_med_dd,
+                unconditional_mean_drawdown_pct=uncond_mean_dd,
+                excess_median_drawdown_pp=excess_med_dd,
+                excess_mean_drawdown_pp=excess_mean_dd,
+                primary_excess_pp=prim_excess,
+                stat_basis=basis,
                 median_runup_pct=bucket.median_runup_pct,
                 max_runup_pct=bucket.max_runup_pct,
                 payoff_ratio=bucket.payoff_ratio,
@@ -936,13 +1199,20 @@ def _build_event_timeline(conn: sqlite3.Connection, event_id: int) -> EventTimel
         (i for i, d in enumerate(dates) if d >= ev.FINAL_OOS_START),
         len(dates),
     )
+    headline_stat_obs_pp = _extract_v2_headline_stat_obs(
+        report if isinstance(report, Mapping) else None, hash_trials
+    )
+    headline_stat_basis = _format_headline_stat_basis(spec)
     dev_clusters = [c for c in clusters if c[0] < oos_split_idx]
     episode_horizons_dev = _build_radar_horizon_impacts(
         prices[:oos_split_idx],
         day_statuses[:oos_split_idx],
         dev_clusters,
         direction=spec.gate.direction,
+        metric=spec.gate.metric,
         horizons=ev.DEFAULT_HORIZONS,
+        primary_horizon=spec.gate.primary_horizon,
+        primary_stat_obs_pp=headline_stat_obs_pp,
     )
     if allow_oos and oos_split_idx < len(dates):
         oos_clusters = [
@@ -955,6 +1225,7 @@ def _build_event_timeline(conn: sqlite3.Connection, event_id: int) -> EventTimel
             day_statuses[oos_split_idx:],
             oos_clusters,
             direction=spec.gate.direction,
+            metric=spec.gate.metric,
             horizons=ev.DEFAULT_HORIZONS,
         )
     else:
@@ -995,6 +1266,8 @@ def _build_event_timeline(conn: sqlite3.Connection, event_id: int) -> EventTimel
         episode_horizons_dev=episode_horizons_dev,
         episode_horizons_oos=episode_horizons_oos,
         oos_snapshot=oos_snapshot,
+        headline_stat_obs_pp=headline_stat_obs_pp,
+        headline_stat_basis=headline_stat_basis,
     )
 
 
@@ -1006,56 +1279,6 @@ def _co_occurrence_metrics_model(m: market_domain.CoOccurrenceMetrics) -> CoOccu
         move=m.move,
         spx_dd_63d=m.spx_dd_63d,
     )
-
-
-def _load_macro_index_for_co_occurrence(
-    conn: sqlite3.Connection,
-) -> tuple[market_domain.PointInTimeMacroIndex, str | None]:
-    def closes(sym: str) -> Series:
-        return [(b.date, b.close) for b in store.get_bars(conn, sym)]
-
-    spx = closes("SPX")
-    vix3m_cboe = store.get_series(conn, "CBOE_VIX3M")
-    vix3m_fred = store.get_series(conn, "VIX3M")
-    if vix3m_cboe and (not vix3m_fred or vix3m_cboe[-1][0] >= vix3m_fred[-1][0]):
-        vix3m = vix3m_cboe
-    else:
-        vix3m = vix3m_fred
-
-    skew_cboe = store.get_series(conn, "CBOE_SKEW")
-    skew_fb = store.get_series(conn, "SKEW")
-    if skew_cboe and (not skew_fb or skew_cboe[-1][0] >= skew_fb[-1][0]):
-        skew = skew_cboe
-    else:
-        skew = skew_fb
-
-    sofr_rows = plumbing_domain.compute_sofr_iorb_spread(
-        store.get_series(conn, "SOFR"),
-        store.get_series(conn, "IOER"),
-        store.get_series(conn, "IORB"),
-        as_of=None,
-    )
-    sofr_5d = plumbing_domain.compute_rolling_median([(d, v) for d, v, _ in sofr_rows])
-
-    idx = market_domain.PointInTimeMacroIndex(
-        spx=spx,
-        spy=closes("SPY"),
-        qqq=closes("QQQ"),
-        rsp=closes("RSP"),
-        vix=closes("VIX"),
-        vix3m=vix3m,
-        skew=skew,
-        hy_oas=store.get_series(conn, "HY_OAS"),
-        baa10y=store.get_series(conn, "BAA10Y"),
-        hyg_ief=market_domain.ratio(closes("HYG"), closes("IEF")),
-        us10y=closes("US10Y"),
-        real10y=store.get_series(conn, "REAL10Y"),
-        move=closes("MOVE"),
-        usdjpy=closes("USDJPY"),
-        sofr_iorb_5d_series=sofr_5d,
-    )
-    spx_as_of = spx[-1][0] if spx else None
-    return idx, spx_as_of
 
 
 def _build_event_co_occurrence(
@@ -1102,72 +1325,21 @@ def _build_event_co_occurrence(
     allow_oos = refs_ok and (promotable or legacy_v11)
     oos_redacted = not allow_oos
 
-    try:
-        needed = _collect_needed_readings(spec, eval_refs)
-        inputs = load_event_inputs(
-            conn,
-            needed_readings=needed,
-            target_symbol=spec.target_symbol,
-            include_regime_channels=False,
-        )
-    except ValueError as exc:
-        raise HTTPException(status_code=422, detail=str(exc)) from exc
-
-    raw_bench = inputs.benchmark_for(spec.target_symbol)
-    dedup_bench: dict[str, float] = {}
-    for d, p in raw_bench:
-        if p > 0.0 and math.isfinite(p):
-            dedup_bench[d] = float(p)
-        else:
-            pass
-    clean_bench = sorted(dedup_bench.items())
-    # Physical truncation <= dev_cutoff (< FINAL_OOS_START) matches `_build_event_timeline` so
-    # ZERO OOS trigger dates or OOS macro co-occurrence states ever leak for unpromoted events.
-    eval_as_of: str | None
-    if oos_redacted:
-        dev_cutoff = _dev_cutoff_date()
-        clean_bench = [(d, p) for d, p in clean_bench if d <= dev_cutoff]
-        eval_as_of = dev_cutoff
-    else:
-        eval_as_of = clean_bench[-1][0] if clean_bench else None
-
-    dates = [d for d, _ in clean_bench]
-    prices = [p for _, p in clean_bench]
+    eval_cached = _load_or_eval_event_series(
+        conn,
+        event_id=event_id,
+        spec=spec,
+        eval_refs=eval_refs,
+        series_keys=series_keys,
+        oos_truncated=oos_redacted,
+    )
+    dates = list(eval_cached.dates)
+    prices = list(eval_cached.prices)
+    onset_indices = [c[0] for c in eval_cached.clusters]
 
     macro_index, spx_as_of = _load_macro_index_for_co_occurrence(conn)
     today_date = spx_as_of or (dates[-1] if dates else None)
     today_state = macro_index.evaluate(today_date)
-
-    if dates:
-        try:
-            statuses, _ = ev.evaluate_event_series(
-                spec,
-                calendar=dates,
-                series=inputs.series,
-                states=inputs.states,
-                cadences=inputs.cadences,
-                avail_rules=inputs.avail_rules,
-                eligible_series=series_keys,
-                state_members=inputs.state_members,
-                referenced_events=eval_refs,
-                as_of=eval_as_of,
-            )
-        except ValueError as exc:
-            raise HTTPException(status_code=422, detail=str(exc)) from exc
-    else:
-        statuses = []
-
-    status_by_date = dict(statuses)
-    triggered_indices = [i for i, d in enumerate(dates) if status_by_date.get(d) == "triggered"]
-    gap = spec.gate.primary_horizon
-    onset_indices: list[int] = []
-    last_trig: int | None = None
-    for idx in triggered_indices:
-        if last_trig is None or idx - last_trig >= gap:
-            onset_indices.append(idx)
-        else:
-            pass
-        last_trig = idx
 
     oos_split_idx = next(
         (i for i, d in enumerate(dates) if d >= ev.FINAL_OOS_START),

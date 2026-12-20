@@ -1019,3 +1019,69 @@ test('B5: QuickFactDrawer shows loading skeleton while pending and retryable err
   expect(within(drawer).getByRole('region', { name: '量价技术位' })).toHaveTextContent('131.50')
   expect(within(drawer).getByRole('region', { name: '5Y 历史估值分位带' })).not.toHaveTextContent('缓存预览')
 })
+
+test('v11.0 QuickFactDrawer prevents stale-body race with immediate loading skeleton on symbol switch and hides stock-only prompts for ETF/basket', async () => {
+  let resolveAmd: ((res: Response) => void) | null = null
+  const BASKET_FACT: QuickFactResponse = {
+    ...TLT_ETF_QUICK_FACT,
+    symbol: 'AI_LEADERS',
+    name: 'AI Leaders Basket',
+    kind: 'basket',
+  }
+
+  vi.stubGlobal(
+    'fetch',
+    vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
+      const req = input instanceof Request ? input : new Request(input, init)
+      const url = new URL(req.url)
+      if (url.pathname === '/api/screens/quick-fact/NVDA') return json(NVDA_QUICK_FACT)
+      if (url.pathname === '/api/screens/quick-fact/AMD') {
+        return new Promise<Response>((resolve) => {
+          resolveAmd = resolve
+        })
+      }
+      if (url.pathname === '/api/screens/quick-fact/TLT') return json(TLT_ETF_QUICK_FACT)
+      if (url.pathname === '/api/screens/quick-fact/AI_LEADERS') return json(BASKET_FACT)
+      return json({ detail: 'not found' }, 404)
+    }),
+  )
+
+  const user = userEvent.setup()
+  const { unmount } = renderHarness('NVDA')
+  await user.click(screen.getByRole('button', { name: '打开 NVDA' }))
+  const nvdaDrawer = await screen.findByRole('complementary', { name: '标的速览 NVDA' })
+  await waitFor(() => expect(nvdaDrawer).toHaveTextContent('NVIDIA Corp.'))
+  expect(nvdaDrawer).toHaveTextContent('个股')
+
+  // Click peer AMD -> while AMD is pending, NVDA body MUST NOT render ("换头不换身" prevented) and loading skeleton appears!
+  await user.click(within(nvdaDrawer).getByRole('button', { name: /AMD/ }))
+  const amdDrawer = await screen.findByRole('complementary', { name: '标的速览 AMD' })
+  expect(within(amdDrawer).getByTestId('quick-fact-loading-skeleton')).toBeInTheDocument()
+  expect(amdDrawer).not.toHaveTextContent('NVIDIA Corp.')
+  expect(amdDrawer).not.toHaveTextContent('142.50')
+
+  resolveAmd!(json(AMD_QUICK_FACT))
+  await waitFor(() => expect(amdDrawer).toHaveTextContent('Advanced Micro Devices'))
+  expect(within(amdDrawer).queryByTestId('quick-fact-loading-skeleton')).toBeNull()
+  unmount()
+
+  // ETF (TLT) shows ETF badge and hides stock-only prompts (财报前 5 天, 5Y 低估 ≤P20)
+  const { unmount: unmountEtf } = renderHarness('TLT')
+  await user.click(screen.getByRole('button', { name: '打开 TLT' }))
+  const etfDrawer = await screen.findByRole('complementary', { name: '标的速览 TLT' })
+  await waitFor(() => expect(etfDrawer).toHaveTextContent('iShares 20+ Year Treasury Bond ETF'))
+  const etfPresets = within(etfDrawer).getByLabelText('一键提醒预设')
+  expect(within(etfPresets).queryByRole('button', { name: '财报前 5 天' })).toBeNull()
+  expect(within(etfPresets).queryByRole('button', { name: '5Y 低估 ≤P20' })).toBeNull()
+  expect(within(etfPresets).getByRole('button', { name: '跌破 200DMA' })).toBeInTheDocument()
+  expect(within(etfPresets).getByRole('button', { name: '52W 回撤 ≥15%' })).toBeInTheDocument()
+  unmountEtf()
+
+  // Basket shows 自建篮子 badge and hides stock-only prompts
+  renderHarness('AI_LEADERS')
+  await user.click(screen.getByRole('button', { name: '打开 AI_LEADERS' }))
+  const basketDrawer = await screen.findByRole('complementary', { name: '标的速览 AI_LEADERS' })
+  await waitFor(() => expect(basketDrawer).toHaveTextContent('AI Leaders Basket'))
+  expect(basketDrawer).toHaveTextContent('自建篮子')
+  expect(within(basketDrawer).queryByRole('button', { name: '财报前 5 天' })).toBeNull()
+})

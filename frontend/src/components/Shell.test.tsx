@@ -26,6 +26,7 @@ import {
   type SectorsScreen,
   sectorQuery,
   simulationsQuery,
+  statusQuery,
   strategiesCompareQuery,
   strategyCombineQuery,
   strategySignalQuery,
@@ -34,12 +35,18 @@ import {
   valuationHistoryQuery,
   watchlistTriggersQuery,
 } from '@/api/queries'
-import { resetSidecarBaseCache } from '@/api/sidecar'
+import {
+  aiHealthQueryOptions,
+  aiMorningBriefQueryOptions,
+  aiPortfolioSummaryQueryOptions,
+  resetSidecarBaseCache,
+} from '@/api/sidecar'
 import App from '@/App'
 import {
   attachQueryPersistence,
   getHydratedGeneration,
   hydrateQueryClient,
+  isPersistableQueryKey,
   syncPersistedGeneration,
 } from '@/lib/queryPersist'
 
@@ -93,6 +100,9 @@ const sectorsPayload: SectorsScreen = {
           gap: null,
           weighting_mode: 'etf',
           flow_regime: 'sustained_inflow',
+          asset_class: 'etf',
+          coverage_status: 'complete',
+          data_incomplete: false,
         },
       ],
     },
@@ -267,6 +277,7 @@ const valuationPayload: ValuationScreen = {
 const detailPayload: SectorDetail = {
   symbol: 'SMH',
   label: '半导体',
+  asset_class: 'etf',
   period: 'day',
   candles: [],
   ma_short: [],
@@ -278,6 +289,11 @@ const detailPayload: SectorDetail = {
   holdings: [],
   holdings_as_of: '2026-11-06',
   holdings_mode: 'issuer_official',
+  holdings_source: 'sec_nport',
+  holdings_total_count: 0,
+  holdings_weight_sum_pct: 0,
+  coverage_status: 'complete',
+  data_incomplete: false,
   weighting_mode: 'etf',
   tier_benchmark_status: 'insufficient_universe',
   as_of: '2026-11-06',
@@ -443,7 +459,7 @@ test('A7: ⌘K navigates to sectors and valuation directly and Esc closes only t
   })
 })
 
-test('v8 3-tab Obsidian nav exposes 1-3 hotkeys, removes READ-ONLY & /valuation, shows AI Copilot trigger, and opens ShortcutSheet', async () => {
+test('v11 4-tab Frosted Quartz nav exposes 1-4 hotkeys, removes READ-ONLY & /valuation, shows AI Copilot trigger, and opens ShortcutSheet', async () => {
   renderShell('/sectors?group=themes&symbol=SMH')
   await screen.findByRole('region', { name: '强弱排名' })
   // Legacy /sectors deep-link redirects to canonical /market?tab=sectors preserving group & symbol.
@@ -451,11 +467,11 @@ test('v8 3-tab Obsidian nav exposes 1-3 hotkeys, removes READ-ONLY & /valuation,
   expect(await screen.findByRole('button', { name: '数据新鲜度账本' })).toHaveTextContent('收盘 11-06')
   expect(screen.queryByText('READ-ONLY')).toBeNull()
 
-  // Top nav renders strictly 3 Decision-Funnel-First workbenches with zero visible leading digits, preserving aria-keyshortcuts & title.
+  // Top nav renders strictly 4 Decision-Funnel-First workbenches with zero visible leading digits, preserving aria-keyshortcuts & title.
   const nav = screen.getByRole('navigation', { name: '主导航' })
   const navLinks = within(nav).getAllByRole('link')
-  expect(navLinks).toHaveLength(3)
-  expect(navLinks.map((l) => l.textContent)).toEqual(['今日决策', '市场归因', '量化验证'])
+  expect(navLinks).toHaveLength(4)
+  expect(navLinks.map((l) => l.textContent)).toEqual(['今日决策', '持仓与自选', '市场归因', '量化验证'])
   for (const link of navLinks) {
     expect(link.textContent ?? '').not.toMatch(/^[1-7]\b/)
   }
@@ -464,12 +480,15 @@ test('v8 3-tab Obsidian nav exposes 1-3 hotkeys, removes READ-ONLY & /valuation,
   const radarLink = within(nav).getByRole('link', { name: '今日决策' })
   expect(radarLink).toHaveAttribute('aria-keyshortcuts', '1')
   expect(radarLink).toHaveAttribute('title', '今日决策 · 1')
+  const portfolioLink = within(nav).getByRole('link', { name: '持仓与自选' })
+  expect(portfolioLink).toHaveAttribute('aria-keyshortcuts', '2')
+  expect(portfolioLink).toHaveAttribute('title', '持仓与自选 · 2')
   const marketLink = within(nav).getByRole('link', { name: '市场归因' })
-  expect(marketLink).toHaveAttribute('aria-keyshortcuts', '2')
-  expect(marketLink).toHaveAttribute('title', '市场归因 · 2')
+  expect(marketLink).toHaveAttribute('aria-keyshortcuts', '3')
+  expect(marketLink).toHaveAttribute('title', '市场归因 · 3')
   const quantLink = within(nav).getByRole('link', { name: '量化验证' })
-  expect(quantLink).toHaveAttribute('aria-keyshortcuts', '3')
-  expect(quantLink).toHaveAttribute('title', '量化验证 · 3')
+  expect(quantLink).toHaveAttribute('aria-keyshortcuts', '4')
+  expect(quantLink).toHaveAttribute('title', '量化验证 · 4')
 
   // Restrained precision AI Copilot trigger button replaces old neon chrome; right rail is collapsed by default.
   const copilotBtn = screen.getByRole('button', { name: '打开 AI Copilot' })
@@ -481,12 +500,16 @@ test('v8 3-tab Obsidian nav exposes 1-3 hotkeys, removes READ-ONLY & /valuation,
   await userEvent.keyboard('1')
   await waitFor(() => expect(screen.getByTestId('location')).toHaveTextContent('/radar'))
 
-  // Press '3' -> switches to /quant
-  await userEvent.keyboard('3')
+  // Press '2' -> switches to /portfolio
+  await userEvent.keyboard('2')
+  await waitFor(() => expect(screen.getByTestId('location')).toHaveTextContent('/portfolio'))
+
+  // Press '4' -> switches to /quant
+  await userEvent.keyboard('4')
   await waitFor(() => expect(screen.getByTestId('location')).toHaveTextContent('/quant'))
 
-  // Press '2' -> switches back to /market
-  await userEvent.keyboard('2')
+  // Press '3' -> switches back to /market
+  await userEvent.keyboard('3')
   await waitFor(() => expect(screen.getByTestId('location')).toHaveTextContent('/market'))
 
   // Focus inside command palette search input and type '波动' -> must NOT navigate away, surfaces Market sub-view & zero /valuation entry!
@@ -500,17 +523,24 @@ test('v8 3-tab Obsidian nav exposes 1-3 hotkeys, removes READ-ONLY & /valuation,
   expect(list).not.toHaveTextContent('估值事实')
   expect(list).not.toHaveTextContent('选股器')
 
-  // Close palette with Esc, then verify `?` key & header `?` button toggle ShortcutSheet with 1-3 workbench mappings.
+  // Close palette with Esc, then verify `?` key & header `?` button toggle ShortcutSheet with 1-4 workbench mappings.
   await userEvent.keyboard('{Escape}')
   await userEvent.keyboard('?')
   const shortcutDialog = await screen.findByRole('dialog', { name: '键盘快捷键' })
   expect(shortcutDialog).toBeInTheDocument()
-  expect(shortcutDialog).toHaveTextContent('1 今日决策 · 2 市场归因 · 3 量化验证')
+  expect(shortcutDialog).toHaveTextContent('1 今日决策 · 2 持仓与自选 · 3 市场归因 · 4 量化验证')
   await userEvent.keyboard('?')
   expect(screen.queryByRole('dialog', { name: '键盘快捷键' })).toBeNull()
 
+  // Header CommandPalette & Shortcuts buttons mutually close each other
   await userEvent.click(screen.getByRole('button', { name: '快捷键速查表' }))
   expect(await screen.findByRole('dialog', { name: '键盘快捷键' })).toBeInTheDocument()
+  await userEvent.click(screen.getByRole('button', { name: '打开命令面板' }))
+  expect(await screen.findByRole('dialog', { name: '命令面板' })).toBeInTheDocument()
+  expect(screen.queryByRole('dialog', { name: '键盘快捷键' })).toBeNull()
+  await userEvent.click(screen.getByRole('button', { name: '快捷键速查表' }))
+  expect(await screen.findByRole('dialog', { name: '键盘快捷键' })).toBeInTheDocument()
+  expect(screen.queryByRole('dialog', { name: '命令面板' })).toBeNull()
   await userEvent.keyboard('{Escape}')
   expect(screen.queryByRole('dialog', { name: '键盘快捷键' })).toBeNull()
 })
@@ -523,7 +553,7 @@ test('legacy routes (/volatility#plumbing, /events*) redirect preserving query/h
     ['/momentum?sector=XLI', /^\/market$/],
     ['/screener?preset=garp&sector=XLK', /^\/market$/],
     ['/valuation', /^\/radar$/],
-    ['/events', /^\/radar$/],
+    ['/events', /^\/quant\?tab=events$/],
     ['/events?view=radar', /^\/radar$/],
     ['/events?view=strategies&skey=foo&sv=2&stab=signal', /^\/quant\?tab=strategies&skey=foo&sv=2&stab=signal$/],
     ['/events?view=lab&key=VIX_HIGH', /^\/quant\?tab=events&key=VIX_HIGH$/],
@@ -1325,8 +1355,25 @@ test('v7.0: queryPersist rehydrates cached queries keyed by generation, no-ops w
     queryKey: ['ai-health'],
     queryFn: async () => ({ status: 'ok' }),
   })
+  await writerClient.fetchQuery({
+    queryKey: ['ai-portfolio-summary'],
+    queryFn: async () => ({ active: true, positions: [] }),
+  })
+  await writerClient.fetchQuery({
+    queryKey: ['sidecar-portfolio-summary'],
+    queryFn: async () => ({ active: true, positions: [] }),
+  })
+  await writerClient.fetchQuery({
+    queryKey: ['sidecar-morning-brief'],
+    queryFn: async () => ({ brief_md: 'private' }),
+  })
 
-  // Wait for 120ms debounced IndexedDB write batch.
+  expect(isPersistableQueryKey(['ai-portfolio-summary'])).toBe(false)
+  expect(isPersistableQueryKey(['sidecar-portfolio-summary'])).toBe(false)
+  expect(isPersistableQueryKey(['sidecar-morning-brief'])).toBe(false)
+  expect(isPersistableQueryKey(['market'])).toBe(true)
+
+  // Wait for 120ms debounced IndexedDB write batch — strictly ONLY ['market'] is persisted!
   await waitFor(() => expect(stores.get('queries')?.size).toBe(1), { timeout: 1000 })
   detach()
 
@@ -1478,4 +1525,156 @@ test('v9.0: default "/" redirects to /radar, docked split-pane [Copilot | 标的
   // Esc collapses docked right rail cleanly
   await userEvent.keyboard('{Escape}')
   await waitFor(() => expect(screen.queryByTestId('docked-right-rail')).toBeNull())
+})
+
+test('v11.0: keep-alive Copilot preserves turns across $NVDA tab switch & ⌘I collapse, selectionSeq re-opens same ticker, Esc prioritizes popover over rail, hotkeys stay active while docked, and IME isComposing is guarded', async () => {
+  const encoder = new TextEncoder()
+  vi.stubGlobal(
+    'fetch',
+    vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
+      const req = input instanceof Request ? input : new Request(input, init)
+      const url = new URL(req.url)
+      if (url.pathname === '/api/screens/sectors') return json(sectorsPayload)
+      if (url.pathname === '/api/screens/quick-fact/NVDA') {
+        return json({
+          symbol: 'NVDA',
+          name: 'NVIDIA Corp.',
+          kind: 'stock',
+          as_of: '2026-11-06',
+          price: 140.0,
+          ret_1d_pct: 1.5,
+          ret_1m_pct: 12.0,
+          ret_3m_pct: 25.0,
+          sector_etf: 'XLK',
+          technicals: { ema20: 135.0, ma50: 128.0, ma200: 112.0, ma200_pct: 25.0, atr14_pct: 3.8, dd_52w_pct: -3.4, vs_ema20_pct: 3.7 },
+          checkup_chips: [],
+          auto_peers: [],
+          active_triggers: [],
+          recent_briefs: [],
+        })
+      }
+      if (url.pathname === '/ai/health') {
+        return json({
+          status: 'ok',
+          tb_reachable: true,
+          deepseek_configured: true,
+          holdings_overlay_active: false,
+          cached_morning_brief_gen: null,
+          fast_model: 'deepseek-chat',
+          deep_model: 'deepseek-reasoner',
+          tools_enabled: true,
+        })
+      }
+      if (url.pathname === '/ai/morning-brief') {
+        return new Response(JSON.stringify({ detail: 'none' }), {
+          status: 503,
+          headers: { 'content-type': 'application/json' },
+        })
+      }
+      if (url.pathname === '/ai/chat') {
+        const sse = [
+          'event: meta\ndata: {"model":"deepseek-chat","conversation_id":"conv_keepalive_1"}\n\n',
+          'event: delta\ndata: {"text":"核心观察标的为 $NVDA，建议跟踪 200DMA 支撑。"}\n\n',
+          'event: done\ndata: {}\n\n',
+        ].join('')
+        return new Response(
+          new ReadableStream<Uint8Array>({
+            start(controller) {
+              controller.enqueue(encoder.encode(sse))
+              controller.close()
+            },
+          }),
+          { status: 200, headers: { 'content-type': 'text/event-stream' } },
+        )
+      }
+      if (url.pathname === '/api/status') {
+        return json({
+          generation: 7,
+          as_of: '2026-11-06',
+          generated_at: '2026-11-07T07:06:12+08:00',
+          cache_entries: 6,
+          cache_bytes: 120_000,
+          freshness: { expected_session: '2026-11-06', groups: [], stale: [] },
+        })
+      }
+      return new Response('{}', { status: 404 })
+    }),
+  )
+
+  // Verify canonical Sidecar query options and statusQuery staleTime
+  expect(aiHealthQueryOptions.queryKey).toEqual(['ai-health'])
+  expect(aiHealthQueryOptions.staleTime).toBe(30_000)
+  expect(aiMorningBriefQueryOptions.queryKey).toEqual(['ai-morning-brief'])
+  expect(aiMorningBriefQueryOptions.staleTime).toBe(30_000)
+  expect(aiPortfolioSummaryQueryOptions.queryKey).toEqual(['ai-portfolio-summary'])
+  expect(aiPortfolioSummaryQueryOptions.staleTime).toBe(30_000)
+  expect(statusQuery.staleTime).toBe(30_000)
+
+  renderShell('/radar')
+  await screen.findByRole('button', { name: '数据新鲜度账本' })
+
+  // Open Copilot rail -> check translucent docked rail & mobile top-[52px] positioning
+  await userEvent.keyboard('{Control>}i{/Control}')
+  const rail = await screen.findByTestId('docked-right-rail')
+  expect(rail.className).toContain('top-[52px]')
+  expect(rail.className).toContain('bottom-0')
+  expect(screen.getByTestId('right-rail-mobile-backdrop')).toBeInTheDocument()
+
+  const copilotDialog = await within(rail).findByRole('dialog', { name: 'DeepSeek AI Copilot 抽屉' })
+  expect(copilotDialog.className).toContain('bg-transparent')
+  expect(within(copilotDialog).getByLabelText('当前上下文')).toHaveTextContent('今日决策')
+
+  // Send a prompt -> reply includes clickable $NVDA chip
+  const textarea = await within(copilotDialog).findByLabelText('向 DeepSeek Copilot 发送指令或提问')
+  await userEvent.type(textarea, '分析 NVDA')
+  await userEvent.click(within(copilotDialog).getByRole('button', { name: '发送' }))
+  const nvdaChip = await within(copilotDialog).findByRole('button', { name: '检视标的 NVDA' })
+
+  // Click $NVDA inside Copilot chat -> switches to [标的检视] tab
+  await userEvent.click(nvdaChip)
+  const tablist = within(rail).getByRole('tablist', { name: '右侧面板切换' })
+  expect(within(tablist).getByRole('tab', { name: /标的检视/ })).toHaveAttribute('aria-selected', 'true')
+  const inspectorAside = await within(rail).findByRole('complementary', { name: '标的速览 NVDA' })
+  expect(inspectorAside.className).toContain('bg-transparent')
+
+  // Switch back to [Copilot] tab -> conversation history MUST still be intact!
+  await userEvent.click(within(tablist).getByRole('tab', { name: 'Copilot' }))
+  const restoredCopilot = await within(rail).findByRole('dialog', { name: 'DeepSeek AI Copilot 抽屉' })
+  expect(restoredCopilot).toHaveTextContent('核心观察标的为')
+  expect(restoredCopilot).toHaveTextContent('建议跟踪 200DMA 支撑')
+
+  // Re-click the SAME $NVDA ticker while on Copilot tab -> selectionSeq MUST switch back to [标的检视]!
+  await userEvent.click(within(restoredCopilot).getByRole('button', { name: '检视标的 NVDA' }))
+  await waitFor(() => {
+    expect(within(tablist).getByRole('tab', { name: /标的检视/ })).toHaveAttribute('aria-selected', 'true')
+  })
+
+  // While right rail is docked, global 1-4 hotkeys MUST stay alive (Esc priority 60 < 80)!
+  await userEvent.keyboard('2')
+  await waitFor(() => expect(screen.getByTestId('location')).toHaveTextContent('/portfolio'))
+
+  // Open FreshnessIndicator popover (priority 80) while rail (priority 60) is open -> Esc closes popover FIRST!
+  await userEvent.click(screen.getByRole('button', { name: '数据新鲜度账本' }))
+  expect(await screen.findByRole('dialog', { name: '数据新鲜度账本' })).toBeInTheDocument()
+  await userEvent.keyboard('{Escape}')
+  await waitFor(() => expect(screen.queryByRole('dialog', { name: '数据新鲜度账本' })).toBeNull())
+  expect(screen.getByTestId('docked-right-rail')).toBeInTheDocument()
+
+  // IME composition guard: Escape with isComposing=true MUST NOT close right rail!
+  act(() => {
+    window.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', isComposing: true, bubbles: true }))
+  })
+  expect(screen.getByTestId('docked-right-rail')).toBeInTheDocument()
+
+  // Real Escape collapses rail, then ⌘I reopens Copilot with FULL conversation history preserved!
+  await userEvent.keyboard('{Escape}')
+  await waitFor(() => expect(screen.queryByTestId('docked-right-rail')).toBeNull())
+
+  await userEvent.keyboard('{Control>}i{/Control}')
+  const reopenedRail = await screen.findByTestId('docked-right-rail')
+  const reopenedCopilot = await within(reopenedRail).findByRole('dialog', { name: 'DeepSeek AI Copilot 抽屉' })
+  expect(reopenedCopilot).toHaveTextContent('建议跟踪 200DMA 支撑')
+  // Context page reflects /portfolio ('持仓与自选') and stale NVDA focusSymbol was cleared on close!
+  expect(within(reopenedCopilot).getByLabelText('当前上下文')).toHaveTextContent('持仓与自选')
+  expect(within(reopenedCopilot).queryByTestId('copilot-focus-symbol-chip')).toBeNull()
 })

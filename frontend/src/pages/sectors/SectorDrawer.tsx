@@ -1,16 +1,27 @@
-import { useQuery } from '@tanstack/react-query'
-import { ArrowUpRight } from 'lucide-react'
-import { useMemo, useState } from 'react'
+import { keepPreviousData, useQuery } from '@tanstack/react-query'
+import { ArrowUpRight, ChevronDown, ChevronUp, Search, X } from 'lucide-react'
+import { type FocusEvent, type KeyboardEvent, useEffect, useMemo, useRef, useState } from 'react'
 import { type Period, type SectorDetail, type SectorRow, type SectorStretch, sectorQuery } from '@/api/queries'
+import { useAiWorkspace } from '@/components/AiWorkspaceContext'
 import { CHART_COLORS } from '@/components/charts/chartTheme'
 import { type SyncedGroupPane, SyncedPaneGroup } from '@/components/charts/SyncedPaneGroup'
-import { Inspector, Segmented, SortHeader, StatusBadge, type StatusBadgeTone } from '@/components/Primitives'
+import { Segmented, SortHeader, StatusBadge, type StatusBadgeTone } from '@/components/Primitives'
 import { useQuickFact } from '@/components/QuickFactContext'
 import { percent, ratio } from '@/lib/format'
+import { ESC_PRIORITY, useEscHandler } from '@/lib/hotkeysStore'
 import { cn } from '@/lib/utils'
 import { fmtFixed } from '@/pages/market/marketFormat'
 import { ToggleChip } from '@/pages/market/marketUi'
-import { describeFlowSource, FLOW_REGIME_META, resolveFlowRegime } from './sectorDisplay'
+import {
+  describeAssetClassBadge,
+  describeFlowSource,
+  describeHoldingsHeader,
+  FLOW_REGIME_META,
+  formatSectorIdentity,
+  isQuickFactEligible,
+  resolveAssetClass,
+  resolveFlowRegime,
+} from './sectorDisplay'
 import { strength, TREND_STYLE } from './sectorStyles'
 
 type HoldingRow = SectorDetail['holdings'][number]
@@ -31,6 +42,7 @@ type HoldingSortKey =
   | 'ema20'
   | 'sma50'
 
+const DEFAULT_VISIBLE_HOLDINGS = 20
 const TREND_ORDER: Record<string, number> = { 上升: 3, 震荡: 2, 下降: 1 }
 const MA_RANK: Record<string, number> = { never_broke: 3, reclaimed: 2, below: 1 }
 const STATUS_META: Record<string, { label: string; tone: StatusBadgeTone; rank: number }> = {
@@ -51,8 +63,8 @@ const STRENGTH_HEADERS: readonly { key: HoldingSortKey; label: string; align?: '
 ]
 const PULLBACK_HEADERS: readonly { key: HoldingSortKey; label: string; align?: 'left' | 'right' }[] = [
   { key: 'resilience_status', label: '抗跌状态', align: 'left' },
-  { key: 'd_atr', label: '距高点(ATR)' },
-  { key: 's50', label: '50日线位置' },
+  { key: 'd_atr', label: '距顶ATR' },
+  { key: 's50', label: '50日线' },
   { key: 'rr', label: '反弹比' },
   { key: 'ema20', label: 'EMA20', align: 'left' },
   { key: 'sma50', label: 'SMA50', align: 'left' },
@@ -103,12 +115,24 @@ function numericVal(h: HoldingRow, k: HoldingSortKey): number | null {
   return null
 }
 
+function resolvePeriodMaLabels(period: Period, rawLabels?: readonly string[] | null): readonly [string, string] {
+  if (period === 'week') {
+    const s = rawLabels?.[0]?.includes('周线') ? rawLabels[0] : '10 周线'
+    const l = rawLabels?.[1]?.includes('周线') ? rawLabels[1] : '40 周线'
+    return [s, l]
+  }
+  const s = rawLabels?.[0]?.includes('日线') ? rawLabels[0] : '50 日线'
+  const l = rawLabels?.[1]?.includes('日线') ? rawLabels[1] : '200 日线'
+  return [s, l]
+}
+
 /**
  * Aligns SectorDrawer Candle & `Sector ÷ SPY` Ratio series onto the exact same trailing
  * calendar bounds so both panes in `SyncedPaneGroup` share identical X-axes & crosshair sync.
  */
 function buildAlignedDrawerPanes(d: SectorDetail, symbol: string, period: Period): SyncedGroupPane[] {
-  const tail = period === 'week' ? 160 : 260
+  const effectivePeriod: Period = d.period === 'week' || period === 'week' ? period : 'day'
+  const tail = effectivePeriod === 'week' ? 160 : 260
   const candles = d.candles.slice(-tail)
   const startDate = candles[0]?.time ?? null
   const endDate = candles[candles.length - 1]?.time ?? null
@@ -125,23 +149,25 @@ function buildAlignedDrawerPanes(d: SectorDetail, symbol: string, period: Period
         })
       : d.ratio.slice(-tail)
 
+  const [maShortLabel, maLongLabel] = resolvePeriodMaLabels(effectivePeriod, d.ma_labels)
+
   return [
     {
       id: 'sector-candles',
-      title: `${d.symbol} ${period === 'week' ? '周线' : '日线'}走势`,
-      height: 228,
+      title: `${d.symbol} ${effectivePeriod === 'week' ? '周线' : '日线'}走势`,
+      height: 224,
       testId: 'sector-chart',
       emptyMessage: '暂无 K 线历史序列',
       series: [
         { id: 'candles', label: d.symbol, kind: 'candlestick', data: [], candles, formatValue: (v) => v.toFixed(2) },
-        { id: 'ma-short', label: d.ma_labels[0] ?? 'MA 短', kind: 'line', color: CHART_COLORS.warn, lineWidth: 1, data: clipLine(d.ma_short), formatValue: (v) => v.toFixed(2) },
-        { id: 'ma-long', label: d.ma_labels[1] ?? 'MA 长', kind: 'line', color: CHART_COLORS.info, lineWidth: 1, data: clipLine(d.ma_long), formatValue: (v) => v.toFixed(2) },
+        { id: 'ma-short', label: maShortLabel, kind: 'line', color: CHART_COLORS.warn, lineWidth: 1, data: clipLine(d.ma_short), formatValue: (v) => v.toFixed(2) },
+        { id: 'ma-long', label: maLongLabel, kind: 'line', color: CHART_COLORS.info, lineWidth: 1, data: clipLine(d.ma_long), formatValue: (v) => v.toFixed(2) },
       ],
     },
     {
       id: 'sector-ratio',
       title: `相对 SPY 比值 (${symbol} ÷ SPY)`,
-      height: 112,
+      height: 108,
       testId: 'line-chart',
       emptyMessage: '暂无相对强弱比值序列',
       series: [
@@ -162,74 +188,265 @@ function buildAlignedDrawerPanes(d: SectorDetail, symbol: string, period: Period
   ]
 }
 
+function DrawerSkeleton() {
+  return (
+    <div data-testid="sector-drawer-skeleton" aria-busy="true" className="flex animate-pulse flex-col gap-4">
+      <div className="h-[224px] rounded-md border border-border bg-white/[0.03]" />
+      <div className="h-[108px] rounded-md border border-border bg-white/[0.03]" />
+      <div className="h-9 rounded-md border border-border bg-white/[0.03]" />
+      <div className="flex flex-col gap-2">
+        {Array.from({ length: 6 }, (_, i) => (
+          <div key={i} className="h-9 rounded border border-border/60 bg-white/[0.025]" />
+        ))}
+      </div>
+    </div>
+  )
+}
+
+export type SectorDrawerRowMeta = Pick<
+  SectorRow,
+  | 'label'
+  | 'asset_class'
+  | 'weighting_mode'
+  | 'coverage_status'
+  | 'data_incomplete'
+  | 'bar_coverage_pct'
+  | 'large_net'
+  | 'large_net_5d'
+  | 'flow_regime'
+  | 'flow_coverage'
+  | 'flow_coverage_pct'
+>
+
 export function SectorDrawer({
   symbol,
   period,
   onPeriodChange,
   stretch,
   rowMeta,
-  variant = 'docked',
   onClose,
+  onFocusWithinChange,
 }: {
   symbol: string
   period: Period
   onPeriodChange: (next: Period) => void
   stretch?: SectorStretch | null
-  rowMeta?: Pick<
-    SectorRow,
-    'weighting_mode' | 'large_net' | 'large_net_5d' | 'flow_regime' | 'flow_coverage' | 'flow_coverage_pct'
-  > | null
-  variant?: 'docked' | 'overlay'
+  rowMeta?: SectorDrawerRowMeta | null
   onClose: () => void
+  onFocusWithinChange?: (within: boolean) => void
 }) {
-  const query = useQuery(sectorQuery(symbol, period))
-  const { openQuickFact } = useQuickFact()
+  const query = useQuery({
+    ...sectorQuery(symbol, period),
+    placeholderData: keepPreviousData,
+  })
+  const { symbol: quickFactSymbol, openQuickFact } = useQuickFact()
+  const { drawerOpen: aiRailOpen } = useAiWorkspace()
+  const rightRailOpen = aiRailOpen || quickFactSymbol != null
+  const asideRef = useRef<HTMLElement | null>(null)
 
-  const panes = useMemo<SyncedGroupPane[]>(
-    () => (query.data ? buildAlignedDrawerPanes(query.data, symbol, period) : []),
-    [period, query.data, symbol],
+  useEscHandler(ESC_PRIORITY.INSPECTOR, true, onClose)
+
+  useEffect(() => {
+    return () => {
+      onFocusWithinChange?.(false)
+    }
+  }, [onFocusWithinChange])
+
+  const normalizedSymbol = symbol.trim().toUpperCase()
+  const isStaleSymbol = Boolean(query.data && query.data.symbol.toUpperCase() !== normalizedSymbol)
+  const freshData = !isStaleSymbol ? query.data : undefined
+  const isPeriodSwitching = Boolean(freshData && query.isFetching && freshData.period !== period)
+  const showLoadingBar = query.isFetching || isStaleSymbol
+
+  const targetAssetClass = resolveAssetClass({
+    symbol: normalizedSymbol,
+    asset_class: freshData?.asset_class ?? rowMeta?.asset_class,
+    weighting_mode: freshData?.weighting_mode ?? rowMeta?.weighting_mode,
+  })
+  const identity = formatSectorIdentity(normalizedSymbol, freshData?.label ?? rowMeta?.label)
+  const classBadge = describeAssetClassBadge(targetAssetClass)
+  const canQuickFact = isQuickFactEligible(normalizedSymbol, targetAssetClass)
+  const sourceHeader = useMemo(
+    () => (freshData ? describeHoldingsHeader(freshData) : null),
+    [freshData],
   )
 
+  const panes = useMemo<SyncedGroupPane[]>(
+    () => (query.data ? buildAlignedDrawerPanes(query.data, query.data.symbol, isStaleSymbol ? query.data.period : period) : []),
+    [isStaleSymbol, period, query.data],
+  )
+
+  const handleFocusCapture = () => {
+    onFocusWithinChange?.(true)
+  }
+
+  const handleBlurCapture = (e: FocusEvent<HTMLElement>) => {
+    const nextTarget = e.relatedTarget as Node | null
+    if (!asideRef.current?.contains(nextTarget)) {
+      onFocusWithinChange?.(false)
+    }
+  }
+
   return (
-    <Inspector
-      ariaLabel={`${symbol} 详情`}
-      title={symbol}
-      subtitle={query.data?.label}
-      variant={variant}
-      onClose={onClose}
-      actions={
-        <div className="flex items-center gap-2">
-          <button
-            type="button"
-            onClick={() => openQuickFact(symbol)}
-            title={`打开 ${symbol} 标的速览`}
-            className="inline-flex h-7 items-center gap-1 rounded border border-border-strong bg-canvas px-2 text-xs text-info hover:bg-hover"
-          >
-            <span>速览</span>
-            <ArrowUpRight className="h-3.5 w-3.5" aria-hidden="true" />
-          </button>
-          <Segmented
-            ariaLabel="K线周期"
-            value={period}
-            options={[{ value: 'day', label: '日线' }, { value: 'week', label: '周线' }]}
-            onChange={onPeriodChange}
-            size="xs"
-          />
+    <>
+      <div
+        aria-hidden="true"
+        data-testid="sector-drawer-backdrop"
+        onClick={onClose}
+        className="fixed inset-x-0 top-[52px] bottom-0 z-29 bg-black/45 backdrop-blur-[2px] xl:hidden"
+      />
+      <aside
+        ref={asideRef}
+        aria-label={`${normalizedSymbol} 详情`}
+        data-testid="sector-drawer"
+        data-drawer-symbol={normalizedSymbol}
+        data-stale-transition={isStaleSymbol ? 'true' : 'false'}
+        onFocusCapture={handleFocusCapture}
+        onBlurCapture={handleBlurCapture}
+        className={cn(
+          'fixed top-[52px] bottom-0 z-30 flex flex-col border-l border-white/12 bg-[#0B1019]/94 text-primary shadow-2xl backdrop-blur-xl transition-[right] duration-200',
+          rightRailOpen
+            ? 'right-0 w-full max-w-[calc(100vw-16px)] sm:w-[640px] lg:right-[440px] lg:max-w-[calc(100vw-456px)] xl:right-[500px] xl:w-[680px] xl:max-w-[calc(100vw-516px)]'
+            : 'right-0 w-full max-w-[calc(100vw-16px)] sm:w-[640px] xl:w-[700px]',
+        )}
+      >
+        <div
+          aria-hidden={!showLoadingBar}
+          className="relative h-0.5 w-full shrink-0 overflow-hidden bg-transparent"
+        >
+          {showLoadingBar && (
+            <div
+              data-testid="sector-drawer-loading-bar"
+              className="h-full w-full animate-pulse bg-gradient-to-r from-sky-400/20 via-sky-400 to-cyan-300/20"
+            />
+          )}
         </div>
-      }
-      className={variant === 'docked' ? 'max-h-[calc(100vh-116px)]' : undefined}
-    >
-      {query.isPending && <p className="py-4 text-table text-secondary">正在读取…</p>}
-      {query.isError && <p className="py-4 text-table text-neg">{query.error.message}</p>}
-      {query.data && (
-        <div className="flex flex-col gap-4">
-          <div data-testid="sector-synced-charts">
-            <SyncedPaneGroup panes={panes} layout="stacked" showZones={false} />
+
+        <header className="flex shrink-0 flex-col gap-1.5 border-b border-white/10 bg-[#0B1019]/90 px-4 py-3">
+          <div className="flex items-center justify-between gap-2">
+            <div className="flex min-w-0 flex-wrap items-center gap-2">
+              <h2 className="truncate text-heading font-semibold text-primary">
+                <span>{identity.name}</span>
+                {identity.name !== identity.code && (
+                  <>
+                    <span className="mx-1.5 text-muted">·</span>
+                    <span className="font-mono text-secondary">{identity.code}</span>
+                  </>
+                )}
+              </h2>
+              {identity.extraSubtitle && (
+                <span className="truncate text-xs text-muted">{identity.extraSubtitle}</span>
+              )}
+              <StatusBadge tone={classBadge.tone} title={classBadge.title}>
+                {classBadge.label}
+              </StatusBadge>
+            </div>
+            <div className="flex shrink-0 items-center gap-1.5 text-xs">
+              {canQuickFact && (
+                <button
+                  type="button"
+                  onClick={() => openQuickFact(normalizedSymbol)}
+                  title={`打开 ${normalizedSymbol} 标的速览`}
+                  className="inline-flex h-7 items-center gap-1 rounded border border-border-strong bg-canvas px-2 text-xs text-info transition-colors hover:bg-hover"
+                >
+                  <span>速览</span>
+                  <ArrowUpRight className="h-3.5 w-3.5" aria-hidden="true" />
+                </button>
+              )}
+              <Segmented
+                ariaLabel="K线周期"
+                value={period}
+                options={[{ value: 'day', label: '日线' }, { value: 'week', label: '周线' }]}
+                onChange={onPeriodChange}
+                size="xs"
+              />
+              <button
+                type="button"
+                onClick={onClose}
+                aria-label="关闭"
+                className="ml-0.5 inline-flex h-7 w-7 items-center justify-center rounded text-secondary transition-colors hover:bg-hover hover:text-primary"
+              >
+                <X className="h-4 w-4" aria-hidden="true" />
+              </button>
+            </div>
           </div>
-          <Holdings key={query.data.symbol} data={query.data} stretch={stretch} rowMeta={rowMeta} />
+
+          <div
+            data-testid="sector-source-strip"
+            className="flex flex-wrap items-center gap-x-2 gap-y-1 text-xs text-secondary tabular-nums"
+          >
+            {sourceHeader ? (
+              <>
+                <span>{sourceHeader.primaryText}</span>
+                {sourceHeader.incompleteBadge && (
+                  <StatusBadge
+                    tone="warn"
+                    title="部分成分缺少近期 K 线，合成指标与宽度覆盖不足"
+                  >
+                    {sourceHeader.incompleteBadge}
+                  </StatusBadge>
+                )}
+                {sourceHeader.mcapFallbackBadge && (
+                  <StatusBadge
+                    tone="neutral"
+                    title="部分成分缺少历史市值，已局部回退等权处理"
+                  >
+                    {sourceHeader.mcapFallbackBadge}
+                  </StatusBadge>
+                )}
+              </>
+            ) : (
+              <span className="text-muted">
+                {rowMeta?.data_incomplete
+                  ? `正在读取 ${identity.dual} · 数据覆盖 ${rowMeta.bar_coverage_pct != null ? `${Math.round(rowMeta.bar_coverage_pct)}%` : '—'}`
+                  : `正在读取 ${identity.dual} 持仓与行情…`}
+              </span>
+            )}
+          </div>
+        </header>
+
+        <div tabIndex={-1} className="relative min-h-0 flex-1 overflow-y-auto p-4 outline-none">
+          {!query.data && query.isPending ? (
+            <DrawerSkeleton />
+          ) : query.isError && !freshData ? (
+            <p className="py-4 text-table text-neg">{query.error.message}</p>
+          ) : isStaleSymbol ? (
+            <div className="relative">
+              <div
+                data-testid="sector-drawer-stale-overlay"
+                aria-busy="true"
+                role="status"
+                className="sticky top-2 z-20 mb-3 flex items-center justify-center gap-2 rounded-md border border-sky-400/35 bg-[#0B1019]/92 px-3 py-2 text-xs font-medium text-sky-200 shadow-lg backdrop-blur-md"
+              >
+                <span className="h-2 w-2 animate-ping rounded-full bg-sky-400" aria-hidden="true" />
+                <span>正在切换至 {identity.dual}…</span>
+              </div>
+              <div aria-hidden="true" className="pointer-events-none select-none opacity-25 transition-opacity">
+                <DrawerSkeleton />
+              </div>
+            </div>
+          ) : freshData ? (
+            <div className="flex flex-col gap-4">
+              <div data-testid="sector-synced-charts" className="relative">
+                {isPeriodSwitching && (
+                  <div
+                    role="status"
+                    aria-live="polite"
+                    className="absolute inset-0 z-10 flex items-center justify-center rounded-md bg-[#0B1019]/65 backdrop-blur-[2px]"
+                  >
+                    <span className="rounded-full border border-sky-400/35 bg-[#0B1019]/90 px-3 py-1 text-xs font-medium text-sky-200">
+                      正在切换至{period === 'week' ? '周线' : '日线'}…
+                    </span>
+                  </div>
+                )}
+                <SyncedPaneGroup panes={panes} layout="stacked" showZones={false} />
+              </div>
+              <Holdings key={freshData.symbol} data={freshData} stretch={stretch} rowMeta={rowMeta} />
+            </div>
+          ) : null}
         </div>
-      )}
-    </Inspector>
+      </aside>
+    </>
   )
 }
 
@@ -240,18 +457,21 @@ function Holdings({
 }: {
   data: SectorDetail
   stretch?: SectorStretch | null
-  rowMeta?: Pick<
-    SectorRow,
-    'weighting_mode' | 'large_net' | 'large_net_5d' | 'flow_regime' | 'flow_coverage' | 'flow_coverage_pct'
-  > | null
+  rowMeta?: SectorDrawerRowMeta | null
 }) {
   const { openQuickFact } = useQuickFact()
   const [view, setView] = useState<HoldingView>('strength')
   const [hideSpec, setHideSpec] = useState(false)
+  const [searchTerm, setSearchTerm] = useState('')
+  const [expanded, setExpanded] = useState(false)
   const [sort, setSort] = useState<{ key: HoldingSortKey; dir: 'asc' | 'desc' }>({ key: 'default', dir: 'desc' })
 
   const pw = data.pullback_window
+  const pullbackActive = Boolean(pw?.active)
+  const effectiveView: HoldingView = pullbackActive ? view : 'strength'
   const specCount = data.holdings.filter((h) => h.tier === 'speculative').length
+  const effectiveHideSpec = specCount > 0 ? hideSpec : false
+
   const ext200Pct = useMemo(() => {
     if (stretch?.ext200_pct != null && Number.isFinite(stretch.ext200_pct)) return stretch.ext200_pct
     const lastClose = data.candles[data.candles.length - 1]?.close
@@ -272,6 +492,7 @@ function Holdings({
   const flowRegimeMeta = rowMeta ? FLOW_REGIME_META[resolveFlowRegime(rowMeta)] : null
   const flowSourceBadge = rowMeta
     ? describeFlowSource({
+        asset_class: data.asset_class,
         weighting_mode: rowMeta.weighting_mode,
         large_net: rowMeta.large_net,
         large_net_5d: rowMeta.large_net_5d,
@@ -283,10 +504,19 @@ function Holdings({
   const toggleSort = (key: HoldingSortKey) =>
     setSort((p) => (p.key === key ? { key, dir: p.dir === 'desc' ? 'asc' : 'desc' } : { key, dir: key === 'symbol' ? 'asc' : 'desc' }))
 
+  const normalizedQuery = searchTerm.trim().toLowerCase()
+
   const sortedRows = useMemo(() => {
-    const list = hideSpec ? data.holdings.filter((h) => h.tier !== 'speculative') : [...data.holdings]
+    let list = effectiveHideSpec ? data.holdings.filter((h) => h.tier !== 'speculative') : [...data.holdings]
+    if (normalizedQuery) {
+      list = list.filter(
+        (h) =>
+          h.symbol.toLowerCase().includes(normalizedQuery) ||
+          (h.name?.toLowerCase().includes(normalizedQuery) ?? false),
+      )
+    }
     if (sort.key === 'default') {
-      return view === 'pullback'
+      return effectiveView === 'pullback'
         ? list.sort((a, b) => {
             const ta = resilienceTuple(a, pw?.phase)
             const tb = resilienceTuple(b, pw?.phase)
@@ -304,15 +534,26 @@ function Holdings({
       if (bv == null) return -1
       return av !== bv ? sign * (av - bv) : a.symbol.localeCompare(b.symbol)
     })
-  }, [data.holdings, hideSpec, pw?.phase, sort.dir, sort.key, view])
+  }, [data.holdings, effectiveHideSpec, effectiveView, normalizedQuery, pw?.phase, sort.dir, sort.key])
+
+  const shouldSlice = !normalizedQuery && !expanded && sortedRows.length > DEFAULT_VISIBLE_HOLDINGS
+  const visibleRows = shouldSlice ? sortedRows.slice(0, DEFAULT_VISIBLE_HOLDINGS) : sortedRows
+  const totalCount = data.holdings_total_count > 0 ? data.holdings_total_count : data.holdings.length
 
   const modeTitle =
     data.holdings_mode === 'custom_basket'
-      ? `自定义篮子成分（${data.holdings.length} 只${data.weighting_mode === 'capped_cw' ? ' · Capped-CW' : ' · 等权回退'}）`
+      ? `自建篮子成分（${totalCount} 只${data.weighting_mode === 'capped_cw' ? ' · Capped-CW' : ' · 等权回退'}）`
       : data.holdings_mode === 'curated_proxy'
-        ? `标普 500 代理成分（${data.holdings.length} 只）`
-        : `前 ${data.holdings.length} 大持仓`
-  const headers = view === 'strength' ? STRENGTH_HEADERS : PULLBACK_HEADERS
+        ? `SP500 代理成分（${totalCount} 只）`
+        : `完整持仓明细（${totalCount} 只）`
+  const headers = effectiveView === 'strength' ? STRENGTH_HEADERS : PULLBACK_HEADERS
+
+  const handleRowKeyDown = (e: KeyboardEvent<HTMLTableRowElement>, holdingSymbol: string) => {
+    if (e.key === 'Enter' || e.key === ' ') {
+      e.preventDefault()
+      openQuickFact(holdingSymbol)
+    }
+  }
 
   return (
     <section aria-label="成分股明细" className="flex flex-col gap-2.5">
@@ -344,124 +585,210 @@ function Holdings({
           </StatusBadge>
         )}
         <span>·</span>
-        <span className={pw?.active ? (pw.phase === 'rebound' ? 'font-medium text-info' : 'font-medium text-warn') : undefined}>
-          {pw?.active ? (pw.phase === 'rebound' ? `反弹期 ${percent(pw.spx_drawdown_pct)}/${percent(pw.spx_rebound_pct)}` : `下跌期 ${percent(pw.spx_drawdown_pct)}`) : '无回调窗口'}
+        <span className={pullbackActive ? (pw?.phase === 'rebound' ? 'font-medium text-info' : 'font-medium text-warn') : undefined}>
+          {pullbackActive ? (pw?.phase === 'rebound' ? `反弹期 ${percent(pw.spx_drawdown_pct)}/${percent(pw.spx_rebound_pct)}` : `下跌期 ${percent(pw?.spx_drawdown_pct)}`) : '无回调窗口'}
         </span>
         {data.is_local_hype && <StatusBadge tone="warn">🔥局部情绪</StatusBadge>}
         {data.holdings_mode === 'curated_proxy' && <StatusBadge tone="neutral">代理成分</StatusBadge>}
       </div>
 
       <div className="flex flex-wrap items-center justify-between gap-2 text-xs">
-        <h3 className="font-medium text-secondary">{modeTitle}{data.holdings_as_of ? ` · ${data.holdings_as_of}` : ''}</h3>
+        <h3 className="font-medium text-secondary">
+          {modeTitle}
+          {data.holdings_as_of ? ` · ${data.holdings_as_of}` : ''}
+        </h3>
         {data.holdings.length > 0 && (
           <div className="flex flex-wrap items-center gap-2">
-            <Segmented
-              ariaLabel="成分视图"
-              value={view}
-              options={[{ value: 'strength', label: '默认强弱' }, { value: 'pullback', label: '回调选股' }]}
-              onChange={(n) => { setView(n); setSort({ key: 'default', dir: 'desc' }) }}
-              size="xs"
-            />
-            <ToggleChip active={hideSpec} onClick={() => setHideSpec((v) => !v)} tone="warn">
-              <span>隐藏 🔥 情绪股</span>{specCount > 0 && <span className="tabular-nums">({specCount})</span>}
-            </ToggleChip>
+            <div className="relative flex items-center">
+              <Search className="pointer-events-none absolute left-2 h-3.5 w-3.5 text-muted" aria-hidden="true" />
+              <input
+                type="search"
+                aria-label="筛选成分股"
+                value={searchTerm}
+                onChange={(e) => setSearchTerm(e.target.value)}
+                placeholder="筛选代码/名称..."
+                className="h-7 w-36 rounded border border-border bg-canvas pr-6 pl-7 text-xs text-primary placeholder:text-muted focus:border-sky-400/60 focus:outline-none sm:w-44"
+              />
+              {searchTerm && (
+                <button
+                  type="button"
+                  aria-label="清空筛选"
+                  onClick={() => setSearchTerm('')}
+                  className="absolute right-1.5 inline-flex h-4 w-4 items-center justify-center rounded text-muted hover:text-primary"
+                >
+                  <X className="h-3 w-3" aria-hidden="true" />
+                </button>
+              )}
+            </div>
+            {pullbackActive && (
+              <Segmented
+                ariaLabel="成分视图"
+                value={effectiveView}
+                options={[{ value: 'strength', label: '默认强弱' }, { value: 'pullback', label: '回调选股' }]}
+                onChange={(n) => {
+                  setView(n)
+                  setSort({ key: 'default', dir: 'desc' })
+                }}
+                size="xs"
+              />
+            )}
+            {specCount > 0 && (
+              <ToggleChip active={effectiveHideSpec} onClick={() => setHideSpec((v) => !v)} tone="warn">
+                <span>隐藏 🔥 情绪股</span>
+                <span className="tabular-nums">({specCount})</span>
+              </ToggleChip>
+            )}
           </div>
         )}
       </div>
 
-      {data.holdings.length > 0 && (data.holdings_note ?? data.purity_note) && <p className="text-xs text-muted">{data.holdings_note ?? data.purity_note}</p>}
-      {data.tier_benchmark_status !== 'ok' && data.tier_benchmark_warning && <p className="text-xs text-warn">{data.tier_benchmark_warning}</p>}
+      {data.holdings.length > 0 && (data.holdings_note ?? data.purity_note) && (
+        <p className="text-xs text-muted">{data.holdings_note ?? data.purity_note}</p>
+      )}
+      {data.tier_benchmark_status !== 'ok' && data.tier_benchmark_warning && (
+        <p className="text-xs text-warn">{data.tier_benchmark_warning}</p>
+      )}
 
       {data.holdings.length === 0 ? (
         <p className="text-xs text-muted">{data.holdings_note ?? '暂无持仓数据（每周更新一次）'}</p>
       ) : sortedRows.length === 0 ? (
-        <p className="text-xs text-muted">当前已隐藏全部情绪股，取消勾选可恢复显示。</p>
+        <p className="text-xs text-muted">
+          {normalizedQuery
+            ? `未找到匹配「${searchTerm.trim()}」的成分股。`
+            : '当前已隐藏全部情绪股，取消勾选可恢复显示。'}
+        </p>
       ) : (
-        <div className="overflow-x-auto rounded-md border border-border">
-          <table className="w-full border-collapse text-table tabular-nums">
-            <thead className="bg-surface text-xs text-secondary">
-              <tr className="border-b border-border">
-                <th className="h-9 px-2.5 text-left font-medium"><SortHeader label="代码" align="left" active={sort.key === 'symbol'} direction={sort.dir} onClick={() => toggleSort('symbol')} /></th>
-                {headers.map((h) => (
-                  <th key={h.key} className={cn('h-9 px-2 font-medium last:px-2.5', h.align === 'left' ? 'text-left' : 'text-right')}>
-                    <SortHeader label={h.label} align={h.align ?? 'right'} active={sort.key === h.key} direction={sort.dir} onClick={() => toggleSort(h.key)} />
+        <div className="flex flex-col gap-2">
+          {normalizedQuery && (
+            <p className="text-xs text-muted tabular-nums">
+              匹配 {sortedRows.length} / {data.holdings.length} 只成分股
+            </p>
+          )}
+          <div className="overflow-x-auto rounded-md border border-border">
+            <table className="w-full border-collapse text-xs tabular-nums">
+              <thead className="bg-surface text-xs text-secondary">
+                <tr className="border-b border-border">
+                  <th className="h-8 px-2.5 text-left font-medium whitespace-nowrap">
+                    <SortHeader label="代码" align="left" active={sort.key === 'symbol'} direction={sort.dir} onClick={() => toggleSort('symbol')} />
                   </th>
-                ))}
-              </tr>
-            </thead>
-            <tbody>
-              {sortedRows.map((h) => {
-                const flags = h.flags ?? []
-                const lowConf = h.confidence === 'low' && flags.includes('data_lag_or_unknown')
-                const stInfo = STATUS_META[h.resilience_status] ?? STATUS_META.inactive!
-                const ema = fmtMa(h.ema20_state, h.reclaim_ema20_date)
-                const sma = fmtMa(h.sma50_state, h.reclaim_sma50_date)
-                const tier =
-                  h.tier === 'leader'
-                    ? { l: '龙头', t: 'pos' as const }
-                    : h.tier === 'core_mid'
-                      ? { l: '中坚', t: 'neutral' as const }
-                      : h.tier === 'speculative'
-                        ? { l: '🔥情绪', t: 'warn' as const }
-                        : null
-                return (
-                  <tr key={h.symbol} className="group h-10 border-b border-border last:border-b-0 hover:bg-hover/60">
-                    <td className="px-2.5 py-2 whitespace-nowrap">
-                      <div className="flex items-center gap-1.5">
-                        {h.us_listed ? (
-                          <button type="button" onClick={() => openQuickFact(h.symbol)} title={`打开 ${h.symbol} 标的速览`} className="text-left hover:underline">
-                            <span className="font-mono font-medium text-primary hover:text-info">{h.symbol}</span>
-                          </button>
-                        ) : <span className="font-mono font-medium text-primary">{h.symbol}</span>}
-                        {tier && <StatusBadge tone={tier.t}>{tier.l}</StatusBadge>}
-                        {h.is_theme_anchor ? (
-                          <StatusBadge tone="info" title="赛道流动性中军">中军</StatusBadge>
-                        ) : h.event_gap_flag || flags.includes('event_gap') ? (
-                          <span aria-label="事件跳空标记" title="回调窗口内存在财报日或单日跳空 ≥15%" className="text-xs text-warn">⚠</span>
-                        ) : lowConf ? (
-                          <StatusBadge tone="stale" title="缺 SEC 点时财报，已按市场指标兜底">
-                            <span aria-label="低置信度标记">低置信</span>
-                          </StatusBadge>
-                        ) : null}
-                        {h.us_listed && (
-                          <button
-                            type="button"
-                            onClick={() => openQuickFact(h.symbol)}
-                            className="ml-auto text-xs text-info opacity-0 transition-opacity hover:underline group-hover:opacity-100 group-focus-within:opacity-100"
+                  {headers.map((h) => (
+                    <th key={h.key} className={cn('h-8 px-1.5 font-medium whitespace-nowrap last:pr-2.5', h.align === 'left' ? 'text-left' : 'text-right')}>
+                      <SortHeader label={h.label} align={h.align ?? 'right'} active={sort.key === h.key} direction={sort.dir} onClick={() => toggleSort(h.key)} />
+                    </th>
+                  ))}
+                </tr>
+              </thead>
+              <tbody>
+                {visibleRows.map((h) => {
+                  const flags = h.flags ?? []
+                  const lowConf = h.confidence === 'low' && flags.includes('data_lag_or_unknown')
+                  const missingBars = flags.includes('missing_bars')
+                  const mcapFallback = flags.includes('mcap_fallback_ew')
+                  const stInfo = STATUS_META[h.resilience_status] ?? STATUS_META.inactive!
+                  const ema = fmtMa(h.ema20_state, h.reclaim_ema20_date)
+                  const sma = fmtMa(h.sma50_state, h.reclaim_sma50_date)
+                  const tier =
+                    h.tier === 'leader'
+                      ? { l: '龙头', t: 'pos' as const }
+                      : h.tier === 'core_mid'
+                        ? { l: '中坚', t: 'neutral' as const }
+                        : h.tier === 'speculative'
+                          ? { l: '🔥情绪', t: 'warn' as const }
+                          : null
+                  return (
+                    <tr
+                      key={h.symbol}
+                      data-holding-symbol={h.symbol}
+                      tabIndex={h.us_listed ? 0 : undefined}
+                      title={h.us_listed ? `点击打开 ${h.symbol}${h.name ? ` (${h.name})` : ''} 标的速览` : `${h.symbol} 非美股标的`}
+                      onClick={h.us_listed ? () => openQuickFact(h.symbol) : undefined}
+                      onKeyDown={h.us_listed ? (e) => handleRowKeyDown(e, h.symbol) : undefined}
+                      className={cn(
+                        'group h-9 border-b border-border last:border-b-0 transition-colors',
+                        h.us_listed
+                          ? 'cursor-pointer hover:bg-hover/65 focus-visible:bg-hover/65 focus-visible:outline-none'
+                          : 'cursor-default',
+                      )}
+                    >
+                      <td className="px-2.5 py-1.5 whitespace-nowrap">
+                        <div className="flex items-center gap-1.5">
+                          <span
+                            className={cn(
+                              'font-mono font-medium text-primary',
+                              h.us_listed && 'group-hover:text-info',
+                            )}
                           >
-                            速览 →
-                          </button>
-                        )}
-                      </div>
-                    </td>
-                    {view === 'strength' ? (
-                      <>
-                        <td className="px-2 py-2 text-right font-mono">{h.weight.toFixed(1)}%</td>
-                        {h.us_listed ? (
-                          <>
-                            <td className="px-2 py-2 text-right font-mono" style={strength(h.rel_1w)}>{percent(h.rel_1w)}</td>
-                            <td className="px-2 py-2 text-right font-mono" style={strength(h.rel_1m)}>{percent(h.rel_1m)}</td>
-                            <td className="px-2 py-2 text-right font-mono" style={strength(h.rel_vs_sector_1m)}>{percent(h.rel_vs_sector_1m)}</td>
-                            <td className={cn('px-2 py-2 whitespace-nowrap', h.trend && TREND_STYLE[h.trend])}>{h.trend ?? '—'}</td>
-                            <td className="px-2.5 py-2 text-right font-mono">{ratio(h.rvol_1d)}</td>
-                          </>
-                        ) : <td colSpan={5} className="px-2 py-2 text-xs text-muted">非美股，不计算</td>}
-                      </>
-                    ) : h.us_listed ? (
-                      <>
-                        <td className="px-2 py-2 whitespace-nowrap"><StatusBadge tone={stInfo.tone}>{stInfo.label}</StatusBadge></td>
-                        <td className={cn('px-2 py-2 text-right font-mono', h.d_atr != null && h.d_atr >= 0 && 'text-pos')}>{fmtFixed(h.d_atr, 2, true)}</td>
-                        <td className={cn('px-2 py-2 text-right font-mono', h.s50 != null && h.s50 >= 0 ? 'text-pos' : 'text-muted')}>{fmtFixed(h.s50, 2, true)}</td>
-                        <td className={cn('px-2 py-2 text-right font-mono', h.rr != null && h.rr >= 1.5 && 'font-medium text-pos')}>{h.rr != null ? `${h.rr.toFixed(2)}×` : '—'}</td>
-                        <td className={cn('px-2 py-2 text-xs whitespace-nowrap', ema.cls)}>{ema.text}</td>
-                        <td className={cn('px-2.5 py-2 text-xs whitespace-nowrap', sma.cls)}>{sma.text}</td>
-                      </>
-                    ) : <td colSpan={6} className="px-2 py-2 text-xs text-muted">非美股，不计算</td>}
-                  </tr>
-                )
-              })}
-            </tbody>
-          </table>
+                            {h.symbol}
+                          </span>
+                          {tier && <StatusBadge tone={tier.t}>{tier.l}</StatusBadge>}
+                          {h.is_theme_anchor ? (
+                            <StatusBadge tone="info" title="赛道流动性中军">中军</StatusBadge>
+                          ) : h.event_gap_flag || flags.includes('event_gap') ? (
+                            <span aria-label="事件跳空标记" title="回调窗口内存在财报日或单日跳空 ≥15%" className="text-xs text-warn">⚠</span>
+                          ) : missingBars ? (
+                            <StatusBadge tone="warn" title="缺少有效历史 K 线数据，不纳入动量/宽度统计">
+                              缺K线
+                            </StatusBadge>
+                          ) : mcapFallback ? (
+                            <StatusBadge tone="neutral" title="缺少有效历史市值，该成分权重已按等权兜底">
+                              等权兜底
+                            </StatusBadge>
+                          ) : lowConf ? (
+                            <StatusBadge tone="stale" title="缺 SEC 点时财报，已按市场指标兜底">
+                              <span aria-label="低置信度标记">低置信</span>
+                            </StatusBadge>
+                          ) : null}
+                        </div>
+                      </td>
+                      {effectiveView === 'strength' ? (
+                        <>
+                          <td className="px-1.5 py-1.5 text-right font-mono">{h.weight.toFixed(1)}%</td>
+                          {h.us_listed ? (
+                            <>
+                              <td className="px-1.5 py-1.5 text-right font-mono" style={strength(h.rel_1w)}>{percent(h.rel_1w)}</td>
+                              <td className="px-1.5 py-1.5 text-right font-mono" style={strength(h.rel_1m)}>{percent(h.rel_1m)}</td>
+                              <td className="px-1.5 py-1.5 text-right font-mono" style={strength(h.rel_vs_sector_1m)}>{percent(h.rel_vs_sector_1m)}</td>
+                              <td className={cn('px-1.5 py-1.5 whitespace-nowrap', h.trend && TREND_STYLE[h.trend])}>{h.trend ?? '—'}</td>
+                              <td className="px-1.5 py-1.5 pr-2.5 text-right font-mono">{ratio(h.rvol_1d)}</td>
+                            </>
+                          ) : <td colSpan={5} className="px-1.5 py-1.5 text-xs text-muted">非美股，不计算</td>}
+                        </>
+                      ) : h.us_listed ? (
+                        <>
+                          <td className="px-1.5 py-1.5 whitespace-nowrap"><StatusBadge tone={stInfo.tone}>{stInfo.label}</StatusBadge></td>
+                          <td className={cn('px-1.5 py-1.5 text-right font-mono', h.d_atr != null && h.d_atr >= 0 && 'text-pos')}>{fmtFixed(h.d_atr, 2, true)}</td>
+                          <td className={cn('px-1.5 py-1.5 text-right font-mono', h.s50 != null && h.s50 >= 0 ? 'text-pos' : 'text-muted')}>{fmtFixed(h.s50, 2, true)}</td>
+                          <td className={cn('px-1.5 py-1.5 text-right font-mono', h.rr != null && h.rr >= 1.5 && 'font-medium text-pos')}>{h.rr != null ? `${h.rr.toFixed(2)}×` : '—'}</td>
+                          <td className={cn('px-1.5 py-1.5 text-xs whitespace-nowrap', ema.cls)}>{ema.text}</td>
+                          <td className={cn('px-1.5 py-1.5 pr-2.5 text-xs whitespace-nowrap', sma.cls)}>{sma.text}</td>
+                        </>
+                      ) : <td colSpan={6} className="px-1.5 py-1.5 text-xs text-muted">非美股，不计算</td>}
+                    </tr>
+                  )
+                })}
+              </tbody>
+            </table>
+          </div>
+
+          {!normalizedQuery && sortedRows.length > DEFAULT_VISIBLE_HOLDINGS && (
+            <button
+              type="button"
+              onClick={() => setExpanded((v) => !v)}
+              className="inline-flex w-full items-center justify-center gap-1.5 rounded-md border border-border bg-canvas/75 px-3 py-1.5 text-xs font-medium text-secondary transition-colors hover:border-border-strong hover:bg-hover hover:text-primary"
+            >
+              {expanded ? (
+                <>
+                  <ChevronUp className="h-3.5 w-3.5" aria-hidden="true" />
+                  <span>收起至前 {DEFAULT_VISIBLE_HOLDINGS} 只</span>
+                </>
+              ) : (
+                <>
+                  <ChevronDown className="h-3.5 w-3.5" aria-hidden="true" />
+                  <span>展开全部 (共 {sortedRows.length} 只)</span>
+                </>
+              )}
+            </button>
+          )}
         </div>
       )}
     </section>

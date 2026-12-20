@@ -293,7 +293,7 @@ test('the market page leads with Obsidian pure-fact header, four-pillar radar, f
 
   const ratesCard = within(radar).getByRole('article', { name: '利率 & 套息雷达卡' })
   expect(ratesCard).toHaveTextContent('4.84%')
-  expect(within(ratesCard).getByRole('link')).toHaveAttribute('href', '/market?tab=macro')
+  expect(within(ratesCard).getByRole('link')).toHaveAttribute('href', '/market?tab=macro#rates')
 
   // Single RegimeHeadlineStrip absorbs Funding status cleanly as 资金面 (no Funding/ample English leaks).
   expect(screen.queryByRole('region', { name: 'Funding 摘要灯' })).toBeNull()
@@ -610,21 +610,19 @@ test('v7.0 MacroChartsTab fetches range=MAX ONCE and slices 3M/6M/1Y/3Y/5Y/MAX l
   const toolbar = await screen.findByRole('region', { name: '宏观图表控制栏' })
   expect(toolbar).toHaveTextContent('多年度宏观与流动性联动图')
   const mainEl = screen.getByRole('main')
-  expect(await screen.findByTestId('macro-spx-regime-chart')).toBeInTheDocument()
-  expect(screen.getByTestId('macro-yield-spread-chart')).toBeInTheDocument()
+  expect(screen.queryByTestId('macro-spx-regime-chart')).toBeNull()
+  expect(await screen.findByTestId('macro-yield-spread-chart')).toBeInTheDocument()
   expect(screen.getByTestId('macro-credit-spreads-chart')).toBeInTheDocument()
   expect(screen.getByTestId('macro-fed-bs-chart')).toBeInTheDocument()
-  expect(mainEl).toHaveTextContent('SPX 价格、200DMA 与宏观压力区')
   expect(mainEl).toHaveTextContent('美债收益率曲线与期限利差')
   expect(mainEl).toHaveTextContent('信用利差（HY_OAS & BAA10Y）')
   expect(mainEl).toHaveTextContent('联储 H.4.1 资产负债表独立分项 ($T)')
   expect(mainEl).not.toHaveTextContent('GET /api/screens/macro-charts')
   expect(mainEl).not.toHaveTextContent(/WALCL\s*[-−]\s*TGA/i)
 
-  // Initial load fetches range=MAX ONCE; default view 5Y shows only the 1 pressure zone inside 5Y!
+  // Initial load fetches range=MAX ONCE; default view 5Y slices locally!
   expect(macroUrls).toHaveLength(1)
   expect(macroUrls[0]).toContain('/api/screens/macro-charts?range=MAX')
-  expect(mainEl).toHaveTextContent('共 1 段')
 
   // Toggle Yield Curve Card from synced 2s10s/3m10s spread mode to 3M-30Y TermCurveSvg customBody mode!
   await userEvent.click(screen.getByRole('button', { name: '曲线形态 3M–30Y' }))
@@ -636,10 +634,8 @@ test('v7.0 MacroChartsTab fetches range=MAX ONCE and slices 3M/6M/1Y/3Y/5Y/MAX l
   // Switch range locally across MAX -> 3M -> 1Y: 0ms JS slicing emits ZERO additional network fetches!
   await userEvent.click(within(toolbar).getByRole('button', { name: 'MAX' }))
   expect(toolbar).toHaveTextContent('区间 MAX')
-  expect(mainEl).toHaveTextContent('共 2 段')
   await userEvent.click(within(toolbar).getByRole('button', { name: '3M' }))
   expect(toolbar).toHaveTextContent('区间 3M')
-  expect(mainEl).toHaveTextContent('共 1 段')
   expect(macroUrls).toHaveLength(1)
   expect(screen.getByRole('main').textContent ?? '').not.toMatch(FORBIDDEN_WORDING_RE)
 })
@@ -746,13 +742,14 @@ test('overview links stay strictly on canonical 3 market subtabs and radar', asy
         h === '/radar' ||
         h === '/market?tab=macro' ||
         h === '/market?tab=macro#plumbing' ||
+        h === '/market?tab=macro#rates' ||
         h === '/market?tab=sectors' ||
         h === '/market?tab=volatility',
     ),
   ).toBe(true)
   expect(hrefs).toContain('/market?tab=sectors')
   expect(hrefs).toContain('/market?tab=volatility')
-  expect(hrefs).toContain('/market?tab=macro')
+  expect(hrefs).toContain('/market?tab=macro#rates')
 })
 
 test('renders published macro event prompts for triggered, not_triggered, and data_incomplete states', async () => {
@@ -1984,4 +1981,264 @@ test('v9 Wave 2: MarketPage renders Macro News Catalyst strip with provenance ta
   renderAt('/market?tab=breadth')
   const tablist = await screen.findByRole('tablist', { name: '市场工作台视角' })
   expect(within(tablist).getByRole('tab', { name: /板块与广度/ })).toHaveAttribute('aria-selected', 'true')
+})
+
+test('v11.0 full historical 4-pillar replay, 2Y span clamp, compass axis click navigation & controlled PCA disclosure', async () => {
+  const user = userEvent.setup()
+  const histMarket: MarketScreenWithPillars = {
+    ...market,
+    four_pillars: {
+      provenance: 'descriptive_telemetry',
+      as_of: '2026-11-05',
+      overall_state: 'normal',
+      regime_label: '今日常态均衡',
+      trend_breadth: {
+        key: 'trend_breadth',
+        title: '趋势 & 广度',
+        state: 'normal',
+        state_label: '正常',
+        summary: '',
+        metrics: [
+          { key: 'SPY_VS_MA200', label: 'SPY 相对 200DMA', value: 6.2, unit: '%', as_of: '2026-11-05', state: 'normal', detail: '站上 +6.20%' },
+          { key: 'ABOVE_MA50', label: 'SP500 > 50MA / 200MA', value: 68.0, unit: '%', as_of: '2026-11-05', state: 'normal', detail: '50MA 68.0% · 200MA 72.0%' },
+        ],
+      },
+      vol_tail: {
+        key: 'vol_tail',
+        title: '波动 & 尾部',
+        state: 'normal',
+        state_label: '正常',
+        summary: '',
+        metrics: [
+          { key: 'VIX', label: 'VIX', value: 14.5, unit: '', as_of: '2026-11-05', state: 'normal' },
+          { key: 'VIX_RATIO', label: 'VIX ÷ VIX3M', value: 0.89, unit: '×', as_of: '2026-11-05', state: 'normal' },
+        ],
+      },
+      credit_funding: {
+        key: 'credit_funding',
+        title: '信用 & 资金',
+        state: 'normal',
+        state_label: '正常',
+        summary: '',
+        metrics: [
+          { key: 'HY_OAS', label: 'HY_OAS', value: 2.95, unit: '%', as_of: '2026-11-05', state: 'normal' },
+          { key: 'SOFR_IORB_5D', label: 'SOFR−IORB (5d)', value: -2.0, unit: 'bp', as_of: '2026-11-05', state: 'normal' },
+        ],
+      },
+      rates_carry: {
+        key: 'rates_carry',
+        title: '利率 & 套息',
+        state: 'normal',
+        state_label: '正常',
+        summary: '',
+        metrics: [
+          { key: 'US10Y', label: 'US10Y', value: 4.15, unit: '%', as_of: '2026-11-05', state: 'normal' },
+          { key: 'USDJPY', label: 'USDJPY', value: 149.2, unit: '', as_of: '2026-11-05', state: 'normal' },
+        ],
+      },
+      pillars: [
+        {
+          key: 'trend_breadth',
+          title: '趋势 & 广度',
+          state: 'normal',
+          state_label: '正常',
+          summary: '',
+          metrics: [
+            { key: 'SPY_VS_MA200', label: 'SPY 相对 200DMA', value: 6.2, unit: '%', as_of: '2026-11-05', state: 'normal', detail: '站上 +6.20%' },
+            { key: 'ABOVE_MA50', label: 'SP500 > 50MA / 200MA', value: 68.0, unit: '%', as_of: '2026-11-05', state: 'normal', detail: '50MA 68.0% · 200MA 72.0%' },
+          ],
+        },
+        {
+          key: 'vol_tail',
+          title: '波动 & 尾部',
+          state: 'normal',
+          state_label: '正常',
+          summary: '',
+          metrics: [
+            { key: 'VIX', label: 'VIX', value: 14.5, unit: '', as_of: '2026-11-05', state: 'normal' },
+            { key: 'VIX_RATIO', label: 'VIX ÷ VIX3M', value: 0.89, unit: '×', as_of: '2026-11-05', state: 'normal' },
+          ],
+        },
+        {
+          key: 'credit_funding',
+          title: '信用 & 资金',
+          state: 'normal',
+          state_label: '正常',
+          summary: '',
+          metrics: [
+            { key: 'HY_OAS', label: 'HY_OAS', value: 2.95, unit: '%', as_of: '2026-11-05', state: 'normal' },
+            { key: 'SOFR_IORB_5D', label: 'SOFR−IORB (5d)', value: -2.0, unit: 'bp', as_of: '2026-11-05', state: 'normal' },
+          ],
+        },
+        {
+          key: 'rates_carry',
+          title: '利率 & 套息',
+          state: 'normal',
+          state_label: '正常',
+          summary: '',
+          metrics: [
+            { key: 'US10Y', label: 'US10Y', value: 4.15, unit: '%', as_of: '2026-11-05', state: 'normal' },
+            { key: 'USDJPY', label: 'USDJPY', value: 149.2, unit: '', as_of: '2026-11-05', state: 'normal' },
+          ],
+        },
+      ],
+    },
+    narrative_timeline: {
+      range: '5Y',
+      cadence: 'daily',
+      as_of: '2026-11-05',
+      points: [
+        {
+          date: '2023-03-15',
+          spx_close: 3891.9,
+          regime: 'high',
+          overall_state: 'high',
+          regime_label: '银行流动性冲击高压',
+          vix: 29.4,
+          vix_ratio: 1.09,
+          hy_oas: 5.45,
+          sofr_iorb_bp: 7.5,
+          breadth_ma50_pct: 22.4,
+          breadth_ma200_pct: 38.1,
+          spy_vs_ma200_pct: -4.12,
+          spx_vs_ma200_pct: -4.1,
+          us10y_pct: 3.49,
+          usdjpy: 133.4,
+          octant_scores: {
+            trend_spx: 72,
+            breadth_ma50: 84,
+            vix_level: 86,
+            vix_term: 90,
+            hy_oas: 88,
+            sofr_iorb: 82,
+            real10y_chg63d: 65,
+            usdjpy_carry: 70,
+          },
+          pillar_states: {
+            trend_breadth: { state: 'high', state_label: '高压回落', tone: 'neg', lead_key: 'SPY_VS_MA200', lead_value: -4.12, lead_unit: '%' },
+            vol_tail: { state: 'high', state_label: '倒挂高压', tone: 'neg', lead_key: 'VIX', lead_value: 29.4, lead_unit: '' },
+            credit_funding: { state: 'high', state_label: '信用收紧', tone: 'neg', lead_key: 'HY_OAS', lead_value: 5.45, lead_unit: '%' },
+            rates_carry: { state: 'alert', state_label: '套息波动', tone: 'warn', lead_key: 'US10Y', lead_value: 3.49, lead_unit: '%' },
+          },
+        },
+        {
+          date: '2025-12-01',
+          spx_close: 5620.0,
+          regime: 'alert',
+          overall_state: 'alert',
+          regime_label: '波段警戒',
+          vix: 20.1,
+          vix_ratio: 0.96,
+          hy_oas: 3.85,
+          sofr_iorb_bp: 1.8,
+          breadth_ma50_pct: 48.0,
+          breadth_ma200_pct: 59.0,
+          spy_vs_ma200_pct: 1.5,
+          us10y_pct: 4.35,
+          usdjpy: 152.0,
+          octant_scores: {
+            trend_spx: 48,
+            breadth_ma50: 52,
+            vix_level: 55,
+            vix_term: 58,
+            hy_oas: 50,
+            sofr_iorb: 46,
+            real10y_chg63d: 51,
+            usdjpy_carry: 49,
+          },
+          pillar_states: {
+            trend_breadth: { state: 'alert', state_label: '警戒偏弱', tone: 'warn', lead_key: 'SPY_VS_MA200', lead_value: 1.5, lead_unit: '%' },
+            vol_tail: { state: 'alert', state_label: '波动警戒', tone: 'warn', lead_key: 'VIX', lead_value: 20.1, lead_unit: '' },
+            credit_funding: { state: 'alert', state_label: '利差走阔', tone: 'warn', lead_key: 'HY_OAS', lead_value: 3.85, lead_unit: '%' },
+            rates_carry: { state: 'normal', state_label: '平稳', tone: 'pos', lead_key: 'US10Y', lead_value: 4.35, lead_unit: '%' },
+          },
+        },
+        {
+          date: '2026-11-05',
+          spx_close: 5980.0,
+          regime: 'normal',
+          overall_state: 'normal',
+          regime_label: '今日常态均衡',
+          vix: 14.5,
+          vix_ratio: 0.89,
+          hy_oas: 2.95,
+          sofr_iorb_bp: -2.0,
+          breadth_ma50_pct: 68.0,
+          breadth_ma200_pct: 72.0,
+          spy_vs_ma200_pct: 6.2,
+          us10y_pct: 4.15,
+          usdjpy: 149.2,
+          octant_scores: {
+            trend_spx: 20,
+            breadth_ma50: 22,
+            vix_level: 25,
+            vix_term: 20,
+            hy_oas: 18,
+            sofr_iorb: 15,
+            real10y_chg63d: 24,
+            usdjpy_carry: 22,
+          },
+          pillar_states: {
+            trend_breadth: { state: 'normal', state_label: '正常', tone: 'pos', lead_key: 'SPY_VS_MA200', lead_value: 6.2, lead_unit: '%' },
+            vol_tail: { state: 'normal', state_label: '正常', tone: 'pos', lead_key: 'VIX', lead_value: 14.5, lead_unit: '' },
+            credit_funding: { state: 'normal', state_label: '正常', tone: 'pos', lead_key: 'HY_OAS', lead_value: 2.95, lead_unit: '%' },
+            rates_carry: { state: 'normal', state_label: '正常', tone: 'pos', lead_key: 'US10Y', lead_value: 4.15, lead_unit: '%' },
+          },
+        },
+      ],
+      milestone_pins: [
+        { date: '2023-03-15', kind: 'hy_oas_stress', tone: 'neg', label_zh: '银行信用承压', detail_zh: 'HY_OAS 突破 5%', spx_close: 3891.9 },
+      ],
+      regime_zones: [],
+    },
+  }
+
+  vi.stubGlobal(
+    'fetch',
+    vi.fn(async (request: Request) => {
+      const url = new URL(request.url)
+      if (url.pathname === '/api/screens/market') return json(histMarket)
+      if (url.pathname === '/api/screens/breadth') return json(breadth)
+      if (url.pathname === '/api/status') return json(statusPayload)
+      return new Response('{}', { status: 404 })
+    }),
+  )
+
+  renderAt('/market')
+  const timelinePlate = await screen.findByRole('region', { name: 'SPX 宏观状态转折回放' })
+  // 2Y span button is present alongside 1Y, 3Y, 5Y
+  expect(within(timelinePlate).getByRole('button', { name: '2Y' })).toBeInTheDocument()
+
+  // Switch to 5Y and click milestone pin 2023-03-15
+  await user.click(within(timelinePlate).getByRole('button', { name: '5Y' }))
+  const pin = timelinePlate.querySelector('[data-milestone-date="2023-03-15"]') as Element
+  expect(pin).not.toBeNull()
+  expect(pin.querySelector('circle[data-role="pin-hit-target"]')).toHaveAttribute('r', '12')
+  await user.click(pin)
+
+  // FourPillarRadar fully updates header regime_label, historical date, all 4 pillar badges & lead KPIs!
+  const radar = screen.getByRole('region', { name: '四柱双平面雷达' })
+  expect(radar).toHaveTextContent('银行流动性冲击高压')
+  expect(within(radar).getByTestId('four-pillar-as-of')).toHaveTextContent('回放 2023-03-15')
+  expect(within(radar).getByTestId('pillar-state-badge-trend_breadth')).toHaveTextContent('高压回落')
+  expect(within(radar).getByTestId('pillar-state-badge-vol_tail')).toHaveTextContent('倒挂高压')
+  expect(within(radar).getByTestId('pillar-state-badge-credit_funding')).toHaveTextContent('信用收紧')
+  expect(within(radar).getByTestId('pillar-state-badge-rates_carry')).toHaveTextContent('套息波动')
+  expect(within(radar).getByRole('article', { name: '趋势 & 广度雷达卡' })).toHaveTextContent('跌破 -4.12%')
+  expect(within(radar).getByRole('article', { name: '波动 & 尾部雷达卡' })).toHaveTextContent('29.40')
+  expect(within(radar).getByRole('article', { name: '信用 & 资金雷达卡' })).toHaveTextContent('5.45%')
+
+  // Switch span from 5Y -> 1Y: scrubbedPoint clamps cleanly to 2025-12-01 (zero out-of-range desync!)
+  await user.click(within(timelinePlate).getByRole('button', { name: '1Y' }))
+  expect(within(radar).getByTestId('four-pillar-as-of')).toHaveTextContent('回放 2025-12-01')
+  expect(radar).toHaveTextContent('波段警戒')
+  expect(within(radar).getByTestId('pillar-state-badge-vol_tail')).toHaveTextContent('波动警戒')
+
+  // Clicking a Compass axis navigates cleanly to its attribution sub-tab!
+  const compass = screen.getByTestId('macro-octant-compass')
+  const vixAxis = compass.querySelector('[data-axis-key="vix_level"]') as Element
+  expect(vixAxis).not.toBeNull()
+  await user.click(vixAxis)
+  const tablist = screen.getByRole('tablist', { name: '市场工作台视角' })
+  expect(within(tablist).getByRole('tab', { name: /跨资产与波动/ })).toHaveAttribute('aria-selected', 'true')
 })

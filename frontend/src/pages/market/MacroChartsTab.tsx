@@ -1,6 +1,6 @@
 import { useQuery } from '@tanstack/react-query'
 import type { IRange, Time } from 'lightweight-charts'
-import { Check, Minus, X } from 'lucide-react'
+import { Check, ChevronDown, ChevronRight, Minus, X } from 'lucide-react'
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { useLocation } from 'react-router'
 import {
@@ -11,7 +11,7 @@ import {
   volatilityQuery,
 } from '@/api/queries'
 import { useReportAiContext } from '@/components/AiWorkspaceContext'
-import type { HorizontalThreshold, ShadedZone } from '@/components/charts/chartPrimitives'
+import type { HorizontalThreshold } from '@/components/charts/chartPrimitives'
 import { CHART_COLORS } from '@/components/charts/chartTheme'
 import {
   type ChartReadyHandle,
@@ -19,7 +19,6 @@ import {
   LightweightChartWrapper,
 } from '@/components/charts/LightweightChartWrapper'
 import {
-  Disclosure,
   MethodologyPopover,
   type ObsidianBadgeTone,
   PageSkeleton,
@@ -39,15 +38,11 @@ import {
   isNum,
   zipPoints,
 } from './marketFormat'
-import { TermCurveSvg, ToggleChip } from './marketUi'
+import { TermCurveSvg } from './marketUi'
 
 const RANGE_OPTIONS: readonly SegmentedOption<MacroChartsRange>[] = (['3M', '6M', '1Y', '3Y', '5Y', 'MAX'] as const).map(
   (v) => ({ value: v, label: v }),
 )
-const SCALE_OPTIONS: readonly SegmentedOption<'normal' | 'log'>[] = [
-  { value: 'normal', label: 'Linear' },
-  { value: 'log', label: 'Log' },
-]
 const YIELD_OPTIONS: readonly SegmentedOption<'spread' | 'shape'>[] = [
   { value: 'spread', label: '2s10s / 3m10s 利差' },
   { value: 'shape', label: '曲线形态 3M–30Y' },
@@ -223,13 +218,21 @@ function FedPivotsAndCarryStrip({ model }: { model: FedPivotsAndCarryModel }) {
   )
 }
 
-export function MacroChartsTab({ marketDataOverride }: { marketDataOverride?: MarketScreen | null } = {}) {
+export function MacroChartsTab({
+  marketDataOverride,
+  anchorRequest = null,
+}: {
+  marketDataOverride?: MarketScreen | null
+  anchorRequest?: { id: 'rates' | 'plumbing'; nonce: number } | null
+} = {}) {
   const location = useLocation()
   const [range, setRange] = useState<MacroChartsRange>('5Y')
-  const [spxScale, setSpxScale] = useState<'normal' | 'log'>('log')
-  const [showPressureZones, setShowPressureZones] = useState(true)
   const [yieldView, setYieldView] = useState<'spread' | 'shape'>('spread')
   const [fedMode, setFedMode] = useState<'levels' | 'delta13w'>('levels')
+  const wantPlumbing = location.hash === '#plumbing' || anchorRequest?.id === 'plumbing'
+  const plumbingTriggerKey = `${location.hash}:${location.key}:${anchorRequest?.id === 'plumbing' ? anchorRequest.nonce : 0}`
+  const [plumbingOverride, setPlumbingOverride] = useState<{ key: string; open: boolean } | null>(null)
+  const plumbingOpen = plumbingOverride?.key === plumbingTriggerKey ? plumbingOverride.open : wantPlumbing
 
   // Report live page/subTab/timeRange into global Copilot context.
   useReportAiContext({ page: 'market', subTab: 'macro', timeRange: range })
@@ -239,13 +242,18 @@ export function MacroChartsTab({ marketDataOverride }: { marketDataOverride?: Ma
   const volQuery = useQuery(volatilityQuery)
   const mktQuery = useQuery({ ...marketQuery, enabled: marketDataOverride === undefined })
   const marketData = marketDataOverride !== undefined ? marketDataOverride : mktQuery.data
-  const wantPlumbing = location.hash === '#plumbing'
+
+  const scrollTargetId =
+    anchorRequest?.id ??
+    (location.hash === '#plumbing' ? 'plumbing' : location.hash === '#rates' ? 'rates' : null)
+  const scrollTriggerKey = `${location.hash}:${location.key}:${anchorRequest?.id ?? ''}:${anchorRequest?.nonce ?? 0}`
 
   useEffect(() => {
-    if (wantPlumbing) document.getElementById('plumbing')?.scrollIntoView?.({ behavior: 'smooth', block: 'start' })
-  }, [wantPlumbing, volQuery.data])
+    if (!scrollTargetId) return
+    document.getElementById(scrollTargetId)?.scrollIntoView?.({ behavior: 'smooth', block: 'start' })
+  }, [scrollTargetId, scrollTriggerKey, volQuery.data, macroQuery.data])
 
-  // Lightweight crosshair & time-range sync across the 4 independent <TelemetryPlate> LWC canvases.
+  // Lightweight crosshair & time-range sync across the 3 independent <TelemetryPlate> LWC canvases.
   const [hoveredTime, setHoveredTime] = useState<string | null>(null)
   const handlesRef = useRef<Map<string, ChartReadyHandle>>(new Map())
   const rangeUnsubsRef = useRef<Map<string, () => void>>(new Map())
@@ -322,63 +330,7 @@ export function MacroChartsTab({ marketDataOverride }: { marketDataOverride?: Ma
   const computed = useMemo(() => {
     if (!data) return null
 
-    // 1. SPX Regime Chart
-    const spxModel = data.spx_regime
-    const fmtSpx = (v: number) => v.toLocaleString('en-US', { maximumFractionDigits: 1 })
-    const spxClosePts = filterPointsByRange(zipPoints(spxModel.dates, spxModel.spx_close), range)
-    const spxSmaPts = filterPointsByRange(zipPoints(spxModel.dates, spxModel.sma200), range)
-    const visibleStart = spxClosePts[0]?.time ?? null
-    const visibleEnd = spxClosePts[spxClosePts.length - 1]?.time ?? null
-    const visibleZonesRaw = spxModel.regime_zones.filter((z) => {
-      if (z.level !== 'high' && z.level !== 'alert') return false
-      if (visibleStart && z.end < visibleStart) return false
-      if (visibleEnd && z.start > visibleEnd) return false
-      return true
-    })
-    const spxZones: ShadedZone[] = showPressureZones
-      ? visibleZonesRaw.map((z) => ({
-          start: z.start,
-          end: z.end,
-          fill: z.level === 'high' ? 'rgba(244, 63, 94, 0.12)' : 'rgba(245, 158, 11, 0.07)',
-          label: z.level === 'high' ? z.label : undefined,
-          labelColor: 'rgba(251, 113, 133, 0.85)',
-        }))
-      : []
-    const spxSeries: ChartSeriesConfig[] = [
-      {
-        id: 'spx',
-        label: 'SPX',
-        kind: 'line',
-        color: CHART_COLORS.info,
-        glow: true,
-        lineWidth: 2,
-        data: spxClosePts,
-        formatValue: fmtSpx,
-      },
-      ...(spxSmaPts.length > 0
-        ? [
-            {
-              id: 'sma200',
-              label: '200DMA',
-              kind: 'line' as const,
-              color: CHART_COLORS.warn,
-              lineStyle: 'dashed' as const,
-              lineWidth: 1 as const,
-              data: spxSmaPts,
-              formatValue: fmtSpx,
-            },
-          ]
-        : []),
-    ]
-    const lastSpx = spxClosePts[spxClosePts.length - 1]?.value ?? null
-    const lastSma = spxSmaPts[spxSmaPts.length - 1]?.value ?? null
-    const vsSma = isNum(lastSpx) && isNum(lastSma) && lastSma > 0 ? ((lastSpx / lastSma - 1) * 100) : null
-    const spxHeadline =
-      isNum(lastSpx)
-        ? `SPX 最新 ${fmtSpx(lastSpx)}${vsSma != null ? `（相对 200DMA ${vsSma >= 0 ? '+' : ''}${vsSma.toFixed(1)}%）` : ''} · ${range} 区间共 ${visibleZonesRaw.length} 段宏观压力区`
-        : `当前区间共 ${visibleZonesRaw.length} 段宏观压力区`
-
-    // 2. Yield Curve
+    // 1. Yield Curve
     const ycModel = data.yield_curve
     const fmtPctSigned = (v: number) => `${v > 0 ? '+' : ''}${v.toFixed(2)}%`
     const s2 = filterPointsByRange(zipPoints(ycModel.spread_dates, ycModel.spread_2s10s), range)
@@ -561,12 +513,6 @@ export function MacroChartsTab({ marketDataOverride }: { marketDataOverride?: Ma
         : `双轴分项存量：左轴总资产 ${isNum(lastWalcl) ? `$${lastWalcl.toFixed(2)}T` : '—'} / 准备金 ${isNum(lastWresbal) ? `$${lastWresbal.toFixed(2)}T` : '—'} · 右轴 TGA ${isNum(lastTga) ? `$${lastTga.toFixed(2)}T` : '—'} / ON RRP ${isNum(lastRrp) ? `$${(lastRrp * 1000).toFixed(0)}B` : '—'}`
 
     return {
-      spxSeries,
-      spxZones,
-      spxHeadline,
-      pressureCount: visibleZonesRaw.length,
-      lastSpx,
-      vsSma,
       spreadSeries,
       hasCurve,
       yieldCurves,
@@ -589,7 +535,7 @@ export function MacroChartsTab({ marketDataOverride }: { marketDataOverride?: Ma
       lastTga,
       lastRrp,
     }
-  }, [data, fedMode, range, showPressureZones, ycRegime])
+  }, [data, fedMode, range, ycRegime])
 
   const baa40y = data?.baa10y_percentiles ?? null
 
@@ -614,8 +560,8 @@ export function MacroChartsTab({ marketDataOverride }: { marketDataOverride?: Ma
             align="start"
             items={[
               {
-                label: '四图十字光标与缩放联动',
-                detail: 'SPX、美债期限利差、信用利差与联储资产负债表共享同一时间坐标与十字光标；所有时间跨度在前端 0ms 本地切片。',
+                label: '三图十字光标与缩放联动',
+                detail: '美债期限利差、信用利差与联储资产负债表共享同一时间坐标与十字光标；所有时间跨度在前端 0ms 本地切片。',
               },
               {
                 label: '信用利差机构压力线与离屏胶囊',
@@ -647,46 +593,8 @@ export function MacroChartsTab({ marketDataOverride }: { marketDataOverride?: Ma
         </section>
       ) : (
         <section aria-label="多年度宏观联动图表组" className="grid gap-4 lg:grid-cols-2">
-          {/* Chart 1: SPX + 200DMA + Pressure Zones */}
-          <TelemetryPlate
-            title="SPX 价格、200DMA 与宏观压力区"
-            subtitle={`玫瑰色高压 / 琥珀色警戒 · 共 ${computed.pressureCount} 段`}
-            verdictHeadline={computed.spxHeadline}
-            verdictTone={computed.vsSma != null && computed.vsSma < 0 ? 'warn' : 'info'}
-            explainerTitle="SPX 与宏观压力区 · 怎么看"
-            explainerSteps={[
-              '蓝线为标普 500 指数，琥珀虚线为 200 日均线（长期牛熊分水岭），可按需切换对数（Log）或线性坐标。',
-              '玫瑰色垂直阴影对应多维度同步高压压力区，淡琥珀色阴影对应警戒过渡区，直观展示风险聚集时的回撤节奏。',
-              '移动鼠标可在四张宏观图表之间同步十字光标，对比同一历史日期的曲线斜率、信用利差与联储分项。',
-            ]}
-            chartFocus={{
-              chartId: 'macro-spx-regime',
-              title: 'SPX 价格、200DMA 与宏观压力区',
-              summaryMetrics: { range, spx: computed.lastSpx, pressure_zones: computed.pressureCount },
-            }}
-            actions={
-              <div className="flex items-center gap-1.5">
-                <ToggleChip active={showPressureZones} onClick={() => setShowPressureZones((v) => !v)} tone="neg">
-                  压力区阴影 {showPressureZones ? '开' : '关'}
-                </ToggleChip>
-                <Segmented ariaLabel="SPX 纵轴尺度" value={spxScale} options={SCALE_OPTIONS} onChange={setSpxScale} size="xs" />
-              </div>
-            }
-          >
-            <LightweightChartWrapper
-              series={computed.spxSeries}
-              height={272}
-              priceScaleMode={spxScale}
-              zones={computed.spxZones}
-              externalCrosshairTime={hoveredTime}
-              onCrosshairTimeChange={(t) => handleCrosshairFromPane('spx', t)}
-              onChartReady={(h) => handleChartReady('spx', h)}
-              emptyMessage="暂无 SPX 历史序列"
-              testId="macro-spx-regime-chart"
-            />
-          </TelemetryPlate>
-
-          {/* Chart 2: Yield Curve & Term Spreads */}
+          {/* Chart 1: Yield Curve & Term Spreads */}
+          <div id="rates" className="scroll-mt-16">
           <TelemetryPlate
             title="美债收益率曲线与期限利差"
             subtitle={
@@ -745,8 +653,9 @@ export function MacroChartsTab({ marketDataOverride }: { marketDataOverride?: Ma
               />
             )}
           </TelemetryPlate>
+          </div>
 
-          {/* Chart 3: Credit Spreads (Institutional Stress Bands + Offscreen Directional Pills + 40Y BAA10Y) */}
+          {/* Chart 2: Credit Spreads (Institutional Stress Bands + Offscreen Directional Pills + 40Y BAA10Y) */}
           <TelemetryPlate
             title="信用利差（HY_OAS & BAA10Y）"
             subtitle={
@@ -829,7 +738,8 @@ export function MacroChartsTab({ marketDataOverride }: { marketDataOverride?: Ma
             </div>
           </TelemetryPlate>
 
-          {/* Chart 4: Fed H.4.1 Dual-Axis Split + 13W Marginal Delta ($B) */}
+          {/* Chart 3: Fed H.4.1 Dual-Axis Split + 13W Marginal Delta ($B) */}
+          <div className="lg:col-span-2">
           <TelemetryPlate
             title="联储 H.4.1 资产负债表独立分项 ($T)"
             subtitle={
@@ -888,28 +798,44 @@ export function MacroChartsTab({ marketDataOverride }: { marketDataOverride?: Ma
               testId="macro-fed-bs-chart"
             />
           </TelemetryPlate>
+          </div>
         </section>
       )}
 
       {/* Plumbing Flow Topology & Detail Disclosure */}
-      <div id="plumbing" className="flex flex-col gap-5">
+      <div id="plumbing" className="flex scroll-mt-16 flex-col gap-5">
         <MacroPlumbingFlow macroData={data} marketData={marketData} plumbingPanel={plumbing} />
         {plumbing && (
-          <Disclosure
-            ariaLabel="联储资金管道与杠杆明细"
-            label="流动性与隔夜融资管道明细"
-            defaultOpen={wantPlumbing}
-            summary={`SOFR−IORB 5d ${plumbing.summary.sofr_iorb_5d_median_bp != null ? `${plumbing.summary.sofr_iorb_5d_median_bp > 0 ? '+' : ''}${plumbing.summary.sofr_iorb_5d_median_bp.toFixed(1)}bp` : '—'} · 准备金 ${plumbing.summary.reserves_tn != null ? `$${plumbing.summary.reserves_tn.toFixed(2)}T` : '—'} · ON RRP ${plumbing.summary.rrp_buffer_bn != null ? `$${plumbing.summary.rrp_buffer_bn.toFixed(1)}B` : '—'}`}
-            badge={
-              <StatusBadge tone={FUNDING_STATE_STYLE[plumbing.summary.funding_state].tone}>
-                {FUNDING_STATE_STYLE[plumbing.summary.funding_state].shortLabel}
-              </StatusBadge>
-            }
-          >
-            <div className="p-4">
-              <PlumbingPanel data={plumbing} range={range} embeddedInDisclosure />
-            </div>
-          </Disclosure>
+          <section aria-label="联储资金管道与杠杆明细" className="tb-plate overflow-hidden">
+            <button
+              type="button"
+              aria-expanded={plumbingOpen}
+              onClick={() => setPlumbingOverride({ key: plumbingTriggerKey, open: !plumbingOpen })}
+              className="flex w-full items-center justify-between gap-3 px-4 py-2.5 text-left text-table transition-colors hover:bg-white/[0.04]"
+            >
+              <div className="flex min-w-0 flex-1 items-center gap-2">
+                {plumbingOpen ? (
+                  <ChevronDown className="h-4 w-4 shrink-0 text-secondary" aria-hidden="true" />
+                ) : (
+                  <ChevronRight className="h-4 w-4 shrink-0 text-secondary" aria-hidden="true" />
+                )}
+                <span className="shrink-0 font-medium text-primary">流动性与隔夜融资管道明细</span>
+                <span className="min-w-0 truncate text-xs text-secondary tabular-nums">
+                  {`SOFR−IORB 5d ${plumbing.summary.sofr_iorb_5d_median_bp != null ? `${plumbing.summary.sofr_iorb_5d_median_bp > 0 ? '+' : ''}${plumbing.summary.sofr_iorb_5d_median_bp.toFixed(1)}bp` : '—'} · 准备金 ${plumbing.summary.reserves_tn != null ? `$${plumbing.summary.reserves_tn.toFixed(2)}T` : '—'} · ON RRP ${plumbing.summary.rrp_buffer_bn != null ? `$${plumbing.summary.rrp_buffer_bn.toFixed(1)}B` : '—'}`}
+                </span>
+              </div>
+              <span className="shrink-0">
+                <StatusBadge tone={FUNDING_STATE_STYLE[plumbing.summary.funding_state].tone}>
+                  {FUNDING_STATE_STYLE[plumbing.summary.funding_state].shortLabel}
+                </StatusBadge>
+              </span>
+            </button>
+            {plumbingOpen && (
+              <div className="border-t border-border p-4">
+                <PlumbingPanel data={plumbing} range={range} embeddedInDisclosure />
+              </div>
+            )}
+          </section>
         )}
       </div>
     </div>

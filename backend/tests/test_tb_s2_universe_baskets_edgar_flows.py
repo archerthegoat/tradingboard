@@ -101,15 +101,14 @@ def _fact(
 
 
 def test_universe_17_themes_clusters_and_global_collision_guards():
-    assert len(THEMES) == 17
-    assert len(set(THEMES)) == 17
+    assert len(THEMES) == 14
+    assert len(set(THEMES)) == 14
     assert set(THEME_CLUSTERS) == set(THEMES)
     assert set(THEME_CLUSTERS.values()) == set(CLUSTER_LABELS)
 
-    # Defensive GICS ETFs appear in both XL and THEMES, while SECTOR_ETFS is deduplicated
-    # and MOMENTUM_THEMES excludes XL to prevent double-counting strong groups.
+    # Defensive GICS ETFs live exclusively in XL (no duplication in THEMES or MOMENTUM_THEMES).
     assert {"XLP", "XLV", "XLU"}.issubset(XL)
-    assert {"XLP", "XLV", "XLU"}.issubset(THEMES)
+    assert not ({"XLP", "XLV", "XLU"} & set(THEMES))
     assert len(SECTOR_ETFS) == len(set(SECTOR_ETFS))
     assert not (set(MOMENTUM_THEMES) & set(XL))
     assert len(MOMENTUM_THEMES) == 14
@@ -674,7 +673,9 @@ def test_data_baskets_capped_cw_materialization_and_whole_series_fallback(tmp_pa
             "SELECT source FROM daily_bars WHERE symbol = 'RETAIL' ORDER BY date DESC LIMIT 1"
         ).fetchone()[0]
         assert src == data_baskets.BASKET_V2_SOURCE
-        stored_h = store.get_holdings(conn, "RETAIL")
+        stored_h = data_baskets.get_basket_constituents(conn, "RETAIL")
+        assert store.get_holdings(conn, "RETAIL") == []
+        assert store.instrument(conn, "RETAIL")["kind"] == "basket"
         assert len(stored_h) == len(BASKET_MEMBERS["RETAIL"])
         assert sum(float(h["weight"]) for h in stored_h) == pytest.approx(100.0, abs=0.05)
         assert float(stored_h[0]["weight"]) > float(stored_h[-1]["weight"])

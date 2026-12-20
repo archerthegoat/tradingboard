@@ -18,7 +18,6 @@ from app.domain import events_validation as ev_val
 from app.domain.calendar import available_on
 from app.screens import _events_models, memo
 from app.screens._events_eval import (
-    _dev_cutoff_date,
     _events_db_watermark,
     _extract_uncontaminated_oos_snapshot,
     _is_published_legacy_v11,
@@ -27,9 +26,7 @@ from app.screens._events_eval import (
 )
 from app.screens._events_inputs import (
     EventInputs,
-    _collect_needed_readings,
     catalog_keys,
-    load_event_inputs,
 )
 from app.screens._events_models import (
     SERIES_META,
@@ -44,7 +41,10 @@ from app.screens._events_models import (
 from app.screens._events_views import (
     _build_events_radar,
     _build_radar_horizon_impacts,
+    _extract_v2_headline_stat_obs,
+    _format_headline_stat_basis,
     _FwdMetricsEntry,
+    _load_or_eval_event_series,
 )
 from app.universe import EVENT_TARGET_SYMBOLS
 
@@ -634,7 +634,7 @@ def _build_condition_series(
 
 def _event_timeline_cache_key(conn: sqlite3.Connection, event_id: int) -> str:
     wm = _events_db_watermark(conn)
-    return f"event-timeline:{event_id}:wm={wm[0]}:{wm[1]}:{wm[2]}:{wm[3]}:sv={wm[4]}"
+    return f"event-timeline:v2:{event_id}:wm={wm[0]}:{wm[1]}:{wm[2]}:{wm[3]}:sv={wm[4]}"
 
 
 def _build_enriched_event_timeline(
@@ -686,72 +686,23 @@ def _build_enriched_event_timeline(
         _extract_uncontaminated_oos_snapshot(hash_trials) if (chain_ok and refs_ok) else None
     )
 
-    try:
-        needed = _collect_needed_readings(spec, eval_refs)
-        inputs = load_event_inputs(
-            conn,
-            needed_readings=needed,
-            target_symbol=spec.target_symbol,
-            include_regime_channels=False,
-        )
-    except ValueError as exc:
-        raise HTTPException(status_code=422, detail=str(exc)) from exc
-
-    raw_bench = inputs.benchmark_for(spec.target_symbol)
-    dedup_bench: dict[str, float] = {}
-    for d, p in raw_bench:
-        if p > 0.0 and math.isfinite(p):
-            dedup_bench[d] = float(p)
-        else:
-            pass
-    clean_bench = sorted(dedup_bench.items())
-
-    eval_as_of: str | None
-    if oos_truncated:
-        dev_cutoff = _dev_cutoff_date()
-        clean_bench = [(d, p) for d, p in clean_bench if d <= dev_cutoff]
-        eval_as_of = dev_cutoff
-    else:
-        eval_as_of = clean_bench[-1][0] if clean_bench else None
-
-    dates = [d for d, _ in clean_bench]
-    prices = [p for _, p in clean_bench]
-
-    if dates:
-        try:
-            statuses, _ = ev.evaluate_event_series(
-                spec,
-                calendar=dates,
-                series=inputs.series,
-                states=inputs.states,
-                cadences=inputs.cadences,
-                avail_rules=inputs.avail_rules,
-                eligible_series=series_keys,
-                state_members=inputs.state_members,
-                referenced_events=eval_refs,
-                as_of=eval_as_of,
-            )
-        except ValueError as exc:
-            raise HTTPException(status_code=422, detail=str(exc)) from exc
-    else:
-        statuses = []
-
-    status_by_date = dict(statuses)
-    day_statuses = [status_by_date.get(d, "insufficient_data") for d in dates]
+    eval_cached = _load_or_eval_event_series(
+        conn,
+        event_id=event_id,
+        spec=spec,
+        eval_refs=eval_refs,
+        series_keys=series_keys,
+        oos_truncated=oos_truncated,
+    )
+    dates = list(eval_cached.dates)
+    prices = list(eval_cached.prices)
+    day_statuses = list(eval_cached.day_statuses)
+    clusters = [[c[0], c[1], c[2]] for c in eval_cached.clusters]
+    eval_as_of = eval_cached.eval_as_of
+    inputs = eval_cached.inputs
 
     evaluated_days = sum(1 for st in day_statuses if st != "insufficient_data")
     triggered_indices = [i for i, st in enumerate(day_statuses) if st == "triggered"]
-
-    gap = spec.gate.primary_horizon
-    clusters: list[list[int]] = []
-    last_trig: int | None = None
-    for idx in triggered_indices:
-        if last_trig is None or idx - last_trig >= gap:
-            clusters.append([idx, idx, 1])
-        else:
-            clusters[-1][1] = idx
-            clusters[-1][2] += 1
-        last_trig = idx
 
     onset_indices = {c[0] for c in clusters}
     fwd_full: dict[tuple[str, int], _FwdMetricsEntry] = {}
@@ -806,6 +757,10 @@ def _build_enriched_event_timeline(
         (i for i, d in enumerate(dates) if d >= ev.FINAL_OOS_START),
         len(dates),
     )
+    headline_stat_obs_pp = _extract_v2_headline_stat_obs(
+        report if isinstance(report, Mapping) else None, hash_trials
+    )
+    headline_stat_basis = _format_headline_stat_basis(spec)
     dev_clusters = [c for c in clusters if c[0] < oos_split_idx]
     dev_cache = fwd_full if oos_split_idx == len(dates) else None
     episode_horizons_dev = _build_radar_horizon_impacts(
@@ -813,9 +768,12 @@ def _build_enriched_event_timeline(
         day_statuses[:oos_split_idx],
         dev_clusters,
         direction=spec.gate.direction,
+        metric=spec.gate.metric,
         horizons=ev.DEFAULT_HORIZONS,
         fwd_cache=dev_cache,
         cache_symbol=spec.target_symbol,
+        primary_horizon=spec.gate.primary_horizon,
+        primary_stat_obs_pp=headline_stat_obs_pp,
     )
     if allow_oos and oos_split_idx < len(dates):
         oos_clusters = [
@@ -828,6 +786,7 @@ def _build_enriched_event_timeline(
             day_statuses[oos_split_idx:],
             oos_clusters,
             direction=spec.gate.direction,
+            metric=spec.gate.metric,
             horizons=ev.DEFAULT_HORIZONS,
         )
     else:
@@ -882,6 +841,8 @@ def _build_enriched_event_timeline(
         episode_horizons_dev=episode_horizons_dev,
         episode_horizons_oos=episode_horizons_oos,
         oos_snapshot=oos_snapshot,
+        headline_stat_obs_pp=headline_stat_obs_pp,
+        headline_stat_basis=headline_stat_basis,
         condition_series=condition_series,
         episode_forward_paths=episode_forward_paths,
     )

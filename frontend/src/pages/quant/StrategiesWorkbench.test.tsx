@@ -649,9 +649,9 @@ test('keeps 4 top-level read-only workbenches, shows unified Quant sub-tab count
   renderApp('/quant?tab=events')
   const viewSwitch = await screen.findByRole('group', { name: '量化验证子视图' }, { timeout: 5000 })
 
-  // Verify top bar keeps strictly 3 core workbenches (市场 / 实战雷达 / 量化验证; /valuation retired in v8.0)
+  // Verify top bar keeps strictly 4 core workbenches (今日决策 / 持仓与自选 / 市场归因 / 量化验证; /valuation retired in v8.0)
   const nav = screen.getByRole('navigation')
-  expect(within(nav).getAllByRole('link')).toHaveLength(3)
+  expect(within(nav).getAllByRole('link')).toHaveLength(4)
 
   // Unified Quant sub-tabs strictly expose ONLY 2 top tabs (策略流水线 & 风险预警验证); Ledger is demoted to header audit pill!
   await waitFor(() => {
@@ -880,9 +880,7 @@ test('renders OOS non-contradiction + sign-flip sensitivity warning, immutable t
   expect(screen.getByText('已晋升 · 实时生效')).toBeInTheDocument()
   expect(screen.queryByRole('button', { name: '撤下策略' })).toBeNull()
 
-  // Switch to Tab 2: 蒙特卡洛模拟 (read-only: zero manual 刷新 button, keeps ?as_of= replay + shared ExposureArcGauge + jargon-free pills!)
-  const subTabs = screen.getByRole('group', { name: '策略详情子视图' })
-  await user.click(within(subTabs).getByRole('button', { name: /蒙特卡洛模拟/ }))
+  // Live Target Exposure Signal Card is surfaced directly on the default 回测对比与曲线 tab (no hunting under MC histograms!)
   const signalPanel = await screen.findByRole('region', { name: '实时只读信号契约预览' })
   expect(within(signalPanel).getByRole('img', { name: '组合目标暴露仪表盘' })).toBeInTheDocument()
   expect(within(signalPanel).getByRole('img', { name: '成分标的权重堆叠条' })).toBeInTheDocument()
@@ -908,8 +906,8 @@ test('renders OOS non-contradiction + sign-flip sensitivity warning, immutable t
   await user.click(within(auditDisc).getByRole('button'))
   expect(auditDisc).toHaveTextContent('missing_dividend_coverage')
 
-  // Open demoted slide-over Ledger Audit Drawer directly from Strategy Hero Strip and verify immutable hash-chain row
-  await user.click(screen.getByRole('button', { name: /策略不可篡改账本 \(2\)/ }))
+  // Open demoted slide-over Ledger Audit Drawer via header 防过拟合链 pill (duplicate hero button removed)
+  await user.click(screen.getByRole('button', { name: '打开不可篡改账本审计抽屉' }))
   const ledgerDialog = await screen.findByRole('dialog', { name: '不可篡改账本审计抽屉' })
   const ledgerRoot = within(ledgerDialog).getByRole('region', { name: '不可篡改账本' })
   await user.click(within(ledgerRoot).getByRole('button', { name: /哈希链流水/ }))
@@ -1140,8 +1138,6 @@ test('regression: CompareOp rendering, FDR-failed event exclusion, stale signal 
   expect(gateFunnel).not.toHaveTextContent('-—')
 
   // Stale as_of replay date resets when switching from Strategy 1 to Strategy 2 (Material #3)
-  const subTabs = screen.getByRole('group', { name: '策略详情子视图' })
-  await user.click(within(subTabs).getByRole('button', { name: /蒙特卡洛模拟/ }))
   const asOfInput = await screen.findByRole('textbox', { name: '信号回放日期 as_of' })
   await user.type(asOfInput, '2026-10-15')
   await user.click(screen.getByRole('button', { name: '回放' }))
@@ -1157,8 +1153,8 @@ test('regression: CompareOp rendering, FDR-failed event exclusion, stale signal 
   )
   expect(screen.getByRole('textbox', { name: '信号回放日期 as_of' })).toHaveValue('')
 
-  // dip_buy trial stat_obs renders as '+4.25 pp/yr' in unified Ledger Stream via deep-link (Nit #4)
-  await user.click(screen.getByRole('button', { name: /策略不可篡改账本 \(1\)/ }))
+  // dip_buy trial stat_obs renders as '+4.25 pp/yr' in unified Ledger Stream via header audit pill
+  await user.click(screen.getByRole('button', { name: '打开不可篡改账本审计抽屉' }))
   const ledgerRoot = await screen.findByRole('region', { name: '不可篡改账本' })
   await user.click(within(ledgerRoot).getByRole('button', { name: /哈希链流水/ }))
   const stream = await within(ledgerRoot).findByRole('region', { name: '哈希链流水' })
@@ -1265,8 +1261,9 @@ test('v4 unified /radar displays Promoted Active Strategies live target_exposure
 
   renderApp('/radar')
 
-  const header = await screen.findByRole('region', { name: '实战雷达概览' }, { timeout: 5000 })
-  await waitFor(() => expect(header).toHaveTextContent('已上线策略 2'))
+  await screen.findByRole('region', { name: '实战雷达概览' }, { timeout: 5000 })
+  const rail = await screen.findByRole('region', { name: '量化策略与历史特征简报条' }, { timeout: 5000 })
+  await waitFor(() => expect(rail).toHaveTextContent('已上线策略 (2)'))
 
   const monitor = await screen.findByRole('region', { name: '已晋升策略实时暴露监控' })
   expect(monitor).toHaveTextContent('已上线生效 2 项')
@@ -1496,17 +1493,16 @@ test('UI polish: sorts tested/promoted strategies ahead of untested draft, rende
   await userEvent.click(within(specCard).getByRole('button', { name: /策略规则摘要与技术审计/ }))
   expect(specCard).toHaveTextContent('"schema_version": "strategy/2"')
 
-  // /radar collapses 0-promoted into sleek 1-line R&D Pipeline Status Bar with link to /quant?tab=strategies
+  // /radar collapses 0-promoted into sleek 1-line Quant/Event Rail with link to /quant (no empty apology card)
   const user = userEvent.setup()
   await user.click(within(screen.getByRole('navigation', { name: '主导航' })).getByRole('link', { name: '今日决策' }))
-  const monitor = await screen.findByRole('region', { name: '已晋升策略实时暴露监控' }, { timeout: 5000 })
-  expect(within(monitor).getByTestId('zero-promoted-pipeline-bar')).toBeInTheDocument()
-  expect(monitor).toHaveTextContent('暂无已上线策略')
-  expect(monitor).toHaveTextContent('研究中 2')
-  expect(monitor).not.toHaveTextContent('四柱风险接近度与策略检验进度')
-  expect(monitor.textContent ?? '').not.toMatch(/PRAGMA query_only = ON|Fail-Closed/)
-  const link = within(monitor).getByRole('link', { name: /前往量化验证查看候选/ })
-  expect(link).toHaveAttribute('href', '/quant?tab=strategies')
+  const rail = await screen.findByRole('region', { name: '量化策略与历史特征简报条' }, { timeout: 5000 })
+  expect(rail).toHaveTextContent('已上线策略 (0)')
+  expect(rail).toHaveTextContent('候选研究池 2')
+  expect(screen.queryByRole('region', { name: '已晋升策略实时暴露监控' })).not.toBeInTheDocument()
+  expect(rail.textContent ?? '').not.toMatch(/PRAGMA query_only = ON|Fail-Closed/)
+  const link = within(rail).getByRole('link', { name: /量化验证/ })
+  expect(link).toHaveAttribute('href', '/quant')
 })
 
 test('B3 + B4: landing on /quant?tab=strategies skips unrelated events queries and omits premature 不可篡改账本 (0)', async () => {

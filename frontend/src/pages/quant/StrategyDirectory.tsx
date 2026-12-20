@@ -321,23 +321,23 @@ export function StrategyDirectory({
         className="tb-plate flex flex-col overflow-hidden xl:sticky xl:top-4 xl:max-h-[calc(100vh-108px)]"
       >
         <div className="flex flex-col gap-2 border-b border-border p-3">
-          <div className="flex items-center justify-between gap-2">
-            <span className="inline-flex items-center gap-1.5 text-table font-semibold text-primary">
-              <Layers className="h-4 w-4 text-info" aria-hidden="true" />
-              <span>策略流水线</span>
-              <span className="font-mono text-xs text-muted">
+          <div className="flex items-center justify-between gap-1.5">
+            <span className="inline-flex min-w-0 items-center gap-1.5 text-table font-semibold whitespace-nowrap text-primary">
+              <Layers className="h-4 w-4 shrink-0 text-info" aria-hidden="true" />
+              <span className="whitespace-nowrap">策略流水线</span>
+              <span className="font-mono text-xs whitespace-nowrap text-muted">
                 ({filteredAndSorted.length}/{groups.length})
               </span>
             </span>
-            <div className="flex items-center gap-1">
+            <div className="flex shrink-0 items-center gap-1">
               {onOpenFullTable && (
                 <button
                   type="button"
                   onClick={onOpenFullTable}
                   title="展开完整 8 列策略排行榜"
-                  className="inline-flex h-7 items-center gap-1 rounded border border-border bg-canvas/80 px-2 text-xs text-secondary transition-colors hover:bg-hover hover:text-primary"
+                  className="inline-flex h-7 shrink-0 items-center gap-1 rounded border border-border bg-canvas/80 px-2 text-xs whitespace-nowrap text-secondary transition-colors hover:bg-hover hover:text-primary"
                 >
-                  <Table2 className="h-3.5 w-3.5" aria-hidden="true" />
+                  <Table2 className="h-3.5 w-3.5 shrink-0" aria-hidden="true" />
                   <span>排行表</span>
                 </button>
               )}
@@ -347,7 +347,7 @@ export function StrategyDirectory({
                   onClick={onCollapseRail}
                   aria-label="收起策略侧栏"
                   title="收起侧栏以扩展图表视野"
-                  className="inline-flex h-7 w-7 items-center justify-center rounded border border-border bg-canvas/80 text-secondary transition-colors hover:bg-hover hover:text-primary"
+                  className="inline-flex h-7 w-7 shrink-0 items-center justify-center rounded border border-border bg-canvas/80 text-secondary transition-colors hover:bg-hover hover:text-primary"
                 >
                   <ChevronLeft className="h-4 w-4" aria-hidden="true" />
                 </button>
@@ -426,9 +426,9 @@ export function StrategyDirectory({
             <div className="flex flex-col">
               {/* Swimlane ①: 实盘运行中 */}
               <div role="region" aria-label="泳道：实盘运行中" className="border-b border-border">
-                <div className="sticky top-0 z-10 flex items-center justify-between bg-surface/95 px-3 py-1.5 text-xs font-semibold text-pos">
-                  <span className="inline-flex items-center gap-1.5">
-                    <ShieldCheck className="h-3.5 w-3.5" aria-hidden="true" />
+                <div className="sticky top-0 z-20 flex items-center justify-between border-b border-border/60 bg-surface px-3 py-1.5 text-xs font-semibold text-pos">
+                  <span className="inline-flex items-center gap-1.5 whitespace-nowrap">
+                    <ShieldCheck className="h-3.5 w-3.5 shrink-0" aria-hidden="true" />
                     <span>实盘运行中</span>
                   </span>
                   <span className="font-mono">{liveRows.length}</span>
@@ -442,9 +442,9 @@ export function StrategyDirectory({
 
               {/* Swimlane ②: 已过硬门控 · 待人工解封 OOS */}
               <div role="region" aria-label="泳道：已过硬门控待人工解封" className="border-b border-border">
-                <div className="sticky top-0 z-10 flex items-center justify-between bg-surface/95 px-3 py-1.5 text-xs font-semibold text-info">
-                  <span className="inline-flex items-center gap-1.5">
-                    <MessageSquareText className="h-3.5 w-3.5" aria-hidden="true" />
+                <div className="sticky top-0 z-20 flex items-center justify-between border-b border-border/60 bg-surface px-3 py-1.5 text-xs font-semibold text-info">
+                  <span className="inline-flex items-center gap-1.5 whitespace-nowrap">
+                    <MessageSquareText className="h-3.5 w-3.5 shrink-0" aria-hidden="true" />
                     <span>已过硬门控 · 待人工解封 OOS</span>
                   </span>
                   <span className="font-mono">{readyRows.length}</span>
@@ -463,25 +463,25 @@ export function StrategyDirectory({
                     type="button"
                     aria-expanded={researchExpanded}
                     onClick={() => setResearchOpenManual((v) => !v)}
-                    className="sticky top-0 z-10 flex w-full items-center justify-between border-b border-border bg-elevated/95 px-3 py-2 text-left text-xs font-semibold text-secondary transition-colors hover:bg-hover hover:text-primary"
+                    className="sticky top-0 z-20 flex w-full items-center justify-between border-b border-border bg-elevated px-3 py-2 text-left text-xs font-semibold text-secondary transition-colors hover:bg-hover hover:text-primary"
                   >
-                    <span className="inline-flex items-center gap-1.5">
+                    <span className="inline-flex items-center gap-1.5 whitespace-nowrap">
                       {researchExpanded ? (
-                        <ChevronDown className="h-3.5 w-3.5" aria-hidden="true" />
+                        <ChevronDown className="h-3.5 w-3.5 shrink-0" aria-hidden="true" />
                       ) : (
-                        <ChevronRight className="h-3.5 w-3.5" aria-hidden="true" />
+                        <ChevronRight className="h-3.5 w-3.5 shrink-0" aria-hidden="true" />
                       )}
-                      <FlaskConical className="h-3.5 w-3.5 text-muted" aria-hidden="true" />
+                      <FlaskConical className="h-3.5 w-3.5 shrink-0 text-muted" aria-hidden="true" />
                       <span>研发淘汰 / 研究池</span>
                     </span>
                     <span className="font-mono text-muted">{researchRows.length}</span>
                   </button>
 
                   {researchExpanded && (
-                    <div className="divide-y divide-border">
+                    <div className="relative z-0 divide-y divide-border bg-canvas">
                       {researchByBlock.map((blk) => (
                         <div key={blk.code} data-block-group={blk.code}>
-                          <div className="bg-canvas/90 px-3 py-1 text-xs font-medium text-muted">
+                          <div className="border-b border-border/50 bg-surface/60 px-3 py-1.5 text-xs font-medium text-muted">
                             {blk.label} ({blk.rows.length})
                           </div>
                           {blk.rows.map(renderRailRow)}
@@ -581,7 +581,10 @@ export function StrategyDirectory({
             )}
           </td>
           <td className="px-2.5 py-2 text-right font-mono whitespace-nowrap text-primary">
-            {fmtFixed(row.sharpeB, 2, true)}
+            <div>{fmtFixed(row.totalSharpeB ?? row.sharpeB, 2, true)}</div>
+            {row.excessIrB != null && (
+              <div className="text-xs text-muted">IR {fmtFixed(row.excessIrB, 2, true)}</div>
+            )}
           </td>
           <td className="px-2.5 py-2 text-right font-mono whitespace-nowrap">
             {row.mddBPct != null ? <span className="text-neg">-{row.mddBPct.toFixed(1)}%</span> : <span className="text-muted">—</span>}
@@ -729,7 +732,7 @@ export function StrategyDirectory({
                       <SortHeader label="年化 / 超额" active={sortKey === 'cagr_b'} direction={sortDir} onClick={() => toggleSort('cagr_b')} />
                     </th>
                     <th className="h-9 px-2.5 text-right font-medium whitespace-nowrap">
-                      <SortHeader label="夏普" active={sortKey === 'sharpe_b'} direction={sortDir} onClick={() => toggleSort('sharpe_b')} />
+                      <SortHeader label="总夏普 / IR" active={sortKey === 'sharpe_b'} direction={sortDir} onClick={() => toggleSort('sharpe_b')} />
                     </th>
                     <th className="h-9 px-2.5 text-right font-medium whitespace-nowrap">
                       <SortHeader label="最大回撤" active={sortKey === 'mdd_b'} direction={sortDir} onClick={() => toggleSort('mdd_b')} />

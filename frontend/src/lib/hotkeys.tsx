@@ -1,5 +1,11 @@
 import { type ReactNode, useCallback, useEffect, useMemo, useRef } from 'react'
-import { type EscEntry, HotkeysContext, type HotkeysContextValue, type KeyHandler } from './hotkeysStore'
+import {
+  type EscEntry,
+  HotkeysContext,
+  type HotkeysContextValue,
+  isImeComposingEvent,
+  type KeyHandler,
+} from './hotkeysStore'
 
 /**
  * Single global capture-phase keydown dispatcher and priority-ordered Esc stack.
@@ -51,6 +57,8 @@ export function HotkeysProvider({ children }: { children: ReactNode }) {
 
   useEffect(() => {
     const onKeyDown = (e: KeyboardEvent) => {
+      if (isImeComposingEvent(e)) return
+
       if (e.key === 'Escape') {
         const entries = [...escEntriesRef.current.values()]
         if (entries.length === 0) return

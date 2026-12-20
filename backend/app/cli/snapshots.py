@@ -106,6 +106,10 @@ _SECTORS_CLI_ROW_EXCLUDE = {
     "prev_1w_rel_3m",
     "flow_coverage_pct",
     "flow_regime",
+    "asset_class",
+    "coverage_status",
+    "data_incomplete",
+    "bar_coverage_pct",
 }
 
 

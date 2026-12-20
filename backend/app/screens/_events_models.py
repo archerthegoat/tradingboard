@@ -348,6 +348,8 @@ class EventTimelineResponse(BaseModel):
     episode_horizons_dev: list[RadarHorizonImpact] = Field(default_factory=list)
     episode_horizons_oos: list[RadarHorizonImpact] = Field(default_factory=list)
     oos_snapshot: EventOosSnapshotModel | None = None
+    headline_stat_obs_pp: float | None = None
+    headline_stat_basis: str | None = None
 
 
 class CoOccurrenceMetricsModel(BaseModel):
@@ -395,13 +397,22 @@ class EventCoOccurrenceResponse(BaseModel):
 class RadarHorizonImpact(BaseModel):
     horizon_days: int
     n_episodes: int
+    metric: ev.GateMetric = "return"
     win_rate_pct: float | None = None
     median_return_pct: float | None = None
     mean_return_pct: float | None = None
     unconditional_median_return_pct: float | None = None
+    unconditional_mean_return_pct: float | None = None
     excess_median_return_pp: float | None = None
+    excess_mean_return_pp: float | None = None
     median_drawdown_pct: float | None = None
     max_drawdown_pct: float | None = None
+    unconditional_median_drawdown_pct: float | None = None
+    unconditional_mean_drawdown_pct: float | None = None
+    excess_median_drawdown_pp: float | None = None
+    excess_mean_drawdown_pp: float | None = None
+    primary_excess_pp: float | None = None
+    stat_basis: str = "unconditional_median_return"
     median_runup_pct: float | None = None
     max_runup_pct: float | None = None
     payoff_ratio: float | None = None

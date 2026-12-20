@@ -8,7 +8,13 @@ const META_KEY = 'state'
 const MAX_PERSISTED_ENTRIES = 80
 const WRITE_DEBOUNCE_MS = 120
 
-const NON_PERSISTED_ROOTS = new Set(['status', 'status-stale', 'ai-health', 'ai-morning-brief'])
+const NON_PERSISTED_ROOTS = new Set([
+  'status',
+  'status-stale',
+  'ai-health',
+  'ai-morning-brief',
+  'ai-portfolio-summary',
+])
 
 type PersistedMetaRecord = {
   id: string
@@ -66,7 +72,7 @@ export function isPersistableQueryKey(queryKey: QueryKey): boolean {
   if (!Array.isArray(queryKey) || queryKey.length === 0) return false
   const root = queryKey[0]
   if (typeof root !== 'string') return false
-  if (NON_PERSISTED_ROOTS.has(root) || root.startsWith('ai-')) return false
+  if (NON_PERSISTED_ROOTS.has(root) || root.startsWith('ai-') || root.startsWith('sidecar-')) return false
   return true
 }
 

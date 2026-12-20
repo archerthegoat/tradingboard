@@ -4,10 +4,17 @@ import type { SectorRow } from '@/api/queries'
 import { CHART_COLORS } from '@/components/charts/chartTheme'
 import { ResponsiveSvgChart, type SvgTooltipState } from '@/components/charts/ResponsiveSvgChart'
 import { WarRoomSvgDefs } from '@/components/charts/warRoomSvg'
+import { StatusBadge } from '@/components/Primitives'
 import { useQuickFact } from '@/components/QuickFactContext'
 import { percent, ratio } from '@/lib/format'
 import { isNum } from '@/pages/market/marketFormat'
-import { basketShortName } from './sectorDisplay'
+import {
+  describeAssetClassBadge,
+  formatRrgLabel,
+  formatSectorIdentity,
+  isQuickFactEligible,
+  resolveAssetClass,
+} from './sectorDisplay'
 
 const OBSIDIAN_PLOT_BG = '#0A0D16'
 const OBSIDIAN_FRAME_BORDER = 'rgba(255, 255, 255, 0.09)'
@@ -171,10 +178,14 @@ export const SectorMomentumScatter = memo(function SectorMomentumScatter({
           const y = row.rel_1m!
           const prevX = isNum(row.prev_1w_rel_3m) ? row.prev_1w_rel_3m : null
           const prevY = isNum(row.prev_1w_rel_1m) ? row.prev_1w_rel_1m : null
+          const identity = formatSectorIdentity(row.symbol, row.label)
+          const assetClass = resolveAssetClass(row)
           return {
             row,
             symbol: row.symbol,
-            label: basketShortName(row.symbol) ?? row.symbol,
+            identity,
+            assetClass,
+            label: formatRrgLabel(row.symbol),
             x,
             y,
             prevX,
@@ -211,6 +222,8 @@ export const SectorMomentumScatter = memo(function SectorMomentumScatter({
     ) * 1.18
 
   const hasVelocity = points.some((p) => p.prevX != null && p.prevY != null)
+  const activeClassBadge = active ? describeAssetClassBadge(active.assetClass) : null
+  const activeCanQuickFact = active ? isQuickFactEligible(active.symbol, active.assetClass) : false
 
   return (
     <div className="flex flex-col gap-2.5">
@@ -247,8 +260,15 @@ export const SectorMomentumScatter = memo(function SectorMomentumScatter({
         {active ? (
           <>
             <div className="flex flex-wrap items-center gap-2">
-              <span className="font-mono font-semibold text-primary">{active.symbol}</span>
-              <span className="text-secondary">{active.row.label}</span>
+              <span className="font-medium text-primary">{active.identity.dual}</span>
+              {active.identity.extraSubtitle && (
+                <span className="text-muted">({active.identity.extraSubtitle})</span>
+              )}
+              {activeClassBadge && (
+                <StatusBadge tone={activeClassBadge.tone} title={activeClassBadge.title}>
+                  {activeClassBadge.label}
+                </StatusBadge>
+              )}
               <span className="font-mono text-secondary">
                 3M {percent(active.x)} · 1M {percent(active.y)} · 量比5d {ratio(active.rvol)}
               </span>
@@ -256,14 +276,16 @@ export const SectorMomentumScatter = memo(function SectorMomentumScatter({
                 {active.quadLabel}
               </span>
             </div>
-            <button
-              type="button"
-              onClick={() => openQuickFact(active.symbol)}
-              className="inline-flex items-center gap-1 rounded border border-border-strong bg-surface px-2 py-0.5 text-xs text-info hover:bg-hover"
-            >
-              <span>标的速览</span>
-              <ArrowUpRight className="h-3.5 w-3.5" aria-hidden="true" />
-            </button>
+            {activeCanQuickFact && (
+              <button
+                type="button"
+                onClick={() => openQuickFact(active.symbol)}
+                className="inline-flex items-center gap-1 rounded border border-border-strong bg-surface px-2 py-0.5 text-xs text-info hover:bg-hover"
+              >
+                <span>标的速览</span>
+                <ArrowUpRight className="h-3.5 w-3.5" aria-hidden="true" />
+              </button>
+            )}
           </>
         ) : (
           <span className="text-muted">悬停气泡查看纯 1M / 3M 相对强弱与 1W 动量位移</span>
@@ -369,8 +391,11 @@ export const SectorMomentumScatter = memo(function SectorMomentumScatter({
                           y: pt.py,
                           content: (
                             <div className="space-y-0.5 font-mono">
-                              <div className="font-semibold text-primary">
-                                {pt.symbol} <span className="font-sans font-normal text-secondary">{pt.row.label}</span>
+                              <div className="font-sans font-semibold text-primary">
+                                {pt.identity.dual}
+                                {pt.identity.extraSubtitle && (
+                                  <span className="ml-1 font-normal text-secondary">({pt.identity.extraSubtitle})</span>
+                                )}
                               </div>
                               <div>
                                 3M {percent(pt.x)} · 1M {percent(pt.y)}
@@ -391,7 +416,11 @@ export const SectorMomentumScatter = memo(function SectorMomentumScatter({
                         onHover?.(null)
                         setTooltip(null)
                       }}
-                      onClick={(e) => (e.shiftKey ? openQuickFact(pt.symbol) : onSelect(pt.symbol))}
+                      onClick={(e) =>
+                        e.shiftKey && isQuickFactEligible(pt.symbol, pt.assetClass)
+                          ? openQuickFact(pt.symbol)
+                          : onSelect(pt.symbol)
+                      }
                     >
                       {arrow && pt.prevPx != null && pt.prevPy != null && (
                         <>

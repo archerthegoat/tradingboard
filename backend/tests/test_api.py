@@ -53,8 +53,15 @@ def add(client, symbol: str, holding: bool = False):
 
 def test_two_lists_exist_on_startup(client):
     body = client.get("/api/screens/watchlist").json()
-    assert [(s["key"], s["title"]) for s in body["lists"]] == [("index", "指数"), ("watch", "自选")]
+    assert [(s["key"], s["title"]) for s in body["lists"]] == [
+        ("portfolio", "持仓 Portfolio"),
+        ("plan", "待买计划 Plan"),
+        ("watch", "旧观察池 Watch"),
+        ("index", "基准指数 Index"),
+    ]
     assert symbols(client, "index") == ["SPX", "NDX", "VIX"]
+    assert symbols(client, "portfolio") == []
+    assert symbols(client, "plan") == []
     assert symbols(client, "watch") == []
 
 

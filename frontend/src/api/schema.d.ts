@@ -927,6 +927,26 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/screens/instruments/snapshot": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Get Instruments Snapshot
+         * @description Fast read-only batch snapshot of stocks & ETFs for enriching `holdings_overlay` rows.
+         */
+        get: operations["getInstrumentsSnapshot"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/screens/radar": {
         parameters: {
             query?: never;
@@ -1637,6 +1657,12 @@ export interface components {
              * @enum {string}
              */
             kind: "stock" | "etf";
+            /**
+             * List
+             * @default watch
+             * @enum {string}
+             */
+            list: "portfolio" | "plan" | "watch";
             /**
              * Holding
              * @default false
@@ -2426,6 +2452,8 @@ export interface components {
             tsmom_126: number | null;
             /** Ann Vol */
             ann_vol: number | null;
+            /** Rv20 Pct */
+            rv20_pct?: number | null;
             /** Ewma Vol */
             ewma_vol: number | null;
             /** Garch Vol */
@@ -2991,6 +3019,10 @@ export interface components {
             /** Episode Horizons Oos */
             episode_horizons_oos?: components["schemas"]["RadarHorizonImpact"][];
             oos_snapshot?: components["schemas"]["EventOosSnapshotModel"] | null;
+            /** Headline Stat Obs Pp */
+            headline_stat_obs_pp?: number | null;
+            /** Headline Stat Basis */
+            headline_stat_basis?: string | null;
             /** Condition Series */
             condition_series?: components["schemas"]["EventConditionSeriesModel"][];
             /** Episode Forward Paths */
@@ -4336,6 +4368,49 @@ export interface components {
             sma200?: (number | null)[];
             key_levels?: components["schemas"]["IndexStructureKeyLevelsModel"];
         };
+        /**
+         * InstrumentSnapshotItemModel
+         * @description Lightweight price/technicals snapshot for enriching any stock/ETF (e.g. holdings overlay).
+         */
+        InstrumentSnapshotItemModel: {
+            /** Symbol */
+            symbol: string;
+            /** Name */
+            name?: string | null;
+            /** Kind */
+            kind: string;
+            /** List Bucket */
+            list_bucket?: ("portfolio" | "plan" | "watch" | "index") | null;
+            /** As Of */
+            as_of?: string | null;
+            /** Price */
+            price?: number | null;
+            /** Close */
+            close?: number | null;
+            /** Ret 1D Pct */
+            ret_1d_pct?: number | null;
+            /** Ret 1M Pct */
+            ret_1m_pct?: number | null;
+            /** Ma200 Pct */
+            ma200_pct?: number | null;
+            /** Ma200 Dist Pct */
+            ma200_dist_pct?: number | null;
+            /** Dd 52W Pct */
+            dd_52w_pct?: number | null;
+        };
+        /** InstrumentSnapshotResponse */
+        InstrumentSnapshotResponse: {
+            /**
+             * Schema Version
+             * @default tb.instruments_snapshot/1
+             * @constant
+             */
+            schema_version: "tb.instruments_snapshot/1";
+            /** As Of */
+            as_of?: string | null;
+            /** Items */
+            items?: components["schemas"]["InstrumentSnapshotItemModel"][];
+        };
         /** InternalBreadthModel */
         InternalBreadthModel: {
             /** As Of */
@@ -5525,6 +5600,33 @@ export interface components {
             /** Spx Close */
             spx_close?: number | null;
         };
+        /**
+         * NarrativePillarSnapshotModel
+         * @description Point-in-time historical snapshot for one of the 4 macro pillars (zero lookahead).
+         */
+        NarrativePillarSnapshotModel: {
+            /**
+             * State
+             * @enum {string}
+             */
+            state: "normal" | "alert" | "high" | "unknown";
+            /** State Label */
+            state_label: string;
+            /**
+             * Tone
+             * @enum {string}
+             */
+            tone: "pos" | "neutral" | "warn" | "neg";
+            /** Lead Key */
+            lead_key: string;
+            /** Lead Value */
+            lead_value?: number | null;
+            /**
+             * Lead Unit
+             * @default
+             */
+            lead_unit: string;
+        };
         /** NarrativeTimelineModel */
         NarrativeTimelineModel: {
             /**
@@ -5559,21 +5661,49 @@ export interface components {
              * @enum {string}
              */
             regime: "normal" | "alert" | "high" | "unknown";
+            /** Overall State */
+            overall_state?: ("normal" | "alert" | "high" | "unknown") | null;
+            /** Regime Label */
+            regime_label?: string | null;
             /** Vix */
             vix?: number | null;
             /** Vix Ratio */
             vix_ratio?: number | null;
             /** Hy Oas */
             hy_oas?: number | null;
+            /** Hy Oas Bps */
+            hy_oas_bps?: number | null;
             /** Sofr Iorb Bp */
             sofr_iorb_bp?: number | null;
             /** Breadth Ma50 Pct */
             breadth_ma50_pct?: number | null;
+            /** Breadth Ma200 Pct */
+            breadth_ma200_pct?: number | null;
+            /** Spy Vs Ma200 Pct */
+            spy_vs_ma200_pct?: number | null;
+            /** Spx Vs Ma200 Pct */
+            spx_vs_ma200_pct?: number | null;
+            /** Us10Y Pct */
+            us10y_pct?: number | null;
+            /** Real10Y Pct */
+            real10y_pct?: number | null;
+            /** Real10Y Chg63D Pp */
+            real10y_chg63d_pp?: number | null;
+            /** Yc 10Y2Y Bps */
+            yc_10y2y_bps?: number | null;
+            /** Usdjpy */
+            usdjpy?: number | null;
+            /** Move */
+            move?: number | null;
             /** Collateral State */
             collateral_state?: ("state_1_normal_hedge" | "state_2_centripetal" | "state_3_macro_washout" | "unknown") | null;
             /** Octant Scores */
             octant_scores?: {
                 [key: string]: number | null;
+            };
+            /** Pillar States */
+            pillar_states?: {
+                [key: string]: components["schemas"]["NarrativePillarSnapshotModel"];
             };
         };
         /** NewsBriefBatchRequest */
@@ -6502,6 +6632,30 @@ export interface components {
             /** Published At */
             published_at: string;
         };
+        /**
+         * QuickFactAlertModel
+         * @description Active system/valuation/trigger/catalyst alert matching `/api/screens/radar` semantics.
+         */
+        QuickFactAlertModel: {
+            /**
+             * Kind
+             * @enum {string}
+             */
+            kind: "trigger_hit" | "valuation_extreme_low" | "valuation_extreme_high" | "earnings_soon" | "ticker_catalyst";
+            /**
+             * Severity
+             * @enum {string}
+             */
+            severity: "high" | "medium" | "info";
+            /** Title */
+            title: string;
+            /** Detail */
+            detail: string;
+            /** Metric Value */
+            metric_value?: number | null;
+            /** As Of */
+            as_of?: string | null;
+        };
         /** QuickFactCheckupChipModel */
         QuickFactCheckupChipModel: {
             /** Key */
@@ -6607,6 +6761,8 @@ export interface components {
             auto_peers?: components["schemas"]["QuickFactPeerModel"][];
             /** Active Triggers */
             active_triggers?: components["schemas"]["EvaluatedWatchlistTriggerModel"][];
+            /** System Alerts */
+            system_alerts?: components["schemas"]["QuickFactAlertModel"][];
             /** Recent Briefs */
             recent_briefs?: components["schemas"]["NewsBriefItem"][];
             active_dossier_summary?: components["schemas"]["QuickFactActiveDossierSummaryModel"] | null;
@@ -6916,6 +7072,12 @@ export interface components {
             horizon_days: number;
             /** N Episodes */
             n_episodes: number;
+            /**
+             * Metric
+             * @default return
+             * @enum {string}
+             */
+            metric: "return" | "drawdown";
             /** Win Rate Pct */
             win_rate_pct?: number | null;
             /** Median Return Pct */
@@ -6924,12 +7086,31 @@ export interface components {
             mean_return_pct?: number | null;
             /** Unconditional Median Return Pct */
             unconditional_median_return_pct?: number | null;
+            /** Unconditional Mean Return Pct */
+            unconditional_mean_return_pct?: number | null;
             /** Excess Median Return Pp */
             excess_median_return_pp?: number | null;
+            /** Excess Mean Return Pp */
+            excess_mean_return_pp?: number | null;
             /** Median Drawdown Pct */
             median_drawdown_pct?: number | null;
             /** Max Drawdown Pct */
             max_drawdown_pct?: number | null;
+            /** Unconditional Median Drawdown Pct */
+            unconditional_median_drawdown_pct?: number | null;
+            /** Unconditional Mean Drawdown Pct */
+            unconditional_mean_drawdown_pct?: number | null;
+            /** Excess Median Drawdown Pp */
+            excess_median_drawdown_pp?: number | null;
+            /** Excess Mean Drawdown Pp */
+            excess_mean_drawdown_pp?: number | null;
+            /** Primary Excess Pp */
+            primary_excess_pp?: number | null;
+            /**
+             * Stat Basis
+             * @default unconditional_median_return
+             */
+            stat_basis: string;
             /** Median Runup Pct */
             median_runup_pct?: number | null;
             /** Max Runup Pct */
@@ -7061,6 +7242,16 @@ export interface components {
             watchlist_alerts?: components["schemas"]["RadarWatchlistAlertModel"][];
             /** Watchlist Overview */
             watchlist_overview?: components["schemas"]["RadarWatchlistOverviewItemModel"][];
+            /**
+             * Core Pool Empty
+             * @default false
+             */
+            core_pool_empty: boolean;
+            /**
+             * Legacy Watch Count
+             * @default 0
+             */
+            legacy_watch_count: number;
             /** Pending Dossier Reviews */
             pending_dossier_reviews?: components["schemas"]["QuickFactPendingDossierReviewModel"][];
             backlog_counts: components["schemas"]["RadarBacklogCountsModel"];
@@ -7170,13 +7361,19 @@ export interface components {
         };
         /**
          * RadarWatchlistOverviewItemModel
-         * @description Compact `plan`/`portfolio` watchlist row for `/radar` Layer 3 toggle (zero missing 1M).
+         * @description Compact `plan`/`portfolio` watchlist row for `/radar` Layer 3 (supports stocks & ETFs).
          */
         RadarWatchlistOverviewItemModel: {
             /** Symbol */
             symbol: string;
             /** Name */
             name?: string | null;
+            /**
+             * Kind
+             * @default stock
+             * @enum {string}
+             */
+            kind: "stock" | "etf";
             /**
              * List Bucket
              * @enum {string}
@@ -7186,12 +7383,16 @@ export interface components {
             as_of?: string | null;
             /** Price */
             price?: number | null;
+            /** Close */
+            close?: number | null;
             /** Ret 1D Pct */
             ret_1d_pct?: number | null;
             /** Ret 1M Pct */
             ret_1m_pct?: number | null;
             /** Ma200 Pct */
             ma200_pct?: number | null;
+            /** Ma200 Dist Pct */
+            ma200_dist_pct?: number | null;
             /** Dd 52W Pct */
             dd_52w_pct?: number | null;
             /** Primary Multiple Rule */
@@ -7765,6 +7966,12 @@ export interface components {
             /** Label */
             label: string;
             /**
+             * Asset Class
+             * @default etf
+             * @enum {string}
+             */
+            asset_class: "etf" | "basket";
+            /**
              * Period
              * @enum {string}
              */
@@ -7795,6 +8002,22 @@ export interface components {
              * @enum {string}
              */
             holdings_mode: "issuer_official" | "custom_basket" | "curated_proxy";
+            /**
+             * Holdings Source
+             * @default unavailable
+             * @enum {string}
+             */
+            holdings_source: "ssga_xlsx" | "sec_nport" | "ishares_csv" | "custom_basket" | "curated_proxy" | "legacy_snapshot" | "unavailable";
+            /**
+             * Holdings Total Count
+             * @default 0
+             */
+            holdings_total_count: number;
+            /**
+             * Holdings Weight Sum Pct
+             * @default 0
+             */
+            holdings_weight_sum_pct: number;
             /** Purity Note */
             purity_note?: string | null;
             /**
@@ -7803,6 +8026,19 @@ export interface components {
              * @enum {string}
              */
             weighting_mode: "etf" | "capped_cw" | "equal_weight_fallback";
+            /**
+             * Coverage Status
+             * @default complete
+             * @enum {string}
+             */
+            coverage_status: "complete" | "partial_mcap_fallback" | "data_incomplete";
+            /**
+             * Data Incomplete
+             * @default false
+             */
+            data_incomplete: boolean;
+            /** Bar Coverage Pct */
+            bar_coverage_pct?: number | null;
             /** Breadth Ema20 Pct */
             breadth_ema20_pct?: number | null;
             /** Breadth Sma50 Pct */
@@ -7925,11 +8161,30 @@ export interface components {
             /** Cluster */
             cluster?: ("ai_infra" | "software_frontier" | "consumer_defense" | "cyclical_bio") | null;
             /**
+             * Asset Class
+             * @default etf
+             * @enum {string}
+             */
+            asset_class: "etf" | "basket";
+            /**
              * Weighting Mode
              * @default etf
              * @enum {string}
              */
             weighting_mode: "etf" | "capped_cw" | "equal_weight_fallback";
+            /**
+             * Coverage Status
+             * @default complete
+             * @enum {string}
+             */
+            coverage_status: "complete" | "partial_mcap_fallback" | "data_incomplete";
+            /**
+             * Data Incomplete
+             * @default false
+             */
+            data_incomplete: boolean;
+            /** Bar Coverage Pct */
+            bar_coverage_pct?: number | null;
             /** Median 1W */
             median_1w?: number | null;
             /** Median 1M */
@@ -8847,6 +9102,12 @@ export interface components {
             promote_block_reason?: string | null;
             /** Promote Recheck After */
             promote_recheck_after?: string | null;
+            /** Max Dd Pct */
+            max_dd_pct?: number | null;
+            /** Total Sharpe B */
+            total_sharpe_b?: number | null;
+            /** Excess Ir B */
+            excess_ir_b?: number | null;
             /** Referenced Events */
             referenced_events?: components["schemas"]["StrategyLineageEventRefModel"][];
             /** Created At */
@@ -9246,6 +9507,11 @@ export interface components {
              * @default false
              */
             prune: boolean;
+            /**
+             * Prune Watch
+             * @default false
+             */
+            prune_watch: boolean;
         };
         /** SyncWatchlistResponse */
         SyncWatchlistResponse: {
@@ -10252,7 +10518,7 @@ export interface components {
              * Key
              * @enum {string}
              */
-            key: "index" | "watch";
+            key: "portfolio" | "plan" | "watch" | "index";
             /** Title */
             title: string;
             /** Rows */
@@ -12259,6 +12525,38 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["StrategyRecordModel"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    getInstrumentsSnapshot: {
+        parameters: {
+            query: {
+                /** @description Comma-separated ticker list (<=60) */
+                symbols: string;
+            };
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["InstrumentSnapshotResponse"];
                 };
             };
             /** @description Validation Error */

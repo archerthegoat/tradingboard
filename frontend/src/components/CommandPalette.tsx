@@ -14,7 +14,7 @@ import {
   type ValuationScreen,
   valuationQuery,
 } from '@/api/queries'
-import { ESC_PRIORITY, useEscHandler } from '@/lib/hotkeysStore'
+import { ESC_PRIORITY, isImeComposingEvent, useEscHandler } from '@/lib/hotkeysStore'
 import { cn } from '@/lib/utils'
 import { useQuickFact } from './QuickFactContext'
 
@@ -30,12 +30,13 @@ type PaletteEntry = {
 }
 
 const PAGES: readonly PaletteEntry[] = [
-  { id: 'page:/radar', kind: 'page', code: '1', label: '今日决策 · 实战雷达', subtitle: '生效事件、待审买方研报、自选作战清单与组合暴露', badges: ['工作台'], defaultTo: '/radar' },
-  { id: 'page:/market', kind: 'page', code: '2', label: '市场归因 · 概览与双平面雷达', subtitle: '市场裁决 · 四支柱雷达 · 宏观叙事时间轴', badges: ['工作台'], defaultTo: '/market' },
+  { id: 'page:/radar', kind: 'page', code: '1', label: '今日决策', subtitle: '今日决策概览、待审买方研报、生效事件与组合暴露', badges: ['工作台'], defaultTo: '/radar' },
+  { id: 'page:/portfolio', kind: 'page', code: '2', label: '持仓与自选', subtitle: '脱敏持仓权重分布、自选观察清单与触发提醒', badges: ['工作台'], defaultTo: '/portfolio' },
+  { id: 'page:/market', kind: 'page', code: '3', label: '市场归因 · 概览与双平面雷达', subtitle: '市场裁决 · 四支柱雷达 · 宏观叙事时间轴', badges: ['工作台'], defaultTo: '/market' },
   { id: 'page:/market?tab=macro', kind: 'page', code: 'M2', label: '市场 · 宏观与流动性', subtitle: '资金管道拓扑、SPX 周期、国债曲线与信用利差', badges: ['市场视角'], defaultTo: '/market?tab=macro' },
   { id: 'page:/market?tab=cross_asset', kind: 'page', code: 'M3', label: '市场 · 波动与跨资产', subtitle: '36 ETF 跨资产记分板、CBOE IV 期限结构与 PCA', badges: ['市场视角'], defaultTo: '/market?tab=cross_asset' },
   { id: 'page:/market?tab=breadth_sectors', kind: 'page', code: 'M4', label: '市场 · 广度与板块轮动', subtitle: '标普 500 252 日广度门禁 · RRG 轮动 · 伸展分位', badges: ['市场视角'], defaultTo: '/market?tab=breadth_sectors' },
-  { id: 'page:/quant', kind: 'page', code: '3', label: '量化验证 · 事件验证', subtitle: '事件标点图、Dev/OOS 记分卡与晋升档案', badges: ['工作台'], defaultTo: '/quant?tab=events' },
+  { id: 'page:/quant', kind: 'page', code: '4', label: '量化验证 · 事件验证', subtitle: '事件标点图、Dev/OOS 记分卡与晋升档案', badges: ['工作台'], defaultTo: '/quant?tab=events' },
   { id: 'page:/quant?tab=strategies', kind: 'page', code: 'Q2', label: '量化验证 · 策略验证', subtitle: '声明式策略双基准、Tearsheet、实时蒙特卡洛与危机解剖', badges: ['量化视角'], defaultTo: '/quant?tab=strategies' },
   { id: 'page:/quant?tab=ledger', kind: 'page', code: 'Q3', label: '量化验证 · 不可篡改账本', subtitle: '事件与策略双哈希链审计与两级 FDR', badges: ['量化视角'], defaultTo: '/quant?tab=ledger' },
 ]
@@ -106,8 +107,17 @@ export function CommandPalette({ open, onOpenChange }: { open: boolean; onOpenCh
   return (
     <Dialog.Root
       open={open}
+      modal={false}
       onOpenChange={(next, details) => {
         if (!next && details?.reason === 'escape-key') return
+        if (
+          !next &&
+          details?.reason === 'outside-press' &&
+          details.event?.target instanceof Element &&
+          details.event.target.closest('header')
+        ) {
+          return
+        }
         onOpenChange(next)
       }}
     >
@@ -121,6 +131,7 @@ function CommandPaletteDialog({ onClose }: { onClose: () => void }) {
   const navigate = useNavigate()
   const { openQuickFact } = useQuickFact()
   const inputRef = useRef<HTMLInputElement | null>(null)
+  const optionRefs = useRef<Array<HTMLLIElement | null>>([])
   const [query, setQuery] = useState('')
   const [activeIndex, setActiveIndex] = useState(0)
   const [loadingLegacy, setLoadingLegacy] = useState(false)
@@ -316,6 +327,13 @@ function CommandPaletteDialog({ onClose }: { onClose: () => void }) {
   const filtered = useMemo(() => rankEntries(allEntries, query), [allEntries, query])
   const clampedActiveIndex = filtered.length === 0 ? 0 : Math.min(activeIndex, filtered.length - 1)
 
+  useEffect(() => {
+    const activeEl = optionRefs.current[clampedActiveIndex]
+    if (activeEl && typeof activeEl.scrollIntoView === 'function') {
+      activeEl.scrollIntoView({ block: 'nearest' })
+    }
+  }, [clampedActiveIndex])
+
   const commit = (entry: PaletteEntry | undefined) => {
     if (!entry) return
     onClose()
@@ -357,6 +375,7 @@ function CommandPaletteDialog({ onClose }: { onClose: () => void }) {
               setActiveIndex(0)
             }}
             onKeyDown={(e) => {
+              if (e.nativeEvent.isComposing || isImeComposingEvent(e.nativeEvent)) return
               if (e.key === 'ArrowDown') {
                 e.preventDefault()
                 setActiveIndex((i) => (filtered.length === 0 ? 0 : (i + 1) % filtered.length))
@@ -396,6 +415,9 @@ function CommandPaletteDialog({ onClose }: { onClose: () => void }) {
             filtered.map((item, idx) => (
               <li
                 key={item.id}
+                ref={(el) => {
+                  optionRefs.current[idx] = el
+                }}
                 role="option"
                 aria-selected={idx === clampedActiveIndex}
                 onMouseEnter={() => setActiveIndex(idx)}
@@ -460,11 +482,11 @@ const SHORTCUTS = [
   ['⌘K / Ctrl+K', '打开或关闭命令面板'],
   ['⌘I / Ctrl+I', '打开或关闭 DeepSeek AI Copilot 面板'],
   ['Shift+Enter', '在命令面板中直接打开全局标的检视器'],
-  ['1 – 3', '直达工作台：1 今日决策 · 2 市场归因 · 3 量化验证'],
+  ['1 – 4', '直达工作台：1 今日决策 · 2 持仓与自选 · 3 市场归因 · 4 量化验证'],
   ['/', '聚焦页内搜索（其他页打开命令面板）'],
   ['↑ / ↓ 或 j / k', '在主表中移动行光标（检视器打开时联动切换）'],
   ['Enter', '打开当前光标行详情'],
-  ['Esc', '按层关闭：命令面板 → 快捷键表 → 右侧面板 → 弹层 → 检视器 → 行光标'],
+  ['Esc', '按层关闭：命令面板 → 快捷键表 → 弹层 → 右侧面板 → 检视器 → 行光标'],
   ['?', '显示或关闭此快捷键速查表'],
 ] as const
 
@@ -474,8 +496,17 @@ export function ShortcutSheet({ open, onOpenChange }: { open: boolean; onOpenCha
   return (
     <Dialog.Root
       open={open}
+      modal={false}
       onOpenChange={(next, details) => {
         if (!next && details?.reason === 'escape-key') return
+        if (
+          !next &&
+          details?.reason === 'outside-press' &&
+          details.event?.target instanceof Element &&
+          details.event.target.closest('header')
+        ) {
+          return
+        }
         onOpenChange(next)
       }}
     >

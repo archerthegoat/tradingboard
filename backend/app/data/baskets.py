@@ -1,8 +1,10 @@
 """Custom theme basket synthesis (`basket-v2` Capped-CW + whole-series EW fallback) and
-write-side materialization."""
+write-side materialization into `instruments(kind='basket')` + `basket_constituents`."""
 
 from __future__ import annotations
 
+import json
+import math
 import sqlite3
 from collections.abc import Mapping, Sequence
 from dataclasses import dataclass
@@ -20,13 +22,16 @@ from app.domain.market import Series
 from app.universe import BASKET_LABELS, BASKET_MEMBERS, SECTOR_GROUPS
 
 WeightingMode = Literal["capped_cw", "equal_weight_fallback"]
+CoverageStatus = Literal["complete", "partial_mcap_fallback", "data_incomplete"]
 
 # Require >= 1 trading year (252 sessions, matching `STRETCH_MIN_PCT_OBS`, covering 6M returns and
 # 30-week weekly RRG) whenever EW history is at least that long, preventing a short Capped-CW tail
 # from blanking 3M/6M returns, weekly RRG, or stretch percentile ranks.
 MIN_CAPPED_CW_BARS = sectors.STRETCH_MIN_PCT_OBS
+MIN_BAR_COVERAGE_RATIO = 0.70
 BASKET_V2_SOURCE = "basket-v2:capped_cw"
 BASKET_EW_SOURCE = "basket"
+BASKET_MCAP_FALLBACK_META_PREFIX = "basket_mcap_fallback:"
 
 
 @dataclass(frozen=True, slots=True)
@@ -38,6 +43,192 @@ class BuiltBasket:
     excluded_symbols: tuple[str, ...]
     has_segment_breaks: bool
     unverified_after_filing_members: tuple[str, ...] = ()
+    configured_count: int = 0
+    bar_coverage_count: int = 0
+    bar_coverage_ratio: float = 0.0
+    coverage_status: CoverageStatus = "complete"
+    data_incomplete: bool = False
+    mcap_fallback_members: tuple[str, ...] = ()
+
+
+def get_basket_constituents(conn: sqlite3.Connection, basket: str) -> list[sqlite3.Row]:
+    """Read stored constituent weights for a custom basket from `basket_constituents`."""
+    return conn.execute(
+        "SELECT asset, name, weight, as_of FROM basket_constituents "
+        "WHERE basket = ? ORDER BY weight DESC, asset ASC",
+        (basket,),
+    ).fetchall()
+
+
+def _mcap_fallback_meta_key(symbol: str) -> str:
+    return f"{BASKET_MCAP_FALLBACK_META_PREFIX}{symbol}"
+
+
+def get_basket_mcap_fallback_members(
+    conn: sqlite3.Connection,
+    symbol: str,
+) -> tuple[str, ...]:
+    """Read persisted mcap-fallback member symbols for a materialized basket from `meta`."""
+    row = conn.execute(
+        "SELECT value FROM meta WHERE key = ?",
+        (_mcap_fallback_meta_key(symbol),),
+    ).fetchone()
+    if row is None or not row[0]:
+        return ()
+    else:
+        pass
+    try:
+        raw = json.loads(str(row[0]))
+    except (TypeError, ValueError):
+        return ()
+    if isinstance(raw, list):
+        return tuple(str(s) for s in raw if isinstance(s, str) and s)
+    else:
+        return ()
+
+
+def get_basket_mcap_fallback_members_batch(
+    conn: sqlite3.Connection,
+    symbols: Sequence[str],
+) -> dict[str, tuple[str, ...]]:
+    """Batch-read persisted mcap-fallback member symbols for materialized baskets from `meta`."""
+    if not symbols:
+        return {}
+    else:
+        pass
+    keys = [_mcap_fallback_meta_key(sym) for sym in symbols]
+    out: dict[str, tuple[str, ...]] = {}
+    prefix_len = len(BASKET_MCAP_FALLBACK_META_PREFIX)
+    for key, val in conn.execute(
+        "SELECT key, value FROM meta WHERE key IN (SELECT DISTINCT value FROM json_each(?))",
+        (json.dumps(keys),),
+    ):
+        sym = str(key)[prefix_len:]
+        if not val:
+            out[sym] = ()
+            continue
+        else:
+            pass
+        try:
+            raw = json.loads(str(val))
+        except (TypeError, ValueError):
+            out[sym] = ()
+            continue
+        if isinstance(raw, list):
+            out[sym] = tuple(str(s) for s in raw if isinstance(s, str) and s)
+        else:
+            out[sym] = ()
+    return out
+
+
+def set_basket_mcap_fallback_members(
+    conn: sqlite3.Connection,
+    symbol: str,
+    members: Sequence[str],
+) -> None:
+    """Persist sorted mcap-fallback member list for a materialized basket in `meta`."""
+    payload = json.dumps(sorted(set(members)))
+    conn.execute(
+        "INSERT INTO meta (key, value) VALUES (?, ?) "
+        "ON CONFLICT(key) DO UPDATE SET value = excluded.value",
+        (_mcap_fallback_meta_key(symbol), payload),
+    )
+
+
+def replace_basket_constituents(
+    conn: sqlite3.Connection,
+    basket: str,
+    holdings: Sequence[Holding],
+    fetched_at: str,
+) -> None:
+    """Persist custom basket weights in `basket_constituents` and keep `etf_holdings` clean."""
+    conn.execute("DELETE FROM basket_constituents WHERE basket = ?", (basket,))
+    conn.execute("DELETE FROM etf_holdings WHERE etf = ?", (basket,))
+    conn.executemany(
+        "INSERT INTO basket_constituents (basket, asset, name, weight, as_of, fetched_at) "
+        "VALUES (?, ?, ?, ?, ?, ?)",
+        [(basket, h.asset, h.name, h.weight, h.as_of, fetched_at) for h in holdings],
+    )
+
+
+def blend_missing_mcap_weights(
+    active_members: Sequence[str],
+    cw_weights: Mapping[str, float],
+    *,
+    min_cap: float = domain_baskets.MIN_CAP,
+    cap_numerator: float = domain_baskets.CAP_NUMERATOR,
+) -> tuple[dict[str, float], tuple[str, ...]]:
+    """Assign fair equal-weight shares (`1 / N_active`) to active members lacking SEC PIT mcap.
+
+    Preserves `sum(w) == 1.0`, `0 < w_i <= cap`, and exact relative proportions among known-mcap
+    members so foreign/ADR members (`NBIS`, `SKHY`) or share-basis gaps (`DG`, `CRWD`) never render
+    with `0.0%` weight when actively trading.
+    """
+    ordered_active = list(dict.fromkeys(active_members))
+    n_active = len(ordered_active)
+    if n_active == 0:
+        return {}, ()
+    else:
+        pass
+
+    known: dict[str, float] = {}
+    missing: list[str] = []
+    for sym in ordered_active:
+        w = cw_weights.get(sym)
+        if w is not None and math.isfinite(w) and w > 0.0:
+            known[sym] = float(w)
+        else:
+            missing.append(sym)
+
+    if not missing:
+        tot = math.fsum(known.values())
+        if tot > 0.0 and abs(tot - 1.0) > 1e-12:
+            return {sym: w / tot for sym, w in known.items()}, ()
+        else:
+            return known, ()
+    else:
+        pass
+
+    if not known:
+        eq = 1.0 / n_active
+        return {sym: eq for sym in ordered_active}, tuple(missing)
+    else:
+        pass
+
+    cap = min(1.0, max(min_cap, cap_numerator / n_active))
+    w_miss = min(cap, 1.0 / n_active)
+    fixed: dict[str, float] = {sym: w_miss for sym in missing}
+    remaining = max(0.0, 1.0 - w_miss * len(missing))
+
+    free: dict[str, float] = dict(known)
+    for _ in range(len(known) + 1):
+        if not free:
+            break
+        else:
+            pass
+        tot_free = math.fsum(free.values())
+        if tot_free <= 0.0:
+            break
+        else:
+            pass
+        over = [sym for sym, val in free.items() if remaining * (val / tot_free) > cap + 1e-15]
+        if not over:
+            for sym, val in free.items():
+                fixed[sym] = remaining * (val / tot_free)
+            free.clear()
+            break
+        else:
+            for sym in over:
+                fixed[sym] = cap
+                remaining = max(0.0, remaining - cap)
+                del free[sym]
+
+    tot_all = math.fsum(fixed.values())
+    if tot_all > 0.0 and abs(tot_all - 1.0) > 1e-12:
+        fixed = {sym: w / tot_all for sym, w in fixed.items()}
+    else:
+        pass
+    return fixed, tuple(missing)
 
 
 def _closes(bars: list[Bar]) -> Series:
@@ -50,6 +241,18 @@ def _truncate_bars(bars: list[Bar], as_of: str | None) -> list[Bar]:
     else:
         cutoff = date.fromisoformat(as_of[:10])
         return [b for b in bars if date.fromisoformat(b.date[:10]) <= cutoff]
+
+
+def _has_bar_on_day(bars: Sequence[Bar], target_day: str) -> bool:
+    for bar in reversed(bars[-10:]):
+        d = bar.date[:10]
+        if d == target_day:
+            return True
+        elif d < target_day:
+            return False
+        else:
+            pass
+    return False
 
 
 def full_membership_since(
@@ -98,14 +301,19 @@ def build_basket_series(
     - Uses the latest contiguous `Capped-CW` segment ONLY when it has `>= 2` bars, reaches the
       latest equal-weight trading session, and spans at least `min(min_capped_cw_bars, len(ew))`
       sessions (preventing short post-gap fragments from blanking 1M+ metrics or RRG).
-    - Otherwise falls back at the whole-series level to equal-weight (`equal_weight_fallback`).
-      Never stitches `Capped-CW` and equal-weight curves mid-series.
+    - Active members trading on the latest session whose SEC PIT shares are absent (e.g. foreign
+      ADRs or share-basis gaps) receive fair equal-weight normalization (`1 / N_active`) instead of
+      `0.0%` weight.
+    - Enforces an explicit `<70%` bar-coverage health gate exposing `coverage_status` and
+      `data_incomplete` instead of silent 0% ghost rows.
     """
+    configured_count = len(members)
     truncated: dict[str, list[Bar]] = {
         name: _truncate_bars(member_bars.get(name, []), as_of) for name in members
     }
     parts = [truncated[name] for name in members if truncated[name]]
     if len(parts) < 2:
+        cov_ratio = (len(parts) / configured_count) if configured_count > 0 else 0.0
         return BuiltBasket(
             symbol=symbol,
             bars=[],
@@ -113,6 +321,11 @@ def build_basket_series(
             latest_weights={},
             excluded_symbols=tuple(members),
             has_segment_breaks=False,
+            configured_count=configured_count,
+            bar_coverage_count=len(parts),
+            bar_coverage_ratio=round(cov_ratio, 4),
+            coverage_status="data_incomplete",
+            data_incomplete=True,
         )
     else:
         pass
@@ -169,19 +382,53 @@ def build_basket_series(
         and latest_seg[-1].date >= fresh_floor
     ):
         cw_bars = [Bar(pt.date, pt.level, pt.level, pt.level, pt.level, None) for pt in latest_seg]
-        weighted_set = set(dict(latest_seg[-1].weights))
+        latest_day = latest_seg[-1].date[:10]
+        raw_cw_weights = dict(latest_seg[-1].weights)
+        active_on_latest = [m for m in members if _has_bar_on_day(truncated[m], latest_day)]
+        blended_weights, mcap_fallback = blend_missing_mcap_weights(
+            active_on_latest, raw_cw_weights
+        )
+        bar_cov_count = len(active_on_latest)
+        bar_cov_ratio = (bar_cov_count / configured_count) if configured_count > 0 else 0.0
+        incomplete = bar_cov_ratio < MIN_BAR_COVERAGE_RATIO
+        if incomplete:
+            cov_status: CoverageStatus = "data_incomplete"
+        elif mcap_fallback:
+            cov_status = "partial_mcap_fallback"
+        else:
+            cov_status = "complete"
+        still_excluded = tuple(
+            s for s in latest_seg[-1].excluded_symbols if s not in blended_weights
+        )
+        weighted_set = set(raw_cw_weights)
         return BuiltBasket(
             symbol=symbol,
             bars=cw_bars,
             weighting_mode="capped_cw",
-            latest_weights=dict(latest_seg[-1].weights),
-            excluded_symbols=latest_seg[-1].excluded_symbols,
+            latest_weights=blended_weights,
+            excluded_symbols=still_excluded,
             has_segment_breaks=cw.has_segment_breaks,
             unverified_after_filing_members=tuple(
                 m for m in unverified_members if m in weighted_set
             ),
+            configured_count=configured_count,
+            bar_coverage_count=bar_cov_count,
+            bar_coverage_ratio=round(bar_cov_ratio, 4),
+            coverage_status=cov_status,
+            data_incomplete=incomplete,
+            mcap_fallback_members=mcap_fallback,
         )
     else:
+        ew_latest = ew_series[-1][0][:10] if ew_series else None
+        active_on_latest = (
+            [m for m in members if _has_bar_on_day(truncated[m], ew_latest)]
+            if ew_latest is not None
+            else []
+        )
+        bar_cov_count = len(active_on_latest)
+        bar_cov_ratio = (bar_cov_count / configured_count) if configured_count > 0 else 0.0
+        incomplete = (len(ew_series) < 2) or (bar_cov_ratio < MIN_BAR_COVERAGE_RATIO)
+        cov_status = "data_incomplete" if incomplete else "complete"
         eq_w = 1.0 / len(members)
         return BuiltBasket(
             symbol=symbol,
@@ -191,6 +438,12 @@ def build_basket_series(
             excluded_symbols=(),
             has_segment_breaks=cw.has_segment_breaks,
             unverified_after_filing_members=(),
+            configured_count=configured_count,
+            bar_coverage_count=bar_cov_count,
+            bar_coverage_ratio=round(bar_cov_ratio, 4),
+            coverage_status=cov_status,
+            data_incomplete=incomplete,
+            mcap_fallback_members=(),
         )
 
 
@@ -324,7 +577,7 @@ def _desired_holdings(
         rows.sort(key=lambda item: (-item[1].weight, item[0]))
         return [holding for _, holding in rows]
     else:
-        eq_weight = 100.0 / len(members)
+        eq_weight = round(100.0 / len(members), 4)
         return [
             Holding(
                 asset=name,
@@ -337,7 +590,7 @@ def _desired_holdings(
 
 
 def materialize_baskets(conn: sqlite3.Connection, fetched_at: str) -> int:
-    """Persist custom basket bars and latest `Capped-CW` (or EW fallback) holdings."""
+    """Persist custom basket bars (`kind='basket'`) and weights in `basket_constituents`."""
     _, _, built_map = build_screen_baskets(conn)
     updated = 0
     for symbol in BASKET_MEMBERS:
@@ -366,20 +619,39 @@ def materialize_baskets(conn: sqlite3.Connection, fetched_at: str) -> int:
             )
         )
 
-        stored_holdings = store.get_holdings(conn, symbol)
-        stored_weights = {h["asset"]: float(h["weight"]) for h in stored_holdings}
+        inst_row = store.instrument(conn, symbol)
+        kind_match = inst_row is not None and str(inst_row["kind"]) == "basket"
+        stray_etf_rows = conn.execute(
+            "SELECT 1 FROM etf_holdings WHERE etf = ? LIMIT 1", (symbol,)
+        ).fetchone()
+
+        stored_constituents = get_basket_constituents(conn, symbol)
+        stored_weights = {str(h["asset"]): float(h["weight"]) for h in stored_constituents}
         desired_weights = {d.asset: d.weight for d in desired}
-        holdings_match = set(stored_weights) == set(desired_weights) and all(
-            abs(stored_weights[k] - desired_weights[k]) < 1e-4 for k in desired_weights
+        holdings_match = (
+            stray_etf_rows is None
+            and set(stored_weights) == set(desired_weights)
+            and all(abs(stored_weights[k] - desired_weights[k]) < 1e-4 for k in desired_weights)
         )
 
-        if bars_match and holdings_match:
+        desired_fallback = tuple(sorted(set(built.mcap_fallback_members)))
+        desired_fallback_json = json.dumps(list(desired_fallback))
+        stored_fallback_row = conn.execute(
+            "SELECT value FROM meta WHERE key = ?",
+            (_mcap_fallback_meta_key(symbol),),
+        ).fetchone()
+        fallback_match = (
+            stored_fallback_row is not None and str(stored_fallback_row[0]) == desired_fallback_json
+        )
+
+        if bars_match and holdings_match and kind_match and fallback_match:
             continue
         else:
             pass
-        store.upsert_instrument(conn, symbol, "etf", BASKET_LABELS[symbol])
+        store.upsert_instrument(conn, symbol, "basket", BASKET_LABELS[symbol])
         store.replace_bars(conn, symbol, series, source, fetched_at)
-        store.replace_holdings(conn, symbol, desired, fetched_at)
+        replace_basket_constituents(conn, symbol, desired, fetched_at)
+        set_basket_mcap_fallback_members(conn, symbol, desired_fallback)
         updated += 1
     if updated > 0:
         store.bump_generation(conn)
