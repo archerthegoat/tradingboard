@@ -1,5 +1,8 @@
-import type { SectorRow } from '@/api/queries'
+import type { SectorDetail, SectorRow } from '@/api/queries'
 import type { ObsidianBadgeTone } from '@/components/Primitives'
+
+export type SectorAssetClass = 'etf' | 'basket'
+export type HoldingsSource = SectorDetail['holdings_source']
 
 /**
  * Frontend-only display abbreviations for the 9 custom sector baskets.
@@ -21,6 +24,17 @@ export const BASKET_SHORT_NAME: Readonly<Record<string, string>> = {
   AIDC: 'AI云',
 }
 
+/** Non-tradable market indices that should not expose a QuickFact ticker button. */
+export const NON_TRADABLE_INDEX_SYMBOLS: ReadonlySet<string> = new Set([
+  'DJI',
+  'SPX',
+  'NDX',
+  'RUT',
+  'VIX',
+  'MOVE',
+  'DXY',
+])
+
 export function basketShortName(symbol: string): string | null {
   return BASKET_SHORT_NAME[symbol.toUpperCase()] ?? null
 }
@@ -33,6 +47,162 @@ export function formatRrgLabel(symbol: string): string {
 /** Full canonical tooltip text preserving both symbol and full label. */
 export function formatBasketTooltip(symbol: string, label: string): string {
   return `${symbol} · ${label}（自建篮子）`
+}
+
+/** Safely resolve 2-class taxonomy (`etf` vs `basket`) even for minimal legacy test fixtures. */
+export function resolveAssetClass(row: {
+  symbol: string
+  asset_class?: SectorAssetClass | null
+  weighting_mode?: string | null
+}): SectorAssetClass {
+  if (row.asset_class === 'etf' || row.asset_class === 'basket') {
+    return row.asset_class
+  }
+  if (row.weighting_mode && row.weighting_mode !== 'etf') {
+    return 'basket'
+  }
+  return basketShortName(row.symbol) ? 'basket' : 'etf'
+}
+
+/** True only for real tradable ETFs (excludes custom synthetic baskets and non-tradable indices like DJI). */
+export function isQuickFactEligible(symbol: string, assetClass?: SectorAssetClass | null): boolean {
+  const code = symbol.trim().toUpperCase()
+  if (!code) return false
+  if (assetClass === 'basket' || basketShortName(code) != null) return false
+  if (NON_TRADABLE_INDEX_SYMBOLS.has(code)) return false
+  return true
+}
+
+export type SectorDualIdentity = {
+  /** Compact Chinese display name (e.g. "服务器", "半导体", "AI云", "科技") */
+  name: string
+  /** Full backend label (e.g. "服务器与液冷", "NeoCloud", "半导体") */
+  fullLabel: string
+  /** Canonical uppercase ticker/basket code (e.g. "SERV", "SMH", "AIDC", "XLK") */
+  code: string
+  /** Unified dual identity string: "服务器 · SERV", "半导体 · SMH", "科技 · XLK" */
+  dual: string
+  /** Extra full label when distinct from compact name and code (e.g. "服务器与液冷", "NeoCloud") */
+  extraSubtitle: string | null
+}
+
+/**
+ * Unified Dual Identity formatter used consistently across Ranking Table, RRG tooltips,
+ * Scatter tooltips, Capital Flow rows, and SectorDrawer headers.
+ */
+export function formatSectorIdentity(symbol: string, label?: string | null): SectorDualIdentity {
+  const code = symbol.trim().toUpperCase()
+  const shortZh = basketShortName(code)
+  const fullLabel = label?.trim() || ''
+  const name = shortZh ?? (fullLabel || code)
+  const dual = name !== code ? `${name} · ${code}` : code
+  const extraSubtitle = fullLabel && fullLabel !== name && fullLabel !== code ? fullLabel : null
+  return {
+    name,
+    fullLabel: fullLabel || name,
+    code,
+    dual,
+    extraSubtitle,
+  }
+}
+
+export type AssetClassBadge = {
+  label: string
+  tone: ObsidianBadgeTone
+  title: string
+}
+
+export function describeAssetClassBadge(assetClass: SectorAssetClass): AssetClassBadge {
+  if (assetClass === 'basket') {
+    return {
+      label: '自建篮子',
+      tone: 'neutral',
+      title: '主题精选自建篮子（按成分市值上限加权或等权回退合成，非实盘 ETF）',
+    }
+  }
+  return {
+    label: '官方 ETF',
+    tone: 'info',
+    title: '实盘可交易官方行业 / 宽基 ETF',
+  }
+}
+
+const HOLDINGS_SOURCE_LABEL: Readonly<Record<HoldingsSource, string>> = {
+  ssga_xlsx: 'SSGA 官方',
+  sec_nport: 'SEC N-PORT',
+  ishares_csv: 'iShares 官方',
+  custom_basket: '自建篮子',
+  curated_proxy: 'SP500 代理成分',
+  legacy_snapshot: '历史快照',
+  unavailable: '持仓暂缺',
+}
+
+export type HoldingsHeaderSummary = {
+  primaryText: string
+  sourceLabel: string
+  incompleteBadge: string | null
+  mcapFallbackBadge: string | null
+}
+
+/** Honest source & coverage summary strip for SectorDrawer header. */
+export function describeHoldingsHeader(
+  detail: Pick<
+    SectorDetail,
+    | 'asset_class'
+    | 'holdings'
+    | 'holdings_source'
+    | 'holdings_mode'
+    | 'holdings_total_count'
+    | 'holdings_weight_sum_pct'
+    | 'holdings_as_of'
+    | 'weighting_mode'
+    | 'coverage_status'
+    | 'data_incomplete'
+    | 'bar_coverage_pct'
+  >,
+): HoldingsHeaderSummary {
+  const assetClass = resolveAssetClass({
+    symbol: '',
+    asset_class: detail.asset_class,
+    weighting_mode: detail.weighting_mode,
+  })
+  const count = detail.holdings_total_count > 0 ? detail.holdings_total_count : detail.holdings.length
+  const sourceLabel = HOLDINGS_SOURCE_LABEL[detail.holdings_source] ?? '未知来源'
+
+  const parts: string[] = []
+  if (assetClass === 'basket' || detail.holdings_mode === 'custom_basket') {
+    parts.push('自建篮子')
+    if (count > 0) parts.push(`${count}只`)
+    parts.push(detail.weighting_mode === 'capped_cw' ? 'Capped-CW' : '等权回退')
+    if (detail.bar_coverage_pct != null && Number.isFinite(detail.bar_coverage_pct)) {
+      parts.push(`K线覆盖 ${detail.bar_coverage_pct.toFixed(0)}%`)
+    }
+  } else {
+    const kindLabel = detail.holdings_mode === 'curated_proxy' ? '代理成分' : '官方持仓'
+    parts.push(kindLabel)
+    if (count > 0) parts.push(`${count}只`)
+    const sourceWithDate = detail.holdings_as_of ? `${sourceLabel} ${detail.holdings_as_of}` : sourceLabel
+    parts.push(sourceWithDate)
+    if (detail.holdings_weight_sum_pct > 0) {
+      parts.push(`覆盖 ${detail.holdings_weight_sum_pct.toFixed(1)}%`)
+    }
+  }
+
+  const incompleteBadge = detail.data_incomplete
+    ? `数据未就绪 · 覆盖 ${detail.bar_coverage_pct != null && Number.isFinite(detail.bar_coverage_pct) ? `${Math.round(detail.bar_coverage_pct)}%` : '—'}`
+    : null
+
+  const mcapFallbackBadge =
+    !detail.data_incomplete && detail.coverage_status === 'partial_mcap_fallback'
+      ? '部分市值回退等权'
+      : null
+
+  return {
+    primaryText: parts.join(' · '),
+    sourceLabel,
+    incompleteBadge,
+    mcapFallbackBadge,
+  }
 }
 
 export type FlowRegimeKey = SectorRow['flow_regime']
@@ -143,9 +313,12 @@ export type FlowSourceBadge = {
 
 /** Honest source & coverage badge: real ETF block flow vs custom basket constituent coverage %. */
 export function describeFlowSource(
-  row: Pick<SectorRow, 'weighting_mode' | 'large_net' | 'large_net_5d' | 'flow_coverage' | 'flow_coverage_pct'>,
+  row: Pick<SectorRow, 'weighting_mode' | 'large_net' | 'large_net_5d' | 'flow_coverage' | 'flow_coverage_pct'> & {
+    asset_class?: SectorAssetClass | null
+  },
 ): FlowSourceBadge {
-  if (row.weighting_mode === 'etf') {
+  const isEtf = row.asset_class === 'etf' || (!row.asset_class && (row.weighting_mode === 'etf' || !row.weighting_mode))
+  if (isEtf) {
     const hasAny =
       (typeof row.large_net === 'number' && Number.isFinite(row.large_net)) ||
       (typeof row.large_net_5d === 'number' && Number.isFinite(row.large_net_5d))
