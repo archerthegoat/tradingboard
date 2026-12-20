@@ -1543,16 +1543,21 @@ def _resolve_diagnostic_members(
 
     Precedence:
     1. Custom baskets -> configured `BASKET_MEMBERS[symbol]`.
-    2. Official ETFs with stored `etf_holdings` -> full US-listed holdings (zero `[:15]` cap).
-    3. Proxy fallback ONLY when stored `etf_holdings` is empty -> proxy or SPX XL members.
+    2. Official ETFs with US-listed stored `etf_holdings` -> full US holdings (no `[:15]` cap).
+    3. Proxy fallback when stored `etf_holdings` yields no US symbols -> proxy or SPX XL members.
     """
     if symbol in BASKET_MEMBERS:
         return list(BASKET_MEMBERS[symbol])
     else:
         pass
     stored = stored_holdings_map.get(symbol)
-    if stored:
-        return [str(r["asset"]) for r in stored if longbridge.US_SYMBOL.match(str(r["asset"]))]
+    us_stored = (
+        [str(r["asset"]) for r in stored if longbridge.US_SYMBOL.match(str(r["asset"]))]
+        if stored
+        else []
+    )
+    if us_stored:
+        return us_stored
     elif symbol in INDUSTRY_PROXY_MEMBERS:
         return list(INDUSTRY_PROXY_MEMBERS[symbol])
     elif symbol in XL:
