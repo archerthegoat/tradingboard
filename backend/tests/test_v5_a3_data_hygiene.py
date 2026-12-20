@@ -313,6 +313,117 @@ def test_skhy_non_us_routing_and_brk_share_class_normalization():
     assert massive.to_stock_ticker("BRK-B") == "BRK.B"
 
 
+def test_skhy_yahoo_429_is_non_blocking_and_refresh_exits_zero(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+):
+    from app.actions.pipeline import bars as bars_pipeline
+    from scripts import refresh as refresh_script
+
+    assert yahoo.provider_symbol("SKHY") == "SKHY"
+    conn = db.connect(":memory:")
+    try:
+        _seed_bars(
+            conn,
+            "SKHY",
+            [Bar("2026-11-30", 100.0, 102.0, 99.0, 101.0, 1000.0)],
+            kind="stock",
+            source="yahoo",
+        )
+        conn.commit()
+        y_429 = httpx.Client(
+            base_url=yahoo.BASE_URL,
+            transport=httpx.MockTransport(lambda req: httpx.Response(429, request=req)),
+        )
+        try:
+            res, _ = bars_pipeline._yahoo_refresh_one(
+                conn,
+                y_429,
+                "SKHY",
+                NOW,
+                limiter=FAST_YAHOO_LIMITER,
+                breaker=yahoo.YahooCircuitBreaker(max_consecutive=5),
+                allow_longbridge_fallback=False,
+                backoff_seconds=(0.0,),
+            )
+            assert res.symbol == "SKHY"
+            assert res.status == "failed"
+            assert res.non_blocking is True
+            assert refresh.has_blocking_failure([res]) is False
+        finally:
+            y_429.close()
+
+        # Verify yahoo_tail_syms passes widened (2.0, 6.0, 15.0) backoff schedule.
+        seen_backoffs: list[tuple[float, ...] | None] = []
+        orig_yahoo_refresh = bars_pipeline._yahoo_refresh_one
+
+        def spy_yahoo_refresh(*args, **kwargs):
+            seen_backoffs.append(kwargs.get("backoff_seconds"))
+            return orig_yahoo_refresh(*args, **kwargs)
+
+        monkeypatch.setattr(bars_pipeline, "_yahoo_refresh_one", spy_yahoo_refresh)
+        m_dummy = httpx.Client(
+            base_url="https://massive.test",
+            transport=httpx.MockTransport(lambda req: httpx.Response(200, json={"results": []})),
+        )
+        y_tail_429 = httpx.Client(
+            base_url=yahoo.BASE_URL,
+            transport=httpx.MockTransport(lambda req: httpx.Response(429, request=req)),
+        )
+        monkeypatch.setattr(yahoo, "fetch_daily_with_events", _raise_rate_limit)
+        try:
+            tail_res = bars_pipeline.refresh_symbols_massive(
+                conn,
+                m_dummy,
+                ["SKHY"],
+                NOW,
+                yahoo_http=y_tail_429,
+                yahoo_limiter=FAST_YAHOO_LIMITER,
+                yahoo_breaker=yahoo.YahooCircuitBreaker(max_consecutive=5),
+            )
+            assert seen_backoffs == [(2.0, 6.0, 15.0)]
+            assert tail_res[0].symbol == "SKHY"
+            assert tail_res[0].non_blocking is True
+            assert refresh.has_blocking_failure(tail_res) is False
+        finally:
+            m_dummy.close()
+            y_tail_429.close()
+    finally:
+        conn.close()
+
+    # End-to-end `scripts.refresh.main(["SKHY", "--source", "yahoo"])` exits 0 on 429.
+    db_file = tmp_path / "skhy_429.sqlite"
+    c_init = db.connect(db_file)
+    try:
+        _seed_bars(
+            c_init,
+            "SKHY",
+            [Bar("2026-12-01", 100.0, 102.0, 99.0, 101.0, 1000.0)],
+            kind="stock",
+            source="yahoo",
+        )
+        c_init.commit()
+    finally:
+        c_init.close()
+
+    monkeypatch.setenv("TRADINGBOARD_DB", str(db_file))
+    monkeypatch.setattr(refresh_script, "_now", lambda: NOW)
+    monkeypatch.setattr(yahoo, "BACKOFF_SECONDS", (0.0,))
+    monkeypatch.setattr(yahoo, "RATE_LIMITER", FAST_YAHOO_LIMITER)
+    monkeypatch.setattr(
+        refresh_script.yahoo,
+        "client",
+        lambda: httpx.Client(
+            base_url=yahoo.BASE_URL,
+            transport=httpx.MockTransport(lambda req: httpx.Response(429, request=req)),
+        ),
+    )
+    assert refresh_script.main(["SKHY", "--source", "yahoo"]) == 0
+
+
+def _raise_rate_limit(*args, **kwargs):
+    raise yahoo.YahooRateLimitError("Yahoo 限流重试耗尽（HTTP 429）")
+
+
 def test_unquarantine_action_and_cli_clear_and_heal(tmp_path: Path, capsys):
     db_file = tmp_path / "unq.sqlite"
     conn = db.connect(db_file)

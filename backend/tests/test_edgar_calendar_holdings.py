@@ -1235,8 +1235,8 @@ def test_free_issuer_holdings_ssga_xlsx_ishares_csv_and_unsupported_honest_note(
             ["Holdings:", "As of 05-Nov-2026"],
             [],
             ["Name", "Ticker", "Identifier", "Weight"],
-            ["Synthetic Alpha", "STKA", "0001", 21.5],
-            ["Berkshire Class B", "BRK.B", "0002", 18.2],
+            ["Synthetic Alpha", "STKA", "0001", 51.5],
+            ["Berkshire Class B", "BRK.B", "0002", 38.2],
             ["Foreign Semi", "SKHY.KS", "0003", 5.0],
             ["US Dollar", "CASH", "USD", 0.3],
             [],
@@ -1352,7 +1352,7 @@ def test_weekly_cli_reconcile_cli_and_systemd_weekly_timer_and_refresh_job(
         [
             ["Holdings:", "As of 05-Nov-2026"],
             ["Name", "Ticker", "Weight"],
-            ["Synthetic Alpha", "STKA", 20.0],
+            ["Synthetic Alpha", "STKA", 85.0],
         ]
     )
     monkeypatch.setattr(
@@ -1558,7 +1558,7 @@ def test_weekly_default_sweep_skips_skhy_and_corrupt_holdings_do_not_crash(tmp_p
         [
             ["Holdings:", "As of 05-Nov-2026"],
             ["Name", "Ticker", "Weight"],
-            ["Synthetic Alpha", "STKA", 14.5],
+            ["Synthetic Alpha", "STKA", 84.5],
         ]
     )
 
@@ -1685,3 +1685,529 @@ def test_weekly_default_sweep_skips_skhy_and_corrupt_holdings_do_not_crash(tmp_p
         assert rec["last_error"] is not None and "companyfacts" in str(rec["last_error"])
     finally:
         conn.close()
+
+
+def _make_nport_xml(
+    *,
+    series_id: str,
+    series_name: str,
+    rep_pd_date: str | None = None,
+    rep_pd_end: str | None = None,
+    rep_pd_end_first: bool = False,
+    securities: list[dict[str, str]],
+) -> bytes:
+    date_tags: list[str] = []
+    end_tag = f"<repPdEnd>{rep_pd_end}</repPdEnd>" if rep_pd_end is not None else ""
+    date_tag = f"<repPdDate>{rep_pd_date}</repPdDate>" if rep_pd_date is not None else ""
+    if rep_pd_end_first:
+        date_tags.extend([end_tag, date_tag])
+    else:
+        date_tags.extend([date_tag, end_tag])
+    sec_xml_parts: list[str] = []
+    for item in securities:
+        id_parts: list[str] = []
+        if "ticker" in item:
+            id_parts.append(f"<ticker>{item['ticker']}</ticker>")
+        if "cusip" in item:
+            id_parts.append(f"<cusip>{item['cusip']}</cusip>")
+        if "isin" in item:
+            id_parts.append(f'<isin value="{item["isin"]}"/>')
+        if "other_ticker" in item:
+            id_parts.append(f'<other otherDesc="TICKER" value="{item["other_ticker"]}"/>')
+        sec_xml_parts.append(
+            "<invstOrSec>"
+            f"<name>{item['name']}</name>"
+            f"<identifiers>{''.join(id_parts)}</identifiers>"
+            f"<pctVal>{item.get('pct_val', '10.0')}</pctVal>"
+            f"<assetCat>{item.get('asset_cat', 'EC')}</assetCat>"
+            "</invstOrSec>"
+        )
+    doc = (
+        '<?xml version="1.0" encoding="UTF-8"?>'
+        '<edgarSubmission xmlns="http://www.sec.gov/edgar/nport">'
+        "<formData>"
+        "<genInfo>"
+        f"<seriesId>{series_id}</seriesId>"
+        f"<seriesName>{series_name}</seriesName>"
+        f"{''.join(date_tags)}"
+        "</genInfo>"
+        f"<invstOrSecs>{''.join(sec_xml_parts)}</invstOrSecs>"
+        "</formData>"
+        "</edgarSubmission>"
+    )
+    return doc.encode("utf-8")
+
+
+def test_nport_specs_rep_pd_date_precedence_and_future_as_of_rejection():
+    expected_series = {
+        "SMH": ("0001137360", "S000034411"),
+        "IGV": ("0001100663", "S000004355"),
+        "ITA": ("0001100663", "S000009423"),
+        "IWM": ("0001100663", "S000004344"),
+        "MTUM": ("0001100663", "S000040316"),
+        "USMV": ("0001100663", "S000031838"),
+        "QQQ": ("0001067839", "S000101292"),
+        "RSP": ("0001209466", "S000060812"),
+    }
+    for etf, (cik, sid) in expected_series.items():
+        spec = holdings_free.SEC_NPORT_SPECS[etf]
+        assert (spec.cik, spec.series_id) == (cik, sid)
+
+    # `repPdEnd` appearing BEFORE `repPdDate` must strictly return `repPdDate` (NOT `repPdEnd`).
+    xml_both = _make_nport_xml(
+        series_id="S000004355",
+        series_name="iShares Expanded Tech-Software",
+        rep_pd_end="2027-03-31",
+        rep_pd_date="2026-09-30",
+        rep_pd_end_first=True,
+        securities=[{"name": "Synth Co", "ticker": "SYNA", "pct_val": "60.0"}],
+    )
+    sid, _, as_of = holdings_free.extract_nport_metadata(xml_both)
+    assert sid == "S000004355"
+    assert as_of == "2026-09-30"
+
+    # Missing `repPdDate` falls back to `repPdEnd` when sane.
+    xml_end_only = _make_nport_xml(
+        series_id="S000004355",
+        series_name="iShares Expanded Tech-Software",
+        rep_pd_end="2026-09-30",
+        securities=[{"name": "Synth Co", "ticker": "SYNA", "pct_val": "60.0"}],
+    )
+    assert holdings_free.extract_nport_metadata(xml_end_only)[2] == "2026-09-30"
+
+    # Future FY-end (> today + 7d) is rejected; falls back to sane filing/fallback date.
+    ref_today = date(2026, 11, 6)
+    assert holdings_free._is_sane_as_of("2026-11-13", ref_today) is True
+    assert holdings_free._is_sane_as_of("2026-11-14", ref_today) is False
+    xml_future = _make_nport_xml(
+        series_id="S000004355",
+        series_name="iShares Expanded Tech-Software",
+        rep_pd_date="2027-03-31",
+        securities=[{"name": "Synth Co", "ticker": "SYNA", "pct_val": "60.0"}],
+    )
+    parsed_filing_fb = holdings_free.parse_sec_nport_xml(
+        xml_future, filing_date="2026-10-28", fallback_as_of="2026-11-06", today=ref_today
+    )
+    assert [h.as_of for h in parsed_filing_fb] == ["2026-10-28"]
+    parsed_arg_fb = holdings_free.parse_sec_nport_xml(
+        xml_future, filing_date="2027-05-01", fallback_as_of="2026-11-06", today=ref_today
+    )
+    assert [h.as_of for h in parsed_arg_fb] == ["2026-11-06"]
+
+
+def test_nport_efts_discovery_and_filings_files_fallback_with_cache():
+    target_xml = _make_nport_xml(
+        series_id="S000004355",
+        series_name="iShares Expanded Tech-Software Sector ETF",
+        rep_pd_date="2026-09-30",
+        securities=[{"name": "MSFT CORP", "ticker": "MSFT", "pct_val": "80.0"}],
+    )
+    wrong_xml = _make_nport_xml(
+        series_id="S000099999",
+        series_name="Unrelated Trust Fund",
+        rep_pd_date="2026-09-30",
+        securities=[{"name": "OTHER", "ticker": "OTHR", "pct_val": "80.0"}],
+    )
+
+    # 1. EFTS primary O(1) discovery: skips wrong CIK, tries newest hit (wrong seriesId),
+    # then verifies 2nd hit matches `S000004355`, never calling `/submissions/`.
+    seen_efts: list[str] = []
+
+    def efts_handler(req: httpx.Request) -> httpx.Response:
+        url = str(req.url)
+        seen_efts.append(url)
+        if "efts.sec.gov/LATEST/search-index" in url:
+            assert req.url.params["q"] == '"S000004355"'
+            assert req.url.params["forms"] == "NPORT-P"
+            return httpx.Response(
+                200,
+                json={
+                    "hits": {
+                        "hits": [
+                            {
+                                "_id": "0001-26-000999:primary_doc.xml",
+                                "_source": {
+                                    "ciks": ["0009999999"],
+                                    "period_ending": "2026-10-31",
+                                    "file_date": "2026-11-05",
+                                },
+                            },
+                            {
+                                "_id": "0001-26-000002:xslFormNPORT-P_X01/primary_doc.xml",
+                                "_source": {
+                                    "ciks": ["0001100663"],
+                                    "period_ending": "2026-10-01",
+                                    "file_date": "2026-10-30",
+                                },
+                            },
+                            {
+                                "_id": "0001-26-000001:primary_doc.xml",
+                                "_source": {
+                                    "ciks": ["0001100663"],
+                                    "period_ending": "2026-09-30",
+                                    "file_date": "2026-10-29",
+                                },
+                            },
+                        ]
+                    }
+                },
+            )
+        elif "/000126000002/primary_doc.xml" in url:
+            return httpx.Response(200, content=wrong_xml)
+        elif "/000126000001/primary_doc.xml" in url:
+            return httpx.Response(200, content=target_xml)
+        else:
+            raise AssertionError(f"Unexpected URL in EFTS happy path: {url}")
+
+    e_http = httpx.Client(transport=httpx.MockTransport(efts_handler))
+    try:
+        res_efts = holdings_free.fetch_sec_nport_holdings(
+            e_http,
+            "IGV",
+            today=date(2026, 11, 6),
+            limiter=_fast_edgar_limiter(),
+            mf_map={},
+        )
+        assert [(h.asset, h.weight, h.as_of) for h in res_efts] == [("MSFT", 80.0, "2026-09-30")]
+        assert not any("/submissions/" in u for u in seen_efts)
+    finally:
+        e_http.close()
+
+    # 2. Fallback to `filings.files` historical JSON chunk when EFTS returns 503.
+    seen_fb: list[str] = []
+    sub_cache: dict[str, dict[str, object]] = {}
+
+    def fallback_handler(req: httpx.Request) -> httpx.Response:
+        url = str(req.url)
+        seen_fb.append(url)
+        if "efts.sec.gov" in url:
+            return httpx.Response(503)
+        elif url.endswith("/submissions/CIK0001100663.json"):
+            return httpx.Response(
+                200,
+                json={
+                    "cik": "0001100663",
+                    "filings": {
+                        "recent": {
+                            "form": ["NPORT-P"],
+                            "accessionNumber": ["0002-26-000001"],
+                            "primaryDocument": ["primary_doc.xml"],
+                            "filingDate": ["2026-10-28"],
+                        },
+                        "files": [{"name": "CIK0001100663-submissions-001.json"}],
+                    },
+                },
+            )
+        elif url.endswith("/submissions/CIK0001100663-submissions-001.json"):
+            return httpx.Response(
+                200,
+                json={
+                    "form": ["NPORT-P"],
+                    "accessionNumber": ["0002-26-000002"],
+                    "primaryDocument": ["primary_doc.xml"],
+                    "filingDate": ["2026-10-20"],
+                },
+            )
+        elif "/000226000001/primary_doc.xml" in url:
+            return httpx.Response(200, content=wrong_xml)
+        elif "/000226000002/primary_doc.xml" in url:
+            return httpx.Response(200, content=target_xml)
+        else:
+            return httpx.Response(404)
+
+    fb_http = httpx.Client(transport=httpx.MockTransport(fallback_handler))
+    try:
+        res_fb = holdings_free.fetch_sec_nport_holdings(
+            fb_http,
+            "IGV",
+            today=date(2026, 11, 6),
+            limiter=_fast_edgar_limiter(),
+            mf_map={},
+            submissions_cache=sub_cache,
+        )
+        assert [h.asset for h in res_fb] == ["MSFT"]
+        assert "file:CIK0001100663-submissions-001.json" in sub_cache
+        # Second call reuses cached historical chunk (zero extra chunk GET).
+        chunk_hits_before = sum("submissions-001.json" in u for u in seen_fb)
+        holdings_free.fetch_sec_nport_holdings(
+            fb_http,
+            "IGV",
+            today=date(2026, 11, 6),
+            limiter=_fast_edgar_limiter(),
+            mf_map={},
+            submissions_cache=sub_cache,
+        )
+        chunk_hits_after = sum("submissions-001.json" in u for u in seen_fb)
+        assert chunk_hits_before == 1
+        assert chunk_hits_after == 1
+    finally:
+        fb_http.close()
+
+
+def test_nport_zero_ticker_resolution_company_tickers_local_db_and_dual_class_cusips():
+    resolver = holdings_free.NportTickerResolver.build(
+        company_tickers={
+            "ACME-WT": ("0000000001", "Acme Systems Corp."),
+            "ACME": ("0000000001", "Acme Systems Incorporated"),
+            "LOW": ("0000000002", "LOWES COMPANIES, INC."),
+            "JBHT": ("0000000003", "JB HUNT TRANSPORT SERVICES INC"),
+            "T": ("0000000004", "AT & T INC."),
+            "KLAC": ("0000000005", "KLA TENCOR CORPORATION"),
+        },
+        local_instruments={
+            "LOCL": "Local Alpha Holdings Ltd.",
+            "LOCL-P": "Local Alpha Holdings Ltd.",
+        },
+    )
+    xml = _make_nport_xml(
+        series_id="S000004355",
+        series_name="iShares Expanded Tech-Software",
+        rep_pd_date="2026-09-30",
+        securities=[
+            {"name": "Alphabet Inc", "cusip": "02079K305", "pct_val": "10.0"},
+            {"name": "Alphabet Inc", "cusip": "02079K107", "pct_val": "8.0"},
+            {"name": "Berkshire Hathaway", "cusip": "084670702", "pct_val": "7.0"},
+            {"name": "Berkshire Hathaway", "cusip": "084670108", "pct_val": "6.0"},
+            {"name": "Fox Corp", "cusip": "35137L105", "pct_val": "5.0"},
+            {"name": "Fox Corp", "cusip": "35137L204", "pct_val": "4.0"},
+            {"name": "News Corp", "cusip": "65249B109", "pct_val": "3.0"},
+            {"name": "News Corp", "cusip": "65249B208", "pct_val": "2.0"},
+            {"name": "Elastic NV", "isin": "NL0013056914", "pct_val": "6.0"},
+            {"name": "Thomson Reuters", "isin": "CA8849038812", "pct_val": "6.0"},
+            {"name": "Lowe's Companies, Inc. /NC/", "pct_val": "7.0"},
+            {"name": "J. B. Hunt Transport Services, Inc.", "pct_val": "6.0"},
+            {"name": "AT&amp;T Inc /DE/", "pct_val": "6.0"},
+            {"name": "KLA-TENCOR CORP", "pct_val": "6.0"},
+            {"name": "Acme Systems Ltd.", "pct_val": "6.0"},
+            {"name": "Local Alpha Group", "pct_val": "1.0"},
+            {"name": "Local Alpha Inc.", "pct_val": "6.0"},
+        ],
+    )
+    parsed = holdings_free.parse_sec_nport_xml(xml, name_map=resolver, today=date(2026, 11, 6))
+    assets = {h.asset for h in parsed}
+    assert {
+        "GOOGL",
+        "GOOG",
+        "BRK-B",
+        "BRK-A",
+        "FOXA",
+        "FOX",
+        "NWSA",
+        "NWS",
+        "ESTC",
+        "TRI",
+        "LOW",
+        "JBHT",
+        "T",
+        "KLAC",
+        "ACME",
+        "LOCL",
+    } <= assets
+    assert "ACME-WT" not in assets
+    assert "LOCL-P" not in assets
+
+
+def test_holdings_overwrite_guards_block_bad_snapshots_and_allow_broken_recovery(tmp_path):
+    conn = connect(tmp_path / "guards.sqlite")
+    try:
+        # Seed healthy prior snapshot for IGV (12 rows, 96% total weight).
+        healthy = [
+            holdings_free.Holding(f"H{i:02d}", f"Co {i:02d}", 8.0, "2026-09-30") for i in range(12)
+        ]
+        store.replace_holdings(conn, "IGV", healthy, "2026-10-01T00:00:00+00:00")
+        conn.commit()
+
+        ssga_dummy = httpx.Client(transport=httpx.MockTransport(lambda r: httpx.Response(404)))
+
+        def _run_nport(xml_bytes: bytes, etf: str = "IGV") -> list[refresh.SymbolResult]:
+            def handler(req: httpx.Request) -> httpx.Response:
+                url = str(req.url)
+                if "company_tickers_mf.json" in url:
+                    return httpx.Response(
+                        200, json={"fields": ["cik", "seriesId", "symbol"], "data": []}
+                    )
+                elif "company_tickers.json" in url:
+                    return httpx.Response(200, json={})
+                elif "efts.sec.gov" in url:
+                    return httpx.Response(
+                        200,
+                        json={
+                            "hits": {
+                                "hits": [
+                                    {
+                                        "_id": "0003-26-000001:primary_doc.xml",
+                                        "_source": {
+                                            "ciks": ["0001100663"],
+                                            "period_ending": "2026-10-31",
+                                            "file_date": "2026-11-05",
+                                        },
+                                    }
+                                ]
+                            }
+                        },
+                    )
+                elif "/primary_doc.xml" in url:
+                    return httpx.Response(200, content=xml_bytes)
+                else:
+                    return httpx.Response(404)
+
+            e_http = httpx.Client(transport=httpx.MockTransport(handler))
+            try:
+                return refresh.refresh_holdings_free(
+                    conn,
+                    ssga_dummy,
+                    [etf],
+                    NOW,
+                    force=True,
+                    edgar_http=e_http,
+                    edgar_limiter=_fast_edgar_limiter(),
+                )
+            finally:
+                e_http.close()
+
+        try:
+            # 1. Reject <50% total weight.
+            low_weight_xml = _make_nport_xml(
+                series_id="S000004355",
+                series_name="iShares Expanded Tech-Software",
+                rep_pd_date="2026-10-31",
+                securities=[
+                    {"name": f"Co {i:02d}", "ticker": f"L{i:02d}", "pct_val": "3.0"}
+                    for i in range(12)
+                ],
+            )
+            r_low = _run_nport(low_weight_xml)[0]
+            assert r_low.status == "unchanged"
+            assert r_low.non_blocking is True
+            assert len(store.get_holdings(conn, "IGV")) == 12
+
+            # 2. Reject >50% row-count drop (12 -> 5 rows, even with 90% weight).
+            drop_xml = _make_nport_xml(
+                series_id="S000004355",
+                series_name="iShares Expanded Tech-Software",
+                rep_pd_date="2026-10-31",
+                securities=[
+                    {"name": f"Co {i:02d}", "ticker": f"D{i:02d}", "pct_val": "18.0"}
+                    for i in range(5)
+                ],
+            )
+            r_drop = _run_nport(drop_xml)[0]
+            assert r_drop.status == "unchanged"
+            assert r_drop.non_blocking is True
+            assert len(store.get_holdings(conn, "IGV")) == 12
+
+            # 3. Reject future as_of > today + 7d even if returned directly from source.
+            future_ssga = _make_ssga_xlsx(
+                [
+                    ["Holdings:", "As of 30-Nov-2026"],
+                    ["Name", "Ticker", "Weight"],
+                    ["Synth Alpha", "SYNA", 80.0],
+                ]
+            )
+            ssga_future = httpx.Client(
+                transport=httpx.MockTransport(lambda r: httpx.Response(200, content=future_ssga))
+            )
+            try:
+                r_fut = refresh.refresh_holdings_free(conn, ssga_future, ["XLK"], NOW, force=True)[
+                    0
+                ]
+                assert r_fut.status == "unchanged"
+                assert r_fut.non_blocking is False
+                assert store.get_holdings(conn, "XLK") == []
+            finally:
+                ssga_future.close()
+
+            # 4. Allow recovery from broken `<50%` snapshot even with fewer rows.
+            broken = [
+                holdings_free.Holding(f"B{i:02d}", f"Old {i:02d}", 2.0, "2026-09-30")
+                for i in range(12)
+            ]
+            store.replace_holdings(conn, "IGV", broken, "2026-10-01T00:00:00+00:00")
+            conn.commit()
+            r_heal = _run_nport(drop_xml)[0]
+            assert r_heal.status == "updated"
+            assert len(store.get_holdings(conn, "IGV")) == 5
+        finally:
+            ssga_dummy.close()
+    finally:
+        conn.close()
+
+
+def test_w1a_audit_ticker_preference_dot_derivatives_and_tier2_resilience():
+    # W1A-01: dot-alias derivatives (EF.WT, ACME.WT, BAC.PL, ABCDE.U) must land in tier 3,
+    # and normalized share classes (BRK-B, ABCD-B) must land in tier 1.
+    assert holdings_free._ticker_preference_key("ABCD-B")[0] == 1
+    assert holdings_free._ticker_preference_key("BRK.B")[0] == 1
+    for deriv in ("EF.WT", "ACME.WT", "ACME-WT", "BAC.PL", "ABCDE.U"):
+        assert holdings_free._ticker_preference_key(deriv)[0] == 3, deriv
+    assert holdings_free._ticker_preference_key("ABCD-B") < holdings_free._ticker_preference_key(
+        "EF.WT"
+    )
+    assert holdings_free._ticker_preference_key("ACME") < holdings_free._ticker_preference_key(
+        "ACME.WT"
+    )
+
+    resolver = holdings_free.NportTickerResolver.build(
+        company_tickers={
+            "EF.WT": ("0001000001", "Synthetic Multi Corp"),
+            "ABCD-B": ("0001000002", "Synthetic Multi Corp"),
+        }
+    )
+    assert resolver.resolve_name("Synthetic Multi Corp") == "ABCD-B"
+
+    # W1A-02: Tier-2 submissions fallback skips 404 / malformed XML and matches the valid filing.
+    valid_xml = _make_nport_xml(
+        series_id="S000034411",
+        series_name="VanEck Semiconductor ETF",
+        rep_pd_date="2026-09-30",
+        securities=[
+            {"name": "NVIDIA Corp", "ticker": "NVDA", "pct_val": "20.0"},
+            {"name": "Broadcom Inc", "ticker": "AVGO", "pct_val": "70.0"},
+        ],
+    )
+
+    def _handler(req: httpx.Request) -> httpx.Response:
+        url = str(req.url)
+        if "efts.sec.gov" in url:
+            return httpx.Response(200, json={"hits": {"hits": []}})
+        elif "submissions/CIK0001137360.json" in url:
+            return httpx.Response(
+                200,
+                json={
+                    "filings": {
+                        "recent": {
+                            "form": ["NPORT-P", "NPORT-P", "NPORT-P"],
+                            "accessionNumber": [
+                                "0001-26-000001",
+                                "0001-26-000002",
+                                "0001-26-000003",
+                            ],
+                            "filingDate": ["2026-11-01", "2026-10-30", "2026-10-28"],
+                            "primaryDocument": [
+                                "missing.xml",
+                                "broken.xml",
+                                "primary_doc.xml",
+                            ],
+                        },
+                        "files": [],
+                    }
+                },
+            )
+        elif url.endswith("/missing.xml"):
+            return httpx.Response(404)
+        elif url.endswith("/broken.xml"):
+            return httpx.Response(200, content=b"<not-closed-xml")
+        elif url.endswith("/primary_doc.xml"):
+            return httpx.Response(200, content=valid_xml)
+        else:
+            return httpx.Response(404)
+
+    with httpx.Client(transport=httpx.MockTransport(_handler)) as http:
+        rows = holdings_free.fetch_sec_nport_holdings(
+            http,
+            "SMH",
+            today=date(2026, 11, 15),
+            limiter=_fast_edgar_limiter(),
+        )
+    assert [r.asset for r in rows] == ["AVGO", "NVDA"]
+    assert rows[0].as_of == "2026-09-30"

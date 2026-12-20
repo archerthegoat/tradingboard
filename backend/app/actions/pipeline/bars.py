@@ -319,7 +319,10 @@ def _yahoo_refresh_one(
             backoff_seconds=backoff_seconds,
         )
     except yahoo.YahooRateLimitError as exc:
-        return _lb_or_fail(str(exc))
+        if symbol.strip().upper() in massive.NON_US_EXPLICIT_SYMBOLS:
+            return SymbolResult(symbol, "failed", 0, str(exc), non_blocking=True), None
+        else:
+            return _lb_or_fail(str(exc))
     except (httpx.HTTPError, ValueError) as exc:
         return _lb_or_fail(f"Yahoo 拉取失败：{_safe_error(exc)}")
 
@@ -1359,7 +1362,7 @@ def refresh_symbols_massive(
                     force_rebackfill=False,
                     lb_budget_cap=lb_budget_cap,
                     allow_longbridge_fallback=False,
-                    backoff_seconds=(1.0,) if yahoo.BACKOFF_SECONDS else (),
+                    backoff_seconds=(2.0, 6.0, 15.0) if yahoo.BACKOFF_SECONDS else (),
                 )
                 if item.status == "failed" and is_prop:
                     outcomes[sym] = SymbolResult(
@@ -1856,7 +1859,15 @@ def refresh_symbols(
                 else:
                     pass
                 if active_breaker.is_open:
-                    results.append(SymbolResult(symbol, "failed", 0, YAHOO_BREAKER_MESSAGE))
+                    results.append(
+                        SymbolResult(
+                            symbol,
+                            "failed",
+                            0,
+                            YAHOO_BREAKER_MESSAGE,
+                            non_blocking=symbol.strip().upper() in massive.NON_US_EXPLICIT_SYMBOLS,
+                        )
+                    )
                     continue
                 else:
                     pass
