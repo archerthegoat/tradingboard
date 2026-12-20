@@ -55,8 +55,9 @@ CORE_ANCHOR_SPEC: tuple[tuple[str, str, str], ...] = (
     ("UUP", "美元指数ETF", "commodities_fx"),
 )
 
-GEX_UNAVAILABLE_NOTE = (
-    "当前无稳定免费公开 SPX Gamma 敞口（GEX）数据源，按数据诚实原则暂不估算填充，仅预留扩展槽。"
+GEX_UNAVAILABLE_NOTE = "暂不基于公开 OI 静态方向假设估算 GEX，仅预留经成交方向标定的真 GEX 扩展槽"
+WEEKLY_IMPLIED_MOVE_BASIS: Literal["risk_neutral_implied_dispersion_not_sr_wall"] = (
+    "risk_neutral_implied_dispersion_not_sr_wall"
 )
 
 
@@ -111,6 +112,12 @@ class GexSlot(BaseModel):
     value: float | None = None
     as_of: str | None = None
     note: str = GEX_UNAVAILABLE_NOTE
+
+
+class WeeklyImpliedMoveModel(BaseModel):
+    spx_1w_pct: float | None = None
+    ndx_1w_pct: float | None = None
+    basis: Literal["risk_neutral_implied_dispersion_not_sr_wall"] = WEEKLY_IMPLIED_MOVE_BASIS
 
 
 class CreditLiquidityCard(BaseModel):
@@ -185,6 +192,10 @@ class VolatilityScreen(BaseModel):
     etf_flow_proxy: EtfFlowProxyPanel
     vrp_series: list[VrpPointModel] = Field(default_factory=list)
     implied_daily_move_pct: float | None = None
+    vvix: IvPointModel | None = None
+    vix1d: IvPointModel | None = None
+    vix1d_vix_ratio: TermRatioModel | None = None
+    weekly_implied_move_pct: WeeklyImpliedMoveModel | None = None
     core_anchors: list[CoreAnchorModel] = Field(default_factory=list)
     rotation_verdict: str | None = None
     vol_term_hysteresis: VolTermHysteresisModel | None = None
@@ -527,6 +538,64 @@ def _build_core_anchors(
     return anchors, _rotation_verdict_from_anchors(anchors)
 
 
+def _to_iv_point_model(point: volatility.IvPoint) -> IvPointModel:
+    return IvPointModel(
+        key=point.key,
+        label=point.label,
+        source=point.source,
+        as_of=point.as_of,
+        value=point.value,
+        change_1d=point.change_1d,
+        change_1w=point.change_1w,
+        change_1m=point.change_1m,
+        pct_1y=point.pct_1y,
+        pct_5y=point.pct_5y,
+        obs_count=point.obs_count,
+    )
+
+
+def _to_term_ratio_model(item: volatility.TermRatio) -> TermRatioModel:
+    return TermRatioModel(
+        key=item.key,
+        label=item.label,
+        as_of=item.as_of,
+        ratio=item.ratio,
+        spread=item.spread,
+        inverted=item.inverted,
+        pct_1y=item.pct_1y,
+        pct_5y=item.pct_5y,
+        obs_count=item.obs_count,
+    )
+
+
+def _build_weekly_implied_move(
+    vix_point: IvPointModel | None,
+    vxn_point: IvPointModel | None,
+) -> WeeklyImpliedMoveModel | None:
+    if (
+        vix_point is not None
+        and vix_point.value is not None
+        and math.isfinite(vix_point.value)
+        and vix_point.value > 0.0
+    ):
+        spx_1w_pct: float | None = round(vix_point.value / math.sqrt(52.0), 2)
+    else:
+        spx_1w_pct = None
+    if (
+        vxn_point is not None
+        and vxn_point.value is not None
+        and math.isfinite(vxn_point.value)
+        and vxn_point.value > 0.0
+    ):
+        ndx_1w_pct: float | None = round(vxn_point.value / math.sqrt(52.0), 2)
+    else:
+        ndx_1w_pct = None
+    if spx_1w_pct is None and ndx_1w_pct is None:
+        return None
+    else:
+        return WeeklyImpliedMoveModel(spx_1w_pct=spx_1w_pct, ndx_1w_pct=ndx_1w_pct)
+
+
 def _build_volatility_screen(conn: sqlite3.Connection) -> VolatilityScreen:
     loader = _Loader(conn)
     iv_series_map: dict[str, Series] = {}
@@ -536,21 +605,7 @@ def _build_volatility_screen(conn: sqlite3.Connection) -> VolatilityScreen:
         pts, src = loader.iv_series(cboe_key)
         iv_series_map[short_key] = pts
         point = volatility.iv_point(short_key, label, src, pts)
-        iv_points.append(
-            IvPointModel(
-                key=point.key,
-                label=point.label,
-                source=point.source,
-                as_of=point.as_of,
-                value=point.value,
-                change_1d=point.change_1d,
-                change_1w=point.change_1w,
-                change_1m=point.change_1m,
-                pct_1y=point.pct_1y,
-                pct_5y=point.pct_5y,
-                obs_count=point.obs_count,
-            )
-        )
+        iv_points.append(_to_iv_point_model(point))
         history.append(
             CurveHistorySeries(
                 key=short_key,
@@ -572,20 +627,34 @@ def _build_volatility_screen(conn: sqlite3.Connection) -> VolatilityScreen:
         ),
     ]
     regime, regime_note = volatility.curve_regime(ratio_objs)
-    ratios = [
-        TermRatioModel(
-            key=r.key,
-            label=r.label,
-            as_of=r.as_of,
-            ratio=r.ratio,
-            spread=r.spread,
-            inverted=r.inverted,
-            pct_1y=r.pct_1y,
-            pct_5y=r.pct_5y,
-            obs_count=r.obs_count,
+    ratios = [_to_term_ratio_model(r) for r in ratio_objs]
+
+    vvix_pts, vvix_src = loader.iv_series("CBOE_VVIX")
+    if vvix_pts:
+        vvix_raw = volatility.iv_point("VVIX", cboe.SERIES["CBOE_VVIX"][2], vvix_src, vvix_pts)
+        vvix: IvPointModel | None = (
+            _to_iv_point_model(vvix_raw) if vvix_raw.value is not None else None
         )
-        for r in ratio_objs
-    ]
+    else:
+        vvix = None
+
+    vix1d_pts, vix1d_src = loader.iv_series("CBOE_VIX1D")
+    if vix1d_pts:
+        vix1d_raw = volatility.iv_point("VIX1D", cboe.SERIES["CBOE_VIX1D"][2], vix1d_src, vix1d_pts)
+        vix1d: IvPointModel | None = (
+            _to_iv_point_model(vix1d_raw) if vix1d_raw.value is not None else None
+        )
+    else:
+        vix1d = None
+
+    vix_pts = iv_series_map.get("VIX", [])
+    if vix1d_pts and vix_pts:
+        vix1d_ratio_raw = volatility.term_ratio("VIX1D_VIX", "VIX1D ÷ VIX", vix1d_pts, vix_pts)
+        vix1d_vix_ratio: TermRatioModel | None = (
+            _to_term_ratio_model(vix1d_ratio_raw) if vix1d_ratio_raw.ratio is not None else None
+        )
+    else:
+        vix1d_vix_ratio = None
 
     credit_cards = [_credit_card(spec, loader) for spec in CREDIT_LIQUIDITY_SPECS]
     spy_series = loader.bars("SPY")
@@ -593,8 +662,9 @@ def _build_volatility_screen(conn: sqlite3.Connection) -> VolatilityScreen:
     flow_panel = _build_flow_panel(conn, spy_dates)
 
     eq_for_vrp = spy_series if spy_series else loader.bars("SPX")
-    vrp_series = _build_vrp_series(iv_series_map.get("VIX", []), eq_for_vrp)
+    vrp_series = _build_vrp_series(vix_pts, eq_for_vrp)
     vix_point = next((p for p in iv_points if p.key == "VIX"), None)
+    vxn_point = next((p for p in iv_points if p.key == "VXN"), None)
     if (
         vix_point is not None
         and vix_point.value is not None
@@ -604,6 +674,7 @@ def _build_volatility_screen(conn: sqlite3.Connection) -> VolatilityScreen:
         implied_daily_move_pct: float | None = round(vix_point.value / 16.0, 2)
     else:
         implied_daily_move_pct = None
+    weekly_implied_move_pct = _build_weekly_implied_move(vix_point, vxn_point)
     core_anchors, rotation_verdict = _build_core_anchors(conn)
 
     candidate_dates = [p.as_of for p in iv_points if p.as_of is not None]
@@ -614,7 +685,7 @@ def _build_volatility_screen(conn: sqlite3.Connection) -> VolatilityScreen:
     as_of = max(candidate_dates) if candidate_dates else None
 
     vol_term_hysteresis = build_vol_term_hysteresis_model(
-        iv_series_map.get("VIX", []),
+        vix_pts,
         iv_series_map.get("VIX3M", []),
         as_of=as_of,
         history_limit=HISTORY_POINTS,
@@ -630,7 +701,7 @@ def _build_volatility_screen(conn: sqlite3.Connection) -> VolatilityScreen:
         us30y=loader.bars("US30Y"),
         slv=slv_series,
         wti=loader.bars("WTI"),
-        vix=iv_series_map.get("VIX", []),
+        vix=vix_pts,
         hy_oas=loader.series("HY_OAS"),
         as_of=as_of,
     )
@@ -651,6 +722,10 @@ def _build_volatility_screen(conn: sqlite3.Connection) -> VolatilityScreen:
         etf_flow_proxy=flow_panel,
         vrp_series=vrp_series,
         implied_daily_move_pct=implied_daily_move_pct,
+        vvix=vvix,
+        vix1d=vix1d,
+        vix1d_vix_ratio=vix1d_vix_ratio,
+        weekly_implied_move_pct=weekly_implied_move_pct,
         core_anchors=core_anchors,
         rotation_verdict=rotation_verdict,
         vol_term_hysteresis=vol_term_hysteresis,
@@ -659,7 +734,7 @@ def _build_volatility_screen(conn: sqlite3.Connection) -> VolatilityScreen:
 
 
 def volatility_screen(conn: sqlite3.Connection) -> VolatilityScreen:
-    return remember(conn, "volatility:v8", lambda: _build_volatility_screen(conn))
+    return remember(conn, "volatility:v10", lambda: _build_volatility_screen(conn))
 
 
 @router.get(
@@ -667,5 +742,5 @@ def volatility_screen(conn: sqlite3.Connection) -> VolatilityScreen:
 )
 def get_volatility_screen(request: Request, conn: ReadConn) -> Response:
     return memo.cached_response(
-        request, conn, "volatility:v8", lambda: _build_volatility_screen(conn)
+        request, conn, "volatility:v10", lambda: _build_volatility_screen(conn)
     )
