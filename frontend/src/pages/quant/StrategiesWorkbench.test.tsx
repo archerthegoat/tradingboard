@@ -649,9 +649,9 @@ test('keeps 4 top-level read-only workbenches, shows unified Quant sub-tab count
   renderApp('/quant?tab=events')
   const viewSwitch = await screen.findByRole('group', { name: '量化验证子视图' }, { timeout: 5000 })
 
-  // Verify top bar keeps strictly 3 core workbenches (市场 / 实战雷达 / 量化验证; /valuation retired in v8.0)
+  // Verify top bar keeps strictly 4 core workbenches (今日决策 / 持仓与自选 / 市场归因 / 量化验证; /valuation retired in v8.0)
   const nav = screen.getByRole('navigation')
-  expect(within(nav).getAllByRole('link')).toHaveLength(3)
+  expect(within(nav).getAllByRole('link')).toHaveLength(4)
 
   // Unified Quant sub-tabs strictly expose ONLY 2 top tabs (策略流水线 & 风险预警验证); Ledger is demoted to header audit pill!
   await waitFor(() => {

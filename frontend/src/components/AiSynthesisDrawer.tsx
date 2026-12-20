@@ -1,4 +1,4 @@
-import { useQuery } from '@tanstack/react-query'
+import { useQuery, useQueryClient } from '@tanstack/react-query'
 import {
   ArrowUpRight,
   Brain,
@@ -30,7 +30,8 @@ import {
 } from 'react'
 import { useLocation } from 'react-router'
 import {
-  fetchSidecarHealth,
+  aiHealthQueryOptions,
+  aiMorningBriefQueryOptions,
   fetchSidecarMorningBrief,
   resetSidecarBaseCache,
   type SidecarActionProposal,
@@ -53,7 +54,7 @@ import {
 } from '@/components/AiWorkspaceContext'
 import { Segmented, StatusBadge, type ObsidianBadgeTone } from '@/components/Primitives'
 import { useQuickFact } from '@/components/QuickFactContext'
-import { ESC_PRIORITY, useEscHandler } from '@/lib/hotkeysStore'
+import { ESC_PRIORITY, isImeComposingEvent, useEscHandler } from '@/lib/hotkeysStore'
 import { cn } from '@/lib/utils'
 
 export type AiSynthesisMode = SidecarChatMode
@@ -63,6 +64,7 @@ export type AiSynthesisDrawerProps = {
   open?: boolean
   onOpenChange?: (next: boolean) => void
   docked?: boolean
+  keepAlive?: boolean
 }
 
 type ChatTurn = {
@@ -87,7 +89,7 @@ type SlashCommandItem = {
 
 const SYMBOL_RE = /^[A-Z0-9][A-Z0-9._-]{0,23}$/
 const POSITIVE_INT_RE = /^[1-9]\d*$/
-const AI_DRAWER_ESC_PRIORITY = ESC_PRIORITY.POPOVER + 5
+const AI_DRAWER_ESC_PRIORITY = ESC_PRIORITY.INSPECTOR + 10
 
 const MODE_OPTIONS = [
   { value: 'fast', label: '极速 (fast)' },
@@ -166,11 +168,12 @@ const TOOL_LABEL_MAP: Record<string, string> = {
 }
 
 const PAGE_LABELS: Record<string, string> = {
-  market: '市场概览',
+  market: '市场归因',
   macro: '宏观与流动性',
   volatility: '波动与跨资产',
   sectors: '广度与板块轮动',
-  radar: '实战雷达',
+  radar: '今日决策',
+  portfolio: '持仓与自选',
   quant: '量化验证',
   strategies: '策略验证',
   events: '事件验证',
@@ -214,6 +217,19 @@ function deriveRouteFallbackContext(
   const evVer = parsePositiveInt(params.get('v'))
   const focusEvent: AiEventFocus | null =
     evId !== null || evKey !== null ? { id: evId, key: evKey, version: evVer } : null
+
+  if (pathname.startsWith('/portfolio')) {
+    return {
+      page: 'portfolio',
+      subTab: rawTab,
+      timeRange: rawRange,
+      focusSymbol,
+      focusStrategy,
+      focusEvent,
+      combinerState: null,
+      chartFocus: null,
+    }
+  }
 
   if (pathname.startsWith('/radar')) {
     return {
@@ -263,12 +279,15 @@ function mergeAiContext(
   ws: AiWorkspaceUiContext,
   route: AiWorkspaceUiContext,
   quickFactSymbol: string | null,
+  hasFocusSymbolOverride: boolean,
 ): AiWorkspaceUiContext {
   return {
     page: ws.page ?? route.page ?? 'market',
     subTab: ws.subTab ?? route.subTab,
     timeRange: ws.timeRange ?? route.timeRange,
-    focusSymbol: ws.focusSymbol ?? cleanSymbolParam(quickFactSymbol) ?? route.focusSymbol,
+    focusSymbol: hasFocusSymbolOverride
+      ? ws.focusSymbol
+      : (ws.focusSymbol ?? cleanSymbolParam(quickFactSymbol) ?? route.focusSymbol),
     focusStrategy: ws.focusStrategy ?? route.focusStrategy,
     focusEvent: ws.focusEvent ?? route.focusEvent,
     combinerState: ws.combinerState ?? route.combinerState,
@@ -315,6 +334,13 @@ function buildQuickChips(ctx: AiWorkspaceUiContext): readonly string[] {
     return [
       `拆解 ${evTag} 的历史触发胜率、共现支柱与失效条件`,
       `对比 ${evTag} 关联策略的收益回撤表现`,
+    ]
+  }
+  if (ctx.page === 'portfolio') {
+    return [
+      '核查当前持仓权重集中度、现金水位与已触发提醒',
+      '梳理自选观察池估值分位偏低与近 14 日财报窗口标的',
+      '对比持仓板块暴露与当前强势领涨板块的偏离',
     ]
   }
   if (ctx.page === 'radar') {
@@ -540,9 +566,19 @@ function ReasoningBlock({ text, defaultOpen }: { text: string; defaultOpen: bool
  * Active DeepSeek Command Copilot Drawer (v8.0).
  * Wired to `AiWorkspaceContext` and isolated `src/api/sidecar.ts` (`POST /ai/chat` SSE + Ring 1 Confirm Cards).
  */
-export function AiSynthesisDrawer({ open: propOpen, onOpenChange: propOnOpenChange, docked = false }: AiSynthesisDrawerProps) {
+export function AiSynthesisDrawer({
+  open: propOpen,
+  onOpenChange: propOnOpenChange,
+  docked = false,
+  keepAlive = docked,
+}: AiSynthesisDrawerProps) {
   const ws = useAiWorkspace()
   const isOpen = propOpen ?? ws.drawerOpen
+  const [hasMounted, setHasMounted] = useState(isOpen)
+  if (isOpen && !hasMounted) {
+    setHasMounted(true)
+  }
+
   const handleOpenChange = useCallback(
     (next: boolean) => {
       if (propOnOpenChange) propOnOpenChange(next)
@@ -553,28 +589,41 @@ export function AiSynthesisDrawer({ open: propOpen, onOpenChange: propOnOpenChan
 
   useEscHandler(AI_DRAWER_ESC_PRIORITY, isOpen && !docked, () => handleOpenChange(false))
 
+  if (keepAlive) {
+    if (!hasMounted && !isOpen) return null
+    return <AiCopilotDrawerPanel docked={docked} visible={isOpen} onClose={() => handleOpenChange(false)} />
+  }
   if (!isOpen) return null
-  return <AiCopilotDrawerPanel docked={docked} onClose={() => handleOpenChange(false)} />
+  return <AiCopilotDrawerPanel docked={docked} visible onClose={() => handleOpenChange(false)} />
 }
 
-function AiCopilotDrawerPanel({ docked, onClose }: { docked: boolean; onClose: () => void }) {
+function AiCopilotDrawerPanel({
+  docked,
+  visible,
+  onClose,
+}: {
+  docked: boolean
+  visible: boolean
+  onClose: () => void
+}) {
   const location = useLocation()
+  const queryClient = useQueryClient()
   const ws = useAiWorkspace()
-  const { symbol: quickFactSymbol, openQuickFact } = useQuickFact()
+  const { symbol: quickFactSymbol, openQuickFact, closeQuickFact } = useQuickFact()
 
   const routeFallback = useMemo(
     () => deriveRouteFallbackContext(location.pathname, location.search, quickFactSymbol),
     [location.pathname, location.search, quickFactSymbol],
   )
   const uiContext = useMemo(
-    () => mergeAiContext(ws.context, routeFallback, quickFactSymbol),
-    [quickFactSymbol, routeFallback, ws.context],
+    () => mergeAiContext(ws.context, routeFallback, quickFactSymbol, ws.hasFocusSymbolOverride),
+    [quickFactSymbol, routeFallback, ws.context, ws.hasFocusSymbolOverride],
   )
-  const pageLabel = PAGE_LABELS[uiContext.page ?? 'market'] ?? uiContext.page ?? '市场概览'
+  const pageLabel = PAGE_LABELS[uiContext.page ?? 'market'] ?? uiContext.page ?? '市场归因'
   const quickChips = useMemo(() => buildQuickChips(uiContext), [uiContext])
 
   const [briefOpen, setBriefOpen] = useState(true)
-  const [briefRefreshNonce, setBriefRefreshNonce] = useState(0)
+  const [briefRefreshing, setBriefRefreshing] = useState(false)
   const [mode, setMode] = useState<AiSynthesisMode>('fast')
   const [question, setQuestion] = useState('')
   const [turns, setTurns] = useState<ChatTurn[]>([])
@@ -583,6 +632,8 @@ function AiCopilotDrawerPanel({ docked, onClose }: { docked: boolean; onClose: (
 
   const abortRef = useRef<AbortController | null>(null)
   const inputRef = useRef<HTMLTextAreaElement | null>(null)
+  const scrollContainerRef = useRef<HTMLDivElement | null>(null)
+  const pinnedToBottomRef = useRef(true)
   const turnsRef = useRef<ChatTurn[]>(turns)
   const turnCounterRef = useRef(0)
 
@@ -590,13 +641,7 @@ function AiCopilotDrawerPanel({ docked, onClose }: { docked: boolean; onClose: (
     turnsRef.current = turns
   }, [turns])
 
-  const healthQuery = useQuery({
-    queryKey: ['ai-health'],
-    staleTime: 0,
-    gcTime: 0,
-    retry: false,
-    queryFn: ({ signal }) => fetchSidecarHealth(signal),
-  })
+  const healthQuery = useQuery(aiHealthQueryOptions)
 
   const health = healthQuery.data ?? null
   const healthState: 'loading' | 'online' | 'offline' =
@@ -611,17 +656,44 @@ function AiCopilotDrawerPanel({ docked, onClose }: { docked: boolean; onClose: (
   )
 
   const briefQuery = useQuery({
-    queryKey: ['ai-morning-brief', briefRefreshNonce],
+    ...aiMorningBriefQueryOptions,
     enabled: canFetchBrief,
-    staleTime: 60_000,
-    gcTime: 300_000,
-    retry: false,
-    queryFn: ({ signal }) => fetchSidecarMorningBrief(briefRefreshNonce > 0, signal),
   })
 
   const brief = briefQuery.data ?? null
   const briefError = briefQuery.error instanceof Error ? briefQuery.error.message : null
-  const briefLoading = briefQuery.isFetching
+  const briefLoading = briefRefreshing || briefQuery.isFetching
+
+  const refreshMorningBrief = useCallback(async () => {
+    setBriefRefreshing(true)
+    try {
+      const fresh = await queryClient.fetchQuery({
+        ...aiMorningBriefQueryOptions,
+        staleTime: 0,
+        queryFn: ({ signal }) => fetchSidecarMorningBrief(true, signal),
+      })
+      queryClient.setQueryData(aiMorningBriefQueryOptions.queryKey, fresh)
+    } catch {
+      // Error surfaced via briefQuery.error
+    } finally {
+      setBriefRefreshing(false)
+    }
+  }, [queryClient])
+
+  const handleBodyScroll = useCallback(() => {
+    const el = scrollContainerRef.current
+    if (!el) return
+    const distanceFromBottom = el.scrollHeight - el.scrollTop - el.clientHeight
+    pinnedToBottomRef.current = distanceFromBottom <= 80
+  }, [])
+
+  useEffect(() => {
+    if (!visible || turns.length === 0 || !pinnedToBottomRef.current) return
+    const el = scrollContainerRef.current
+    if (el) {
+      el.scrollTop = el.scrollHeight
+    }
+  }, [turns, visible])
 
   const stopStream = useCallback(() => {
     if (abortRef.current) {
@@ -642,16 +714,21 @@ function AiCopilotDrawerPanel({ docked, onClose }: { docked: boolean; onClose: (
     setTurns([])
     setConversationId(null)
     setBriefOpen(true)
+    pinnedToBottomRef.current = true
     inputRef.current?.focus()
   }, [stopStream])
 
   useEffect(() => {
-    const focusTimer = globalThis.setTimeout(() => inputRef.current?.focus(), 0)
     return () => {
-      globalThis.clearTimeout(focusTimer)
       abortRef.current?.abort()
     }
   }, [])
+
+  useEffect(() => {
+    if (!visible) return
+    const focusTimer = globalThis.setTimeout(() => inputRef.current?.focus(), 0)
+    return () => globalThis.clearTimeout(focusTimer)
+  }, [visible])
 
   // Consume prefilled prompt from TelemetryPlate / QuickFactDrawer / Radar review strip.
   const { pendingPrompt, clearPendingPrompt } = ws
@@ -684,6 +761,7 @@ function AiCopilotDrawerPanel({ docked, onClose }: { docked: boolean; onClose: (
       stopStream()
       setBriefOpen(false)
       setQuestion('')
+      pinnedToBottomRef.current = true
 
       const history: SidecarChatMessage[] = turnsRef.current
         .filter((t) => !t.streaming && t.content.trim().length > 0)
@@ -822,6 +900,7 @@ function AiCopilotDrawerPanel({ docked, onClose }: { docked: boolean; onClose: (
   }
 
   const handleTextareaKeyDown = (e: KeyboardEvent<HTMLTextAreaElement>) => {
+    if (e.nativeEvent.isComposing || isImeComposingEvent(e.nativeEvent)) return
     if (e.key === 'Enter' && !e.shiftKey) {
       e.preventDefault()
       if (question.trim() && !streaming) sendPrompt(question)
@@ -842,7 +921,6 @@ function AiCopilotDrawerPanel({ docked, onClose }: { docked: boolean; onClose: (
 
   const contextMetaParts: string[] = []
   if (uiContext.timeRange) contextMetaParts.push(uiContext.timeRange)
-  if (uiContext.focusSymbol) contextMetaParts.push(uiContext.focusSymbol)
   if (uiContext.focusStrategy) {
     contextMetaParts.push(
       uiContext.focusStrategy.name ??
@@ -871,14 +949,22 @@ function AiCopilotDrawerPanel({ docked, onClose }: { docked: boolean; onClose: (
       role="dialog"
       aria-modal="false"
       aria-label="DeepSeek AI Copilot 抽屉"
+      hidden={!visible}
+      aria-hidden={!visible}
       className={cn(
-        'flex flex-col bg-surface text-primary',
+        'flex flex-col text-primary',
         docked
-          ? 'min-h-0 flex-1'
-          : 'fixed inset-y-0 right-0 z-[55] w-[500px] max-w-[95vw] border-l border-border-strong shadow-xl',
+          ? 'min-h-0 flex-1 bg-transparent'
+          : 'fixed inset-y-0 right-0 z-[55] w-[500px] max-w-[95vw] border-l border-border-strong bg-surface shadow-xl',
+        !visible && 'hidden',
       )}
     >
-      <header className="flex flex-col gap-2 border-b border-border bg-surface px-4 py-3">
+      <header
+        className={cn(
+          'flex flex-col gap-2 px-4 py-3',
+          docked ? 'border-b border-white/10 bg-transparent' : 'border-b border-border bg-surface',
+        )}
+      >
         <div className="flex items-start justify-between gap-2">
           <div className="min-w-0 space-y-1">
             <div className="flex flex-wrap items-center gap-2">
@@ -903,6 +989,27 @@ function AiCopilotDrawerPanel({ docked, onClose }: { docked: boolean; onClose: (
               </span>
               {contextMetaParts.length > 0 && (
                 <span className="text-secondary">· {contextMetaParts.join(' · ')}</span>
+              )}
+              {uiContext.focusSymbol && (
+                <span
+                  data-testid="copilot-focus-symbol-chip"
+                  className="inline-flex items-center gap-1 rounded-full border border-sky-400/30 bg-sky-500/12 px-2 py-0.5 font-mono text-xs text-info"
+                >
+                  <span>标的：{uiContext.focusSymbol}</span>
+                  <button
+                    type="button"
+                    aria-label="清除聚焦标的"
+                    onClick={() => {
+                      ws.setContextPatch({ focusSymbol: null })
+                      if (quickFactSymbol && quickFactSymbol.toUpperCase() === uiContext.focusSymbol) {
+                        closeQuickFact()
+                      }
+                    }}
+                    className="rounded-full p-0.5 text-secondary transition-colors hover:bg-white/[0.12] hover:text-primary"
+                  >
+                    <X className="h-3 w-3" aria-hidden="true" />
+                  </button>
+                </span>
               )}
               {uiContext.chartFocus && (
                 <span className="inline-flex items-center gap-1 font-sans text-xs text-info">
@@ -947,7 +1054,11 @@ function AiCopilotDrawerPanel({ docked, onClose }: { docked: boolean; onClose: (
         </div>
       </header>
 
-        <div className="min-h-0 flex-1 space-y-4 overflow-y-auto px-5 py-4 text-table">
+        <div
+          ref={scrollContainerRef}
+          onScroll={handleBodyScroll}
+          className="min-h-0 flex-1 space-y-4 overflow-y-auto px-5 py-4 text-table"
+        >
           {healthState === 'loading' && (
             <div role="status" aria-busy="true" className="space-y-2.5 rounded-lg border border-border bg-surface p-4">
               <div className="h-4 w-44 animate-pulse rounded bg-hover" />
@@ -1027,7 +1138,7 @@ function AiCopilotDrawerPanel({ docked, onClose }: { docked: boolean; onClose: (
                     <button
                       type="button"
                       disabled={briefLoading}
-                      onClick={() => setBriefRefreshNonce((n) => n + 1)}
+                      onClick={() => void refreshMorningBrief()}
                       aria-label="刷新今日晨报"
                       className="inline-flex h-7 items-center gap-1 rounded border border-border-strong bg-canvas px-2 text-xs text-secondary transition-colors hover:bg-hover hover:text-primary disabled:opacity-50"
                     >
@@ -1183,7 +1294,12 @@ function AiCopilotDrawerPanel({ docked, onClose }: { docked: boolean; onClose: (
           )}
         </div>
 
-        <footer className="flex flex-col gap-2.5 border-t border-border bg-surface/95 px-5 py-3.5">
+        <footer
+          className={cn(
+            'flex flex-col gap-2.5 px-5 py-3.5',
+            docked ? 'border-t border-white/10 bg-transparent' : 'border-t border-border bg-surface/95',
+          )}
+        >
           {healthState === 'online' && (
             <>
               <div

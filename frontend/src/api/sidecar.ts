@@ -1,4 +1,4 @@
-import type { QueryClient } from '@tanstack/react-query'
+import { type QueryClient, queryOptions } from '@tanstack/react-query'
 import type { AiWorkspaceUiContext } from '@/components/AiWorkspaceContext'
 
 export type SidecarChatMode = 'fast' | 'deep'
@@ -445,6 +445,39 @@ export async function fetchSidecarPortfolioSummary(
     signal,
   })
 }
+
+export const SIDECAR_QUERY_STALE_TIME_MS = 30_000
+const SIDECAR_QUERY_GC_TIME_MS = 5 * 60_000
+
+/** Canonical shared React Query options for `GET /ai/health` (never persisted to IndexedDB). */
+export const aiHealthQueryOptions = queryOptions({
+  queryKey: ['ai-health'] as const,
+  staleTime: SIDECAR_QUERY_STALE_TIME_MS,
+  gcTime: SIDECAR_QUERY_GC_TIME_MS,
+  retry: false,
+  refetchOnWindowFocus: false,
+  queryFn: ({ signal }) => fetchSidecarHealth(signal),
+})
+
+/** Canonical shared React Query options for `GET /ai/morning-brief` (never persisted to IndexedDB). */
+export const aiMorningBriefQueryOptions = queryOptions({
+  queryKey: ['ai-morning-brief'] as const,
+  staleTime: SIDECAR_QUERY_STALE_TIME_MS,
+  gcTime: SIDECAR_QUERY_GC_TIME_MS,
+  retry: false,
+  refetchOnWindowFocus: false,
+  queryFn: ({ signal }) => fetchSidecarMorningBrief(false, signal),
+})
+
+/** Canonical shared React Query options for `GET /ai/portfolio/summary` (never persisted to IndexedDB). */
+export const aiPortfolioSummaryQueryOptions = queryOptions({
+  queryKey: ['ai-portfolio-summary'] as const,
+  staleTime: SIDECAR_QUERY_STALE_TIME_MS,
+  gcTime: SIDECAR_QUERY_GC_TIME_MS,
+  retry: false,
+  refetchOnWindowFocus: false,
+  queryFn: ({ signal }) => fetchSidecarPortfolioSummary(signal),
+})
 
 function tryParseJson(raw: string): Record<string, unknown> | null {
   try {

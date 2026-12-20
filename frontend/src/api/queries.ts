@@ -1012,7 +1012,7 @@ export const monteCarloPreviewQuery = (params: MonteCarloPreviewQueryParams) => 
 
 export const statusQuery = queryOptions({
   queryKey: ['status'],
-  staleTime: 0,
+  staleTime: 30_000,
   refetchInterval: 300_000,
   retry: false,
   queryFn: async ({ signal }) => unwrap(await api.GET('/api/status', { signal }), '状态读取失败'),

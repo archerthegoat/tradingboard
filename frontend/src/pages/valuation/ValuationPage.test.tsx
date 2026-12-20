@@ -367,6 +367,36 @@ test('v8 retired /valuation?symbol=NVDA opens Global Ticker Inspector Drawer for
   expect(seenMethods.every((m) => m === 'GET')).toBe(true)
 })
 
+test('v11 retired /valuation/:symbol path param opens Global Ticker Inspector Drawer for :symbol and redirects to /radar', async () => {
+  vi.stubGlobal(
+    'fetch',
+    vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
+      const req = input instanceof Request ? input : new Request(input, init)
+      const url = new URL(req.url)
+      if (url.pathname === '/api/screens/quick-fact/NVDA') return json(makeQuickFact('NVDA'))
+      if (url.pathname === '/api/status') {
+        return json({ generation: 7, as_of: '2026-12-10', generated_at: '2026-12-10T12:00:00Z', cache_entries: 1, cache_bytes: 100, freshness: { expected_session: '2026-12-10', groups: [], stale: [] } })
+      }
+      return json({}, 404)
+    }),
+  )
+
+  const qc = new QueryClient({ defaultOptions: { queries: { retry: false } } })
+  render(
+    <QueryClientProvider client={qc}>
+      <MemoryRouter initialEntries={['/valuation/nvda']}>
+        <App />
+        <LocationProbe />
+      </MemoryRouter>
+    </QueryClientProvider>,
+  )
+
+  await waitFor(() => expect(screen.getByTestId('location')).toHaveTextContent('/radar'))
+  const drawer = await screen.findByRole('complementary', { name: '标的速览 NVDA' })
+  await waitFor(() => expect(drawer).toHaveTextContent('NVDA Corp'))
+  expect(drawer).toHaveTextContent('142.50')
+})
+
 test('retained MultipleHistoryChart segments N/A gaps without bridging and falls back to 倍数走势 for EV/Sales or missing prices[]', async () => {
   const gappedHistory = makeHistory('UNPROF', {
     prices: [],

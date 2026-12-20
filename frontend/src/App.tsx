@@ -12,7 +12,7 @@ import {
   useGenerationSync,
   volatilityQuery,
 } from '@/api/queries'
-import { fetchSidecarHealth } from '@/api/sidecar'
+import { aiHealthQueryOptions } from '@/api/sidecar'
 import { AiWorkspaceProvider, useAiWorkspace } from '@/components/AiWorkspaceContext'
 import { FreshnessIndicator } from '@/components/FreshnessIndicator'
 import { PageSkeleton } from '@/components/Primitives'
@@ -23,6 +23,7 @@ import { cn } from '@/lib/utils'
 import { ValuationPage } from '@/pages/valuation/ValuationPage'
 
 const loadMarketPage = () => import('@/pages/market/MarketPage')
+const loadPortfolioPage = () => import('@/pages/portfolio/PortfolioPage')
 const loadRadarPage = () => import('@/pages/radar/RadarPage')
 const loadQuantPage = () => import('@/pages/quant/QuantPage')
 const loadCommandPalette = () => import('@/components/CommandPalette')
@@ -30,6 +31,7 @@ const loadAiSynthesisDrawer = () => import('@/components/AiSynthesisDrawer')
 const loadQuickFactDrawer = () => import('@/components/QuickFactDrawer')
 
 const MarketPage = lazy(() => loadMarketPage().then((m) => ({ default: m.MarketPage })))
+const PortfolioPage = lazy(() => loadPortfolioPage().then((m) => ({ default: m.PortfolioPage })))
 const RadarPage = lazy(() => loadRadarPage().then((m) => ({ default: m.RadarPage })))
 const QuantPage = lazy(() => loadQuantPage().then((m) => ({ default: m.QuantPage })))
 const CommandPalette = lazy(() => loadCommandPalette().then((m) => ({ default: m.CommandPalette })))
@@ -41,10 +43,12 @@ const IDLE_BOOTSTRAP_TIMEOUT_MS = 1200
 
 function runIdleBootstrap(qc: QueryClient) {
   void loadMarketPage().catch(() => undefined)
+  void loadPortfolioPage().catch(() => undefined)
   void loadRadarPage().catch(() => undefined)
   void loadQuantPage().catch(() => undefined)
   void loadCommandPalette().catch(() => undefined)
   void loadAiSynthesisDrawer().catch(() => undefined)
+  void loadQuickFactDrawer().catch(() => undefined)
 
   void qc.prefetchQuery(marketQuery).catch(() => undefined)
   void qc.prefetchQuery(radarScreenQuery).catch(() => undefined)
@@ -53,6 +57,16 @@ function runIdleBootstrap(qc: QueryClient) {
   void qc.prefetchQuery(volatilityQuery).catch(() => undefined)
   void qc.prefetchQuery(strategiesQuery).catch(() => undefined)
   void qc.prefetchQuery(eventsQuery).catch(() => undefined)
+}
+
+function RailPanelSkeleton({ label }: { label: string }) {
+  return (
+    <div role="status" aria-busy="true" aria-label={label} className="flex flex-1 flex-col gap-3 p-5">
+      <div className="h-6 w-36 animate-pulse rounded bg-white/10" />
+      <div className="h-24 animate-pulse rounded-xl bg-white/[0.06]" />
+      <div className="h-32 animate-pulse rounded-xl bg-white/[0.05]" />
+    </div>
+  )
 }
 
 type WorkbenchNavItem = {
@@ -72,9 +86,16 @@ const WORKBENCHES: readonly WorkbenchNavItem[] = [
     prefetch: (qc) => void qc.prefetchQuery(radarScreenQuery),
   },
   {
+    to: '/portfolio',
+    label: '持仓与自选',
+    hotkey: '2',
+    preloadChunk: () => void loadPortfolioPage().catch(() => undefined),
+    prefetch: (qc) => void qc.prefetchQuery(radarScreenQuery),
+  },
+  {
     to: '/market',
     label: '市场归因',
-    hotkey: '2',
+    hotkey: '3',
     preloadChunk: () => void loadMarketPage().catch(() => undefined),
     prefetch: (qc) => {
       void qc.prefetchQuery(marketQuery)
@@ -86,7 +107,7 @@ const WORKBENCHES: readonly WorkbenchNavItem[] = [
   {
     to: '/quant',
     label: '量化验证',
-    hotkey: '3',
+    hotkey: '4',
     preloadChunk: () => void loadQuantPage().catch(() => undefined),
     prefetch: (qc) => {
       void qc.prefetchQuery(strategiesQuery)
@@ -137,15 +158,15 @@ function EventsLegacyRedirect() {
     return <Navigate to={`/quant?${params.toString()}${location.hash}`} replace />
   }
 
-  if (view === 'lab' || (view !== 'radar' && (key || legacyTab))) {
-    const params = new URLSearchParams({ tab: 'events' })
-    if (key) params.set('key', key)
-    if (version) params.set('v', version)
-    if (legacyTab === 'definition' || legacyTab === 'versions') params.set('etab', legacyTab)
-    return <Navigate to={`/quant?${params.toString()}${location.hash}`} replace />
+  if (view === 'radar') {
+    return <Navigate to={`/radar${location.hash}`} replace />
   }
 
-  return <Navigate to={`/radar${location.hash}`} replace />
+  const params = new URLSearchParams({ tab: 'events' })
+  if (key) params.set('key', key)
+  if (version) params.set('v', version)
+  if (legacyTab === 'definition' || legacyTab === 'versions') params.set('etab', legacyTab)
+  return <Navigate to={`/quant?${params.toString()}${location.hash}`} replace />
 }
 
 type SidecarDotState = 'online' | 'degraded' | 'offline' | 'idle'
@@ -169,54 +190,89 @@ const SIDECAR_DOT_STYLE: Record<SidecarDotState, { cls: string; title: string }>
   },
 }
 
-const RIGHT_RAIL_ESC_PRIORITY = ESC_PRIORITY.POPOVER + 5
+const RIGHT_RAIL_ESC_PRIORITY = ESC_PRIORITY.INSPECTOR + 10
 
 function AppShell({ enableIdleBootstrap }: { enableIdleBootstrap: boolean }) {
   useGenerationSync()
   const queryClient = useQueryClient()
   const navigate = useNavigate()
+  const location = useLocation()
   const hotkeysCtx = useHotkeysContext()
-  const { drawerOpen: aiOpen, setDrawerOpen: setAiOpen, openCopilot, pendingPrompt } = useAiWorkspace()
-  const { symbol: quickFactSymbol, openQuickFact, closeQuickFact } = useQuickFact()
+  const {
+    drawerOpen: aiOpen,
+    setDrawerOpen: setAiOpen,
+    copilotOpenSeq,
+    openCopilot,
+    pendingPrompt,
+    clearContextOverrides,
+  } = useAiWorkspace()
+  const { symbol: quickFactSymbol, selectionSeq, openQuickFact, closeQuickFact } = useQuickFact()
   const [railTab, setRailTab] = useState<'copilot' | 'inspector'>('copilot')
+  const [copilotMounted, setCopilotMounted] = useState(false)
   const [paletteOpen, setPaletteOpen] = useState(false)
   const [shortcutsOpen, setShortcutsOpen] = useState(false)
 
   const railOpen = aiOpen || quickFactSymbol != null
   const prevAiOpenRef = useRef(aiOpen)
-  const prevSymbolRef = useRef(quickFactSymbol)
+  const prevCopilotSeqRef = useRef(copilotOpenSeq)
+  const prevSelectionSeqRef = useRef(selectionSeq)
+  const prevQuickFactSymbolRef = useRef(quickFactSymbol)
+  const prevPathnameRef = useRef(location.pathname)
 
   useEffect(() => {
-    const prevSymbol = prevSymbolRef.current
+    const prevSelectionSeq = prevSelectionSeqRef.current
     const prevAiOpen = prevAiOpenRef.current
-    prevSymbolRef.current = quickFactSymbol
+    const prevCopilotSeq = prevCopilotSeqRef.current
+    prevSelectionSeqRef.current = selectionSeq
     prevAiOpenRef.current = aiOpen
+    prevCopilotSeqRef.current = copilotOpenSeq
 
-    if (quickFactSymbol && quickFactSymbol !== prevSymbol) {
+    if (quickFactSymbol && selectionSeq !== prevSelectionSeq) {
       setRailTab('inspector')
-    } else if ((aiOpen && !prevAiOpen) || pendingPrompt) {
+      clearContextOverrides(['focusSymbol'])
+    } else if ((aiOpen && !prevAiOpen) || copilotOpenSeq !== prevCopilotSeq || pendingPrompt) {
       setRailTab('copilot')
     }
-  }, [aiOpen, pendingPrompt, quickFactSymbol])
+  }, [aiOpen, clearContextOverrides, copilotOpenSeq, pendingPrompt, quickFactSymbol, selectionSeq])
+
+  // Clear stale focusSymbol override whenever QuickFact closes.
+  useEffect(() => {
+    if (prevQuickFactSymbolRef.current !== null && quickFactSymbol === null) {
+      clearContextOverrides(['focusSymbol'])
+    }
+    prevQuickFactSymbolRef.current = quickFactSymbol
+  }, [clearContextOverrides, quickFactSymbol])
+
+  // Clear stale focusSymbol & chartFocus overrides on route navigation (skipping retired /valuation redirect handoff).
+  useEffect(() => {
+    const prevPath = prevPathnameRef.current
+    if (prevPath !== location.pathname) {
+      if (!prevPath.startsWith('/valuation')) {
+        clearContextOverrides(['focusSymbol', 'chartFocus'])
+      }
+      prevPathnameRef.current = location.pathname
+    }
+  }, [clearContextOverrides, location.pathname])
 
   const effectiveTab: 'copilot' | 'inspector' =
     railTab === 'inspector' ? 'inspector' : aiOpen ? 'copilot' : 'inspector'
 
+  const copilotVisible = railOpen && effectiveTab === 'copilot'
+  if (copilotVisible && !copilotMounted) {
+    setCopilotMounted(true)
+  }
+
   const closeRightRail = useCallback(() => {
     setAiOpen(false)
     closeQuickFact()
-  }, [closeQuickFact, setAiOpen])
+    clearContextOverrides(['focusSymbol'])
+  }, [clearContextOverrides, closeQuickFact, setAiOpen])
 
   useEscHandler(RIGHT_RAIL_ESC_PRIORITY, railOpen, closeRightRail)
 
   const sidecarHealthQuery = useQuery({
-    queryKey: ['ai-health'],
-    staleTime: 60_000,
-    gcTime: 5 * 60_000,
-    retry: false,
-    refetchOnWindowFocus: false,
+    ...aiHealthQueryOptions,
     enabled: enableIdleBootstrap || aiOpen,
-    queryFn: ({ signal }) => fetchSidecarHealth(signal),
   })
 
   const sidecarHealth = sidecarHealthQuery.data ?? null
@@ -268,7 +324,7 @@ function AppShell({ enableIdleBootstrap }: { enableIdleBootstrap: boolean }) {
     if (e.metaKey || e.ctrlKey || e.altKey) return
     if (isTypingTarget(e.target)) return
 
-    if (e.key === '?' && !paletteOpen && !railOpen) {
+    if (e.key === '?' && !paletteOpen) {
       e.preventDefault()
       setShortcutsOpen((v) => !v)
       return true
@@ -294,11 +350,11 @@ function AppShell({ enableIdleBootstrap }: { enableIdleBootstrap: boolean }) {
 
   return (
     <div className="tb-warroom-bg flex h-screen flex-col text-primary">
-      <header className="tb-quartz-bar flex h-13 shrink-0 items-center justify-between gap-4 px-5">
-        <div className="flex shrink-0 items-center gap-6">
-          <div className="flex shrink-0 items-center gap-2.5">
+      <header className="tb-quartz-bar relative z-30 flex h-13 shrink-0 items-center justify-between gap-2 px-3 lg:gap-4 lg:px-5">
+        <div className="flex shrink-0 items-center gap-2.5 lg:gap-5">
+          <div className="flex shrink-0 items-center gap-2">
             <span aria-hidden="true" className="h-2 w-2 rounded-full bg-info" />
-            <span className="text-sm font-medium tracking-[0.04em] text-primary">tradingboard</span>
+            <span className="hidden text-sm font-medium tracking-[0.04em] text-primary lg:inline">tradingboard</span>
           </div>
           <nav
             aria-label="主导航"
@@ -317,8 +373,8 @@ function AppShell({ enableIdleBootstrap }: { enableIdleBootstrap: boolean }) {
                 }}
                 className={({ isActive }) =>
                   isActive
-                    ? 'inline-flex h-7 shrink-0 items-center rounded-full bg-white/[0.14] px-3.5 text-sm font-medium text-primary shadow-[inset_0_1px_0_rgba(255,255,255,0.24)] transition-all'
-                    : 'inline-flex h-7 shrink-0 items-center rounded-full px-3.5 text-sm text-secondary transition-colors hover:text-primary'
+                    ? 'inline-flex h-7 shrink-0 items-center rounded-full bg-white/[0.14] px-2.5 text-sm font-medium text-primary shadow-[inset_0_1px_0_rgba(255,255,255,0.24)] transition-all lg:px-3.5'
+                    : 'inline-flex h-7 shrink-0 items-center rounded-full px-2.5 text-sm text-secondary transition-colors hover:text-primary lg:px-3.5'
                 }
               >
                 {item.label}
@@ -327,7 +383,7 @@ function AppShell({ enableIdleBootstrap }: { enableIdleBootstrap: boolean }) {
           </nav>
         </div>
 
-        <div className="flex min-w-0 shrink items-center justify-end gap-2.5">
+        <div className="flex min-w-0 shrink items-center justify-end gap-1.5 lg:gap-2.5">
           <FreshnessIndicator />
           <button
             type="button"
@@ -348,7 +404,7 @@ function AppShell({ enableIdleBootstrap }: { enableIdleBootstrap: boolean }) {
             title={`${dotMeta.title} (⌘I)`}
             data-sidecar-health={sidecarDotState}
             className={cn(
-              'inline-flex h-8 shrink-0 items-center gap-2 rounded-full border px-3.5 text-xs font-medium transition-all',
+              'inline-flex h-8 shrink-0 items-center gap-1.5 rounded-full border px-2.5 text-xs font-medium transition-all lg:gap-2 lg:px-3.5',
               railOpen && effectiveTab === 'copilot'
                 ? 'border-white/25 bg-white/[0.14] text-primary shadow-[inset_0_1px_0_rgba(255,255,255,0.24)]'
                 : 'border-white/14 bg-white/[0.05] text-secondary hover:border-white/22 hover:bg-white/[0.10] hover:text-primary',
@@ -361,11 +417,14 @@ function AppShell({ enableIdleBootstrap }: { enableIdleBootstrap: boolean }) {
               className={cn('h-1.5 w-1.5 shrink-0 rounded-full transition-colors', dotMeta.cls)}
             />
             <span>AI Copilot</span>
-            <kbd className="hidden font-mono text-xs text-muted sm:inline">⌘I</kbd>
+            <kbd className="hidden font-mono text-xs text-muted xl:inline">⌘I</kbd>
           </button>
           <button
             type="button"
-            onClick={() => setPaletteOpen(true)}
+            onClick={() => {
+              setShortcutsOpen(false)
+              setPaletteOpen((v) => !v)
+            }}
             aria-label="打开命令面板"
             title="搜索标的 / 跳转 (⌘K)"
             className="inline-flex h-8 w-8 shrink-0 items-center justify-center rounded-full border border-white/12 bg-white/[0.04] text-secondary transition-colors hover:border-white/22 hover:bg-white/[0.10] hover:text-primary"
@@ -374,7 +433,10 @@ function AppShell({ enableIdleBootstrap }: { enableIdleBootstrap: boolean }) {
           </button>
           <button
             type="button"
-            onClick={() => setShortcutsOpen((v) => !v)}
+            onClick={() => {
+              setPaletteOpen(false)
+              setShortcutsOpen((v) => !v)
+            }}
             aria-label="快捷键速查表"
             title="快捷键速查表 (?)"
             className="inline-flex h-8 w-8 shrink-0 items-center justify-center rounded-full border border-white/12 bg-white/[0.04] font-mono text-xs text-secondary transition-colors hover:border-white/22 hover:bg-white/[0.10] hover:text-primary"
@@ -392,6 +454,14 @@ function AppShell({ enableIdleBootstrap }: { enableIdleBootstrap: boolean }) {
               element={
                 <Suspense fallback={<PageSkeleton />}>
                   <RadarPage />
+                </Suspense>
+              }
+            />
+            <Route
+              path="/portfolio"
+              element={
+                <Suspense fallback={<PageSkeleton />}>
+                  <PortfolioPage />
                 </Suspense>
               }
             />
@@ -425,9 +495,22 @@ function AppShell({ enableIdleBootstrap }: { enableIdleBootstrap: boolean }) {
         </div>
         {railOpen && (
           <div
-            data-testid="docked-right-rail"
+            data-testid="right-rail-mobile-backdrop"
+            aria-hidden="true"
+            onClick={closeRightRail}
+            className="fixed top-[52px] right-0 bottom-0 left-0 z-30 bg-black/20 lg:hidden"
+          />
+        )}
+        {(railOpen || copilotMounted) && (
+          <div
+            data-testid={railOpen ? 'docked-right-rail' : undefined}
             aria-label="右侧协同面板"
-            className="tb-quartz-rail fixed inset-y-0 right-0 z-40 flex w-full max-w-[95vw] flex-col lg:static lg:z-auto lg:w-[440px] lg:max-w-none lg:shrink-0 xl:w-[500px]"
+            hidden={!railOpen}
+            aria-hidden={!railOpen}
+            className={cn(
+              'tb-quartz-rail fixed top-[52px] right-0 bottom-0 z-40 flex w-full max-w-[95vw] flex-col lg:static lg:top-auto lg:bottom-auto lg:z-auto lg:w-[440px] lg:max-w-none lg:shrink-0 xl:w-[500px]',
+              !railOpen && 'hidden',
+            )}
           >
             <div className="flex h-12 shrink-0 items-center justify-between gap-2 border-b border-white/10 px-4">
               <div
@@ -481,40 +564,53 @@ function AppShell({ enableIdleBootstrap }: { enableIdleBootstrap: boolean }) {
               </button>
             </div>
             <div className="flex min-h-0 flex-1 flex-col overflow-hidden">
-              {effectiveTab === 'copilot' ? (
-                <Suspense fallback={null}>
-                  <AiSynthesisDrawer
-                    open
-                    docked
-                    onOpenChange={(next) => {
-                      if (!next) closeRightRail()
-                    }}
-                  />
-                </Suspense>
-              ) : quickFactSymbol ? (
-                <Suspense fallback={null}>
-                  <QuickFactDrawer
-                    symbol={quickFactSymbol}
-                    docked
-                    onSelectSymbol={openQuickFact}
-                    onAskCopilot={(sym, prompt) => {
-                      openCopilot({ focusSymbol: sym, prompt })
-                      setRailTab('copilot')
-                    }}
-                    onClose={closeRightRail}
-                  />
-                </Suspense>
-              ) : (
-                <div className="flex flex-1 flex-col items-center justify-center gap-2 px-6 text-center text-xs text-secondary">
-                  <p className="text-table font-medium text-primary">未选中标的</p>
-                  <p className="leading-relaxed text-muted">
-                    点击左侧任意标的或按{' '}
-                    <kbd className="rounded border border-border bg-canvas px-1.5 py-0.5 font-mono text-xs text-primary">
-                      ⌘K
-                    </kbd>{' '}
-                    搜索代码，即可在此检视 5Y 估值、财报排雷与买方研报。
-                  </p>
+              {copilotMounted && (
+                <div
+                  hidden={!copilotVisible}
+                  aria-hidden={!copilotVisible}
+                  className={cn(
+                    'min-h-0 flex-1 flex-col overflow-hidden',
+                    copilotVisible ? 'flex' : 'hidden',
+                  )}
+                >
+                  <Suspense fallback={<RailPanelSkeleton label="正在加载 AI Copilot…" />}>
+                    <AiSynthesisDrawer
+                      open={copilotVisible}
+                      docked
+                      keepAlive
+                      onOpenChange={(next) => {
+                        if (!next) closeRightRail()
+                      }}
+                    />
+                  </Suspense>
                 </div>
+              )}
+              {railOpen && effectiveTab === 'inspector' && (
+                quickFactSymbol ? (
+                  <Suspense fallback={<RailPanelSkeleton label={`正在加载 ${quickFactSymbol} 标的检视…`} />}>
+                    <QuickFactDrawer
+                      symbol={quickFactSymbol}
+                      docked
+                      onSelectSymbol={openQuickFact}
+                      onAskCopilot={(sym, prompt) => {
+                        openCopilot({ focusSymbol: sym, prompt })
+                        setRailTab('copilot')
+                      }}
+                      onClose={closeRightRail}
+                    />
+                  </Suspense>
+                ) : (
+                  <div className="flex flex-1 flex-col items-center justify-center gap-2 px-6 text-center text-xs text-secondary">
+                    <p className="text-table font-medium text-primary">未选中标的</p>
+                    <p className="leading-relaxed text-muted">
+                      点击左侧任意标的或按{' '}
+                      <kbd className="rounded border border-border bg-canvas px-1.5 py-0.5 font-mono text-xs text-primary">
+                        ⌘K
+                      </kbd>{' '}
+                      搜索代码，即可在此检视 5Y 估值、财报排雷与买方研报。
+                    </p>
+                  </div>
+                )
               )}
             </div>
           </div>

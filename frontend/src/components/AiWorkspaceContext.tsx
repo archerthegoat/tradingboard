@@ -58,11 +58,14 @@ export type AiWorkspaceContextValue = {
   context: AiWorkspaceUiContext
   drawerOpen: boolean
   setDrawerOpen: (next: boolean | ((prev: boolean) => boolean)) => void
+  copilotOpenSeq: number
+  hasFocusSymbolOverride: boolean
   pendingPrompt: string | null
   openCopilot: (opts?: OpenCopilotOptions) => void
   openWithChartFocus: (chartFocus: AiChartFocus, prompt?: string) => void
   clearPendingPrompt: () => void
   setContextPatch: (patch: Partial<AiWorkspaceUiContext>) => void
+  clearContextOverrides: (keys?: readonly (keyof AiWorkspaceUiContext)[]) => void
   registerContextLayer: (layerId: string, patch: Partial<AiWorkspaceUiContext>) => void
   unregisterContextLayer: (layerId: string) => void
 }
@@ -136,11 +139,14 @@ const NOOP_AI_WORKSPACE_VALUE: AiWorkspaceContextValue = {
   context: EMPTY_AI_WORKSPACE_CONTEXT,
   drawerOpen: false,
   setDrawerOpen: () => {},
+  copilotOpenSeq: 0,
+  hasFocusSymbolOverride: false,
   pendingPrompt: null,
   openCopilot: () => {},
   openWithChartFocus: () => {},
   clearPendingPrompt: () => {},
   setContextPatch: () => {},
+  clearContextOverrides: () => {},
   registerContextLayer: () => {},
   unregisterContextLayer: () => {},
 }
@@ -172,6 +178,7 @@ function AiWorkspaceProviderInner({
   onDrawerOpenChange,
 }: AiWorkspaceProviderProps) {
   const [uncontrolledOpen, setUncontrolledOpen] = useState(false)
+  const [copilotOpenSeq, setCopilotOpenSeq] = useState(0)
   const [pendingPrompt, setPendingPrompt] = useState<string | null>(null)
   const [layers, setLayers] = useState<ContextLayerEntry[]>([])
   const [overrides, setOverrides] = useState<Partial<AiWorkspaceUiContext>>({})
@@ -229,6 +236,23 @@ function AiWorkspaceProviderInner({
     })
   }, [])
 
+  const clearContextOverrides = useCallback((keys?: readonly (keyof AiWorkspaceUiContext)[]) => {
+    setOverrides((prev) => {
+      if (!keys || keys.length === 0) {
+        return Object.keys(prev).length === 0 ? prev : {}
+      }
+      let changed = false
+      const next: Partial<AiWorkspaceUiContext> = { ...prev }
+      for (const k of keys) {
+        if (k in next) {
+          delete next[k]
+          changed = true
+        }
+      }
+      return changed ? next : prev
+    })
+  }, [])
+
   const passiveContext = useMemo<AiWorkspaceUiContext>(() => {
     let acc = initialContext ? applyPatch(EMPTY_AI_WORKSPACE_CONTEXT, initialContext) : EMPTY_AI_WORKSPACE_CONTEXT
     for (const entry of layers) {
@@ -241,8 +265,8 @@ function AiWorkspaceProviderInner({
   useEffect(() => {
     if (prevPageRef.current !== null && passiveContext.page !== prevPageRef.current) {
       setOverrides((prev) => {
-        if (prev.chartFocus === undefined) return prev
-        const { chartFocus: _staleChartFocus, ...rest } = prev
+        if (prev.chartFocus === undefined && prev.focusSymbol === undefined) return prev
+        const { chartFocus: _staleChartFocus, focusSymbol: _staleFocusSymbol, ...rest } = prev
         return rest
       })
     }
@@ -253,6 +277,7 @@ function AiWorkspaceProviderInner({
     () => applyPatch(passiveContext, overrides),
     [passiveContext, overrides],
   )
+  const hasFocusSymbolOverride = overrides.focusSymbol !== undefined
 
   const openCopilot = useCallback(
     (opts?: OpenCopilotOptions) => {
@@ -268,6 +293,7 @@ function AiWorkspaceProviderInner({
         const trimmed = opts.prompt.trim()
         setPendingPrompt(trimmed.length > 0 ? trimmed : null)
       }
+      setCopilotOpenSeq((seq) => seq + 1)
       setDrawerOpen(true)
     },
     [setDrawerOpen],
@@ -290,11 +316,14 @@ function AiWorkspaceProviderInner({
       context,
       drawerOpen,
       setDrawerOpen,
+      copilotOpenSeq,
+      hasFocusSymbolOverride,
       pendingPrompt,
       openCopilot,
       openWithChartFocus,
       clearPendingPrompt,
       setContextPatch,
+      clearContextOverrides,
       registerContextLayer,
       unregisterContextLayer,
     }),
@@ -302,11 +331,14 @@ function AiWorkspaceProviderInner({
       context,
       drawerOpen,
       setDrawerOpen,
+      copilotOpenSeq,
+      hasFocusSymbolOverride,
       pendingPrompt,
       openCopilot,
       openWithChartFocus,
       clearPendingPrompt,
       setContextPatch,
+      clearContextOverrides,
       registerContextLayer,
       unregisterContextLayer,
     ],

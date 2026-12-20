@@ -16,11 +16,13 @@ export function QuickFactProvider({
   renderDrawer?: (symbol: string | null, onClose: () => void) => ReactNode
 }) {
   const [symbol, setSymbol] = useState<string | null>(null)
+  const [selectionSeq, setSelectionSeq] = useState(0)
 
   const openQuickFact = useCallback((rawSymbol: string) => {
     const cleaned = rawSymbol.trim().toUpperCase()
     if (!cleaned) return
     setSymbol(cleaned)
+    setSelectionSeq((seq) => seq + 1)
   }, [])
 
   const closeQuickFact = useCallback(() => {
@@ -28,8 +30,8 @@ export function QuickFactProvider({
   }, [])
 
   const value = useMemo<QuickFactContextValue>(
-    () => ({ symbol, openQuickFact, closeQuickFact }),
-    [symbol, openQuickFact, closeQuickFact],
+    () => ({ symbol, selectionSeq, openQuickFact, closeQuickFact }),
+    [symbol, selectionSeq, openQuickFact, closeQuickFact],
   )
 
   return (
@@ -38,7 +40,20 @@ export function QuickFactProvider({
       {renderDrawer
         ? renderDrawer(symbol, closeQuickFact)
         : symbol != null && (
-            <Suspense fallback={null}>
+            <Suspense
+              fallback={
+                <aside
+                  role="status"
+                  aria-busy="true"
+                  aria-label="加载标的速览"
+                  className="tb-quartz-rail fixed inset-y-0 right-0 z-[45] flex w-[500px] max-w-[95vw] flex-col gap-3 p-5"
+                >
+                  <div className="h-7 w-40 animate-pulse rounded bg-white/10" />
+                  <div className="h-24 animate-pulse rounded-lg bg-white/[0.06]" />
+                  <div className="h-32 animate-pulse rounded-lg bg-white/[0.06]" />
+                </aside>
+              }
+            >
               <QuickFactDrawer symbol={symbol} onSelectSymbol={openQuickFact} onClose={closeQuickFact} />
             </Suspense>
           )}
