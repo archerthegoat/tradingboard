@@ -51,8 +51,8 @@ RING0_ALLOWLIST: tuple[tuple[str, re.Pattern[str]], ...] = (
         "GET",
         re.compile(
             r"^/api/screens/(?:radar|market|market-timeline|macro-charts|volatility|"
-            r"breadth|sectors|sector|momentum|valuation|watchlist|"
-            r"quick-fact/[A-Za-z0-9._-]+)$"
+            r"breadth|sectors|sector|momentum|valuation|watchlist|research-inbox|"
+            r"instruments/snapshot|quick-fact/[A-Za-z0-9._-]+)$"
         ),
     ),
     ("GET", re.compile(r"^/api/valuation/history/[A-Za-z0-9._-]+$")),
@@ -453,7 +453,7 @@ class TradingBoardClient(context_pack.TradingBoardReadClient):
             "Accept": "application/json",
             "Accept-Encoding": "gzip",
             "X-TB-Actor": "agent",
-            "User-Agent": "TradingBoard-Sidecar/8.0",
+            "User-Agent": "TradingBoard-Sidecar/9.0",
         }
         if self._agent_token:
             headers["X-TB-Agent-Token"] = self._agent_token

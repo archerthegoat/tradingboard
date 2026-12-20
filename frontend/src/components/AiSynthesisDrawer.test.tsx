@@ -34,11 +34,9 @@ const ONLINE_HEALTH = {
   status: 'ok',
   tb_reachable: true,
   deepseek_configured: true,
-  holdings_overlay_active: true,
-  cached_morning_brief_gen: 19,
   fast_model: 'deepseek-chat',
   deep_model: 'deepseek-reasoner',
-  harness_version: '8.0',
+  harness_version: '9.0',
   tools_enabled: true,
   active_jobs: 0,
 }
@@ -92,21 +90,7 @@ describe('v8 Active DeepSeek Command Copilot Drawer (AiSynthesisDrawer + AiActio
         const url = new URL(req.url)
         if (url.pathname === '/ai/health') {
           if (!online) return new Response('Bad Gateway', { status: 502 })
-          return json({ ...ONLINE_HEALTH, holdings_overlay_active: false, cached_morning_brief_gen: 12 })
-        }
-        if (url.pathname === '/ai/morning-brief') {
-          return json({
-            cached: true,
-            generation: 12,
-            as_of: '2026-11-06',
-            tb_data_hash: 'abcdef1234567890',
-            citation: '[tb_data_hash:abcdef123456]',
-            model: 'deepseek-chat',
-            generated_at: '2026-11-07T07:00:00Z',
-            brief_md: '## 盘前核心结论\n- 四柱状态正常',
-            holdings_overlay_active: false,
-            oos_accessed: false,
-          })
+          return json(ONLINE_HEALTH)
         }
         return new Response('{}', { status: 404 })
       }),
@@ -121,8 +105,8 @@ describe('v8 Active DeepSeek Command Copilot Drawer (AiSynthesisDrawer + AiActio
 
     online = true
     await userEvent.click(screen.getByRole('button', { name: '重试连接' }))
-    expect(await screen.findByText('盘前核心结论')).toBeInTheDocument()
-    expect(screen.getByText('[tb_data_hash:abcdef123456]')).toBeInTheDocument()
+    expect(await screen.findByText('DSH v9.0 命令引擎')).toBeInTheDocument()
+    expect(screen.getByLabelText('向 DeepSeek Copilot 发送指令或提问')).toBeInTheDocument()
   })
 
   test('streams multi-turn POST /ai/chat SSE with AiWorkspaceContext, collapsible tool_trace pills, rich_card, history, slash commands, and conversation reset', async () => {
@@ -137,21 +121,6 @@ describe('v8 Active DeepSeek Command Copilot Drawer (AiSynthesisDrawer + AiActio
         const url = new URL(req.url)
         requestedUrls.push(`${req.method} ${url.pathname}${url.search}`)
         if (url.pathname === '/ai/health') return json(ONLINE_HEALTH)
-        if (url.pathname === '/ai/morning-brief') {
-          const isRefresh = url.searchParams.get('refresh') === '1'
-          return json({
-            cached: !isRefresh,
-            generation: 19,
-            as_of: '2026-12-18',
-            tb_data_hash: '1122334455667788',
-            citation: '[tb_data_hash:112233445566]',
-            model: 'deepseek-chat',
-            generated_at: '2026-12-18T07:10:00Z',
-            brief_md: isRefresh ? '## 刷新后晨报\n- **NVDA** 处于观察区间' : '## 盘前晨报\n- 宏观四柱维持平衡',
-            holdings_overlay_active: true,
-            oos_accessed: false,
-          })
-        }
         if (url.pathname === '/ai/chat') {
           expect(req.method).toBe('POST')
           expect(req.headers.get('X-Requested-With')).toBe('TradingBoard-Sidecar')
@@ -235,9 +204,9 @@ describe('v8 Active DeepSeek Command Copilot Drawer (AiSynthesisDrawer + AiActio
       },
     })
 
-    // Privacy badge, live context pills & cached morning brief render
-    expect(await screen.findByText('仅脱敏百分比占比')).toBeInTheDocument()
-    expect(await screen.findByText('盘前晨报')).toBeInTheDocument()
+    // DSH v9.0 badge & live context pills render (no morning-brief card!)
+    expect(await screen.findByText('DSH v9.0 命令引擎')).toBeInTheDocument()
+    expect(screen.queryByRole('button', { name: '刷新今日晨报' })).toBeNull()
     const ctxRibbon = screen.getByLabelText('当前上下文')
     expect(ctxRibbon).toHaveTextContent('NVDA')
     expect(ctxRibbon).toHaveTextContent('纳指错杀策略')
@@ -245,19 +214,16 @@ describe('v8 Active DeepSeek Command Copilot Drawer (AiSynthesisDrawer + AiActio
     expect(ctxRibbon).toHaveTextContent('组合 2 策略 · equal_weight')
     expect(ctxRibbon).toHaveTextContent('聚焦图：策略 #7 净值曲线')
 
-    // All 6 slash commands render in helper bar
+    // All 7 DSH v9.0 slash commands render in helper bar (/math & /inbox replace /research)
     const slashBar = screen.getByLabelText('斜杠快捷指令')
-    for (const cmd of ['/alert', '/watch', '/combine', '/mc', '/research', '/explain']) {
+    for (const cmd of ['/alert', '/watch', '/combine', '/mc', '/math', '/inbox', '/explain']) {
       expect(within(slashBar).getByText(cmd)).toBeInTheDocument()
     }
+    expect(within(slashBar).queryByText('/research')).toBeNull()
     await userEvent.click(within(slashBar).getByRole('button', { name: /\/alert/ }))
     const textarea = screen.getByLabelText('向 DeepSeek Copilot 发送指令或提问')
     expect(textarea).toHaveValue('/alert NVDA ')
-
-    // Manual morning brief refresh uses strictly GET ?refresh=1
-    await userEvent.click(screen.getByRole('button', { name: '刷新今日晨报' }))
-    expect(await screen.findByText('刷新后晨报')).toBeInTheDocument()
-    expect(requestedUrls).toContain('GET /ai/morning-brief?refresh=1')
+    expect(requestedUrls.some((u) => u.includes('/ai/morning-brief'))).toBe(false)
 
     // Switch to deep mode and send Turn 1
     await userEvent.click(screen.getByRole('button', { name: '深度推理 (deep)' }))
@@ -323,7 +289,6 @@ describe('v8 Active DeepSeek Command Copilot Drawer (AiSynthesisDrawer + AiActio
         const req = input instanceof Request ? input : new Request(input, init)
         const url = new URL(req.url)
         if (url.pathname === '/ai/health') return json(ONLINE_HEALTH)
-        if (url.pathname === '/ai/morning-brief') return json({ detail: '未生成' }, 503)
         if (url.pathname === '/ai/chat') {
           return sseResponse([
             {
@@ -584,7 +549,6 @@ describe('v8 Active DeepSeek Command Copilot Drawer (AiSynthesisDrawer + AiActio
       vi.fn(async (input: RequestInfo | URL) => {
         const url = new URL(typeof input === 'string' ? input : input instanceof URL ? input.toString() : input.url)
         if (url.pathname === '/ai/health') return json(ONLINE_HEALTH)
-        if (url.pathname === '/ai/morning-brief') return json({ detail: '未生成' }, 503)
         if (url.pathname === '/ai/chat') {
           return sseResponse([
             { event: 'meta', data: { model: 'deepseek-chat' } },
@@ -644,7 +608,7 @@ describe('v8 Active DeepSeek Command Copilot Drawer (AiSynthesisDrawer + AiActio
           })
         }
         if (url.origin === 'http://localhost:4201' && url.pathname === '/ai/health') {
-          return json({ ...ONLINE_HEALTH, deepseek_configured: false, cached_morning_brief_gen: null })
+          return json({ ...ONLINE_HEALTH, deepseek_configured: false })
         }
         return new Response('{}', { status: 404 })
       }),
@@ -674,7 +638,7 @@ describe('v8 Active DeepSeek Command Copilot Drawer (AiSynthesisDrawer + AiActio
     expect(await screen.findByText(/核心数据与图表不受影响/)).toBeInTheDocument()
     expect(requestedRemote).toEqual(['https://board.example.ts.net/ai/health'])
   })
-  test('prefills all 6 slash commands from live AiWorkspaceContext and enables quick-chip submission', async () => {
+  test('prefills all 7 DSH v9.0 slash commands from live AiWorkspaceContext and enables quick-chip submission', async () => {
     const sentMessages: string[] = []
     vi.stubGlobal(
       'fetch',
@@ -682,7 +646,6 @@ describe('v8 Active DeepSeek Command Copilot Drawer (AiSynthesisDrawer + AiActio
         const req = input instanceof Request ? input : new Request(input, init)
         const url = new URL(req.url)
         if (url.pathname === '/ai/health') return json(ONLINE_HEALTH)
-        if (url.pathname === '/ai/morning-brief') return json({ detail: '未生成' }, 503)
         if (url.pathname === '/ai/chat') {
           const bodyText = init?.body ? String(init.body) : await req.text()
           const parsed = JSON.parse(bodyText) as { message?: string }
@@ -728,8 +691,12 @@ describe('v8 Active DeepSeek Command Copilot Drawer (AiSynthesisDrawer + AiActio
     expect(textarea).toHaveValue('/mc 对策略 #12 运行 3Y 危机加权蒙特卡洛压测')
 
     await userEvent.clear(textarea)
-    await userEvent.click(within(slashBar).getByRole('button', { name: /\/research/ }))
-    expect(textarea).toHaveValue('/research AVGO ')
+    await userEvent.click(within(slashBar).getByRole('button', { name: /\/math/ }))
+    expect(textarea).toHaveValue('/math 用 tb_run_math 计算 AVGO 波动率与跨资产相关性')
+
+    await userEvent.clear(textarea)
+    await userEvent.click(within(slashBar).getByRole('button', { name: /\/inbox/ }))
+    expect(textarea).toHaveValue('/inbox 用 tb_get_research_inbox 汇总近 7 天 Loop B 候选与关键指标')
 
     await userEvent.clear(textarea)
     await userEvent.click(within(slashBar).getByRole('button', { name: /\/explain/ }))
@@ -906,7 +873,6 @@ describe('v8 Active DeepSeek Command Copilot Drawer (AiSynthesisDrawer + AiActio
           if (!sidecarOnline) return new Response('Service Unavailable', { status: 503 })
           return json(ONLINE_HEALTH)
         }
-        if (url.pathname === '/ai/morning-brief') return json({ detail: '未生成' }, 503)
         return new Response('{}', { status: 404 })
       }),
     )
@@ -920,8 +886,7 @@ describe('v8 Active DeepSeek Command Copilot Drawer (AiSynthesisDrawer + AiActio
     sidecarOnline = true
     await userEvent.click(within(offlineBanner).getByRole('button', { name: '重试连接' }))
     expect(await screen.findByLabelText('向 DeepSeek Copilot 发送指令或提问')).toBeInTheDocument()
-    expect(screen.getByLabelText('当前上下文')).toHaveTextContent('deepseek-chat')
-    expect(screen.getByText('Ring 0/1 命令引擎')).toBeInTheDocument()
+    expect(screen.getByText('DSH v9.0 命令引擎')).toBeInTheDocument()
     expect(healthCalls).toBeGreaterThan(callsBeforeRetry)
   })
 
@@ -932,7 +897,6 @@ describe('v8 Active DeepSeek Command Copilot Drawer (AiSynthesisDrawer + AiActio
       vi.fn(async (input: RequestInfo | URL) => {
         const url = new URL(typeof input === 'string' ? input : input instanceof URL ? input.toString() : input.url)
         if (url.pathname === '/ai/health') return json(ONLINE_HEALTH)
-        if (url.pathname === '/ai/morning-brief') return json({ detail: '未生成' }, 503)
         if (url.pathname === '/ai/chat') {
           chatCalls += 1
           return sseResponse([{ event: 'done', data: {} }])

@@ -2,10 +2,9 @@ import { render, screen } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
 import { afterEach, describe, expect, test, vi } from 'vitest'
 import {
-  fetchSidecarPortfolioSummary,
+  fetchSidecarHealth,
   resetSidecarBaseCache,
-  type SidecarMorningBriefResponse,
-  type SidecarPortfolioSummary,
+  type SidecarHealthResponse,
 } from '@/api/sidecar'
 import { CopilotMarkdown } from '@/components/CopilotMarkdown'
 
@@ -109,25 +108,17 @@ describe('v9.0 CopilotMarkdown (GFM tables, citations, ticker chips, XSS safety)
   })
 })
 
-describe('v9.0 Sidecar portfolio summary & structured morning brief contract', () => {
-  test('fetchSidecarPortfolioSummary performs strict GET /ai/portfolio/summary', async () => {
+describe('v12.0 DSH v9.0 Sidecar health contract', () => {
+  test('fetchSidecarHealth returns slimmed v9.0 payload without overlay or brief cache keys', async () => {
     const requests: Array<{ url: string; method: string }> = []
-    const payload: SidecarPortfolioSummary = {
-      active: true,
-      as_of: '2026-12-18',
-      stale_days: 0,
-      cash_weight_pct: 18.5,
-      invested_weight_pct: 81.5,
-      top3_weight_pct: 20.6,
-      top5_weight_pct: 20.6,
-      promoted_target_exposure_pct: 70.0,
-      exposure_gap_pct: 11.5,
-      positions: [
-        { ticker: 'NVDA', weight_pct: 12.4, sector: 'Technology' },
-        { ticker: 'GLD', weight_pct: 8.2, asset_class: 'gold_metals' },
-      ],
-      sector_weights: [{ sector: 'Technology', weight_pct: 12.4, count: 1 }],
-      warnings: [],
+    const payload: SidecarHealthResponse = {
+      status: 'ok',
+      tb_reachable: true,
+      deepseek_configured: true,
+      fast_model: 'deepseek-chat',
+      deep_model: 'deepseek-reasoner',
+      harness_version: '9.0',
+      tools_enabled: true,
     }
 
     vi.stubGlobal(
@@ -137,20 +128,6 @@ describe('v9.0 Sidecar portfolio summary & structured morning brief contract', (
         const method = init?.method ?? 'GET'
         requests.push({ url, method })
         if (url.endsWith('/ai/health')) {
-          return new Response(
-            JSON.stringify({
-              status: 'ok',
-              tb_reachable: true,
-              deepseek_configured: true,
-              holdings_overlay_active: true,
-              cached_morning_brief_gen: 1,
-              fast_model: 'deepseek-chat',
-              deep_model: 'deepseek-reasoner',
-            }),
-            { status: 200, headers: { 'content-type': 'application/json' } },
-          )
-        }
-        if (url.endsWith('/ai/portfolio/summary')) {
           return new Response(JSON.stringify(payload), {
             status: 200,
             headers: { 'content-type': 'application/json' },
@@ -160,25 +137,9 @@ describe('v9.0 Sidecar portfolio summary & structured morning brief contract', (
       }),
     )
 
-    const result = await fetchSidecarPortfolioSummary()
-    expect(result.active).toBe(true)
-    expect(result.positions).toHaveLength(2)
-    expect(requests.some((r) => r.url.endsWith('/ai/portfolio/summary') && r.method === 'GET')).toBe(true)
-
-    // Type check structured field on SidecarMorningBriefResponse
-    const briefSample: SidecarMorningBriefResponse = {
-      cached: true,
-      generation: 1,
-      as_of: '2026-12-18',
-      tb_data_hash: 'abc123',
-      citation: '[tb_data_hash:abc123]',
-      model: 'deepseek-chat',
-      generated_at: '2026-12-18T08:00:00Z',
-      brief_md: 'ok',
-      structured: { headline: '稳健偏多', key_risks: ['利率波动'] },
-      holdings_overlay_active: true,
-      oos_accessed: false,
-    }
-    expect(briefSample.structured?.headline).toBe('稳健偏多')
+    const result = await fetchSidecarHealth()
+    expect(result.status).toBe('ok')
+    expect(result.harness_version).toBe('9.0')
+    expect(requests.some((r) => r.url.endsWith('/ai/health') && r.method === 'GET')).toBe(true)
   })
 })

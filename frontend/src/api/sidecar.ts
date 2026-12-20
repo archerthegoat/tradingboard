@@ -7,86 +7,14 @@ export type SidecarHealthResponse = {
   status: string
   tb_reachable: boolean
   deepseek_configured: boolean
-  holdings_overlay_active: boolean
-  cached_morning_brief_gen: number | null
   fast_model: string
   deep_model: string
   harness_version?: string
   tools_enabled?: boolean
+  active_tools_enabled?: boolean
+  pending_proposals_count?: number
+  running_job_id?: string | null
   active_jobs?: number
-}
-
-export type SidecarPortfolioPosition = {
-  ticker: string
-  asset_class?: string | null
-  weight_pct: number
-  sector?: string | null
-  bucket?: string | null
-  ret_1d_pct?: number | null
-  fired_trigger_count?: number
-  active_trigger_count?: number
-  has_pending_dossier?: boolean
-  catalyst_count_72h?: number
-  severity?: 'red' | 'yellow' | 'green'
-}
-
-export type SidecarPortfolioSectorWeight = {
-  sector: string
-  weight_pct: number
-  count: number
-}
-
-export type SidecarPortfolioSummary = {
-  active: boolean
-  as_of: string | null
-  stale_days?: number | null
-  cash_weight_pct: number | null
-  invested_weight_pct: number | null
-  top3_weight_pct?: number | null
-  top5_weight_pct?: number | null
-  promoted_target_exposure_pct?: number | null
-  exposure_gap_pct?: number | null
-  positions: SidecarPortfolioPosition[]
-  sector_weights?: SidecarPortfolioSectorWeight[]
-  warnings?: string[]
-}
-
-export type SidecarMorningBriefImpactRow = {
-  ticker: string
-  weight_pct: number | null
-  severity: 'red' | 'yellow' | 'green'
-  summary: string
-  catalyst_type?: string | null
-}
-
-export type SidecarMorningBriefAction = {
-  label: string
-  prompt: string
-  tool_hint?: string | null
-}
-
-export type SidecarMorningBriefStructured = {
-  source?: 'llm' | 'deterministic_fallback'
-  delta_points?: string[]
-  impact_rows?: SidecarMorningBriefImpactRow[]
-  prior_verdict_check?: string | null
-  bear_case?: string[]
-  suggested_actions?: SidecarMorningBriefAction[]
-  [key: string]: unknown
-}
-
-export type SidecarMorningBriefResponse = {
-  cached: boolean
-  generation: number | null
-  as_of: string | null
-  tb_data_hash: string
-  citation: string
-  model: string
-  generated_at: string
-  brief_md: string
-  structured?: SidecarMorningBriefStructured | null
-  holdings_overlay_active: boolean
-  oos_accessed: boolean
 }
 
 export type SidecarToolTraceStatus = 'running' | 'ok' | 'error' | 'proposed'
@@ -196,7 +124,6 @@ export type SidecarChatMeta = {
   page?: string | null
   mode?: SidecarChatMode
   model?: string
-  holdings_overlay_active?: boolean
   oos_accessed?: boolean
   conversation_id?: string | null
 }
@@ -425,27 +352,6 @@ export async function fetchSidecarHealth(signal?: AbortSignal): Promise<SidecarH
   return probed.data
 }
 
-/** Fetches cached or freshly generated morning brief via `GET /ai/morning-brief`. */
-export async function fetchSidecarMorningBrief(
-  refresh = false,
-  signal?: AbortSignal,
-): Promise<SidecarMorningBriefResponse> {
-  const base = await resolveSidecarBase(signal)
-  const path = refresh ? '/ai/morning-brief?refresh=1' : '/ai/morning-brief'
-  return requestSidecarJson<SidecarMorningBriefResponse>(base, path, { method: 'GET', signal })
-}
-
-/** Fetches sanitized percentage-only portfolio summary via `GET /ai/portfolio/summary` (strict GET). */
-export async function fetchSidecarPortfolioSummary(
-  signal?: AbortSignal,
-): Promise<SidecarPortfolioSummary> {
-  const base = await resolveSidecarBase(signal)
-  return requestSidecarJson<SidecarPortfolioSummary>(base, '/ai/portfolio/summary', {
-    method: 'GET',
-    signal,
-  })
-}
-
 export const SIDECAR_QUERY_STALE_TIME_MS = 30_000
 const SIDECAR_QUERY_GC_TIME_MS = 5 * 60_000
 
@@ -457,26 +363,6 @@ export const aiHealthQueryOptions = queryOptions({
   retry: false,
   refetchOnWindowFocus: false,
   queryFn: ({ signal }) => fetchSidecarHealth(signal),
-})
-
-/** Canonical shared React Query options for `GET /ai/morning-brief` (never persisted to IndexedDB). */
-export const aiMorningBriefQueryOptions = queryOptions({
-  queryKey: ['ai-morning-brief'] as const,
-  staleTime: SIDECAR_QUERY_STALE_TIME_MS,
-  gcTime: SIDECAR_QUERY_GC_TIME_MS,
-  retry: false,
-  refetchOnWindowFocus: false,
-  queryFn: ({ signal }) => fetchSidecarMorningBrief(false, signal),
-})
-
-/** Canonical shared React Query options for `GET /ai/portfolio/summary` (never persisted to IndexedDB). */
-export const aiPortfolioSummaryQueryOptions = queryOptions({
-  queryKey: ['ai-portfolio-summary'] as const,
-  staleTime: SIDECAR_QUERY_STALE_TIME_MS,
-  gcTime: SIDECAR_QUERY_GC_TIME_MS,
-  retry: false,
-  refetchOnWindowFocus: false,
-  queryFn: ({ signal }) => fetchSidecarPortfolioSummary(signal),
 })
 
 function tryParseJson(raw: string): Record<string, unknown> | null {
@@ -851,10 +737,7 @@ const SCOPE_TO_QUERY_KEYS: Record<string, readonly (readonly string[])[]> = {
   search_index: [['search-index']],
   status: [['status'], ['status-stale']],
   generation: [['status'], ['status-stale']],
-  morning_brief: [['ai-morning-brief']],
-  ai_brief: [['ai-morning-brief']],
-  portfolio_summary: [['ai-portfolio-summary']],
-  portfolio: [['ai-portfolio-summary'], ['radar-screen']],
+  portfolio: [['radar-screen']],
 }
 
 /**

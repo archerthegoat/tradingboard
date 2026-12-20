@@ -12,8 +12,6 @@ const NON_PERSISTED_ROOTS = new Set([
   'status',
   'status-stale',
   'ai-health',
-  'ai-morning-brief',
-  'ai-portfolio-summary',
 ])
 
 type PersistedMetaRecord = {

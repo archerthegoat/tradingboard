@@ -59,7 +59,7 @@ function VolTermHysteresisCompact({ volTerm }: { volTerm: RadarVolTermHysteresis
 /**
  * Top 64px Frosted Macro HUD Ribbon for Tab 1 (今日决策 / `/radar`):
  * Compact single-plate telemetry strip:
- * `[Posture Verdict + 1-line thesis] | [State 1/2/3 · VIX/VIX3M X/2 · 4-Pillar Status Dots] | [我的已投 XX% vs 策略目标 XX%] | [asOf · 市场归因 →]`
+ * `[Posture Verdict + 1-line thesis] | [State 1/2/3 · VIX/VIX3M X/2 · 4-Pillar Status Dots] | [策略目标暴露 XX%] | [asOf · 市场归因 →]`
  */
 export function DailyWarRoomVerdictCard({
   dailyVerdict,
@@ -68,9 +68,7 @@ export function DailyWarRoomVerdictCard({
   volTermHysteresis,
   rawFundingKey,
   showFundingBadge,
-  investedWeightPct = null,
   combinedExposurePct = null,
-  portfolioActive = false,
   asOf,
 }: {
   dailyVerdict: RadarDailyVerdict | null
@@ -79,9 +77,7 @@ export function DailyWarRoomVerdictCard({
   volTermHysteresis?: RadarVolTermHysteresisModel | null
   rawFundingKey: string
   showFundingBadge: boolean
-  investedWeightPct?: number | null
   combinedExposurePct?: number | null
-  portfolioActive?: boolean
   asOf: string | null
 }) {
   const fundingKey: keyof typeof FUNDING_STATE_STYLE =
@@ -104,7 +100,6 @@ export function DailyWarRoomVerdictCard({
   const rawThesis = dailyVerdict?.headline?.trim() || ''
   const thesisText = rawThesis && rawThesis !== postureText ? rawThesis : ''
 
-  const investedLabel = portfolioActive && isNum(investedWeightPct) ? `${investedWeightPct.toFixed(0)}%` : '—'
   const targetLabel = isNum(combinedExposurePct) ? `${combinedExposurePct.toFixed(0)}%` : '—'
 
   return (
@@ -237,18 +232,14 @@ export function DailyWarRoomVerdictCard({
           </div>
         )}
 
-        {/* Segment 3: My Invested % vs Strategy Target Exposure % */}
+        {/* Segment 3: Pure Strategy Target Exposure % */}
         <Link
-          to="/portfolio"
+          to="/quant?tab=strategies"
           data-testid="hud-exposure-comparison"
           className="inline-flex items-center gap-1.5 whitespace-nowrap border-white/10 text-xs text-secondary transition-colors hover:text-primary xl:border-l xl:pl-4"
         >
           <span>
-            我的已投 <strong className="font-mono font-medium text-primary">{investedLabel}</strong>
-          </span>{' '}
-          <span className="text-muted">vs</span>{' '}
-          <span>
-            策略目标 <strong className="font-mono font-medium text-info">{targetLabel}</strong>
+            策略目标暴露 <strong className="font-mono font-medium text-info">{targetLabel}</strong>
           </span>
         </Link>
 
@@ -265,9 +256,8 @@ export function DailyWarRoomVerdictCard({
                   '顶部 HUD 汇总确定性宏观姿态、抵押品三态机、VIX/VIX3M 2 日滞回解锁与盘后四柱状态；完整归因与走势见市场归因页。',
               },
               {
-                label: '持仓占比与策略目标',
-                detail:
-                  '我的已投% 来自本地百分比持仓快照（严禁原币金额）；策略目标来自已通过完整门控并上线的组合敞口信号。',
+                label: '策略目标暴露',
+                detail: '策略目标暴露来自已通过完整门控并上线的量化组合敞口信号。',
               },
               {
                 label: '纯只读与样本外边界',

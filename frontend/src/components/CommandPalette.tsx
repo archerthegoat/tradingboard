@@ -31,7 +31,7 @@ type PaletteEntry = {
 
 const PAGES: readonly PaletteEntry[] = [
   { id: 'page:/radar', kind: 'page', code: '1', label: '今日决策', subtitle: '今日决策概览、待审买方研报、生效事件与组合暴露', badges: ['工作台'], defaultTo: '/radar' },
-  { id: 'page:/portfolio', kind: 'page', code: '2', label: '持仓与自选', subtitle: '脱敏持仓权重分布、自选观察清单与触发提醒', badges: ['工作台'], defaultTo: '/portfolio' },
+  { id: 'page:/portfolio', kind: 'page', code: '2', label: '自选与提醒', subtitle: '自选观察清单、条件触发提醒与待审研报队列', badges: ['工作台'], defaultTo: '/portfolio' },
   { id: 'page:/market', kind: 'page', code: '3', label: '市场归因 · 概览与双平面雷达', subtitle: '市场裁决 · 四支柱雷达 · 宏观叙事时间轴', badges: ['工作台'], defaultTo: '/market' },
   { id: 'page:/market?tab=macro', kind: 'page', code: 'M2', label: '市场 · 宏观与流动性', subtitle: '资金管道拓扑、SPX 周期、国债曲线与信用利差', badges: ['市场视角'], defaultTo: '/market?tab=macro' },
   { id: 'page:/market?tab=cross_asset', kind: 'page', code: 'M3', label: '市场 · 波动与跨资产', subtitle: '36 ETF 跨资产记分板、CBOE IV 期限结构与 PCA', badges: ['市场视角'], defaultTo: '/market?tab=cross_asset' },
@@ -482,7 +482,7 @@ const SHORTCUTS = [
   ['⌘K / Ctrl+K', '打开或关闭命令面板'],
   ['⌘I / Ctrl+I', '打开或关闭 DeepSeek AI Copilot 面板'],
   ['Shift+Enter', '在命令面板中直接打开全局标的检视器'],
-  ['1 – 4', '直达工作台：1 今日决策 · 2 持仓与自选 · 3 市场归因 · 4 量化验证'],
+  ['1 – 4', '直达工作台：1 今日决策 · 2 自选与提醒 · 3 市场归因 · 4 量化验证'],
   ['/', '聚焦页内搜索（其他页打开命令面板）'],
   ['↑ / ↓ 或 j / k', '在主表中移动行光标（检视器打开时联动切换）'],
   ['Enter', '打开当前光标行详情'],

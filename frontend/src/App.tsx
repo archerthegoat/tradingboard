@@ -87,7 +87,7 @@ const WORKBENCHES: readonly WorkbenchNavItem[] = [
   },
   {
     to: '/portfolio',
-    label: '持仓与自选',
+    label: '自选与提醒',
     hotkey: '2',
     preloadChunk: () => void loadPortfolioPage().catch(() => undefined),
     prefetch: (qc) => void qc.prefetchQuery(radarScreenQuery),

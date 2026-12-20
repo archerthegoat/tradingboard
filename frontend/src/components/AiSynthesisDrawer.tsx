@@ -1,16 +1,14 @@
-import { useQuery, useQueryClient } from '@tanstack/react-query'
+import { useQuery } from '@tanstack/react-query'
 import {
   ArrowUpRight,
   Brain,
   CheckCircle2,
   ChevronDown,
   ChevronRight,
-  Clock,
   Loader2,
   RefreshCw,
   RotateCcw,
   Send,
-  ShieldCheck,
   Square,
   Terminal,
   WifiOff,
@@ -31,15 +29,12 @@ import {
 import { useLocation } from 'react-router'
 import {
   aiHealthQueryOptions,
-  aiMorningBriefQueryOptions,
-  fetchSidecarMorningBrief,
   resetSidecarBaseCache,
   type SidecarActionProposal,
   type SidecarChatMessage,
   type SidecarChatMeta,
   type SidecarChatMode,
   type SidecarHealthResponse,
-  type SidecarMorningBriefResponse,
   type SidecarRichCard,
   type SidecarToolTraceEvent,
   streamSidecarChat,
@@ -58,7 +53,7 @@ import { ESC_PRIORITY, isImeComposingEvent, useEscHandler } from '@/lib/hotkeysS
 import { cn } from '@/lib/utils'
 
 export type AiSynthesisMode = SidecarChatMode
-export type { SidecarHealthResponse, SidecarMorningBriefResponse }
+export type { SidecarHealthResponse }
 
 export type AiSynthesisDrawerProps = {
   open?: boolean
@@ -128,43 +123,54 @@ const SLASH_COMMANDS: readonly SlashCommandItem[] = [
         : '/mc ',
   },
   {
-    cmd: '/research',
-    label: '买方深度重估',
-    description: '启动行业手册/个股买方研报或增量重估',
-    buildTemplate: (ctx) => `/research ${ctx.focusSymbol ?? ''} `,
+    cmd: '/math',
+    label: '确定性算子',
+    description: '调用 8 大 /api/math/* 算子（严禁心算统计量）',
+    buildTemplate: (ctx) =>
+      ctx.focusSymbol
+        ? `/math 用 tb_run_math 计算 ${ctx.focusSymbol} 波动率与跨资产相关性`
+        : '/math 用 tb_run_math 运行 cross_asset_profile 并分析风险集中度',
+  },
+  {
+    cmd: '/inbox',
+    label: '夜间候选箱',
+    description: '查看 Loop B 夜间候选策略与事件（oos_accessed=false）',
+    buildTemplate: () => '/inbox 用 tb_get_research_inbox 汇总近 7 天 Loop B 候选与关键指标',
   },
   {
     cmd: '/explain',
-    label: '解读当前图',
-    description: '结合实时数据解读当前聚焦图表',
+    label: '一键拆解',
+    description: '用 tb_explain_screen_or_symbol 拆解当前标的或盘面',
     buildTemplate: (ctx) =>
       ctx.chartFocus
         ? `/explain 请解读「${ctx.chartFocus.title}」当前读数、历史位置与证伪风险`
-        : '/explain 解读当前页面核心图表与风险状态',
+        : ctx.focusSymbol
+          ? `/explain 用 tb_explain_screen_or_symbol 深度拆解 ${ctx.focusSymbol}`
+          : `/explain 用 tb_explain_screen_or_symbol 深度拆解 ${ctx.page === 'radar' ? 'radar 今日盘面' : ctx.page}`,
   },
 ]
 
 const TOOL_LABEL_MAP: Record<string, string> = {
   tb_get_screen: '读取工作台快照',
-  tb_get_quick_fact: '读取标的估值与技术事实',
-  tb_get_valuation_history: '读取 5Y 估值历史序列',
-  tb_get_dossier: '读取买方研报档案',
-  tb_list_pending_dossiers: '读取待审增量重估队列',
-  tb_list_sector_playbooks: '读取行业研究手册',
-  tb_get_strategy_tearsheet: '读取策略 Tearsheet',
-  tb_get_event_timeline: '读取事件触发时间轴',
+  tb_get_ticker_facts: '读取标的估值与速览事实',
+  tb_list_triggers_and_watchlist: '读取观察池与触发器',
   tb_combine_strategies: '试算多策略组合',
+  tb_get_strategy_or_event_detail: '读取策略/事件详情',
   tb_preview_monte_carlo: '试跑实时蒙特卡洛',
-  tb_list_watchlist_triggers: '读取观察池触发规则',
-  tb_list_news_briefs: '读取外部新闻简报',
-  tb_math_calc: '执行确定性数学测算',
+  tb_calc_valuation_scenarios: '计算 Bear/Base/Bull 估值',
+  tb_preview_strategy_backtest: '试跑 Dev 描述性回测',
+  tb_get_news_and_inbox: '读取外部新闻简报',
+  tb_get_playbooks_and_pending_dossiers: '读取行业手册与待审队列',
+  tb_run_math: '执行确定性数学算子',
+  tb_get_research_inbox: '读取 Loop B 夜间收件箱',
+  tb_explain_screen_or_symbol: '一键拆解盘面或标的',
   propose_watchlist_trigger: '生成提醒规则提案',
   propose_watchlist_sync: '生成自选池变更提案',
   propose_pin_combiner_preset: '生成组合配方钉选提案',
-  propose_save_simulation: '生成压测快照保存提案',
-  propose_research_run: '生成买方深度重估提案',
-  propose_decide_dossier: '生成研报审定提案',
-  propose_decide_playbook: '生成行业手册审定提案',
+  propose_strategy_or_event_explore: '生成 Dev 试验/归档提案',
+  propose_save_monte_carlo: '生成压测快照保存提案',
+  propose_push_catalyst_note: '生成催化笔记推送提案',
+  propose_decide_pending_dossier: '生成研报审定提案',
 }
 
 const PAGE_LABELS: Record<string, string> = {
@@ -173,7 +179,7 @@ const PAGE_LABELS: Record<string, string> = {
   volatility: '波动与跨资产',
   sectors: '广度与板块轮动',
   radar: '今日决策',
-  portfolio: '持仓与自选',
+  portfolio: '自选与提醒',
   quant: '量化验证',
   strategies: '策略验证',
   events: '事件验证',
@@ -306,9 +312,9 @@ function buildQuickChips(ctx: AiWorkspaceUiContext): readonly string[] {
   }
   if (ctx.focusSymbol) {
     return [
-      `综合研判 ${ctx.focusSymbol} 的 5Y 估值分位、财报质量与触发点`,
+      `用 tb_explain_screen_or_symbol 拆解 ${ctx.focusSymbol} 的估值分位、触发器与波动率`,
       `/alert ${ctx.focusSymbol} 帮我配置 5Y 低估与 200DMA 观察提醒`,
-      `/research ${ctx.focusSymbol} 核查是否需要增量重估并对照行业手册`,
+      `/math 用 tb_run_math 计算 ${ctx.focusSymbol} EWMA/GARCH 波动率`,
     ]
   }
   if (ctx.focusStrategy?.id || ctx.focusStrategy?.key) {
@@ -338,16 +344,16 @@ function buildQuickChips(ctx: AiWorkspaceUiContext): readonly string[] {
   }
   if (ctx.page === 'portfolio') {
     return [
-      '核查当前持仓权重集中度、现金水位与已触发提醒',
-      '梳理自选观察池估值分位偏低与近 14 日财报窗口标的',
-      '对比持仓板块暴露与当前强势领涨板块的偏离',
+      '梳理自选观察池已触发提醒与 14 日内财报窗口标的',
+      '总结待审估值档案队列及核心目标价变化',
+      '/math 用 tb_run_math 计算核心观察池跨资产相关性',
     ]
   }
   if (ctx.page === 'radar') {
     return [
-      '总结今日四柱姿态、抵押品三态与核心风控触发点',
-      '梳理待审买方研报队列与自选池已触发提醒',
-      '拆解当前已晋升策略组合暴露与现金缓冲',
+      '用 tb_explain_screen_or_symbol 深度拆解今日盘面（四柱、领涨/走弱板块 Top3 与事件风险波动）',
+      '/inbox 汇总近 7 天 Loop B 夜间候选策略与事件',
+      '梳理自选池已触发提醒与已上线策略目标暴露',
     ]
   }
   if (ctx.page === 'quant' || ctx.page === 'strategies' || ctx.page === 'events') {
@@ -607,7 +613,6 @@ function AiCopilotDrawerPanel({
   onClose: () => void
 }) {
   const location = useLocation()
-  const queryClient = useQueryClient()
   const ws = useAiWorkspace()
   const { symbol: quickFactSymbol, openQuickFact, closeQuickFact } = useQuickFact()
 
@@ -622,8 +627,6 @@ function AiCopilotDrawerPanel({
   const pageLabel = PAGE_LABELS[uiContext.page ?? 'market'] ?? uiContext.page ?? '市场归因'
   const quickChips = useMemo(() => buildQuickChips(uiContext), [uiContext])
 
-  const [briefOpen, setBriefOpen] = useState(true)
-  const [briefRefreshing, setBriefRefreshing] = useState(false)
   const [mode, setMode] = useState<AiSynthesisMode>('fast')
   const [question, setQuestion] = useState('')
   const [turns, setTurns] = useState<ChatTurn[]>([])
@@ -650,35 +653,6 @@ function AiCopilotDrawerPanel({
       : health !== null
         ? 'online'
         : 'offline'
-
-  const canFetchBrief = Boolean(
-    health && (health.deepseek_configured || health.cached_morning_brief_gen != null),
-  )
-
-  const briefQuery = useQuery({
-    ...aiMorningBriefQueryOptions,
-    enabled: canFetchBrief,
-  })
-
-  const brief = briefQuery.data ?? null
-  const briefError = briefQuery.error instanceof Error ? briefQuery.error.message : null
-  const briefLoading = briefRefreshing || briefQuery.isFetching
-
-  const refreshMorningBrief = useCallback(async () => {
-    setBriefRefreshing(true)
-    try {
-      const fresh = await queryClient.fetchQuery({
-        ...aiMorningBriefQueryOptions,
-        staleTime: 0,
-        queryFn: ({ signal }) => fetchSidecarMorningBrief(true, signal),
-      })
-      queryClient.setQueryData(aiMorningBriefQueryOptions.queryKey, fresh)
-    } catch {
-      // Error surfaced via briefQuery.error
-    } finally {
-      setBriefRefreshing(false)
-    }
-  }, [queryClient])
 
   const handleBodyScroll = useCallback(() => {
     const el = scrollContainerRef.current
@@ -713,7 +687,6 @@ function AiCopilotDrawerPanel({
     stopStream()
     setTurns([])
     setConversationId(null)
-    setBriefOpen(true)
     pinnedToBottomRef.current = true
     inputRef.current?.focus()
   }, [stopStream])
@@ -759,7 +732,6 @@ function AiCopilotDrawerPanel({
       if (healthState !== 'online') return
 
       stopStream()
-      setBriefOpen(false)
       setQuestion('')
       pinnedToBottomRef.current = true
 
@@ -914,9 +886,6 @@ function AiCopilotDrawerPanel({
     return matched.length > 0 ? matched : SLASH_COMMANDS
   }, [slashFilter])
 
-  const holdingsOverlayActive = Boolean(health?.holdings_overlay_active || brief?.holdings_overlay_active)
-  const briefCitation =
-    brief?.citation ?? (brief?.tb_data_hash ? `[tb_data_hash:${brief.tb_data_hash.slice(0, 12)}]` : null)
   const sidecarDegradedNoKey = healthState === 'online' && health !== null && !health.deepseek_configured
 
   const contextMetaParts: string[] = []
@@ -972,14 +941,8 @@ function AiCopilotDrawerPanel({
                 <span className="text-heading font-semibold tracking-tight text-primary">AI Copilot</span>
               )}
               <StatusBadge tone="neutral">
-                {health?.tools_enabled ? 'Ring 0/1 命令引擎' : 'DeepSeek Harness'}
+                {health?.tools_enabled ? 'DSH v9.0 命令引擎' : 'DeepSeek Harness'}
               </StatusBadge>
-              {holdingsOverlayActive && (
-                <StatusBadge tone="pos" title="仅叠加本机脱敏百分比权重，零账户号/零金额/零股数">
-                  <ShieldCheck className="h-3.5 w-3.5" aria-hidden="true" />
-                  <span>仅脱敏百分比占比</span>
-                </StatusBadge>
-              )}
             </div>
 
             <div aria-label="当前上下文" className="flex flex-wrap items-center gap-x-1.5 gap-y-1 font-mono text-xs text-secondary">
@@ -1100,84 +1063,11 @@ function AiCopilotDrawerPanel({
 
           {sidecarDegradedNoKey && (
             <div className="rounded-lg border border-amber-500/30 bg-amber-500/10 px-3.5 py-2.5 text-xs text-warn">
-              侧车服务已连通，但尚未配置 DeepSeek API Key；若已有缓存晨报将直接展示，实时推理暂不可用。
+              侧车服务已连通，但尚未配置 DeepSeek API Key，实时推理暂不可用。
             </div>
           )}
 
           {healthState === 'online' && (
-            <>
-              <section aria-label="今日晨报" className="tb-plate overflow-hidden">
-                <div className="flex flex-wrap items-center justify-between gap-2 border-b border-border px-3.5 py-2.5">
-                  <button
-                    type="button"
-                    aria-expanded={briefOpen}
-                    onClick={() => setBriefOpen((v) => !v)}
-                    className="inline-flex items-center gap-1.5 text-left text-table font-semibold text-primary"
-                  >
-                    {briefOpen ? (
-                      <ChevronDown className="h-4 w-4 text-secondary" aria-hidden="true" />
-                    ) : (
-                      <ChevronRight className="h-4 w-4 text-secondary" aria-hidden="true" />
-                    )}
-                    <span>今日晨报</span>
-                    {brief && (
-                      <StatusBadge tone={brief.cached ? 'neutral' : 'info'}>
-                        {brief.cached ? '缓存命中' : '刚刚生成'}
-                      </StatusBadge>
-                    )}
-                  </button>
-                  <div className="flex items-center gap-2">
-                    {briefCitation && (
-                      <span
-                        title={`数据事实锚定哈希 ${brief?.tb_data_hash ?? ''}`}
-                        className="rounded border border-sky-500/30 bg-sky-500/12 px-2 py-0.5 font-mono text-xs text-info"
-                      >
-                        {briefCitation}
-                      </span>
-                    )}
-                    <button
-                      type="button"
-                      disabled={briefLoading}
-                      onClick={() => void refreshMorningBrief()}
-                      aria-label="刷新今日晨报"
-                      className="inline-flex h-7 items-center gap-1 rounded border border-border-strong bg-canvas px-2 text-xs text-secondary transition-colors hover:bg-hover hover:text-primary disabled:opacity-50"
-                    >
-                      <RefreshCw className={cn('h-3 w-3', briefLoading && 'animate-spin')} aria-hidden="true" />
-                      <span>刷新</span>
-                    </button>
-                  </div>
-                </div>
-                {briefOpen && (
-                  <div className="px-4 py-3">
-                    {briefLoading && !brief ? (
-                      <div role="status" aria-busy="true" className="space-y-2">
-                        <div className="h-3.5 w-3/4 animate-pulse rounded bg-hover" />
-                        <div className="h-3.5 w-full animate-pulse rounded bg-hover" />
-                        <div className="h-3.5 w-5/6 animate-pulse rounded bg-hover" />
-                      </div>
-                    ) : brief ? (
-                      <div className="space-y-2.5">
-                        <div className="flex flex-wrap items-center gap-2 text-xs text-muted tabular-nums">
-                          {brief.as_of && (
-                            <span className="inline-flex items-center gap-1">
-                              <Clock className="h-3 w-3" aria-hidden="true" />
-                              <span>数据截至 {brief.as_of}</span>
-                            </span>
-                          )}
-                          <span className="font-mono">{brief.model}</span>
-                          {brief.oos_accessed === false && <span>Dev 零 OOS 偷看</span>}
-                        </div>
-                        <CopilotMarkdown content={brief.brief_md} onSelectSymbol={openQuickFact} />
-                      </div>
-                    ) : (
-                      <p className="text-xs text-secondary">
-                        {briefError ? `暂未获取今日晨报：${briefError}` : '暂无缓存晨报，点击「刷新」生成。'}
-                      </p>
-                    )}
-                  </div>
-                )}
-              </section>
-
               <section aria-label="交互式命令对话" className="tb-plate space-y-3 p-4">
                 <div className="flex flex-wrap items-center justify-between gap-2">
                   <div className="flex items-center gap-1.5 text-table font-semibold text-primary">
@@ -1290,7 +1180,6 @@ function AiCopilotDrawerPanel({
                   </div>
                 )}
               </section>
-            </>
           )}
         </div>
 
@@ -1342,7 +1231,7 @@ function AiCopilotDrawerPanel({
                   onKeyDown={handleTextareaKeyDown}
                   disabled={sidecarDegradedNoKey}
                   aria-label="向 DeepSeek Copilot 发送指令或提问"
-                  placeholder={`输入问题或 /alert /watch /combine /mc /research /explain（Enter 发送，Shift+Enter 换行）…`}
+                  placeholder={`输入问题或 /alert /watch /combine /mc /math /inbox /explain（Enter 发送，Shift+Enter 换行）…`}
                   className="w-full resize-none rounded-lg border border-border-strong bg-canvas px-3 py-2 text-table text-primary outline-none placeholder:text-muted focus:border-info/60"
                 />
                 <div className="flex items-center justify-between gap-2">

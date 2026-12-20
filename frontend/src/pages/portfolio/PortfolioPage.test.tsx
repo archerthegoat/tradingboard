@@ -1,5 +1,5 @@
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query'
-import { render, screen, within } from '@testing-library/react'
+import { render, screen, waitFor, within } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
 import { MemoryRouter } from 'react-router'
 import { afterEach, expect, test, vi } from 'vitest'
@@ -27,7 +27,7 @@ afterEach(() => {
   resetSidecarBaseCache()
 })
 
-test('PortfolioPage renders Top Composition Strip with stale_days & warnings, enriches missing ETF holdings via instruments/snapshot (ZERO hollow rows), enforces strict bucket precedence & watch exclusion, keeps calm green holdings visible, and supports all 4 sub-tabs', async () => {
+test('PortfolioPage renders deterministic 6-metric watchlist status strip, enriches rows missing live price via instruments/snapshot, excludes legacy watch, keeps calm green rows visible, and supports all 4 sub-tabs with ZERO /ai/* fetches', async () => {
   const user = userEvent.setup()
   const qc = new QueryClient({ defaultOptions: { queries: { retry: false } } })
   const fetchedUrls: string[] = []
@@ -38,83 +38,6 @@ test('PortfolioPage renders Top Composition Strip with stale_days & warnings, en
       const req = input instanceof Request ? input : new Request(input, init)
       const url = new URL(req.url)
       fetchedUrls.push(`${url.pathname}${url.search}`)
-
-      if (url.pathname === '/ai/health') {
-        return json({
-          status: 'ok',
-          tb_reachable: true,
-          deepseek_configured: true,
-          holdings_overlay_active: true,
-          cached_morning_brief_gen: 2,
-          fast_model: 'deepseek-chat',
-          deep_model: 'deepseek-reasoner',
-        })
-      }
-
-      if (url.pathname === '/ai/portfolio/summary') {
-        return json({
-          active: true,
-          as_of: '2026-12-05',
-          stale_days: 5,
-          cash_weight_pct: 12.0,
-          invested_weight_pct: 88.0,
-          top3_weight_pct: 58.5,
-          promoted_target_exposure_pct: 60.0,
-          exposure_gap_pct: 28.0,
-          sector_weights: [
-            { sector: '半导体', weight_pct: 36.0, count: 2 },
-            { sector: '宽基 ETF', weight_pct: 30.0, count: 1 },
-          ],
-          positions: [
-            // NVDA is in holdings_overlay AND also appears as `plan` in watchlist_overview -> MUST be badged `持仓`!
-            {
-              ticker: 'NVDA',
-              asset_class: 'equity',
-              weight_pct: 24.5,
-              sector: '半导体',
-              bucket: 'portfolio',
-              ret_1d_pct: 2.1,
-              fired_trigger_count: 1,
-              active_trigger_count: 2,
-              has_pending_dossier: true,
-              catalyst_count_72h: 1,
-              severity: 'red',
-            },
-            // SPY is an ETF ONLY in holdings_overlay (missing from watchlist_overview) -> enriched via /api/screens/instruments/snapshot!
-            {
-              ticker: 'SPY',
-              asset_class: 'etf',
-              weight_pct: 20.0,
-              sector: '宽基 ETF',
-              bucket: 'portfolio',
-              ret_1d_pct: 0.4,
-              fired_trigger_count: 0,
-              active_trigger_count: 0,
-              has_pending_dossier: false,
-              catalyst_count_72h: 0,
-              severity: 'green',
-            },
-            // MSFT is calm green holding -> MUST be visible by default (never hidden behind showGreenRows=false!)
-            {
-              ticker: 'MSFT',
-              asset_class: 'equity',
-              weight_pct: 14.0,
-              sector: '科技',
-              bucket: 'portfolio',
-              ret_1d_pct: 0.3,
-              fired_trigger_count: 0,
-              active_trigger_count: 1,
-              has_pending_dossier: false,
-              catalyst_count_72h: 0,
-              severity: 'green',
-            },
-          ],
-          warnings: [
-            '持仓快照已滞后 5 天，请同步最新权重',
-            'Top3 集中度 58.5% 超过 50% 预警线',
-          ],
-        })
-      }
 
       if (url.pathname === '/api/screens/radar') {
         return json({
@@ -142,12 +65,11 @@ test('PortfolioPage renders Top Composition Strip with stale_days & warnings, en
             },
           ],
           watchlist_overview: [
-            // NVDA listed as `plan` in watchlist_overview, but holdings_overlay MUST take strict precedence (`持仓`)!
             {
               symbol: 'NVDA',
               name: 'NVIDIA Corp.',
               kind: 'stock',
-              list_bucket: 'plan',
+              list_bucket: 'portfolio',
               as_of: '2026-12-10',
               price: 142.5,
               close: 142.5,
@@ -164,6 +86,23 @@ test('PortfolioPage renders Top Composition Strip with stale_days & warnings, en
               has_active_dossier: true,
               has_pending_dossier: true,
             },
+            // SPY is a portfolio ETF missing live price -> enriched via /api/screens/instruments/snapshot!
+            {
+              symbol: 'SPY',
+              name: 'SPDR S&P 500 ETF',
+              kind: 'etf',
+              list_bucket: 'portfolio',
+              as_of: '2026-12-10',
+              price: null,
+              close: null,
+              ret_1d_pct: null,
+              ret_1m_pct: null,
+              active_trigger_count: 0,
+              fired_trigger_count: 0,
+              has_active_dossier: false,
+              has_pending_dossier: false,
+            },
+            // Calm green row -> MUST stay visible by default!
             {
               symbol: 'MSFT',
               name: 'Microsoft Corp.',
@@ -185,7 +124,6 @@ test('PortfolioPage renders Top Composition Strip with stale_days & warnings, en
               has_active_dossier: true,
               has_pending_dossier: false,
             },
-            // Plan ETF item
             {
               symbol: 'SMH',
               name: 'VanEck Semiconductor ETF',
@@ -203,7 +141,7 @@ test('PortfolioPage renders Top Composition Strip with stale_days & warnings, en
               has_active_dossier: false,
               has_pending_dossier: false,
             },
-            // Legacy `watch` item MUST be strictly excluded from Holdings, Plan, and Triggers!
+            // Legacy `watch` item MUST be strictly excluded from all tabs!
             {
               symbol: 'LEGACY_WATCH',
               name: 'Legacy Watch Corp',
@@ -319,50 +257,41 @@ test('PortfolioPage renders Top Composition Strip with stale_days & warnings, en
     </QueryClientProvider>,
   )
 
-  // 1. Top Composition & Sync-Health Strip with stale_days & warnings
-  const strip = await screen.findByTestId('portfolio-composition-strip')
-  await within(strip).findByText('88.0%')
-  expect(strip).toHaveTextContent('已投 88.0%')
-  expect(strip).toHaveTextContent('现金 12.0%')
-  expect(strip).toHaveTextContent('Top3 集中度 58.5%')
-  expect(strip).toHaveTextContent('策略目标暴露 60.0%')
-  expect(strip).toHaveTextContent('暴露缺口 +28.0 pp')
-  expect(within(strip).getByTestId('portfolio-stale-days-badge')).toHaveTextContent('快照滞后 5 天')
+  // 1. Top Deterministic Watchlist & Alert Metrics Strip (6 metrics, zero Sidecar dependency!)
+  const strip = await screen.findByTestId('watchlist-status-strip')
+  await waitFor(() => {
+    expect(strip).toHaveTextContent('核心观察 3')
+    expect(strip).toHaveTextContent('监控中提醒 1')
+  })
+  expect(strip).toHaveTextContent('自选与提醒')
+  expect(strip).toHaveTextContent('待买计划 1')
+  expect(strip).toHaveTextContent('已触发提醒 1')
+  expect(strip).toHaveTextContent('14D 财报窗口 1')
+  expect(strip).toHaveTextContent('待审研报 1')
+  expect(strip).toHaveTextContent('零 Sidecar 依赖')
 
-  const warningsBanner = within(strip).getByTestId('portfolio-warnings-banner')
-  expect(warningsBanner).toHaveTextContent('持仓快照已滞后 5 天')
-  expect(warningsBanner).toHaveTextContent('Top3 集中度 58.5%')
-  expect(warningsBanner).toHaveTextContent('暴露缺口达 +28.0pp')
-
-  // 2. Sub-Tab 1: 当前持仓 (3) — NVDA (Red pinned first, badged 持仓 despite overview=plan), SPY (ETF enriched via snapshot!), MSFT (calm green visible by default!)
-  const holdingsTable = await screen.findByRole('table', { name: '当前持仓列表' })
-  // Wait for SPY snapshot enrichment
+  // 2. Sub-Tab 1: 核心观察 (3) — NVDA (Red pinned first), SPY (ETF enriched via snapshot!), MSFT (calm green visible!)
+  const holdingsTable = await screen.findByRole('table', { name: '核心观察清单' })
   await within(holdingsTable).findByText('$602.5')
   expect(fetchedUrls).toContain('/api/screens/instruments/snapshot?symbols=SPY')
+  expect(holdingsTable).not.toHaveTextContent('占比%')
 
   const bodyRows = within(holdingsTable).getAllByRole('row').slice(1)
   expect(bodyRows).toHaveLength(3)
-  // Red NVDA pinned at top, strictly badged 持仓 (NOT 计划!)
   expect(bodyRows[0]).toHaveTextContent('NVDA')
-  expect(bodyRows[0]).toHaveTextContent('持仓')
+  expect(bodyRows[0]).toHaveTextContent('核心观察')
   expect(bodyRows[0]).not.toHaveTextContent('计划')
-  expect(bodyRows[0]).toHaveTextContent('24.5%')
-  // Enriched ETF SPY renders real live price/1D/1M/200DMA/52W回撤 (ZERO hollow `—` row!)
   expect(holdingsTable).toHaveTextContent('SPDR S&P 500 ETF')
   expect(holdingsTable).toHaveTextContent('ETF')
   expect(holdingsTable).toHaveTextContent('200DMA +11.4%')
   expect(holdingsTable).toHaveTextContent('52W回撤 -0.8%')
-  // Calm green MSFT is ALWAYS visible by default (no showGreenRows toggle!)
   expect(holdingsTable).toHaveTextContent('MSFT')
-  expect(holdingsTable).toHaveTextContent('14.0%')
-  // Legacy watch strictly excluded
   expect(holdingsTable).not.toHaveTextContent('LEGACY_WATCH')
 
-  // Full row clickable opens QuickFact (`标的检视`)
   await user.click(bodyRows[0]!)
   expect(screen.getByTestId('portfolio-probe')).toHaveTextContent('quickFact=NVDA')
 
-  // 3. Sub-Tab 2: 待买计划 Plan (1) — strictly SMH (NVDA stays in Holdings, LEGACY_WATCH excluded)
+  // 3. Sub-Tab 2: 待买计划 Plan (1)
   await user.click(screen.getByRole('button', { name: '待买计划 Plan (1)' }))
   const planTable = await screen.findByRole('table', { name: '待买计划列表' })
   expect(planTable).toHaveTextContent('SMH')
@@ -370,7 +299,7 @@ test('PortfolioPage renders Top Composition Strip with stale_days & warnings, en
   expect(planTable).not.toHaveTextContent('NVDA')
   expect(planTable).not.toHaveTextContent('LEGACY_WATCH')
 
-  // 4. Sub-Tab 3: 触发器管理 (1) — strictly NVDA trigger (LEGACY_WATCH filtered out), clear labeled buttons
+  // 4. Sub-Tab 3: 触发器管理 (1)
   await user.click(screen.getByRole('button', { name: '触发器管理 (1)' }))
   const trigTable = await screen.findByRole('table', { name: '核心标的触发器管理表' })
   expect(trigTable).toHaveTextContent('NVDA')
@@ -387,14 +316,13 @@ test('PortfolioPage renders Top Composition Strip with stale_days & warnings, en
   expect(reviewStrip).toHaveTextContent('$145.0')
   expect(reviewStrip).toHaveTextContent('$168.0')
 
-  // Canonical query keys only (ZERO sidecar-*)
+  // ZERO /ai/* fetches and ZERO sidecar-* query keys!
   const queryKeys = qc.getQueryCache().getAll().map((q) => String(q.queryKey[0]))
-  expect(queryKeys).toContain('ai-portfolio-summary')
-  expect(queryKeys).toContain('ai-health')
+  expect(fetchedUrls.some((u) => u.startsWith('/ai/'))).toBe(false)
   expect(queryKeys.some((k) => k.startsWith('sidecar-'))).toBe(false)
 })
 
-test('PortfolioPage displays sleek Sync Setup Card with honest legacy_watch_count & Sidecar offline banner when core_pool_empty && Sidecar offline', async () => {
+test('PortfolioPage displays sleek Sync Setup Card with honest legacy_watch_count (no IBKR / no sidecarOffline banner) when core_pool_empty', async () => {
   vi.stubGlobal(
     'fetch',
     vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
@@ -442,17 +370,16 @@ test('PortfolioPage displays sleek Sync Setup Card with honest legacy_watch_coun
     </QueryClientProvider>,
   )
 
-  // Honest Sidecar offline banner
-  expect(await screen.findByTestId('portfolio-sidecar-offline')).toHaveTextContent('Sidecar 持仓占比服务当前离线')
+  // No Sidecar offline banner; Sync Setup Card guides portfolio/plan sync without IBKR
+  expect(screen.queryByTestId('portfolio-sidecar-offline')).toBeNull()
 
-  // Sync Setup Card with honest legacy_watch_count (without dumping watch tickers as holdings)
   const setupCard = await screen.findByTestId('portfolio-sync-setup-card')
-  expect(setupCard).toHaveTextContent('TradingView')
-  expect(setupCard).toHaveTextContent('IBKR')
+  expect(setupCard).toHaveTextContent('PUT /api/watchlist/sync')
+  expect(setupCard).not.toHaveTextContent('IBKR')
   expect(within(setupCard).getByTestId('legacy-watch-count-notice')).toHaveTextContent('17')
 
   // Pending dossiers tab renders clean empty state when P === 0
-  expect(await screen.findByTestId('portfolio-dossiers-empty')).toHaveTextContent('当前暂无待审增量重估研报')
+  expect(await screen.findByTestId('portfolio-dossiers-empty')).toHaveTextContent('当前暂无待审估值档案')
 })
 
 test('v11.0 Tab 2 static hygiene guard: ZERO Sparkles/✦, backdrop-blur, tb-glass, shadow-[0_0_*], or sidecar-* query keys in owned portfolio files', () => {

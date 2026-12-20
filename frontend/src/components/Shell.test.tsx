@@ -37,8 +37,6 @@ import {
 } from '@/api/queries'
 import {
   aiHealthQueryOptions,
-  aiMorningBriefQueryOptions,
-  aiPortfolioSummaryQueryOptions,
   resetSidecarBaseCache,
 } from '@/api/sidecar'
 import App from '@/App'
@@ -471,7 +469,7 @@ test('v11 4-tab Frosted Quartz nav exposes 1-4 hotkeys, removes READ-ONLY & /val
   const nav = screen.getByRole('navigation', { name: '主导航' })
   const navLinks = within(nav).getAllByRole('link')
   expect(navLinks).toHaveLength(4)
-  expect(navLinks.map((l) => l.textContent)).toEqual(['今日决策', '持仓与自选', '市场归因', '量化验证'])
+  expect(navLinks.map((l) => l.textContent)).toEqual(['今日决策', '自选与提醒', '市场归因', '量化验证'])
   for (const link of navLinks) {
     expect(link.textContent ?? '').not.toMatch(/^[1-7]\b/)
   }
@@ -480,9 +478,9 @@ test('v11 4-tab Frosted Quartz nav exposes 1-4 hotkeys, removes READ-ONLY & /val
   const radarLink = within(nav).getByRole('link', { name: '今日决策' })
   expect(radarLink).toHaveAttribute('aria-keyshortcuts', '1')
   expect(radarLink).toHaveAttribute('title', '今日决策 · 1')
-  const portfolioLink = within(nav).getByRole('link', { name: '持仓与自选' })
+  const portfolioLink = within(nav).getByRole('link', { name: '自选与提醒' })
   expect(portfolioLink).toHaveAttribute('aria-keyshortcuts', '2')
-  expect(portfolioLink).toHaveAttribute('title', '持仓与自选 · 2')
+  expect(portfolioLink).toHaveAttribute('title', '自选与提醒 · 2')
   const marketLink = within(nav).getByRole('link', { name: '市场归因' })
   expect(marketLink).toHaveAttribute('aria-keyshortcuts', '3')
   expect(marketLink).toHaveAttribute('title', '市场归因 · 3')
@@ -528,7 +526,7 @@ test('v11 4-tab Frosted Quartz nav exposes 1-4 hotkeys, removes READ-ONLY & /val
   await userEvent.keyboard('?')
   const shortcutDialog = await screen.findByRole('dialog', { name: '键盘快捷键' })
   expect(shortcutDialog).toBeInTheDocument()
-  expect(shortcutDialog).toHaveTextContent('1 今日决策 · 2 持仓与自选 · 3 市场归因 · 4 量化验证')
+  expect(shortcutDialog).toHaveTextContent('1 今日决策 · 2 自选与提醒 · 3 市场归因 · 4 量化验证')
   await userEvent.keyboard('?')
   expect(screen.queryByRole('dialog', { name: '键盘快捷键' })).toBeNull()
 
@@ -1247,8 +1245,6 @@ test('v8.0: hovering 实战雷达 prefetches radarScreenQuery, lean idle bootstr
           status: 'ok',
           tb_reachable: true,
           deepseek_configured: true,
-          holdings_overlay_active: false,
-          cached_morning_brief_gen: null,
           fast_model: 'deepseek-chat',
           deep_model: 'deepseek-reasoner',
           tools_enabled: true,
@@ -1356,10 +1352,6 @@ test('v7.0: queryPersist rehydrates cached queries keyed by generation, no-ops w
     queryFn: async () => ({ status: 'ok' }),
   })
   await writerClient.fetchQuery({
-    queryKey: ['ai-portfolio-summary'],
-    queryFn: async () => ({ active: true, positions: [] }),
-  })
-  await writerClient.fetchQuery({
     queryKey: ['sidecar-portfolio-summary'],
     queryFn: async () => ({ active: true, positions: [] }),
   })
@@ -1368,7 +1360,7 @@ test('v7.0: queryPersist rehydrates cached queries keyed by generation, no-ops w
     queryFn: async () => ({ brief_md: 'private' }),
   })
 
-  expect(isPersistableQueryKey(['ai-portfolio-summary'])).toBe(false)
+  expect(isPersistableQueryKey(['ai-health'])).toBe(false)
   expect(isPersistableQueryKey(['sidecar-portfolio-summary'])).toBe(false)
   expect(isPersistableQueryKey(['sidecar-morning-brief'])).toBe(false)
   expect(isPersistableQueryKey(['market'])).toBe(true)
@@ -1558,17 +1550,9 @@ test('v11.0: keep-alive Copilot preserves turns across $NVDA tab switch & ⌘I c
           status: 'ok',
           tb_reachable: true,
           deepseek_configured: true,
-          holdings_overlay_active: false,
-          cached_morning_brief_gen: null,
           fast_model: 'deepseek-chat',
           deep_model: 'deepseek-reasoner',
           tools_enabled: true,
-        })
-      }
-      if (url.pathname === '/ai/morning-brief') {
-        return new Response(JSON.stringify({ detail: 'none' }), {
-          status: 503,
-          headers: { 'content-type': 'application/json' },
         })
       }
       if (url.pathname === '/ai/chat') {
@@ -1604,10 +1588,6 @@ test('v11.0: keep-alive Copilot preserves turns across $NVDA tab switch & ⌘I c
   // Verify canonical Sidecar query options and statusQuery staleTime
   expect(aiHealthQueryOptions.queryKey).toEqual(['ai-health'])
   expect(aiHealthQueryOptions.staleTime).toBe(30_000)
-  expect(aiMorningBriefQueryOptions.queryKey).toEqual(['ai-morning-brief'])
-  expect(aiMorningBriefQueryOptions.staleTime).toBe(30_000)
-  expect(aiPortfolioSummaryQueryOptions.queryKey).toEqual(['ai-portfolio-summary'])
-  expect(aiPortfolioSummaryQueryOptions.staleTime).toBe(30_000)
   expect(statusQuery.staleTime).toBe(30_000)
 
   renderShell('/radar')
@@ -1674,7 +1654,7 @@ test('v11.0: keep-alive Copilot preserves turns across $NVDA tab switch & ⌘I c
   const reopenedRail = await screen.findByTestId('docked-right-rail')
   const reopenedCopilot = await within(reopenedRail).findByRole('dialog', { name: 'DeepSeek AI Copilot 抽屉' })
   expect(reopenedCopilot).toHaveTextContent('建议跟踪 200DMA 支撑')
-  // Context page reflects /portfolio ('持仓与自选') and stale NVDA focusSymbol was cleared on close!
-  expect(within(reopenedCopilot).getByLabelText('当前上下文')).toHaveTextContent('持仓与自选')
+  // Context page reflects /portfolio ('自选与提醒') and stale NVDA focusSymbol was cleared on close!
+  expect(within(reopenedCopilot).getByLabelText('当前上下文')).toHaveTextContent('自选与提醒')
   expect(within(reopenedCopilot).queryByTestId('copilot-focus-symbol-chip')).toBeNull()
 })

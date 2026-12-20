@@ -1,14 +1,10 @@
 import { useQuery } from '@tanstack/react-query'
 import {
-  AlertTriangle,
+  BellRing,
   CheckCircle2,
-  Clock,
   FileCheck2,
   FolderSync,
-  PieChart,
-  RefreshCw,
   SlidersHorizontal,
-  WifiOff,
 } from 'lucide-react'
 import { useMemo } from 'react'
 import {
@@ -16,20 +12,14 @@ import {
   radarScreenQuery,
   watchlistTriggersQuery,
 } from '@/api/queries'
-import {
-  aiHealthQueryOptions,
-  aiPortfolioSummaryQueryOptions,
-} from '@/api/sidecar'
 import { useAiWorkspace, useReportAiContext } from '@/components/AiWorkspaceContext'
 import { Segmented, type SegmentedOption, StatusBadge } from '@/components/Primitives'
 import { useUrlState } from '@/lib/urlState'
 import { cn } from '@/lib/utils'
-import { isNum } from '@/pages/market/marketFormat'
 import { PendingDossierReviewStrip } from '@/pages/radar/PendingDossierReviewStrip'
 import { formatPublishedTimeShort } from '@/pages/radar/radarContracts'
 import {
   buildCoreTriggerRows,
-  buildPortfolioComposition,
   buildPortfolioRows,
   extractMissingSnapshotSymbols,
   instrumentsSnapshotQuery,
@@ -40,16 +30,11 @@ import { PortfolioInstrumentTable, PortfolioTriggersTable } from './PortfolioTab
 type PortfolioSubTab = 'holdings' | 'plan' | 'triggers' | 'dossiers'
 const PORTFOLIO_SUB_TABS: readonly PortfolioSubTab[] = ['holdings', 'plan', 'triggers', 'dossiers']
 
-function fmtPctValue(v: number | null | undefined, digits = 1): string {
-  if (!isNum(v)) return '—'
-  return `${v.toFixed(digits)}%`
-}
-
 /**
- * Tab 2 — `持仓与自选` (`/portfolio`): Full-Width Dedicated Holdings & Plan Workbench (v11.0 Option B)
- * 1. Top Portfolio Composition & Sync-Health Strip (with prominent `stale_days`, `warnings`, & honest Sidecar offline banner)
- * 2. Sleek Frosted Sync Setup Card when `core_pool_empty && !portfolio.active`
- * 3. 4 Clean Sub-Tabs: `当前持仓 (N)` | `待买计划 Plan (M)` | `触发器管理 (K)` | `待审研报 (P)`
+ * Tab 2 — `自选与提醒` (`/portfolio`): Pure Deterministic Watchlist, Triggers & Dossiers Workbench.
+ * 1. Top Status Strip: 6 deterministic watchlist / alert metrics (zero Sidecar fetch)
+ * 2. Clean Setup Card when `core_pool_empty`
+ * 3. 4 Sub-Tabs: `核心观察 (N)` | `待买计划 Plan (M)` | `触发器管理 (K)` | `待审研报 (P)`
  */
 export function PortfolioPage() {
   const [subTab, setSubTab] = useUrlState<PortfolioSubTab>('tab', 'holdings', {
@@ -60,23 +45,18 @@ export function PortfolioPage() {
   useReportAiContext({ page: 'portfolio', subTab })
 
   const radarQuery = useQuery(radarScreenQuery)
-  const portfolioQuery = useQuery(aiPortfolioSummaryQueryOptions)
-  const healthQuery = useQuery(aiHealthQueryOptions)
   const triggersQuery = useQuery(watchlistTriggersQuery({ activeOnly: false }))
   const pendingDossiersApiQuery = useQuery(pendingDossiersQuery())
 
   const radar = radarQuery.data ?? null
-  const portfolio = portfolioQuery.data?.active ? portfolioQuery.data : null
-  const sidecarOffline = portfolioQuery.isError || (healthQuery.isError && !portfolioQuery.data)
-
   const overview = useMemo(() => radar?.watchlist_overview ?? [], [radar?.watchlist_overview])
   const alerts = useMemo(() => radar?.watchlist_alerts ?? [], [radar?.watchlist_alerts])
   const catalysts = useMemo(() => radar?.macro_catalysts ?? [], [radar?.macro_catalysts])
 
-  // Enrich any holdings_overlay ETF/stock missing from watchlist_overview via /api/screens/instruments/snapshot
+  // Enrich any core watchlist ETF/stock missing live price via /api/screens/instruments/snapshot.
   const missingSnapshotSymbols = useMemo(
-    () => extractMissingSnapshotSymbols(portfolio, overview),
-    [overview, portfolio],
+    () => extractMissingSnapshotSymbols(overview),
+    [overview],
   )
   const snapshotQuery = useQuery(instrumentsSnapshotQuery(missingSnapshotSymbols))
   const snapshotItems = useMemo(() => snapshotQuery.data?.items ?? [], [snapshotQuery.data?.items])
@@ -90,22 +70,16 @@ export function PortfolioPage() {
     [pendingDossiersApiQuery.data?.items, radar?.pending_dossier_reviews],
   )
 
-  const composition = useMemo(
-    () => buildPortfolioComposition(portfolio, radar),
-    [portfolio, radar],
-  )
-
   const { holdingsRows, planRows, coreSymbolBuckets, watchSymbols } = useMemo(
     () =>
       buildPortfolioRows({
-        portfolio,
         overview,
         snapshots: snapshotItems,
         alerts,
         catalysts,
         pendingReviews,
       }),
-    [alerts, catalysts, overview, pendingReviews, portfolio, snapshotItems],
+    [alerts, catalysts, overview, pendingReviews, snapshotItems],
   )
 
   const coreTriggerRows = useMemo(
@@ -120,13 +94,30 @@ export function PortfolioPage() {
     [alerts, coreSymbolBuckets, overview, triggersQuery.data?.items, watchSymbols],
   )
 
-  const corePoolEmpty = Boolean(radar?.core_pool_empty) || (holdingsRows.length === 0 && planRows.length === 0)
+  const firedTriggerCount = useMemo(
+    () => coreTriggerRows.filter((t) => t.fired).length,
+    [coreTriggerRows],
+  )
+  const activeTriggerCount = useMemo(
+    () => coreTriggerRows.filter((t) => t.active).length,
+    [coreTriggerRows],
+  )
+  const upcomingEarningsCount = useMemo(
+    () =>
+      [...holdingsRows, ...planRows].filter(
+        (r) => r.earnings_countdown_days != null && r.earnings_countdown_days <= 14,
+      ).length,
+    [holdingsRows, planRows],
+  )
+
+  const corePoolEmpty =
+    Boolean(radar?.core_pool_empty) || (holdingsRows.length === 0 && planRows.length === 0)
   const legacyWatchCount = radar?.legacy_watch_count ?? 0
-  const showSyncSetupCard = !radarQuery.isPending && corePoolEmpty && !composition.active
+  const showSyncSetupCard = !radarQuery.isPending && corePoolEmpty
 
   const subTabOptions = useMemo<SegmentedOption<PortfolioSubTab>[]>(
     () => [
-      { value: 'holdings', label: `当前持仓 (${holdingsRows.length})` },
+      { value: 'holdings', label: `核心观察 (${holdingsRows.length})` },
       { value: 'plan', label: `待买计划 Plan (${planRows.length})` },
       { value: 'triggers', label: `触发器管理 (${coreTriggerRows.length})` },
       { value: 'dossiers', label: `待审研报 (${pendingReviews.length})` },
@@ -134,150 +125,53 @@ export function PortfolioPage() {
     [coreTriggerRows.length, holdingsRows.length, pendingReviews.length, planRows.length],
   )
 
+  const metrics = [
+    { label: '核心观察', value: holdingsRows.length, tone: 'text-primary' },
+    { label: '待买计划', value: planRows.length, tone: 'text-info' },
+    { label: '已触发提醒', value: firedTriggerCount, tone: firedTriggerCount > 0 ? 'text-neg' : 'text-primary' },
+    { label: '监控中提醒', value: activeTriggerCount, tone: 'text-primary' },
+    { label: '14D 财报窗口', value: upcomingEarningsCount, tone: upcomingEarningsCount > 0 ? 'text-warn' : 'text-primary' },
+    { label: '待审研报', value: pendingReviews.length, tone: pendingReviews.length > 0 ? 'text-warn' : 'text-primary' },
+  ] as const
+
   return (
     <main className="tb-warroom-bg min-h-0 flex-1 overflow-y-auto bg-canvas text-primary">
       <div className="mx-auto flex max-w-[1440px] flex-col gap-4 p-4">
-        {/* Top Portfolio Composition & Sync-Health Strip */}
+        {/* Top Deterministic Watchlist & Alert Metrics Strip (6 Metrics) */}
         <section
-          aria-label="持仓组合与同步健康总览"
-          data-testid="portfolio-composition-strip"
+          aria-label="自选与提醒状态总览"
+          data-testid="watchlist-status-strip"
           className="tb-plate flex flex-col overflow-hidden"
         >
           <div className="flex flex-wrap items-center justify-between gap-4 px-5 py-3.5 tabular-nums">
             <div className="flex flex-wrap items-center gap-x-4 gap-y-2 text-xs">
               <h1 className="inline-flex items-center gap-2 text-heading font-semibold tracking-tight text-primary">
-                <PieChart className="h-4 w-4 text-info" aria-hidden="true" />
-                <span>持仓与自选</span>
+                <BellRing className="h-4 w-4 text-info" aria-hidden="true" />
+                <span>自选与提醒</span>
               </h1>
 
               <span aria-hidden="true" className="hidden h-4 w-px bg-white/12 sm:inline-block" />
 
-              <span className="font-mono text-secondary">
-                已投{' '}
-                <strong className="text-table font-semibold text-primary">
-                  {fmtPctValue(composition.investedPct)}
-                </strong>
-              </span>
-              <span className="text-muted">·</span>
-              <span className="font-mono text-secondary">
-                现金{' '}
-                <strong className="text-table font-semibold text-primary">
-                  {fmtPctValue(composition.cashPct)}
-                </strong>
-              </span>
-              <span className="text-muted">·</span>
-              <span className="font-mono text-secondary">
-                Top3 集中度{' '}
-                <strong
-                  className={cn(
-                    'text-table font-semibold',
-                    composition.top3Pct != null && composition.top3Pct >= 50 ? 'text-warn' : 'text-primary',
-                  )}
-                >
-                  {fmtPctValue(composition.top3Pct)}
-                </strong>
-              </span>
-              <span className="text-muted">·</span>
-              <span className="font-mono text-secondary">
-                策略目标暴露{' '}
-                <strong className="text-table font-semibold text-info">
-                  {fmtPctValue(composition.targetExposurePct)}
-                </strong>
-              </span>
-              <span className="text-muted">·</span>
-              <span className="font-mono text-secondary">
-                暴露缺口{' '}
-                <strong
-                  className={cn(
-                    'text-table font-semibold',
-                    composition.exposureGapPp == null
-                      ? 'text-muted'
-                      : Math.abs(composition.exposureGapPp) >= 20
-                        ? 'text-neg'
-                        : composition.exposureGapPp >= 0
-                          ? 'text-warn'
-                          : 'text-info',
-                  )}
-                >
-                  {composition.exposureGapPp != null
-                    ? `${composition.exposureGapPp >= 0 ? '+' : ''}${composition.exposureGapPp.toFixed(1)} pp`
-                    : '—'}
-                </strong>
-              </span>
+              {metrics.map((m, idx) => (
+                <span key={m.label} className="inline-flex items-center gap-2">
+                  {idx > 0 && <span className="text-muted">·</span>}
+                  <span className="font-mono text-secondary">
+                    {m.label}{' '}
+                    <strong className={cn('text-table font-semibold', m.tone)}>{m.value}</strong>
+                  </span>
+                </span>
+              ))}
             </div>
 
-            {/* Right: Sync Health & Stale Days Badge */}
             <div className="flex flex-wrap items-center gap-2.5 text-xs tabular-nums">
-              {composition.active && composition.staleDays != null && composition.staleDays > 0 && (
-                <StatusBadge
-                  tone={composition.staleDays >= 3 ? 'neg' : 'warn'}
-                  className="font-mono"
-                >
-                  <Clock className="h-3 w-3" aria-hidden="true" />
-                  <span data-testid="portfolio-stale-days-badge">快照滞后 {composition.staleDays} 天</span>
-                </StatusBadge>
-              )}
-              {composition.active && (composition.staleDays == null || composition.staleDays === 0) && (
-                <StatusBadge tone="pos">
-                  <span>持仓快照 {composition.asOf ?? '已同步'}</span>
-                </StatusBadge>
-              )}
+              <StatusBadge tone="neutral">纯确定性 · 零 Sidecar 依赖</StatusBadge>
               {radar?.feed_freshness?.watchlist_updated_at && (
                 <span className="font-mono text-muted">
                   自选同步 {formatPublishedTimeShort(radar.feed_freshness.watchlist_updated_at)}
                 </span>
               )}
-              {composition.sectorWeights.slice(0, 3).map((sw) => (
-                <span
-                  key={sw.sector}
-                  className="rounded-full border border-white/12 bg-white/[0.04] px-2.5 py-0.5 font-mono text-xs text-secondary"
-                >
-                  {sw.sector} {sw.weight_pct.toFixed(0)}%
-                </span>
-              ))}
             </div>
           </div>
-
-          {/* Prominent Portfolio Warnings Strip (stale snapshot, concentration >=50%, exposure gap >=20pp) */}
-          {composition.warnings.length > 0 && (
-            <div
-              role="alert"
-              data-testid="portfolio-warnings-banner"
-              className="flex flex-col gap-1.5 border-t border-white/10 bg-amber-300/[0.07] px-5 py-2.5 text-xs text-warn"
-            >
-              {composition.warnings.map((warn, idx) => (
-                <div key={`${idx}-${warn.slice(0, 16)}`} className="flex items-center gap-2">
-                  <AlertTriangle className="h-3.5 w-3.5 shrink-0" aria-hidden="true" />
-                  <span className="font-medium">{warn}</span>
-                </div>
-              ))}
-            </div>
-          )}
-
-          {/* Honest Sidecar Error / Offline Banner */}
-          {sidecarOffline && (
-            <div
-              role="status"
-              data-testid="portfolio-sidecar-offline"
-              className="flex flex-wrap items-center justify-between gap-2 border-t border-white/10 bg-rose-400/[0.07] px-5 py-2.5 text-xs text-secondary"
-            >
-              <span className="inline-flex items-center gap-2">
-                <WifiOff className="h-3.5 w-3.5 shrink-0 text-neg" aria-hidden="true" />
-                <span>
-                  Sidecar 持仓占比服务当前离线或请求失败（{portfolioQuery.error instanceof Error ? portfolioQuery.error.message : '无法连接 Sidecar'}
-                  ）· 核心自选池、价格快照与触发器仍可正常查看
-                </span>
-              </span>
-              <button
-                type="button"
-                onClick={() => void portfolioQuery.refetch()}
-                className="inline-flex items-center gap-1 rounded-full border border-white/14 bg-white/[0.05] px-3 py-1 text-xs font-medium text-info hover:bg-white/[0.10]"
-              >
-                <RefreshCw className="h-3.5 w-3.5" aria-hidden="true" />
-                <span>重试连接</span>
-              </button>
-            </div>
-          )}
         </section>
 
         {radarQuery.isError && (
@@ -286,10 +180,10 @@ export function PortfolioPage() {
           </div>
         )}
 
-        {/* Sleek Frosted Sync Setup Card when core_pool_empty && !portfolio.active */}
+        {/* Clean Frosted Sync Setup Card when core_pool_empty */}
         {showSyncSetupCard && (
           <section
-            aria-label="持仓与自选同步引导"
+            aria-label="自选与提醒同步引导"
             data-testid="portfolio-sync-setup-card"
             className="tb-plate flex flex-col gap-4 p-6"
           >
@@ -297,17 +191,17 @@ export function PortfolioPage() {
               <div className="space-y-1.5">
                 <h2 className="inline-flex items-center gap-2 text-heading font-semibold text-primary">
                   <FolderSync className="h-4 w-4 text-info" aria-hidden="true" />
-                  <span>尚未同步核心持仓与待买计划</span>
+                  <span>尚未同步核心观察与待买计划</span>
                 </h2>
                 <p className="text-body text-secondary">
-                  完成以下两项轻量化只读同步后，工作台将自动聚合个股与 ETF 实时涨跌、200DMA 偏离、5Y 估值分位与风险预警。
+                  通过同步 `portfolio` 与 `plan` 分组，工作台将自动聚合个股与 ETF 实时涨跌、200DMA 偏离、5Y 估值分位与触发提醒。
                 </p>
               </div>
               <button
                 type="button"
                 onClick={() =>
                   openCopilot({
-                    prompt: '请指导我完成 TradingView portfolio/plan 自选分组同步，以及 IBKR 百分比权重快照接入。',
+                    prompt: '/watch 请指导我完成 TradingView portfolio/plan 自选分组同步，并配置关键估值与趋势提醒。',
                   })
                 }
                 className="inline-flex h-8 items-center gap-1.5 rounded-full border border-white/16 bg-white/[0.07] px-3.5 text-xs font-medium text-primary transition-colors hover:border-white/28 hover:bg-white/[0.12]"
@@ -317,21 +211,14 @@ export function PortfolioPage() {
               </button>
             </div>
 
-            <div className="grid gap-3 md:grid-cols-2">
-              <div className="tb-plate-hairline flex flex-col gap-1.5 p-4 text-xs">
-                <div className="font-semibold text-primary">1. 同步 TradingView `portfolio` / `plan` 分组</div>
-                <p className="leading-relaxed text-secondary">
-                  通过 <code className="font-mono text-info">PUT /api/watchlist/sync</code> 或外部同步脚本推送{' '}
-                  <code className="font-mono text-primary">portfolio</code>（持仓）与{' '}
-                  <code className="font-mono text-primary">plan</code>（待买计划）列表，支持个股与 ETF。
-                </p>
-              </div>
-              <div className="tb-plate-hairline flex flex-col gap-1.5 p-4 text-xs">
-                <div className="font-semibold text-primary">2. 接入 IBKR 百分比权重快照 (`%` Only)</div>
-                <p className="leading-relaxed text-secondary">
-                  在本地 Sidecar 配置百分比权重快照（严禁原币金额与账号入库），自动计算已投%、现金%、Top3 集中度及较策略目标敞口缺口。
-                </p>
-              </div>
+            <div className="tb-plate-hairline flex flex-col gap-1.5 p-4 text-xs">
+              <div className="font-semibold text-primary">同步 `portfolio` / `plan` 自选分组</div>
+              <p className="leading-relaxed text-secondary">
+                通过 <code className="font-mono text-info">PUT /api/watchlist/sync</code> 或 Copilot{' '}
+                <code className="font-mono text-primary">/watch</code> 提案同步{' '}
+                <code className="font-mono text-primary">portfolio</code>（核心观察）与{' '}
+                <code className="font-mono text-primary">plan</code>（待买计划）列表，支持个股与 ETF 实时行情快照。
+              </p>
             </div>
 
             {legacyWatchCount > 0 && (
@@ -340,7 +227,7 @@ export function PortfolioPage() {
                 className="rounded-xl border border-white/10 bg-white/[0.03] px-4 py-2.5 text-xs text-secondary"
               >
                 检测到库中存在 <strong className="font-mono text-primary">{legacyWatchCount}</strong> 只历史观察池（
-                <code className="font-mono">watch</code>）标的；为避免旧观察列表污染持仓决策，系统不会将其作为持仓或待买计划展示。
+                <code className="font-mono">watch</code>）标的；为避免旧观察列表干扰核心提醒，系统默认不将其混入核心观察或待买计划。
               </div>
             )}
           </section>
@@ -349,7 +236,7 @@ export function PortfolioPage() {
         {/* 4 Clean Sub-Tabs Navigation Bar */}
         <div className="flex flex-wrap items-center justify-between gap-3">
           <Segmented
-            ariaLabel="持仓与自选子视图"
+            ariaLabel="自选与提醒子视图"
             value={subTab}
             options={subTabOptions}
             onChange={setSubTab}
@@ -359,13 +246,13 @@ export function PortfolioPage() {
           </span>
         </div>
 
-        {/* Sub-Tab 1: 当前持仓 (N) */}
+        {/* Sub-Tab 1: 核心观察 (N) */}
         {subTab === 'holdings' && (
-          <section aria-label="当前持仓工作区" data-testid="portfolio-tab-holdings" className="flex flex-col gap-3">
+          <section aria-label="核心观察工作区" data-testid="portfolio-tab-holdings" className="flex flex-col gap-3">
             <PortfolioInstrumentTable
               rows={holdingsRows}
               mode="holdings"
-              emptyMessage="当前暂无已同步的持仓标的（holdings_overlay 或 portfolio 分组）"
+              emptyMessage="当前暂无已同步的核心观察（portfolio 分组）标的"
             />
           </section>
         )}
@@ -401,9 +288,9 @@ export function PortfolioPage() {
                 <div className="flex items-center gap-2.5">
                   <CheckCircle2 className="h-4 w-4 text-pos" aria-hidden="true" />
                   <div className="space-y-0.5">
-                    <div className="text-table font-medium text-primary">当前暂无待审增量重估研报</div>
+                    <div className="text-table font-medium text-primary">当前暂无待审估值档案</div>
                     <p className="text-muted">
-                      当买方研究链路针对核心标的生成新的增量重估版本时，将在此展示旧锚 → 新锚对比与一键复核操作。
+                      当待审阅队列出现新版本估值档案时，将在此展示旧锚 → 新锚对比与复核入口。
                     </p>
                   </div>
                 </div>
