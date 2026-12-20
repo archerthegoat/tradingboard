@@ -794,3 +794,19 @@ def test_unified_table_drawer_parity_aidc_counts_and_sub_300ms_drilldown(
     assert xlk_row["spec_count"] == xlk_detail["spec_count"]
     assert xlk_row["breadth_ema20_pct"] == xlk_detail["breadth_ema20_pct"] == pytest.approx(100.0)
     assert xlk_row["breadth_sma50_pct"] == xlk_detail["breadth_sma50_pct"] == pytest.approx(100.0)
+
+
+def test_resolve_diagnostic_members_falls_back_when_stored_holdings_have_no_us_symbols() -> None:
+    """When `etf_holdings` has only non-US/synthetic assets, fall back to proxy or SPX XL map."""
+    non_us_rows = [{"asset": "2330.TW"}, {"asset": "SYN_T1"}]
+    xl_map = {"XLK": ("AAPL", "MSFT", "NVDA")}
+    assert sectors_screen_mod._resolve_diagnostic_members("XLK", {"XLK": non_us_rows}, xl_map) == [
+        "AAPL",
+        "MSFT",
+        "NVDA",
+    ]
+    mixed_rows = [{"asset": "2330.TW"}, {"asset": "NVDA"}, {"asset": "AVGO"}]
+    assert sectors_screen_mod._resolve_diagnostic_members("XLK", {"XLK": mixed_rows}, xl_map) == [
+        "NVDA",
+        "AVGO",
+    ]
