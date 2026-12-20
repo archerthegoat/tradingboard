@@ -16,6 +16,7 @@ import time
 from collections.abc import Callable
 from dataclasses import dataclass
 from datetime import UTC, date, datetime, timedelta
+from email.utils import parsedate_to_datetime
 from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
 
 import httpx
@@ -25,6 +26,7 @@ from app.domain.bars import NEW_YORK, Bar
 logger = logging.getLogger(__name__)
 
 BASE_URL = "https://query1.finance.yahoo.com"
+FALLBACK_BASE_URL = "https://query2.finance.yahoo.com"
 USER_AGENT = (
     "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) "
     "AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36"
@@ -392,6 +394,51 @@ def parse_chart(payload: object) -> tuple[list[Bar], list[SplitEvent]]:
     return bars, splits
 
 
+def _request_url(attempt: int, path: str) -> str:
+    """Use client base URL on attempt 0; alternate `query2`/`query1` on retries."""
+    if attempt <= 0:
+        return path
+    elif attempt % 2 == 1:
+        return f"{FALLBACK_BASE_URL}{path}"
+    else:
+        return f"{BASE_URL}{path}"
+
+
+def _compute_retry_delay(
+    response: httpx.Response,
+    base_sec: float,
+    jitter_fn: Callable[[float, float], float] = random.uniform,
+) -> float:
+    """Honor HTTP `Retry-After` (clamped to `[1.0, 60.0]`) with ±25% jitter."""
+    delay: float | None = None
+    raw_retry_after = response.headers.get("retry-after")
+    if raw_retry_after is not None and raw_retry_after.strip():
+        cleaned = raw_retry_after.strip()
+        try:
+            parsed_num = float(cleaned)
+        except ValueError:
+            try:
+                retry_dt = parsedate_to_datetime(cleaned)
+            except (TypeError, ValueError):
+                retry_dt = None
+            if retry_dt is not None:
+                if retry_dt.tzinfo is None:
+                    retry_dt = retry_dt.replace(tzinfo=UTC)
+                else:
+                    pass
+                delta = (retry_dt - datetime.now(UTC)).total_seconds()
+                delay = min(60.0, max(1.0, delta))
+            else:
+                delay = None
+        else:
+            delay = min(60.0, max(1.0, parsed_num)) if math.isfinite(parsed_num) else None
+    else:
+        pass
+    base = delay if delay is not None else max(0.0, float(base_sec))
+    factor = jitter_fn(0.75, 1.25)
+    return max(0.0, base * factor)
+
+
 def fetch_daily_with_events(
     http: httpx.Client,
     symbol: str,
@@ -402,6 +449,7 @@ def fetch_daily_with_events(
     breaker: YahooCircuitBreaker | None = None,
     sleeper: Callable[[float], None] = time.sleep,
     backoff_seconds: tuple[float, ...] | None = None,
+    jitter_fn: Callable[[float, float], float] = random.uniform,
 ) -> tuple[list[Bar], list[SplitEvent], list[DividendEvent], bool]:
     """Fetch split-adjusted daily bars, splits, and dividends from Yahoo v8 in one request."""
     if breaker is not None and breaker.is_open:
@@ -420,23 +468,25 @@ def fetch_daily_with_events(
     }
     bucket = RATE_LIMITER if limiter is None else limiter
     schedule = BACKOFF_SECONDS if backoff_seconds is None else backoff_seconds
+    path = f"/v8/finance/chart/{ticker}"
 
     attempt = 0
     while True:
         bucket.acquire()
-        response = http.get(f"/v8/finance/chart/{ticker}", params=params)
+        response = http.get(_request_url(attempt, path), params=params)
         if response.status_code in RATE_LIMIT_STATUSES:
-            tripped = breaker.record_rate_limit() if breaker is not None else False
-            if tripped:
-                raise YahooRateLimitError(
-                    f"Yahoo 连续限流（HTTP {response.status_code}），已触发熔断"
-                )
-            elif attempt < len(schedule):
-                sleeper(schedule[attempt])
+            if attempt < len(schedule):
+                sleeper(_compute_retry_delay(response, schedule[attempt], jitter_fn))
                 attempt += 1
                 continue
             else:
-                raise YahooRateLimitError(f"Yahoo 限流重试耗尽（HTTP {response.status_code}）")
+                tripped = breaker.record_rate_limit() if breaker is not None else False
+                if tripped:
+                    raise YahooRateLimitError(
+                        f"Yahoo 连续限流（HTTP {response.status_code}），已触发熔断"
+                    )
+                else:
+                    raise YahooRateLimitError(f"Yahoo 限流重试耗尽（HTTP {response.status_code}）")
         elif response.status_code == 404:
             if breaker is not None:
                 breaker.record_success()
@@ -580,6 +630,7 @@ def fetch_instrument_meta(
     breaker: YahooCircuitBreaker | None = None,
     sleeper: Callable[[float], None] = time.sleep,
     backoff_seconds: tuple[float, ...] | None = None,
+    jitter_fn: Callable[[float, float], float] = random.uniform,
 ) -> InstrumentMeta | None:
     """Fallback instrument-type lookup via Yahoo v8 chart metadata (returns `None` on 404)."""
     if breaker is not None and breaker.is_open:
@@ -589,25 +640,27 @@ def fetch_instrument_meta(
     ticker = provider_symbol(symbol)
     bucket = RATE_LIMITER if limiter is None else limiter
     schedule = BACKOFF_SECONDS if backoff_seconds is None else backoff_seconds
+    path = f"/v8/finance/chart/{ticker}"
     attempt = 0
     while True:
         bucket.acquire()
         response = http.get(
-            f"/v8/finance/chart/{ticker}",
+            _request_url(attempt, path),
             params={"range": "5d", "interval": "1d", "includePrePost": "false"},
         )
         if response.status_code in RATE_LIMIT_STATUSES:
-            tripped = breaker.record_rate_limit() if breaker is not None else False
-            if tripped:
-                raise YahooRateLimitError(
-                    f"Yahoo 连续限流（HTTP {response.status_code}），已触发熔断"
-                )
-            elif attempt < len(schedule):
-                sleeper(schedule[attempt])
+            if attempt < len(schedule):
+                sleeper(_compute_retry_delay(response, schedule[attempt], jitter_fn))
                 attempt += 1
                 continue
             else:
-                raise YahooRateLimitError(f"Yahoo 限流重试耗尽（HTTP {response.status_code}）")
+                tripped = breaker.record_rate_limit() if breaker is not None else False
+                if tripped:
+                    raise YahooRateLimitError(
+                        f"Yahoo 连续限流（HTTP {response.status_code}），已触发熔断"
+                    )
+                else:
+                    raise YahooRateLimitError(f"Yahoo 限流重试耗尽（HTTP {response.status_code}）")
         elif response.status_code == 404:
             if breaker is not None:
                 breaker.record_success()
@@ -788,6 +841,8 @@ def fetch_earnings_trend(
     limiter: YahooRateLimiter | None = None,
     breaker: YahooCircuitBreaker | None = None,
     sleeper: Callable[[float], None] = time.sleep,
+    backoff_seconds: tuple[float, ...] | None = None,
+    jitter_fn: Callable[[float, float], float] = random.uniform,
     crumb: str | None = None,
     crumb_cache: dict[str, str | None] | None = None,
 ) -> list[YahooEstimateSnapshot]:
@@ -798,6 +853,8 @@ def fetch_earnings_trend(
         pass
     ticker = provider_symbol(symbol)
     bucket = RATE_LIMITER if limiter is None else limiter
+    schedule = BACKOFF_SECONDS if backoff_seconds is None else backoff_seconds
+    path = f"/v10/finance/quoteSummary/{ticker}"
     if crumb is not None:
         active_crumb: str | None = crumb
     elif crumb_cache is not None:
@@ -814,7 +871,7 @@ def fetch_earnings_trend(
         else:
             pass
         bucket.acquire()
-        response = http.get(f"/v10/finance/quoteSummary/{ticker}", params=params)
+        response = http.get(_request_url(attempt, path), params=params)
         if response.status_code == 401 and not crumb_tried:
             crumb_tried = True
             active_crumb = _fetch_crumb(http)
@@ -827,17 +884,18 @@ def fetch_earnings_trend(
             else:
                 response.raise_for_status()
         elif response.status_code in RATE_LIMIT_STATUSES:
-            tripped = breaker.record_rate_limit() if breaker is not None else False
-            if tripped:
-                raise YahooRateLimitError(
-                    f"Yahoo 连续限流（HTTP {response.status_code}），已触发熔断"
-                )
-            elif attempt < len(BACKOFF_SECONDS):
-                sleeper(BACKOFF_SECONDS[attempt])
+            if attempt < len(schedule):
+                sleeper(_compute_retry_delay(response, schedule[attempt], jitter_fn))
                 attempt += 1
                 continue
             else:
-                raise YahooRateLimitError(f"Yahoo 限流重试耗尽（HTTP {response.status_code}）")
+                tripped = breaker.record_rate_limit() if breaker is not None else False
+                if tripped:
+                    raise YahooRateLimitError(
+                        f"Yahoo 连续限流（HTTP {response.status_code}），已触发熔断"
+                    )
+                else:
+                    raise YahooRateLimitError(f"Yahoo 限流重试耗尽（HTTP {response.status_code}）")
         elif response.status_code == 404:
             if breaker is not None:
                 breaker.record_success()

@@ -799,8 +799,26 @@ def test_v61_yahoo_fast_fail_backoff_and_shared_breaker():
                 breaker=ctx.yahoo_breaker,
                 sleeper=sleeps.append,
             )
-        assert calls == 2
-        assert sleeps == [5.0]
+        assert calls == 4
+        assert len(sleeps) == 3
+        for idx, base in enumerate(yahoo.BACKOFF_SECONDS):
+            assert base * 0.75 <= sleeps[idx] <= base * 1.25
+        assert ctx.yahoo_breaker.consecutive_rate_limits == 1
+        assert ctx.yahoo_breaker.is_open is False
+
+        # A second exhausted symbol trips the shared max_yahoo_429=2 breaker.
+        with pytest.raises(yahoo.YahooRateLimitError):
+            yahoo.fetch_daily_with_events(
+                y_http,
+                "IWM",
+                "2026-11-01",
+                "2026-11-05",
+                limiter=_fast_y_limiter(),
+                breaker=ctx.yahoo_breaker,
+                sleeper=sleeps.append,
+            )
+        assert calls == 8
+        assert ctx.yahoo_breaker.consecutive_rate_limits == 2
         assert ctx.yahoo_breaker.is_open is True
 
         # Downstream stage reusing ctx.yahoo_breaker short-circuits with 0 extra HTTP calls.
@@ -814,7 +832,7 @@ def test_v61_yahoo_fast_fail_backoff_and_shared_breaker():
                 breaker=ctx.yahoo_breaker,
                 sleeper=sleeps.append,
             )
-        assert calls == 2
+        assert calls == 8
 
 
 def test_v61_weekly_holdings_client_catchup_edgar_and_series_unquarantine(monkeypatch, tmp_path):
