@@ -4142,7 +4142,7 @@ export interface components {
             as_of?: string | null;
             /**
              * Note
-             * @default 当前无稳定免费公开 SPX Gamma 敞口（GEX）数据源，按数据诚实原则暂不估算填充，仅预留扩展槽。
+             * @default 暂不基于公开 OI 静态方向假设估算 GEX，仅预留经成交方向标定的真 GEX 扩展槽
              */
             note: string;
         };
@@ -10426,6 +10426,10 @@ export interface components {
             vrp_series?: components["schemas"]["VrpPointModel"][];
             /** Implied Daily Move Pct */
             implied_daily_move_pct?: number | null;
+            vvix?: components["schemas"]["IvPointModel"] | null;
+            vix1d?: components["schemas"]["IvPointModel"] | null;
+            vix1d_vix_ratio?: components["schemas"]["TermRatioModel"] | null;
+            weekly_implied_move_pct?: components["schemas"]["WeeklyImpliedMoveModel"] | null;
             /** Core Anchors */
             core_anchors?: components["schemas"]["CoreAnchorModel"][];
             /** Rotation Verdict */
@@ -10629,6 +10633,19 @@ export interface components {
             pullback_ready: components["schemas"]["WeeklyDeltaEntryModel"][];
             /** Dropped From Top */
             dropped_from_top: components["schemas"]["DroppedEntryModel"][];
+        };
+        /** WeeklyImpliedMoveModel */
+        WeeklyImpliedMoveModel: {
+            /** Spx 1W Pct */
+            spx_1w_pct?: number | null;
+            /** Ndx 1W Pct */
+            ndx_1w_pct?: number | null;
+            /**
+             * Basis
+             * @default risk_neutral_implied_dispersion_not_sr_wall
+             * @constant
+             */
+            basis: "risk_neutral_implied_dispersion_not_sr_wall";
         };
         /** YieldCurveChartModel */
         YieldCurveChartModel: {

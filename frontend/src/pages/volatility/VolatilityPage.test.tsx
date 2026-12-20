@@ -1047,3 +1047,95 @@ test('v11.0 CrossAssetScoreboard binds canonical rv20_pct in 36-ETF table and Vo
   await user.keyboard('{Enter}')
   expect(nfciRow).toHaveAttribute('aria-expanded', 'true')
 })
+
+test('v3.2-lite volatility strip renders VIX1D/VIX event premium, VVIX percentile, and SPX/NDX weekly implied move with non-SR caption', async () => {
+  renderVol({
+    ...volScreen,
+    vix1d: {
+      key: 'VIX1D',
+      label: 'VIX1D（1日隐含波动）',
+      source: 'cboe',
+      as_of: '2026-11-27',
+      value: 26.67,
+      change_1d: 3.1,
+      change_1w: 4.2,
+      change_1m: 5.8,
+      pct_1y: 91.4,
+      pct_5y: 88.2,
+      obs_count: 680,
+    },
+    vix1d_vix_ratio: {
+      key: 'VIX1D_VIX',
+      label: 'VIX1D ÷ VIX',
+      as_of: '2026-11-27',
+      ratio: 1.12,
+      spread: 2.86,
+      inverted: true,
+      pct_1y: 94.0,
+      pct_5y: 92.0,
+      obs_count: 680,
+    },
+    vvix: {
+      key: 'VVIX',
+      label: 'VVIX（VIX 波动率之波动率）',
+      source: 'cboe',
+      as_of: '2026-11-27',
+      value: 87.6,
+      change_1d: 1.4,
+      change_1w: 3.5,
+      change_1m: 6.1,
+      pct_1y: 64.2,
+      pct_5y: 51.8,
+      obs_count: 4200,
+    },
+    weekly_implied_move_pct: {
+      spx_1w_pct: 3.3,
+      ndx_1w_pct: 4.62,
+      basis: 'risk_neutral_implied_dispersion_not_sr_wall',
+    },
+  })
+
+  const header = await screen.findByRole('region', { name: '波动顶部' })
+  const strip = within(header).getByTestId('v32-vol-telemetry-strip')
+
+  const vix1dChip = within(strip).getByLabelText('VIX1D ÷ VIX 事件溢价')
+  expect(vix1dChip).toHaveAttribute('data-elevated', 'true')
+  expect(vix1dChip).toHaveTextContent('VIX1D ÷ VIX')
+  expect(vix1dChip).toHaveTextContent('事件溢价')
+  expect(vix1dChip).toHaveTextContent('1.12×')
+  expect(vix1dChip).toHaveTextContent('VIX1D 26.67')
+
+  const vvixChip = within(strip).getByLabelText('VVIX 波中波分位')
+  expect(vvixChip).toHaveTextContent('VVIX')
+  expect(vvixChip).toHaveTextContent('波中波分位')
+  expect(vvixChip).toHaveTextContent('87.6')
+  expect(vvixChip).toHaveTextContent('1Y P64 · 5Y P52')
+
+  const weeklyChip = within(strip).getByLabelText('SPX / NDX 周度 ±1σ 隐含离散度')
+  expect(weeklyChip).toHaveTextContent('SPX ±3.30% · NDX ±4.62%')
+  expect(weeklyChip).toHaveTextContent('波动标尺，非支撑阻力')
+})
+
+test('v3.2-lite volatility strip renders cleanly without crashing when optional fields are null or omitted', async () => {
+  renderVol({
+    ...volScreen,
+    vvix: null,
+    vix1d: null,
+    vix1d_vix_ratio: null,
+    weekly_implied_move_pct: null,
+  })
+
+  const header = await screen.findByRole('region', { name: '波动顶部' })
+  const strip = within(header).getByTestId('v32-vol-telemetry-strip')
+
+  const vix1dChip = within(strip).getByLabelText('VIX1D ÷ VIX 事件溢价')
+  expect(vix1dChip).toHaveAttribute('data-elevated', 'false')
+  expect(vix1dChip).toHaveTextContent('—')
+
+  const vvixChip = within(strip).getByLabelText('VVIX 波中波分位')
+  expect(vvixChip).toHaveTextContent('—')
+
+  const weeklyChip = within(strip).getByLabelText('SPX / NDX 周度 ±1σ 隐含离散度')
+  expect(weeklyChip).toHaveTextContent('波动标尺，非支撑阻力')
+  expect(weeklyChip).toHaveTextContent('—')
+})

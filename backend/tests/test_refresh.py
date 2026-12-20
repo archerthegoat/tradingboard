@@ -1014,6 +1014,8 @@ def test_refresh_script_default_and_flows_only_exit_codes(tmp_path, monkeypatch)
     def cboe_handler(request: httpx.Request) -> httpx.Response:
         if request.url.path.endswith("SKEW_History.csv"):
             return httpx.Response(200, request=request, text="DATE,SKEW\n11/05/2026,142.0\n")
+        if request.url.path.endswith("VVIX_History.csv"):
+            return httpx.Response(200, request=request, text="DATE,VVIX\n11/05/2026,102.0\n")
         return httpx.Response(
             200, request=request, text="DATE,OPEN,HIGH,LOW,CLOSE\n11/05/2026,18,19,17,18.2\n"
         )

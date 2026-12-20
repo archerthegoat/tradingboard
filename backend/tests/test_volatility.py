@@ -101,6 +101,12 @@ def test_refresh_cboe_filters_open_session_and_keeps_prior_on_error():
                     request=request,
                     text="DATE,SKEW\n11/05/2026,144.2\n11/06/2026,150.0\n",
                 )
+            if request.url.path.endswith("VVIX_History.csv"):
+                return httpx.Response(
+                    200,
+                    request=request,
+                    text="DATE,VVIX\n11/05/2026,102.5\n11/06/2026,108.0\n",
+                )
             return httpx.Response(
                 200,
                 request=request,

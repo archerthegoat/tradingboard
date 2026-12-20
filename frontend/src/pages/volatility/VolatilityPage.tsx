@@ -42,6 +42,7 @@ const REGIME_STYLE: Record<VolatilityScreen['iv_curve']['regime'], { label: stri
 }
 const TERM_NODES = ['VIX9D', 'VIX', 'VIX3M', 'VIX6M'] as const
 const pct0 = (v: number | null | undefined) => (isNum(v) ? `${v.toFixed(0)}%` : '—')
+const pctP = (v: number | null | undefined) => (isNum(v) ? `P${Math.round(v)}` : '—')
 
 const VRP_EXPLAINER: readonly string[] = [
   'VRP（波动率风险溢价）= VIX（30日隐含波动）− RV20（20日年化已实现波动），绿柱代表期权定价包含正恐慌溢价。',
@@ -244,6 +245,16 @@ export function VolatilityPage({ embedded = false }: { embedded?: boolean } = {}
       ? Math.round((byKey.VIX.value / 16) * 100) / 100
       : null
 
+  const vix1dRatio = isNum(data.vix1d_vix_ratio?.ratio) ? data.vix1d_vix_ratio.ratio : null
+  const vix1dSpot = isNum(data.vix1d?.value) ? data.vix1d.value : null
+  const isEventPremiumElevated = vix1dRatio != null && vix1dRatio >= 1.05
+  const vvixVal = isNum(data.vvix?.value) ? data.vvix.value : null
+  const vvixP1y = isNum(data.vvix?.pct_1y) ? data.vvix.pct_1y : null
+  const vvixP5y = isNum(data.vvix?.pct_5y) ? data.vvix.pct_5y : null
+  const spx1w = isNum(data.weekly_implied_move_pct?.spx_1w_pct) ? data.weekly_implied_move_pct.spx_1w_pct : null
+  const ndx1w = isNum(data.weekly_implied_move_pct?.ndx_1w_pct) ? data.weekly_implied_move_pct.ndx_1w_pct : null
+  const hasWeeklyMove = spx1w != null || ndx1w != null
+
   const vrpTone: ObsidianBadgeTone =
     latestVrp == null ? 'neutral' : latestVrp < 0 ? 'neg' : latestVrp >= 8 ? 'warn' : 'pos'
   const vrpHeadline =
@@ -319,6 +330,79 @@ export function VolatilityPage({ embedded = false }: { embedded?: boolean } = {}
           <div className="flex items-center gap-2">
             <span className="text-secondary">区间</span>
             <Segmented ariaLabel="波动图表区间" value={range} options={CHART_RANGE_OPTIONS} onChange={setRange} size="xs" />
+          </div>
+        </div>
+
+        <div
+          aria-label="近端事件波动与周度离散度"
+          data-testid="v32-vol-telemetry-strip"
+          className="grid grid-cols-1 gap-2 border-t border-border pt-2.5 sm:grid-cols-3 tabular-nums"
+        >
+          <div
+            aria-label="VIX1D ÷ VIX 事件溢价"
+            data-elevated={isEventPremiumElevated ? 'true' : 'false'}
+            title={`CBOE 1日隐含波动与30日VIX比值（≥1.05× 代表近期事件溢价抬升） · 利差 ${fmtFixed(data.vix1d_vix_ratio?.spread, 2, true)} · 1Y ${pctP(data.vix1d_vix_ratio?.pct_1y)} · 截至 ${data.vix1d_vix_ratio?.as_of ?? data.vix1d?.as_of ?? '—'}`}
+            className={cn(
+              'tb-plate-hairline flex flex-wrap items-center justify-between gap-x-2.5 gap-y-1 px-3 py-2 text-xs',
+              isEventPremiumElevated && 'border-amber-400/35 bg-amber-500/[0.08]',
+            )}
+          >
+            <div className="flex items-center gap-1.5">
+              <span className="font-mono font-medium text-secondary">VIX1D ÷ VIX</span>
+              <span className="text-muted">事件溢价</span>
+            </div>
+            <div className="flex items-baseline gap-2 font-mono">
+              <span
+                className={cn(
+                  'font-semibold',
+                  vix1dRatio == null ? 'text-muted' : isEventPremiumElevated ? 'text-warn' : 'text-primary',
+                )}
+              >
+                {vix1dRatio != null ? `${vix1dRatio.toFixed(2)}×` : '—'}
+              </span>
+              {vix1dSpot != null && <span className="text-secondary">VIX1D {vix1dSpot.toFixed(2)}</span>}
+            </div>
+          </div>
+
+          <div
+            aria-label="VVIX 波中波分位"
+            title={`CBOE VVIX（VIX 隐含波动率之波动率） · 1日 ${fmtFixed(data.vvix?.change_1d, 2, true)} · 截至 ${data.vvix?.as_of ?? '—'}`}
+            className="tb-plate-hairline flex flex-wrap items-center justify-between gap-x-2.5 gap-y-1 px-3 py-2 text-xs"
+          >
+            <div className="flex items-center gap-1.5">
+              <span className="font-mono font-medium text-secondary">VVIX</span>
+              <span className="text-muted">波中波分位</span>
+            </div>
+            <div className="flex items-baseline gap-2 font-mono">
+              <span className={cn('font-semibold', vvixVal == null ? 'text-muted' : 'text-primary')}>
+                {vvixVal != null ? vvixVal.toFixed(1) : '—'}
+              </span>
+              {(vvixP1y != null || vvixP5y != null) && (
+                <span className="text-secondary">
+                  1Y {pctP(vvixP1y)} · 5Y {pctP(vvixP5y)}
+                </span>
+              )}
+            </div>
+          </div>
+
+          <div
+            aria-label="SPX / NDX 周度 ±1σ 隐含离散度"
+            title="基于 VIX / VXN ÷ √52 估算的风险中性周度 ±1σ 隐含离散度（波动标尺，非支撑阻力）"
+            className="tb-plate-hairline flex flex-wrap items-center justify-between gap-x-2.5 gap-y-1 px-3 py-2 text-xs"
+          >
+            <div className="flex items-center gap-1.5">
+              <span className="font-medium text-secondary">周度 ±1σ</span>
+              <span className="text-muted">波动标尺，非支撑阻力</span>
+            </div>
+            <div className="font-mono font-semibold">
+              {hasWeeklyMove ? (
+                <span className="text-primary">
+                  SPX {spx1w != null ? `±${spx1w.toFixed(2)}%` : '—'} · NDX {ndx1w != null ? `±${ndx1w.toFixed(2)}%` : '—'}
+                </span>
+              ) : (
+                <span className="text-muted">—</span>
+              )}
+            </div>
           </div>
         </div>
 

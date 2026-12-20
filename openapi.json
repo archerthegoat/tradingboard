@@ -13382,7 +13382,7 @@
           "note": {
             "type": "string",
             "title": "Note",
-            "default": "当前无稳定免费公开 SPX Gamma 敞口（GEX）数据源，按数据诚实原则暂不估算填充，仅预留扩展槽。"
+            "default": "暂不基于公开 OI 静态方向假设估算 GEX，仅预留经成交方向标定的真 GEX 扩展槽"
           }
         },
         "type": "object",
@@ -34513,6 +34513,46 @@
             ],
             "title": "Implied Daily Move Pct"
           },
+          "vvix": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/IvPointModel"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "vix1d": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/IvPointModel"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "vix1d_vix_ratio": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/TermRatioModel"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "weekly_implied_move_pct": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/WeeklyImpliedMoveModel"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
           "core_anchors": {
             "items": {
               "$ref": "#/components/schemas/CoreAnchorModel"
@@ -35179,6 +35219,40 @@
           "dropped_from_top"
         ],
         "title": "WeeklyDeltaModel"
+      },
+      "WeeklyImpliedMoveModel": {
+        "properties": {
+          "spx_1w_pct": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Spx 1W Pct"
+          },
+          "ndx_1w_pct": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Ndx 1W Pct"
+          },
+          "basis": {
+            "type": "string",
+            "const": "risk_neutral_implied_dispersion_not_sr_wall",
+            "title": "Basis",
+            "default": "risk_neutral_implied_dispersion_not_sr_wall"
+          }
+        },
+        "type": "object",
+        "title": "WeeklyImpliedMoveModel"
       },
       "YieldCurveChartModel": {
         "properties": {

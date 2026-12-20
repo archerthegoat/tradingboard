@@ -223,6 +223,16 @@ def _volatility_from_screen(screen: VolatilityScreen) -> Snapshot:
             "caveats": list(fcl.caveats),
         },
         "etf_flow_proxy": screen.etf_flow_proxy.model_dump(),
+        "vvix": screen.vvix.model_dump() if screen.vvix is not None else None,
+        "vix1d": screen.vix1d.model_dump() if screen.vix1d is not None else None,
+        "vix1d_vix_ratio": (
+            screen.vix1d_vix_ratio.model_dump() if screen.vix1d_vix_ratio is not None else None
+        ),
+        "weekly_implied_move_pct": (
+            screen.weekly_implied_move_pct.model_dump()
+            if screen.weekly_implied_move_pct is not None
+            else None
+        ),
     }
     return screen.as_of, data, _volatility_warnings(screen)
 
@@ -765,6 +775,35 @@ def volatility_markdown(payload: dict[str, Any]) -> str:
         f"- 规则版本：{d['volatility_version']}",
         f"- 期限结构状态：{iv['regime']} — {iv['regime_note']}",
         f"- SPX GEX 扩展槽：{'可用' if gex['available'] else '暂未接入'}（{gex['note']}）",
+    ]
+    vix1d_ratio = d.get("vix1d_vix_ratio")
+    if isinstance(vix1d_ratio, dict) and vix1d_ratio.get("ratio") is not None:
+        lines.append(
+            f"- 1日事件溢价（VIX1D ÷ VIX）：{num(vix1d_ratio.get('ratio'), 3)}"
+            f"（1Y分位 {num(vix1d_ratio.get('pct_1y'), suffix='%')}，"
+            f"截至 {text(vix1d_ratio.get('as_of'))}）"
+        )
+    else:
+        pass
+    vvix_pt = d.get("vvix")
+    if isinstance(vvix_pt, dict) and vvix_pt.get("value") is not None:
+        lines.append(
+            f"- VVIX（波中波）：{num(vvix_pt.get('value'))}"
+            f"（1Y分位 {num(vvix_pt.get('pct_1y'), suffix='%')}，"
+            f"5Y分位 {num(vvix_pt.get('pct_5y'), suffix='%')}，截至 {text(vvix_pt.get('as_of'))}）"
+        )
+    else:
+        pass
+    weekly_move = d.get("weekly_implied_move_pct")
+    if isinstance(weekly_move, dict):
+        lines.append(
+            f"- 周度 ±1σ 隐含离散度（波动标尺，非支撑阻力）："
+            f"SPX ±{num(weekly_move.get('spx_1w_pct'), suffix='%')} / "
+            f"NDX ±{num(weekly_move.get('ndx_1w_pct'), suffix='%')}"
+        )
+    else:
+        pass
+    lines += [
         "",
         "## 期权 IV 曲线（CBOE 官方免费日线 CSV）",
         "",

@@ -1,4 +1,6 @@
-"""CBOE official free daily index CSVs (no API key): VIX9D, VIX, VIX3M, VIX6M, VXN, SKEW, RUT."""
+"""CBOE official free daily index CSVs (no API key):
+VIX9D, VIX, VIX3M, VIX6M, VXN, SKEW, VIX1D, VVIX, RUT.
+"""
 
 import csv
 import io
@@ -19,6 +21,8 @@ SERIES: dict[str, tuple[str, str, str]] = {
     "CBOE_VIX6M": ("VIX6M_History.csv", "CLOSE", "VIX6M（6个月隐含波动）"),
     "CBOE_VXN": ("VXN_History.csv", "CLOSE", "VXN（纳斯达克100波动）"),
     "CBOE_SKEW": ("SKEW_History.csv", "SKEW", "SKEW（尾部偏度指数）"),
+    "CBOE_VIX1D": ("VIX1D_History.csv", "CLOSE", "VIX1D（1日事件隐含波动）"),
+    "CBOE_VVIX": ("VVIX_History.csv", "VVIX", "VVIX（波动率的波动率）"),
 }
 
 # TradingBoard `daily_bars` symbol -> (CSV filename, column name, display label).
