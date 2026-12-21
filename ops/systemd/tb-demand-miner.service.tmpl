@@ -1,0 +1,46 @@
+# Template: render placeholders __USER__, __REPO__, __STATE_DIR__, and __PATH__ before installing
+# into /etc/systemd/system/tb-demand-miner.service (see docs/deployment.md §7).
+# Security contract:
+# - Run under a dedicated non-sudo system user (__USER__) with read-only access to __REPO__.
+# - Zero `agent-ok` authorization: opens at most 1 proposal issue/day labeled
+#   `agent-demand-proposal` + `lane:demand`. Owner must manually inspect and apply `agent-ok`.
+# - Provision CLI auth under __STATE_DIR__/home/.gemini (owned by __USER__, chmod 700).
+# - Keep least-privilege GitHub App credentials (TB_GITHUB_APP_*) and TB_DEMAND_MINER_CLI_CMD
+#   in __STATE_DIR__/demand-miner.env (chmod 600), never holding Owner PAT or TB_HUMAN_TOKEN.
+[Unit]
+Description=TradingBoard Mode B Read-Only Demand Miner (Lane: demand, zero agent-ok)
+After=network-online.target
+Wants=network-online.target
+
+[Service]
+Type=oneshot
+User=__USER__
+WorkingDirectory=__REPO__
+Environment=PATH=__PATH__
+Environment=HOME=__STATE_DIR__/home
+Environment=XDG_CONFIG_HOME=__STATE_DIR__/home/.config
+Environment=XDG_CACHE_HOME=__STATE_DIR__/home/.cache
+Environment=OPENBLAS_NUM_THREADS=1
+Environment=OMP_NUM_THREADS=1
+Environment=MKL_NUM_THREADS=1
+Environment=TB_DEMAND_MINER_STATE_DIR=__STATE_DIR__
+Environment=TB_TELEMETRY_EXPORT_PATH=__STATE_DIR__/telemetry.json
+EnvironmentFile=-__STATE_DIR__/demand-miner.env
+ExecStartPre=/usr/bin/env mkdir -p __STATE_DIR__/home/.config __STATE_DIR__/home/.cache __STATE_DIR__/home/.gemini
+ExecStart=/usr/bin/env python3 __REPO__/scripts/mine_demand_issues.py --repo __REPO__ --telemetry-file __STATE_DIR__/telemetry.json --post
+UMask=0077
+Nice=19
+IOSchedulingClass=idle
+CPUQuota=50%
+MemoryMax=512M
+TasksMax=128
+TimeoutStartSec=600
+NoNewPrivileges=true
+ProtectSystem=strict
+ProtectHome=read-only
+PrivateTmp=true
+RestrictAddressFamilies=AF_UNIX AF_INET AF_INET6
+ReadOnlyPaths=__REPO__
+ReadWritePaths=__STATE_DIR__
+StandardOutput=journal
+StandardError=journal

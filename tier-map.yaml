@@ -18,6 +18,8 @@ gate_infra:
   - scripts/mode_b_worker.py
   - scripts/mode_b_runner.sh
   - scripts/scan_agent_issues.py
+  - scripts/mine_demand_issues.py
+  - scripts/export_sanitized_telemetry.py
   - scripts/check_workflows_yaml.mjs
   - scripts/check_workflows_yaml.test.mjs
   - scripts/verify-smoke.sh
