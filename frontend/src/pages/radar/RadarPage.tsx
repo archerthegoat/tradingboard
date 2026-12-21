@@ -5,6 +5,7 @@ import { Link, useNavigate } from 'react-router'
 import { eventTimelineQuery, sectorsQuery, volatilityQuery } from '@/api/queries'
 import { useReportAiContext } from '@/components/AiWorkspaceContext'
 import { cn } from '@/lib/utils'
+import { DailyAiBriefStrip } from './DailyAiBriefStrip'
 import { DailyWarRoomVerdictCard } from './DailyWarRoomVerdictCard'
 import { PortfolioExposureAndPulse } from './PromotedStrategiesMonitor'
 import { RadarActiveEventsPanel } from './RadarActiveEventsPanel'
@@ -73,6 +74,9 @@ export function RadarPage() {
           activeEventsCount={activeCount}
           asOf={desk.asOf}
         />
+
+        {/* Layer 2.5: Auto-Cached Daily AI Brief Strip (silently hides when Sidecar offline/unconfigured) */}
+        <DailyAiBriefStrip asOf={desk.asOf} />
 
         {/* Layer 3: Bottom Compact 1-Line Quant/Event Rail */}
         <section

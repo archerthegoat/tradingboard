@@ -3089,6 +3089,56 @@ def _parse_as_of_422(as_of: str | None) -> str | None:
         raise HTTPException(status_code=422, detail=str(exc)) from exc
 
 
+def _load_series_points(
+    conn: sqlite3.Connection,
+    key: str,
+    *,
+    as_of: str | None,
+) -> list[tuple[str, float]]:
+    """Load finite point-in-time `series_points` trying raw, upper, and `CBOE_` alias."""
+    raw = key.strip()
+    if not raw:
+        return []
+    else:
+        pass
+    upper = raw.upper()
+    candidates: list[str] = [raw]
+    if upper not in candidates:
+        candidates.append(upper)
+    else:
+        pass
+    if not upper.startswith("CBOE_"):
+        cboe_cand = f"CBOE_{upper}"
+        if cboe_cand not in candidates:
+            candidates.append(cboe_cand)
+        else:
+            pass
+    else:
+        pass
+
+    for cand in candidates:
+        raw_pts = store.get_series(conn, cand)
+        pts: list[tuple[str, float]] = []
+        for d, v in raw_pts:
+            if as_of is not None and d > as_of:
+                continue
+            else:
+                pass
+            try:
+                fv = float(v)
+            except (TypeError, ValueError):
+                continue
+            if math.isfinite(fv):
+                pts.append((d, fv))
+            else:
+                pass
+        if pts:
+            return pts
+        else:
+            pass
+    return []
+
+
 def _resolve_1d_returns(
     conn: sqlite3.Connection,
     *,
@@ -3099,7 +3149,7 @@ def _resolve_1d_returns(
     window: int | None,
     missing_detail: str,
 ) -> tuple[list[float], list[str] | None, str | None, str]:
-    """Resolve 1-D returns from inline list, Dev strategy backtest, or symbol bars."""
+    """Resolve 1-D returns from inline list, Dev strategy backtest, symbol bars, or series."""
     dates: list[str] | None = None
     as_of_eff = validated_as_of
     ret_basis = "raw_input"
@@ -3120,14 +3170,33 @@ def _resolve_1d_returns(
         ret_basis = "strategy_dev_net"
     elif symbol is not None and symbol.strip():
         d_list, s_rets, basis = _load_symbol_returns(conn, symbol, as_of=validated_as_of)
-        if not s_rets:
-            raise HTTPException(status_code=404, detail=f"未找到 {symbol.upper()} 有效日线")
+        if s_rets:
+            dates = d_list
+            rets = s_rets
+            as_of_eff = d_list[-1]
+            ret_basis = basis
         else:
-            pass
-        dates = d_list
-        rets = s_rets
-        as_of_eff = d_list[-1]
-        ret_basis = basis
+            pts = _load_series_points(conn, symbol, as_of=validated_as_of)
+            diff_dates: list[str] = []
+            diff_vals: list[float] = []
+            for idx in range(1, len(pts)):
+                diff = pts[idx][1] - pts[idx - 1][1]
+                if math.isfinite(diff):
+                    diff_dates.append(pts[idx][0])
+                    diff_vals.append(diff)
+                else:
+                    pass
+            if not diff_vals:
+                raise HTTPException(
+                    status_code=404,
+                    detail=f"未找到 {symbol.strip().upper()} 有效日线或序列",
+                )
+            else:
+                pass
+            dates = diff_dates
+            rets = diff_vals
+            as_of_eff = pts[-1][0]
+            ret_basis = "series_level_diff"
     else:
         raise HTTPException(status_code=422, detail=missing_detail)
 
@@ -3728,41 +3797,68 @@ def compute_math_stationarity_endpoint(
     if body.series is not None:
         vals = list(body.series)
     elif body.series_key is not None and body.series_key.strip():
-        pts = [
-            (d, v)
-            for d, v in store.get_series(conn, body.series_key.strip())
-            if validated_as_of is None or d <= validated_as_of
-        ]
-        if not pts:
-            raise HTTPException(
-                status_code=404, detail=f"未找到序列 {body.series_key.strip()} 的观测值"
-            )
+        pts = _load_series_points(conn, body.series_key, as_of=validated_as_of)
+        if body.use_returns:
+            diffs = [
+                pts[i][1] - pts[i - 1][1]
+                for i in range(1, len(pts))
+                if math.isfinite(pts[i][1] - pts[i - 1][1])
+            ]
+            if not diffs:
+                raise HTTPException(
+                    status_code=404, detail=f"未找到序列 {body.series_key.strip()} 的足够观测值"
+                )
+            else:
+                pass
+            as_of_eff = pts[-1][0]
+            vals = diffs
         else:
-            pass
-        as_of_eff = pts[-1][0]
-        vals = [float(v) for _, v in pts]
+            if not pts:
+                raise HTTPException(
+                    status_code=404, detail=f"未找到序列 {body.series_key.strip()} 的观测值"
+                )
+            else:
+                pass
+            as_of_eff = pts[-1][0]
+            vals = [v for _, v in pts]
     elif body.symbol is not None and body.symbol.strip():
         sym = body.symbol.strip().upper()
         if body.use_returns:
             dates, rets, _ = _load_symbol_returns(conn, sym, as_of=validated_as_of)
-            if not rets:
-                raise HTTPException(status_code=404, detail=f"未找到 {sym} 有效日线")
+            if rets:
+                as_of_eff = dates[-1]
+                vals = rets
             else:
-                pass
-            as_of_eff = dates[-1]
-            vals = rets
+                pts = _load_series_points(conn, body.symbol, as_of=validated_as_of)
+                diffs = [
+                    pts[i][1] - pts[i - 1][1]
+                    for i in range(1, len(pts))
+                    if math.isfinite(pts[i][1] - pts[i - 1][1])
+                ]
+                if not diffs:
+                    raise HTTPException(status_code=404, detail=f"未找到 {sym} 有效日线或序列")
+                else:
+                    pass
+                as_of_eff = pts[-1][0]
+                vals = diffs
         else:
             bars = [
                 b
                 for b in store.get_bars(conn, sym)
-                if validated_as_of is None or b.date <= validated_as_of
+                if (validated_as_of is None or b.date <= validated_as_of)
+                and math.isfinite(float(b.close))
             ]
-            if not bars:
-                raise HTTPException(status_code=404, detail=f"未找到 {sym} 有效日线")
+            if bars:
+                as_of_eff = bars[-1].date
+                vals = [float(b.close) for b in bars]
             else:
-                pass
-            as_of_eff = bars[-1].date
-            vals = [float(b.close) for b in bars]
+                pts = _load_series_points(conn, body.symbol, as_of=validated_as_of)
+                if not pts:
+                    raise HTTPException(status_code=404, detail=f"未找到 {sym} 有效日线或序列")
+                else:
+                    pass
+                as_of_eff = pts[-1][0]
+                vals = [v for _, v in pts]
     else:
         raise HTTPException(status_code=422, detail="必须提供 series、symbol 或 series_key 之一")
 

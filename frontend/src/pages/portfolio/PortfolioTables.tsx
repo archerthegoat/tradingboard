@@ -65,7 +65,7 @@ function compareNullableNum(a: number | null, b: number | null, dir: SortDir): n
  * Dense Sortable Stock + ETF Table for `/portfolio` (`当前持仓` & `待买计划 Plan`):
  * - Calm green holdings are ALWAYS visible by default (never hidden behind a collapsed toggle).
  * - Default sort pins Red/Yellow alerts at top, followed by weight desc / symbol asc.
- * - Full row clickable to open `标的检视` (`useQuickFact().openQuickFact`).
+ * - Full row clickable to open `标的速览` (`useQuickFact().openQuickFact`).
  */
 export function PortfolioInstrumentTable({
   rows,
@@ -362,7 +362,7 @@ export function PortfolioTriggersTable({
             <button
               type="button"
               onClick={() => openQuickFact(row.symbol)}
-              aria-label={`打开 ${row.symbol} 标的检视`}
+              aria-label={`打开 ${row.symbol} 标的速览`}
               className="font-mono text-table font-semibold text-primary transition-colors hover:text-info"
             >
               {row.symbol}
@@ -418,7 +418,7 @@ export function PortfolioTriggersTable({
               className="inline-flex h-7 items-center gap-1 rounded-full border border-white/[0.08] bg-white/[0.025] px-2.5 text-xs font-medium text-secondary transition-colors hover:border-white/[0.16] hover:text-primary"
             >
               <Eye className="h-3.5 w-3.5 text-info" aria-hidden="true" />
-              <span>标的检视</span>
+              <span>标的速览</span>
             </button>
             <button
               type="button"

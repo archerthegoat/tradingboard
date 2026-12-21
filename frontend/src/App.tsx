@@ -1,6 +1,16 @@
 import { type QueryClient, useQuery, useQueryClient } from '@tanstack/react-query'
 import { Search, X } from 'lucide-react'
-import { lazy, Suspense, useCallback, useEffect, useRef, useState } from 'react'
+import {
+  type CSSProperties,
+  type KeyboardEvent as ReactKeyboardEvent,
+  lazy,
+  type PointerEvent as ReactPointerEvent,
+  Suspense,
+  useCallback,
+  useEffect,
+  useRef,
+  useState,
+} from 'react'
 import { Navigate, NavLink, Route, Routes, useLocation, useNavigate } from 'react-router'
 import {
   breadthQuery,
@@ -13,7 +23,12 @@ import {
   volatilityQuery,
 } from '@/api/queries'
 import { aiHealthQueryOptions } from '@/api/sidecar'
-import { AiWorkspaceProvider, useAiWorkspace } from '@/components/AiWorkspaceContext'
+import {
+  AiWorkspaceProvider,
+  parseChartFocusTransfer,
+  TB_CHART_FOCUS_MIME,
+  useAiWorkspace,
+} from '@/components/AiWorkspaceContext'
 import { FreshnessIndicator } from '@/components/FreshnessIndicator'
 import { PageSkeleton } from '@/components/Primitives'
 import { QuickFactProvider, useQuickFact } from '@/components/QuickFactContext'
@@ -191,6 +206,43 @@ const SIDECAR_DOT_STYLE: Record<SidecarDotState, { cls: string; title: string }>
 }
 
 const RIGHT_RAIL_ESC_PRIORITY = ESC_PRIORITY.INSPECTOR + 10
+const RIGHT_RAIL_WIDTH_STORAGE_KEY = 'tb:right-rail-width'
+const RIGHT_RAIL_DEFAULT_WIDTH = 480
+const RIGHT_RAIL_MIN_WIDTH = 360
+const RIGHT_RAIL_MAX_CAP = 820
+const RIGHT_RAIL_KEYBOARD_STEP = 24
+
+function getRightRailMaxWidth(): number {
+  if (typeof window === 'undefined') return RIGHT_RAIL_MAX_CAP
+  return Math.max(RIGHT_RAIL_MIN_WIDTH, Math.min(RIGHT_RAIL_MAX_CAP, Math.floor(window.innerWidth * 0.55)))
+}
+
+function clampRightRailWidth(width: number, maxWidth: number): number {
+  return Math.max(RIGHT_RAIL_MIN_WIDTH, Math.min(maxWidth, Math.round(width)))
+}
+
+function readStoredRightRailWidth(maxWidth: number): number {
+  try {
+    const raw = globalThis.localStorage?.getItem(RIGHT_RAIL_WIDTH_STORAGE_KEY)
+    if (raw != null) {
+      const parsed = Number.parseInt(raw, 10)
+      if (Number.isFinite(parsed) && parsed > 0) {
+        return clampRightRailWidth(parsed, maxWidth)
+      }
+    }
+  } catch {
+    // Ignore storage read errors in restricted environments.
+  }
+  return clampRightRailWidth(RIGHT_RAIL_DEFAULT_WIDTH, maxWidth)
+}
+
+function persistRightRailWidth(width: number): void {
+  try {
+    globalThis.localStorage?.setItem(RIGHT_RAIL_WIDTH_STORAGE_KEY, String(width))
+  } catch {
+    // Ignore storage write errors in restricted environments.
+  }
+}
 
 function AppShell({ enableIdleBootstrap }: { enableIdleBootstrap: boolean }) {
   useGenerationSync()
@@ -205,12 +257,37 @@ function AppShell({ enableIdleBootstrap }: { enableIdleBootstrap: boolean }) {
     openCopilot,
     pendingPrompt,
     clearContextOverrides,
+    draggingChart,
+    attachChart,
+    setDraggingChart,
   } = useAiWorkspace()
   const { symbol: quickFactSymbol, selectionSeq, openQuickFact, closeQuickFact } = useQuickFact()
   const [railTab, setRailTab] = useState<'copilot' | 'inspector'>('copilot')
   const [copilotMounted, setCopilotMounted] = useState(false)
   const [paletteOpen, setPaletteOpen] = useState(false)
   const [shortcutsOpen, setShortcutsOpen] = useState(false)
+  const [maxRailWidth, setMaxRailWidth] = useState<number>(() => getRightRailMaxWidth())
+  const [rightRailWidth, setRightRailWidth] = useState<number>(() =>
+    readStoredRightRailWidth(getRightRailMaxWidth()),
+  )
+  const [resizingRail, setResizingRail] = useState(false)
+  const [edgeDragOver, setEdgeDragOver] = useState(false)
+  const railDragRef = useRef<{
+    pointerId: number
+    startX: number
+    startWidth: number
+    currentWidth: number
+  } | null>(null)
+
+  useEffect(() => {
+    const handleWindowResize = () => {
+      const nextMax = getRightRailMaxWidth()
+      setMaxRailWidth(nextMax)
+      setRightRailWidth((prev) => clampRightRailWidth(prev, nextMax))
+    }
+    window.addEventListener('resize', handleWindowResize)
+    return () => window.removeEventListener('resize', handleWindowResize)
+  }, [])
 
   const railOpen = aiOpen || quickFactSymbol != null
   const prevAiOpenRef = useRef(aiOpen)
@@ -255,7 +332,7 @@ function AppShell({ enableIdleBootstrap }: { enableIdleBootstrap: boolean }) {
   }, [clearContextOverrides, location.pathname])
 
   const effectiveTab: 'copilot' | 'inspector' =
-    railTab === 'inspector' ? 'inspector' : aiOpen ? 'copilot' : 'inspector'
+    quickFactSymbol != null && (railTab === 'inspector' || !aiOpen) ? 'inspector' : 'copilot'
 
   const copilotVisible = railOpen && effectiveTab === 'copilot'
   if (copilotVisible && !copilotMounted) {
@@ -267,6 +344,77 @@ function AppShell({ enableIdleBootstrap }: { enableIdleBootstrap: boolean }) {
     closeQuickFact()
     clearContextOverrides(['focusSymbol'])
   }, [clearContextOverrides, closeQuickFact, setAiOpen])
+
+  const dismissQuickFactTab = useCallback(() => {
+    setAiOpen(true)
+    setRailTab('copilot')
+    closeQuickFact()
+    clearContextOverrides(['focusSymbol'])
+  }, [clearContextOverrides, closeQuickFact, setAiOpen])
+
+  const handleResetRailWidth = useCallback(() => {
+    const next = clampRightRailWidth(RIGHT_RAIL_DEFAULT_WIDTH, maxRailWidth)
+    setRightRailWidth(next)
+    persistRightRailWidth(next)
+  }, [maxRailWidth])
+
+  const handleResizeKeyDown = useCallback(
+    (e: ReactKeyboardEvent<HTMLDivElement>) => {
+      if (e.key === 'ArrowLeft' || e.key === 'ArrowRight') {
+        e.preventDefault()
+        const delta = e.key === 'ArrowLeft' ? RIGHT_RAIL_KEYBOARD_STEP : -RIGHT_RAIL_KEYBOARD_STEP
+        const next = clampRightRailWidth(rightRailWidth + delta, maxRailWidth)
+        setRightRailWidth(next)
+        persistRightRailWidth(next)
+      }
+    },
+    [maxRailWidth, rightRailWidth],
+  )
+
+  const handleResizePointerDown = useCallback(
+    (e: ReactPointerEvent<HTMLDivElement>) => {
+      if (e.button !== 0 && e.pointerType !== 'touch' && e.pointerType !== 'pen') return
+      e.preventDefault()
+      railDragRef.current = {
+        pointerId: e.pointerId,
+        startX: e.clientX,
+        startWidth: rightRailWidth,
+        currentWidth: rightRailWidth,
+      }
+      setResizingRail(true)
+      try {
+        e.currentTarget.setPointerCapture?.(e.pointerId)
+      } catch {
+        // Synthetic pointer events in tests may not have an active browser pointer.
+      }
+    },
+    [rightRailWidth],
+  )
+
+  const handleResizePointerMove = useCallback(
+    (e: ReactPointerEvent<HTMLDivElement>) => {
+      const drag = railDragRef.current
+      if (!drag || drag.pointerId !== e.pointerId) return
+      const delta = drag.startX - e.clientX
+      const next = clampRightRailWidth(drag.startWidth + delta, maxRailWidth)
+      drag.currentWidth = next
+      setRightRailWidth(next)
+    },
+    [maxRailWidth],
+  )
+
+  const handleResizePointerUp = useCallback((e: ReactPointerEvent<HTMLDivElement>) => {
+    const drag = railDragRef.current
+    if (!drag || drag.pointerId !== e.pointerId) return
+    railDragRef.current = null
+    setResizingRail(false)
+    try {
+      e.currentTarget.releasePointerCapture?.(e.pointerId)
+    } catch {
+      // Ignore capture release errors on synthetic events.
+    }
+    persistRightRailWidth(drag.currentWidth)
+  }, [])
 
   useEscHandler(RIGHT_RAIL_ESC_PRIORITY, railOpen, closeRightRail)
 
@@ -347,9 +495,14 @@ function AppShell({ enableIdleBootstrap }: { enableIdleBootstrap: boolean }) {
   })
 
   const dotMeta = SIDECAR_DOT_STYLE[sidecarDotState]
+  const showEdgeDragOver = edgeDragOver && draggingChart !== null
 
   return (
-    <div className="tb-warroom-bg flex h-screen flex-col text-primary">
+    <div
+      data-testid="app-shell-root"
+      style={{ '--tb-right-rail-w': `${rightRailWidth}px` } as CSSProperties}
+      className="tb-warroom-bg flex h-screen flex-col text-primary"
+    >
       <header className="tb-quartz-bar relative z-30 flex h-13 shrink-0 items-center justify-between gap-2 px-3 lg:gap-4 lg:px-5">
         <div className="flex shrink-0 items-center gap-2.5 lg:gap-5">
           <div className="flex shrink-0 items-center gap-2">
@@ -493,6 +646,45 @@ function AppShell({ enableIdleBootstrap }: { enableIdleBootstrap: boolean }) {
             <Route path="*" element={<Navigate to="/radar" replace />} />
           </Routes>
         </div>
+        {!railOpen && draggingChart !== null && (
+          <div
+            data-testid="copilot-edge-dropzone"
+            data-drag-over={showEdgeDragOver ? 'true' : 'false'}
+            aria-label="拖放至 Copilot"
+            onDragOver={(e) => {
+              e.preventDefault()
+              if (e.dataTransfer) e.dataTransfer.dropEffect = 'copy'
+              if (!edgeDragOver) setEdgeDragOver(true)
+            }}
+            onDragLeave={(e) => {
+              if (!e.currentTarget.contains(e.relatedTarget as Node | null)) {
+                setEdgeDragOver(false)
+              }
+            }}
+            onDrop={(e) => {
+              e.preventDefault()
+              setEdgeDragOver(false)
+              const raw = e.dataTransfer?.getData(TB_CHART_FOCUS_MIME) ?? ''
+              const parsed = parseChartFocusTransfer(raw) ?? draggingChart
+              if (parsed) {
+                attachChart(parsed)
+              }
+              setDraggingChart(null)
+              setAiOpen(true)
+              setRailTab('copilot')
+            }}
+            className={cn(
+              'fixed top-[52px] right-0 bottom-0 z-40 flex w-16 flex-col items-center justify-center gap-2 border-l transition-colors',
+              showEdgeDragOver
+                ? 'border-info/70 bg-info/18 text-primary'
+                : 'border-info/35 bg-[#0D1422]/90 text-info',
+            )}
+          >
+            <span className="[writing-mode:vertical-rl] text-xs font-medium tracking-wider">
+              拖放至 Copilot
+            </span>
+          </div>
+        )}
         {railOpen && (
           <div
             data-testid="right-rail-mobile-backdrop"
@@ -508,51 +700,113 @@ function AppShell({ enableIdleBootstrap }: { enableIdleBootstrap: boolean }) {
             hidden={!railOpen}
             aria-hidden={!railOpen}
             className={cn(
-              'tb-quartz-rail max-lg:bg-[#0D1422]/94 fixed top-[52px] right-0 bottom-0 z-40 flex w-full max-w-[95vw] flex-col lg:static lg:top-auto lg:bottom-auto lg:z-auto lg:w-[440px] lg:max-w-none lg:shrink-0 xl:w-[500px]',
+              'tb-quartz-rail max-lg:bg-[#0D1422]/94 fixed top-[52px] right-0 bottom-0 z-40 flex w-full max-w-[95vw] flex-col lg:relative lg:top-auto lg:right-auto lg:bottom-auto lg:z-auto lg:w-[var(--tb-right-rail-w,480px)] lg:max-w-none lg:shrink-0',
               !railOpen && 'hidden',
             )}
           >
+            <div
+              role="separator"
+              aria-orientation="vertical"
+              aria-label="拖拽调节右侧栏宽度"
+              aria-valuemin={RIGHT_RAIL_MIN_WIDTH}
+              aria-valuemax={maxRailWidth}
+              aria-valuenow={rightRailWidth}
+              data-testid="right-rail-resize-handle"
+              tabIndex={0}
+              title="拖拽调节右侧栏宽度 · 方向键 ±24px · 双击重置 480px"
+              onDoubleClick={handleResetRailWidth}
+              onKeyDown={handleResizeKeyDown}
+              onPointerDown={handleResizePointerDown}
+              onPointerMove={handleResizePointerMove}
+              onPointerUp={handleResizePointerUp}
+              onPointerCancel={handleResizePointerUp}
+              className="group absolute inset-y-0 -left-1 z-20 hidden w-2 cursor-col-resize select-none touch-none outline-none focus-visible:ring-1 focus-visible:ring-info/60 lg:block"
+            >
+              <span
+                aria-hidden="true"
+                className={cn(
+                  'pointer-events-none absolute inset-y-0 left-1/2 w-[2px] -translate-x-1/2 transition-colors',
+                  resizingRail
+                    ? 'bg-info/60'
+                    : 'bg-transparent group-hover:bg-info/60 group-focus-visible:bg-info/60',
+                )}
+              />
+            </div>
             <div className="flex h-12 shrink-0 items-center justify-between gap-2 border-b border-white/[0.07] px-4">
-              <div
-                role="tablist"
-                aria-label="右侧面板切换"
-                className="inline-flex items-center gap-0.5 rounded-full border border-white/[0.07] bg-white/[0.025] p-0.5"
-              >
-                <button
-                  type="button"
-                  role="tab"
-                  aria-selected={effectiveTab === 'copilot'}
-                  onClick={() => {
-                    setAiOpen(true)
-                    setRailTab('copilot')
-                  }}
-                  className={cn(
-                    'inline-flex h-7 items-center rounded-full px-3 text-xs font-medium transition-all',
-                    effectiveTab === 'copilot'
-                      ? 'bg-white/[0.10] text-primary shadow-[inset_0_1px_0_rgba(255,255,255,0.16)]'
-                      : 'text-secondary hover:text-primary',
-                  )}
+              {quickFactSymbol ? (
+                <div
+                  role="tablist"
+                  aria-label="右侧面板切换"
+                  className="inline-flex items-center gap-0.5 rounded-full border border-white/[0.07] bg-white/[0.025] p-0.5"
                 >
-                  Copilot
-                </button>
-                <button
-                  type="button"
-                  role="tab"
-                  aria-selected={effectiveTab === 'inspector'}
-                  onClick={() => setRailTab('inspector')}
-                  className={cn(
-                    'inline-flex h-7 items-center gap-1.5 rounded-full px-3 text-xs font-medium transition-all',
-                    effectiveTab === 'inspector'
-                      ? 'bg-white/[0.10] text-primary shadow-[inset_0_1px_0_rgba(255,255,255,0.16)]'
-                      : 'text-secondary hover:text-primary',
-                  )}
+                  <button
+                    type="button"
+                    role="tab"
+                    aria-selected={effectiveTab === 'copilot'}
+                    onClick={() => {
+                      setAiOpen(true)
+                      setRailTab('copilot')
+                    }}
+                    className={cn(
+                      'inline-flex h-7 items-center rounded-full px-3 text-xs font-medium transition-all',
+                      effectiveTab === 'copilot'
+                        ? 'bg-white/[0.10] text-primary shadow-[inset_0_1px_0_rgba(255,255,255,0.16)]'
+                        : 'text-secondary hover:text-primary',
+                    )}
+                  >
+                    Copilot
+                  </button>
+                  <div
+                    className={cn(
+                      'inline-flex h-7 items-center rounded-full transition-all',
+                      effectiveTab === 'inspector'
+                        ? 'bg-white/[0.10] text-primary shadow-[inset_0_1px_0_rgba(255,255,255,0.16)]'
+                        : 'text-secondary hover:text-primary',
+                    )}
+                  >
+                    <button
+                      type="button"
+                      role="tab"
+                      aria-selected={effectiveTab === 'inspector'}
+                      aria-label={`${quickFactSymbol} 速览`}
+                      onClick={() => setRailTab('inspector')}
+                      className="inline-flex h-7 items-center gap-1 rounded-l-full pr-1.5 pl-3 text-xs font-medium"
+                    >
+                      <span className="font-mono text-info">{quickFactSymbol}</span>
+                      {' '}
+                      <span>速览</span>
+                    </button>
+                    <button
+                      type="button"
+                      onClick={dismissQuickFactTab}
+                      aria-label={`关闭 ${quickFactSymbol} 速览`}
+                      title={`关闭 ${quickFactSymbol} 速览`}
+                      className="mr-1 inline-flex h-5 w-5 items-center justify-center rounded-full text-secondary transition-colors hover:bg-white/[0.12] hover:text-primary"
+                    >
+                      <X className="h-3 w-3" aria-hidden="true" />
+                    </button>
+                  </div>
+                </div>
+              ) : (
+                <div
+                  role="tablist"
+                  aria-label="右侧面板切换"
+                  className="inline-flex items-center rounded-full border border-white/[0.07] bg-white/[0.025] p-0.5"
                 >
-                  <span>标的检视</span>
-                  {quickFactSymbol && (
-                    <span className="font-mono text-xs text-info">{quickFactSymbol}</span>
-                  )}
-                </button>
-              </div>
+                  <button
+                    type="button"
+                    role="tab"
+                    aria-selected
+                    onClick={() => {
+                      setAiOpen(true)
+                      setRailTab('copilot')
+                    }}
+                    className="inline-flex h-7 items-center rounded-full bg-white/[0.10] px-3 text-xs font-medium text-primary shadow-[inset_0_1px_0_rgba(255,255,255,0.16)]"
+                  >
+                    Copilot
+                  </button>
+                </div>
+              )}
               <button
                 type="button"
                 onClick={closeRightRail}
@@ -585,32 +839,19 @@ function AppShell({ enableIdleBootstrap }: { enableIdleBootstrap: boolean }) {
                   </Suspense>
                 </div>
               )}
-              {railOpen && effectiveTab === 'inspector' && (
-                quickFactSymbol ? (
-                  <Suspense fallback={<RailPanelSkeleton label={`正在加载 ${quickFactSymbol} 标的检视…`} />}>
-                    <QuickFactDrawer
-                      symbol={quickFactSymbol}
-                      docked
-                      onSelectSymbol={openQuickFact}
-                      onAskCopilot={(sym, prompt) => {
-                        openCopilot({ focusSymbol: sym, prompt })
-                        setRailTab('copilot')
-                      }}
-                      onClose={closeRightRail}
-                    />
-                  </Suspense>
-                ) : (
-                  <div className="flex flex-1 flex-col items-center justify-center gap-2 px-6 text-center text-xs text-secondary">
-                    <p className="text-table font-medium text-primary">未选中标的</p>
-                    <p className="leading-relaxed text-muted">
-                      点击左侧任意标的或按{' '}
-                      <kbd className="rounded border border-border bg-canvas px-1.5 py-0.5 font-mono text-xs text-primary">
-                        ⌘K
-                      </kbd>{' '}
-                      搜索代码，即可在此检视 5Y 估值、财报排雷与买方研报。
-                    </p>
-                  </div>
-                )
+              {railOpen && effectiveTab === 'inspector' && quickFactSymbol && (
+                <Suspense fallback={<RailPanelSkeleton label={`正在加载 ${quickFactSymbol} 标的速览…`} />}>
+                  <QuickFactDrawer
+                    symbol={quickFactSymbol}
+                    docked
+                    onSelectSymbol={openQuickFact}
+                    onAskCopilot={(sym, prompt) => {
+                      openCopilot({ focusSymbol: sym, prompt })
+                      setRailTab('copilot')
+                    }}
+                    onClose={closeRightRail}
+                  />
+                </Suspense>
               )}
             </div>
           </div>

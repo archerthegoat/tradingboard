@@ -58,8 +58,8 @@ describe('v9.0 CopilotMarkdown (GFM tables, citations, ticker chips, XSS safety)
     expect(pill).toHaveTextContent('[tb_data_hash:abcdef123456]')
 
     // Clickable ticker chips ($NVDA and #ticker:MSFT)
-    await user.click(screen.getByRole('button', { name: '检视标的 NVDA' }))
-    await user.click(screen.getByRole('button', { name: '检视标的 MSFT' }))
+    await user.click(screen.getByRole('button', { name: '标的速览 NVDA' }))
+    await user.click(screen.getByRole('button', { name: '标的速览 MSFT' }))
     expect(selected).toEqual(['NVDA', 'MSFT'])
 
     // Blockquote, ordered list, fenced code
@@ -90,15 +90,15 @@ describe('v9.0 CopilotMarkdown (GFM tables, citations, ticker chips, XSS safety)
       <CopilotMarkdown content={md} onSelectSymbol={(sym) => selected.push(sym)} />,
     )
 
-    const nvdaButtons = screen.getAllByRole('button', { name: '检视标的 NVDA' })
+    const nvdaButtons = screen.getAllByRole('button', { name: '标的速览 NVDA' })
     expect(nvdaButtons.length).toBeGreaterThanOrEqual(2)
     await user.click(nvdaButtons[0]!)
-    await user.click(screen.getByRole('button', { name: '检视标的 AMD' }))
-    await user.click(screen.getByRole('button', { name: '检视标的 AVGO' }))
+    await user.click(screen.getByRole('button', { name: '标的速览 AMD' }))
+    await user.click(screen.getByRole('button', { name: '标的速览 AVGO' }))
     expect(selected).toEqual(['NVDA', 'AMD', 'AVGO'])
 
     // Inline code `$SPY` must NOT be turned into a button
-    expect(screen.queryByRole('button', { name: '检视标的 SPY' })).toBeNull()
+    expect(screen.queryByRole('button', { name: '标的速览 SPY' })).toBeNull()
     expect(container.querySelector('code')).toHaveTextContent('$SPY')
 
     // GFM table cells carry break-words for readable 440px rail rendering

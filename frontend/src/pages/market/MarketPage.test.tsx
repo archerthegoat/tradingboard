@@ -1408,11 +1408,11 @@ test('v8.0 Obsidian Hero Trio: Collateral 3-State + vol_term 2-day hysteresis + 
   expect(within(heroPlate).getByRole('article', { name: '波动 & 尾部雷达卡' })).toHaveAttribute('data-highlighted', 'true')
   expect(within(compass).getByTestId('octant-axis-readout')).toHaveTextContent('VIX 处于 31.2 高压区')
 
-  // TelemetryPlate `? 怎么看` + `✦ AI 解读此图`
+  // TelemetryPlate `? 怎么看` + draggable AI grip chip
   await user.click(within(heroPlate).getByRole('button', { name: /怎么看/ }))
   expect(await screen.findByRole('dialog', { name: '八维宏观压力罗盘 · 怎么看' })).toBeInTheDocument()
   await user.keyboard('{Escape}')
-  await user.click(within(heroPlate).getByRole('button', { name: /AI 解读此图/ }))
+  await user.click(within(heroPlate).getByRole('button', { name: /拖拽或点击挂载至 Copilot/ }))
   expect(latestChartFocusId).toBe('market-octant-compass')
 
   // Hero 2: MacroNarrativeTimeline defaults to 1Y; switching to 5Y exposes 2025-04-07 milestone & morphs Hero 1 Compass live!

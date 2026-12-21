@@ -204,15 +204,17 @@ describe('v8 Active DeepSeek Command Copilot Drawer (AiSynthesisDrawer + AiActio
       },
     })
 
-    // DSH v9.0 badge & live context pills render (no morning-brief card!)
+    // DSH v9.0 badge, header context ribbon, & Context Tray above textarea (no morning-brief card!)
     expect(await screen.findByText('DSH v9.0 命令引擎')).toBeInTheDocument()
     expect(screen.queryByRole('button', { name: '刷新今日晨报' })).toBeNull()
     const ctxRibbon = screen.getByLabelText('当前上下文')
-    expect(ctxRibbon).toHaveTextContent('NVDA')
     expect(ctxRibbon).toHaveTextContent('纳指错杀策略')
     expect(ctxRibbon).toHaveTextContent('VIX 急升')
     expect(ctxRibbon).toHaveTextContent('组合 2 策略 · equal_weight')
-    expect(ctxRibbon).toHaveTextContent('聚焦图：策略 #7 净值曲线')
+
+    const contextTray = screen.getByTestId('copilot-context-tray')
+    expect(contextTray).toHaveTextContent('NVDA')
+    expect(contextTray).toHaveTextContent('图表：策略 #7 净值曲线')
 
     // All 7 DSH v9.0 slash commands render in helper bar (/math & /inbox replace /research)
     const slashBar = screen.getByLabelText('斜杠快捷指令')
@@ -231,11 +233,13 @@ describe('v8 Active DeepSeek Command Copilot Drawer (AiSynthesisDrawer + AiActio
     await userEvent.type(textarea, '分析 NVDA 估值与风险')
     await userEvent.click(screen.getByRole('button', { name: '发送' }))
 
-    // Tool trace deduplicated in-place (`✓ 读取 NVDA 估值事实 · 38ms`), rich_card, reasoning & markdown render
-    const traceBtn = await screen.findByRole('button', { name: /✓ 读取 NVDA 估值事实 · 38ms/ })
-    expect(traceBtn).toBeInTheDocument()
+    // Completed Ring 0 tool traces collapse into a single summary pill (`已读取 1 项数据 · 38ms`), expandable for details
+    const traceBtn = await screen.findByTestId('copilot-tool-trace-summary')
+    expect(traceBtn).toHaveTextContent('已读取 1 项数据 · 38ms')
+    expect(screen.queryByText('tb_get_quick_fact')).toBeNull()
     await userEvent.click(traceBtn)
     expect(screen.getByText('tb_get_quick_fact')).toBeInTheDocument()
+    expect(screen.getByText('读取 NVDA 估值事实')).toBeInTheDocument()
 
     const richCard = screen.getByTestId('copilot-rich-card')
     expect(richCard).toHaveTextContent('NVDA 确定性事实速览')
@@ -245,7 +249,7 @@ describe('v8 Active DeepSeek Command Copilot Drawer (AiSynthesisDrawer + AiActio
     expect(screen.getByText('深度推理过程')).toBeInTheDocument()
     expect(screen.getByText('NVDA 研判结论')).toBeInTheDocument()
 
-    // Verify Turn 1 payload carried full live AiWorkspaceContext!
+    // Verify Turn 1 payload carried full live AiWorkspaceContext including attachedCharts!
     expect(chatBodies).toHaveLength(1)
     expect(chatBodies[0]).toMatchObject({
       message: '分析 NVDA 估值与风险',
@@ -259,6 +263,8 @@ describe('v8 Active DeepSeek Command Copilot Drawer (AiSynthesisDrawer + AiActio
         focusStrategy: { id: 7, key: 'evt17_qqq', version: 2, name: '纳指错杀策略' },
         focusEvent: { id: 17, key: 'ndx_vix_surge', version: 1, name: 'VIX 急升' },
         combinerState: { ids: [7, 8], weighting: 'equal_weight', rebalance: 'monthly' },
+        chartFocus: { chartId: 'tearsheet-7', title: '策略 #7 净值曲线' },
+        attachedCharts: [{ chartId: 'tearsheet-7', title: '策略 #7 净值曲线' }],
       },
     })
 
@@ -570,12 +576,13 @@ describe('v8 Active DeepSeek Command Copilot Drawer (AiSynthesisDrawer + AiActio
 
     const textarea = await screen.findByLabelText('向 DeepSeek Copilot 发送指令或提问')
     const ctxRibbon = screen.getByLabelText('当前上下文')
-    expect(ctxRibbon).toHaveTextContent('聚焦图：HY OAS 信用利差')
     expect(ctxRibbon).toHaveTextContent('5Y')
+    const contextTray = screen.getByTestId('copilot-context-tray')
+    expect(contextTray).toHaveTextContent('图表：HY OAS 信用利差')
 
-    // Clearing chartFocus badge removes it cleanly
-    await userEvent.click(within(ctxRibbon).getByRole('button', { name: '清除聚焦图表' }))
-    expect(ctxRibbon).not.toHaveTextContent('聚焦图：HY OAS 信用利差')
+    // Removing attached chart pill removes it cleanly from Context Tray
+    await userEvent.click(within(contextTray).getByRole('button', { name: '移除挂载图表：HY OAS 信用利差' }))
+    expect(screen.queryByTestId('copilot-attached-chart-credit-spreads')).toBeNull()
 
     // Clicking /combine uses combinerState template & typing /mc filters slash bar
     const slashBar = screen.getByLabelText('斜杠快捷指令')

@@ -287,11 +287,11 @@ test('v8.0 breadth renders true 3-state emerald thrust banner, decoupled 3-track
   expect(banner).toHaveTextContent('广度推力（Breadth Thrust）')
   expect(banner).toHaveTextContent('广度推力 · 偏强')
 
-  // TelemetryPlate wrapper exposes ? 怎么看 + ✦ AI 解读此图
+  // TelemetryPlate wrapper exposes ? 怎么看 + draggable AI grip chip
   const chartSection = screen.getByRole('region', { name: '内部广度走势' })
   await userEvent.click(within(chartSection).getByRole('button', { name: /怎么看/ }))
   expect(await screen.findByText(/上轨「SPX × RSP ÷ SPY」/)).toBeInTheDocument()
-  expect(within(chartSection).getByRole('button', { name: /AI 解读此图/ })).toBeInTheDocument()
+  expect(within(chartSection).getByRole('button', { name: /拖拽或点击挂载至 Copilot/ })).toHaveAttribute('draggable', 'true')
 
   // Decoupled 3-track synchronized charts render cleanly
   const tracks = screen.getByTestId('breadth-synced-tracks')

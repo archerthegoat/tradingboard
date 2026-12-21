@@ -443,9 +443,9 @@ test('v8 Global Ticker Inspector renders 3 Obsidian tabs (Tab 1 triggers + 4 pre
   // Reports live focusSymbol to AiWorkspaceContext!
   await waitFor(() => expect(wsRef.current?.context.focusSymbol).toBe('NVDA'))
 
-  // Tab 1 (速览与提醒): Hero price, technicals, checkup chips, 5Y band, triggers, 4 preset pills, GrokBot briefs
-  const tablist = within(drawer).getByRole('tablist', { name: '标的检视器标签' })
-  expect(within(tablist).getAllByRole('tab')).toHaveLength(3)
+  // Tab 1 (速览): 2 lean tabs (速览 | 估值与研报), pinned PendingReviewSection, Hero price, technicals, checkup chips, 5Y band, triggers, 4 preset pills, GrokBot briefs
+  const tablist = within(drawer).getByRole('tablist', { name: '标的速览标签' })
+  expect(within(tablist).getAllByRole('tab')).toHaveLength(2)
   expect(within(drawer).getByText('142.50').className).toContain('text-hero')
   expect(drawer).toHaveTextContent('+2.35%')
   expect(drawer).toHaveTextContent('+11.4%')
@@ -456,6 +456,30 @@ test('v8 Global Ticker Inspector renders 3 Obsidian tabs (Tab 1 triggers + 4 pre
     'href',
     '/market?tab=breadth_sectors&symbol=XLK',
   )
+
+  // PendingReviewSection is pinned at the top of Tab 1 (速览) when present!
+  const reviewCard = within(drawer).getByTestId('pending-dossier-review-card')
+  expect(reviewCard).toHaveTextContent('待人工二次复审 · v3')
+  expect(reviewCard).toHaveTextContent('Blackwell 机柜出货指引上调')
+  expect(reviewCard).toHaveTextContent('$165.00')
+  expect(reviewCard).toHaveTextContent('$185.00')
+  expect(reviewCard).toHaveTextContent('+12.1%')
+  expect(reviewCard).toHaveTextContent('超大规模云厂商 2027 Capex 增速存在边际放缓风险')
+
+  // Clicking 3 Copilot-wired review buttons uses valid v9.0 prompts (ZERO dead /research!)
+  await user.click(within(reviewCard).getByRole('button', { name: '✅ 采纳为新基准' }))
+  expect(wsRef.current?.pendingPrompt).toContain('propose_decide_pending_dossier')
+  expect(wsRef.current?.pendingPrompt).toContain('NVDA v3')
+  expect(wsRef.current?.pendingPrompt).toContain('approve')
+
+  await user.click(within(reviewCard).getByRole('button', { name: '↩️ 附意见打回重算' }))
+  expect(wsRef.current?.pendingPrompt).toContain('propose_decide_pending_dossier')
+  expect(wsRef.current?.pendingPrompt).toContain('tb_calc_valuation_scenarios')
+  expect(wsRef.current?.pendingPrompt).not.toContain('/research')
+
+  await user.click(within(reviewCard).getByRole('button', { name: '⏸ 忽略噪音' }))
+  expect(wsRef.current?.pendingPrompt).toContain('propose_decide_pending_dossier')
+  expect(wsRef.current?.pendingPrompt).toContain('rejected')
 
   const techRegion = within(drawer).getByRole('region', { name: '量价技术位' })
   expect(techRegion).toHaveTextContent('138.20')
@@ -502,8 +526,8 @@ test('v8 Global Ticker Inspector renders 3 Obsidian tabs (Tab 1 triggers + 4 pre
   expect(seenRequests.some((r) => r.path.startsWith('/api/valuation/history/'))).toBe(false)
   expect(seenRequests.some((r) => r.path.startsWith('/api/screens/valuation'))).toBe(false)
 
-  // Switch to Tab 2 (5Y 估值河流 & 4Q 财报) -> lazily loads /api/valuation/history/NVDA & /api/screens/valuation
-  await user.click(within(tablist).getByRole('tab', { name: '5Y 估值河流 & 4Q 财报' }))
+  // Switch to Tab 2 (估值与研报) -> lazily loads /api/valuation/history/NVDA & /api/screens/valuation, plus Active Dossier & Sector Playbook
+  await user.click(within(tablist).getByRole('tab', { name: '估值与研报' }))
   await waitFor(() => {
     expect(seenRequests.some((r) => r.path === '/api/valuation/history/NVDA')).toBe(true)
     expect(seenRequests.some((r) => r.path === '/api/screens/valuation?symbols=NVDA')).toBe(true)
@@ -515,27 +539,6 @@ test('v8 Global Ticker Inspector renders 3 Obsidian tabs (Tab 1 triggers + 4 pre
   expect(peersTable).toHaveTextContent('AMD')
   expect(peersTable).toHaveTextContent('AVGO')
 
-  // Switch to Tab 3 (AI 买方研报 & 重估) -> Sector Playbook + Active Dossier + Pending Secondary Review Card!
-  await user.click(within(tablist).getByRole('tab', { name: /AI 买方研报 & 重估/ }))
-  const reviewCard = await within(drawer).findByTestId('pending-dossier-review-card')
-  expect(reviewCard).toHaveTextContent('待人工二次复审 · v3')
-  expect(reviewCard).toHaveTextContent('Blackwell 机柜出货指引上调')
-  expect(reviewCard).toHaveTextContent('$165.00')
-  expect(reviewCard).toHaveTextContent('$185.00')
-  expect(reviewCard).toHaveTextContent('+12.1%')
-  expect(reviewCard).toHaveTextContent('超大规模云厂商 2027 Capex 增速存在边际放缓风险')
-
-  // Clicking 3 Copilot-wired review buttons prefills Copilot cleanly
-  await user.click(within(reviewCard).getByRole('button', { name: '✅ 采纳为新基准' }))
-  expect(wsRef.current?.pendingPrompt).toContain('NVDA v3')
-  expect(wsRef.current?.pendingPrompt).toContain('approve')
-
-  await user.click(within(reviewCard).getByRole('button', { name: '↩️ 附意见打回重算' }))
-  expect(wsRef.current?.pendingPrompt).toContain('/research NVDA')
-
-  await user.click(within(reviewCard).getByRole('button', { name: '⏸ 忽略噪音' }))
-  expect(wsRef.current?.pendingPrompt).toContain('rejected')
-
   // Active Dossier with tb_data_hash grounding seal & Bear/Base/Bull dumbbell
   const activeDossierSection = within(drawer).getByRole('region', { name: '当前基准买方研报' })
   expect(activeDossierSection.querySelector('[data-grounding-seal="verified"]')).toHaveTextContent(
@@ -545,19 +548,24 @@ test('v8 Global Ticker Inspector renders 3 Obsidian tabs (Tab 1 triggers + 4 pre
   expect(activeDossierSection).toHaveTextContent('$165.00')
   expect(activeDossierSection).toHaveTextContent('$210.00')
 
-  // Sector Playbook summary + deep research CTA
+  // Sector Playbook summary + valid v9.0 valuation scenario CTA (ZERO dead /research!)
   const playbookSection = within(drawer).getByRole('region', { name: '所属行业研究手册' })
   expect(playbookSection).toHaveTextContent('AI 半导体算力买方行业手册')
   expect(playbookSection).toHaveTextContent('Forward PE (NTM)')
   expect(playbookSection).toHaveTextContent('CoWoS 产能瓶颈')
 
-  await user.click(within(drawer).getByRole('button', { name: /让 AI 深度研究 \/ 增量重估/ }))
-  expect(wsRef.current?.pendingPrompt).toContain('/research NVDA')
+  await user.click(within(drawer).getByRole('button', { name: '测算 Bear/Base/Bull 估值' }))
+  expect(wsRef.current?.pendingPrompt).toContain('/explain NVDA')
+  expect(wsRef.current?.pendingPrompt).toContain('tb_calc_valuation_scenarios')
+  expect(wsRef.current?.pendingPrompt).not.toContain('/research')
 
-  // Click peer button inside Playbook -> switches Inspector in-place to AMD without changing route!
+  // Click peer button inside Playbook -> switches Inspector in-place to AMD without changing route,
+  // and omits empty Active Dossier / Playbook placeholder boxes when null!
   await user.click(within(playbookSection).getByRole('button', { name: 'AMD' }))
   const amdDrawer = await screen.findByRole('complementary', { name: '标的速览 AMD' })
   await waitFor(() => expect(amdDrawer).toHaveTextContent('Advanced Micro Devices'))
+  expect(within(amdDrawer).queryByRole('region', { name: '当前基准买方研报' })).toBeNull()
+  expect(within(amdDrawer).queryByRole('region', { name: '所属行业研究手册' })).toBeNull()
   expect(screen.getByTestId('location')).toHaveTextContent('/market')
 
   // Esc closes drawer cleanly and every single request was strictly GET
@@ -591,14 +599,10 @@ test('QuickFactDrawer renders clean ETF non-SEC notice and handles 404 gracefull
   expect(within(etfDrawer).queryByRole('link', { name: /TradingView/i })).toBeNull()
   expect(within(etfDrawer).queryByRole('alert')).toBeNull()
 
-  // Switching to Tab 2 & Tab 3 on an ETF/undossiered ticker shows clean empty states cleanly without errors.
-  const etfTabs = within(etfDrawer).getByRole('tablist', { name: '标的检视器标签' })
-  await user.click(within(etfTabs).getByRole('tab', { name: '5Y 估值河流 & 4Q 财报' }))
-  expect(etfDrawer).toHaveTextContent('ETF / 指数篮子不适用单体公司 5Y 财务倍数河流')
-  expect(within(etfDrawer).getByRole('table', { name: '自动同业对比表' })).toHaveTextContent('IEF')
-  await user.click(within(etfTabs).getByRole('tab', { name: /AI 买方研报 & 重估/ }))
-  expect(etfDrawer).toHaveTextContent('暂无已生效基准买方研报')
-  expect(etfDrawer).toHaveTextContent('尚未关联行业研究手册')
+  // Tab 2 (估值与研报) is automatically hidden for ETFs/indices that have no dossiers; auto-peers stay visible in Tab 1!
+  expect(within(etfDrawer).queryByRole('tablist', { name: '标的速览标签' })).toBeNull()
+  expect(within(etfDrawer).queryByRole('tab', { name: '估值与研报' })).toBeNull()
+  expect(etfDrawer).toHaveTextContent('IEF')
   unmount()
 
   renderHarness('MISSING_SYM')

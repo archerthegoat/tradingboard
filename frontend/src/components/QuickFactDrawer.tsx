@@ -54,7 +54,7 @@ import {
 import { MultipleHistoryChart } from '@/pages/valuation/MultipleHistoryChart'
 import { QuarterlyQualityBars } from '@/pages/valuation/QuarterlyQualityBars'
 
-type InspectorTab = 'overview' | 'valuation' | 'research'
+type InspectorTab = 'overview' | 'valuation_research'
 
 const clamp = (v: number, lo: number, hi: number) => Math.max(lo, Math.min(hi, v))
 const isFin = (v: number | null | undefined): v is number => typeof v === 'number' && Number.isFinite(v)
@@ -656,7 +656,7 @@ function PendingReviewSection({
           type="button"
           onClick={() =>
             onOpenCopilot(
-              `请发起确认提案，采纳 ${symbol} v${review.version} 待审研报作为最新 active 基准档案（action=approve）。`,
+              `请调用 propose_decide_pending_dossier 发起确认提案，采纳 ${symbol} v${review.version} 待审研报作为最新 active 基准档案（action=approve）。`,
             )
           }
           className="inline-flex h-8 items-center gap-1 rounded-md border border-emerald-400/40 bg-emerald-500/14 px-3 text-xs font-medium text-pos transition-colors hover:bg-emerald-500/24"
@@ -667,7 +667,7 @@ function PendingReviewSection({
           type="button"
           onClick={() =>
             onOpenCopilot(
-              `/research ${symbol} 打回 v${review.version} 待审草案并按我的补充意见重新测算：`,
+              `请调用 propose_decide_pending_dossier 将 ${symbol} v${review.version} 待审草案标记为 rejected（附修改意见），并用 tb_calc_valuation_scenarios 重新测算 Bear/Base/Bull 估值区间：`,
             )
           }
           className="inline-flex h-8 items-center gap-1 rounded-md border border-amber-400/40 bg-amber-500/12 px-3 text-xs font-medium text-warn transition-colors hover:bg-amber-500/22"
@@ -678,7 +678,7 @@ function PendingReviewSection({
           type="button"
           onClick={() =>
             onOpenCopilot(
-              `请发起确认提案，将 ${symbol} v${review.version} 待审重估标记为 rejected（忽略本次噪音，保留现有基准档案）。`,
+              `请调用 propose_decide_pending_dossier 发起确认提案，将 ${symbol} v${review.version} 待审重估标记为 rejected（忽略本次噪音，保留现有基准档案）。`,
             )
           }
           className="inline-flex h-8 items-center gap-1 rounded-md border border-border-strong bg-canvas px-3 text-xs font-medium text-secondary transition-colors hover:bg-hover hover:text-primary"
@@ -826,11 +826,8 @@ function SectorPlaybookSection({
 const QUICK_FACT_ESC_PRIORITY = ESC_PRIORITY.INSPECTOR + 15
 
 /**
- * Global Ticker Inspector Drawer (v8.0).
- * Wide Obsidian slide-over (`max-w-2xl`) replacing retired `/valuation` workbench with 3 tabs:
- * 1. `速览与提醒` (Hero price, technicals, checkups, triggers + 4 1-Click Copilot preset pills, GrokBot news)
- * 2. `5Y 估值河流 & 4Q 财报` (Lazy MultipleHistoryChart + QuarterlyQualityBars + Auto-Peers table)
- * 3. `AI 买方研报 & 重估` (Sector Playbook + Active Dossier dumbbell + 1-Screen Secondary Review Card)
+ * Global Ticker Quick-Fact Drawer (`标的速览`, v13.0).
+ * Trimmed to 2 lean tabs (`速览` | `估值与研报`), automatically hiding Tab 2 for ETFs/indices without dossiers.
  */
 export function QuickFactDrawer({
   symbol,
@@ -871,11 +868,19 @@ export function QuickFactDrawer({
   )
   const fact = liveFact ?? cachedFallback
   const isStockLike = (fact?.kind ?? 'stock').toLowerCase() === 'stock'
+  const hasDossierOrPlaybook = Boolean(
+    fact?.has_dossier || fact?.active_dossier_summary || fact?.sector_playbook_summary,
+  )
+  const showValuationResearchTab = isStockLike || hasDossierOrPlaybook
+  if (!showValuationResearchTab && activeTab !== 'overview') {
+    setActiveTab('overview')
+  }
+  const effectiveTab: InspectorTab = showValuationResearchTab ? activeTab : 'overview'
 
-  // Lazy load single-symbol valuation row ONLY when Tab 2 (`valuation`) is active for stock-like tickers.
+  // Lazy load single-symbol valuation row ONLY when Tab 2 (`valuation_research`) is active for stock-like tickers.
   const tab2ValuationQuery = useQuery({
     ...valuationQuery(symbol ?? undefined),
-    enabled: Boolean(symbol) && activeTab === 'valuation' && isStockLike,
+    enabled: Boolean(symbol) && effectiveTab === 'valuation_research' && isStockLike,
   })
   const tab2Row = useMemo<ValuationRowV7 | undefined>(() => {
     if (!symbol || !tab2ValuationQuery.data?.rows) return undefined
@@ -1052,7 +1057,7 @@ export function QuickFactDrawer({
                 ? headerMetaParts.join(' · ')
                 : isLiveLoading
                   ? `正在加载 ${activeSymbol} 实时速览…`
-                  : '全局标的检视器'}
+                  : '标的速览'}
             </div>
           </div>
           {!docked && (
@@ -1067,60 +1072,60 @@ export function QuickFactDrawer({
           )}
         </div>
 
-        <div
-          role="tablist"
-          aria-label="标的检视器标签"
-          className="grid w-full grid-cols-3 gap-1 rounded-full border border-white/12 bg-white/[0.04] p-0.5"
-        >
-          {(
-            [
-              {
-                id: 'overview',
-                label: '速览与提醒',
-                ariaLabel: firedTriggerCount > 0 ? `速览与提醒 (${firedTriggerCount})` : '速览与提醒',
-                badge: firedTriggerCount > 0 ? String(firedTriggerCount) : null,
-              },
-              {
-                id: 'valuation',
-                label: '估值与财报',
-                ariaLabel: '5Y 估值河流 & 4Q 财报',
-                badge: null,
-              },
-              {
-                id: 'research',
-                label: 'AI 研报',
-                ariaLabel: pendingReview ? 'AI 买方研报 & 重估 (待审)' : 'AI 买方研报 & 重估',
-                badge: pendingReview ? '待审' : null,
-              },
-            ] as const
-          ).map((tab) => {
-            const selected = activeTab === tab.id
-            return (
-              <button
-                key={tab.id}
-                type="button"
-                role="tab"
-                aria-selected={selected}
-                aria-label={tab.ariaLabel}
-                title={tab.ariaLabel}
-                onClick={() => setActiveTab(tab.id)}
-                className={cn(
-                  'inline-flex min-w-0 items-center justify-center gap-1 rounded-full px-2 py-1.5 text-xs font-medium transition-colors',
-                  selected
-                    ? 'bg-white/[0.14] text-primary shadow-[inset_0_1px_0_rgba(255,255,255,0.22)]'
-                    : 'text-secondary hover:text-primary',
-                )}
-              >
-                <span className="truncate">{tab.label}</span>
-                {tab.badge && (
-                  <span className="shrink-0 rounded-full border border-white/15 bg-white/[0.08] px-1.5 py-0.5 font-mono text-xs text-info">
-                    {tab.badge}
-                  </span>
-                )}
-              </button>
-            )
-          })}
-        </div>
+        {showValuationResearchTab && (
+          <div
+            role="tablist"
+            aria-label="标的速览标签"
+            className="grid w-full grid-cols-2 gap-1 rounded-full border border-white/12 bg-white/[0.04] p-0.5"
+          >
+            {(
+              [
+                {
+                  id: 'overview',
+                  label: '速览',
+                  ariaLabel: pendingReview
+                    ? '速览 (待审)'
+                    : firedTriggerCount > 0
+                      ? `速览 (${firedTriggerCount})`
+                      : '速览',
+                  badge: pendingReview ? '待审' : firedTriggerCount > 0 ? String(firedTriggerCount) : null,
+                },
+                {
+                  id: 'valuation_research',
+                  label: '估值与研报',
+                  ariaLabel: '估值与研报',
+                  badge: activeDossier ? `v${activeDossier.version}` : null,
+                },
+              ] as const
+            ).map((tab) => {
+              const selected = effectiveTab === tab.id
+              return (
+                <button
+                  key={tab.id}
+                  type="button"
+                  role="tab"
+                  aria-selected={selected}
+                  aria-label={tab.ariaLabel}
+                  title={tab.ariaLabel}
+                  onClick={() => setActiveTab(tab.id)}
+                  className={cn(
+                    'inline-flex min-w-0 items-center justify-center gap-1 rounded-full px-2 py-1.5 text-xs font-medium transition-colors',
+                    selected
+                      ? 'bg-white/[0.14] text-primary shadow-[inset_0_1px_0_rgba(255,255,255,0.22)]'
+                      : 'text-secondary hover:text-primary',
+                  )}
+                >
+                  <span className="truncate">{tab.label}</span>
+                  {tab.badge && (
+                    <span className="shrink-0 rounded-full border border-white/15 bg-white/[0.08] px-1.5 py-0.5 font-mono text-xs text-info">
+                      {tab.badge}
+                    </span>
+                  )}
+                </button>
+              )
+            })}
+          </div>
+        )}
       </header>
 
         <div className="min-h-0 flex-1 overflow-y-auto px-5 pb-8 text-table">
@@ -1157,8 +1162,19 @@ export function QuickFactDrawer({
                 当前后端尚未返回 <code className="font-mono text-primary">{symbol}</code> 的速览数据（可能未入库日线或接口待同步）。可直接唤起 AI Copilot 查询或检查数据同步状态。
               </p>
             </div>
-          ) : activeTab === 'overview' ? (
-            <div role="tabpanel" aria-label="速览与提醒" className="divide-y divide-border">
+          ) : effectiveTab === 'overview' ? (
+            <div role="tabpanel" aria-label="速览" className="divide-y divide-border">
+              {pendingReview && (
+                <div className="py-4">
+                  <PendingReviewSection
+                    symbol={activeSymbol}
+                    review={pendingReview}
+                    fallbackPrice={fact.price}
+                    fallbackOldBase={activeDossier?.base_target}
+                    onOpenCopilot={triggerCopilot}
+                  />
+                </div>
+              )}
               <section aria-label="现价与阶段涨跌" className="py-4 tabular-nums">
                 <div className="flex flex-wrap items-baseline justify-between gap-3">
                   <div className="flex items-baseline gap-3">
@@ -1548,18 +1564,14 @@ export function QuickFactDrawer({
                 </section>
               )}
             </div>
-          ) : activeTab === 'valuation' ? (
-            <div role="tabpanel" aria-label="5Y 估值河流与 4Q 财报" className="space-y-4 py-4">
-              {isStockLike ? (
+          ) : (
+            <div role="tabpanel" aria-label="估值与研报" className="space-y-4 py-4">
+              {isStockLike && (
                 <MultipleHistoryChart
                   symbol={activeSymbol}
                   defaultMetric={resolveDefaultMultipleMetric(fact)}
                   row={tab2Row}
                 />
-              ) : (
-                <div className="tb-plate p-4 text-xs text-secondary">
-                  ETF / 指数篮子不适用单体公司 5Y 财务倍数河流；下方提供同业可比对照表。
-                </div>
               )}
 
               {isStockLike && (
@@ -1599,80 +1611,56 @@ export function QuickFactDrawer({
                 </section>
               )}
 
-              <section aria-label="自动同业对比表" className="space-y-2.5">
-                <div className="flex items-center justify-between gap-2">
-                  <h3 className="inline-flex items-center gap-1.5 text-table font-semibold text-primary">
-                    <Layers className="h-3.5 w-3.5 text-info" aria-hidden="true" />
-                    <span>自动同业对比</span>
-                  </h3>
-                  <span className="text-xs text-muted tabular-nums">点击行切换检视 · {autoPeers.length} 只</span>
-                </div>
-                <div className="overflow-hidden rounded-lg border border-border bg-surface">
-                  <DataTable
-                    ariaLabel="自动同业对比表"
-                    columns={peerColumns}
-                    rows={autoPeers}
-                    getRowKey={(p) => p.symbol}
-                    onRowClick={(p) => onSelectSymbol?.(p.symbol)}
-                    stickyHeader={false}
-                    emptyMessage="暂无自动同业可比标的"
-                  />
-                </div>
-              </section>
-            </div>
-          ) : (
-            <div role="tabpanel" aria-label="AI 买方研报与重估" className="space-y-4 py-4">
+              {autoPeers.length > 0 && (
+                <section aria-label="自动同业对比表" className="space-y-2.5">
+                  <div className="flex items-center justify-between gap-2">
+                    <h3 className="inline-flex items-center gap-1.5 text-table font-semibold text-primary">
+                      <Layers className="h-3.5 w-3.5 text-info" aria-hidden="true" />
+                      <span>自动同业对比</span>
+                    </h3>
+                    <span className="text-xs text-muted tabular-nums">点击行切换速览 · {autoPeers.length} 只</span>
+                  </div>
+                  <div className="overflow-hidden rounded-lg border border-border bg-surface">
+                    <DataTable
+                      ariaLabel="自动同业对比表"
+                      columns={peerColumns}
+                      rows={autoPeers}
+                      getRowKey={(p) => p.symbol}
+                      onRowClick={(p) => onSelectSymbol?.(p.symbol)}
+                      stickyHeader={false}
+                      emptyMessage="暂无自动同业可比标的"
+                    />
+                  </div>
+                </section>
+              )}
+
+              {activeDossier && (
+                <ActiveDossierSection dossier={activeDossier} currentPrice={fact.price} />
+              )}
+
+              {sectorPlaybook && (
+                <SectorPlaybookSection playbook={sectorPlaybook} onSelectSymbol={onSelectSymbol} />
+              )}
+
               <div className="flex flex-wrap items-center justify-between gap-2 rounded-lg border border-border-strong bg-elevated px-4 py-3">
                 <div className="min-w-0 space-y-0.5">
-                  <div className="text-table font-semibold text-primary">自主买方研究与增量重估</div>
+                  <div className="text-table font-semibold text-primary">Copilot 估值情景测算与深度拆解</div>
                   <p className="text-xs text-secondary">
-                    基于 SEC 财报事实、行业手册与 5Y 估值锚生成 Bear/Base/Bull 草案，经 Critic 质检后进入人工复审队列。
+                    基于实时财报与 5Y 估值分位调用确定性估值情景算子，输出 Bear/Base/Bull 区间与关键证伪点。
                   </p>
                 </div>
                 <button
                   type="button"
                   onClick={() =>
                     triggerCopilot(
-                      `/research ${activeSymbol} 请执行买方深度研究或增量重估，输出 Bear/Base/Bull 目标价区间、核心假设变动与证伪清单。`,
+                      `/explain ${activeSymbol} 请调用 tb_explain_screen_or_symbol 与 tb_calc_valuation_scenarios 拆解估值分位、Bear/Base/Bull 情景目标价区间与证伪清单。`,
                     )
                   }
                   className="inline-flex h-8 shrink-0 items-center gap-1.5 rounded-md border border-border-strong bg-canvas px-3 text-xs font-medium text-primary transition-colors hover:bg-hover"
                 >
-                  <span>让 AI 深度研究 / 增量重估</span>
+                  <span>测算 Bear/Base/Bull 估值</span>
                 </button>
               </div>
-
-              {pendingReview && (
-                <PendingReviewSection
-                  symbol={activeSymbol}
-                  review={pendingReview}
-                  fallbackPrice={fact.price}
-                  fallbackOldBase={activeDossier?.base_target}
-                  onOpenCopilot={triggerCopilot}
-                />
-              )}
-
-              {activeDossier ? (
-                <ActiveDossierSection dossier={activeDossier} currentPrice={fact.price} />
-              ) : (
-                <section aria-label="当前基准买方研报" className="tb-plate p-4 text-xs text-secondary">
-                  <div className="font-medium text-primary">暂无已生效基准买方研报</div>
-                  <p className="mt-1 text-muted">
-                    {activeSymbol} 尚未建立 active 状态的 <code className="font-mono text-primary">dossier/1</code> 档案；点击上方按钮即可触发 AI 买方深度研究。
-                  </p>
-                </section>
-              )}
-
-              {sectorPlaybook ? (
-                <SectorPlaybookSection playbook={sectorPlaybook} onSelectSymbol={onSelectSymbol} />
-              ) : (
-                <section aria-label="所属行业研究手册" className="tb-plate p-4 text-xs text-secondary">
-                  <div className="font-medium text-primary">尚未关联行业研究手册</div>
-                  <p className="mt-1 text-muted">
-                    可在 AI Copilot 中使用 <code className="font-mono text-info">/research</code> 生成所属行业的三证框架与核心估值锚 Playbook。
-                  </p>
-                </section>
-              )}
             </div>
           )}
         </div>

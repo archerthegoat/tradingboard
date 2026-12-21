@@ -353,10 +353,10 @@ test('v12.0 /radar renders pure deterministic WarRoomIntelligencePlate with ZERO
   expect(screen.queryByTestId('zero-promoted-pipeline-bar')).toBeNull()
   expect(screen.queryByLabelText('宏观事件观察池雷达')).toBeNull()
 
-  // ZERO /ai/* fetches on page mount & zero sidecar-* query keys
-  const queryKeys = qc.getQueryCache().getAll().map((q) => String(q.queryKey[0]))
-  expect(fetchedPaths.some((p) => p.startsWith('/ai/'))).toBe(false)
-  expect(queryKeys.some((k) => k.startsWith('sidecar-'))).toBe(false)
+  // Only silent read-only GET /ai/daily-brief is allowed on mount (zero /ai/morning-brief or /ai/chat);
+  // when Sidecar is offline (404), DailyAiBriefStrip hides silently with zero error banners.
+  expect(fetchedPaths.filter((p) => p.startsWith('/ai/') && p !== '/ai/daily-brief')).toEqual([])
+  expect(screen.queryByTestId('daily-ai-brief-strip')).toBeNull()
   expect(fetchedPaths).not.toContain('/api/screens/momentum')
   expect(document.body.textContent ?? '').not.toMatch(FORBIDDEN_WORDING_RE)
 })

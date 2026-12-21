@@ -1,5 +1,5 @@
 import { type QueryClient, queryOptions } from '@tanstack/react-query'
-import type { AiWorkspaceUiContext } from '@/components/AiWorkspaceContext'
+import type { AiChartFocus, AiWorkspaceUiContext } from '@/components/AiWorkspaceContext'
 
 export type SidecarChatMode = 'fast' | 'deep'
 
@@ -108,12 +108,38 @@ export type SidecarChatMessage = {
   content: string
 }
 
+export type AiChatContext = Partial<AiWorkspaceUiContext> & {
+  chartFocus?: AiChartFocus | null
+  attachedCharts?: AiChartFocus[]
+}
+
 export type SidecarChatPayload = {
   message: string
   mode?: SidecarChatMode
   history?: SidecarChatMessage[]
-  context?: Partial<AiWorkspaceUiContext>
+  context?: AiChatContext
   conversation_id?: string | null
+}
+
+export type DailyBriefStaleSnapshot = {
+  as_of?: string | null
+  tb_data_hash?: string | null
+  citation?: string | null
+  generated_at?: string | null
+  summary_md?: string | null
+}
+
+export type DailyBriefResponse = {
+  status: 'ready' | 'generating' | 'unconfigured' | (string & {})
+  cached?: boolean
+  oos_accessed?: boolean
+  as_of?: string | null
+  tb_data_hash?: string | null
+  citation?: string | null
+  generated_at?: string | null
+  summary_md?: string | null
+  brief?: DailyBriefStaleSnapshot | string | null
+  stale_brief?: DailyBriefStaleSnapshot | string | null
 }
 
 export type SidecarChatMeta = {
@@ -350,6 +376,47 @@ export async function resolveSidecarBase(signal?: AbortSignal): Promise<string> 
 export async function fetchSidecarHealth(signal?: AbortSignal): Promise<SidecarHealthResponse> {
   const probed = await probeHealthWithFallback(signal)
   return probed.data
+}
+
+/**
+ * Fetches the auto-cached daily AI brief (`GET /ai/daily-brief`).
+ * Returns `null` gracefully on network/HTTP errors when Sidecar is offline so Tab 1 stays silent & calm.
+ */
+export async function fetchDailyBrief(signal?: AbortSignal): Promise<DailyBriefResponse | null> {
+  const configuredBase = getConfiguredSidecarBase()
+  const primaryBase = configuredBase ?? cachedSidecarBase ?? ''
+  try {
+    const data = await requestSidecarJson<DailyBriefResponse>(primaryBase, '/ai/daily-brief', {
+      method: 'GET',
+      signal,
+    })
+    cachedSidecarBase = primaryBase
+    return data
+  } catch (err) {
+    if (signal?.aborted) throw err
+    if (
+      configuredBase === null &&
+      cachedSidecarBase === null &&
+      err instanceof SidecarApiError &&
+      (err.status === 404 || err.nonJson)
+    ) {
+      const fallbackBase = getLoopbackFallbackBase()
+      if (fallbackBase) {
+        try {
+          const data = await requestSidecarJson<DailyBriefResponse>(fallbackBase, '/ai/daily-brief', {
+            method: 'GET',
+            signal,
+          })
+          cachedSidecarBase = fallbackBase
+          return data
+        } catch (fallbackErr) {
+          if (signal?.aborted) throw fallbackErr
+          return null
+        }
+      }
+    }
+    return null
+  }
 }
 
 export const SIDECAR_QUERY_STALE_TIME_MS = 30_000

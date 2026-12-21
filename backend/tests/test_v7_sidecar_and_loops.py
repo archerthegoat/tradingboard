@@ -303,18 +303,26 @@ def test_sidecar_server_health_sse_and_research_inbox(tmp_path: Path, monkeypatc
         pass
     monkeypatch.delenv("TB_HUMAN_TOKEN", raising=False)
 
-    # 2. Verify exact 7 DSH v9.0 routes and NO PUT/PATCH/DELETE methods.
+    # 2. Verify exact 9 DSH v13 routes and NO PUT/PATCH/DELETE methods.
     expected_ai_paths = {
         "/ai/health",
         "/ai/synthesize",
         "/ai/research-inbox",
+        "/ai/daily-brief",
+        "/ai/daily-brief/warm",
         "/ai/chat",
         "/ai/actions/{proposal_id}/confirm",
         "/ai/actions/{proposal_id}/cancel",
         "/ai/jobs/{job_id}",
     }
     actual_ai_paths: set[str] = set()
-    get_only_paths = {"/ai/health", "/ai/synthesize", "/ai/research-inbox", "/ai/jobs/{job_id}"}
+    get_only_paths = {
+        "/ai/health",
+        "/ai/synthesize",
+        "/ai/research-inbox",
+        "/ai/daily-brief",
+        "/ai/jobs/{job_id}",
+    }
     for route in boot_app.routes:
         methods = getattr(route, "methods", None)
         path = getattr(route, "path", "")
