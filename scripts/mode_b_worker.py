@@ -41,12 +41,19 @@ from typing import Any
 
 DEFAULT_OWNER_ID = 122831462
 DEFAULT_REQUIRED_LABEL = "agent-ok"
-DEFAULT_DAILY_CAP = 3
+PROPOSAL_LABEL = "agent-demand-proposal"
+DEMAND_LANE_LABEL = "lane:demand"
+LANE_HYGIENE = "hygiene"
+LANE_DEMAND = "demand"
+LANES: tuple[str, ...] = (LANE_HYGIENE, LANE_DEMAND)
+DEFAULT_DAILY_CAP = 2
+DEFAULT_LANE_CAP = 1
 DEFAULT_MAX_RETRIES = 2
 DEFAULT_MAX_FIX_ROUNDS = 2
 DEFAULT_BASE_BRANCH = "main"
 DEFAULT_CHECK_CMD = "make check"
 DEFAULT_RUNNER_TIMEOUT_SEC = 1200
+DEFAULT_AUDITOR_TIMEOUT_SEC = 300
 DEFAULT_API_BASE = "https://api.github.com"
 DEFAULT_MAX_API_PAGES = 10
 
@@ -103,15 +110,19 @@ class WorkerConfig:
     owner_id: int = DEFAULT_OWNER_ID
     required_label: str = DEFAULT_REQUIRED_LABEL
     daily_cap: int = DEFAULT_DAILY_CAP
+    lane_cap: int = DEFAULT_LANE_CAP
     max_retries: int = DEFAULT_MAX_RETRIES
     max_fix_rounds: int = DEFAULT_MAX_FIX_ROUNDS
     base_branch: str = DEFAULT_BASE_BRANCH
     runner_cmd: str = ""
+    auditor_cmd: str = ""
+    auditor_timeout_sec: int = DEFAULT_AUDITOR_TIMEOUT_SEC
     check_cmd: str = DEFAULT_CHECK_CMD
     runner_timeout_sec: int = DEFAULT_RUNNER_TIMEOUT_SEC
     dry_run: bool = False
     verify_label_actor: bool = True
     auto_fix_open_prs: bool = False
+    trusted_proposal_bot_id: int | None = None
     guard_script: Path | None = None
     python_bin: str = sys.executable
 
@@ -319,7 +330,12 @@ class GitHubClient:
             raise WorkerError(
                 f"GitHub API {method} {path_or_url} HTTP {exc.code}: {detail}"
             ) from exc
-        except (urllib.error.URLError, TimeoutError, OSError, UnicodeDecodeError) as exc:
+        except (
+            urllib.error.URLError,
+            TimeoutError,
+            OSError,
+            UnicodeDecodeError,
+        ) as exc:
             raise WorkerError(f"GitHub API {method} {path_or_url} failed: {exc}") from exc
         try:
             return json.loads(raw), resp_headers
@@ -333,7 +349,12 @@ class GitHubClient:
         return parsed
 
     def _request_paginated_list(
-        self, path: str, label: str, *, max_pages: int = DEFAULT_MAX_API_PAGES
+        self,
+        path: str,
+        label: str,
+        *,
+        max_pages: int = DEFAULT_MAX_API_PAGES,
+        fail_on_truncate: bool = False,
     ) -> list[dict[str, Any]]:
         items: list[dict[str, Any]] = []
         next_target: str | None = path
@@ -346,6 +367,12 @@ class GitHubClient:
                 items.extend(item for item in res if isinstance(item, dict))
             next_target = _parse_next_link(resp_headers.get("link", ""))
             page_count += 1
+        if fail_on_truncate and next_target is not None:
+            raise WorkerError(
+                f"GitHub {label} API pagination truncated after {max_pages} pages (fail-closed)"
+            )
+        else:
+            pass
         return items
 
     def list_open_issues(self, repo_slug: str, label: str) -> list[dict[str, Any]]:
@@ -371,6 +398,7 @@ class GitHubClient:
         return self._request_paginated_list(
             f"/repos/{repo_slug}/issues/{issue_number}/events?per_page=100",
             f"issue #{issue_number} events",
+            fail_on_truncate=True,
         )
 
     def list_open_pulls(self, repo_slug: str) -> list[dict[str, Any]]:
@@ -403,7 +431,13 @@ class GitHubClient:
         res = self._request(
             "POST",
             f"/repos/{repo_slug}/pulls",
-            payload={"title": title, "head": head, "base": base, "body": body, "draft": True},
+            payload={
+                "title": title,
+                "head": head,
+                "base": base,
+                "body": body,
+                "draft": True,
+            },
         )
         if not isinstance(res, dict):
             raise WorkerError("unexpected non-object response when opening Draft PR")
@@ -424,6 +458,37 @@ class GitHubClient:
 
 def _is_valid_owner_id(value: Any, owner_id: int) -> bool:
     return isinstance(value, int) and not isinstance(value, bool) and value == owner_id
+
+
+def _parse_optional_bot_id(raw: str | int | None) -> int | None:
+    if raw is None:
+        return None
+    elif isinstance(raw, bool):
+        raise WorkerError(f"invalid TB_TRUSTED_PROPOSAL_BOT_ID: {raw!r}")
+    elif isinstance(raw, int):
+        if raw > 0:
+            return raw
+        else:
+            raise WorkerError(f"TB_TRUSTED_PROPOSAL_BOT_ID must be positive, got {raw!r}")
+    else:
+        text = raw.strip()
+        if not text:
+            return None
+        elif not text.isdigit() or int(text) <= 0:
+            raise WorkerError(f"invalid TB_TRUSTED_PROPOSAL_BOT_ID: {raw!r}")
+        else:
+            return int(text)
+
+
+def _empty_lane_dispatches() -> dict[str, int]:
+    return {LANE_HYGIENE: 0, LANE_DEMAND: 0}
+
+
+def _normalize_lane_dispatches(raw: Any) -> dict[str, int]:
+    if not isinstance(raw, dict):
+        return _empty_lane_dispatches()
+    else:
+        return {lane: int(raw.get(lane) or 0) for lane in LANES}
 
 
 def _sanitize_error_detail(text: str, token: str) -> str:
@@ -590,6 +655,7 @@ def load_state(state_dir: Path, today_utc: str) -> dict[str, Any]:
         return {
             "utc_date": today_utc,
             "daily_dispatches": 0,
+            "lane_dispatches": _empty_lane_dispatches(),
             "issue_failures": {},
             "pr_fix_state": {},
             "sync_conflict_notified": {},
@@ -610,6 +676,7 @@ def load_state(state_dir: Path, today_utc: str) -> dict[str, Any]:
     state: dict[str, Any] = {
         "utc_date": str(raw.get("utc_date") or today_utc),
         "daily_dispatches": int(raw.get("daily_dispatches") or 0),
+        "lane_dispatches": _normalize_lane_dispatches(raw.get("lane_dispatches")),
         "issue_failures": dict(raw.get("issue_failures") or {}),
         "pr_fix_state": dict(raw.get("pr_fix_state") or {}),
         "sync_conflict_notified": dict(raw.get("sync_conflict_notified") or {}),
@@ -620,6 +687,7 @@ def load_state(state_dir: Path, today_utc: str) -> dict[str, Any]:
     if state["utc_date"] != today_utc:
         state["utc_date"] = today_utc
         state["daily_dispatches"] = 0
+        state["lane_dispatches"] = _empty_lane_dispatches()
     else:
         pass
     return state
@@ -657,16 +725,28 @@ def _open_pr_issue_numbers(open_pulls: list[dict[str, Any]]) -> set[int]:
 def _label_applied_by_owner(
     events: list[dict[str, Any]], *, required_label: str, owner_id: int
 ) -> bool:
+    """Return True iff the MOST recent labeled/unlabeled event is `labeled` by `owner_id`."""
+    latest_event_type: str | None = None
     latest_actor_id: Any = None
     for event in events:
+        if not isinstance(event, dict):
+            continue
+        else:
+            pass
+        ev_type = event.get("event")
+        if ev_type not in {"labeled", "unlabeled"}:
+            continue
+        else:
+            pass
         lbl = event.get("label")
         lbl_name = lbl.get("name") if isinstance(lbl, dict) else None
-        if event.get("event") == "labeled" and lbl_name == required_label:
+        if lbl_name == required_label:
+            latest_event_type = str(ev_type)
             actor = event.get("actor")
             latest_actor_id = actor.get("id") if isinstance(actor, dict) else None
         else:
             pass
-    return _is_valid_owner_id(latest_actor_id, owner_id)
+    return latest_event_type == "labeled" and _is_valid_owner_id(latest_actor_id, owner_id)
 
 
 def _issue_label_names(issue: dict[str, Any]) -> set[str]:
@@ -681,6 +761,52 @@ def _issue_label_names(issue: dict[str, Any]) -> set[str]:
         return set()
 
 
+def _issue_lane(issue: dict[str, Any]) -> str:
+    return LANE_DEMAND if DEMAND_LANE_LABEL in _issue_label_names(issue) else LANE_HYGIENE
+
+
+def _authorize_issue(
+    issue: dict[str, Any], cfg: WorkerConfig, github: Any
+) -> tuple[bool, str, list[dict[str, Any]] | None]:
+    """Enforce Owner-only or Mode 2B (trusted bot + proposal label + Owner agent-ok event)."""
+    num = int(issue["number"])
+    user = issue.get("user")
+    author_id = user.get("id") if isinstance(user, dict) else None
+    label_names = _issue_label_names(issue)
+    trusted_bot_id = _parse_optional_bot_id(cfg.trusted_proposal_bot_id)
+    is_owner = _is_valid_owner_id(author_id, cfg.owner_id)
+    is_trusted_bot = trusted_bot_id is not None and _is_valid_owner_id(author_id, trusted_bot_id)
+
+    if is_owner:
+        if cfg.required_label not in label_names:
+            return False, "missing_required_label", None
+        elif cfg.verify_label_actor:
+            events = github.list_issue_events(cfg.repo_slug, num)
+            if not _label_applied_by_owner(
+                events, required_label=cfg.required_label, owner_id=cfg.owner_id
+            ):
+                return False, "label_actor_not_owner", events
+            else:
+                return True, "ok", events
+        else:
+            return True, "ok", None
+    elif is_trusted_bot:
+        if PROPOSAL_LABEL not in label_names:
+            return False, "missing_proposal_label", None
+        elif cfg.required_label not in label_names:
+            return False, "missing_required_label", None
+        else:
+            events = github.list_issue_events(cfg.repo_slug, num)
+            if not _label_applied_by_owner(
+                events, required_label=cfg.required_label, owner_id=cfg.owner_id
+            ):
+                return False, "label_actor_not_owner", events
+            else:
+                return True, "ok", events
+    else:
+        return False, "author_not_owner", None
+
+
 def filter_eligible_issues(
     issues: list[dict[str, Any]],
     open_pulls: list[dict[str, Any]],
@@ -688,37 +814,36 @@ def filter_eligible_issues(
     cfg: WorkerConfig,
     github: Any,
 ) -> tuple[list[dict[str, Any]], list[dict[str, Any]]]:
-    """Return `(eligible_issues, skipped)` enforcing Owner-ID, label actor, retry & PR guards."""
+    """Return `(eligible_issues, skipped)` enforcing Mode 2B, lane caps, retry & PR guards."""
     claimed = _open_pr_issue_numbers(open_pulls)
     failures = state.get("issue_failures") if isinstance(state.get("issue_failures"), dict) else {}
+    lane_dispatches = _normalize_lane_dispatches(state.get("lane_dispatches"))
     eligible: list[dict[str, Any]] = []
     skipped: list[dict[str, Any]] = []
 
     for issue in sorted(issues, key=lambda item: int(item.get("number") or 0)):
         num = issue.get("number")
-        user = issue.get("user")
-        author_id = user.get("id") if isinstance(user, dict) else None
-        label_names = _issue_label_names(issue)
         if isinstance(num, bool) or not isinstance(num, int) or num <= 0:
             skipped.append({"issue_number": num, "reason": "invalid_issue_number"})
+            continue
         elif "pull_request" in issue:
             skipped.append({"issue_number": num, "reason": "not_an_issue"})
+            continue
         elif issue.get("state") != "open":
             skipped.append({"issue_number": num, "reason": "not_open"})
-        elif not _is_valid_owner_id(author_id, cfg.owner_id):
-            skipped.append({"issue_number": num, "reason": "author_not_owner"})
-        elif cfg.required_label not in label_names:
-            skipped.append({"issue_number": num, "reason": "missing_required_label"})
-        elif cfg.verify_label_actor and not _label_applied_by_owner(
-            github.list_issue_events(cfg.repo_slug, num),
-            required_label=cfg.required_label,
-            owner_id=cfg.owner_id,
-        ):
-            skipped.append({"issue_number": num, "reason": "label_actor_not_owner"})
+            continue
+        else:
+            pass
+        auth_ok, auth_reason, _ = _authorize_issue(issue, cfg, github)
+        lane = _issue_lane(issue)
+        if not auth_ok:
+            skipped.append({"issue_number": num, "reason": auth_reason})
         elif int(failures.get(str(num), 0)) >= cfg.max_retries:
             skipped.append({"issue_number": num, "reason": "retry_cap_reached"})
         elif num in claimed:
             skipped.append({"issue_number": num, "reason": "open_pr_exists"})
+        elif lane_dispatches.get(lane, 0) >= cfg.lane_cap:
+            skipped.append({"issue_number": num, "reason": "lane_cap_reached", "lane": lane})
         else:
             eligible.append(issue)
     return eligible, skipped
@@ -1076,6 +1201,110 @@ def _collect_pr_actionable_feedback(
         return "no_actionable_feedback", payload
 
 
+def _sanitized_auditor_env(
+    source_env: Mapping[str, str] | None = None,
+) -> dict[str, str]:
+    """Strip ALL tokens, API keys, and credentials before invoking the blind auditor CLI."""
+    raw_env = source_env if source_env is not None else os.environ
+    env: dict[str, str] = {}
+    for key, val in raw_env.items():
+        if _is_forbidden_runner_env_key(key, pass_allowlist=set()):
+            continue
+        else:
+            env[key] = val
+    env.update(
+        {
+            "OPENBLAS_NUM_THREADS": "1",
+            "OMP_NUM_THREADS": "1",
+            "MKL_NUM_THREADS": "1",
+            "GIT_TERMINAL_PROMPT": "0",
+        }
+    )
+    return env
+
+
+def _run_blind_auditor(
+    *,
+    cfg: WorkerConfig,
+    worktree_dir: Path,
+    base_remote: str,
+    branch: str,
+    issue: dict[str, Any],
+    guard_report: dict[str, Any] | None,
+    logs_dir: Path,
+    log_path: Path,
+    secret_token: str = "",
+) -> str | None:
+    """Run optional secret-stripped read-only blind 4D auditor hook on diff + guard report."""
+    clean_cmd = cfg.auditor_cmd.strip()
+    if not clean_cmd:
+        return None
+    else:
+        pass
+    num = int(issue["number"])
+    diff_res = _git(worktree_dir, "diff", f"{base_remote}..HEAD", check=False)
+    diff_text = diff_res.stdout if diff_res.returncode == 0 else ""
+    diff_file = logs_dir / f"issue-{num}-audit-diff.patch"
+    diff_file.write_text(diff_text, encoding="utf-8")
+    guard_file = logs_dir / f"issue-{num}-audit-guard.json"
+    guard_file.write_text(
+        json.dumps(guard_report or {}, indent=2, ensure_ascii=False) + "\n",
+        encoding="utf-8",
+    )
+    prompt = (
+        "Provide a concise read-only 4D blind audit scorecard (Correctness, Scope/Bounds, "
+        "Security/Privacy, Tests) for this Draft PR diff and check_bot_pr_guard report.\n\n"
+        f"Guard report:\n{json.dumps(guard_report or {}, indent=2, ensure_ascii=False)}\n\n"
+        f"Git diff ({base_remote}..HEAD):\n{diff_text[:20000]}\n"
+    )
+    audit_env = _sanitized_auditor_env()
+    audit_env.update(
+        {
+            "TB_ISSUE_NUMBER": str(num),
+            "TB_BRANCH_NAME": branch,
+            "TB_AUDIT_DIFF_FILE": str(diff_file),
+            "TB_AUDIT_GUARD_FILE": str(guard_file),
+        }
+    )
+    try:
+        res = subprocess.run(
+            shlex.split(clean_cmd),
+            input=prompt,
+            cwd=str(logs_dir),
+            env=audit_env,
+            capture_output=True,
+            text=True,
+            timeout=cfg.auditor_timeout_sec,
+            check=False,
+        )
+    except (subprocess.TimeoutExpired, OSError) as exc:
+        with log_path.open("a", encoding="utf-8") as fh:
+            fh.write(f"\n=== blind_auditor ERROR: {exc} ===\n")
+        return (
+            "## Pre-PR Blind 4D Audit Scorecard (Advisory — Draft PR)\n\n"
+            f"- Hook unavailable (`{type(exc).__name__}`). Human review required before merge.\n"
+        )
+    with log_path.open("a", encoding="utf-8") as fh:
+        fh.write(f"\n=== blind_auditor (rc={res.returncode}) ===\n")
+        if res.stdout:
+            fh.write(res.stdout.rstrip("\n") + "\n")
+        else:
+            pass
+    if res.returncode != 0:
+        return (
+            "## Pre-PR Blind 4D Audit Scorecard (Advisory — Draft PR)\n\n"
+            f"- Hook exited with code `{res.returncode}`. Human review required before merge.\n"
+        )
+    else:
+        body = _sanitize_error_detail(res.stdout or "", secret_token)
+        body = _sanitize_feedback_text(body, max_len=6000)
+        if not body:
+            body = "_Auditor returned empty output._"
+        else:
+            pass
+        return f"## Pre-PR Blind 4D Audit Scorecard (Advisory — Draft PR)\n\n{body}\n"
+
+
 def _verify_linked_issue_for_fix(
     cfg: WorkerConfig, github: Any, issue_num: int
 ) -> dict[str, Any] | None:
@@ -1089,23 +1318,23 @@ def _verify_linked_issue_for_fix(
         return None
     else:
         pass
+    auth_ok, _, _ = _authorize_issue(issue, cfg, github)
+    return issue if auth_ok else None
+
+
+def _write_guard_issue_fixture(
+    guard_issue_file: Path, issue: dict[str, Any], cfg: WorkerConfig, github: Any
+) -> None:
+    num = int(issue["number"])
+    payload = dict(issue)
     user = issue.get("user")
     author_id = user.get("id") if isinstance(user, dict) else None
-    if (
-        not _is_valid_owner_id(author_id, cfg.owner_id)
-        or cfg.required_label not in _issue_label_names(issue)
-        or (
-            cfg.verify_label_actor
-            and not _label_applied_by_owner(
-                github.list_issue_events(cfg.repo_slug, issue_num),
-                required_label=cfg.required_label,
-                owner_id=cfg.owner_id,
-            )
-        )
-    ):
-        return None
+    trusted_bot_id = _parse_optional_bot_id(cfg.trusted_proposal_bot_id)
+    if trusted_bot_id is not None and _is_valid_owner_id(author_id, trusted_bot_id):
+        payload["events"] = github.list_issue_events(cfg.repo_slug, num)
     else:
-        return issue
+        pass
+    guard_issue_file.write_text(json.dumps({str(num): payload}, indent=2) + "\n", encoding="utf-8")
 
 
 def _run_preflight_guard(
@@ -1143,6 +1372,11 @@ def _run_preflight_guard(
         str(guard_issue_file),
         "--force",
     ]
+    trusted_bot_id = _parse_optional_bot_id(cfg.trusted_proposal_bot_id)
+    if trusted_bot_id is not None:
+        guard_argv.extend(["--trusted-proposal-bot-id", str(trusted_bot_id)])
+    else:
+        pass
     guard_res = _run_logged_cmd(
         guard_argv,
         cwd=worktree_dir,
@@ -1221,7 +1455,7 @@ def _execute_single_pr_fix(
         json.dumps(feedback, indent=2, ensure_ascii=False) + "\n", encoding="utf-8"
     )
     guard_issue_file = logs_dir / f"pr-{pr_num}-guard.json"
-    guard_issue_file.write_text(json.dumps({str(issue_num): issue}, indent=2) + "\n", "utf-8")
+    _write_guard_issue_fixture(guard_issue_file, issue, cfg, github)
 
     wt_dir = cfg.state_dir / "worktrees" / f"fix-pr-{pr_num}"
     wt_dir.parent.mkdir(parents=True, exist_ok=True)
@@ -1580,7 +1814,11 @@ def fix_open_prs(
     now = _utc_now(now_utc)
     ts_iso = now.isoformat()
     if is_paused(cfg.state_dir):
-        return {"status": "PAUSED", "timestamp": ts_iso, "reason": str(cfg.state_dir / "PAUSE")}
+        return {
+            "status": "PAUSED",
+            "timestamp": ts_iso,
+            "reason": str(cfg.state_dir / "PAUSE"),
+        }
     else:
         pass
     with _acquire_state_lock(cfg.state_dir) as acquired:
@@ -1631,6 +1869,7 @@ def _run_once_unlocked(cfg: WorkerConfig, github: Any, *, now: datetime) -> dict
 
     issue = eligible[0]
     num = int(issue["number"])
+    lane = _issue_lane(issue)
     branch = f"agent/issue-{num}"
     title = str(issue.get("title") or f"Resolve issue #{num}").strip()
     if cfg.dry_run:
@@ -1638,6 +1877,7 @@ def _run_once_unlocked(cfg: WorkerConfig, github: Any, *, now: datetime) -> dict
             "status": "DRY_RUN",
             "timestamp": ts_iso,
             "issue_number": num,
+            "lane": lane,
             "branch": branch,
             "title": title,
             "skipped": skipped,
@@ -1656,10 +1896,11 @@ def _run_once_unlocked(cfg: WorkerConfig, github: Any, *, now: datetime) -> dict
         "title": title,
         "body": str(issue.get("body") or ""),
         "html_url": str(issue.get("html_url") or ""),
+        "lane": lane,
     }
     spec_file.write_text(json.dumps(spec_payload, indent=2, ensure_ascii=False) + "\n", "utf-8")
     guard_issue_file = logs_dir / f"issue-{num}-guard.json"
-    guard_issue_file.write_text(json.dumps({str(num): issue}, indent=2) + "\n", encoding="utf-8")
+    _write_guard_issue_fixture(guard_issue_file, issue, cfg, github)
 
     worktree_dir = cfg.state_dir / "worktrees" / f"issue-{num}"
     worktree_dir.parent.mkdir(parents=True, exist_ok=True)
@@ -1704,7 +1945,15 @@ def _run_once_unlocked(cfg: WorkerConfig, github: Any, *, now: datetime) -> dict
         base_remote = f"origin/{cfg.base_branch}"
         _git_remote(cfg.repo_dir, token, "fetch", "--prune", "origin", cfg.base_branch)
         _remove_worktree(cfg.repo_dir, worktree_dir)
-        _git(cfg.repo_dir, "worktree", "add", "-B", branch, str(worktree_dir), base_remote)
+        _git(
+            cfg.repo_dir,
+            "worktree",
+            "add",
+            "-B",
+            branch,
+            str(worktree_dir),
+            base_remote,
+        )
         linked_deps, dep_env = _wire_worktree_deps(cfg.repo_dir, worktree_dir)
 
         env = _sanitized_runner_env(
@@ -1784,6 +2033,17 @@ def _run_once_unlocked(cfg: WorkerConfig, github: Any, *, now: datetime) -> dict
         else:
             pass
 
+        audit_comment = _run_blind_auditor(
+            cfg=cfg,
+            worktree_dir=worktree_dir,
+            base_remote=base_remote,
+            branch=branch,
+            issue=issue,
+            guard_report=guard_report,
+            logs_dir=logs_dir,
+            log_path=log_path,
+            secret_token=token,
+        )
         _push_agent_branch_for_new_pr(worktree_dir, branch, token)
         pr_payload = github.create_draft_pr(
             cfg.repo_slug,
@@ -1792,6 +2052,11 @@ def _run_once_unlocked(cfg: WorkerConfig, github: Any, *, now: datetime) -> dict
             base=cfg.base_branch,
             body=_build_pr_body(issue, guard_report, check_cmd=cfg.check_cmd),
         )
+        pr_num = pr_payload.get("number")
+        if audit_comment is not None and isinstance(pr_num, int) and not isinstance(pr_num, bool):
+            _post_comment_best_effort(github, cfg.repo_slug, pr_num, audit_comment)
+        else:
+            pass
     except WorkerError as exc:
         return _fail(str(exc))
     finally:
@@ -1799,11 +2064,15 @@ def _run_once_unlocked(cfg: WorkerConfig, github: Any, *, now: datetime) -> dict
         _remove_worktree(cfg.repo_dir, worktree_dir)
 
     state["daily_dispatches"] = int(state["daily_dispatches"]) + 1
+    lane_counts = _normalize_lane_dispatches(state.get("lane_dispatches"))
+    lane_counts[lane] = lane_counts.get(lane, 0) + 1
+    state["lane_dispatches"] = lane_counts
     state["issue_failures"].pop(str(num), None)
     state["last_status"] = "PR_OPENED"
     entry = {
         "timestamp": ts_iso,
         "issue_number": num,
+        "lane": lane,
         "branch": branch,
         "status": "PR_OPENED",
         "pr_number": pr_payload.get("number"),
@@ -1823,7 +2092,11 @@ def run_once(cfg: WorkerConfig, github: Any, *, now_utc: datetime | None = None)
     now = _utc_now(now_utc)
     ts_iso = now.isoformat()
     if is_paused(cfg.state_dir):
-        return {"status": "PAUSED", "timestamp": ts_iso, "reason": str(cfg.state_dir / "PAUSE")}
+        return {
+            "status": "PAUSED",
+            "timestamp": ts_iso,
+            "reason": str(cfg.state_dir / "PAUSE"),
+        }
     else:
         pass
     with _acquire_state_lock(cfg.state_dir) as acquired:
@@ -1848,7 +2121,11 @@ def sync_open_prs(
     now = _utc_now(now_utc)
     today_utc, ts_iso = now.strftime("%Y-%m-%d"), now.isoformat()
     if is_paused(cfg.state_dir):
-        return {"status": "PAUSED", "timestamp": ts_iso, "reason": str(cfg.state_dir / "PAUSE")}
+        return {
+            "status": "PAUSED",
+            "timestamp": ts_iso,
+            "reason": str(cfg.state_dir / "PAUSE"),
+        }
     else:
         pass
 
@@ -1891,7 +2168,11 @@ def sync_open_prs(
             head_rev = _git(cfg.repo_dir, "rev-parse", "--verify", remote_head, check=False)
             if head_rev.returncode != 0:
                 results.append(
-                    {"pr_number": pr_num, "branch": head_ref, "result": "missing_remote_ref"}
+                    {
+                        "pr_number": pr_num,
+                        "branch": head_ref,
+                        "result": "missing_remote_ref",
+                    }
                 )
             elif (
                 _git(
@@ -1912,7 +2193,14 @@ def sync_open_prs(
                 wt_dir.parent.mkdir(parents=True, exist_ok=True)
                 try:
                     _remove_worktree(cfg.repo_dir, wt_dir)
-                    _git(cfg.repo_dir, "worktree", "add", "--detach", str(wt_dir), remote_head)
+                    _git(
+                        cfg.repo_dir,
+                        "worktree",
+                        "add",
+                        "--detach",
+                        str(wt_dir),
+                        remote_head,
+                    )
                     merge_res = _git(
                         wt_dir,
                         *_git_identity_args(wt_dir),
@@ -1942,12 +2230,26 @@ def sync_open_prs(
                         else:
                             pass
                         results.append(
-                            {"pr_number": pr_num, "branch": head_ref, "result": "merge_conflict"}
+                            {
+                                "pr_number": pr_num,
+                                "branch": head_ref,
+                                "result": "merge_conflict",
+                            }
                         )
                     else:
-                        _git_remote(wt_dir, token, "push", "origin", f"HEAD:refs/heads/{head_ref}")
+                        _git_remote(
+                            wt_dir,
+                            token,
+                            "push",
+                            "origin",
+                            f"HEAD:refs/heads/{head_ref}",
+                        )
                         results.append(
-                            {"pr_number": pr_num, "branch": head_ref, "result": "synced"}
+                            {
+                                "pr_number": pr_num,
+                                "branch": head_ref,
+                                "result": "synced",
+                            }
                         )
                 finally:
                     _remove_worktree(cfg.repo_dir, wt_dir)
@@ -1962,7 +2264,9 @@ def build_parser() -> argparse.ArgumentParser:
     p = argparse.ArgumentParser(description=__doc__)
     p.add_argument("--once", action="store_true", help="Run a single poll/dispatch cycle")
     p.add_argument(
-        "--sync-open-prs", action="store_true", help="Sync stale agent/issue-* Draft PRs"
+        "--sync-open-prs",
+        action="store_true",
+        help="Sync stale agent/issue-* Draft PRs",
     )
     p.add_argument(
         "--fix-open-prs",
@@ -1986,13 +2290,25 @@ def build_parser() -> argparse.ArgumentParser:
         default=int(os.environ.get("TB_MODE_B_OWNER_ID", str(DEFAULT_OWNER_ID))),
     )
     p.add_argument(
-        "--required-label", default=os.environ.get("TB_MODE_B_LABEL", DEFAULT_REQUIRED_LABEL)
+        "--required-label",
+        default=os.environ.get("TB_MODE_B_LABEL", DEFAULT_REQUIRED_LABEL),
     )
     p.add_argument(
         "--daily-cap",
         type=int,
         default=int(os.environ.get("TB_MODE_B_DAILY_CAP", str(DEFAULT_DAILY_CAP))),
     )
+    p.add_argument(
+        "--lane-cap",
+        type=int,
+        default=int(os.environ.get("TB_MODE_B_LANE_CAP", str(DEFAULT_LANE_CAP))),
+    )
+    p.add_argument(
+        "--trusted-proposal-bot-id",
+        default=os.environ.get("TB_TRUSTED_PROPOSAL_BOT_ID", ""),
+        help="Optional numeric bot ID allowed under Mode 2B (default: disabled / Owner-only)",
+    )
+    p.add_argument("--auditor-cmd", default=os.environ.get("TB_MODE_B_AUDITOR_CMD", ""))
     p.add_argument(
         "--max-retries",
         type=int,
@@ -2030,14 +2346,17 @@ def main(argv: list[str] | None = None) -> int:
             owner_id=args.owner_id,
             required_label=args.required_label,
             daily_cap=args.daily_cap,
+            lane_cap=args.lane_cap,
             max_retries=args.max_retries,
             max_fix_rounds=args.max_fix_rounds,
             base_branch=args.base_branch,
             runner_cmd=args.runner_cmd,
+            auditor_cmd=args.auditor_cmd,
             check_cmd=args.check_cmd,
             runner_timeout_sec=args.runner_timeout,
             dry_run=args.dry_run,
             auto_fix_open_prs=args.auto_fix_open_prs,
+            trusted_proposal_bot_id=_parse_optional_bot_id(args.trusted_proposal_bot_id),
         )
         if is_paused(state_dir):
             report = {

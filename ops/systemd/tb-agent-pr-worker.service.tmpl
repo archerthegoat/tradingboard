@@ -2,10 +2,17 @@
 # into /etc/systemd/system/tb-agent-pr-worker.service (see docs/deployment.md §7).
 # Security contract:
 # - Run under a dedicated non-sudo system user (__USER__) physically/firewall-isolated from :4200.
+# - Provision `agy` CLI auth under __STATE_DIR__/home/.gemini (owned by __USER__, chmod 700).
 # - Keep GitHub App credentials (TB_GITHUB_APP_ID / TB_GITHUB_APP_INSTALLATION_ID /
 #   TB_GITHUB_APP_PRIVATE_KEY_FILE) and TB_MODE_B_RUNNER_CMD + TB_AGENT_CLI_CMD in
 #   __STATE_DIR__/worker.env (chmod 600), never tracked in Git and never holding Owner PAT or
 #   TB_HUMAN_TOKEN.
+# - Optional Mode 2B & blind review env vars in __STATE_DIR__/worker.env:
+#   - TB_TRUSTED_PROPOSAL_BOT_ID=<numeric-bot-user-id>  (allows bot-authored
+#     `agent-demand-proposal` + `lane:demand` issues ONLY when latest `agent-ok`
+#     event actor is Owner; leave unset for strict Owner-only authorship)
+#   - TB_MODE_B_AUDITOR_CMD=<secret-stripped read-only 4D auditor CLI command>
+#   - TB_MODE_B_LANE_CAP=1  (per-lane daily cap; total daily cap TB_MODE_B_DAILY_CAP=2)
 [Unit]
 Description=TradingBoard Mode B Isolated Draft PR Worker (Loop a)
 After=network-online.target
@@ -28,8 +35,9 @@ Environment=OMP_NUM_THREADS=1
 Environment=MKL_NUM_THREADS=1
 Environment=TB_MODE_B_STATE_DIR=__STATE_DIR__
 Environment=TB_MODE_B_DAILY_CAP=2
+Environment=TB_MODE_B_LANE_CAP=1
 EnvironmentFile=-__STATE_DIR__/worker.env
-ExecStartPre=/usr/bin/env mkdir -p __STATE_DIR__/home/.config __STATE_DIR__/home/.cache __STATE_DIR__/npm-cache __STATE_DIR__/uv-cache
+ExecStartPre=/usr/bin/env mkdir -p __STATE_DIR__/home/.config __STATE_DIR__/home/.cache __STATE_DIR__/home/.gemini __STATE_DIR__/npm-cache __STATE_DIR__/uv-cache
 ExecStart=/usr/bin/env uv run --project __REPO__/backend --no-sync python __REPO__/scripts/mode_b_worker.py --once --auto-fix-open-prs --repo-dir __REPO__ --state-dir __STATE_DIR__
 UMask=0077
 Nice=19

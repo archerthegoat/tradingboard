@@ -1210,3 +1210,276 @@ def test_cli_event_path_fail_closed_human_exemption_and_sender_enforcement(tmp_p
     out_bs, _ = capsys.readouterr()
     assert rc_bot_sender == 1
     assert json.loads(out_bs)["status"] == "BLOCKED"
+
+
+def test_mode_2b_dual_label_and_latest_owner_event_authorization(tmp_path, capsys):
+    import io
+
+    repo = _init_repo(tmp_path)
+    base_sha = _git(repo, "rev-parse", "main")
+    _git(repo, "checkout", "-b", "agent/issue-201", "main")
+    (repo / "docs" / "note.md").write_text("mode 2b change\n", encoding="utf-8")
+    _git(repo, "add", "docs/note.md")
+    _git(repo, "commit", "-m", "docs: mode 2b change")
+    head_sha = _git(repo, "rev-parse", "HEAD")
+
+    bot_id = 777001
+    stranger_id = 888999
+
+    def _bot_issue(num: int, labels: list[str] | None = None, author: int = bot_id):
+        return {
+            "number": num,
+            "user": {"id": author, "login": "tb-demand-miner[bot]"},
+            "labels": [
+                {"name": name}
+                for name in (
+                    ["agent-demand-proposal", "lane:demand", "agent-ok"]
+                    if labels is None
+                    else labels
+                )
+            ],
+        }
+
+    # 1. Backward compatibility: when trusted_proposal_bot_id is None, bot author is rejected.
+    r_disabled = guard.evaluate_pr_guard(
+        repo,
+        base_ref="main",
+        head_ref_commit="agent/issue-201",
+        head_branch="agent/issue-201",
+        pr_body="Fixes #201",
+        repo_slug=REPO_SLUG,
+        issue_fetcher=lambda n: _bot_issue(n),
+        issue_events_fetcher=lambda _n: [
+            {"event": "labeled", "label": {"name": "agent-ok"}, "actor": {"id": OWNER_ID}}
+        ],
+    )
+    assert r_disabled["status"] == "BLOCKED"
+    assert any(f"author numeric ID {bot_id}" in v for v in r_disabled["violations"])
+
+    # 2. Mode 2B happy path: bot author + proposal label + agent-ok + owner is latest actor.
+    r_ok = guard.evaluate_pr_guard(
+        repo,
+        base_ref="main",
+        head_ref_commit="agent/issue-201",
+        head_branch="agent/issue-201",
+        pr_body="Fixes #201",
+        repo_slug=REPO_SLUG,
+        trusted_proposal_bot_id=bot_id,
+        issue_fetcher=lambda n: _bot_issue(n),
+        issue_events_fetcher=lambda _n: [
+            {"event": "labeled", "label": {"name": "agent-ok"}, "actor": {"id": bot_id}},
+            {"event": "unlabeled", "label": {"name": "agent-ok"}, "actor": {"id": OWNER_ID}},
+            {"event": "labeled", "label": {"name": "agent-ok"}, "actor": {"id": OWNER_ID}},
+        ],
+    )
+    assert r_ok["status"] == "PASS"
+    assert r_ok["violations"] == []
+
+    # 3. Attack paths: untrusted bot, self-label, non-owner label, owner unlabel,
+    #    owner unlabel + bot relabel, missing proposal label, missing events fetcher.
+    attack_cases = [
+        (
+            "untrusted_bot",
+            _bot_issue(201, author=999111),
+            [{"event": "labeled", "label": {"name": "agent-ok"}, "actor": {"id": OWNER_ID}}],
+            "author numeric ID 999111",
+        ),
+        (
+            "bot_self_label",
+            _bot_issue(201),
+            [{"event": "labeled", "label": {"name": "agent-ok"}, "actor": {"id": bot_id}}],
+            f"actor ID {bot_id}",
+        ),
+        (
+            "non_owner_label",
+            _bot_issue(201),
+            [{"event": "labeled", "label": {"name": "agent-ok"}, "actor": {"id": stranger_id}}],
+            f"actor ID {stranger_id}",
+        ),
+        (
+            "owner_unlabeled",
+            _bot_issue(201),
+            [
+                {"event": "labeled", "label": {"name": "agent-ok"}, "actor": {"id": OWNER_ID}},
+                {"event": "unlabeled", "label": {"name": "agent-ok"}, "actor": {"id": OWNER_ID}},
+            ],
+            "most recent 'agent-ok' event is 'unlabeled'",
+        ),
+        (
+            "owner_unlabel_then_bot_relabel",
+            _bot_issue(201),
+            [
+                {"event": "labeled", "label": {"name": "agent-ok"}, "actor": {"id": OWNER_ID}},
+                {"event": "unlabeled", "label": {"name": "agent-ok"}, "actor": {"id": OWNER_ID}},
+                {"event": "labeled", "label": {"name": "agent-ok"}, "actor": {"id": bot_id}},
+            ],
+            f"actor ID {bot_id}",
+        ),
+        (
+            "missing_proposal_label",
+            _bot_issue(201, labels=["agent-ok"]),
+            [{"event": "labeled", "label": {"name": "agent-ok"}, "actor": {"id": OWNER_ID}}],
+            "missing required proposal label 'agent-demand-proposal'",
+        ),
+        (
+            "missing_events",
+            _bot_issue(201),
+            [],
+            "no labeled/unlabeled event found",
+        ),
+    ]
+    for case_name, issue_payload, events_payload, expected in attack_cases:
+        res = guard.evaluate_pr_guard(
+            repo,
+            base_ref="main",
+            head_ref_commit="agent/issue-201",
+            head_branch="agent/issue-201",
+            pr_body="Fixes #201",
+            repo_slug=REPO_SLUG,
+            trusted_proposal_bot_id=bot_id,
+            issue_fetcher=lambda _n, p=issue_payload: p,
+            issue_events_fetcher=lambda _n, ev=events_payload: ev,
+        )
+        assert res["status"] == "BLOCKED", case_name
+        assert any(expected in v for v in res["violations"]), f"{case_name}: {res['violations']}"
+
+    # 4. Missing issue_events_fetcher fails closed.
+    r_no_ev_fn = guard.evaluate_pr_guard(
+        repo,
+        base_ref="main",
+        head_ref_commit="agent/issue-201",
+        head_branch="agent/issue-201",
+        pr_body="Fixes #201",
+        repo_slug=REPO_SLUG,
+        trusted_proposal_bot_id=bot_id,
+        issue_fetcher=lambda n: _bot_issue(n),
+    )
+    assert r_no_ev_fn["status"] == "BLOCKED"
+    assert any("missing issue_events_fetcher" in v for v in r_no_ev_fn["violations"])
+
+    # 5. CLI --trusted-proposal-bot-id with offline fixture embedded `events`.
+    fixture = tmp_path / "issue-201.json"
+    issue_with_events = _bot_issue(201)
+    issue_with_events["events"] = [
+        {"event": "labeled", "label": {"name": "agent-ok"}, "actor": {"id": OWNER_ID}}
+    ]
+    fixture.write_text(json.dumps({"201": issue_with_events}), encoding="utf-8")
+    rc = guard.main(
+        [
+            "--repo",
+            str(repo),
+            "--base",
+            base_sha,
+            "--head",
+            head_sha,
+            "--head-ref",
+            "agent/issue-201",
+            "--pr-body",
+            "Fixes #201",
+            "--repo-slug",
+            REPO_SLUG,
+            "--trusted-proposal-bot-id",
+            str(bot_id),
+            "--issue-json",
+            str(fixture),
+            "--force",
+        ]
+    )
+    out, err = capsys.readouterr()
+    assert (rc, err) == (0, "")
+    assert json.loads(out)["status"] == "PASS"
+
+    # 6. Live paginated fetch_github_issue_events + off-origin redirect guard.
+    class _FakeResp:
+        def __init__(self, body: Any, headers: dict[str, str] | None = None) -> None:
+            self._buf = io.BytesIO(json.dumps(body).encode("utf-8"))
+            self.headers = dict(headers or {})
+
+        def read(self) -> bytes:
+            return self._buf.read()
+
+        def __enter__(self):
+            return self
+
+        def __exit__(self, *_args):
+            return False
+
+    page2 = f"https://api.github.com/repos/{REPO_SLUG}/issues/201/events?per_page=100&page=2"
+    seen_urls: list[str] = []
+
+    def _paginated_opener(req, timeout=15.0):
+        seen_urls.append(req.full_url)
+        if "page=2" not in req.full_url:
+            return _FakeResp(
+                [{"event": "assigned", "actor": {"id": bot_id}}],
+                headers={"Link": f'<{page2}>; rel="next"'},
+            )
+        else:
+            return _FakeResp(
+                [{"event": "labeled", "label": {"name": "agent-ok"}, "actor": {"id": OWNER_ID}}]
+            )
+
+    evs = guard.fetch_github_issue_events(REPO_SLUG, 201, token="tok", opener=_paginated_opener)
+    assert len(seen_urls) == 2
+    assert len(evs) == 2
+    assert guard.is_label_currently_applied_by_owner(
+        evs, required_label="agent-ok", owner_id=OWNER_ID
+    ) == (True, "ok")
+
+    def _evil_opener(req, timeout=15.0):
+        return _FakeResp([], headers={"Link": '<https://evil.example/events?page=2>; rel="next"'})
+
+    with pytest.raises(guard.GuardError, match="off-origin"):
+        guard.fetch_github_issue_events(REPO_SLUG, 201, token="tok", opener=_evil_opener)
+
+    # W1B2-01: truncated pagination with remaining rel="next" MUST fail closed.
+    with pytest.raises(guard.GuardError, match="truncated"):
+        guard.fetch_github_issue_events(
+            REPO_SLUG,
+            201,
+            token="tok",
+            opener=_paginated_opener,
+            max_pages=1,
+        )
+
+    # W1B2-02: malformed float IDs must NOT match integer owner_id or bot_id.
+    assert (
+        guard.is_label_currently_applied_by_owner(
+            [{"event": "labeled", "label": {"name": "agent-ok"}, "actor": {"id": float(OWNER_ID)}}],
+            required_label="agent-ok",
+            owner_id=OWNER_ID,
+        )[0]
+        is False
+    )
+    _, float_viols = guard.validate_linked_issues(
+        "Fixes #202",
+        "agent/issue-202",
+        repo_slug=REPO_SLUG,
+        owner_id=OWNER_ID,
+        required_label="agent-ok",
+        trusted_proposal_bot_id=bot_id,
+        issue_fetcher=lambda _n: {
+            "number": 202,
+            "user": {"id": float(OWNER_ID)},
+            "labels": [{"name": "agent-ok"}],
+        },
+        issue_events_fetcher=lambda _n: [],
+    )
+    assert any("author numeric ID" in v for v in float_viols)
+    _, float_bot_viols = guard.validate_linked_issues(
+        "Fixes #203",
+        "agent/issue-203",
+        repo_slug=REPO_SLUG,
+        owner_id=OWNER_ID,
+        required_label="agent-ok",
+        trusted_proposal_bot_id=bot_id,
+        issue_fetcher=lambda _n: {
+            "number": 203,
+            "user": {"id": float(bot_id)},
+            "labels": [{"name": "agent-demand-proposal"}, {"name": "agent-ok"}],
+        },
+        issue_events_fetcher=lambda _n: [
+            {"event": "labeled", "label": {"name": "agent-ok"}, "actor": {"id": OWNER_ID}}
+        ],
+    )
+    assert any("author numeric ID" in v for v in float_bot_viols)
