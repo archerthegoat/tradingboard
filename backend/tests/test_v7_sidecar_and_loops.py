@@ -1064,11 +1064,11 @@ def test_systemd_units_runner_privacy_and_bare_if_zero(tmp_path: Path):
         "IOSchedulingClass=idle",
         "CPUQuota=75%",
         "MemoryMax=2G",
-        "Environment=PYTEST_ADDOPTS=-n 1",
+        'Environment="PYTEST_ADDOPTS=-n 1"',
         "Environment=TB_MODE_B_DAILY_CAP=2",
     ):
         assert tok in worker_svc, f"Missing {tok} in tb-agent-pr-worker.service.tmpl"
-    assert "OnCalendar=*-*-* 03:30,04:30:00 Asia/Shanghai" in worker_tmr
+    assert "OnCalendar=*-*-* 03,04:30:00 Asia/Shanghai" in worker_tmr
 
     # Execute mode_b_runner.sh with a stub CLI to verify clean prompt rendering & single-core env!
     issue_spec = tmp_path / "issue.json"
