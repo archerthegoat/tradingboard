@@ -1345,7 +1345,7 @@ def test_scripts_bare_if_zero_and_hardened_systemd_and_issue_template_contracts(
         "Environment=XDG_CONFIG_HOME=__STATE_DIR__/home/.config",
         "Environment=XDG_CACHE_HOME=__STATE_DIR__/home/.cache",
         "Environment=npm_config_cache=__STATE_DIR__/npm-cache",
-        "Environment=PYTEST_ADDOPTS=-n 1",
+        'Environment="PYTEST_ADDOPTS=-n 1"',
         "Environment=TB_MODE_B_DAILY_CAP=2",
         "Environment=TB_MODE_B_LANE_CAP=1",
         "__STATE_DIR__/home/.gemini",
@@ -1366,6 +1366,7 @@ def test_scripts_bare_if_zero_and_hardened_systemd_and_issue_template_contracts(
     ):
         assert token in svc
     assert "Unit=tb-agent-pr-worker.service" in timer
+    assert "OnCalendar=*-*-* 03,04:30:00 Asia/Shanghai" in timer
     assert "Persistent=true" in timer
 
     for token in (

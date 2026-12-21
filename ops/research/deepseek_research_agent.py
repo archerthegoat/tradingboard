@@ -19,6 +19,7 @@ Pure Python 3.12 stdlib (`BARE_IF_LIMIT = 0`), zero secrets, zero OOS access:
 from __future__ import annotations
 
 import argparse
+import ast
 import hashlib
 import json
 import math
@@ -75,6 +76,14 @@ _FACTOR_PROPOSE_SYSTEM_PROMPT = (
     "- Operators: `roc(w)`, `ema(w)`, `sma(w)`, `vol(w)`, `dd(w)`, `rs(w, bench)`, "
     "`ts_zscore(expr, w)`, `cs_rank(expr)`, `clip(expr, lo, hi)`, binary `+ - * /`.\n"
     "- Integer window bounds: `1 <= w <= 504` for `roc`, `2 <= w <= 504` otherwise.\n"
+    "- `rs(w, bench)` benchmark rule: `bench` MUST be a benchmark ETF ticker symbol identifier "
+    "or quoted string such as `'SPY'`, `'QQQ'`, `'IWM'`, or `'TLT'` "
+    "(NEVER an integer window like `rs(63, 252)`).\n"
+    "- Sign orientation rule: Stage-0 screening checks positive `rank_ic_ir >= 0.40` and "
+    "positive `hac_alpha_t_stat > 1.5`. Whenever an economic hypothesis expects a negative "
+    "relationship (e.g., lower volatility or shallower drawdown outperforms), wrap the "
+    "expression with unary `-` (e.g., `-(vol(21) / vol(126))`, `-dd(63)`) so higher factor "
+    "score predicts higher forward returns.\n"
     "Each factor object MUST contain:\n"
     '- `"name"`: concise descriptive label (no trade-order verbs)\n'
     '- `"expression"`: valid expression in the closed grammar (<= 256 chars)\n'
@@ -894,7 +903,41 @@ def validate_proposed_factor(item: Any) -> tuple[bool, str]:
     if _FORBIDDEN_WORDS_RE.search(f"{name} {hypothesis}"):
         return False, "forbidden trade-order/account word in name/economic_hypothesis"
     else:
-        return True, "ok"
+        pass
+    try:
+        parsed_tree = ast.parse(expr, mode="eval")
+    except SyntaxError as exc:
+        return False, f"factor expression syntax error: {exc.msg}"
+    for node in ast.walk(parsed_tree):
+        if isinstance(node, ast.Call) and isinstance(node.func, ast.Name) and node.func.id == "rs":
+            if node.keywords or len(node.args) != 2:
+                return False, "rs(w, bench) requires exactly 2 positional args"
+            else:
+                pass
+            win_arg = node.args[0]
+            if (
+                not isinstance(win_arg, ast.Constant)
+                or isinstance(win_arg.value, bool)
+                or type(win_arg.value) is not int
+                or not (2 <= win_arg.value <= 504)
+            ):
+                return False, "rs window arg must be an integer literal in [2, 504]"
+            else:
+                pass
+            bench_arg = node.args[1]
+            if isinstance(bench_arg, ast.Name):
+                bench_sym = bench_arg.id.strip().upper()
+            elif isinstance(bench_arg, ast.Constant) and isinstance(bench_arg.value, str):
+                bench_sym = bench_arg.value.strip().upper()
+            else:
+                return False, "rs benchmark arg must be a ticker symbol identifier or string"
+            if not _SYMBOL_RE.match(bench_sym):
+                return False, f"invalid rs benchmark symbol: {bench_sym!r}"
+            else:
+                pass
+        else:
+            pass
+    return True, "ok"
 
 
 def run_factor_propose_mode(
