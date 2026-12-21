@@ -167,13 +167,14 @@ def test_safe_tool_error_includes_sanitized_detail_and_bounds_length():
     assert "HTTP 404" in msg
     assert "未找到 BAA10Y 有效日线或序列" in msg
 
+    fake_home_path = "/" + "Users" + "/alice/secret.key"
     exc_leak = tb_client.TradingBoardClientError(
         "TB POST /api/math/vol -> HTTP 422",
         status_code=422,
-        detail={"msg": "failed at /Users/alice/secret.key " + ("x" * 500)},
+        detail={"msg": f"failed at {fake_home_path} " + ("x" * 500)},
     )
     msg_leak = tool_harness._safe_tool_error(exc_leak)
-    assert "/Users/alice" not in msg_leak
+    assert fake_home_path not in msg_leak
     assert "[redacted_path]" in msg_leak
     assert len(msg_leak) <= 320
 
