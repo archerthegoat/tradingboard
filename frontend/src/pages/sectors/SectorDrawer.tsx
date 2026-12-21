@@ -307,7 +307,7 @@ export function SectorDrawer({
         className={cn(
           'tb-quartz-rail fixed top-[52px] bottom-0 z-30 flex flex-col text-primary transition-[right] duration-200',
           rightRailOpen
-            ? 'right-0 w-full max-w-[calc(100vw-16px)] sm:w-[640px] lg:right-[440px] lg:max-w-[calc(100vw-456px)] xl:right-[500px] xl:w-[680px] xl:max-w-[calc(100vw-516px)]'
+            ? 'right-0 w-full max-w-[calc(100vw-16px)] sm:w-[640px] lg:right-[var(--tb-right-rail-w,480px)] lg:max-w-[calc(100vw-var(--tb-right-rail-w,480px)-16px)] xl:w-[680px]'
             : 'right-0 w-full max-w-[calc(100vw-16px)] sm:w-[640px] xl:w-[700px]',
         )}
       >

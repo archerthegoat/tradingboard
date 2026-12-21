@@ -906,11 +906,16 @@ test('v6.1 search-index BFF: ⌘K uses 1-trip /api/screens/search-index for stoc
   expect(await within(dialog).findByText('高收益债利差急扩')).toBeInTheDocument()
   expect(within(dialog).getByText('已挂出事件')).toBeInTheDocument()
 
+  // Sector ETF SMH (has defaultTo navigation) renders secondary `速览` button; cross-asset ETF TLT (no defaultTo) omits redundant secondary button and opens directly on click/Enter.
+  await userEvent.clear(input)
+  await userEvent.type(input, 'SMH')
+  expect(await within(dialog).findByRole('button', { name: '标的速览 SMH' })).toBeInTheDocument()
+
   // Search ETF TLT -> QuickFact works in-place and heavy legacy endpoints were NEVER fetched!
   await userEvent.clear(input)
   await userEvent.type(input, 'TLT')
-  const quickBtn = await within(dialog).findByRole('button', { name: '快速体检 TLT' })
-  await userEvent.click(quickBtn)
+  expect(within(dialog).queryByRole('button', { name: /速览 TLT|快速体检 TLT/ })).toBeNull()
+  await userEvent.keyboard('{Enter}')
   const tltDrawer = await screen.findByRole('complementary', { name: '标的速览 TLT' })
   await waitFor(() => expect(tltDrawer).toHaveTextContent('20+ Year Treasury ETF'))
 
@@ -978,12 +983,13 @@ test('Wave C3: ⌘K indexes 36 cross-asset ETFs & full stock universe and opens 
   renderShell('/sectors?group=themes&symbol=SMH')
   expect(await screen.findByRole('complementary', { name: 'SMH 详情' })).toBeInTheDocument()
 
-  // Search cross-asset ETF 'tlt' and click dedicated 快速体检 button -> opens QuickFactDrawer without changing route!
+  // Search cross-asset ETF 'tlt' -> no redundant secondary button; Enter opens QuickFactDrawer without changing route!
   await userEvent.keyboard('{Control>}k{/Control}')
   const input = await screen.findByLabelText('命令搜索')
   await userEvent.type(input, 'tlt')
-  const quickBtn = await screen.findByRole('button', { name: '快速体检 TLT' })
-  await userEvent.click(quickBtn)
+  expect(await screen.findByText('TLT')).toBeInTheDocument()
+  expect(screen.queryByRole('button', { name: /速览 TLT|快速体检 TLT/ })).toBeNull()
+  await userEvent.keyboard('{Enter}')
 
   const tltDrawer = await screen.findByRole('complementary', { name: '标的速览 TLT' })
   await waitFor(() => expect(tltDrawer).toHaveTextContent('20+ Year Treasury ETF'))
@@ -1504,15 +1510,16 @@ test('v9.0: default "/" redirects to /radar, docked split-pane [Copilot | 标的
   const rail = await screen.findByTestId('docked-right-rail')
   expect(screen.queryByTestId('quick-fact-scrim')).toBeNull()
   const tablist = within(rail).getByRole('tablist', { name: '右侧面板切换' })
-  expect(within(tablist).getByRole('tab', { name: /标的检视/ })).toHaveAttribute('aria-selected', 'true')
+  expect(within(tablist).getByRole('tab', { name: 'NVDA 速览' })).toHaveAttribute('aria-selected', 'true')
+  expect(within(tablist).getByRole('button', { name: '关闭 NVDA 速览' })).toBeInTheDocument()
   expect(await within(rail).findByRole('complementary', { name: '标的速览 NVDA' })).toBeInTheDocument()
 
-  // Clicking "问 Copilot 此标的" switches right rail tab to [Copilot] with focusSymbol=NVDA
+  // Clicking "问 Copilot 此标的" switches right rail tab to [Copilot] with focusSymbol=NVDA in Context Tray
   const askBtn = await within(rail).findByRole('button', { name: '问 Copilot 此标的' })
   await userEvent.click(askBtn)
   expect(within(tablist).getByRole('tab', { name: 'Copilot' })).toHaveAttribute('aria-selected', 'true')
   const copilotDialog = await within(rail).findByRole('dialog', { name: 'DeepSeek AI Copilot 抽屉' })
-  expect(within(copilotDialog).getByLabelText('当前上下文')).toHaveTextContent('NVDA')
+  expect(within(copilotDialog).getByTestId('copilot-context-tray')).toHaveTextContent('NVDA')
 
   // Esc collapses docked right rail cleanly
   await userEvent.keyboard('{Escape}')
@@ -1604,16 +1611,20 @@ test('v11.0: keep-alive Copilot preserves turns across $NVDA tab switch & ⌘I c
   expect(copilotDialog.className).toContain('bg-transparent')
   expect(within(copilotDialog).getByLabelText('当前上下文')).toHaveTextContent('今日决策')
 
+  // Before any ticker is selected, contextual 速览 tab is hidden (single clean Copilot tab)
+  const initialTablist = within(rail).getByRole('tablist', { name: '右侧面板切换' })
+  expect(within(initialTablist).getAllByRole('tab')).toHaveLength(1)
+
   // Send a prompt -> reply includes clickable $NVDA chip
   const textarea = await within(copilotDialog).findByLabelText('向 DeepSeek Copilot 发送指令或提问')
   await userEvent.type(textarea, '分析 NVDA')
   await userEvent.click(within(copilotDialog).getByRole('button', { name: '发送' }))
-  const nvdaChip = await within(copilotDialog).findByRole('button', { name: '检视标的 NVDA' })
+  const nvdaChip = await within(copilotDialog).findByRole('button', { name: '标的速览 NVDA' })
 
-  // Click $NVDA inside Copilot chat -> switches to [标的检视] tab
+  // Click $NVDA inside Copilot chat -> reveals & switches to contextual [NVDA 速览] tab
   await userEvent.click(nvdaChip)
   const tablist = within(rail).getByRole('tablist', { name: '右侧面板切换' })
-  expect(within(tablist).getByRole('tab', { name: /标的检视/ })).toHaveAttribute('aria-selected', 'true')
+  expect(within(tablist).getByRole('tab', { name: 'NVDA 速览' })).toHaveAttribute('aria-selected', 'true')
   const inspectorAside = await within(rail).findByRole('complementary', { name: '标的速览 NVDA' })
   expect(inspectorAside.className).toContain('bg-transparent')
 
@@ -1623,10 +1634,10 @@ test('v11.0: keep-alive Copilot preserves turns across $NVDA tab switch & ⌘I c
   expect(restoredCopilot).toHaveTextContent('核心观察标的为')
   expect(restoredCopilot).toHaveTextContent('建议跟踪 200DMA 支撑')
 
-  // Re-click the SAME $NVDA ticker while on Copilot tab -> selectionSeq MUST switch back to [标的检视]!
-  await userEvent.click(within(restoredCopilot).getByRole('button', { name: '检视标的 NVDA' }))
+  // Re-click the SAME $NVDA ticker while on Copilot tab -> selectionSeq MUST switch back to [NVDA 速览]!
+  await userEvent.click(within(restoredCopilot).getByRole('button', { name: '标的速览 NVDA' }))
   await waitFor(() => {
-    expect(within(tablist).getByRole('tab', { name: /标的检视/ })).toHaveAttribute('aria-selected', 'true')
+    expect(within(tablist).getByRole('tab', { name: 'NVDA 速览' })).toHaveAttribute('aria-selected', 'true')
   })
 
   // While right rail is docked, global 1-4 hotkeys MUST stay alive (Esc priority 60 < 80)!

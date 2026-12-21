@@ -47,7 +47,7 @@ function decorateTextNode(text: string, onSelectSymbol?: (symbol: string) => voi
           key={`sym-${keyIdx++}`}
           type="button"
           onClick={() => onSelectSymbol(sym)}
-          aria-label={`检视标的 ${sym}`}
+          aria-label={`标的速览 ${sym}`}
           className="mx-0.5 inline-flex items-center rounded border border-border-strong bg-surface-elevated px-1.5 py-0.5 font-mono text-xs font-medium text-info transition-colors hover:bg-hover hover:text-primary"
         >
           {sym}
@@ -182,7 +182,7 @@ export function CopilotMarkdown({ content, onSelectSymbol, className }: CopilotM
               <button
                 type="button"
                 onClick={() => onSelectSymbol(sym)}
-                aria-label={`检视标的 ${sym}`}
+                aria-label={`标的速览 ${sym}`}
                 className="mx-0.5 inline-flex items-center rounded border border-border-strong bg-surface-elevated px-1.5 py-0.5 font-mono text-xs font-medium text-info transition-colors hover:bg-hover hover:text-primary"
               >
                 {children}

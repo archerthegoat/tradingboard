@@ -898,29 +898,29 @@ test('v8.0 Volatility, 11-Anchor Heat Strip & PCA panels wrap in TelemetryPlate 
   expect(ctxSnap.subTab).toBe('volatility')
   expect(ctxSnap.timeRange).toBe('6M')
 
-  // VRP TelemetryPlate `? 怎么看` + quiet `AI 解读`
+  // VRP TelemetryPlate `? 怎么看` + draggable AI grip chip
   const vrpPlate = screen.getByRole('region', { name: 'VRP 恐慌溢价主图' })
   await user.click(within(vrpPlate).getByRole('button', { name: /怎么看/ }))
   expect(await screen.findByRole('dialog', { name: 'VIX vs RV20 (VRP) · 怎么看' })).toBeInTheDocument()
   await user.keyboard('{Escape}')
-  await user.click(within(vrpPlate).getByRole('button', { name: /AI 解读/ }))
+  await user.click(within(vrpPlate).getByRole('button', { name: /拖拽或点击挂载至 Copilot/ }))
   expect(ctxSnap.drawerOpen).toBe(true)
   expect(ctxSnap.chartId).toBe('volatility-vrp-hero')
 
   // 11-Anchor Scoreboard is rendered directly on unified 跨资产与波动 tab without duplicate collateral badge
   const board = await screen.findByRole('region', { name: '跨资产 ETF 记分牌' })
   expect(within(board).queryByTestId('collateral-state-badge')).toBeNull()
-  await user.click(within(board).getByRole('button', { name: /AI 解读/ }))
+  await user.click(within(board).getByRole('button', { name: /拖拽或点击挂载至 Copilot/ }))
   expect(ctxSnap.chartId).toBe('cross-asset-11-anchors')
 
-  // Expand collapsible PCA disclosure -> verify TelemetryPlate `? 怎么看` + `AI 解读` + live window timeRange
+  // Expand collapsible PCA disclosure -> verify TelemetryPlate `? 怎么看` + draggable AI grip chip + live window timeRange
   const pcaDisclosure = screen.getByRole('region', { name: '跨资产相关性与 PCA 主成分' })
   await user.click(within(pcaDisclosure).getByRole('button', { name: /跨资产相关性矩阵与 PCA 宏观主成分/ }))
   const pcaPlate = await screen.findByRole('region', { name: '跨资产 PCA 与因果波动率' })
   await user.click(within(pcaPlate).getByRole('button', { name: /怎么看/ }))
   expect(await screen.findByRole('dialog', { name: '跨资产 PCA 与相关性 · 怎么看' })).toBeInTheDocument()
   await user.keyboard('{Escape}')
-  await user.click(within(pcaPlate).getByRole('button', { name: /AI 解读/ }))
+  await user.click(within(pcaPlate).getByRole('button', { name: /拖拽或点击挂载至 Copilot/ }))
   expect(ctxSnap.chartId).toBe('cross-asset-pca')
   expect(ctxSnap.subTab).toBe('cross_asset:pca')
   expect(ctxSnap.timeRange).toBe('252D')

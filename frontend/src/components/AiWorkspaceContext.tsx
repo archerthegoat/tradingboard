@@ -37,6 +37,34 @@ export type AiChartFocus = {
   summaryMetrics?: Record<string, string | number | null>
 }
 
+export const MAX_ATTACHED_CHARTS = 3
+export const TB_CHART_FOCUS_MIME = 'application/x-tb-chart-focus'
+
+export function parseChartFocusTransfer(raw: string | null | undefined): AiChartFocus | null {
+  if (!raw || !raw.trim()) return null
+  try {
+    const parsed: unknown = JSON.parse(raw)
+    if (!parsed || typeof parsed !== 'object' || Array.isArray(parsed)) return null
+    const rec = parsed as Record<string, unknown>
+    const chartId = typeof rec.chartId === 'string' ? rec.chartId.trim() : ''
+    const title = typeof rec.title === 'string' ? rec.title.trim() : ''
+    if (!chartId || !title) return null
+    let summaryMetrics: Record<string, string | number | null> | undefined
+    if (rec.summaryMetrics && typeof rec.summaryMetrics === 'object' && !Array.isArray(rec.summaryMetrics)) {
+      const cleaned: Record<string, string | number | null> = {}
+      for (const [k, v] of Object.entries(rec.summaryMetrics as Record<string, unknown>)) {
+        if (v === null || typeof v === 'string' || (typeof v === 'number' && Number.isFinite(v))) {
+          cleaned[k] = v
+        }
+      }
+      if (Object.keys(cleaned).length > 0) summaryMetrics = cleaned
+    }
+    return summaryMetrics ? { chartId, title, summaryMetrics } : { chartId, title }
+  } catch {
+    return null
+  }
+}
+
 export type AiWorkspaceUiContext = {
   page: string | null
   subTab: string | null
@@ -46,6 +74,7 @@ export type AiWorkspaceUiContext = {
   focusEvent: AiEventFocus | null
   combinerState: AiCombinerState | null
   chartFocus: AiChartFocus | null
+  attachedCharts?: AiChartFocus[]
 }
 
 export type OpenCopilotOptions = {
@@ -56,11 +85,19 @@ export type OpenCopilotOptions = {
 
 export type AiWorkspaceContextValue = {
   context: AiWorkspaceUiContext
+  attachedCharts: AiChartFocus[]
+  draggingChart: AiChartFocus | null
   drawerOpen: boolean
   setDrawerOpen: (next: boolean | ((prev: boolean) => boolean)) => void
   copilotOpenSeq: number
   hasFocusSymbolOverride: boolean
   pendingPrompt: string | null
+  attachChart: (chart: AiChartFocus) => void
+  removeAttachedChart: (chartId: string) => void
+  clearAttachedCharts: () => void
+  setDraggingChart: (chart: AiChartFocus | null) => void
+  setChartFocus: (chart: AiChartFocus | null) => void
+  clearChartFocus: () => void
   openCopilot: (opts?: OpenCopilotOptions) => void
   openWithChartFocus: (chartFocus: AiChartFocus, prompt?: string) => void
   clearPendingPrompt: () => void
@@ -86,6 +123,28 @@ export const EMPTY_AI_WORKSPACE_CONTEXT: AiWorkspaceUiContext = {
   focusEvent: null,
   combinerState: null,
   chartFocus: null,
+  attachedCharts: [],
+}
+
+function normalizeAttachedCharts(charts: readonly AiChartFocus[] | null | undefined): AiChartFocus[] {
+  if (!charts || charts.length === 0) return []
+  const seen = new Set<string>()
+  const out: AiChartFocus[] = []
+  for (const item of charts) {
+    const id = item.chartId.trim()
+    if (!id || seen.has(id)) continue
+    seen.add(id)
+    out.push(item)
+    if (out.length >= MAX_ATTACHED_CHARTS) break
+  }
+  return out
+}
+
+function upsertAttachedChart(prev: readonly AiChartFocus[], chart: AiChartFocus): AiChartFocus[] {
+  const id = chart.chartId.trim()
+  if (!id) return prev.slice()
+  const filtered = prev.filter((item) => item.chartId !== id)
+  return [chart, ...filtered].slice(0, MAX_ATTACHED_CHARTS)
 }
 
 type ContextLayerEntry = {
@@ -128,20 +187,25 @@ function applyPatch(base: AiWorkspaceUiContext, patch: Partial<AiWorkspaceUiCont
   if (patch.focusEvent !== undefined) next.focusEvent = patch.focusEvent
   if (patch.combinerState !== undefined) next.combinerState = patch.combinerState
   if (patch.chartFocus !== undefined) next.chartFocus = patch.chartFocus
+  if (patch.attachedCharts !== undefined) next.attachedCharts = normalizeAttachedCharts(patch.attachedCharts)
   return next
-}
-
-function buildDefaultChartPrompt(chartFocus: AiChartFocus): string {
-  return `请结合当前页面与实时数据，解读「${chartFocus.title}」的现状、历史位置与潜在风险点。`
 }
 
 const NOOP_AI_WORKSPACE_VALUE: AiWorkspaceContextValue = {
   context: EMPTY_AI_WORKSPACE_CONTEXT,
+  attachedCharts: [],
+  draggingChart: null,
   drawerOpen: false,
   setDrawerOpen: () => {},
   copilotOpenSeq: 0,
   hasFocusSymbolOverride: false,
   pendingPrompt: null,
+  attachChart: () => {},
+  removeAttachedChart: () => {},
+  clearAttachedCharts: () => {},
+  setDraggingChart: () => {},
+  setChartFocus: () => {},
+  clearChartFocus: () => {},
   openCopilot: () => {},
   openWithChartFocus: () => {},
   clearPendingPrompt: () => {},
@@ -182,6 +246,16 @@ function AiWorkspaceProviderInner({
   const [pendingPrompt, setPendingPrompt] = useState<string | null>(null)
   const [layers, setLayers] = useState<ContextLayerEntry[]>([])
   const [overrides, setOverrides] = useState<Partial<AiWorkspaceUiContext>>({})
+  const [attachedCharts, setAttachedCharts] = useState<AiChartFocus[]>(() => {
+    if (initialContext?.attachedCharts && initialContext.attachedCharts.length > 0) {
+      return normalizeAttachedCharts(initialContext.attachedCharts)
+    }
+    if (initialContext?.chartFocus) {
+      return normalizeAttachedCharts([initialContext.chartFocus])
+    }
+    return []
+  })
+  const [draggingChart, setDraggingChart] = useState<AiChartFocus | null>(null)
 
   const isControlled = controlledDrawerOpen !== undefined
   const drawerOpen = isControlled ? controlledDrawerOpen : uncontrolledOpen
@@ -226,17 +300,66 @@ function AiWorkspaceProviderInner({
     })
   }, [])
 
-  const setContextPatch = useCallback((patch: Partial<AiWorkspaceUiContext>) => {
-    setOverrides((prev) => {
-      const merged: Partial<AiWorkspaceUiContext> = { ...prev, ...patch }
-      if (patch.focusSymbol !== undefined) {
-        merged.focusSymbol = normalizeSymbol(patch.focusSymbol)
-      }
-      return stableSerialize(prev) === stableSerialize(merged) ? prev : merged
+  const attachChart = useCallback((chart: AiChartFocus) => {
+    setAttachedCharts((prev) => upsertAttachedChart(prev, chart))
+  }, [])
+
+  const removeAttachedChart = useCallback((chartId: string) => {
+    setAttachedCharts((prev) => {
+      const next = prev.filter((item) => item.chartId !== chartId)
+      return next.length === prev.length ? prev : next
     })
   }, [])
 
+  const clearAttachedCharts = useCallback(() => {
+    setAttachedCharts((prev) => (prev.length === 0 ? prev : []))
+  }, [])
+
+  const setChartFocus = useCallback(
+    (chart: AiChartFocus | null) => {
+      if (chart === null) {
+        clearAttachedCharts()
+      } else {
+        attachChart(chart)
+      }
+    },
+    [attachChart, clearAttachedCharts],
+  )
+
+  const clearChartFocus = useCallback(() => {
+    clearAttachedCharts()
+  }, [clearAttachedCharts])
+
+  const setContextPatch = useCallback(
+    (patch: Partial<AiWorkspaceUiContext>) => {
+      if (patch.attachedCharts !== undefined) {
+        setAttachedCharts(normalizeAttachedCharts(patch.attachedCharts))
+      } else if (patch.chartFocus !== undefined) {
+        if (patch.chartFocus === null) {
+          setAttachedCharts((prev) => (prev.length === 0 ? prev : []))
+        } else {
+          setAttachedCharts((prev) => upsertAttachedChart(prev, patch.chartFocus!))
+        }
+      }
+
+      const { chartFocus: _cf, attachedCharts: _ac, ...restPatch } = patch
+      if (Object.keys(restPatch).length === 0) return
+
+      setOverrides((prev) => {
+        const merged: Partial<AiWorkspaceUiContext> = { ...prev, ...restPatch }
+        if (restPatch.focusSymbol !== undefined) {
+          merged.focusSymbol = normalizeSymbol(restPatch.focusSymbol)
+        }
+        return stableSerialize(prev) === stableSerialize(merged) ? prev : merged
+      })
+    },
+    [],
+  )
+
   const clearContextOverrides = useCallback((keys?: readonly (keyof AiWorkspaceUiContext)[]) => {
+    if (!keys || keys.length === 0 || keys.includes('chartFocus') || keys.includes('attachedCharts')) {
+      setAttachedCharts((prev) => (prev.length === 0 ? prev : []))
+    }
     setOverrides((prev) => {
       if (!keys || keys.length === 0) {
         return Object.keys(prev).length === 0 ? prev : {}
@@ -264,6 +387,7 @@ function AiWorkspaceProviderInner({
   const prevPageRef = useRef<string | null>(passiveContext.page)
   useEffect(() => {
     if (prevPageRef.current !== null && passiveContext.page !== prevPageRef.current) {
+      setAttachedCharts((prev) => (prev.length === 0 ? prev : []))
       setOverrides((prev) => {
         if (prev.chartFocus === undefined && prev.focusSymbol === undefined) return prev
         const { chartFocus: _staleChartFocus, focusSymbol: _staleFocusSymbol, ...rest } = prev
@@ -273,21 +397,30 @@ function AiWorkspaceProviderInner({
     prevPageRef.current = passiveContext.page
   }, [passiveContext.page])
 
-  const context = useMemo<AiWorkspaceUiContext>(
-    () => applyPatch(passiveContext, overrides),
-    [passiveContext, overrides],
-  )
+  const context = useMemo<AiWorkspaceUiContext>(() => {
+    const merged = applyPatch(passiveContext, overrides)
+    return {
+      ...merged,
+      chartFocus: attachedCharts[0] ?? null,
+      attachedCharts,
+    }
+  }, [attachedCharts, overrides, passiveContext])
   const hasFocusSymbolOverride = overrides.focusSymbol !== undefined
 
   const openCopilot = useCallback(
     (opts?: OpenCopilotOptions) => {
-      if (opts?.chartFocus !== undefined || opts?.focusSymbol !== undefined) {
-        setOverrides((prev) => {
-          const next: Partial<AiWorkspaceUiContext> = { ...prev }
-          if (opts.chartFocus !== undefined) next.chartFocus = opts.chartFocus
-          if (opts.focusSymbol !== undefined) next.focusSymbol = normalizeSymbol(opts.focusSymbol)
-          return next
-        })
+      if (opts?.chartFocus !== undefined) {
+        if (opts.chartFocus === null) {
+          setAttachedCharts((prev) => (prev.length === 0 ? prev : []))
+        } else {
+          setAttachedCharts((prev) => upsertAttachedChart(prev, opts.chartFocus!))
+        }
+      }
+      if (opts?.focusSymbol !== undefined) {
+        setOverrides((prev) => ({
+          ...prev,
+          focusSymbol: normalizeSymbol(opts.focusSymbol),
+        }))
       }
       if (opts?.prompt !== undefined) {
         const trimmed = opts.prompt.trim()
@@ -301,10 +434,15 @@ function AiWorkspaceProviderInner({
 
   const openWithChartFocus = useCallback(
     (chartFocus: AiChartFocus, prompt?: string) => {
-      const resolvedPrompt = prompt?.trim() || buildDefaultChartPrompt(chartFocus)
-      openCopilot({ chartFocus, prompt: resolvedPrompt })
+      setAttachedCharts((prev) => upsertAttachedChart(prev, chartFocus))
+      const trimmedPrompt = prompt?.trim()
+      if (trimmedPrompt) {
+        setPendingPrompt(trimmedPrompt)
+      }
+      setCopilotOpenSeq((seq) => seq + 1)
+      setDrawerOpen(true)
     },
-    [openCopilot],
+    [setDrawerOpen],
   )
 
   const clearPendingPrompt = useCallback(() => {
@@ -314,11 +452,19 @@ function AiWorkspaceProviderInner({
   const value = useMemo<AiWorkspaceContextValue>(
     () => ({
       context,
+      attachedCharts,
+      draggingChart,
       drawerOpen,
       setDrawerOpen,
       copilotOpenSeq,
       hasFocusSymbolOverride,
       pendingPrompt,
+      attachChart,
+      removeAttachedChart,
+      clearAttachedCharts,
+      setDraggingChart,
+      setChartFocus,
+      clearChartFocus,
       openCopilot,
       openWithChartFocus,
       clearPendingPrompt,
@@ -328,18 +474,25 @@ function AiWorkspaceProviderInner({
       unregisterContextLayer,
     }),
     [
+      attachChart,
+      attachedCharts,
+      clearAttachedCharts,
+      clearChartFocus,
+      clearContextOverrides,
+      clearPendingPrompt,
       context,
-      drawerOpen,
-      setDrawerOpen,
       copilotOpenSeq,
+      draggingChart,
+      drawerOpen,
       hasFocusSymbolOverride,
-      pendingPrompt,
       openCopilot,
       openWithChartFocus,
-      clearPendingPrompt,
-      setContextPatch,
-      clearContextOverrides,
+      pendingPrompt,
       registerContextLayer,
+      removeAttachedChart,
+      setChartFocus,
+      setContextPatch,
+      setDrawerOpen,
       unregisterContextLayer,
     ],
   )

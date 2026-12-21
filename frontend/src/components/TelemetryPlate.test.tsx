@@ -126,8 +126,14 @@ describe('v8.0 TelemetryPlate & Obsidian Primitives', () => {
     await user.keyboard('{Escape}')
     await waitFor(() => expect(screen.queryByRole('dialog', { name: 'VRP 恐慌溢价怎么看' })).toBeNull())
 
-    // Clicking `✦ AI 解读此图` opens Copilot drawer with chartFocus & prompt
-    await user.click(screen.getByRole('button', { name: /AI 解读此图/ }))
+    // Section itself MUST NEVER be draggable (preserves LWC pan/zoom & text selection); only grip chip is draggable
+    expect(plate).not.toHaveAttribute('draggable', 'true')
+    const dragChip = screen.getByTestId('plate-ai-drag-handle')
+    expect(dragChip).toHaveAttribute('draggable', 'true')
+    expect(dragChip).toHaveAttribute('aria-label', '拖拽或点击挂载至 Copilot：VIX vs RV20 恐慌溢价')
+
+    // Clicking grip-chip attaches chartFocus to Context Tray & opens Copilot WITHOUT forcing pendingPrompt
+    await user.click(dragChip)
     await waitFor(() => {
       expect(workspaceSnapshot.current?.drawerOpen).toBe(true)
       expect(workspaceSnapshot.current?.context.chartFocus).toEqual({
@@ -135,12 +141,20 @@ describe('v8.0 TelemetryPlate & Obsidian Primitives', () => {
         title: 'VIX vs RV20 恐慌溢价',
         summaryMetrics: { vix: 18.4, rv20: 13.1, vrp: 5.3 },
       })
-      expect(workspaceSnapshot.current?.pendingPrompt).toContain('VIX vs RV20 恐慌溢价')
+      expect(workspaceSnapshot.current?.attachedCharts).toHaveLength(1)
+      expect(workspaceSnapshot.current?.pendingPrompt).toBeNull()
       expect(workspaceSnapshot.current?.context.page).toBe('market')
       expect(workspaceSnapshot.current?.context.focusSymbol).toBe('SPX')
     })
 
-    // Clearing pending prompt works cleanly
+    // Explicit openWithChartFocus(..., prompt) still sets pendingPrompt cleanly
+    act(() => {
+      workspaceSnapshot.current?.openWithChartFocus(
+        { chartId: 'market-vrp-hero', title: 'VIX vs RV20 恐慌溢价' },
+        '自定义提问',
+      )
+    })
+    expect(workspaceSnapshot.current?.pendingPrompt).toBe('自定义提问')
     act(() => {
       workspaceSnapshot.current?.clearPendingPrompt()
     })

@@ -42,9 +42,13 @@ import {
 import { AiActionConfirmCard } from '@/components/AiActionConfirmCard'
 import { CopilotMarkdown } from '@/components/CopilotMarkdown'
 import {
+  type AiChartFocus,
   type AiEventFocus,
   type AiStrategyFocus,
   type AiWorkspaceUiContext,
+  MAX_ATTACHED_CHARTS,
+  parseChartFocusTransfer,
+  TB_CHART_FOCUS_MIME,
   useAiWorkspace,
 } from '@/components/AiWorkspaceContext'
 import { Segmented, StatusBadge, type ObsidianBadgeTone } from '@/components/Primitives'
@@ -286,7 +290,14 @@ function mergeAiContext(
   route: AiWorkspaceUiContext,
   quickFactSymbol: string | null,
   hasFocusSymbolOverride: boolean,
+  attachedCharts: readonly AiChartFocus[],
 ): AiWorkspaceUiContext {
+  const effectiveAttached =
+    attachedCharts.length > 0
+      ? attachedCharts.slice(0, MAX_ATTACHED_CHARTS)
+      : (ws.chartFocus ?? route.chartFocus)
+        ? [(ws.chartFocus ?? route.chartFocus)!]
+        : []
   return {
     page: ws.page ?? route.page ?? 'market',
     subTab: ws.subTab ?? route.subTab,
@@ -297,11 +308,24 @@ function mergeAiContext(
     focusStrategy: ws.focusStrategy ?? route.focusStrategy,
     focusEvent: ws.focusEvent ?? route.focusEvent,
     combinerState: ws.combinerState ?? route.combinerState,
-    chartFocus: ws.chartFocus ?? route.chartFocus,
+    chartFocus: effectiveAttached[0] ?? null,
+    attachedCharts: effectiveAttached,
   }
 }
 
 function buildQuickChips(ctx: AiWorkspaceUiContext): readonly string[] {
+  const charts = ctx.attachedCharts && ctx.attachedCharts.length > 0
+    ? ctx.attachedCharts
+    : ctx.chartFocus
+      ? [ctx.chartFocus]
+      : []
+  if (charts.length > 1) {
+    const titles = charts.map((c) => `「${c.title}」`).join('、')
+    return [
+      `交叉对比已挂载的 ${charts.length} 张图表（${titles}）的共振信号与背离风险`,
+      `总结 ${titles} 当前最需要警惕的证伪观测点`,
+    ]
+  }
   if (ctx.chartFocus) {
     return [
       `请解读「${ctx.chartFocus.title}」的当前位置与潜在风险点`,
@@ -377,52 +401,91 @@ function formatTraceLabel(trace: SidecarToolTraceEvent): string {
   return sym ? `${base} (${sym})` : base
 }
 
-function ToolTraceList({ traces }: { traces: readonly SidecarToolTraceEvent[] }) {
-  const [expanded, setExpanded] = useState(false)
+function ToolTraceList({
+  traces,
+  turnFailed = false,
+}: {
+  traces: readonly SidecarToolTraceEvent[]
+  turnFailed?: boolean
+}) {
+  const [userExpanded, setUserExpanded] = useState<boolean | null>(null)
   if (traces.length === 0) return null
+
+  const runningTraces = traces.filter((t) => t.status === 'running')
+  const hasRunning = runningTraces.length > 0
+  const okTraces = traces.filter((t) => t.status === 'ok')
+  const proposedTraces = traces.filter((t) => t.status === 'proposed')
+  const errorTraces = traces.filter((t) => t.status === 'error')
+  const hasUnrecoveredError = Boolean(turnFailed && errorTraces.length > 0)
+  const expanded = userExpanded ?? hasUnrecoveredError
+
+  const totalDurationMs = traces.reduce(
+    (sum, t) => sum + (t.duration_ms != null && Number.isFinite(t.duration_ms) ? t.duration_ms : 0),
+    0,
+  )
+  const durationSuffix = totalDurationMs > 0 ? ` · ${Math.round(totalDurationMs)}ms` : ''
+
+  const summaryCount = okTraces.length > 0 ? okTraces.length : traces.length
+  const summaryLabel = hasUnrecoveredError
+    ? `数据读取失败 (${errorTraces.length} 项异常${durationSuffix})`
+    : okTraces.length === 0 && proposedTraces.length > 0
+      ? `已生成 ${proposedTraces.length} 项操作提案${durationSuffix}`
+      : `已读取 ${summaryCount} 项数据${durationSuffix}`
 
   return (
     <div data-testid="copilot-tool-traces" className="space-y-1.5">
-      <div className="flex flex-wrap items-center gap-1.5">
-        {traces.map((t, idx) => {
-          const label = formatTraceLabel(t)
-          const durText = t.duration_ms != null && Number.isFinite(t.duration_ms) ? ` · ${t.duration_ms}ms` : ''
-          return (
-            <button
+      {hasRunning ? (
+        <div className="flex flex-wrap items-center gap-1.5">
+          {runningTraces.map((t, idx) => (
+            <span
               key={t.call_id ?? `${t.tool_name}-${idx}`}
-              type="button"
-              aria-expanded={expanded}
-              onClick={() => setExpanded((v) => !v)}
-              className={cn(
-                'inline-flex max-w-full items-center gap-1.5 rounded-md border px-2 py-0.5 text-xs tabular-nums transition-colors',
-                t.status === 'running'
-                  ? 'border-sky-400/35 bg-sky-500/12 text-info'
-                  : t.status === 'ok'
-                    ? 'border-emerald-400/30 bg-emerald-500/10 text-pos hover:bg-emerald-500/16'
-                    : t.status === 'proposed'
-                      ? 'border-border-strong bg-elevated text-primary'
-                      : 'border-rose-400/35 bg-rose-500/10 text-neg',
-              )}
+              className="inline-flex max-w-full items-center gap-1.5 rounded-md border border-sky-400/35 bg-sky-500/12 px-2 py-0.5 text-xs text-info tabular-nums"
             >
-              {t.status === 'running' ? (
-                <Loader2 className="h-3 w-3 shrink-0 animate-spin" aria-hidden="true" />
-              ) : t.status === 'ok' ? (
-                <CheckCircle2 className="h-3 w-3 shrink-0" aria-hidden="true" />
-              ) : t.status === 'proposed' ? (
-                <Terminal className="h-3 w-3 shrink-0" aria-hidden="true" />
-              ) : (
-                <XCircle className="h-3 w-3 shrink-0" aria-hidden="true" />
-              )}
-              <span className="truncate">
-                {t.status === 'ok' ? `✓ ${label}${durText}` : `${label}${durText}`}
-              </span>
-            </button>
-          )
-        })}
-      </div>
+              <Loader2 className="h-3 w-3 shrink-0 animate-spin" aria-hidden="true" />
+              <span className="truncate">{formatTraceLabel(t)}</span>
+            </span>
+          ))}
+          {okTraces.length > 0 && (
+            <span className="inline-flex items-center gap-1 rounded-md border border-emerald-400/25 bg-emerald-500/[0.08] px-2 py-0.5 text-xs text-pos tabular-nums">
+              <CheckCircle2 className="h-3 w-3 shrink-0" aria-hidden="true" />
+              <span>已读取 {okTraces.length} 项数据</span>
+            </span>
+          )}
+        </div>
+      ) : (
+        <div className="flex flex-wrap items-center gap-1.5">
+          <button
+            type="button"
+            data-testid="copilot-tool-trace-summary"
+            aria-expanded={expanded}
+            onClick={() => setUserExpanded((prev) => !(prev ?? hasUnrecoveredError))}
+            className={cn(
+              'inline-flex max-w-full items-center gap-1.5 rounded-md border px-2.5 py-0.5 text-xs tabular-nums transition-colors',
+              hasUnrecoveredError
+                ? 'border-rose-400/35 bg-rose-500/10 text-neg hover:bg-rose-500/16'
+                : 'border-emerald-400/30 bg-emerald-500/10 text-pos hover:bg-emerald-500/16',
+            )}
+          >
+            {hasUnrecoveredError ? (
+              <XCircle className="h-3 w-3 shrink-0" aria-hidden="true" />
+            ) : (
+              <CheckCircle2 className="h-3 w-3 shrink-0" aria-hidden="true" />
+            )}
+            <span className="truncate">{summaryLabel}</span>
+            {expanded ? (
+              <ChevronDown className="h-3 w-3 shrink-0 opacity-80" aria-hidden="true" />
+            ) : (
+              <ChevronRight className="h-3 w-3 shrink-0 opacity-80" aria-hidden="true" />
+            )}
+          </button>
+        </div>
+      )}
 
-      {expanded && (
-        <div className="space-y-1.5 rounded-md border border-border bg-canvas/85 p-2.5 text-xs">
+      {!hasRunning && expanded && (
+        <div
+          data-testid="copilot-tool-trace-details"
+          className="space-y-1.5 rounded-md border border-border bg-canvas/85 p-2.5 text-xs"
+        >
           {traces.map((t, idx) => (
             <div
               key={`detail-${t.call_id ?? `${t.tool_name}-${idx}`}`}
@@ -438,7 +501,7 @@ function ToolTraceList({ traces }: { traces: readonly SidecarToolTraceEvent[] })
                     </span>
                   )}
                 </span>
-                <span className="text-muted tabular-nums">
+                <span className={cn('tabular-nums', t.status === 'error' ? 'text-neg' : 'text-muted')}>
                   {t.status}
                   {t.duration_ms != null ? ` · ${t.duration_ms}ms` : ''}
                 </span>
@@ -621,9 +684,17 @@ function AiCopilotDrawerPanel({
     [location.pathname, location.search, quickFactSymbol],
   )
   const uiContext = useMemo(
-    () => mergeAiContext(ws.context, routeFallback, quickFactSymbol, ws.hasFocusSymbolOverride),
-    [quickFactSymbol, routeFallback, ws.context, ws.hasFocusSymbolOverride],
+    () =>
+      mergeAiContext(
+        ws.context,
+        routeFallback,
+        quickFactSymbol,
+        ws.hasFocusSymbolOverride,
+        ws.attachedCharts,
+      ),
+    [quickFactSymbol, routeFallback, ws.attachedCharts, ws.context, ws.hasFocusSymbolOverride],
   )
+  const attachedCharts = uiContext.attachedCharts ?? []
   const pageLabel = PAGE_LABELS[uiContext.page ?? 'market'] ?? uiContext.page ?? '市场归因'
   const quickChips = useMemo(() => buildQuickChips(uiContext), [uiContext])
 
@@ -632,6 +703,7 @@ function AiCopilotDrawerPanel({
   const [turns, setTurns] = useState<ChatTurn[]>([])
   const [conversationId, setConversationId] = useState<string | null>(null)
   const [streaming, setStreaming] = useState(false)
+  const [dragOver, setDragOver] = useState(false)
 
   const abortRef = useRef<AbortController | null>(null)
   const inputRef = useRef<HTMLTextAreaElement | null>(null)
@@ -913,18 +985,54 @@ function AiCopilotDrawerPanel({
     contextMetaParts.push(mode === 'deep' ? health.deep_model : health.fast_model)
   }
 
+  const hasChartDropPayload = (dt: DataTransfer | null | undefined) => {
+    if (ws.draggingChart !== null) return true
+    if (!dt?.types) return false
+    return Array.from(dt.types).includes(TB_CHART_FOCUS_MIME)
+  }
+
+  const showContextTray =
+    Boolean(uiContext.focusSymbol) ||
+    attachedCharts.length > 0 ||
+    dragOver ||
+    ws.draggingChart !== null
+
   return (
     <aside
       role="dialog"
       aria-modal="false"
       aria-label="DeepSeek AI Copilot 抽屉"
+      data-drag-over={dragOver ? 'true' : 'false'}
       hidden={!visible}
       aria-hidden={!visible}
+      onDragOver={(e) => {
+        if (!hasChartDropPayload(e.dataTransfer)) return
+        e.preventDefault()
+        if (e.dataTransfer) e.dataTransfer.dropEffect = 'copy'
+        if (!dragOver) setDragOver(true)
+      }}
+      onDragLeave={(e) => {
+        if (!e.currentTarget.contains(e.relatedTarget as Node | null)) {
+          setDragOver(false)
+        }
+      }}
+      onDrop={(e) => {
+        if (!hasChartDropPayload(e.dataTransfer)) return
+        e.preventDefault()
+        setDragOver(false)
+        const raw = e.dataTransfer?.getData(TB_CHART_FOCUS_MIME) ?? ''
+        const parsed = parseChartFocusTransfer(raw) ?? ws.draggingChart
+        if (parsed) {
+          ws.attachChart(parsed)
+        }
+        ws.setDraggingChart(null)
+      }}
       className={cn(
-        'flex flex-col text-primary',
+        'flex flex-col text-primary transition-[box-shadow,background-color]',
         docked
           ? 'min-h-0 flex-1 bg-transparent'
           : 'fixed inset-y-0 right-0 z-[55] w-[500px] max-w-[95vw] border-l border-border-strong bg-surface shadow-xl',
+        dragOver && 'bg-info/[0.04] ring-2 ring-inset ring-info/60',
         !visible && 'hidden',
       )}
     >
@@ -952,40 +1060,6 @@ function AiCopilotDrawerPanel({
               </span>
               {contextMetaParts.length > 0 && (
                 <span className="text-secondary">· {contextMetaParts.join(' · ')}</span>
-              )}
-              {uiContext.focusSymbol && (
-                <span
-                  data-testid="copilot-focus-symbol-chip"
-                  className="inline-flex items-center gap-1 rounded-full border border-sky-400/30 bg-sky-500/12 px-2 py-0.5 font-mono text-xs text-info"
-                >
-                  <span>标的：{uiContext.focusSymbol}</span>
-                  <button
-                    type="button"
-                    aria-label="清除聚焦标的"
-                    onClick={() => {
-                      ws.setContextPatch({ focusSymbol: null })
-                      if (quickFactSymbol && quickFactSymbol.toUpperCase() === uiContext.focusSymbol) {
-                        closeQuickFact()
-                      }
-                    }}
-                    className="rounded-full p-0.5 text-secondary transition-colors hover:bg-white/[0.12] hover:text-primary"
-                  >
-                    <X className="h-3 w-3" aria-hidden="true" />
-                  </button>
-                </span>
-              )}
-              {uiContext.chartFocus && (
-                <span className="inline-flex items-center gap-1 font-sans text-xs text-info">
-                  <span>· 聚焦图：{uiContext.chartFocus.title}</span>
-                  <button
-                    type="button"
-                    aria-label="清除聚焦图表"
-                    onClick={() => ws.setContextPatch({ chartFocus: null })}
-                    className="rounded p-0.5 text-secondary hover:bg-hover hover:text-primary"
-                  >
-                    <X className="h-3 w-3" aria-hidden="true" />
-                  </button>
-                </span>
               )}
             </div>
           </div>
@@ -1142,7 +1216,7 @@ function AiCopilotDrawerPanel({
                             </div>
                           )}
 
-                          <ToolTraceList traces={turn.toolTraces} />
+                          <ToolTraceList traces={turn.toolTraces} turnFailed={Boolean(turn.error)} />
 
                           {turn.richCards.map((card, cIdx) => (
                             <RichCardView
@@ -1189,6 +1263,68 @@ function AiCopilotDrawerPanel({
             docked ? 'border-t border-white/10 bg-transparent' : 'border-t border-border bg-surface/95',
           )}
         >
+          {showContextTray && (
+            <div
+              data-testid="copilot-context-tray"
+              aria-label="已挂载上下文"
+              className="flex flex-wrap items-center gap-1.5"
+            >
+              {uiContext.focusSymbol && (
+                <span
+                  data-testid="copilot-focus-symbol-chip"
+                  className="inline-flex items-center gap-1 rounded-full border border-sky-400/30 bg-sky-500/12 px-2 py-0.5 font-mono text-xs text-info"
+                >
+                  <span>标的：{uiContext.focusSymbol}</span>
+                  <button
+                    type="button"
+                    aria-label="清除聚焦标的"
+                    onClick={() => {
+                      ws.setContextPatch({ focusSymbol: null })
+                      if (quickFactSymbol && quickFactSymbol.toUpperCase() === uiContext.focusSymbol) {
+                        closeQuickFact()
+                      }
+                    }}
+                    className="rounded-full p-0.5 text-secondary transition-colors hover:bg-white/[0.12] hover:text-primary"
+                  >
+                    <X className="h-3 w-3" aria-hidden="true" />
+                  </button>
+                </span>
+              )}
+              {attachedCharts.map((chart) => (
+                <span
+                  key={chart.chartId}
+                  data-testid={`copilot-attached-chart-${chart.chartId}`}
+                  className="inline-flex max-w-full items-center gap-1 rounded-full border border-white/[0.14] bg-white/[0.06] px-2.5 py-0.5 text-xs text-info"
+                >
+                  <span className="truncate">图表：{chart.title}</span>
+                  <button
+                    type="button"
+                    aria-label={`移除挂载图表：${chart.title}`}
+                    onClick={() => ws.removeAttachedChart(chart.chartId)}
+                    className="shrink-0 rounded-full p-0.5 text-secondary transition-colors hover:bg-white/[0.12] hover:text-primary"
+                  >
+                    <X className="h-3 w-3" aria-hidden="true" />
+                  </button>
+                </span>
+              ))}
+              {attachedCharts.length > 1 && (
+                <button
+                  type="button"
+                  onClick={() => ws.clearAttachedCharts()}
+                  aria-label="清空全部挂载图表"
+                  className="rounded-full px-2 py-0.5 text-xs text-muted transition-colors hover:bg-white/[0.06] hover:text-primary"
+                >
+                  清空
+                </button>
+              )}
+              {(dragOver || ws.draggingChart !== null) && (
+                <span className="inline-flex items-center rounded-full border border-dashed border-info/50 bg-info/[0.08] px-2.5 py-0.5 text-xs text-info">
+                  松手挂载图表至上下文（最多 {MAX_ATTACHED_CHARTS} 项）
+                </span>
+              )}
+            </div>
+          )}
+
           {healthState === 'online' && (
             <>
               <div

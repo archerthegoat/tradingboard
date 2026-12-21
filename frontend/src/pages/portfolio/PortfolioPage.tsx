@@ -235,7 +235,7 @@ export function PortfolioPage() {
             onChange={setSubTab}
           />
           <span className="text-xs text-muted">
-            点击任意标的整行即可打开右侧「标的检视」抽屉
+            点击任意标的整行即可打开右侧「标的速览」抽屉
           </span>
         </div>
 

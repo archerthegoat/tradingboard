@@ -92,9 +92,9 @@ function rankEntries(entries: PaletteEntry[], rawQuery: string): PaletteEntry[] 
       id: `adhoc:${upper}`,
       kind: 'stock',
       code: upper,
-      label: `打开 ${upper} 标的检视器`,
+      label: `打开 ${upper} 标的速览`,
       subtitle: '速览提醒 · 5Y 估值河流 · AI 买方研报',
-      badges: ['标的检视器'],
+      badges: ['标的速览'],
       quickFactSymbol: upper,
     })
   }
@@ -390,7 +390,7 @@ function CommandPaletteDialog({ onClose }: { onClose: () => void }) {
                 else commit(active)
               }
             }}
-            placeholder="跳转工作台、打开个股/ETF 检视器、搜索策略或事件…"
+            placeholder="跳转工作台、打开个股/ETF 标的速览、搜索策略或事件…"
             aria-label="命令搜索"
             className="w-full bg-transparent text-sm text-primary outline-none placeholder:text-muted"
           />
@@ -444,18 +444,18 @@ function CommandPaletteDialog({ onClose }: { onClose: () => void }) {
                       {b}
                     </span>
                   ))}
-                  {item.quickFactSymbol && (
+                  {item.quickFactSymbol && item.defaultTo && (
                     <button
                       type="button"
-                      aria-label={`快速体检 ${item.code}`}
-                      title={`在当前页打开 ${item.code} 全局标的检视器 (Shift+Enter)`}
+                      aria-label={`标的速览 ${item.code}`}
+                      title={`在当前页打开 ${item.code} 标的速览 (Shift+Enter)`}
                       onClick={(e) => {
                         e.stopPropagation()
                         commitQuickFact(item)
                       }}
                       className="inline-flex items-center rounded border border-border-strong bg-surface px-2 py-0.5 text-xs font-medium text-info transition-colors hover:bg-hover hover:text-primary"
                     >
-                      <span>快速体检</span>
+                      <span>速览</span>
                     </button>
                   )}
                 </div>
@@ -465,7 +465,7 @@ function CommandPaletteDialog({ onClose }: { onClose: () => void }) {
         </ul>
         <footer className="flex flex-wrap items-center justify-between gap-2 border-t border-border bg-canvas px-3.5 py-2 text-xs text-muted">
           <span>
-            个股/ETF Enter 直开标的检视器 · 页面/策略/事件 Enter 跳转
+            个股/ETF Enter 直开标的速览 · 页面/策略/事件 Enter 跳转
             {stockCount > 0 ? ` · 已索引 ${stockCount} 股` : ''}
             {etfCount > 0 ? ` · ${etfCount} ETF` : ''}
             {strategyCount > 0 ? ` · ${strategyCount} 策略` : ''}
@@ -481,12 +481,12 @@ function CommandPaletteDialog({ onClose }: { onClose: () => void }) {
 const SHORTCUTS = [
   ['⌘K / Ctrl+K', '打开或关闭命令面板'],
   ['⌘I / Ctrl+I', '打开或关闭 DeepSeek AI Copilot 面板'],
-  ['Shift+Enter', '在命令面板中直接打开全局标的检视器'],
+  ['Shift+Enter', '在命令面板中直接打开标的速览'],
   ['1 – 4', '直达工作台：1 今日决策 · 2 自选与提醒 · 3 市场归因 · 4 量化验证'],
   ['/', '聚焦页内搜索（其他页打开命令面板）'],
-  ['↑ / ↓ 或 j / k', '在主表中移动行光标（检视器打开时联动切换）'],
+  ['↑ / ↓ 或 j / k', '在主表中移动行光标（详情抽屉打开时联动切换）'],
   ['Enter', '打开当前光标行详情'],
-  ['Esc', '按层关闭：命令面板 → 快捷键表 → 弹层 → 右侧面板 → 检视器 → 行光标'],
+  ['Esc', '按层关闭：命令面板 → 快捷键表 → 弹层 → 右侧面板 → 标的速览 → 行光标'],
   ['?', '显示或关闭此快捷键速查表'],
 ] as const
 

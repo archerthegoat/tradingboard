@@ -1,7 +1,11 @@
 import { Popover } from '@base-ui/react/popover'
-import { X } from 'lucide-react'
+import { GripVertical, X } from 'lucide-react'
 import { type ReactNode, useState } from 'react'
-import { type AiChartFocus, useAiWorkspace } from '@/components/AiWorkspaceContext'
+import {
+  type AiChartFocus,
+  TB_CHART_FOCUS_MIME,
+  useAiWorkspace,
+} from '@/components/AiWorkspaceContext'
 import type { ObsidianBadgeTone } from '@/components/Primitives'
 import { ESC_PRIORITY, useEscHandler, useHotkeysContext } from '@/lib/hotkeysStore'
 import { cn } from '@/lib/utils'
@@ -42,7 +46,7 @@ const STRESS_GLOW_TONE: Partial<Record<ObsidianBadgeTone, 'warn' | 'info' | 'vio
  * - Razor-thin hairline outer plate with breathing room (no box-in-box nesting)
  * - Optional 1-line dynamic Chinese verdict ribbon directly under header
  * - Built-in `? 怎么看` Base UI Popover reading guide
- * - Built-in quiet `AI 解读` Copilot context trigger wired into `AiWorkspaceContext`
+ * - Built-in draggable `AI` grip-chip wired into `AiWorkspaceContext` (never makes `<section>` draggable)
  */
 export function TelemetryPlate({
   title,
@@ -58,7 +62,7 @@ export function TelemetryPlate({
   children,
   className,
 }: TelemetryPlateProps) {
-  const { openWithChartFocus } = useAiWorkspace()
+  const { openWithChartFocus, setDraggingChart } = useAiWorkspace()
   const hotkeysCtx = useHotkeysContext()
   const [guideOpen, setGuideOpen] = useState(false)
 
@@ -137,11 +141,24 @@ export function TelemetryPlate({
           {chartFocus && (
             <button
               type="button"
+              draggable
+              data-testid="plate-ai-drag-handle"
               onClick={() => openWithChartFocus(chartFocus)}
-              aria-label={`AI 解读此图：${chartFocus.title}`}
-              className="inline-flex h-7 items-center rounded-full border border-white/[0.08] bg-white/[0.025] px-3 text-xs font-medium text-secondary transition-colors hover:border-white/[0.16] hover:bg-white/[0.06] hover:text-primary"
+              onDragStart={(e) => {
+                e.dataTransfer?.setData(TB_CHART_FOCUS_MIME, JSON.stringify(chartFocus))
+                e.dataTransfer?.setData('text/plain', chartFocus.title)
+                if (e.dataTransfer) {
+                  e.dataTransfer.effectAllowed = 'copy'
+                }
+                setDraggingChart(chartFocus)
+              }}
+              onDragEnd={() => setDraggingChart(null)}
+              aria-label={`拖拽或点击挂载至 Copilot：${chartFocus.title}`}
+              title={`拖拽或点击挂载至 Copilot：${chartFocus.title}`}
+              className="inline-flex h-7 cursor-grab items-center gap-1 rounded-full border border-white/[0.08] bg-white/[0.025] px-2.5 text-xs font-medium text-secondary transition-colors hover:border-info/35 hover:bg-info/[0.08] hover:text-primary active:cursor-grabbing"
             >
-              <span>AI 解读</span>
+              <GripVertical className="h-3.5 w-3.5 text-muted" aria-hidden="true" />
+              <span>AI</span>
             </button>
           )}
         </div>
