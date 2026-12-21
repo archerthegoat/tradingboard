@@ -1261,6 +1261,59 @@ def test_list_financial_facts_for_symbols_concept_filter_preserves_multi_taxonom
         conn.close()
 
 
+def test_list_financial_facts_for_symbols_min_end_date_small_and_large_batches():
+    conn = connect(":memory:")
+    try:
+        rows = [
+            ef.FinancialFact(
+                symbol="SYN0",
+                cik="0000000001",
+                taxonomy="us-gaap",
+                concept="Revenues",
+                start_date="2015-01-01",
+                end_date="2015-12-31",
+                value=10.0,
+                unit="USD",
+                form="10-K",
+                accn="0001-old",
+                filed="2016-02-01",
+            ),
+            ef.FinancialFact(
+                symbol="SYN0",
+                cik="0000000001",
+                taxonomy="us-gaap",
+                concept="Revenues",
+                start_date="2025-01-01",
+                end_date="2025-12-31",
+                value=20.0,
+                unit="USD",
+                form="10-K",
+                accn="0001-new",
+                filed="2026-02-01",
+            ),
+        ]
+        store.upsert_financial_facts(conn, rows)
+
+        # Small batch (<= 50) with and without concepts
+        s_all = store.list_financial_facts_for_symbols(conn, ["SYN0"], min_end_date="2022-01-01")
+        assert [f.end_date for f in s_all["SYN0"]] == ["2025-12-31"]
+        s_con = store.list_financial_facts_for_symbols(
+            conn, ["SYN0"], concepts=["Revenues"], min_end_date="2022-01-01"
+        )
+        assert [f.end_date for f in s_con["SYN0"]] == ["2025-12-31"]
+
+        # Large batch (> 50) with and without concepts
+        big_syms = ["SYN0", *[f"PAD{i}" for i in range(60)]]
+        b_all = store.list_financial_facts_for_symbols(conn, big_syms, min_end_date="2022-01-01")
+        assert [f.end_date for f in b_all["SYN0"]] == ["2025-12-31"]
+        b_con = store.list_financial_facts_for_symbols(
+            conn, big_syms, concepts=["Revenues"], min_end_date="2022-01-01"
+        )
+        assert [f.end_date for f in b_con["SYN0"]] == ["2025-12-31"]
+    finally:
+        conn.close()
+
+
 def test_incremental_sector_fundamentals_matches_single_and_full_across_restatements():
     # Two synthetic constituents with 5 quarters, a 10-Q/A restatement, and a 2:1 ASC 260 split.
     q_base = [

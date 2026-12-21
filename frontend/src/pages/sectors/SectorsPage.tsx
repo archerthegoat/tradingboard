@@ -1,6 +1,6 @@
 import { useQuery, useQueryClient } from '@tanstack/react-query'
 import { CheckCircle2, ChevronDown, ChevronRight, Info, MinusCircle, XCircle } from 'lucide-react'
-import { useCallback, useEffect, useMemo, useState } from 'react'
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { useSearchParams } from 'react-router'
 import {
   type CotRow,
@@ -843,6 +843,16 @@ function RankingTable(p: {
   onSelect: (s: string) => void
 }) {
   const qc = useQueryClient()
+  const hoverPrefetchTimerRef = useRef<number | null>(null)
+
+  useEffect(() => {
+    return () => {
+      if (hoverPrefetchTimerRef.current !== null) {
+        window.clearTimeout(hoverPrefetchTimerRef.current)
+        hoverPrefetchTimerRef.current = null
+      }
+    }
+  }, [])
 
   return (
     <section aria-label="强弱排名" className="tb-plate overflow-hidden">
@@ -961,9 +971,21 @@ function RankingTable(p: {
                   onClick={() => p.onSelect(row.symbol)}
                   onMouseEnter={() => {
                     p.onHover(row.symbol)
-                    void qc.prefetchQuery(sectorQuery(row.symbol, p.detailPeriod))
+                    if (hoverPrefetchTimerRef.current !== null) {
+                      window.clearTimeout(hoverPrefetchTimerRef.current)
+                    }
+                    hoverPrefetchTimerRef.current = window.setTimeout(() => {
+                      hoverPrefetchTimerRef.current = null
+                      void qc.prefetchQuery(sectorQuery(row.symbol, p.detailPeriod))
+                    }, 250)
                   }}
-                  onMouseLeave={() => p.onHover(null)}
+                  onMouseLeave={() => {
+                    if (hoverPrefetchTimerRef.current !== null) {
+                      window.clearTimeout(hoverPrefetchTimerRef.current)
+                      hoverPrefetchTimerRef.current = null
+                    }
+                    p.onHover(null)
+                  }}
                   className={cn(
                     'h-10 cursor-pointer border-b border-border last:border-b-0 transition-colors',
                     sel

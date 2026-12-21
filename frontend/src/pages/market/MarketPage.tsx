@@ -526,7 +526,7 @@ function RegimeHeadlineStrip({
       <div className="flex flex-wrap items-center justify-between gap-x-4 gap-y-1.5 tabular-nums">
         <div className="flex flex-wrap items-baseline gap-3">
           <span aria-hidden="true" className={cn('h-2 w-2 self-center rounded-full', levelStyle.dot)} />
-          <h1 className={`text-hero ${cn('font-light leading-none tracking-tight tabular-nums', levelStyle.text)}`}>
+          <h1 className={cn('text-[22px] font-semibold leading-tight tracking-[-0.01em] tabular-nums', levelStyle.text)}>
             {cleanName}
           </h1>
           {dur && <span className="font-mono text-xs text-muted">{dur}</span>}

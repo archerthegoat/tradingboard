@@ -133,7 +133,7 @@ warm_cache() {
     local warm_base="${TB_WARM_BASE:-http://127.0.0.1:4200}"
     if command -v "$UV_BIN" >/dev/null 2>&1; then
       local warm_rc=0
-      "$UV_BIN" run --project "$REPO_ROOT/backend" tb warm --base "$warm_base" --format md || warm_rc=$?
+      "$UV_BIN" run --project "$REPO_ROOT/backend" tb warm --base "$warm_base" --persist-snapshots --format md || warm_rc=$?
       if [ "$warm_rc" -ne 0 ]; then
         echo "WARN: tb warm exited with $warm_rc (non-fatal)"
       fi

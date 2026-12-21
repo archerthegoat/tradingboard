@@ -1270,3 +1270,34 @@ test('v6.1+v11 regressions: SectorDrawer aligns Candle + Ratio dates and SectorM
   expect(candleDates).toHaveLength(5)
   expect(ratioDates).toEqual(candleDates)
 })
+
+test('RankingTable debounces row hover prefetch (250ms) and cancels on quick mouse leave', async () => {
+  const sectorCalls: string[] = []
+  vi.stubGlobal(
+    'fetch',
+    vi.fn(async (request: Request) => {
+      const url = new URL(request.url)
+      if (url.pathname === '/api/screens/sectors') return json(sectors)
+      if (url.pathname === '/api/screens/sector') {
+        sectorCalls.push(url.searchParams.get('symbol') ?? '')
+        return json(makeDetail('SMH', '半导体'))
+      }
+      return new Response('{}', { status: 404 })
+    }),
+  )
+
+  renderAt('/sectors?group=themes')
+  const ranking = await screen.findByRole('region', { name: '强弱排名' })
+  const smhRow = within(ranking).getByRole('row', { name: /SMH/ })
+
+  // Quick hover + leave before 250ms must NOT trigger prefetch
+  await userEvent.hover(smhRow)
+  await new Promise((resolve) => setTimeout(resolve, 60))
+  await userEvent.unhover(smhRow)
+  await new Promise((resolve) => setTimeout(resolve, 260))
+  expect(sectorCalls).toEqual([])
+
+  // Sustained hover >= 250ms triggers prefetch
+  await userEvent.hover(smhRow)
+  await waitFor(() => expect(sectorCalls).toEqual(['SMH']), { timeout: 1000 })
+})

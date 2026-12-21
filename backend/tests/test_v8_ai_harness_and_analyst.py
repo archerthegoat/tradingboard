@@ -1671,3 +1671,102 @@ def test_v8_sidecar_bare_if_zero_and_no_secret_or_path_leaks():
         ]
         assert bare_ifs == [], f"Bare if found in {py_path} at lines {bare_ifs}"
         assert home_leak_re.search(text) is None, f"Forbidden path/secret leak in {py_path}"
+
+
+def test_fast_mode_streams_deltas_and_tool_calls_plus_sector_explain_routing(
+    tmp_path: Path, monkeypatch
+):
+    _clean_sidecar_env(monkeypatch)
+    tb_paths: list[str] = []
+    ds_stream_flags: list[bool] = []
+    step = {"n": 0}
+
+    def _tb_opener(req: Any, timeout: float = 20.0) -> _FakeHTTPResponse:
+        parsed = urllib.parse.urlsplit(req.full_url)
+        full = f"{parsed.path}?{parsed.query}" if parsed.query else parsed.path
+        tb_paths.append(full)
+        if parsed.path == "/api/status":
+            return _FakeHTTPResponse({"generation": 500, "as_of": "2026-12-18"})
+        elif parsed.path == "/api/screens/sector":
+            return _FakeHTTPResponse(
+                {
+                    "symbol": "QUANTUM",
+                    "label": "量子计算",
+                    "asset_class": "basket",
+                    "as_of": "2026-12-18",
+                    "holdings_mode": "custom_basket",
+                    "holdings_source": "custom_basket",
+                    "weighting_mode": "capped_cw",
+                    "holdings_total_count": 2,
+                    "holdings_weight_sum_pct": 100.0,
+                    "coverage_status": "complete",
+                    "bar_coverage_pct": 100.0,
+                    "breadth_ema20_pct": 50.0,
+                    "holdings": [
+                        {"symbol": "IONQ", "weight": 60.0},
+                        {"symbol": "RGTI", "weight": 40.0},
+                    ],
+                }
+            )
+        elif parsed.path == "/api/news/briefs":
+            return _FakeHTTPResponse({"items": []})
+        else:
+            return _FakeHTTPResponse({"detail": "Not Found"}, status=404)
+
+    def _ds_opener(req: Any, timeout: float = 90.0) -> _FakeHTTPResponse:
+        body = json.loads(req.data.decode("utf-8"))
+        ds_stream_flags.append(bool(body.get("stream")))
+        step["n"] += 1
+        if step["n"] == 1:
+            sse = (
+                'data: {"choices":[{"delta":{"tool_calls":[{"index":0,"id":"tc_sec_1",'
+                '"function":{"name":"tb_explain_screen_or_symbol",'
+                '"arguments":"{\\"target_kind\\":\\"symbol\\","}}]}}]}\n\n'
+                'data: {"choices":[{"delta":{"tool_calls":[{"index":0,'
+                '"function":{"arguments":"\\"symbol\\":\\"QUANTUM\\"}"}}]}}],'
+                '"finish_reason":"tool_calls"}\n\n'
+                "data: [DONE]\n\n"
+            )
+            return _FakeHTTPResponse(sse)
+        else:
+            sse = (
+                'data: {"choices":[{"delta":{"content":"量子计算篮子"}}]}\n\n'
+                'data: {"choices":[{"delta":{"content":"共包含 2 只核心标的。"},'
+                '"finish_reason":"stop"}]}\n\n'
+                "data: [DONE]\n\n"
+            )
+            return _FakeHTTPResponse(sse)
+
+    rt = server.SidecarRuntime(
+        tb_client=tb_client.TradingBoardClient(
+            base_url="http://127.0.0.1:4200", agent_token="agent-tok", opener=_tb_opener
+        ),
+        ds_client=deepseek_client.DeepSeekClient(
+            deepseek_client.DeepSeekConfig(
+                api_base="https://api.deepseek.com",
+                fast_model="deepseek-chat",
+                deep_model="deepseek-reasoner",
+                api_key="sk-mock",
+            ),
+            opener=_ds_opener,
+        ),
+        cache_dir=tmp_path / "cache",
+    )
+    with TestClient(server.create_app(rt, enforce_isolation=True)) as tc:
+        resp = tc.post(
+            "/ai/chat",
+            json={"message": "拆解 QUANTUM 板块", "mode": "fast"},
+            headers={"Origin": "http://127.0.0.1:4200", "X-Requested-With": "TradingBoard-Sidecar"},
+        )
+    assert resp.status_code == 200
+    assert ds_stream_flags == [True, True]
+    assert "/api/screens/sector?symbol=QUANTUM&period=day" in tb_paths
+    assert not any("valuation?symbols=QUANTUM" in p for p in tb_paths)
+    events = _parse_sse(resp.text)
+    delta_texts = [d["text"] for name, d in events if name == "delta"]
+    assert len(delta_texts) >= 2
+    assert "量子计算篮子" in delta_texts[0]
+    assert "共包含 2 只核心标的。" in delta_texts[1]
+    cards = [d for name, d in events if name == "rich_card"]
+    assert any(c.get("card_id") == "card_explain_sector_QUANTUM" for c in cards)
+    assert any(name == "done" for name, _ in events)
