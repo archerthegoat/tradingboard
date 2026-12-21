@@ -1,5 +1,7 @@
 # Template: render placeholders __USER__, __WORKSPACE__, __STATE_DIR__, __TB_API_URL__,
 # __TB_CMD__, and __PATH__ before installing into /etc/systemd/system/tb-research-loop.service.
+# Recommend __TB_CMD__=__WORKSPACE__/backend/.venv/bin/tb (avoids uv cache lock errors under
+# ProtectHome=read-only).
 # Security & statistical-rigor contract:
 # - Run inside an external isolated research workspace (__WORKSPACE__) under a dedicated
 #   non-sudo user (__USER__).
@@ -18,12 +20,14 @@ User=__USER__
 WorkingDirectory=__WORKSPACE__
 Environment=PATH=__PATH__
 Environment=UV_PYTHON_PREFERENCE=managed
+Environment=UV_CACHE_DIR=__STATE_DIR__/uv-cache
 Environment=OPENBLAS_NUM_THREADS=1
 Environment=OMP_NUM_THREADS=1
 Environment=MKL_NUM_THREADS=1
 Environment=TB_ACTOR=agent
 EnvironmentFile=-__STATE_DIR__/research.env
-ExecStart=/usr/bin/env python3 __WORKSPACE__/ops/research/loop_b_runner.py --once --queue-dir __STATE_DIR__/queue --state-dir __STATE_DIR__ --api __TB_API_URL__ --tb-cmd __TB_CMD__ --max-daily-trials 5
+ExecStartPre=/usr/bin/env mkdir -p __STATE_DIR__/uv-cache __STATE_DIR__/queue/strategies __STATE_DIR__/inbox
+ExecStart=/usr/bin/env python3 __WORKSPACE__/ops/research/loop_b_runner.py --once --queue-dir __STATE_DIR__/queue --state-dir __STATE_DIR__ --api __TB_API_URL__ --tb-cmd __TB_CMD__ --max-daily-trials 5 --factor-mining --factor-propose-cmd "/usr/bin/env python3 __WORKSPACE__/ops/research/deepseek_research_agent.py --mode factor-propose"
 Nice=15
 IOSchedulingClass=idle
 CPUQuota=75%

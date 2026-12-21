@@ -421,3 +421,150 @@ def test_bare_if_zero_and_privacy_all_new_and_edited_files():
     )
     for txt_path in (*checked_py, REPO_ROOT / "ops" / "systemd" / "tb-research-loop.service.tmpl"):
         assert home_re.search(txt_path.read_text(encoding="utf-8")) is None, txt_path
+
+
+def test_factor_propose_validation_and_prompt_rs_and_sign_rules():
+    prompt = agent_mod._FACTOR_PROPOSE_SYSTEM_PROMPT
+    assert "rs(63, 252)" in prompt
+    assert "'SPY'" in prompt
+    assert "-(vol(21) / vol(126))" in prompt
+    assert "rank_ic_ir >= 0.40" in prompt
+    assert "hac_alpha_t_stat > 1.5" in prompt
+
+    def _cand(expr: str) -> dict[str, Any]:
+        return {
+            "name": "Bounded Candidate",
+            "expression": expr,
+            "family": "cross_sectional",
+            "economic_hypothesis": "test hypothesis",
+            "strategy3_mapping": {"role": "rank"},
+        }
+
+    ok_bad_bench, msg_bad_bench = agent_mod.validate_proposed_factor(_cand("cs_rank(rs(63, 252))"))
+    assert ok_bad_bench is False
+    assert "benchmark" in msg_bad_bench.lower()
+
+    ok_bad_kw, _ = agent_mod.validate_proposed_factor(_cand("rs(63, bench='SPY')"))
+    assert ok_bad_kw is False
+
+    ok_bad_win, _ = agent_mod.validate_proposed_factor(_cand("rs(1, 'SPY')"))
+    assert ok_bad_win is False
+
+    ok_bad_syntax, msg_bad_syntax = agent_mod.validate_proposed_factor(_cand("roc(63"))
+    assert ok_bad_syntax is False
+    assert "syntax" in msg_bad_syntax.lower()
+
+    for valid_expr in (
+        "cs_rank(rs(63, 'SPY'))",
+        "cs_rank(rs(63, SPY))",
+        "-(vol(21) / vol(126))",
+    ):
+        ok, reason = agent_mod.validate_proposed_factor(_cand(valid_expr))
+        assert ok is True, f"{valid_expr!r} unexpectedly rejected: {reason}"
+
+
+def test_loop_b_status_and_exit_code_on_operational_stage1_errors(
+    tmp_path: Path, capsys: pytest.CaptureFixture[str]
+):
+    queue_dir = tmp_path / "queue" / "strategies"
+    queue_dir.mkdir(parents=True)
+    state_dir_err = tmp_path / "state_err"
+    state_dir_deg = tmp_path / "state_deg"
+
+    spec_a = {
+        "schema_version": "strategy/3",
+        "name": "Alpha Test Strat",
+        "universe": {"symbols": ["SPY"]},
+        "regime": {"mode": "always_on"},
+        "sizing": {"mode": "single_asset"},
+    }
+    spec_b = {
+        "schema_version": "strategy/3",
+        "name": "Beta Test Strat",
+        "universe": {"symbols": ["QQQ"]},
+        "regime": {"mode": "always_on"},
+        "sizing": {"mode": "single_asset"},
+    }
+    (queue_dir / "a.json").write_text(json.dumps(spec_a), encoding="utf-8")
+    (queue_dir / "b.json").write_text(json.dumps(spec_b), encoding="utf-8")
+
+    # 1. All Stage-1 calls fail with operational rc=2 -> exit 1 & status=="error".
+    tb_fail = tmp_path / "tb_fail.py"
+    tb_fail.write_text(
+        "import sys\nsys.stderr.write('uv read-only cache error\\n')\nsys.exit(2)\n",
+        encoding="utf-8",
+    )
+    rc_err = runner_mod.main(
+        [
+            "--queue-dir",
+            str(tmp_path / "queue"),
+            "--state-dir",
+            str(state_dir_err),
+            "--api",
+            "http://127.0.0.1:4200",
+            "--tb-cmd",
+            f"{sys.executable} {tb_fail}",
+            "--utc-date",
+            "2026-12-21",
+            "--once",
+        ]
+    )
+    out_err, _ = capsys.readouterr()
+    assert rc_err == 1
+    assert "status=error" in out_err
+    assert "errors=2" in out_err
+    inbox_err_json = json.loads(
+        (state_dir_err / "inbox" / "2026-12-21.json").read_text(encoding="utf-8")
+    )
+    assert inbox_err_json["status"] == "error"
+    assert len(inbox_err_json["errors"]) == 2
+    inbox_err_md = (state_dir_err / "inbox" / "2026-12-21.md").read_text(encoding="utf-8")
+    assert "## Errors" in inbox_err_md
+    assert "uv read-only cache error" in inbox_err_md
+
+    # 2. One Stage-1 passes/rejects and one fails with rc=2 -> exit 0 & status=="degraded".
+    tb_mixed = tmp_path / "tb_mixed.py"
+    tb_mixed.write_text(
+        "import hashlib, json, sys\n"
+        "spec_arg = [a for a in sys.argv if a.startswith('--spec=')][0]\n"
+        "if spec_arg.endswith('b.json'):\n"
+        "    sys.stderr.write('transient stage1 error\\n')\n"
+        "    sys.exit(2)\n"
+        "else:\n"
+        "    h = hashlib.sha256(spec_arg.encode()).hexdigest()\n"
+        "    print(json.dumps({'data': {'spec_hash': h, 'ledger_touched': False, "
+        "'prefilter': {'passed': False, 'failed_reasons': ['sharpe']}}}))\n",
+        encoding="utf-8",
+    )
+    rc_deg = runner_mod.main(
+        [
+            "--queue-dir",
+            str(tmp_path / "queue"),
+            "--state-dir",
+            str(state_dir_deg),
+            "--api",
+            "http://127.0.0.1:4200",
+            "--tb-cmd",
+            f"{sys.executable} {tb_mixed}",
+            "--utc-date",
+            "2026-12-21",
+            "--once",
+            "--json",
+        ]
+    )
+    out_deg, _ = capsys.readouterr()
+    assert rc_deg == 0
+    deg_summary = json.loads(out_deg)
+    assert deg_summary["status"] == "degraded"
+    assert deg_summary["counts"]["stage1_screened"] == 1
+    assert deg_summary["counts"]["errors"] == 1
+
+
+def test_research_loop_service_template_synced():
+    svc = (REPO_ROOT / "ops" / "systemd" / "tb-research-loop.service.tmpl").read_text(
+        encoding="utf-8"
+    )
+    assert "UV_CACHE_DIR=__STATE_DIR__/uv-cache" in svc
+    assert "--factor-mining" in svc
+    assert "--factor-propose-cmd" in svc
+    assert "ExecStartPre=/usr/bin/env mkdir -p __STATE_DIR__/uv-cache" in svc

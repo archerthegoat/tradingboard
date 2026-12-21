@@ -1851,7 +1851,19 @@ def run_cycle(args: argparse.Namespace) -> dict[str, Any]:
     else:
         pass
 
-    status = "DAILY_TRIAL_BUDGET_REACHED" if (budget_reached and deferred_budget) else "ok"
+    op_errors = [
+        err
+        for err in errors
+        if err.get("stage") in {"stage1", "stage2"} and err.get("returncode") != 10
+    ]
+    if op_errors and stage1_screened == 0 and stage2_committed == 0:
+        status = "error"
+    elif budget_reached and deferred_budget:
+        status = "DAILY_TRIAL_BUDGET_REACHED"
+    elif op_errors:
+        status = "degraded"
+    else:
+        status = "ok"
     state["daily_trials_used"] = used_now
     state["last_run_at"] = generated_at
     state["last_status"] = status
@@ -2074,9 +2086,10 @@ def main(argv: list[str] | None = None) -> int:
             f"[loop_b] status={summary['status']} utc={summary['utc_date']} "
             f"queued={c['queued']} s1_pass={c['stage1_passed']} s1_rej={c['stage1_rejected']} "
             f"s2_commit={c['stage2_committed']} promote_ready={c['promote_ready']} "
+            f"errors={c['errors']} "
             f"budget={b['used_after']}/{b['max_daily_trials']} inbox={summary['inbox_path']}\n"
         )
-    return 0
+    return 1 if summary["status"] == "error" else 0
 
 
 if __name__ == "__main__":
