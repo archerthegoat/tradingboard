@@ -858,4 +858,18 @@ describe('v13 PR2 Tab 2 (/portfolio): tvParser, ticker_catalyst surfacing, and T
     expect(probe).toHaveTextContent('prune_watch=true')
     expect(writeMethods).toEqual([])
   })
+
+  test('tvParser handles ### before CSV header, generic header names, and quoted delimiters', () => {
+    expect(parseTradingViewSymbols('### Core\nSymbol,Description\nNASDAQ:NVDA,Apple\n')).toEqual([
+      'NVDA',
+    ])
+    expect(parseTradingViewSymbols('Ticker,Company\nNASDAQ:NVDA,Apple\nNYSE:MSFT,Visa\n')).toEqual([
+      'NVDA',
+      'MSFT',
+    ])
+    expect(parseTradingViewSymbols('"### Core, Tech",NASDAQ:NVDA,NASDAQ:MSFT')).toEqual([
+      'NVDA',
+      'MSFT',
+    ])
+  })
 })

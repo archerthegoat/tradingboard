@@ -698,3 +698,123 @@ def test_ops_templates_and_style_hygiene_pr2() -> None:
         ]
         assert bare_ifs == [], f"Bare if found in {py_file}: lines {bare_ifs}"
         assert home_leak_re.search(text) is None, f"Forbidden home path literal in {py_file}"
+
+
+def test_audit_regressions_cjk_dedup_csv_headerless_and_alert_sentiment(tmp_path: Path) -> None:
+    from app.screens import news as news_screen
+    from app.screens import radar as radar_screen
+
+    def _brief(title: str, day: str) -> news_screen.NewsBriefItem:
+        return news_screen.NewsBriefItem(
+            id=1,
+            dedup_hash="a" * 64,
+            scope="macro",
+            symbol=None,
+            pillar="rates",
+            catalyst_type="macro",
+            sentiment=1,
+            importance=3,
+            title=title,
+            summary=title,
+            tags=[],
+            source_name="GrokBot",
+            source_url=None,
+            published_at=f"{day}T12:00:00Z",
+            ingested_at=f"{day}T12:00:00Z",
+            expires_at=f"{day}T23:59:59Z",
+            provenance="fact",
+        )
+
+    for code, headline in (
+        ("CPI", "美国CPI超预期回升"),
+        ("CPI", "5月CPI同比上涨3.2%"),
+        ("PCE", "美国核心PCE物价指数超预期"),
+        ("FOMC", "美联储FOMC会议维持利率不变"),
+        ("NFP", "美国NFP就业数据意外走强"),
+    ):
+        assert radar_screen._external_briefs_cover_calendar_event(
+            [_brief(headline, "2026-06-10")],
+            event_code=code,
+            release_date="2026-06-10",
+        ), f"Expected unspaced CJK headline {headline!r} to dedup {code}"
+
+    # Verify headerless multi-column `.csv` keeps ALL row cells matching tv_parser.py.
+    bridge = _load_bridge_module()
+    headerless_csv = tmp_path / "headerless.csv"
+    headerless_csv.write_text("NASDAQ:NVDA,NYSE:MSFT\nAMEX:SPY,NASDAQ:QQQ\n", encoding="utf-8")
+    assert bridge.load_tv_file(headerless_csv) == ["NVDA", "MSFT", "SPY", "QQQ"]
+
+    # Verify RadarWatchlistAlertModel retains sentiment & provenance metadata.
+    alert = radar_screen.RadarWatchlistAlertModel(
+        symbol="NVDA",
+        list_bucket="portfolio",
+        kind="ticker_catalyst",
+        severity="high",
+        title="NVDA 催化：AI capex up",
+        detail="Detail",
+        metric_value=3.0,
+        as_of="2026-06-10",
+        sentiment=1,
+        source_name="GrokBot",
+        source_url="https://example.com/nvda",
+        published_at="2026-06-10T10:00:00Z",
+        provenance="fact",
+    )
+    assert alert.sentiment == 1
+    assert alert.source_name == "GrokBot"
+    assert alert.provenance == "fact"
+
+
+def test_radar_endpoint_propagates_ticker_catalyst_sentiment_from_db(
+    isolated_pr2: tuple[TestClient, Path],
+) -> None:
+    client, db_file = isolated_pr2
+    ref_now = datetime(2026, 6, 9, 12, 0, tzinfo=UTC)
+    main_app.dependency_overrides[get_now] = lambda: ref_now
+    stamp = ref_now.isoformat(timespec="seconds").replace("+00:00", "Z")
+
+    conn = db.connect(db_file)
+    try:
+        store.upsert_instrument(conn, "NVDA", "stock", "NVIDIA")
+        store.insert_watchlist(conn, "NVDA", "portfolio", False, stamp)
+        store.upsert_news_briefs(
+            conn,
+            [
+                {
+                    "dedup_hash": "c" * 64,
+                    "scope": "ticker",
+                    "symbol": "NVDA",
+                    "pillar": None,
+                    "catalyst_type": "guidance",
+                    "sentiment": 1,
+                    "importance": 3,
+                    "title": "Blackwell demand raised",
+                    "summary": "Guidance revised higher for next quarter.",
+                    "tags_json": json.dumps(["ai"]),
+                    "source_name": "GrokBot",
+                    "source_url": "https://example.org/nvda-up",
+                    "published_at": "2026-06-09T10:00:00Z",
+                    "ingested_at": stamp,
+                    "expires_at": "2026-09-09T12:00:00Z",
+                }
+            ],
+        )
+        store.bump_generation(conn)
+        conn.commit()
+    finally:
+        conn.close()
+
+    resp = client.get("/api/screens/radar")
+    assert resp.status_code == 200
+    body = resp.json()
+    cat_alerts = [
+        a
+        for a in body["watchlist_alerts"]
+        if a["symbol"] == "NVDA" and a["kind"] == "ticker_catalyst"
+    ]
+    assert len(cat_alerts) == 1
+    assert cat_alerts[0]["sentiment"] == 1
+    assert cat_alerts[0]["source_name"] == "GrokBot"
+    assert cat_alerts[0]["source_url"] == "https://example.org/nvda-up"
+    assert cat_alerts[0]["published_at"] == "2026-06-09T10:00:00Z"
+    assert cat_alerts[0]["provenance"] in ("fact", "mixed", "attribution_hypothesis")

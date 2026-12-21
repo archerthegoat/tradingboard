@@ -308,6 +308,11 @@ class RadarWatchlistAlertModel(BaseModel):
     detail: str
     metric_value: float | None = None
     as_of: str | None = None
+    sentiment: int | None = None
+    source_name: str | None = None
+    source_url: str | None = None
+    published_at: str | None = None
+    provenance: news_screen.NewsProvenance | None = None
 
 
 SignalTraceEventKind = Literal["entry", "exit", "stop_atr", "stop_dd"]
@@ -1335,6 +1340,11 @@ def _build_layer3_watchlist_alerts_and_overview(
                     detail=brief.summary,
                     metric_value=float(brief.importance),
                     as_of=brief.published_at[:10],
+                    sentiment=brief.sentiment,
+                    source_name=brief.source_name,
+                    source_url=brief.source_url,
+                    published_at=brief.published_at,
+                    provenance=brief.provenance,
                 )
             )
 
@@ -1438,6 +1448,11 @@ def _build_layer3_watchlist_alerts_and_overview(
                         detail=brief.summary,
                         metric_value=float(brief.importance),
                         as_of=brief.published_at[:10],
+                        sentiment=brief.sentiment,
+                        source_name=brief.source_name,
+                        source_url=brief.source_url,
+                        published_at=brief.published_at,
+                        provenance=brief.provenance,
                     )
                 )
             overview.append(
@@ -1531,20 +1546,25 @@ def _build_pending_dossier_reviews(
 
 _MACRO_CALENDAR_DEDUP_PATTERNS: dict[str, tuple[re.Pattern[str], ...]] = {
     "FOMC": (
-        re.compile(r"\bfomc\b", re.IGNORECASE),
-        re.compile(r"\bfed(?:eral reserve)?\s+(?:rate|decision|meeting|policy)\b", re.IGNORECASE),
+        re.compile(r"(?<![A-Za-z0-9])fomc(?![A-Za-z0-9])", re.IGNORECASE),
+        re.compile(r"fomc\s*(?:会议|声明|纪要)", re.IGNORECASE),
+        re.compile(
+            r"(?<![A-Za-z0-9])fed(?:eral reserve)?\s+"
+            r"(?:rate|decision|meeting|policy)(?![A-Za-z0-9])",
+            re.IGNORECASE,
+        ),
         re.compile(r"利率决议|联邦公开市场"),
     ),
     "CPI": (
-        re.compile(r"\bcpi\b", re.IGNORECASE),
+        re.compile(r"(?<![A-Za-z0-9])cpi(?![A-Za-z0-9])", re.IGNORECASE),
         re.compile(r"消费者物价"),
     ),
     "PCE": (
-        re.compile(r"\bpce\b", re.IGNORECASE),
-        re.compile(r"个人消费支出"),
+        re.compile(r"(?<![A-Za-z0-9])pce(?![A-Za-z0-9])", re.IGNORECASE),
+        re.compile(r"个人消费支出|核心\s*pce|pce\s*物价", re.IGNORECASE),
     ),
     "NFP": (
-        re.compile(r"\b(?:nfp|non-?farm\s+payrolls?)\b", re.IGNORECASE),
+        re.compile(r"(?<![A-Za-z0-9])(?:nfp|non-?farm\s+payrolls?)(?![A-Za-z0-9])", re.IGNORECASE),
         re.compile(r"非农"),
     ),
 }

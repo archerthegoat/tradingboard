@@ -34,7 +34,8 @@ function isCoreBucket(raw: string | null | undefined): boolean {
 
 function stripLeadingSymbol(title: string, symbol: string): string {
   const clean = title.trim()
-  const re = new RegExp(`^${symbol}(?:\\s*·\\s*|\\s+)`, 'i')
+  const escaped = symbol.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')
+  const re = new RegExp(`^${escaped}(?:\\s*催化[:：]\\s*|\\s*·\\s*|\\s+)`, 'i')
   const stripped = clean.replace(re, '').trim()
   return stripped || clean
 }

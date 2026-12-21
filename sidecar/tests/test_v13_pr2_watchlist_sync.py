@@ -9,6 +9,7 @@ import urllib.parse
 from pathlib import Path
 from typing import Any
 
+import pytest
 from sidecar import action_store, tb_client, tool_harness
 
 REPO_ROOT = Path(__file__).resolve().parents[2]
@@ -180,6 +181,55 @@ def test_propose_watchlist_sync_raw_tv_text_parsing_and_prune_watch() -> None:
     assert props["prune_watch"] == {"type": "boolean"}
     assert props["raw_plan_text"] == {"type": "string"}
     assert props["raw_portfolio_text"] == {"type": "string"}
+
+
+def test_propose_watchlist_sync_fails_closed_on_core_error_and_scopes_prune_buckets() -> None:
+    def _fail_opener(req: Any, timeout: float = 15.0) -> _FakeHTTPResponse:
+        raise OSError("core temporarily unreachable")
+
+    failing_client = tb_client.TradingBoardClient(
+        base_url="http://127.0.0.1:4200",
+        agent_token="test-agent-token",
+        opener=_fail_opener,
+    )
+    store = action_store.ActionStore()
+    with pytest.raises(Exception, match="unreachable|GET"):
+        tool_harness._propose_ring1_tool(
+            "propose_watchlist_sync",
+            {"plan": ["NVDA"], "prune": True},
+            client=failing_client,
+            store=store,
+        )
+
+    def _ok_opener(req: Any, timeout: float = 15.0) -> _FakeHTTPResponse:
+        if req.full_url.endswith("/api/screens/watchlist"):
+            return _FakeHTTPResponse(
+                {
+                    "lists": [
+                        {"key": "portfolio", "rows": [{"symbol": "SPY"}]},
+                        {"key": "plan", "rows": [{"symbol": "AMD"}, {"symbol": "INTC"}]},
+                        {"key": "watch", "rows": [{"symbol": "OLD1"}]},
+                    ]
+                }
+            )
+        else:
+            return _FakeHTTPResponse({}, status=404)
+
+    ok_client = tb_client.TradingBoardClient(
+        base_url="http://127.0.0.1:4200",
+        agent_token="test-agent-token",
+        opener=_ok_opener,
+    )
+    prop = tool_harness._propose_ring1_tool(
+        "propose_watchlist_sync",
+        {"plan": ["AMD"], "prune": True, "prune_watch": True},
+        client=ok_client,
+        store=store,
+    )
+    assert prop.payload["body"]["portfolio"] == ["SPY"]
+    assert prop.payload["body"]["prune_buckets"] == ["plan", "watch"]
+    assert "INTC" in "\n".join(prop.diff_lines)
+    assert "SPY" not in "\n".join(prop.diff_lines)
 
 
 def test_sidecar_zero_app_imports_bare_if_zero_and_privacy_hygiene() -> None:

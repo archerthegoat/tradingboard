@@ -1901,7 +1901,35 @@ def _propose_ring1_tool(
         cur_plan: list[str] = []
         cur_port: list[str] = []
         cur_watch: list[str] = []
-        wl_screen = _safe_opt_get(client, "/api/screens/watchlist")
+        raw_port_txt = args.get("raw_portfolio_text")
+        raw_plan_txt = args.get("raw_plan_text")
+        _require(
+            raw_port_txt is None or isinstance(raw_port_txt, str),
+            "raw_portfolio_text must be a string",
+        )
+        _require(
+            raw_plan_txt is None or isinstance(raw_plan_txt, str),
+            "raw_plan_text must be a string",
+        )
+        parsed_raw_port = (
+            _parse_tradingview_symbols(raw_port_txt)
+            if isinstance(raw_port_txt, str) and raw_port_txt.strip()
+            else None
+        )
+        parsed_raw_plan = (
+            _parse_tradingview_symbols(raw_plan_txt)
+            if isinstance(raw_plan_txt, str) and raw_plan_txt.strip()
+            else None
+        )
+        port_supplied = args.get("portfolio") is not None or parsed_raw_port is not None
+        plan_supplied = args.get("plan") is not None or parsed_raw_plan is not None
+        prune = bool(args.get("prune", False))
+        prune_watch = bool(args.get("prune_watch", False))
+        # Fail closed when an omitted bucket requires current Core state (prevents accidental wipe).
+        if not port_supplied or not plan_supplied or prune:
+            wl_screen = client.request_json("GET", "/api/screens/watchlist", ring=0)
+        else:
+            wl_screen = _safe_opt_get(client, "/api/screens/watchlist")
         wl_lists = (
             wl_screen.get("lists")
             if isinstance(wl_screen, dict) and isinstance(wl_screen.get("lists"), list)
@@ -1933,28 +1961,7 @@ def _propose_ring1_tool(
                 else:
                     pass
 
-        raw_port_txt = args.get("raw_portfolio_text")
-        raw_plan_txt = args.get("raw_plan_text")
-        _require(
-            raw_port_txt is None or isinstance(raw_port_txt, str),
-            "raw_portfolio_text must be a string",
-        )
-        _require(
-            raw_plan_txt is None or isinstance(raw_plan_txt, str),
-            "raw_plan_text must be a string",
-        )
-        parsed_raw_port = (
-            _parse_tradingview_symbols(raw_port_txt)
-            if isinstance(raw_port_txt, str) and raw_port_txt.strip()
-            else None
-        )
-        parsed_raw_plan = (
-            _parse_tradingview_symbols(raw_plan_txt)
-            if isinstance(raw_plan_txt, str) and raw_plan_txt.strip()
-            else None
-        )
-
-        if args.get("portfolio") is not None or parsed_raw_port is not None:
+        if port_supplied:
             merged_port = _norm_sym_list(args.get("portfolio"), [])
             for sym in parsed_raw_port or []:
                 if sym not in merged_port:
@@ -1965,7 +1972,7 @@ def _propose_ring1_tool(
         else:
             new_port = list(cur_port)
 
-        if args.get("plan") is not None or parsed_raw_plan is not None:
+        if plan_supplied:
             merged_plan = _norm_sym_list(args.get("plan"), [])
             for sym in parsed_raw_plan or []:
                 if sym not in merged_plan:
@@ -1978,14 +1985,28 @@ def _propose_ring1_tool(
 
         new_port_set = set(new_port)
         new_plan = [s for s in cand_plan if s not in new_port_set]
-        prune = bool(args.get("prune", False))
-        prune_watch = bool(args.get("prune_watch", False))
+        prune_buckets: list[str] | None = None
+        if prune and (port_supplied != plan_supplied):
+            prune_buckets = ["portfolio"] if port_supplied else ["plan"]
+            if prune_watch:
+                prune_buckets.append("watch")
+            else:
+                pass
+        else:
+            pass
         added_port = [s for s in new_port if s not in cur_port]
         added_plan = [s for s in new_plan if s not in cur_plan]
         kept_union = set(new_plan) | new_port_set
-        pruned = (
-            sorted((set(cur_plan) | set(cur_port) | set(cur_watch)) - kept_union) if prune else []
-        )
+        if prune_buckets is not None:
+            pool_map = {"portfolio": cur_port, "plan": cur_plan, "watch": cur_watch}
+            scoped_cur: set[str] = set()
+            for bk in prune_buckets:
+                scoped_cur.update(pool_map.get(bk, []))
+            pruned = sorted(scoped_cur - kept_union)
+        elif prune:
+            pruned = sorted((set(cur_plan) | set(cur_port) | set(cur_watch)) - kept_union)
+        else:
+            pruned = []
         pruned_watch = sorted(set(cur_watch) - kept_union) if (not prune and prune_watch) else []
         diff = (
             ([f"+ 加入 portfolio: {', '.join(added_port)}"] if added_port else [])
@@ -2000,6 +2021,16 @@ def _propose_ring1_tool(
             f"~ 保持当前名单（portfolio={len(new_port)}, plan={len(new_plan)}, "
             f"prune={prune}, prune_watch={prune_watch}）"
         ]
+        wl_body: dict[str, Any] = {
+            "plan": new_plan,
+            "portfolio": new_port,
+            "prune": prune,
+            "prune_watch": prune_watch,
+        }
+        if prune_buckets is not None:
+            wl_body["prune_buckets"] = prune_buckets
+        else:
+            pass
         return store.create_proposal(
             tool_name=name,
             title="同步自选观察池（plan / portfolio）",
@@ -2010,12 +2041,7 @@ def _propose_ring1_tool(
             diff_lines=diff,
             payload={
                 "kind": "watchlist_sync",
-                "body": {
-                    "plan": new_plan,
-                    "portfolio": new_port,
-                    "prune": prune,
-                    "prune_watch": prune_watch,
-                },
+                "body": wl_body,
             },
             invalidate_scopes=["watchlist", "radar", "valuation"],
         )

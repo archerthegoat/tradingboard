@@ -49,13 +49,7 @@ export type RadarWarningBanner = RadarWarningBannerModel
 export type RadarDailyVerdict = RadarDailyVerdictModel
 export type RadarTopDevWatchItem = RadarDevWatchlistItemModel
 export type RadarMacroCatalyst = NewsBriefItem
-export type RadarWatchlistAlert = RadarWatchlistAlertModel & {
-  sentiment?: number | null
-  source_name?: string | null
-  source_url?: string | null
-  published_at?: string | null
-  provenance?: NewsBriefItem['provenance'] | null
-}
+export type RadarWatchlistAlert = RadarWatchlistAlertModel
 export type { RadarActiveEventItemModel }
 
 export type RadarPillarWithSpark = {

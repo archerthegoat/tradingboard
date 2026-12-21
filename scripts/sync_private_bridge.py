@@ -557,17 +557,6 @@ def parse_tradingview_symbols(content: str, *, is_csv: bool = False) -> list[str
                 continue
             else:
                 raw_tokens.append(cell)
-    elif is_csv:
-        for row in rows:
-            if not row:
-                continue
-            else:
-                pass
-            cell = row[0].strip()
-            if not cell or cell.startswith("#"):
-                continue
-            else:
-                raw_tokens.append(cell)
     else:
         for row in rows:
             if not any(cell.strip() for cell in row):

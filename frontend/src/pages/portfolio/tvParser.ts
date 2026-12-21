@@ -47,24 +47,6 @@ const CSV_SYMBOL_HEADER_NAMES: ReadonlySet<string> = new Set([
   'TICKERS',
 ])
 
-const CSV_GENERIC_HEADER_NAMES: ReadonlySet<string> = new Set([
-  ...CSV_SYMBOL_HEADER_NAMES,
-  'NAME',
-  'DESCRIPTION',
-  'EXCHANGE',
-  'LAST',
-  'PRICE',
-  'CHANGE',
-  'CHG',
-  'VOLUME',
-  'SECTOR',
-  'LIST',
-  'BUCKET',
-  'WATCHLIST',
-  'NOTES',
-  'RATING',
-])
-
 /** US stock/ETF ticker: 1-5 uppercase letters, optional single-letter share class (e.g. BRK.B / BRK-B). */
 const US_TICKER_RE = /^[A-Z]{1,5}(?:[.-][A-Z])?$/
 
@@ -110,17 +92,37 @@ function splitCsvRow(line: string): string[] {
   return cols
 }
 
+function splitDelimitedLine(line: string): string[] {
+  const cols: string[] = []
+  let current = ''
+  let inQuotes = false
+  for (let i = 0; i < line.length; i += 1) {
+    const ch = line[i]!
+    if (ch === '"') {
+      if (inQuotes && line[i + 1] === '"') {
+        current += '"'
+        i += 1
+      } else {
+        inQuotes = !inQuotes
+      }
+    } else if ((ch === ',' || ch === ';' || ch === '\t') && !inQuotes) {
+      cols.push(current)
+      current = ''
+    } else {
+      current += ch
+    }
+  }
+  cols.push(current)
+  return cols
+}
+
 function detectCsvHeaderColumn(line: string): number | null {
   const cols = splitCsvRow(line).map((c) => stripQuotes(c).toUpperCase())
   if (cols.length === 0) return null
   const symbolColIdx = cols.findIndex((c) => CSV_SYMBOL_HEADER_NAMES.has(c))
   if (symbolColIdx >= 0) {
-    // Either single-column (`Symbol`) or multi-column header (`Symbol,Description,Last,...`)
     if (cols.length === 1) return 0
-    const otherHeaderHits = cols.filter((c, idx) => idx !== symbolColIdx && CSV_GENERIC_HEADER_NAMES.has(c)).length
-    if (otherHeaderHits > 0 || cols.some((c) => c.includes(' ') || c.includes('%'))) {
-      return symbolColIdx
-    }
+    return symbolColIdx
   }
   return null
 }
@@ -185,6 +187,10 @@ export function parseTradingViewDetails(rawText: string): TradingViewParseResult
     if (!line) continue
 
     if (!checkedFirstNonEmpty) {
+      if ((line.startsWith('###') || line.startsWith('#')) && !/[,;\t]/.test(line)) {
+        filteredHeaderCount += 1
+        continue
+      }
       checkedFirstNonEmpty = true
       const headerCol = detectCsvHeaderColumn(line)
       if (headerCol !== null) {
@@ -209,8 +215,8 @@ export function parseTradingViewDetails(rawText: string): TradingViewParseResult
       continue
     }
 
-    // Split on commas/semicolons/tabs FIRST so `### Section Name` stays one header token.
-    const chunks = line.split(/[,;\t]+/)
+    // Quote-aware split on commas/semicolons/tabs so `"### Core, Tech",NASDAQ:NVDA` stays intact.
+    const chunks = splitDelimitedLine(line)
     for (const rawChunk of chunks) {
       const chunk = stripQuotes(rawChunk)
       if (!chunk) continue
