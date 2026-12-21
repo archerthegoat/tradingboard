@@ -97,6 +97,19 @@ export function StrategyTearsheetChart({
   }, [tearsheet?.series?.weights_by_symbol])
   const hasMultiWeights = weightSymbols.length > 0
 
+  const visibleCrisisWindows = useMemo(() => {
+    const all = tearsheet?.crisis_windows ?? []
+    if (all.length === 0 || dates.length === 0) return []
+    const visibleDates = filterPointsByRange(
+      dates.map((time) => ({ time })),
+      range,
+    )
+    const visibleStart = visibleDates[0]?.time
+    const visibleEnd = visibleDates[visibleDates.length - 1]?.time
+    if (!visibleStart || !visibleEnd) return []
+    return all.filter((w) => w.end >= visibleStart && w.start <= visibleEnd)
+  }, [dates, range, tearsheet?.crisis_windows])
+
   // Pure translucent crisis bands across ALL panes (zero inline text labels colliding into drawdown troughs or exposure bars).
   // Crisis labels are rendered ONCE in a slim 18px header rail above Pane 1.
   const zones = useMemo<ShadedZone[]>(() => {
@@ -363,7 +376,7 @@ export function StrategyTearsheetChart({
   }
 
   const splitMeta = SPLIT_MODE_META[tearsheet.split] ?? SPLIT_MODE_META.dev_only
-  const crisisWindows = tearsheet.crisis_windows ?? []
+  const crisisWindows = visibleCrisisWindows
 
   const visibleSeriesCount = Number(showStageB) + Number(showStageA) + Number(showBenchB) + Number(showBenchA)
   const stageBLocked = showStageB && visibleSeriesCount <= 1
@@ -400,7 +413,7 @@ export function StrategyTearsheetChart({
               },
               {
                 label: '危机阴影与红线',
-                detail: '窄幅危机区隐藏画布文字以避免挤压，悬停下方危机标签即可高亮对应历史区间。',
+                detail: '三联画布仅保留纯色半透明危机区间带以避免遮挡曲线，悬停上方危机带标签即可高亮对应历史区间（随当前时间范围自动筛选）。',
               },
             ]}
           />

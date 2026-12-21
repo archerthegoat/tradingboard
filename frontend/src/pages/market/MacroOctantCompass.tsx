@@ -598,14 +598,14 @@ export function MacroOctantCompass({
             <line x1={CX - BEZEL_R} y1={CY} x2={CX + BEZEL_R} y2={CY} />
           </g>
 
-          {/* Ring threshold labels offset ~15° clockwise off the SPX/200MA axis (strict >=12px floor) */}
+          {/* Ring threshold labels seated inside each ring along the -45° bisector between SPX/200MA and 50MA广度 (strict >=12px floor) */}
           <g aria-hidden="true" fontSize={12} fill="#8CA0B8" fontFamily="var(--font-mono)" textAnchor="middle" dominantBaseline="central">
             {[
-              { label: '45', r: scoreToRadius(45) + 2 },
-              { label: '75', r: scoreToRadius(75) + 2 },
+              { label: '45', r: scoreToRadius(45) - 8 },
+              { label: '75', r: scoreToRadius(75) - 8 },
               { label: '100', r: OUTER_R - 8 },
             ].map((tick) => {
-              const pos = polarToCartesian(CX, CY, tick.r, -75)
+              const pos = polarToCartesian(CX, CY, tick.r, -45)
               return (
                 <text key={tick.label} x={pos.x.toFixed(1)} y={pos.y.toFixed(1)}>
                   {tick.label}
