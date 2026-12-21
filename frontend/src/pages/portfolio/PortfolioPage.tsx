@@ -2,11 +2,13 @@ import { useQuery } from '@tanstack/react-query'
 import {
   BellRing,
   CheckCircle2,
+  ClipboardPaste,
   FileCheck2,
   FolderSync,
   SlidersHorizontal,
+  X,
 } from 'lucide-react'
-import { useMemo } from 'react'
+import { useMemo, useState } from 'react'
 import {
   pendingDossiersQuery,
   radarScreenQuery,
@@ -26,21 +28,41 @@ import {
   normalizePendingDossierItems,
 } from './portfolioData'
 import { PortfolioInstrumentTable, PortfolioTriggersTable } from './PortfolioTables'
+import { parseTradingViewDetails, type TradingViewParseResult } from './tvParser'
 
 type PortfolioSubTab = 'holdings' | 'plan' | 'triggers' | 'dossiers'
 const PORTFOLIO_SUB_TABS: readonly PortfolioSubTab[] = ['holdings', 'plan', 'triggers', 'dossiers']
 
+function formatSymbolPreview(symbols: readonly string[], maxShow = 12): string {
+  if (symbols.length <= maxShow) return symbols.join(', ')
+  return `${symbols.slice(0, maxShow).join(', ')} 等 ${symbols.length} 项`
+}
+
+function formatFilteredSummary(res: TradingViewParseResult): string | null {
+  const parts: string[] = []
+  if (res.filteredNonUsCount > 0) parts.push(`${res.filteredNonUsCount} 个非美股`)
+  if (res.filteredHeaderCount > 0) parts.push(`${res.filteredHeaderCount} 个分组/表头`)
+  if (res.filteredInvalidCount > 0) parts.push(`${res.filteredInvalidCount} 个无效项`)
+  return parts.length > 0 ? `已过滤 ${parts.join('、')}` : null
+}
+
 /**
  * Tab 2 — `自选与提醒` (`/portfolio`): Pure Deterministic Watchlist, Triggers & Dossiers Workbench.
- * 1. Top Status Strip: 6 deterministic watchlist / alert metrics (zero Sidecar fetch)
- * 2. Clean Setup Card when `core_pool_empty`
- * 3. 4 Sub-Tabs: `核心观察 (N)` | `待买计划 Plan (M)` | `触发器管理 (K)` | `待审研报 (P)`
+ * 1. Top Status Strip: 6 deterministic watchlist / alert metrics + TradingView Paste Sync toggle (zero Sidecar fetch)
+ * 2. Inline Collapsible TradingView Paste Sync Panel (pure client parse -> Ring-1 Copilot `/watch` confirm card)
+ * 3. Clean Setup Card when `core_pool_empty`
+ * 4. 4 Sub-Tabs: `核心观察 (N)` | `待买计划 Plan (M)` | `触发器管理 (K)` | `待审研报 (P)`
  */
 export function PortfolioPage() {
   const [subTab, setSubTab] = useUrlState<PortfolioSubTab>('tab', 'holdings', {
     allowed: PORTFOLIO_SUB_TABS,
   })
   const { openCopilot } = useAiWorkspace()
+
+  const [tvSyncOpen, setTvSyncOpen] = useState(false)
+  const [tvPortfolioText, setTvPortfolioText] = useState('')
+  const [tvPlanText, setTvPlanText] = useState('')
+  const [pruneWatch, setPruneWatch] = useState(true)
 
   useReportAiContext({ page: 'portfolio', subTab })
 
@@ -110,6 +132,36 @@ export function PortfolioPage() {
     [holdingsRows, planRows],
   )
 
+  const parsedPortfolio = useMemo(() => parseTradingViewDetails(tvPortfolioText), [tvPortfolioText])
+  const parsedPlanRaw = useMemo(() => parseTradingViewDetails(tvPlanText), [tvPlanText])
+  const portfolioSymSet = useMemo(() => new Set(parsedPortfolio.symbols), [parsedPortfolio.symbols])
+  const overlapPlanSymbols = useMemo(
+    () => parsedPlanRaw.symbols.filter((sym) => portfolioSymSet.has(sym)),
+    [parsedPlanRaw.symbols, portfolioSymSet],
+  )
+  const dedupedPlanSymbols = useMemo(
+    () => parsedPlanRaw.symbols.filter((sym) => !portfolioSymSet.has(sym)),
+    [parsedPlanRaw.symbols, portfolioSymSet],
+  )
+  const totalParsedSymbols = parsedPortfolio.symbols.length + dedupedPlanSymbols.length
+  const portfolioFilterNote = formatFilteredSummary(parsedPortfolio)
+  const planFilterNote = formatFilteredSummary(parsedPlanRaw)
+
+  const handleSubmitTvSyncToCopilot = () => {
+    if (totalParsedSymbols === 0) return
+    const portfolioStr =
+      parsedPortfolio.symbols.length > 0 ? parsedPortfolio.symbols.join(', ') : '（空）'
+    const planStr = dedupedPlanSymbols.length > 0 ? dedupedPlanSymbols.join(', ') : '（空）'
+    const prompt = [
+      '/watch 请基于以下 TradingView 解析结果生成 1-Click 自选同步确认卡（遵循 portfolio > plan 优先级）：',
+      `- portfolio (${parsedPortfolio.symbols.length}): ${portfolioStr}`,
+      `- plan (${dedupedPlanSymbols.length}): ${planStr}`,
+      `- prune_watch=${pruneWatch ? 'true' : 'false'}`,
+      '请直接生成确认卡交由人工一键授权，不修改现有监控触发器。',
+    ].join('\n')
+    openCopilot({ prompt })
+  }
+
   const corePoolEmpty =
     Boolean(radar?.core_pool_empty) || (holdingsRows.length === 0 && planRows.length === 0)
   const legacyWatchCount = radar?.legacy_watch_count ?? 0
@@ -150,6 +202,21 @@ export function PortfolioPage() {
             </h1>
 
             <div className="flex flex-wrap items-center gap-2.5 text-xs tabular-nums">
+              <button
+                type="button"
+                data-testid="toggle-tv-paste-sync-btn"
+                aria-expanded={tvSyncOpen}
+                onClick={() => setTvSyncOpen((v) => !v)}
+                className={cn(
+                  'inline-flex h-7 items-center gap-1.5 rounded-full border px-3 text-xs font-medium transition-colors',
+                  tvSyncOpen
+                    ? 'border-info/40 bg-info/[0.12] text-primary'
+                    : 'border-white/[0.12] bg-white/[0.045] text-info hover:border-info/35 hover:bg-info/[0.08] hover:text-primary',
+                )}
+              >
+                <ClipboardPaste className="h-3.5 w-3.5" aria-hidden="true" />
+                <span>粘贴 TradingView 同步</span>
+              </button>
               <StatusBadge tone="neutral">纯确定性 · 零 Sidecar 依赖</StatusBadge>
               {radar?.feed_freshness?.watchlist_updated_at && (
                 <span className="font-mono text-muted">
@@ -170,6 +237,130 @@ export function PortfolioPage() {
             ))}
           </div>
         </section>
+
+        {/* Collapsible TradingView Paste Sync Panel (pure client parse -> Ring-1 Copilot confirm card) */}
+        {tvSyncOpen && (
+          <section
+            aria-label="粘贴 TradingView 同步工作区"
+            data-testid="tv-paste-sync-panel"
+            className="tb-plate flex flex-col gap-4 p-6 text-xs"
+          >
+            <div className="flex flex-wrap items-center justify-between gap-3 border-b border-white/[0.07] pb-3">
+              <div className="flex flex-wrap items-center gap-2.5">
+                <h2 className="inline-flex items-center gap-2 text-table font-semibold text-primary">
+                  <ClipboardPaste className="h-4 w-4 text-info" aria-hidden="true" />
+                  <span>粘贴 TradingView 同步</span>
+                </h2>
+                <StatusBadge tone="info">Ring-1 人工确认卡</StatusBadge>
+                <span className="text-xs text-muted">
+                  自动去除交易所前缀、分组标题与非美股标的，不直接写库
+                </span>
+              </div>
+              <button
+                type="button"
+                aria-label="收起粘贴同步面板"
+                onClick={() => setTvSyncOpen(false)}
+                className="inline-flex h-7 items-center gap-1 rounded-full border border-white/[0.09] bg-white/[0.03] px-2.5 text-xs text-secondary transition-colors hover:border-white/[0.18] hover:text-primary"
+              >
+                <X className="h-3.5 w-3.5" aria-hidden="true" />
+                <span>收起</span>
+              </button>
+            </div>
+
+            <div className="grid gap-4 md:grid-cols-2">
+              <div className="flex flex-col gap-2">
+                <label htmlFor="tv-portfolio-textarea" className="text-xs font-medium text-primary">
+                  持仓 Portfolio（TradingView 导出）
+                </label>
+                <textarea
+                  id="tv-portfolio-textarea"
+                  rows={4}
+                  value={tvPortfolioText}
+                  onChange={(e) => setTvPortfolioText(e.target.value)}
+                  placeholder="粘贴 TradingView .txt / .csv 导出或代码，如：###Tech,NASDAQ:NVDA,NYSE:MSFT,AMEX:SPY"
+                  className="w-full rounded-lg border border-white/[0.10] bg-canvas/80 px-3 py-2 font-mono text-xs leading-relaxed text-primary placeholder:text-muted focus:border-info/50 focus:outline-none"
+                />
+                <div data-testid="tv-portfolio-preview" className="flex flex-col gap-1 text-xs tabular-nums">
+                  {parsedPortfolio.symbols.length > 0 ? (
+                    <span className="text-secondary">
+                      解析到 <strong className="font-mono text-pos">{parsedPortfolio.symbols.length}</strong> 个美股代码：
+                      <span className="font-mono text-primary">{formatSymbolPreview(parsedPortfolio.symbols)}</span>
+                    </span>
+                  ) : (
+                    <span className="text-muted">解析到 0 个美股代码</span>
+                  )}
+                  {portfolioFilterNote && <span className="text-muted">{portfolioFilterNote}</span>}
+                </div>
+              </div>
+
+              <div className="flex flex-col gap-2">
+                <label htmlFor="tv-plan-textarea" className="text-xs font-medium text-primary">
+                  待买计划 Plan（TradingView 导出）
+                </label>
+                <textarea
+                  id="tv-plan-textarea"
+                  rows={4}
+                  value={tvPlanText}
+                  onChange={(e) => setTvPlanText(e.target.value)}
+                  placeholder="粘贴待买计划代码，如：NASDAQ:AMD,AMEX:SMH"
+                  className="w-full rounded-lg border border-white/[0.10] bg-canvas/80 px-3 py-2 font-mono text-xs leading-relaxed text-primary placeholder:text-muted focus:border-info/50 focus:outline-none"
+                />
+                <div data-testid="tv-plan-preview" className="flex flex-col gap-1 text-xs tabular-nums">
+                  {dedupedPlanSymbols.length > 0 ? (
+                    <span className="text-secondary">
+                      解析到 <strong className="font-mono text-info">{dedupedPlanSymbols.length}</strong> 个美股代码：
+                      <span className="font-mono text-primary">{formatSymbolPreview(dedupedPlanSymbols)}</span>
+                    </span>
+                  ) : (
+                    <span className="text-muted">解析到 0 个美股代码</span>
+                  )}
+                  {overlapPlanSymbols.length > 0 && (
+                    <span data-testid="tv-dedup-preview" className="text-warn">
+                      portfolio &gt; plan 去重：已从 Plan 移除 {overlapPlanSymbols.length} 个重复代码（
+                      <span className="font-mono">{overlapPlanSymbols.join(', ')}</span>）
+                    </span>
+                  )}
+                  {planFilterNote && <span className="text-muted">{planFilterNote}</span>}
+                </div>
+              </div>
+            </div>
+
+            <div className="flex flex-wrap items-center justify-between gap-3 border-t border-white/[0.07] pt-3">
+              <label className="inline-flex cursor-pointer items-center gap-2 text-xs text-secondary">
+                <input
+                  type="checkbox"
+                  checked={pruneWatch}
+                  onChange={(e) => setPruneWatch(e.target.checked)}
+                  className="h-3.5 w-3.5 rounded border-white/20 bg-canvas accent-info"
+                />
+                <span>清理旧 watch 残留 (prune_watch=true)</span>
+              </label>
+
+              <div className="flex flex-wrap items-center gap-3">
+                {totalParsedSymbols > 0 && (
+                  <span className="font-mono text-xs text-secondary tabular-nums">
+                    合计 {totalParsedSymbols} 个美股标的
+                  </span>
+                )}
+                <button
+                  type="button"
+                  data-testid="tv-sync-handoff-copilot-btn"
+                  disabled={totalParsedSymbols === 0}
+                  onClick={handleSubmitTvSyncToCopilot}
+                  className={cn(
+                    'inline-flex h-8 items-center gap-1.5 rounded-full border px-4 text-xs font-medium transition-colors',
+                    totalParsedSymbols > 0
+                      ? 'border-info/40 bg-info/[0.12] text-primary hover:bg-info/[0.20]'
+                      : 'cursor-not-allowed border-white/[0.08] bg-white/[0.02] text-muted',
+                  )}
+                >
+                  <SlidersHorizontal className="h-3.5 w-3.5 text-info" aria-hidden="true" />
+                  <span>交给 Copilot 生成 1-Click 同步卡</span>
+                </button>
+              </div>
+            </div>
+          </section>
+        )}
 
         {radarQuery.isError && (
           <div role="alert" className="tb-plate border-l-2 border-l-neg px-4 py-3 text-table text-neg">
@@ -194,24 +385,35 @@ export function PortfolioPage() {
                   完成「核心观察」与「待买计划」分组同步后，工作台将自动聚合个股与 ETF 涨跌、200 日均线偏离、5 年估值分位与监控提醒。
                 </p>
               </div>
-              <button
-                type="button"
-                onClick={() =>
-                  openCopilot({
-                    prompt: '/watch 请指导我完成核心观察（portfolio）与待买计划（plan）自选分组同步，并配置关键估值与趋势提醒。',
-                  })
-                }
-                className="inline-flex h-8 shrink-0 items-center gap-1.5 whitespace-nowrap rounded-full border border-white/[0.12] bg-white/[0.05] px-4 text-xs font-medium text-primary transition-colors hover:border-white/[0.22] hover:bg-white/[0.10]"
-              >
-                <SlidersHorizontal className="h-3.5 w-3.5 text-info" aria-hidden="true" />
-                <span>通过 Copilot 引导同步</span>
-              </button>
+              <div className="flex flex-wrap items-center gap-2.5">
+                <button
+                  type="button"
+                  data-testid="setup-card-tv-paste-sync-btn"
+                  onClick={() => setTvSyncOpen(true)}
+                  className="inline-flex h-8 shrink-0 items-center gap-1.5 whitespace-nowrap rounded-full border border-info/35 bg-info/[0.10] px-4 text-xs font-medium text-primary transition-colors hover:bg-info/[0.18]"
+                >
+                  <ClipboardPaste className="h-3.5 w-3.5 text-info" aria-hidden="true" />
+                  <span>粘贴 TradingView 同步</span>
+                </button>
+                <button
+                  type="button"
+                  onClick={() =>
+                    openCopilot({
+                      prompt: '/watch 请指导我完成核心观察（portfolio）与待买计划（plan）自选分组同步，并配置关键估值与趋势提醒。',
+                    })
+                  }
+                  className="inline-flex h-8 shrink-0 items-center gap-1.5 whitespace-nowrap rounded-full border border-white/[0.12] bg-white/[0.05] px-4 text-xs font-medium text-primary transition-colors hover:border-white/[0.22] hover:bg-white/[0.10]"
+                >
+                  <SlidersHorizontal className="h-3.5 w-3.5 text-info" aria-hidden="true" />
+                  <span>通过 Copilot 引导同步</span>
+                </button>
+              </div>
             </div>
 
             <div className="tb-plate-hairline flex flex-col gap-1.5 px-5 py-4 text-xs">
               <div className="text-table font-medium text-primary">同步自选分组以启用完整提醒</div>
               <p className="leading-relaxed text-secondary">
-                在右侧 Copilot 中输入 <span className="font-mono font-medium text-info">/watch</span> 发起同步提案，一键确认后即可导入核心观察与待买计划列表（支持美股个股与 ETF 实时行情快照）。
+                点击上方「粘贴 TradingView 同步」直接粘贴导出清单，或在右侧 Copilot 中输入 <span className="font-mono font-medium text-info">/watch</span> 发起同步提案，一键确认后即可导入核心观察与待买计划列表（支持美股个股与 ETF 实时行情快照）。
               </p>
             </div>
 

@@ -843,11 +843,14 @@ test('RadarPage renders lean 60s Obsidian Dark cockpit without 550KB momentum fe
   // RadarPage MUST NOT drag the 550 KB /api/screens/momentum payload on morning checks.
   expect(fetchedPaths).not.toContain('/api/screens/momentum')
 
-  const eventsPanel = await screen.findByRole('region', { name: '生效事件雷达' })
-  expect(eventsPanel).toHaveTextContent('AI 算力景气扩散')
-  expect(eventsPanel).toHaveTextContent('NVDA')
+  // Active event details expand cleanly inside the HUD event banner accordion (no duplicate bottom RadarActiveEventsPanel).
+  const eventBanner = await screen.findByTestId('radar-event-banner-accordion')
+  expect(eventBanner).toHaveTextContent('AI 算力景气扩散')
+  await user.click(within(eventBanner).getByRole('button', { name: /展开历史统计/ }))
+  const bannerDetails = await screen.findByTestId('radar-event-banner-details')
+  expect(bannerDetails).toHaveTextContent('NVDA')
 
-  await user.click(within(eventsPanel).getByRole('button', { name: 'NVDA' }))
+  await user.click(within(bannerDetails).getByRole('button', { name: 'NVDA' }))
   const drawer = await screen.findByRole('complementary', { name: '标的速览 NVDA' })
   await waitFor(() => expect(drawer).toHaveTextContent('NVIDIA Corp.'))
   expect(document.body.textContent ?? '').not.toMatch(FORBIDDEN_WORDING_RE)

@@ -23,13 +23,13 @@ const sampleSectors = {
   as_of: '2026-12-18',
   groups: [
     {
-      key: 'sectors',
-      title: '行业',
+      key: 'xl',
+      title: '标准 11 板块',
       computed: 6,
       rows: [
-        { symbol: 'SMH', label: '半导体', rel_1d: 1.8, rel_1w: 3.1, rel_1m: 7.4, rel_3m: 14.0 },
-        { symbol: 'XLK', label: '科技', rel_1d: 1.1, rel_1w: 2.0, rel_1m: 4.5, rel_3m: 9.2 },
-        { symbol: 'XLF', label: '金融', rel_1d: 0.4, rel_1w: 0.9, rel_1m: 2.1, rel_3m: 5.0 },
+        { symbol: 'XLK', label: '科技', rel_1d: 1.8, rel_1w: 3.1, rel_1m: 7.4, rel_3m: 14.0 },
+        { symbol: 'XLF', label: '金融', rel_1d: 1.1, rel_1w: 2.0, rel_1m: 4.5, rel_3m: 9.2 },
+        { symbol: 'XLI', label: '工业', rel_1d: 0.4, rel_1w: 0.9, rel_1m: 2.1, rel_3m: 5.0 },
         { symbol: 'XLE', label: '能源', rel_1d: -0.6, rel_1w: -1.4, rel_1m: -2.3, rel_3m: -3.0 },
         { symbol: 'XLP', label: '必选', rel_1d: -0.8, rel_1w: -2.1, rel_1m: -3.8, rel_3m: -4.2 },
         { symbol: 'XLU', label: '公用', rel_1d: -1.2, rel_1w: -2.9, rel_1m: -5.2, rel_3m: -6.1 },
@@ -56,7 +56,6 @@ test('WarRoomIntelligencePlate renders deterministic 4 pillars, sector top 3 lea
       <AiWorkspaceProvider>
         <QuickFactProvider>
           <WarRoomIntelligencePlate
-            asOf="2026-12-18"
             marketVerdict={{
               overallState: 'alert',
               regimeLabel: '信用警戒',
@@ -143,12 +142,17 @@ test('WarRoomIntelligencePlate renders deterministic 4 pillars, sector top 3 lea
   expect(pillars).toHaveTextContent('警戒')
 
   const rot = within(plate).getByTestId('war-room-sector-rotation')
-  expect(rot).toHaveTextContent('领涨板块 Top 3')
-  expect(rot).toHaveTextContent('SMH')
-  expect(rot).toHaveTextContent('+7.4%')
-  expect(rot).toHaveTextContent('走弱板块 Top 3')
+  expect(rot).toHaveTextContent('领涨板块 Top 3（1W vs SPY · pp）')
+  expect(rot).toHaveTextContent('XLK')
+  expect(rot).toHaveTextContent('+3.1pp')
+  expect(rot).toHaveTextContent('走弱板块 Top 3（1W vs SPY · pp）')
   expect(rot).toHaveTextContent('XLU')
-  expect(rot).toHaveTextContent('-5.2%')
+  expect(rot).toHaveTextContent('-2.9pp')
+
+  await user.click(within(rot).getByRole('button', { name: '1M' }))
+  expect(rot).toHaveTextContent('领涨板块 Top 3（1M vs SPY · pp）')
+  expect(rot).toHaveTextContent('+7.4pp')
+  expect(rot).toHaveTextContent('-5.2pp')
 
   const vol = within(plate).getByTestId('war-room-event-risk-vol')
   expect(vol).toHaveTextContent('16.4')

@@ -185,13 +185,15 @@ test('v12.0 /radar renders pure deterministic WarRoomIntelligencePlate with ZERO
           as_of: '2026-12-10',
           groups: [
             {
-              key: 'sectors',
-              title: '行业',
-              computed: 4,
+              key: 'xl',
+              title: '标准 11 板块',
+              computed: 6,
               rows: [
-                { symbol: 'SMH', label: '半导体', rel_1d: 1.5, rel_1w: 2.8, rel_1m: 6.2 },
-                { symbol: 'XLK', label: '科技', rel_1d: 0.9, rel_1w: 1.8, rel_1m: 3.4 },
+                { symbol: 'XLK', label: '科技', rel_1d: 1.5, rel_1w: 2.8, rel_1m: 6.2 },
+                { symbol: 'XLF', label: '金融', rel_1d: 0.9, rel_1w: 1.8, rel_1m: 3.4 },
+                { symbol: 'XLI', label: '工业', rel_1d: 0.5, rel_1w: 1.1, rel_1m: 2.0 },
                 { symbol: 'XLE', label: '能源', rel_1d: -0.5, rel_1w: -1.1, rel_1m: -2.1 },
+                { symbol: 'XLP', label: '必选', rel_1d: -0.7, rel_1w: -1.5, rel_1m: -3.2 },
                 { symbol: 'XLU', label: '公用', rel_1d: -1.0, rel_1w: -2.0, rel_1m: -4.8 },
               ],
             },
@@ -333,16 +335,19 @@ test('v12.0 /radar renders pure deterministic WarRoomIntelligencePlate with ZERO
 
   // 2. Pure deterministic WarRoomIntelligencePlate (zero /ai/* fetches on mount!)
   const intelPlate = screen.getByTestId('war-room-intelligence-plate')
-  await within(intelPlate).findByText('SMH')
+  await within(intelPlate).findByText('XLK')
   expect(within(intelPlate).getByTestId('war-room-sector-rotation')).toHaveTextContent('XLU')
+  expect(within(intelPlate).getByTestId('war-room-sector-rotation')).toHaveTextContent('+2.8pp')
   expect(within(intelPlate).getByTestId('war-room-event-risk-vol')).toHaveTextContent('SPX ±1.25%')
   expect(within(intelPlate).getByTestId('radar-macro-catalysts')).toHaveTextContent('美债拍卖需求强劲')
   expect(within(intelPlate).getByTestId('dsh-explain-radar-btn')).toHaveTextContent('让 DSH 深度拆解今日盘面')
 
   // Strict watch exclusion & clean all-clear strip
   const exStrip = within(intelPlate).getByTestId('today-exception-action-strip')
+  expect(exStrip).toHaveAttribute('aria-label', '今日自选与行动')
   expect(exStrip).not.toHaveTextContent('LEGACY_WATCH_SYM')
-  expect(within(exStrip).getByTestId('today-exceptions-all-clear')).toBeInTheDocument()
+  expect(within(exStrip).getByTestId('today-exceptions-all-clear')).toHaveTextContent('今日核心自选、触发条件与待审队列均无异常')
+  expect(within(exStrip).getAllByRole('link', { name: /自选与提醒/ })).toHaveLength(1)
   expect(within(exStrip).getByRole('link', { name: /进入自选与提醒/ })).toHaveAttribute('href', '/portfolio')
 
   // 3. Bottom Compact 1-Line Quant/Event Rail: ZERO empty apology bars when promoted=0 & activeEvents=0!
@@ -515,14 +520,23 @@ test('v11.0 /radar surfaces urgent red-light exceptions (pending dossiers, fired
   await user.click(within(list).getByRole('button', { name: '打开 NVDA 标的速览' }))
   expect(screen.getByTestId('radar-probe')).toHaveTextContent('page=radar')
 
-  // Rail shows counts AND inline promoted strategy + active event panels expand!
+  // Rail shows counts, full-width Promoted Strategies monitor mounts, and duplicate bottom RadarActiveEventsPanel is removed!
   const rail = screen.getByTestId('radar-quant-event-rail')
   expect(rail).toHaveTextContent('已上线策略 (1)')
   expect(rail).toHaveTextContent('历史特征触发 (1)')
   expect(screen.getByRole('region', { name: '已晋升策略实时暴露监控' })).toHaveTextContent('85.0%')
-  const coneWrap = screen.getByTestId('event-return-cone-vix_term_stress')
-  expect(coneWrap).toHaveAttribute('data-forward-paths-count', '1')
-  await user.click(coneWrap)
+  expect(screen.queryByTestId('event-return-cone-vix_term_stress')).toBeNull()
+  expect(screen.queryByRole('region', { name: '生效事件雷达' })).toBeNull()
+
+  // Event details live cleanly inside the click-to-expand HUD banner accordion
+  const bannerAccordion = screen.getByTestId('radar-event-banner-accordion')
+  await user.click(within(bannerAccordion).getByRole('button', { name: /展开历史统计/ }))
+  const bannerDetails = screen.getByTestId('radar-event-banner-details')
+  expect(bannerDetails).toHaveTextContent('波动期限压力')
+  expect(bannerDetails).toHaveTextContent('21D (1M)')
+  expect(bannerDetails).toHaveTextContent('-3.1%')
+  expect(bannerDetails).toHaveTextContent('2020-03-16')
+  await user.click(within(bannerDetails).getByRole('link', { name: /查看完整历史图谱/ }))
   expect(screen.getByTestId('radar-probe')).toHaveTextContent('/quant?tab=events&key=vix_term_stress&v=1')
 })
 
