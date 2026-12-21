@@ -157,7 +157,7 @@ export function WarRoomIntelligencePlate({
       data-testid="war-room-intelligence-plate"
       className="tb-plate flex flex-col overflow-hidden"
     >
-      <header className="flex flex-wrap items-center justify-between gap-3 border-b border-white/10 px-5 py-3">
+      <header className="flex flex-wrap items-center justify-between gap-3 border-b border-white/[0.07] px-6 py-4">
         <div className="flex flex-wrap items-center gap-2.5">
           <h2 className="inline-flex items-center gap-2 text-table font-semibold tracking-tight text-primary">
             <Activity className="h-4 w-4 text-info" aria-hidden="true" />
@@ -171,20 +171,20 @@ export function WarRoomIntelligencePlate({
           type="button"
           data-testid="dsh-explain-radar-btn"
           onClick={handleDeepExplain}
-          className="inline-flex h-8 items-center gap-1.5 rounded-full border border-sky-400/35 bg-sky-500/12 px-3.5 text-xs font-medium text-info transition-colors hover:border-sky-400/55 hover:bg-sky-500/20 hover:text-primary"
+          className="inline-flex h-8 items-center gap-1.5 rounded-full border border-white/[0.10] bg-white/[0.035] px-3.5 text-xs font-medium text-info transition-colors hover:border-info/35 hover:bg-info/[0.08] hover:text-primary"
         >
           <Cpu className="h-3.5 w-3.5" aria-hidden="true" />
           <span>让 DSH 深度拆解今日盘面</span>
         </button>
       </header>
 
-      <div className="grid gap-6 p-5 text-xs lg:grid-cols-12">
+      <div className="grid gap-6 p-6 text-xs lg:grid-cols-12">
         {/* Left 7/12: 4-Pillar Delta + Sector Leaders/Laggards Top3 + Event-Risk Vol */}
-        <div className="flex min-w-0 flex-col gap-5 lg:col-span-7">
+        <div className="flex min-w-0 flex-col gap-6 lg:col-span-7">
           {/* Macro 4-Pillar Status Strip */}
-          <div className="flex flex-col gap-2.5" data-testid="war-room-four-pillars">
+          <div className="flex flex-col gap-3" data-testid="war-room-four-pillars">
             <div className="flex items-center justify-between gap-2">
-              <h3 className="text-xs font-medium tracking-[0.06em] text-muted">宏观四柱状态</h3>
+              <h3 className="text-xs font-medium uppercase tracking-[0.08em] text-muted">宏观四柱状态</h3>
               <Link
                 to="/market"
                 className="inline-flex items-center gap-1 text-xs font-medium text-info hover:text-primary"
@@ -220,27 +220,27 @@ export function WarRoomIntelligencePlate({
 
           {/* Sector Leaders / Laggards Top 3 */}
           <div
-            className="grid gap-3 border-t border-white/10 pt-4 sm:grid-cols-2"
+            className="grid gap-5 border-t border-white/[0.07] pt-5 sm:grid-cols-2"
             data-testid="war-room-sector-rotation"
           >
-            <div className="flex flex-col gap-2">
-              <h3 className="inline-flex items-center gap-1.5 text-xs font-medium tracking-[0.06em] text-pos">
+            <div className="flex flex-col gap-2.5">
+              <h3 className="inline-flex items-center gap-1.5 text-xs font-medium uppercase tracking-[0.08em] text-pos">
                 <TrendingUp className="h-3.5 w-3.5" aria-hidden="true" />
                 <span>领涨板块 Top 3</span>
               </h3>
               {leaders.length > 0 ? (
-                <ul className="space-y-1.5">
+                <ul className="divide-y divide-white/[0.06] border-t border-white/[0.06]">
                   {leaders.map((sec) => (
                     <li
                       key={`lead-${sec.symbol}`}
-                      className="tb-plate-hairline flex items-center justify-between gap-2 px-3 py-2 tabular-nums"
+                      className="flex items-center justify-between gap-2 py-2.5 tabular-nums transition-colors hover:bg-white/[0.02]"
                     >
                       <button
                         type="button"
                         onClick={() => openQuickFact(sec.symbol)}
-                        className="inline-flex min-w-0 items-center gap-1.5 text-left hover:text-info"
+                        className="inline-flex min-w-0 items-center gap-2 text-left hover:text-info"
                       >
-                        <span className="font-mono font-semibold text-info">{sec.symbol}</span>
+                        <span className="font-mono font-semibold text-primary">{sec.symbol}</span>
                         <span className="truncate text-secondary">{sec.label}</span>
                       </button>
                       <span className="shrink-0 font-mono font-medium text-pos">
@@ -250,28 +250,28 @@ export function WarRoomIntelligencePlate({
                   ))}
                 </ul>
               ) : (
-                <div className="tb-plate-hairline px-3 py-2 text-xs text-muted">板块动量暂缺</div>
+                <div className="py-2 text-xs text-muted">板块动量暂缺</div>
               )}
             </div>
 
-            <div className="flex flex-col gap-2">
-              <h3 className="inline-flex items-center gap-1.5 text-xs font-medium tracking-[0.06em] text-neg">
+            <div className="flex flex-col gap-2.5">
+              <h3 className="inline-flex items-center gap-1.5 text-xs font-medium uppercase tracking-[0.08em] text-neg">
                 <TrendingDown className="h-3.5 w-3.5" aria-hidden="true" />
                 <span>走弱板块 Top 3</span>
               </h3>
               {laggards.length > 0 ? (
-                <ul className="space-y-1.5">
+                <ul className="divide-y divide-white/[0.06] border-t border-white/[0.06]">
                   {laggards.map((sec) => (
                     <li
                       key={`lag-${sec.symbol}`}
-                      className="tb-plate-hairline flex items-center justify-between gap-2 px-3 py-2 tabular-nums"
+                      className="flex items-center justify-between gap-2 py-2.5 tabular-nums transition-colors hover:bg-white/[0.02]"
                     >
                       <button
                         type="button"
                         onClick={() => openQuickFact(sec.symbol)}
-                        className="inline-flex min-w-0 items-center gap-1.5 text-left hover:text-info"
+                        className="inline-flex min-w-0 items-center gap-2 text-left hover:text-info"
                       >
-                        <span className="font-mono font-semibold text-info">{sec.symbol}</span>
+                        <span className="font-mono font-semibold text-primary">{sec.symbol}</span>
                         <span className="truncate text-secondary">{sec.label}</span>
                       </button>
                       <span className="shrink-0 font-mono font-medium text-neg">
@@ -281,7 +281,7 @@ export function WarRoomIntelligencePlate({
                   ))}
                 </ul>
               ) : (
-                <div className="tb-plate-hairline px-3 py-2 text-xs text-muted">板块动量暂缺</div>
+                <div className="py-2 text-xs text-muted">板块动量暂缺</div>
               )}
             </div>
           </div>
@@ -291,7 +291,7 @@ export function WarRoomIntelligencePlate({
             data-testid="war-room-event-risk-vol"
             className={cn(
               'tb-plate-hairline flex flex-wrap items-center justify-between gap-3 px-4 py-3 tabular-nums',
-              isEventPremiumElevated && 'border-amber-400/40 bg-amber-400/[0.06]',
+              isEventPremiumElevated && 'border-l-2 border-l-warn bg-warn/[0.04]',
             )}
           >
             <div className="flex flex-wrap items-center gap-x-4 gap-y-2">
@@ -338,10 +338,10 @@ export function WarRoomIntelligencePlate({
         </div>
 
         {/* Right 5/12: 72h Macro Catalysts + Today's Red-Light Exception Action Strip */}
-        <div className="flex min-w-0 flex-col gap-5 lg:col-span-5 lg:border-l lg:border-white/10 lg:pl-6">
-          <div aria-label="72h 宏观催化" data-testid="radar-macro-catalysts" className="flex flex-col gap-2.5">
+        <div className="flex min-w-0 flex-col gap-6 lg:col-span-5 lg:border-l lg:border-white/[0.07] lg:pl-6">
+          <div aria-label="72h 宏观催化" data-testid="radar-macro-catalysts" className="flex flex-col gap-3">
             <div className="flex items-center justify-between gap-2">
-              <h3 className="inline-flex items-center gap-1.5 text-xs font-medium tracking-[0.06em] text-muted">
+              <h3 className="inline-flex items-center gap-1.5 text-xs font-medium uppercase tracking-[0.08em] text-muted">
                 <Newspaper className="h-3.5 w-3.5 text-info" aria-hidden="true" />
                 <span>72h 宏观催化</span>
                 {topCatalysts.length > 0 && (
@@ -352,11 +352,11 @@ export function WarRoomIntelligencePlate({
             </div>
 
             {topCatalysts.length === 0 ? (
-              <div className="tb-plate-hairline px-3.5 py-2.5 text-xs text-muted">
+              <div className="border-t border-white/[0.06] py-3 text-xs text-muted">
                 近 72 小时暂无高优宏观催化推送
               </div>
             ) : (
-              <ul className="flex flex-col gap-2">
+              <ul className="divide-y divide-white/[0.06] border-t border-white/[0.06]">
                 {topCatalysts.map((cat) => {
                   const prov = provenanceBadge(cat.provenance)
                   const pillarLabel = formatPillarLabel(cat.pillar)
@@ -365,7 +365,7 @@ export function WarRoomIntelligencePlate({
                   return (
                     <li
                       key={cat.id}
-                      className="tb-plate-hairline flex flex-col gap-1 px-3.5 py-2.5 text-xs"
+                      className="flex flex-col gap-1.5 py-3 text-xs transition-colors hover:bg-white/[0.015]"
                     >
                       <div className="flex items-start justify-between gap-2">
                         <div className="flex min-w-0 flex-1 flex-wrap items-center gap-1.5">
@@ -376,7 +376,7 @@ export function WarRoomIntelligencePlate({
                               type="button"
                               onClick={() => openQuickFact(sym)}
                               aria-label={`打开 ${sym} 标的速览`}
-                              className="rounded-full border border-white/12 bg-white/[0.05] px-2 py-0.5 font-mono text-xs font-medium text-info hover:border-white/24"
+                              className="font-mono text-xs font-semibold text-info hover:underline"
                             >
                               {sym}
                             </button>
@@ -410,7 +410,7 @@ export function WarRoomIntelligencePlate({
             )}
           </div>
 
-          <div className="border-t border-white/10 pt-4">
+          <div className="border-t border-white/[0.07] pt-5">
             <WatchlistSymbolAlertsPanel
               alerts={watchlistAlerts}
               overview={watchlistOverview}

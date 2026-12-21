@@ -672,7 +672,9 @@ export function BreadthPage({ embedded = false }: { embedded?: boolean } = {}) {
           <div className="flex min-w-0 flex-1 flex-col gap-1">
             <div className="flex flex-wrap items-center gap-2">
               <span className="text-body font-semibold text-primary">{stateLabel}</span>
-              <StatusBadge tone={stateVisual.tone}>{stateVisual.badgeText}</StatusBadge>
+              {stateVisual.badgeText !== stateLabel && (
+                <StatusBadge tone={stateVisual.tone}>{stateVisual.badgeText}</StatusBadge>
+              )}
             </div>
             <p className="text-table leading-snug text-secondary">{stateExplainer}</p>
           </div>

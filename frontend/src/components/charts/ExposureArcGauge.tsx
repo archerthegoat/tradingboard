@@ -28,7 +28,7 @@ const VIEW_H = 104
 const CX = 88
 const CY = 78
 const RADIUS = 58
-const STROKE_W = 10
+const STROKE_W = 8
 const ARC_PATH = `M ${CX - RADIUS} ${CY} A ${RADIUS} ${RADIUS} 0 0 1 ${CX + RADIUS} ${CY}`
 const ARC_LEN = Math.PI * RADIUS
 
@@ -125,7 +125,7 @@ export function ExposureArcGauge({
         <path
           d={ARC_PATH}
           fill="none"
-          stroke={hasValidExposure ? 'rgba(148, 163, 184, 0.14)' : 'rgba(251, 113, 133, 0.38)'}
+          stroke={hasValidExposure ? 'rgba(228, 240, 255, 0.10)' : 'rgba(242, 130, 149, 0.34)'}
           strokeWidth={STROKE_W}
           strokeLinecap="round"
           strokeDasharray={hasValidExposure ? undefined : '6 5'}

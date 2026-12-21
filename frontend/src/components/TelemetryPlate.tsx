@@ -22,13 +22,13 @@ export type TelemetryPlateProps = {
 }
 
 const VERDICT_RIBBON_STYLE: Record<ObsidianBadgeTone, { bar: string; dot: string }> = {
-  neutral: { bar: 'bg-white/[0.025]', dot: 'bg-slate-300' },
-  pos: { bar: 'bg-emerald-400/[0.05]', dot: 'bg-pos' },
-  neg: { bar: 'bg-rose-400/[0.06]', dot: 'bg-neg' },
-  warn: { bar: 'bg-amber-300/[0.05]', dot: 'bg-warn' },
-  info: { bar: 'bg-sky-300/[0.05]', dot: 'bg-info' },
-  violet: { bar: 'bg-accent-violet/[0.06]', dot: 'bg-accent-violet' },
-  stale: { bar: 'bg-transparent', dot: 'bg-slate-400' },
+  neutral: { bar: 'bg-white/[0.018]', dot: 'bg-slate-400' },
+  pos: { bar: 'bg-white/[0.018]', dot: 'bg-pos' },
+  neg: { bar: 'bg-white/[0.018]', dot: 'bg-neg' },
+  warn: { bar: 'bg-white/[0.018]', dot: 'bg-warn' },
+  info: { bar: 'bg-white/[0.018]', dot: 'bg-info' },
+  violet: { bar: 'bg-white/[0.018]', dot: 'bg-accent-violet' },
+  stale: { bar: 'bg-transparent', dot: 'bg-slate-500' },
 }
 
 const STRESS_GLOW_TONE: Partial<Record<ObsidianBadgeTone, 'warn' | 'info' | 'violet'>> = {
@@ -77,7 +77,7 @@ export function TelemetryPlate({
       data-tone={glowTone}
       className={cn('tb-plate overflow-hidden', stressed && 'tb-glow-stress', className)}
     >
-      <header className="flex flex-wrap items-center justify-between gap-3 border-b border-white/10 px-6 py-4">
+      <header className="flex flex-wrap items-center justify-between gap-3 border-b border-white/[0.07] px-6 py-4">
         <div className="flex min-w-0 flex-wrap items-baseline gap-2.5">
           <h2 className="text-heading font-medium tracking-tight text-primary">{title}</h2>
           {subtitle && <span className="text-xs text-muted">{subtitle}</span>}
@@ -95,7 +95,7 @@ export function TelemetryPlate({
               <Popover.Trigger
                 type="button"
                 aria-label={`${resolvedExplainerTitle}（怎么看）`}
-                className="inline-flex h-7 items-center gap-1.5 rounded-full border border-white/12 bg-white/[0.04] px-2.5 text-xs font-medium text-secondary transition-colors hover:border-white/22 hover:bg-white/[0.09] hover:text-primary"
+                className="inline-flex h-7 items-center gap-1.5 rounded-full border border-white/[0.08] bg-white/[0.025] px-2.5 text-xs font-medium text-secondary transition-colors hover:border-white/[0.16] hover:bg-white/[0.06] hover:text-primary"
               >
                 <span aria-hidden="true" className="font-mono font-semibold text-info">
                   ?
@@ -108,7 +108,7 @@ export function TelemetryPlate({
                     aria-label={resolvedExplainerTitle}
                     className="tb-glass w-[360px] max-w-[90vw] rounded-2xl p-4 text-xs leading-relaxed text-secondary"
                   >
-                    <div className="mb-2.5 flex items-center justify-between gap-2 border-b border-white/10 pb-2">
+                    <div className="mb-2.5 flex items-center justify-between gap-2 border-b border-white/[0.07] pb-2">
                       <p className="text-table font-semibold text-primary">{resolvedExplainerTitle}</p>
                       <button
                         type="button"
@@ -139,7 +139,7 @@ export function TelemetryPlate({
               type="button"
               onClick={() => openWithChartFocus(chartFocus)}
               aria-label={`AI 解读此图：${chartFocus.title}`}
-              className="inline-flex h-7 items-center rounded-full border border-white/12 bg-white/[0.04] px-3 text-xs font-medium text-secondary transition-colors hover:border-white/22 hover:bg-white/[0.09] hover:text-primary"
+              className="inline-flex h-7 items-center rounded-full border border-white/[0.08] bg-white/[0.025] px-3 text-xs font-medium text-secondary transition-colors hover:border-white/[0.16] hover:bg-white/[0.06] hover:text-primary"
             >
               <span>AI 解读</span>
             </button>
@@ -151,7 +151,7 @@ export function TelemetryPlate({
         <div
           data-role="verdict-ribbon"
           data-tone={verdictTone}
-          className={cn('flex items-center gap-2.5 border-b border-white/10 px-6 py-2.5', ribbonStyle.bar)}
+          className={cn('flex items-center gap-2.5 border-b border-white/[0.07] px-6 py-2.5', ribbonStyle.bar)}
         >
           <span aria-hidden="true" className={cn('h-1.5 w-1.5 shrink-0 rounded-full', ribbonStyle.dot)} />
           <p className="min-w-0 flex-1 text-table font-medium leading-snug text-primary">{verdictHeadline}</p>

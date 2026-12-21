@@ -374,7 +374,9 @@ test('PortfolioPage displays sleek Sync Setup Card with honest legacy_watch_coun
   expect(screen.queryByTestId('portfolio-sidecar-offline')).toBeNull()
 
   const setupCard = await screen.findByTestId('portfolio-sync-setup-card')
-  expect(setupCard).toHaveTextContent('PUT /api/watchlist/sync')
+  expect(setupCard).toHaveTextContent('/watch')
+  expect(setupCard).not.toHaveTextContent('PUT /api/watchlist/sync')
+  expect(setupCard).not.toHaveTextContent('`')
   expect(setupCard).not.toHaveTextContent('IBKR')
   expect(within(setupCard).getByTestId('legacy-watch-count-notice')).toHaveTextContent('17')
 

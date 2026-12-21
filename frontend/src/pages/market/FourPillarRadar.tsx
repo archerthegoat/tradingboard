@@ -50,9 +50,9 @@ const PILLAR_DEST: Record<FourPillarKey, { to: string; cta: string; anchor?: 'ra
 }
 
 const TONE_TEXT_DOT: Record<NarrativePillarSnapshotModel['tone'], { text: string; dot: string }> = {
-  pos: { text: 'text-pos', dot: 'bg-emerald-400' },
-  warn: { text: 'text-warn', dot: 'bg-amber-400' },
-  neg: { text: 'text-neg', dot: 'bg-rose-400' },
+  pos: { text: 'text-pos', dot: 'bg-pos' },
+  warn: { text: 'text-warn', dot: 'bg-warn' },
+  neg: { text: 'text-neg', dot: 'bg-neg' },
   neutral: { text: 'text-muted', dot: 'bg-slate-500' },
 }
 
@@ -496,7 +496,7 @@ export function FourPillarRadar({
         </div>
       </div>
 
-      <div className={cn('grid grid-cols-1 gap-x-8 gap-y-6 sm:grid-cols-2', !embedded && 'lg:grid-cols-4')}>
+      <div className={cn('grid grid-cols-1 gap-4 sm:grid-cols-2', !embedded && 'lg:grid-cols-4')}>
         {pillars.map((pillar) => {
           const histSnap = scrubbedPoint?.pillar_states?.[pillar.key]
           const stressScore = resolvePillarStressScore(pillar.key)
@@ -547,10 +547,10 @@ export function FourPillarRadar({
               onFocus={() => onHoverQuadrant?.(pillar.key)}
               onBlur={() => onHoverQuadrant?.(null)}
               className={cn(
-                'flex flex-col gap-3 rounded-xl border-b border-white/10 pb-5 transition-all',
+                'flex flex-col gap-3 rounded-xl border p-4 transition-colors',
                 isHighlighted
-                  ? 'bg-white/[0.06] px-3.5 pt-3 ring-1 ring-info/35'
-                  : 'px-1.5 pt-1 hover:bg-white/[0.03]',
+                  ? 'border-info/30 bg-white/[0.055]'
+                  : 'border-white/[0.06] bg-white/[0.015] hover:bg-white/[0.03]',
               )}
             >
               <div className="flex items-center justify-between gap-2">
@@ -646,7 +646,7 @@ export function FourPillarRadar({
               )}
 
               {rest.length > 0 && (
-                <dl className="flex flex-col gap-1.5 border-t border-white/10 pt-2.5 text-xs tabular-nums">
+                <dl className="flex flex-col gap-1.5 border-t border-white/[0.07] pt-2.5 text-xs tabular-nums">
                   {rest.map((m) => {
                     const ms = m.state ? PILLAR_STATE_STYLE[m.state] : null
                     const qt = quickTicker(m.key)

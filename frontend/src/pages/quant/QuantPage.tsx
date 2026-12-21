@@ -264,8 +264,8 @@ export function QuantPage() {
               className={cn(
                 'inline-flex h-7 items-center gap-1.5 rounded-md border px-2.5 text-xs font-medium transition-colors tabular-nums',
                 anyChainInvalid
-                  ? 'border-rose-500/50 bg-rose-500/18 text-neg hover:bg-rose-500/25'
-                  : 'border-emerald-500/35 bg-emerald-500/12 text-pos hover:bg-emerald-500/20',
+                  ? 'border-neg/[0.26] bg-neg/[0.10] text-neg hover:bg-neg/[0.16]'
+                  : 'border-pos/[0.18] bg-pos/[0.07] text-pos hover:bg-pos/[0.12]',
               )}
             >
               {anyChainInvalid ? (
@@ -308,7 +308,7 @@ export function QuantPage() {
           evQ.isPending ? (
             <PageSkeleton />
           ) : evQ.isError ? (
-            <div role="alert" className="rounded-xl border border-rose-500/35 bg-rose-500/10 p-4 text-xs text-neg">
+            <div role="alert" className="tb-plate border-l-2 border-l-neg p-4 text-xs text-neg">
               量化验证数据加载失败：{evQ.error.message}
             </div>
           ) : (
@@ -382,10 +382,10 @@ export function QuantPage() {
             role="dialog"
             aria-modal="true"
             aria-label="不可篡改账本审计抽屉"
-            className="flex h-full w-full max-w-[920px] flex-col border-l border-border-strong bg-canvas shadow-2xl"
+            className="tb-quartz-rail flex h-full w-full max-w-[920px] flex-col"
             onClick={(e) => e.stopPropagation()}
           >
-            <header className="flex items-center justify-between gap-3 border-b border-border bg-surface px-4 py-3">
+            <header className="flex items-center justify-between gap-3 border-b border-white/[0.07] bg-white/[0.015] px-5 py-3.5">
               <div className="flex items-center gap-2">
                 {anyChainInvalid ? (
                   <ShieldAlert className="h-4 w-4 text-neg" aria-hidden="true" />

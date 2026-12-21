@@ -956,4 +956,20 @@ describe('Wave B2 Institutional Tearsheet Components', () => {
     const row = within(table).getByRole('row', { name: /旧账本无报告/ })
     expect(row).toHaveTextContent('v1.1 待重验')
   })
+
+  test('W3-UI-2: crisis-header-rail filters crisis chips to match active range window', async () => {
+    const user = userEvent.setup()
+    renderWrapped(
+      <StrategyTearsheetChart tearsheet={SAMPLE_TEARSHEET} isPending={false} freq="daily" onFreqChange={vi.fn()} />,
+    )
+    const section = screen.getByRole('region', { name: '三联同步净值 Tearsheet' })
+    expect(within(section).getByTestId('crisis-header-rail')).toHaveTextContent('COVID 2020')
+
+    // SAMPLE_TEARSHEET dates end 2021-12-31; 1Y cutoff is 2020-12-30, after COVID_2020 ended (2020-03-23)
+    await user.click(within(section).getByRole('button', { name: '1Y' }))
+    expect(within(section).queryByTestId('crisis-header-rail')).toBeNull()
+
+    await user.click(within(section).getByRole('button', { name: 'MAX' }))
+    expect(within(section).getByTestId('crisis-header-rail')).toHaveTextContent('COVID 2020')
+  })
 })

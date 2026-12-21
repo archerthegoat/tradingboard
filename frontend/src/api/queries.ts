@@ -90,9 +90,9 @@ export type BreadthExtremeSpanModel = S<'BreadthExtremeSpanModel'>
 export type SpyQqqStructureModel = S<'SpyQqqStructureModel'>
 
 export const PILLAR_STATE_STYLE: Record<PillarState, { label: string; bar: string; chip: string; dot: string; text: string }> = {
-  normal: { label: '正常', bar: 'bg-emerald-400', chip: 'border-emerald-500/25 bg-emerald-500/12 text-emerald-300', dot: 'bg-emerald-400', text: 'text-pos' },
-  alert: { label: '警戒', bar: 'bg-amber-400', chip: 'border-amber-500/28 bg-amber-500/14 text-amber-300', dot: 'bg-amber-400', text: 'text-warn' },
-  high: { label: '高', bar: 'bg-rose-400', chip: 'border-rose-500/28 bg-rose-500/14 text-rose-300', dot: 'bg-rose-400', text: 'text-neg' },
+  normal: { label: '正常', bar: 'bg-pos', chip: 'border-pos/[0.16] bg-pos/[0.07] text-pos', dot: 'bg-pos', text: 'text-pos' },
+  alert: { label: '警戒', bar: 'bg-warn', chip: 'border-warn/[0.16] bg-warn/[0.07] text-warn', dot: 'bg-warn', text: 'text-warn' },
+  high: { label: '高', bar: 'bg-neg', chip: 'border-neg/[0.18] bg-neg/[0.08] text-neg', dot: 'bg-neg', text: 'text-neg' },
   unknown: { label: '数据不足', bar: 'bg-slate-600', chip: 'border-border bg-elevated text-muted', dot: 'bg-slate-500', text: 'text-muted' },
 }
 

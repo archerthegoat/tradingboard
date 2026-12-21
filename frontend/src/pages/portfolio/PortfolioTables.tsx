@@ -33,18 +33,18 @@ function fmtMultiple(rule: string | null | undefined, val: number | null | undef
   return `${rule ? `${rule} ` : ''}${val.toFixed(digits)}x`
 }
 
-function tierDotClass(tier: PortfolioRowTier): string {
-  if (tier === 'red') return 'bg-neg'
-  if (tier === 'yellow') return 'bg-warn'
-  return 'bg-pos'
+function tierRailClass(tier: PortfolioRowTier): string {
+  if (tier === 'red') return 'border-l-neg/80'
+  if (tier === 'yellow') return 'border-l-warn/80'
+  return 'border-l-pos/45'
 }
 
 function FiveYearPercentileBar({ pct }: { pct: number }) {
   const clamped = Math.max(0, Math.min(100, pct))
-  const barColor = clamped <= 25 ? 'bg-emerald-400' : clamped >= 80 ? 'bg-rose-400' : 'bg-sky-400'
+  const barColor = clamped <= 25 ? 'bg-pos' : clamped >= 80 ? 'bg-neg' : 'bg-info'
   return (
     <div className="inline-flex items-center gap-2 tabular-nums">
-      <div className="h-1.5 w-14 overflow-hidden rounded-full bg-white/10">
+      <div className="h-1.5 w-14 overflow-hidden rounded-full bg-white/[0.08]">
         <div className={cn('h-full rounded-full', barColor)} style={{ width: `${Math.max(6, clamped)}%` }} />
       </div>
       <span className="font-mono text-xs text-secondary">P{Math.round(clamped)}</span>
@@ -131,17 +131,17 @@ export function PortfolioInstrumentTable({
           />
         ),
         render: (row) => (
-          <div className="flex min-w-0 items-center gap-2.5" data-row-tier={row.tier}>
-            <span
-              aria-label={row.tier === 'red' ? '红灯异常' : row.tier === 'yellow' ? '黄灯关注' : '平稳'}
-              className={cn('h-2 w-2 shrink-0 rounded-full', tierDotClass(row.tier))}
-            />
-            <span className="rounded-full border border-white/14 bg-white/[0.06] px-2.5 py-0.5 font-mono text-table font-semibold text-info">
+          <div
+            className={cn('flex min-w-0 items-center gap-2.5 border-l-2 pl-2.5', tierRailClass(row.tier))}
+            data-row-tier={row.tier}
+            aria-label={row.tier === 'red' ? '红灯异常' : row.tier === 'yellow' ? '黄灯关注' : '平稳'}
+          >
+            <span className="font-mono text-table font-semibold text-primary">
               {row.symbol}
             </span>
             <div className="min-w-0">
               <div className="flex flex-wrap items-center gap-1.5">
-                <span className="max-w-[170px] truncate text-xs font-medium text-primary">
+                <span className="max-w-[170px] truncate text-xs font-medium text-secondary">
                   {row.name ?? row.symbol}
                 </span>
                 <StatusBadge tone={row.bucket === 'portfolio' ? 'info' : 'neutral'}>
@@ -363,7 +363,7 @@ export function PortfolioTriggersTable({
               type="button"
               onClick={() => openQuickFact(row.symbol)}
               aria-label={`打开 ${row.symbol} 标的检视`}
-              className="rounded-full border border-white/14 bg-white/[0.06] px-2.5 py-0.5 font-mono text-table font-semibold text-info hover:border-white/24"
+              className="font-mono text-table font-semibold text-primary transition-colors hover:text-info"
             >
               {row.symbol}
             </button>
@@ -415,7 +415,7 @@ export function PortfolioTriggersTable({
             <button
               type="button"
               onClick={() => openQuickFact(row.symbol)}
-              className="inline-flex h-7 items-center gap-1 rounded-full border border-white/12 bg-white/[0.04] px-2.5 text-xs font-medium text-secondary transition-colors hover:border-white/22 hover:text-primary"
+              className="inline-flex h-7 items-center gap-1 rounded-full border border-white/[0.08] bg-white/[0.025] px-2.5 text-xs font-medium text-secondary transition-colors hover:border-white/[0.16] hover:text-primary"
             >
               <Eye className="h-3.5 w-3.5 text-info" aria-hidden="true" />
               <span>标的检视</span>
@@ -428,7 +428,7 @@ export function PortfolioTriggersTable({
                   prompt: `/alert 请帮我调整或更新 ${row.symbol} 的监控条件 #${row.id}（当前：${formatTriggerRule(row.metric, row.op, row.value)}）。`,
                 })
               }
-              className="inline-flex h-7 items-center gap-1 rounded-full border border-white/14 bg-white/[0.05] px-2.5 text-xs font-medium text-primary transition-colors hover:border-white/24 hover:bg-white/[0.10]"
+              className="inline-flex h-7 items-center gap-1 rounded-full border border-white/[0.09] bg-white/[0.035] px-2.5 text-xs font-medium text-primary transition-colors hover:border-white/[0.18] hover:bg-white/[0.08]"
             >
               <SlidersHorizontal className="h-3.5 w-3.5 text-info" aria-hidden="true" />
               <span>AI 编辑</span>
@@ -451,7 +451,7 @@ export function PortfolioTriggersTable({
               key={preset.label}
               type="button"
               onClick={() => openCopilot({ prompt: preset.prompt })}
-              className="rounded-full border border-white/14 bg-white/[0.05] px-3 py-1 text-xs font-medium text-primary transition-colors hover:border-white/24 hover:bg-white/[0.10] hover:text-info"
+              className="rounded-full border border-white/[0.09] bg-white/[0.035] px-3 py-1 text-xs font-medium text-primary transition-colors hover:border-white/[0.18] hover:bg-white/[0.08] hover:text-info"
             >
               {preset.label}
             </button>
@@ -464,7 +464,7 @@ export function PortfolioTriggersTable({
               prompt: '/alert 请基于我的核心观察与待买计划，为我新增或批量管理监控条件提醒。',
             })
           }
-          className="inline-flex h-7 items-center gap-1.5 rounded-full border border-white/14 bg-white/[0.06] px-3 text-xs font-medium text-info transition-colors hover:border-white/24 hover:bg-white/[0.12]"
+          className="inline-flex h-7 items-center gap-1.5 rounded-full border border-white/[0.10] bg-white/[0.04] px-3 text-xs font-medium text-info transition-colors hover:border-white/[0.20] hover:bg-white/[0.08]"
         >
           <SlidersHorizontal className="h-3.5 w-3.5" aria-hidden="true" />
           <span>AI 配置条件提醒</span>

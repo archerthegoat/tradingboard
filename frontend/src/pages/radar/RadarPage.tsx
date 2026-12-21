@@ -41,7 +41,7 @@ export function RadarPage() {
 
   return (
     <main className="tb-warroom-bg min-h-0 flex-1 overflow-y-auto bg-canvas text-primary">
-      <div className="mx-auto flex max-w-[1440px] flex-col gap-4 p-4">
+      <div className="mx-auto flex max-w-[1440px] flex-col gap-5 px-6 py-5">
         {/* Layer 1: Top 64px Frosted Macro HUD Ribbon */}
         <DailyWarRoomVerdictCard
           dailyVerdict={desk.dailyVerdict}
@@ -55,7 +55,7 @@ export function RadarPage() {
         />
 
         {desk.topError && (
-          <div role="alert" className="rounded-xl border border-rose-500/30 bg-rose-500/12 px-4 py-3 text-table text-neg">
+          <div role="alert" className="tb-plate border-l-2 border-l-neg px-4 py-3 text-table text-neg">
             实战雷达数据读取失败：{desk.topError}
           </div>
         )}
@@ -103,7 +103,7 @@ export function RadarPage() {
             {desk.chainValid === false && (
               <span
                 role="alert"
-                className="inline-flex items-center gap-1 rounded-full border border-rose-500/30 bg-rose-500/12 px-2.5 py-0.5 font-medium text-neg"
+                className="inline-flex items-center gap-1 rounded-md border border-neg/[0.20] bg-neg/[0.08] px-2 py-0.5 font-medium text-neg"
               >
                 <ShieldAlert className="h-3 w-3" aria-hidden="true" />
                 <span>审计链校验异常</span>

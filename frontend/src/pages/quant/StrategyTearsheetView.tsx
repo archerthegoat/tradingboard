@@ -63,13 +63,6 @@ function pairScaledPct(dates: readonly string[], values: readonly (number | null
   return maxAbs > 0 && maxAbs <= ceiling ? pts.map((p) => ({ time: p.time, value: p.value * 100 })) : pts
 }
 
-function approxDaysBetween(start: string, end: string): number {
-  const s = Date.parse(start)
-  const e = Date.parse(end)
-  if (!Number.isFinite(s) || !Number.isFinite(e) || e <= s) return 0
-  return Math.round((e - s) / 86_400_000)
-}
-
 export function StrategyTearsheetChart({
   tearsheet,
   isPending,
@@ -77,6 +70,7 @@ export function StrategyTearsheetChart({
   freq,
   onFreqChange,
   maxTolerableDdPct,
+  embedded = false,
 }: {
   tearsheet: StrategyTearsheetResponse | null | undefined
   isPending: boolean
@@ -84,6 +78,7 @@ export function StrategyTearsheetChart({
   freq: TearsheetFreq
   onFreqChange: (next: TearsheetFreq) => void
   maxTolerableDdPct?: number | null
+  embedded?: boolean
 }) {
   const [range, setRange] = useState<ChartRange>('MAX')
   const [priceScaleMode, setPriceScaleMode] = useState<'normal' | 'log'>('normal')
@@ -102,30 +97,28 @@ export function StrategyTearsheetChart({
   }, [tearsheet?.series?.weights_by_symbol])
   const hasMultiWeights = weightSymbols.length > 0
 
-  const visibleSpanDays = useMemo(() => {
-    if (dates.length < 2) return 0
-    const pts = filterPointsByRange(
-      dates.map((d) => ({ time: d })),
+  const visibleCrisisWindows = useMemo(() => {
+    const all = tearsheet?.crisis_windows ?? []
+    if (all.length === 0 || dates.length === 0) return []
+    const visibleDates = filterPointsByRange(
+      dates.map((time) => ({ time })),
       range,
     )
-    if (pts.length < 2) return 0
-    return Math.max(1, approxDaysBetween(pts[0]!.time, pts[pts.length - 1]!.time))
-  }, [dates, range])
+    const visibleStart = visibleDates[0]?.time
+    const visibleEnd = visibleDates[visibleDates.length - 1]?.time
+    if (!visibleStart || !visibleEnd) return []
+    return all.filter((w) => w.end >= visibleStart && w.start <= visibleEnd)
+  }, [dates, range, tearsheet?.crisis_windows])
 
+  // Pure translucent crisis bands across ALL panes (zero inline text labels colliding into drawdown troughs or exposure bars).
+  // Crisis labels are rendered ONCE in a slim 18px header rail above Pane 1.
   const zones = useMemo<ShadedZone[]>(() => {
-    const out: ShadedZone[] = (tearsheet?.crisis_windows ?? []).map((w) => {
-      const bandDays = approxDaysBetween(w.start, w.end)
-      // Hide inline text labels on narrow (<40px equivalent) crisis bands so labels never squish; full info shown on chip hover.
-      const wideEnough = visibleSpanDays > 0 ? bandDays / visibleSpanDays >= 0.055 : false
-      return {
-        key: w.key,
-        start: w.start as Time,
-        end: w.end as Time,
-        fill: hoveredCrisisKey === w.key ? 'rgba(244, 63, 94, 0.24)' : CHART_COLORS.crisisBand,
-        label: wideEnough ? w.label : undefined,
-        labelColor: CHART_COLORS.crisisLabel,
-      }
-    })
+    const out: ShadedZone[] = (tearsheet?.crisis_windows ?? []).map((w) => ({
+      key: w.key,
+      start: w.start as Time,
+      end: w.end as Time,
+      fill: hoveredCrisisKey === w.key ? 'rgba(242, 130, 149, 0.18)' : CHART_COLORS.crisisBand,
+    }))
     const oosStart = tearsheet?.oos_start
     const lastDate = dates[dates.length - 1]
     if (tearsheet?.split === 'full_unsealed' && oosStart && lastDate && lastDate >= oosStart) {
@@ -133,11 +126,11 @@ export function StrategyTearsheetChart({
         key: 'oos-unsealed-band',
         start: oosStart as Time,
         end: lastDate as Time,
-        fill: 'rgba(52, 211, 153, 0.05)',
+        fill: 'rgba(106, 229, 188, 0.04)',
       })
     }
     return out
-  }, [dates, hoveredCrisisKey, tearsheet?.crisis_windows, tearsheet?.oos_start, tearsheet?.split, visibleSpanDays])
+  }, [dates, hoveredCrisisKey, tearsheet?.crisis_windows, tearsheet?.oos_start, tearsheet?.split])
 
   const verticalLines = useMemo<VerticalMarkerLine[]>(() => {
     const oosStart = tearsheet?.oos_start
@@ -153,7 +146,7 @@ export function StrategyTearsheetChart({
       {
         key: 'max-tolerable-dd',
         price: -mag,
-        color: '#F43F5E',
+        color: '#F28295',
         glowColor: CHART_COLORS.glowNeg,
         label: `容忍红线 -${mag.toFixed(0)}%`,
         shadeBelow: true,
@@ -173,8 +166,8 @@ export function StrategyTearsheetChart({
               label: 'Stage B (含摩擦)',
               kind: 'area' as const,
               color: CHART_COLORS.stageB,
-              topColor: 'rgba(52, 211, 153, 0.22)',
-              bottomColor: 'rgba(52, 211, 153, 0.00)',
+              topColor: 'rgba(106, 229, 188, 0.18)',
+              bottomColor: 'rgba(106, 229, 188, 0.00)',
               glow: true,
               lineWidth: 3 as const,
               data: pairSeries(dates, s.equity_b),
@@ -234,8 +227,8 @@ export function StrategyTearsheetChart({
               label: 'Stage B (含摩擦)',
               kind: 'area' as const,
               color: CHART_COLORS.stageB,
-              topColor: 'rgba(52, 211, 153, 0.22)',
-              bottomColor: 'rgba(52, 211, 153, 0.00)',
+              topColor: 'rgba(106, 229, 188, 0.18)',
+              bottomColor: 'rgba(106, 229, 188, 0.00)',
               glow: true,
               lineWidth: 3 as const,
               data: pairSeries(dates, s.equity_b),
@@ -359,7 +352,7 @@ export function StrategyTearsheetChart({
 
   if (isPending) {
     return (
-      <section aria-label="三联同步净值 Tearsheet" className="tb-plate flex flex-col gap-2.5 rounded-xl p-4 text-xs">
+      <section aria-label="三联同步净值 Tearsheet" className={cn('flex flex-col gap-2.5 text-xs', !embedded && 'tb-plate rounded-xl p-4')}>
         <div className="flex items-center justify-between">
           <span className="text-table font-semibold text-primary">三联同步曲线（净值 · 回撤 · 暴露）</span>
           <span className="text-muted">加载时序曲线中…</span>
@@ -372,7 +365,7 @@ export function StrategyTearsheetChart({
 
   if (isError || !tearsheet || dates.length < 2) {
     return (
-      <section aria-label="三联同步净值 Tearsheet" className="tb-plate flex flex-col gap-2 rounded-xl border-dashed p-5 text-xs text-secondary">
+      <section aria-label="三联同步净值 Tearsheet" className={cn('flex flex-col gap-2 text-xs text-secondary', !embedded && 'tb-plate rounded-xl border-dashed p-5')}>
         <div className="flex items-center gap-2 text-table font-semibold text-primary">
           <Activity className="h-4 w-4 text-info" aria-hidden="true" />
           <span>三联同步曲线（净值 · 回撤 · 暴露）</span>
@@ -383,7 +376,7 @@ export function StrategyTearsheetChart({
   }
 
   const splitMeta = SPLIT_MODE_META[tearsheet.split] ?? SPLIT_MODE_META.dev_only
-  const crisisWindows = tearsheet.crisis_windows ?? []
+  const crisisWindows = visibleCrisisWindows
 
   const visibleSeriesCount = Number(showStageB) + Number(showStageA) + Number(showBenchB) + Number(showBenchA)
   const stageBLocked = showStageB && visibleSeriesCount <= 1
@@ -392,8 +385,8 @@ export function StrategyTearsheetChart({
   const benchALocked = showBenchA && visibleSeriesCount <= 1
 
   return (
-    <section aria-label="三联同步净值 Tearsheet" className="tb-plate flex flex-col gap-3 rounded-xl p-4 text-xs">
-      <div className="flex flex-wrap items-center justify-between gap-2 border-b border-border pb-2.5">
+    <section aria-label="三联同步净值 Tearsheet" className={cn('flex flex-col gap-3 text-xs', !embedded && 'tb-plate rounded-xl p-4')}>
+      <div className="flex flex-wrap items-center justify-between gap-2 border-b border-white/[0.07] pb-2.5">
         <div className="flex flex-wrap items-center gap-2">
           <h3 className="flex items-center gap-1.5 text-sm font-semibold text-primary">
             <Activity className="h-4 w-4 text-pos" aria-hidden="true" />
@@ -420,7 +413,7 @@ export function StrategyTearsheetChart({
               },
               {
                 label: '危机阴影与红线',
-                detail: '窄幅危机区隐藏画布文字以避免挤压，悬停下方危机标签即可高亮对应历史区间。',
+                detail: '三联画布仅保留纯色半透明危机区间带以避免遮挡曲线，悬停上方危机带标签即可高亮对应历史区间（随当前时间范围自动筛选）。',
               },
             ]}
           />
@@ -499,6 +492,32 @@ export function StrategyTearsheetChart({
         </div>
       </div>
 
+      {showZones && crisisWindows.length > 0 && (
+        <div
+          aria-label="历史危机区间标尺"
+          data-testid="crisis-header-rail"
+          className="flex min-h-[18px] flex-wrap items-center gap-x-2 gap-y-1 px-0.5 text-xs leading-[18px] text-muted"
+        >
+          <span className="shrink-0 uppercase tracking-[0.06em]">危机带</span>
+          {crisisWindows.map((w) => (
+            <span
+              key={w.key}
+              title={`${w.label}（${w.start} ~ ${w.end}）`}
+              onMouseEnter={() => setHoveredCrisisKey(w.key)}
+              onMouseLeave={() => setHoveredCrisisKey(null)}
+              className={cn(
+                'inline-flex h-[18px] cursor-default items-center rounded px-1.5 font-mono text-xs transition-colors',
+                hoveredCrisisKey === w.key
+                  ? 'bg-neg/[0.14] text-neg'
+                  : 'bg-white/[0.03] text-secondary hover:bg-neg/[0.09] hover:text-primary',
+              )}
+            >
+              {w.label}
+            </span>
+          ))}
+        </div>
+      )}
+
       <SyncedPaneGroup
         panes={panes}
         range={range}
@@ -514,28 +533,6 @@ export function StrategyTearsheetChart({
           ) : null
         }
       />
-
-      {showZones && crisisWindows.length > 0 && (
-        <div className="flex flex-wrap items-center gap-1.5 px-1 text-xs text-muted">
-          <span>历史危机带：</span>
-          {crisisWindows.map((w) => (
-            <span
-              key={w.key}
-              title={`${w.label}（${w.start} ~ ${w.end}）`}
-              onMouseEnter={() => setHoveredCrisisKey(w.key)}
-              onMouseLeave={() => setHoveredCrisisKey(null)}
-              className={cn(
-                'cursor-default rounded border px-2 py-0.5 font-mono text-xs transition-colors',
-                hoveredCrisisKey === w.key
-                  ? 'border-rose-400/60 bg-rose-500/20 text-rose-200'
-                  : 'border-rose-500/20 bg-rose-500/8 text-secondary hover:border-rose-400/40 hover:text-primary',
-              )}
-            >
-              {w.label}
-            </span>
-          ))}
-        </div>
-      )}
     </section>
   )
 }
@@ -768,9 +765,9 @@ export function MonthlyReturnHeatmap({ rows, isPending }: { rows: readonly Tears
 
       <div className="max-h-[340px] overflow-auto">
         <table className="w-full border-separate border-spacing-[3px] font-mono text-xs tabular-nums">
-          <thead className="sticky top-0 z-10 bg-surface text-xs text-secondary">
+          <thead className="sticky top-0 z-10 bg-[#111927]/95 backdrop-blur-md text-xs text-muted">
             <tr>
-              <th className="sticky left-0 z-20 bg-surface px-2 py-1.5 text-left font-medium">年份</th>
+              <th className="sticky left-0 z-20 bg-[#111927]/95 px-2 py-1.5 text-left font-medium">年份</th>
               {MONTH_LABELS.map((m) => (
                 <th key={m} className="px-1.5 py-1.5 text-center font-normal">
                   {m}
@@ -784,7 +781,7 @@ export function MonthlyReturnHeatmap({ rows, isPending }: { rows: readonly Tears
           <tbody>
             {sortedRows.map((row) => (
               <tr key={row.year}>
-                <th scope="row" className="sticky left-0 z-10 bg-surface px-2 py-1 text-left font-semibold text-primary">
+                <th scope="row" className="sticky left-0 z-10 bg-[#111927]/95 px-2 py-1 text-left font-semibold text-primary">
                   {row.year}
                 </th>
                 {(mode === 'strategy' ? row.stratMonths : row.activeMonths).map((val, mIdx) => {
