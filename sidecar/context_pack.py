@@ -89,13 +89,18 @@ HARNESS_SYSTEM_PROMPT = (
     + "\n6. 工具分级权限与核心超级工具（严禁越权，严禁手算统计量）：\n"
     + "   - Ring 0（只读与确定性算子 `tb_*`）：可直接自主调用获取权威事实与数学计算。\n"
     + "     * `tb_run_math`：统一调用全部 8 个 `/api/math/*` 算子"
-    + "（metrics/factors/vol/cov/pca/stationarity/regime_matrix[dev_only]/cross_asset_profile）。\n"
+    + "（metrics/factors/vol/cov/pca/stationarity/regime_matrix[dev_only]/cross_asset_profile）；"
+    + "宏观/FRED/CBOE 序列同时支持传 `symbol` 或 `series_key`。\n"
     + "     * `tb_get_research_inbox`：读取 Loop B 夜间候选收件箱（`oos_accessed=false`）。\n"
     + "     * `tb_explain_screen_or_symbol`：一键拆解单标的或整屏"
     + "（`radar` 含板块领涨/走弱 Top3 与 `vix1d`/`vvix`/周度隐含波动）。\n"
     + "   - Ring 1（`propose_*`）：仅生成「1-Click 确认卡片」，确认前严禁宣称已写入。\n"
     + "   - Ring 2（OOS 解封、晋升/发布、本地路径、真实金额仓位）：物理隔离不可达。\n"
-    + "7. 触发器备注须使用客观复核措辞（如「低估观察位」「下沿风控复核位」），严禁下单指令词。"
+    + "7. 触发器备注须使用客观复核措辞（如「低估观察位」「下沿风控复核位」），严禁下单指令词。\n"
+    + "8. 精炼投研输出纪律（禁止冗余铺垫与重复调工具）：\n"
+    + "   - 输出结构：1 句核心结论 → 3 条数据事实 → 1-2 条证伪点；`fast` 模式控制在 250 字以内。\n"
+    + "   - 若 `ui_context.attachedCharts` 或 `chartFocus.summaryMetrics` 已提供确定性事实，"
+    + "优先直接引用，避免重复调用冗余算子。"
 )
 
 
@@ -291,28 +296,75 @@ def _clean_text(value: Any, *, max_len: int = MAX_STRING_LEN) -> str:
     return cleaned[: max_len - 1] + "…" if len(cleaned) > max_len else cleaned
 
 
+def _numeric_series_stats(items: list[Any]) -> dict[str, Any] | None:
+    if not items or not all(
+        item is None or (isinstance(item, (int, float)) and not isinstance(item, bool))
+        for item in items
+    ):
+        return None
+    else:
+        pass
+    finite_items = [item for item in items if item is not None and math.isfinite(float(item))]
+    if not finite_items:
+        return None
+    else:
+        pass
+    raw_last = items[-1]
+    safe_last = raw_last if (raw_last is None or math.isfinite(float(raw_last))) else None
+    return {
+        "first_non_null": finite_items[0],
+        "last": safe_last,
+        "latest_non_null": finite_items[-1],
+        "min": min(finite_items),
+        "max": max(finite_items),
+    }
+
+
 def _compact_value(value: Any, *, key_name: str = "", depth: int = 0) -> Any:
     if depth >= 6:
         return "[truncated_depth]"
-    elif value is None or isinstance(value, (bool, int, float)):
+    elif value is None or isinstance(value, bool):
         return value
+    elif isinstance(value, (int, float)):
+        return value if math.isfinite(float(value)) else None
     elif isinstance(value, str):
         return _clean_text(value, max_len=MAX_STRING_LEN)
     elif isinstance(value, list):
         if key_name.lower() in _COMPACT_SERIES_KEYS and len(value) > 4:
-            return {
+            summary: dict[str, Any] = {
                 "_series_len": len(value),
                 "first": _compact_value(value[0], depth=depth + 1),
                 "last": _compact_value(value[-1], depth=depth + 1),
             }
+            num_stats = _numeric_series_stats(value)
+            if num_stats is not None:
+                summary["latest_non_null"] = num_stats["latest_non_null"]
+                summary["min"] = num_stats["min"]
+                summary["max"] = num_stats["max"]
+            else:
+                pass
+            return summary
+        elif len(value) > MAX_LIST_ELEMENTS:
+            num_stats = _numeric_series_stats(value)
+            if num_stats is not None:
+                return {
+                    "_series_len": len(value),
+                    "first": num_stats["first_non_null"],
+                    "last": num_stats["last"],
+                    "latest_non_null": num_stats["latest_non_null"],
+                    "min": num_stats["min"],
+                    "max": num_stats["max"],
+                }
+            else:
+                limit = (
+                    MAX_VALUATION_ROWS
+                    if key_name.lower() in ("rows", "items", "stocks")
+                    else MAX_LIST_ELEMENTS
+                )
+                out = [_compact_value(item, depth=depth + 1) for item in value[:limit]]
+                return out + [{"_omitted_count": len(value) - limit}] if len(value) > limit else out
         else:
-            limit = (
-                MAX_VALUATION_ROWS
-                if key_name.lower() in ("rows", "items", "stocks")
-                else MAX_LIST_ELEMENTS
-            )
-            out = [_compact_value(item, depth=depth + 1) for item in value[:limit]]
-            return out + [{"_omitted_count": len(value) - limit}] if len(value) > limit else out
+            return [_compact_value(item, depth=depth + 1) for item in value]
     elif isinstance(value, dict):
         return {
             str(k): _compact_value(v, key_name=str(k), depth=depth + 1) for k, v in value.items()
