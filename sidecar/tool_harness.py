@@ -218,8 +218,9 @@ _TOOL_ROWS: tuple[str, ...] = (
     "|scope:scope symbol:s pillar:pillar hours:i min_importance:i include_research_inbox:b|",
     "tb_get_playbooks_and_pending_dossiers|[Ring 0 只读] 行业手册与待审档案队列。"
     "|sector_key:s symbol:s|",
-    "tb_run_math|[Ring 0 算子] 全部 8 个 /api/math/*（regime_matrix 强制 dev_only）。"
-    "|operation:math_op params:o symbol:s symbols:sa strategy_id:i event_id:i "
+    "tb_run_math|[Ring 0 算子] 全部 8 个 /api/math/*"
+    "（regime_matrix 强制 dev_only，支持 symbol/series_key）。"
+    "|operation:math_op params:o symbol:s series_key:s symbols:sa strategy_id:i event_id:i "
     "window:i as_of:s basis:s|operation",
     "tb_get_research_inbox|[Ring 0 只读] Loop B 夜间候选收件箱（oos_accessed=false）。|days:d1_30|",
     "tb_explain_screen_or_symbol|[Ring 0 只读] 一键拆解单标的或整屏(radar含板块与波动)。"
@@ -299,7 +300,22 @@ def _normalize_combiner_weighting(raw: Any, *, strict: bool) -> str:
 
 
 def _safe_tool_error(exc: Exception) -> str:
-    cleaned = context_pack.sanitize_research_text(str(exc).strip(), max_len=240)
+    base = str(exc).strip()
+    raw_detail = getattr(exc, "detail", None)
+    detail_txt = ""
+    if isinstance(raw_detail, str):
+        detail_txt = raw_detail.strip()
+    elif isinstance(raw_detail, (dict, list)) and raw_detail:
+        detail_txt = json.dumps(raw_detail, ensure_ascii=False, separators=(",", ":"))
+    elif raw_detail is not None:
+        detail_txt = str(raw_detail).strip()
+    else:
+        pass
+    if detail_txt and detail_txt not in base:
+        combined = f"{base}: {detail_txt}" if base else detail_txt
+    else:
+        combined = base
+    cleaned = context_pack.sanitize_research_text(combined, max_len=320)
     return cleaned if cleaned else f"Tool execution error ({type(exc).__name__})"
 
 
@@ -820,10 +836,27 @@ def _execute_tb_run_math(
         f"Unsupported math operation {op!r}; allowed: {sorted(VALID_MATH_OPERATIONS)}",
     )
     body: dict[str, Any] = dict(args["params"]) if isinstance(args.get("params"), Mapping) else {}
-    for opt_k in ("symbol", "symbols", "strategy_id", "event_id", "window", "as_of", "basis"):
+    for opt_k in (
+        "symbol",
+        "series_key",
+        "symbols",
+        "strategy_id",
+        "event_id",
+        "window",
+        "as_of",
+        "basis",
+    ):
         body.update(
             {opt_k: args[opt_k]} if opt_k not in body and args.get(opt_k) is not None else {}
         )
+    if op != "stationarity" and "series_key" in body:
+        sk_val = body.pop("series_key")
+        if op in ("metrics", "factors", "vol") and not body.get("symbol") and sk_val:
+            body["symbol"] = str(sk_val).strip()
+        else:
+            pass
+    else:
+        pass
     if op == "cross_asset_profile":
         qs_pairs: list[tuple[str, str]] = []
         if body.get("window") is not None:
@@ -1094,9 +1127,327 @@ def _execute_tb_explain_sector(
     return bundle, f"已完成 {sym} 板块/赛道拆解", card
 
 
+def _latest_finite_num(seq: Any) -> float | None:
+    if not isinstance(seq, list):
+        return None
+    else:
+        pass
+    for item in reversed(seq):
+        val = context_pack._finite_float(item)
+        if val is not None:
+            return val
+        else:
+            pass
+    return None
+
+
+def _fmt_signed_pct(val: float, digits: int = 1) -> str:
+    return f"{val:+.{digits}f}%"
+
+
+def _extract_screen_metrics(
+    screen: str,
+    screen_raw: Any,
+    *,
+    client: tb_client.TradingBoardClient,
+) -> tuple[list[dict[str, str]], str, dict[str, Any]]:
+    """Extract real latest-value Rich Card metrics for supported screens (never emit stubs)."""
+    sd = screen_raw if isinstance(screen_raw, Mapping) else {}
+    extra: dict[str, Any] = {}
+    metrics: list[dict[str, str]] = []
+    subtitle = "确定性屏幕快照"
+
+    if screen == "macro_charts":
+        subtitle = "信用利差 · 收益率曲线 · 汇率套息最新观测"
+        cs = sd.get("credit_spreads") if isinstance(sd.get("credit_spreads"), Mapping) else {}
+        yc = sd.get("yield_curve") if isinstance(sd.get("yield_curve"), Mapping) else {}
+        baa_p = (
+            sd.get("baa10y_percentiles")
+            if isinstance(sd.get("baa10y_percentiles"), Mapping)
+            else {}
+        )
+        fpc = (
+            sd.get("fed_pivots_and_carry")
+            if isinstance(sd.get("fed_pivots_and_carry"), Mapping)
+            else {}
+        )
+        ycr = (
+            sd.get("yield_curve_regime")
+            if isinstance(sd.get("yield_curve_regime"), Mapping)
+            else (
+                fpc.get("yield_curve_regime")
+                if isinstance(fpc.get("yield_curve_regime"), Mapping)
+                else {}
+            )
+        )
+        jpy = fpc.get("jpy_carry_alert") if isinstance(fpc.get("jpy_carry_alert"), Mapping) else {}
+        hy_val = _latest_finite_num(cs.get("hy_oas"))
+        baa_val = _latest_finite_num(cs.get("baa10y"))
+        if baa_val is None:
+            baa_val = context_pack._finite_float(baa_p.get("latest"))
+        else:
+            pass
+        sp_2s10s = _latest_finite_num(yc.get("spread_2s10s"))
+        sp_2s10s_bp = context_pack._finite_float(ycr.get("spread_2s10s_bp"))
+        usdjpy = context_pack._finite_float(jpy.get("usdjpy_now"))
+        if usdjpy is None and isinstance(sd.get("cross_asset_36"), list):
+            for row in sd["cross_asset_36"]:
+                if (
+                    isinstance(row, Mapping)
+                    and str(row.get("symbol") or "").strip().upper() == "USDJPY"
+                ):
+                    usdjpy = context_pack._finite_float(row.get("price"))
+                    break
+                else:
+                    pass
+        else:
+            pass
+        if hy_val is not None:
+            metrics.append({"label": "HY_OAS", "value": _fmt_opt_num(hy_val, "%", 2)})
+        else:
+            pass
+        if baa_val is not None:
+            metrics.append({"label": "BAA10Y", "value": _fmt_opt_num(baa_val, "%", 2)})
+        else:
+            pass
+        if sp_2s10s is not None:
+            metrics.append({"label": "2s10s 利差", "value": _fmt_opt_num(sp_2s10s, "%", 2)})
+        elif sp_2s10s_bp is not None:
+            metrics.append({"label": "2s10s 利差", "value": _fmt_opt_num(sp_2s10s_bp, "bp", 0)})
+        else:
+            pass
+        if usdjpy is not None:
+            metrics.append({"label": "USD/JPY", "value": _fmt_opt_num(usdjpy, "", 2)})
+        else:
+            pass
+
+    elif screen == "market":
+        subtitle = "八象限压力 · 四柱状态 · 抵押品三态"
+        octant = (
+            sd.get("octant_telemetry") if isinstance(sd.get("octant_telemetry"), Mapping) else {}
+        )
+        four_p = sd.get("four_pillars") if isinstance(sd.get("four_pillars"), Mapping) else {}
+        summary_d = sd.get("summary") if isinstance(sd.get("summary"), Mapping) else {}
+        concl = (
+            summary_d.get("conclusion") if isinstance(summary_d.get("conclusion"), Mapping) else {}
+        )
+        today_d = sd.get("today") if isinstance(sd.get("today"), Mapping) else {}
+        env_d = (
+            today_d.get("environment") if isinstance(today_d.get("environment"), Mapping) else {}
+        )
+        coll = sd.get("collateral_state") if isinstance(sd.get("collateral_state"), Mapping) else {}
+        score = context_pack._finite_float(octant.get("composite_stress_score"))
+        regime_lbl = str(
+            four_p.get("regime_label")
+            or octant.get("composite_regime_zh")
+            or concl.get("name")
+            or env_d.get("conclusion")
+            or ""
+        ).strip()
+        coll_lbl = str(coll.get("label_zh") or coll.get("state_code") or "").strip()
+        if coll_lbl.lower() == "unknown":
+            coll_lbl = ""
+        else:
+            pass
+        vix_val = context_pack._finite_float(coll.get("vix_level"))
+        dxy_val: float | None = None
+        for grp in sd.get("groups") if isinstance(sd.get("groups"), list) else ():
+            if not isinstance(grp, Mapping) or not isinstance(grp.get("cards"), list):
+                continue
+            else:
+                pass
+            for card_item in grp["cards"]:
+                if not isinstance(card_item, Mapping):
+                    continue
+                else:
+                    pass
+                ck = str(card_item.get("key") or "").strip().upper()
+                cv = context_pack._finite_float(card_item.get("value"))
+                if ck == "VIX" and cv is not None:
+                    vix_val = cv
+                elif ck == "DXY" and cv is not None:
+                    dxy_val = cv
+                else:
+                    pass
+        if score is not None:
+            metrics.append({"label": "综合压力分", "value": _fmt_opt_num(score, "", 1)})
+        else:
+            pass
+        if regime_lbl:
+            metrics.append({"label": "市场状态", "value": regime_lbl})
+        else:
+            pass
+        if coll_lbl:
+            metrics.append({"label": "抵押品状态", "value": coll_lbl})
+        else:
+            pass
+        if vix_val is not None and dxy_val is not None:
+            metrics.append(
+                {
+                    "label": "VIX / DXY",
+                    "value": f"{_fmt_opt_num(vix_val, '', 1)} / {_fmt_opt_num(dxy_val, '', 1)}",
+                }
+            )
+        elif vix_val is not None:
+            metrics.append({"label": "VIX", "value": _fmt_opt_num(vix_val, "", 1)})
+        elif dxy_val is not None:
+            metrics.append({"label": "DXY", "value": _fmt_opt_num(dxy_val, "", 1)})
+        else:
+            pass
+
+    elif screen == "volatility":
+        subtitle = "隐含波动期限结构 · 事件风险波动"
+        iv_curve = sd.get("iv_curve") if isinstance(sd.get("iv_curve"), Mapping) else {}
+        vix_val: float | None = None
+        for pt in iv_curve.get("points") if isinstance(iv_curve.get("points"), list) else ():
+            if isinstance(pt, Mapping) and str(pt.get("key") or "").strip().upper() == "VIX":
+                vix_val = context_pack._finite_float(pt.get("value"))
+                break
+            else:
+                pass
+        ratio_val: float | None = None
+        for r_it in iv_curve.get("ratios") if isinstance(iv_curve.get("ratios"), list) else ():
+            if (
+                isinstance(r_it, Mapping)
+                and str(r_it.get("key") or "").strip().upper() == "VIX_VIX3M"
+            ):
+                ratio_val = context_pack._finite_float(r_it.get("ratio"))
+                break
+            else:
+                pass
+        if ratio_val is None and isinstance(sd.get("vol_term_hysteresis"), Mapping):
+            ratio_val = context_pack._finite_float(sd["vol_term_hysteresis"].get("ratio"))
+        else:
+            pass
+        vol_s = _extract_vol_event_risk(sd)
+        v1d_val = context_pack._finite_float(vol_s.get("vix1d"))
+        vvix_val = context_pack._finite_float(vol_s.get("vvix"))
+        spx_1w = context_pack._finite_float(vol_s["weekly_implied_move_pct"].get("spx_1w_pct"))
+        if vix_val is not None:
+            metrics.append({"label": "VIX", "value": _fmt_opt_num(vix_val, "", 2)})
+        else:
+            pass
+        if ratio_val is not None:
+            metrics.append({"label": "VIX/VIX3M", "value": _fmt_opt_num(ratio_val, "", 2)})
+        else:
+            pass
+        if v1d_val is not None or vvix_val is not None:
+            metrics.append(
+                {
+                    "label": "VIX1D / VVIX",
+                    "value": f"{_fmt_opt_num(v1d_val, '', 1)} / {_fmt_opt_num(vvix_val, '', 1)}",
+                }
+            )
+        else:
+            pass
+        if spx_1w is not None:
+            metrics.append({"label": "SPX 周度 ±1σ", "value": _fmt_opt_num(spx_1w, "%", 2)})
+        else:
+            pass
+
+    elif screen == "breadth":
+        subtitle = "SP500 内部广度 · 均线占比与分歧状态"
+        internal = sd.get("internal") if isinstance(sd.get("internal"), Mapping) else {}
+        ma50 = context_pack._finite_float(internal.get("above_ma50_pct"))
+        ma200 = context_pack._finite_float(internal.get("above_ma200_pct"))
+        raw_st = str(sd.get("breadth_state") or "").strip()
+        state_lbl = str(
+            sd.get("breadth_state_label_zh") or ("" if raw_st.lower() == "unknown" else raw_st)
+        ).strip()
+        net_hl = internal.get("net_new_high_52w")
+        if ma50 is not None:
+            metrics.append({"label": "MA50 广度", "value": _fmt_opt_num(ma50, "%", 1)})
+        else:
+            pass
+        if ma200 is not None:
+            metrics.append({"label": "MA200 广度", "value": _fmt_opt_num(ma200, "%", 1)})
+        else:
+            pass
+        if state_lbl:
+            metrics.append({"label": "广度分歧状态", "value": state_lbl})
+        else:
+            pass
+        if isinstance(net_hl, int) and not isinstance(net_hl, bool):
+            metrics.append({"label": "52W 净新高", "value": f"{net_hl:+d}"})
+        else:
+            pass
+
+    elif screen == "sectors":
+        subtitle = "12W RRG 轮动 · 相对 SPY 强弱领涨/走弱"
+        sec_s = _extract_sector_leaders_laggards(sd)
+        extra["sectors_summary"] = sec_s
+        leaders = sec_s.get("leaders") or []
+        laggards = sec_s.get("laggards") or []
+
+        def _fmt_rel(item: Mapping[str, Any]) -> str:
+            for fld, tag in (("rel_1w", "1W"), ("rel_1m", "1M"), ("rel_1d", "1D")):
+                fv = context_pack._finite_float(item.get(fld))
+                if fv is not None:
+                    return f"{item['symbol']} {_fmt_signed_pct(fv, 1)} ({tag})"
+                else:
+                    pass
+            return str(item.get("symbol") or "")
+
+        if leaders:
+            metrics.append({"label": "领涨 vs SPY", "value": _fmt_rel(leaders[0])})
+        else:
+            pass
+        if laggards and (
+            not leaders
+            or laggards[0].get("symbol") != leaders[0].get("symbol")
+            or len(laggards) > 1
+        ):
+            metrics.append({"label": "走弱 vs SPY", "value": _fmt_rel(laggards[0])})
+        else:
+            pass
+        pcc = (
+            sd.get("postclose_confirmation")
+            if isinstance(sd.get("postclose_confirmation"), Mapping)
+            else {}
+        )
+        verdict_lbl = str(pcc.get("verdict_label_zh") or "").strip()
+        if verdict_lbl:
+            metrics.append({"label": "盘后确认", "value": verdict_lbl})
+        else:
+            pass
+
+    elif screen == "watchlist":
+        subtitle = "自选池跟踪规模 · 生效触发器统计"
+        lists_raw = sd.get("lists") if isinstance(sd.get("lists"), list) else []
+        counts_by_key: dict[str, int] = {}
+        for bucket in lists_raw:
+            if isinstance(bucket, Mapping) and isinstance(bucket.get("rows"), list):
+                bkey = str(bucket.get("key") or "").strip().lower()
+                counts_by_key[bkey] = len(bucket["rows"])
+            else:
+                pass
+        if counts_by_key:
+            tracked_cnt = sum(cnt for k, cnt in counts_by_key.items() if k != "index")
+            metrics.append({"label": "跟踪标的数", "value": str(tracked_cnt)})
+            if "portfolio" in counts_by_key or "plan" in counts_by_key:
+                p_cnt = counts_by_key.get("portfolio", 0)
+                pl_cnt = counts_by_key.get("plan", 0)
+                metrics.append({"label": "持仓 / 计划", "value": f"{p_cnt} / {pl_cnt}"})
+            else:
+                pass
+        else:
+            pass
+        trig_raw = _safe_opt_get(client, "/api/watchlist/triggers?active_only=true")
+        if isinstance(trig_raw, Mapping) and isinstance(trig_raw.get("items"), list):
+            extra["active_triggers_count"] = len(trig_raw["items"])
+            metrics.append({"label": "生效触发器", "value": str(len(trig_raw["items"]))})
+        else:
+            pass
+
+    else:
+        pass
+
+    return metrics, subtitle, extra
+
+
 def _execute_tb_explain_screen_or_symbol(
     args: Mapping[str, Any], *, client: tb_client.TradingBoardClient, citation: str
-) -> tuple[Any, str, dict[str, Any]]:
+) -> tuple[Any, str, dict[str, Any] | None]:
     target_kind = str(args.get("target_kind") or "").strip().lower()
     include_news = bool(args.get("include_news", True))
     include_math = bool(args.get("include_math", True))
@@ -1228,8 +1579,18 @@ def _execute_tb_explain_screen_or_symbol(
                     ),
                 },
             ]
+            card_sc: dict[str, Any] | None = _metric_card(
+                f"card_explain_screen_{screen}",
+                f"{screen} 盘面一键拆解",
+                metrics,
+                citation,
+                subtitle="宏观姿态 · 板块领涨/走弱 Top3 · 事件风险波动",
+            )
         else:
-            metrics = [{"label": "屏幕", "value": screen}, {"label": "OOS 访问", "value": "否"}]
+            metrics, subtitle, extra_fields = _extract_screen_metrics(
+                screen, screen_raw, client=client
+            )
+            bundle_sc.update(extra_fields)
             if include_news:
                 bundle_sc["untrusted_news_data"] = context_pack.wrap_untrusted_news_data(
                     context_pack._normalize_news_items(
@@ -1238,15 +1599,16 @@ def _execute_tb_explain_screen_or_symbol(
                 )
             else:
                 pass
-        card_sc = _metric_card(
-            f"card_explain_screen_{screen}",
-            f"{screen} 盘面一键拆解",
-            metrics,
-            citation,
-            subtitle="宏观姿态 · 板块领涨/走弱 Top3 · 事件风险波动"
-            if screen == "radar"
-            else "确定性屏幕快照",
-        )
+            if metrics:
+                card_sc = _metric_card(
+                    f"card_explain_screen_{screen}",
+                    f"{screen} 盘面一键拆解",
+                    metrics,
+                    citation,
+                    subtitle=subtitle,
+                )
+            else:
+                card_sc = None
         return bundle_sc, f"已完成 {screen} 盘面一键拆解", card_sc
     else:
         raise ValueError(f"target_kind must be 'symbol' or 'screen' (got {target_kind!r})")
@@ -1926,6 +2288,62 @@ def _stream_completion(
     )
 
 
+def _normalize_ui_context(
+    ui_context: Mapping[str, Any] | None,
+) -> tuple[dict[str, Any] | None, str]:
+    """Preserve & cap `attachedCharts` (up to 3 items) and build an explicit prompt section."""
+    if not isinstance(ui_context, Mapping) or not ui_context:
+        return None, ""
+    else:
+        pass
+    norm: dict[str, Any] = dict(ui_context)
+    raw_charts = norm.get("attachedCharts")
+    attached_section = ""
+    if isinstance(raw_charts, list):
+        charts = [dict(c) for c in raw_charts[:3] if isinstance(c, Mapping)]
+        norm["attachedCharts"] = charts
+        if charts:
+            lines = ["\n## Attached Charts (User-Pinned Chart Context, max 3)"]
+            for idx, ch in enumerate(charts, start=1):
+                cid = context_pack._clean_text(
+                    ch.get("chartId") or ch.get("id") or f"chart_{idx}", max_len=64
+                )
+                title = context_pack._clean_text(ch.get("title") or cid, max_len=120)
+                sym = context_pack._clean_text(ch.get("symbol") or "", max_len=32)
+                skeys = ch.get("seriesKeys")
+                sk_str = (
+                    ", ".join(context_pack._clean_text(k, max_len=32) for k in skeys[:6] if k)
+                    if isinstance(skeys, list)
+                    else ""
+                )
+                meta_parts = [
+                    p
+                    for p in (
+                        f"id={cid}",
+                        f"symbol={sym}" if sym else "",
+                        f"series={sk_str}" if sk_str else "",
+                    )
+                    if p
+                ]
+                lines.append(f"{idx}. {title} ({'; '.join(meta_parts)})")
+                smetrics = ch.get("summaryMetrics")
+                if smetrics:
+                    compact_m = json.dumps(
+                        context_pack._compact_value(smetrics, key_name="summaryMetrics"),
+                        ensure_ascii=False,
+                        sort_keys=True,
+                    )
+                    lines.append(f"   summaryMetrics: {compact_m}")
+                else:
+                    pass
+            attached_section = "\n".join(lines) + "\n"
+        else:
+            pass
+    else:
+        pass
+    return norm, attached_section
+
+
 def stream_harness_chat(
     *,
     message: str,
@@ -1948,9 +2366,10 @@ def stream_harness_chat(
     st_raw = _safe_opt_get(client, "/api/status")
     status_snapshot = st_raw if isinstance(st_raw, dict) else {}
     generation, as_of = context_pack._extract_generation_and_as_of(status_snapshot)
+    norm_ui_ctx, attached_charts_section = _normalize_ui_context(ui_context)
     page_val = (
-        str(ui_context.get("page") or "radar").strip().lower()
-        if isinstance(ui_context, Mapping) and ui_context.get("page")
+        str(norm_ui_ctx.get("page") or "radar").strip().lower()
+        if isinstance(norm_ui_ctx, Mapping) and norm_ui_ctx.get("page")
         else "radar"
     )
     hash_inputs: list[Any] = [
@@ -1981,7 +2400,8 @@ def stream_harness_chat(
         },
     )
     context_preamble = (
-        f"## Live Workspace UI Context\n{context_pack.format_ui_context_block(ui_context)}\n\n"
+        f"## Live Workspace UI Context\n{context_pack.format_ui_context_block(norm_ui_ctx)}\n"
+        f"{attached_charts_section}\n"
         f"## Core Status\n- as_of: {as_of or '缺失'}\n- generation: {generation}\n"
         f"- tb_data_hash: {init_hash[:12]}\n- oos_accessed: false\n"
     )
