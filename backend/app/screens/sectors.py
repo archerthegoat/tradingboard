@@ -66,6 +66,8 @@ SPX_PULLBACK_BAR_LIMIT = 700
 HOLDINGS_BAR_LIMIT = 400
 # Covers 52-week hype volatility gate (266 sessions) + 200-bar EMA20 warmup + 63-day vol.
 TIER_BAR_LIMIT = 300
+# ~4 years covers 4Q TTM, 20-F annual (460d), and ASC 260 3-year comparative split restatements.
+TIER_FACTS_LOOKBACK_DAYS = 1465
 FLOW_MIN_COVERAGE_RATIO = 0.70
 FLOW_5D_MIN_DAYS = 3
 INTERNAL_FALLBACK_LOOKBACK = 5
@@ -471,11 +473,24 @@ def _tier_universe_symbols() -> list[str]:
     return list(dict.fromkeys([*spx_syms, *basket_syms, *proxy_syms]))
 
 
+def _tier_facts_min_end_date(eff_as_of: str | None) -> str | None:
+    if not isinstance(eff_as_of, str) or len(eff_as_of) < 10:
+        return None
+    else:
+        pass
+    try:
+        target = date.fromisoformat(eff_as_of[:10])
+    except ValueError:
+        return None
+    return (target - timedelta(days=TIER_FACTS_LOOKBACK_DAYS)).isoformat()
+
+
 def _load_tier_inputs(
     conn: sqlite3.Connection,
     symbols: Sequence[str],
     *,
     preloaded_facts: Mapping[str, list[ef.FinancialFact]] | None = None,
+    min_end_date: str | None = None,
 ) -> dict[str, screener.SymbolFundamentalInputs]:
     unique = list(dict.fromkeys(symbols))
     if not unique:
@@ -486,7 +501,10 @@ def _load_tier_inputs(
         facts_by_sym: dict[str, list[ef.FinancialFact]] = dict(preloaded_facts)
     else:
         facts_by_sym = store.list_financial_facts_for_symbols(
-            conn, unique, concepts=ef.TIER_PIT_CONCEPTS
+            conn,
+            unique,
+            concepts=ef.TIER_PIT_CONCEPTS,
+            min_end_date=min_end_date,
         )
     subs_by_sym = store.list_edgar_submissions(conn, unique)
     legacy_by_sym = store.list_fundamentals_for_symbols(conn, unique)
@@ -578,7 +596,13 @@ def _build_tier_universe_snapshot(
         preloaded=preloaded_bars,
     )
     active_syms = [sym for sym in universe_syms if bars_by_sym.get(sym)]
-    inputs_by_sym = _load_tier_inputs(conn, active_syms, preloaded_facts=preloaded_facts)
+    min_end = _tier_facts_min_end_date(eff_as_of)
+    inputs_by_sym = _load_tier_inputs(
+        conn,
+        active_syms,
+        preloaded_facts=preloaded_facts,
+        min_end_date=min_end,
+    )
 
     metrics_by_sym: dict[str, constituent_tier.ConstituentMetrics] = {}
     for sym in active_syms:
@@ -606,6 +630,36 @@ _TIER_CACHE_MAX = 8
 _TIER_CACHE_LOCK = threading.Lock()
 _TIER_CACHE: OrderedDict[_TierCacheKey, tuple[memo.Stamp, _TierUniverseSnapshot]] = OrderedDict()
 
+# Ref-counted per-key single-flight locks (leaf guard; strict lock order: key_lock -> cache_lock).
+_TIER_KEY_LOCKS_GUARD = threading.Lock()
+_TIER_KEY_LOCKS: dict[object, threading.RLock] = {}
+_TIER_KEY_LOCK_REFS: dict[object, int] = {}
+
+
+def _acquire_sector_key_lock(key: object) -> threading.RLock:
+    with _TIER_KEY_LOCKS_GUARD:
+        lock = _TIER_KEY_LOCKS.get(key)
+        if lock is None:
+            lock = threading.RLock()
+            _TIER_KEY_LOCKS[key] = lock
+        else:
+            pass
+        _TIER_KEY_LOCK_REFS[key] = _TIER_KEY_LOCK_REFS.get(key, 0) + 1
+        return lock
+
+
+def _release_sector_key_lock(key: object, lock: threading.RLock) -> None:
+    with _TIER_KEY_LOCKS_GUARD:
+        remaining = _TIER_KEY_LOCK_REFS.get(key, 1) - 1
+        if remaining <= 0:
+            _TIER_KEY_LOCK_REFS.pop(key, None)
+            if _TIER_KEY_LOCKS.get(key) is lock:
+                _TIER_KEY_LOCKS.pop(key, None)
+            else:
+                pass
+        else:
+            _TIER_KEY_LOCK_REFS[key] = remaining
+
 
 @dataclass(frozen=True, slots=True)
 class _DetailSharedContext:
@@ -627,29 +681,19 @@ def _clear_tier_cache() -> None:
     with _TIER_CACHE_LOCK:
         _TIER_CACHE.clear()
         _DETAIL_CTX_CACHE.clear()
+    with _TIER_KEY_LOCKS_GUARD:
+        idle_keys = [k for k in _TIER_KEY_LOCKS if _TIER_KEY_LOCK_REFS.get(k, 0) <= 0]
+        for k in idle_keys:
+            _TIER_KEY_LOCKS.pop(k, None)
+            _TIER_KEY_LOCK_REFS.pop(k, None)
 
 
-def _detail_shared_context(
+def _build_detail_shared_context(
     conn: sqlite3.Connection,
     *,
     period: Period,
     as_of: str | None,
 ) -> _DetailSharedContext:
-    """Generation-keyed shared SPY/SPX/pullback context for single-sector drill-down."""
-    db_path = memo._db_file(conn)
-    cache_key: _DetailCtxKey | None = (db_path, as_of or "live", period) if db_path else None
-    stamp = memo._stamp(conn, db_path) if db_path else None
-    if cache_key is not None and stamp is not None:
-        with _TIER_CACHE_LOCK:
-            hit = _DETAIL_CTX_CACHE.get(cache_key)
-            if hit is not None and hit[0] == stamp:
-                _DETAIL_CTX_CACHE.move_to_end(cache_key)
-                return hit[1]
-            else:
-                pass
-    else:
-        pass
-
     spy_limit = max(DETAIL_FETCH_BAR_LIMIT[period], TIER_BAR_LIMIT)
     fetched = store.recent_bars(
         conn,
@@ -671,22 +715,58 @@ def _detail_shared_context(
     session = sessions[-1] if sessions else None
     eff_pw_as_of = as_of or session
     pw_raw = resilience.detect_pullback_window(spx_bars, as_of=eff_pw_as_of)
-    ctx = _DetailSharedContext(
+    return _DetailSharedContext(
         spy_bars=spy_bars,
         spx_bars=spx_bars,
         pullback_window=pw_raw,
         sessions=sessions,
         session=session,
     )
-    if cache_key is not None and stamp is not None:
-        with _TIER_CACHE_LOCK:
-            _DETAIL_CTX_CACHE[cache_key] = (stamp, ctx)
-            _DETAIL_CTX_CACHE.move_to_end(cache_key)
-            while len(_DETAIL_CTX_CACHE) > _DETAIL_CTX_CACHE_MAX:
-                _DETAIL_CTX_CACHE.popitem(last=False)
+
+
+def _detail_shared_context(
+    conn: sqlite3.Connection,
+    *,
+    period: Period,
+    as_of: str | None,
+) -> _DetailSharedContext:
+    """Generation-keyed, single-flight shared SPY/SPX/pullback context for sector drill-down."""
+    db_path = memo._db_file(conn)
+    if not db_path:
+        return _build_detail_shared_context(conn, period=period, as_of=as_of)
     else:
         pass
-    return ctx
+    cache_key: _DetailCtxKey = (db_path, as_of or "live", period)
+    stamp = memo._stamp(conn, db_path)
+    with _TIER_CACHE_LOCK:
+        hit = _DETAIL_CTX_CACHE.get(cache_key)
+        if hit is not None and hit[0] == stamp:
+            _DETAIL_CTX_CACHE.move_to_end(cache_key)
+            return hit[1]
+        else:
+            pass
+
+    lock_key = ("detail_ctx", cache_key)
+    key_lock = _acquire_sector_key_lock(lock_key)
+    try:
+        with key_lock:
+            stamp = memo._stamp(conn, db_path)
+            with _TIER_CACHE_LOCK:
+                hit = _DETAIL_CTX_CACHE.get(cache_key)
+                if hit is not None and hit[0] == stamp:
+                    _DETAIL_CTX_CACHE.move_to_end(cache_key)
+                    return hit[1]
+                else:
+                    pass
+            ctx = _build_detail_shared_context(conn, period=period, as_of=as_of)
+            with _TIER_CACHE_LOCK:
+                _DETAIL_CTX_CACHE[cache_key] = (stamp, ctx)
+                _DETAIL_CTX_CACHE.move_to_end(cache_key)
+                while len(_DETAIL_CTX_CACHE) > _DETAIL_CTX_CACHE_MAX:
+                    _DETAIL_CTX_CACHE.popitem(last=False)
+            return ctx
+    finally:
+        _release_sector_key_lock(lock_key, key_lock)
 
 
 def _put_tier_cache(
@@ -745,13 +825,28 @@ def _resolve_tier_snapshot(
         and len(sessions) > 1
     ):
         prior_days = list(sessions[-2 : -(INTERNAL_FALLBACK_LOOKBACK + 2) : -1])
+        fallback_facts = preloaded_facts
+        if fallback_facts is None and prior_days:
+            universe_syms = _tier_universe_symbols()
+            active_syms = [s for s in universe_syms if tier_snapshot.bars_by_symbol.get(s)]
+            if active_syms:
+                fallback_facts = store.list_financial_facts_for_symbols(
+                    conn,
+                    active_syms,
+                    concepts=ef.TIER_PIT_CONCEPTS,
+                    min_end_date=_tier_facts_min_end_date(prior_days[-1]),
+                )
+            else:
+                pass
+        else:
+            pass
         for cand_day in prior_days:
             cand_snap = _tier_universe_snapshot(
                 conn,
                 cand_day,
                 cut_as_of=cand_day,
                 preloaded_bars=tier_snapshot.bars_by_symbol,
-                preloaded_facts=preloaded_facts,
+                preloaded_facts=fallback_facts,
             )
             if cand_snap.benchmarks.status == "ok":
                 _put_tier_cache(conn, eff_as_of, cut_as_of=None, snapshot=cand_snap)
@@ -837,19 +932,33 @@ def _tier_universe_snapshot(
             return hit[1]
         else:
             pass
-    built = _build_tier_universe_snapshot(
-        conn,
-        eff_as_of,
-        cut_as_of=cut_as_of,
-        preloaded_bars=preloaded_bars,
-        preloaded_facts=preloaded_facts,
-    )
-    with _TIER_CACHE_LOCK:
-        _TIER_CACHE[cache_key] = (stamp, built)
-        _TIER_CACHE.move_to_end(cache_key)
-        while len(_TIER_CACHE) > _TIER_CACHE_MAX:
-            _TIER_CACHE.popitem(last=False)
-    return built
+    lock_key = ("tier", cache_key)
+    key_lock = _acquire_sector_key_lock(lock_key)
+    try:
+        with key_lock:
+            stamp = memo._stamp(conn, db_path)
+            with _TIER_CACHE_LOCK:
+                hit = _TIER_CACHE.get(cache_key)
+                if hit is not None and hit[0] == stamp:
+                    _TIER_CACHE.move_to_end(cache_key)
+                    return hit[1]
+                else:
+                    pass
+            built = _build_tier_universe_snapshot(
+                conn,
+                eff_as_of,
+                cut_as_of=cut_as_of,
+                preloaded_bars=preloaded_bars,
+                preloaded_facts=preloaded_facts,
+            )
+            with _TIER_CACHE_LOCK:
+                _TIER_CACHE[cache_key] = (stamp, built)
+                _TIER_CACHE.move_to_end(cache_key)
+                while len(_TIER_CACHE) > _TIER_CACHE_MAX:
+                    _TIER_CACHE.popitem(last=False)
+            return built
+    finally:
+        _release_sector_key_lock(lock_key, key_lock)
 
 
 def _pullback_window_model(pw: resilience.PullbackWindow) -> PullbackWindowModel:
@@ -2336,7 +2445,8 @@ def _load_screen_baskets_live(
             stale_baskets.append(sym)
 
     # 3) Fallback synthesis ONLY for unmaterialized/stale baskets (0 baskets in live prod).
-    # When `_TIER_CACHE` is cold, consolidate basket + tier `financial_facts` into ONE batch scan.
+    # When `_TIER_CACHE` is cold, consolidate basket + tier `financial_facts` into ONE batch scan
+    # so cold `sectors.read_screen` preserves full share history and performs <= 1 facts scan.
     member_bars: dict[str, list[Bar]] = {}
     shared_tier_facts: dict[str, list[ef.FinancialFact]] | None = None
     if stale_baskets:
@@ -2406,13 +2516,8 @@ def _build_sectors_screen(
             preloaded_facts=shared_tier_facts,
         )
     else:
-        shared_tier_facts = store.list_financial_facts_for_symbols(
-            conn,
-            _tier_universe_symbols(),
-            concepts=ef.TIER_PIT_CONCEPTS,
-        )
         bars, member_bars, built_baskets = baskets.build_screen_baskets(
-            conn, as_of=as_of, preloaded_facts=shared_tier_facts
+            conn, as_of=as_of, preloaded_facts=None
         )
         return _sectors_screen(
             conn,
@@ -2421,7 +2526,7 @@ def _build_sectors_screen(
             member_bars,
             built_baskets,
             as_of=as_of,
-            preloaded_facts=shared_tier_facts,
+            preloaded_facts=None,
         )
 
 
@@ -2975,7 +3080,9 @@ def _classify_extra_holdings(
         else:
             pass
     if missing and eff_as_of is not None:
-        inputs_map = _load_tier_inputs(conn, missing)
+        inputs_map = _load_tier_inputs(
+            conn, missing, min_end_date=_tier_facts_min_end_date(eff_as_of)
+        )
         for sym in missing:
             metric = constituent_tier.extract_constituent_metrics(
                 sym,

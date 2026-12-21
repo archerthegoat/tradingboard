@@ -1363,9 +1363,11 @@ test('v8.0 Obsidian Hero Trio: Collateral 3-State + vol_term 2-day hysteresis + 
     </QueryClientProvider>,
   )
 
-  // Top Regime Strip: 36px text-hero + Collateral State 2 + vol_term 2-day hysteresis + Post-Close 4-Column
+  // Top Regime Strip: crisp semibold heading (no thin font-light CJK) + Collateral State 2 + vol_term 2-day hysteresis + Post-Close 4-Column
   const today = await screen.findByRole('region', { name: '今日' })
-  expect(within(today).getByRole('heading', { level: 1 }).className).toContain('text-hero')
+  const heroHeading = within(today).getByRole('heading', { level: 1 })
+  expect(heroHeading.className).toContain('font-semibold')
+  expect(heroHeading.className).not.toContain('font-light')
   const colBadge = within(today).getByTestId('collateral-state-badge')
   expect(colBadge).toHaveAttribute('data-state-code', 'state_2_centripetal')
   expect(colBadge).toHaveTextContent('状态二 · 跨资产同步抛售（美元现金化）')

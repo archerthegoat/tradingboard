@@ -935,12 +935,14 @@ def list_financial_facts_for_symbols(
     symbols: list[str],
     *,
     concepts: Iterable[str] | None = None,
+    min_end_date: str | None = None,
 ) -> dict[str, list[FinancialFact]]:
     """Batch read-only loader of SEC EDGAR `financial_facts` for `symbols` (full split basis).
 
     Resolves `financial_concepts` into an in-memory `concept_id -> (taxonomy, concept)` map once
     upfront, then executes a single indexed `WITHOUT ROWID` primary-key range scan over
     `(symbol, concept_id, ...)` via `json_each` with zero per-row joins or chunk loops.
+    When `min_end_date` (`YYYY-MM-DD`) is provided, restricts rows to `end_date >= min_end_date`.
     """
     unique_syms = list(dict.fromkeys(symbols))
     if not unique_syms:
@@ -956,6 +958,10 @@ def list_financial_facts_for_symbols(
             pass
     else:
         pass
+    if isinstance(min_end_date, str) and min_end_date.strip():
+        min_end: str | None = min_end_date.strip()[:10]
+    else:
+        min_end = None
 
     out: dict[str, list[FinancialFact]] = {}
     cur = conn.cursor()
@@ -984,6 +990,7 @@ def list_financial_facts_for_symbols(
         else:
             pass
 
+        end_clause = " AND end_date >= ?" if min_end is not None else ""
         if len(unique_syms) <= 50:
             sym_ph = ",".join("?" for _ in unique_syms)
             if concept_list is not None:
@@ -993,7 +1000,7 @@ def list_financial_facts_for_symbols(
                     "SELECT symbol, cik, concept_id, start_date, end_date, "
                     "value, unit, form, accn, filed "
                     "FROM financial_facts "
-                    f"WHERE symbol IN ({sym_ph}) AND concept_id IN ({cid_ph})"
+                    f"WHERE symbol IN ({sym_ph}) AND concept_id IN ({cid_ph}){end_clause}"
                 )
                 params: list[object] = [*unique_syms, *cids]
             else:
@@ -1001,7 +1008,7 @@ def list_financial_facts_for_symbols(
                     "SELECT symbol, cik, concept_id, start_date, end_date, "
                     "value, unit, form, accn, filed "
                     "FROM financial_facts "
-                    f"WHERE symbol IN ({sym_ph})"
+                    f"WHERE symbol IN ({sym_ph}){end_clause}"
                 )
                 params = list(unique_syms)
         else:
@@ -1014,7 +1021,7 @@ def list_financial_facts_for_symbols(
                     "value, unit, form, accn, filed "
                     "FROM financial_facts "
                     "WHERE symbol IN (SELECT DISTINCT value FROM json_each(?)) "
-                    f"AND concept_id IN ({cid_ph})"
+                    f"AND concept_id IN ({cid_ph}){end_clause}"
                 )
                 params = [sym_json, *cids]
             else:
@@ -1022,9 +1029,13 @@ def list_financial_facts_for_symbols(
                     "SELECT symbol, cik, concept_id, start_date, end_date, "
                     "value, unit, form, accn, filed "
                     "FROM financial_facts "
-                    "WHERE symbol IN (SELECT DISTINCT value FROM json_each(?))"
+                    f"WHERE symbol IN (SELECT DISTINCT value FROM json_each(?)){end_clause}"
                 )
                 params = [sym_json]
+        if min_end is not None:
+            params.append(min_end)
+        else:
+            pass
 
         try:
             rows = cur.execute(sql, params).fetchall()

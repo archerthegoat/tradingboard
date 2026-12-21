@@ -9,6 +9,7 @@ import re
 import time
 import urllib.parse
 from collections.abc import Callable, Iterator, Mapping, Sequence
+from concurrent.futures import ThreadPoolExecutor
 from datetime import UTC, datetime
 from typing import Any, Literal
 
@@ -38,6 +39,43 @@ VALID_COMBINER_REBALANCES: frozenset[str] = frozenset({"monthly", "weekly", "dai
 VALID_PRESET_REBALANCES: frozenset[str] = frozenset({"monthly", "weekly"})
 MIN_PRESET_COV_WINDOW = 60
 MAX_PRESET_COV_WINDOW = 504
+# Decoupled canonical sector/theme/style symbols (NO `app.*` imports in sidecar).
+_KNOWN_SECTOR_SYMBOLS: frozenset[str] = frozenset(
+    {
+        "XLK",
+        "XLF",
+        "XLV",
+        "XLY",
+        "XLP",
+        "XLE",
+        "XLI",
+        "XLB",
+        "XLU",
+        "XLRE",
+        "XLC",
+        "SMH",
+        "MEM",
+        "OPTX",
+        "SERV",
+        "AIPOWER",
+        "AIDC",
+        "IGV",
+        "CYBERSEC",
+        "QUANTUM",
+        "ORBITAL",
+        "RETAIL",
+        "XBI",
+        "ITA",
+        "KRE",
+        "QQQ",
+        "IWM",
+        "RSP",
+        "MTUM",
+        "USMV",
+        "SPY",
+        "DJI",
+    }
+)
 VALID_SCREENS: Mapping[str, str] = {
     "radar": "/api/screens/radar",
     "market": "/api/screens/market",
@@ -958,6 +996,104 @@ def _extract_vol_event_risk(vol_raw: Any) -> dict[str, Any]:
     }
 
 
+def _safe_vol_math_post(client: tb_client.TradingBoardClient, sym: str) -> Any:
+    try:
+        return context_pack._compact_value(
+            client.request_json(
+                "POST",
+                "/api/math/vol",
+                json_body={"symbol": sym, "window": 252, "tail_points": 10},
+                ring=0,
+            )
+        )
+    except (tb_client.TradingBoardClientError, context_pack.SidecarIsolationError):
+        return None
+
+
+def _execute_tb_explain_sector(
+    sym: str,
+    *,
+    include_news: bool,
+    client: tb_client.TradingBoardClient,
+    citation: str,
+) -> tuple[Any, str, dict[str, Any]]:
+    enc = urllib.parse.quote(sym, safe="")
+    with ThreadPoolExecutor(max_workers=4) as pool:
+        f_sec = pool.submit(_safe_opt_get, client, f"/api/screens/sector?symbol={enc}&period=day")
+        f_pb = pool.submit(_safe_opt_get, client, f"/api/research/playbooks/{enc}")
+        f_news = (
+            pool.submit(
+                _safe_opt_get, client, f"/api/news/briefs?scope=sector&symbol={enc}&hours=72"
+            )
+            if include_news
+            else None
+        )
+        sec_raw = f_sec.result()
+        pb_raw = f_pb.result()
+        news_raw = f_news.result() if f_news is not None else None
+
+    sd = sec_raw if isinstance(sec_raw, Mapping) else {}
+    raw_holdings = sd.get("holdings") if isinstance(sd.get("holdings"), list) else []
+    compact_holdings = [context_pack._compact_value(h) for h in raw_holdings[:15]]
+    compact_detail: dict[str, Any] = {
+        "symbol": sd.get("symbol") or sym,
+        "label": sd.get("label") or sym,
+        "asset_class": sd.get("asset_class"),
+        "as_of": sd.get("as_of"),
+        "holdings_mode": sd.get("holdings_mode"),
+        "holdings_source": sd.get("holdings_source"),
+        "weighting_mode": sd.get("weighting_mode"),
+        "holdings_total_count": sd.get("holdings_total_count", len(raw_holdings)),
+        "holdings_weight_sum_pct": sd.get("holdings_weight_sum_pct"),
+        "coverage_status": sd.get("coverage_status"),
+        "bar_coverage_pct": sd.get("bar_coverage_pct"),
+        "breadth_ema20_pct": sd.get("breadth_ema20_pct"),
+        "breadth_sma50_pct": sd.get("breadth_sma50_pct"),
+        "hype_share_1w": sd.get("hype_share_1w"),
+        "is_local_hype": sd.get("is_local_hype"),
+        "leader_count": sd.get("leader_count"),
+        "spec_count": sd.get("spec_count"),
+        "flow_coverage": sd.get("flow_coverage"),
+        "holdings_note": sd.get("holdings_note"),
+        "holdings_top15": compact_holdings,
+    }
+    bundle: dict[str, Any] = {
+        "target_kind": "sector",
+        "symbol": sym,
+        "oos_accessed": False,
+        "sector_detail": compact_detail,
+        "playbook": context_pack._compact_value(pb_raw),
+    }
+    if include_news:
+        bundle["untrusted_news_data"] = context_pack.wrap_untrusted_news_data(
+            context_pack._normalize_news_items(news_raw)
+        )
+    else:
+        pass
+    h_cnt = compact_detail["holdings_total_count"]
+    metrics = [
+        {"label": "成分数", "value": str(h_cnt) if h_cnt is not None else "缺失"},
+        {"label": "加权口径", "value": str(compact_detail["weighting_mode"] or "缺失")},
+        {
+            "label": "20MA 广度",
+            "value": _fmt_opt_num(compact_detail["breadth_ema20_pct"], "%", 1),
+        },
+        {
+            "label": "行情覆盖",
+            "value": _fmt_opt_num(compact_detail["bar_coverage_pct"], "%", 1),
+        },
+    ]
+    card = _metric_card(
+        f"card_explain_sector_{sym}",
+        f"{sym} 板块/赛道拆解",
+        metrics,
+        citation,
+        subtitle=str(compact_detail["label"]),
+        symbol=sym,
+    )
+    return bundle, f"已完成 {sym} 板块/赛道拆解", card
+
+
 def _execute_tb_explain_screen_or_symbol(
     args: Mapping[str, Any], *, client: tb_client.TradingBoardClient, citation: str
 ) -> tuple[Any, str, dict[str, Any]]:
@@ -967,47 +1103,57 @@ def _execute_tb_explain_screen_or_symbol(
     if target_kind == "symbol":
         sym = _validate_symbol(args.get("symbol"), required=True)
         assert sym is not None
+        if sym in _KNOWN_SECTOR_SYMBOLS:
+            return _execute_tb_explain_sector(
+                sym, include_news=include_news, client=client, citation=citation
+            )
+        else:
+            pass
         enc = urllib.parse.quote(sym, safe="")
-        qf = _safe_opt_get(client, f"/api/screens/quick-fact/{enc}")
-        val_row = context_pack._extract_valuation_row(
-            _safe_opt_get(client, f"/api/screens/valuation?symbols={enc}"), sym
-        )
+        with ThreadPoolExecutor(max_workers=6) as pool:
+            f_qf = pool.submit(_safe_opt_get, client, f"/api/screens/quick-fact/{enc}")
+            f_val = pool.submit(_safe_opt_get, client, f"/api/screens/valuation?symbols={enc}")
+            f_trig = pool.submit(
+                _safe_opt_get, client, f"/api/watchlist/triggers?active_only=true&symbol={enc}"
+            )
+            f_act = pool.submit(_safe_opt_get, client, f"/api/valuation/dossiers/{enc}")
+            f_pend = pool.submit(
+                _safe_opt_get, client, f"/api/valuation/dossiers/pending?symbol={enc}"
+            )
+            f_news = (
+                pool.submit(
+                    _safe_opt_get, client, f"/api/news/briefs?scope=ticker&symbol={enc}&hours=72"
+                )
+                if include_news
+                else None
+            )
+            f_math = pool.submit(_safe_vol_math_post, client, sym) if include_math else None
+            qf = f_qf.result()
+            val_raw = f_val.result()
+            trig_raw = f_trig.result()
+            act_raw = f_act.result()
+            pend_raw = f_pend.result()
+            news_raw = f_news.result() if f_news is not None else None
+            vol_math_val = f_math.result() if f_math is not None else None
+        val_row = context_pack._extract_valuation_row(val_raw, sym)
         bundle: dict[str, Any] = {
             "target_kind": "symbol",
             "symbol": sym,
             "oos_accessed": False,
             "quick_fact": context_pack._compact_value(qf),
             "valuation": context_pack._compact_value(val_row),
-            "triggers": context_pack._compact_value(
-                _safe_opt_get(client, f"/api/watchlist/triggers?active_only=true&symbol={enc}")
-            ),
-            "active_dossier": context_pack._compact_value(
-                _safe_opt_get(client, f"/api/valuation/dossiers/{enc}")
-            ),
-            "pending_dossier": context_pack._compact_value(
-                _safe_opt_get(client, f"/api/valuation/dossiers/pending?symbol={enc}")
-            ),
+            "triggers": context_pack._compact_value(trig_raw),
+            "active_dossier": context_pack._compact_value(act_raw),
+            "pending_dossier": context_pack._compact_value(pend_raw),
         }
         if include_news:
             bundle["untrusted_news_data"] = context_pack.wrap_untrusted_news_data(
-                context_pack._normalize_news_items(
-                    _safe_opt_get(client, f"/api/news/briefs?scope=ticker&symbol={enc}&hours=72")
-                )
+                context_pack._normalize_news_items(news_raw)
             )
         else:
             pass
         if include_math:
-            try:
-                bundle["vol_math"] = context_pack._compact_value(
-                    client.request_json(
-                        "POST",
-                        "/api/math/vol",
-                        json_body={"symbol": sym, "window": 252, "tail_points": 10},
-                        ring=0,
-                    )
-                )
-            except (tb_client.TradingBoardClientError, context_pack.SidecarIsolationError):
-                bundle["vol_math"] = None
+            bundle["vol_math"] = vol_math_val
         else:
             pass
         return (
@@ -1039,10 +1185,27 @@ def _execute_tb_explain_screen_or_symbol(
         if screen == "radar":
             sd = screen_raw if isinstance(screen_raw, Mapping) else {}
             dv = sd.get("daily_verdict") if isinstance(sd.get("daily_verdict"), Mapping) else {}
-            sec_s = _extract_sector_leaders_laggards(_safe_opt_get(client, "/api/screens/sectors"))
-            vol_s = _extract_vol_event_risk(_safe_opt_get(client, "/api/screens/volatility"))
+            with ThreadPoolExecutor(max_workers=3) as pool:
+                f_sec = pool.submit(_safe_opt_get, client, "/api/screens/sectors")
+                f_vol = pool.submit(_safe_opt_get, client, "/api/screens/volatility")
+                f_news = (
+                    pool.submit(_safe_opt_get, client, "/api/news/briefs?scope=macro&hours=72")
+                    if include_news
+                    else None
+                )
+                sec_raw = f_sec.result()
+                vol_raw = f_vol.result()
+                macro_news_raw = f_news.result() if f_news is not None else None
+            sec_s = _extract_sector_leaders_laggards(sec_raw)
+            vol_s = _extract_vol_event_risk(vol_raw)
             bundle_sc["sectors_summary"] = sec_s
             bundle_sc["volatility"] = vol_s
+            if include_news:
+                bundle_sc["untrusted_news_data"] = context_pack.wrap_untrusted_news_data(
+                    context_pack._normalize_news_items(macro_news_raw)
+                )
+            else:
+                pass
             metrics = [
                 {"label": "宏观姿态", "value": str(dv.get("posture_label") or "缺失")},
                 {
@@ -1067,14 +1230,14 @@ def _execute_tb_explain_screen_or_symbol(
             ]
         else:
             metrics = [{"label": "屏幕", "value": screen}, {"label": "OOS 访问", "value": "否"}]
-        if include_news:
-            bundle_sc["untrusted_news_data"] = context_pack.wrap_untrusted_news_data(
-                context_pack._normalize_news_items(
-                    _safe_opt_get(client, "/api/news/briefs?scope=macro&hours=72")
+            if include_news:
+                bundle_sc["untrusted_news_data"] = context_pack.wrap_untrusted_news_data(
+                    context_pack._normalize_news_items(
+                        _safe_opt_get(client, "/api/news/briefs?scope=macro&hours=72")
+                    )
                 )
-            )
-        else:
-            pass
+            else:
+                pass
         card_sc = _metric_card(
             f"card_explain_screen_{screen}",
             f"{screen} 盘面一键拆解",
@@ -1837,19 +2000,91 @@ def stream_harness_chat(
             break
         else:
             pass
-        resp = ds_client.chat_complete(
-            messages,
-            model=ds_client.config.fast_model,
-            temperature=0.2,
-            max_tokens=1600,
-            tools=list(OPENAI_TOOLS),
-            tool_choice="auto",
-        )
-        if not resp.tool_calls:
-            final_fast = resp
-            break
+        if mode == "fast":
+            content_parts: list[str] = []
+            reasoning_parts: list[str] = []
+            round_tool_calls: list[deepseek_client.ToolCall] = []
+            round_finish_reason = "stop"
+            round_usage: dict[str, Any] = {}
+            for chunk in ds_client.stream_chat(
+                messages,
+                model=ds_client.config.fast_model,
+                temperature=0.2,
+                max_tokens=1600,
+                tools=list(OPENAI_TOOLS),
+                tool_choice="auto",
+            ):
+                ctype = str(chunk.get("type") or "")
+                if ctype == "reasoning":
+                    piece = str(chunk.get("text") or "")
+                    if piece:
+                        reasoning_parts.append(piece)
+                        yield ("reasoning", {"text": piece})
+                    else:
+                        pass
+                elif ctype == "delta":
+                    piece = str(chunk.get("text") or "")
+                    if piece:
+                        content_parts.append(piece)
+                        yield ("delta", {"text": piece})
+                    else:
+                        pass
+                elif ctype == "tool_calls":
+                    raw_tcs = chunk.get("tool_calls")
+                    if isinstance(raw_tcs, list):
+                        round_tool_calls.extend(raw_tcs)
+                    else:
+                        pass
+                elif ctype == "done":
+                    round_finish_reason = str(chunk.get("finish_reason") or "stop")
+                    round_usage = chunk.get("usage") if isinstance(chunk.get("usage"), dict) else {}
+                else:
+                    pass
+            resp = deepseek_client.DeepSeekResponse(
+                model=ds_client.config.fast_model,
+                content="".join(content_parts),
+                reasoning_content="".join(reasoning_parts),
+                finish_reason=round_finish_reason,
+                usage=round_usage,
+                tool_calls=tuple(round_tool_calls),
+            )
+            if not resp.tool_calls:
+                final_hash, final_citation = _cur_hash()
+                if (
+                    resp.content
+                    and final_citation not in resp.content
+                    and "[tb_data_hash:" not in resp.content
+                ):
+                    yield ("delta", {"text": f"\n\n{final_citation}"})
+                else:
+                    pass
+                yield (
+                    "done",
+                    {
+                        "tb_data_hash": final_hash,
+                        "citation": final_citation,
+                        "finish_reason": resp.finish_reason or "stop",
+                        "usage": resp.usage,
+                        "tool_calls_executed": total_tool_calls,
+                    },
+                )
+                return
+            else:
+                pass
         else:
-            pass
+            resp = ds_client.chat_complete(
+                messages,
+                model=ds_client.config.fast_model,
+                temperature=0.2,
+                max_tokens=1600,
+                tools=list(OPENAI_TOOLS),
+                tool_choice="auto",
+            )
+            if not resp.tool_calls:
+                final_fast = resp
+                break
+            else:
+                pass
         amsg: dict[str, Any] = {
             "role": "assistant",
             "content": resp.content,

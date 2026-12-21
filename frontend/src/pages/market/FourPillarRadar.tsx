@@ -584,7 +584,7 @@ export function FourPillarRadar({
                   data-testid={`pillar-stress-bar-${pillar.key}`}
                   className="flex items-baseline justify-between gap-3 tabular-nums"
                 >
-                  <div className="font-mono text-2xl font-light tracking-tight text-primary">
+                  <div className="font-mono text-2xl font-semibold tracking-tight text-primary">
                     {stressScore.toFixed(1)} <span className="text-xs font-normal text-muted">分</span>
                   </div>
                   <div
@@ -619,7 +619,7 @@ export function FourPillarRadar({
                   }
                   value={fmtMetric(lead)}
                   valueClassName={cn(
-                    'font-light text-2xl',
+                    'font-semibold text-2xl',
                     leadStale ? 'text-muted' : lead.state ? PILLAR_STATE_STYLE[lead.state].text : 'text-primary',
                   )}
                 />

@@ -740,3 +740,121 @@ def test_tb_warm_includes_events_strategies_cross_asset_in_smart_order(isolated_
     assert as_of is not None
     assert len(data["screens"]) == len(warm_cli.WARM_ENDPOINTS)
     assert all(s["ok"] for s in data["screens"])
+
+
+def test_tier_universe_snapshot_single_flight_and_bounded_facts_parity(
+    isolated_db: Path, monkeypatch
+):
+    import threading
+    import time
+
+    from app.domain import edgar_facts as ef
+
+    conn = connect(isolated_db)
+    days = _trading_days(280, start="2025-10-01")
+    as_of = days[-1]
+    _seed_bars(conn, "SPY", days, [100.0 + 0.1 * i for i in range(len(days))])
+    _seed_bars(conn, "TESTCO", days, [50.0 + 0.05 * i for i in range(len(days))])
+    # Old 2015 fact + recent facts matching current TTM window
+    facts = [
+        ef.FinancialFact(
+            symbol="TESTCO",
+            cik="0000000099",
+            taxonomy="us-gaap",
+            concept="Revenues",
+            start_date="2015-01-01",
+            end_date="2015-12-31",
+            value=1.0e8,
+            unit="USD",
+            form="10-K",
+            accn="0001-2015",
+            filed="2016-02-01",
+        ),
+        ef.FinancialFact(
+            symbol="TESTCO",
+            cik="0000000099",
+            taxonomy="us-gaap",
+            concept="Revenues",
+            start_date="2025-01-01",
+            end_date="2025-12-31",
+            value=9.0e8,
+            unit="USD",
+            form="10-K",
+            accn="0001-2025",
+            filed="2026-02-15",
+        ),
+        ef.FinancialFact(
+            symbol="TESTCO",
+            cik="0000000099",
+            taxonomy="dei",
+            concept=ef.COVER_PAGE_SHARES_CONCEPT,
+            start_date="2026-03-31",
+            end_date="2026-03-31",
+            value=1.0e7,
+            unit="shares",
+            form="10-Q",
+            accn="0001-2026q1",
+            filed="2026-05-01",
+        ),
+    ]
+    store.upsert_financial_facts(conn, facts)
+    conn.commit()
+    conn.close()
+
+    monkeypatch.setattr(sectors_screen, "_spx_members", lambda: ["TESTCO"])
+    monkeypatch.setattr(sectors_screen, "_spx_sectors", lambda: {"TESTCO": "XLK"})
+    sectors_screen._clear_tier_cache()
+
+    # 1) Bounded 4y facts match unbounded facts identically
+    ro = connect(isolated_db, readonly=True)
+    try:
+        unbounded = store.list_financial_facts_for_symbols(
+            ro, ["TESTCO"], concepts=ef.TIER_PIT_CONCEPTS
+        )
+        snap_unbounded = sectors_screen._build_tier_universe_snapshot(
+            ro, as_of, cut_as_of=None, preloaded_facts=unbounded
+        )
+        snap_bounded = sectors_screen._build_tier_universe_snapshot(ro, as_of, cut_as_of=None)
+        assert snap_bounded.benchmarks == snap_unbounded.benchmarks
+        assert snap_bounded.results_by_symbol == snap_unbounded.results_by_symbol
+    finally:
+        ro.close()
+
+    # 2) Single-flight coalescing under 4 concurrent threads
+    sectors_screen._clear_tier_cache()
+    orig_build = sectors_screen._build_tier_universe_snapshot
+    call_count = 0
+    count_lock = threading.Lock()
+    barrier = threading.Barrier(4)
+
+    def _counting_build(*args, **kwargs):
+        nonlocal call_count
+        with count_lock:
+            call_count += 1
+        time.sleep(0.05)
+        return orig_build(*args, **kwargs)
+
+    monkeypatch.setattr(sectors_screen, "_build_tier_universe_snapshot", _counting_build)
+    results = []
+    errors = []
+
+    def _worker():
+        c = connect(isolated_db, readonly=True)
+        try:
+            barrier.wait(timeout=5.0)
+            results.append(sectors_screen._tier_universe_snapshot(c, as_of, cut_as_of=None))
+        except Exception as exc:
+            errors.append(exc)
+        finally:
+            c.close()
+
+    threads = [threading.Thread(target=_worker) for _ in range(4)]
+    for t in threads:
+        t.start()
+    for t in threads:
+        t.join(timeout=10.0)
+
+    assert errors == []
+    assert len(results) == 4
+    assert call_count == 1
+    assert all(r is results[0] for r in results)
