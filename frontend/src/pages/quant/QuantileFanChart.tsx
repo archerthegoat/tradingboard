@@ -392,11 +392,11 @@ export function QuantileFanChart({
           {mode === 'equity' ? (
             <>
               <span className="inline-flex items-center gap-1">
-                <span className="h-2.5 w-3 rounded-xs bg-sky-400/25" />
+                <span className="h-2.5 w-3 rounded-xs bg-info/25" />
                 P05–P95
               </span>
               <span className="inline-flex items-center gap-1">
-                <span className="h-0.5 w-3.5 bg-sky-400" />
+                <span className="h-0.5 w-3.5 bg-info" />
                 P50
               </span>
               {benchPts.length >= 2 && (
@@ -407,7 +407,7 @@ export function QuantileFanChart({
               )}
               {cleanSpaghetti.length > 0 && (
                 <span className="inline-flex items-center gap-1 text-info">
-                  <span className="h-0.5 w-3 bg-sky-300/60" />
+                  <span className="h-0.5 w-3 bg-info/60" />
                   {cleanSpaghetti.length} 条可点路径
                 </span>
               )}
@@ -415,20 +415,20 @@ export function QuantileFanChart({
           ) : (
             <>
               <span className="inline-flex items-center gap-1">
-                <span className="h-0.5 w-3.5 bg-amber-400" />
+                <span className="h-0.5 w-3.5 bg-warn" />
                 P50
               </span>
               <span className="inline-flex items-center gap-1">
-                <span className="h-0.5 w-3.5 bg-rose-400" />
+                <span className="h-0.5 w-3.5 bg-neg" />
                 P95
               </span>
               <span className="inline-flex items-center gap-1">
-                <span className="w-3.5 border-t border-dashed border-rose-500" />
+                <span className="w-3.5 border-t border-dashed border-neg/80" />
                 P99
               </span>
               {redlineDd != null && (
                 <span className="inline-flex items-center gap-1 text-neg">
-                  <span className="w-3.5 border-t-2 border-dashed border-rose-400" />
+                  <span className="w-3.5 border-t-2 border-dashed border-neg" />
                   红线 -{redlineDd.toFixed(0)}%
                 </span>
               )}
@@ -517,17 +517,17 @@ export function QuantileFanChart({
           const pins =
             mode === 'equity' && lastEq
               ? [
-                  { k: 'P95', v: lastEq.p95, c: '#7DD3FC' },
-                  { k: 'P50', v: lastEq.p50, c: '#38BDF8' },
-                  { k: 'P05', v: lastEq.p05, c: '#FBBF24' },
-                  ...(es95Num != null ? [{ k: 'ES95', v: es95Num, c: '#FB7185' }] : []),
+                  { k: 'P95', v: lastEq.p95, c: '#6AE5BC' },
+                  { k: 'P50', v: lastEq.p50, c: '#93C5FD' },
+                  { k: 'P05', v: lastEq.p05, c: '#F0C67B' },
+                  ...(es95Num != null ? [{ k: 'ES95', v: es95Num, c: '#F28295' }] : []),
                 ]
               : lastDd
                 ? [
-                    { k: 'P50', v: lastDd.p50, c: '#FBBF24' },
-                    { k: 'P95', v: lastDd.p95, c: '#FB7185' },
-                    ...(es95Num != null ? [{ k: 'ES95', v: es95Num, c: '#F43F5E' }] : []),
-                    { k: 'P99', v: lastDd.p99, c: '#FDA4AF' },
+                    { k: 'P50', v: lastDd.p50, c: '#F0C67B' },
+                    { k: 'P95', v: lastDd.p95, c: '#F28295' },
+                    ...(es95Num != null ? [{ k: 'ES95', v: es95Num, c: '#F28295' }] : []),
+                    { k: 'P99', v: lastDd.p99, c: '#E8A4B0' },
                   ]
                 : []
 
@@ -548,17 +548,17 @@ export function QuantileFanChart({
                 )
               })}
 
-              {/* 1. Quantile Gradient Cones */}
+              {/* 1. Mineral Quantile Gradient Cones */}
               {mode === 'equity' ? (
                 <>
-                  <polygon data-band="p05-p95" points={poly(eqValid, (p) => p.p95, (p) => p.p05)} fill={`url(#${uid}-grad-cyan)`} fillOpacity="0.82" />
-                  <polygon data-band="p25-p75" points={poly(eqValid, (p) => p.p75, (p) => p.p25)} fill="#38BDF8" fillOpacity="0.18" />
+                  <polygon data-band="p05-p95" points={poly(eqValid, (p) => p.p95, (p) => p.p05)} fill={`url(#${uid}-grad-cyan)`} fillOpacity="0.78" />
+                  <polygon data-band="p25-p75" points={poly(eqValid, (p) => p.p75, (p) => p.p25)} fill="#93C5FD" fillOpacity="0.14" />
                 </>
               ) : (
                 <>
-                  <polygon data-band="dd-p50-p75" points={poly(ddValid, (p) => p.p50, (p) => p.p75)} fill="#FBBF24" fillOpacity="0.14" />
-                  <polygon data-band="dd-p75-p95" points={poly(ddValid, (p) => p.p75, (p) => p.p95)} fill="#FB923C" fillOpacity="0.18" />
-                  <polygon data-band="dd-p95-p99" points={poly(ddValid, (p) => p.p95, (p) => p.p99)} fill="#FB7185" fillOpacity="0.22" />
+                  <polygon data-band="dd-p50-p75" points={poly(ddValid, (p) => p.p50, (p) => p.p75)} fill="#F0C67B" fillOpacity="0.11" />
+                  <polygon data-band="dd-p75-p95" points={poly(ddValid, (p) => p.p75, (p) => p.p95)} fill="#E5B88B" fillOpacity="0.14" />
+                  <polygon data-band="dd-p95-p99" points={poly(ddValid, (p) => p.p95, (p) => p.p99)} fill="#F28295" fillOpacity="0.18" />
                 </>
               )}
 
@@ -608,18 +608,18 @@ export function QuantileFanChart({
                 </>
               ) : (
                 <>
-                  <polyline data-line="dd-p50" points={line(ddValid, (p) => p.p50)} fill="none" stroke="#FBBF24" strokeWidth="1.8" pointerEvents="none" />
-                  <polyline data-line="dd-p75" points={line(ddValid, (p) => p.p75)} fill="none" stroke="#FB923C" strokeWidth="1.6" pointerEvents="none" />
+                  <polyline data-line="dd-p50" points={line(ddValid, (p) => p.p50)} fill="none" stroke="#F0C67B" strokeWidth="1.8" pointerEvents="none" />
+                  <polyline data-line="dd-p75" points={line(ddValid, (p) => p.p75)} fill="none" stroke="#E5B88B" strokeWidth="1.6" pointerEvents="none" />
                   <polyline
                     data-line="dd-p95"
                     points={line(ddValid, (p) => p.p95)}
                     fill="none"
-                    stroke="#FB7185"
+                    stroke="#F28295"
                     strokeWidth="2.1"
                     filter={`url(#${uid}-glow-rose)`}
                     pointerEvents="none"
                   />
-                  <polyline data-line="dd-p99" points={line(ddValid, (p) => p.p99)} fill="none" stroke="#F43F5E" strokeWidth="1.5" strokeDasharray="4 3" pointerEvents="none" />
+                  <polyline data-line="dd-p99" points={line(ddValid, (p) => p.p99)} fill="none" stroke="#F28295" strokeOpacity="0.78" strokeWidth="1.5" strokeDasharray="4 3" pointerEvents="none" />
                 </>
               )}
 
@@ -633,16 +633,16 @@ export function QuantileFanChart({
                     const isTopTail = mode === 'equity' && tag === 'p95'
                     const isTuwExtreme = tag === 'longest_tuw'
                     const stroke = isSelected
-                      ? '#C4B5FD'
+                      ? '#B794F6'
                       : isBottomTail
-                        ? '#FB7185'
+                        ? '#F28295'
                         : isTuwExtreme
-                          ? '#FBBF24'
+                          ? '#F0C67B'
                           : isTopTail
-                            ? '#34D399'
+                            ? '#6AE5BC'
                             : mode === 'equity'
-                              ? '#7DD3FC'
-                              : '#FDA4AF'
+                              ? '#93C5FD'
+                              : '#E8A4B0'
                     const opacity =
                       isSelected
                         ? 0.96
@@ -708,15 +708,15 @@ export function QuantileFanChart({
                       y={redY}
                       width={plotW}
                       height={Math.max(0, padT + plotH - redY)}
-                      fill="rgba(244, 63, 94, 0.09)"
+                      fill="rgba(242, 130, 149, 0.07)"
                     />
                     <line
                       x1={padL}
                       x2={showHist ? histLeft + histBarMaxW : padL + plotW}
                       y1={redY}
                       y2={redY}
-                      stroke="#F43F5E"
-                      strokeWidth="2"
+                      stroke="#F28295"
+                      strokeWidth="1.8"
                       strokeDasharray="6 4"
                       filter={`url(#${uid}-glow-rose)`}
                     />
@@ -726,10 +726,10 @@ export function QuantileFanChart({
                         y={pillY}
                         width={pillW}
                         height={pillH}
-                        rx={4}
-                        fill="#0A0D16"
-                        fillOpacity="0.94"
-                        stroke="rgba(244, 63, 94, 0.55)"
+                        rx={5}
+                        fill="#111927"
+                        fillOpacity="0.92"
+                        stroke="rgba(242, 130, 149, 0.44)"
                         strokeWidth="1"
                       />
                       <text
@@ -739,7 +739,7 @@ export function QuantileFanChart({
                         fontSize="12"
                         fontWeight="600"
                         fontFamily="ui-monospace, monospace"
-                        fill="#FDA4AF"
+                        fill="#F28295"
                       >
                         {redlineLabel}
                       </text>
@@ -803,10 +803,10 @@ export function QuantileFanChart({
                         rx="1"
                         fill={
                           isTail
-                            ? 'rgba(251,113,133,0.56)'
+                            ? 'rgba(242, 130, 149, 0.50)'
                             : mode === 'equity'
-                              ? 'rgba(56,189,248,0.44)'
-                              : 'rgba(251,146,60,0.38)'
+                              ? 'rgba(147, 197, 253, 0.40)'
+                              : 'rgba(229, 184, 139, 0.34)'
                         }
                       >
                         {b.tooltip && <title>{b.tooltip}</title>}

@@ -40,16 +40,16 @@ export type StatusBadgeTone = 'neutral' | 'pos' | 'neg' | 'warn' | 'info' | 'sta
 export type ObsidianBadgeTone = StatusBadgeTone | 'violet'
 
 const STATUS_BADGE_TONE: Record<ObsidianBadgeTone, string> = {
-  neutral: 'border-white/12 bg-white/[0.05] text-secondary',
-  pos: 'border-white/12 bg-emerald-400/[0.09] text-pos',
-  neg: 'border-white/12 bg-rose-400/[0.10] text-neg',
-  warn: 'border-white/12 bg-amber-300/[0.09] text-warn',
-  info: 'border-white/12 bg-sky-300/[0.09] text-info',
-  violet: 'border-white/12 bg-accent-violet/[0.11] text-accent-violet',
-  stale: 'border-dashed border-white/16 bg-transparent text-muted',
+  neutral: 'border-white/[0.09] bg-white/[0.04] text-secondary',
+  pos: 'border-pos/[0.16] bg-pos/[0.07] text-pos',
+  neg: 'border-neg/[0.18] bg-neg/[0.08] text-neg',
+  warn: 'border-warn/[0.16] bg-warn/[0.07] text-warn',
+  info: 'border-info/[0.16] bg-info/[0.07] text-info',
+  violet: 'border-accent-violet/[0.18] bg-accent-violet/[0.08] text-accent-violet',
+  stale: 'border-dashed border-white/[0.14] bg-transparent text-muted',
 }
 
-/** Quiet 12px translucent glacial micro-chip — soft tint, clean hairline border, zero loud neon. */
+/** Quiet 12px translucent mineral micro-chip — soft tint, crisp hairline border, zero loud neon. */
 export function StatusBadge({
   tone = 'neutral',
   children,
@@ -65,7 +65,7 @@ export function StatusBadge({
     <span
       title={title}
       className={cn(
-        'inline-flex items-center gap-1.5 rounded-full border px-2.5 py-0.5 text-xs font-medium tabular-nums whitespace-nowrap',
+        'inline-flex items-center gap-1.5 rounded-md border px-2 py-0.5 text-xs font-medium tabular-nums whitespace-nowrap',
         STATUS_BADGE_TONE[tone],
         className,
       )}
@@ -168,18 +168,18 @@ export function KpiMetric({
 }) {
   return (
     <div className={cn('flex min-w-0 flex-col gap-1.5 tabular-nums', className)}>
-      <span className="text-xs font-medium text-secondary">{label}</span>
+      <span className="text-xs font-medium uppercase tracking-[0.08em] text-muted">{label}</span>
       <div className="flex flex-wrap items-baseline gap-2">
         <span
           className={mergeTextClasses(
             hero ? 'text-hero' : 'text-kpi',
-            hero ? 'font-semibold text-primary' : 'font-semibold tracking-tight text-primary',
+            hero ? 'font-mono font-semibold text-primary tabular-nums' : 'font-mono font-semibold tracking-tight text-primary tabular-nums',
             valueClassName,
           )}
         >
           {value}
         </span>
-        {delta && <span className="text-table font-medium">{delta}</span>}
+        {delta && <span className="font-mono text-table font-medium tabular-nums">{delta}</span>}
       </div>
       {meta && <span className="text-xs text-muted">{meta}</span>}
     </div>
@@ -230,20 +230,20 @@ export function KpiCard({
       )}
     >
       <div className="flex items-center justify-between gap-2">
-        <span className="text-xs font-medium text-secondary">{label}</span>
+        <span className="text-xs font-medium uppercase tracking-[0.08em] text-muted">{label}</span>
         {badge && <span className="shrink-0">{badge}</span>}
       </div>
       <div className="flex flex-wrap items-baseline gap-2">
         <span
           className={mergeTextClasses(
             hero ? 'text-hero' : 'text-kpi',
-            hero ? 'font-semibold text-primary' : 'font-semibold tracking-tight text-primary',
+            hero ? 'font-mono font-semibold text-primary tabular-nums' : 'font-mono font-semibold tracking-tight text-primary tabular-nums',
             valueClassName,
           )}
         >
           {value}
         </span>
-        {delta && <span className="text-table font-medium">{delta}</span>}
+        {delta && <span className="font-mono text-table font-medium tabular-nums">{delta}</span>}
       </div>
       {meta && <span className="text-xs text-muted">{meta}</span>}
     </div>
@@ -348,8 +348,8 @@ export function DataTable<T>({
   return (
     <div className={cn('w-full overflow-x-auto', className)}>
       <table aria-label={ariaLabel} className="w-full border-collapse text-table tabular-nums">
-        <thead className={cn(stickyHeader && 'sticky top-0 z-10', 'bg-white/[0.03] text-xs text-secondary')}>
-          <tr className="border-b border-white/10">
+        <thead className={cn(stickyHeader && 'sticky top-0 z-10', 'bg-[#111927]/95 backdrop-blur-md text-xs text-muted')}>
+          <tr className="border-b border-white/[0.08]">
             {columns.map((col) => {
               const isRight = col.align === 'right' || (col.align === undefined && col.numeric)
               return (
@@ -357,7 +357,7 @@ export function DataTable<T>({
                   key={col.id}
                   scope="col"
                   className={cn(
-                    'h-9 px-3 font-medium whitespace-nowrap',
+                    'h-9 px-3 font-medium uppercase tracking-[0.06em] whitespace-nowrap',
                     isRight ? 'text-right' : 'text-left',
                     col.headerClassName,
                   )}
@@ -384,9 +384,9 @@ export function DataTable<T>({
                   key={key}
                   onClick={onRowClick ? () => onRowClick(row, idx) : undefined}
                   className={cn(
-                    'h-10 border-b border-white/[0.07] last:border-b-0 transition-colors',
+                    'h-10 border-b border-white/[0.06] last:border-b-0 transition-colors',
                     onRowClick && 'cursor-pointer',
-                    active ? 'bg-white/[0.08] text-primary' : 'hover:bg-white/[0.04]',
+                    active ? 'bg-white/[0.07] text-primary' : 'hover:bg-white/[0.03]',
                   )}
                 >
                   {columns.map((col) => {
@@ -474,7 +474,7 @@ export function Segmented<T extends string>({
     <div
       role="group"
       aria-label={ariaLabel}
-      className={cn('inline-flex items-center gap-0.5 rounded-full border border-white/12 bg-white/[0.04] p-0.5', className)}
+      className={cn('inline-flex items-center gap-0.5 rounded-full border border-white/[0.08] bg-white/[0.025] p-0.5', className)}
     >
       {options.map((opt) => {
         const active = opt.value === value
@@ -488,7 +488,7 @@ export function Segmented<T extends string>({
               'rounded-full whitespace-nowrap transition-all',
               size === 'xs' ? 'px-3 py-0.5 text-xs' : 'px-3.5 py-1 text-table',
               active
-                ? 'bg-white/[0.14] font-medium text-primary shadow-[inset_0_1px_0_rgba(255,255,255,0.22)]'
+                ? 'bg-white/[0.10] font-medium text-primary shadow-[inset_0_1px_0_rgba(255,255,255,0.16)]'
                 : 'text-secondary hover:text-primary',
             )}
           >
@@ -686,7 +686,7 @@ export function MethodologyPopover({
         type="button"
         aria-label={title}
         className={cn(
-          'inline-flex h-7 items-center gap-1.5 rounded-full border border-white/12 bg-white/[0.04] px-2.5 text-xs text-secondary transition-colors hover:border-white/22 hover:bg-white/[0.09] hover:text-primary',
+          'inline-flex h-7 items-center gap-1.5 rounded-full border border-white/[0.08] bg-white/[0.025] px-2.5 text-xs text-secondary transition-colors hover:border-white/[0.16] hover:bg-white/[0.06] hover:text-primary',
           className,
         )}
       >

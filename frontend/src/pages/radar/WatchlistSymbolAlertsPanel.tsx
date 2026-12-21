@@ -1,7 +1,6 @@
-import { AlertTriangle, ArrowRight, BellRing, CheckCircle2, FileCheck2, Radio, TrendingDown, TrendingUp } from 'lucide-react'
+import { ArrowRight, BellRing, CheckCircle2 } from 'lucide-react'
 import { useMemo } from 'react'
 import { Link } from 'react-router'
-import { StatusBadge } from '@/components/Primitives'
 import { useQuickFact } from '@/components/QuickFactContext'
 import { cn } from '@/lib/utils'
 import { isNum } from '@/pages/market/marketFormat'
@@ -179,7 +178,7 @@ export function WatchlistSymbolAlertsPanel({
       className="flex flex-col gap-2.5"
     >
       <div className="flex items-center justify-between gap-2">
-        <h3 className="inline-flex items-center gap-1.5 text-xs font-medium tracking-[0.06em] text-muted">
+        <h3 className="inline-flex items-center gap-1.5 text-xs font-medium uppercase tracking-[0.08em] text-muted">
           <BellRing className={cn('h-3.5 w-3.5', urgentItems.length > 0 ? 'text-neg' : 'text-pos')} aria-hidden="true" />
           <span>今日红灯异常行动条</span>
           {urgentItems.length > 0 && (
@@ -198,7 +197,7 @@ export function WatchlistSymbolAlertsPanel({
       {urgentItems.length === 0 ? (
         <div
           data-testid="today-exceptions-all-clear"
-          className="tb-plate-hairline flex flex-wrap items-center justify-between gap-2 px-3.5 py-2.5 text-xs"
+          className="flex flex-wrap items-center justify-between gap-2 border-t border-white/[0.06] py-3 text-xs"
         >
           <span className="inline-flex items-center gap-2 text-secondary">
             <CheckCircle2 className="h-3.5 w-3.5 shrink-0 text-pos" aria-hidden="true" />
@@ -213,46 +212,36 @@ export function WatchlistSymbolAlertsPanel({
           </Link>
         </div>
       ) : (
-        <ul className="flex flex-col gap-2" data-testid="today-exceptions-list">
+        <ul className="divide-y divide-white/[0.06] border-t border-white/[0.06]" data-testid="today-exceptions-list">
           {urgentItems.slice(0, 6).map((item) => (
             <li
               key={item.id}
               className={cn(
-                'tb-plate-hairline flex items-center justify-between gap-2.5 border-l-2 px-3 py-2 text-xs',
-                item.severity === 'red' ? 'border-l-rose-400/80' : 'border-l-amber-300/80',
+                'flex items-center justify-between gap-3 border-l-2 py-2.5 pl-3 pr-1 text-xs transition-colors hover:bg-white/[0.015]',
+                item.severity === 'red' ? 'border-l-neg/80' : 'border-l-warn/80',
               )}
             >
-              <div className="flex min-w-0 flex-1 items-center gap-2">
-                {item.category === 'dossier' ? (
-                  <FileCheck2 className="h-3.5 w-3.5 shrink-0 text-info" aria-hidden="true" />
-                ) : item.category === 'move' ? (
-                  item.severity === 'red' ? (
-                    <TrendingDown className="h-3.5 w-3.5 shrink-0 text-neg" aria-hidden="true" />
-                  ) : (
-                    <TrendingUp className="h-3.5 w-3.5 shrink-0 text-pos" aria-hidden="true" />
-                  )
-                ) : item.category === 'strategy' || item.category === 'event' ? (
-                  <Radio className="h-3.5 w-3.5 shrink-0 text-warn" aria-hidden="true" />
-                ) : (
-                  <AlertTriangle className="h-3.5 w-3.5 shrink-0 text-neg" aria-hidden="true" />
-                )}
-
-                <StatusBadge tone={item.severity === 'red' ? 'neg' : 'warn'} className="shrink-0">
-                  {item.badge}
-                </StatusBadge>
-
+              <div className="flex min-w-0 flex-1 items-baseline gap-2">
+                {item.symbol ? (
+                  <button
+                    type="button"
+                    onClick={() => openQuickFact(item.symbol!)}
+                    aria-label={`打开 ${item.symbol} 标的速览`}
+                    className="shrink-0 font-mono font-semibold text-primary hover:text-info"
+                  >
+                    {item.symbol}
+                  </button>
+                ) : null}
                 <div className="min-w-0 flex-1 truncate">
-                  {item.symbol ? (
-                    <button
-                      type="button"
-                      onClick={() => openQuickFact(item.symbol!)}
-                      aria-label={`打开 ${item.symbol} 标的速览`}
-                      className="mr-1.5 font-mono font-semibold text-info hover:underline"
-                    >
-                      {item.symbol}
-                    </button>
-                  ) : null}
-                  <span className="font-medium text-primary" title={item.title}>
+                  <span
+                    className={cn(
+                      'mr-1.5 font-medium',
+                      item.severity === 'red' ? 'text-neg' : 'text-warn',
+                    )}
+                  >
+                    {item.badge}
+                  </span>
+                  <span className="text-secondary" title={item.title}>
                     {item.symbol ? item.title.replace(`${item.symbol} · `, '').replace(`${item.symbol} `, '') : item.title}
                   </span>
                   {item.detail && <span className="ml-1.5 text-muted">· {item.detail}</span>}
@@ -262,7 +251,7 @@ export function WatchlistSymbolAlertsPanel({
               {item.to && (
                 <Link
                   to={item.to}
-                  className="shrink-0 text-xs font-medium text-info hover:underline"
+                  className="shrink-0 whitespace-nowrap text-xs font-medium text-info hover:underline"
                 >
                   处理 →
                 </Link>

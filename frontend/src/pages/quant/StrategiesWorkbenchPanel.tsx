@@ -682,16 +682,16 @@ export function StrategiesWorkbenchPanel({
                 <div
                   role="group"
                   aria-label="策略详情子视图"
-                  className="inline-flex flex-wrap items-center gap-1 rounded-lg border border-border bg-surface/90 p-1"
+                  className="inline-flex flex-wrap items-center gap-0.5 rounded-full border border-white/[0.08] bg-white/[0.025] p-0.5"
                 >
                   <button
                     type="button"
                     aria-pressed={activeTab === 'tearsheet'}
                     onClick={() => switchDetailTab('tearsheet')}
                     className={cn(
-                      'inline-flex items-center gap-1.5 rounded-md px-3 py-1.5 text-table transition-colors',
+                      'inline-flex items-center gap-1.5 rounded-full px-3.5 py-1 text-table transition-all',
                       activeTab === 'tearsheet'
-                        ? 'bg-hover font-semibold text-primary ring-1 ring-border-strong'
+                        ? 'bg-white/[0.10] font-medium text-primary shadow-[inset_0_1px_0_rgba(255,255,255,0.16)]'
                         : 'text-secondary hover:text-primary',
                     )}
                   >
@@ -704,9 +704,9 @@ export function StrategiesWorkbenchPanel({
                     aria-label={mcRunCount > 0 ? `蒙特卡洛模拟 (${mcRunCount})` : '蒙特卡洛模拟'}
                     onClick={() => switchDetailTab('mc_signal')}
                     className={cn(
-                      'inline-flex items-center gap-1.5 rounded-md px-3 py-1.5 text-table transition-colors',
+                      'inline-flex items-center gap-1.5 rounded-full px-3.5 py-1 text-table transition-all',
                       activeTab === 'mc_signal'
-                        ? 'bg-sky-500/18 font-semibold text-info ring-1 ring-sky-400/50'
+                        ? 'bg-white/[0.10] font-medium text-info shadow-[inset_0_1px_0_rgba(255,255,255,0.16)]'
                         : 'text-secondary hover:text-primary',
                     )}
                   >
@@ -715,8 +715,8 @@ export function StrategiesWorkbenchPanel({
                     <span
                       aria-hidden="true"
                       className={cn(
-                        'rounded px-1.5 py-0 font-mono text-xs tabular-nums',
-                        mcRunCount > 0 ? 'bg-sky-500/20 text-info' : 'bg-elevated text-muted',
+                        'rounded-full px-1.5 py-0 font-mono text-xs tabular-nums',
+                        mcRunCount > 0 ? 'bg-info/[0.12] text-info' : 'bg-white/[0.05] text-muted',
                       )}
                     >
                       {mcRunCount}
@@ -727,9 +727,9 @@ export function StrategiesWorkbenchPanel({
                     aria-pressed={activeTab === 'friction_regime'}
                     onClick={() => switchDetailTab('friction_regime')}
                     className={cn(
-                      'inline-flex items-center gap-1.5 rounded-md px-3 py-1.5 text-table transition-colors',
+                      'inline-flex items-center gap-1.5 rounded-full px-3.5 py-1 text-table transition-all',
                       activeTab === 'friction_regime'
-                        ? 'bg-hover font-semibold text-primary ring-1 ring-border-strong'
+                        ? 'bg-white/[0.10] font-medium text-primary shadow-[inset_0_1px_0_rgba(255,255,255,0.16)]'
                         : 'text-secondary hover:text-primary',
                     )}
                   >
@@ -767,6 +767,7 @@ export function StrategiesWorkbenchPanel({
                     }}
                   >
                     <StrategyTearsheetChart
+                      embedded
                       tearsheet={tearsheet}
                       isPending={tearsheetQuery.isPending}
                       isError={tearsheetQuery.isError}

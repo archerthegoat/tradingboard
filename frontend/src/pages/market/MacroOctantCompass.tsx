@@ -550,10 +550,10 @@ export function MacroOctantCompass({
             })}
           </g>
 
-          {/* Crisp 0.5px calibration rings (45 / 75 / 100) */}
-          <circle cx={CX} cy={CY} r={OUTER_R} fill="none" stroke="rgba(251, 113, 133, 0.32)" strokeWidth="0.75" />
-          <circle cx={CX} cy={CY} r={scoreToRadius(75)} fill="none" stroke="rgba(251, 191, 36, 0.34)" strokeWidth="0.6" strokeDasharray="3 3" />
-          <circle cx={CX} cy={CY} r={scoreToRadius(45)} fill="none" stroke="rgba(52, 211, 153, 0.34)" strokeWidth="0.6" strokeDasharray="2 3" />
+          {/* Crisp 0.5px mineral calibration rings (45 / 75 / 100) */}
+          <circle cx={CX} cy={CY} r={OUTER_R} fill="none" stroke="rgba(242, 130, 149, 0.24)" strokeWidth="0.75" />
+          <circle cx={CX} cy={CY} r={scoreToRadius(75)} fill="none" stroke="rgba(240, 198, 123, 0.26)" strokeWidth="0.6" strokeDasharray="3 3" />
+          <circle cx={CX} cy={CY} r={scoreToRadius(45)} fill="none" stroke="rgba(106, 229, 188, 0.26)" strokeWidth="0.6" strokeDasharray="2 3" />
 
           {/* Independent per-axis sector wedges shaded by EACH axis's own band */}
           {resolvedAxes.map((ax) => {
@@ -567,9 +567,9 @@ export function MacroOctantCompass({
                 data-axis-wedge={ax.key}
                 data-wedge-band={ax.band}
                 d={describeSectorPath(CX, CY, r, ax.angleDeg - 22.5, ax.angleDeg + 22.5)}
-                fill={bandFillRgba(ax.band, isHighlighted ? 0.26 : 0.15)}
+                fill={bandFillRgba(ax.band, isHighlighted ? 0.20 : 0.09)}
                 stroke={bandStrokeColor(ax.band)}
-                strokeOpacity={isHighlighted ? 0.65 : 0.28}
+                strokeOpacity={isHighlighted ? 0.55 : 0.22}
                 strokeWidth={isHighlighted ? 1 : 0.5}
               />
             )
@@ -586,23 +586,32 @@ export function MacroOctantCompass({
                 OCTANT_QUADRANT_META[hoveredQuadrant].startDeg,
                 OCTANT_QUADRANT_META[hoveredQuadrant].endDeg,
               )}
-              fill="rgba(56, 189, 248, 0.06)"
-              stroke="rgba(56, 189, 248, 0.32)"
+              fill="rgba(147, 197, 253, 0.05)"
+              stroke="rgba(147, 197, 253, 0.26)"
               strokeWidth="0.8"
             />
           )}
 
           {/* Orthogonal quadrant dividers */}
-          <g stroke="rgba(255, 255, 255, 0.10)" strokeWidth="0.75" aria-hidden="true">
+          <g stroke="rgba(255, 255, 255, 0.08)" strokeWidth="0.75" aria-hidden="true">
             <line x1={CX} y1={CY - BEZEL_R} x2={CX} y2={CY + BEZEL_R} />
             <line x1={CX - BEZEL_R} y1={CY} x2={CX + BEZEL_R} y2={CY} />
           </g>
 
-          {/* Ring threshold labels (strict >=12px floor) */}
-          <g aria-hidden="true" fontSize={12} fill="#8492AA" fontFamily="var(--font-mono)">
-            <text x={CX + 4} y={CY - scoreToRadius(45) + 12}>45</text>
-            <text x={CX + 4} y={CY - scoreToRadius(75) + 12}>75</text>
-            <text x={CX + 4} y={CY - OUTER_R + 12}>100</text>
+          {/* Ring threshold labels offset ~15° clockwise off the SPX/200MA axis (strict >=12px floor) */}
+          <g aria-hidden="true" fontSize={12} fill="#8CA0B8" fontFamily="var(--font-mono)" textAnchor="middle" dominantBaseline="central">
+            {[
+              { label: '45', r: scoreToRadius(45) + 2 },
+              { label: '75', r: scoreToRadius(75) + 2 },
+              { label: '100', r: OUTER_R - 8 },
+            ].map((tick) => {
+              const pos = polarToCartesian(CX, CY, tick.r, -75)
+              return (
+                <text key={tick.label} x={pos.x.toFixed(1)} y={pos.y.toFixed(1)}>
+                  {tick.label}
+                </text>
+              )
+            })}
           </g>
 
           {/* 8 spokes */}
@@ -623,8 +632,8 @@ export function MacroOctantCompass({
                   isMissing
                     ? '#475569'
                     : isHighlighted
-                      ? 'rgba(56, 189, 248, 0.55)'
-                      : 'rgba(255, 255, 255, 0.10)'
+                      ? 'rgba(147, 197, 253, 0.48)'
+                      : 'rgba(255, 255, 255, 0.08)'
                 }
                 strokeWidth={isHighlighted ? 1.25 : 0.75}
                 strokeDasharray={isMissing ? '3 4' : undefined}
@@ -699,21 +708,21 @@ export function MacroOctantCompass({
             <path
               d={describeArcPath(CX, CY, HUB_ARC_R, -225, -225 + 270 * 0.45)}
               fill="none"
-              stroke="rgba(52, 211, 153, 0.25)"
+              stroke="rgba(106, 229, 188, 0.22)"
               strokeWidth="2.5"
               strokeLinecap="round"
             />
             <path
               d={describeArcPath(CX, CY, HUB_ARC_R, -225 + 270 * 0.45 + 3, -225 + 270 * 0.75)}
               fill="none"
-              stroke="rgba(251, 191, 36, 0.25)"
+              stroke="rgba(240, 198, 123, 0.22)"
               strokeWidth="2.5"
               strokeLinecap="round"
             />
             <path
               d={describeArcPath(CX, CY, HUB_ARC_R, -225 + 270 * 0.75 + 3, 45)}
               fill="none"
-              stroke="rgba(251, 113, 133, 0.25)"
+              stroke="rgba(242, 130, 149, 0.22)"
               strokeWidth="2.5"
               strokeLinecap="round"
             />
@@ -728,7 +737,7 @@ export function MacroOctantCompass({
                   -225 + (Math.max(1, Math.min(100, activeCompositeScore)) / 100) * 270,
                 )}
                 fill="none"
-                stroke={isScrubbed ? '#9A6BFF' : activeColor}
+                stroke={isScrubbed ? '#B794F6' : activeColor}
                 strokeWidth="2.8"
                 strokeLinecap="round"
               />
@@ -847,7 +856,7 @@ export function MacroOctantCompass({
                     cx={polarToCartesian(CX, CY, OUTER_R * 0.56, ax.angleDeg).x}
                     cy={polarToCartesian(CX, CY, OUTER_R * 0.56, ax.angleDeg).y}
                     r={4.5}
-                    fill="#0A0D16"
+                    fill="#0B1019"
                     stroke="#64748B"
                     strokeWidth="1.4"
                     strokeDasharray="2 2"
@@ -888,7 +897,7 @@ export function MacroOctantCompass({
             <span
               aria-hidden="true"
               className="h-2.5 w-2.5 rounded-full"
-              style={{ backgroundColor: isScrubbed ? '#9A6BFF' : activeColor }}
+              style={{ backgroundColor: isScrubbed ? '#B794F6' : activeColor }}
             />
             <span>{isScrubbed ? `回放 (${scrubbedPoint.date})` : '今日多边形'}</span>
           </span>

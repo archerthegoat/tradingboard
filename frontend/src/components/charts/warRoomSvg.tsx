@@ -1,11 +1,11 @@
 const GLOW_KEYS = ['cyan', 'emerald', 'rose', 'amber', 'white'] as const
 
 const AREA_GRADIENTS = [
-  { key: 'cyan', color: '#38BDF8', topOpacity: 0.26, bottomOpacity: 0.01 },
-  { key: 'emerald', color: '#34D399', topOpacity: 0.24, bottomOpacity: 0.01 },
-  { key: 'rose', color: '#FB7185', topOpacity: 0.26, bottomOpacity: 0.02 },
-  { key: 'amber', color: '#FBBF24', topOpacity: 0.22, bottomOpacity: 0.01 },
-  { key: 'teal', color: '#2DD4BF', topOpacity: 0.28, bottomOpacity: 0.02 },
+  { key: 'cyan', color: '#93C5FD', topOpacity: 0.22, bottomOpacity: 0.01 },
+  { key: 'emerald', color: '#6AE5BC', topOpacity: 0.20, bottomOpacity: 0.01 },
+  { key: 'rose', color: '#F28295', topOpacity: 0.22, bottomOpacity: 0.02 },
+  { key: 'amber', color: '#F0C67B', topOpacity: 0.18, bottomOpacity: 0.01 },
+  { key: 'teal', color: '#5EEAD4', topOpacity: 0.22, bottomOpacity: 0.02 },
 ] as const
 
 export type WarRoomGlowKey = (typeof GLOW_KEYS)[number]
@@ -32,7 +32,7 @@ export function WarRoomSvgDefs({ prefix }: { prefix: string }) {
           width="140%"
           height="140%"
         >
-          <feGaussianBlur stdDeviation="2.5" result="b" />
+          <feGaussianBlur stdDeviation="1.4" result="b" />
           <feMerge>
             <feMergeNode in="b" />
             <feMergeNode in="SourceGraphic" />
@@ -46,9 +46,9 @@ export function WarRoomSvgDefs({ prefix }: { prefix: string }) {
         </linearGradient>
       ))}
       <linearGradient id={`${prefix}-arc-exposure`} x1="0%" y1="0%" x2="100%" y2="0%">
-        <stop offset="0%" stopColor="#38BDF8" />
-        <stop offset="52%" stopColor="#2DD4BF" />
-        <stop offset="100%" stopColor="#34D399" />
+        <stop offset="0%" stopColor="#93C5FD" />
+        <stop offset="52%" stopColor="#5EEAD4" />
+        <stop offset="100%" stopColor="#6AE5BC" />
       </linearGradient>
       <pattern
         id={`${prefix}-hatch-incomplete`}
@@ -57,7 +57,7 @@ export function WarRoomSvgDefs({ prefix }: { prefix: string }) {
         patternTransform="rotate(45 0 0)"
         patternUnits="userSpaceOnUse"
       >
-        <line x1="0" y1="0" x2="0" y2="8" stroke="rgba(251, 113, 133, 0.24)" strokeWidth="2" />
+        <line x1="0" y1="0" x2="0" y2="8" stroke="rgba(242, 130, 149, 0.22)" strokeWidth="2" />
       </pattern>
     </defs>
   )

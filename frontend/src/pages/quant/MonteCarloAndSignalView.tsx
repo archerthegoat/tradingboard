@@ -447,15 +447,15 @@ function DistributionHistogramCard({
                   const fill =
                     kind === 'cagr'
                       ? b.mid < 0
-                        ? 'rgba(251, 113, 133, 0.72)'
-                        : 'rgba(56, 189, 248, 0.72)'
+                        ? 'rgba(242, 130, 149, 0.65)'
+                        : 'rgba(147, 197, 253, 0.65)'
                       : kind === 'mdd'
                         ? redlineVal != null && b.mid >= redlineVal
-                          ? 'rgba(244, 63, 94, 0.84)'
-                          : 'rgba(251, 146, 60, 0.72)'
+                          ? 'rgba(242, 130, 149, 0.78)'
+                          : 'rgba(229, 184, 139, 0.65)'
                         : b.mid >= 252
-                          ? 'rgba(251, 191, 36, 0.72)'
-                          : 'rgba(45, 212, 191, 0.72)'
+                          ? 'rgba(240, 198, 123, 0.65)'
+                          : 'rgba(94, 234, 212, 0.62)'
                   return (
                     <rect
                       key={`${b.lo}-${i}`}
@@ -505,7 +505,7 @@ function DistributionHistogramCard({
                       x2={toX(redlineVal)}
                       y1={padT - 2}
                       y2={padT + plotH}
-                      stroke="#F43F5E"
+                      stroke="#F28295"
                       strokeWidth="2"
                       strokeDasharray="4 3"
                       filter={`url(#${uid}-glow-rose)`}
@@ -1449,8 +1449,8 @@ export function StrategySignalCard({ strategyId, strategyKey, version }: { strat
             </div>
           )}
 
-          <div className="grid gap-4 rounded-lg border border-border bg-canvas/70 p-4 md:grid-cols-[196px_minmax(0,1fr)]">
-            <div className="flex items-center justify-center rounded-lg border border-border bg-surface p-2">
+          <div className="grid gap-5 border-y border-white/[0.07] py-4 md:grid-cols-[196px_minmax(0,1fr)] md:divide-x md:divide-white/[0.07]">
+            <div className="flex items-center justify-center p-1">
               <ExposureArcGauge
                 exposure={sig.sleeve_exposure}
                 prevExposure={sig.prev_sleeve_exposure}
@@ -1460,7 +1460,7 @@ export function StrategySignalCard({ strategyId, strategyKey, version }: { strat
               />
             </div>
 
-            <div className="flex flex-col justify-between gap-3">
+            <div className="flex flex-col justify-between gap-3 md:pl-5">
               <div className="flex flex-wrap items-center justify-between gap-2">
                 <div className="flex flex-wrap items-center gap-1.5">
                   <StatusBadge tone={sig.actionable ? 'pos' : 'neutral'}>{sig.actionable ? '可参考' : '仅研究'}</StatusBadge>
@@ -1543,14 +1543,14 @@ export function StrategySignalCard({ strategyId, strategyKey, version }: { strat
           {sig.legs.length > 0 && (
             <div className="overflow-x-auto rounded-lg border border-border">
               <table className="w-full text-table tabular-nums">
-                <thead className="border-b border-border bg-elevated text-xs text-secondary">
+                <thead className="border-b border-white/[0.08] bg-[#111927]/95 text-xs text-muted">
                   <tr>
-                    <th className="px-3 py-2 text-left font-medium">标的</th>
-                    <th className="px-2 py-2 text-right font-medium">目标权重</th>
-                    <th className="px-2 py-2 text-right font-medium">前日权重</th>
-                    <th className="px-2 py-2 text-left font-medium">状态</th>
-                    <th className="px-2 py-2 text-left font-medium">触发说明</th>
-                    <th className="px-3 py-2 text-left font-medium">参考跟踪止损</th>
+                    <th className="px-3 py-2 text-left font-medium whitespace-nowrap">标的</th>
+                    <th className="px-2 py-2 text-right font-medium whitespace-nowrap">目标权重</th>
+                    <th className="px-2 py-2 text-right font-medium whitespace-nowrap">前日权重</th>
+                    <th className="px-2 py-2 text-left font-medium whitespace-nowrap">状态</th>
+                    <th className="px-2 py-2 text-left font-medium whitespace-nowrap">触发说明</th>
+                    <th className="px-3 py-2 text-left font-medium whitespace-nowrap">参考跟踪止损</th>
                   </tr>
                 </thead>
                 <tbody>

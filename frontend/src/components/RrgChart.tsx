@@ -851,7 +851,7 @@ export const RrgChart = memo(function RrgChart({
                             {flowMeta.flow_regime && flowMeta.flow_regime !== 'unavailable'
                               ? `资金共振：${FLOW_REGIME_META[flowMeta.flow_regime].badge}`
                               : ''}
-                            {flowMeta.is_local_hype ? ' · 🔥局部情绪' : ''}
+                            {flowMeta.is_local_hype ? ' · 情绪偏热' : ''}
                           </div>
                         )}
                       </div>

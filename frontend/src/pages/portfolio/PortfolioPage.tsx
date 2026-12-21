@@ -136,32 +136,18 @@ export function PortfolioPage() {
 
   return (
     <main className="tb-warroom-bg min-h-0 flex-1 overflow-y-auto bg-canvas text-primary">
-      <div className="mx-auto flex max-w-[1440px] flex-col gap-4 p-4">
-        {/* Top Deterministic Watchlist & Alert Metrics Strip (6 Metrics) */}
+      <div className="mx-auto flex max-w-[1440px] flex-col gap-5 px-6 py-5">
+        {/* Top Deterministic Watchlist & Alert Metrics Strip (6 Hairline KPI Grid) */}
         <section
           aria-label="自选与提醒状态总览"
           data-testid="watchlist-status-strip"
           className="tb-plate flex flex-col overflow-hidden"
         >
-          <div className="flex flex-wrap items-center justify-between gap-4 px-5 py-3.5 tabular-nums">
-            <div className="flex flex-wrap items-center gap-x-4 gap-y-2 text-xs">
-              <h1 className="inline-flex items-center gap-2 text-heading font-semibold tracking-tight text-primary">
-                <BellRing className="h-4 w-4 text-info" aria-hidden="true" />
-                <span>自选与提醒</span>
-              </h1>
-
-              <span aria-hidden="true" className="hidden h-4 w-px bg-white/12 sm:inline-block" />
-
-              {metrics.map((m, idx) => (
-                <span key={m.label} className="inline-flex items-center gap-2">
-                  {idx > 0 && <span className="text-muted">·</span>}
-                  <span className="font-mono text-secondary">
-                    {m.label}{' '}
-                    <strong className={cn('text-table font-semibold', m.tone)}>{m.value}</strong>
-                  </span>
-                </span>
-              ))}
-            </div>
+          <div className="flex flex-wrap items-center justify-between gap-3 border-b border-white/[0.07] px-6 py-3.5 tabular-nums">
+            <h1 className="inline-flex items-center gap-2 text-heading font-semibold tracking-tight text-primary">
+              <BellRing className="h-4 w-4 text-info" aria-hidden="true" />
+              <span>自选与提醒</span>
+            </h1>
 
             <div className="flex flex-wrap items-center gap-2.5 text-xs tabular-nums">
               <StatusBadge tone="neutral">纯确定性 · 零 Sidecar 依赖</StatusBadge>
@@ -172,10 +158,21 @@ export function PortfolioPage() {
               )}
             </div>
           </div>
+
+          <div className="grid grid-cols-2 divide-x divide-y divide-white/[0.06] sm:grid-cols-3 lg:grid-cols-6 lg:divide-y-0 tabular-nums">
+            {metrics.map((m) => (
+              <div key={m.label} className="flex min-w-0 flex-col gap-1 px-5 py-3.5">
+                <span className="text-xs font-medium uppercase tracking-[0.08em] text-muted">{m.label}</span>{' '}
+                <strong className={`text-kpi ${cn('font-mono font-semibold leading-tight tabular-nums', m.tone)}`}>
+                  {m.value}
+                </strong>
+              </div>
+            ))}
+          </div>
         </section>
 
         {radarQuery.isError && (
-          <div role="alert" className="rounded-xl border border-rose-500/30 bg-rose-500/12 px-4 py-3 text-table text-neg">
+          <div role="alert" className="tb-plate border-l-2 border-l-neg px-4 py-3 text-table text-neg">
             核心观察池数据读取失败：{radarQuery.error instanceof Error ? radarQuery.error.message : '未知错误'}
           </div>
         )}
@@ -185,49 +182,45 @@ export function PortfolioPage() {
           <section
             aria-label="自选与提醒同步引导"
             data-testid="portfolio-sync-setup-card"
-            className="tb-plate flex flex-col gap-4 p-6"
+            className="tb-plate flex flex-col gap-5 p-6"
           >
-            <div className="flex flex-wrap items-start justify-between gap-4">
-              <div className="space-y-1.5">
+            <div className="flex flex-wrap items-center justify-between gap-4">
+              <div className="min-w-0 flex-1 space-y-1.5">
                 <h2 className="inline-flex items-center gap-2 text-heading font-semibold text-primary">
-                  <FolderSync className="h-4 w-4 text-info" aria-hidden="true" />
+                  <FolderSync className="h-4 w-4 shrink-0 text-info" aria-hidden="true" />
                   <span>尚未同步核心观察与待买计划</span>
                 </h2>
-                <p className="text-body text-secondary">
-                  通过同步 `portfolio` 与 `plan` 分组，工作台将自动聚合个股与 ETF 实时涨跌、200DMA 偏离、5Y 估值分位与触发提醒。
+                <p className="max-w-2xl text-body leading-relaxed text-secondary">
+                  完成「核心观察」与「待买计划」分组同步后，工作台将自动聚合个股与 ETF 涨跌、200 日均线偏离、5 年估值分位与监控提醒。
                 </p>
               </div>
               <button
                 type="button"
                 onClick={() =>
                   openCopilot({
-                    prompt: '/watch 请指导我完成 TradingView portfolio/plan 自选分组同步，并配置关键估值与趋势提醒。',
+                    prompt: '/watch 请指导我完成核心观察（portfolio）与待买计划（plan）自选分组同步，并配置关键估值与趋势提醒。',
                   })
                 }
-                className="inline-flex h-8 items-center gap-1.5 rounded-full border border-white/16 bg-white/[0.07] px-3.5 text-xs font-medium text-primary transition-colors hover:border-white/28 hover:bg-white/[0.12]"
+                className="inline-flex h-8 shrink-0 items-center gap-1.5 whitespace-nowrap rounded-full border border-white/[0.12] bg-white/[0.05] px-4 text-xs font-medium text-primary transition-colors hover:border-white/[0.22] hover:bg-white/[0.10]"
               >
                 <SlidersHorizontal className="h-3.5 w-3.5 text-info" aria-hidden="true" />
                 <span>通过 Copilot 引导同步</span>
               </button>
             </div>
 
-            <div className="tb-plate-hairline flex flex-col gap-1.5 p-4 text-xs">
-              <div className="font-semibold text-primary">同步 `portfolio` / `plan` 自选分组</div>
+            <div className="tb-plate-hairline flex flex-col gap-1.5 px-5 py-4 text-xs">
+              <div className="text-table font-medium text-primary">同步自选分组以启用完整提醒</div>
               <p className="leading-relaxed text-secondary">
-                通过 <code className="font-mono text-info">PUT /api/watchlist/sync</code> 或 Copilot{' '}
-                <code className="font-mono text-primary">/watch</code> 提案同步{' '}
-                <code className="font-mono text-primary">portfolio</code>（核心观察）与{' '}
-                <code className="font-mono text-primary">plan</code>（待买计划）列表，支持个股与 ETF 实时行情快照。
+                在右侧 Copilot 中输入 <span className="font-mono font-medium text-info">/watch</span> 发起同步提案，一键确认后即可导入核心观察与待买计划列表（支持美股个股与 ETF 实时行情快照）。
               </p>
             </div>
 
             {legacyWatchCount > 0 && (
               <div
                 data-testid="legacy-watch-count-notice"
-                className="rounded-xl border border-white/10 bg-white/[0.03] px-4 py-2.5 text-xs text-secondary"
+                className="border-t border-white/[0.06] pt-3.5 text-xs text-secondary"
               >
-                检测到库中存在 <strong className="font-mono text-primary">{legacyWatchCount}</strong> 只历史观察池（
-                <code className="font-mono">watch</code>）标的；为避免旧观察列表干扰核心提醒，系统默认不将其混入核心观察或待买计划。
+                检测到库中存在 <strong className="font-mono text-primary">{legacyWatchCount}</strong> 只历史观察池标的；为避免旧列表干扰核心提醒，系统默认不将其混入核心观察或待买计划。
               </div>
             )}
           </section>
@@ -252,7 +245,7 @@ export function PortfolioPage() {
             <PortfolioInstrumentTable
               rows={holdingsRows}
               mode="holdings"
-              emptyMessage="当前暂无已同步的核心观察（portfolio 分组）标的"
+              emptyMessage="当前暂无已同步的核心观察标的"
             />
           </section>
         )}
@@ -263,7 +256,7 @@ export function PortfolioPage() {
             <PortfolioInstrumentTable
               rows={planRows}
               mode="plan"
-              emptyMessage="当前暂无待买计划（plan 分组）标的"
+              emptyMessage="当前暂无待买计划标的"
             />
           </section>
         )}
@@ -283,7 +276,7 @@ export function PortfolioPage() {
             ) : (
               <div
                 data-testid="portfolio-dossiers-empty"
-                className="tb-plate flex flex-wrap items-center justify-between gap-3 px-5 py-6 text-xs text-secondary"
+                className="tb-plate flex flex-wrap items-center justify-between gap-4 px-6 py-7 text-xs text-secondary"
               >
                 <div className="flex items-center gap-2.5">
                   <CheckCircle2 className="h-4 w-4 text-pos" aria-hidden="true" />

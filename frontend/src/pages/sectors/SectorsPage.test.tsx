@@ -885,7 +885,7 @@ test('v11 drawer UX: Top-20 + expand-all + search, full-row click QuickFact, hid
 
   // No-op controls hidden when inapplicable: pullback inactive & specCount === 0
   expect(within(drawer).queryByRole('group', { name: '成分视图' })).toBeNull()
-  expect(within(drawer).queryByRole('button', { name: /隐藏 🔥 情绪股/ })).toBeNull()
+  expect(within(drawer).queryByRole('button', { name: /隐藏 情绪股/ })).toBeNull()
   // Redundant hover-only 速览 → button removed
   expect(within(drawer).queryByRole('button', { name: '速览 →' })).toBeNull()
 
@@ -1169,7 +1169,7 @@ test('TB-S4: cluster pills filter ranking & RRG, deep-link resets mismatched clu
   expect(summary).toHaveTextContent('机构龙头 1 只')
   expect(summary).toHaveTextContent('情绪股 1 只')
   expect(summary).toHaveTextContent('反弹期 -5.20%/+2.80%')
-  expect(summary).toHaveTextContent('🔥局部情绪')
+  expect(summary).toHaveTextContent('情绪偏热')
 
   const holdingOrder = () =>
     Array.from(drawer.querySelectorAll('tbody tr')).map((r) => r.getAttribute('data-holding-symbol'))
@@ -1181,7 +1181,7 @@ test('TB-S4: cluster pills filter ranking & RRG, deep-link resets mismatched clu
   expect(within(drawer).getByText('2.15×')).toBeInTheDocument()
   expect(within(drawer).getByText('收复 11-05')).toBeInTheDocument()
 
-  const hideBtn = within(drawer).getByRole('button', { name: /隐藏 🔥 情绪股/ })
+  const hideBtn = within(drawer).getByRole('button', { name: /隐藏 情绪股/ })
   await userEvent.click(hideBtn)
   expect(holdingOrder()).not.toContain('SPECX')
   await userEvent.click(hideBtn)

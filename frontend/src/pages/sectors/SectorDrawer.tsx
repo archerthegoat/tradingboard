@@ -155,7 +155,7 @@ function buildAlignedDrawerPanes(d: SectorDetail, symbol: string, period: Period
     {
       id: 'sector-candles',
       title: `${d.symbol} ${effectivePeriod === 'week' ? '周线' : '日线'}走势`,
-      height: 224,
+      height: 204,
       testId: 'sector-chart',
       emptyMessage: '暂无 K 线历史序列',
       series: [
@@ -167,7 +167,8 @@ function buildAlignedDrawerPanes(d: SectorDetail, symbol: string, period: Period
     {
       id: 'sector-ratio',
       title: `相对 SPY 比值 (${symbol} ÷ SPY)`,
-      height: 108,
+      height: 88,
+      scaleMargins: { top: 0.12, bottom: 0.08 },
       testId: 'line-chart',
       emptyMessage: '暂无相对强弱比值序列',
       series: [
@@ -177,8 +178,8 @@ function buildAlignedDrawerPanes(d: SectorDetail, symbol: string, period: Period
           kind: 'area',
           glow: true,
           color: CHART_COLORS.info,
-          topColor: 'rgba(56, 189, 248, 0.20)',
-          bottomColor: 'rgba(56, 189, 248, 0.01)',
+          topColor: 'rgba(147, 197, 253, 0.18)',
+          bottomColor: 'rgba(147, 197, 253, 0.01)',
           lineWidth: 2,
           data: alignedRatio,
           formatValue: (v) => v.toFixed(3),
@@ -191,8 +192,8 @@ function buildAlignedDrawerPanes(d: SectorDetail, symbol: string, period: Period
 function DrawerSkeleton() {
   return (
     <div data-testid="sector-drawer-skeleton" aria-busy="true" className="flex animate-pulse flex-col gap-4">
-      <div className="h-[224px] rounded-md border border-border bg-white/[0.03]" />
-      <div className="h-[108px] rounded-md border border-border bg-white/[0.03]" />
+      <div className="h-[204px] rounded-md border border-white/[0.07] bg-white/[0.02]" />
+      <div className="h-[88px] rounded-md border border-white/[0.07] bg-white/[0.02]" />
       <div className="h-9 rounded-md border border-border bg-white/[0.03]" />
       <div className="flex flex-col gap-2">
         {Array.from({ length: 6 }, (_, i) => (
@@ -304,7 +305,7 @@ export function SectorDrawer({
         onFocusCapture={handleFocusCapture}
         onBlurCapture={handleBlurCapture}
         className={cn(
-          'fixed top-[52px] bottom-0 z-30 flex flex-col border-l border-white/12 bg-[#0B1019]/94 text-primary shadow-2xl backdrop-blur-xl transition-[right] duration-200',
+          'tb-quartz-rail fixed top-[52px] bottom-0 z-30 flex flex-col text-primary transition-[right] duration-200',
           rightRailOpen
             ? 'right-0 w-full max-w-[calc(100vw-16px)] sm:w-[640px] lg:right-[440px] lg:max-w-[calc(100vw-456px)] xl:right-[500px] xl:w-[680px] xl:max-w-[calc(100vw-516px)]'
             : 'right-0 w-full max-w-[calc(100vw-16px)] sm:w-[640px] xl:w-[700px]',
@@ -322,7 +323,7 @@ export function SectorDrawer({
           )}
         </div>
 
-        <header className="flex shrink-0 flex-col gap-1.5 border-b border-white/10 bg-[#0B1019]/90 px-4 py-3">
+        <header className="flex shrink-0 flex-col gap-1 border-b border-white/[0.07] bg-white/[0.015] px-4 py-2.5">
           <div className="flex items-center justify-between gap-2">
             <div className="flex min-w-0 flex-wrap items-center gap-2">
               <h2 className="truncate text-heading font-semibold text-primary">
@@ -405,7 +406,7 @@ export function SectorDrawer({
           </div>
         </header>
 
-        <div tabIndex={-1} className="relative min-h-0 flex-1 overflow-y-auto p-4 outline-none">
+        <div tabIndex={-1} className="relative min-h-0 flex-1 overflow-y-auto px-4 py-3 outline-none">
           {!query.data && query.isPending ? (
             <DrawerSkeleton />
           ) : query.isError && !freshData ? (
@@ -426,7 +427,7 @@ export function SectorDrawer({
               </div>
             </div>
           ) : freshData ? (
-            <div className="flex flex-col gap-4">
+            <div className="flex flex-col gap-3">
               <div data-testid="sector-synced-charts" className="relative">
                 {isPeriodSwitching && (
                   <div
@@ -559,7 +560,7 @@ function Holdings({
     <section aria-label="成分股明细" className="flex flex-col gap-2.5">
       <div
         aria-label="成分摘要"
-        className="flex flex-wrap items-center gap-x-2.5 gap-y-1.5 rounded-md border border-border bg-canvas px-3 py-2 text-xs text-secondary tabular-nums"
+        className="flex flex-wrap items-center gap-x-2 gap-y-1 rounded-md border border-white/[0.07] bg-white/[0.02] px-2.5 py-1.5 text-xs text-secondary tabular-nums"
       >
         <span>机构龙头 <strong className="font-mono text-primary">{data.leader_count ?? '—'}</strong> 只</span>
         <span>·</span>
@@ -588,7 +589,7 @@ function Holdings({
         <span className={pullbackActive ? (pw?.phase === 'rebound' ? 'font-medium text-info' : 'font-medium text-warn') : undefined}>
           {pullbackActive ? (pw?.phase === 'rebound' ? `反弹期 ${percent(pw.spx_drawdown_pct)}/${percent(pw.spx_rebound_pct)}` : `下跌期 ${percent(pw?.spx_drawdown_pct)}`) : '无回调窗口'}
         </span>
-        {data.is_local_hype && <StatusBadge tone="warn">🔥局部情绪</StatusBadge>}
+        {data.is_local_hype && <StatusBadge tone="warn">情绪偏热</StatusBadge>}
         {data.holdings_mode === 'curated_proxy' && <StatusBadge tone="neutral">代理成分</StatusBadge>}
       </div>
 
@@ -634,7 +635,7 @@ function Holdings({
             )}
             {specCount > 0 && (
               <ToggleChip active={effectiveHideSpec} onClick={() => setHideSpec((v) => !v)} tone="warn">
-                <span>隐藏 🔥 情绪股</span>
+                <span>隐藏 情绪股</span>
                 <span className="tabular-nums">({specCount})</span>
               </ToggleChip>
             )}
@@ -666,8 +667,8 @@ function Holdings({
           )}
           <div className="overflow-x-auto rounded-md border border-border">
             <table className="w-full border-collapse text-xs tabular-nums">
-              <thead className="bg-surface text-xs text-secondary">
-                <tr className="border-b border-border">
+              <thead className="sticky top-0 z-10 bg-[#111927]/95 backdrop-blur-md text-xs text-muted">
+                <tr className="border-b border-white/[0.08]">
                   <th className="h-8 px-2.5 text-left font-medium whitespace-nowrap">
                     <SortHeader label="代码" align="left" active={sort.key === 'symbol'} direction={sort.dir} onClick={() => toggleSort('symbol')} />
                   </th>
@@ -693,7 +694,7 @@ function Holdings({
                       : h.tier === 'core_mid'
                         ? { l: '中坚', t: 'neutral' as const }
                         : h.tier === 'speculative'
-                          ? { l: '🔥情绪', t: 'warn' as const }
+                          ? { l: '情绪偏热', t: 'warn' as const }
                           : null
                   return (
                     <tr

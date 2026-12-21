@@ -751,8 +751,8 @@ function PostcloseConfirmationBar({
       data-tone={confirmation.tone}
       className={cn(
         'tb-plate flex flex-col gap-3 px-4 py-3 text-xs tabular-nums',
-        isStressed && confirmation.tone === 'neg' && 'border-rose-400/30',
-        isStressed && confirmation.tone === 'warn' && 'border-amber-400/30',
+        isStressed && confirmation.tone === 'neg' && 'border-l-2 border-l-neg/75',
+        isStressed && confirmation.tone === 'warn' && 'border-l-2 border-l-warn/75',
       )}
     >
       <div className="flex flex-wrap items-center justify-between gap-2">
@@ -781,8 +781,8 @@ function PostcloseConfirmationBar({
                 title={col.note_zh}
                 className={cn(
                   'tb-plate-hairline flex flex-col gap-1 px-3 py-2',
-                  passed === true && 'border-emerald-400/25',
-                  passed === false && 'border-rose-400/25',
+                  passed === true && 'border-l-2 border-l-pos/50',
+                  passed === false && 'border-l-2 border-l-neg/55',
                 )}
               >
                 <div className="flex items-center justify-between gap-2">
@@ -914,8 +914,8 @@ function RankingTable(p: {
           className="w-full border-collapse text-table tabular-nums"
           aria-activedescendant={p.cursorKey ? `sector-row-${p.cursorKey}` : undefined}
         >
-          <thead className="sticky top-0 z-10 bg-surface text-xs text-secondary">
-            <tr className="border-b border-border">
+          <thead className="sticky top-0 z-10 bg-[#111927]/95 backdrop-blur-md text-xs text-muted">
+            <tr className="border-b border-white/[0.08]">
               <th className="h-9 px-3 text-left font-medium">板块</th>
               <th className="h-9 px-2 text-right font-medium">
                 <SortHeader label="1W" active={p.sort === 'rel_1w'} onClick={() => p.onSort('rel_1w')} />
@@ -1007,7 +1007,7 @@ function RankingTable(p: {
                           tone="warn"
                           title={`情绪股贡献 ${row.hype_share_1w != null ? `${(row.hype_share_1w * 100).toFixed(0)}%` : '—'}`}
                         >
-                          <span aria-label="局部情绪警报">🔥情绪</span>
+                          <span aria-label="局部情绪警报">情绪偏热</span>
                         </StatusBadge>
                       )}
                       {row.weighting_mode === 'equal_weight_fallback' && (

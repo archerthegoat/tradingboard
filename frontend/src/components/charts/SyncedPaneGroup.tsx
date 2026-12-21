@@ -19,6 +19,8 @@ export type SyncedGroupPane = {
   height: number
   priceScaleMode?: 'normal' | 'log'
   scaleMode?: 'normal' | 'logarithmic'
+  scaleMargins?: { top: number; bottom: number }
+  priceScaleMargins?: Record<string, { top: number; bottom: number }>
   showScaleToggle?: boolean
   series: readonly ChartSeriesConfig[]
   zones?: readonly ShadedZone[]
@@ -272,6 +274,8 @@ export function SyncedPaneGroup({
                 priceScaleMode={pane.scaleMode ? undefined : (pane.priceScaleMode ?? (idx === 0 ? priceScaleMode : 'normal'))}
                 scaleMode={pane.scaleMode}
                 showScaleToggle={pane.showScaleToggle}
+                scaleMargins={pane.scaleMargins}
+                priceScaleMargins={pane.priceScaleMargins}
                 zones={showZones ? pane.zones : undefined}
                 verticalLines={pane.verticalLines}
                 beacons={pane.beacons}

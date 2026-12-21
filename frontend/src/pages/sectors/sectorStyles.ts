@@ -1,10 +1,10 @@
 import type React from 'react'
 
 export const QUADRANT_STYLE: Record<string, string> = {
-  领先: 'border border-emerald-500/25 bg-emerald-500/12 text-emerald-300',
-  转弱: 'border border-amber-500/28 bg-amber-500/14 text-amber-300',
-  落后: 'border border-rose-500/28 bg-rose-500/14 text-rose-300',
-  改善: 'border border-sky-500/28 bg-sky-500/14 text-sky-300',
+  领先: 'border border-pos/[0.16] bg-pos/[0.07] text-pos',
+  转弱: 'border border-warn/[0.16] bg-warn/[0.07] text-warn',
+  落后: 'border border-neg/[0.18] bg-neg/[0.08] text-neg',
+  改善: 'border border-info/[0.16] bg-info/[0.07] text-info',
 }
 
 export const TREND_STYLE: Record<string, string> = {
@@ -13,11 +13,11 @@ export const TREND_STYLE: Record<string, string> = {
   下降: 'text-neg',
 }
 
-/** Obsidian Dark translucent diverging fill; ±10pp reaches full 0.42 tint. */
+/** Frosted Quartz mineral diverging fill; ±10pp reaches a quiet 0.22 tint. */
 export function strength(value: number | null | undefined): React.CSSProperties | undefined {
   if (value == null) return undefined
-  const alpha = Math.min(1, Math.abs(value) / 10) * 0.42
+  const alpha = Math.min(1, Math.abs(value) / 10) * 0.22
   return {
-    background: value >= 0 ? `rgba(16, 185, 129, ${alpha.toFixed(3)})` : `rgba(244, 63, 94, ${alpha.toFixed(3)})`,
+    background: value >= 0 ? `rgba(106, 229, 188, ${alpha.toFixed(3)})` : `rgba(242, 130, 149, ${alpha.toFixed(3)})`,
   }
 }

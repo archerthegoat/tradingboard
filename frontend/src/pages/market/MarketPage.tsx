@@ -242,8 +242,8 @@ export function MarketPage() {
           />
         )}
 
-        <div className="sticky top-0 z-20 -mx-6 flex flex-wrap items-center justify-between gap-2 border-y border-white/10 bg-[#0B1019]/85 px-6 py-2 backdrop-blur-md">
-          <div role="tablist" aria-label="市场工作台视角" className="inline-flex flex-wrap items-center gap-0.5 rounded-full border border-white/12 bg-white/[0.04] p-0.5">
+        <div className="sticky top-0 z-20 -mx-6 flex flex-wrap items-center justify-between gap-2 border-y border-white/[0.07] bg-[#0B1019]/90 px-6 py-2 backdrop-blur-md">
+          <div role="tablist" aria-label="市场工作台视角" className="inline-flex flex-wrap items-center gap-0.5 rounded-full border border-white/[0.08] bg-white/[0.025] p-0.5">
             {TABS.map((tab) => {
               const active = tab.key === activeTab
               return (
@@ -258,7 +258,7 @@ export function MarketPage() {
                   className={cn(
                     'inline-flex h-8 items-center gap-2 rounded-full px-3.5 text-table transition-all',
                     active
-                      ? 'bg-white/[0.14] font-medium text-primary shadow-[inset_0_1px_0_rgba(255,255,255,0.22)]'
+                      ? 'bg-white/[0.10] font-medium text-primary shadow-[inset_0_1px_0_rgba(255,255,255,0.16)]'
                       : 'text-secondary hover:text-primary',
                   )}
                 >
@@ -519,7 +519,7 @@ function RegimeHeadlineStrip({
       aria-label="今日"
       className={cn(
         'tb-plate flex flex-col gap-2 px-5 py-3',
-        isStressed && 'border-rose-400/35',
+        isStressed && 'tb-glow-stress',
       )}
     >
       {/* Row 1: Sleek Editorial Verdict Ribbon (puts 3D Compass prominently above the fold) */}
@@ -660,7 +660,7 @@ function RegimeHeadlineStrip({
       </div>
 
       {/* Row 2: Compact hairline metadata & delta vs prior day */}
-      <div className="flex flex-wrap items-center justify-between gap-x-4 gap-y-1 border-t border-white/10 pt-2 text-xs text-secondary tabular-nums">
+      <div className="flex flex-wrap items-center justify-between gap-x-4 gap-y-1 border-t border-white/[0.07] pt-2 text-xs text-secondary tabular-nums">
         <div className="flex flex-wrap items-center gap-x-2 gap-y-0.5">
           <span>
             {data.summary.channels.map((ch) => `${ch.title} ${PILLAR_STATE_STYLE[ch.state].label}`).join(' · ')} · 广度 {breadthTag(breadth) ?? '—'}
@@ -719,7 +719,7 @@ function CoreReadingsTable({
   return (
     <section aria-label="核心风险与利率锚" className="overflow-x-auto">
       <table className="w-full border-collapse text-table tabular-nums">
-        <thead className="bg-surface text-xs text-secondary">
+        <thead className="sticky top-0 z-10 bg-[#111927]/95 backdrop-blur-md text-xs text-muted">
           <tr className="border-b border-border">
             <th className="h-9 px-3 text-left font-medium">指标</th>
             <th className="h-9 px-3 text-right font-medium">读数</th>

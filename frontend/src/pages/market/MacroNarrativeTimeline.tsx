@@ -32,17 +32,17 @@ const SPAN_DAYS: Record<TimelineSpan, number> = {
 }
 
 const REGIME_STROKE: Record<NarrativeTimelinePointModel['regime'], string> = {
-  normal: '#34D399',
-  alert: '#FBBF24',
-  high: '#FB7185',
-  unknown: '#8492AA',
+  normal: '#6AE5BC',
+  alert: '#F0C67B',
+  high: '#F28295',
+  unknown: '#8CA0B8',
 }
 
 const PIN_COLOR: Record<NarrativeMilestonePinModel['tone'], string> = {
-  pos: '#34D399',
-  warn: '#FBBF24',
-  neg: '#FB7185',
-  neutral: '#38BDF8',
+  pos: '#6AE5BC',
+  warn: '#F0C67B',
+  neg: '#F28295',
+  neutral: '#93C5FD',
 }
 
 const PIN_KIND_SHORT: Record<NarrativeMilestonePinModel['kind'], string> = {
@@ -217,8 +217,8 @@ const TimelineStaticSvgLayer = memo(function TimelineStaticSvgLayer({
     <>
       <defs>
         <linearGradient id={`${uid}-spx-area`} x1="0" y1="0" x2="0" y2="1">
-          <stop offset="0%" stopColor="#38BDF8" stopOpacity="0.14" />
-          <stop offset="100%" stopColor="#38BDF8" stopOpacity="0.01" />
+          <stop offset="0%" stopColor="#93C5FD" stopOpacity="0.12" />
+          <stop offset="100%" stopColor="#93C5FD" stopOpacity="0.01" />
         </linearGradient>
       </defs>
       <text
@@ -255,7 +255,7 @@ const TimelineStaticSvgLayer = memo(function TimelineStaticSvgLayer({
             y={padT}
             width={x2 - x1}
             height={plotH}
-            fill={z.level === 'high' ? 'rgba(251, 113, 133, 0.11)' : 'rgba(251, 191, 36, 0.07)'}
+            fill={z.level === 'high' ? 'rgba(242, 130, 149, 0.08)' : 'rgba(240, 198, 123, 0.05)'}
           />
         )
       })}
@@ -620,7 +620,7 @@ export function MacroNarrativeTimeline({
                         y1={padT}
                         x2={curX}
                         y2={padT + plotH}
-                        stroke={isScrubbed ? '#9A6BFF' : CHART_COLORS.info}
+                        stroke={isScrubbed ? '#B794F6' : CHART_COLORS.info}
                         strokeWidth="1.5"
                         strokeDasharray="4 3"
                       />
@@ -628,14 +628,14 @@ export function MacroNarrativeTimeline({
                         cx={curX}
                         cy={curY}
                         r={8}
-                        fill={isScrubbed ? 'rgba(154, 107, 255, 0.25)' : 'rgba(56, 189, 248, 0.22)'}
+                        fill={isScrubbed ? 'rgba(183, 148, 246, 0.20)' : 'rgba(147, 197, 253, 0.18)'}
                       />
                       <circle
                         cx={curX}
                         cy={curY}
                         r={4.2}
-                        fill={isScrubbed ? '#9A6BFF' : REGIME_STROKE[activePoint?.regime ?? 'normal']}
-                        stroke="#03050F"
+                        fill={isScrubbed ? '#B794F6' : REGIME_STROKE[activePoint?.regime ?? 'normal']}
+                        stroke="#0B1019"
                         strokeWidth="1.5"
                       />
                     </g>
@@ -647,7 +647,7 @@ export function MacroNarrativeTimeline({
                       if (!pt) return null
                       const px = xAtIdx(ptIdx)
                       const py = yAtVal(isNum(pin.spx_close) ? pin.spx_close : pt.spx_close)
-                      const color = PIN_COLOR[pin.tone] ?? '#38BDF8'
+                      const color = PIN_COLOR[pin.tone] ?? '#93C5FD'
                       const isSelected = activePoint?.date === pt.date
                       const stemUp = pIdx % 2 === 0
                       const badgeY = stemUp ? Math.max(padT + 10, py - 18) : Math.min(padT + plotH - 10, py + 18)
@@ -686,7 +686,7 @@ export function MacroNarrativeTimeline({
                             cy={badgeY}
                             r={isSelected ? 5.5 : 4.2}
                             fill={color}
-                            stroke="#03050F"
+                            stroke="#0B1019"
                             strokeWidth="1.5"
                           />
                         </g>
@@ -891,7 +891,7 @@ export function MacroNarrativeTimeline({
                     <span
                       aria-hidden="true"
                       className="h-1.5 w-1.5 rounded-full"
-                      style={{ backgroundColor: PIN_COLOR[pin.tone] ?? '#38BDF8' }}
+                      style={{ backgroundColor: PIN_COLOR[pin.tone] ?? '#93C5FD' }}
                     />
                     <span>{pin.date.slice(2)}</span>
                     <span className="font-sans">{PIN_KIND_SHORT[pin.kind] ?? pin.label_zh}</span>

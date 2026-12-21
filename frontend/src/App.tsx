@@ -173,11 +173,11 @@ type SidecarDotState = 'online' | 'degraded' | 'offline' | 'idle'
 
 const SIDECAR_DOT_STYLE: Record<SidecarDotState, { cls: string; title: string }> = {
   online: {
-    cls: 'bg-emerald-400',
+    cls: 'bg-pos',
     title: 'DeepSeek Copilot 在线',
   },
   degraded: {
-    cls: 'bg-amber-400',
+    cls: 'bg-warn',
     title: 'Sidecar 已连通（待配置 Key 或降级）',
   },
   offline: {
@@ -358,7 +358,7 @@ function AppShell({ enableIdleBootstrap }: { enableIdleBootstrap: boolean }) {
           </div>
           <nav
             aria-label="主导航"
-            className="inline-flex h-8 shrink-0 items-center gap-0.5 rounded-full border border-white/12 bg-white/[0.04] p-0.5"
+            className="inline-flex h-8 shrink-0 items-center gap-0.5 rounded-full border border-white/[0.07] bg-white/[0.025] p-0.5"
           >
             {WORKBENCHES.map((item) => (
               <NavLink
@@ -373,7 +373,7 @@ function AppShell({ enableIdleBootstrap }: { enableIdleBootstrap: boolean }) {
                 }}
                 className={({ isActive }) =>
                   isActive
-                    ? 'inline-flex h-7 shrink-0 items-center rounded-full bg-white/[0.14] px-2.5 text-sm font-medium text-primary shadow-[inset_0_1px_0_rgba(255,255,255,0.24)] transition-all lg:px-3.5'
+                    ? 'inline-flex h-7 shrink-0 items-center rounded-full bg-white/[0.10] px-2.5 text-sm font-medium text-primary shadow-[inset_0_1px_0_rgba(255,255,255,0.16)] transition-all lg:px-3.5'
                     : 'inline-flex h-7 shrink-0 items-center rounded-full px-2.5 text-sm text-secondary transition-colors hover:text-primary lg:px-3.5'
                 }
               >
@@ -406,8 +406,8 @@ function AppShell({ enableIdleBootstrap }: { enableIdleBootstrap: boolean }) {
             className={cn(
               'inline-flex h-8 shrink-0 items-center gap-1.5 rounded-full border px-2.5 text-xs font-medium transition-all lg:gap-2 lg:px-3.5',
               railOpen && effectiveTab === 'copilot'
-                ? 'border-white/25 bg-white/[0.14] text-primary shadow-[inset_0_1px_0_rgba(255,255,255,0.24)]'
-                : 'border-white/14 bg-white/[0.05] text-secondary hover:border-white/22 hover:bg-white/[0.10] hover:text-primary',
+                ? 'border-white/[0.18] bg-white/[0.10] text-primary shadow-[inset_0_1px_0_rgba(255,255,255,0.16)]'
+                : 'border-white/[0.07] bg-white/[0.025] text-secondary hover:border-white/[0.15] hover:bg-white/[0.06] hover:text-primary',
             )}
           >
             <span
@@ -427,7 +427,7 @@ function AppShell({ enableIdleBootstrap }: { enableIdleBootstrap: boolean }) {
             }}
             aria-label="打开命令面板"
             title="搜索标的 / 跳转 (⌘K)"
-            className="inline-flex h-8 w-8 shrink-0 items-center justify-center rounded-full border border-white/12 bg-white/[0.04] text-secondary transition-colors hover:border-white/22 hover:bg-white/[0.10] hover:text-primary"
+            className="inline-flex h-8 w-8 shrink-0 items-center justify-center rounded-full border border-white/[0.07] bg-white/[0.025] text-secondary transition-colors hover:border-white/[0.15] hover:bg-white/[0.06] hover:text-primary"
           >
             <Search className="h-3.5 w-3.5" aria-hidden="true" />
           </button>
@@ -439,7 +439,7 @@ function AppShell({ enableIdleBootstrap }: { enableIdleBootstrap: boolean }) {
             }}
             aria-label="快捷键速查表"
             title="快捷键速查表 (?)"
-            className="inline-flex h-8 w-8 shrink-0 items-center justify-center rounded-full border border-white/12 bg-white/[0.04] font-mono text-xs text-secondary transition-colors hover:border-white/22 hover:bg-white/[0.10] hover:text-primary"
+            className="inline-flex h-8 w-8 shrink-0 items-center justify-center rounded-full border border-white/[0.07] bg-white/[0.025] font-mono text-xs text-secondary transition-colors hover:border-white/[0.15] hover:bg-white/[0.06] hover:text-primary"
           >
             ?
           </button>
@@ -512,11 +512,11 @@ function AppShell({ enableIdleBootstrap }: { enableIdleBootstrap: boolean }) {
               !railOpen && 'hidden',
             )}
           >
-            <div className="flex h-12 shrink-0 items-center justify-between gap-2 border-b border-white/10 px-4">
+            <div className="flex h-12 shrink-0 items-center justify-between gap-2 border-b border-white/[0.07] px-4">
               <div
                 role="tablist"
                 aria-label="右侧面板切换"
-                className="inline-flex items-center gap-0.5 rounded-full border border-white/12 bg-white/[0.04] p-0.5"
+                className="inline-flex items-center gap-0.5 rounded-full border border-white/[0.07] bg-white/[0.025] p-0.5"
               >
                 <button
                   type="button"
@@ -529,7 +529,7 @@ function AppShell({ enableIdleBootstrap }: { enableIdleBootstrap: boolean }) {
                   className={cn(
                     'inline-flex h-7 items-center rounded-full px-3 text-xs font-medium transition-all',
                     effectiveTab === 'copilot'
-                      ? 'bg-white/[0.14] text-primary shadow-[inset_0_1px_0_rgba(255,255,255,0.22)]'
+                      ? 'bg-white/[0.10] text-primary shadow-[inset_0_1px_0_rgba(255,255,255,0.16)]'
                       : 'text-secondary hover:text-primary',
                   )}
                 >
@@ -543,7 +543,7 @@ function AppShell({ enableIdleBootstrap }: { enableIdleBootstrap: boolean }) {
                   className={cn(
                     'inline-flex h-7 items-center gap-1.5 rounded-full px-3 text-xs font-medium transition-all',
                     effectiveTab === 'inspector'
-                      ? 'bg-white/[0.14] text-primary shadow-[inset_0_1px_0_rgba(255,255,255,0.22)]'
+                      ? 'bg-white/[0.10] text-primary shadow-[inset_0_1px_0_rgba(255,255,255,0.16)]'
                       : 'text-secondary hover:text-primary',
                   )}
                 >

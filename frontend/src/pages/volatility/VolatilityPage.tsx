@@ -82,9 +82,9 @@ function buildVrpZones(points: readonly (VrpPointModel & { time: string })[]): S
       key: `vrp-${activeKind}-${startPt.time}`,
       start: startPt.time,
       end: endPt.time,
-      fill: activeKind === 'inverted' ? 'rgba(244, 63, 94, 0.14)' : 'rgba(245, 158, 11, 0.09)',
+      fill: activeKind === 'inverted' ? 'rgba(242, 130, 149, 0.10)' : 'rgba(240, 198, 123, 0.06)',
       label: activeKind === 'inverted' ? 'VRP 倒挂' : '恐慌溢价高位',
-      labelColor: activeKind === 'inverted' ? 'rgba(251, 113, 133, 0.90)' : 'rgba(251, 191, 36, 0.85)',
+      labelColor: activeKind === 'inverted' ? 'rgba(242, 130, 149, 0.88)' : 'rgba(240, 198, 123, 0.84)',
     })
   }
 
@@ -162,7 +162,7 @@ export function VolatilityPage({ embedded = false }: { embedded?: boolean } = {}
               ? {
                   time: p.time,
                   value: p.vrp,
-                  color: p.vrp >= 0 ? 'rgba(52, 211, 153, 0.50)' : 'rgba(251, 113, 133, 0.62)',
+                  color: p.vrp >= 0 ? 'rgba(106, 229, 188, 0.44)' : 'rgba(242, 130, 149, 0.52)',
                 }
               : { time: p.time },
           ),
@@ -336,72 +336,82 @@ export function VolatilityPage({ embedded = false }: { embedded?: boolean } = {}
         <div
           aria-label="近端事件波动与周度离散度"
           data-testid="v32-vol-telemetry-strip"
-          className="grid grid-cols-1 gap-2 border-t border-border pt-2.5 sm:grid-cols-3 tabular-nums"
+          className="grid grid-cols-1 gap-3 border-t border-white/[0.07] pt-3 sm:grid-cols-3 tabular-nums"
         >
           <div
             aria-label="VIX1D ÷ VIX 事件溢价"
             data-elevated={isEventPremiumElevated ? 'true' : 'false'}
             title={`CBOE 1日隐含波动与30日VIX比值（≥1.05× 代表近期事件溢价抬升） · 利差 ${fmtFixed(data.vix1d_vix_ratio?.spread, 2, true)} · 1Y ${pctP(data.vix1d_vix_ratio?.pct_1y)} · 截至 ${data.vix1d_vix_ratio?.as_of ?? data.vix1d?.as_of ?? '—'}`}
             className={cn(
-              'tb-plate-hairline flex flex-wrap items-center justify-between gap-x-2.5 gap-y-1 px-3 py-2 text-xs',
-              isEventPremiumElevated && 'border-amber-400/35 bg-amber-500/[0.08]',
+              'tb-plate-hairline flex flex-col gap-1 px-4 py-3',
+              isEventPremiumElevated && 'border-l-2 border-l-warn bg-warn/[0.04]',
             )}
           >
-            <div className="flex items-center gap-1.5">
-              <span className="font-mono font-medium text-secondary">VIX1D ÷ VIX</span>
-              <span className="text-muted">事件溢价</span>
-            </div>
-            <div className="flex items-baseline gap-2 font-mono">
+            <div className="flex items-baseline justify-between gap-2">
               <span
                 className={cn(
-                  'font-semibold',
+                  'font-mono text-xl font-semibold leading-tight tabular-nums',
                   vix1dRatio == null ? 'text-muted' : isEventPremiumElevated ? 'text-warn' : 'text-primary',
                 )}
               >
                 {vix1dRatio != null ? `${vix1dRatio.toFixed(2)}×` : '—'}
               </span>
-              {vix1dSpot != null && <span className="text-secondary">VIX1D {vix1dSpot.toFixed(2)}</span>}
+              {vix1dSpot != null && (
+                <span className="font-mono text-xs text-secondary tabular-nums">VIX1D {vix1dSpot.toFixed(2)}</span>
+              )}
+            </div>
+            <div className="flex items-center gap-1.5 text-xs uppercase tracking-[0.06em] text-muted">
+              <span className="font-mono font-medium">VIX1D ÷ VIX</span>
+              <span>事件溢价</span>
             </div>
           </div>
 
           <div
             aria-label="VVIX 波中波分位"
             title={`CBOE VVIX（VIX 隐含波动率之波动率） · 1日 ${fmtFixed(data.vvix?.change_1d, 2, true)} · 截至 ${data.vvix?.as_of ?? '—'}`}
-            className="tb-plate-hairline flex flex-wrap items-center justify-between gap-x-2.5 gap-y-1 px-3 py-2 text-xs"
+            className="tb-plate-hairline flex flex-col gap-1 px-4 py-3"
           >
-            <div className="flex items-center gap-1.5">
-              <span className="font-mono font-medium text-secondary">VVIX</span>
-              <span className="text-muted">波中波分位</span>
-            </div>
-            <div className="flex items-baseline gap-2 font-mono">
-              <span className={cn('font-semibold', vvixVal == null ? 'text-muted' : 'text-primary')}>
+            <div className="flex items-baseline justify-between gap-2">
+              <span className={cn('font-mono text-xl font-semibold leading-tight tabular-nums', vvixVal == null ? 'text-muted' : 'text-primary')}>
                 {vvixVal != null ? vvixVal.toFixed(1) : '—'}
               </span>
               {(vvixP1y != null || vvixP5y != null) && (
-                <span className="text-secondary">
+                <span className="font-mono text-xs text-secondary tabular-nums">
                   1Y {pctP(vvixP1y)} · 5Y {pctP(vvixP5y)}
                 </span>
               )}
+            </div>
+            <div className="flex items-center gap-1.5 text-xs uppercase tracking-[0.06em] text-muted">
+              <span className="font-mono font-medium">VVIX</span>
+              <span>波中波分位</span>
             </div>
           </div>
 
           <div
             aria-label="SPX / NDX 周度 ±1σ 隐含离散度"
             title="基于 VIX / VXN ÷ √52 估算的风险中性周度 ±1σ 隐含离散度（波动标尺，非支撑阻力）"
-            className="tb-plate-hairline flex flex-wrap items-center justify-between gap-x-2.5 gap-y-1 px-3 py-2 text-xs"
+            className="tb-plate-hairline flex flex-col gap-1 px-4 py-3"
           >
-            <div className="flex items-center gap-1.5">
-              <span className="font-medium text-secondary">周度 ±1σ</span>
-              <span className="text-muted">波动标尺，非支撑阻力</span>
-            </div>
-            <div className="font-mono font-semibold">
+            <div className="flex items-baseline justify-between gap-2 font-mono">
               {hasWeeklyMove ? (
-                <span className="text-primary">
-                  SPX {spx1w != null ? `±${spx1w.toFixed(2)}%` : '—'} · NDX {ndx1w != null ? `±${ndx1w.toFixed(2)}%` : '—'}
-                </span>
+                <>
+                  <span className="text-xl font-semibold leading-tight text-primary tabular-nums">
+                    SPX {spx1w != null ? `±${spx1w.toFixed(2)}%` : '—'}
+                  </span>
+                  <span aria-hidden="true" className="sr-only">
+                    {' · '}
+                  </span>
+                  <span className="text-xs text-secondary tabular-nums">
+                    NDX {ndx1w != null ? `±${ndx1w.toFixed(2)}%` : '—'}
+                  </span>
+                </>
               ) : (
-                <span className="text-muted">—</span>
+                <span className="text-xl font-semibold leading-tight text-muted">—</span>
               )}
+            </div>
+            <div className="flex items-center gap-1.5 text-xs uppercase tracking-[0.06em] text-muted">
+              <span className="font-medium">周度 ±1σ</span>
+              <span>波动标尺，非支撑阻力</span>
             </div>
           </div>
         </div>
