@@ -1,25 +1,23 @@
-"""Comprehensive offline tests for TradingBoard v7.0 Sidecar, Private Sync Bridge, Loop (b)
+"""Comprehensive offline tests for TradingBoard v9.0 Sidecar, Private Sync Bridge, Loop (b)
 DeepSeek R&D Agent, and Resource-Isolated GCP Systemd Units.
 
 Covers (`BARE_IF_LIMIT = 0`, 100% offline mocked HTTP):
-1. `sidecar/holdings_overlay.py`: fail-closed rejection of EVERY dollar/account/cost/share/PnL
-   key & acceptance of valid percentage-only JSON.
-2. `sidecar/context_pack.py`: boot isolation refusal (`TB_HUMAN_TOKEN`/`GITHUB_TOKEN`), zero
+1. `sidecar/context_pack.py`: boot isolation refusal (`TB_HUMAN_TOKEN`/`GITHUB_TOKEN`), zero
    `TB_HUMAN_TOKEN` leak, OOS path blocking, gzip handling, deterministic `pack_hash`, `<30k`
    token compaction, and `<untrusted_news_data>` anti-prompt-injection escaping.
-3. `sidecar/deepseek_client.py`: `DEEPSEEK_KEY_FILE` precedence, V4 model env overrides,
+2. `sidecar/deepseek_client.py`: `DEEPSEEK_KEY_FILE` precedence, V4 model env overrides,
    non-streaming & SSE streaming parsing.
-4. `sidecar/server.py`: GET-only route invariant, lifespan isolation refusal, `/ai/health`,
-   `/ai/morning-brief` generation caching & refresh, `/ai/synthesize` SSE streaming with
-   `tb_data_hash` citations, and `/ai/research-inbox` read-only funnel + symlink protection.
-5. `scripts/sync_private_bridge.py`: IBKR percentage-only stripping, TradingView TXT/CSV
+3. `sidecar/server.py`: exact 7-route DSH v9.0 surface, GET-only read routes, lifespan isolation
+   refusal, `/ai/health`, `/ai/synthesize` SSE streaming with `tb_data_hash` citations, and
+   `/ai/research-inbox` read-only funnel + symlink protection.
+4. `scripts/sync_private_bridge.py`: IBKR percentage-only stripping, TradingView TXT/CSV
    parsing & `PUT /api/watchlist/sync`, GrokBot JSON/Markdown dedup push to `/api/news/briefs`
    & `/api/news/metrics`.
-6. `ops/research/deepseek_research_agent.py` & `ops/research/loop_b_runner.py`:
+5. `ops/research/deepseek_research_agent.py` & `ops/research/loop_b_runner.py`:
    `_scrubbed_agent_env` preserving `DEEPSEEK_KEY_FILE` while scrubbing `DEEPSEEK_API_KEY` &
    `TB_HUMAN_TOKEN` (and stripping `TB_AGENT_TOKEN` for critic), plus `--mode generate` &
    `--mode critic` end-to-end offline tests.
-7. Systemd unit hardening (`MemoryMax`, `Nice`, `CPUQuota`, `Asia/Shanghai`), `mode_b_runner.sh`
+6. Systemd unit hardening (`MemoryMax`, `Nice`, `CPUQuota`, `Asia/Shanghai`), `mode_b_runner.sh`
    prompt/env execution, zero personal path/secret leaks, and `BARE_IF_LIMIT = 0` AST gate.
 """
 
@@ -48,7 +46,7 @@ if str(REPO_ROOT) not in sys.path:
 else:
     pass
 
-from sidecar import context_pack, deepseek_client, holdings_overlay, server  # noqa: E402
+from sidecar import context_pack, deepseek_client, server  # noqa: E402
 
 from app import main as core_main  # noqa: E402
 
@@ -141,116 +139,7 @@ def _valid_strategy_spec(name: str = "Synth Dual Trend Defense") -> dict[str, An
 
 
 # ---------------------------------------------------------------------------
-# 1. `sidecar/holdings_overlay.py` — Strict Percentage-Only Privacy Wall
-# ---------------------------------------------------------------------------
-
-
-@pytest.mark.parametrize(
-    "bad_key",
-    [
-        "market_value_usd",
-        "nlv",
-        "free_cash_usd",
-        "cost_basis",
-        "account_id",
-        "shares",
-        "position",
-        "pnl",
-    ],
-)
-def test_holdings_overlay_rejects_every_forbidden_field_fail_closed(bad_key: str, tmp_path: Path):
-    top_bad = {
-        "as_of": "2026-12-16",
-        "cash_weight_pct": 15.0,
-        "positions": [{"ticker": "NVDA", "asset_class": "equity", "weight_pct": 25.0}],
-        bad_key: 12345.67,
-    }
-    with pytest.raises(holdings_overlay.HoldingsPrivacyError):
-        holdings_overlay.validate_holdings_weights(top_bad)
-
-    nested_bad = {
-        "as_of": "2026-12-16",
-        "cash_weight_pct": 15.0,
-        "positions": [
-            {
-                "ticker": "NVDA",
-                "asset_class": "equity",
-                "weight_pct": 25.0,
-                bad_key: 999.0,
-            }
-        ],
-    }
-    f_path = tmp_path / f"bad_{bad_key}.json"
-    f_path.write_text(json.dumps(nested_bad), encoding="utf-8")
-    with pytest.raises(holdings_overlay.HoldingsPrivacyError):
-        holdings_overlay.load_holdings_overlay(f_path)
-
-
-def test_holdings_overlay_accepts_valid_percentage_only_and_rejects_bad_bounds(tmp_path: Path):
-    valid_raw = {
-        "as_of": "2026-12-16",
-        "cash_weight_pct": 20.5,
-        "positions": [
-            {"ticker": "msft", "asset_class": "Equity", "weight_pct": 30.0},
-            {"ticker": "NVDA", "asset_class": "equity", "weight_pct": 49.5},
-        ],
-    }
-    valid_file = tmp_path / "holdings_weights.json"
-    valid_file.write_text(json.dumps(valid_raw), encoding="utf-8")
-    loaded = holdings_overlay.load_holdings_overlay(valid_file)
-    assert loaded is not None
-    assert loaded["as_of"] == "2026-12-16"
-    assert loaded["cash_weight_pct"] == 20.5
-    assert [p["ticker"] for p in loaded["positions"]] == ["NVDA", "MSFT"]
-    assert loaded["positions"][0]["asset_class"] == "equity"
-
-    assert holdings_overlay.MAX_TOTAL_WEIGHT_PCT == 100.5
-
-    # Exact 100.5% boundary is accepted; 100.6% is rejected fail-closed.
-    boundary_ok = holdings_overlay.validate_holdings_weights(
-        {
-            "as_of": "2026-12-16",
-            "cash_weight_pct": 20.5,
-            "positions": [
-                {"ticker": "MSFT", "asset_class": "equity", "weight_pct": 30.0},
-                {"ticker": "NVDA", "asset_class": "equity", "weight_pct": 50.0},
-            ],
-        }
-    )
-    assert boundary_ok["cash_weight_pct"] == 20.5
-
-    # Unknown extra key, NaN, out-of-range weight, >100.5% total, currency string -> all rejected.
-    for bad_payload in (
-        {**valid_raw, "notes": "secret"},
-        {**valid_raw, "cash_weight_pct": float("nan")},
-        {**valid_raw, "cash_weight_pct": -1.0},
-        {
-            "as_of": "2026-12-16",
-            "cash_weight_pct": 20.6,
-            "positions": [
-                {"ticker": "MSFT", "asset_class": "equity", "weight_pct": 30.0},
-                {"ticker": "NVDA", "asset_class": "equity", "weight_pct": 50.0},
-            ],
-        },
-        {
-            "as_of": "2026-12-16",
-            "cash_weight_pct": 60.0,
-            "positions": [{"ticker": "NVDA", "asset_class": "equity", "weight_pct": 55.0}],
-        },
-        {
-            "as_of": "2026-12-16",
-            "cash_weight_pct": 10.0,
-            "positions": [{"ticker": "NVDA", "asset_class": "$USD", "weight_pct": 10.0}],
-        },
-    ):
-        with pytest.raises(holdings_overlay.HoldingsPrivacyError):
-            holdings_overlay.validate_holdings_weights(bad_payload)
-
-    assert holdings_overlay.load_holdings_overlay(tmp_path / "missing.json") is None
-
-
-# ---------------------------------------------------------------------------
-# 2. `sidecar/context_pack.py` — Hard Isolation & `<untrusted_news_data>`
+# 1. `sidecar/context_pack.py` — Hard Isolation & `<untrusted_news_data>`
 # ---------------------------------------------------------------------------
 
 
@@ -331,31 +220,17 @@ def test_context_pack_isolation_news_framing_and_compaction(tmp_path: Path, monk
         with pytest.raises(context_pack.SidecarIsolationError):
             client.get_json(blocked)
 
-    holdings_file = tmp_path / "holdings_weights.json"
-    holdings_file.write_text(
-        json.dumps(
-            {
-                "as_of": "2026-12-16",
-                "cash_weight_pct": 25.0,
-                "positions": [{"ticker": "NVDA", "asset_class": "equity", "weight_pct": 15.0}],
-            }
-        ),
-        encoding="utf-8",
-    )
-
     pack1 = context_pack.build_context_pack(
         client,
         page="radar",
         symbol="nvda",
         strategy_id=7,
-        holdings_file=holdings_file,
     )
     pack2 = context_pack.build_context_pack(
         client,
         page="radar",
         symbol="NVDA",
         strategy_id="7",
-        holdings_file=holdings_file,
     )
 
     assert pack1.pack_hash == pack2.pack_hash
@@ -363,7 +238,6 @@ def test_context_pack_isolation_news_framing_and_compaction(tmp_path: Path, monk
     assert pack1.generation == 42
     assert pack1.as_of == "2026-12-16"
     assert pack1.oos_accessed is False
-    assert pack1.holdings_overlay_active is True
     assert pack1.estimated_tokens < 30_000
     assert pack1.facts["market"]["bars"]["_series_len"] == 500
 
@@ -417,7 +291,7 @@ def test_deepseek_client_key_file_and_v4_model_override(tmp_path: Path):
         deepseek_client.load_deepseek_config({"DEEPSEEK_API_BASE": "http://evil.example.com"})
 
 
-def test_sidecar_server_health_morning_brief_sse_and_research_inbox(tmp_path: Path, monkeypatch):
+def test_sidecar_server_health_sse_and_research_inbox(tmp_path: Path, monkeypatch):
     # Ensure clean environment without privileged tokens.
     for key in ("TB_HUMAN_TOKEN", "TB_WRITE_TOKEN", "GITHUB_TOKEN", "GH_TOKEN"):
         monkeypatch.delenv(key, raising=False)
@@ -429,19 +303,34 @@ def test_sidecar_server_health_morning_brief_sse_and_research_inbox(tmp_path: Pa
         pass
     monkeypatch.delenv("TB_HUMAN_TOKEN", raising=False)
 
-    # 2. Verify all v7 routes stay GET-only and NO sidecar route exposes PUT/PATCH/DELETE.
-    v7_get_only_paths = {"/ai/health", "/ai/morning-brief", "/ai/synthesize", "/ai/research-inbox"}
+    # 2. Verify exact 7 DSH v9.0 routes and NO PUT/PATCH/DELETE methods.
+    expected_ai_paths = {
+        "/ai/health",
+        "/ai/synthesize",
+        "/ai/research-inbox",
+        "/ai/chat",
+        "/ai/actions/{proposal_id}/confirm",
+        "/ai/actions/{proposal_id}/cancel",
+        "/ai/jobs/{job_id}",
+    }
+    actual_ai_paths: set[str] = set()
+    get_only_paths = {"/ai/health", "/ai/synthesize", "/ai/research-inbox", "/ai/jobs/{job_id}"}
     for route in boot_app.routes:
         methods = getattr(route, "methods", None)
         path = getattr(route, "path", "")
         if methods is not None:
             assert methods <= {"GET", "POST", "HEAD", "OPTIONS"}
-            if path in v7_get_only_paths:
+            if path.startswith("/ai/"):
+                actual_ai_paths.add(path)
+            else:
+                pass
+            if path in get_only_paths:
                 assert methods <= {"GET", "HEAD", "OPTIONS"}
             else:
                 pass
         else:
             pass
+    assert actual_ai_paths == expected_ai_paths
 
     # 3. Wire mocked TB + DeepSeek + holdings + research inbox into SidecarRuntime.
     current_gen = {"val": 100}
@@ -482,18 +371,6 @@ def test_sidecar_server_health_morning_brief_sse_and_research_inbox(tmp_path: Pa
                     "usage": {"total_tokens": 320},
                 }
             )
-
-    holdings_file = tmp_path / "holdings_weights.json"
-    holdings_file.write_text(
-        json.dumps(
-            {
-                "as_of": "2026-12-16",
-                "cash_weight_pct": 30.0,
-                "positions": [{"ticker": "SPY", "asset_class": "etf", "weight_pct": 70.0}],
-            }
-        ),
-        encoding="utf-8",
-    )
 
     inbox_dir = tmp_path / "inbox"
     inbox_dir.mkdir()
@@ -553,64 +430,34 @@ def test_sidecar_server_health_morning_brief_sse_and_research_inbox(tmp_path: Pa
             ),
             opener=_ds_opener,
         ),
-        holdings_file=holdings_file,
         inbox_dir=inbox_dir,
         cache_dir=tmp_path / "cache",
     )
     app = server.create_app(rt, enforce_isolation=True)
 
     with TestClient(app) as tc:
-        # Health check before morning brief.
+        # Health check reports slimmed DSH v9.0 keys without cut overlay/brief fields.
         h1 = tc.get("/ai/health")
         assert h1.status_code == 200
         hd1 = h1.json()
         assert hd1["status"] == "ok"
         assert hd1["tb_reachable"] is True
         assert hd1["deepseek_configured"] is True
-        assert hd1["holdings_overlay_active"] is True
-        assert hd1["cached_morning_brief_gen"] is None
+        assert "holdings_overlay_active" not in hd1
+        assert "cached_morning_brief_gen" not in hd1
         assert hd1["fast_model"] == "deepseek-chat"
         assert hd1["deep_model"] == "deepseek-reasoner"
-        assert hd1["harness_version"] == "8.0"
+        assert hd1["harness_version"] == "9.0"
         assert hd1["active_tools_enabled"] is True
         assert hd1["tools_enabled"] is True
         assert hd1["pending_proposals_count"] == 0
         assert hd1["running_job_id"] is None
         assert hd1["active_jobs"] == 0
 
-        # Morning brief miss -> generates once via fast model & caches by generation 100.
-        mb1 = tc.get("/ai/morning-brief")
-        assert mb1.status_code == 200
-        mbd1 = mb1.json()
-        assert mbd1["cached"] is False
-        assert mbd1["generation"] == 100
-        assert mbd1["oos_accessed"] is False
-        assert mbd1["holdings_overlay_active"] is True
-        assert mbd1["model"] == "deepseek-chat"
-        assert len(ds_calls) == 1
-
-        # Second call on same generation -> instant cache hit, ZERO extra DeepSeek calls!
-        mb2 = tc.get("/ai/morning-brief")
-        assert mb2.status_code == 200
-        assert mb2.json()["cached"] is True
-        assert len(ds_calls) == 1
-
-        # Health now reflects cached_morning_brief_gen == 100.
-        assert tc.get("/ai/health").json()["cached_morning_brief_gen"] == 100
-
-        # Force refresh -> invokes DeepSeek again.
-        mb3 = tc.get("/ai/morning-brief?refresh=1")
-        assert mb3.status_code == 200
-        assert mb3.json()["cached"] is False
-        assert len(ds_calls) == 2
-
-        # Generation bump -> regenerates for generation 101.
-        current_gen["val"] = 101
-        mb4 = tc.get("/ai/morning-brief")
-        assert mb4.status_code == 200
-        assert mb4.json()["generation"] == 101
-        assert mb4.json()["cached"] is False
-        assert len(ds_calls) == 3
+        # Cut routes MUST return 404.
+        for cut_path in ("/ai/morning-brief", "/ai/portfolio/summary", "/ai/research/triggers"):
+            assert tc.get(cut_path).status_code == 404
+        assert tc.post("/ai/research/run-incremental", json={"symbol": "NVDA"}).status_code == 404
 
         # SSE synthesize (deep mode) -> streams meta, reasoning, delta, done with tb_data_hash!
         sse_resp = tc.get(
@@ -734,7 +581,6 @@ def test_sidecar_http_errors_never_leak_local_filesystem_paths(tmp_path: Path, m
         "GH_TOKEN",
         "DEEPSEEK_API_KEY",
         "DEEPSEEK_KEY_FILE",
-        holdings_overlay.PRIVATE_HOLDINGS_ENV,
     ):
         monkeypatch.delenv(key, raising=False)
 
@@ -767,13 +613,13 @@ def test_sidecar_http_errors_never_leak_local_filesystem_paths(tmp_path: Path, m
 
     app_missing_key = server.create_app(server.SidecarRuntime(tb_client=tb_ok))
     with TestClient(app_missing_key) as tc:
-        r_mb = tc.get("/ai/morning-brief")
-        assert r_mb.status_code == 503
-        _assert_no_path_leak(r_mb.text, missing_key)
-
         r_syn = tc.get("/ai/synthesize?page=radar&q=test")
         assert r_syn.status_code == 503
         _assert_no_path_leak(r_syn.text, missing_key)
+
+        r_chat = tc.post("/ai/chat", json={"message": "test"})
+        assert r_chat.status_code == 503
+        _assert_no_path_leak(r_chat.text, missing_key)
 
     # 2. Unreadable DEEPSEEK_KEY_FILE -> HTTP 503 with ZERO path echo.
     locked_key = secret_dir / "locked_deepseek.key"
@@ -783,55 +629,22 @@ def test_sidecar_http_errors_never_leak_local_filesystem_paths(tmp_path: Path, m
     orig_read_text = Path.read_text
 
     def _deny_locked(self: Path, *args: Any, **kwargs: Any) -> str:
-        if self == locked_key or self.name == "locked_holdings.json":
+        if self == locked_key:
             raise PermissionError(13, "Permission denied", str(self))
         else:
             return orig_read_text(self, *args, **kwargs)
 
     monkeypatch.setattr(Path, "read_text", _deny_locked)
     with TestClient(server.create_app(server.SidecarRuntime(tb_client=tb_ok))) as tc:
-        r_mb = tc.get("/ai/morning-brief")
-        assert r_mb.status_code == 503
-        _assert_no_path_leak(r_mb.text, locked_key)
-
         r_syn = tc.get("/ai/synthesize?page=radar&q=test")
         assert r_syn.status_code == 503
         _assert_no_path_leak(r_syn.text, locked_key)
 
-    # 3. Missing TB_PRIVATE_HOLDINGS_FILE (strict_missing unit check) -> ZERO path echo.
-    missing_holdings = secret_dir / "missing_holdings.json"
-    with pytest.raises(holdings_overlay.HoldingsPrivacyError) as mh_exc:
-        holdings_overlay.load_holdings_overlay(missing_holdings, strict_missing=True)
-    assert str(mh_exc.value) == "Holdings overlay file not found"
-    _assert_no_path_leak(str(mh_exc.value), missing_holdings)
+        r_chat = tc.post("/ai/chat", json={"message": "test"})
+        assert r_chat.status_code == 503
+        _assert_no_path_leak(r_chat.text, locked_key)
 
-    # 4. Unreadable & invalid TB_PRIVATE_HOLDINGS_FILE -> HTTP 422 with ZERO path echo.
-    monkeypatch.delenv("DEEPSEEK_KEY_FILE", raising=False)
-    ds_ok = deepseek_client.DeepSeekClient(
-        deepseek_client.DeepSeekConfig(
-            api_base="https://api.deepseek.com",
-            fast_model="deepseek-chat",
-            deep_model="deepseek-reasoner",
-            api_key="sk-mock",
-        )
-    )
-    locked_holdings = secret_dir / "locked_holdings.json"
-    locked_holdings.write_text("{}", encoding="utf-8")
-    bad_holdings = secret_dir / "bad_holdings.json"
-    bad_holdings.write_text("{not-valid-json", encoding="utf-8")
-
-    for h_file in (locked_holdings, bad_holdings):
-        rt_h = server.SidecarRuntime(tb_client=tb_ok, ds_client=ds_ok, holdings_file=h_file)
-        with TestClient(server.create_app(rt_h)) as tc:
-            r_mb = tc.get("/ai/morning-brief")
-            assert r_mb.status_code == 422
-            _assert_no_path_leak(r_mb.text, h_file)
-
-            r_syn = tc.get("/ai/synthesize?page=radar&q=test")
-            assert r_syn.status_code == 422
-            _assert_no_path_leak(r_syn.text, h_file)
-
-    # 5. Defensive _safe_http_detail blocks raw Unix/Windows filesystem paths in upstream errors.
+    # 3. Defensive _safe_http_detail blocks raw Unix/Windows filesystem paths in upstream errors.
     for leaked_msg in (
         f"cannot open {secret_dir}/secret.key",
         "cannot read C:\\Secrets\\holdings.json",
@@ -970,9 +783,9 @@ def test_sync_private_bridge_ibkr_tv_and_grokbot_dedup(tmp_path: Path, monkeypat
     assert rep1["lanes"]["ibkr_holdings"]["cash_weight_pct"] == 20.0
     assert rep1["lanes"]["ibkr_holdings"]["positions_count"] == 2
 
-    # Verify sanitized holdings output passes sidecar's strict privacy wall!
-    sanitized_doc = holdings_overlay.load_holdings_overlay(out_weights, strict_missing=True)
-    assert sanitized_doc is not None
+    # Verify sanitized holdings output is percentage-only with zero dollar/account keys!
+    sanitized_doc = json.loads(out_weights.read_text(encoding="utf-8"))
+    assert set(sanitized_doc.keys()) == {"as_of", "cash_weight_pct", "positions"}
     assert sanitized_doc["cash_weight_pct"] == 20.0
     assert sanitized_doc["positions"] == [
         {"ticker": "NVDA", "asset_class": "equity", "weight_pct": 50.0},
@@ -1284,7 +1097,6 @@ def test_systemd_units_runner_privacy_and_bare_if_zero(tmp_path: Path):
     # Hard BARE_IF_LIMIT = 0 across ALL new & modified Python files!
     py_files = (
         REPO_ROOT / "sidecar" / "__init__.py",
-        REPO_ROOT / "sidecar" / "holdings_overlay.py",
         REPO_ROOT / "sidecar" / "deepseek_client.py",
         REPO_ROOT / "sidecar" / "context_pack.py",
         REPO_ROOT / "sidecar" / "server.py",

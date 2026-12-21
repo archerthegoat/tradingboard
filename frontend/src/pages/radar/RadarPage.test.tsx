@@ -170,7 +170,7 @@ afterEach(() => {
   resetSidecarBaseCache()
 })
 
-test('v11.0 Option B /radar renders 64px Macro HUD Ribbon, Merged 2-Col AI Edge & Catalysts Plate, excludes legacy watch, and hides empty apology bars when promoted=0 & activeEvents=0', async () => {
+test('v12.0 /radar renders pure deterministic WarRoomIntelligencePlate with ZERO /ai/* fetches on mount, pure Strategy Target Exposure HUD, excludes legacy watch, and hides empty apology bars', async () => {
   const qc = new QueryClient({ defaultOptions: { queries: { retry: false } } })
   const fetchedPaths: string[] = []
 
@@ -180,50 +180,31 @@ test('v11.0 Option B /radar renders 64px Macro HUD Ribbon, Merged 2-Col AI Edge 
       const req = input instanceof Request ? input : new Request(input, init)
       const url = new URL(req.url)
       fetchedPaths.push(url.pathname)
-      if (url.pathname === '/ai/health') {
+      if (url.pathname === '/api/screens/sectors') {
         return json({
-          status: 'ok',
-          tb_reachable: true,
-          deepseek_configured: true,
-          holdings_overlay_active: true,
-          cached_morning_brief_gen: 3,
-          fast_model: 'deepseek-chat',
-          deep_model: 'deepseek-reasoner',
+          as_of: '2026-12-10',
+          groups: [
+            {
+              key: 'sectors',
+              title: '行业',
+              computed: 4,
+              rows: [
+                { symbol: 'SMH', label: '半导体', rel_1d: 1.5, rel_1w: 2.8, rel_1m: 6.2 },
+                { symbol: 'XLK', label: '科技', rel_1d: 0.9, rel_1w: 1.8, rel_1m: 3.4 },
+                { symbol: 'XLE', label: '能源', rel_1d: -0.5, rel_1w: -1.1, rel_1m: -2.1 },
+                { symbol: 'XLU', label: '公用', rel_1d: -1.0, rel_1w: -2.0, rel_1m: -4.8 },
+              ],
+            },
+          ],
         })
       }
-      if (url.pathname === '/ai/portfolio/summary') {
+      if (url.pathname === '/api/screens/volatility') {
         return json({
-          active: true,
           as_of: '2026-12-10',
-          stale_days: 0,
-          cash_weight_pct: 22.0,
-          invested_weight_pct: 78.0,
-          top3_weight_pct: 44.0,
-          promoted_target_exposure_pct: 60.0,
-          exposure_gap_pct: 18.0,
-          positions: [{ ticker: 'NVDA', weight_pct: 16.0, ret_1d_pct: 1.2, severity: 'green' }],
-          warnings: [],
-        })
-      }
-      if (url.pathname === '/ai/morning-brief') {
-        return json({
-          cached: true,
-          generation: 3,
-          as_of: '2026-12-10',
-          tb_data_hash: 'abc123',
-          citation: '[tb_data_hash:abc123]',
-          model: 'deepseek-chat',
-          generated_at: '2026-12-10T09:00:00Z',
-          brief_md: '## 全文',
-          holdings_overlay_active: true,
-          oos_accessed: false,
-          structured: {
-            delta_points: ['市场维持常态均衡。', '科技龙头波动率回落，资金面充裕。'],
-            bear_case: ['若长端利率反弹超过 4.5%，成长股估值承压。'],
-            suggested_actions: [
-              { label: '巡检待审估值档案', prompt: '请巡检待审估值档案', tool_hint: 'propose_decide_pending_dossier' },
-            ],
-          },
+          vix1d: { value: 14.2 },
+          vix1d_vix_ratio: { ratio: 0.94 },
+          vvix: { value: 88.0, pct_1y: 42 },
+          weekly_implied_move_pct: { spx_1w_pct: 1.25, ndx_1w_pct: 1.75 },
         })
       }
       if (url.pathname === '/api/screens/radar') {
@@ -346,23 +327,23 @@ test('v11.0 Option B /radar renders 64px Macro HUD Ribbon, Merged 2-Col AI Edge 
   expect(within(hud).getByTestId('daily-posture-badge')).toHaveTextContent('常态均衡')
   expect(within(hud).getByTestId('collateral-state-badge')).toHaveTextContent('State 1 · 正常对冲')
   expect(within(hud).getByTestId('vol-term-hysteresis-gauge')).toHaveTextContent('VIX/VIX3M 2/2')
-  await within(hud).findByText('78%')
-  expect(within(hud).getByTestId('hud-exposure-comparison')).toHaveTextContent('我的已投 78% vs 策略目标 60%')
+  expect(within(hud).getByTestId('hud-exposure-comparison')).toHaveTextContent('策略目标暴露 60%')
+  expect(within(hud).getByTestId('hud-exposure-comparison')).not.toHaveTextContent('我的已投')
   expect(within(hud).getByRole('link', { name: /市场归因/ })).toHaveAttribute('href', '/market')
 
-  // 2. Merged 2-Col Plate: deduplicated delta_points, Bear Case, 72h macro_catalysts, all-clear strip
-  const briefCard = screen.getByTestId('today-ai-brief-card')
-  await within(briefCard).findByText('科技龙头波动率回落，资金面充裕。')
-  expect(within(briefCard).getByTestId('ai-delta-points')).not.toHaveTextContent('市场维持常态均衡。')
-  expect(within(briefCard).getByTestId('ai-bear-case')).toHaveTextContent('若长端利率反弹超过 4.5%')
-  expect(within(briefCard).getByTestId('radar-macro-catalysts')).toHaveTextContent('美债拍卖需求强劲')
-  expect(within(briefCard).queryByRole('button', { name: '巡检待审估值档案' })).toBeNull()
+  // 2. Pure deterministic WarRoomIntelligencePlate (zero /ai/* fetches on mount!)
+  const intelPlate = screen.getByTestId('war-room-intelligence-plate')
+  await within(intelPlate).findByText('SMH')
+  expect(within(intelPlate).getByTestId('war-room-sector-rotation')).toHaveTextContent('XLU')
+  expect(within(intelPlate).getByTestId('war-room-event-risk-vol')).toHaveTextContent('SPX ±1.25%')
+  expect(within(intelPlate).getByTestId('radar-macro-catalysts')).toHaveTextContent('美债拍卖需求强劲')
+  expect(within(intelPlate).getByTestId('dsh-explain-radar-btn')).toHaveTextContent('让 DSH 深度拆解今日盘面')
 
   // Strict watch exclusion & clean all-clear strip
-  const exStrip = within(briefCard).getByTestId('today-exception-action-strip')
+  const exStrip = within(intelPlate).getByTestId('today-exception-action-strip')
   expect(exStrip).not.toHaveTextContent('LEGACY_WATCH_SYM')
   expect(within(exStrip).getByTestId('today-exceptions-all-clear')).toBeInTheDocument()
-  expect(within(exStrip).getByRole('link', { name: /进入持仓与自选/ })).toHaveAttribute('href', '/portfolio')
+  expect(within(exStrip).getByRole('link', { name: /进入自选与提醒/ })).toHaveAttribute('href', '/portfolio')
 
   // 3. Bottom Compact 1-Line Quant/Event Rail: ZERO empty apology bars when promoted=0 & activeEvents=0!
   const rail = screen.getByTestId('radar-quant-event-rail')
@@ -372,10 +353,9 @@ test('v11.0 Option B /radar renders 64px Macro HUD Ribbon, Merged 2-Col AI Edge 
   expect(screen.queryByTestId('zero-promoted-pipeline-bar')).toBeNull()
   expect(screen.queryByLabelText('宏观事件观察池雷达')).toBeNull()
 
-  // Canonical query keys only (NEVER sidecar-*)
+  // ZERO /ai/* fetches on page mount & zero sidecar-* query keys
   const queryKeys = qc.getQueryCache().getAll().map((q) => String(q.queryKey[0]))
-  expect(queryKeys).toContain('ai-morning-brief')
-  expect(queryKeys).toContain('ai-portfolio-summary')
+  expect(fetchedPaths.some((p) => p.startsWith('/ai/'))).toBe(false)
   expect(queryKeys.some((k) => k.startsWith('sidecar-'))).toBe(false)
   expect(fetchedPaths).not.toContain('/api/screens/momentum')
   expect(document.body.textContent ?? '').not.toMatch(FORBIDDEN_WORDING_RE)
@@ -612,7 +592,7 @@ test('v11.0 Tab 1 static hygiene guard: ZERO Sparkles/✦, backdrop-blur, tb-gla
     [
       './RadarPage.tsx',
       './DailyWarRoomVerdictCard.tsx',
-      './TodayAiBriefCard.tsx',
+      './WarRoomIntelligencePlate.tsx',
       './WatchlistSymbolAlertsPanel.tsx',
       './PendingDossierReviewStrip.tsx',
       './PromotedStrategiesMonitor.tsx',

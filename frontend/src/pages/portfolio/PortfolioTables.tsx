@@ -12,7 +12,7 @@ import {
   type PortfolioWorkbenchRow,
 } from './portfolioData'
 
-type SortKey = 'priority' | 'symbol' | 'weight' | 'ret1d' | 'ret1m' | 'valuation'
+type SortKey = 'priority' | 'symbol' | 'ret1d' | 'ret1m' | 'valuation'
 type SortDir = 'asc' | 'desc'
 
 const TIER_RANK: Record<PortfolioRowTier, number> = { red: 0, yellow: 1, green: 2 }
@@ -97,18 +97,11 @@ export function PortfolioInstrumentTable({
     const copy = [...rows]
     copy.sort((a, b) => {
       if (sortKey === 'priority') {
-        return (
-          TIER_RANK[a.tier] - TIER_RANK[b.tier] ||
-          (b.weight_pct ?? -1) - (a.weight_pct ?? -1) ||
-          a.symbol.localeCompare(b.symbol)
-        )
+        return TIER_RANK[a.tier] - TIER_RANK[b.tier] || a.symbol.localeCompare(b.symbol)
       }
       if (sortKey === 'symbol') {
         const cmp = a.symbol.localeCompare(b.symbol)
         return sortDir === 'asc' ? cmp : -cmp
-      }
-      if (sortKey === 'weight') {
-        return compareNullableNum(a.weight_pct, b.weight_pct, sortDir) || a.symbol.localeCompare(b.symbol)
       }
       if (sortKey === 'ret1d') {
         return compareNullableNum(a.ret_1d_pct, b.ret_1d_pct, sortDir) || a.symbol.localeCompare(b.symbol)
@@ -152,48 +145,15 @@ export function PortfolioInstrumentTable({
                   {row.name ?? row.symbol}
                 </span>
                 <StatusBadge tone={row.bucket === 'portfolio' ? 'info' : 'neutral'}>
-                  {row.bucket === 'portfolio' ? '持仓' : '计划'}
+                  {row.bucket === 'portfolio' ? '核心观察' : '计划'}
                 </StatusBadge>
                 {row.kind === 'etf' && <StatusBadge tone="violet">ETF</StatusBadge>}
               </div>
-              {row.sector && <div className="text-xs text-muted">{row.sector}</div>}
             </div>
           </div>
         ),
       },
     ]
-
-    if (mode === 'holdings') {
-      cols.push({
-        id: 'weight',
-        header: (
-          <SortHeader
-            label="占比%"
-            align="right"
-            active={sortKey === 'weight'}
-            direction={sortDir}
-            onClick={() => toggleSort('weight')}
-          />
-        ),
-        numeric: true,
-        render: (row) =>
-          row.weight_pct != null ? (
-            <div className="flex flex-col items-end gap-1" data-testid={`portfolio-weight-${row.symbol}`}>
-              <span className="font-mono text-table font-semibold text-primary">
-                {row.weight_pct.toFixed(1)}%
-              </span>
-              <div className="h-1 w-14 overflow-hidden rounded-full bg-white/10">
-                <div
-                  className="h-full rounded-full bg-sky-400/80"
-                  style={{ width: `${Math.max(5, Math.min(100, row.weight_pct * 2.5))}%` }}
-                />
-              </div>
-            </div>
-          ) : (
-            <span className="font-mono text-xs text-muted">未填权重</span>
-          ),
-      })
-    }
 
     cols.push(
       {
@@ -346,12 +306,12 @@ export function PortfolioInstrumentTable({
     )
 
     return cols
-  }, [mode, sortDir, sortKey, toggleSort])
+  }, [sortDir, sortKey, toggleSort])
 
   return (
     <div className="tb-plate overflow-hidden">
       <DataTable
-        ariaLabel={mode === 'holdings' ? '当前持仓列表' : '待买计划列表'}
+        ariaLabel={mode === 'holdings' ? '核心观察清单' : '待买计划列表'}
         columns={columns}
         rows={sortedRows}
         getRowKey={(row) => `${row.bucket}-${row.symbol}`}
@@ -365,11 +325,11 @@ export function PortfolioInstrumentTable({
 const TRIGGER_PRESET_ACTIONS = [
   {
     label: '新增 5Y 低估提醒',
-    prompt: '/alert 请为核心持仓与待买计划标的评估并配置「5Y 估值分位 ≤ 20%」低估监控提醒。',
+    prompt: '/alert 请为核心观察与待买计划标的评估并配置「5Y 估值分位 ≤ 20%」低估监控提醒。',
   },
   {
     label: '新增 200DMA 预警',
-    prompt: '/alert 请为核心持仓与待买计划标的评估并配置「价格跌破 200DMA」趋势预警条件。',
+    prompt: '/alert 请为核心观察与待买计划标的评估并配置「价格跌破 200DMA」趋势预警条件。',
   },
   {
     label: '新增财报前提醒',
@@ -409,7 +369,7 @@ export function PortfolioTriggersTable({
             </button>
             {row.bucket && (
               <StatusBadge tone={row.bucket === 'portfolio' ? 'info' : 'neutral'}>
-                {row.bucket === 'portfolio' ? '持仓' : '计划'}
+                {row.bucket === 'portfolio' ? '核心观察' : '计划'}
               </StatusBadge>
             )}
             {row.name && <span className="max-w-[140px] truncate text-xs text-secondary">{row.name}</span>}
@@ -501,7 +461,7 @@ export function PortfolioTriggersTable({
           type="button"
           onClick={() =>
             openCopilot({
-              prompt: '/alert 请基于我的当前持仓与待买计划，为我新增或批量管理监控条件提醒。',
+              prompt: '/alert 请基于我的核心观察与待买计划，为我新增或批量管理监控条件提醒。',
             })
           }
           className="inline-flex h-7 items-center gap-1.5 rounded-full border border-white/14 bg-white/[0.06] px-3 text-xs font-medium text-info transition-colors hover:border-white/24 hover:bg-white/[0.12]"

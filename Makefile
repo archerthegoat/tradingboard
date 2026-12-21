@@ -1,4 +1,4 @@
-.PHONY: install api check check-api check-workflows verify-smoke land dev dev-backend dev-frontend import-legacy backup refresh refresh-spx refresh-fundamentals backfill-macro-history seed start serve serve-install serve-restart serve-uninstall schedule-install schedule-uninstall systemd-render systemd-install systemd-restart systemd-uninstall sidecar-install digest-dry-run deploy
+.PHONY: install api check check-api check-workflows verify-smoke land dev dev-backend dev-frontend import-legacy backup refresh refresh-spx refresh-fundamentals backfill-macro-history seed start serve serve-install serve-restart serve-uninstall schedule-install schedule-uninstall systemd-render systemd-install systemd-restart systemd-uninstall sidecar-install deploy
 
 BACKEND := cd backend && uv run
 FRONTEND := cd frontend && npm run --silent
@@ -171,20 +171,13 @@ systemd-uninstall:
 	sudo rm -f $(SYSTEMD_DIR)/tradingboard-server.service $(SYSTEMD_DIR)/tradingboard-refresh.service $(SYSTEMD_DIR)/tradingboard-refresh.timer $(SYSTEMD_DIR)/tradingboard-refresh-catchup.service $(SYSTEMD_DIR)/tradingboard-refresh-catchup.timer $(SYSTEMD_DIR)/tradingboard-refresh-weekly.service $(SYSTEMD_DIR)/tradingboard-refresh-weekly.timer
 	sudo systemctl daemon-reload
 
-# Install isolated DeepSeek Sidecar (optional: WITH_CADDY=1 WITH_DIGEST=1 STATE_DIR=... DRY_RUN=1).
+# Install isolated DeepSeek Sidecar (optional: WITH_CADDY=1 STATE_DIR=... DRY_RUN=1).
 sidecar-install:
 	@chmod +x scripts/install-sidecar-linux.sh
 	./scripts/install-sidecar-linux.sh \
 		$(if $(filter 1 true yes,$(WITH_CADDY)),--with-caddy,) \
-		$(if $(filter 1 true yes,$(WITH_DIGEST)),--with-digest,) \
 		$(if $(STATE_DIR),--state-dir "$(STATE_DIR)",) \
 		$(if $(filter 1 true yes,$(DRY_RUN)),--render-only,)
-
-# Preview the pre-market War-Room morning digest locally without sending SMTP email.
-digest-dry-run:
-	PYTHONPATH="$(CURDIR)" uv run --project backend --no-sync python -m sidecar.notifier --mode morning --dry-run \
-		$(if $(TB_API_URL),--tb-url "$(TB_API_URL)",) \
-		$(if $(TB_SIDECAR_URL),--sidecar-url "$(TB_SIDECAR_URL)",)
 
 # Deploy latest origin/main to a remote Linux host via its guarded scripts/deploy-linux.sh.
 # Never hardcode hostnames or IPs in Git: pass TB_DEPLOY_HOST=<ssh-alias> (optional TB_DEPLOY_DIR, TB_SSH_OPTS).

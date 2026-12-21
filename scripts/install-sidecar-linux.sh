@@ -1,7 +1,6 @@
 #!/usr/bin/env bash
-# Idempotent Linux systemd installer for the TradingBoard Isolated DeepSeek Sidecar,
-# optional Single-Port Loopback Caddy Reverse Proxy (`--with-caddy`), and optional
-# Weekday Pre-Market SMTP/Gmail Digest Timer (`--with-digest`).
+# Idempotent Linux systemd installer for the TradingBoard Isolated DeepSeek Sidecar
+# and optional Single-Port Loopback Caddy Reverse Proxy (`--with-caddy`).
 #
 # Hard security & physical isolation invariants:
 #   - Extracts ONLY `TB_AGENT_TOKEN` from Core `.env` into `chmod 600` `<state-dir>/sidecar.env`
@@ -24,7 +23,6 @@ SYSTEMCTL_BIN="${TB_SYSTEMCTL_BIN:-systemctl}"
 CADDY_BIN="${TB_CADDY_BIN:-caddy}"
 
 WITH_CADDY=0
-WITH_DIGEST=0
 RENDER_ONLY=0
 CORE_PORT_ARG=""
 
@@ -35,7 +33,6 @@ Usage: scripts/install-sidecar-linux.sh [OPTIONS]
 Options:
   --with-caddy        Also install loopback Caddy reverse proxy on 127.0.0.1:4200
                       (routes /ai/* -> :4201 unbuffered SSE, /* -> Core :4202)
-  --with-digest       Also install weekday pre-market SMTP/Gmail digest service & timer
   --state-dir PATH    Sidecar state directory (default: /var/lib/tradingboard-sidecar)
   --core-port PORT    Core loopback port (default: 4202 with --with-caddy, else 4200)
   --user USER         Systemd service user (default: current user)
@@ -49,10 +46,6 @@ while [ $# -gt 0 ]; do
   case "$1" in
     --with-caddy)
       WITH_CADDY=1
-      shift
-      ;;
-    --with-digest)
-      WITH_DIGEST=1
       shift
       ;;
     --state-dir)
@@ -346,24 +339,6 @@ EOF
   echo "[sidecar-install] rendered Caddyfile ($STATE_DIR/Caddyfile), tb-caddy-proxy.service, and Core port drop-in (:${CORE_PORT})"
 fi
 
-if [ "$WITH_DIGEST" -eq 1 ]; then
-  DIGEST_SVC_TMPL="$REPO_ROOT/ops/systemd/tb-daily-digest.service.tmpl"
-  DIGEST_TMR_SRC="$REPO_ROOT/ops/systemd/tb-daily-digest.timer"
-  if [ ! -f "$DIGEST_SVC_TMPL" ] || [ ! -f "$DIGEST_TMR_SRC" ]; then
-    echo "INSTALL FAIL: missing daily digest templates under ops/systemd/" >&2
-    exit 1
-  fi
-  sed -e "s#__USER__#${ESC_USER}#g" \
-      -e "s#__REPO__#${ESC_REPO}#g" \
-      -e "s#__STATE_DIR__#${ESC_STATE}#g" \
-      -e "s#__TB_API_URL__#${ESC_TB_URL}#g" \
-      -e "s#__SIDECAR_URL__#${ESC_SIDECAR_URL}#g" \
-      -e "s#__PATH__#${ESC_PATH}#g" \
-      "$DIGEST_SVC_TMPL" > "$SYSTEMD_OUT/tb-daily-digest.service"
-  cp "$DIGEST_TMR_SRC" "$SYSTEMD_OUT/tb-daily-digest.timer"
-  echo "[sidecar-install] rendered tb-daily-digest.service and tb-daily-digest.timer"
-fi
-
 # 4. Install units into systemd & enable/start unless --render-only.
 if [ "$RENDER_ONLY" -eq 1 ]; then
   echo "[sidecar-install] --render-only complete (skipped systemd install & service activation)"
@@ -390,12 +365,6 @@ else
     ENABLE_UNITS+=("tb-caddy-proxy.service")
   fi
 
-  if [ "$WITH_DIGEST" -eq 1 ]; then
-    run_privileged install -m 0644 "$SYSTEMD_OUT/tb-daily-digest.service" "$SYSTEMD_DIR/tb-daily-digest.service"
-    run_privileged install -m 0644 "$SYSTEMD_OUT/tb-daily-digest.timer" "$SYSTEMD_DIR/tb-daily-digest.timer"
-    ENABLE_UNITS+=("tb-daily-digest.timer")
-  fi
-
   run_privileged "$SYSTEMCTL_BIN" daemon-reload
 
   # Shift Core off 4200 onto CORE_PORT before starting Caddy on 127.0.0.1:4200.
@@ -408,10 +377,7 @@ else
   echo "[sidecar-install] installed and enabled: ${ENABLE_UNITS[*]}"
 fi
 
-# 5. Print exact 1-line next steps for DEEPSEEK_KEY_FILE and smtp.env.
+# 5. Print exact 1-line next steps for DEEPSEEK_KEY_FILE.
 echo ""
 echo "Next step (1-line DeepSeek API key setup):"
 echo "  (umask 077 && printf '%s\\n' '<YOUR_DEEPSEEK_API_KEY>' > '${STATE_DIR}/deepseek.key') && sudo systemctl restart tb-ai-sidecar.service"
-echo ""
-echo "Next step (1-line SMTP / Gmail App Password setup for smtp.env):"
-echo "  (umask 077 && printf 'TB_SMTP_HOST=smtp.gmail.com\\nTB_SMTP_PORT=587\\nTB_SMTP_USER=sender@example.com\\nTB_SMTP_PASSWORD_FILE=${STATE_DIR}/smtp.pass\\nTB_NOTIFY_TO=recipient@example.com\\n' > '${STATE_DIR}/smtp.env' && printf '%s\\n' 'YOUR-APP-PASSWORD' > '${STATE_DIR}/smtp.pass')"

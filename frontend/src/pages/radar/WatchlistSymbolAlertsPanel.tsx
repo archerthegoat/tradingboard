@@ -1,7 +1,6 @@
 import { AlertTriangle, ArrowRight, BellRing, CheckCircle2, FileCheck2, Radio, TrendingDown, TrendingUp } from 'lucide-react'
 import { useMemo } from 'react'
 import { Link } from 'react-router'
-import type { SidecarPortfolioSummary } from '@/api/sidecar'
 import { StatusBadge } from '@/components/Primitives'
 import { useQuickFact } from '@/components/QuickFactContext'
 import { cn } from '@/lib/utils'
@@ -35,26 +34,23 @@ function isCoreBucket(raw: string | null | undefined): boolean {
  * Compact Red-Light Exception Action Strip for Tab 1 (`/radar`) Right Column:
  * ONLY surfaces urgent actionable items:
  * 1. Pending dossiers (`待审研报`)
- * 2. Fired triggers / high-severity alerts on core (`portfolio` / `plan` / `holdings_overlay`) tickers (strictly excludes `watch`)
- * 3. Core holdings / core tickers moving `>= 4%` in 1D
+ * 2. Fired triggers / high-severity alerts on core (`portfolio` / `plan`) tickers (strictly excludes `watch`)
+ * 3. Core watchlist tickers moving `>= 4%` in 1D
  * 4. Active promoted strategies (`promotedStrategiesCount > 0`)
  * 5. Active historical event triggers (`activeEventsCount > 0`)
  *
- * When zero urgent exceptions exist, renders ONE clean frosted all-clear strip + `进入持仓与自选 →` link.
- * NEVER renders dead-end `巡检待审估值档案` buttons when `pendingDossierReviews.length === 0`.
+ * When zero urgent exceptions exist, renders ONE clean frosted all-clear strip + `进入自选与提醒 →` link.
  */
 export function WatchlistSymbolAlertsPanel({
   alerts,
   overview = [],
   pendingDossierReviews = [],
-  portfolio = null,
   promotedStrategiesCount = 0,
   activeEventsCount = 0,
 }: {
   alerts: readonly RadarWatchlistAlert[]
   overview?: readonly RadarWatchlistOverviewItemModel[]
   pendingDossierReviews?: readonly QuickFactPendingDossierReviewModel[]
-  portfolio?: SidecarPortfolioSummary | null
   promotedStrategiesCount?: number
   activeEventsCount?: number
 }) {
@@ -62,25 +58,11 @@ export function WatchlistSymbolAlertsPanel({
 
   const urgentItems = useMemo<UrgentExceptionItem[]>(() => {
     const items: UrgentExceptionItem[] = []
-    const holdingSymbols = new Set<string>()
-    const holdingMoveBySym = new Map<string, number>()
-
-    if (portfolio?.active) {
-      for (const pos of portfolio.positions ?? []) {
-        const sym = typeof pos.ticker === 'string' ? pos.ticker.trim().toUpperCase() : ''
-        if (!sym) continue
-        holdingSymbols.add(sym)
-        if (isNum(pos.ret_1d_pct)) {
-          holdingMoveBySym.set(sym, pos.ret_1d_pct)
-        }
-      }
-    }
-
     const coreOverviewBySym = new Map<string, RadarWatchlistOverviewItemModel>()
     for (const ov of overview) {
       const sym = ov.symbol.trim().toUpperCase()
       if (!sym) continue
-      if (holdingSymbols.has(sym) || isCoreBucket(ov.list_bucket)) {
+      if (isCoreBucket(ov.list_bucket)) {
         coreOverviewBySym.set(sym, ov)
       }
     }
@@ -110,7 +92,7 @@ export function WatchlistSymbolAlertsPanel({
     for (const alert of alerts) {
       const sym = alert.symbol.trim().toUpperCase()
       if (!sym) continue
-      if (!holdingSymbols.has(sym) && !isCoreBucket(alert.list_bucket)) continue
+      if (!isCoreBucket(alert.list_bucket)) continue
       const isUrgentAlert =
         alert.kind === 'trigger_hit' || alert.severity === 'high'
       if (!isUrgentAlert) continue
@@ -143,11 +125,10 @@ export function WatchlistSymbolAlertsPanel({
       }
     }
 
-    // 3. Core Holdings / Portfolio / Plan moving >= 4% (1D)
+    // 3. Core Portfolio / Plan tickers moving >= 4% (1D)
     const moveSeen = new Set<string>()
-    for (const sym of new Set([...holdingSymbols, ...coreOverviewBySym.keys()])) {
-      const ov = coreOverviewBySym.get(sym)
-      const ret1d = isNum(ov?.ret_1d_pct) ? ov.ret_1d_pct : holdingMoveBySym.get(sym)
+    for (const [sym, ov] of coreOverviewBySym.entries()) {
+      const ret1d = isNum(ov.ret_1d_pct) ? ov.ret_1d_pct : null
       if (!isNum(ret1d) || Math.abs(ret1d) < BIG_MOVE_THRESHOLD_PCT || moveSeen.has(sym)) continue
       moveSeen.add(sym)
       const dir = ret1d >= 0 ? '+' : ''
@@ -158,7 +139,7 @@ export function WatchlistSymbolAlertsPanel({
         symbol: sym,
         badge: `单日异动 ${dir}${ret1d.toFixed(1)}%`,
         title: `${sym} 今日波动超 ${BIG_MOVE_THRESHOLD_PCT.toFixed(0)}%`,
-        detail: holdingSymbols.has(sym) ? '核心持仓' : '核心自选',
+        detail: ov.list_bucket === 'portfolio' ? '核心观察' : '待买计划',
         to: '/portfolio',
       })
     }
@@ -189,7 +170,7 @@ export function WatchlistSymbolAlertsPanel({
     }
 
     return items
-  }, [activeEventsCount, alerts, overview, pendingDossierReviews, portfolio, promotedStrategiesCount])
+  }, [activeEventsCount, alerts, overview, pendingDossierReviews, promotedStrategiesCount])
 
   return (
     <div
@@ -209,7 +190,7 @@ export function WatchlistSymbolAlertsPanel({
           to="/portfolio"
           className="inline-flex items-center gap-1 text-xs font-medium text-info transition-colors hover:text-primary"
         >
-          <span>进入持仓与自选</span>
+          <span>进入自选与提醒</span>
           <ArrowRight className="h-3.5 w-3.5" aria-hidden="true" />
         </Link>
       </div>
@@ -221,13 +202,13 @@ export function WatchlistSymbolAlertsPanel({
         >
           <span className="inline-flex items-center gap-2 text-secondary">
             <CheckCircle2 className="h-3.5 w-3.5 shrink-0 text-pos" aria-hidden="true" />
-            <span>今日核心持仓、触发条件与待审队列均无红灯异常</span>
+            <span>今日核心自选、触发条件与待审队列均无红灯异常</span>
           </span>
           <Link
             to="/portfolio"
             className="inline-flex shrink-0 items-center gap-1 font-medium text-info hover:underline"
           >
-            <span>查看完整持仓与计划</span>
+            <span>查看完整自选与提醒</span>
             <ArrowRight className="h-3.5 w-3.5" aria-hidden="true" />
           </Link>
         </div>

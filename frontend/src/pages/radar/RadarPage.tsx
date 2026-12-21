@@ -2,28 +2,27 @@ import { useQuery, useQueryClient } from '@tanstack/react-query'
 import { ArrowRight, Radio, ShieldAlert } from 'lucide-react'
 import { useCallback } from 'react'
 import { Link, useNavigate } from 'react-router'
-import { eventTimelineQuery } from '@/api/queries'
-import { aiPortfolioSummaryQueryOptions } from '@/api/sidecar'
+import { eventTimelineQuery, sectorsQuery, volatilityQuery } from '@/api/queries'
 import { useReportAiContext } from '@/components/AiWorkspaceContext'
 import { cn } from '@/lib/utils'
 import { DailyWarRoomVerdictCard } from './DailyWarRoomVerdictCard'
 import { PortfolioExposureAndPulse } from './PromotedStrategiesMonitor'
 import { RadarActiveEventsPanel } from './RadarActiveEventsPanel'
 import { useRadarBattleDeskData } from './radarContracts'
-import { TodayAiBriefCard } from './TodayAiBriefCard'
+import { WarRoomIntelligencePlate } from './WarRoomIntelligencePlate'
 
 /**
- * Tab 1 — `今日决策` (`/radar`): Pure 60-Second Executive Morning Cockpit (v11.0 Option B)
+ * Tab 1 — `今日决策` (`/radar`): Pure Deterministic 60-Second Executive Morning Cockpit
  * 1. Top 64px Frosted Macro HUD Ribbon
- * 2. Merged 2-Column AI Edge & Catalysts Plate (AI Delta/Bear Case + 72h Macro Catalysts + Today's Red-Light Exceptions)
- * 3. Bottom Compact 1-Line Quant/Event Rail (ONLY expands inline details when promoted > 0 or activeEvents > 0)
+ * 2. Pure Deterministic War-Room Intelligence Plate (Zero Sidecar fetch on mount)
+ * 3. Bottom Compact 1-Line Quant/Event Rail (ONLY expands when promoted > 0 or activeEvents > 0)
  */
 export function RadarPage() {
   const qc = useQueryClient()
   const navigate = useNavigate()
   const desk = useRadarBattleDeskData()
-  const portfolioQuery = useQuery(aiPortfolioSummaryQueryOptions)
-  const portfolio = portfolioQuery.data?.active ? portfolioQuery.data : null
+  const sectorsQ = useQuery({ ...sectorsQuery, retry: false })
+  const volatilityQ = useQuery({ ...volatilityQuery, retry: false })
 
   useReportAiContext({ page: 'radar' })
 
@@ -51,9 +50,7 @@ export function RadarPage() {
           volTermHysteresis={desk.volTermHysteresis}
           rawFundingKey={desk.rawFundingKey}
           showFundingBadge={desk.showFundingBadge}
-          investedWeightPct={portfolio?.invested_weight_pct ?? null}
           combinedExposurePct={desk.combinedExposurePct}
-          portfolioActive={Boolean(portfolio?.active)}
           asOf={desk.asOf}
         />
 
@@ -63,17 +60,18 @@ export function RadarPage() {
           </div>
         )}
 
-        {/* Layer 2: Merged 2-Column AI Edge & Catalysts Plate */}
-        <TodayAiBriefCard
-          hudHeadline={desk.dailyVerdict?.headline ?? null}
-          hudPostureLabel={desk.dailyVerdict?.posture_label ?? null}
+        {/* Layer 2: Pure Deterministic War-Room Intelligence Plate */}
+        <WarRoomIntelligencePlate
+          marketVerdict={desk.marketVerdict}
+          sectors={sectorsQ.data ?? null}
+          volatility={volatilityQ.data ?? null}
           macroCatalysts={desk.macroCatalysts}
           watchlistAlerts={desk.watchlistAlerts}
           watchlistOverview={desk.watchlistOverview}
           pendingDossierReviews={desk.pendingDossierReviews}
-          portfolio={portfolio}
           promotedStrategiesCount={promotedCount}
           activeEventsCount={activeCount}
+          asOf={desk.asOf}
         />
 
         {/* Layer 3: Bottom Compact 1-Line Quant/Event Rail */}

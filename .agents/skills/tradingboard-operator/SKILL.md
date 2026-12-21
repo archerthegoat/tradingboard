@@ -1,38 +1,39 @@
 ---
 name: tradingboard-operator
 description: >-
-  Authoritative v8.0 AI-Native operator contract for consuming and operating a local
+  Authoritative v9.0 AI-Native operator contract for consuming and operating a local
   TradingBoard Core (:4202 behind single-port loopback Caddy :4200, or direct :4200)
-  and Active DeepSeek Command Harness Sidecar (:4201) from an external trading
-  assistant workspace. Covers single-port loopback Caddy topology (127.0.0.1:4200 ->
-  /ai/* :4201 unbuffered SSE + /* :4202 Core), 3-Tab Core Navigation (Market / Radar /
-  Quant Lab; /valuation retired & redirected to /radar + global Ticker Inspector Drawer),
-  3 Permission Rings (Ring 0 auto read/calc/MC preview, Ring 1 1-Click Human Confirm Card
-  via frontend/src/api/sidecar.ts -> TB_AGENT_TOKEN -> <200ms cache invalidation, Ring 2
+  and slimmed DSH v9.0 Active DeepSeek Command Harness Sidecar (:4201) from an external
+  trading assistant workspace. Covers single-port loopback Caddy topology (127.0.0.1:4200 ->
+  /ai/* :4201 unbuffered SSE + /* :4202 Core), 4-Tab Navigation (`今日决策` /radar,
+  `自选与提醒` /portfolio, `市场归因` /market, `量化验证` /quant; /valuation retired &
+  redirected to /radar + global Ticker Inspector Drawer), 3 Permission Rings (Ring 0: 13 auto
+  read/calc/math/inbox/explain tools incl. `tb_run_math`, `tb_get_research_inbox`, and
+  `tb_explain_screen_or_symbol`; Ring 1: 7 1-Click Human Confirm Card tools via
+  frontend/src/api/sidecar.ts -> TB_AGENT_TOKEN -> <200ms cache invalidation; Ring 2:
   physically unreachable TB_HUMAN_TOKEN/shell/git/broker/raw-dollar files), dual-token
   auth (`TB_AGENT_TOKEN` vs `TB_HUMAN_TOKEN`), fail-closed `TB_OOS_PEEK_POLICY=human_only`,
-  5 open-source distilled observation dimensions (Collateral 3-State Machine + cashification
+  deterministic observation dimensions (Collateral 3-State Machine + cashification
   + gold/silver decoupling, `vol_term` 2-day `contango (<0.95)` hysteresis, `RMP-vs-QE` &
   Fed Pivot 3 triggers / oil-UST flip / `USD/JPY 160`, post-close 4-column confirmation +
-  true 3-state breadth + decoupled 12W RRG & `1D/5D` sector flows, Autonomous Buy-Side
-  Sector/Ticker Research & Delta Re-Valuation into `pending_review`), Migration #28
+  true 3-state breadth + decoupled 12W RRG & `1D/5D` sector flows), Migration #28
   (`user_version=28`: technical `watchlist_triggers` + `PATCH`/batch, `pinned_portfolio_presets`,
   `sector_playbooks`, `valuation_dossiers` `pending_review`/`rejected`/`delta_summary_json`/`critic_json`),
   passive structured push APIs (`PUT /api/watchlist/sync`, `POST/GET /api/news/briefs`,
   `POST /api/news/metrics` Day-0 T+1 PIT `NEWS_*`), Event vs Strategy separation +
   Multi-Strategy Combiner (`GET /api/strategies/combine`), health & ledger integrity checks,
   mandatory zero-LLM `dossier/1` grounding verification (`tb valuation dossier verify-grounding`),
-  `tb math`, `tb simulate`, `strategy-proto-v1.3` & two-stage `qualify`, open-source SMTP/Gmail
-  digest & 24h-dedup alerts (`sidecar/notifier.py`), hardened 7x24 Loop (b) orchestration,
-  the 3-role external multi-agent protocol, and the 10-code semantic exit-code playbook.
+  `tb math`, `tb simulate`, `strategy-proto-v1.3` & two-stage `qualify`, hardened 7x24
+  Loop (b) orchestration, the 3-role external multi-agent protocol, and the 10-code semantic
+  exit-code playbook.
 ---
 
-# TradingBoard Operator v8.0（Authoritative AI-Native Control Plane & Active Sidecar Contract）
+# TradingBoard Operator v9.0（Authoritative AI-Native Control Plane & Slimmed DSH v9.0 Sidecar Contract）
 
-This skill defines the authoritative v8.0 contract between any external AI trading
+This skill defines the authoritative v9.0 contract between any external AI trading
 assistant workspace, a local TradingBoard Core instance (`127.0.0.1:4202` behind
 single-port loopback Caddy `127.0.0.1:4200`, or direct `127.0.0.1:4200` when Caddy
-is not enabled), and the Active DeepSeek Command Harness & Notifier Sidecar
+is not enabled), and the slimmed DSH v9.0 Active DeepSeek Command Harness Sidecar
 (`sidecar/` on `127.0.0.1:4201`).
 
 **Strict Open-Source, Single-Port Loopback & Dual-Plane Physical Separation Boundary**:
@@ -44,24 +45,27 @@ is not enabled), and the Active DeepSeek Command Harness & Notifier Sidecar
 - **Deterministic Quant Core (`127.0.0.1:4202` / direct `:4200`)**: `0 LLM`,
   `0 personal holdings` (zero dollar/account/cost/share/PnL columns), browser-side
   `0 useMutation` / `0 /api/*` writes, and `0 built-in` news/social scrapers.
-  Hosts **3-Tab Decision-Funnel Navigation** (v9.0: default `/` -> Tab 1 `今日决策` `/radar`, Tab 2 `市场归因` `/market`, Tab 3 `量化验证` `/quant`; standalone `/valuation` tab stays retired and redirected to `/radar` + zero-blur docked right rail `[Copilot | 标的检视]`). Exposes passive
+  Hosts **4-Tab Decision-Funnel Navigation** (default `/` -> Tab 1 `今日决策` `/radar`
+  with pure deterministic `WarRoomIntelligencePlate` and zero `/ai/*` fetches on mount,
+  Tab 2 `自选与提醒` `/portfolio` with pure deterministic watchlist/triggers/dossiers
+  and zero Sidecar dependency, Tab 3 `市场归因` `/market`, Tab 4 `量化验证` `/quant`;
+  standalone `/valuation` stays retired and redirected to `/radar` + zero-blur docked
+  right rail `[Copilot | 标的检视]`). Exposes passive
   `TB_AGENT_TOKEN`-gated push/auxiliary APIs (`PUT /api/watchlist/sync`,
   `POST/PATCH/DELETE /api/watchlist/triggers*`, `POST /api/news/{briefs,metrics}`,
   `GET/PUT/POST /api/research/playbooks*`, `GET /api/valuation/dossiers/pending`,
   `POST /api/valuation/dossiers/{symbol}/decide`) enforcing strict privacy,
   directive, grounding, and anti-backfill guards (`HTTP 422`).
-- **Active DeepSeek Command Harness & Notifier (`sidecar/` on `127.0.0.1:4201`)**:
-  Standalone FastAPI process holding **ONLY** `TB_AGENT_TOKEN` + `DEEPSEEK_API_KEY`
-  (or `DEEPSEEK_KEY_FILE`) + optional read-only percentage-only
-  `TB_PRIVATE_HOLDINGS_FILE` (`{as_of, cash_weight_pct, positions: [{ticker, asset_class, weight_pct}]}`;
-  fail-closed validator rejects any dollar, NLV, free cash, cost basis, shares,
-  account ID, or PnL key) + optional stdlib SMTP/Gmail credentials for
-  `sidecar/notifier.py`. Hard-ignores/refuses `TB_HUMAN_TOKEN`, `GITHUB_TOKEN`,
-  and direct SQLite writes. Browser access to Sidecar mutations is locked to the
-  single T1 client `frontend/src/api/sidecar.ts` (enforced by `gate_infra`
-  `frontend/src/readonlyGuard.test.ts`), strictly sending CSRF-protected
-  `POST /ai/chat` and `POST /ai/actions/{id}/{confirm,cancel}` (plus strict-GET `GET /ai/portfolio/summary` percentage-only overlay and structured `GET /ai/morning-brief`) under **3 Permission
-  Rings**:
+- **Slimmed DSH v9.0 Active DeepSeek Command Harness (`sidecar/` on `127.0.0.1:4201`)**:
+  Standalone FastAPI process (7 routes, 13 Ring-0 tools, 7 Ring-1 tools) holding **ONLY**
+  `TB_AGENT_TOKEN` + `DEEPSEEK_API_KEY` (or `DEEPSEEK_KEY_FILE`). Legacy `notifier.py`,
+  `holdings_overlay.py`, `research_analyst.py`, `/ai/morning-brief`, `/ai/portfolio/summary`,
+  `/ai/research/triggers`, `/ai/research/run-incremental`, and `--with-digest` are retired.
+  Hard-ignores/refuses `TB_HUMAN_TOKEN`, `GITHUB_TOKEN`, and direct SQLite writes. Browser
+  access to Sidecar mutations is locked to the single T1 client `frontend/src/api/sidecar.ts`
+  (enforced by `gate_infra` `frontend/src/readonlyGuard.test.ts`), strictly sending
+  CSRF-protected `POST /ai/chat` and `POST /ai/actions/{id}/{confirm,cancel}` under
+  **3 Permission Rings**:
   - **Ring 0**: automatic read-only Core BFF fetches & stateless `tb math` /
     Monte Carlo preview (zero DB/ledger writes).
   - **Ring 1**: AI proposal -> **1-Click Human Confirm Card** (`proposal_id` +
@@ -623,36 +627,44 @@ and explicit invalidation conditions.
 
 ---
 
-## 7. Active DeepSeek Command Harness (`:4201`), SMTP/Gmail Notifier, Loop (b) & 3-Role Protocol
+## 7. Slimmed DSH v9.0 Active Command Harness (`:4201`), Loop (b) & 3-Role Protocol
 
-### 7.1 Active DeepSeek Command Harness (`127.0.0.1:4201`, via Single-Port Caddy `:4200/ai/*`)
+### 7.1 Slimmed DSH v9.0 Active DeepSeek Command Harness (`127.0.0.1:4201`, via Single-Port Caddy `:4200/ai/*`)
 
 When enabled alongside Core (`127.0.0.1:4202` behind Caddy `:4200`, or direct `:4200`),
 the standalone Sidecar (`sidecar/server.py`, `ops/systemd/tb-ai-sidecar.service.tmpl`,
-`MemoryMax=512M`, `Nice=5`, `UV_CACHE_DIR=__STATE_DIR__/uv-cache`) provides grounded
-Active Copilot synthesis, Ring 0/1 tool orchestration, and Buy-Side Analyst delta
-re-valuation without placing any LLM calls or personal portfolio weights inside Core:
+`MemoryMax=512M`, `Nice=5`, `UV_CACHE_DIR=__STATE_DIR__/uv-cache`) exposes **exact 7 routes**
+with **13 Ring-0 read/compute tools** and **7 Ring-1 confirmation-card tools** (`HARNESS_VERSION = "9.0"`):
 
 | Endpoint | Ring / Method | Purpose & Contract |
 | --- | :---: | --- |
-| `GET /ai/health` | Read-only | Returns `{status, tb_reachable, deepseek_configured, holdings_overlay_active, cached_morning_brief_gen, fast_model, deep_model}`. |
-| `GET /ai/morning-brief` | Read-only | Generation-cached daily synthesis keyed on Core `meta.generation` (`<50ms` hit; `?refresh=1` to force regeneration; pre-warmed at `07:15 CST`). |
-| `GET /ai/synthesize` | Read-only SSE | Backwards-compatible stateless `text/event-stream` grounded synthesis (`?page=radar&symbol=&strategy_id=&mode=fast\|deep&q=`) citing `tb_data_hash` and `<untrusted_news_data>` isolation. |
+| `GET /ai/health` | Read-only | Returns `{status, tb_reachable, deepseek_configured, fast_model, deep_model, harness_version, active_tools_enabled, tools_enabled, pending_proposals_count, running_job_id, active_jobs}`. |
+| `GET /ai/synthesize` | Read-only SSE | Stateless `text/event-stream` grounded synthesis (`?page=radar&symbol=&strategy_id=&mode=fast\|deep&q=`) citing `[tb_data_hash:<12>]` and `<untrusted_news_data>` isolation. |
 | `GET /ai/research-inbox` | Read-only | Read-only reader of `TB_RESEARCH_INBOX_DIR` (`?days=7`) returning Loop (b) daily funnel & promote-ready cards. |
-| `GET /ai/jobs/{id}` | Read-only | Polls asynchronous background Ring-1 Dev qualification or Buy-Side Analyst job progress. |
-| `POST /ai/chat` | Ring 0/1 SSE (CSRF) | Accepts structured UI context (`<AiWorkspaceContext>` / `<TelemetryPlate>` `chartFocus`), streams Ring 0 tool traces, rich cards, and structured Ring 1 Action Proposals (`proposal_id`, `confirm_nonce`, diff preview, ledger warning). |
+| `GET /ai/jobs/{id}` | Read-only | Polls asynchronous background Ring-1 Dev qualification or Monte Carlo save job progress. |
+| `POST /ai/chat` | Ring 0/1 SSE (CSRF) | Accepts structured UI context (`<AiWorkspaceContext>` / `<TelemetryPlate>` `chartFocus`), streams Ring-0 tool traces, rich cards, and structured Ring-1 Action Proposals (`proposal_id`, `confirm_nonce`, diff preview, ledger warning). |
 | `POST /ai/actions/{id}/confirm` | Ring 1 (CSRF) | Verifies `confirm_nonce`, executes the single human-approved allowlisted Core write via `TB_AGENT_TOKEN`, and returns `{ok, result, new_generation, invalidate_scopes, job_id?}` driving `<200ms` React Query cache invalidation. |
 | `POST /ai/actions/{id}/cancel` | Ring 1 (CSRF) | Cancels a pending Ring-1 proposal without touching Core. |
 
+**DSH v9.0 Ring-0 Tools (13 Auto Read/Compute Tools)**:
+- Core data & previews: `tb_get_screen`, `tb_get_ticker_facts`, `tb_list_triggers_and_watchlist`, `tb_combine_strategies`, `tb_get_strategy_or_event_detail`, `tb_preview_monte_carlo`, `tb_calc_valuation_scenarios`, `tb_preview_strategy_backtest`, `tb_get_news_and_inbox`, `tb_get_playbooks_and_pending_dossiers`.
+- v9.0 superpowers:
+  - **`tb_run_math`**: wraps all 8 `/api/math/*` routes (`metrics`, `factors`, `vol`, `cov`, `pca`, `stationarity`, `regime_matrix` [hard-forced `split="dev_only"`], `cross_asset_profile`), emitting a compact `metric_grid` Rich Card (forbids LLM hand-calculation).
+  - **`tb_get_research_inbox`**: Loop B candidate summary via `GET /api/screens/research-inbox?days=...` with local `inbox_reader` fallback (`oos_accessed=False`).
+  - **`tb_explain_screen_or_symbol`**: 1-call structured excavation for `target_kind="symbol"` or `target_kind="screen"` (for `radar`, includes Top 3 sector leaders/laggards + `vix1d`/`vvix`/`weekly_implied_move_pct`).
+
+**DSH v9.0 Ring-1 Tools (7 Confirmation-Card Tools)**:
+`propose_watchlist_trigger`, `propose_watchlist_sync`, `propose_pin_combiner_preset`, `propose_strategy_or_event_explore`, `propose_save_monte_carlo`, `propose_push_catalyst_note`, `propose_decide_pending_dossier`.
+*(Retired in DSH v9.0: `propose_run_equity_or_sector_research`, `propose_send_digest_email`, `sidecar/research_analyst.py`, `sidecar/notifier.py`, `sidecar/holdings_overlay.py`, `/ai/morning-brief`, `/ai/portfolio/summary`, `/ai/research/triggers`, `/ai/research/run-incremental`, and `tb-daily-digest`.)*
+
 **3 Permission Rings & Privacy Firewall**:
-- **Ring 0 (Auto Read & Stateless Preview)**: Core read-only BFFs, 5 observation dimensions, `tb math`, and stateless Monte Carlo preview (zero DB writes, zero FDR cost).
-- **Ring 1 (1-Click Human Confirm Card)**: Watchlist/trigger CRUD, `pinned_portfolio_presets`, `news_briefs` push, Dev `qualify` / MC `--save`, Buy-Side `pending_review` dossier submission & human `/decide` review. Only `frontend/src/api/sidecar.ts` (`T1`, guarded by `gate_infra` `frontend/src/readonlyGuard.test.ts`) may call `POST /ai/*`; Core `/api/*` remains strictly `0 useMutation` / `0 browser writes`.
-- **Ring 2 (Physically Unreachable)**: `TB_HUMAN_TOKEN` OOS unseal (`promote-check`) / `publish` / `promote`, shell / `git` / source edits, broker orders, and raw dollar/account files. Sidecar refuses to boot or notify if `TB_HUMAN_TOKEN` or `GITHUB_TOKEN` is detected in environment.
+- **Ring 0 (Auto Read & Stateless Preview)**: Core read-only BFFs (incl. `research-inbox` & `instruments/snapshot`), 5 observation dimensions, all 8 `/api/math/*` routes via `tb_run_math`, and stateless Monte Carlo preview (zero DB writes, zero FDR cost).
+- **Ring 1 (1-Click Human Confirm Card)**: Watchlist/trigger CRUD, `pinned_portfolio_presets`, `news_briefs` push, Dev `qualify` / MC `--save`, and pending dossier `/decide` review. Only `frontend/src/api/sidecar.ts` (`T1`, guarded by `gate_infra` `frontend/src/readonlyGuard.test.ts`) may call `POST /ai/*`; Core `/api/*` remains strictly `0 useMutation` / `0 browser writes`.
+- **Ring 2 (Physically Unreachable)**: `TB_HUMAN_TOKEN` OOS unseal (`promote-check`) / `publish` / `promote`, shell / `git` / source edits, broker orders, and raw dollar/account files. Sidecar refuses to boot if `TB_HUMAN_TOKEN` or `GITHUB_TOKEN` is detected in environment.
 
 ```bash
-# Same-origin single-port Caddy (:4200 -> /ai/* :4201 & /* :4202) health & brief checks
+# Same-origin single-port Caddy (:4200 -> /ai/* :4201 & /* :4202) health & inbox checks
 curl -sf http://127.0.0.1:4200/ai/health
-curl -sf http://127.0.0.1:4200/ai/morning-brief
 curl -sf "http://127.0.0.1:4200/ai/research-inbox?days=7"
 curl -sfN "http://127.0.0.1:4200/ai/synthesize?page=radar&mode=fast&q=summarize%20macro%20posture"
 
@@ -661,33 +673,15 @@ curl -sf http://127.0.0.1:4200/api/valuation/dossiers/pending
 curl -sf http://127.0.0.1:4200/api/research/playbooks
 ```
 
-### 7.1b Open-Source Standard SMTP / Gmail Digest & Trigger Alert Pusher (`sidecar/notifier.py`)
-
-- **Zero Vendor Lock-In**: Pure Python stdlib SMTP (`TB_SMTP_HOST` default `smtp.gmail.com`, `TB_SMTP_PORT` default `587` STARTTLS or `465` SSL, `TB_SMTP_USER`, `TB_SMTP_PASSWORD_FILE` recommended for Gmail App Password, `TB_NOTIFY_TO`).
-- **Two Modes**:
-  - `--mode morning` (scheduled via `tb-daily-digest.{timer,service}` Mon–Fri `12:30:00 UTC` = `08:30 ET` / `20:30 CST`): compiles macro posture, Collateral `State 1/2/3`, `vol_term` gate, active risk warnings, fired triggers, pending AI re-valuation queue, and optional DeepSeek executive brief into HTML + plain-text email.
-  - `--mode alerts`: evaluates fired `watchlist_triggers`, `State 2` centripetal liquidation alerts, and new `pending_review` dossiers with persistent 24h deduplication in `<state-dir>/notifier_state.json`.
-- **Hard Privacy Wall**: Scrubs/blocks any dollar amount, account ID, or local filesystem path before sending, and fails closed if `TB_HUMAN_TOKEN` or `GITHUB_TOKEN` is present in environment.
-
-```bash
-# Dry-run morning digest & 24h-dedup alert preview (zero SMTP send)
-uv run --project backend python -m sidecar.notifier --mode morning --dry-run
-uv run --project backend python -m sidecar.notifier --mode alerts --dry-run
-```
-
 **Sidecar Privacy & One-Way Bridge Contract**:
 - Sidecar holds **ONLY** `TB_AGENT_TOKEN` + `DEEPSEEK_API_KEY`/`DEEPSEEK_KEY_FILE`
-  (configurable `DEEPSEEK_API_BASE`, `DEEPSEEK_FAST_MODEL`, `DEEPSEEK_DEEP_MODEL`) +
-  optional read-only `TB_PRIVATE_HOLDINGS_FILE` + optional SMTP credentials. It
-  hard-ignores `TB_HUMAN_TOKEN`, `GITHUB_TOKEN`, and never writes SQLite.
-- `sidecar/holdings_overlay.py` enforces a fail-closed percentage-only schema
-  (`{as_of, cash_weight_pct, positions: [{ticker, asset_class, weight_pct}]}`) and
-  rejects any dollar value, NLV, free cash, cost basis, shares, account ID, or PnL field.
-- External operator workstations use the generic one-way bridge
-  `scripts/sync_private_bridge.py` (see `docs/deployment.md §8.5`) to strip broker
-  exports locally into percentage-only weights for Sidecar `:4201`, sync TradingView
-  `plan + portfolio` watchlists, and push local GrokBot briefs/metrics to Core.
-- Linux deployment uses `scripts/install-sidecar-linux.sh [--with-caddy] [--with-digest]`
+  (configurable `DEEPSEEK_API_BASE`, `DEEPSEEK_FAST_MODEL`, `DEEPSEEK_DEEP_MODEL`). It
+  hard-ignores `TB_HUMAN_TOKEN`, `GITHUB_TOKEN`, and never writes SQLite or stores
+  personal holdings overlays.
+- External operator workstations may still use `scripts/sync_private_bridge.py`
+  (see `docs/deployment.md §8.5`) to sync TradingView `plan + portfolio` watchlists
+  and push local GrokBot briefs/metrics to Core.
+- Linux deployment uses `scripts/install-sidecar-linux.sh [--with-caddy]`
   (extracts ONLY `TB_AGENT_TOKEN` from Core `.env`, never `TB_HUMAN_TOKEN`/`TB_WRITE_TOKEN`).
 
 ### 7.2 External Isolated 7x24 Loop (b) Runner & DeepSeek R&D Agent
@@ -728,13 +722,11 @@ falsification) under hardened systemd units
      copy-pasteable `TB_HUMAN_TOKEN` commands for human OOS unseal & promotion
      (also readable via `GET /api/screens/research-inbox` and Sidecar `GET /ai/research-inbox`).
 
-**GCP Same-Host Caddy + 4-Layer Zero-Collision Schedule** (see `docs/deployment.md §1`):
+**GCP Same-Host Caddy + Zero-Collision Schedule** (see `docs/deployment.md §1`):
 `tb-caddy-proxy` (`127.0.0.1:4200` -> `/ai/*` `:4201` + `/*` `:4202`) +
 `02:00 CST` Loop (b) (`tb-research-loop`) -> `03:30 / 04:30 CST` Loop (a)
 (`tb-agent-pr-worker` under `tb-agent`) -> `07:00 CST` Core Refresh + `screen_snapshots`
-`tb warm` -> `07:15 CST` Sidecar Morning Brief pre-warm -> `08:15 / 13:15 CST`
-idempotent catchup -> Mon–Fri `12:30 UTC` (`08:30 ET` / `20:30 CST`)
-`tb-daily-digest` Gmail morning brief (`2 GB swap` cushion).
+`tb warm` -> `08:15 / 13:15 CST` idempotent catchup (`2 GB swap` cushion).
 
 ```bash
 # Single cycle in an external isolated workspace (TB_AGENT_TOKEN only; NEVER TB_HUMAN_TOKEN)

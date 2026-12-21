@@ -8,7 +8,6 @@ import {
   confirmSidecarAction,
   fetchSidecarHealth,
   fetchSidecarJob,
-  fetchSidecarMorningBrief,
   invalidateScopesOnQueryClient,
   resetSidecarBaseCache,
   type SidecarActionProposal,
@@ -266,26 +265,21 @@ describe('v8.0 Isolated Sidecar Client (src/api/sidecar.ts)', () => {
             status: 'ok',
             tb_reachable: true,
             deepseek_configured: true,
-            holdings_overlay_active: false,
-            cached_morning_brief_gen: 7,
             fast_model: 'deepseek-chat',
             deep_model: 'deepseek-reasoner',
-            harness_version: 'v8.0',
+            harness_version: '9.0',
             tools_enabled: true,
           })
         }
-        if (url.includes(':4201/ai/morning-brief')) {
+        if (url.includes(':4201/ai/jobs/j1')) {
           return json({
-            cached: false,
-            generation: 7,
-            as_of: '2026-12-18',
-            tb_data_hash: 'deadbeef1234',
-            citation: '[tb_data_hash:deadbeef1234]',
-            model: 'deepseek-chat',
-            generated_at: '2026-12-18T06:00:00Z',
-            brief_md: '## 今日简报',
-            holdings_overlay_active: false,
-            oos_accessed: false,
+            job_id: 'j1',
+            tool_name: 'propose_save_monte_carlo',
+            status: 'succeeded',
+            progress_pct: 100,
+            invalidate_scopes: ['simulations'],
+            created_at: '2026-12-18T06:00:00Z',
+            updated_at: '2026-12-18T06:01:00Z',
           })
         }
         return new Response('<html>SPA fallback</html>', {
@@ -297,15 +291,15 @@ describe('v8.0 Isolated Sidecar Client (src/api/sidecar.ts)', () => {
 
     const health = await fetchSidecarHealth()
     expect(health.status).toBe('ok')
-    expect(health.harness_version).toBe('v8.0')
+    expect(health.harness_version).toBe('9.0')
     expect(requestedUrls).toHaveLength(2)
     expect(requestedUrls[0]).toMatch(/\/ai\/health$/)
     expect(requestedUrls[1]).toMatch(/^http:\/\/(?:localhost|127\.0\.0\.1):4201\/ai\/health$/)
 
     // Subsequent call reuses cached fallback base without re-probing
-    const brief = await fetchSidecarMorningBrief(true)
-    expect(brief.brief_md).toBe('## 今日简报')
-    expect(requestedUrls[2]).toMatch(/^http:\/\/(?:localhost|127\.0\.0\.1):4201\/ai\/morning-brief\?refresh=1$/)
+    const job = await fetchSidecarJob('j1')
+    expect(job.status).toBe('succeeded')
+    expect(requestedUrls[2]).toMatch(/^http:\/\/(?:localhost|127\.0\.0\.1):4201\/ai\/jobs\/j1$/)
   })
 
   test('streams SSE POST /ai/chat across split chunks (meta, reasoning, tool_trace, rich_card, proposal, delta, done) and honors AbortSignal', async () => {
@@ -328,8 +322,6 @@ describe('v8.0 Isolated Sidecar Client (src/api/sidecar.ts)', () => {
             status: 'ok',
             tb_reachable: true,
             deepseek_configured: true,
-            holdings_overlay_active: false,
-            cached_morning_brief_gen: null,
             fast_model: 'deepseek-chat',
             deep_model: 'deepseek-reasoner',
           })
@@ -407,8 +399,6 @@ describe('v8.0 Isolated Sidecar Client (src/api/sidecar.ts)', () => {
             status: 'ok',
             tb_reachable: true,
             deepseek_configured: true,
-            holdings_overlay_active: false,
-            cached_morning_brief_gen: null,
             fast_model: 'deepseek-chat',
             deep_model: 'deepseek-reasoner',
           })
