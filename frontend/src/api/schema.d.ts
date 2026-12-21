@@ -9572,6 +9572,8 @@ export interface components {
              * @default false
              */
             prune_watch: boolean;
+            /** Prune Buckets */
+            prune_buckets?: ("portfolio" | "plan" | "watch")[] | null;
         };
         /** SyncWatchlistResponse */
         SyncWatchlistResponse: {

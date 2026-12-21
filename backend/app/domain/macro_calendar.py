@@ -1,0 +1,302 @@
+"""Pure zero-I/O deterministic US Tier-1 macro release calendar (2025–2027).
+
+Contains the official scheduled US release calendar for:
+- FOMC Rate Decisions (Federal Reserve, 14:00 America/New_York)
+- US CPI Consumer Price Index (BLS, 08:30 America/New_York)
+- US Core PCE Price Index / Personal Income & Outlays (BEA, 08:30 America/New_York)
+- US Nonfarm Payrolls / Employment Situation (BLS, 08:30 America/New_York)
+
+Strictly zero I/O, zero network/HTTP, zero database imports. Uses `zoneinfo.ZoneInfo`
+for deterministic EST (UTC-5) / EDT (UTC-4) conversions.
+"""
+
+from __future__ import annotations
+
+from datetime import UTC, date, datetime, time, timedelta
+from typing import Any, Literal
+from zoneinfo import ZoneInfo
+
+NEW_YORK = ZoneInfo("America/New_York")
+
+MacroEventCode = Literal["FOMC", "CPI", "PCE", "NFP"]
+MacroWindowTag = Literal["within_72h", "upcoming"]
+
+_EVENT_META: dict[MacroEventCode, tuple[str, time, Literal["rates", "cross"], str]] = {
+    "FOMC": ("美联储 FOMC 利率决议", time(14, 0), "rates", "决议"),
+    "CPI": ("美国 CPI 消费者物价指数公布", time(8, 30), "rates", "公布"),
+    "PCE": ("美国核心 PCE 物价指数公布", time(8, 30), "rates", "公布"),
+    "NFP": ("美国非农就业报告 (NFP) 公布", time(8, 30), "cross", "公布"),
+}
+
+# Official Federal Reserve FOMC decision dates (day 2 of 2-day policy meetings, 14:00 ET).
+_FOMC_DATES: tuple[str, ...] = (
+    # 2025
+    "2025-01-29",
+    "2025-03-19",
+    "2025-05-07",
+    "2025-06-18",
+    "2025-07-30",
+    "2025-09-17",
+    "2025-10-29",
+    "2025-12-10",
+    # 2026
+    "2026-01-28",
+    "2026-03-18",
+    "2026-04-29",
+    "2026-06-17",
+    "2026-07-29",
+    "2026-09-16",
+    "2026-10-28",
+    "2026-12-09",
+    # 2027 (official Fed schedule; Oct 26-27 strategy-only session excluded)
+    "2027-01-27",
+    "2027-03-17",
+    "2027-04-28",
+    "2027-06-09",
+    "2027-07-28",
+    "2027-09-15",
+    "2027-11-17",
+    "2027-12-15",
+)
+
+# Official BLS Consumer Price Index (CPI) release dates (08:30 ET).
+_CPI_DATES: tuple[str, ...] = (
+    # 2025
+    "2025-01-15",
+    "2025-02-12",
+    "2025-03-12",
+    "2025-04-10",
+    "2025-05-13",
+    "2025-06-11",
+    "2025-07-11",
+    "2025-08-13",
+    "2025-09-11",
+    "2025-10-24",
+    "2025-11-11",
+    "2025-12-10",
+    # 2026
+    "2026-01-13",
+    "2026-02-13",
+    "2026-03-11",
+    "2026-04-10",
+    "2026-05-12",
+    "2026-06-10",
+    "2026-07-14",
+    "2026-08-12",
+    "2026-09-11",
+    "2026-10-14",
+    "2026-11-10",
+    "2026-12-10",
+    # 2027
+    "2027-01-13",
+    "2027-02-11",
+    "2027-03-10",
+    "2027-04-13",
+    "2027-05-12",
+    "2027-06-10",
+    "2027-07-14",
+    "2027-08-11",
+    "2027-09-14",
+    "2027-10-14",
+    "2027-11-10",
+    "2027-12-10",
+)
+
+# Official BEA Personal Income & Outlays (Core PCE) release dates (08:30 ET).
+_PCE_DATES: tuple[str, ...] = (
+    # 2025
+    "2025-01-31",
+    "2025-02-28",
+    "2025-03-28",
+    "2025-04-24",
+    "2025-05-30",
+    "2025-06-27",
+    "2025-07-31",
+    "2025-08-29",
+    "2025-09-26",
+    "2025-12-05",
+    # 2026
+    "2026-01-22",
+    "2026-02-20",
+    "2026-03-13",
+    "2026-04-09",
+    "2026-04-30",
+    "2026-05-28",
+    "2026-06-25",
+    "2026-07-30",
+    "2026-08-26",
+    "2026-09-30",
+    "2026-10-29",
+    "2026-11-25",
+    "2026-12-23",
+    # 2027
+    "2027-01-28",
+    "2027-02-26",
+    "2027-03-31",
+    "2027-04-29",
+    "2027-05-27",
+    "2027-06-25",
+    "2027-07-29",
+    "2027-08-25",
+    "2027-09-30",
+    "2027-10-28",
+    "2027-11-24",
+    "2027-12-23",
+)
+
+# Official BLS Employment Situation (Nonfarm Payrolls / NFP) release dates (08:30 ET).
+_NFP_DATES: tuple[str, ...] = (
+    # 2025
+    "2025-01-10",
+    "2025-02-07",
+    "2025-03-07",
+    "2025-04-04",
+    "2025-05-02",
+    "2025-06-06",
+    "2025-07-03",
+    "2025-08-01",
+    "2025-09-05",
+    "2025-11-07",
+    "2025-11-20",
+    "2025-12-05",
+    # 2026
+    "2026-01-09",
+    "2026-02-11",
+    "2026-03-06",
+    "2026-04-03",
+    "2026-05-08",
+    "2026-06-05",
+    "2026-07-02",
+    "2026-08-07",
+    "2026-09-04",
+    "2026-10-02",
+    "2026-11-06",
+    "2026-12-04",
+    # 2027
+    "2027-01-08",
+    "2027-02-05",
+    "2027-03-05",
+    "2027-04-02",
+    "2027-05-07",
+    "2027-06-04",
+    "2027-07-02",
+    "2027-08-06",
+    "2027-09-03",
+    "2027-10-08",
+    "2027-11-05",
+    "2027-12-03",
+)
+
+
+def _build_schedule() -> tuple[tuple[datetime, date, MacroEventCode], ...]:
+    entries: list[tuple[datetime, date, MacroEventCode]] = []
+    groups: tuple[tuple[MacroEventCode, tuple[str, ...]], ...] = (
+        ("FOMC", _FOMC_DATES),
+        ("CPI", _CPI_DATES),
+        ("PCE", _PCE_DATES),
+        ("NFP", _NFP_DATES),
+    )
+    for code, iso_dates in groups:
+        _, et_time, _, _ = _EVENT_META[code]
+        for raw_iso in iso_dates:
+            ev_date = date.fromisoformat(raw_iso)
+            release_ny = datetime.combine(ev_date, et_time, tzinfo=NEW_YORK)
+            release_utc = release_ny.astimezone(UTC)
+            entries.append((release_utc, ev_date, code))
+    entries.sort(key=lambda item: (item[0], item[2]))
+    return tuple(entries)
+
+
+US_MACRO_SCHEDULE: tuple[tuple[datetime, date, MacroEventCode], ...] = _build_schedule()
+
+
+def _format_summary(
+    *,
+    now_utc: datetime,
+    release_utc: datetime,
+    ev_date: date,
+    et_time: time,
+    verb: str,
+) -> str:
+    et_hhmm = et_time.strftime("%H:%M")
+    utc_hhmm = release_utc.strftime("%H:%M")
+    now_ny_date = now_utc.astimezone(NEW_YORK).date()
+    day_diff = (ev_date - now_ny_date).days
+
+    if release_utc <= now_utc:
+        prefix = f"今日已{verb}" if day_diff == 0 else f"刚{verb}"
+        return f"{prefix} · 美东 {et_hhmm}（UTC {utc_hhmm}）· 宏观日历"
+    else:
+        if day_diff <= 0:
+            countdown = "今日"
+        elif day_diff == 1:
+            countdown = "明日"
+        else:
+            countdown = f"T+{day_diff}日"
+        return f"{countdown} · 美东 {et_hhmm}（UTC {utc_hhmm}）{verb} · 宏观日历"
+
+
+def upcoming_macro_calendar_events(
+    now_utc: datetime,
+    *,
+    window_hours: int = 72,
+    min_upcoming: int = 2,
+) -> list[dict[str, Any]]:
+    """Return deterministic US Tier-1 macro events in `[now - 12h, now + window_hours]`.
+
+    If fewer than `min_upcoming` scheduled releases fall within that window, pads with the
+    next upcoming Tier-1 releases strictly after `now + window_hours` (tagged `"upcoming"`
+    instead of `"within_72h"`). Deterministic negative IDs start at `-10001`.
+    """
+    ref_utc = now_utc.replace(tzinfo=UTC) if now_utc.tzinfo is None else now_utc.astimezone(UTC)
+
+    eff_window_hours = max(0, int(window_hours))
+    eff_min_upcoming = max(0, int(min_upcoming))
+    win_start = ref_utc - timedelta(hours=12)
+    win_end = ref_utc + timedelta(hours=eff_window_hours)
+
+    selected: list[tuple[datetime, date, MacroEventCode, MacroWindowTag]] = []
+    after_window: list[tuple[datetime, date, MacroEventCode]] = []
+
+    for release_utc, ev_date, code in US_MACRO_SCHEDULE:
+        if win_start <= release_utc <= win_end:
+            selected.append((release_utc, ev_date, code, "within_72h"))
+        elif release_utc > win_end:
+            after_window.append((release_utc, ev_date, code))
+        else:
+            pass
+
+    if len(selected) < eff_min_upcoming:
+        needed = eff_min_upcoming - len(selected)
+        for release_utc, ev_date, code in after_window[:needed]:
+            selected.append((release_utc, ev_date, code, "upcoming"))
+    else:
+        pass
+
+    out: list[dict[str, Any]] = []
+    for idx, (release_utc, ev_date, code, window_tag) in enumerate(selected):
+        title, et_time, pillar, verb = _EVENT_META[code]
+        published_iso = release_utc.isoformat(timespec="seconds").replace("+00:00", "Z")
+        expires_iso = (
+            (release_utc + timedelta(hours=24)).isoformat(timespec="seconds").replace("+00:00", "Z")
+        )
+        summary = _format_summary(
+            now_utc=ref_utc,
+            release_utc=release_utc,
+            ev_date=ev_date,
+            et_time=et_time,
+            verb=verb,
+        )
+        out.append(
+            {
+                "id": -10001 - idx,
+                "event_code": code,
+                "title": title,
+                "summary": summary,
+                "published_at": published_iso,
+                "expires_at": expires_iso,
+                "pillar": pillar,
+                "window_tag": window_tag,
+            }
+        )
+    return out

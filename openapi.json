@@ -31059,6 +31059,25 @@
             "type": "boolean",
             "title": "Prune Watch",
             "default": false
+          },
+          "prune_buckets": {
+            "anyOf": [
+              {
+                "items": {
+                  "type": "string",
+                  "enum": [
+                    "portfolio",
+                    "plan",
+                    "watch"
+                  ]
+                },
+                "type": "array"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Prune Buckets"
           }
         },
         "additionalProperties": false,

@@ -445,6 +445,23 @@ def test_harness_ring0_dual_stage_ring1_confirm_note_sanitization_and_csrf(
             return _FakeHTTPResponse(
                 {"symbol": "NVDA", "name": "NVIDIA", "price": 135.0, "ret_1d_pct": -1.4}
             )
+        elif path == "/api/screens/watchlist":
+            return _FakeHTTPResponse(
+                {
+                    "lists": [
+                        {
+                            "key": "portfolio",
+                            "title": "组合",
+                            "rows": [{"symbol": "NVDA", "name": "NVIDIA", "kind": "stock"}],
+                        },
+                        {
+                            "key": "plan",
+                            "title": "计划",
+                            "rows": [{"symbol": "MSFT", "name": "Microsoft", "kind": "stock"}],
+                        },
+                    ]
+                }
+            )
         elif path == "/api/screens/valuation":
             return _FakeHTTPResponse(
                 {

@@ -3,7 +3,6 @@
 from __future__ import annotations
 
 import argparse
-import re
 import sqlite3
 from datetime import datetime
 from pathlib import Path
@@ -17,48 +16,12 @@ from app.cli.envelope import markdown_header, markdown_warnings, table
 from app.cli.errors import CliError, data_or_sla_error, from_http_status, validation_error
 from app.cli.transport import ApiClient, CliRuntime, build_read_api_client
 from app.data import store
-
-_TOKEN_SPLIT_RE = re.compile(r"[,;\s]+")
+from app.domain.tv_parser import parse_tradingview_symbols
 
 
 def parse_tradingview_text(text: str) -> list[str]:
-    """Parse a TradingView TXT/CSV watchlist export into deduplicated clean ticker symbols.
-
-    Strips `###SECTION` header lines/tokens and `EXCHANGE:` prefixes (e.g. `NASDAQ:NVDA -> NVDA`).
-    """
-    out: list[str] = []
-    seen: set[str] = set()
-    for raw_line in text.splitlines():
-        line = raw_line.strip()
-        if not line or line.startswith("###") or line.startswith("#"):
-            continue
-        else:
-            pass
-        for raw_tok in _TOKEN_SPLIT_RE.split(line):
-            tok = raw_tok.strip().strip('"').strip("'")
-            if not tok or tok.startswith("###") or tok.startswith("#"):
-                continue
-            else:
-                pass
-            if ":" in tok:
-                _, tok = tok.rsplit(":", 1)
-            else:
-                pass
-            sym = tok.strip().upper()
-            if not sym:
-                continue
-            else:
-                pass
-            if not watchlist_act.SYMBOL.match(sym):
-                raise ValueError(f"TradingView 文件包含无效代码：{raw_tok!r}")
-            else:
-                pass
-            if sym not in seen:
-                seen.add(sym)
-                out.append(sym)
-            else:
-                pass
-    return out
+    """Parse a TradingView TXT/CSV watchlist export via unified SSOT domain parser."""
+    return parse_tradingview_symbols(text)
 
 
 def parse_tradingview_file(path: str | Path) -> list[str]:
@@ -97,6 +60,18 @@ def add_sync_tv_subcommand(wl_actions: argparse._SubParsersAction, add_common) -
         action="store_true",
         help="移除未出现在本次 plan/portfolio 中的旧观察池标的（绝不删除指数行）",
     )
+    sub_sync.add_argument(
+        "--prune-watch",
+        action="store_true",
+        help="仅移除未出现在本次名单中的旧版 watch 标的（保留 plan/portfolio 与指数行）",
+    )
+    sub_sync.add_argument(
+        "--prune-buckets",
+        nargs="+",
+        choices=("portfolio", "plan", "watch"),
+        default=None,
+        help="仅在指定分组内清理未出现的标的（避免单文件同步误删另一分组）",
+    )
 
 
 def run_sync_tv(
@@ -110,6 +85,9 @@ def run_sync_tv(
     plan_file = getattr(args, "plan", None)
     portfolio_file = getattr(args, "portfolio", None)
     prune = bool(getattr(args, "prune", False))
+    prune_watch = bool(getattr(args, "prune_watch", False))
+    raw_prune_buckets = getattr(args, "prune_buckets", None)
+    prune_buckets = list(dict.fromkeys(raw_prune_buckets)) if raw_prune_buckets else None
 
     if not plan_file and not portfolio_file:
         raise validation_error(
@@ -126,6 +104,8 @@ def run_sync_tv(
             plan=raw_plan,
             portfolio=raw_portfolio,
             prune=prune,
+            prune_watch=prune_watch,
+            prune_buckets=prune_buckets,
         )
     except (ValueError, ValidationError) as exc:
         raise validation_error(f"解析 TradingView 观察列表失败：{exc}") from exc
@@ -170,7 +150,7 @@ def run_sync_tv(
         res_dict = client.request_json(
             "PUT",
             "/api/watchlist/sync",
-            json_body=req.model_dump(),
+            json_body=req.model_dump(exclude_none=True),
         )
         gen_val = res_dict.get("generation") if isinstance(res_dict, dict) else None
         return None, dict(res_dict), [], gen_val if isinstance(gen_val, int) else None, False
