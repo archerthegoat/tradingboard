@@ -49,7 +49,14 @@ export type RadarWarningBanner = RadarWarningBannerModel
 export type RadarDailyVerdict = RadarDailyVerdictModel
 export type RadarTopDevWatchItem = RadarDevWatchlistItemModel
 export type RadarMacroCatalyst = NewsBriefItem
-export type RadarWatchlistAlert = RadarWatchlistAlertModel
+export type RadarWatchlistAlert = RadarWatchlistAlertModel & {
+  sentiment?: number | null
+  source_name?: string | null
+  source_url?: string | null
+  published_at?: string | null
+  provenance?: NewsBriefItem['provenance'] | null
+}
+export type { RadarActiveEventItemModel }
 
 export type RadarPillarWithSpark = {
   key: string
@@ -519,6 +526,7 @@ export function useRadarBattleDeskData() {
     rawFundingKey,
     showFundingBadge,
     eventsRadar,
+    warningEvents: bff?.warning_events ?? [],
     eventTraces,
     eventForwardPaths,
     warningKindByEventId,
