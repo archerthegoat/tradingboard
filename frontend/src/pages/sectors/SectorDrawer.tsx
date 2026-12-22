@@ -5,7 +5,7 @@ import { type Period, type SectorDetail, type SectorRow, type SectorStretch, sec
 import { useAiWorkspace } from '@/components/AiWorkspaceContext'
 import { CHART_COLORS } from '@/components/charts/chartTheme'
 import { type SyncedGroupPane, SyncedPaneGroup } from '@/components/charts/SyncedPaneGroup'
-import { Segmented, SortHeader, StatusBadge, type StatusBadgeTone } from '@/components/Primitives'
+import { Disclosure, Segmented, SortHeader, StatusBadge, type StatusBadgeTone } from '@/components/Primitives'
 import { useQuickFact } from '@/components/QuickFactContext'
 import { percent, ratio } from '@/lib/format'
 import { ESC_PRIORITY, useEscHandler } from '@/lib/hotkeysStore'
@@ -187,19 +187,38 @@ function buildAlignedDrawerPanes(d: SectorDetail, symbol: string, period: Period
         })
       : d.ratio.slice(-tail)
 
+  const isBasketOrFlat =
+    d.asset_class === 'basket' ||
+    d.holdings_mode === 'custom_basket' ||
+    (candles.length > 0 && candles.every((c) => c.open === c.close && c.high === c.low && c.open === c.high))
   const [maShortLabel, maLongLabel] = resolvePeriodMaLabels(effectivePeriod, d.ma_labels)
 
   return [
     {
       id: 'sector-candles',
-      title: `${d.symbol} ${effectivePeriod === 'week' ? '周线' : '日线'}走势`,
+      title: isBasketOrFlat
+        ? `${d.symbol} ${effectivePeriod === 'week' ? '周线' : '日线'}聚合走势`
+        : `${d.symbol} ${effectivePeriod === 'week' ? '周线' : '日线'}走势`,
       height: 204,
       testId: 'sector-chart',
       emptyMessage: '暂无 K 线历史序列',
       series: [
-        { id: 'candles', label: d.symbol, kind: 'candlestick', data: [], candles, formatValue: (v) => v.toFixed(2) },
+        isBasketOrFlat
+          ? {
+              id: 'candles',
+              label: d.symbol,
+              kind: 'area',
+              color: CHART_COLORS.info,
+              lineWidth: 2,
+              glow: true,
+              topColor: 'rgba(147, 197, 253, 0.22)',
+              bottomColor: 'rgba(147, 197, 253, 0.01)',
+              data: candles.map((c) => ({ time: c.time, value: c.close })),
+              formatValue: (v) => v.toFixed(2),
+            }
+          : { id: 'candles', label: d.symbol, kind: 'candlestick', data: [], candles, formatValue: (v) => v.toFixed(2) },
         { id: 'ma-short', label: maShortLabel, kind: 'line', color: CHART_COLORS.warn, lineWidth: 1, data: clipLine(d.ma_short), formatValue: (v) => v.toFixed(2) },
-        { id: 'ma-long', label: maLongLabel, kind: 'line', color: CHART_COLORS.info, lineWidth: 1, data: clipLine(d.ma_long), formatValue: (v) => v.toFixed(2) },
+        { id: 'ma-long', label: maLongLabel, kind: 'line', color: isBasketOrFlat ? CHART_COLORS.benchB : CHART_COLORS.info, lineWidth: 1, data: clipLine(d.ma_long), formatValue: (v) => v.toFixed(2) },
       ],
     },
     {
@@ -520,34 +539,58 @@ function Holdings({
   const { openQuickFact } = useQuickFact()
   const [view, setView] = useState<HoldingView>('strength')
   const [hideSpec, setHideSpec] = useState(false)
+  const [showMissingBars, setShowMissingBars] = useState(false)
   const [roleFilter, setRoleFilter] = useState<RoleFilterValue>('all')
   const [searchTerm, setSearchTerm] = useState('')
   const [expanded, setExpanded] = useState(false)
   const [sort, setSort] = useState<{ key: HoldingSortKey; dir: 'asc' | 'desc' }>({ key: 'default', dir: 'desc' })
 
+  const isCustomBasket = data.asset_class === 'basket' || data.holdings_mode === 'custom_basket'
+  const coreHoldings = useMemo(
+    () => (isCustomBasket ? data.holdings.filter((h) => readHoldingRole(h) !== 'ecosystem_giant') : data.holdings),
+    [data.holdings, isCustomBasket],
+  )
+  const giantHoldings = useMemo(
+    () => (isCustomBasket ? data.holdings.filter((h) => readHoldingRole(h) === 'ecosystem_giant') : []),
+    [data.holdings, isCustomBasket],
+  )
+
   const pw = data.pullback_window
   const pullbackActive = Boolean(pw?.active)
   const effectiveView: HoldingView = pullbackActive ? view : 'strength'
-  const specCount = data.holdings.filter((h) => h.tier === 'speculative').length
+  const normalizedQuery = searchTerm.trim().toLowerCase()
+  const specCount = coreHoldings.filter((h) => h.tier === 'speculative').length
   const effectiveHideSpec = specCount > 0 ? hideSpec : false
+  const missingBarsCount = useMemo(
+    () => (!isCustomBasket ? coreHoldings.filter((h) => (h.flags ?? []).includes('missing_bars')).length : 0),
+    [coreHoldings, isCustomBasket],
+  )
+  const hasRowsWithBars = coreHoldings.length > missingBarsCount
+  const canToggleMissingBars = !isCustomBasket && missingBarsCount > 0 && hasRowsWithBars
+  const effectiveHideMissingBars = canToggleMissingBars && !showMissingBars && !normalizedQuery
+  const roleFilterOptions = useMemo(
+    () => (isCustomBasket ? ROLE_FILTER_OPTIONS.filter((opt) => opt.value !== 'ecosystem_giant') : ROLE_FILTER_OPTIONS),
+    [isCustomBasket],
+  )
   const hasRoleMetadata = useMemo(
-    () => data.holdings.some((h) => readHoldingRole(h) != null),
-    [data.holdings],
+    () => coreHoldings.some((h) => readHoldingRole(h) != null),
+    [coreHoldings],
   )
   const roleCounts = useMemo(() => {
     const counts: Record<RoleFilterValue, number> = {
-      all: data.holdings.length,
+      all: coreHoldings.length,
       pure_play: 0,
       supply_chain: 0,
       ecosystem_giant: 0,
     }
-    for (const h of data.holdings) {
+    for (const h of coreHoldings) {
       const r = readHoldingRole(h)
       if (r != null) counts[r] += 1
     }
     return counts
-  }, [data.holdings])
-  const effectiveRoleFilter: RoleFilterValue = hasRoleMetadata ? roleFilter : 'all'
+  }, [coreHoldings])
+  const effectiveRoleFilter: RoleFilterValue =
+    hasRoleMetadata && !(isCustomBasket && roleFilter === 'ecosystem_giant') ? roleFilter : 'all'
 
   const ext200Pct = useMemo(() => {
     if (stretch?.ext200_pct != null && Number.isFinite(stretch.ext200_pct)) return stretch.ext200_pct
@@ -581,10 +624,11 @@ function Holdings({
   const toggleSort = (key: HoldingSortKey) =>
     setSort((p) => (p.key === key ? { key, dir: p.dir === 'desc' ? 'asc' : 'desc' } : { key, dir: key === 'symbol' ? 'asc' : 'desc' }))
 
-  const normalizedQuery = searchTerm.trim().toLowerCase()
-
   const sortedRows = useMemo(() => {
-    let list = effectiveHideSpec ? data.holdings.filter((h) => h.tier !== 'speculative') : [...data.holdings]
+    let list = effectiveHideSpec ? coreHoldings.filter((h) => h.tier !== 'speculative') : [...coreHoldings]
+    if (effectiveHideMissingBars) {
+      list = list.filter((h) => !(h.flags ?? []).includes('missing_bars'))
+    }
     if (effectiveRoleFilter !== 'all') {
       list = list.filter((h) => readHoldingRole(h) === effectiveRoleFilter)
     }
@@ -614,19 +658,35 @@ function Holdings({
       if (bv == null) return -1
       return av !== bv ? sign * (av - bv) : a.symbol.localeCompare(b.symbol)
     })
-  }, [data.holdings, effectiveHideSpec, effectiveRoleFilter, effectiveView, normalizedQuery, pw?.phase, sort.dir, sort.key])
+  }, [coreHoldings, effectiveHideMissingBars, effectiveHideSpec, effectiveRoleFilter, effectiveView, normalizedQuery, pw?.phase, sort.dir, sort.key])
 
   const shouldSlice = !normalizedQuery && !expanded && sortedRows.length > DEFAULT_VISIBLE_HOLDINGS
   const visibleRows = shouldSlice ? sortedRows.slice(0, DEFAULT_VISIBLE_HOLDINGS) : sortedRows
+  const sortedGiants = useMemo(() => {
+    const list = [...giantHoldings]
+    if (effectiveView === 'pullback') {
+      return list.sort((a, b) => {
+        const ta = resilienceTuple(a, pw?.phase)
+        const tb = resilienceTuple(b, pw?.phase)
+        for (let i = 0; i < 4; i += 1) if (ta[i]! !== tb[i]!) return ta[i]! < tb[i]! ? -1 : 1
+        return 0
+      })
+    }
+    return list
+  }, [effectiveView, giantHoldings, pw?.phase])
   const totalCount = data.holdings_total_count > 0 ? data.holdings_total_count : data.holdings.length
 
-  const modeTitle =
-    data.holdings_mode === 'custom_basket'
-      ? `自建篮子成分（${totalCount} 只${data.weighting_mode === 'capped_cw' ? ' · Capped-CW' : ' · 等权回退'}）`
-      : data.holdings_mode === 'curated_proxy'
-        ? `SP500 代理成分（${totalCount} 只）`
-        : `完整持仓明细（${totalCount} 只）`
-  const headers = effectiveView === 'strength' ? STRENGTH_HEADERS : PULLBACK_HEADERS
+  const modeTitle = isCustomBasket
+    ? `自建篮子成分（${coreHoldings.length} 只 · ${data.weighting_mode === 'capped_cw' ? '上限市值聚合' : '等权聚合'}）`
+    : data.holdings_mode === 'curated_proxy'
+      ? `SP500 代理成分（${totalCount} 只）`
+      : `完整持仓明细（${totalCount} 只）`
+  const headers =
+    effectiveView === 'strength'
+      ? isCustomBasket
+        ? STRENGTH_HEADERS.filter((h) => h.key !== 'weight')
+        : STRENGTH_HEADERS
+      : PULLBACK_HEADERS
 
   const handleRowKeyDown = (e: KeyboardEvent<HTMLTableRowElement>, holdingSymbol: string) => {
     if (e.key === 'Enter' || e.key === ' ') {
@@ -677,7 +737,7 @@ function Holdings({
           {modeTitle}
           {data.holdings_as_of ? ` · ${data.holdings_as_of}` : ''}
         </h3>
-        {data.holdings.length > 0 && (
+        {coreHoldings.length > 0 && (
           <div className="flex flex-wrap items-center gap-2">
             <div className="relative flex items-center">
               <Search className="pointer-events-none absolute left-2 h-3.5 w-3.5 text-muted" aria-hidden="true" />
@@ -718,6 +778,11 @@ function Holdings({
                 <span className="tabular-nums">({specCount})</span>
               </ToggleChip>
             )}
+            {canToggleMissingBars && (
+              <ToggleChip active={showMissingBars} onClick={() => setShowMissingBars((v) => !v)} tone="warn">
+                <span>{`显示缺行情成分 (${missingBarsCount})`}</span>
+              </ToggleChip>
+            )}
           </div>
         )}
       </div>
@@ -729,7 +794,7 @@ function Holdings({
           data-testid="sector-role-filter"
           className="flex flex-wrap items-center gap-1.5 text-xs tabular-nums"
         >
-          {ROLE_FILTER_OPTIONS.map((opt) => {
+          {roleFilterOptions.map((opt) => {
             const active = effectiveRoleFilter === opt.value
             const cnt = roleCounts[opt.value]
             return (
@@ -753,28 +818,30 @@ function Holdings({
         </div>
       )}
 
-      {data.holdings.length > 0 && (data.holdings_note ?? data.purity_note) && (
+      {(coreHoldings.length > 0 || giantHoldings.length > 0) && (data.holdings_note ?? data.purity_note) && (
         <p className="text-xs text-muted">{data.holdings_note ?? data.purity_note}</p>
       )}
       {data.tier_benchmark_status !== 'ok' && data.tier_benchmark_warning && (
         <p className="text-xs text-warn">{data.tier_benchmark_warning}</p>
       )}
 
-      {data.holdings.length === 0 ? (
+      {coreHoldings.length === 0 && giantHoldings.length === 0 ? (
         <p className="text-xs text-muted">{data.holdings_note ?? '暂无持仓数据（每周更新一次）'}</p>
-      ) : sortedRows.length === 0 ? (
+      ) : coreHoldings.length === 0 ? null : sortedRows.length === 0 ? (
         <p className="text-xs text-muted">
           {normalizedQuery
             ? `未找到匹配「${searchTerm.trim()}」的成分股。`
             : effectiveRoleFilter !== 'all'
               ? '当前角色筛选下暂无成分股。'
-              : '当前已隐藏全部情绪股，取消勾选可恢复显示。'}
+              : effectiveHideMissingBars
+                ? '当前筛选条件下暂无有行情成分股，可点击「显示缺行情成分」查看。'
+                : '当前已隐藏全部情绪股，取消勾选可恢复显示。'}
         </p>
       ) : (
         <div className="flex flex-col gap-2">
           {normalizedQuery && (
             <p className="text-xs text-muted tabular-nums">
-              匹配 {sortedRows.length} / {data.holdings.length} 只成分股
+              匹配 {sortedRows.length} / {coreHoldings.length} 只成分股
             </p>
           )}
           <div className="overflow-x-auto rounded-md border border-border">
@@ -863,9 +930,11 @@ function Holdings({
                       </td>
                       {effectiveView === 'strength' ? (
                         <>
-                          <td className={cn('px-1.5 py-1.5 text-right font-mono', roleTag === 'ecosystem_giant' && 'text-muted')}>
-                            {h.weight.toFixed(1)}%
-                          </td>
+                          {!isCustomBasket && (
+                            <td className="px-1.5 py-1.5 text-right font-mono">
+                              {h.weight.toFixed(1)}%
+                            </td>
+                          )}
                           {h.us_listed ? (
                             <>
                               <td className="px-1.5 py-1.5 text-right font-mono" style={strength(h.rel_1w)}>{percent(h.rel_1w)}</td>
@@ -912,6 +981,128 @@ function Holdings({
               )}
             </button>
           )}
+        </div>
+      )}
+
+      {giantHoldings.length > 0 && (
+        <div data-testid="ecosystem-giants-section" className="mt-1">
+          <Disclosure
+            ariaLabel="关联生态巨头参考（不计入板块走势）"
+            label="关联生态巨头参考（不计入板块走势）"
+            summary={`${giantHoldings.length} 只`}
+            defaultOpen={false}
+          >
+            <div className="overflow-x-auto">
+              <table className="w-full border-collapse text-xs tabular-nums">
+                <thead className="bg-[#111927]/95 text-xs text-muted">
+                  <tr className="border-b border-white/[0.08]">
+                    <th className="h-8 px-2.5 text-left font-medium whitespace-nowrap">代码</th>
+                    {effectiveView === 'pullback' ? (
+                      PULLBACK_HEADERS.map((header) => (
+                        <th
+                          key={header.key}
+                          className={cn(
+                            'h-8 px-1.5 font-medium whitespace-nowrap last:pr-2.5',
+                            header.align === 'left' ? 'text-left' : 'text-right',
+                          )}
+                        >
+                          {header.label}
+                        </th>
+                      ))
+                    ) : (
+                      <>
+                        <th className="h-8 px-1.5 text-right font-medium whitespace-nowrap">1周</th>
+                        <th className="h-8 px-1.5 text-right font-medium whitespace-nowrap">1月</th>
+                        <th className="h-8 px-1.5 text-right font-medium whitespace-nowrap">相对板块</th>
+                        <th className="h-8 px-1.5 text-left font-medium whitespace-nowrap">趋势</th>
+                        <th className="h-8 px-1.5 pr-2.5 text-right font-medium whitespace-nowrap">量比</th>
+                      </>
+                    )}
+                  </tr>
+                </thead>
+                <tbody>
+                  {sortedGiants.map((h) => {
+                    const stInfo = STATUS_META[h.resilience_status] ?? STATUS_META.inactive!
+                    const ema = fmtMa(h.ema20_state, h.reclaim_ema20_date)
+                    const sma = fmtMa(h.sma50_state, h.reclaim_sma50_date)
+                    return (
+                      <tr
+                        key={h.symbol}
+                        data-holding-symbol={h.symbol}
+                        data-holding-role="ecosystem_giant"
+                        tabIndex={h.us_listed ? 0 : undefined}
+                        title={
+                          h.us_listed
+                            ? `点击打开 ${h.symbol}${h.name ? ` (${h.name})` : ''} 标的速览`
+                            : `${h.symbol} 非美股标的`
+                        }
+                        onClick={h.us_listed ? () => openQuickFact(h.symbol) : undefined}
+                        onKeyDown={h.us_listed ? (e) => handleRowKeyDown(e, h.symbol) : undefined}
+                        className={cn(
+                          'group h-9 border-b border-border last:border-b-0 transition-colors',
+                          h.us_listed
+                            ? 'cursor-pointer hover:bg-hover/65 focus-visible:bg-hover/65 focus-visible:outline-none'
+                            : 'cursor-default',
+                        )}
+                      >
+                        <td className="px-2.5 py-1.5 whitespace-nowrap">
+                          <div className="flex items-center gap-1.5">
+                            <span
+                              className={cn(
+                                'font-mono font-medium text-primary',
+                                h.us_listed && 'group-hover:text-info',
+                              )}
+                            >
+                              {h.symbol}
+                            </span>
+                            <StatusBadge
+                              tone="neutral"
+                              title="关联生态巨头参考标的，不计入自建篮子权重与走势聚合"
+                              className="border-amber-400/25 bg-slate-800/75 text-amber-200/85"
+                            >
+                              生态参考
+                            </StatusBadge>
+                          </div>
+                        </td>
+                        {effectiveView === 'pullback' ? (
+                          h.us_listed ? (
+                            <>
+                              <td className="px-1.5 py-1.5 whitespace-nowrap"><StatusBadge tone={stInfo.tone}>{stInfo.label}</StatusBadge></td>
+                              <td className={cn('px-1.5 py-1.5 text-right font-mono', h.d_atr != null && h.d_atr >= 0 && 'text-pos')}>{fmtFixed(h.d_atr, 2, true)}</td>
+                              <td className={cn('px-1.5 py-1.5 text-right font-mono', h.s50 != null && h.s50 >= 0 ? 'text-pos' : 'text-muted')}>{fmtFixed(h.s50, 2, true)}</td>
+                              <td className={cn('px-1.5 py-1.5 text-right font-mono', h.rr != null && h.rr >= 1.5 && 'font-medium text-pos')}>{h.rr != null ? `${h.rr.toFixed(2)}×` : '—'}</td>
+                              <td className={cn('px-1.5 py-1.5 text-xs whitespace-nowrap', ema.cls)}>{ema.text}</td>
+                              <td className={cn('px-1.5 py-1.5 pr-2.5 text-xs whitespace-nowrap', sma.cls)}>{sma.text}</td>
+                            </>
+                          ) : (
+                            <td colSpan={6} className="px-1.5 py-1.5 text-xs text-muted">非美股，不计算</td>
+                          )
+                        ) : h.us_listed ? (
+                          <>
+                            <td className="px-1.5 py-1.5 text-right font-mono" style={strength(h.rel_1w)}>
+                              {percent(h.rel_1w)}
+                            </td>
+                            <td className="px-1.5 py-1.5 text-right font-mono" style={strength(h.rel_1m)}>
+                              {percent(h.rel_1m)}
+                            </td>
+                            <td className="px-1.5 py-1.5 text-right font-mono" style={strength(h.rel_vs_sector_1m)}>
+                              {percent(h.rel_vs_sector_1m)}
+                            </td>
+                            <td className={cn('px-1.5 py-1.5 whitespace-nowrap', h.trend && TREND_STYLE[h.trend])}>
+                              {h.trend ?? '—'}
+                            </td>
+                            <td className="px-1.5 py-1.5 pr-2.5 text-right font-mono">{ratio(h.rvol_1d)}</td>
+                          </>
+                        ) : (
+                          <td colSpan={5} className="px-1.5 py-1.5 text-xs text-muted">非美股，不计算</td>
+                        )}
+                      </tr>
+                    )
+                  })}
+                </tbody>
+              </table>
+            </div>
+          </Disclosure>
         </div>
       )}
     </section>
