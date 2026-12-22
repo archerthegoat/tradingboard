@@ -14244,6 +14244,94 @@
             "type": "string",
             "title": "Note",
             "default": "暂不基于公开 OI 静态方向假设估算 GEX，仅预留经成交方向标定的真 GEX 扩展槽"
+          },
+          "regime": {
+            "type": "string",
+            "enum": [
+              "positive_dampening",
+              "negative_amplifying",
+              "neutral",
+              "unavailable"
+            ],
+            "title": "Regime",
+            "default": "unavailable"
+          },
+          "change_1d": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Change 1D"
+          },
+          "pct_1y": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Pct 1Y"
+          },
+          "pct_5y": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Pct 5Y"
+          },
+          "obs_count": {
+            "type": "integer",
+            "title": "Obs Count",
+            "default": 0
+          },
+          "basis": {
+            "type": "string",
+            "title": "Basis",
+            "default": "dealer_oi_assumption_eod"
+          },
+          "source": {
+            "type": "string",
+            "title": "Source",
+            "default": "squeezemetrics"
+          },
+          "dix_pct": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Dix Pct"
+          },
+          "dix_pct_1y": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Dix Pct 1Y"
+          },
+          "history": {
+            "items": {
+              "$ref": "#/components/schemas/HistoryPoint"
+            },
+            "type": "array",
+            "title": "History"
           }
         },
         "type": "object",
@@ -16696,6 +16784,93 @@
         ],
         "title": "ManualTriggerCheckModel"
       },
+      "MarketGexSummaryModel": {
+        "properties": {
+          "available": {
+            "type": "boolean",
+            "title": "Available",
+            "default": true
+          },
+          "value_bn": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Value Bn"
+          },
+          "change_1d_bn": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Change 1D Bn"
+          },
+          "regime": {
+            "type": "string",
+            "enum": [
+              "positive_dampening",
+              "negative_amplifying",
+              "neutral",
+              "unavailable"
+            ],
+            "title": "Regime",
+            "default": "unavailable"
+          },
+          "pct_1y": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Pct 1Y"
+          },
+          "dix_pct": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Dix Pct"
+          },
+          "as_of": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "As Of"
+          },
+          "source": {
+            "type": "string",
+            "title": "Source",
+            "default": "squeezemetrics"
+          },
+          "basis": {
+            "type": "string",
+            "title": "Basis",
+            "default": "dealer_oi_assumption_eod"
+          }
+        },
+        "type": "object",
+        "title": "MarketGexSummaryModel"
+      },
       "MarketScreen": {
         "properties": {
           "as_of": {
@@ -16770,6 +16945,16 @@
             "anyOf": [
               {
                 "$ref": "#/components/schemas/VolTermHysteresisModel"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "spx_gex": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/MarketGexSummaryModel"
               },
               {
                 "type": "null"

@@ -14,7 +14,7 @@ from typing import Annotated, Literal
 from fastapi import APIRouter, HTTPException, Query, Request, Response
 from pydantic import BaseModel, Field
 
-from app.data import cftc, store
+from app.data import cftc, squeezemetrics, store
 from app.data import shiller as shiller_data
 from app.deps import Now, ReadConn
 from app.domain import breadth, macro_dimensions, market, plumbing, positioning, risk, volatility
@@ -625,6 +625,27 @@ class SpyQqqStructureModel(BaseModel):
     breadth_extreme_spans: list[BreadthExtremeSpanModel] = Field(default_factory=list)
 
 
+GexRegime = Literal["positive_dampening", "negative_amplifying", "neutral", "unavailable"]
+GEX_SOURCE = squeezemetrics.SOURCE
+GEX_BASIS = "dealer_oi_assumption_eod"
+GEX_AVAILABLE_NOTE = (
+    "SqueezeMetrics SPX 日频做市商净 Gamma（EOD OI 静态方向假设，单位 $B/1%变动；"
+    "仅作波动放大/压制体制参考，非支撑阻力）"
+)
+
+
+class MarketGexSummaryModel(BaseModel):
+    available: bool = True
+    value_bn: float | None = None
+    change_1d_bn: float | None = None
+    regime: GexRegime = "unavailable"
+    pct_1y: float | None = None
+    dix_pct: float | None = None
+    as_of: str | None = None
+    source: str = GEX_SOURCE
+    basis: str = GEX_BASIS
+
+
 class MarketScreen(BaseModel):
     as_of: str | None
     risk_version: str
@@ -636,6 +657,7 @@ class MarketScreen(BaseModel):
     spy_qqq_structure: SpyQqqStructureModel | None = None
     collateral_state: CollateralStateModel | None = None
     vol_term_hysteresis: VolTermHysteresisModel | None = None
+    spx_gex: MarketGexSummaryModel | None = None
     fed_pivots_and_carry: FedPivotsAndCarryModel | None = None
     postclose_confirmation: PostcloseConfirmationModel | None = None
     octant_telemetry: OctantTelemetryModel | None = None
@@ -1686,6 +1708,96 @@ def build_vol_term_hysteresis_model(
     return vol_term_hysteresis_to_model(res, history_limit=history_limit)
 
 
+def classify_gex_regime(value_bn: float | None) -> GexRegime:
+    if value_bn is None or not math.isfinite(value_bn):
+        return "unavailable"
+    elif value_bn < 0.0:
+        return "negative_amplifying"
+    elif value_bn >= 1.0:
+        return "positive_dampening"
+    else:
+        return "neutral"
+
+
+def compute_spx_gex_stats(
+    gex_raw: Series,
+    dix_raw: Series,
+    *,
+    as_of: str | None = None,
+    history_limit: int = YEAR,
+) -> dict[str, object] | None:
+    """Shared causal SPX GEX ($B/1% move) + DIX (%) calculator for volatility & market screens."""
+    cutoff = as_of[:10] if as_of else None
+    gex_clean = [
+        (d[:10], float(v) / 1e9)
+        for d, v in gex_raw
+        if math.isfinite(v) and (cutoff is None or d[:10] <= cutoff)
+    ]
+    if not gex_clean:
+        return None
+    else:
+        pass
+    gex_as_of, raw_latest_bn = gex_clean[-1]
+    value_bn = round(raw_latest_bn, 2)
+    change_1d_bn = round(raw_latest_bn - gex_clean[-2][1], 2) if len(gex_clean) >= 2 else None
+    regime = classify_gex_regime(value_bn)
+    pct_1y = volatility.percentile_rank(gex_clean, volatility.WINDOW_1Y, volatility.MIN_OBS_1Y)
+    pct_5y = volatility.percentile_rank(gex_clean, volatility.WINDOW_5Y, volatility.MIN_OBS_5Y)
+
+    dix_upto = [
+        (d[:10], float(v) * 100.0)
+        for d, v in dix_raw
+        if math.isfinite(v) and 0.0 < float(v) <= 1.0 and d[:10] <= gex_as_of
+    ]
+    if dix_upto:
+        dix_pct: float | None = round(dix_upto[-1][1], 2)
+        dix_pct_1y: float | None = volatility.percentile_rank(
+            dix_upto, volatility.WINDOW_1Y, volatility.MIN_OBS_1Y
+        )
+    else:
+        dix_pct = None
+        dix_pct_1y = None
+
+    return {
+        "available": True,
+        "value": value_bn,
+        "change_1d": change_1d_bn,
+        "as_of": gex_as_of,
+        "regime": regime,
+        "pct_1y": pct_1y,
+        "pct_5y": pct_5y,
+        "obs_count": len(gex_clean),
+        "basis": GEX_BASIS,
+        "source": GEX_SOURCE,
+        "dix_pct": dix_pct,
+        "dix_pct_1y": dix_pct_1y,
+        "history": [(d, round(v, 2)) for d, v in gex_clean[-history_limit:]],
+    }
+
+
+def build_market_gex_summary_model(
+    gex_raw: Series,
+    dix_raw: Series,
+    *,
+    as_of: str | None = None,
+) -> MarketGexSummaryModel | None:
+    stats = compute_spx_gex_stats(gex_raw, dix_raw, as_of=as_of, history_limit=1)
+    if stats is None:
+        return None
+    else:
+        return MarketGexSummaryModel(
+            available=True,
+            value_bn=stats["value"],  # type: ignore[arg-type]
+            change_1d_bn=stats["change_1d"],  # type: ignore[arg-type]
+            regime=stats["regime"],  # type: ignore[arg-type]
+            pct_1y=stats["pct_1y"],  # type: ignore[arg-type]
+            dix_pct=stats["dix_pct"],  # type: ignore[arg-type]
+            as_of=stats["as_of"],  # type: ignore[arg-type]
+            source=GEX_SOURCE,
+            basis=GEX_BASIS,
+        )
+
+
 def fed_pivots_and_carry_to_model(
     res: macro_dimensions.RmpFedPivotsResult,
 ) -> FedPivotsAndCarryModel:
@@ -2711,7 +2823,7 @@ def _build_market_timeline_uncached(
 
 
 def _market_cache_key() -> str:
-    return f"market:{risk.RISK_COPY_VERSION}:4p:v10"
+    return f"market:{risk.RISK_COPY_VERSION}:4p:v11"
 
 
 def _load_market_macro_catalysts(
@@ -2972,6 +3084,11 @@ def _market_screen(conn: sqlite3.Connection, *, now: datetime | None = None) -> 
         spy_qqq_structure=spy_qqq_structure,
         collateral_state=collateral_state,
         vol_term_hysteresis=vol_term_hysteresis,
+        spx_gex=build_market_gex_summary_model(
+            x.fred(squeezemetrics.GEX_KEY),
+            x.fred(squeezemetrics.DIX_KEY),
+            as_of=screen_as_of,
+        ),
         fed_pivots_and_carry=fed_pivots_and_carry,
         postclose_confirmation=postclose_confirmation,
         octant_telemetry=octant_telemetry,

@@ -9,17 +9,22 @@ from typing import Literal
 from fastapi import APIRouter, Request, Response
 from pydantic import BaseModel, Field
 
-from app.data import cboe, store
+from app.data import cboe, squeezemetrics, store
 from app.deps import ReadConn
 from app.domain import market, volatility
 from app.domain.market import ChangeMode, Series
 from app.screens import memo
 from app.screens.market import (
+    GEX_AVAILABLE_NOTE,
+    GEX_BASIS,
+    GEX_SOURCE,
     RV20_WINDOW,
     CollateralStateModel,
+    GexRegime,
     VolTermHysteresisModel,
     build_collateral_state_model,
     build_vol_term_hysteresis_model,
+    compute_spx_gex_stats,
     rolling_rv20_series,
 )
 from app.screens.memo import remember
@@ -113,6 +118,16 @@ class GexSlot(BaseModel):
     value: float | None = None
     as_of: str | None = None
     note: str = GEX_UNAVAILABLE_NOTE
+    regime: GexRegime = "unavailable"
+    change_1d: float | None = None
+    pct_1y: float | None = None
+    pct_5y: float | None = None
+    obs_count: int = 0
+    basis: str = GEX_BASIS
+    source: str = GEX_SOURCE
+    dix_pct: float | None = None
+    dix_pct_1y: float | None = None
+    history: list[HistoryPoint] = Field(default_factory=list)
 
 
 class WeeklyImpliedMoveModel(BaseModel):
@@ -669,6 +684,33 @@ def _build_volatility_screen(conn: sqlite3.Connection) -> VolatilityScreen:
         as_of=as_of,
     )
 
+    gex_stats = compute_spx_gex_stats(
+        loader.series(squeezemetrics.GEX_KEY),
+        loader.series(squeezemetrics.DIX_KEY),
+        history_limit=HISTORY_POINTS,
+    )
+    if gex_stats is not None:
+        raw_hist = gex_stats["history"]
+        assert isinstance(raw_hist, list)
+        gex_slot = GexSlot(
+            available=True,
+            value=gex_stats["value"],  # type: ignore[arg-type]
+            as_of=gex_stats["as_of"],  # type: ignore[arg-type]
+            note=GEX_AVAILABLE_NOTE,
+            regime=gex_stats["regime"],  # type: ignore[arg-type]
+            change_1d=gex_stats["change_1d"],  # type: ignore[arg-type]
+            pct_1y=gex_stats["pct_1y"],  # type: ignore[arg-type]
+            pct_5y=gex_stats["pct_5y"],  # type: ignore[arg-type]
+            obs_count=int(gex_stats["obs_count"]),  # type: ignore[arg-type]
+            basis=GEX_BASIS,
+            source=GEX_SOURCE,
+            dix_pct=gex_stats["dix_pct"],  # type: ignore[arg-type]
+            dix_pct_1y=gex_stats["dix_pct_1y"],  # type: ignore[arg-type]
+            history=[HistoryPoint(date=str(d), value=float(v)) for d, v in raw_hist],
+        )
+    else:
+        gex_slot = GexSlot()
+
     return VolatilityScreen(
         as_of=as_of,
         volatility_version=volatility.VERSION,
@@ -679,7 +721,7 @@ def _build_volatility_screen(conn: sqlite3.Connection) -> VolatilityScreen:
             ratios=ratios,
             history=history,
         ),
-        gex=GexSlot(),
+        gex=gex_slot,
         credit_liquidity=credit_cards,
         funding_credit_leverage=load_plumbing_panel(conn, as_of),
         etf_flow_proxy=flow_panel,
@@ -697,7 +739,7 @@ def _build_volatility_screen(conn: sqlite3.Connection) -> VolatilityScreen:
 
 
 def volatility_screen(conn: sqlite3.Connection) -> VolatilityScreen:
-    return remember(conn, "volatility:v10", lambda: _build_volatility_screen(conn))
+    return remember(conn, "volatility:v11", lambda: _build_volatility_screen(conn))
 
 
 @router.get(
@@ -705,5 +747,5 @@ def volatility_screen(conn: sqlite3.Connection) -> VolatilityScreen:
 )
 def get_volatility_screen(request: Request, conn: ReadConn) -> Response:
     return memo.cached_response(
-        request, conn, "volatility:v10", lambda: _build_volatility_screen(conn)
+        request, conn, "volatility:v11", lambda: _build_volatility_screen(conn)
     )

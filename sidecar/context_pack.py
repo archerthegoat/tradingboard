@@ -93,7 +93,7 @@ HARNESS_SYSTEM_PROMPT = (
     + "宏观/FRED/CBOE 序列同时支持传 `symbol` 或 `series_key`。\n"
     + "     * `tb_get_research_inbox`：读取 Loop B 夜间候选收件箱（`oos_accessed=false`）。\n"
     + "     * `tb_explain_screen_or_symbol`：一键拆解单标的或整屏"
-    + "（`radar` 含板块领涨/走弱 Top3 与 `vix1d`/`vvix`/周度隐含波动）。\n"
+    + "（`radar` 含板块领涨/走弱 Top3、`vix1d`/`vvix`/周度隐含波动与可用时的 SPX GEX/DIX）。\n"
     + "   - Ring 1（`propose_*`）：仅生成「1-Click 确认卡片」，确认前严禁宣称已写入"
     + "（含 `propose_theme_members_update` 编辑自定义主题篮子三角色成分股，"
     + "纯正标的 `pure_play` 全局互斥）。\n"

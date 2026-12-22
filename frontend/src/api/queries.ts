@@ -132,6 +132,8 @@ export type IndexSnapshot = S<'IndexSnapshotModel'>
 export type StructureRatio = S<'StructureRatioModel'>
 
 export type VolatilityScreen = S<'VolatilityScreen'>
+export type GexSlot = S<'GexSlot'>
+export type MarketGexSummaryModel = S<'MarketGexSummaryModel'>
 export type VrpPointModel = S<'VrpPointModel'>
 export type CoreAnchorModel = S<'CoreAnchorModel'>
 export type CoreAnchorRvPointModel = S<'CoreAnchorRvPointModel'>

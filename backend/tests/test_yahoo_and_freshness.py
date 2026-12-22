@@ -819,6 +819,18 @@ def test_zero_fmp_calls_with_default_env_and_sla_exit_codes(tmp_path, monkeypatc
         ),
     )
     monkeypatch.setattr(
+        refresh_script.squeezemetrics,
+        "client",
+        lambda: httpx.Client(
+            transport=httpx.MockTransport(
+                lambda r: httpx.Response(
+                    200,
+                    text="date,price,dix,gex\n2026-11-05,5800.0,0.43,5070000000\n",
+                )
+            )
+        ),
+    )
+    monkeypatch.setattr(
         refresh_script,
         "capture_flows",
         lambda conn, symbols, now, **kw: [refresh.SymbolResult(s, "updated", 1) for s in symbols],

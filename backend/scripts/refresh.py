@@ -45,6 +45,7 @@ from app.actions.refresh import (
     refresh_series,
     refresh_shiller,
     refresh_spx_bars,
+    refresh_squeezemetrics,
     refresh_symbols,
     refresh_weekly,
 )
@@ -61,6 +62,7 @@ from app.data import (
     massive,
     nasdaq,
     shiller,
+    squeezemetrics,
     store,
     yahoo,
 )
@@ -321,6 +323,7 @@ def main(argv: list[str] | None = None) -> int:
                     cnbc_http=cn_http,
                     yahoo_breaker=ctx.yahoo_breaker,
                     shiller_http=ctx.open("shiller", shiller.client),
+                    squeezemetrics_http=ctx.open("squeezemetrics", squeezemetrics.client),
                     edgar_http=e_http,
                 )
             report("catchup", catchup_results)
@@ -657,6 +660,9 @@ def main(argv: list[str] | None = None) -> int:
             core += refresh_shiller(conn, sh_http, now, force=args.force)
             core += refresh_cboe(conn, cb_http, now)
             core += refresh_cftc(conn, cf_http, now)
+            core += refresh_squeezemetrics(
+                conn, ctx.open("squeezemetrics", squeezemetrics.client), now
+            )
 
             if source in {"massive", "yahoo"}:
                 div_targets = pending_dividend_symbols(conn, force=args.force)

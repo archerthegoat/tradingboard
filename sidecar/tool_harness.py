@@ -1022,6 +1022,14 @@ def _extract_sector_leaders_laggards(sectors_raw: Any) -> dict[str, Any]:
     }
 
 
+_GEX_REGIME_LABELS: Mapping[str, str] = {
+    "positive_dampening": "正Gamma压波",
+    "negative_amplifying": "负Gamma放波",
+    "neutral": "临界中性",
+    "unavailable": "暂不可用",
+}
+
+
 def _extract_vol_event_risk(vol_raw: Any) -> dict[str, Any]:
     vd = vol_raw if isinstance(vol_raw, Mapping) else {}
     v1d = vd.get("vix1d") if isinstance(vd.get("vix1d"), Mapping) else {}
@@ -1032,7 +1040,7 @@ def _extract_vol_event_risk(vol_raw: Any) -> dict[str, Any]:
         if isinstance(vd.get("weekly_implied_move_pct"), Mapping)
         else {}
     )
-    return {
+    out: dict[str, Any] = {
         "vix1d": v1d.get("value"),
         "vix1d_vix_ratio": ratio.get("ratio"),
         "vvix": vvix.get("value"),
@@ -1042,6 +1050,17 @@ def _extract_vol_event_risk(vol_raw: Any) -> dict[str, Any]:
             "ndx_1w_pct": mv.get("ndx_1w_pct"),
         },
     }
+    gex = vd.get("gex") if isinstance(vd.get("gex"), Mapping) else {}
+    if gex.get("available") is True:
+        out["spx_gex"] = {
+            "gex_bn": context_pack._finite_float(gex.get("value")),
+            "gex_regime": str(gex.get("regime") or "unavailable"),
+            "gex_pct_1y": context_pack._finite_float(gex.get("pct_1y")),
+            "dix_pct": context_pack._finite_float(gex.get("dix_pct")),
+        }
+    else:
+        pass
+    return out
 
 
 def _safe_vol_math_post(client: tb_client.TradingBoardClient, sym: str) -> Any:
@@ -1357,6 +1376,22 @@ def _extract_screen_metrics(
             pass
         if spx_1w is not None:
             metrics.append({"label": "SPX 周度 ±1σ", "value": _fmt_opt_num(spx_1w, "%", 2)})
+        else:
+            pass
+        spx_gex = vol_s.get("spx_gex")
+        if isinstance(spx_gex, Mapping):
+            g_val = context_pack._finite_float(spx_gex.get("gex_bn"))
+            g_reg = str(spx_gex.get("gex_regime") or "unavailable")
+            g_lbl = _GEX_REGIME_LABELS.get(g_reg, g_reg)
+            dix_val = context_pack._finite_float(spx_gex.get("dix_pct"))
+            if g_val is not None:
+                metrics.append({"label": "SPX GEX", "value": f"{g_val:+.2f}B · {g_lbl}"})
+            else:
+                pass
+            if dix_val is not None:
+                metrics.append({"label": "SPX DIX", "value": _fmt_opt_num(dix_val, "%", 1)})
+            else:
+                pass
         else:
             pass
 

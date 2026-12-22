@@ -482,6 +482,23 @@ function MacroFxGoldAnchorStrip({
           ? '银强于金 · 顺周期弹性'
           : '金银同步'
 
+  const spxGex = data.spx_gex
+  const hasSpxGex = Boolean(spxGex?.available) && isNum(spxGex?.value_bn)
+  const gexRegimeShort =
+    spxGex?.regime === 'negative_amplifying'
+      ? '负Gamma放波'
+      : spxGex?.regime === 'positive_dampening'
+        ? '正Gamma压波'
+        : spxGex?.regime === 'neutral'
+          ? 'Gamma Flip 临界'
+          : '暂不可用'
+  const gexChipCls =
+    spxGex?.regime === 'negative_amplifying'
+      ? 'border-neg/35 bg-neg/[0.08] text-neg hover:bg-neg/[0.14]'
+      : spxGex?.regime === 'positive_dampening'
+        ? 'border-pos/30 bg-pos/[0.07] text-pos hover:bg-pos/[0.12]'
+        : 'border-warn/30 bg-warn/[0.07] text-warn hover:bg-warn/[0.12]'
+
   return (
     <div
       data-testid="macro-fx-gold-anchor-strip"
@@ -489,7 +506,24 @@ function MacroFxGoldAnchorStrip({
       className="mt-4 flex flex-col gap-2 border-t border-white/[0.07] pt-3.5 text-xs tabular-nums"
     >
       <div className="flex flex-wrap items-center justify-between gap-2">
-        <span className="font-semibold text-secondary">美元·汇金与避险锚</span>
+        <div className="flex flex-wrap items-center gap-2.5">
+          <span className="font-semibold text-secondary">美元·汇金与避险锚</span>
+          {hasSpxGex && spxGex && (
+            <Link
+              to="/market?tab=volatility"
+              data-testid="market-spx-gex-chip"
+              title={`SqueezeMetrics SPX 日频做市商净 Gamma · 1Y ${isNum(spxGex.pct_1y) ? `P${Math.round(spxGex.pct_1y)}` : '—'}${isNum(spxGex.dix_pct) ? ` · DIX ${spxGex.dix_pct.toFixed(1)}%` : ''} · 点击查看历史分布`}
+              className={cn(
+                'inline-flex items-center gap-1.5 rounded-full border px-2.5 py-0.5 font-mono text-xs font-medium transition-colors',
+                gexChipCls,
+              )}
+            >
+              <span>
+                SPX GEX {spxGex.value_bn! > 0 ? '+' : ''}{spxGex.value_bn!.toFixed(2)}B · {gexRegimeShort}
+              </span>
+            </Link>
+          )}
+        </div>
         <span className="font-mono text-muted">实时复用主盘读数 · 缺失诚实留白</span>
       </div>
       <div className="grid grid-cols-2 gap-2 sm:grid-cols-3 lg:grid-cols-5">

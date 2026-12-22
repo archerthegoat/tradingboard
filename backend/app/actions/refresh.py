@@ -68,6 +68,7 @@ from app.actions.pipeline.datasets import (
     refresh_holdings,
     refresh_series,
     refresh_shiller,
+    refresh_squeezemetrics,
 )
 from app.actions.pipeline.orchestrator import (
     PipelineContext,
@@ -93,6 +94,7 @@ from app.data import (
     massive,
     nasdaq,
     shiller,
+    squeezemetrics,
     store,
     yahoo,
 )
@@ -266,6 +268,8 @@ def refresh(
     results += refresh_shiller(conn, shiller_http, now)
     results += refresh_cboe(conn, cboe_http, now)
     results += refresh_cftc(conn, cftc_http, now)
+    with squeezemetrics.client() as sm_http:
+        results += refresh_squeezemetrics(conn, sm_http, now)
     div_targets = pending_dividend_symbols(conn)
     if div_targets:
         results += refresh_dividends(
@@ -346,20 +350,22 @@ def refresh_catchup_endpoint(
         if req.source is not None
         else ("massive" if massive_http is not None else "yahoo")
     )
-    results = refresh_catchup(
-        conn,
-        yahoo_http,
-        fred_http,
-        cboe_http,
-        cftc_http,
-        now,
-        force=req.force,
-        source=eff_source,
-        massive_http=massive_http,
-        cnbc_http=cnbc_http if eff_source == "massive" else None,
-        shiller_http=shiller_http,
-        edgar_http=edgar_http,
-    )
+    with squeezemetrics.client() as sm_http:
+        results = refresh_catchup(
+            conn,
+            yahoo_http,
+            fred_http,
+            cboe_http,
+            cftc_http,
+            now,
+            force=req.force,
+            source=eff_source,
+            massive_http=massive_http,
+            cnbc_http=cnbc_http if eff_source == "massive" else None,
+            shiller_http=shiller_http,
+            squeezemetrics_http=sm_http,
+            edgar_http=edgar_http,
+        )
     memo.invalidate(conn, None)
     return _to_refresh_response(results)
 
@@ -561,12 +567,14 @@ __all__ = [
     "refresh_single_symbols",
     "refresh_spx_bars",
     "refresh_spx_endpoint",
+    "refresh_squeezemetrics",
     "refresh_symbols",
     "refresh_symbols_endpoint",
     "refresh_weekly",
     "refresh_weekly_endpoint",
     "router",
     "shiller",
+    "squeezemetrics",
     "store",
     "tracked_symbols",
     "unquarantine_symbols",

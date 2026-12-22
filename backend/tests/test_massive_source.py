@@ -1017,6 +1017,7 @@ def test_cli_auto_source_resolution_missing_key_error_and_api_refresh_routing(
     monkeypatch.setattr(refresh, "refresh_shiller", lambda *a, **k: [])
     monkeypatch.setattr(refresh, "refresh_cboe", lambda *a, **k: [])
     monkeypatch.setattr(refresh, "refresh_cftc", lambda *a, **k: [])
+    monkeypatch.setattr(refresh, "refresh_squeezemetrics", lambda *a, **k: [])
 
     dummy_http = httpx.Client(transport=httpx.MockTransport(lambda r: httpx.Response(200)))
     app.dependency_overrides[get_conn] = lambda: conn
