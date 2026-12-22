@@ -275,6 +275,61 @@ class MathFactorScreenRequest(_BaseRequest):
     include_mimic_returns: bool = False
 
 
+class FactorHorizonStatsModel(BaseModel):
+    horizon: int
+    rank_ic_mean: float | None = None
+    rank_ic_std: float | None = None
+    rank_ic_ir: float | None = None
+    rank_ic_n_dates: int
+    ts_ic_mean: float | None = None
+    ts_ic_n_assets: int
+
+
+class FactorScreenResultModel(BaseModel):
+    version: str
+    valid: bool
+    passed: bool
+    missing_reason: str | None = None
+    expression: str
+    ast_depth: int | None = None
+    ast_nodes: int | None = None
+    dev_cutoff: str
+    embargo_sessions: int
+    n_sessions_input: int
+    n_sessions_used: int
+    n_assets: int
+    start_date: str | None = None
+    end_date: str | None = None
+    by_horizon: dict[str, FactorHorizonStatsModel]
+    rank_ic_mean: float | None = None
+    rank_ic_ir: float | None = None
+    ts_ic_mean: float | None = None
+    ic_decay: dict[str, float | None]
+    lag1_autocorr: float | None = None
+    max_corr_registry: float | None = None
+    hac_alpha_ann_pct: float | None = None
+    hac_alpha_t_stat: float | None = None
+    hac_alpha_p_value: float | None = None
+    ols_r_squared: float | None = None
+    ols_condition_number: float | None = None
+    ols_valid: bool
+    ols_missing_reason: str | None = None
+    checks: dict[str, bool]
+    failed_reasons: list[str]
+
+
+class MathFactorScreenResponse(BaseModel):
+    schema_version: Literal["tb.math.factor_screen/1"] = "tb.math.factor_screen/1"
+    name: str | None = None
+    oos_accessed: Literal[False] = False
+    dev_cutoff: str
+    embargo_sessions: int
+    return_basis: str
+    as_of: str | None = None
+    symbols: list[str]
+    result: FactorScreenResultModel
+
+
 class MathVolRequest(_BaseRequest):
     returns: list[float] | None = None
     symbol: str | None = None
@@ -3401,22 +3456,31 @@ def compute_math_factors_endpoint(
         return _compute()
 
 
-@router.post("/api/math/factor-screen", operation_id="screenMathFactor")
-def screen_math_factor_endpoint(
-    body: MathFactorScreenRequest,
-    request: Request,
-    conn: ReadConn,
+def _run_factor_screen(
+    conn: sqlite3.Connection,
+    *,
+    expression: str,
+    name: str | None = None,
+    symbols: Sequence[str] = (),
+    returns_2d: Sequence[Sequence[float | None]] | None = None,
+    dates: Sequence[str] | None = None,
+    benchmark_symbols: Sequence[str] = DEFAULT_FACTOR_SYMBOLS,
+    benchmark_returns: Mapping[str, Sequence[float | None]] | None = None,
+    registry_returns: Mapping[str, Sequence[float | None]] | None = None,
+    embargo_sessions: int = fs.MIN_EMBARGO_SESSIONS,
+    as_of: str | None = None,
+    window: int = 1500,
+    include_mimic_returns: bool = False,
 ) -> dict[str, Any]:
-    """Read-only Stage-0 causal factor screener strictly sealed `< FINAL_OOS_START`."""
+    """Shared read-only Stage-0 factor screener strictly sealed `< FINAL_OOS_START`."""
     try:
-        parsed_expr = fs.parse_factor_expression(body.expression)
+        parsed_expr = fs.parse_factor_expression(expression)
     except fs.FactorExpressionError as exc:
         raise HTTPException(status_code=422, detail=f"非法因子表达式：{exc}") from exc
 
-    validated_as_of = _parse_as_of_422(body.as_of)
+    validated_as_of = _parse_as_of_422(as_of)
     # Hard OOS seal: Stage-0 factor screening ALWAYS truncates strictly < FINAL_OOS_START
     # (for TB_AGENT_TOKEN, non-human, and unsealed callers alike — zero OOS access).
-    _ = _is_agent_token_request(request)
     sealed_cutoff = verify_core.FINAL_OOS_START
     eff_as_of = (
         validated_as_of
@@ -3424,17 +3488,18 @@ def screen_math_factor_endpoint(
         else None
     )
 
-    if body.returns_2d is not None:
-        if body.dates is None or len(body.dates) != len(body.returns_2d):
+    cleaned_syms = [s.strip().upper() for s in symbols if s.strip()]
+    if returns_2d is not None:
+        if dates is None or len(dates) != len(returns_2d):
             raise HTTPException(status_code=422, detail="returns_2d 必须与等长 dates 同时提供")
         else:
             pass
-        if not body.symbols:
+        if not cleaned_syms:
             raise HTTPException(status_code=422, detail="使用 returns_2d 时必须提供 symbols")
         else:
             pass
-        expected_cols = len([s for s in body.symbols if s.strip()])
-        for row_idx, row in enumerate(body.returns_2d):
+        expected_cols = len(cleaned_syms)
+        for row_idx, row in enumerate(returns_2d):
             if len(row) != expected_cols:
                 raise HTTPException(
                     status_code=422,
@@ -3446,7 +3511,7 @@ def screen_math_factor_endpoint(
             else:
                 pass
         prev_d: str | None = None
-        for d_str in body.dates:
+        for d_str in dates:
             try:
                 iso_ok = len(d_str) == 10 and date.fromisoformat(d_str).isoformat() == d_str
             except ValueError:
@@ -3457,19 +3522,19 @@ def screen_math_factor_endpoint(
                 raise HTTPException(status_code=422, detail="dates 必须严格按时间升序排列且无重复")
             else:
                 prev_d = d_str
-        ordered_dates = list(body.dates)
-        eff_syms = [s.strip().upper() for s in body.symbols if s.strip()]
-        mat_raw: Any = body.returns_2d
+        ordered_dates = list(dates)
+        eff_syms = cleaned_syms
+        mat_raw: Any = returns_2d
         ret_basis: str = "raw_input"
         bench_map: dict[str, list[float | None]] = (
-            {k.strip().upper(): list(v) for k, v in body.benchmark_returns.items()}
-            if body.benchmark_returns is not None
+            {k.strip().upper(): list(v) for k, v in benchmark_returns.items()}
+            if benchmark_returns is not None
             else {}
         )
     else:
         req_syms = (
-            [s.strip().upper() for s in body.symbols if s.strip()]
-            if body.symbols
+            cleaned_syms
+            if cleaned_syms
             else [s for s in DEFAULT_CROSS_ASSET_PANEL if store.has_bars(conn, s)]
         )
         if not req_syms:
@@ -3481,7 +3546,7 @@ def screen_math_factor_endpoint(
             conn,
             req_syms,
             as_of=eff_as_of,
-            window=body.window,
+            window=window,
             max_date_exclusive=sealed_cutoff,
             loaded_out=loaded_map,
         )
@@ -3493,7 +3558,7 @@ def screen_math_factor_endpoint(
         wanted_benches = list(
             dict.fromkeys(
                 [
-                    *(s.strip().upper() for s in body.benchmark_symbols if s.strip()),
+                    *(s.strip().upper() for s in benchmark_symbols if s.strip()),
                     *parsed_expr.referenced_benchmarks,
                 ]
             )
@@ -3519,21 +3584,78 @@ def screen_math_factor_endpoint(
         eff_syms,
         mat_raw,
         benchmark_returns=bench_map if bench_map else None,
-        registry_returns=body.registry_returns,
+        registry_returns=registry_returns,
         max_date_exclusive=sealed_cutoff,
-        embargo_sessions=body.embargo_sessions,
+        embargo_sessions=embargo_sessions,
     )
     return {
         "schema_version": "tb.math.factor_screen/1",
-        "name": body.name,
+        "name": name,
         "oos_accessed": False,
         "dev_cutoff": sealed_cutoff,
-        "embargo_sessions": max(fs.MIN_EMBARGO_SESSIONS, int(body.embargo_sessions)),
+        "embargo_sessions": max(fs.MIN_EMBARGO_SESSIONS, int(embargo_sessions)),
         "return_basis": ret_basis,
         "as_of": result.end_date,
         "symbols": eff_syms,
-        "result": result.to_dict(include_mimic_returns=body.include_mimic_returns),
+        "result": result.to_dict(include_mimic_returns=include_mimic_returns),
     }
+
+
+@router.get(
+    "/api/math/factor-screen",
+    operation_id="screenMathFactorGet",
+    response_model=MathFactorScreenResponse,
+)
+def screen_math_factor_get_endpoint(
+    conn: ReadConn,
+    expression: Annotated[str, Query(min_length=1, max_length=fs.MAX_EXPR_CHARS)],
+    name: str | None = None,
+    symbols: str | None = None,
+    window: Annotated[int, Query(ge=80, le=5000)] = 1500,
+    embargo_sessions: Annotated[int, Query(ge=21, le=252)] = fs.MIN_EMBARGO_SESSIONS,
+    as_of: str | None = None,
+) -> MathFactorScreenResponse:
+    """Read-only GET Stage-0 causal factor screener strictly sealed `< FINAL_OOS_START`."""
+    sym_list = (
+        [s.strip().upper() for s in symbols.split(",") if s.strip()] if symbols is not None else []
+    )
+    payload = _run_factor_screen(
+        conn,
+        expression=expression,
+        name=name,
+        symbols=sym_list,
+        benchmark_symbols=DEFAULT_FACTOR_SYMBOLS,
+        window=window,
+        embargo_sessions=embargo_sessions,
+        as_of=as_of,
+        include_mimic_returns=False,
+    )
+    return MathFactorScreenResponse.model_validate(payload)
+
+
+@router.post("/api/math/factor-screen", operation_id="screenMathFactor")
+def screen_math_factor_endpoint(
+    body: MathFactorScreenRequest,
+    request: Request,
+    conn: ReadConn,
+) -> dict[str, Any]:
+    """Read-only Stage-0 causal factor screener strictly sealed `< FINAL_OOS_START`."""
+    _ = _is_agent_token_request(request)
+    return _run_factor_screen(
+        conn,
+        expression=body.expression,
+        name=body.name,
+        symbols=body.symbols,
+        returns_2d=body.returns_2d,
+        dates=body.dates,
+        benchmark_symbols=body.benchmark_symbols,
+        benchmark_returns=body.benchmark_returns,
+        registry_returns=body.registry_returns,
+        embargo_sessions=body.embargo_sessions,
+        as_of=body.as_of,
+        window=body.window,
+        include_mimic_returns=body.include_mimic_returns,
+    )
 
 
 @router.post("/api/math/vol", operation_id="computeMathVol")
