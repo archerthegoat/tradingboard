@@ -132,3 +132,135 @@ def test_non_mem_linked_basket_as_of_cutoff_has_no_lookahead() -> None:
     assert [(b.date, b.close) for b in with_late.bars] == [
         (b.date, b.close) for b in without_late.bars
     ]
+
+
+def _cover_shares_fact(
+    symbol: str, end_date: str, filed: str, shares: float = 1e8
+) -> ef.FinancialFact:
+    return ef.FinancialFact(
+        symbol=symbol,
+        cik="0000000001",
+        concept=ef.COVER_PAGE_SHARES_CONCEPT,
+        unit="shares",
+        start_date="",
+        end_date=end_date,
+        value=shares,
+        filed=filed,
+        form="10-Q",
+        accn=f"accn-{symbol}-{filed}",
+        taxonomy="dei",
+    )
+
+
+def test_early_stopped_member_with_short_cw_tail_falls_back_to_live_ew() -> None:
+    """One member stopping at day 9 must NOT shrink `min_needed` and admit a 19-bar CW tail."""
+    days = _trading_days(300, start="2025-01-02")
+    a = _bars(days, [100.0 + 0.1 * i for i in range(300)])
+    b = _bars(days, [80.0 + 0.08 * i for i in range(300)])
+    c = _bars(days, [60.0 + 0.05 * i for i in range(300)])
+    d_early = _bars(days[:10], [40.0 + 0.2 * i for i in range(10)])
+
+    facts = {
+        sym: [_cover_shares_fact(sym, days[280], days[281])] for sym in ("SYN_A", "SYN_B", "SYN_C")
+    }
+    built = data_baskets.build_basket_series(
+        "SYN_SHORT_TAIL",
+        ("SYN_A", "SYN_B", "SYN_C", "SYN_D"),
+        {"SYN_A": a, "SYN_B": b, "SYN_C": c, "SYN_D": d_early},
+        facts,
+    )
+    assert built.weighting_mode == "equal_weight_fallback"
+    assert len(built.bars) == 300
+    assert built.bars[0].date == days[0]
+    assert built.bars[-1].date == days[-1]
+
+
+def test_early_stopped_member_with_stale_cw_tail_falls_back_to_live_ew() -> None:
+    """One member stopping at day 9 must NOT drag `fresh_floor` back and admit stale CW bars."""
+    days = _trading_days(300, start="2025-01-02")
+    a = _bars(days, [100.0 + 0.1 * i for i in range(300)])
+    b = _bars(days, [80.0 + 0.08 * i for i in range(300)])
+    c = _bars(days, [60.0 + 0.05 * i for i in range(300)])
+    d_early = _bars(days[:10], [40.0 + 0.2 * i for i in range(10)])
+
+    facts = {
+        sym: [_cover_shares_fact(sym, days[0], days[1])] for sym in ("SYN_A", "SYN_B", "SYN_C")
+    }
+    # Force an early-terminated Capped-CW segment via short fact staleness (expires after ~150d).
+    # Even when the CW segment ends well after day 9, it must NOT beat live 300-bar EW history.
+    built_short_window = data_baskets.build_basket_series(
+        "SYN_STALE_TAIL",
+        ("SYN_A", "SYN_B", "SYN_C", "SYN_D"),
+        {"SYN_A": a, "SYN_B": b, "SYN_C": c, "SYN_D": d_early},
+        facts,
+        as_of=days[299],
+    )
+    # Check staleness explicitly: truncate facts so latest CW segment stops at days[150].
+    a_bars = a
+    b_bars = b
+    c_bars = c
+    mcaps_override = {
+        sym: {days[i]: 1e10 for i in range(151)} for sym in ("SYN_A", "SYN_B", "SYN_C")
+    }
+    cw_stale = data_baskets.domain_baskets.capped_cw_series(
+        {"SYN_A": a_bars, "SYN_B": b_bars, "SYN_C": c_bars, "SYN_D": d_early},
+        mcaps_override,
+        used_total_mcap_fallback=True,
+    )
+    assert cw_stale.points
+    # Capped-CW uses lagged MCap(t-1), so facts ending at days[150] yield last CW bar on days[151].
+    assert cw_stale.points[-1].date <= days[151]
+    assert built_short_window.bars[-1].date == days[-1]
+
+    # Patch `daily_pit_mcap_series` so the real `build_basket_series` path receives a 151-bar
+    # CW segment ending at days[150] while EW runs to days[299] (7-month-stale CW tail).
+    orig = data_baskets.domain_baskets.daily_pit_mcap_series
+    try:
+        data_baskets.domain_baskets.daily_pit_mcap_series = (  # type: ignore[assignment]
+            lambda bars, f, as_of=None: {b.date: 1e10 for b in bars if b.date <= days[150]}
+        )
+        built_stale = data_baskets.build_basket_series(
+            "SYN_STALE_TAIL",
+            ("SYN_A", "SYN_B", "SYN_C", "SYN_D"),
+            {"SYN_A": a, "SYN_B": b, "SYN_C": c, "SYN_D": d_early},
+            facts,
+            min_capped_cw_bars=50,
+        )
+    finally:
+        data_baskets.domain_baskets.daily_pit_mcap_series = orig  # type: ignore[assignment]
+    assert built_stale.weighting_mode == "equal_weight_fallback"
+    assert len(built_stale.bars) == 300
+    assert built_stale.bars[-1].date == days[-1]
+
+
+def test_empty_single_member_and_disjoint_dates_coverage() -> None:
+    """0- and 1-member baskets return empty + incomplete; disjoint dates stay incomplete."""
+    days = _trading_days(20, start="2026-01-02")
+    empty_built = data_baskets.build_basket_series("SYN_EMPTY", (), {}, {})
+    assert empty_built.bars == []
+    assert empty_built.data_incomplete is True
+    assert empty_built.coverage_status == "data_incomplete"
+
+    single_built = data_baskets.build_basket_series(
+        "SYN_ONE",
+        ("SYN_A",),
+        {"SYN_A": _bars(days, [100.0 + i for i in range(20)])},
+        {},
+    )
+    assert single_built.bars == []
+    assert single_built.data_incomplete is True
+    assert single_built.coverage_status == "data_incomplete"
+
+    disjoint_built = data_baskets.build_basket_series(
+        "SYN_DISJOINT",
+        ("SYN_A", "SYN_B"),
+        {
+            "SYN_A": _bars(days[:5], [100.0 + i for i in range(5)]),
+            "SYN_B": _bars(days[10:15], [50.0 + i for i in range(5)]),
+        },
+        {},
+    )
+    assert disjoint_built.weighting_mode == "equal_weight_fallback"
+    assert len(disjoint_built.bars) == 9
+    assert disjoint_built.data_incomplete is True
+    assert disjoint_built.coverage_status == "data_incomplete"

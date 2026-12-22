@@ -828,4 +828,160 @@ describe('v13 PR3 Track B: Market Compass, FX/Gold Anchor Bar, Plumbing Pipeline
     expect(observedPrompt).toContain('QUANTUM')
     expect(fetchedMethods.every((m) => m === 'GET')).toBe(true)
   })
+
+  test('7. SectorDrawer ecosystem-giants-section follows 回调选股 view/sort and custom basket tolerates null role', async () => {
+    const user = userEvent.setup()
+    const pullbackHoldings = [
+      {
+        symbol: 'IONQ',
+        name: 'IonQ Inc.',
+        weight: 50.0,
+        us_listed: true,
+        rel_1w: 4.5,
+        rel_1m: 12.2,
+        rel_vs_sector_1m: 3.1,
+        trend: '上升',
+        rvol_1d: 1.8,
+        large_net: 12_000_000,
+        tier: 'leader' as const,
+        is_theme_anchor: true,
+        resilience_status: 'held_plus' as const,
+        d_atr: 0.4,
+        s50: 1.2,
+        rr: 1.9,
+        ema20_state: 'never_broke',
+        sma50_state: 'never_broke',
+        event_gap_flag: false,
+        role: null,
+      },
+      {
+        symbol: 'IBM',
+        name: 'IBM Corp',
+        weight: 0.0,
+        us_listed: true,
+        rel_1w: 0.9,
+        rel_1m: 2.1,
+        rel_vs_sector_1m: -2.0,
+        trend: '震荡',
+        rvol_1d: 0.95,
+        large_net: 18_000_000,
+        tier: 'leader' as const,
+        is_theme_anchor: false,
+        resilience_status: 'broke_after_trough' as const,
+        d_atr: -1.8,
+        s50: -0.9,
+        rr: 0.5,
+        ema20_state: 'below',
+        sma50_state: 'below',
+        event_gap_flag: false,
+        role: 'ecosystem_giant',
+      },
+      {
+        symbol: 'GOOGL',
+        name: 'Alphabet Inc.',
+        weight: 0.0,
+        us_listed: true,
+        rel_1w: 1.4,
+        rel_1m: 3.5,
+        rel_vs_sector_1m: -0.8,
+        trend: '上升',
+        rvol_1d: 1.05,
+        large_net: 42_000_000,
+        tier: 'leader' as const,
+        is_theme_anchor: false,
+        resilience_status: 'held_plus' as const,
+        d_atr: 0.3,
+        s50: 1.5,
+        rr: 2.2,
+        ema20_state: 'reclaimed',
+        reclaim_ema20_date: '2026-12-18',
+        sma50_state: 'never_broke',
+        event_gap_flag: false,
+        role: 'ecosystem_giant',
+      },
+    ] as unknown as SectorDetail['holdings']
+
+    const quantumPullback: SectorDetail = {
+      symbol: 'QUANTUM',
+      label: '量子计算',
+      asset_class: 'basket',
+      period: 'day',
+      candles: [{ time: '2026-12-20', open: 100, high: 105, low: 98, close: 104 }],
+      ma_short: [{ time: '2026-12-20', value: 101 }],
+      ma_long: [{ time: '2026-12-20', value: 96 }],
+      ma_labels: ['50 日线', '200 日线'],
+      volume: [],
+      volume_ma20: [],
+      ratio: [{ time: '2026-12-20', value: 1.04 }],
+      breadth_ema20_pct: 66,
+      pullback_window: {
+        active: true,
+        phase: 'rebound',
+        spx_drawdown_pct: -6.2,
+        spx_rebound_pct: 3.1,
+      } as SectorDetail['pullback_window'],
+      holdings: pullbackHoldings,
+      holdings_as_of: '2026-12-20',
+      holdings_mode: 'custom_basket',
+      holdings_source: 'custom_basket',
+      holdings_total_count: 3,
+      holdings_weight_sum_pct: 100,
+      weighting_mode: 'capped_cw',
+      coverage_status: 'complete',
+      data_incomplete: false,
+      bar_coverage_pct: 100,
+      leader_count: 3,
+      spec_count: 0,
+      tier_benchmark_status: 'ok',
+      as_of: '2026-12-20',
+    }
+
+    vi.stubGlobal(
+      'fetch',
+      vi.fn(async (request: Request) => {
+        const url = new URL(request.url)
+        if (url.pathname === '/api/screens/sector') return json(quantumPullback)
+        return new Response('{}', { status: 404 })
+      }),
+    )
+
+    render(
+      <QueryClientProvider client={new QueryClient({ defaultOptions: { queries: { retry: false } } })}>
+        <AiWorkspaceProvider>
+          <QuickFactProvider>
+            <SectorDrawer symbol="QUANTUM" period="day" onPeriodChange={vi.fn()} onClose={vi.fn()} />
+          </QuickFactProvider>
+        </AiWorkspaceProvider>
+      </QueryClientProvider>,
+    )
+
+    const drawer = await screen.findByTestId('sector-drawer')
+    expect(await within(drawer).findByText('IONQ')).toBeInTheDocument()
+    // Null role on custom basket row renders cleanly without role badge or role filter crash
+    expect(within(drawer).queryByTestId('sector-role-filter')).toBeNull()
+
+    // Expand ecosystem giants disclosure and switch to 回调选股
+    const giantsSection = within(drawer).getByTestId('ecosystem-giants-section')
+    await user.click(within(giantsSection).getByRole('button', { name: /关联生态巨头参考/ }))
+    await user.click(within(drawer).getByRole('button', { name: '回调选股' }))
+
+    // Headers and rows inside ecosystem-giants-section switch to pullback view & resilience sort
+    expect(within(giantsSection).getByText('抗跌状态')).toBeInTheDocument()
+    expect(within(giantsSection).getByText('距顶ATR')).toBeInTheDocument()
+    expect(within(giantsSection).getByText('反弹比')).toBeInTheDocument()
+    expect(within(giantsSection).queryByText('量比')).toBeNull()
+    expect(within(giantsSection).queryByText('权重')).toBeNull()
+    expect(within(giantsSection).queryByText('0.0%')).toBeNull()
+    expect(within(giantsSection).queryByText('龙头')).toBeNull()
+    expect(within(giantsSection).getAllByText('生态参考')).toHaveLength(2)
+
+    // GOOGL (held_plus) sorts ahead of IBM (broke_after_trough)
+    const giantSymbols = Array.from(giantsSection.querySelectorAll('tbody tr')).map((r) =>
+      r.getAttribute('data-holding-symbol'),
+    )
+    expect(giantSymbols).toEqual(['GOOGL', 'IBM'])
+    expect(within(giantsSection).getByText('强势坚守')).toBeInTheDocument()
+    expect(within(giantsSection).getByText('补跌')).toBeInTheDocument()
+    expect(within(giantsSection).getByText('2.20×')).toBeInTheDocument()
+  })
 })

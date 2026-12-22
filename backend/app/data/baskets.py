@@ -30,6 +30,7 @@ CoverageStatus = Literal["complete", "partial_mcap_fallback", "data_incomplete"]
 # from blanking 3M/6M returns, weekly RRG, or stretch percentile ranks.
 MIN_CAPPED_CW_BARS = sectors.STRETCH_MIN_PCT_OBS
 MIN_BAR_COVERAGE_RATIO = 0.70
+MAX_TRAILING_FEED_LAG_SESSIONS = 5
 BASKET_V2_SOURCE = "basket-v2:capped_cw"
 BASKET_EW_SOURCE = "basket"
 BASKET_MCAP_FALLBACK_META_PREFIX = "basket_mcap_fallback:"
@@ -354,8 +355,6 @@ def build_basket_series(
     closes = [_closes(part) for part in parts]
     ew_series = market.linked_basket(closes)
     max_member_day = max(part[-1].date for part in parts)
-    common_dates = set.intersection(*({d for d, _ in part} for part in closes))
-    common_last = max(common_dates) if common_dates else None
 
     mcaps_by_sym: dict[str, dict[str, float]] = {}
     unverified_members: list[str] = []
@@ -393,9 +392,19 @@ def build_basket_series(
         latest_seg = []
 
     if len(ew_series) >= 2:
-        fresh_floor = common_last if common_last is not None else ew_series[-1][0]
-        ew_common_len = sum(1 for d, _ in ew_series if d <= fresh_floor)
-        min_needed = min(max(2, min_capped_cw_bars), max(2, ew_common_len))
+        ew_dates = [d for d, _ in ew_series]
+        tail_dates = ew_dates[-MAX_TRAILING_FEED_LAG_SESSIONS:]
+        member_date_sets = [{b.date for b in truncated[m]} for m in members]
+        min_cov_members = max(2, math.ceil(configured_count * MIN_BAR_COVERAGE_RATIO - 1e-9))
+        fresh_floor = ew_dates[-1]
+        for day in reversed(tail_dates):
+            if sum(1 for ds in member_date_sets if day in ds) >= min_cov_members:
+                fresh_floor = day
+                break
+            else:
+                pass
+        ew_floor_len = sum(1 for d in ew_dates if d <= fresh_floor)
+        min_needed = min(max(2, min_capped_cw_bars), max(2, ew_floor_len))
     else:
         min_needed = max(2, min_capped_cw_bars)
         fresh_floor = max_member_day

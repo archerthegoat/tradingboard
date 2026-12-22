@@ -178,7 +178,10 @@ def test_custom_basket_series_is_stored_on_materialize_not_on_get(client):
     from app.universe import BASKET_ALL_MEMBERS
 
     assert [bar.date for bar in bars] == dates(3)
-    assert bars[-1].close == pytest.approx((3 + 2 + 3) / 3 * 100)
+    # linked_basket chains daily equal-weight returns from 100:
+    # day 1->2: mean(1.0, 0.0, 2.0) = +1.0 (100 -> 200);
+    # day 2->3: mean(0.5, 1.0, 0.0) = +0.5 (200 -> 300.0).
+    assert bars[-1].close == pytest.approx(300.0)
     assert set(holdings) == set(BASKET_ALL_MEMBERS["AIDC"])
     orcl_row = next(row for row in constituent_rows if row["asset"] == "ORCL")
     assert float(orcl_row["weight"]) == 0.0
