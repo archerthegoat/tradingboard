@@ -821,6 +821,12 @@ export function StrategiesWorkbenchPanel({
                   <TelemetryPlate
                     title="蒙特卡洛压力测试与实时试跑"
                     subtitle={`${selectedStrategy.key} v${selectedStrategy.version}`}
+                    verdictHeadline={
+                      mcRunCount > 0
+                        ? `已保存 ${mcRunCount} 组模拟快照 · ${maxTolerableDdPct != null ? `容忍回撤红线 -${maxTolerableDdPct.toFixed(0)}%` : '支持 1,000 条实时经验路径'}`
+                        : '尚无已保存模拟快照 · 点击试跑生成 1,000 条经验路径'
+                    }
+                    verdictTone={mcRunCount > 0 ? 'info' : 'neutral'}
                     explainerTitle="蒙特卡洛路径扇形与直方图 · 怎么看"
                     explainerSteps={MC_EXPLAINER}
                     chartFocus={{
@@ -850,6 +856,12 @@ export function StrategiesWorkbenchPanel({
                 <TelemetryPlate
                   title="摩擦衰减、危机解剖与四态波动稳定性"
                   subtitle={`${selectedStrategy.key} v${selectedStrategy.version}`}
+                  verdictHeadline={
+                    report?.walk_forward?.folds.length
+                      ? `滚动 ${report.walk_forward.passed_folds}/${report.walk_forward.folds.length} 折通过 · 检验滑点放大与四大历史危机回撤衰减`
+                      : '检验滑点放大、延迟调仓与四大历史危机回撤衰减'
+                  }
+                  verdictTone={report?.walk_forward?.passed ? 'pos' : 'neutral'}
                   explainerTitle="压力测试与危机解剖 · 怎么看"
                   explainerSteps={STRESS_EXPLAINER}
                   chartFocus={{

@@ -913,7 +913,11 @@ describe('v6.1 /quant Obsidian War-Room Showcase', () => {
     expect(list).toHaveTextContent('历史归档事件 5')
     expect(list).toHaveTextContent('已自动展示 5 项')
 
-    // MFE vs MAE scatter renders episode dots cleanly
+    // MFE vs MAE scatter sits inside collapsed-by-default Disclosure; expand to verify episode dots
+    const scatterDisclosure = await screen.findByRole('region', { name: '独立触发轮次分布折叠区' })
+    const scatterToggle = within(scatterDisclosure).getByRole('button', { name: /独立触发轮次分布（MFE \/ MAE 散点）/ })
+    expect(scatterToggle).toHaveAttribute('aria-expanded', 'false')
+    await userEvent.click(scatterToggle)
     const scatter = await screen.findByRole('region', { name: '触发轮次 MFE 与 MAE 散点分布' })
     expect(scatter.querySelectorAll('[data-episode-dot]')).toHaveLength(2)
   })
@@ -1156,19 +1160,25 @@ describe('v6.1 /quant Obsidian War-Room Showcase', () => {
     // Landing on bare `/quant?strategy=102` defaults to 策略流水线 and opens strategy #102 directly!
     renderWrapped(<QuantPage />, ['/quant?strategy=102'])
 
-    // Top tab bar strictly has ONLY 2 tabs: 策略流水线 (default) & 风险预警验证
+    // Top tab bar exposes 3 workbenches: 策略 / 因子 / 事件
     const subTabs = await screen.findByRole('group', { name: '量化验证子视图' })
-    expect(within(subTabs).getAllByRole('button')).toHaveLength(2)
-    expect(within(subTabs).getByRole('button', { name: /策略流水线/ })).toHaveAttribute('aria-pressed', 'true')
-    expect(within(subTabs).getByRole('button', { name: /风险预警验证/ })).toBeInTheDocument()
+    expect(within(subTabs).getAllByRole('button')).toHaveLength(3)
+    await waitFor(() => {
+      expect(within(subTabs).getByRole('button', { name: /策略流水线 \(3\)/ })).toHaveAttribute('aria-pressed', 'true')
+    })
+    expect(within(subTabs).getByRole('button', { name: /因子/ })).toBeInTheDocument()
+    expect(within(subTabs).getByRole('button', { name: /事件|风险预警/ })).toBeInTheDocument()
     expect(within(subTabs).queryByRole('button', { name: /不可篡改账本/ })).toBeNull()
 
     // ?strategy=102 selects 黄金避险待解封 immediately
     const hero = await screen.findByLabelText('策略核心概览带')
     expect(hero).toHaveTextContent('黄金避险待解封')
 
-    // Loop (b) Research Inbox renders 7-day funnel + Role-3 critique + 1-click copy command
+    // Loop (b) Research Inbox collapses by default so Strategy Tearsheet stays above the fold; expand to inspect Role-3 critique & copy command
     const inbox = await screen.findByRole('region', { name: 'Loop b 夜间研发收件箱' })
+    const inboxToggle = within(inbox).getByRole('button', { name: /Loop \(b\) 夜间研发收件箱/ })
+    expect(inboxToggle).toHaveAttribute('aria-expanded', 'false')
+    await user.click(inboxToggle)
     expect(inbox).toHaveTextContent('Role-3 复核：全危机窗口回撤收敛')
     await user.click(within(inbox).getByRole('button', { name: '复制解封命令 黄金避险待解封' }))
     expect(writeText).toHaveBeenCalledWith('TB_HUMAN_TOKEN=*** tb strategies promote-check --id 102')
@@ -1515,7 +1525,9 @@ describe('v6.1 /quant Obsidian War-Room Showcase', () => {
     const lineageBtn = await screen.findByTestId('event-lineage-strategy-88')
     expect(lineageBtn).toHaveTextContent('被策略 期限结构护盾 引用')
 
-    // Clicking scatter dot triggers scrollIntoView to top timeline chart!
+    // Expand collapsed-by-default scatter Disclosure, then click scatter dot to trigger scrollIntoView
+    const scatterDisclosure = await screen.findByRole('region', { name: '独立触发轮次分布折叠区' })
+    await user.click(within(scatterDisclosure).getByRole('button', { name: /独立触发轮次分布（MFE \/ MAE 散点）/ }))
     const dot = await waitFor(() => {
       const el = document.querySelector('[data-episode-dot="5"]')
       expect(el).not.toBeNull()

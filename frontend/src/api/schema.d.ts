@@ -696,6 +696,26 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/screens/factor-lab": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Get Factor Lab
+         * @description Read-only Stage-0 Factor Lab registry summary (`oos_accessed=false`).
+         */
+        get: operations["getFactorLab"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/strategies": {
         parameters: {
             query?: never;
@@ -1138,7 +1158,11 @@ export interface paths {
             path?: never;
             cookie?: never;
         };
-        get?: never;
+        /**
+         * Screen Math Factor Get Endpoint
+         * @description Read-only GET Stage-0 causal factor screener strictly sealed `< FINAL_OOS_START`.
+         */
+        get: operations["screenMathFactorGet"];
         put?: never;
         /**
          * Screen Math Factor Endpoint
@@ -3950,6 +3974,200 @@ export interface components {
             /** Defensive Asset */
             defensive_asset?: string | null;
         };
+        /** FactorHorizonStatsModel */
+        FactorHorizonStatsModel: {
+            /** Horizon */
+            horizon: number;
+            /** Rank Ic Mean */
+            rank_ic_mean?: number | null;
+            /** Rank Ic Std */
+            rank_ic_std?: number | null;
+            /** Rank Ic Ir */
+            rank_ic_ir?: number | null;
+            /** Rank Ic N Dates */
+            rank_ic_n_dates: number;
+            /** Ts Ic Mean */
+            ts_ic_mean?: number | null;
+            /** Ts Ic N Assets */
+            ts_ic_n_assets: number;
+        };
+        /** FactorLabFamilyCountModel */
+        FactorLabFamilyCountModel: {
+            /**
+             * Family
+             * @enum {string}
+             */
+            family: "trend" | "vol_regime" | "cross_sectional";
+            /** Total */
+            total: number;
+            /** Passed */
+            passed: number;
+            /** Rejected */
+            rejected: number;
+        };
+        /** FactorLabItemModel */
+        FactorLabItemModel: {
+            /** Expr Hash */
+            expr_hash: string;
+            /** Expression */
+            expression: string;
+            /** Name */
+            name: string;
+            /**
+             * Family
+             * @enum {string}
+             */
+            family: "trend" | "vol_regime" | "cross_sectional";
+            /** Economic Hypothesis */
+            economic_hypothesis: string;
+            /**
+             * Status
+             * @enum {string}
+             */
+            status: "passed" | "rejected";
+            /** Screened Date */
+            screened_date?: string | null;
+            metrics: components["schemas"]["FactorLabMetricsModel"];
+            /** Compiled Strategy Key */
+            compiled_strategy_key?: string | null;
+            /** Compiled Strategy Id */
+            compiled_strategy_id?: number | null;
+        };
+        /** FactorLabMetricsModel */
+        FactorLabMetricsModel: {
+            /** Rank Ic Mean */
+            rank_ic_mean?: number | null;
+            /** Rank Ic Ir */
+            rank_ic_ir?: number | null;
+            /** Ts Ic Mean */
+            ts_ic_mean?: number | null;
+            /** Lag1 Autocorr */
+            lag1_autocorr?: number | null;
+            /** Max Corr Registry */
+            max_corr_registry?: number | null;
+            /** Hac Alpha T Stat */
+            hac_alpha_t_stat?: number | null;
+            /** Failed Reasons */
+            failed_reasons?: string[];
+        };
+        /** FactorLabResponse */
+        FactorLabResponse: {
+            /** Configured */
+            configured: boolean;
+            /**
+             * Oos Accessed
+             * @default false
+             * @constant
+             */
+            oos_accessed: false;
+            /** Dev Cutoff */
+            dev_cutoff: string;
+            /** Utc Date */
+            utc_date?: string | null;
+            /**
+             * Max Daily Candidates
+             * @default 64
+             */
+            max_daily_candidates: number;
+            /**
+             * Daily Screened Count
+             * @default 0
+             */
+            daily_screened_count: number;
+            /**
+             * Total Factors
+             * @default 0
+             */
+            total_factors: number;
+            /**
+             * Passed Count
+             * @default 0
+             */
+            passed_count: number;
+            /**
+             * Rejected Count
+             * @default 0
+             */
+            rejected_count: number;
+            /**
+             * Compiled Strategy Count
+             * @default 0
+             */
+            compiled_strategy_count: number;
+            /** By Family */
+            by_family: components["schemas"]["FactorLabFamilyCountModel"][];
+            /** Factors */
+            factors: components["schemas"]["FactorLabItemModel"][];
+        };
+        /** FactorScreenResultModel */
+        FactorScreenResultModel: {
+            /** Version */
+            version: string;
+            /** Valid */
+            valid: boolean;
+            /** Passed */
+            passed: boolean;
+            /** Missing Reason */
+            missing_reason?: string | null;
+            /** Expression */
+            expression: string;
+            /** Ast Depth */
+            ast_depth?: number | null;
+            /** Ast Nodes */
+            ast_nodes?: number | null;
+            /** Dev Cutoff */
+            dev_cutoff: string;
+            /** Embargo Sessions */
+            embargo_sessions: number;
+            /** N Sessions Input */
+            n_sessions_input: number;
+            /** N Sessions Used */
+            n_sessions_used: number;
+            /** N Assets */
+            n_assets: number;
+            /** Start Date */
+            start_date?: string | null;
+            /** End Date */
+            end_date?: string | null;
+            /** By Horizon */
+            by_horizon: {
+                [key: string]: components["schemas"]["FactorHorizonStatsModel"];
+            };
+            /** Rank Ic Mean */
+            rank_ic_mean?: number | null;
+            /** Rank Ic Ir */
+            rank_ic_ir?: number | null;
+            /** Ts Ic Mean */
+            ts_ic_mean?: number | null;
+            /** Ic Decay */
+            ic_decay: {
+                [key: string]: number | null;
+            };
+            /** Lag1 Autocorr */
+            lag1_autocorr?: number | null;
+            /** Max Corr Registry */
+            max_corr_registry?: number | null;
+            /** Hac Alpha Ann Pct */
+            hac_alpha_ann_pct?: number | null;
+            /** Hac Alpha T Stat */
+            hac_alpha_t_stat?: number | null;
+            /** Hac Alpha P Value */
+            hac_alpha_p_value?: number | null;
+            /** Ols R Squared */
+            ols_r_squared?: number | null;
+            /** Ols Condition Number */
+            ols_condition_number?: number | null;
+            /** Ols Valid */
+            ols_valid: boolean;
+            /** Ols Missing Reason */
+            ols_missing_reason?: string | null;
+            /** Checks */
+            checks: {
+                [key: string]: boolean;
+            };
+            /** Failed Reasons */
+            failed_reasons: string[];
+        };
         /**
          * FedBalanceSheetChartModel
          * @description Standalone honest H.4.1 components in $T alongside SPX (zero synthetic liquidity index).
@@ -4971,6 +5189,34 @@ export interface components {
              * @default false
              */
             include_mimic_returns: boolean;
+        };
+        /** MathFactorScreenResponse */
+        MathFactorScreenResponse: {
+            /**
+             * Schema Version
+             * @default tb.math.factor_screen/1
+             * @constant
+             */
+            schema_version: "tb.math.factor_screen/1";
+            /** Name */
+            name?: string | null;
+            /**
+             * Oos Accessed
+             * @default false
+             * @constant
+             */
+            oos_accessed: false;
+            /** Dev Cutoff */
+            dev_cutoff: string;
+            /** Embargo Sessions */
+            embargo_sessions: number;
+            /** Return Basis */
+            return_basis: string;
+            /** As Of */
+            as_of?: string | null;
+            /** Symbols */
+            symbols: string[];
+            result: components["schemas"]["FactorScreenResultModel"];
         };
         /** MathFactorsRequest */
         MathFactorsRequest: {
@@ -12241,6 +12487,26 @@ export interface operations {
             };
         };
     };
+    getFactorLab: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["FactorLabResponse"];
+                };
+            };
+        };
+    };
     listStrategies: {
         parameters: {
             query?: {
@@ -13050,6 +13316,42 @@ export interface operations {
                     "application/json": {
                         [key: string]: unknown;
                     };
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    screenMathFactorGet: {
+        parameters: {
+            query: {
+                expression: string;
+                name?: string | null;
+                symbols?: string | null;
+                window?: number;
+                embargo_sessions?: number;
+                as_of?: string | null;
+            };
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["MathFactorScreenResponse"];
                 };
             };
             /** @description Validation Error */

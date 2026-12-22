@@ -2613,6 +2613,25 @@
         }
       }
     },
+    "/api/screens/factor-lab": {
+      "get": {
+        "summary": "Get Factor Lab",
+        "description": "Read-only Stage-0 Factor Lab registry summary (`oos_accessed=false`).",
+        "operationId": "getFactorLab",
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/FactorLabResponse"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
     "/api/strategies": {
       "get": {
         "summary": "List Strategies Endpoint",
@@ -3956,19 +3975,134 @@
       }
     },
     "/api/math/factor-screen": {
+      "get": {
+        "summary": "Screen Math Factor Get Endpoint",
+        "description": "Read-only GET Stage-0 causal factor screener strictly sealed `< FINAL_OOS_START`.",
+        "operationId": "screenMathFactorGet",
+        "parameters": [
+          {
+            "name": "expression",
+            "in": "query",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "minLength": 1,
+              "maxLength": 256,
+              "title": "Expression"
+            }
+          },
+          {
+            "name": "name",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string",
+                  "maxLength": 120
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Name"
+            }
+          },
+          {
+            "name": "symbols",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string",
+                  "maxLength": 512
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Symbols"
+            }
+          },
+          {
+            "name": "window",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "integer",
+              "maximum": 5000,
+              "minimum": 80,
+              "default": 1500,
+              "title": "Window"
+            }
+          },
+          {
+            "name": "embargo_sessions",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "integer",
+              "maximum": 252,
+              "minimum": 21,
+              "default": 21,
+              "title": "Embargo Sessions"
+            }
+          },
+          {
+            "name": "as_of",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string",
+                  "maxLength": 32
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "As Of"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/MathFactorScreenResponse"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      },
       "post": {
         "summary": "Screen Math Factor Endpoint",
         "description": "Read-only Stage-0 causal factor screener strictly sealed `< FINAL_OOS_START`.",
         "operationId": "screenMathFactor",
         "requestBody": {
+          "required": true,
           "content": {
             "application/json": {
               "schema": {
                 "$ref": "#/components/schemas/MathFactorScreenRequest"
               }
             }
-          },
-          "required": true
+          }
         },
         "responses": {
           "200": {
@@ -3976,8 +4110,8 @@
             "content": {
               "application/json": {
                 "schema": {
-                  "additionalProperties": true,
                   "type": "object",
+                  "additionalProperties": true,
                   "title": "Response Screenmathfactor"
                 }
               }
@@ -12750,6 +12884,623 @@
         "type": "object",
         "title": "ExecutionSpecInput"
       },
+      "FactorHorizonStatsModel": {
+        "properties": {
+          "horizon": {
+            "type": "integer",
+            "title": "Horizon"
+          },
+          "rank_ic_mean": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Rank Ic Mean"
+          },
+          "rank_ic_std": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Rank Ic Std"
+          },
+          "rank_ic_ir": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Rank Ic Ir"
+          },
+          "rank_ic_n_dates": {
+            "type": "integer",
+            "title": "Rank Ic N Dates"
+          },
+          "ts_ic_mean": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Ts Ic Mean"
+          },
+          "ts_ic_n_assets": {
+            "type": "integer",
+            "title": "Ts Ic N Assets"
+          }
+        },
+        "type": "object",
+        "required": [
+          "horizon",
+          "rank_ic_n_dates",
+          "ts_ic_n_assets"
+        ],
+        "title": "FactorHorizonStatsModel"
+      },
+      "FactorLabFamilyCountModel": {
+        "properties": {
+          "family": {
+            "type": "string",
+            "enum": [
+              "trend",
+              "vol_regime",
+              "cross_sectional"
+            ],
+            "title": "Family"
+          },
+          "total": {
+            "type": "integer",
+            "title": "Total"
+          },
+          "passed": {
+            "type": "integer",
+            "title": "Passed"
+          },
+          "rejected": {
+            "type": "integer",
+            "title": "Rejected"
+          }
+        },
+        "type": "object",
+        "required": [
+          "family",
+          "total",
+          "passed",
+          "rejected"
+        ],
+        "title": "FactorLabFamilyCountModel"
+      },
+      "FactorLabItemModel": {
+        "properties": {
+          "expr_hash": {
+            "type": "string",
+            "title": "Expr Hash"
+          },
+          "expression": {
+            "type": "string",
+            "title": "Expression"
+          },
+          "name": {
+            "type": "string",
+            "title": "Name"
+          },
+          "family": {
+            "type": "string",
+            "enum": [
+              "trend",
+              "vol_regime",
+              "cross_sectional"
+            ],
+            "title": "Family"
+          },
+          "economic_hypothesis": {
+            "type": "string",
+            "title": "Economic Hypothesis"
+          },
+          "status": {
+            "type": "string",
+            "enum": [
+              "passed",
+              "rejected"
+            ],
+            "title": "Status"
+          },
+          "screened_date": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Screened Date"
+          },
+          "metrics": {
+            "$ref": "#/components/schemas/FactorLabMetricsModel"
+          },
+          "compiled_strategy_key": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Compiled Strategy Key"
+          },
+          "compiled_strategy_id": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Compiled Strategy Id"
+          }
+        },
+        "type": "object",
+        "required": [
+          "expr_hash",
+          "expression",
+          "name",
+          "family",
+          "economic_hypothesis",
+          "status",
+          "metrics"
+        ],
+        "title": "FactorLabItemModel"
+      },
+      "FactorLabMetricsModel": {
+        "properties": {
+          "rank_ic_mean": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Rank Ic Mean"
+          },
+          "rank_ic_ir": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Rank Ic Ir"
+          },
+          "ts_ic_mean": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Ts Ic Mean"
+          },
+          "lag1_autocorr": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Lag1 Autocorr"
+          },
+          "max_corr_registry": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Max Corr Registry"
+          },
+          "hac_alpha_t_stat": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Hac Alpha T Stat"
+          },
+          "failed_reasons": {
+            "items": {
+              "type": "string"
+            },
+            "type": "array",
+            "title": "Failed Reasons"
+          }
+        },
+        "type": "object",
+        "title": "FactorLabMetricsModel"
+      },
+      "FactorLabResponse": {
+        "properties": {
+          "configured": {
+            "type": "boolean",
+            "title": "Configured"
+          },
+          "oos_accessed": {
+            "type": "boolean",
+            "const": false,
+            "title": "Oos Accessed",
+            "default": false
+          },
+          "dev_cutoff": {
+            "type": "string",
+            "title": "Dev Cutoff"
+          },
+          "utc_date": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Utc Date"
+          },
+          "max_daily_candidates": {
+            "type": "integer",
+            "title": "Max Daily Candidates",
+            "default": 64
+          },
+          "daily_screened_count": {
+            "type": "integer",
+            "title": "Daily Screened Count",
+            "default": 0
+          },
+          "total_factors": {
+            "type": "integer",
+            "title": "Total Factors",
+            "default": 0
+          },
+          "passed_count": {
+            "type": "integer",
+            "title": "Passed Count",
+            "default": 0
+          },
+          "rejected_count": {
+            "type": "integer",
+            "title": "Rejected Count",
+            "default": 0
+          },
+          "compiled_strategy_count": {
+            "type": "integer",
+            "title": "Compiled Strategy Count",
+            "default": 0
+          },
+          "by_family": {
+            "items": {
+              "$ref": "#/components/schemas/FactorLabFamilyCountModel"
+            },
+            "type": "array",
+            "title": "By Family"
+          },
+          "factors": {
+            "items": {
+              "$ref": "#/components/schemas/FactorLabItemModel"
+            },
+            "type": "array",
+            "title": "Factors"
+          }
+        },
+        "type": "object",
+        "required": [
+          "configured",
+          "dev_cutoff",
+          "by_family",
+          "factors"
+        ],
+        "title": "FactorLabResponse"
+      },
+      "FactorScreenResultModel": {
+        "properties": {
+          "version": {
+            "type": "string",
+            "title": "Version"
+          },
+          "valid": {
+            "type": "boolean",
+            "title": "Valid"
+          },
+          "passed": {
+            "type": "boolean",
+            "title": "Passed"
+          },
+          "missing_reason": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Missing Reason"
+          },
+          "expression": {
+            "type": "string",
+            "title": "Expression"
+          },
+          "ast_depth": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Ast Depth"
+          },
+          "ast_nodes": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Ast Nodes"
+          },
+          "dev_cutoff": {
+            "type": "string",
+            "title": "Dev Cutoff"
+          },
+          "embargo_sessions": {
+            "type": "integer",
+            "title": "Embargo Sessions"
+          },
+          "n_sessions_input": {
+            "type": "integer",
+            "title": "N Sessions Input"
+          },
+          "n_sessions_used": {
+            "type": "integer",
+            "title": "N Sessions Used"
+          },
+          "n_assets": {
+            "type": "integer",
+            "title": "N Assets"
+          },
+          "start_date": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Start Date"
+          },
+          "end_date": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "End Date"
+          },
+          "by_horizon": {
+            "additionalProperties": {
+              "$ref": "#/components/schemas/FactorHorizonStatsModel"
+            },
+            "type": "object",
+            "title": "By Horizon"
+          },
+          "rank_ic_mean": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Rank Ic Mean"
+          },
+          "rank_ic_ir": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Rank Ic Ir"
+          },
+          "ts_ic_mean": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Ts Ic Mean"
+          },
+          "ic_decay": {
+            "additionalProperties": {
+              "anyOf": [
+                {
+                  "type": "number"
+                },
+                {
+                  "type": "null"
+                }
+              ]
+            },
+            "type": "object",
+            "title": "Ic Decay"
+          },
+          "lag1_autocorr": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Lag1 Autocorr"
+          },
+          "max_corr_registry": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Max Corr Registry"
+          },
+          "hac_alpha_ann_pct": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Hac Alpha Ann Pct"
+          },
+          "hac_alpha_t_stat": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Hac Alpha T Stat"
+          },
+          "hac_alpha_p_value": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Hac Alpha P Value"
+          },
+          "ols_r_squared": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Ols R Squared"
+          },
+          "ols_condition_number": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Ols Condition Number"
+          },
+          "ols_valid": {
+            "type": "boolean",
+            "title": "Ols Valid"
+          },
+          "ols_missing_reason": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Ols Missing Reason"
+          },
+          "checks": {
+            "additionalProperties": {
+              "type": "boolean"
+            },
+            "type": "object",
+            "title": "Checks"
+          },
+          "failed_reasons": {
+            "items": {
+              "type": "string"
+            },
+            "type": "array",
+            "title": "Failed Reasons"
+          }
+        },
+        "type": "object",
+        "required": [
+          "version",
+          "valid",
+          "passed",
+          "expression",
+          "dev_cutoff",
+          "embargo_sessions",
+          "n_sessions_input",
+          "n_sessions_used",
+          "n_assets",
+          "by_horizon",
+          "ic_decay",
+          "ols_valid",
+          "checks",
+          "failed_reasons"
+        ],
+        "title": "FactorScreenResultModel"
+      },
       "FedBalanceSheetChartModel": {
         "properties": {
           "dates": {
@@ -16363,6 +17114,75 @@
           "expression"
         ],
         "title": "MathFactorScreenRequest"
+      },
+      "MathFactorScreenResponse": {
+        "properties": {
+          "schema_version": {
+            "type": "string",
+            "const": "tb.math.factor_screen/1",
+            "title": "Schema Version",
+            "default": "tb.math.factor_screen/1"
+          },
+          "name": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Name"
+          },
+          "oos_accessed": {
+            "type": "boolean",
+            "const": false,
+            "title": "Oos Accessed",
+            "default": false
+          },
+          "dev_cutoff": {
+            "type": "string",
+            "title": "Dev Cutoff"
+          },
+          "embargo_sessions": {
+            "type": "integer",
+            "title": "Embargo Sessions"
+          },
+          "return_basis": {
+            "type": "string",
+            "title": "Return Basis"
+          },
+          "as_of": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "As Of"
+          },
+          "symbols": {
+            "items": {
+              "type": "string"
+            },
+            "type": "array",
+            "title": "Symbols"
+          },
+          "result": {
+            "$ref": "#/components/schemas/FactorScreenResultModel"
+          }
+        },
+        "type": "object",
+        "required": [
+          "dev_cutoff",
+          "embargo_sessions",
+          "return_basis",
+          "symbols",
+          "result"
+        ],
+        "title": "MathFactorScreenResponse"
       },
       "MathFactorsRequest": {
         "properties": {
