@@ -625,7 +625,8 @@ class SpyQqqStructureModel(BaseModel):
     breadth_extreme_spans: list[BreadthExtremeSpanModel] = Field(default_factory=list)
 
 
-GexRegime = Literal["positive_dampening", "negative_amplifying", "neutral", "unavailable"]
+GexRegime = volatility.GexRegime
+classify_gex_regime = volatility.classify_gex_regime
 GEX_SOURCE = squeezemetrics.SOURCE
 GEX_BASIS = "dealer_oi_assumption_eod"
 GEX_AVAILABLE_NOTE = (
@@ -1706,17 +1707,6 @@ def build_vol_term_hysteresis_model(
         include_history=True,
     )
     return vol_term_hysteresis_to_model(res, history_limit=history_limit)
-
-
-def classify_gex_regime(value_bn: float | None) -> GexRegime:
-    if value_bn is None or not math.isfinite(value_bn):
-        return "unavailable"
-    elif value_bn < 0.0:
-        return "negative_amplifying"
-    elif value_bn >= 1.0:
-        return "positive_dampening"
-    else:
-        return "neutral"
 
 
 def compute_spx_gex_stats(

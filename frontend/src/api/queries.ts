@@ -133,6 +133,12 @@ export type StructureRatio = S<'StructureRatioModel'>
 
 export type VolatilityScreen = S<'VolatilityScreen'>
 export type GexSlot = S<'GexSlot'>
+export type RangeBandModel = S<'RangeBandModel'>
+export type StructureAnchorsModel = S<'StructureAnchorsModel'>
+export type ExpectedRangeHorizonModel = S<'ExpectedRangeHorizonModel'>
+export type Prior1dCheckModel = S<'Prior1dCheckModel'>
+export type SymbolExpectedRangeModel = S<'SymbolExpectedRangeModel'>
+export type ExpectedRangesPanelModel = S<'ExpectedRangesPanelModel'>
 export type MarketGexSummaryModel = S<'MarketGexSummaryModel'>
 export type VrpPointModel = S<'VrpPointModel'>
 export type CoreAnchorModel = S<'CoreAnchorModel'>

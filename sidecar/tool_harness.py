@@ -1028,6 +1028,116 @@ _GEX_REGIME_LABELS: Mapping[str, str] = {
     "neutral": "临界中性",
     "unavailable": "暂不可用",
 }
+_PRIOR_CHECK_LABELS: Mapping[str, str] = {
+    "in_band": "落在带内",
+    "upper_exceed": "向上越界",
+    "lower_exceed": "向下越界",
+}
+
+
+def _extract_expected_ranges(vol_raw: Mapping[str, Any]) -> dict[str, Any] | None:
+    er = vol_raw.get("expected_ranges")
+    if not isinstance(er, Mapping):
+        return None
+    else:
+        pass
+    raw_syms = er.get("symbols")
+    if not isinstance(raw_syms, list) or not raw_syms:
+        return None
+    else:
+        pass
+    symbols_out: dict[str, dict[str, Any]] = {}
+    for item in raw_syms:
+        if not isinstance(item, Mapping):
+            continue
+        else:
+            pass
+        sym = str(item.get("symbol") or "").strip().upper()
+        if sym not in ("SPX", "SPY", "QQQ"):
+            continue
+        else:
+            pass
+        horizons_out: dict[str, dict[str, Any]] = {}
+        raw_horizons = item.get("horizons") if isinstance(item.get("horizons"), list) else []
+        for h_item in raw_horizons:
+            if not isinstance(h_item, Mapping):
+                continue
+            else:
+                pass
+            h_days = h_item.get("horizon_days")
+            if h_days == 1:
+                h_key = "1d"
+            elif h_days == 5:
+                h_key = "5d"
+            else:
+                continue
+            calibrated = h_item.get("calibrated") is True
+            band_68 = (
+                h_item.get("gex_band_68")
+                if isinstance(h_item.get("gex_band_68"), Mapping)
+                else None
+            )
+            raw_1s = (
+                h_item.get("raw_1sigma") if isinstance(h_item.get("raw_1sigma"), Mapping) else None
+            )
+            if calibrated and band_68 is not None:
+                band_source = "gex_band_68"
+                chosen = band_68
+            elif raw_1s is not None:
+                band_source = "raw_1sigma"
+                chosen = raw_1s
+            else:
+                continue
+            h_entry: dict[str, Any] = {
+                "calibrated": calibrated,
+                "band_source": band_source,
+                "low": context_pack._finite_float(chosen.get("low")),
+                "high": context_pack._finite_float(chosen.get("high")),
+                "raw_sigma_pct": context_pack._finite_float(h_item.get("raw_sigma_pct")),
+                "regime_obs_count": h_item.get("regime_obs_count"),
+            }
+            if h_item.get("event_1d_iv_key") and h_item.get("event_1d_sigma_pct") is not None:
+                h_entry["event_1d_iv_key"] = str(h_item.get("event_1d_iv_key"))
+                h_entry["event_1d_sigma_pct"] = context_pack._finite_float(
+                    h_item.get("event_1d_sigma_pct")
+                )
+            else:
+                pass
+            horizons_out[h_key] = h_entry
+        if not horizons_out:
+            continue
+        else:
+            pass
+        sym_entry: dict[str, Any] = {
+            "as_of": item.get("as_of"),
+            "close": context_pack._finite_float(item.get("close")),
+            "iv_key": str(item.get("iv_key") or ""),
+            "gex_regime": str(item.get("gex_regime") or "unavailable"),
+            "horizons": horizons_out,
+        }
+        if item.get("gex_proxy"):
+            sym_entry["gex_proxy"] = str(item.get("gex_proxy"))
+        else:
+            pass
+        prior = item.get("prior_1d_check")
+        if isinstance(prior, Mapping) and prior.get("status"):
+            sym_entry["prior_1d_check"] = {
+                "prior_as_of": prior.get("prior_as_of"),
+                "band_source": str(prior.get("band_source") or "raw_1sigma"),
+                "status": str(prior.get("status")),
+                "realized_z": context_pack._finite_float(prior.get("realized_z")),
+                "intraday_breach": str(prior.get("intraday_breach") or "unknown"),
+            }
+        else:
+            pass
+        symbols_out[sym] = sym_entry
+    if not symbols_out:
+        return None
+    else:
+        return {
+            "basis": str(er.get("basis") or "gex_calibrated_statistical_dispersion_not_sr_wall"),
+            "symbols": symbols_out,
+        }
 
 
 def _extract_vol_event_risk(vol_raw: Any) -> dict[str, Any]:
@@ -1058,6 +1168,11 @@ def _extract_vol_event_risk(vol_raw: Any) -> dict[str, Any]:
             "gex_pct_1y": context_pack._finite_float(gex.get("pct_1y")),
             "dix_pct": context_pack._finite_float(gex.get("dix_pct")),
         }
+    else:
+        pass
+    er_summary = _extract_expected_ranges(vd)
+    if er_summary is not None:
+        out["expected_ranges"] = er_summary
     else:
         pass
     return out
@@ -1392,6 +1507,42 @@ def _extract_screen_metrics(
                 metrics.append({"label": "SPX DIX", "value": _fmt_opt_num(dix_val, "%", 1)})
             else:
                 pass
+        else:
+            pass
+        er_summary = vol_s.get("expected_ranges")
+        if isinstance(er_summary, Mapping):
+            extra["expected_ranges"] = er_summary
+            er_syms = (
+                er_summary.get("symbols") if isinstance(er_summary.get("symbols"), Mapping) else {}
+            )
+            for sym in ("SPX", "QQQ"):
+                s_entry = er_syms.get(sym)
+                if not isinstance(s_entry, Mapping):
+                    continue
+                else:
+                    pass
+                h_map = (
+                    s_entry.get("horizons") if isinstance(s_entry.get("horizons"), Mapping) else {}
+                )
+                h1 = h_map.get("1d") if isinstance(h_map.get("1d"), Mapping) else None
+                if h1 is not None and h1.get("low") is not None and h1.get("high") is not None:
+                    tag = "校准" if h1.get("calibrated") is True else "纯IV"
+                    metrics.append(
+                        {
+                            "label": f"{sym} 1D区间",
+                            "value": f"{h1['low']:.2f}–{h1['high']:.2f} ({tag})",
+                        }
+                    )
+                else:
+                    pass
+                prior = s_entry.get("prior_1d_check")
+                if sym == "SPX" and isinstance(prior, Mapping) and prior.get("status"):
+                    p_lbl = _PRIOR_CHECK_LABELS.get(str(prior["status"]), str(prior["status"]))
+                    rz = context_pack._finite_float(prior.get("realized_z"))
+                    rz_txt = f" ({rz:+.2f}σ)" if rz is not None else ""
+                    metrics.append({"label": "SPX 昨日检验", "value": f"{p_lbl}{rz_txt}"})
+                else:
+                    pass
         else:
             pass
 

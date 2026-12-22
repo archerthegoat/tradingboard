@@ -2,10 +2,14 @@ import { useQuery } from '@tanstack/react-query'
 import { Fragment, useMemo, useState } from 'react'
 import {
   type CreditLiquidityCard,
+  type ExpectedRangeHorizonModel,
+  type ExpectedRangesPanelModel,
   type GexSlot,
   type IvPoint,
+  type Prior1dCheckModel,
   type StatusResponse,
   statusQuery,
+  type SymbolExpectedRangeModel,
   type VolatilityScreen,
   volatilityQuery,
   type VrpPointModel,
@@ -88,6 +92,49 @@ const GEX_EXPLAINER: readonly string[] = [
 function fmtSignedBn(val: number | null | undefined, digits = 2): string {
   if (!isNum(val)) return '—'
   return `${val > 0 ? '+' : ''}${val.toFixed(digits)}B`
+}
+
+const EXPECTED_RANGE_HORIZON_OPTIONS: readonly { value: '1' | '5'; label: string }[] = [
+  { value: '1', label: '1D（次日）' },
+  { value: '5', label: '5D（周度）' },
+]
+
+const EXPECTED_RANGE_EXPLAINER: readonly string[] = [
+  '以当前隐含波动（SPX/SPY 用 VIX，QQQ 用 VXN）除以 √252（1D）或 √52（5D）得到纯 IV ±1σ 离散度（虚线框）。',
+  '当相同 GEX 体制下的历史因果样本 ≥ 60 时，以经验分位（16%/84% 与 |z| 的 90% 分位）叠加校准带与尾部带，并展示历史 1σ 落带率与样本量 n。',
+  '昨日检验严格使用 t-1 收盘可见的数据计算区间，再用 t 日实际收盘与盘中高低客观复核；该标尺仅为统计学波动刻度，绝非支撑阻力墙或方向预测。',
+]
+
+const GEX_BAND_FILL: Record<NonNullable<GexSlot['regime']>, string> = {
+  positive_dampening: 'border-pos/60 bg-pos/20',
+  negative_amplifying: 'border-neg/60 bg-neg/20',
+  neutral: 'border-warn/60 bg-warn/20',
+  unavailable: 'border-info/55 bg-info/20',
+}
+
+const PRIOR_CHECK_META: Record<
+  Prior1dCheckModel['status'],
+  { label: string; tone: StatusBadgeTone }
+> = {
+  in_band: { label: '落在校准带内', tone: 'pos' },
+  upper_exceed: { label: '向上越界', tone: 'warn' },
+  lower_exceed: { label: '向下越界', tone: 'neg' },
+}
+
+const ALLOWED_RANGE_SYMBOLS = new Set(['SPX', 'SPY', 'QQQ'])
+
+function fmtRangePrice(val: number | null | undefined, symbol: string): string {
+  if (!isNum(val)) return '—'
+  const digits = symbol === 'SPX' ? 0 : 2
+  return val.toLocaleString('en-US', {
+    minimumFractionDigits: digits,
+    maximumFractionDigits: digits,
+  })
+}
+
+function fmtSignedSigma(val: number | null | undefined): string {
+  if (!isNum(val)) return ''
+  return `${val > 0 ? '+' : ''}${val.toFixed(2)}σ`
 }
 
 const VRP_EXPLAINER: readonly string[] = [
@@ -626,6 +673,10 @@ export function VolatilityPage({ embedded = false }: { embedded?: boolean } = {}
         </TelemetryPlate>
       )}
 
+      {data.expected_ranges && (data.expected_ranges.symbols?.length ?? 0) > 0 && (
+        <ExpectedRangesPanel panel={data.expected_ranges} fallbackAsOf={data.as_of} />
+      )}
+
       <div className="grid items-start gap-4 lg:grid-cols-12">
         <div id="iv" className="lg:col-span-7">
           <TelemetryPlate
@@ -746,6 +797,271 @@ export function VolatilityPage({ embedded = false }: { embedded?: boolean } = {}
   )
 
   return embedded ? content : <main className="tb-warroom-bg min-h-0 flex-1 overflow-y-auto bg-canvas">{content}</main>
+}
+
+function ExpectedRangesPanel({
+  panel,
+  fallbackAsOf,
+}: {
+  panel: ExpectedRangesPanelModel
+  fallbackAsOf: string | null
+}) {
+  const [horizonKey, setHorizonKey] = useState<'1' | '5'>('1')
+  const visibleSymbols = (panel.symbols ?? []).filter((s) => ALLOWED_RANGE_SYMBOLS.has(s.symbol))
+  if (visibleSymbols.length === 0) return null
+  const targetDays = horizonKey === '5' ? 5 : 1
+  const panelAsOf = visibleSymbols[0]?.as_of ?? fallbackAsOf ?? '—'
+
+  return (
+    <TelemetryPlate
+      ariaLabel="核心指数预期波动区间（GEX 校准标尺）"
+      title="核心指数预期波动区间（GEX 校准标尺）"
+      subtitle={`截至 ${panelAsOf} · ${visibleSymbols.map((s) => s.symbol).join(' / ')}`}
+      explainerTitle="核心指数预期波动区间 · 怎么看"
+      explainerSteps={EXPECTED_RANGE_EXPLAINER}
+      actions={
+        <div data-testid="expected-range-horizon-toggle">
+          <Segmented
+            ariaLabel="预期波动区间周期切换"
+            value={horizonKey}
+            options={EXPECTED_RANGE_HORIZON_OPTIONS}
+            onChange={setHorizonKey}
+            size="xs"
+          />
+        </div>
+      }
+      chartFocus={{
+        chartId: 'volatility-expected-ranges',
+        title: '核心指数预期波动区间（GEX 校准标尺）',
+        summaryMetrics: {
+          horizon_days: targetDays,
+          symbols: visibleSymbols.map((s) => s.symbol).join(','),
+          as_of: panelAsOf,
+        },
+      }}
+    >
+      <div data-testid="expected-ranges-panel" className="flex flex-col gap-3">
+        <div className="flex flex-wrap items-center gap-x-4 gap-y-1.5 text-xs text-muted">
+          <span className="inline-flex items-center gap-1.5">
+            <span aria-hidden="true" className="h-2.5 w-4 rounded-sm border border-dashed border-slate-400/80" />
+            <span>纯 IV ±1σ</span>
+          </span>
+          <span className="inline-flex items-center gap-1.5">
+            <span aria-hidden="true" className="h-2.5 w-4 rounded-sm border border-pos/60 bg-pos/25" />
+            <span>GEX 校准 68%</span>
+          </span>
+          <span className="inline-flex items-center gap-1.5">
+            <span aria-hidden="true" className="h-2.5 w-4 rounded-sm bg-white/[0.12]" />
+            <span>90% 尾部带</span>
+          </span>
+          <span className="inline-flex items-center gap-1.5">
+            <span aria-hidden="true" className="h-3 w-0.5 bg-warn" />
+            <span>EMA20</span>
+          </span>
+          <span className="inline-flex items-center gap-1.5">
+            <span aria-hidden="true" className="h-3 w-0.5 bg-accent-violet" />
+            <span>200MA</span>
+          </span>
+        </div>
+
+        <div className="flex flex-col gap-3">
+          {visibleSymbols.map((item) => {
+            const horizon =
+              item.horizons.find((h) => h.horizon_days === targetDays) ?? item.horizons[0]
+            if (!horizon) return null
+            return (
+              <ExpectedRangeRailCard key={item.symbol} item={item} horizon={horizon} />
+            )
+          })}
+        </div>
+
+        <p className="border-t border-white/[0.07] pt-3 text-xs text-muted">
+          统计学波动标尺，非支撑阻力墙或方向预测；QQQ 沿用 SPX 净 Gamma 体制代理
+        </p>
+      </div>
+    </TelemetryPlate>
+  )
+}
+
+function ExpectedRangeRailCard({
+  item,
+  horizon,
+}: {
+  item: SymbolExpectedRangeModel
+  horizon: ExpectedRangeHorizonModel
+}) {
+  const gexMeta = GEX_REGIME_META[item.gex_regime]
+  const rawVals = [horizon.raw_1sigma.low, horizon.raw_1sigma.high, item.close]
+  if (horizon.gex_band_68) {
+    rawVals.push(horizon.gex_band_68.low, horizon.gex_band_68.high)
+  }
+  if (horizon.gex_tail_90) {
+    rawVals.push(horizon.gex_tail_90.low, horizon.gex_tail_90.high)
+  }
+  const coreMin = Math.min(...rawVals)
+  const coreMax = Math.max(...rawVals)
+  const span = Math.max(coreMax - coreMin, item.close * 0.005)
+  const pad = span * 0.08
+  const scaleMin = coreMin - pad
+  const scaleMax = coreMax + pad
+  const scaleSpan = Math.max(scaleMax - scaleMin, 1e-6)
+  const toPct = (v: number) => Math.max(0, Math.min(100, ((v - scaleMin) / scaleSpan) * 100))
+  const tickInfo = (v: number) => ({
+    pct: Math.max(1.5, Math.min(98.5, ((v - scaleMin) / scaleSpan) * 100)),
+    clamped: v < scaleMin || v > scaleMax,
+  })
+
+  const rawLeft = toPct(horizon.raw_1sigma.low)
+  const rawWidth = Math.max(toPct(horizon.raw_1sigma.high) - rawLeft, 1.5)
+  const tailLeft = horizon.gex_tail_90 ? toPct(horizon.gex_tail_90.low) : 0
+  const tailWidth = horizon.gex_tail_90
+    ? Math.max(toPct(horizon.gex_tail_90.high) - tailLeft, 1.5)
+    : 0
+  const calLeft = horizon.gex_band_68 ? toPct(horizon.gex_band_68.low) : 0
+  const calWidth = horizon.gex_band_68
+    ? Math.max(toPct(horizon.gex_band_68.high) - calLeft, 1.5)
+    : 0
+  const closePct = toPct(item.close)
+  const emaTick = isNum(item.anchors.ema20) ? tickInfo(item.anchors.ema20) : null
+  const ma200Tick = isNum(item.anchors.ma200) ? tickInfo(item.anchors.ma200) : null
+
+  const prior = item.prior_1d_check
+  const priorMeta = prior ? PRIOR_CHECK_META[prior.status] : null
+  const showEventChip =
+    horizon.horizon_days === 1 &&
+    Boolean(horizon.event_1d_iv_key) &&
+    isNum(horizon.event_1d_sigma_pct)
+
+  return (
+    <article
+      data-testid={`expected-range-card-${item.symbol}`}
+      aria-label={`${item.symbol} ${horizon.label} 预期波动区间`}
+      className="tb-plate-hairline flex flex-col gap-2.5 px-4 py-3 text-xs tabular-nums"
+    >
+      <div className="flex flex-wrap items-center justify-between gap-2">
+        <div className="flex flex-wrap items-center gap-2">
+          <span className="font-mono text-table font-semibold text-primary">{item.symbol}</span>
+          <span className="text-secondary">{item.label}</span>
+          <span className="font-mono text-table font-semibold text-primary">
+            {fmtRangePrice(item.close, item.symbol)}
+          </span>
+          <StatusBadge tone={gexMeta.tone} title={`GEX ${fmtSignedBn(item.gex_value_bn)} · 截至 ${item.gex_as_of ?? '—'}`}>
+            {gexMeta.short}
+          </StatusBadge>
+          {item.gex_proxy && (
+            <span className="rounded border border-white/[0.08] bg-white/[0.03] px-1.5 py-0.5 text-xs text-muted">
+              代理 SPX GEX
+            </span>
+          )}
+          {showEventChip && (
+            <StatusBadge
+              tone="info"
+              title={`当日 ${horizon.event_1d_iv_key} ÷ √252 单日事件隐含离散度（不覆盖主 ${item.iv_key}）`}
+            >
+              {horizon.event_1d_iv_key} ±{horizon.event_1d_sigma_pct!.toFixed(2)}%
+            </StatusBadge>
+          )}
+          {!horizon.calibrated && (
+            <StatusBadge tone="warn">样本不足，纯 IV</StatusBadge>
+          )}
+        </div>
+        {prior && priorMeta && (
+          <StatusBadge
+            tone={prior.band_source === 'gex_band_68' ? priorMeta.tone : prior.status === 'in_band' ? 'neutral' : priorMeta.tone}
+            title={`昨日 ${prior.prior_as_of} ${prior.band_source === 'gex_band_68' ? '校准带' : '纯 IV ±1σ'} [${fmtRangePrice(prior.band_low, item.symbol)}, ${fmtRangePrice(prior.band_high, item.symbol)}] · 实际收盘 ${fmtRangePrice(prior.actual_close, item.symbol)}`}
+          >
+            <span data-testid={`expected-range-prior-${item.symbol}`} className="font-mono">
+              昨日检验：{priorMeta.label}
+              {isNum(prior.realized_z) ? ` ${fmtSignedSigma(prior.realized_z)}` : ''}
+            </span>
+          </StatusBadge>
+        )}
+      </div>
+
+      <div
+        role="img"
+        aria-label={`${item.symbol} ${horizon.label} 波动标尺：纯 IV [${fmtRangePrice(horizon.raw_1sigma.low, item.symbol)}, ${fmtRangePrice(horizon.raw_1sigma.high, item.symbol)}]`}
+        className="relative h-8 w-full overflow-hidden rounded-md border border-white/[0.07] bg-white/[0.02]"
+      >
+        {horizon.calibrated && horizon.gex_tail_90 && (
+          <div
+            title={`90% 尾部带 [${fmtRangePrice(horizon.gex_tail_90.low, item.symbol)}, ${fmtRangePrice(horizon.gex_tail_90.high, item.symbol)}]`}
+            className="absolute top-1.5 bottom-1.5 rounded-sm bg-white/[0.10]"
+            style={{ left: `${tailLeft}%`, width: `${tailWidth}%` }}
+          />
+        )}
+        <div
+          title={`纯 IV ±1σ [${fmtRangePrice(horizon.raw_1sigma.low, item.symbol)}, ${fmtRangePrice(horizon.raw_1sigma.high, item.symbol)}] (±${horizon.raw_sigma_pct.toFixed(2)}%)`}
+          className="absolute top-1 bottom-1 rounded-sm border border-dashed border-slate-400/75"
+          style={{ left: `${rawLeft}%`, width: `${rawWidth}%` }}
+        />
+        {horizon.calibrated && horizon.gex_band_68 && (
+          <div
+            title={`GEX 校准 68% [${fmtRangePrice(horizon.gex_band_68.low, item.symbol)}, ${fmtRangePrice(horizon.gex_band_68.high, item.symbol)}]`}
+            className={cn(
+              'absolute top-2 bottom-2 rounded-sm border',
+              GEX_BAND_FILL[item.gex_regime],
+            )}
+            style={{ left: `${calLeft}%`, width: `${calWidth}%` }}
+          />
+        )}
+        {emaTick && (
+          <div
+            title={`EMA20 ${fmtRangePrice(item.anchors.ema20, item.symbol)}${emaTick.clamped ? '（超出当前标尺已贴边）' : ''}`}
+            className="absolute top-0 bottom-0 w-0.5 bg-warn/85"
+            style={{ left: `${emaTick.pct}%` }}
+          />
+        )}
+        {ma200Tick && (
+          <div
+            title={`200MA ${fmtRangePrice(item.anchors.ma200, item.symbol)}${ma200Tick.clamped ? '（超出当前标尺已贴边）' : ''}`}
+            className="absolute top-0 bottom-0 w-0.5 bg-accent-violet/85"
+            style={{ left: `${ma200Tick.pct}%` }}
+          />
+        )}
+        <div
+          title={`最新收盘 ${fmtRangePrice(item.close, item.symbol)}`}
+          className="absolute top-1/2 h-3 w-3 -translate-x-1/2 -translate-y-1/2 rounded-full bg-primary ring-2 ring-canvas"
+          style={{ left: `${closePct}%` }}
+        />
+      </div>
+
+      <div className="flex flex-wrap items-center justify-between gap-x-4 gap-y-1 text-xs">
+        <div className="flex flex-wrap items-center gap-x-3 gap-y-1 font-mono text-secondary">
+          <span>
+            纯IV [{fmtRangePrice(horizon.raw_1sigma.low, item.symbol)}, {fmtRangePrice(horizon.raw_1sigma.high, item.symbol)}] (±{horizon.raw_sigma_pct.toFixed(2)}%)
+          </span>
+          {horizon.calibrated && horizon.gex_band_68 && (
+            <span className="text-primary">
+              校准68% [{fmtRangePrice(horizon.gex_band_68.low, item.symbol)}, {fmtRangePrice(horizon.gex_band_68.high, item.symbol)}]
+            </span>
+          )}
+          {horizon.calibrated && horizon.gex_tail_90 && (
+            <span className="text-muted">
+              尾部90% [{fmtRangePrice(horizon.gex_tail_90.low, item.symbol)}, {fmtRangePrice(horizon.gex_tail_90.high, item.symbol)}]
+            </span>
+          )}
+        </div>
+        <div className="flex flex-wrap items-center gap-x-3 gap-y-1 font-mono text-muted">
+          {horizon.calibrated ? (
+            <>
+              <span>1σ 落带率 {isNum(horizon.hist_in_1sigma_pct) ? `${horizon.hist_in_1sigma_pct.toFixed(1)}%` : '—'}</span>
+              <span>n={horizon.regime_obs_count}</span>
+              <span>
+                z_p68 {isNum(horizon.z_p68) ? horizon.z_p68.toFixed(2) : '—'} · z_p90 {isNum(horizon.z_p90) ? horizon.z_p90.toFixed(2) : '—'}
+              </span>
+            </>
+          ) : (
+            <span>
+              n={horizon.regime_obs_count} · {horizon.calibration_note ?? '仅展示纯 IV ±1σ'}
+            </span>
+          )}
+          {isNum(item.anchors.ema20) && <span>EMA20 {fmtRangePrice(item.anchors.ema20, item.symbol)}</span>}
+          {isNum(item.anchors.ma200) && <span>200MA {fmtRangePrice(item.anchors.ma200, item.symbol)}</span>}
+        </div>
+      </div>
+    </article>
+  )
 }
 
 function formatCreditReading(item: CreditLiquidityCard): string {

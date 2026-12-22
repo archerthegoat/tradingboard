@@ -238,6 +238,9 @@ def _volatility_from_screen(screen: VolatilityScreen) -> Snapshot:
             if screen.weekly_implied_move_pct is not None
             else None
         ),
+        "expected_ranges": (
+            screen.expected_ranges.model_dump() if screen.expected_ranges is not None else None
+        ),
     }
     return screen.as_of, data, _volatility_warnings(screen)
 

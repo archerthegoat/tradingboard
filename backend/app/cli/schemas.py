@@ -403,6 +403,54 @@ _NODES: dict[str, Any] = {
         "spx_1w_pct:n? ndx_1w_pct:n? basis:^weekly_implied_move_basis",
         nullable=True,
     ),
+    "expected_range_basis": {
+        "type": "string",
+        "const": "gex_calibrated_statistical_dispersion_not_sr_wall",
+    },
+    "expected_range_gex_regime": {
+        "type": "string",
+        "enum": ["positive_dampening", "negative_amplifying", "neutral", "unavailable"],
+    },
+    "expected_range_band_source": {
+        "type": "string",
+        "enum": ["gex_band_68", "raw_1sigma"],
+    },
+    "expected_range_prior_status": {
+        "type": "string",
+        "enum": ["in_band", "upper_exceed", "lower_exceed"],
+    },
+    "expected_range_intraday_breach": {
+        "type": "string",
+        "enum": ["none", "upper", "lower", "both", "unknown"],
+    },
+    "range_band": _o("low:n high:n width_pct:n"),
+    "range_band_nullable": _o("low:n high:n width_pct:n", nullable=True),
+    "structure_anchors": _o("ema20:n? ma50:n? ma200:n? atr14_pct:n?"),
+    "expected_range_horizon": _o(
+        "horizon_days:i label:s raw_sigma_pct:n raw_1sigma:^range_band "
+        "calibrated:b regime_obs_count:i z_p68:n? z_p80:n? z_p90:n? q16_z:n? q84_z:n? "
+        "hist_in_1sigma_pct:n? hist_in_1_5sigma_pct:n? "
+        "gex_band_68:^range_band_nullable gex_tail_90:^range_band_nullable "
+        "calibration_note:s? event_1d_iv_key:s? event_1d_sigma_pct:n?"
+    ),
+    "prior_1d_check": _o(
+        "prior_as_of:s band_source:^expected_range_band_source band_low:n band_high:n "
+        "actual_close:n actual_high:n? actual_low:n? realized_return_pct:n realized_z:n? "
+        "status:^expected_range_prior_status intraday_breach:^expected_range_intraday_breach",
+        nullable=True,
+    ),
+    "symbol_expected_range": _o(
+        "symbol:s label:s as_of:s close:n iv_key:s iv_value:n iv_as_of:s "
+        "gex_proxy:s? gex_value_bn:n? gex_as_of:s? "
+        "gex_regime:^expected_range_gex_regime basis:^expected_range_basis "
+        "anchors:^structure_anchors horizons:[^expected_range_horizon] "
+        "prior_1d_check:^prior_1d_check"
+    ),
+    "expected_ranges": _o(
+        "basis:^expected_range_basis min_regime_obs:i disclaimer:s "
+        "symbols:[^symbol_expected_range]",
+        nullable=True,
+    ),
     "snapshot_volatility": _o(
         "volatility_version:s iv_curve:^iv_curve gex:^gex "
         "credit_liquidity:[^credit_liquidity_item] "
@@ -410,8 +458,9 @@ _NODES: dict[str, Any] = {
         "etf_flow_proxy:^etf_flow_proxy "
         "vvix:^iv_point_nullable vix1d:^iv_point_nullable "
         "vix1d_vix_ratio:^term_ratio_nullable "
-        "weekly_implied_move_pct:^weekly_implied_move_pct",
-        opt="vvix vix1d vix1d_vix_ratio weekly_implied_move_pct",
+        "weekly_implied_move_pct:^weekly_implied_move_pct "
+        "expected_ranges:^expected_ranges",
+        opt="vvix vix1d vix1d_vix_ratio weekly_implied_move_pct expected_ranges",
     ),
     "pullback_window": _o(
         "version:s active:b phase:=pullback_phase phase_enum:@pullback_phase "
