@@ -687,6 +687,7 @@ def _build_volatility_screen(conn: sqlite3.Connection) -> VolatilityScreen:
     gex_stats = compute_spx_gex_stats(
         loader.series(squeezemetrics.GEX_KEY),
         loader.series(squeezemetrics.DIX_KEY),
+        as_of=as_of,
         history_limit=HISTORY_POINTS,
     )
     if gex_stats is not None:

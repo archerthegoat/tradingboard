@@ -13,22 +13,27 @@ vi.mock('@/pages/market/MacroChartsTab', () => ({
 }))
 
 vi.mock('@/components/charts/LightweightChartWrapper', () => ({
-  LightweightChartWrapper: ({
-    series,
-    headerRight,
-    testId,
-  }: {
-    series: Array<{ id: string; kind: string; data: Array<{ time: string; value?: number | null; color?: string }> }>
-    headerRight?: React.ReactNode
-    testId?: string
-  }) => (
-    <div data-testid={testId ?? 'lwc-chart'}>
-      {headerRight}
-      {series.map((s) => (
-        <div key={s.id} data-series-id={s.id} data-series-kind={s.kind} data-point-count={String(s.data.length)} />
-      ))}
-    </div>
-  ),
+    LightweightChartWrapper: ({
+      series,
+      headerRight,
+      priceLines,
+      testId,
+    }: {
+      series: Array<{ id: string; kind: string; data: Array<{ time: string; value?: number | null; color?: string }> }>
+      headerRight?: React.ReactNode
+      priceLines?: Array<{ price: number; color?: string; label?: string }>
+      testId?: string
+    }) => (
+      <div
+        data-testid={testId ?? 'lwc-chart'}
+        data-price-lines={JSON.stringify((priceLines ?? []).map((p) => p.price))}
+      >
+        {headerRight}
+        {series.map((s) => (
+          <div key={s.id} data-series-id={s.id} data-series-kind={s.kind} data-point-count={String(s.data.length)} />
+        ))}
+      </div>
+    ),
 }))
 
 const statusStub: StatusResponse = {
@@ -245,6 +250,7 @@ describe('v1.3 PR B: SPX GEX (+ DIX) UI', () => {
     expect(within(plate).getByText('DIX 43.1% (P58)')).toBeInTheDocument()
 
     const chart = within(plate).getByTestId('spx-gex-chart')
+    expect(chart).toHaveAttribute('data-price-lines', '[0]')
     const seriesEl = chart.querySelector('[data-series-id="spx-gex"]')
     expect(seriesEl).toHaveAttribute('data-series-kind', 'histogram')
     expect(seriesEl).toHaveAttribute('data-point-count', '3')

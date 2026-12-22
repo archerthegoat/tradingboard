@@ -838,6 +838,7 @@ def refresh_squeezemetrics(
     now: datetime,
     *,
     keys: list[str] | tuple[str, ...] | None = None,
+    force: bool = False,
 ) -> list[SymbolResult]:
     """SqueezeMetrics official free daily SPX GEX + DIX CSV (single GET, non-blocking)."""
     target_keys = (
@@ -875,13 +876,19 @@ def refresh_squeezemetrics(
         else:
             pass
         known = {d for d, _ in stored}
-        if stored:
+        if force or not stored:
+            to_write = points
+        else:
             cutoff = (date.fromisoformat(stored[-1][0]) - timedelta(days=OVERLAP_DAYS)).isoformat()
             to_write = [(d, v) for d, v in points if d >= cutoff]
-        else:
-            to_write = points
         if to_write:
             store.upsert_series(conn, key, to_write, squeezemetrics.SOURCE, fetched_at)
+            if force:
+                _record_freshness_state(
+                    conn, key, squeezemetrics.SOURCE, points[-1][0], "ok", None, now
+                )
+            else:
+                pass
             store.bump_generation(conn)
             conn.commit()
         else:

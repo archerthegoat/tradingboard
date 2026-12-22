@@ -1738,9 +1738,11 @@ def compute_spx_gex_stats(
     else:
         pass
     gex_as_of, raw_latest_bn = gex_clean[-1]
-    value_bn = round(raw_latest_bn, 2)
-    change_1d_bn = round(raw_latest_bn - gex_clean[-2][1], 2) if len(gex_clean) >= 2 else None
-    regime = classify_gex_regime(value_bn)
+    raw_value_bn = round(raw_latest_bn, 2)
+    value_bn = 0.0 if raw_value_bn == 0.0 else raw_value_bn
+    raw_change_1d = round(raw_latest_bn - gex_clean[-2][1], 2) if len(gex_clean) >= 2 else None
+    change_1d_bn = 0.0 if raw_change_1d == 0.0 else raw_change_1d
+    regime = classify_gex_regime(raw_latest_bn)
     pct_1y = volatility.percentile_rank(gex_clean, volatility.WINDOW_1Y, volatility.MIN_OBS_1Y)
     pct_5y = volatility.percentile_rank(gex_clean, volatility.WINDOW_5Y, volatility.MIN_OBS_5Y)
 
@@ -1749,7 +1751,7 @@ def compute_spx_gex_stats(
         for d, v in dix_raw
         if math.isfinite(v) and 0.0 < float(v) <= 1.0 and d[:10] <= gex_as_of
     ]
-    if dix_upto:
+    if dix_upto and dix_upto[-1][0] == gex_as_of:
         dix_pct: float | None = round(dix_upto[-1][1], 2)
         dix_pct_1y: float | None = volatility.percentile_rank(
             dix_upto, volatility.WINDOW_1Y, volatility.MIN_OBS_1Y
@@ -1771,7 +1773,9 @@ def compute_spx_gex_stats(
         "source": GEX_SOURCE,
         "dix_pct": dix_pct,
         "dix_pct_1y": dix_pct_1y,
-        "history": [(d, round(v, 2)) for d, v in gex_clean[-history_limit:]],
+        "history": [
+            (d, 0.0 if round(v, 2) == 0.0 else round(v, 2)) for d, v in gex_clean[-history_limit:]
+        ],
     }
 
 

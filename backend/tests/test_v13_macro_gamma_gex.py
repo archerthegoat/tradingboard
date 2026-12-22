@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import math
 from datetime import UTC, date, datetime, timedelta
 from pathlib import Path
 
@@ -154,6 +155,34 @@ def test_refresh_catchup_and_unquarantine_support_targeted_squeezemetrics():
         assert len(requested) == 1
         assert any(r.symbol == "SM_SPX_GEX" and r.status == "updated" for r in res)
         assert store.get_series(conn, "SM_SPX_GEX")[-1] == ("2026-11-05", 2_400_000_000.0)
+
+        # Real unquarantine_symbols(..., heal=True) clears sticky quarantine and records state="ok".
+        store.upsert_freshness(
+            conn,
+            dataset_key="SM_SPX_GEX",
+            dataset_group="macro",
+            source="squeezemetrics",
+            as_of="2026-10-20",
+            sla_sessions=freshness.SLA_SQUEEZEMETRICS,
+            state="quarantined",
+            last_error="boom",
+            updated_at=stamp,
+        )
+        conn.commit()
+        with httpx.Client(transport=httpx.MockTransport(sm_handler)) as sm_http:
+            uq = refresh.unquarantine_symbols(
+                conn,
+                symbols=["SM_SPX_GEX"],
+                heal=True,
+                now=NOW,
+                squeezemetrics_http=sm_http,
+            )
+        assert len(requested) == 2
+        assert uq["cleared"] == ["SM_SPX_GEX"]
+        fresh_row = store.list_freshness(conn)["SM_SPX_GEX"]
+        assert fresh_row["state"] == "ok"
+        assert fresh_row["as_of"] == "2026-11-05"
+        assert fresh_row["last_error"] is None
     finally:
         conn.close()
 
@@ -281,3 +310,79 @@ def test_volatility_and_market_screens_gex_available_and_unavailable(tmp_path: P
         as_of=days[-1],
     )
     assert shocked is not None and shocked["value"] == 5.07 and shocked["dix_pct"] == 43.12
+
+    # Tiny negative (-0.004B) and near-1 (+0.996B) MUST classify on raw unrounded value, no -0.0.
+    tiny_neg = market_screen.compute_spx_gex_stats([(days[-1], -4_000_000.0)], [], as_of=days[-1])
+    assert tiny_neg is not None
+    assert tiny_neg["regime"] == "negative_amplifying"
+    assert tiny_neg["value"] == 0.0
+    assert not math.copysign(1.0, float(tiny_neg["value"])) < 0.0
+    near_one = market_screen.compute_spx_gex_stats([(days[-1], 996_000_000.0)], [], as_of=days[-1])
+    assert near_one is not None
+    assert near_one["regime"] == "neutral"
+    assert near_one["value"] == 1.0
+
+    # Missing same-day DIX MUST stay None (never silently forward-fill prior session's DIX).
+    lagged_dix = market_screen.compute_spx_gex_stats(
+        [(days[-2], 2_000_000_000.0), (days[-1], 3_000_000_000.0)],
+        [(days[-2], 0.44)],
+        as_of=days[-1],
+    )
+    assert lagged_dix is not None
+    assert lagged_dix["as_of"] == days[-1]
+    assert lagged_dix["dix_pct"] is None
+    assert lagged_dix["dix_pct_1y"] is None
+
+    # VolatilityScreen MUST clamp SM_SPX_GEX/DIX at screen `as_of` (no post-as_of leak).
+    future_db = tmp_path / "future_gex.sqlite"
+    c2 = connect(future_db)
+    try:
+        ensure_fixed(c2, NOW)
+        store.upsert_bars(
+            c2,
+            "SPY",
+            [
+                Bar(d, 500 + i * 0.2, 501 + i * 0.2, 499 + i * 0.2, 500 + i * 0.2, 1e6)
+                for i, d in enumerate(days)
+            ],
+            "synthetic",
+            stamp,
+        )
+        store.upsert_series(
+            c2,
+            "SM_SPX_GEX",
+            gex_pts + [("2026-12-01", -9_900_000_000.0)],
+            "squeezemetrics",
+            stamp,
+        )
+        store.upsert_series(
+            c2, "SM_SPX_DIX", dix_pts + [("2026-12-01", 0.99)], "squeezemetrics", stamp
+        )
+        c2.commit()
+    finally:
+        c2.close()
+    memo.clear()
+    monkeypatch.setenv("TRADINGBOARD_DB", str(future_db))
+    with TestClient(app) as client:
+        v_clamped = client.get("/api/screens/volatility").json()
+    assert v_clamped["as_of"] == days[-1]
+    assert v_clamped["gex"]["as_of"] == days[-1]
+    assert v_clamped["gex"]["value"] == 5.07
+    assert v_clamped["gex"]["dix_pct"] == 43.12
+
+    # Populated tb snapshot volatility preserves strict 4-field `tb.volatility/1` gex projection.
+    from app.cli import schemas as cli_schemas
+    from app.cli import snapshots as cli_snapshots
+
+    c3 = connect(with_gex_db)
+    try:
+        _, snap_data, _ = cli_snapshots.volatility(c3)
+    finally:
+        c3.close()
+    assert set(snap_data["gex"].keys()) == {"available", "value", "as_of", "note"}
+    assert snap_data["gex"]["available"] is True
+    assert snap_data["gex"]["value"] == 5.07
+    assert snap_data["gex"]["as_of"] == days[-1]
+    schema = cli_schemas.build_command_schema("snapshot volatility")
+    gex_props = set(schema["properties"]["data"]["properties"]["gex"]["properties"].keys())
+    assert gex_props == {"available", "value", "as_of", "note"}

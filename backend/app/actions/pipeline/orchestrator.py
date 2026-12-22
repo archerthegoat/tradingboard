@@ -688,7 +688,7 @@ def _heal_series_quarantined(
                 non_blocking=True,
             )
         else:
-            batch = refresh_squeezemetrics(conn, squeezemetrics_http, now, keys=[key])
+            batch = refresh_squeezemetrics(conn, squeezemetrics_http, now, keys=[key], force=True)
             return (
                 batch[0]
                 if batch

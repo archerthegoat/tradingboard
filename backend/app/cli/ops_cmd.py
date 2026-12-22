@@ -45,6 +45,7 @@ from app.data import (
     massive,
     nasdaq,
     shiller,
+    squeezemetrics,
     store,
     yahoo,
 )
@@ -766,6 +767,7 @@ def run_data_ops(
         cf_http = stack.enter_context(cftc.client())
         cn_http = stack.enter_context(cnbc.client())
         sh_http = stack.enter_context(shiller.client())
+        sm_http = stack.enter_context(squeezemetrics.client())
         nq_http = stack.enter_context(nasdaq.client())
         m_http = stack.enter_context(massive.client() if massive.is_configured() else nullcontext())
         ed_http = stack.enter_context(edgar.client() if edgar.is_configured() else nullcontext())
@@ -829,6 +831,8 @@ def run_data_ops(
                 fred_http=fr_http,
                 cboe_http=cb_http,
                 cnbc_http=cn_http,
+                shiller_http=sh_http,
+                squeezemetrics_http=sm_http,
             )
         else:
             res = refresh_act.refresh_flows_endpoint(conn, now, body=req_model)
