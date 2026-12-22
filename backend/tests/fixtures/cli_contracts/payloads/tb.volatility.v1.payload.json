@@ -834,6 +834,262 @@
       "spx_1w_pct": 4.16,
       "ndx_1w_pct": 2.63,
       "basis": "risk_neutral_implied_dispersion_not_sr_wall"
+    },
+    "expected_ranges": {
+      "basis": "gex_calibrated_statistical_dispersion_not_sr_wall",
+      "min_regime_obs": 60,
+      "disclaimer": "统计学波动标尺，非支撑阻力墙或方向预测；QQQ 沿用 SPX 净 Gamma 体制代理",
+      "symbols": [
+        {
+          "symbol": "SPX",
+          "label": "标普500指数",
+          "as_of": "2025-09-17",
+          "close": 359.0,
+          "iv_key": "VIX",
+          "iv_value": 30.0,
+          "iv_as_of": "2025-09-17",
+          "gex_proxy": null,
+          "gex_value_bn": null,
+          "gex_as_of": null,
+          "gex_regime": "unavailable",
+          "basis": "gex_calibrated_statistical_dispersion_not_sr_wall",
+          "anchors": {
+            "ema20": 349.5,
+            "ma50": 334.5,
+            "ma200": 259.5,
+            "atr14_pct": 1.93
+          },
+          "horizons": [
+            {
+              "horizon_days": 1,
+              "label": "1D（次日）",
+              "raw_sigma_pct": 1.89,
+              "raw_1sigma": {
+                "low": 352.22,
+                "high": 365.78,
+                "width_pct": 3.78
+              },
+              "calibrated": false,
+              "regime_obs_count": 0,
+              "z_p68": null,
+              "z_p80": null,
+              "z_p90": null,
+              "q16_z": null,
+              "q84_z": null,
+              "hist_in_1sigma_pct": null,
+              "hist_in_1_5sigma_pct": null,
+              "gex_band_68": null,
+              "gex_tail_90": null,
+              "calibration_note": "缺少近 2 个交易日内有效 GEX 体制数据，仅展示纯 IV ±1σ 波动标尺",
+              "event_1d_iv_key": null,
+              "event_1d_sigma_pct": null
+            },
+            {
+              "horizon_days": 5,
+              "label": "5D（周度）",
+              "raw_sigma_pct": 4.16,
+              "raw_1sigma": {
+                "low": 344.06,
+                "high": 373.94,
+                "width_pct": 8.32
+              },
+              "calibrated": false,
+              "regime_obs_count": 0,
+              "z_p68": null,
+              "z_p80": null,
+              "z_p90": null,
+              "q16_z": null,
+              "q84_z": null,
+              "hist_in_1sigma_pct": null,
+              "hist_in_1_5sigma_pct": null,
+              "gex_band_68": null,
+              "gex_tail_90": null,
+              "calibration_note": "缺少近 2 个交易日内有效 GEX 体制数据，仅展示纯 IV ±1σ 波动标尺",
+              "event_1d_iv_key": null,
+              "event_1d_sigma_pct": null
+            }
+          ],
+          "prior_1d_check": {
+            "prior_as_of": "2025-09-16",
+            "band_source": "raw_1sigma",
+            "band_low": 354.62,
+            "band_high": 361.38,
+            "actual_close": 359.0,
+            "actual_high": 362.59,
+            "actual_low": 355.41,
+            "realized_return_pct": 0.28,
+            "realized_z": 0.3,
+            "status": "in_band",
+            "intraday_breach": "upper"
+          }
+        },
+        {
+          "symbol": "SPY",
+          "label": "标普500 ETF",
+          "as_of": "2025-09-17",
+          "close": 359.0,
+          "iv_key": "VIX",
+          "iv_value": 30.0,
+          "iv_as_of": "2025-09-17",
+          "gex_proxy": null,
+          "gex_value_bn": null,
+          "gex_as_of": null,
+          "gex_regime": "unavailable",
+          "basis": "gex_calibrated_statistical_dispersion_not_sr_wall",
+          "anchors": {
+            "ema20": 349.5,
+            "ma50": 334.5,
+            "ma200": 259.5,
+            "atr14_pct": 1.93
+          },
+          "horizons": [
+            {
+              "horizon_days": 1,
+              "label": "1D（次日）",
+              "raw_sigma_pct": 1.89,
+              "raw_1sigma": {
+                "low": 352.22,
+                "high": 365.78,
+                "width_pct": 3.78
+              },
+              "calibrated": false,
+              "regime_obs_count": 0,
+              "z_p68": null,
+              "z_p80": null,
+              "z_p90": null,
+              "q16_z": null,
+              "q84_z": null,
+              "hist_in_1sigma_pct": null,
+              "hist_in_1_5sigma_pct": null,
+              "gex_band_68": null,
+              "gex_tail_90": null,
+              "calibration_note": "缺少近 2 个交易日内有效 GEX 体制数据，仅展示纯 IV ±1σ 波动标尺",
+              "event_1d_iv_key": null,
+              "event_1d_sigma_pct": null
+            },
+            {
+              "horizon_days": 5,
+              "label": "5D（周度）",
+              "raw_sigma_pct": 4.16,
+              "raw_1sigma": {
+                "low": 344.06,
+                "high": 373.94,
+                "width_pct": 8.32
+              },
+              "calibrated": false,
+              "regime_obs_count": 0,
+              "z_p68": null,
+              "z_p80": null,
+              "z_p90": null,
+              "q16_z": null,
+              "q84_z": null,
+              "hist_in_1sigma_pct": null,
+              "hist_in_1_5sigma_pct": null,
+              "gex_band_68": null,
+              "gex_tail_90": null,
+              "calibration_note": "缺少近 2 个交易日内有效 GEX 体制数据，仅展示纯 IV ±1σ 波动标尺",
+              "event_1d_iv_key": null,
+              "event_1d_sigma_pct": null
+            }
+          ],
+          "prior_1d_check": {
+            "prior_as_of": "2025-09-16",
+            "band_source": "raw_1sigma",
+            "band_low": 354.62,
+            "band_high": 361.38,
+            "actual_close": 359.0,
+            "actual_high": 362.59,
+            "actual_low": 355.41,
+            "realized_return_pct": 0.28,
+            "realized_z": 0.3,
+            "status": "in_band",
+            "intraday_breach": "upper"
+          }
+        },
+        {
+          "symbol": "QQQ",
+          "label": "纳指100 ETF",
+          "as_of": "2025-09-17",
+          "close": 434.9,
+          "iv_key": "VXN",
+          "iv_value": 19.0,
+          "iv_as_of": "2025-09-17",
+          "gex_proxy": "SM_SPX_GEX",
+          "gex_value_bn": null,
+          "gex_as_of": null,
+          "gex_regime": "unavailable",
+          "basis": "gex_calibrated_statistical_dispersion_not_sr_wall",
+          "anchors": {
+            "ema20": 424.45,
+            "ma50": 407.95,
+            "ma200": 325.45,
+            "atr14_pct": 1.93
+          },
+          "horizons": [
+            {
+              "horizon_days": 1,
+              "label": "1D（次日）",
+              "raw_sigma_pct": 1.2,
+              "raw_1sigma": {
+                "low": 429.69,
+                "high": 440.11,
+                "width_pct": 2.39
+              },
+              "calibrated": false,
+              "regime_obs_count": 0,
+              "z_p68": null,
+              "z_p80": null,
+              "z_p90": null,
+              "q16_z": null,
+              "q84_z": null,
+              "hist_in_1sigma_pct": null,
+              "hist_in_1_5sigma_pct": null,
+              "gex_band_68": null,
+              "gex_tail_90": null,
+              "calibration_note": "缺少近 2 个交易日内有效 GEX 体制数据，仅展示纯 IV ±1σ 波动标尺",
+              "event_1d_iv_key": null,
+              "event_1d_sigma_pct": null
+            },
+            {
+              "horizon_days": 5,
+              "label": "5D（周度）",
+              "raw_sigma_pct": 2.63,
+              "raw_1sigma": {
+                "low": 423.44,
+                "high": 446.36,
+                "width_pct": 5.27
+              },
+              "calibrated": false,
+              "regime_obs_count": 0,
+              "z_p68": null,
+              "z_p80": null,
+              "z_p90": null,
+              "q16_z": null,
+              "q84_z": null,
+              "hist_in_1sigma_pct": null,
+              "hist_in_1_5sigma_pct": null,
+              "gex_band_68": null,
+              "gex_tail_90": null,
+              "calibration_note": "缺少近 2 个交易日内有效 GEX 体制数据，仅展示纯 IV ±1σ 波动标尺",
+              "event_1d_iv_key": null,
+              "event_1d_sigma_pct": null
+            }
+          ],
+          "prior_1d_check": {
+            "prior_as_of": "2025-09-16",
+            "band_source": "raw_1sigma",
+            "band_low": 428.61,
+            "band_high": 438.99,
+            "actual_close": 434.9,
+            "actual_high": 439.25,
+            "actual_low": 430.55,
+            "realized_return_pct": 0.25,
+            "realized_z": 0.21,
+            "status": "in_band",
+            "intraday_breach": "upper"
+          }
+        }
+      ]
     }
   },
   "warnings": [

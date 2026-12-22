@@ -3974,6 +3974,62 @@ export interface components {
             /** Defensive Asset */
             defensive_asset?: string | null;
         };
+        /** ExpectedRangeHorizonModel */
+        ExpectedRangeHorizonModel: {
+            /** Horizon Days */
+            horizon_days: number;
+            /** Label */
+            label: string;
+            /** Raw Sigma Pct */
+            raw_sigma_pct: number;
+            raw_1sigma: components["schemas"]["RangeBandModel"];
+            /** Calibrated */
+            calibrated: boolean;
+            /** Regime Obs Count */
+            regime_obs_count: number;
+            /** Z P68 */
+            z_p68?: number | null;
+            /** Z P80 */
+            z_p80?: number | null;
+            /** Z P90 */
+            z_p90?: number | null;
+            /** Q16 Z */
+            q16_z?: number | null;
+            /** Q84 Z */
+            q84_z?: number | null;
+            /** Hist In 1Sigma Pct */
+            hist_in_1sigma_pct?: number | null;
+            /** Hist In 1 5Sigma Pct */
+            hist_in_1_5sigma_pct?: number | null;
+            gex_band_68?: components["schemas"]["RangeBandModel"] | null;
+            gex_tail_90?: components["schemas"]["RangeBandModel"] | null;
+            /** Calibration Note */
+            calibration_note?: string | null;
+            /** Event 1D Iv Key */
+            event_1d_iv_key?: string | null;
+            /** Event 1D Sigma Pct */
+            event_1d_sigma_pct?: number | null;
+        };
+        /** ExpectedRangesPanelModel */
+        ExpectedRangesPanelModel: {
+            /**
+             * Basis
+             * @default gex_calibrated_statistical_dispersion_not_sr_wall
+             */
+            basis: string;
+            /**
+             * Min Regime Obs
+             * @default 60
+             */
+            min_regime_obs: number;
+            /**
+             * Disclaimer
+             * @default 统计学波动标尺，非支撑阻力墙或方向预测；QQQ 沿用 SPX 净 Gamma 体制代理
+             */
+            disclaimer: string;
+            /** Symbols */
+            symbols?: components["schemas"]["SymbolExpectedRangeModel"][];
+        };
         /** FactorHorizonStatsModel */
         FactorHorizonStatsModel: {
             /** Horizon */
@@ -6870,6 +6926,40 @@ export interface components {
             /** Threshold */
             threshold?: number | null;
         };
+        /** Prior1dCheckModel */
+        Prior1dCheckModel: {
+            /** Prior As Of */
+            prior_as_of: string;
+            /**
+             * Band Source
+             * @enum {string}
+             */
+            band_source: "gex_band_68" | "raw_1sigma";
+            /** Band Low */
+            band_low: number;
+            /** Band High */
+            band_high: number;
+            /** Actual Close */
+            actual_close: number;
+            /** Actual High */
+            actual_high?: number | null;
+            /** Actual Low */
+            actual_low?: number | null;
+            /** Realized Return Pct */
+            realized_return_pct: number;
+            /** Realized Z */
+            realized_z?: number | null;
+            /**
+             * Status
+             * @enum {string}
+             */
+            status: "in_band" | "upper_exceed" | "lower_exceed";
+            /**
+             * Intraday Breach
+             * @enum {string}
+             */
+            intraday_breach: "none" | "upper" | "lower" | "both" | "unknown";
+        };
         /** PullbackWindowModel */
         PullbackWindowModel: {
             /**
@@ -7851,6 +7941,15 @@ export interface components {
              * @default false
              */
             has_pending_dossier: boolean;
+        };
+        /** RangeBandModel */
+        RangeBandModel: {
+            /** Low */
+            low: number;
+            /** High */
+            high: number;
+            /** Width Pct */
+            width_pct: number;
         };
         /**
          * RealizedComparisonCurveModel
@@ -9773,6 +9872,17 @@ export interface components {
             /** Trials */
             trials: components["schemas"]["StrategyTrialModel"][];
         };
+        /** StructureAnchorsModel */
+        StructureAnchorsModel: {
+            /** Ema20 */
+            ema20?: number | null;
+            /** Ma50 */
+            ma50?: number | null;
+            /** Ma200 */
+            ma200?: number | null;
+            /** Atr14 Pct */
+            atr14_pct?: number | null;
+        };
         /** StructureRatioModel */
         StructureRatioModel: {
             /** Key */
@@ -9841,6 +9951,40 @@ export interface components {
             above_ma50: boolean | null;
             /** Sparkline */
             sparkline: number[];
+        };
+        /** SymbolExpectedRangeModel */
+        SymbolExpectedRangeModel: {
+            /** Symbol */
+            symbol: string;
+            /** Label */
+            label: string;
+            /** As Of */
+            as_of: string;
+            /** Close */
+            close: number;
+            /** Iv Key */
+            iv_key: string;
+            /** Iv Value */
+            iv_value: number;
+            /** Iv As Of */
+            iv_as_of: string;
+            /** Gex Proxy */
+            gex_proxy?: string | null;
+            /** Gex Value Bn */
+            gex_value_bn?: number | null;
+            /** Gex As Of */
+            gex_as_of?: string | null;
+            /**
+             * Gex Regime
+             * @enum {string}
+             */
+            gex_regime: "positive_dampening" | "negative_amplifying" | "neutral" | "unavailable";
+            /** Basis */
+            basis: string;
+            anchors: components["schemas"]["StructureAnchorsModel"];
+            /** Horizons */
+            horizons: components["schemas"]["ExpectedRangeHorizonModel"][];
+            prior_1d_check?: components["schemas"]["Prior1dCheckModel"] | null;
         };
         /** SymbolRefreshItem */
         SymbolRefreshItem: {
@@ -10947,6 +11091,7 @@ export interface components {
             rotation_verdict?: string | null;
             vol_term_hysteresis?: components["schemas"]["VolTermHysteresisModel"] | null;
             collateral_state?: components["schemas"]["CollateralStateModel"] | null;
+            expected_ranges?: components["schemas"]["ExpectedRangesPanelModel"] | null;
         };
         /** VrpPointModel */
         VrpPointModel: {

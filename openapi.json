@@ -12884,6 +12884,201 @@
         "type": "object",
         "title": "ExecutionSpecInput"
       },
+      "ExpectedRangeHorizonModel": {
+        "properties": {
+          "horizon_days": {
+            "type": "integer",
+            "title": "Horizon Days"
+          },
+          "label": {
+            "type": "string",
+            "title": "Label"
+          },
+          "raw_sigma_pct": {
+            "type": "number",
+            "title": "Raw Sigma Pct"
+          },
+          "raw_1sigma": {
+            "$ref": "#/components/schemas/RangeBandModel"
+          },
+          "calibrated": {
+            "type": "boolean",
+            "title": "Calibrated"
+          },
+          "regime_obs_count": {
+            "type": "integer",
+            "title": "Regime Obs Count"
+          },
+          "z_p68": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Z P68"
+          },
+          "z_p80": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Z P80"
+          },
+          "z_p90": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Z P90"
+          },
+          "q16_z": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Q16 Z"
+          },
+          "q84_z": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Q84 Z"
+          },
+          "hist_in_1sigma_pct": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Hist In 1Sigma Pct"
+          },
+          "hist_in_1_5sigma_pct": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Hist In 1 5Sigma Pct"
+          },
+          "gex_band_68": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/RangeBandModel"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "gex_tail_90": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/RangeBandModel"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "calibration_note": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Calibration Note"
+          },
+          "event_1d_iv_key": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Event 1D Iv Key"
+          },
+          "event_1d_sigma_pct": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Event 1D Sigma Pct"
+          }
+        },
+        "type": "object",
+        "required": [
+          "horizon_days",
+          "label",
+          "raw_sigma_pct",
+          "raw_1sigma",
+          "calibrated",
+          "regime_obs_count"
+        ],
+        "title": "ExpectedRangeHorizonModel"
+      },
+      "ExpectedRangesPanelModel": {
+        "properties": {
+          "basis": {
+            "type": "string",
+            "title": "Basis",
+            "default": "gex_calibrated_statistical_dispersion_not_sr_wall"
+          },
+          "min_regime_obs": {
+            "type": "integer",
+            "title": "Min Regime Obs",
+            "default": 60
+          },
+          "disclaimer": {
+            "type": "string",
+            "title": "Disclaimer",
+            "default": "统计学波动标尺，非支撑阻力墙或方向预测；QQQ 沿用 SPX 净 Gamma 体制代理"
+          },
+          "symbols": {
+            "items": {
+              "$ref": "#/components/schemas/SymbolExpectedRangeModel"
+            },
+            "type": "array",
+            "title": "Symbols"
+          }
+        },
+        "type": "object",
+        "title": "ExpectedRangesPanelModel"
+      },
       "FactorHorizonStatsModel": {
         "properties": {
           "horizon": {
@@ -22628,6 +22823,103 @@
         ],
         "title": "PrimitiveNodeInput"
       },
+      "Prior1dCheckModel": {
+        "properties": {
+          "prior_as_of": {
+            "type": "string",
+            "title": "Prior As Of"
+          },
+          "band_source": {
+            "type": "string",
+            "enum": [
+              "gex_band_68",
+              "raw_1sigma"
+            ],
+            "title": "Band Source"
+          },
+          "band_low": {
+            "type": "number",
+            "title": "Band Low"
+          },
+          "band_high": {
+            "type": "number",
+            "title": "Band High"
+          },
+          "actual_close": {
+            "type": "number",
+            "title": "Actual Close"
+          },
+          "actual_high": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Actual High"
+          },
+          "actual_low": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Actual Low"
+          },
+          "realized_return_pct": {
+            "type": "number",
+            "title": "Realized Return Pct"
+          },
+          "realized_z": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Realized Z"
+          },
+          "status": {
+            "type": "string",
+            "enum": [
+              "in_band",
+              "upper_exceed",
+              "lower_exceed"
+            ],
+            "title": "Status"
+          },
+          "intraday_breach": {
+            "type": "string",
+            "enum": [
+              "none",
+              "upper",
+              "lower",
+              "both",
+              "unknown"
+            ],
+            "title": "Intraday Breach"
+          }
+        },
+        "type": "object",
+        "required": [
+          "prior_as_of",
+          "band_source",
+          "band_low",
+          "band_high",
+          "actual_close",
+          "realized_return_pct",
+          "status",
+          "intraday_breach"
+        ],
+        "title": "Prior1dCheckModel"
+      },
       "PullbackWindowModel": {
         "properties": {
           "version": {
@@ -25761,6 +26053,29 @@
         ],
         "title": "RadarWatchlistOverviewItemModel",
         "description": "Compact `plan`/`portfolio` watchlist row for `/radar` Layer 3 (supports stocks & ETFs)."
+      },
+      "RangeBandModel": {
+        "properties": {
+          "low": {
+            "type": "number",
+            "title": "Low"
+          },
+          "high": {
+            "type": "number",
+            "title": "High"
+          },
+          "width_pct": {
+            "type": "number",
+            "title": "Width Pct"
+          }
+        },
+        "type": "object",
+        "required": [
+          "low",
+          "high",
+          "width_pct"
+        ],
+        "title": "RangeBandModel"
       },
       "RealizedComparisonCurveModel": {
         "properties": {
@@ -31685,6 +32000,56 @@
         ],
         "title": "StrategyTrialsListResponse"
       },
+      "StructureAnchorsModel": {
+        "properties": {
+          "ema20": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Ema20"
+          },
+          "ma50": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Ma50"
+          },
+          "ma200": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Ma200"
+          },
+          "atr14_pct": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Atr14 Pct"
+          }
+        },
+        "type": "object",
+        "title": "StructureAnchorsModel"
+      },
       "StructureRatioModel": {
         "properties": {
           "key": {
@@ -31996,6 +32361,120 @@
           "sparkline"
         ],
         "title": "SummaryCard"
+      },
+      "SymbolExpectedRangeModel": {
+        "properties": {
+          "symbol": {
+            "type": "string",
+            "title": "Symbol"
+          },
+          "label": {
+            "type": "string",
+            "title": "Label"
+          },
+          "as_of": {
+            "type": "string",
+            "title": "As Of"
+          },
+          "close": {
+            "type": "number",
+            "title": "Close"
+          },
+          "iv_key": {
+            "type": "string",
+            "title": "Iv Key"
+          },
+          "iv_value": {
+            "type": "number",
+            "title": "Iv Value"
+          },
+          "iv_as_of": {
+            "type": "string",
+            "title": "Iv As Of"
+          },
+          "gex_proxy": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Gex Proxy"
+          },
+          "gex_value_bn": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Gex Value Bn"
+          },
+          "gex_as_of": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Gex As Of"
+          },
+          "gex_regime": {
+            "type": "string",
+            "enum": [
+              "positive_dampening",
+              "negative_amplifying",
+              "neutral",
+              "unavailable"
+            ],
+            "title": "Gex Regime"
+          },
+          "basis": {
+            "type": "string",
+            "title": "Basis"
+          },
+          "anchors": {
+            "$ref": "#/components/schemas/StructureAnchorsModel"
+          },
+          "horizons": {
+            "items": {
+              "$ref": "#/components/schemas/ExpectedRangeHorizonModel"
+            },
+            "type": "array",
+            "title": "Horizons"
+          },
+          "prior_1d_check": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/Prior1dCheckModel"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          }
+        },
+        "type": "object",
+        "required": [
+          "symbol",
+          "label",
+          "as_of",
+          "close",
+          "iv_key",
+          "iv_value",
+          "iv_as_of",
+          "gex_regime",
+          "basis",
+          "anchors",
+          "horizons"
+        ],
+        "title": "SymbolExpectedRangeModel"
       },
       "SymbolRefreshItem": {
         "properties": {
@@ -36203,6 +36682,16 @@
             "anyOf": [
               {
                 "$ref": "#/components/schemas/CollateralStateModel"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "expected_ranges": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/ExpectedRangesPanelModel"
               },
               {
                 "type": "null"

@@ -65,6 +65,12 @@ GEX_UNAVAILABLE_NOTE = "暂不基于公开 OI 静态方向假设估算 GEX，仅
 WEEKLY_IMPLIED_MOVE_BASIS: Literal["risk_neutral_implied_dispersion_not_sr_wall"] = (
     "risk_neutral_implied_dispersion_not_sr_wall"
 )
+EXPECTED_RANGE_DISCLAIMER = "统计学波动标尺，非支撑阻力墙或方向预测；QQQ 沿用 SPX 净 Gamma 体制代理"
+EXPECTED_RANGE_SPECS: tuple[tuple[str, str, str, str | None, bool], ...] = (
+    ("SPX", "标普500指数", "VIX", None, True),
+    ("SPY", "标普500 ETF", "VIX", None, True),
+    ("QQQ", "纳指100 ETF", "VXN", squeezemetrics.GEX_KEY, False),
+)
 
 
 class IvPointModel(BaseModel):
@@ -134,6 +140,79 @@ class WeeklyImpliedMoveModel(BaseModel):
     spx_1w_pct: float | None = None
     ndx_1w_pct: float | None = None
     basis: Literal["risk_neutral_implied_dispersion_not_sr_wall"] = WEEKLY_IMPLIED_MOVE_BASIS
+
+
+class RangeBandModel(BaseModel):
+    low: float
+    high: float
+    width_pct: float
+
+
+class StructureAnchorsModel(BaseModel):
+    ema20: float | None = None
+    ma50: float | None = None
+    ma200: float | None = None
+    atr14_pct: float | None = None
+
+
+class ExpectedRangeHorizonModel(BaseModel):
+    horizon_days: int
+    label: str
+    raw_sigma_pct: float
+    raw_1sigma: RangeBandModel
+    calibrated: bool
+    regime_obs_count: int
+    z_p68: float | None = None
+    z_p80: float | None = None
+    z_p90: float | None = None
+    q16_z: float | None = None
+    q84_z: float | None = None
+    hist_in_1sigma_pct: float | None = None
+    hist_in_1_5sigma_pct: float | None = None
+    gex_band_68: RangeBandModel | None = None
+    gex_tail_90: RangeBandModel | None = None
+    calibration_note: str | None = None
+    event_1d_iv_key: str | None = None
+    event_1d_sigma_pct: float | None = None
+
+
+class Prior1dCheckModel(BaseModel):
+    prior_as_of: str
+    band_source: volatility.RangeBandSource
+    band_low: float
+    band_high: float
+    actual_close: float
+    actual_high: float | None = None
+    actual_low: float | None = None
+    realized_return_pct: float
+    realized_z: float | None = None
+    status: volatility.PriorCheckStatus
+    intraday_breach: volatility.IntradayBreach
+
+
+class SymbolExpectedRangeModel(BaseModel):
+    symbol: str
+    label: str
+    as_of: str
+    close: float
+    iv_key: str
+    iv_value: float
+    iv_as_of: str
+    gex_proxy: str | None = None
+    gex_value_bn: float | None = None
+    gex_as_of: str | None = None
+    gex_regime: GexRegime
+    basis: str
+    anchors: StructureAnchorsModel
+    horizons: list[ExpectedRangeHorizonModel]
+    prior_1d_check: Prior1dCheckModel | None = None
+
+
+class ExpectedRangesPanelModel(BaseModel):
+    basis: str = volatility.EXPECTED_RANGE_BASIS
+    min_regime_obs: int = volatility.EXPECTED_RANGE_MIN_REGIME_OBS
+    disclaimer: str = EXPECTED_RANGE_DISCLAIMER
+    symbols: list[SymbolExpectedRangeModel] = Field(default_factory=list)
 
 
 class CreditLiquidityCard(BaseModel):
@@ -216,6 +295,7 @@ class VolatilityScreen(BaseModel):
     rotation_verdict: str | None = None
     vol_term_hysteresis: VolTermHysteresisModel | None = None
     collateral_state: CollateralStateModel | None = None
+    expected_ranges: ExpectedRangesPanelModel | None = None
 
 
 class _Loader:
@@ -574,6 +654,125 @@ def _build_weekly_implied_move(
         return WeeklyImpliedMoveModel(spx_1w_pct=spx_1w_pct, ndx_1w_pct=ndx_1w_pct)
 
 
+def _to_range_band_model(band: volatility.RangeBand | None) -> RangeBandModel | None:
+    if band is None:
+        return None
+    else:
+        return RangeBandModel(low=band.low, high=band.high, width_pct=band.width_pct)
+
+
+def _to_symbol_expected_range_model(
+    item: volatility.SymbolExpectedRange,
+) -> SymbolExpectedRangeModel:
+    prior = item.prior_1d_check
+    if prior is not None:
+        prior_model: Prior1dCheckModel | None = Prior1dCheckModel(
+            prior_as_of=prior.prior_as_of,
+            band_source=prior.band_source,
+            band_low=prior.band_low,
+            band_high=prior.band_high,
+            actual_close=prior.actual_close,
+            actual_high=prior.actual_high,
+            actual_low=prior.actual_low,
+            realized_return_pct=prior.realized_return_pct,
+            realized_z=prior.realized_z,
+            status=prior.status,
+            intraday_breach=prior.intraday_breach,
+        )
+    else:
+        prior_model = None
+    return SymbolExpectedRangeModel(
+        symbol=item.symbol,
+        label=item.label,
+        as_of=item.as_of,
+        close=item.close,
+        iv_key=item.iv_key,
+        iv_value=item.iv_value,
+        iv_as_of=item.iv_as_of,
+        gex_proxy=item.gex_proxy,
+        gex_value_bn=item.gex_value_bn,
+        gex_as_of=item.gex_as_of,
+        gex_regime=item.gex_regime,
+        basis=item.basis,
+        anchors=StructureAnchorsModel(
+            ema20=item.anchors.ema20,
+            ma50=item.anchors.ma50,
+            ma200=item.anchors.ma200,
+            atr14_pct=item.anchors.atr14_pct,
+        ),
+        horizons=[
+            ExpectedRangeHorizonModel(
+                horizon_days=h.horizon_days,
+                label=h.label,
+                raw_sigma_pct=h.raw_sigma_pct,
+                raw_1sigma=RangeBandModel(
+                    low=h.raw_1sigma.low,
+                    high=h.raw_1sigma.high,
+                    width_pct=h.raw_1sigma.width_pct,
+                ),
+                calibrated=h.calibrated,
+                regime_obs_count=h.regime_obs_count,
+                z_p68=h.z_p68,
+                z_p80=h.z_p80,
+                z_p90=h.z_p90,
+                q16_z=h.q16_z,
+                q84_z=h.q84_z,
+                hist_in_1sigma_pct=h.hist_in_1sigma_pct,
+                hist_in_1_5sigma_pct=h.hist_in_1_5sigma_pct,
+                gex_band_68=_to_range_band_model(h.gex_band_68),
+                gex_tail_90=_to_range_band_model(h.gex_tail_90),
+                calibration_note=h.calibration_note,
+                event_1d_iv_key=h.event_1d_iv_key,
+                event_1d_sigma_pct=h.event_1d_sigma_pct,
+            )
+            for h in item.horizons
+        ],
+        prior_1d_check=prior_model,
+    )
+
+
+def _build_expected_ranges(
+    conn: sqlite3.Connection,
+    gex_raw: Series,
+    iv_series_map: dict[str, Series],
+    vix1d_pts: Series,
+    as_of: str | None,
+) -> ExpectedRangesPanelModel | None:
+    symbols: list[SymbolExpectedRangeModel] = []
+    for sym, label, iv_key, gex_proxy, use_vix1d in EXPECTED_RANGE_SPECS:
+        raw_bars = store.get_bars(conn, sym)
+        ohlc = [
+            volatility.OhlcPoint(
+                date=b.date,
+                close=b.close,
+                open=b.open,
+                high=b.high,
+                low=b.low,
+            )
+            for b in raw_bars
+        ]
+        envelope = volatility.expected_range_envelope(
+            symbol=sym,
+            label=label,
+            bars=ohlc,
+            iv_series=iv_series_map.get(iv_key, []),
+            iv_key=iv_key,
+            gex_series=gex_raw,
+            gex_proxy=gex_proxy,
+            vix1d_series=vix1d_pts if use_vix1d else None,
+            as_of=as_of,
+            include_prior_check=True,
+        )
+        if envelope is not None:
+            symbols.append(_to_symbol_expected_range_model(envelope))
+        else:
+            pass
+    if not symbols:
+        return None
+    else:
+        return ExpectedRangesPanelModel(symbols=symbols)
+
+
 def _build_volatility_screen(conn: sqlite3.Connection) -> VolatilityScreen:
     loader = _Loader(conn)
     iv_series_map: dict[str, Series] = {}
@@ -684,8 +883,9 @@ def _build_volatility_screen(conn: sqlite3.Connection) -> VolatilityScreen:
         as_of=as_of,
     )
 
+    gex_raw = loader.series(squeezemetrics.GEX_KEY)
     gex_stats = compute_spx_gex_stats(
-        loader.series(squeezemetrics.GEX_KEY),
+        gex_raw,
         loader.series(squeezemetrics.DIX_KEY),
         as_of=as_of,
         history_limit=HISTORY_POINTS,
@@ -712,6 +912,8 @@ def _build_volatility_screen(conn: sqlite3.Connection) -> VolatilityScreen:
     else:
         gex_slot = GexSlot()
 
+    expected_ranges = _build_expected_ranges(conn, gex_raw, iv_series_map, vix1d_pts, as_of)
+
     return VolatilityScreen(
         as_of=as_of,
         volatility_version=volatility.VERSION,
@@ -736,11 +938,12 @@ def _build_volatility_screen(conn: sqlite3.Connection) -> VolatilityScreen:
         rotation_verdict=rotation_verdict,
         vol_term_hysteresis=vol_term_hysteresis,
         collateral_state=collateral_state,
+        expected_ranges=expected_ranges,
     )
 
 
 def volatility_screen(conn: sqlite3.Connection) -> VolatilityScreen:
-    return remember(conn, "volatility:v11", lambda: _build_volatility_screen(conn))
+    return remember(conn, "volatility:v12", lambda: _build_volatility_screen(conn))
 
 
 @router.get(
@@ -748,5 +951,5 @@ def volatility_screen(conn: sqlite3.Connection) -> VolatilityScreen:
 )
 def get_volatility_screen(request: Request, conn: ReadConn) -> Response:
     return memo.cached_response(
-        request, conn, "volatility:v11", lambda: _build_volatility_screen(conn)
+        request, conn, "volatility:v12", lambda: _build_volatility_screen(conn)
     )

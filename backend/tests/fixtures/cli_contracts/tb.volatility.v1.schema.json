@@ -1188,6 +1188,395 @@
             }
           },
           "additionalProperties": true
+        },
+        "expected_ranges": {
+          "type": [
+            "object",
+            "null"
+          ],
+          "required": [
+            "basis",
+            "min_regime_obs",
+            "disclaimer",
+            "symbols"
+          ],
+          "properties": {
+            "basis": {
+              "type": "string",
+              "const": "gex_calibrated_statistical_dispersion_not_sr_wall"
+            },
+            "min_regime_obs": {
+              "type": "integer"
+            },
+            "disclaimer": {
+              "type": "string"
+            },
+            "symbols": {
+              "type": "array",
+              "items": {
+                "type": "object",
+                "required": [
+                  "symbol",
+                  "label",
+                  "as_of",
+                  "close",
+                  "iv_key",
+                  "iv_value",
+                  "iv_as_of",
+                  "gex_proxy",
+                  "gex_value_bn",
+                  "gex_as_of",
+                  "gex_regime",
+                  "basis",
+                  "anchors",
+                  "horizons",
+                  "prior_1d_check"
+                ],
+                "properties": {
+                  "symbol": {
+                    "type": "string"
+                  },
+                  "label": {
+                    "type": "string"
+                  },
+                  "as_of": {
+                    "type": "string"
+                  },
+                  "close": {
+                    "type": "number"
+                  },
+                  "iv_key": {
+                    "type": "string"
+                  },
+                  "iv_value": {
+                    "type": "number"
+                  },
+                  "iv_as_of": {
+                    "type": "string"
+                  },
+                  "gex_proxy": {
+                    "type": [
+                      "string",
+                      "null"
+                    ]
+                  },
+                  "gex_value_bn": {
+                    "type": [
+                      "number",
+                      "null"
+                    ]
+                  },
+                  "gex_as_of": {
+                    "type": [
+                      "string",
+                      "null"
+                    ]
+                  },
+                  "gex_regime": {
+                    "type": "string",
+                    "enum": [
+                      "positive_dampening",
+                      "negative_amplifying",
+                      "neutral",
+                      "unavailable"
+                    ]
+                  },
+                  "basis": {
+                    "type": "string",
+                    "const": "gex_calibrated_statistical_dispersion_not_sr_wall"
+                  },
+                  "anchors": {
+                    "type": "object",
+                    "required": [
+                      "ema20",
+                      "ma50",
+                      "ma200",
+                      "atr14_pct"
+                    ],
+                    "properties": {
+                      "ema20": {
+                        "type": [
+                          "number",
+                          "null"
+                        ]
+                      },
+                      "ma50": {
+                        "type": [
+                          "number",
+                          "null"
+                        ]
+                      },
+                      "ma200": {
+                        "type": [
+                          "number",
+                          "null"
+                        ]
+                      },
+                      "atr14_pct": {
+                        "type": [
+                          "number",
+                          "null"
+                        ]
+                      }
+                    },
+                    "additionalProperties": true
+                  },
+                  "horizons": {
+                    "type": "array",
+                    "items": {
+                      "type": "object",
+                      "required": [
+                        "horizon_days",
+                        "label",
+                        "raw_sigma_pct",
+                        "raw_1sigma",
+                        "calibrated",
+                        "regime_obs_count",
+                        "z_p68",
+                        "z_p80",
+                        "z_p90",
+                        "q16_z",
+                        "q84_z",
+                        "hist_in_1sigma_pct",
+                        "hist_in_1_5sigma_pct",
+                        "gex_band_68",
+                        "gex_tail_90",
+                        "calibration_note",
+                        "event_1d_iv_key",
+                        "event_1d_sigma_pct"
+                      ],
+                      "properties": {
+                        "horizon_days": {
+                          "type": "integer"
+                        },
+                        "label": {
+                          "type": "string"
+                        },
+                        "raw_sigma_pct": {
+                          "type": "number"
+                        },
+                        "raw_1sigma": {
+                          "type": "object",
+                          "required": [
+                            "low",
+                            "high",
+                            "width_pct"
+                          ],
+                          "properties": {
+                            "low": {
+                              "type": "number"
+                            },
+                            "high": {
+                              "type": "number"
+                            },
+                            "width_pct": {
+                              "type": "number"
+                            }
+                          },
+                          "additionalProperties": true
+                        },
+                        "calibrated": {
+                          "type": "boolean"
+                        },
+                        "regime_obs_count": {
+                          "type": "integer"
+                        },
+                        "z_p68": {
+                          "type": [
+                            "number",
+                            "null"
+                          ]
+                        },
+                        "z_p80": {
+                          "type": [
+                            "number",
+                            "null"
+                          ]
+                        },
+                        "z_p90": {
+                          "type": [
+                            "number",
+                            "null"
+                          ]
+                        },
+                        "q16_z": {
+                          "type": [
+                            "number",
+                            "null"
+                          ]
+                        },
+                        "q84_z": {
+                          "type": [
+                            "number",
+                            "null"
+                          ]
+                        },
+                        "hist_in_1sigma_pct": {
+                          "type": [
+                            "number",
+                            "null"
+                          ]
+                        },
+                        "hist_in_1_5sigma_pct": {
+                          "type": [
+                            "number",
+                            "null"
+                          ]
+                        },
+                        "gex_band_68": {
+                          "type": [
+                            "object",
+                            "null"
+                          ],
+                          "required": [
+                            "low",
+                            "high",
+                            "width_pct"
+                          ],
+                          "properties": {
+                            "low": {
+                              "type": "number"
+                            },
+                            "high": {
+                              "type": "number"
+                            },
+                            "width_pct": {
+                              "type": "number"
+                            }
+                          },
+                          "additionalProperties": true
+                        },
+                        "gex_tail_90": {
+                          "type": [
+                            "object",
+                            "null"
+                          ],
+                          "required": [
+                            "low",
+                            "high",
+                            "width_pct"
+                          ],
+                          "properties": {
+                            "low": {
+                              "type": "number"
+                            },
+                            "high": {
+                              "type": "number"
+                            },
+                            "width_pct": {
+                              "type": "number"
+                            }
+                          },
+                          "additionalProperties": true
+                        },
+                        "calibration_note": {
+                          "type": [
+                            "string",
+                            "null"
+                          ]
+                        },
+                        "event_1d_iv_key": {
+                          "type": [
+                            "string",
+                            "null"
+                          ]
+                        },
+                        "event_1d_sigma_pct": {
+                          "type": [
+                            "number",
+                            "null"
+                          ]
+                        }
+                      },
+                      "additionalProperties": true
+                    }
+                  },
+                  "prior_1d_check": {
+                    "type": [
+                      "object",
+                      "null"
+                    ],
+                    "required": [
+                      "prior_as_of",
+                      "band_source",
+                      "band_low",
+                      "band_high",
+                      "actual_close",
+                      "actual_high",
+                      "actual_low",
+                      "realized_return_pct",
+                      "realized_z",
+                      "status",
+                      "intraday_breach"
+                    ],
+                    "properties": {
+                      "prior_as_of": {
+                        "type": "string"
+                      },
+                      "band_source": {
+                        "type": "string",
+                        "enum": [
+                          "gex_band_68",
+                          "raw_1sigma"
+                        ]
+                      },
+                      "band_low": {
+                        "type": "number"
+                      },
+                      "band_high": {
+                        "type": "number"
+                      },
+                      "actual_close": {
+                        "type": "number"
+                      },
+                      "actual_high": {
+                        "type": [
+                          "number",
+                          "null"
+                        ]
+                      },
+                      "actual_low": {
+                        "type": [
+                          "number",
+                          "null"
+                        ]
+                      },
+                      "realized_return_pct": {
+                        "type": "number"
+                      },
+                      "realized_z": {
+                        "type": [
+                          "number",
+                          "null"
+                        ]
+                      },
+                      "status": {
+                        "type": "string",
+                        "enum": [
+                          "in_band",
+                          "upper_exceed",
+                          "lower_exceed"
+                        ]
+                      },
+                      "intraday_breach": {
+                        "type": "string",
+                        "enum": [
+                          "none",
+                          "upper",
+                          "lower",
+                          "both",
+                          "unknown"
+                        ]
+                      }
+                    },
+                    "additionalProperties": true
+                  }
+                },
+                "additionalProperties": true
+              }
+            }
+          },
+          "additionalProperties": true
         }
       },
       "additionalProperties": true
