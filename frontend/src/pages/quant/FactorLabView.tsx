@@ -597,11 +597,11 @@ export function FactorLabView({
                                 </div>
                                 <div className="space-y-1">
                                   <div className="font-medium text-muted">未通过原因</div>
-                                  {m.failed_reasons.length === 0 ? (
+                                  {(m.failed_reasons ?? []).length === 0 ? (
                                     <p className="text-pos">全部 Stage-0 检验项均已通过</p>
                                   ) : (
                                     <div className="flex flex-wrap gap-1.5">
-                                      {m.failed_reasons.map((reason) => (
+                                      {(m.failed_reasons ?? []).map((reason) => (
                                         <StatusBadge key={reason} tone="neg" title={reason}>
                                           {formatFactorFailReason(reason)}
                                         </StatusBadge>

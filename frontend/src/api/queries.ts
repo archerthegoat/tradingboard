@@ -828,6 +828,59 @@ export const researchInboxQuery = (days = 7) => {
   })
 }
 
+export type FactorLabResponse = S<'FactorLabResponse'>
+export type FactorLabItemModel = S<'FactorLabItemModel'>
+export type FactorLabFamilyCountModel = S<'FactorLabFamilyCountModel'>
+export type FactorLabMetricsModel = S<'FactorLabMetricsModel'>
+export type MathFactorScreenResponse = S<'MathFactorScreenResponse'>
+export type FactorScreenResultModel = S<'FactorScreenResultModel'>
+export type FactorHorizonStatsModel = S<'FactorHorizonStatsModel'>
+
+export type FactorScreenQueryParams = {
+  expression: string
+  symbols?: string
+  window?: number
+  embargo_sessions?: number
+}
+
+export const factorLabQuery = queryOptions({
+  queryKey: ['screens', 'factor-lab'] as const,
+  retry: false,
+  queryFn: async ({ signal }): Promise<FactorLabResponse> =>
+    unwrap(
+      await api.GET('/api/screens/factor-lab', { signal }),
+      '因子实验室数据加载失败',
+    ),
+})
+
+export function factorScreenQuery(params: FactorScreenQueryParams) {
+  const expression = params.expression.trim()
+  const symbols = (params.symbols ?? '').trim()
+  const windowSize = params.window ?? 1500
+  const embargoSessions = params.embargo_sessions ?? 21
+
+  return queryOptions({
+    queryKey: ['math', 'factor-screen', expression, symbols, windowSize, embargoSessions] as const,
+    retry: false,
+    staleTime: 60_000,
+    queryFn: async ({ signal }): Promise<MathFactorScreenResponse> =>
+      unwrap(
+        await api.GET('/api/math/factor-screen', {
+          params: {
+            query: {
+              expression,
+              ...(symbols.length > 0 ? { symbols } : {}),
+              window: windowSize,
+              embargo_sessions: embargoSessions,
+            },
+          },
+          signal,
+        }),
+        '因子沙盒筛选失败',
+      ),
+  })
+}
+
 export const newsBriefsQuery = (params: NewsBriefsQueryParams = {}) => {
   const scope = params.scope ?? ''
   const symbol = params.symbol?.trim().toUpperCase() ?? ''

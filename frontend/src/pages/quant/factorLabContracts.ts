@@ -1,115 +1,31 @@
-import { queryOptions } from '@tanstack/react-query'
+import {
+  type FactorHorizonStatsModel,
+  type FactorLabFamilyCountModel,
+  type FactorLabItemModel,
+  type FactorLabMetricsModel,
+  type FactorLabResponse,
+  type FactorScreenQueryParams,
+  type FactorScreenResultModel,
+  factorLabQuery,
+  factorScreenQuery,
+  type MathFactorScreenResponse,
+} from '@/api/queries'
 import type { ObsidianBadgeTone } from '@/components/Primitives'
 
-export type FactorFamily = 'trend' | 'vol_regime' | 'cross_sectional'
-export type FactorStatus = 'passed' | 'rejected'
+export type FactorFamily = FactorLabFamilyCountModel['family']
+export type FactorStatus = FactorLabItemModel['status']
 
-export type FactorLabFamilySummary = {
-  family: FactorFamily
-  total: number
-  passed: number
-  rejected: number
-}
+export type FactorLabFamilySummary = FactorLabFamilyCountModel
+export type FactorLabItemMetrics = FactorLabMetricsModel
+export type FactorLabItem = FactorLabItemModel
+export type { FactorLabResponse }
 
-export type FactorLabItemMetrics = {
-  rank_ic_mean: number | null
-  rank_ic_ir: number | null
-  ts_ic_mean: number | null
-  lag1_autocorr: number | null
-  max_corr_registry: number | null
-  hac_alpha_t_stat: number | null
-  failed_reasons: string[]
-}
+export type MathFactorScreenHorizon = FactorHorizonStatsModel
+export type MathFactorScreenResult = FactorScreenResultModel
+export type { MathFactorScreenResponse }
+export type FactorScreenParams = FactorScreenQueryParams
 
-export type FactorLabItem = {
-  expr_hash: string
-  expression: string
-  name: string
-  family: FactorFamily
-  economic_hypothesis: string
-  status: FactorStatus
-  screened_date: string | null
-  metrics: FactorLabItemMetrics
-  compiled_strategy_key: string | null
-  compiled_strategy_id: number | null
-}
-
-export type FactorLabResponse = {
-  configured: boolean
-  oos_accessed: false
-  dev_cutoff: string
-  utc_date: string | null
-  max_daily_candidates: number
-  daily_screened_count: number
-  total_factors: number
-  passed_count: number
-  rejected_count: number
-  compiled_strategy_count: number
-  by_family: FactorLabFamilySummary[]
-  factors: FactorLabItem[]
-}
-
-export type MathFactorScreenHorizon = {
-  horizon: number
-  rank_ic_mean: number | null
-  rank_ic_std: number | null
-  rank_ic_ir: number | null
-  rank_ic_n_dates: number
-  ts_ic_mean: number | null
-  ts_ic_n_assets: number
-}
-
-export type MathFactorScreenResult = {
-  version: string
-  valid: boolean
-  passed: boolean
-  missing_reason: string | null
-  expression: string
-  ast_depth: number | null
-  ast_nodes: number | null
-  dev_cutoff: string
-  embargo_sessions: number
-  n_sessions_input: number
-  n_sessions_used: number
-  n_assets: number
-  start_date: string | null
-  end_date: string | null
-  by_horizon: Record<string, MathFactorScreenHorizon>
-  rank_ic_mean: number | null
-  rank_ic_ir: number | null
-  ts_ic_mean: number | null
-  ic_decay: Record<string, number | null>
-  lag1_autocorr: number | null
-  max_corr_registry: number | null
-  hac_alpha_ann_pct: number | null
-  hac_alpha_t_stat: number | null
-  hac_alpha_p_value: number | null
-  ols_r_squared: number | null
-  ols_condition_number: number | null
-  ols_valid: boolean
-  ols_missing_reason: string | null
-  checks: Record<string, boolean>
-  failed_reasons: string[]
-}
-
-export type MathFactorScreenResponse = {
-  schema_version: 'tb.math.factor_screen/1'
-  name: string | null
-  oos_accessed: false
-  dev_cutoff: string
-  embargo_sessions: number
-  return_basis: string
-  as_of: string | null
-  symbols: string[]
-  result: MathFactorScreenResult
-}
-
-export type FactorScreenParams = {
-  expression: string
-  symbols?: string
-  window?: number
-  embargo_sessions?: number
-}
+export { factorLabQuery, factorScreenQuery }
 
 export const FACTOR_FAMILY_ORDER: readonly FactorFamily[] = ['trend', 'vol_regime', 'cross_sectional']
 
@@ -156,80 +72,6 @@ const FAIL_REASON_LABELS: Record<string, string> = {
   max_corr_registry_exceeded: '与已注册因子相关性过高 (≥0.70)',
   hac_alpha_insignificant: 'HAC Alpha 未达统计显著',
   ols_ill_conditioned: 'OLS 回归矩阵病态',
-}
-
-class ApiError extends Error {}
-
-function detail(error: unknown, fallback: string): string {
-  const d = (error as { detail?: unknown } | undefined)?.detail
-  if (typeof d === 'string' && d.trim()) return d
-  if (Array.isArray(d)) {
-    const msgs = d
-      .map((it) =>
-        it && typeof it === 'object' && typeof (it as { msg?: unknown }).msg === 'string'
-          ? (it as { msg: string }).msg
-          : null,
-      )
-      .filter((m): m is string => Boolean(m))
-    if (msgs.length > 0) return msgs.join('；')
-  }
-  return fallback
-}
-
-function buildAbsoluteUrl(path: string): string {
-  const origin = globalThis.location?.origin
-  return origin && origin !== 'null' ? `${origin}${path}` : path
-}
-
-async function getJson<T>(path: string, fallback: string, signal?: AbortSignal): Promise<T> {
-  // Always construct a default HTTP GET Request matching openapi-fetch test stubs.
-  const request = new Request(buildAbsoluteUrl(path), { signal })
-  const response = await globalThis.fetch(request)
-  let body: unknown = null
-  try {
-    body = await response.json()
-  } catch {
-    body = null
-  }
-  if (!response.ok) {
-    throw new ApiError(detail(body, `${fallback} (HTTP ${response.status})`))
-  }
-  if (body == null) {
-    throw new ApiError(fallback)
-  }
-  return body as T
-}
-
-export const factorLabQuery = queryOptions({
-  queryKey: ['screens', 'factor-lab'] as const,
-  queryFn: ({ signal }) =>
-    getJson<FactorLabResponse>('/api/screens/factor-lab', '因子实验室数据加载失败', signal),
-  retry: false,
-})
-
-export function factorScreenQuery(params: FactorScreenParams) {
-  const expression = params.expression.trim()
-  const symbols = (params.symbols ?? '').trim()
-  const windowSize = params.window ?? 1500
-  const embargoSessions = params.embargo_sessions ?? 21
-
-  return queryOptions({
-    queryKey: ['math', 'factor-screen', expression, symbols, windowSize, embargoSessions] as const,
-    queryFn: ({ signal }) => {
-      const qs = new URLSearchParams()
-      qs.set('expression', expression)
-      if (symbols.length > 0) qs.set('symbols', symbols)
-      qs.set('window', String(windowSize))
-      qs.set('embargo_sessions', String(embargoSessions))
-      return getJson<MathFactorScreenResponse>(
-        `/api/math/factor-screen?${qs.toString()}`,
-        '因子沙盒筛选失败',
-        signal,
-      )
-    },
-    retry: false,
-    staleTime: 60_000,
-  })
 }
 
 export function fmtFactorNum(
