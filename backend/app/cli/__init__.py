@@ -71,6 +71,9 @@ SNAPSHOTS = {
     "sectors": "标准 11 + 17 个核心赛道（含 9 个自建篮子）+ 风格的 RS、RRG 与资金流",
     "volatility": "CBOE 期权 IV 期限曲线、信用/流动性与核心指数 ETF 盘中大单流向代理",
     "holdings": "公开 ETF 成分权重只读快照导出（不含任何个人持仓权重）",
+    "rotation-pullbacks": (
+        "v3.5 后排复苏 / 持续领涨板块轮动与个股健康小回调扫描（只读、零个人持仓）"
+    ),
 }
 MOMENTUM_SCAN = (
     "v4 中期波段质量动量榜（63/126/252 对数斜率 × R² ÷ √下行波动）+ Stage-2 趋势与回调买点标记"
@@ -243,6 +246,29 @@ def _build_parser(
                     help=(
                         "仅导出指定公开 ETF（支持逗号分隔，如 SPY,XLK）；省略则导出全部已存公开 ETF"
                     ),
+                )
+            elif name == "rotation-pullbacks":
+                sub_snap.add_argument(
+                    "--groups",
+                    default="themes,xl",
+                    help="公开板块分组（仅允许 themes,xl，排除 styles）",
+                )
+                sub_snap.add_argument(
+                    "--limit",
+                    type=int,
+                    default=25,
+                    help="单列表最多返回条数（1–200，默认 25）",
+                )
+                sub_snap.add_argument(
+                    "--as-of",
+                    default=None,
+                    help="可选因果截断日期 YYYY-MM-DD（默认最新交易日）",
+                )
+                sub_snap.add_argument(
+                    "--no-overextended",
+                    action="store_true",
+                    default=False,
+                    help="省略过热分流标的列表（overextended_leaders）",
                 )
             else:
                 pass
@@ -625,6 +651,7 @@ _API_SUPPORTED_COMMANDS: frozenset[str] = frozenset(
         "snapshot volatility",
         "snapshot sectors",
         "snapshot holdings",
+        "snapshot rotation-pullbacks",
         "momentum scan",
         "valuation facts",
         "valuation calc",
@@ -1595,6 +1622,20 @@ def _run(args: argparse.Namespace, runtime: CliRuntime, now: datetime) -> tuple[
                 raise err_mod.validation_error(f"参数无效：{exc}") from exc
             render = snapshots.holdings_markdown
             cmd_name = f"{args.command} {args.kind}"
+        elif args.kind == "rotation-pullbacks":
+            snapshots = _mod("snapshots")
+            try:
+                as_of, data, warnings = snapshots.rotation_pullbacks_api(
+                    runtime,
+                    groups=args.groups,
+                    include_overextended=not bool(args.no_overextended),
+                    limit=args.limit,
+                    as_of=args.as_of,
+                )
+            except ValueError as exc:
+                raise err_mod.validation_error(f"参数无效：{exc}") from exc
+            render = snapshots.rotation_pullbacks_markdown
+            cmd_name = f"{args.command} {args.kind}"
         else:
             snapshots = _mod("snapshots")
             as_of, data, warnings = snapshots.sectors_api(runtime)
@@ -1680,6 +1721,21 @@ def _run(args: argparse.Namespace, runtime: CliRuntime, now: datetime) -> tuple[
                 except ValueError as exc:
                     raise err_mod.validation_error(f"参数无效：{exc}") from exc
                 render = snapshots.holdings_markdown
+                cmd_name = f"{args.command} {args.kind}"
+            elif args.kind == "rotation-pullbacks":
+                snapshots = _mod("snapshots")
+                try:
+                    as_of, data, warnings = snapshots.rotation_pullbacks(
+                        conn,
+                        now,
+                        groups=args.groups,
+                        include_overextended=not bool(args.no_overextended),
+                        limit=args.limit,
+                        as_of=args.as_of,
+                    )
+                except ValueError as exc:
+                    raise err_mod.validation_error(f"参数无效：{exc}") from exc
+                render = snapshots.rotation_pullbacks_markdown
                 cmd_name = f"{args.command} {args.kind}"
             else:
                 snapshots = _mod("snapshots")

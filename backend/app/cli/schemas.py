@@ -5,6 +5,7 @@ from __future__ import annotations
 from typing import Any
 
 from app.cli.contracts import (
+    ALL_ENUM_REGISTRIES,
     COMMAND_LIST,
     COMPATIBILITY_POLICY,
     ENUM_REGISTRIES,
@@ -24,7 +25,7 @@ def _def_name(registry: str) -> str:
     return "".join(part.capitalize() for part in registry.split("_")) + "Enum"
 
 
-_REG_BY_DEF: dict[str, str] = {_def_name(r): r for r in ENUM_REGISTRIES}
+_REG_BY_DEF: dict[str, str] = {_def_name(r): r for r in ALL_ENUM_REGISTRIES}
 
 
 def _coded_label_base() -> dict[str, Any]:
@@ -1445,6 +1446,48 @@ _NODES: dict[str, Any] = {
         "screening_audit_recorded:b? censored_family_screened_count:i?",
         opt="screening_audit_recorded censored_family_screened_count",
     ),
+    "rotation_target_sector": _o(
+        "symbol:s label:s group:s rotation_bucket:=rotation_bucket "
+        "rotation_bucket_enum:@rotation_bucket rotation_subtype:=rotation_subtype "
+        "rotation_subtype_enum:@rotation_subtype leader_streak_weeks:i ratio:n momentum:n "
+        "quadrant:s quadrant_enum:@rrg_quadrant breadth_ema20_pct:n hype_share_1w:n? "
+        "flow_confirmed:b large_net_pct_dv:n? stretch_warning:b flags:[s] as_of_week:s"
+    ),
+    "rotation_excluded_sector": _o(
+        "symbol:s label:s group:s exclude_reason:=rotation_exclude_reason "
+        "exclude_reason_enum:@rotation_exclude_reason quadrant:s? "
+        "quadrant_enum:@rrg_quadrant? leader_streak_weeks:i ratio:n? momentum:n? "
+        "breadth_ema20_pct:n? hype_share_1w:n? bar_coverage_ratio:n? is_local_hype:b?"
+    ),
+    "rotation_candidate": _o(
+        "symbol:s name:s? primary_sector:s matched_sectors:[s] tier:=constituent_tier "
+        "tier_enum:@constituent_tier scale:s? close:n ema20_price:n sma50_price:n "
+        "sma200_price:n? pullback_pct_from_20d_high:n pullback_atr:n dist_ema20_pct:n "
+        "dist_ema20_atr:n dist_sma50_pct:n pullback_anchor:=pullback_anchor? "
+        "pullback_anchor_enum:@pullback_anchor? pullback_rvol:n? "
+        "volume_contraction:=volume_contraction volume_contraction_enum:@volume_contraction "
+        "flow_status:=flow_status flow_status_enum:@flow_status large_net_pct_dv:n? "
+        "stabilization_hint:=stabilization_hint stabilization_hint_enum:@stabilization_hint "
+        "rel_1m:n? rel_vs_sector_1m:n? d_atr:n? rr:n? resilience_status:=resilience_status "
+        "resilience_status_enum:@resilience_status sma200_unavailable:b "
+        "sector_flow_confirmed:b"
+    ),
+    "rotation_excluded_candidate": _o(
+        "symbol:s name:s? primary_sector:s matched_sectors:[s] tier:=constituent_tier "
+        "tier_enum:@constituent_tier exclude_reason:=candidate_exclude_reason "
+        "exclude_reason_enum:@candidate_exclude_reason close:n? "
+        "pullback_pct_from_20d_high:n? pullback_atr:n? dist_ema20_pct:n? large_net_pct_dv:n?"
+    ),
+    "snapshot_rotation_pullbacks": _o(
+        "as_of:s? scanner_version:s groups:[s] "
+        "advisory_only:b contains_personal_positions:b warnings:[s] "
+        "target_sectors:[^rotation_target_sector] "
+        "excluded_sectors:[^rotation_excluded_sector] "
+        "candidates:[^rotation_candidate] "
+        "overextended_leaders:[^rotation_candidate] "
+        "speculative_watchlist:[^rotation_candidate] "
+        "excluded_candidates:[^rotation_excluded_candidate]"
+    ),
 }
 
 _COMMAND_NODE: dict[str, str] = {
@@ -1453,6 +1496,7 @@ _COMMAND_NODE: dict[str, str] = {
     "snapshot volatility": "snapshot_volatility",
     "snapshot sectors": "snapshot_sectors",
     "snapshot holdings": "snapshot_holdings",
+    "snapshot rotation-pullbacks": "snapshot_rotation_pullbacks",
     "valuation facts": "valuation_facts",
     "valuation calc": "valuation_calc",
     "valuation dossier list": "valuation_dossier_list",

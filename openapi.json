@@ -344,6 +344,92 @@
         }
       }
     },
+    "/api/screens/rotation-pullbacks": {
+      "get": {
+        "summary": "Rotation Pullbacks Screen",
+        "operationId": "getRotationPullbacksScreen",
+        "parameters": [
+          {
+            "name": "groups",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "string",
+              "description": "仅允许 themes,xl（排除 styles）",
+              "default": "themes,xl",
+              "title": "Groups"
+            },
+            "description": "仅允许 themes,xl（排除 styles）"
+          },
+          {
+            "name": "include_overextended",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "boolean",
+              "description": "是否返回过热分流标的",
+              "default": true,
+              "title": "Include Overextended"
+            },
+            "description": "是否返回过热分流标的"
+          },
+          {
+            "name": "limit",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "integer",
+              "maximum": 200,
+              "minimum": 1,
+              "description": "单列表最多返回条数",
+              "default": 25,
+              "title": "Limit"
+            },
+            "description": "单列表最多返回条数"
+          },
+          {
+            "name": "as_of",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "description": "可选截断日期 YYYY-MM-DD",
+              "title": "As Of"
+            },
+            "description": "可选截断日期 YYYY-MM-DD"
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/RotationPullbacksScreen"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
     "/api/screens/holdings": {
       "get": {
         "summary": "Get Holdings Screen",
@@ -12788,6 +12874,248 @@
         ],
         "title": "EvidenceItemModel"
       },
+      "ExcludedCandidateModel": {
+        "properties": {
+          "symbol": {
+            "type": "string",
+            "title": "Symbol"
+          },
+          "name": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Name"
+          },
+          "primary_sector": {
+            "type": "string",
+            "title": "Primary Sector"
+          },
+          "matched_sectors": {
+            "items": {
+              "type": "string"
+            },
+            "type": "array",
+            "title": "Matched Sectors"
+          },
+          "tier": {
+            "type": "string",
+            "title": "Tier"
+          },
+          "exclude_reason": {
+            "type": "string",
+            "enum": [
+              "non_us_listed",
+              "insufficient_bars",
+              "stale_bars",
+              "invalid_ohlc_or_atr",
+              "low_liquidity",
+              "tier_unknown",
+              "event_gap",
+              "trend_broken",
+              "deep_breakdown",
+              "heavy_distribution",
+              "pullback_outside_window",
+              "no_anchor_touch"
+            ],
+            "title": "Exclude Reason"
+          },
+          "close": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Close"
+          },
+          "pullback_pct_from_20d_high": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Pullback Pct From 20D High"
+          },
+          "pullback_atr": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Pullback Atr"
+          },
+          "dist_ema20_pct": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Dist Ema20 Pct"
+          },
+          "large_net_pct_dv": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Large Net Pct Dv"
+          }
+        },
+        "type": "object",
+        "required": [
+          "symbol",
+          "primary_sector",
+          "tier",
+          "exclude_reason"
+        ],
+        "title": "ExcludedCandidateModel"
+      },
+      "ExcludedSectorModel": {
+        "properties": {
+          "symbol": {
+            "type": "string",
+            "title": "Symbol"
+          },
+          "label": {
+            "type": "string",
+            "title": "Label"
+          },
+          "group": {
+            "type": "string",
+            "title": "Group"
+          },
+          "exclude_reason": {
+            "type": "string",
+            "enum": [
+              "group_excluded",
+              "coverage_unavailable",
+              "coverage_insufficient",
+              "local_hype",
+              "hype_share_high",
+              "hype_unverified_basket",
+              "rrg_insufficient_history",
+              "not_in_rotation_bucket",
+              "breadth_weak"
+            ],
+            "title": "Exclude Reason"
+          },
+          "quadrant": {
+            "anyOf": [
+              {
+                "type": "string",
+                "enum": [
+                  "领先",
+                  "转弱",
+                  "落后",
+                  "改善"
+                ]
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Quadrant"
+          },
+          "leader_streak_weeks": {
+            "type": "integer",
+            "title": "Leader Streak Weeks",
+            "default": 0
+          },
+          "ratio": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Ratio"
+          },
+          "momentum": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Momentum"
+          },
+          "breadth_ema20_pct": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Breadth Ema20 Pct"
+          },
+          "hype_share_1w": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Hype Share 1W"
+          },
+          "bar_coverage_ratio": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Bar Coverage Ratio"
+          },
+          "is_local_hype": {
+            "anyOf": [
+              {
+                "type": "boolean"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Is Local Hype"
+          }
+        },
+        "type": "object",
+        "required": [
+          "symbol",
+          "label",
+          "group",
+          "exclude_reason"
+        ],
+        "title": "ExcludedSectorModel"
+      },
       "ExecutionSpecInput": {
         "properties": {
           "fill_convention": {
@@ -22920,6 +23248,237 @@
         ],
         "title": "Prior1dCheckModel"
       },
+      "PullbackCandidateModel": {
+        "properties": {
+          "symbol": {
+            "type": "string",
+            "title": "Symbol"
+          },
+          "name": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Name"
+          },
+          "primary_sector": {
+            "type": "string",
+            "title": "Primary Sector"
+          },
+          "matched_sectors": {
+            "items": {
+              "type": "string"
+            },
+            "type": "array",
+            "title": "Matched Sectors"
+          },
+          "tier": {
+            "type": "string",
+            "title": "Tier"
+          },
+          "scale": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Scale"
+          },
+          "close": {
+            "type": "number",
+            "title": "Close"
+          },
+          "ema20_price": {
+            "type": "number",
+            "title": "Ema20 Price"
+          },
+          "sma50_price": {
+            "type": "number",
+            "title": "Sma50 Price"
+          },
+          "sma200_price": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Sma200 Price"
+          },
+          "pullback_pct_from_20d_high": {
+            "type": "number",
+            "title": "Pullback Pct From 20D High"
+          },
+          "pullback_atr": {
+            "type": "number",
+            "title": "Pullback Atr"
+          },
+          "dist_ema20_pct": {
+            "type": "number",
+            "title": "Dist Ema20 Pct"
+          },
+          "dist_ema20_atr": {
+            "type": "number",
+            "title": "Dist Ema20 Atr"
+          },
+          "dist_sma50_pct": {
+            "type": "number",
+            "title": "Dist Sma50 Pct"
+          },
+          "pullback_anchor": {
+            "anyOf": [
+              {
+                "type": "string",
+                "enum": [
+                  "ema20",
+                  "sma50",
+                  "both"
+                ]
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Pullback Anchor"
+          },
+          "pullback_rvol": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Pullback Rvol"
+          },
+          "volume_contraction": {
+            "type": "string",
+            "enum": [
+              "dry_up",
+              "elevated",
+              "unavailable"
+            ],
+            "title": "Volume Contraction"
+          },
+          "flow_status": {
+            "type": "string",
+            "enum": [
+              "inflow",
+              "neutral",
+              "outflow_warning"
+            ],
+            "title": "Flow Status"
+          },
+          "large_net_pct_dv": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Large Net Pct Dv"
+          },
+          "stabilization_hint": {
+            "type": "string",
+            "enum": [
+              "reclaimed_ema20",
+              "inside_day_tight",
+              "higher_low_touch",
+              "still_pulling_back"
+            ],
+            "title": "Stabilization Hint"
+          },
+          "rel_1m": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Rel 1M"
+          },
+          "rel_vs_sector_1m": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Rel Vs Sector 1M"
+          },
+          "d_atr": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "D Atr"
+          },
+          "rr": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Rr"
+          },
+          "resilience_status": {
+            "type": "string",
+            "title": "Resilience Status",
+            "default": "inactive"
+          },
+          "sma200_unavailable": {
+            "type": "boolean",
+            "title": "Sma200 Unavailable",
+            "default": false
+          },
+          "sector_flow_confirmed": {
+            "type": "boolean",
+            "title": "Sector Flow Confirmed",
+            "default": false
+          }
+        },
+        "type": "object",
+        "required": [
+          "symbol",
+          "primary_sector",
+          "tier",
+          "close",
+          "ema20_price",
+          "sma50_price",
+          "pullback_pct_from_20d_high",
+          "pullback_atr",
+          "dist_ema20_pct",
+          "dist_ema20_atr",
+          "dist_sma50_pct",
+          "volume_contraction",
+          "flow_status",
+          "stabilization_hint"
+        ],
+        "title": "PullbackCandidateModel"
+      },
       "PullbackWindowModel": {
         "properties": {
           "version": {
@@ -27172,6 +27731,96 @@
           "tone"
         ],
         "title": "RmpVsQeModel"
+      },
+      "RotationPullbacksScreen": {
+        "properties": {
+          "as_of": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "As Of"
+          },
+          "scanner_version": {
+            "type": "string",
+            "title": "Scanner Version",
+            "default": "rotation-pullbacks-v1"
+          },
+          "groups": {
+            "items": {
+              "type": "string"
+            },
+            "type": "array",
+            "title": "Groups"
+          },
+          "advisory_only": {
+            "type": "boolean",
+            "const": true,
+            "title": "Advisory Only",
+            "default": true
+          },
+          "contains_personal_positions": {
+            "type": "boolean",
+            "const": false,
+            "title": "Contains Personal Positions",
+            "default": false
+          },
+          "warnings": {
+            "items": {
+              "type": "string"
+            },
+            "type": "array",
+            "title": "Warnings"
+          },
+          "target_sectors": {
+            "items": {
+              "$ref": "#/components/schemas/TargetSectorModel"
+            },
+            "type": "array",
+            "title": "Target Sectors"
+          },
+          "excluded_sectors": {
+            "items": {
+              "$ref": "#/components/schemas/ExcludedSectorModel"
+            },
+            "type": "array",
+            "title": "Excluded Sectors"
+          },
+          "candidates": {
+            "items": {
+              "$ref": "#/components/schemas/PullbackCandidateModel"
+            },
+            "type": "array",
+            "title": "Candidates"
+          },
+          "overextended_leaders": {
+            "items": {
+              "$ref": "#/components/schemas/PullbackCandidateModel"
+            },
+            "type": "array",
+            "title": "Overextended Leaders"
+          },
+          "speculative_watchlist": {
+            "items": {
+              "$ref": "#/components/schemas/PullbackCandidateModel"
+            },
+            "type": "array",
+            "title": "Speculative Watchlist"
+          },
+          "excluded_candidates": {
+            "items": {
+              "$ref": "#/components/schemas/ExcludedCandidateModel"
+            },
+            "type": "array",
+            "title": "Excluded Candidates"
+          }
+        },
+        "type": "object",
+        "title": "RotationPullbacksScreen"
       },
       "RunwayCatalystModel": {
         "properties": {
@@ -33076,6 +33725,123 @@
           "promoted_at"
         ],
         "title": "TargetExposureTrialModel"
+      },
+      "TargetSectorModel": {
+        "properties": {
+          "symbol": {
+            "type": "string",
+            "title": "Symbol"
+          },
+          "label": {
+            "type": "string",
+            "title": "Label"
+          },
+          "group": {
+            "type": "string",
+            "title": "Group"
+          },
+          "rotation_bucket": {
+            "type": "string",
+            "enum": [
+              "persistent_leader",
+              "improving_rotation"
+            ],
+            "title": "Rotation Bucket"
+          },
+          "rotation_subtype": {
+            "type": "string",
+            "enum": [
+              "persistent_leader",
+              "lagging_to_improving",
+              "improving_to_leading"
+            ],
+            "title": "Rotation Subtype"
+          },
+          "leader_streak_weeks": {
+            "type": "integer",
+            "title": "Leader Streak Weeks"
+          },
+          "ratio": {
+            "type": "number",
+            "title": "Ratio"
+          },
+          "momentum": {
+            "type": "number",
+            "title": "Momentum"
+          },
+          "quadrant": {
+            "type": "string",
+            "enum": [
+              "领先",
+              "转弱",
+              "落后",
+              "改善"
+            ],
+            "title": "Quadrant"
+          },
+          "breadth_ema20_pct": {
+            "type": "number",
+            "title": "Breadth Ema20 Pct"
+          },
+          "hype_share_1w": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Hype Share 1W"
+          },
+          "flow_confirmed": {
+            "type": "boolean",
+            "title": "Flow Confirmed"
+          },
+          "large_net_pct_dv": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Large Net Pct Dv"
+          },
+          "stretch_warning": {
+            "type": "boolean",
+            "title": "Stretch Warning"
+          },
+          "flags": {
+            "items": {
+              "type": "string"
+            },
+            "type": "array",
+            "title": "Flags"
+          },
+          "as_of_week": {
+            "type": "string",
+            "title": "As Of Week"
+          }
+        },
+        "type": "object",
+        "required": [
+          "symbol",
+          "label",
+          "group",
+          "rotation_bucket",
+          "rotation_subtype",
+          "leader_streak_weeks",
+          "ratio",
+          "momentum",
+          "quadrant",
+          "breadth_ema20_pct",
+          "flow_confirmed",
+          "stretch_warning",
+          "as_of_week"
+        ],
+        "title": "TargetSectorModel"
       },
       "TearsheetBlotterEventModel": {
         "properties": {
