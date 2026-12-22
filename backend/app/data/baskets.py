@@ -12,6 +12,7 @@ from datetime import date
 from typing import Literal
 
 from app.data import store
+from app.data import themes as themes_data
 from app.data.fmp import Holding
 from app.domain import baskets as domain_baskets
 from app.domain import edgar_facts as ef
@@ -19,7 +20,7 @@ from app.domain import market, sectors
 from app.domain import share_basis as sb
 from app.domain.bars import Bar
 from app.domain.market import Series
-from app.universe import BASKET_LABELS, BASKET_MEMBERS, SECTOR_GROUPS
+from app.universe import BASKET_LABELS, BASKET_MEMBERS, SECTOR_GROUPS, ThemeMemberRole
 
 WeightingMode = Literal["capped_cw", "equal_weight_fallback"]
 CoverageStatus = Literal["complete", "partial_mcap_fallback", "data_incomplete"]
@@ -52,9 +53,9 @@ class BuiltBasket:
 
 
 def get_basket_constituents(conn: sqlite3.Connection, basket: str) -> list[sqlite3.Row]:
-    """Read stored constituent weights for a custom basket from `basket_constituents`."""
+    """Read stored constituent weights and roles for a custom basket from `basket_constituents`."""
     return conn.execute(
-        "SELECT asset, name, weight, as_of FROM basket_constituents "
+        "SELECT asset, name, weight, as_of, role FROM basket_constituents "
         "WHERE basket = ? ORDER BY weight DESC, asset ASC",
         (basket,),
     ).fetchall()
@@ -140,14 +141,28 @@ def replace_basket_constituents(
     basket: str,
     holdings: Sequence[Holding],
     fetched_at: str,
+    *,
+    roles: Mapping[str, str] | None = None,
 ) -> None:
-    """Persist custom basket weights in `basket_constituents` and keep `etf_holdings` clean."""
+    """Persist custom basket weights & roles in `basket_constituents` (`etf_holdings` clean)."""
+    role_map = roles if roles is not None else {}
     conn.execute("DELETE FROM basket_constituents WHERE basket = ?", (basket,))
     conn.execute("DELETE FROM etf_holdings WHERE etf = ?", (basket,))
     conn.executemany(
-        "INSERT INTO basket_constituents (basket, asset, name, weight, as_of, fetched_at) "
-        "VALUES (?, ?, ?, ?, ?, ?)",
-        [(basket, h.asset, h.name, h.weight, h.as_of, fetched_at) for h in holdings],
+        "INSERT INTO basket_constituents (basket, asset, name, weight, as_of, fetched_at, role) "
+        "VALUES (?, ?, ?, ?, ?, ?, ?)",
+        [
+            (
+                basket,
+                h.asset,
+                h.name,
+                h.weight,
+                h.as_of,
+                fetched_at,
+                role_map.get(h.asset, "pure_play"),
+            )
+            for h in holdings
+        ],
     )
 
 
@@ -259,25 +274,31 @@ def full_membership_since(
     symbol: str,
     member_bars: Mapping[str, list[Bar]],
     basket_series: list[Bar],
+    *,
+    members: Sequence[str] | None = None,
 ) -> str | None:
-    """Earliest date in `basket_series` on or after every configured member has started trading.
+    """Earliest date in `basket_series` on or after every index member has started trading.
 
     Returns `None` when `symbol` is not a custom basket, `basket_series` is empty, or any
-    configured member in `BASKET_MEMBERS[symbol]` has zero visible bars (preventing partial-
-    membership or future-informed rank histories).
+    configured index member has zero visible bars (preventing partial-membership or
+    future-informed rank histories).
     """
-    members = BASKET_MEMBERS.get(symbol)
-    if members is None or not basket_series:
+    eff_members = members if members is not None else BASKET_MEMBERS.get(symbol)
+    if eff_members is None or not basket_series:
         return None
     else:
         pass
     first_dates: list[date] = []
-    for name in members:
+    for name in eff_members:
         rows = member_bars.get(name) or []
         if not rows:
             return None
         else:
             first_dates.append(min(date.fromisoformat(b.date[:10]) for b in rows))
+    if not first_dates:
+        return None
+    else:
+        pass
     all_started = max(first_dates)
     for bar in basket_series:
         if date.fromisoformat(bar.date[:10]) >= all_started:
@@ -454,13 +475,16 @@ def build_basket(
 ) -> BuiltBasket | None:
     """Compute a single custom basket series (`Capped-CW` or whole-series EW fallback).
 
-    Returns `None` when `symbol` is a real instrument rather than a configured custom basket.
+    Synthesizes bars and computes bar coverage STRICTLY over `index_members`
+    (`pure_play + supply_chain`), never `ecosystem_giant`. Returns `None` when `symbol`
+    is a real instrument rather than a configured custom basket.
     """
-    members = BASKET_MEMBERS.get(symbol)
-    if members is None:
+    role_map = themes_data.get_basket_members_by_role(conn, symbol)
+    if role_map is None:
         return None
     else:
         pass
+    members = themes_data.index_members_from_roles(role_map)
     raw_bars = {name: store.get_bars(conn, name) for name in members}
     facts_map = store.list_financial_facts_for_symbols(
         conn,
@@ -495,12 +519,13 @@ def build_screen_baskets(
     `screen_bars` share the exact same `build_basket_series` path with zero lookahead.
     """
     symbols = list(dict.fromkeys(s for _, _, members in SECTOR_GROUPS for s in members))
-    needed = {name for s in symbols for name in BASKET_MEMBERS.get(s, (s,))}
+    index_map = themes_data.get_basket_index_members_map(conn)
+    needed = {name for s in symbols for name in index_map.get(s, (s,))}
     full_raw = {s: store.get_bars(conn, s) for s in needed}
     truncated_raw = {s: _truncate_bars(bars, as_of) for s, bars in full_raw.items()}
 
     basket_member_syms = sorted(
-        {name for sym in symbols if sym in BASKET_MEMBERS for name in BASKET_MEMBERS[sym]}
+        {name for sym in symbols if sym in index_map for name in index_map[sym]}
     )
     if not basket_member_syms:
         facts_map: dict[str, list[ef.FinancialFact]] = {}
@@ -533,7 +558,7 @@ def build_screen_baskets(
     out: dict[str, list[Bar]] = {}
     built_map: dict[str, BuiltBasket] = {}
     for symbol in symbols:
-        members = BASKET_MEMBERS.get(symbol)
+        members = index_map.get(symbol)
         if members is None:
             out[symbol] = truncated_raw[symbol]
             continue
@@ -559,8 +584,27 @@ def _desired_holdings(
     symbol: str,
     built: BuiltBasket,
     as_of: str,
-) -> list[Holding]:
-    members = BASKET_MEMBERS[symbol]
+    *,
+    role_map: Mapping[ThemeMemberRole, tuple[str, ...]] | None = None,
+) -> tuple[list[Holding], dict[str, ThemeMemberRole]]:
+    eff_roles: dict[ThemeMemberRole, tuple[str, ...]]
+    if role_map is not None:
+        eff_roles = dict(role_map)
+    else:
+        loaded = themes_data.get_basket_members_by_role(conn, symbol)
+        eff_roles = (
+            loaded
+            if loaded is not None
+            else {
+                "pure_play": BASKET_MEMBERS[symbol],
+                "supply_chain": (),
+                "ecosystem_giant": (),
+            }
+        )
+    members = themes_data.index_members_from_roles(eff_roles)
+    giants = eff_roles.get("ecosystem_giant", ())
+    role_lookup = themes_data.role_lookup_from_roles(eff_roles)
+
     if built.weighting_mode == "capped_cw":
         rows = [
             (
@@ -575,10 +619,10 @@ def _desired_holdings(
             for idx, name in enumerate(members)
         ]
         rows.sort(key=lambda item: (-item[1].weight, item[0]))
-        return [holding for _, holding in rows]
+        out_holdings = [holding for _, holding in rows]
     else:
-        eq_weight = round(100.0 / len(members), 4)
-        return [
+        eq_weight = round(100.0 / len(members), 4) if members else 0.0
+        out_holdings = [
             Holding(
                 asset=name,
                 name=store.instrument_name(conn, name),
@@ -587,13 +631,25 @@ def _desired_holdings(
             )
             for name in members
         ]
+    for g_sym in giants:
+        out_holdings.append(
+            Holding(
+                asset=g_sym,
+                name=store.instrument_name(conn, g_sym),
+                weight=0.0,
+                as_of=as_of,
+            )
+        )
+    return out_holdings, role_lookup
 
 
 def materialize_baskets(conn: sqlite3.Connection, fetched_at: str) -> int:
-    """Persist custom basket bars (`kind='basket'`) and weights in `basket_constituents`."""
+    """Persist custom basket bars (`kind='basket'`) and 3-role weights in `basket_constituents`."""
+    all_roles = themes_data.get_all_basket_members_by_role(conn)
+    labels_map = themes_data.get_basket_labels_map(conn)
     _, _, built_map = build_screen_baskets(conn)
     updated = 0
-    for symbol in BASKET_MEMBERS:
+    for symbol, role_map in all_roles.items():
         built = built_map.get(symbol)
         if built is None or len(built.bars) < 2:
             continue
@@ -602,7 +658,7 @@ def materialize_baskets(conn: sqlite3.Connection, fetched_at: str) -> int:
         series = built.bars
         source = BASKET_V2_SOURCE if built.weighting_mode == "capped_cw" else BASKET_EW_SOURCE
         as_of = series[-1].date
-        desired = _desired_holdings(conn, symbol, built, as_of)
+        desired, desired_roles = _desired_holdings(conn, symbol, built, as_of, role_map=role_map)
 
         stored_bars = store.get_bars(conn, symbol)
         source_row = conn.execute(
@@ -627,10 +683,12 @@ def materialize_baskets(conn: sqlite3.Connection, fetched_at: str) -> int:
 
         stored_constituents = get_basket_constituents(conn, symbol)
         stored_weights = {str(h["asset"]): float(h["weight"]) for h in stored_constituents}
+        stored_roles = {str(h["asset"]): str(h["role"]) for h in stored_constituents}
         desired_weights = {d.asset: d.weight for d in desired}
         holdings_match = (
             stray_etf_rows is None
             and set(stored_weights) == set(desired_weights)
+            and stored_roles == desired_roles
             and all(abs(stored_weights[k] - desired_weights[k]) < 1e-4 for k in desired_weights)
         )
 
@@ -648,9 +706,11 @@ def materialize_baskets(conn: sqlite3.Connection, fetched_at: str) -> int:
             continue
         else:
             pass
-        store.upsert_instrument(conn, symbol, "basket", BASKET_LABELS[symbol])
+        store.upsert_instrument(
+            conn, symbol, "basket", labels_map.get(symbol, BASKET_LABELS.get(symbol, symbol))
+        )
         store.replace_bars(conn, symbol, series, source, fetched_at)
-        replace_basket_constituents(conn, symbol, desired, fetched_at)
+        replace_basket_constituents(conn, symbol, desired, fetched_at, roles=desired_roles)
         set_basket_mcap_fallback_members(conn, symbol, desired_fallback)
         updated += 1
     if updated > 0:

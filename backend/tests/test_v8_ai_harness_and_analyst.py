@@ -891,14 +891,15 @@ def test_harness_ring0_dual_stage_ring1_confirm_note_sanitization_and_csrf(
 
 def test_v9_tool_counts_and_ring0_superpowers():
     assert len(tool_harness.RING0_TOOL_NAMES) == 13
-    assert len(tool_harness.RING1_TOOL_NAMES) == 7
-    assert len(tool_harness.OPENAI_TOOLS) == 20
+    assert len(tool_harness.RING1_TOOL_NAMES) == 8
+    assert len(tool_harness.OPENAI_TOOLS) == 21
     assert {
         "tb_run_math",
         "tb_get_research_inbox",
         "tb_explain_screen_or_symbol",
     } <= tool_harness.RING0_TOOL_NAMES
     assert "propose_decide_pending_dossier" in tool_harness.RING1_TOOL_NAMES
+    assert "propose_theme_members_update" in tool_harness.RING1_TOOL_NAMES
     assert "propose_run_equity_or_sector_research" not in tool_harness.RING1_TOOL_NAMES
     assert "propose_send_digest_email" not in tool_harness.RING1_TOOL_NAMES
     assert "tb_run_math" in context_pack.HARNESS_SYSTEM_PROMPT

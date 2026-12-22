@@ -1479,6 +1479,46 @@ export interface paths {
         patch: operations["updateWatchlist"];
         trace?: never;
     };
+    "/api/themes": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * List Themes
+         * @description Return all active themes (`etf` and `basket`) with cluster, purity_note, and role members.
+         */
+        get: operations["listThemes"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/themes/{symbol}/members": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        /**
+         * Update Theme Members
+         * @description Atomically replace a custom basket's 3-role members with global pure_play uniqueness.
+         */
+        put: operations["updateThemeMembers"];
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/data/refresh/symbols": {
         parameters: {
             query?: never;
@@ -4237,6 +4277,8 @@ export interface components {
             name: string | null;
             /** Weight */
             weight: number;
+            /** Role */
+            role?: ("pure_play" | "supply_chain" | "ecosystem_giant") | null;
             /** Us Listed */
             us_listed: boolean;
             /** Rel 1M */
@@ -9842,6 +9884,69 @@ export interface components {
             /** Obs Count */
             obs_count: number;
         };
+        /** ThemeDefinitionItem */
+        ThemeDefinitionItem: {
+            /** Symbol */
+            symbol: string;
+            /** Label */
+            label: string;
+            /**
+             * Asset Class
+             * @enum {string}
+             */
+            asset_class: "etf" | "basket";
+            /** Cluster */
+            cluster: string;
+            /** Description */
+            description?: string | null;
+            /** Purity Note */
+            purity_note?: string | null;
+            /**
+             * Active
+             * @default true
+             */
+            active: boolean;
+            /**
+             * Sort Order
+             * @default 0
+             */
+            sort_order: number;
+            /** Updated At */
+            updated_at?: string | null;
+            /** Members */
+            members?: components["schemas"]["ThemeMemberItem"][];
+        };
+        /** ThemeMemberInput */
+        ThemeMemberInput: {
+            /** Symbol */
+            symbol: string;
+            /**
+             * Role
+             * @enum {string}
+             */
+            role: "pure_play" | "supply_chain" | "ecosystem_giant";
+            /** Note */
+            note?: string | null;
+        };
+        /** ThemeMemberItem */
+        ThemeMemberItem: {
+            /** Symbol */
+            symbol: string;
+            /**
+             * Role
+             * @enum {string}
+             */
+            role: "pure_play" | "supply_chain" | "ecosystem_giant";
+            /** Note */
+            note?: string | null;
+            /** Added At */
+            added_at?: string | null;
+        };
+        /** ThemesListResponse */
+        ThemesListResponse: {
+            /** Themes */
+            themes: components["schemas"]["ThemeDefinitionItem"][];
+        };
         /** ThesisPillarModel */
         ThesisPillarModel: {
             /** Id */
@@ -9930,6 +10035,26 @@ export interface components {
             holding?: boolean | null;
             /** Starred */
             starred?: boolean | null;
+        };
+        /** UpdateThemeMembersRequest */
+        UpdateThemeMembersRequest: {
+            /** Members */
+            members: components["schemas"]["ThemeMemberInput"][];
+            /** Purity Note */
+            purity_note?: string | null;
+        };
+        /** UpdateThemeMembersResponse */
+        UpdateThemeMembersResponse: {
+            /** Symbol */
+            symbol: string;
+            /** Members */
+            members: components["schemas"]["ThemeMemberItem"][];
+            /** Added Symbols */
+            added_symbols: string[];
+            /** Removed Symbols */
+            removed_symbols: string[];
+            /** Generation */
+            generation: number;
         };
         /**
          * UpdateTriggerRequest
@@ -13646,6 +13771,61 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content?: never;
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    listThemes: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ThemesListResponse"];
+                };
+            };
+        };
+    };
+    updateThemeMembers: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                symbol: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["UpdateThemeMembersRequest"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["UpdateThemeMembersResponse"];
+                };
             };
             /** @description Validation Error */
             422: {

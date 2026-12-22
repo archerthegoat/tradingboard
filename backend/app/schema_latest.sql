@@ -1,6 +1,6 @@
--- Canonical squashed TradingBoard SQLite schema at user_version = 29.
+-- Canonical squashed TradingBoard SQLite schema at user_version = 30.
 -- Used exclusively for fresh/empty DB initialization (zero migration replay).
--- Existing v0..v28 databases continue to upgrade step-by-step via db.MIGRATIONS.
+-- Existing v0..v29 databases continue to upgrade step-by-step via db.MIGRATIONS.
 
 BEGIN;
 
@@ -59,7 +59,7 @@ CREATE TABLE basket_constituents (
         name TEXT,
         weight REAL NOT NULL,
         as_of TEXT NOT NULL,
-        fetched_at TEXT NOT NULL,
+        fetched_at TEXT NOT NULL, role TEXT NOT NULL DEFAULT 'pure_play',
         PRIMARY KEY (basket, asset)
     );
 
@@ -763,6 +763,27 @@ CREATE TABLE news_briefs (
         expires_at TEXT NOT NULL
     );
 
+CREATE TABLE theme_definitions (
+        symbol TEXT PRIMARY KEY,
+        label TEXT NOT NULL,
+        asset_class TEXT NOT NULL CHECK (asset_class IN ('etf', 'basket')),
+        cluster TEXT NOT NULL,
+        description TEXT,
+        purity_note TEXT,
+        active INTEGER NOT NULL DEFAULT 1,
+        sort_order INTEGER NOT NULL DEFAULT 0,
+        updated_at TEXT NOT NULL
+    );
+
+CREATE TABLE theme_members (
+        theme_symbol TEXT NOT NULL REFERENCES theme_definitions(symbol) ON DELETE CASCADE,
+        member_symbol TEXT NOT NULL,
+        role TEXT NOT NULL CHECK (role IN ('pure_play', 'supply_chain', 'ecosystem_giant')),
+        note TEXT,
+        added_at TEXT NOT NULL,
+        PRIMARY KEY (theme_symbol, member_symbol)
+    );
+
 CREATE INDEX idx_valuation_dossiers_symbol_status
         ON valuation_dossiers (symbol, status);
 
@@ -1065,5 +1086,5 @@ CREATE TRIGGER trg_series_points_news_no_delete
 
 INSERT OR IGNORE INTO meta (key, value) VALUES ('generation', '1');
 
-PRAGMA user_version = 29;
+PRAGMA user_version = 30;
 COMMIT;

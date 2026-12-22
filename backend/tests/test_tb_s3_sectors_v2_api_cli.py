@@ -282,12 +282,12 @@ def test_sectors_screen_v31_additive_fields_hype_diagnostics_and_flow_gate(env, 
     monkeypatch.setattr(sectors_screen_mod, "_spx_members", lambda: spx_syms)
     monkeypatch.setattr(sectors_screen_mod, "_spx_sectors", lambda: {s: "XLK" for s in spx_syms})
 
-    # Seed QUANTUM (5 members): 4 mega-cap profitable leaders staying flat in last 1W,
+    # Seed QUANTUM (7 index members): 6 mega-cap profitable leaders staying flat in last 1W,
     # 1 unprofitable ultra-volatile speculative member surging +60% in last 5 sessions!
     q_members = BASKET_MEMBERS["QUANTUM"]
-    assert len(q_members) == 5
+    assert len(q_members) == 7
     for idx, sym in enumerate(q_members):
-        if idx < 4:
+        if idx < 6:
             # Stable profitable leaders: MCap ~$250B, low vol, flat last week.
             closes = [100.0 + 0.04 * i + 0.15 * math.sin(i + idx) for i in range(len(days))]
             _seed_bars(conn, sym, _bars_from_closes(days, closes, volume=10_000_000.0))
@@ -325,11 +325,11 @@ def test_sectors_screen_v31_additive_fields_hype_diagnostics_and_flow_gate(env, 
             )
 
     # Flow coverage test:
-    # 1) QUANTUM: 4/5 = 80% >= 70% -> large_net sums the 4 members, flow_coverage == "4/5".
-    for sym in q_members[:4]:
+    # 1) QUANTUM: 5/7 = 71.4% >= 70% -> large_net sums the 5 members, flow_coverage == "5/7".
+    for sym in q_members[:5]:
         for d in days[-5:]:
             store.upsert_flow(conn, sym, longbridge.Flow(d, 500.0, 200.0, 0, 0, 0, 0), "t")
-    # 2) MEM (5 members): 3/5 = 60% < 70% -> large_net & large_net_5d gated to None, coverage "3/5".
+    # 2) MEM (8 index members): 3/8 = 37.5% < 70% -> large_net gated None, coverage "3/8".
     for sym in BASKET_MEMBERS["MEM"]:
         _seed_bars(conn, sym, _bars_from_closes(days, [50.0 + 0.01 * i for i in range(len(days))]))
     for sym in BASKET_MEMBERS["MEM"][:3]:
@@ -363,7 +363,7 @@ def test_sectors_screen_v31_additive_fields_hype_diagnostics_and_flow_gate(env, 
     theme_rows = {r["symbol"]: r for r in groups["themes"]["rows"]}
     q_row = theme_rows["QUANTUM"]
     assert q_row["weighting_mode"] == "capped_cw"
-    assert q_row["leader_count"] == 4
+    assert q_row["leader_count"] == 6
     assert q_row["spec_count"] == 1
     assert q_row["hype_share_1w"] is not None and q_row["hype_share_1w"] > 0.50
     assert q_row["is_local_hype"] is True
@@ -372,14 +372,14 @@ def test_sectors_screen_v31_additive_fields_hype_diagnostics_and_flow_gate(env, 
     assert q_row["median_1w"] is not None and abs(q_row["median_1w"]) < 2.0
     assert q_row["breadth_ema20_pct"] is not None
     assert q_row["breadth_sma50_pct"] is not None
-    assert q_row["flow_coverage"] == "4/5"
-    assert q_row["large_net"] == pytest.approx(4 * 300.0)
-    assert q_row["large_net_5d"] == pytest.approx(4 * 5 * 300.0)
+    assert q_row["flow_coverage"] == "5/7"
+    assert q_row["large_net"] == pytest.approx(5 * 300.0)
+    assert q_row["large_net_5d"] == pytest.approx(5 * 5 * 300.0)
 
-    # MEM has no SEC facts -> whole-series EW fallback; 3/5 flows -> gated None + honest "3/5".
+    # MEM has no SEC facts -> whole-series EW fallback; 3/8 flows -> gated None + honest "3/8".
     mem_row = theme_rows["MEM"]
     assert mem_row["weighting_mode"] == "equal_weight_fallback"
-    assert mem_row["flow_coverage"] == "3/5"
+    assert mem_row["flow_coverage"] == "3/8"
     assert mem_row["large_net"] is None
     assert mem_row["large_net_5d"] is None
 
@@ -412,7 +412,7 @@ def test_sectors_screen_v31_additive_fields_hype_diagnostics_and_flow_gate(env, 
     )
     assert "大盘回调窗口（SPX）" in md
     assert "大单覆盖" in md
-    assert "4/5" in md
+    assert "5/7" in md
 
 
 def test_sector_detail_pullback_resilience_proxy_mode_and_large_net_pct_dv(env, monkeypatch):
@@ -445,11 +445,11 @@ def test_sector_detail_pullback_resilience_proxy_mode_and_large_net_pct_dv(env, 
     spx_syms = _seed_synthetic_spx_universe(conn, days, count=20)
     monkeypatch.setattr(sectors_screen_mod, "_spx_members", lambda: spx_syms)
 
-    # Seed RETAIL custom basket (8 members): test purity_note, held_plus, normal high-alpha RR,
-    # event_gap via earnings_calendar, and large_net_pct_dv edge cases.
-    retail_members = BASKET_MEMBERS["RETAIL"]
+    # Seed FINTECH custom basket (12 index members): test purity_note, held_plus, normal high-alpha
+    # RR, event_gap via earnings_calendar, and large_net_pct_dv edge cases.
+    fintech_members = BASKET_MEMBERS["FINTECH"]
     t_mid_day = days[n - 12]
-    for idx, sym in enumerate(retail_members):
+    for idx, sym in enumerate(fintech_members):
         if idx == 0:
             # Held+ stock: keeps rising through the SPX drawdown!
             closes = [100.0 + 0.25 * i for i in range(n)]
@@ -490,20 +490,20 @@ def test_sector_detail_pullback_resilience_proxy_mode_and_large_net_pct_dv(env, 
         )
 
     # Seed earnings inside [T_H, as_of] for member 1 -> triggers event_gap_flag & "event_gap" flag.
-    store.replace_earnings(conn, [(retail_members[1], t_mid_day)], "2026-11-06T00:00:00+00:00")
+    store.replace_earnings(conn, [(fintech_members[1], t_mid_day)], "2026-11-06T00:00:00+00:00")
     # Seed flows for members 0, 1, 2 (aligned) and stale flow for member 3.
     store.upsert_flow(
-        conn, retail_members[0], longbridge.Flow(as_of, 15_000_000.0, 5_000_000.0, 0, 0, 0, 0), "t"
+        conn, fintech_members[0], longbridge.Flow(as_of, 15_000_000.0, 5_000_000.0, 0, 0, 0, 0), "t"
     )
     store.upsert_flow(
-        conn, retail_members[1], longbridge.Flow(as_of, 8_000_000.0, 4_000_000.0, 0, 0, 0, 0), "t"
+        conn, fintech_members[1], longbridge.Flow(as_of, 8_000_000.0, 4_000_000.0, 0, 0, 0, 0), "t"
     )
     store.upsert_flow(
-        conn, retail_members[2], longbridge.Flow(as_of, 5_000_000.0, 1_000_000.0, 0, 0, 0, 0), "t"
+        conn, fintech_members[2], longbridge.Flow(as_of, 5_000_000.0, 1_000_000.0, 0, 0, 0, 0), "t"
     )
     store.upsert_flow(
         conn,
-        retail_members[3],
+        fintech_members[3],
         longbridge.Flow(days[-2], 5_000_000.0, 1_000_000.0, 0, 0, 0, 0),
         "t",
     )
@@ -515,15 +515,15 @@ def test_sector_detail_pullback_resilience_proxy_mode_and_large_net_pct_dv(env, 
     conn.commit()
     conn.close()
 
-    # 1) RETAIL custom basket drawer
-    resp = client.get("/api/screens/sector", params={"symbol": "RETAIL"})
+    # 1) FINTECH custom basket drawer
+    resp = client.get("/api/screens/sector", params={"symbol": "FINTECH"})
     assert resp.status_code == 200
     detail = resp.json()
     assert detail["holdings_mode"] == "custom_basket"
-    assert detail["purity_note"] == BASKET_PURITY_NOTES["RETAIL"]
-    assert detail["holdings_note"] == BASKET_PURITY_NOTES["RETAIL"]
+    assert detail["purity_note"] == BASKET_PURITY_NOTES["FINTECH"]
+    assert detail["holdings_note"] == BASKET_PURITY_NOTES["FINTECH"]
     assert detail["weighting_mode"] == "capped_cw"
-    assert detail["flow_coverage"] == "3/8"
+    assert detail["flow_coverage"] == f"3/{len(fintech_members)}"
     assert detail["tier_benchmark_status"] == "ok"
     assert detail["pullback_window"]["active"] is True
     assert detail["pullback_window"]["phase"] == "rebound"
@@ -531,7 +531,7 @@ def test_sector_detail_pullback_resilience_proxy_mode_and_large_net_pct_dv(env, 
     assert detail["pullback_window"]["spx_rebound_pct"] > 3.0
 
     by_sym = {h["symbol"]: h for h in detail["holdings"]}
-    h0 = by_sym[retail_members[0]]
+    h0 = by_sym[fintech_members[0]]
     assert h0["resilience_status"] == "held_plus"
     assert h0["rr"] is None
     assert h0["d_atr"] is not None and h0["d_atr"] >= 0.0
@@ -544,19 +544,19 @@ def test_sector_detail_pullback_resilience_proxy_mode_and_large_net_pct_dv(env, 
     expected_pct_dv_0 = round((10_000_000.0 / (expected_close_0 * 2_000_000.0)) * 100.0, 4)
     assert h0["large_net_pct_dv"] == pytest.approx(expected_pct_dv_0)
 
-    h1 = by_sym[retail_members[1]]
+    h1 = by_sym[fintech_members[1]]
     assert h1["resilience_status"] == "normal"
     assert h1["rr"] is not None and h1["rr"] > 1.5
     assert h1["event_gap_flag"] is True
     assert "event_gap" in h1["flags"]
 
     # Zero-volume stock MUST have large_net_pct_dv == None (honest fail-closed).
-    h2 = by_sym[retail_members[2]]
+    h2 = by_sym[fintech_members[2]]
     assert h2["large_net"] == pytest.approx(4_000_000.0)
     assert h2["large_net_pct_dv"] is None
 
     # Stale-flow stock MUST have large_net == None and large_net_pct_dv == None.
-    h3 = by_sym[retail_members[3]]
+    h3 = by_sym[fintech_members[3]]
     assert h3["large_net"] is None
     assert h3["large_net_pct_dv"] is None
 

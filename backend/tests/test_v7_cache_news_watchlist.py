@@ -102,9 +102,9 @@ def test_migration_27_exact_parity_upgrade_preservation_and_pit_triggers():
             c_mig.execute(f"PRAGMA user_version = {i}")
         c_snap.executescript(db.SCHEMA_LATEST.read_text(encoding="utf-8"))
 
-        assert c_mig.execute("PRAGMA user_version").fetchone()[0] == 29
-        assert c_snap.execute("PRAGMA user_version").fetchone()[0] == 29
-        assert len(db.MIGRATIONS) == 29
+        assert c_mig.execute("PRAGMA user_version").fetchone()[0] == 30
+        assert c_snap.execute("PRAGMA user_version").fetchone()[0] == 30
+        assert len(db.MIGRATIONS) == 30
 
         q = (
             "SELECT type, name, tbl_name, sql FROM sqlite_master "
@@ -144,7 +144,7 @@ def test_migration_27_exact_parity_upgrade_preservation_and_pit_triggers():
 
         db._ensure_schema(c_up, memory=True)
         db._ensure_schema(c_up, memory=True)
-        assert c_up.execute("PRAGMA user_version").fetchone()[0] == 29
+        assert c_up.execute("PRAGMA user_version").fetchone()[0] == 30
         assert c_up.execute("PRAGMA foreign_key_check").fetchall() == []
 
         wl_rows = [
@@ -1015,7 +1015,7 @@ def test_daily_flow_plan_promotes_all_us_custom_basket_members_into_core(isolate
         us_basket_members = {
             m for members in BASKET_MEMBERS.values() for m in members if m != "SKHY"
         }
-        assert len(us_basket_members) == 64
+        assert len(us_basket_members) == 83
         # Every US custom sector basket member MUST be in Core (never in tail, never dropped!).
         assert us_basket_members <= ordered_set
         assert (us_basket_members & tail) == set()

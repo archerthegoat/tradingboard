@@ -17,6 +17,7 @@ from fastapi import APIRouter, HTTPException, Request, Response
 from pydantic import BaseModel, Field
 
 from app.data import baskets, holdings_free, longbridge, store
+from app.data import themes as themes_data
 from app.data.baskets import BuiltBasket, materialize_baskets
 from app.deps import Now, ReadConn
 from app.domain import baskets as domain_baskets
@@ -37,7 +38,6 @@ from app.screens import memo
 from app.universe import (
     BASKET_LABELS,
     BASKET_MEMBERS,
-    BASKET_PURITY_NOTES,
     DEFENSE,
     INDUSTRY_PROXY_MEMBERS,
     OFFENSE,
@@ -46,6 +46,7 @@ from app.universe import (
     TRACKED,
     XL,
     SectorAssetClass,
+    ThemeMemberRole,
     sector_asset_class,
 )
 
@@ -98,7 +99,7 @@ _SECTORS_CACHE_TAG = (
     f"{sectors.STRETCH_VERSION}:"
     f"{constituent_tier.TIER_VERSION}:"
     f"{domain_baskets.BASKET_VERSION}:"
-    f"{resilience.RESILIENCE_VERSION}:v11"
+    f"{resilience.RESILIENCE_VERSION}:v13"
 )
 
 
@@ -1603,9 +1604,12 @@ def _batch_get_bars(conn: sqlite3.Connection, symbols: Sequence[str]) -> dict[st
 def _batch_stored_etf_holdings(
     conn: sqlite3.Connection,
     etfs: Sequence[str],
+    *,
+    basket_symbols: Mapping[str, Sequence[str]] | None = None,
 ) -> dict[str, list[sqlite3.Row]]:
     """Load full stored `etf_holdings` rows for many ETFs in one SQL query (zero top-15 cap)."""
-    unique = [s for s in dict.fromkeys(etfs) if s not in BASKET_MEMBERS]
+    b_map = basket_symbols if basket_symbols is not None else BASKET_MEMBERS
+    unique = [s for s in dict.fromkeys(etfs) if s not in b_map]
     out: dict[str, list[sqlite3.Row]] = {sym: [] for sym in unique}
     if not unique:
         return out
@@ -1647,16 +1651,19 @@ def _resolve_diagnostic_members(
     symbol: str,
     stored_holdings_map: Mapping[str, Sequence[sqlite3.Row]],
     xl_members_map: Mapping[str, tuple[str, ...]],
+    *,
+    basket_index_map: Mapping[str, Sequence[str]] | None = None,
 ) -> list[str]:
     """Canonical constituent set shared by BOTH ranking table and detail drawer.
 
     Precedence:
-    1. Custom baskets -> configured `BASKET_MEMBERS[symbol]`.
+    1. Custom baskets -> `index_members` (`pure_play + supply_chain`, NEVER `ecosystem_giant`).
     2. Official ETFs with US-listed stored `etf_holdings` -> full US holdings (no `[:15]` cap).
     3. Proxy fallback when stored `etf_holdings` yields no US symbols -> proxy or SPX XL members.
     """
-    if symbol in BASKET_MEMBERS:
-        return list(BASKET_MEMBERS[symbol])
+    b_map = basket_index_map if basket_index_map is not None else BASKET_MEMBERS
+    if symbol in b_map:
+        return list(b_map[symbol])
     else:
         pass
     stored = stored_holdings_map.get(symbol)
@@ -1682,11 +1689,14 @@ def _load_single_basket_live(
     bar_limit: int,
 ) -> BuiltBasket | None:
     """Fast O(1) live loader for a single materialized custom basket, with build fallback."""
-    members = BASKET_MEMBERS.get(symbol)
-    if members is None:
+    role_map = themes_data.get_basket_members_by_role(conn, symbol)
+    if role_map is None:
         return None
     else:
         pass
+    members = themes_data.index_members_from_roles(role_map)
+    expected_roles = themes_data.role_lookup_from_roles(role_map)
+    index_member_set = set(members)
     stored = store.recent_bars(conn, [symbol], limit=bar_limit).get(symbol, [])
     meta_row = conn.execute(
         "SELECT source, fetched_at FROM daily_bars WHERE symbol = ? ORDER BY date DESC LIMIT 1",
@@ -1723,7 +1733,13 @@ def _load_single_basket_live(
         pass
 
     if _is_materialized_basket_fresh(
-        symbol, stored, stored_meta, member_stats, facts_synced, frozenset(symbols_with_facts)
+        symbol,
+        stored,
+        stored_meta,
+        member_stats,
+        facts_synced,
+        frozenset(symbols_with_facts),
+        members=members,
     ):
         assert stored_meta is not None
         w_mode: RowWeightingMode = (
@@ -1731,12 +1747,22 @@ def _load_single_basket_live(
         )
         constituents = baskets.get_basket_constituents(conn, symbol)
         latest_day = stored[-1].date[:10]
+        # STRICTLY index_members (`pure_play + supply_chain`), NEVER `ecosystem_giant`!
         active_members = [
             m for m in members if m in member_stats and member_stats[m][1][:10] >= latest_day
         ]
-        if constituents and str(constituents[0]["as_of"])[:10] == latest_day:
-            weights_map = {str(r["asset"]): float(r["weight"]) / 100.0 for r in constituents}
-            # If any active member still carries legacy 0.0% weight, rebuild with v11 blend!
+        stored_roles = {str(r["asset"]): str(r["role"]) for r in constituents}
+        if (
+            constituents
+            and str(constituents[0]["as_of"])[:10] == latest_day
+            and stored_roles == expected_roles
+        ):
+            weights_map = {
+                str(r["asset"]): float(r["weight"]) / 100.0
+                for r in constituents
+                if str(r["asset"]) in index_member_set
+            }
+            # Check zero weight STRICTLY over active index_members (never ecosystem_giant 0.0%).
             has_zero_active = w_mode == "capped_cw" and any(
                 weights_map.get(m, 0.0) <= 0.0 for m in active_members
             )
@@ -1787,23 +1813,29 @@ def _full_membership_since_fast(
     member_bars: Mapping[str, list[Bar]],
     basket_series: list[Bar],
     member_first_dates: Mapping[str, str] | None = None,
+    *,
+    members: Sequence[str] | None = None,
 ) -> str | None:
     if member_first_dates is None:
-        return baskets.full_membership_since(symbol, member_bars, basket_series)
+        return baskets.full_membership_since(symbol, member_bars, basket_series, members=members)
     else:
         pass
-    members = BASKET_MEMBERS.get(symbol)
-    if members is None or not basket_series:
+    eff_members = members if members is not None else BASKET_MEMBERS.get(symbol)
+    if eff_members is None or not basket_series:
         return None
     else:
         pass
     first_dates: list[date] = []
-    for name in members:
+    for name in eff_members:
         first_iso = member_first_dates.get(name)
         if not first_iso:
             return None
         else:
             first_dates.append(date.fromisoformat(first_iso[:10]))
+    if not first_dates:
+        return None
+    else:
+        pass
     all_started = max(first_dates)
     for bar in basket_series:
         if date.fromisoformat(bar.date[:10]) >= all_started:
@@ -2073,7 +2105,12 @@ def _row(
     as_of: str | None = None,
     symbol_flows: Mapping[str, list[tuple[str, float]]] | None = None,
     member_first_dates: Mapping[str, str] | None = None,
+    basket_index_map: Mapping[str, Sequence[str]] | None = None,
+    theme_clusters_map: Mapping[str, str] | None = None,
+    basket_labels_map: Mapping[str, str] | None = None,
 ) -> SectorRow:
+    b_map = basket_index_map if basket_index_map is not None else BASKET_MEMBERS
+    clusters_map = theme_clusters_map if theme_clusters_map is not None else THEME_CLUSTERS
     closes = _closes(bars)
     t = market.trend(closes)
     volumes = [b.volume for b in bars]
@@ -2088,7 +2125,7 @@ def _row(
         prev_1w_rel_1m = None
         prev_1w_rel_3m = None
 
-    is_custom_basket = symbol in BASKET_MEMBERS
+    is_custom_basket = symbol in b_map
     flow_coverage: str | None = None
     flow_coverage_pct: float | None = None
     large_net_5d_days: int | None = None
@@ -2097,10 +2134,10 @@ def _row(
     data_incomplete = False
     bar_coverage_pct: float | None = None
     if is_custom_basket:
-        b_members = BASKET_MEMBERS[symbol]
+        b_members = b_map[symbol]
         parts = [member_bars[name] for name in b_members if member_bars.get(name)]
         rvol_1d, rvol_5d = _rvol_from_parts(parts)
-        books = [member_flows[name] for name in b_members]
+        books = [member_flows.get(name, {}) for name in b_members]
         large_net, large_net_5d, large_net_5d_days, flow_coverage, flow_date = (
             _large_net_from_books(books, sessions, allow_fallback=(as_of is None))
         )
@@ -2109,7 +2146,7 @@ def _row(
             large_net, b_members, member_flows, member_bars, flow_date
         )
         full_since = _full_membership_since_fast(
-            symbol, member_bars, bars, member_first_dates=member_first_dates
+            symbol, member_bars, bars, member_first_dates=member_first_dates, members=b_members
         )
         built = built_baskets.get(symbol)
         weighting_mode: RowWeightingMode = (
@@ -2156,11 +2193,16 @@ def _row(
         full_membership_since=full_since,
     )
     diag = diagnostics_by_symbol.get(symbol, _RowDiagnostics())
-    cluster_raw = THEME_CLUSTERS.get(symbol) if group_key == "themes" else None
+    cluster_raw = clusters_map.get(symbol) if group_key == "themes" else None
     cluster: ThemeCluster | None = cluster_raw  # type: ignore[assignment]
+    row_label = (
+        basket_labels_map.get(symbol, LABELS.get(symbol, symbol))
+        if basket_labels_map is not None
+        else LABELS.get(symbol, symbol)
+    )
     return SectorRow(
         symbol=symbol,
-        label=LABELS.get(symbol, symbol),
+        label=row_label,
         rel_1d=rel["1d"],
         rel_1w=rel["1w"],
         rel_1m=rel["1m"],
@@ -2270,6 +2312,8 @@ def _is_materialized_basket_fresh(
     member_stats: Mapping[str, tuple[str, str, str]],
     facts_synced: Mapping[str, str],
     symbols_with_facts: frozenset[str],
+    *,
+    members: Sequence[str] | None = None,
 ) -> bool:
     """Return True iff materialized `daily_bars` for `symbol` is strictly up-to-date."""
     if len(stored_bars) < 2 or stored_meta is None:
@@ -2281,8 +2325,8 @@ def _is_materialized_basket_fresh(
         return False
     else:
         pass
-    members = BASKET_MEMBERS.get(symbol, ())
-    present_members = [m for m in members if m in member_stats]
+    eff_members = members if members is not None else BASKET_MEMBERS.get(symbol, ())
+    present_members = [m for m in eff_members if m in member_stats]
     if len(present_members) < 2:
         return False
     else:
@@ -2326,8 +2370,9 @@ def _load_screen_baskets_live(
     not materialized or whose members/SEC facts updated since materialization.
     """
     symbols = list(dict.fromkeys(s for _, _, members in SECTOR_GROUPS for s in members))
-    basket_syms = [s for s in symbols if s in BASKET_MEMBERS]
-    all_basket_members = sorted({m for sym in basket_syms for m in BASKET_MEMBERS[sym]})
+    basket_index_map = themes_data.get_basket_index_members_map(conn)
+    basket_syms = [s for s in symbols if s in basket_index_map]
+    all_basket_members = sorted({m for sym in basket_syms for m in basket_index_map[sym]})
 
     # 1) One batched query for all 35 sector/basket/style rows + SPX.
     preloaded_rows = _batch_get_bars(conn, [*symbols, "SPX"])
@@ -2393,21 +2438,27 @@ def _load_screen_baskets_live(
     built_map: dict[str, BuiltBasket] = {}
     stale_baskets: list[str] = []
     for sym in symbols:
-        if sym not in BASKET_MEMBERS:
+        if sym not in basket_index_map:
             out_bars[sym] = preloaded_rows.get(sym, [])
             continue
         else:
             pass
         stored = preloaded_rows.get(sym, [])
         meta = basket_meta.get(sym)
+        b_members = basket_index_map[sym]
         if _is_materialized_basket_fresh(
-            sym, stored, meta, member_stats, facts_synced, facts_sym_frozen
+            sym,
+            stored,
+            meta,
+            member_stats,
+            facts_synced,
+            facts_sym_frozen,
+            members=b_members,
         ):
             assert meta is not None
             w_mode: RowWeightingMode = (
                 "capped_cw" if meta[0] == baskets.BASKET_V2_SOURCE else "equal_weight_fallback"
             )
-            b_members = BASKET_MEMBERS[sym]
             latest_d = stored[-1].date[:10]
             active_b_members = [
                 m for m in b_members if m in member_stats and member_stats[m][1][:10] >= latest_d
@@ -2450,7 +2501,7 @@ def _load_screen_baskets_live(
     member_bars: dict[str, list[Bar]] = {}
     shared_tier_facts: dict[str, list[ef.FinancialFact]] | None = None
     if stale_baskets:
-        stale_members = sorted({m for sym in stale_baskets for m in BASKET_MEMBERS[sym]})
+        stale_members = sorted({m for sym in stale_baskets for m in basket_index_map[sym]})
         full_stale_bars = _batch_get_bars(conn, stale_members)
         member_bars.update(full_stale_bars)
         spy_rows = preloaded_rows.get("SPY", [])
@@ -2475,7 +2526,7 @@ def _load_screen_baskets_live(
             )
         for sym in stale_baskets:
             built = baskets.build_basket_series(
-                sym, BASKET_MEMBERS[sym], full_stale_bars, facts_map, as_of=None
+                sym, basket_index_map[sym], full_stale_bars, facts_map, as_of=None
             )
             out_bars[sym] = built.bars
             built_map[sym] = built
@@ -2650,11 +2701,14 @@ def _sectors_screen(
     eff_as_of = sessions[-1] if sessions else None
     spy_weekly = _weekly(spy_bars, now)
 
+    basket_index_map = themes_data.get_basket_index_members_map(conn)
+    theme_clusters_map = themes_data.get_theme_clusters_map(conn)
+    basket_labels_map = themes_data.get_basket_labels_map(conn)
     all_basket_member_names = sorted(
-        {member for members in BASKET_MEMBERS.values() for member in members}
+        {member for members in basket_index_map.values() for member in members}
     )
     non_basket_row_syms = [
-        s for _, _, members in SECTOR_GROUPS for s in members if s not in BASKET_MEMBERS
+        s for _, _, members in SECTOR_GROUPS for s in members if s not in basket_index_map
     ]
     batched_flows = _batch_large_net_flows(
         conn, [*all_basket_member_names, *non_basket_row_syms], as_of=as_of
@@ -2678,12 +2732,16 @@ def _sectors_screen(
     diag_bars_pool.update(member_bars)
 
     xl_members_map = _spx_sector_members_map()
-    stored_etf_holdings = _batch_stored_etf_holdings(conn, non_basket_row_syms)
+    stored_etf_holdings = _batch_stored_etf_holdings(
+        conn, non_basket_row_syms, basket_symbols=basket_index_map
+    )
     all_ranked_syms = list(dict.fromkeys(s for _, _, members in SECTOR_GROUPS for s in members))
     diag_members_by_sym: dict[str, list[str]] = {}
     extra_diag_syms: list[str] = []
     for sym in all_ranked_syms:
-        resolved_members = _resolve_diagnostic_members(sym, stored_etf_holdings, xl_members_map)
+        resolved_members = _resolve_diagnostic_members(
+            sym, stored_etf_holdings, xl_members_map, basket_index_map=basket_index_map
+        )
         if resolved_members:
             diag_members_by_sym[sym] = resolved_members
             for m in resolved_members:
@@ -2770,6 +2828,9 @@ def _sectors_screen(
                 as_of=as_of,
                 symbol_flows=batched_flows,
                 member_first_dates=member_first_dates,
+                basket_index_map=basket_index_map,
+                theme_clusters_map=theme_clusters_map,
+                basket_labels_map=basket_labels_map,
             )
             for s in members
         ]
@@ -2828,6 +2889,7 @@ class HoldingRow(BaseModel):
     symbol: str
     name: str | None
     weight: float
+    role: ThemeMemberRole | None = None
     us_listed: bool
     rel_1m: float | None
     trend: str | None
@@ -3018,10 +3080,22 @@ def _holding(
     else:
         pass
     adr20 = momentum.adr20_pct(bars) if bars else None
+    raw_role: object = None
+    if isinstance(row, dict):
+        raw_role = row.get("role")
+    else:
+        try:
+            raw_role = row["role"]
+        except (KeyError, IndexError):
+            raw_role = None
+    role_val: ThemeMemberRole | None = (
+        raw_role if raw_role in ("pure_play", "supply_chain", "ecosystem_giant") else None
+    )
     return HoldingRow(
         symbol=symbol,
         name=row["name"],
         weight=float(row["weight"]),
+        role=role_val,
         us_listed=us,
         rel_1m=sectors.relative(closes, spy, 21) if closes else None,
         rel_1w=sectors.relative(closes, spy, 5) if closes else None,
@@ -3104,7 +3178,9 @@ def _build_sector_detail(
     as_of: str | None = None,
 ) -> SectorDetail:
     fetch_limit = DETAIL_FETCH_BAR_LIMIT[period]
-    if symbol in BASKET_MEMBERS:
+    role_map = themes_data.get_basket_members_by_role(conn, symbol)
+    is_custom_basket = role_map is not None
+    if is_custom_basket:
         if as_of is None:
             built_basket = _load_single_basket_live(conn, symbol, bar_limit=fetch_limit)
         else:
@@ -3153,7 +3229,8 @@ def _build_sector_detail(
         cut_as_of=as_of,
     )
 
-    purity_note = BASKET_PURITY_NOTES.get(symbol)
+    purity_notes_map = themes_data.get_basket_purity_notes_map(conn)
+    purity_note = purity_notes_map.get(symbol)
     weighting_mode: RowWeightingMode = "etf"
     holdings_mode: HoldingsMode = "issuer_official"
     holdings_source: HoldingsSource = "unavailable"
@@ -3164,11 +3241,15 @@ def _build_sector_detail(
     data_incomplete = False
     bar_coverage_pct: float | None = None
     mcap_fallback_set: frozenset[str] = frozenset()
+    member_role_lookup: dict[str, ThemeMemberRole] = {}
 
     holding_bars_preload: dict[str, list[Bar]] | None = None
-    if symbol in BASKET_MEMBERS:
-        b_members = BASKET_MEMBERS[symbol]
-        inst_names = _batch_instrument_names(conn, b_members)
+    if role_map is not None:
+        b_members = themes_data.index_members_from_roles(role_map)
+        giant_members = role_map["ecosystem_giant"]
+        all_members = themes_data.all_members_from_roles(role_map)
+        member_role_lookup = themes_data.role_lookup_from_roles(role_map)
+        inst_names = _batch_instrument_names(conn, all_members)
         holdings_mode = "custom_basket"
         holdings_source = "custom_basket"
         weighting_mode = (
@@ -3189,6 +3270,7 @@ def _build_sector_detail(
                         "asset": name,
                         "name": inst_names.get(name),
                         "weight": round(built_basket.latest_weights.get(name, 0.0) * 100.0, 4),
+                        "role": member_role_lookup[name],
                         "as_of": built_basket.bars[-1].date if built_basket.bars else None,
                     },
                 )
@@ -3198,7 +3280,7 @@ def _build_sector_detail(
             holdings = [row for _, row in live_rows]
             holdings_as_of = built_basket.bars[-1].date if built_basket.bars else None
         else:
-            weight = 100.0 / len(b_members)
+            weight = (100.0 / len(b_members)) if b_members else 0.0
             ew_as_of = (
                 built_basket.bars[-1].date
                 if built_basket is not None and built_basket.bars
@@ -3209,11 +3291,22 @@ def _build_sector_detail(
                     "asset": name,
                     "name": inst_names.get(name),
                     "weight": weight,
+                    "role": member_role_lookup[name],
                     "as_of": ew_as_of,
                 }
                 for name in b_members
             ]
             holdings_as_of = ew_as_of
+        for g_name in giant_members:
+            holdings.append(
+                {
+                    "asset": g_name,
+                    "name": inst_names.get(g_name),
+                    "weight": 0.0,
+                    "role": "ecosystem_giant",
+                    "as_of": holdings_as_of,
+                }
+            )
         holdings_note = purity_note
     else:
         stored_holdings = list(store.get_holdings(conn, symbol))
@@ -3357,7 +3450,7 @@ def _build_sector_detail(
         if us_holding_syms
         else {}
     )
-    if symbol not in BASKET_MEMBERS and holdings_mode == "issuer_official" and us_holding_syms:
+    if not is_custom_basket and holdings_mode == "issuer_official" and us_holding_syms:
         have_bars = sum(1 for sym in us_holding_syms if holding_bars.get(sym))
         cov_r = have_bars / len(us_holding_syms)
         bar_coverage_pct = round(cov_r * 100.0, 1)
@@ -3370,7 +3463,16 @@ def _build_sector_detail(
     raw_tiers = _classify_extra_holdings(
         conn, us_holding_syms, holding_bars, tier_snapshot, tier_as_of
     )
-    anchored_tiers = constituent_tier.assign_theme_anchors(list(raw_tiers.values()))
+    if is_custom_basket:
+        index_tier_vals = [
+            val
+            for sym, val in raw_tiers.items()
+            if member_role_lookup.get(sym) != "ecosystem_giant"
+        ]
+        anchored_index = constituent_tier.assign_theme_anchors(index_tier_vals)
+        anchored_tiers = {**raw_tiers, **anchored_index}
+    else:
+        anchored_tiers = constituent_tier.assign_theme_anchors(list(raw_tiers.values()))
     earnings_map = _earnings_by_symbol(conn, us_holding_syms) if us_holding_syms else {}
     holding_flows = _batch_large_net_flows(conn, us_holding_syms, as_of=as_of)
     holding_rows = [
@@ -3397,7 +3499,12 @@ def _build_sector_detail(
         results_by_symbol={**tier_snapshot.results_by_symbol, **anchored_tiers},
         bars_by_symbol=tier_snapshot.bars_by_symbol,
     )
-    if us_holding_syms and eff_as_of is not None:
+    diag_us_syms = (
+        [s for s in us_holding_syms if member_role_lookup.get(s) != "ecosystem_giant"]
+        if is_custom_basket
+        else us_holding_syms
+    )
+    if diag_us_syms and eff_as_of is not None:
         detail_precomp = _precompute_diag_cache(
             holding_bars,
             spy_bars,
@@ -3406,7 +3513,7 @@ def _build_sector_detail(
             allow_fallback=(as_of is None),
         )
         diag = _compute_row_diagnostics_fast(
-            us_holding_syms,
+            diag_us_syms,
             detail_precomp,
             detail_tier_snapshot,
         )
@@ -3415,9 +3522,14 @@ def _build_sector_detail(
     detail_leader_count = diag.leader_count
     detail_spec_count = diag.spec_count
 
-    if holding_rows and session is not None:
-        have_flow = sum(1 for h in holding_rows if h.large_net is not None)
-        detail_flow_coverage: str | None = f"{have_flow}/{len(holding_rows)}"
+    flow_rows = (
+        [h for h in holding_rows if h.role != "ecosystem_giant"]
+        if is_custom_basket
+        else holding_rows
+    )
+    if flow_rows and session is not None:
+        have_flow = sum(1 for h in flow_rows if h.large_net is not None)
+        detail_flow_coverage: str | None = f"{have_flow}/{len(flow_rows)}"
     else:
         detail_flow_coverage = None
 

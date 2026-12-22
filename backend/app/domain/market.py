@@ -576,6 +576,23 @@ def _classify_usdjpy_series(series: Series) -> PillarState:
         return "normal"
 
 
+def _classify_dxy_series(series: Series) -> PillarState:
+    if not series:
+        return "unknown"
+    else:
+        pass
+    lvl = _finite_round(series[-1][1], 2)
+    if lvl is None:
+        return "unknown"
+    else:
+        pass
+    chg_21d = _finite_round(change(series, 21, "pct"), 2)
+    if lvl >= 108.0 or (chg_21d is not None and chg_21d >= 4.0):
+        return "alert"
+    else:
+        return "normal"
+
+
 def _classify_spx_trend_series(series: Series) -> PillarState:
     if len(series) < 200:
         return "unknown"
@@ -768,6 +785,7 @@ def evaluate_four_pillars(
     real10y: Series,
     move: Series,
     usdjpy: Series,
+    dxy: Series = (),
     baa10y: Series = (),
     above_ma50_pct: float | None = None,
     above_ma200_pct: float | None = None,
@@ -791,6 +809,7 @@ def evaluate_four_pillars(
     real10y_vis = filter_causal(real10y, "t1", as_of)
     move_vis = filter_causal(move, "t0", as_of)
     usdjpy_vis = filter_causal(usdjpy, "t0", as_of)
+    dxy_vis = filter_causal(dxy, "t0", as_of)
 
     # --- Pillar 1: trend_breadth (价格与广度) ---
     spy_vs_200, spy_as_of = _vs_ma200_pct(spy_vis)
@@ -992,6 +1011,8 @@ def evaluate_four_pillars(
     move_as_of = move_vis[-1][0] if move_vis else None
     usdjpy_val = _finite_round(usdjpy_vis[-1][1], 2) if usdjpy_vis else None
     usdjpy_as_of = usdjpy_vis[-1][0] if usdjpy_vis else None
+    dxy_val = _finite_round(dxy_vis[-1][1], 2) if dxy_vis else None
+    dxy_as_of = dxy_vis[-1][0] if dxy_vis else None
 
     real_lvl_st: PillarState = (
         "unknown" if real10y_val is None else ("alert" if real10y_val >= 2.25 else "normal")
@@ -999,8 +1020,9 @@ def evaluate_four_pillars(
     delta_real_st = _classify_delta_real10y(delta_real10y_63d)
     move_st = _classify_move(move_val)
     usdjpy_st = _classify_usdjpy_series(usdjpy_vis)
+    dxy_st = _classify_dxy_series(dxy_vis)
     us10y_st: PillarState = "normal" if us10y_val is not None else "unknown"
-    rates_state = _worst_state((us10y_st, real_lvl_st, delta_real_st, move_st, usdjpy_st))
+    rates_state = _worst_state((us10y_st, real_lvl_st, delta_real_st, move_st, usdjpy_st, dxy_st))
     rates_summary = (
         "数据不足"
         if rates_state == "unknown"
@@ -1030,6 +1052,7 @@ def evaluate_four_pillars(
             ),
             PillarMetric("MOVE", "MOVE 美债波动率", move_val, "", move_as_of, move_st),
             PillarMetric("USDJPY", "美元兑日元 USDJPY", usdjpy_val, "", usdjpy_as_of, usdjpy_st),
+            PillarMetric("DXY", "美元指数 DXY", dxy_val, "", dxy_as_of, dxy_st),
         ),
     )
 

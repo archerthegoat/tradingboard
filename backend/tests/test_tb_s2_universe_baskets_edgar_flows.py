@@ -101,8 +101,8 @@ def _fact(
 
 
 def test_universe_17_themes_clusters_and_global_collision_guards():
-    assert len(THEMES) == 14
-    assert len(set(THEMES)) == 14
+    assert len(THEMES) == 18
+    assert len(set(THEMES)) == 18
     assert set(THEME_CLUSTERS) == set(THEMES)
     assert set(THEME_CLUSTERS.values()) == set(CLUSTER_LABELS)
 
@@ -111,28 +111,30 @@ def test_universe_17_themes_clusters_and_global_collision_guards():
     assert not ({"XLP", "XLV", "XLU"} & set(THEMES))
     assert len(SECTOR_ETFS) == len(set(SECTOR_ETFS))
     assert not (set(MOMENTUM_THEMES) & set(XL))
-    assert len(MOMENTUM_THEMES) == 14
+    assert len(MOMENTUM_THEMES) == 18
 
     # SECTOR_GROUPS preserves backward-compatible tab order in TB-S2.
     assert [key for key, _, _ in SECTOR_GROUPS] == ["xl", "themes", "styles"]
 
     # Retired theme ETFs remain tracked and addressable for historical event studies.
-    assert RETIRED_THEME_ETFS == ("SKYY", "CIBR", "DTCR", "GRID")
+    assert RETIRED_THEME_ETFS == ("SKYY", "DTCR", "GRID")
     tracked_syms = {sym for sym, _, _ in TRACKED}
     assert set(RETIRED_THEME_ETFS).issubset(tracked_syms)
     assert set(RETIRED_THEME_ETFS).issubset(EVENT_TARGET_SYMBOLS)
+    assert {"CYBERSEC", "RETAIL"}.issubset(EVENT_TARGET_SYMBOLS)
     catalog_keys = {item.key for item in events_screen.catalog_items()}
     for retired in RETIRED_THEME_ETFS:
         assert f"SECTOR_REL_1M:{retired}" in catalog_keys
 
-    # All 5 new v3.1 custom basket keys use 6+ chars and cannot match real US tickers.
-    new_baskets = ("AIPOWER", "CYBERSEC", "QUANTUM", "ORBITAL", "RETAIL")
+    # All v3.1+ custom basket keys use 6+ chars and cannot match real US tickers.
+    new_baskets = ("AIPOWER", "QUANTUM", "ORBITAL", "ROBOTICS", "FINTECH", "DEFENSE_TECH")
     for key in new_baskets:
         assert key in BASKET_MEMBERS
         assert key in BASKET_LABELS
         assert len(key) >= 6
         assert longbridge.US_SYMBOL.match(key) is None
-    assert "RETAIL" in BASKET_PURITY_NOTES
+    assert "FINTECH" in BASKET_PURITY_NOTES
+    assert "MEM" in BASKET_PURITY_NOTES
 
     # Global collision guard: zero custom basket key may collide with any real constituent or ETF.
     spx = set(json.loads((DATA_DIR / "spx_members.json").read_text(encoding="utf-8")))
@@ -639,15 +641,17 @@ def test_data_baskets_capped_cw_materialization_and_whole_series_fallback(tmp_pa
     assert fresher4.bars[-1].date == days[-1]
     assert fresher4.excluded_symbols == ("SYN_MICRO",)
 
-    # End-to-end DB materialize_baskets + GET /api/screens/sector?symbol=RETAIL purity note.
+    # End-to-end DB materialize_baskets + GET /api/screens/sector?symbol=FINTECH purity note.
+    from app.universe import BASKET_ALL_MEMBERS
+
     db_path = tmp_path / "basket-v2.sqlite"
     monkeypatch.setenv("TRADINGBOARD_DB", str(db_path))
     conn = connect(db_path)
     try:
         store.upsert_instrument(conn, "SPY", "etf", "SPY")
         store.upsert_bars(conn, "SPY", _bars(days, [100.0] * 30), "syn", "t")
-        for idx, sym in enumerate(BASKET_MEMBERS["RETAIL"]):
-            store.upsert_instrument(conn, sym, "stock", f"Retail {idx}")
+        for idx, sym in enumerate(BASKET_MEMBERS["FINTECH"]):
+            store.upsert_instrument(conn, sym, "stock", f"Fintech {idx}")
             store.upsert_bars(conn, sym, _bars(days, [100.0 + idx] * 30), "syn", "t")
             store.upsert_financial_facts(
                 conn,
@@ -655,11 +659,11 @@ def test_data_baskets_capped_cw_materialization_and_whole_series_fallback(tmp_pa
                     _fact(
                         sym,
                         ef.COVER_PAGE_SHARES_CONCEPT,
-                        value=(10.0 - idx) * 100_000_000.0,
+                        value=(15.0 - idx) * 100_000_000.0,
                         end_date="2026-08-15",
                         filed="2026-08-20",
                         taxonomy="dei",
-                        accn=f"ret-{idx}",
+                        accn=f"fin-{idx}",
                     )
                 ],
             )
@@ -670,15 +674,18 @@ def test_data_baskets_capped_cw_materialization_and_whole_series_fallback(tmp_pa
         # Idempotent second run returns 0.
         assert data_baskets.materialize_baskets(conn, "2026-12-01T22:05:00+00:00") == 0
         src = conn.execute(
-            "SELECT source FROM daily_bars WHERE symbol = 'RETAIL' ORDER BY date DESC LIMIT 1"
+            "SELECT source FROM daily_bars WHERE symbol = 'FINTECH' ORDER BY date DESC LIMIT 1"
         ).fetchone()[0]
         assert src == data_baskets.BASKET_V2_SOURCE
-        stored_h = data_baskets.get_basket_constituents(conn, "RETAIL")
-        assert store.get_holdings(conn, "RETAIL") == []
-        assert store.instrument(conn, "RETAIL")["kind"] == "basket"
-        assert len(stored_h) == len(BASKET_MEMBERS["RETAIL"])
+        stored_h = data_baskets.get_basket_constituents(conn, "FINTECH")
+        assert store.get_holdings(conn, "FINTECH") == []
+        assert store.instrument(conn, "FINTECH")["kind"] == "basket"
+        assert len(stored_h) == len(BASKET_ALL_MEMBERS["FINTECH"])
         assert sum(float(h["weight"]) for h in stored_h) == pytest.approx(100.0, abs=0.05)
-        assert float(stored_h[0]["weight"]) > float(stored_h[-1]["weight"])
+        index_rows = [h for h in stored_h if str(h["role"]) != "ecosystem_giant"]
+        giant_rows = [h for h in stored_h if str(h["role"]) == "ecosystem_giant"]
+        assert float(index_rows[0]["weight"]) > float(index_rows[-1]["weight"])
+        assert all(float(h["weight"]) == 0.0 for h in giant_rows)
     finally:
         conn.close()
 
@@ -686,10 +693,10 @@ def test_data_baskets_capped_cw_materialization_and_whole_series_fallback(tmp_pa
     app.dependency_overrides[get_now] = lambda: NOW
     try:
         with TestClient(app) as client:
-            res = client.get("/api/screens/sector", params={"symbol": "RETAIL"})
+            res = client.get("/api/screens/sector", params={"symbol": "FINTECH"})
             assert res.status_code == 200
             detail = res.json()
-            assert detail["holdings_note"] == BASKET_PURITY_NOTES["RETAIL"]
+            assert detail["holdings_note"] == BASKET_PURITY_NOTES["FINTECH"]
             weights = [h["weight"] for h in detail["holdings"]]
             assert weights == sorted(weights, reverse=True)
             assert weights[0] > weights[-1]
@@ -1009,15 +1016,15 @@ def test_r1_audit_long_ew_short_cw_stays_ew_drawer_ignores_stale_cw_and_spx_puri
     try:
         store.upsert_instrument(conn, "SPY", "etf", "SPY")
         store.upsert_bars(conn, "SPY", _bars(short_days, [100.0] * 10), "syn", "t")
-        for idx, sym in enumerate(BASKET_MEMBERS["RETAIL"]):
-            store.upsert_instrument(conn, sym, "stock", f"Retail {idx}")
+        for idx, sym in enumerate(BASKET_MEMBERS["FINTECH"]):
+            store.upsert_instrument(conn, sym, "stock", f"Fintech {idx}")
             store.upsert_bars(conn, sym, _bars(short_days, [100.0 + idx] * 10), "syn", "t")
         # Deliberately seed skewed stale Capped-CW holdings into etf_holdings with zero EDGAR facts.
         stale_holdings = [
-            Holding(sym, f"Retail {idx}", 28.0 if idx == 0 else 10.2857, short_days[-1])
-            for idx, sym in enumerate(BASKET_MEMBERS["RETAIL"])
+            Holding(sym, f"Fintech {idx}", 28.0 if idx == 0 else 6.5454, short_days[-1])
+            for idx, sym in enumerate(BASKET_MEMBERS["FINTECH"])
         ]
-        store.replace_holdings(conn, "RETAIL", stale_holdings, "t")
+        store.replace_holdings(conn, "FINTECH", stale_holdings, "t")
         conn.commit()
     finally:
         conn.close()
@@ -1026,10 +1033,18 @@ def test_r1_audit_long_ew_short_cw_stays_ew_drawer_ignores_stale_cw_and_spx_puri
     app.dependency_overrides[get_now] = lambda: NOW
     try:
         with TestClient(app) as client:
-            resp = client.get("/api/screens/sector", params={"symbol": "RETAIL"})
+            resp = client.get("/api/screens/sector", params={"symbol": "FINTECH"})
             assert resp.status_code == 200
-            weights = [h["weight"] for h in resp.json()["holdings"]]
-            assert all(w == pytest.approx(100.0 / len(BASKET_MEMBERS["RETAIL"])) for w in weights)
+            index_weights = [
+                h["weight"] for h in resp.json()["holdings"] if h.get("role") != "ecosystem_giant"
+            ]
+            giant_weights = [
+                h["weight"] for h in resp.json()["holdings"] if h.get("role") == "ecosystem_giant"
+            ]
+            assert all(
+                w == pytest.approx(100.0 / len(BASKET_MEMBERS["FINTECH"])) for w in index_weights
+            )
+            assert all(w == 0.0 for w in giant_weights)
     finally:
         app.dependency_overrides.clear()
 
