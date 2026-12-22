@@ -5,6 +5,7 @@ import { MemoryRouter } from 'react-router'
 import { afterEach, beforeEach, expect, test, vi } from 'vitest'
 import type { SectorDetail, SectorRow, SectorStretch, SectorsScreen } from '@/api/queries'
 import App from '@/App'
+import { CHART_COLORS } from '@/components/charts/chartTheme'
 
 const lwcPropsSpy = vi.fn()
 vi.mock('@/components/charts/LightweightChartWrapper', () => ({
@@ -879,9 +880,11 @@ test('v11 drawer UX: Top-20 + expand-all + search, full-row click QuickFact, hid
   // Real ETF SMH DOES have header 速览 button
   expect(within(drawer).getByRole('button', { name: '速览' })).toBeInTheDocument()
 
-  // Member flags render tooltips
+  // Member flags render tooltips; missing_bars row is hidden by default until toggled
   expect(within(drawer).getByText('等权兜底')).toBeInTheDocument()
-  expect(within(drawer).getByText('缺K线')).toBeInTheDocument()
+  expect(within(drawer).queryByText('缺K线')).toBeNull()
+  const missingToggle = within(drawer).getByRole('button', { name: '显示缺行情成分 (1)' })
+  expect(missingToggle).toHaveAttribute('aria-pressed', 'false')
 
   // No-op controls hidden when inapplicable: pullback inactive & specCount === 0
   expect(within(drawer).queryByRole('group', { name: '成分视图' })).toBeNull()
@@ -889,17 +892,35 @@ test('v11 drawer UX: Top-20 + expand-all + search, full-row click QuickFact, hid
   // Redundant hover-only 速览 → button removed
   expect(within(drawer).queryByRole('button', { name: '速览 →' })).toBeNull()
 
-  // Default Top-20 rows visible + 展开全部 (共 25 只)
+  // Default Top-20 rows visible + 展开全部 (共 24 只, 1 missing_bars row hidden)
   expect(drawer.querySelectorAll('tbody tr')).toHaveLength(20)
   expect(within(drawer).queryByText('INTC')).toBeNull()
-  await userEvent.click(within(drawer).getByRole('button', { name: '展开全部 (共 25 只)' }))
-  expect(drawer.querySelectorAll('tbody tr')).toHaveLength(25)
+  await userEvent.click(within(drawer).getByRole('button', { name: '展开全部 (共 24 只)' }))
+  expect(drawer.querySelectorAll('tbody tr')).toHaveLength(24)
   expect(within(drawer).getByText('INTC')).toBeInTheDocument()
+  expect(within(drawer).queryByText('CHIP03')).toBeNull()
+
+  // Clicking 显示缺行情成分 (1) reveals CHIP03 with 缺K线 badge
+  await userEvent.click(missingToggle)
+  expect(missingToggle).toHaveAttribute('aria-pressed', 'true')
+  expect(drawer.querySelectorAll('tbody tr')).toHaveLength(25)
+  expect(within(drawer).getByText('CHIP03')).toBeInTheDocument()
+  expect(within(drawer).getByText('缺K线')).toBeInTheDocument()
+  await userEvent.click(missingToggle)
+  expect(drawer.querySelectorAll('tbody tr')).toHaveLength(24)
+  expect(within(drawer).queryByText('CHIP03')).toBeNull()
+
   await userEvent.click(within(drawer).getByRole('button', { name: '收起至前 20 只' }))
   expect(drawer.querySelectorAll('tbody tr')).toHaveLength(20)
 
-  // Instant inline search filters across all 25 rows by name OR symbol, AND typing/arrows inside drawer do NOT hijack ranking cursor!
+  // Search across ALL rows including hidden missing_bars rows
   const searchInput = within(drawer).getByRole('searchbox', { name: '筛选成分股' })
+  await userEvent.type(searchInput, 'CHIP03')
+  expect(drawer.querySelectorAll('tbody tr')).toHaveLength(1)
+  expect(within(drawer).getByText('CHIP03')).toBeInTheDocument()
+  await userEvent.click(within(drawer).getByRole('button', { name: '清空筛选' }))
+
+  // Instant inline search filters across all 25 rows by name OR symbol, AND typing/arrows inside drawer do NOT hijack ranking cursor!
   await userEvent.type(searchInput, 'Intel')
   expect(drawer.querySelectorAll('tbody tr')).toHaveLength(1)
   expect(within(drawer).getByText('INTC')).toBeInTheDocument()
@@ -1300,4 +1321,306 @@ test('RankingTable debounces row hover prefetch (250ms) and cancels on quick mou
   // Sustained hover >= 250ms triggers prefetch
   await userEvent.hover(smhRow)
   await waitFor(() => expect(sectorCalls).toEqual(['SMH']), { timeout: 1000 })
+})
+
+test('PR A: SectorDrawer uses area series for custom baskets/flat closes and candlestick for official ETFs', async () => {
+  lwcPropsSpy.mockClear()
+  vi.stubGlobal(
+    'fetch',
+    vi.fn(async (request: Request) => {
+      const url = new URL(request.url)
+      if (url.pathname === '/api/screens/sectors') return json(sectors)
+      if (url.pathname === '/api/screens/market') return json(marketCotPayload)
+      if (url.pathname === '/api/screens/sector') {
+        const sym = url.searchParams.get('symbol') ?? 'SMH'
+        if (sym === 'AIDC') {
+          return json(
+            makeDetail('AIDC', 'NeoCloud', {
+              asset_class: 'basket',
+              holdings_mode: 'custom_basket',
+              holdings_source: 'custom_basket',
+              weighting_mode: 'capped_cw',
+              candles: [
+                { time: '2026-11-05', open: 100, high: 100, low: 100, close: 100 },
+                { time: '2026-11-06', open: 103.5, high: 103.5, low: 103.5, close: 103.5 },
+              ],
+              ma_short: [{ time: '2026-11-06', value: 101 }],
+              ma_long: [{ time: '2026-11-06', value: 98 }],
+              ratio: [{ time: '2026-11-06', value: 1.03 }],
+              holdings: [
+                {
+                  symbol: 'ORCL',
+                  name: 'Oracle',
+                  weight: 50,
+                  us_listed: true,
+                  rel_1w: 2.0,
+                  rel_1m: 6.0,
+                  rel_vs_sector_1m: 1.2,
+                  trend: '上升',
+                  rvol_1d: 1.3,
+                  large_net: 10_000_000,
+                  tier: 'leader',
+                  is_theme_anchor: true,
+                  resilience_status: 'inactive',
+                  event_gap_flag: false,
+                },
+              ],
+            }),
+          )
+        }
+        return json(
+          makeDetail('SMH', '半导体', {
+            asset_class: 'etf',
+            holdings_mode: 'issuer_official',
+            holdings_source: 'sec_nport',
+            weighting_mode: 'etf',
+            candles: [
+              { time: '2026-11-05', open: 200, high: 206, low: 199, close: 204 },
+              { time: '2026-11-06', open: 204, high: 215, low: 202, close: 214 },
+            ],
+            ma_short: [{ time: '2026-11-06', value: 203 }],
+            ma_long: [{ time: '2026-11-06', value: 199 }],
+            ratio: [{ time: '2026-11-06', value: 0.358 }],
+          }),
+        )
+      }
+      return new Response('{}', { status: 404 })
+    }),
+  )
+
+  renderAt('/sectors?symbol=AIDC')
+  const aidcDrawer = await screen.findByRole('complementary', { name: 'AIDC 详情' })
+  await waitFor(() => {
+    const basketCall = lwcPropsSpy.mock.calls.find(
+      (c) =>
+        (c[0] as { testId?: string; paneTitle?: string }).testId === 'sector-chart' &&
+        (c[0] as { paneTitle?: string }).paneTitle === 'AIDC 日线聚合走势',
+    )?.[0] as { series?: { id?: string; kind?: string; color?: string; data?: { time: string; value: number }[]; glow?: boolean }[] } | undefined
+    expect(basketCall).toBeDefined()
+    expect(basketCall?.series?.[0]?.kind).toBe('area')
+    expect(basketCall?.series?.[0]?.color).toBe(CHART_COLORS.info)
+    expect(basketCall?.series?.[0]?.glow).toBe(true)
+    const maLongSeries = basketCall?.series?.find((s) => s.id === 'ma-long')
+    expect(maLongSeries?.color).toBe(CHART_COLORS.benchB)
+    expect(maLongSeries?.color).not.toBe(basketCall?.series?.[0]?.color)
+    expect(basketCall?.series?.[0]?.data).toEqual([
+      { time: '2026-11-05', value: 100 },
+      { time: '2026-11-06', value: 103.5 },
+    ])
+  })
+  expect(within(aidcDrawer).queryByText('权重')).toBeNull()
+
+  lwcPropsSpy.mockClear()
+  const ranking = screen.getByRole('region', { name: '强弱排名' })
+  await userEvent.click(within(ranking).getByRole('row', { name: /SMH/ }))
+  await waitFor(() => {
+    const etfCall = lwcPropsSpy.mock.calls.find(
+      (c) =>
+        (c[0] as { testId?: string; paneTitle?: string }).testId === 'sector-chart' &&
+        (c[0] as { paneTitle?: string }).paneTitle === 'SMH 日线走势',
+    )?.[0] as { series?: { id?: string; kind?: string }[] } | undefined
+    expect(etfCall).toBeDefined()
+    expect(etfCall?.series?.[0]?.kind).toBe('candlestick')
+  })
+  const smhDrawer = await screen.findByRole('complementary', { name: 'SMH 详情' })
+  expect(within(smhDrawer).getByText('权重')).toBeInTheDocument()
+})
+
+test('PR A: official ETF hides missing_bars rows by default (XBI-style) and reveals via toggle chip', async () => {
+  const xbiHoldings: SectorDetail['holdings'] = [
+    {
+      symbol: 'VRTX',
+      name: 'Vertex Pharma',
+      weight: 8.2,
+      us_listed: true,
+      rel_1w: 1.5,
+      rel_1m: 4.2,
+      rel_vs_sector_1m: 0.9,
+      trend: '上升',
+      rvol_1d: 1.1,
+      large_net: 12_000_000,
+      tier: 'leader',
+      is_theme_anchor: true,
+      flags: [],
+      resilience_status: 'inactive',
+      event_gap_flag: false,
+    },
+    {
+      symbol: 'GHOST1',
+      name: 'Ghost Bio One',
+      weight: 0.4,
+      us_listed: true,
+      rel_1w: null,
+      rel_1m: null,
+      rel_vs_sector_1m: null,
+      trend: null,
+      rvol_1d: null,
+      large_net: null,
+      tier: 'unknown',
+      is_theme_anchor: false,
+      flags: ['missing_bars'],
+      resilience_status: 'inactive',
+      event_gap_flag: false,
+    },
+    {
+      symbol: 'GHOST2',
+      name: 'Ghost Bio Two',
+      weight: 0.3,
+      us_listed: true,
+      rel_1w: null,
+      rel_1m: null,
+      rel_vs_sector_1m: null,
+      trend: null,
+      rvol_1d: null,
+      large_net: null,
+      tier: 'unknown',
+      is_theme_anchor: false,
+      flags: ['missing_bars'],
+      resilience_status: 'inactive',
+      event_gap_flag: false,
+    },
+  ]
+
+  vi.stubGlobal(
+    'fetch',
+    vi.fn(async (request: Request) => {
+      const url = new URL(request.url)
+      if (url.pathname === '/api/screens/sectors') return json(sectors)
+      if (url.pathname === '/api/screens/market') return json(marketCotPayload)
+      if (url.pathname === '/api/screens/sector') {
+        return json(
+          makeDetail('SMH', '半导体', {
+            asset_class: 'etf',
+            holdings_mode: 'issuer_official',
+            holdings_source: 'ssga_xlsx',
+            holdings: xbiHoldings,
+            holdings_total_count: 3,
+          }),
+        )
+      }
+      return new Response('{}', { status: 404 })
+    }),
+  )
+
+  renderAt('/sectors?symbol=SMH')
+  const drawer = await screen.findByRole('complementary', { name: 'SMH 详情' })
+  expect(await within(drawer).findByText('VRTX')).toBeInTheDocument()
+  expect(within(drawer).queryByText('GHOST1')).toBeNull()
+  expect(within(drawer).queryByText('GHOST2')).toBeNull()
+
+  const toggle = within(drawer).getByRole('button', { name: '显示缺行情成分 (2)' })
+  expect(toggle).toHaveAttribute('aria-pressed', 'false')
+
+  await userEvent.click(toggle)
+  expect(toggle).toHaveAttribute('aria-pressed', 'true')
+  expect(within(drawer).getByText('GHOST1')).toBeInTheDocument()
+  expect(within(drawer).getByText('GHOST2')).toBeInTheDocument()
+
+  // Hide again and confirm searching still surfaces GHOST1
+  await userEvent.click(toggle)
+  expect(within(drawer).queryByText('GHOST1')).toBeNull()
+  const searchInput = within(drawer).getByRole('searchbox', { name: '筛选成分股' })
+  await userEvent.type(searchInput, 'GHOST1')
+  expect(within(drawer).getByText('GHOST1')).toBeInTheDocument()
+  expect(within(drawer).queryByText('VRTX')).toBeNull()
+})
+
+test('PR A: weekly custom basket with non-flat candles stays area, and all-missing official ETF keeps rows visible without toggle', async () => {
+  lwcPropsSpy.mockClear()
+  const allMissingHoldings: SectorDetail['holdings'] = [
+    {
+      symbol: 'ONLYGHOST1',
+      name: 'Only Ghost One',
+      weight: 60,
+      us_listed: true,
+      rel_1w: null,
+      rel_1m: null,
+      rel_vs_sector_1m: null,
+      trend: null,
+      rvol_1d: null,
+      large_net: null,
+      tier: 'unknown',
+      is_theme_anchor: false,
+      flags: ['missing_bars'],
+      resilience_status: 'inactive',
+      event_gap_flag: false,
+    },
+    {
+      symbol: 'ONLYGHOST2',
+      name: 'Only Ghost Two',
+      weight: 40,
+      us_listed: true,
+      rel_1w: null,
+      rel_1m: null,
+      rel_vs_sector_1m: null,
+      trend: null,
+      rvol_1d: null,
+      large_net: null,
+      tier: 'unknown',
+      is_theme_anchor: false,
+      flags: ['missing_bars'],
+      resilience_status: 'inactive',
+      event_gap_flag: false,
+    },
+  ]
+
+  vi.stubGlobal(
+    'fetch',
+    vi.fn(async (request: Request) => {
+      const url = new URL(request.url)
+      if (url.pathname === '/api/screens/sectors') return json(sectors)
+      if (url.pathname === '/api/screens/market') return json(marketCotPayload)
+      if (url.pathname === '/api/screens/sector') {
+        const sym = url.searchParams.get('symbol') ?? 'AIDC'
+        if (sym === 'AIDC') {
+          return json(
+            makeDetail('AIDC', 'NeoCloud', {
+              asset_class: 'basket',
+              period: 'week',
+              holdings_mode: 'custom_basket',
+              holdings_source: 'custom_basket',
+              candles: [
+                { time: '2026-10-30', open: 98, high: 103, low: 97, close: 101 },
+                { time: '2026-11-06', open: 101, high: 109, low: 100, close: 107 },
+              ],
+              ma_short: [{ time: '2026-11-06', value: 102 }],
+              ma_long: [{ time: '2026-11-06', value: 99 }],
+              ratio: [{ time: '2026-11-06', value: 1.07 }],
+            }),
+          )
+        }
+        return json(
+          makeDetail('SMH', '半导体', {
+            asset_class: 'etf',
+            holdings_mode: 'issuer_official',
+            holdings_source: 'ssga_xlsx',
+            holdings: allMissingHoldings,
+            holdings_total_count: 2,
+          }),
+        )
+      }
+      return new Response('{}', { status: 404 })
+    }),
+  )
+
+  renderAt('/sectors?symbol=AIDC')
+  const aidcDrawer = await screen.findByRole('complementary', { name: 'AIDC 详情' })
+  await userEvent.click(within(aidcDrawer).getByRole('button', { name: '周线' }))
+  await waitFor(() => {
+    const weeklyCall = lwcPropsSpy.mock.calls.find(
+      (c) =>
+        (c[0] as { testId?: string; paneTitle?: string }).testId === 'sector-chart' &&
+        (c[0] as { paneTitle?: string }).paneTitle === 'AIDC 周线聚合走势',
+    )?.[0] as { series?: { id?: string; kind?: string; color?: string }[] } | undefined
+    expect(weeklyCall).toBeDefined()
+    expect(weeklyCall?.series?.[0]?.kind).toBe('area')
+    expect(weeklyCall?.series?.find((s) => s.id === 'ma-long')?.color).toBe(CHART_COLORS.benchB)
+  })
+
+  const ranking = screen.getByRole('region', { name: '强弱排名' })
+  await userEvent.click(within(ranking).getByRole('row', { name: /SMH/ }))
+  const smhDrawer = await screen.findByRole('complementary', { name: 'SMH 详情' })
+  expect(await within(smhDrawer).findByText('ONLYGHOST1')).toBeInTheDocument()
+  expect(within(smhDrawer).getByText('ONLYGHOST2')).toBeInTheDocument()
+  expect(within(smhDrawer).queryByRole('button', { name: /显示缺行情成分/ })).toBeNull()
 })
