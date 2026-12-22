@@ -2381,6 +2381,32 @@ MIGRATIONS = [
             'CIBR', 'DTCR', 'GRID', 'SKYY', 'URA'
         );
     """,
+    # Migration #30 (v13.0): DB-backed editable theme taxonomy & 3-role exposure engine.
+    # - Add `theme_definitions` and `theme_members` tables (`pure_play`, `supply_chain`,
+    #   `ecosystem_giant`) with cascade delete.
+    # - Add `role` column to `basket_constituents` (default `'pure_play'`).
+    """
+    CREATE TABLE IF NOT EXISTS theme_definitions (
+        symbol TEXT PRIMARY KEY,
+        label TEXT NOT NULL,
+        asset_class TEXT NOT NULL CHECK (asset_class IN ('etf', 'basket')),
+        cluster TEXT NOT NULL,
+        description TEXT,
+        purity_note TEXT,
+        active INTEGER NOT NULL DEFAULT 1,
+        sort_order INTEGER NOT NULL DEFAULT 0,
+        updated_at TEXT NOT NULL
+    );
+    CREATE TABLE IF NOT EXISTS theme_members (
+        theme_symbol TEXT NOT NULL REFERENCES theme_definitions(symbol) ON DELETE CASCADE,
+        member_symbol TEXT NOT NULL,
+        role TEXT NOT NULL CHECK (role IN ('pure_play', 'supply_chain', 'ecosystem_giant')),
+        note TEXT,
+        added_at TEXT NOT NULL,
+        PRIMARY KEY (theme_symbol, member_symbol)
+    );
+    ALTER TABLE basket_constituents ADD COLUMN role TEXT NOT NULL DEFAULT 'pure_play';
+    """,
 ]
 
 _INIT_LOCK = threading.Lock()

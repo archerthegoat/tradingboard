@@ -1,6 +1,6 @@
 import type { IRange, SeriesMarker, Time } from 'lightweight-charts'
 import { RotateCcw } from 'lucide-react'
-import { type ReactNode, useCallback, useMemo, useRef, useState } from 'react'
+import { type ReactNode, useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { Segmented, type SegmentedOption } from '@/components/Primitives'
 import { type ChartRange, filterPointsByRange } from '@/lib/chartRange'
 import { cn } from '@/lib/utils'
@@ -58,6 +58,7 @@ export function SyncedPaneGroup({
   showZones = true,
   onShowZonesChange,
   interactive = true,
+  syncZoom = true,
   layout = 'stacked',
   extraToolbarLeft,
   extraToolbarRight,
@@ -72,6 +73,7 @@ export function SyncedPaneGroup({
   showZones?: boolean
   onShowZonesChange?: (next: boolean) => void
   interactive?: boolean
+  syncZoom?: boolean
   layout?: 'stacked' | 'grid'
   extraToolbarLeft?: ReactNode
   extraToolbarRight?: ReactNode
@@ -82,6 +84,10 @@ export function SyncedPaneGroup({
   const rangeUnsubsRef = useRef<Map<string, () => void>>(new Map())
   const syncingCrosshairRef = useRef(false)
   const syncingRangeRef = useRef(false)
+  const syncZoomRef = useRef(syncZoom)
+  useEffect(() => {
+    syncZoomRef.current = syncZoom
+  }, [syncZoom])
 
   const rangedPanes = useMemo(() => {
     if (!range) return panes
@@ -110,7 +116,7 @@ export function SyncedPaneGroup({
     const ts = handle.chart.timeScale?.()
     if (ts && typeof ts.subscribeVisibleTimeRangeChange === 'function') {
       const onTimeRange = (nextRange: IRange<Time> | null) => {
-        if (!nextRange || syncingRangeRef.current || handle.isUpdatingData?.()) return
+        if (!syncZoomRef.current || !nextRange || syncingRangeRef.current || handle.isUpdatingData?.()) return
         if (String(nextRange.from) > String(nextRange.to)) return
         syncingRangeRef.current = true
         try {

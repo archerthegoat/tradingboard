@@ -59,6 +59,8 @@ SSGA_ETFS: tuple[str, ...] = (
     "XLRE",
     "XBI",
     "KRE",
+    "XRT",
+    "XME",
     "SPY",
 )
 
@@ -101,6 +103,13 @@ SEC_NPORT_SPECS: dict[str, SecNportSpec] = {
     "RSP": SecNportSpec(
         "RSP", "Invesco", "0001209466", "s&p 500 equal weight", series_id="S000060812"
     ),
+    "CIBR": SecNportSpec(
+        "CIBR",
+        "First Trust",
+        "0001364608",
+        "cybersecurity",
+        series_id="S000050385",
+    ),
 }
 SEC_NPORT_ETFS: tuple[str, ...] = tuple(SEC_NPORT_SPECS.keys())
 
@@ -115,7 +124,6 @@ UNSUPPORTED_HOLDINGS_ISSUERS: dict[str, str] = {
     "IEF": "iShares",
     "TLT": "iShares",
     "SKYY": "First Trust",
-    "CIBR": "First Trust",
     "GRID": "First Trust",
     "DTCR": "Global X",
     "URA": "Global X",

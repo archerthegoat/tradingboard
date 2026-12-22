@@ -151,12 +151,14 @@ afterEach(() => {
 })
 
 describe('B1 & B2: SyncedPaneGroup TimeRange sync, whitespace alignment, and minBarSpacing', () => {
-  test('getDarkChartOptions enforces minBarSpacing 0.05, >=12px fontSize, sparse horizontal grid, and 72px right axis', () => {
+  test('getDarkChartOptions enforces minBarSpacing 0.05, >=12px fontSize, sparse horizontal grid, 72px right axis, and mouseWheel: false', () => {
     const opts = getDarkChartOptions()
     expect(opts.timeScale?.minBarSpacing).toBe(0.05)
     expect(opts.layout?.fontSize).toBeGreaterThanOrEqual(12)
     expect(opts.rightPriceScale?.minimumWidth).toBe(72)
     expect(opts.grid?.vertLines?.visible).toBe(false)
+    expect(opts.handleScroll).toMatchObject({ mouseWheel: false, pressedMouseMove: true, vertTouchDrag: false })
+    expect(opts.handleScale).toMatchObject({ mouseWheel: false, pinch: true, axisDoubleClickReset: true })
   })
 
   test('filterPointsByRange slices trailing 3M / 6M / 1Y relative to latest point', () => {
@@ -283,14 +285,42 @@ describe('B1 & B2: SyncedPaneGroup TimeRange sync, whitespace alignment, and min
       { time: '2026-12-10', value: 12, color: '#34D399' },
     ])
 
-    // Logical-range sync must NEVER be subscribed or invoked
-    expect(pane0!.subscribeVisibleLogicalRangeChange).not.toHaveBeenCalled()
-    expect(pane1!.subscribeVisibleLogicalRangeChange).not.toHaveBeenCalled()
+    // Sibling zoom sync uses calendar TimeRange (never bar-index setVisibleLogicalRange);
+    // local subscribeVisibleLogicalRangeChange is strictly for per-chart isZoomed state.
+    expect(pane0!.setVisibleLogicalRange).not.toHaveBeenCalled()
+    expect(pane1!.setVisibleLogicalRange).not.toHaveBeenCalled()
 
     // User zooming Pane 1 propagates calendar TimeRange to Pane 0 via setVisibleRange
     pane1!.timeRangeCallbacks[0]?.({ from: '2026-09-01', to: '2026-12-10' })
     expect(pane0!.setVisibleRange).toHaveBeenCalledWith({ from: '2026-09-01', to: '2026-12-10' })
     expect(pane0!.setVisibleLogicalRange).not.toHaveBeenCalled()
+  })
+
+  test('SyncedPaneGroup skips cross-pane setVisibleRange broadcast when syncZoom=false', () => {
+    const panes: SyncedGroupPane[] = [
+      {
+        id: 'indep-a',
+        title: '图表 A',
+        height: 160,
+        series: [{ id: 'a', label: 'A', kind: 'line', data: [{ time: '2026-09-01', value: 1 }, { time: '2026-12-10', value: 2 }] }],
+      },
+      {
+        id: 'indep-b',
+        title: '图表 B',
+        height: 160,
+        series: [{ id: 'b', label: 'B', kind: 'line', data: [{ time: '2026-09-01', value: 10 }, { time: '2026-12-10', value: 20 }] }],
+      },
+    ]
+
+    render(<SyncedPaneGroup panes={panes} syncZoom={false} />)
+    expect(mockInstances).toHaveLength(2)
+    const [pane0, pane1] = mockInstances
+
+    pane1!.timeRangeCallbacks[0]?.({ from: '2026-10-01', to: '2026-12-10' })
+    expect(pane0!.setVisibleRange).not.toHaveBeenCalled()
+    // Crosshair sync remains active even when zoom is independent
+    pane0!.crosshairCallbacks[0]?.({ time: '2026-12-10' })
+    expect(pane1!.setCrosshairPosition).toHaveBeenCalledWith(20, '2026-12-10', expect.anything())
   })
 
   test('EventTimelineChart uses minBarSpacing 0.05 and invokes fitContent when transitioning from pending to ready canvas', () => {

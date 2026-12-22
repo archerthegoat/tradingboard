@@ -1,5 +1,5 @@
 import { keepPreviousData, useQuery } from '@tanstack/react-query'
-import { ArrowUpRight, ChevronDown, ChevronUp, Search, X } from 'lucide-react'
+import { ArrowUpRight, ChevronDown, ChevronUp, Search, SlidersHorizontal, X } from 'lucide-react'
 import { type FocusEvent, type KeyboardEvent, useEffect, useMemo, useRef, useState } from 'react'
 import { type Period, type SectorDetail, type SectorRow, type SectorStretch, sectorQuery } from '@/api/queries'
 import { useAiWorkspace } from '@/components/AiWorkspaceContext'
@@ -25,7 +25,45 @@ import {
 import { strength, TREND_STYLE } from './sectorStyles'
 
 type HoldingRow = SectorDetail['holdings'][number]
+type BasketRoleTag = 'pure_play' | 'supply_chain' | 'ecosystem_giant'
+type RoleFilterValue = 'all' | BasketRoleTag
 type HoldingView = 'strength' | 'pullback'
+
+function readHoldingRole(row: HoldingRow): BasketRoleTag | null {
+  const raw = (row as { role?: string | null }).role
+  if (raw === 'pure_play' || raw === 'supply_chain' || raw === 'ecosystem_giant') {
+    return raw
+  }
+  return null
+}
+
+const ROLE_FILTER_OPTIONS: readonly { value: RoleFilterValue; label: string }[] = [
+  { value: 'all', label: '全部' },
+  { value: 'pure_play', label: '核心纯血' },
+  { value: 'supply_chain', label: '关键供应链' },
+  { value: 'ecosystem_giant', label: '生态巨头' },
+]
+
+const ROLE_BADGE_META: Readonly<
+  Record<BasketRoleTag, { label: string; tone: StatusBadgeTone; title: string; className?: string }>
+> = {
+  pure_play: {
+    label: '核心纯血',
+    tone: 'pos',
+    title: '赛道核心纯血标的，纳入自建篮子指数权重与 RRG 相对强弱计算',
+  },
+  supply_chain: {
+    label: '关键供应链',
+    tone: 'info',
+    title: '赛道关键供应链标的，纳入自建篮子指数权重与 RRG 相对强弱计算',
+  },
+  ecosystem_giant: {
+    label: '生态巨头 · 0%指数权',
+    tone: 'warn',
+    title: '生态巨头参考标的（0% 指数权重），仅作生态映射观察，不稀释自建篮子收益曲线与 RRG 轨迹',
+    className: 'border-amber-400/25 bg-slate-800/75 text-amber-200/85',
+  },
+}
 type HoldingSortKey =
   | 'default'
   | 'symbol'
@@ -241,7 +279,7 @@ export function SectorDrawer({
     placeholderData: keepPreviousData,
   })
   const { symbol: quickFactSymbol, openQuickFact } = useQuickFact()
-  const { drawerOpen: aiRailOpen } = useAiWorkspace()
+  const { drawerOpen: aiRailOpen, openCopilot } = useAiWorkspace()
   const rightRailOpen = aiRailOpen || quickFactSymbol != null
   const asideRef = useRef<HTMLElement | null>(null)
 
@@ -267,6 +305,13 @@ export function SectorDrawer({
   const identity = formatSectorIdentity(normalizedSymbol, freshData?.label ?? rowMeta?.label)
   const classBadge = describeAssetClassBadge(targetAssetClass)
   const canQuickFact = isQuickFactEligible(normalizedSymbol, targetAssetClass)
+  const isCustomBasket = targetAssetClass === 'basket' || freshData?.holdings_mode === 'custom_basket'
+  const handleEditBasketMembers = () => {
+    openCopilot({
+      focusSymbol: normalizedSymbol,
+      prompt: `请调用 propose_theme_members_update 工具帮我调整自建主题篮子 ${normalizedSymbol}（${identity.fullLabel}）的成分股与 3 角色分工（pure_play / supply_chain / ecosystem_giant），先给出变更 diff 确认卡，待我人工确认后再提交。`,
+    })
+  }
   const sourceHeader = useMemo(
     () => (freshData ? describeHoldingsHeader(freshData) : null),
     [freshData],
@@ -352,6 +397,18 @@ export function SectorDrawer({
                 >
                   <span>速览</span>
                   <ArrowUpRight className="h-3.5 w-3.5" aria-hidden="true" />
+                </button>
+              )}
+              {isCustomBasket && freshData && (
+                <button
+                  type="button"
+                  data-testid="sector-edit-members-btn"
+                  onClick={handleEditBasketMembers}
+                  title={`通过 Copilot Ring 1 确认卡调整 ${normalizedSymbol} 成分股`}
+                  className="inline-flex h-7 items-center gap-1 rounded border border-border-strong bg-canvas px-2 text-xs text-secondary transition-colors hover:bg-hover hover:text-primary"
+                >
+                  <SlidersHorizontal className="h-3.5 w-3.5" aria-hidden="true" />
+                  <span>调整成分</span>
                 </button>
               )}
               <Segmented
@@ -463,6 +520,7 @@ function Holdings({
   const { openQuickFact } = useQuickFact()
   const [view, setView] = useState<HoldingView>('strength')
   const [hideSpec, setHideSpec] = useState(false)
+  const [roleFilter, setRoleFilter] = useState<RoleFilterValue>('all')
   const [searchTerm, setSearchTerm] = useState('')
   const [expanded, setExpanded] = useState(false)
   const [sort, setSort] = useState<{ key: HoldingSortKey; dir: 'asc' | 'desc' }>({ key: 'default', dir: 'desc' })
@@ -472,6 +530,24 @@ function Holdings({
   const effectiveView: HoldingView = pullbackActive ? view : 'strength'
   const specCount = data.holdings.filter((h) => h.tier === 'speculative').length
   const effectiveHideSpec = specCount > 0 ? hideSpec : false
+  const hasRoleMetadata = useMemo(
+    () => data.holdings.some((h) => readHoldingRole(h) != null),
+    [data.holdings],
+  )
+  const roleCounts = useMemo(() => {
+    const counts: Record<RoleFilterValue, number> = {
+      all: data.holdings.length,
+      pure_play: 0,
+      supply_chain: 0,
+      ecosystem_giant: 0,
+    }
+    for (const h of data.holdings) {
+      const r = readHoldingRole(h)
+      if (r != null) counts[r] += 1
+    }
+    return counts
+  }, [data.holdings])
+  const effectiveRoleFilter: RoleFilterValue = hasRoleMetadata ? roleFilter : 'all'
 
   const ext200Pct = useMemo(() => {
     if (stretch?.ext200_pct != null && Number.isFinite(stretch.ext200_pct)) return stretch.ext200_pct
@@ -509,6 +585,9 @@ function Holdings({
 
   const sortedRows = useMemo(() => {
     let list = effectiveHideSpec ? data.holdings.filter((h) => h.tier !== 'speculative') : [...data.holdings]
+    if (effectiveRoleFilter !== 'all') {
+      list = list.filter((h) => readHoldingRole(h) === effectiveRoleFilter)
+    }
     if (normalizedQuery) {
       list = list.filter(
         (h) =>
@@ -535,7 +614,7 @@ function Holdings({
       if (bv == null) return -1
       return av !== bv ? sign * (av - bv) : a.symbol.localeCompare(b.symbol)
     })
-  }, [data.holdings, effectiveHideSpec, effectiveView, normalizedQuery, pw?.phase, sort.dir, sort.key])
+  }, [data.holdings, effectiveHideSpec, effectiveRoleFilter, effectiveView, normalizedQuery, pw?.phase, sort.dir, sort.key])
 
   const shouldSlice = !normalizedQuery && !expanded && sortedRows.length > DEFAULT_VISIBLE_HOLDINGS
   const visibleRows = shouldSlice ? sortedRows.slice(0, DEFAULT_VISIBLE_HOLDINGS) : sortedRows
@@ -643,6 +722,37 @@ function Holdings({
         )}
       </div>
 
+      {hasRoleMetadata && (
+        <div
+          role="group"
+          aria-label="成分角色筛选"
+          data-testid="sector-role-filter"
+          className="flex flex-wrap items-center gap-1.5 text-xs tabular-nums"
+        >
+          {ROLE_FILTER_OPTIONS.map((opt) => {
+            const active = effectiveRoleFilter === opt.value
+            const cnt = roleCounts[opt.value]
+            return (
+              <button
+                key={opt.value}
+                type="button"
+                aria-pressed={active}
+                onClick={() => setRoleFilter(opt.value)}
+                className={cn(
+                  'inline-flex items-center gap-1 rounded-full border px-2.5 py-0.5 text-xs transition-colors',
+                  active
+                    ? 'border-info/45 bg-info/12 font-medium text-info'
+                    : 'border-border bg-canvas/75 text-secondary hover:border-border-strong hover:text-primary',
+                )}
+              >
+                <span>{opt.label}</span>
+                <span className="font-mono text-muted">({cnt})</span>
+              </button>
+            )
+          })}
+        </div>
+      )}
+
       {data.holdings.length > 0 && (data.holdings_note ?? data.purity_note) && (
         <p className="text-xs text-muted">{data.holdings_note ?? data.purity_note}</p>
       )}
@@ -656,7 +766,9 @@ function Holdings({
         <p className="text-xs text-muted">
           {normalizedQuery
             ? `未找到匹配「${searchTerm.trim()}」的成分股。`
-            : '当前已隐藏全部情绪股，取消勾选可恢复显示。'}
+            : effectiveRoleFilter !== 'all'
+              ? '当前角色筛选下暂无成分股。'
+              : '当前已隐藏全部情绪股，取消勾选可恢复显示。'}
         </p>
       ) : (
         <div className="flex flex-col gap-2">
@@ -682,6 +794,8 @@ function Holdings({
               <tbody>
                 {visibleRows.map((h) => {
                   const flags = h.flags ?? []
+                  const roleTag = readHoldingRole(h)
+                  const roleBadge = roleTag ? ROLE_BADGE_META[roleTag] : null
                   const lowConf = h.confidence === 'low' && flags.includes('data_lag_or_unknown')
                   const missingBars = flags.includes('missing_bars')
                   const mcapFallback = flags.includes('mcap_fallback_ew')
@@ -700,6 +814,7 @@ function Holdings({
                     <tr
                       key={h.symbol}
                       data-holding-symbol={h.symbol}
+                      data-holding-role={roleTag ?? undefined}
                       tabIndex={h.us_listed ? 0 : undefined}
                       title={h.us_listed ? `点击打开 ${h.symbol}${h.name ? ` (${h.name})` : ''} 标的速览` : `${h.symbol} 非美股标的`}
                       onClick={h.us_listed ? () => openQuickFact(h.symbol) : undefined}
@@ -721,6 +836,11 @@ function Holdings({
                           >
                             {h.symbol}
                           </span>
+                          {roleBadge && (
+                            <StatusBadge tone={roleBadge.tone} title={roleBadge.title} className={roleBadge.className}>
+                              {roleBadge.label}
+                            </StatusBadge>
+                          )}
                           {tier && <StatusBadge tone={tier.t}>{tier.l}</StatusBadge>}
                           {h.is_theme_anchor ? (
                             <StatusBadge tone="info" title="赛道流动性中军">中军</StatusBadge>
@@ -743,7 +863,9 @@ function Holdings({
                       </td>
                       {effectiveView === 'strength' ? (
                         <>
-                          <td className="px-1.5 py-1.5 text-right font-mono">{h.weight.toFixed(1)}%</td>
+                          <td className={cn('px-1.5 py-1.5 text-right font-mono', roleTag === 'ecosystem_giant' && 'text-muted')}>
+                            {h.weight.toFixed(1)}%
+                          </td>
                           {h.us_listed ? (
                             <>
                               <td className="px-1.5 py-1.5 text-right font-mono" style={strength(h.rel_1w)}>{percent(h.rel_1w)}</td>

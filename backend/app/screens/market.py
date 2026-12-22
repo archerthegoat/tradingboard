@@ -1366,6 +1366,7 @@ def _build_four_pillars(
         real10y=x.fred("REAL10Y"),
         move=x.bars("MOVE"),
         usdjpy=x.bars("USDJPY"),
+        dxy=x.bars("DXY"),
         above_ma50_pct=above_ma50,
         above_ma200_pct=above_ma200,
         breadth_as_of=breadth_day,
@@ -2415,6 +2416,7 @@ def _build_narrative_timeline(
                 "real_ptr": real_ptr,
                 "move_ptr": move_ptr,
                 "jpy_ptr": jpy_ptr,
+                "dxy_ptr": dxy_ptr,
             }
         )
 
@@ -2551,6 +2553,7 @@ def _build_narrative_timeline(
         p_real = int(row["real_ptr"])  # type: ignore[arg-type]
         p_move = int(row["move_ptr"])  # type: ignore[arg-type]
         p_jpy = int(row["jpy_ptr"])  # type: ignore[arg-type]
+        p_dxy = int(row["dxy_ptr"])  # type: ignore[arg-type]
 
         sofr_val_pt = row["sofr_iorb_bp"]
         if isinstance(sofr_val_pt, (int, float)) and math.isfinite(float(sofr_val_pt)):
@@ -2580,6 +2583,7 @@ def _build_narrative_timeline(
             real10y=real_vis[max(0, p_real - pillar_window) : p_real],
             move=move_vis[max(0, p_move - pillar_window) : p_move],
             usdjpy=jpy_vis[max(0, p_jpy - pillar_window) : p_jpy],
+            dxy=dxy_vis[max(0, p_dxy - pillar_window) : p_dxy],
             above_ma50_pct=row["breadth_ma50"],  # type: ignore[arg-type]
             above_ma200_pct=row["breadth_ma200"],  # type: ignore[arg-type]
             breadth_as_of=day_str if row["breadth_ma50"] is not None else None,

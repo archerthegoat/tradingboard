@@ -39,9 +39,11 @@ import { MacroNarrativeTimeline } from './MacroNarrativeTimeline'
 import { MacroOctantCompass } from './MacroOctantCompass'
 import {
   computeCompositeStressScore,
+  fmtFixed,
   fmtSignedPct,
   fmtSignedPp,
   FUNDING_STATE_STYLE,
+  isNum,
   type NarrativeTimelinePointModel,
   type NewsBriefItem,
   type OctantAxisKey,
@@ -84,9 +86,9 @@ const PROVENANCE_META: Record<NewsBriefItem['provenance'], { label: string; tone
 }
 
 const HERO_OCTANT_EXPLAINER: readonly string[] = [
-  '左侧八维光学罗盘将趋势、广度、波动、期限结构、信用利差、隔夜融资、实际利率与日元套息统一映射至 0–100 客观压力刻度（0–45 绿平稳 / 45–75 琥珀警戒 / 75–100 玫红高压）。',
+  '左侧八维石英罗盘将趋势、广度、波动、期限结构、信用利差、隔夜融资、实际利率与日元套息统一映射至 0–100 客观压力刻度；仅对警戒（45–75）与高压（75–100）节点着以语义光环，常态保持冷色调克制。',
   '综合压力分严格按 45/75 分档着重显示；单轴突破 75 分时以独立「单轴超阈」胶囊提示，不扭曲综合分色阶。缺失轴诚实留白，绝不补零。',
-  '右侧四柱卡片按象限空间顺序（左上利率套息、右上趋势广度、左下信用资金、右下波动尾部）与罗盘一一镜像，双向悬停高亮联动。',
+  '右侧四柱卡片按象限空间顺序（左上利率套息、右上趋势广度、左下信用资金、右下波动尾部）与罗盘一一镜像，底部附 5 枚「美元·汇金与避险锚」实时读数条。',
 ]
 
 function parseTab(raw: string | null): MarketTab {
@@ -285,7 +287,7 @@ export function MarketPage() {
               <>
                 {macroCatalysts.length > 0 && <MacroNewsCatalystStrip catalysts={macroCatalysts} />}
 
-                {/* Hero 1: 2.5D Precision Gyroscopic Octant Compass paired with spatially aligned FourPillarRadar */}
+                {/* Hero 1: Monochrome-Quartz Octant Compass paired with FourPillarRadar + 5-chip FX/Gold/Collateral Anchor Strip */}
                 <TelemetryPlate
                   title="八维宏观压力罗盘 & 四柱雷达"
                   ariaLabel="八维宏观压力罗盘与四柱雷达"
@@ -342,6 +344,7 @@ export function MarketPage() {
                   />
                 </div>
               </div>
+              <MacroFxGoldAnchorStrip data={data} cardByKey={cardByKey} />
             </TelemetryPlate>
 
                 {/* Hero 2: Clean Single-Purpose SPX Macro Regime Replay Timeline */}
@@ -418,6 +421,169 @@ export function MarketPage() {
         )}
       </div>
     </main>
+  )
+}
+
+function MacroFxGoldAnchorStrip({
+  data,
+  cardByKey,
+}: {
+  data: MarketScreenWithPillars
+  cardByKey: Map<string, MarketCard>
+}) {
+  const col = data.collateral_state
+  const jpyAlert = data.fed_pivots_and_carry?.jpy_carry_alert
+  const dxyCard = cardByKey.get('DXY')
+  const usdjpyCard = cardByKey.get('USDJPY')
+  const goldCard = cardByKey.get('GOLD') ?? cardByKey.get('GLD')
+
+  const dxyVal = isNum(dxyCard?.value) ? dxyCard.value : null
+  const dxy5d = isNum(dxyCard?.change_1w) ? dxyCard.change_1w : (isNum(col?.dxy_5d_pct) ? col.dxy_5d_pct : null)
+
+  const usdjpyVal = isNum(usdjpyCard?.value)
+    ? usdjpyCard.value
+    : isNum(jpyAlert?.usdjpy_now)
+      ? jpyAlert.usdjpy_now
+      : null
+  const usdjpy5d = isNum(usdjpyCard?.change_1w)
+    ? usdjpyCard.change_1w
+    : isNum(jpyAlert?.usdjpy_5d_pct)
+      ? jpyAlert.usdjpy_5d_pct
+      : null
+
+  const goldVal = isNum(goldCard?.value) ? goldCard.value : null
+  const gold5d = isNum(goldCard?.change_1w) ? goldCard.change_1w : (isNum(col?.gld_5d_pct) ? col.gld_5d_pct : null)
+
+  const decoupling = isNum(col?.gold_silver_decoupling) ? col.gold_silver_decoupling : null
+  const corrGldSpy = isNum(col?.corr_gld_spy_63d) ? col.corr_gld_spy_63d : null
+
+  const formatLevel = (v: number | null) =>
+    v == null
+      ? '—'
+      : Math.abs(v) >= 1000
+        ? v.toLocaleString('en-US', { minimumFractionDigits: 1, maximumFractionDigits: 1 })
+        : fmtFixed(v, 2)
+
+  const colToneCls =
+    col?.tone === 'neg'
+      ? 'text-neg'
+      : col?.tone === 'warn'
+        ? 'text-warn'
+        : col?.tone === 'pos'
+          ? 'text-pos'
+          : 'text-secondary'
+
+  const decouplingNote =
+    decoupling == null
+      ? 'GLD − SLV 5D'
+      : decoupling >= 1.5
+        ? '金强于银 · 避险溢价'
+        : decoupling <= -1.5
+          ? '银强于金 · 顺周期弹性'
+          : '金银同步'
+
+  return (
+    <div
+      data-testid="macro-fx-gold-anchor-strip"
+      aria-label="美元·汇金与避险锚"
+      className="mt-4 flex flex-col gap-2 border-t border-white/[0.07] pt-3.5 text-xs tabular-nums"
+    >
+      <div className="flex flex-wrap items-center justify-between gap-2">
+        <span className="font-semibold text-secondary">美元·汇金与避险锚</span>
+        <span className="font-mono text-muted">实时复用主盘读数 · 缺失诚实留白</span>
+      </div>
+      <div className="grid grid-cols-2 gap-2 sm:grid-cols-3 lg:grid-cols-5">
+        <div
+          data-anchor-chip="dxy"
+          className="tb-plate-hairline flex flex-col justify-between gap-1 px-3 py-2"
+        >
+          <span className="text-muted">DXY 美元指数</span>
+          <div className="flex items-baseline justify-between gap-2 font-mono">
+            <span className="text-table font-semibold text-primary">{formatLevel(dxyVal)}</span>
+            <span
+              className={cn(
+                'text-xs',
+                dxy5d == null ? 'text-muted' : dxy5d >= 1.5 ? 'text-warn' : dxy5d <= -1.5 ? 'text-pos' : 'text-secondary',
+              )}
+            >
+              5D {fmtSignedPct(dxy5d, 2)}
+            </span>
+          </div>
+        </div>
+
+        <div
+          data-anchor-chip="usdjpy"
+          className="tb-plate-hairline flex flex-col justify-between gap-1 px-3 py-2"
+        >
+          <span className="text-muted">USD/JPY</span>
+          <div className="flex items-baseline justify-between gap-2 font-mono">
+            <span className={cn('text-table font-semibold', usdjpyVal != null && usdjpyVal >= 158 ? 'text-warn' : 'text-primary')}>
+              {formatLevel(usdjpyVal)}
+            </span>
+            <span
+              className={cn(
+                'text-xs',
+                usdjpy5d == null ? 'text-muted' : usdjpy5d <= -2 ? 'text-neg' : 'text-secondary',
+              )}
+            >
+              5D {fmtSignedPct(usdjpy5d, 2)}
+            </span>
+          </div>
+        </div>
+
+        <div
+          data-anchor-chip="gold"
+          className="tb-plate-hairline flex flex-col justify-between gap-1 px-3 py-2"
+        >
+          <span className="text-muted">黄金 GLD/GOLD</span>
+          <div className="flex items-baseline justify-between gap-2 font-mono">
+            <span className="text-table font-semibold text-primary">{formatLevel(goldVal)}</span>
+            <span
+              className={cn(
+                'text-xs',
+                gold5d == null ? 'text-muted' : gold5d > 0 ? 'text-pos' : gold5d < 0 ? 'text-neg' : 'text-secondary',
+              )}
+            >
+              5D {fmtSignedPct(gold5d, 2)}
+            </span>
+          </div>
+        </div>
+
+        <div
+          data-anchor-chip="gold_silver_decoupling"
+          className="tb-plate-hairline flex flex-col justify-between gap-1 px-3 py-2"
+        >
+          <span className="text-muted">金银解耦 (GLD−SLV 5D)</span>
+          <div className="flex items-baseline justify-between gap-2">
+            <span
+              className={cn(
+                'font-mono text-table font-semibold',
+                decoupling == null ? 'text-muted' : decoupling >= 1.5 ? 'text-warn' : 'text-primary',
+              )}
+            >
+              {fmtSignedPp(decoupling, 1)}
+            </span>
+            <span className="truncate text-muted">{decouplingNote}</span>
+          </div>
+        </div>
+
+        <div
+          data-anchor-chip="collateral_corr"
+          title={col?.summary_zh}
+          className="tb-plate-hairline col-span-2 flex flex-col justify-between gap-1 px-3 py-2 sm:col-span-1"
+        >
+          <span className="text-muted">抵押品三态 · 63D股金相关</span>
+          <div className="flex items-baseline justify-between gap-2">
+            <span className={cn('truncate font-medium', colToneCls)}>
+              {col?.label_zh ?? '—'}
+            </span>
+            <span className="shrink-0 font-mono text-primary">
+              {corrGldSpy != null ? `${corrGldSpy > 0 ? '+' : ''}${corrGldSpy.toFixed(2)}` : '—'}
+            </span>
+          </div>
+        </div>
+      </div>
+    </div>
   )
 }
 

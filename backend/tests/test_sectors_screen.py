@@ -37,7 +37,7 @@ def test_empty_database_lists_every_etf_without_values(client):
     body = client.get("/api/screens/sectors").json()
     assert [(g["key"], len(g["rows"]), g["computed"]) for g in body["groups"]] == [
         ("xl", 11, 0),
-        ("themes", 14, 0),
+        ("themes", 18, 0),
         ("styles", 7, 0),
     ]
     assert body["trails"] == []
@@ -150,7 +150,9 @@ def test_custom_basket_series_is_stored_on_materialize_not_on_get(client):
 
     seed("CRWV", [10, 20, 30])
     seed("NBIS", [10, 10, 20])
-    seed("ORCL", [10, 30, 30])
+    seed("EQIX", [10, 30, 30])
+    # ecosystem_giant (`ORCL`) must NEVER dilute index bar synthesis.
+    seed("ORCL", [10, 100, 100])
     # GET /api/screens/sectors must stay strictly read-only and never write to daily_bars.
     resp = client.get("/api/screens/sectors")
     assert resp.status_code == 200
@@ -165,16 +167,20 @@ def test_custom_basket_series_is_stored_on_materialize_not_on_get(client):
     from app.data import baskets as data_baskets
 
     bars = store.get_bars(conn, "AIDC")
-    holdings = [row["asset"] for row in data_baskets.get_basket_constituents(conn, "AIDC")]
+    constituent_rows = data_baskets.get_basket_constituents(conn, "AIDC")
+    holdings = [row["asset"] for row in constituent_rows]
     assert store.get_holdings(conn, "AIDC") == []
     assert store.instrument(conn, "AIDC")["kind"] == "basket"
     source = conn.execute(
         "SELECT source FROM daily_bars WHERE symbol = 'AIDC' ORDER BY date DESC LIMIT 1"
     ).fetchone()[0]
     conn.close()
-    from app.universe import BASKET_MEMBERS
+    from app.universe import BASKET_ALL_MEMBERS
 
     assert [bar.date for bar in bars] == dates(3)
     assert bars[-1].close == pytest.approx((3 + 2 + 3) / 3 * 100)
-    assert set(holdings) == set(BASKET_MEMBERS["AIDC"])
+    assert set(holdings) == set(BASKET_ALL_MEMBERS["AIDC"])
+    orcl_row = next(row for row in constituent_rows if row["asset"] == "ORCL")
+    assert float(orcl_row["weight"]) == 0.0
+    assert str(orcl_row["role"]) == "ecosystem_giant"
     assert source == "basket"

@@ -1,5 +1,6 @@
 import { RotateCcw } from 'lucide-react'
 import { useEffect, useId, useMemo, useRef, useState } from 'react'
+import { CHART_COLORS } from '@/components/charts/chartTheme'
 import { StatusBadge } from '@/components/Primitives'
 import { cn } from '@/lib/utils'
 import {
@@ -19,9 +20,9 @@ import {
   STATE_TONE,
 } from './marketFormat'
 
-const VIEW_W = 468
+const VIEW_W = 500
 const VIEW_H = 400
-const CX = 234
+const CX = 250
 const CY = 200
 const OUTER_R = 118
 const BEZEL_R = 128
@@ -80,17 +81,10 @@ function springEase(t: number): number {
 }
 
 function bandStrokeColor(band: OctantBand): string {
-  if (band === 'high') return '#F28295'
-  if (band === 'alert') return '#F0C67B'
-  if (band === 'normal') return '#6AE5BC'
-  return '#64748B'
-}
-
-function bandFillRgba(band: OctantBand, alpha = 0.16): string {
-  if (band === 'high') return `rgba(242, 130, 149, ${alpha})`
-  if (band === 'alert') return `rgba(240, 198, 123, ${alpha})`
-  if (band === 'normal') return `rgba(106, 229, 188, ${alpha})`
-  return 'rgba(148, 163, 184, 0.06)'
+  if (band === 'high') return CHART_COLORS.neg
+  if (band === 'alert') return CHART_COLORS.warn
+  if (band === 'normal') return CHART_COLORS.pos
+  return CHART_COLORS.benchA
 }
 
 type PolygonSegments = {
@@ -238,28 +232,7 @@ export function MacroOctantCompass({
 }) {
   const uid = useId().replace(/:/g, '')
   const [localHoverAxis, setLocalHoverAxis] = useState<OctantAxisKey | null>(null)
-  const [tiltTransform, setTiltTransform] = useState<string>('rotateY(0deg) rotateX(0deg) translateZ(0px)')
   const activeAxisKey = hoveredAxisKey ?? localHoverAxis
-
-  const handleStagePointerMove = (e: React.PointerEvent<HTMLDivElement>) => {
-    if (import.meta.env.MODE === 'test') return
-    if (
-      typeof window !== 'undefined' &&
-      typeof window.matchMedia === 'function' &&
-      window.matchMedia('(prefers-reduced-motion: reduce)').matches
-    ) {
-      return
-    }
-    const rect = e.currentTarget.getBoundingClientRect()
-    if (!rect.width || !rect.height) return
-    const nx = ((e.clientX - rect.left) / rect.width - 0.5) * 2
-    const ny = ((e.clientY - rect.top) / rect.height - 0.5) * 2
-    setTiltTransform(`rotateY(${(nx * 4).toFixed(2)}deg) rotateX(${(-ny * 4).toFixed(2)}deg) translateZ(4px)`)
-  }
-
-  const handleStagePointerLeave = () => {
-    setTiltTransform('rotateY(0deg) rotateX(0deg) translateZ(0px)')
-  }
 
   const axisMap = useMemo(() => {
     const map = new Map<OctantAxisKey, OctantAxisModel>()
@@ -444,17 +417,8 @@ export function MacroOctantCompass({
         )}
       </div>
 
-      <div
-        className="tb-compass-3d-stage relative flex items-center justify-center py-1"
-        onPointerMove={handleStagePointerMove}
-        onPointerLeave={handleStagePointerLeave}
-      >
-        {/* Ambient glacial refraction orb behind the dial so Frosted Quartz translucency shines */}
-        <div aria-hidden="true" className="tb-hero-refraction left-1/2 top-1/2 -translate-x-1/2 -translate-y-1/2" />
-        <div
-          className="tb-compass-3d-card relative z-10 w-full max-w-[468px]"
-          style={import.meta.env.MODE === 'test' ? undefined : { transform: tiltTransform }}
-        >
+      <div className="relative flex items-center justify-center py-1">
+        <div className="relative w-full max-w-[500px]">
         <svg
           role="img"
           aria-label="八维宏观压力罗盘图"
@@ -462,50 +426,42 @@ export function MacroOctantCompass({
           className="h-auto w-full select-none overflow-visible"
         >
           <defs>
-            {/* Sapphire-Quartz radial crystal dial */}
-            <radialGradient id={`${uid}-dialGlass`} cx="50%" cy="32%" r="65%">
-              <stop offset="0%" stopColor="rgba(255, 255, 255, 0.11)" />
-              <stop offset="48%" stopColor="rgba(225, 238, 255, 0.032)" />
-              <stop offset="100%" stopColor="rgba(4, 10, 22, 0.42)" />
+            {/* Monochrome Frosted Quartz radial dial */}
+            <radialGradient id={`${uid}-dialGlass`} cx="50%" cy="35%" r="65%">
+              <stop offset="0%" stopColor="rgba(255, 255, 255, 0.08)" />
+              <stop offset="52%" stopColor="rgba(225, 238, 255, 0.025)" />
+              <stop offset="100%" stopColor="rgba(8, 13, 24, 0.44)" />
             </radialGradient>
-            {/* Top specular glass rim arc */}
+            {/* Specular quartz rim */}
             <linearGradient id={`${uid}-rimSpecular`} x1="0%" y1="0%" x2="0%" y2="100%">
-              <stop offset="0%" stopColor="rgba(255, 255, 255, 0.48)" />
-              <stop offset="38%" stopColor="rgba(207, 227, 255, 0.14)" />
+              <stop offset="0%" stopColor="rgba(248, 250, 252, 0.34)" />
+              <stop offset="45%" stopColor="rgba(207, 227, 255, 0.14)" />
               <stop offset="100%" stopColor="rgba(255, 255, 255, 0.04)" />
             </linearGradient>
-            {/* Frosted crystal polygon gradient */}
+            {/* Subtle monochrome mineral polygon fill (soft amethyst only on historical replay) */}
             <radialGradient id={`${uid}-polyCrystal`} cx="50%" cy="45%" r="58%">
               <stop
                 offset="0%"
-                stopColor={
-                  isScrubbed
-                    ? 'rgba(183, 148, 246, 0.28)'
-                    : activeCompositeBand === 'high'
-                      ? 'rgba(242, 130, 149, 0.26)'
-                      : activeCompositeBand === 'alert'
-                        ? 'rgba(240, 198, 123, 0.24)'
-                        : 'rgba(106, 229, 188, 0.28)'
-                }
+                stopColor={isScrubbed ? 'rgba(183, 148, 246, 0.22)' : 'rgba(207, 227, 255, 0.16)'}
               />
-              <stop offset="70%" stopColor="rgba(207, 227, 255, 0.14)" />
-              <stop offset="100%" stopColor="rgba(255, 255, 255, 0.04)" />
+              <stop offset="68%" stopColor="rgba(207, 227, 255, 0.07)" />
+              <stop offset="100%" stopColor="rgba(255, 255, 255, 0.02)" />
             </radialGradient>
-            {/* Recessed sapphire glass center hub */}
+            {/* Recessed quartz center hub */}
             <radialGradient id={`${uid}-hubGlass`} cx="50%" cy="25%" r="75%">
-              <stop offset="0%" stopColor="rgba(255, 255, 255, 0.15)" />
-              <stop offset="60%" stopColor="rgba(14, 22, 36, 0.86)" />
+              <stop offset="0%" stopColor="rgba(255, 255, 255, 0.12)" />
+              <stop offset="60%" stopColor="rgba(14, 22, 36, 0.88)" />
               <stop offset="100%" stopColor="rgba(7, 11, 20, 0.96)" />
             </radialGradient>
           </defs>
 
-          {/* Outer Sapphire-Quartz optical bezel & top specular rim */}
+          {/* Outer Monochrome-Quartz bezel */}
           <circle
             cx={CX}
             cy={CY}
             r={BEZEL_R + 3}
             fill="none"
-            stroke="rgba(235, 245, 255, 0.08)"
+            stroke="rgba(235, 245, 255, 0.06)"
             strokeWidth="1"
             aria-hidden="true"
           />
@@ -515,7 +471,7 @@ export function MacroOctantCompass({
             r={BEZEL_R}
             fill={`url(#${uid}-dialGlass)`}
             stroke={`url(#${uid}-rimSpecular)`}
-            strokeWidth="1.25"
+            strokeWidth="1.15"
             aria-hidden="true"
           />
 
@@ -537,43 +493,23 @@ export function MacroOctantCompass({
                   y2={p2.y}
                   stroke={
                     isQuadrant
-                      ? 'rgba(226, 232, 240, 0.65)'
+                      ? 'rgba(226, 232, 240, 0.52)'
                       : isMajor
-                        ? 'rgba(148, 163, 184, 0.45)'
+                        ? 'rgba(148, 163, 184, 0.36)'
                         : isMid
-                          ? 'rgba(148, 163, 184, 0.28)'
-                          : 'rgba(148, 163, 184, 0.16)'
+                          ? 'rgba(148, 163, 184, 0.22)'
+                          : 'rgba(148, 163, 184, 0.12)'
                   }
-                  strokeWidth={isQuadrant ? 1.5 : isMajor ? 1 : 0.6}
+                  strokeWidth={isQuadrant ? 1.4 : isMajor ? 0.95 : 0.6}
                 />
               )
             })}
           </g>
 
-          {/* Crisp 0.5px mineral calibration rings (45 / 75 / 100) */}
-          <circle cx={CX} cy={CY} r={OUTER_R} fill="none" stroke="rgba(242, 130, 149, 0.24)" strokeWidth="0.75" />
-          <circle cx={CX} cy={CY} r={scoreToRadius(75)} fill="none" stroke="rgba(240, 198, 123, 0.26)" strokeWidth="0.6" strokeDasharray="3 3" />
-          <circle cx={CX} cy={CY} r={scoreToRadius(45)} fill="none" stroke="rgba(106, 229, 188, 0.26)" strokeWidth="0.6" strokeDasharray="2 3" />
-
-          {/* Independent per-axis sector wedges shaded by EACH axis's own band */}
-          {resolvedAxes.map((ax) => {
-            const animScore = animatedScores[ax.key]
-            if (!isNum(animScore)) return null
-            const r = scoreToRadius(animScore)
-            const isHighlighted = activeAxisKey === ax.key || hoveredQuadrant === ax.quadrant
-            return (
-              <path
-                key={`wedge-${ax.key}`}
-                data-axis-wedge={ax.key}
-                data-wedge-band={ax.band}
-                d={describeSectorPath(CX, CY, r, ax.angleDeg - 22.5, ax.angleDeg + 22.5)}
-                fill={bandFillRgba(ax.band, isHighlighted ? 0.20 : 0.09)}
-                stroke={bandStrokeColor(ax.band)}
-                strokeOpacity={isHighlighted ? 0.55 : 0.22}
-                strokeWidth={isHighlighted ? 1 : 0.5}
-              />
-            )
-          })}
+          {/* Monochrome translucent quartz calibration rings (45 / 75 / 100) */}
+          <circle cx={CX} cy={CY} r={OUTER_R} fill="none" stroke="rgba(228, 240, 255, 0.16)" strokeWidth="0.8" />
+          <circle cx={CX} cy={CY} r={scoreToRadius(75)} fill="none" stroke="rgba(228, 240, 255, 0.14)" strokeWidth="0.65" strokeDasharray="3 3" />
+          <circle cx={CX} cy={CY} r={scoreToRadius(45)} fill="none" stroke="rgba(228, 240, 255, 0.11)" strokeWidth="0.6" strokeDasharray="2 3" />
 
           {/* Active hovered quadrant highlight sector */}
           {hoveredQuadrant && (
@@ -586,20 +522,20 @@ export function MacroOctantCompass({
                 OCTANT_QUADRANT_META[hoveredQuadrant].startDeg,
                 OCTANT_QUADRANT_META[hoveredQuadrant].endDeg,
               )}
-              fill="rgba(147, 197, 253, 0.05)"
-              stroke="rgba(147, 197, 253, 0.26)"
+              fill="rgba(207, 227, 255, 0.045)"
+              stroke="rgba(207, 227, 255, 0.22)"
               strokeWidth="0.8"
             />
           )}
 
           {/* Orthogonal quadrant dividers */}
-          <g stroke="rgba(255, 255, 255, 0.08)" strokeWidth="0.75" aria-hidden="true">
+          <g stroke="rgba(228, 240, 255, 0.08)" strokeWidth="0.75" aria-hidden="true">
             <line x1={CX} y1={CY - BEZEL_R} x2={CX} y2={CY + BEZEL_R} />
             <line x1={CX - BEZEL_R} y1={CY} x2={CX + BEZEL_R} y2={CY} />
           </g>
 
           {/* Ring threshold labels seated inside each ring along the -45° bisector between SPX/200MA and 50MA广度 (strict >=12px floor) */}
-          <g aria-hidden="true" fontSize={12} fill="#8CA0B8" fontFamily="var(--font-mono)" textAnchor="middle" dominantBaseline="central">
+          <g aria-hidden="true" fontSize={12} fill={CHART_COLORS.axisText} fontFamily="var(--font-mono)" textAnchor="middle" dominantBaseline="central">
             {[
               { label: '45', r: scoreToRadius(45) - 8 },
               { label: '75', r: scoreToRadius(75) - 8 },
@@ -614,7 +550,7 @@ export function MacroOctantCompass({
             })}
           </g>
 
-          {/* 8 spokes */}
+          {/* 8 monochrome quartz spokes */}
           {resolvedAxes.map((ax) => {
             const outer = polarToCartesian(CX, CY, OUTER_R, ax.angleDeg)
             const isMissing = !isNum(ax.score)
@@ -632,8 +568,8 @@ export function MacroOctantCompass({
                   isMissing
                     ? '#475569'
                     : isHighlighted
-                      ? 'rgba(147, 197, 253, 0.48)'
-                      : 'rgba(255, 255, 255, 0.08)'
+                      ? 'rgba(207, 227, 255, 0.52)'
+                      : 'rgba(228, 240, 255, 0.09)'
                 }
                 strokeWidth={isHighlighted ? 1.25 : 0.75}
                 strokeDasharray={isMissing ? '3 4' : undefined}
@@ -646,7 +582,7 @@ export function MacroOctantCompass({
             <polygon
               data-polygon={isScrubbed ? 'today-ref' : 'prev-1m'}
               points={refPoly.fillPoints}
-              fill="rgba(148, 163, 184, 0.04)"
+              fill="rgba(148, 163, 184, 0.035)"
               stroke="none"
             />
           )}
@@ -655,8 +591,8 @@ export function MacroOctantCompass({
               key={`ref-s-${i}`}
               d={d}
               fill="none"
-              stroke="rgba(148, 163, 184, 0.48)"
-              strokeWidth="1.2"
+              stroke="rgba(148, 163, 184, 0.44)"
+              strokeWidth="1.15"
               strokeDasharray="5 4"
             />
           ))}
@@ -665,13 +601,13 @@ export function MacroOctantCompass({
               key={`ref-g-${i}`}
               d={d}
               fill="none"
-              stroke="rgba(100, 116, 139, 0.30)"
+              stroke="rgba(100, 116, 139, 0.28)"
               strokeWidth="1"
               strokeDasharray="2 4"
             />
           ))}
 
-          {/* Active Today / Scrubbed Historical Date T frosted crystal polygon */}
+          {/* Active Today / Scrubbed Historical Date T monochrome quartz polygon */}
           {activePoly.fillPoints && (
             <polygon
               data-polygon="active"
@@ -685,8 +621,8 @@ export function MacroOctantCompass({
               key={`act-s-${i}`}
               d={d}
               fill="none"
-              stroke={isScrubbed ? '#B794F6' : 'rgba(232, 244, 255, 0.84)'}
-              strokeWidth="1.65"
+              stroke={isScrubbed ? '#B794F6' : 'rgba(232, 244, 255, 0.88)'}
+              strokeWidth="1.7"
               strokeLinecap="round"
             />
           ))}
@@ -696,37 +632,35 @@ export function MacroOctantCompass({
               data-missing-gap="true"
               d={d}
               fill="none"
-              stroke="#64748B"
+              stroke={CHART_COLORS.benchA}
               strokeWidth="1.2"
               strokeDasharray="4 4"
             />
           ))}
 
-          {/* Sleek raised 2.5D center hub dial with 3-segment arc gauge (0-45 / 45-75 / 75-100) */}
+          {/* Recessed quartz center hub dial with monochrome track & semantic composite arc */}
           <g data-testid="octant-center-hub">
-            {/* 3-segment background calibration arc track (-225° to +45°, 270° sweep) */}
             <path
               d={describeArcPath(CX, CY, HUB_ARC_R, -225, -225 + 270 * 0.45)}
               fill="none"
-              stroke="rgba(106, 229, 188, 0.22)"
-              strokeWidth="2.5"
+              stroke="rgba(228, 240, 255, 0.14)"
+              strokeWidth="2.4"
               strokeLinecap="round"
             />
             <path
               d={describeArcPath(CX, CY, HUB_ARC_R, -225 + 270 * 0.45 + 3, -225 + 270 * 0.75)}
               fill="none"
-              stroke="rgba(240, 198, 123, 0.22)"
-              strokeWidth="2.5"
+              stroke="rgba(228, 240, 255, 0.14)"
+              strokeWidth="2.4"
               strokeLinecap="round"
             />
             <path
               d={describeArcPath(CX, CY, HUB_ARC_R, -225 + 270 * 0.75 + 3, 45)}
               fill="none"
-              stroke="rgba(242, 130, 149, 0.22)"
-              strokeWidth="2.5"
+              stroke="rgba(228, 240, 255, 0.14)"
+              strokeWidth="2.4"
               strokeLinecap="round"
             />
-            {/* Active composite progress arc */}
             {activeCompositeScore != null && activeCompositeScore > 0 && (
               <path
                 d={describeArcPath(
@@ -764,8 +698,8 @@ export function MacroOctantCompass({
               y={CY}
               textAnchor="middle"
               fontSize={18}
-              fontWeight="300"
-              fill={activeCompositeScore != null ? '#F8FAFC' : '#94A3B8'}
+              fontWeight="400"
+              fill={activeCompositeScore != null ? CHART_COLORS.primaryText : CHART_COLORS.benchB}
               fontFamily="var(--font-mono)"
             >
               {activeCompositeScore != null ? activeCompositeScore.toFixed(0) : '—'}
@@ -775,13 +709,13 @@ export function MacroOctantCompass({
               y={CY + 14}
               textAnchor="middle"
               fontSize={12}
-              fill="rgba(208, 224, 244, 0.62)"
+              fill={CHART_COLORS.axisText}
             >
               压力分
             </text>
           </g>
 
-          {/* Interactive axis nodes & 12px perimeter labels */}
+          {/* Interactive axis nodes & 12px perimeter labels (colored halos ONLY on alert/high nodes) */}
           {resolvedAxes.map((ax) => {
             const animScore = animatedScores[ax.key]
             const isMissing = !isNum(ax.score)
@@ -791,9 +725,14 @@ export function MacroOctantCompass({
             const textAnchor: 'start' | 'end' | 'middle' =
               cosA > 0.2 ? 'start' : cosA < -0.2 ? 'end' : 'middle'
             const labelX = cosA > 0.2 ? labelPos.x - 2 : cosA < -0.2 ? labelPos.x + 2 : labelPos.x
-            const dotColor = bandStrokeColor(ax.band)
             const isStressedDot = ax.band === 'high' || ax.band === 'alert'
+            const dotColor = isStressedDot ? bandStrokeColor(ax.band) : '#CBD5E1'
             const isActive = activeAxisKey === ax.key || hoveredQuadrant === ax.quadrant
+            const subtitleText = isMissing
+              ? '暂缺'
+              : activeAxisKey === ax.key && ax.rawFormatted !== '—'
+                ? `${ax.score!.toFixed(0)}分 · ${ax.rawFormatted}`
+                : `${ax.score!.toFixed(0)}分`
 
             return (
               <g
@@ -834,20 +773,21 @@ export function MacroOctantCompass({
                         data-stress-pulse={ax.band}
                         cx={pt.x}
                         cy={pt.y}
-                        r={ax.band === 'high' ? 9 : 7.5}
-                        fill="none"
+                        r={ax.band === 'high' ? 9.5 : 8}
+                        fill={ax.band === 'high' ? 'rgba(242, 130, 149, 0.14)' : 'rgba(240, 198, 123, 0.12)'}
                         stroke={dotColor}
-                        strokeOpacity={ax.band === 'high' ? 0.75 : 0.5}
-                        strokeWidth={ax.band === 'high' ? 1.5 : 1}
+                        strokeOpacity={ax.band === 'high' ? 0.78 : 0.56}
+                        strokeWidth={ax.band === 'high' ? 1.5 : 1.1}
                       />
                     )}
                     <circle
+                      data-axis-node={ax.key}
                       cx={pt.x}
                       cy={pt.y}
-                      r={isActive ? 5.5 : ax.band === 'high' ? 4.8 : 4}
+                      r={isActive ? 5.2 : ax.band === 'high' ? 4.6 : 3.8}
                       fill={dotColor}
-                      stroke="rgba(255, 255, 255, 0.88)"
-                      strokeWidth="1.25"
+                      stroke={isStressedDot ? 'rgba(255, 255, 255, 0.90)' : 'rgba(248, 250, 252, 0.76)'}
+                      strokeWidth="1.2"
                     />
                   </>
                 ) : (
@@ -856,8 +796,8 @@ export function MacroOctantCompass({
                     cx={polarToCartesian(CX, CY, OUTER_R * 0.56, ax.angleDeg).x}
                     cy={polarToCartesian(CX, CY, OUTER_R * 0.56, ax.angleDeg).y}
                     r={4.5}
-                    fill="#0B1019"
-                    stroke="#64748B"
+                    fill={CHART_COLORS.canvas}
+                    stroke={CHART_COLORS.benchA}
                     strokeWidth="1.4"
                     strokeDasharray="2 2"
                   />
@@ -869,7 +809,7 @@ export function MacroOctantCompass({
                   textAnchor={textAnchor}
                   fontSize={12}
                   fontWeight={isActive || isStressedDot ? '600' : '500'}
-                  fill={isMissing ? '#8492AA' : isActive ? '#EEF2FF' : isStressedDot ? dotColor : '#9CA9BE'}
+                  fill={isMissing ? CHART_COLORS.axisText : isActive ? CHART_COLORS.primaryText : isStressedDot ? dotColor : CHART_COLORS.labelText}
                 >
                   {ax.shortLabel}
                 </text>
@@ -879,9 +819,9 @@ export function MacroOctantCompass({
                   textAnchor={textAnchor}
                   fontSize={12}
                   fontFamily="var(--font-mono)"
-                  fill={isMissing ? '#8492AA' : '#EEF2FF'}
+                  fill={isMissing ? CHART_COLORS.axisText : CHART_COLORS.primaryText}
                 >
-                  {isMissing ? '暂缺' : `${ax.score!.toFixed(0)}分`}
+                  {subtitleText}
                 </text>
               </g>
             )

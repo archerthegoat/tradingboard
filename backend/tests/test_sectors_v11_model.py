@@ -300,11 +300,11 @@ def test_clean_two_class_taxonomy_dedupes_defensive_xl_and_exposes_asset_class(
 
     assert not ({"XLP", "XLV", "XLU"} & set(THEMES))
     assert not ({"XLP", "XLV", "XLU"} & set(THEME_CLUSTERS))
-    assert len(THEMES) == 14
+    assert len(THEMES) == 18
     assert {"XLP", "XLV", "XLU"}.issubset(set(XL))
 
     all_syms = [s for _, _, members in SECTOR_GROUPS for s in members]
-    assert len(all_syms) == len(set(all_syms)) == 32
+    assert len(all_syms) == len(set(all_syms)) == 36
     for sym in all_syms:
         expected = "basket" if sym in BASKET_MEMBERS else "etf"
         assert SECTOR_ASSET_CLASS[sym] == expected
@@ -313,7 +313,7 @@ def test_clean_two_class_taxonomy_dedupes_defensive_xl_and_exposes_asset_class(
     body = client.get("/api/screens/sectors").json()
     assert [(g["key"], len(g["rows"])) for g in body["groups"]] == [
         ("xl", 11),
-        ("themes", 14),
+        ("themes", 18),
         ("styles", 7),
     ]
     for g in body["groups"]:
@@ -552,7 +552,7 @@ def test_migration_29_live_upgrade_separates_baskets_and_purges_retired_etfs() -
 
         db._ensure_schema(c_up, memory=True)
         db._ensure_schema(c_up, memory=True)
-        assert c_up.execute("PRAGMA user_version").fetchone()[0] == 29
+        assert c_up.execute("PRAGMA user_version").fetchone()[0] == 30
         assert c_up.execute("PRAGMA foreign_key_check").fetchall() == []
 
         assert (
@@ -576,8 +576,10 @@ def test_capped_cw_zero_weight_fix_and_bar_coverage_health_gate(isolated_client)
     days = _trading_days(40)
     as_of = days[-1]
 
-    # A. AIDC (6 members): 5 US members have SEC shares, NBIS has bars but NO SEC shares.
-    #    5/6 = 83.3% >= 70% -> capped_cw activates & NBIS gets fair ~16.67% (NEVER 0.0%!).
+    # A. AIDC (7 index members): 6 US members have SEC shares, NBIS has bars but NO SEC shares.
+    #    6/7 = 85.7% >= 70% -> capped_cw activates & NBIS gets fair ~14.29% (NEVER 0.0%!).
+    from app.universe import BASKET_ALL_MEMBERS
+
     aidc_members = BASKET_MEMBERS["AIDC"]
     conn = db.connect(db_path)
     try:
@@ -588,7 +590,7 @@ def test_capped_cw_zero_weight_fix_and_bar_coverage_health_gate(isolated_client)
                 _seed_quarterly_sec(
                     conn,
                     sym,
-                    shares=(5.0 - 0.5 * idx) * 100_000_000.0,
+                    shares=(8.0 - 0.5 * idx) * 100_000_000.0,
                     q_rev=5_000_000_000.0,
                     q_ni=800_000_000.0,
                     q_opinc=1_000_000_000.0,
@@ -599,7 +601,7 @@ def test_capped_cw_zero_weight_fix_and_bar_coverage_health_gate(isolated_client)
             else:
                 pass
 
-        # B. MEM (5 members): only 3 members have bars (60% < 70%) -> data_incomplete=True!
+        # B. MEM (8 index members): only 3 members have bars (37.5% < 70%) -> data_incomplete=True!
         for sym in BASKET_MEMBERS["MEM"][:3]:
             _seed_bars(conn, sym, _bars(days, [80.0 + 0.1 * i for i in range(len(days))]))
         conn.commit()
@@ -610,7 +612,7 @@ def test_capped_cw_zero_weight_fix_and_bar_coverage_health_gate(isolated_client)
         assert built_aidc.coverage_status == "partial_mcap_fallback"
         assert built_aidc.data_incomplete is False
         assert built_aidc.mcap_fallback_members == ("NBIS",)
-        assert built_aidc.latest_weights["NBIS"] == pytest.approx(1.0 / 6.0, rel=1e-3)
+        assert built_aidc.latest_weights["NBIS"] == pytest.approx(1.0 / 7.0, rel=1e-3)
         assert sum(built_aidc.latest_weights.values()) == pytest.approx(1.0, abs=1e-6)
         assert all(w > 0.0 for w in built_aidc.latest_weights.values())
 
@@ -619,13 +621,15 @@ def test_capped_cw_zero_weight_fix_and_bar_coverage_health_gate(isolated_client)
         assert built_mem.data_incomplete is True
         assert built_mem.coverage_status == "data_incomplete"
         assert built_mem.bar_coverage_count == 3
-        assert built_mem.configured_count == 5
+        assert built_mem.configured_count == 8
 
         # Materialize and verify holdings endpoint excludes baskets!
         data_baskets.materialize_baskets(conn, "2026-11-20T22:00:00+00:00")
         assert store.instrument(conn, "AIDC")["kind"] == "basket"
         assert store.get_holdings(conn, "AIDC") == []
-        assert len(data_baskets.get_basket_constituents(conn, "AIDC")) == 6
+        assert len(data_baskets.get_basket_constituents(conn, "AIDC")) == len(
+            BASKET_ALL_MEMBERS["AIDC"]
+        )
     finally:
         conn.close()
 
@@ -635,14 +639,14 @@ def test_capped_cw_zero_weight_fix_and_bar_coverage_health_gate(isolated_client)
 
     aidc_detail = client.get("/api/screens/sector", params={"symbol": "AIDC"}).json()
     by_sym = {h["symbol"]: h for h in aidc_detail["holdings"]}
-    assert by_sym["NBIS"]["weight"] == pytest.approx(16.6667, abs=0.05)
+    assert by_sym["NBIS"]["weight"] == pytest.approx(100.0 / 7.0, abs=0.05)
     assert aidc_detail["holdings_weight_sum_pct"] == pytest.approx(100.0, abs=0.1)
     assert aidc_detail["data_incomplete"] is False
 
     mem_detail = client.get("/api/screens/sector", params={"symbol": "MEM"}).json()
     assert mem_detail["data_incomplete"] is True
     assert mem_detail["coverage_status"] == "data_incomplete"
-    assert mem_detail["bar_coverage_pct"] == pytest.approx(60.0)
+    assert mem_detail["bar_coverage_pct"] == pytest.approx(37.5)
     mem_by_sym = {h["symbol"]: h for h in mem_detail["holdings"]}
     assert "missing_bars" in mem_by_sym[BASKET_MEMBERS["MEM"][3]]["flags"]
 
@@ -703,18 +707,18 @@ def test_unified_table_drawer_parity_aidc_counts_and_sub_300ms_drilldown(
             xlk_holdings.append(Holding(sym, f"XLK Hold {idx}", 12.5, as_of))
         store.replace_holdings(conn, "XLK", xlk_holdings, "2026-11-20T22:00:00+00:00")
 
-        # Reproduce the live AIDC bug:
-        # - ORCL: large profitable leader
+        # Reproduce the live AIDC bug (using index member EQIX as leader; ORCL is ecosystem_giant):
+        # - EQIX: large profitable leader (supply_chain index member)
         # - IREN, APLD, CIFR: 3 high-vol unprofitable speculative stocks
-        # - NBIS, CRWV: missing SEC + short bars -> tier="unknown" (4/6 = 66.7% < 70% classified!)
+        # - NBIS, CRWV: missing SEC + short bars -> tier="unknown"
         _seed_bars(
             conn,
-            "ORCL",
+            "EQIX",
             _bars(days, [150.0 + 0.1 * i for i in range(len(days))], volume=8_000_000.0),
         )
         _seed_quarterly_sec(
             conn,
-            "ORCL",
+            "EQIX",
             shares=2_800_000_000.0,
             q_rev=14_000_000_000.0,
             q_ni=3_000_000_000.0,

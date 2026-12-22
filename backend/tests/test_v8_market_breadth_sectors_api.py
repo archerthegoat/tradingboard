@@ -931,13 +931,13 @@ def test_sectors_v8_12w_rrg_flow_regime_coverage_postclose_and_datasets_9_basket
             )
         # XLU: zero flow rows -> unavailable, flow_coverage_pct == 0.0
 
-        # QUANTUM: 4 of 5 members have 5d positive flow (80% >= 70% gate)
-        for m_sym in BASKET_MEMBERS["QUANTUM"][:4]:
+        # QUANTUM: 5 of 7 index members have 5d positive flow (71.4% >= 70% gate)
+        for m_sym in BASKET_MEMBERS["QUANTUM"][:5]:
             for d in days[-5:]:
                 store.upsert_flow(
                     conn, m_sym, longbridge.Flow(d, 250_000.0, 50_000.0, 0, 0, 0, 0), "t"
                 )
-        # MEM: only 2 of 5 members have flow (40% < 70% gate)
+        # MEM: only 2 of 8 index members have flow (25% < 70% gate)
         for m_sym in ("MU", "WDC"):
             for d in days[-5:]:
                 store.upsert_flow(
@@ -945,8 +945,8 @@ def test_sectors_v8_12w_rrg_flow_regime_coverage_postclose_and_datasets_9_basket
                 )
         conn.commit()
 
-        # Verify datasets.py includes ALL 9 custom theme baskets' US-listed members in Core tier!
-        assert len(BASKET_MEMBERS) == 9
+        # Verify datasets.py includes ALL 10 custom theme baskets' US-listed index members in Core!
+        assert len(BASKET_MEMBERS) == 10
         ordered, tail = datasets_mod.daily_flow_plan(conn, max_symbols=10)
         basket_core = datasets_mod.custom_basket_flow_symbols()
         expected_us_basket_members = {
@@ -956,7 +956,7 @@ def test_sectors_v8_12w_rrg_flow_regime_coverage_postclose_and_datasets_9_basket
             if m not in massive.NON_US_EXPLICIT_SYMBOLS
         }
         assert set(basket_core) == expected_us_basket_members
-        assert len(basket_core) == 64
+        assert len(basket_core) == 83
         for sym in expected_us_basket_members:
             assert sym in ordered
             assert sym not in tail
@@ -983,12 +983,12 @@ def test_sectors_v8_12w_rrg_flow_regime_coverage_postclose_and_datasets_9_basket
     assert rows_by_sym["XLU"]["flow_regime"] == "unavailable"
     assert rows_by_sym["XLU"]["flow_coverage_pct"] == pytest.approx(0.0)
 
-    assert rows_by_sym["QUANTUM"]["flow_coverage"] == "4/5"
-    assert rows_by_sym["QUANTUM"]["flow_coverage_pct"] == pytest.approx(80.0)
+    assert rows_by_sym["QUANTUM"]["flow_coverage"] == "5/7"
+    assert rows_by_sym["QUANTUM"]["flow_coverage_pct"] == pytest.approx(71.4)
     assert rows_by_sym["QUANTUM"]["flow_regime"] == "sustained_inflow"
 
-    assert rows_by_sym["MEM"]["flow_coverage"] == "2/5"
-    assert rows_by_sym["MEM"]["flow_coverage_pct"] == pytest.approx(40.0)
+    assert rows_by_sym["MEM"]["flow_coverage"] == "2/8"
+    assert rows_by_sym["MEM"]["flow_coverage_pct"] == pytest.approx(25.0)
     assert rows_by_sym["MEM"]["flow_regime"] == "unavailable"
 
     # postclose_confirmation parity between /api/screens/sectors and /api/screens/market

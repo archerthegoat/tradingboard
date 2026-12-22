@@ -82,6 +82,7 @@ RING0_ALLOWLIST: tuple[tuple[str, re.Pattern[str]], ...] = (
     ),
     ("GET", re.compile(r"^/api/ledger/verify$")),
     ("GET", re.compile(r"^/api/news/briefs$")),
+    ("GET", re.compile(r"^/api/themes$")),
     # Stateless read-only calculators / dry-run validators (zero SQLite writes).
     ("POST", re.compile(r"^/api/valuation/calc$")),
     ("POST", re.compile(r"^/api/valuation/dossiers/validate$")),
@@ -111,6 +112,8 @@ RING1_ALLOWLIST: tuple[tuple[str, re.Pattern[str]], ...] = (
     ("POST", re.compile(r"^/api/valuation/dossiers/[A-Za-z0-9._-]+/decide$")),
     ("PUT", re.compile(r"^/api/research/playbooks/[A-Za-z0-9._-]+$")),
     ("POST", re.compile(r"^/api/research/playbooks/[A-Za-z0-9._-]+/decide$")),
+    ("PUT", re.compile(r"^/api/themes/[A-Za-z0-9._-]+/members$")),
+    ("POST", re.compile(r"^/api/data/refresh/symbols$")),
 )
 
 _DEV_SPLIT_REQUIRED_GET_PATTERNS: tuple[re.Pattern[str], ...] = (

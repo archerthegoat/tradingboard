@@ -12,7 +12,8 @@ from fastapi.middleware.gzip import GZipMiddleware
 from fastapi.responses import FileResponse, Response
 from fastapi.staticfiles import StaticFiles
 
-from app.actions import refresh, watchlist
+from app.actions import refresh, themes, watchlist
+from app.data import themes as themes_data
 from app.db import close_read_pool, connect, init_db, optimize_db
 from app.screens import (
     breadth,
@@ -80,7 +81,10 @@ async def lifespan(_: FastAPI):
     init_db()
     conn = connect()
     try:
-        watchlist.ensure_fixed(conn, datetime.now(UTC))
+        now_utc = datetime.now(UTC)
+        watchlist.ensure_fixed(conn, now_utc)
+        themes_data.ensure_default_themes_seeded(conn, now_utc.isoformat(timespec="seconds"))
+        conn.commit()
     finally:
         conn.close()
     _start_startup_warm_thread()
@@ -145,6 +149,7 @@ modules = (
     quant_math_api,
     watchlist_screen,
     watchlist,
+    themes,
     refresh,
 )
 for module in modules:

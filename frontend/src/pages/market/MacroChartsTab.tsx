@@ -1,5 +1,5 @@
 import { useQuery } from '@tanstack/react-query'
-import type { IRange, Time } from 'lightweight-charts'
+import type { Time } from 'lightweight-charts'
 import { Check, ChevronDown, ChevronRight, Minus, X } from 'lucide-react'
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { useLocation } from 'react-router'
@@ -253,50 +253,17 @@ export function MacroChartsTab({
     document.getElementById(scrollTargetId)?.scrollIntoView?.({ behavior: 'smooth', block: 'start' })
   }, [scrollTargetId, scrollTriggerKey, volQuery.data, macroQuery.data])
 
-  // Lightweight crosshair & time-range sync across the 3 independent <TelemetryPlate> LWC canvases.
+  // Crosshair hover sync ONLY across the 3 <TelemetryPlate> LWC canvases (zoom stays 100% independent per chart).
   const [hoveredTime, setHoveredTime] = useState<string | null>(null)
   const handlesRef = useRef<Map<string, ChartReadyHandle>>(new Map())
-  const rangeUnsubsRef = useRef<Map<string, () => void>>(new Map())
   const syncingCrosshairRef = useRef(false)
-  const syncingRangeRef = useRef(false)
 
   const handleChartReady = useCallback((paneId: string, handle: ChartReadyHandle | null) => {
-    const prevUnsub = rangeUnsubsRef.current.get(paneId)
-    if (prevUnsub) {
-      prevUnsub()
-      rangeUnsubsRef.current.delete(paneId)
-    }
     if (!handle) {
       handlesRef.current.delete(paneId)
       return
     }
     handlesRef.current.set(paneId, handle)
-    const ts = handle.chart.timeScale?.()
-    if (ts && typeof ts.subscribeVisibleTimeRangeChange === 'function') {
-      const onTimeRange = (nextRange: IRange<Time> | null) => {
-        if (!nextRange || syncingRangeRef.current || handle.isUpdatingData?.()) return
-        if (String(nextRange.from) > String(nextRange.to)) return
-        syncingRangeRef.current = true
-        try {
-          for (const [otherId, other] of handlesRef.current.entries()) {
-            if (otherId === paneId) continue
-            const otherTs = other.chart.timeScale?.()
-            if (!otherTs || typeof otherTs.setVisibleRange !== 'function') continue
-            try {
-              otherTs.setVisibleRange(nextRange)
-            } catch {
-              // Ignore non-overlapping ranges safely.
-            }
-          }
-        } finally {
-          syncingRangeRef.current = false
-        }
-      }
-      ts.subscribeVisibleTimeRangeChange(onTimeRange)
-      rangeUnsubsRef.current.set(paneId, () => {
-        ts.unsubscribeVisibleTimeRangeChange?.(onTimeRange)
-      })
-    }
   }, [])
 
   const handleCrosshairFromPane = useCallback((sourcePaneId: string, time: string | null) => {
@@ -415,16 +382,16 @@ export function MacroChartsTab({
       {
         key: 'hy-alert-35',
         price: 3.5,
-        color: '#FBBF24',
-        glowColor: 'rgba(251, 191, 36, 0.45)',
+        color: CHART_COLORS.warn,
+        glowColor: CHART_COLORS.glowWarn,
         label: '警戒 3.5%',
         dash: [5, 4],
       },
       {
         key: 'hy-high-50',
         price: 5.0,
-        color: '#FB7185',
-        glowColor: 'rgba(251, 113, 133, 0.55)',
+        color: CHART_COLORS.neg,
+        glowColor: CHART_COLORS.glowNeg,
         label: '高压 5.0%',
         dash: [6, 4],
       },
@@ -560,8 +527,8 @@ export function MacroChartsTab({
             align="start"
             items={[
               {
-                label: '三图十字光标与缩放联动',
-                detail: '美债期限利差、信用利差与联储资产负债表共享同一时间坐标与十字光标；所有时间跨度在前端 0ms 本地切片。',
+                label: '三图十字光标联动 · 缩放独立',
+                detail: '美债期限利差、信用利差与联储资产负债表共享十字光标悬浮读数，各图独立拖拽缩放并支持单图一键重置；所有时间跨度在前端 0ms 本地切片。',
               },
               {
                 label: '信用利差机构压力线与离屏胶囊',

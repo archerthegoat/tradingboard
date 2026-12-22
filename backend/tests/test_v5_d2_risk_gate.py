@@ -528,11 +528,11 @@ def test_migration_23_to_24_preserves_v1_0_and_v1_1_rows_and_isolates_v1_2_fdr()
         ).fetchone()[0]
         assert len(pre_rows) == 4 and pre_seq == 4
 
-        # Live upgrade Migration #23 -> #29 (and idempotent re-run).
+        # Live upgrade Migration #23 -> #30 (and idempotent re-run).
         db._ensure_schema(conn, memory=True)
         db._ensure_schema(conn, memory=True)
-        assert conn.execute("PRAGMA user_version").fetchone()[0] == 29
-        assert len(db.MIGRATIONS) == 29
+        assert conn.execute("PRAGMA user_version").fetchone()[0] == 30
+        assert len(db.MIGRATIONS) == 30
 
         post_rows = [
             tuple(r) for r in conn.execute("SELECT * FROM strategy_trials ORDER BY id ASC")

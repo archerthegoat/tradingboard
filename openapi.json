@@ -5029,6 +5029,75 @@
         }
       }
     },
+    "/api/themes": {
+      "get": {
+        "summary": "List Themes",
+        "description": "Return all active themes (`etf` and `basket`) with cluster, purity_note, and role members.",
+        "operationId": "listThemes",
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ThemesListResponse"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/themes/{symbol}/members": {
+      "put": {
+        "summary": "Update Theme Members",
+        "description": "Atomically replace a custom basket's 3-role members with global pure_play uniqueness.",
+        "operationId": "updateThemeMembers",
+        "parameters": [
+          {
+            "name": "symbol",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "title": "Symbol"
+            }
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/UpdateThemeMembersRequest"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/UpdateThemeMembersResponse"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
     "/api/data/refresh/symbols": {
       "post": {
         "summary": "Refresh Symbols Endpoint",
@@ -13671,6 +13740,22 @@
           "weight": {
             "type": "number",
             "title": "Weight"
+          },
+          "role": {
+            "anyOf": [
+              {
+                "type": "string",
+                "enum": [
+                  "pure_play",
+                  "supply_chain",
+                  "ecosystem_giant"
+                ]
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Role"
           },
           "us_listed": {
             "type": "boolean",
@@ -32050,6 +32135,184 @@
         ],
         "title": "TermRatioModel"
       },
+      "ThemeDefinitionItem": {
+        "properties": {
+          "symbol": {
+            "type": "string",
+            "title": "Symbol"
+          },
+          "label": {
+            "type": "string",
+            "title": "Label"
+          },
+          "asset_class": {
+            "type": "string",
+            "enum": [
+              "etf",
+              "basket"
+            ],
+            "title": "Asset Class"
+          },
+          "cluster": {
+            "type": "string",
+            "title": "Cluster"
+          },
+          "description": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Description"
+          },
+          "purity_note": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Purity Note"
+          },
+          "active": {
+            "type": "boolean",
+            "title": "Active",
+            "default": true
+          },
+          "sort_order": {
+            "type": "integer",
+            "title": "Sort Order",
+            "default": 0
+          },
+          "updated_at": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Updated At"
+          },
+          "members": {
+            "items": {
+              "$ref": "#/components/schemas/ThemeMemberItem"
+            },
+            "type": "array",
+            "title": "Members"
+          }
+        },
+        "type": "object",
+        "required": [
+          "symbol",
+          "label",
+          "asset_class",
+          "cluster"
+        ],
+        "title": "ThemeDefinitionItem"
+      },
+      "ThemeMemberInput": {
+        "properties": {
+          "symbol": {
+            "type": "string",
+            "title": "Symbol"
+          },
+          "role": {
+            "type": "string",
+            "enum": [
+              "pure_play",
+              "supply_chain",
+              "ecosystem_giant"
+            ],
+            "title": "Role"
+          },
+          "note": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Note"
+          }
+        },
+        "additionalProperties": false,
+        "type": "object",
+        "required": [
+          "symbol",
+          "role"
+        ],
+        "title": "ThemeMemberInput"
+      },
+      "ThemeMemberItem": {
+        "properties": {
+          "symbol": {
+            "type": "string",
+            "title": "Symbol"
+          },
+          "role": {
+            "type": "string",
+            "enum": [
+              "pure_play",
+              "supply_chain",
+              "ecosystem_giant"
+            ],
+            "title": "Role"
+          },
+          "note": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Note"
+          },
+          "added_at": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Added At"
+          }
+        },
+        "type": "object",
+        "required": [
+          "symbol",
+          "role"
+        ],
+        "title": "ThemeMemberItem"
+      },
+      "ThemesListResponse": {
+        "properties": {
+          "themes": {
+            "items": {
+              "$ref": "#/components/schemas/ThemeDefinitionItem"
+            },
+            "type": "array",
+            "title": "Themes"
+          }
+        },
+        "type": "object",
+        "required": [
+          "themes"
+        ],
+        "title": "ThemesListResponse"
+      },
       "ThesisPillarModel": {
         "properties": {
           "id": {
@@ -32331,6 +32594,78 @@
         },
         "type": "object",
         "title": "UpdateRequest"
+      },
+      "UpdateThemeMembersRequest": {
+        "properties": {
+          "members": {
+            "items": {
+              "$ref": "#/components/schemas/ThemeMemberInput"
+            },
+            "type": "array",
+            "maxItems": 60,
+            "minItems": 1,
+            "title": "Members"
+          },
+          "purity_note": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Purity Note"
+          }
+        },
+        "additionalProperties": false,
+        "type": "object",
+        "required": [
+          "members"
+        ],
+        "title": "UpdateThemeMembersRequest"
+      },
+      "UpdateThemeMembersResponse": {
+        "properties": {
+          "symbol": {
+            "type": "string",
+            "title": "Symbol"
+          },
+          "members": {
+            "items": {
+              "$ref": "#/components/schemas/ThemeMemberItem"
+            },
+            "type": "array",
+            "title": "Members"
+          },
+          "added_symbols": {
+            "items": {
+              "type": "string"
+            },
+            "type": "array",
+            "title": "Added Symbols"
+          },
+          "removed_symbols": {
+            "items": {
+              "type": "string"
+            },
+            "type": "array",
+            "title": "Removed Symbols"
+          },
+          "generation": {
+            "type": "integer",
+            "title": "Generation"
+          }
+        },
+        "type": "object",
+        "required": [
+          "symbol",
+          "members",
+          "added_symbols",
+          "removed_symbols",
+          "generation"
+        ],
+        "title": "UpdateThemeMembersResponse"
       },
       "UpdateTriggerRequest": {
         "properties": {
