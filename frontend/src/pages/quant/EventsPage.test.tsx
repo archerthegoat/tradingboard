@@ -509,7 +509,8 @@ test('deep link /events?key=CREDIT_SHOCK opens that event directly', async () =>
 
   renderEvents('/events?key=CREDIT_SHOCK')
   const workspace = await screen.findByRole('region', { name: '事件工作区' })
-  expect(within(workspace).getByRole('heading', { level: 2 })).toHaveTextContent('信用利差聚集冲击')
+  const eventCard = within(workspace).getByLabelText('事件核心概览卡')
+  expect(within(eventCard).getByRole('heading', { level: 2 })).toHaveTextContent('信用利差聚集冲击')
   expect(workspace).toHaveTextContent('CREDIT_SHOCK v1')
   const legacyDisc = within(workspace).getByRole('region', { name: '历史 v2.0 重叠日旧口径折叠区' })
   await userEvent.click(within(legacyDisc).getByRole('button'))
@@ -1350,10 +1351,10 @@ test('renders v3.1 Dual-Layer Active Radar, orthogonal confluence, 6-category fi
   expect(screen.getByTestId('radar-quant-event-rail')).toHaveTextContent('历史特征触发 (1)')
   expect(screen.queryByRole('region', { name: '生效事件雷达' })).toBeNull()
 
-  // Switch to Quant Lab workbench -> default tab is 策略流水线, then click 风险预警验证 to inspect Research Backlog & Event Definition Card
+  // Switch to Quant Lab workbench -> default tab is 策略流水线, then click 风险预警 to inspect Research Backlog & Event Definition Card
   await userEvent.click(within(screen.getByRole('navigation', { name: '主导航' })).getByRole('link', { name: '量化验证' }))
   const quantTabs = await screen.findByRole('group', { name: '量化验证子视图' })
-  await userEvent.click(within(quantTabs).getByRole('button', { name: /风险预警验证/ }))
+  await userEvent.click(within(quantTabs).getByRole('button', { name: /风险预警|事件/ }))
 
   const backlogSection = await screen.findByRole('region', { name: '研究候补池与历史四柱共现对照' })
   expect(backlogSection).toHaveTextContent('严守 OOS 零泄漏边界')
@@ -1651,7 +1652,7 @@ test('v3.2 Slice A1 read-only: separates Clean Radar (waiting_oos_pool), Promoti
   // 2. Navigate to /quant?tab=events where collapsed OOS-safe Research Backlog lives
   await userEvent.click(within(rail).getByRole('link', { name: /量化验证/ }))
   const quantSwitch = await screen.findByRole('group', { name: '量化验证子视图' })
-  await userEvent.click(within(quantSwitch).getByRole('button', { name: /风险预警验证/ }))
+  await userEvent.click(within(quantSwitch).getByRole('button', { name: /风险预警|事件/ }))
   const backlogSection = await screen.findByRole('region', { name: '研究候补池与历史四柱共现对照' })
   expect(backlogSection).toHaveTextContent('严守 OOS 零泄漏边界')
   expect(within(backlogSection).queryByText('VOL_VIX_PANIC_DD63')).toBeNull()
@@ -1915,7 +1916,7 @@ test('Phase 0: Research Lab, Trial Ledger, and Promotion Review default-collapse
 
   // 5. Stage-grouped mode in Events sidebar: 182d-unlocked waiting_oos routes to 晋升 / 复检就绪, fail_dev/fail_fdr stay collapsed, and expanded fail_fdr shows 多重检验未过
   const quantTabs = screen.getByRole('group', { name: '量化验证子视图' })
-  await userEvent.click(within(quantTabs).getByRole('button', { name: /风险预警验证/ }))
+  await userEvent.click(within(quantTabs).getByRole('button', { name: /风险预警|事件/ }))
   const evSidebar = await screen.findByRole('complementary', { name: '事件列表' })
   await userEvent.click(within(evSidebar).getByRole('button', { name: '按阶段' }))
   expect(evSidebar).toHaveTextContent('晋升 / 复检就绪')
@@ -2226,5 +2227,5 @@ test('v11.0 QuantPage keeps header/tab bar during events error and restores even
   // Closing ledger drawer preserves the events tab instead of hardcoding strategies!
   const closeBtn = screen.getByRole('button', { name: '关闭审计账本抽屉' })
   await user.click(closeBtn)
-  expect(within(overview).getByRole('button', { name: /风险预警验证/ })).toHaveAttribute('aria-pressed', 'true')
+  expect(within(overview).getByRole('button', { name: /风险预警|事件/ })).toHaveAttribute('aria-pressed', 'true')
 })

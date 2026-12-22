@@ -15,7 +15,7 @@ import {
   type ChartSeriesConfig,
   LightweightChartWrapper,
 } from '@/components/charts/LightweightChartWrapper'
-import { Segmented, type SegmentedOption, StatusBadge } from '@/components/Primitives'
+import { type ObsidianBadgeTone, Segmented, type SegmentedOption, StatusBadge } from '@/components/Primitives'
 import { useQuickFact } from '@/components/QuickFactContext'
 import { TelemetryPlate } from '@/components/TelemetryPlate'
 import { cn } from '@/lib/utils'
@@ -62,6 +62,8 @@ export function EventTimelineChart({
   errorMessage,
   focusedEpisode = null,
   onClearFocus,
+  verdictHeadline,
+  verdictTone,
 }: {
   timeline: EnrichedEventTimelineResponse | undefined
   isPending: boolean
@@ -71,6 +73,8 @@ export function EventTimelineChart({
   errorMessage?: string
   focusedEpisode?: number | null
   onClearFocus?: () => void
+  verdictHeadline?: string
+  verdictTone?: ObsidianBadgeTone
 }) {
   const { openQuickFact } = useQuickFact()
   const priceHandleRef = useRef<ChartReadyHandle | null>(null)
@@ -412,6 +416,13 @@ export function EventTimelineChart({
   const devCount = episodes.filter((e) => e.split === 'dev').length
   const oosCount = episodes.filter((e) => e.split === 'oos').length
   const showLoadingOverlay = Boolean((isFetching || isPlaceholderData) && !isPending)
+  const resolvedVerdictHeadline =
+    verdictHeadline ??
+    `${timeline.primary_horizon || 63}日主窗口 · Dev ${devCount} 轮${oosCount > 0 ? ` / OOS ${oosCount} 轮` : ' · OOS 封存'}${
+      timeline.headline_stat_obs_pp != null ? ` · 超额 ${fmtSignedPp(timeline.headline_stat_obs_pp, 1)}` : ''
+    }`
+  const resolvedVerdictTone: ObsidianBadgeTone =
+    verdictTone ?? (timeline.oos_truncated ? 'warn' : oosCount > 0 ? 'pos' : 'info')
 
   return (
     <div
@@ -432,6 +443,8 @@ export function EventTimelineChart({
           </span>
         }
         subtitle={`评估 ${timeline.evaluated_days.toLocaleString()} 日 · 触发 ${timeline.triggered_days.toLocaleString()} 日 · Dev ${devCount} 轮${oosCount > 0 ? ` / OOS ${oosCount} 轮` : ''}`}
+        verdictHeadline={resolvedVerdictHeadline}
+        verdictTone={resolvedVerdictTone}
         explainerTitle="事件历史触发与条件副图 · 怎么看"
         explainerSteps={TIMELINE_EXPLAINER}
         chartFocus={{

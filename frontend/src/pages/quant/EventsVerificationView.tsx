@@ -28,6 +28,7 @@ import { ResponsiveSvgChart, type SvgTooltipState } from '@/components/charts/Re
 import { WarRoomSvgDefs } from '@/components/charts/warRoomSvg'
 import { Disclosure, KpiMetric, StatusBadge } from '@/components/Primitives'
 import { useQuickFact } from '@/components/QuickFactContext'
+import { TelemetryPlate } from '@/components/TelemetryPlate'
 import { useSearchFocusTarget } from '@/lib/hotkeysStore'
 import { useRowCursor } from '@/lib/useRowCursor'
 import { cn } from '@/lib/utils'
@@ -390,14 +391,7 @@ export function EventsVerificationView({
 
       {/* Focused Single-Event Verification Canvas */}
       <section aria-label="事件工作区" className="flex min-w-0 flex-col gap-4">
-        <div
-          aria-label="风险预警模式边界提示"
-          className="flex flex-wrap items-center justify-between gap-2 rounded-lg border border-border bg-surface/80 px-3.5 py-2 text-xs text-secondary"
-        >
-          <span>
-            <strong className="font-semibold text-primary">风险预警 / 抄底时机 Pattern 验证</strong>
-            ：仅用于衡量极端状态后的历史赔率与风险特征（非交易执行指引；可执行仓位策略请前往「策略流水线」）。
-          </span>
+        <div className="flex items-center justify-end">
           <StatusBadge tone="neutral">非交易执行 · 历史 Pattern</StatusBadge>
         </div>
 
@@ -437,13 +431,16 @@ export function EventsVerificationView({
                     <h2 className="text-heading font-semibold text-primary">{def.name || selectedEvent.key}</h2>
                     <span className="font-mono text-xs text-muted">
                       {selectedEvent.key} v{selectedEvent.version}
+                      {' · '}
+                      {def.gate.direction === 'worse' ? '风险预警 Pattern' : '抄底时机 Pattern'}
+                      {selectedEvent.version < (latestVersionByKey.get(selectedEvent.key) ?? selectedEvent.version)
+                        ? ` · 历史版本（最新 v${latestVersionByKey.get(selectedEvent.key)}）`
+                        : ''}
                     </span>
                     <StatusBadge tone={EVENT_STATUS_META[selectedEvent.status].tone}>
                       {EVENT_STATUS_META[selectedEvent.status].label}
                     </StatusBadge>
-                    <StatusBadge tone={def.gate.direction === 'worse' ? 'warn' : 'pos'}>
-                      {def.gate.direction === 'worse' ? '风险预警 Pattern' : '抄底时机 Pattern'}
-                    </StatusBadge>
+                    {v2 && <StatusBadge tone={TRIAL_VERDICT_META[v2.verdict].tone}>{TRIAL_VERDICT_META[v2.verdict].label}</StatusBadge>}
                     <button
                       type="button"
                       onClick={() => openQuickFact(def.target_symbol)}
@@ -452,10 +449,6 @@ export function EventsVerificationView({
                     >
                       {def.target_symbol}
                     </button>
-                    {v2 && <StatusBadge tone={TRIAL_VERDICT_META[v2.verdict].tone}>{TRIAL_VERDICT_META[v2.verdict].label}</StatusBadge>}
-                    {selectedEvent.version < (latestVersionByKey.get(selectedEvent.key) ?? selectedEvent.version) && (
-                      <StatusBadge tone="warn">历史版本（最新 v{latestVersionByKey.get(selectedEvent.key)}）</StatusBadge>
-                    )}
                   </div>
                   {def.rationale && <p className="text-xs leading-relaxed text-secondary">{def.rationale}</p>}
                 </div>
@@ -673,11 +666,20 @@ export function EventsVerificationView({
             <DevVsOosCard event={selectedEvent} timeline={timelineData} timelinePending={timelineQuery.isPending} v2={v2} />
 
             {(timelineData?.episodes.length ?? 0) > 0 && (
-              <EventEpisodeScatterCard
-                episodes={timelineData!.episodes}
-                focusedEpisode={focusedEp}
-                onSelectEpisode={handleSelectEpisode}
-              />
+              <Disclosure
+                ariaLabel="独立触发轮次分布折叠区"
+                label="独立触发轮次分布（MFE / MAE 散点）"
+                summary={`共 ${timelineData!.episodes.length} 轮`}
+                defaultOpen={false}
+              >
+                <div className="p-4">
+                  <EventEpisodeScatterCard
+                    episodes={timelineData!.episodes}
+                    focusedEpisode={focusedEp}
+                    onSelectEpisode={handleSelectEpisode}
+                  />
+                </div>
+              </Disclosure>
             )}
 
             {/* 4. Collapsed Disclosures (Robustness, Episodes, Vol Regime, Spec/Versions, Legacy v1.1) */}
@@ -901,7 +903,7 @@ function EventEpisodeScatterCard({
   const oosN = points.filter((p) => p.ep.split === 'oos').length
 
   return (
-    <section aria-label="触发轮次 MFE 与 MAE 散点分布" className="tb-plate flex flex-col gap-2.5 rounded-xl p-4 text-xs">
+    <section aria-label="触发轮次 MFE 与 MAE 散点分布" className="flex flex-col gap-2.5 text-xs">
       <div className="flex flex-wrap items-center justify-between gap-2">
         <div className="flex flex-wrap items-center gap-2">
           <Crosshair className="h-4 w-4 text-info" aria-hidden="true" />
@@ -1132,14 +1134,27 @@ function DevVsOosCard({
   const latestVerdict = event.latest_trial?.verdict as TrialVerdict | undefined
   const devHeadlineObs = timeline?.headline_stat_obs_pp ?? v2?.stat_obs ?? null
   const devBasisText = timeline?.headline_stat_basis?.trim() || null
+  const verdictHeadline = `Dev 样本内 ${v2 ? `${v2.n_episodes_dev} 轮` : `${(timeline?.episode_horizons_dev?.[0]?.n_episodes ?? 0)} 轮`}${
+    devHeadlineObs != null ? ` · 超额 ${fmtSignedPp(devHeadlineObs)}` : ''
+  } · OOS ${
+    isUnsealed
+      ? '已揭封'
+      : isContaminated
+        ? '已污染'
+        : oosSnap
+          ? `冻结快照 ${oosSnap.n_episodes} 轮`
+          : '封存未揭封'
+  }`
+  const verdictTone = isContaminated ? 'neg' : isUnsealed ? 'pos' : oosSnap ? 'warn' : 'info'
 
   return (
-    <section aria-label="双阶段对照（回测 Dev vs 封存验证 OOS）" className="tb-plate rounded-xl p-4 text-xs">
-      <div className="mb-3 flex flex-wrap items-center justify-between gap-2 border-b border-border pb-2.5">
-        <div className="flex flex-wrap items-center gap-2">
-          <h3 className="text-sm font-semibold text-primary">双阶段表现对照（样本内 Dev vs 封存 OOS）</h3>
-          <StatusBadge tone="neutral">切分线 {oosStart}</StatusBadge>
-        </div>
+    <TelemetryPlate
+      ariaLabel="双阶段对照（回测 Dev vs 封存验证 OOS）"
+      title="双阶段表现对照（样本内 Dev vs 封存 OOS）"
+      subtitle={`切分线 ${oosStart}`}
+      verdictHeadline={verdictHeadline}
+      verdictTone={verdictTone}
+      actions={
         <div className="flex flex-wrap items-center gap-2">
           {event.live_fdr_q != null && (
             <StatusBadge tone={event.live_fdr_passed ? 'pos' : 'neg'}>
@@ -1150,9 +1165,9 @@ function DevVsOosCard({
             OOS 额度 {event.oos_peek_count}/{PROTOCOL_V2_MAX_OOS_PEEKS}
           </StatusBadge>
         </div>
-      </div>
-
-      <div className="grid gap-3 lg:grid-cols-2">
+      }
+    >
+      <div className="grid gap-3 text-xs lg:grid-cols-2">
         {/* Dev Column */}
         <div aria-label="回测阶段 Dev 表现" className="flex flex-col gap-2.5 rounded-lg border border-border bg-elevated/80 p-3.5">
           <div className="flex items-center justify-between gap-2">
@@ -1300,7 +1315,7 @@ function DevVsOosCard({
           )}
         </div>
       </div>
-    </section>
+    </TelemetryPlate>
   )
 }
 

@@ -9,6 +9,7 @@ import {
   eventsRadarQuery,
   eventTrialsQuery,
   marketQuery,
+  researchInboxQuery,
   type StrategyRecordModel,
   strategiesQuery,
   strategyTrialsQuery,
@@ -17,6 +18,7 @@ import { useReportAiContext } from '@/components/AiWorkspaceContext'
 import {
   type MethodologyItem,
   MethodologyPopover,
+  type ObsidianBadgeTone,
   PageSkeleton,
   Segmented,
   type SegmentedOption,
@@ -27,6 +29,8 @@ import { cn } from '@/lib/utils'
 import { CoOccurrenceMatrixCard } from '@/pages/market/CoOccurrenceMatrixCard'
 import { fmtSignedPp } from '@/pages/market/marketFormat'
 import { EventsVerificationView } from './EventsVerificationView'
+import { factorLabQuery } from './factorLabContracts'
+import { FactorLabView } from './FactorLabView'
 import type { EnrichedEventRecordModel, EnrichedEventsListResponse } from './quantContracts'
 import {
   buildLatestVersionMap,
@@ -45,13 +49,15 @@ const StrategiesWorkbenchPanel = lazy(() =>
   import('./StrategiesWorkbenchPanel').then((m) => ({ default: m.StrategiesWorkbenchPanel })),
 )
 
-type QuantTab = 'strategies' | 'events'
+type QuantTab = 'strategies' | 'factors' | 'events'
 const EMPTY_EVENTS: EnrichedEventRecordModel[] = []
 const EMPTY_CATALOG: CatalogItem[] = []
 const EMPTY_STRATEGIES: StrategyRecordModel[] = []
 
 function parseTab(raw: string | null): QuantTab {
-  return raw === 'events' ? 'events' : 'strategies'
+  if (raw === 'factors') return 'factors'
+  if (raw === 'events') return 'events'
+  return 'strategies'
 }
 
 function parseScope(raw: string | null): LedgerScope {
@@ -62,6 +68,11 @@ const METHODOLOGY_ITEMS: readonly MethodologyItem[] = [
   {
     label: '策略多维门控与组合试算',
     detail: `覆盖核心样本内检验、MinTRL 置信长度、因果 4 态波动分期稳定性及蒙特卡洛最大容忍回撤红线；多策略组合试算默认等权重（支持逆波动与 ERC），未全晋升严格截断于样本内，封存样本外 ≥ ${STRATEGY_FINAL_OOS_START}。`,
+  },
+  {
+    label: '因子实验室 Stage-0 筛查',
+    detail:
+      '严守 Dev 封存（< 2024-01-01）与 OOS 零访问边界，按 Rank IC、IC IR、Lag-1 自相关、与注册库去相关 (<0.70) 及 HAC Alpha 显著性筛选候选因子，沙盒仅执行纯只读 GET 试跑。',
   },
   {
     label: '风险预警 Pattern 验证（非交易执行）',
@@ -92,10 +103,16 @@ export function QuantPage() {
   const [ledgerScopeLocal, setLedgerScopeLocal] = useState<LedgerScope | null>(null)
   const [backlogCoOccOpen, setBacklogCoOccOpen] = useState(false)
   const lastNonLedgerTabRef = useRef<QuantTab>(
-    rawTab === 'events' ? 'events' : rawTab === 'ledger' && urlScope === 'events' ? 'events' : 'strategies',
+    rawTab === 'factors'
+      ? 'factors'
+      : rawTab === 'events'
+        ? 'events'
+        : rawTab === 'ledger' && urlScope === 'events'
+          ? 'events'
+          : 'strategies',
   )
   useEffect(() => {
-    if (rawTab === 'events' || rawTab === 'strategies') {
+    if (rawTab === 'events' || rawTab === 'strategies' || rawTab === 'factors') {
       lastNonLedgerTabRef.current = rawTab
     }
   }, [rawTab])
@@ -140,9 +157,19 @@ export function QuantPage() {
   const needEvents = activeTab === 'events' || ledgerOpen
   const evQ = useQuery({ ...eventsQuery, enabled: needEvents })
   const evTrialsQ = useQuery({ ...eventTrialsQuery, enabled: needEvents })
-  const needStrategies = activeTab === 'strategies' || ledgerOpen || (activeTab === 'events' && evQ.isSuccess)
+  const needStrategies =
+    activeTab === 'strategies' ||
+    activeTab === 'factors' ||
+    ledgerOpen ||
+    (activeTab === 'events' && evQ.isSuccess)
   const stQ = useQuery({ ...strategiesQuery, enabled: needStrategies })
   const stTrialsQ = useQuery({ ...strategyTrialsQuery, enabled: needStrategies })
+  const factorLabQ = useQuery({ ...factorLabQuery, retry: false })
+  const inboxQ = useQuery({
+    ...researchInboxQuery(7),
+    retry: false,
+    enabled: activeTab === 'strategies' || activeTab === 'factors',
+  })
   const marketQ = useQuery({ ...marketQuery, enabled: activeTab === 'events' })
   const eventsRadarQ = useQuery({ ...eventsRadarQuery, retry: false, enabled: activeTab === 'events' && backlogCoOccOpen })
 
@@ -172,20 +199,46 @@ export function QuantPage() {
     stTrialsQ.data?.chain_valid === false ||
     evTrialsQ.data?.chain_valid === false
 
+  const liveStrategiesCount = useMemo(
+    () => strategyGroups.filter((g) => g.promotedVersion != null).length,
+    [strategyGroups],
+  )
+  const readyStrategiesCount = useMemo(
+    () =>
+      strategyGroups.filter((g) => {
+        const rec = g.promotedVersion ?? g.latest
+        return rec.status !== 'promoted' && (rec.promote_eligible || rec.promotable_trial_id != null)
+      }).length,
+    [strategyGroups],
+  )
+  const pendingOosUnsealCount =
+    inboxQ.isSuccess && inboxQ.data?.configured
+      ? (inboxQ.data.promote_ready_cards?.length ?? 0)
+      : stQ.isSuccess
+        ? readyStrategiesCount
+        : null
+  const activeEventsCount = useMemo(
+    () => groups.filter((g) => g.publishedVersion != null).length,
+    [groups],
+  )
+
   const activeTabTrialsCount =
     activeTab === 'events'
       ? evTrialsQ.isSuccess
         ? evTrialsQ.data.trials.length
         : null
-      : stTrialsQ.isSuccess
-        ? stTrialsQ.data.trials.length
+      : activeTab === 'strategies'
+        ? stTrialsQ.isSuccess
+          ? stTrialsQ.data.trials.length
+          : null
         : null
   const activeTabTrialsScopeLabel = activeTab === 'events' ? '事件' : '策略'
 
-  // Top tab bar strictly has ONLY 2 workbenches: `策略流水线` (NEW DEFAULT!) & `风险预警验证`
+  // Top tab bar exposes 3 workbenches: 策略 / 因子 / 事件
   const tabOptions: readonly SegmentedOption<QuantTab>[] = [
-    { value: 'strategies', label: stQ.isSuccess ? `策略流水线 (${strategyGroups.length})` : '策略流水线' },
-    { value: 'events', label: evQ.isSuccess ? `风险预警验证 (${groups.length})` : '风险预警验证' },
+    { value: 'strategies', label: stQ.isSuccess ? `策略流水线 (${strategyGroups.length})` : '策略' },
+    { value: 'factors', label: factorLabQ.isSuccess ? `因子实验室 (${factorLabQ.data.total_factors})` : '因子' },
+    { value: 'events', label: evQ.isSuccess ? `风险预警 (${groups.length})` : '事件' },
   ]
 
   const setTab = (tab: QuantTab) => {
@@ -234,62 +287,117 @@ export function QuantPage() {
     setSearchParams(next)
   }
 
+  const inspectStrategyFromFactor = (key: string, strategyId?: number | null) => {
+    setLedgerOpenLocal(false)
+    const next = new URLSearchParams()
+    next.set('tab', 'strategies')
+    if (strategyId != null && strategyId > 0) {
+      next.set('strategy', String(strategyId))
+    } else if (key.trim()) {
+      next.set('skey', key.trim())
+    }
+    setSearchParams(next)
+  }
+
   const seriesCount = catalog.filter((c) => c.kind === 'series').length
   const stateCount = catalog.filter((c) => c.kind === 'state').length
+
+  const factorRibbonTone: ObsidianBadgeTone =
+    factorLabQ.isSuccess && factorLabQ.data.passed_count > 0 ? 'pos' : 'neutral'
 
   return (
     <main className="min-h-0 flex-1 overflow-y-auto tb-warroom-bg text-primary">
       <div className="mx-auto max-w-[1440px] space-y-5 p-4 sm:p-5">
-        {/* War-Room Glass Header Bar: ALWAYS rendered (incl. during Events loading/error) */}
+        {/* Sticky War-Room Glass 3-Tab Header + Compact 1-Line Verdict Ribbon */}
         <section
           aria-label="量化验证概览"
-          className="tb-plate flex flex-wrap items-center justify-between gap-3 px-4 py-2.5 text-xs"
+          className="tb-plate sticky top-0 z-30 flex flex-col gap-2 bg-[#0B1019]/80 px-4 py-2.5 text-xs backdrop-blur-xl"
         >
-          <div className="flex flex-wrap items-center gap-3">
-            <h1 className="text-heading font-semibold tracking-tight text-primary">量化验证</h1>
-            <Segmented ariaLabel="量化验证子视图" value={activeTab} options={tabOptions} onChange={setTab} />
-          </div>
-          <div className="flex flex-wrap items-center gap-2.5">
-            {activeTab === 'events' && evQ.isSuccess && (
-              <span className="font-mono text-xs text-muted tabular-nums">
-                读数目录 {seriesCount} 序列 / {stateCount} 状态
-              </span>
-            )}
-            <button
-              type="button"
-              onClick={() => openLedgerDrawer(activeTab === 'events' ? 'events' : 'strategies')}
-              aria-expanded={ledgerOpen}
-              aria-label="打开不可篡改账本审计抽屉"
-              title="查看 SHA-256 防过拟合审计链与 FDR 家族账本"
-              className={cn(
-                'inline-flex h-7 items-center gap-1.5 rounded-md border px-2.5 text-xs font-medium transition-colors tabular-nums',
-                anyChainInvalid
-                  ? 'border-neg/[0.26] bg-neg/[0.10] text-neg hover:bg-neg/[0.16]'
-                  : 'border-pos/[0.18] bg-pos/[0.07] text-pos hover:bg-pos/[0.12]',
-              )}
-            >
-              {anyChainInvalid ? (
-                <>
-                  <ShieldAlert className="h-3.5 w-3.5 shrink-0" aria-hidden="true" />
-                  <span>防过拟合链异常</span>
-                </>
-              ) : (
-                <>
-                  <ShieldCheck className="h-3.5 w-3.5 shrink-0" aria-hidden="true" />
-                  <span>防过拟合链 ✓</span>
-                </>
-              )}
-              {activeTabTrialsCount != null && activeTabTrialsCount > 0 && (
-                <span data-testid="ledger-header-count" className="rounded bg-canvas/70 px-1.5 py-0 font-mono text-xs text-secondary">
-                  {activeTabTrialsScopeLabel} {activeTabTrialsCount}
+          <div className="flex flex-wrap items-center justify-between gap-3">
+            <div className="flex flex-wrap items-center gap-3">
+              <h1 className="text-heading font-semibold tracking-tight text-primary">量化验证</h1>
+              <Segmented ariaLabel="量化验证子视图" value={activeTab} options={tabOptions} onChange={setTab} />
+            </div>
+            <div className="flex flex-wrap items-center gap-2.5">
+              {activeTab === 'events' && evQ.isSuccess && (
+                <span className="font-mono text-xs text-muted tabular-nums">
+                  读数目录 {seriesCount} 序列 / {stateCount} 状态
                 </span>
               )}
-            </button>
-            <MethodologyPopover
-              label="口径"
-              title="量化验证防过拟合口径与协议边界"
-              items={METHODOLOGY_ITEMS}
-            />
+              <button
+                type="button"
+                onClick={() => openLedgerDrawer(activeTab === 'events' ? 'events' : 'strategies')}
+                aria-expanded={ledgerOpen}
+                aria-label="打开不可篡改账本审计抽屉"
+                title="查看 SHA-256 防过拟合审计链与 FDR 家族账本"
+                className={cn(
+                  'inline-flex h-7 items-center gap-1.5 rounded-md border px-2.5 text-xs font-medium transition-colors tabular-nums',
+                  anyChainInvalid
+                    ? 'border-neg/[0.26] bg-neg/[0.10] text-neg hover:bg-neg/[0.16]'
+                    : 'border-pos/[0.18] bg-pos/[0.07] text-pos hover:bg-pos/[0.12]',
+                )}
+              >
+                {anyChainInvalid ? (
+                  <>
+                    <ShieldAlert className="h-3.5 w-3.5 shrink-0" aria-hidden="true" />
+                    <span>防过拟合链异常</span>
+                  </>
+                ) : (
+                  <>
+                    <ShieldCheck className="h-3.5 w-3.5 shrink-0" aria-hidden="true" />
+                    <span>防过拟合链 ✓</span>
+                  </>
+                )}
+                {activeTabTrialsCount != null && activeTabTrialsCount > 0 && (
+                  <span data-testid="ledger-header-count" className="rounded bg-canvas/70 px-1.5 py-0 font-mono text-xs text-secondary">
+                    {activeTabTrialsScopeLabel} {activeTabTrialsCount}
+                  </span>
+                )}
+              </button>
+              <MethodologyPopover
+                label="口径"
+                title="量化验证防过拟合口径与协议边界"
+                items={METHODOLOGY_ITEMS}
+              />
+            </div>
+          </div>
+
+          {/* 1-Line Verdict Ribbon */}
+          <div
+            aria-label="量化验证状态摘要"
+            className="flex flex-wrap items-center gap-x-3 gap-y-1 border-t border-white/[0.06] pt-2 text-xs text-secondary tabular-nums"
+          >
+            <span className="inline-flex items-center gap-1.5 whitespace-nowrap">
+              <span>实盘策略</span>
+              <strong className={cn('font-mono', stQ.isSuccess && liveStrategiesCount > 0 ? 'text-pos' : 'text-primary')}>
+                {stQ.isSuccess ? liveStrategiesCount : '—'}
+              </strong>
+            </span>
+            <span aria-hidden="true" className="text-muted">·</span>
+            <span className="inline-flex items-center gap-1.5 whitespace-nowrap">
+              <span>待解封 OOS</span>
+              <strong className={cn('font-mono', pendingOosUnsealCount != null && pendingOosUnsealCount > 0 ? 'text-info' : 'text-primary')}>
+                {pendingOosUnsealCount ?? '—'}
+              </strong>
+            </span>
+            <span aria-hidden="true" className="text-muted">·</span>
+            <span className="inline-flex items-center gap-1.5 whitespace-nowrap">
+              <span>Stage-0 存活</span>
+              <StatusBadge tone={factorRibbonTone} className="px-1.5 py-0">
+                <span className="font-mono">
+                  {factorLabQ.isSuccess
+                    ? `${factorLabQ.data.passed_count}/${factorLabQ.data.max_daily_candidates}`
+                    : '—'}
+                </span>
+              </StatusBadge>
+            </span>
+            <span aria-hidden="true" className="text-muted">·</span>
+            <span className="inline-flex items-center gap-1.5 whitespace-nowrap">
+              <span>活跃预警</span>
+              <strong className="font-mono text-primary">
+                {evQ.isSuccess ? activeEventsCount : '—'}
+              </strong>
+            </span>
           </div>
         </section>
 
@@ -302,6 +410,16 @@ export function QuantPage() {
               onSelectEventByKey={(key, version) => selectEvent(key, version)}
             />
           </Suspense>
+        )}
+
+        {activeTab === 'factors' && (
+          <FactorLabView
+            data={factorLabQ.data}
+            isPending={factorLabQ.isPending}
+            isError={factorLabQ.isError}
+            errorMessage={factorLabQ.error instanceof Error ? factorLabQ.error.message : undefined}
+            onInspectStrategy={inspectStrategyFromFactor}
+          />
         )}
 
         {activeTab === 'events' && (
