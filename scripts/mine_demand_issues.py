@@ -150,30 +150,47 @@ def parse_exclude_prefixes(
         tokens.extend(re.split(r"[,\n]", env_raw))
     else:
         pass
-    if raw_values is not None:
-        for item in raw_values:
-            tokens.extend(re.split(r"[,\n]", str(item)))
-    else:
+    if raw_values is None:
         pass
+    elif isinstance(raw_values, bytes):
+        raise DemandMinerError(f"invalid exclude prefix: {raw_values!r}")
+    elif isinstance(raw_values, str):
+        tokens.extend(raw_values.split(","))
+    else:
+        for item in raw_values:
+            if isinstance(item, bytes):
+                raise DemandMinerError(f"invalid exclude prefix: {item!r}")
+            else:
+                tokens.extend(str(item).split(","))
     normalized: set[str] = set()
     for raw_tok in tokens:
+        if any(ord(ch) < 32 or ord(ch) == 127 for ch in raw_tok):
+            raise DemandMinerError(f"invalid exclude prefix: {raw_tok!r}")
+        else:
+            pass
         tok = raw_tok.strip()
         if not tok:
             continue
         else:
             pass
         if (
-            "\x00" in tok
-            or "\\" in tok
+            "\\" in tok
             or tok.startswith("/")
             or re.match(r"^[A-Za-z]:", tok)
             or any(ch in tok for ch in ("*", "?", "["))
+            or ".." in tok.split("/")
         ):
             raise DemandMinerError(f"invalid exclude prefix: {tok!r}")
         else:
             pass
         norm = normalize_target_path(tok).rstrip("/")
-        if not norm or norm == "." or norm == ".." or norm.startswith("../"):
+        if (
+            not norm
+            or norm.startswith("/")
+            or norm == "."
+            or norm == ".."
+            or norm.startswith("../")
+        ):
             raise DemandMinerError(f"invalid exclude prefix: {tok!r}")
         else:
             normalized.add(norm)
@@ -242,6 +259,7 @@ def collect_static_signals(
     exclude_prefixes: Sequence[str] = (),
 ) -> dict[str, Any]:
     """Scan bot-safe frontend UX/a11y/Vitest gaps and Quant screen test/TODO gaps."""
+    excl = parse_exclude_prefixes(exclude_prefixes)
     tracked = scanner._git_ls_files(repo)
     safe_files = sorted(
         rel
@@ -249,7 +267,7 @@ def collect_static_signals(
         if scanner._is_source_code_path(rel)
         and scanner.is_bot_safe_path(rel, tmap, land, guard)
         and rel not in scanner.HOT_FILE_LOCK_PATHS
-        and _matches_excluded_prefix(normalize_target_path(rel), exclude_prefixes) is None
+        and _matches_excluded_prefix(normalize_target_path(rel), excl) is None
     )
     a11y_gaps: list[dict[str, Any]] = []
     fe_vitest_gaps: list[str] = []
@@ -427,21 +445,25 @@ def _is_forbidden_target_path(
     *,
     exclude_prefixes: Sequence[str] = (),
 ) -> tuple[bool, str, str]:
-    text = str(raw_path or "").strip()
-    if not text or "\x00" in text or "\\" in text:
+    raw_str = str(raw_path or "")
+    text = raw_str.strip()
+    if not text or any(ord(ch) < 32 or ord(ch) == 127 for ch in raw_str) or "\\" in text:
         return True, "", f"invalid target path {raw_path!r}"
     elif text.startswith("/") or re.match(r"^[A-Za-z]:", text):
         return True, "", f"absolute target path forbidden: {text}"
     elif any(ch in text for ch in ("*", "?", "[")):
         return True, "", f"glob target path forbidden: {text}"
+    elif ".." in text.split("/"):
+        return True, "", f"path traversal forbidden: {text}"
     else:
         pass
     norm = normalize_target_path(text)
-    if not norm or norm == "." or norm == ".." or norm.startswith("../"):
+    if not norm or norm.startswith("/") or norm == "." or norm == ".." or norm.startswith("../"):
         return True, norm, f"path traversal forbidden: {text}"
     else:
         pass
-    matched_excl = _matches_excluded_prefix(norm, exclude_prefixes)
+    excl = parse_exclude_prefixes(exclude_prefixes)
+    matched_excl = _matches_excluded_prefix(norm, excl)
     if matched_excl is not None:
         return True, norm, f"excluded active-dev path ({matched_excl}): {norm}"
     elif norm in EXTRA_BLOCKED_EXACT or any(norm.startswith(p) for p in EXTRA_BLOCKED_PREFIXES):
@@ -592,12 +614,13 @@ def filter_proposals(
     exclude_prefixes: Sequence[str] = (),
 ) -> tuple[list[dict[str, Any]], list[dict[str, Any]]]:
     """Apply mechanical fail-closed allowlist & budget gates to every proposal."""
+    excl = parse_exclude_prefixes(exclude_prefixes)
     accepted: list[dict[str, Any]] = []
     rejected: list[dict[str, Any]] = []
     seen_fps: set[str] = set()
     for idx, raw in enumerate(raw_proposals):
         clean, reasons = _validate_single_proposal(
-            raw, tmap, land, guard, scanner, exclude_prefixes=exclude_prefixes
+            raw, tmap, land, guard, scanner, exclude_prefixes=excl
         )
         if clean is None:
             rejected.append({"index": idx, "reasons": reasons})

@@ -682,13 +682,54 @@ def test_loop_b_merge_and_render_factor_mining_across_cycles(tmp_path: Path):
     )
     assert merged3["factor_mining"] == fm_out
 
-    md_with_fm = runner_mod.render_daily_inbox(merged3)
-    assert "## Stage-0 Factor Mining Summary (Dev-Only, OOS Sealed)" in md_with_fm
+    # Stickiness: prev="daily_cap_reached" + cur="ok" stays "daily_cap_reached".
+    fm_ok = dict(fm1, status="ok", queued_files=["\x01", "fm_2026-12-22_03_cccc3333.json"])
+    sticky = runner_mod.merge_daily_inbox_summary(
+        inbox_json, _base_summary(fm_ok, ts="2026-12-22T03:30:00+00:00")
+    )
+    assert sticky["factor_mining"]["status"] == "daily_cap_reached"
+
+    # Non-skipped status preserved over skipped_no_api, and empty queued_files sums compiled.
+    no_api_out = runner_mod._merge_factor_mining(
+        {"invoked": True, "status": "ok", "compiled": 2, "queued_files": [], "errors": []},
+        {
+            "invoked": True,
+            "status": "skipped_no_api",
+            "compiled": 1,
+            "queued_files": [],
+            "errors": [],
+        },
+    )
+    assert no_api_out is not None
+    assert no_api_out["status"] == "ok"
+    assert no_api_out["compiled"] == 3
+
+    # prev=None -> cur=fm, and both None -> None.
+    none_json = tmp_path / "2026-12-23.json"
+    both_none = runner_mod.merge_daily_inbox_summary(
+        none_json, _base_summary(None, ts="2026-12-23T01:00:00+00:00")
+    )
+    assert both_none["factor_mining"] is None
+    none_json.write_text(json.dumps(both_none), encoding="utf-8")
+    prev_none_cur_fm = runner_mod.merge_daily_inbox_summary(
+        none_json, _base_summary(fm1, ts="2026-12-23T02:00:00+00:00")
+    )
+    assert prev_none_cur_fm["factor_mining"] == fm1
+
+    md_merged3 = runner_mod.render_daily_inbox(merged3)
+    assert "## Stage-0 Factor Mining Summary (Dev-Only, OOS Sealed)" in md_merged3
+    assert "Daily Cap: `9/64`" in md_merged3
+    assert "Screened: `9`" in md_merged3
+    assert "Errors: `2`" in md_merged3
+
+    md_with_fm = runner_mod.render_daily_inbox(sticky)
     assert "Daily Cap: `9/64`" in md_with_fm
-    assert "Screened: `9`" in md_with_fm
+    assert "Screened: `14`" in md_with_fm
     assert "Errors: `2`" in md_with_fm
     assert "fm_2026-12-22_01_aaaa1111.json" in md_with_fm
     assert "fm_2026-12-22_02_bbbb2222.json" in md_with_fm
+    assert "fm_2026-12-22_03_cccc3333.json" in md_with_fm
+    assert "``" not in md_with_fm
 
     md_without_fm = runner_mod.render_daily_inbox(
         _base_summary(None, ts="2026-12-22T04:00:00+00:00")

@@ -1077,8 +1077,13 @@ def _merge_factor_mining(prev_fm: Any, cur_fm: Any) -> dict[str, Any] | None:
     queued_files: list[str] = []
     seen_q: set[str] = set()
     for src in (prev_fm, cur_fm):
-        for fname in src.get("queued_files") or []:
-            fname_s = str(fname)
+        raw_qf = src.get("queued_files")
+        if not isinstance(raw_qf, list):
+            continue
+        else:
+            pass
+        for fname in raw_qf:
+            fname_s = str(fname).strip()
             if fname_s and fname_s not in seen_q:
                 seen_q.add(fname_s)
                 queued_files.append(fname_s)
@@ -1088,7 +1093,12 @@ def _merge_factor_mining(prev_fm: Any, cur_fm: Any) -> dict[str, Any] | None:
     merged_errors: list[dict[str, Any]] = []
     seen_err_keys: set[tuple[str, str]] = set()
     for src in (prev_fm, cur_fm):
-        for err in src.get("errors") or []:
+        raw_errs = src.get("errors")
+        if not isinstance(raw_errs, list):
+            continue
+        else:
+            pass
+        for err in raw_errs:
             if not isinstance(err, dict):
                 continue
             else:
@@ -1104,6 +1114,8 @@ def _merge_factor_mining(prev_fm: Any, cur_fm: Any) -> dict[str, Any] | None:
     cur_status = str(cur_fm.get("status") or "")
     if prev_status == "daily_cap_reached" or cur_status == "daily_cap_reached":
         status = "daily_cap_reached"
+    elif cur_status == "skipped_no_api" and prev_status and prev_status != "skipped_no_api":
+        status = prev_status
     else:
         status = cur_status or prev_status or "ok"
 
@@ -1346,11 +1358,17 @@ def render_daily_inbox(summary: dict[str, Any]) -> str:
         fm_survivors = int(fm.get("total_survivors") or 0)
         fm_compiled = int(fm.get("compiled") or 0)
         fm_errors = len(fm.get("errors") or [])
-        fm_queued = [
-            _sanitize_md_inline(name, max_len=80)
-            for name in (fm.get("queued_files") or [])
-            if str(name).strip()
-        ]
+        raw_qf = fm.get("queued_files")
+        fm_queued: list[str] = []
+        if isinstance(raw_qf, list):
+            for name in raw_qf:
+                cleaned = _sanitize_md_inline(name, max_len=80).replace("`", "")
+                if cleaned:
+                    fm_queued.append(cleaned)
+                else:
+                    pass
+        else:
+            pass
         lines.extend(
             [
                 "## Stage-0 Factor Mining Summary (Dev-Only, OOS Sealed)",
