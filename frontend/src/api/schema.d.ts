@@ -183,6 +183,23 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/screens/rotation-pullbacks": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Rotation Pullbacks Screen */
+        get: operations["getRotationPullbacksScreen"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/screens/holdings": {
         parameters: {
             query?: never;
@@ -3947,6 +3964,67 @@ export interface components {
             /** Url */
             url?: string | null;
         };
+        /** ExcludedCandidateModel */
+        ExcludedCandidateModel: {
+            /** Symbol */
+            symbol: string;
+            /** Name */
+            name?: string | null;
+            /** Primary Sector */
+            primary_sector: string;
+            /** Matched Sectors */
+            matched_sectors?: string[];
+            /** Tier */
+            tier: string;
+            /**
+             * Exclude Reason
+             * @enum {string}
+             */
+            exclude_reason: "non_us_listed" | "insufficient_bars" | "stale_bars" | "invalid_ohlc_or_atr" | "low_liquidity" | "tier_unknown" | "event_gap" | "trend_broken" | "deep_breakdown" | "heavy_distribution" | "pullback_outside_window" | "no_anchor_touch";
+            /** Close */
+            close?: number | null;
+            /** Pullback Pct From 20D High */
+            pullback_pct_from_20d_high?: number | null;
+            /** Pullback Atr */
+            pullback_atr?: number | null;
+            /** Dist Ema20 Pct */
+            dist_ema20_pct?: number | null;
+            /** Large Net Pct Dv */
+            large_net_pct_dv?: number | null;
+        };
+        /** ExcludedSectorModel */
+        ExcludedSectorModel: {
+            /** Symbol */
+            symbol: string;
+            /** Label */
+            label: string;
+            /** Group */
+            group: string;
+            /**
+             * Exclude Reason
+             * @enum {string}
+             */
+            exclude_reason: "group_excluded" | "coverage_unavailable" | "coverage_insufficient" | "local_hype" | "hype_share_high" | "hype_unverified_basket" | "rrg_insufficient_history" | "not_in_rotation_bucket" | "breadth_weak";
+            /** Quadrant */
+            quadrant?: ("领先" | "转弱" | "落后" | "改善") | null;
+            /**
+             * Leader Streak Weeks
+             * @default 0
+             */
+            leader_streak_weeks: number;
+            /** Ratio */
+            ratio?: number | null;
+            /** Momentum */
+            momentum?: number | null;
+            /** Breadth Ema20 Pct */
+            breadth_ema20_pct?: number | null;
+            /** Hype Share 1W */
+            hype_share_1w?: number | null;
+            /** Bar Coverage Ratio */
+            bar_coverage_ratio?: number | null;
+            /** Is Local Hype */
+            is_local_hype?: boolean | null;
+        };
         /** ExecutionSpecInput */
         ExecutionSpecInput: {
             /**
@@ -6960,6 +7038,83 @@ export interface components {
              */
             intraday_breach: "none" | "upper" | "lower" | "both" | "unknown";
         };
+        /** PullbackCandidateModel */
+        PullbackCandidateModel: {
+            /** Symbol */
+            symbol: string;
+            /** Name */
+            name?: string | null;
+            /** Primary Sector */
+            primary_sector: string;
+            /** Matched Sectors */
+            matched_sectors?: string[];
+            /** Tier */
+            tier: string;
+            /** Scale */
+            scale?: string | null;
+            /** Close */
+            close: number;
+            /** Ema20 Price */
+            ema20_price: number;
+            /** Sma50 Price */
+            sma50_price: number;
+            /** Sma200 Price */
+            sma200_price?: number | null;
+            /** Pullback Pct From 20D High */
+            pullback_pct_from_20d_high: number;
+            /** Pullback Atr */
+            pullback_atr: number;
+            /** Dist Ema20 Pct */
+            dist_ema20_pct: number;
+            /** Dist Ema20 Atr */
+            dist_ema20_atr: number;
+            /** Dist Sma50 Pct */
+            dist_sma50_pct: number;
+            /** Pullback Anchor */
+            pullback_anchor?: ("ema20" | "sma50" | "both") | null;
+            /** Pullback Rvol */
+            pullback_rvol?: number | null;
+            /**
+             * Volume Contraction
+             * @enum {string}
+             */
+            volume_contraction: "dry_up" | "elevated" | "unavailable";
+            /**
+             * Flow Status
+             * @enum {string}
+             */
+            flow_status: "inflow" | "neutral" | "outflow_warning";
+            /** Large Net Pct Dv */
+            large_net_pct_dv?: number | null;
+            /**
+             * Stabilization Hint
+             * @enum {string}
+             */
+            stabilization_hint: "reclaimed_ema20" | "inside_day_tight" | "higher_low_touch" | "still_pulling_back";
+            /** Rel 1M */
+            rel_1m?: number | null;
+            /** Rel Vs Sector 1M */
+            rel_vs_sector_1m?: number | null;
+            /** D Atr */
+            d_atr?: number | null;
+            /** Rr */
+            rr?: number | null;
+            /**
+             * Resilience Status
+             * @default inactive
+             */
+            resilience_status: string;
+            /**
+             * Sma200 Unavailable
+             * @default false
+             */
+            sma200_unavailable: boolean;
+            /**
+             * Sector Flow Confirmed
+             * @default false
+             */
+            sector_flow_confirmed: boolean;
+        };
         /** PullbackWindowModel */
         PullbackWindowModel: {
             /**
@@ -8327,6 +8482,44 @@ export interface components {
              * @enum {string}
              */
             tone: "pos" | "neutral" | "warn" | "neg";
+        };
+        /** RotationPullbacksScreen */
+        RotationPullbacksScreen: {
+            /** As Of */
+            as_of?: string | null;
+            /**
+             * Scanner Version
+             * @default rotation-pullbacks-v1
+             */
+            scanner_version: string;
+            /** Groups */
+            groups?: string[];
+            /**
+             * Advisory Only
+             * @default true
+             * @constant
+             */
+            advisory_only: true;
+            /**
+             * Contains Personal Positions
+             * @default false
+             * @constant
+             */
+            contains_personal_positions: false;
+            /** Warnings */
+            warnings?: string[];
+            /** Target Sectors */
+            target_sectors?: components["schemas"]["TargetSectorModel"][];
+            /** Excluded Sectors */
+            excluded_sectors?: components["schemas"]["ExcludedSectorModel"][];
+            /** Candidates */
+            candidates?: components["schemas"]["PullbackCandidateModel"][];
+            /** Overextended Leaders */
+            overextended_leaders?: components["schemas"]["PullbackCandidateModel"][];
+            /** Speculative Watchlist */
+            speculative_watchlist?: components["schemas"]["PullbackCandidateModel"][];
+            /** Excluded Candidates */
+            excluded_candidates?: components["schemas"]["ExcludedCandidateModel"][];
         };
         /** RunwayCatalystModel */
         RunwayCatalystModel: {
@@ -10198,6 +10391,50 @@ export interface components {
             /** Promoted At */
             promoted_at: string | null;
         };
+        /** TargetSectorModel */
+        TargetSectorModel: {
+            /** Symbol */
+            symbol: string;
+            /** Label */
+            label: string;
+            /** Group */
+            group: string;
+            /**
+             * Rotation Bucket
+             * @enum {string}
+             */
+            rotation_bucket: "persistent_leader" | "improving_rotation";
+            /**
+             * Rotation Subtype
+             * @enum {string}
+             */
+            rotation_subtype: "persistent_leader" | "lagging_to_improving" | "improving_to_leading";
+            /** Leader Streak Weeks */
+            leader_streak_weeks: number;
+            /** Ratio */
+            ratio: number;
+            /** Momentum */
+            momentum: number;
+            /**
+             * Quadrant
+             * @enum {string}
+             */
+            quadrant: "领先" | "转弱" | "落后" | "改善";
+            /** Breadth Ema20 Pct */
+            breadth_ema20_pct: number;
+            /** Hype Share 1W */
+            hype_share_1w?: number | null;
+            /** Flow Confirmed */
+            flow_confirmed: boolean;
+            /** Large Net Pct Dv */
+            large_net_pct_dv?: number | null;
+            /** Stretch Warning */
+            stretch_warning: boolean;
+            /** Flags */
+            flags?: string[];
+            /** As Of Week */
+            as_of_week: string;
+        };
         /** TearsheetBlotterEventModel */
         TearsheetBlotterEventModel: {
             /** Date */
@@ -11597,6 +11834,44 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["SectorDetail"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    getRotationPullbacksScreen: {
+        parameters: {
+            query?: {
+                /** @description 仅允许 themes,xl（排除 styles） */
+                groups?: string;
+                /** @description 是否返回过热分流标的 */
+                include_overextended?: boolean;
+                /** @description 单列表最多返回条数 */
+                limit?: number;
+                /** @description 可选截断日期 YYYY-MM-DD */
+                as_of?: string | null;
+            };
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["RotationPullbacksScreen"];
                 };
             };
             /** @description Validation Error */

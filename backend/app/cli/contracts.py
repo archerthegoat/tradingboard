@@ -381,6 +381,13 @@ EXTENDED_COMMAND_LIST: tuple[CommandContract, ...] = (
         aliases=("watchlist sync-tv", "sync-tv"),
         env="1.1",
     ),
+    _c(
+        "snapshot rotation-pullbacks",
+        "v3.5 后排复苏 / 持续领涨板块轮动与个股健康小回调扫描（只读、零个人持仓、实验契约）",
+        sv="tb.rotation_pullbacks/1",
+        aliases=("rotation-pullbacks", "snapshot rotation-pullbacks"),
+        env=ENVELOPE_VERSION_V1_1,
+    ),
 )
 EXTENDED_COMMANDS: dict[str, CommandContract] = {c.command: c for c in EXTENDED_COMMAND_LIST}
 
@@ -601,6 +608,47 @@ ENUM_REGISTRIES: dict[str, dict[str, tuple[str, str]]] = {
     name: _parse_registry(spec) for name, spec in _ENUM_TABLE.items()
 }
 
+# Additive experimental enum registries kept separate from `ENUM_REGISTRIES` so `tb schema list`
+# (`tb.schema.v1.payload.json`) stays byte-for-byte locked at the original 73-command catalog.
+_EXTENDED_ENUM_TABLE: dict[str, str] = {
+    "rotation_bucket": "persistent_leader:持续领涨|improving_rotation:后排复苏跃迁",
+    "rotation_subtype": (
+        "persistent_leader:持续领涨|lagging_to_improving:落后转改善|improving_to_leading:改善切入领先"
+    ),
+    "rotation_exclude_reason": (
+        "group_excluded:分组排除|coverage_unavailable:覆盖不可用|"
+        "coverage_insufficient:覆盖不足|local_hype:局部情绪绑架|"
+        "hype_share_high:情绪贡献过高|hype_unverified_basket:篮子情绪未核验|"
+        "rrg_insufficient_history:RRG历史不足|not_in_rotation_bucket:非目标轮动桶|"
+        "breadth_weak:内部广度不足"
+    ),
+    "pullback_anchor": "ema20:贴合EMA20|sma50:贴合SMA50|both:贴合EMA20与SMA50",
+    "volume_contraction": "dry_up:缩量|elevated:放量|unavailable:数据不足",
+    "flow_status": "inflow:净流入|neutral:中性|outflow_warning:流出警示",
+    "stabilization_hint": (
+        "reclaimed_ema20:收复EMA20|inside_day_tight:缩幅孕线|"
+        "higher_low_touch:抬高底回踩|still_pulling_back:仍在回调"
+    ),
+    "candidate_exclude_reason": (
+        "non_us_listed:非美股|insufficient_bars:日线不足|stale_bars:行情滞后|"
+        "invalid_ohlc_or_atr:OHLC或ATR异常|"
+        "low_liquidity:流动性不足|tier_unknown:分层未知|event_gap:事件跳空|"
+        "trend_broken:趋势破位|deep_breakdown:深度破位|heavy_distribution:大单派发|"
+        "pullback_outside_window:回调超出窗口|no_anchor_touch:未贴合均线锚点"
+    ),
+    "resilience_status": (
+        "held_plus:强抗跌|held:抗跌|broke_after_trough:底后破位|normal:普通跟随|inactive:未激活"
+    ),
+    "constituent_tier": "leader:龙头|core_mid:中坚|speculative:高弹情绪|unknown:未知",
+}
+EXTENDED_ENUM_REGISTRIES: dict[str, dict[str, tuple[str, str]]] = {
+    name: _parse_registry(spec) for name, spec in _EXTENDED_ENUM_TABLE.items()
+}
+ALL_ENUM_REGISTRIES: dict[str, dict[str, tuple[str, str]]] = {
+    **ENUM_REGISTRIES,
+    **EXTENDED_ENUM_REGISTRIES,
+}
+
 
 def coded(registry: str, value: str | None) -> dict[str, str] | None:
     """Map a scalar enum value to `{code, label}`, preserving `None` as `None`."""
@@ -608,7 +656,7 @@ def coded(registry: str, value: str | None) -> dict[str, str] | None:
         return None
     else:
         pass
-    mapping = ENUM_REGISTRIES.get(registry)
+    mapping = ALL_ENUM_REGISTRIES.get(registry)
     if mapping is None:
         raise ValueError(f"未知枚举注册表：{registry!r}")
     else:
@@ -622,7 +670,7 @@ def coded(registry: str, value: str | None) -> dict[str, str] | None:
 
 def enum_entries(registry: str) -> list[dict[str, str]]:
     """Return unique `{code, label}` entries in deterministic definition order."""
-    mapping = ENUM_REGISTRIES.get(registry)
+    mapping = ALL_ENUM_REGISTRIES.get(registry)
     if mapping is None:
         raise ValueError(f"未知枚举注册表：{registry!r}")
     else:
@@ -1174,12 +1222,60 @@ def _enrich_schema_list(data: dict[str, Any]) -> dict[str, Any]:
     }
 
 
+def _enrich_rotation_pullbacks(data: dict[str, Any]) -> dict[str, Any]:
+    def _enrich_cand(item: dict[str, Any]) -> dict[str, Any]:
+        return {
+            **item,
+            "tier_enum": coded("constituent_tier", item.get("tier")),
+            "pullback_anchor_enum": coded("pullback_anchor", item.get("pullback_anchor")),
+            "volume_contraction_enum": coded("volume_contraction", item.get("volume_contraction")),
+            "flow_status_enum": coded("flow_status", item.get("flow_status")),
+            "stabilization_hint_enum": coded("stabilization_hint", item.get("stabilization_hint")),
+            "resilience_status_enum": coded("resilience_status", item.get("resilience_status")),
+        }
+
+    return {
+        **data,
+        "target_sectors": [
+            {
+                **item,
+                "rotation_bucket_enum": coded("rotation_bucket", item.get("rotation_bucket")),
+                "rotation_subtype_enum": coded("rotation_subtype", item.get("rotation_subtype")),
+                "quadrant_enum": coded("rrg_quadrant", item.get("quadrant")),
+            }
+            for item in data.get("target_sectors", [])
+        ],
+        "excluded_sectors": [
+            {
+                **item,
+                "exclude_reason_enum": coded("rotation_exclude_reason", item.get("exclude_reason")),
+                "quadrant_enum": coded("rrg_quadrant", item.get("quadrant")),
+            }
+            for item in data.get("excluded_sectors", [])
+        ],
+        "candidates": [_enrich_cand(c) for c in data.get("candidates", [])],
+        "overextended_leaders": [_enrich_cand(c) for c in data.get("overextended_leaders", [])],
+        "speculative_watchlist": [_enrich_cand(c) for c in data.get("speculative_watchlist", [])],
+        "excluded_candidates": [
+            {
+                **item,
+                "tier_enum": coded("constituent_tier", item.get("tier")),
+                "exclude_reason_enum": coded(
+                    "candidate_exclude_reason", item.get("exclude_reason")
+                ),
+            }
+            for item in data.get("excluded_candidates", [])
+        ],
+    }
+
+
 _EXPLICIT_ENRICHERS: dict[str, Callable[[dict[str, Any]], dict[str, Any]]] = {
     "snapshot market": _enrich_market,
     "snapshot breadth": _enrich_breadth,
     "snapshot volatility": _enrich_volatility,
     "snapshot sectors": _enrich_sectors,
     "snapshot holdings": _enrich_holdings,
+    "snapshot rotation-pullbacks": _enrich_rotation_pullbacks,
     "valuation facts": _enrich_valuation_facts,
     "valuation calc": _enrich_valuation_calc,
     "valuation dossier list": _enrich_dossier_list,

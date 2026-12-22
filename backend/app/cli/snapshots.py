@@ -19,6 +19,12 @@ from app.cli.transport import ApiClient, CliRuntime, build_read_api_client
 from app.screens.breadth import BreadthScreen, breadth_screen, validate_as_of
 from app.screens.holdings import HoldingsNotFoundError, HoldingsScreen, read_holdings_screen
 from app.screens.market import MarketScreen, market_screen
+from app.screens.rotation_pullbacks import (
+    RotationPullbacksScreen,
+    parse_groups,
+    read_rotation_pullbacks_screen,
+    validate_limit,
+)
 from app.screens.sectors import SectorsScreen, read_screen
 from app.screens.volatility import VolatilityScreen, volatility_screen
 
@@ -1077,4 +1083,136 @@ def holdings_markdown(payload: dict[str, Any]) -> str:
                 ],
             ),
         ]
+    return "\n".join(lines + markdown_warnings(payload["warnings"])) + "\n"
+
+
+def _rotation_pullbacks_from_screen(screen: RotationPullbacksScreen) -> Snapshot:
+    data = screen.model_dump()
+    return screen.as_of, data, list(screen.warnings)
+
+
+def rotation_pullbacks(
+    conn: sqlite3.Connection,
+    now: datetime,
+    *,
+    groups: str | None = "themes,xl",
+    include_overextended: bool = True,
+    limit: int = 25,
+    as_of: str | None = None,
+) -> Snapshot:
+    return _rotation_pullbacks_from_screen(
+        read_rotation_pullbacks_screen(
+            conn,
+            now,
+            groups=groups,
+            include_overextended=include_overextended,
+            limit=limit,
+            as_of=as_of,
+        )
+    )
+
+
+def rotation_pullbacks_api(
+    runtime: CliRuntime,
+    *,
+    groups: str | None = "themes,xl",
+    include_overextended: bool = True,
+    limit: int = 25,
+    as_of: str | None = None,
+    api_client: ApiClient | None = None,
+) -> Snapshot:
+    parsed_groups = parse_groups(groups)
+    parsed_limit = validate_limit(limit)
+    params: dict[str, Any] = {
+        "groups": ",".join(parsed_groups),
+        "include_overextended": "true" if include_overextended else "false",
+        "limit": parsed_limit,
+    }
+    if as_of is not None:
+        params["as_of"] = validate_as_of(as_of)
+    else:
+        pass
+    raw = build_read_api_client(runtime, api_client).get_json(
+        "/api/screens/rotation-pullbacks",
+        params=params,
+    )
+    return _rotation_pullbacks_from_screen(RotationPullbacksScreen.model_validate(raw))
+
+
+def rotation_pullbacks_markdown(payload: dict[str, Any]) -> str:
+    d = payload["data"]
+    lines = markdown_header("v3.5 板块轮动与个股健康小回调扫描", payload)
+    lines += [
+        f"- 扫描版本：`{d['scanner_version']}` · 分组：`{', '.join(d['groups'])}`",
+        (
+            f"- 仅供参考：{YES_NO.get(d['advisory_only'], '是')} · "
+            f"包含个人持仓：{YES_NO.get(d['contains_personal_positions'], '否')}"
+        ),
+        "",
+        "## Layer 1 · 目标轮动板块",
+        "",
+        *table(
+            [
+                "代码",
+                "名称",
+                "分组",
+                "桶",
+                "形态",
+                "连领周",
+                "Ratio",
+                "Mom",
+                "EMA20广度",
+                "资金确认",
+            ],
+            [
+                [
+                    t["symbol"],
+                    t["label"],
+                    t["group"],
+                    t["rotation_bucket"],
+                    t["rotation_subtype"],
+                    str(t["leader_streak_weeks"]),
+                    num(t["ratio"]),
+                    num(t["momentum"]),
+                    num(t["breadth_ema20_pct"], suffix="%"),
+                    YES_NO.get(t["flow_confirmed"], "否"),
+                ]
+                for t in d["target_sectors"]
+            ],
+        ),
+        "",
+        "## Layer 2 · 健康小回调候选池（leader / core_mid）",
+        "",
+        *table(
+            [
+                "代码",
+                "主板块",
+                "层级",
+                "收盘",
+                "距H20",
+                "距H20(ATR)",
+                "距EMA20",
+                "锚点",
+                "缩量",
+                "资金",
+                "企稳",
+            ],
+            [
+                [
+                    c["symbol"],
+                    c["primary_sector"],
+                    c["tier"],
+                    num(c["close"]),
+                    num(c["pullback_pct_from_20d_high"], suffix="%"),
+                    num(c["pullback_atr"]),
+                    num(c["dist_ema20_pct"], suffix="%"),
+                    text(c["pullback_anchor"]),
+                    c["volume_contraction"],
+                    c["flow_status"],
+                    c["stabilization_hint"],
+                ]
+                for c in d["candidates"]
+            ],
+        ),
+    ]
     return "\n".join(lines + markdown_warnings(payload["warnings"])) + "\n"
