@@ -274,8 +274,11 @@ def test_v11_radar_eliminates_legacy_watch_pollution_and_exposes_metadata(
     assert rad["watchlist_alerts"] == []
     assert rad["core_pool_empty"] is True
     assert rad["legacy_watch_count"] == 65
-    assert len(rad["macro_catalysts"]) == 1
+    ext_cats = [c for c in rad["macro_catalysts"] if c["source_name"] != "Macro Calendar"]
+    cal_cats = [c for c in rad["macro_catalysts"] if c["source_name"] == "Macro Calendar"]
+    assert len(ext_cats) == 1
     assert rad["macro_catalysts"][0]["title"] == "FOMC 维持利率不变并重申数据依赖"
+    assert len(cal_cats) >= 2 and all(c["id"] < 0 for c in cal_cats)
 
 
 # ---------------------------------------------------------------------------

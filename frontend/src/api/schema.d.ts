@@ -7418,6 +7418,16 @@ export interface components {
             metric_value?: number | null;
             /** As Of */
             as_of?: string | null;
+            /** Sentiment */
+            sentiment?: number | null;
+            /** Source Name */
+            source_name?: string | null;
+            /** Source Url */
+            source_url?: string | null;
+            /** Published At */
+            published_at?: string | null;
+            /** Provenance */
+            provenance?: ("fact" | "attribution_hypothesis" | "mixed") | null;
         };
         /**
          * RadarWatchlistOverviewItemModel
@@ -9572,6 +9582,8 @@ export interface components {
              * @default false
              */
             prune_watch: boolean;
+            /** Prune Buckets */
+            prune_buckets?: ("portfolio" | "plan" | "watch")[] | null;
         };
         /** SyncWatchlistResponse */
         SyncWatchlistResponse: {

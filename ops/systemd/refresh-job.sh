@@ -140,7 +140,7 @@ warm_cache() {
     else
       echo "WARN: $UV_BIN is unavailable; skipping post-refresh cache warm"
     fi
-    curl -fsS --max-time 15 -X POST -H "Content-Type: application/json" -d '{}' "http://127.0.0.1:4201/ai/daily-brief/warm" >/dev/null 2>&1 || true
+    curl -fsS --max-time 30 -X POST -H "Content-Type: application/json" -d '{}' "http://127.0.0.1:4201/ai/daily-brief/warm" >/dev/null 2>&1 || true
   fi
 }
 

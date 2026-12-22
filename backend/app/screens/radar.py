@@ -22,6 +22,7 @@ from pydantic import BaseModel, Field
 
 from app.data import store
 from app.deps import Now, ReadConn
+from app.domain import macro_calendar as mcal
 from app.domain import macro_dimensions as md
 from app.domain import market as market_domain
 from app.domain import portfolio_combiner as pc
@@ -307,6 +308,11 @@ class RadarWatchlistAlertModel(BaseModel):
     detail: str
     metric_value: float | None = None
     as_of: str | None = None
+    sentiment: int | None = None
+    source_name: str | None = None
+    source_url: str | None = None
+    published_at: str | None = None
+    provenance: news_screen.NewsProvenance | None = None
 
 
 SignalTraceEventKind = Literal["entry", "exit", "stop_atr", "stop_dd"]
@@ -1334,6 +1340,11 @@ def _build_layer3_watchlist_alerts_and_overview(
                     detail=brief.summary,
                     metric_value=float(brief.importance),
                     as_of=brief.published_at[:10],
+                    sentiment=brief.sentiment,
+                    source_name=brief.source_name,
+                    source_url=brief.source_url,
+                    published_at=brief.published_at,
+                    provenance=brief.provenance,
                 )
             )
 
@@ -1437,6 +1448,11 @@ def _build_layer3_watchlist_alerts_and_overview(
                         detail=brief.summary,
                         metric_value=float(brief.importance),
                         as_of=brief.published_at[:10],
+                        sentiment=brief.sentiment,
+                        source_name=brief.source_name,
+                        source_url=brief.source_url,
+                        published_at=brief.published_at,
+                        provenance=brief.provenance,
                     )
                 )
             overview.append(
@@ -1526,6 +1542,106 @@ def _build_pending_dossier_reviews(
             )
         )
     return out
+
+
+_MACRO_CALENDAR_DEDUP_PATTERNS: dict[str, tuple[re.Pattern[str], ...]] = {
+    "FOMC": (
+        re.compile(r"(?<![A-Za-z0-9])fomc(?![A-Za-z0-9])", re.IGNORECASE),
+        re.compile(r"fomc\s*(?:会议|声明|纪要)", re.IGNORECASE),
+        re.compile(
+            r"(?<![A-Za-z0-9])fed(?:eral reserve)?\s+"
+            r"(?:rate|decision|meeting|policy)(?![A-Za-z0-9])",
+            re.IGNORECASE,
+        ),
+        re.compile(r"利率决议|联邦公开市场"),
+    ),
+    "CPI": (
+        re.compile(r"(?<![A-Za-z0-9])cpi(?![A-Za-z0-9])", re.IGNORECASE),
+        re.compile(r"消费者物价"),
+    ),
+    "PCE": (
+        re.compile(r"(?<![A-Za-z0-9])pce(?![A-Za-z0-9])", re.IGNORECASE),
+        re.compile(r"个人消费支出|核心\s*pce|pce\s*物价", re.IGNORECASE),
+    ),
+    "NFP": (
+        re.compile(r"(?<![A-Za-z0-9])(?:nfp|non-?farm\s+payrolls?)(?![A-Za-z0-9])", re.IGNORECASE),
+        re.compile(r"非农"),
+    ),
+}
+
+
+def _external_briefs_cover_calendar_event(
+    external_briefs: list[NewsBriefItem],
+    *,
+    event_code: str,
+    release_date: str,
+) -> bool:
+    patterns = _MACRO_CALENDAR_DEDUP_PATTERNS.get(event_code, ())
+    if not patterns:
+        return False
+    else:
+        pass
+    for brief in external_briefs:
+        if brief.published_at[:10] != release_date:
+            continue
+        else:
+            pass
+        haystack = f"{brief.title} {brief.summary} {' '.join(brief.tags)}"
+        if any(pat.search(haystack) is not None for pat in patterns):
+            return True
+        else:
+            pass
+    return False
+
+
+def _merge_macro_catalysts_with_calendar(
+    external_briefs: list[NewsBriefItem],
+    now: datetime,
+) -> list[NewsBriefItem]:
+    """Keep external 72h macro briefs first, then append deduplicated US calendar entries."""
+    now_utc = now.astimezone(UTC)
+    ingested_iso = now_utc.isoformat(timespec="seconds").replace("+00:00", "Z")
+    merged: list[NewsBriefItem] = list(external_briefs)
+    cal_events = mcal.upcoming_macro_calendar_events(
+        now_utc,
+        window_hours=_MACRO_CATALYST_HOURS,
+        min_upcoming=2,
+    )
+    for ev in cal_events:
+        code = str(ev["event_code"])
+        published_at = str(ev["published_at"])
+        if _external_briefs_cover_calendar_event(
+            external_briefs,
+            event_code=code,
+            release_date=published_at[:10],
+        ):
+            continue
+        else:
+            pass
+        title = str(ev["title"])
+        window_tag = str(ev["window_tag"])
+        merged.append(
+            NewsBriefItem(
+                id=int(ev["id"]),
+                dedup_hash=news_screen.compute_brief_dedup_hash("macro", None, published_at, title),
+                scope="macro",
+                symbol=None,
+                pillar=ev["pillar"],
+                catalyst_type="macro",
+                sentiment=0,
+                importance=3,
+                title=title,
+                summary=str(ev["summary"]),
+                tags=["calendar", code.lower(), window_tag],
+                source_name="Macro Calendar",
+                source_url=None,
+                published_at=published_at,
+                ingested_at=ingested_iso,
+                expires_at=str(ev["expires_at"]),
+                provenance="fact",
+            )
+        )
+    return merged
 
 
 def _build_daily_verdict(
@@ -1772,7 +1888,8 @@ def _build_radar_screen_uncached(conn: sqlite3.Connection, now: datetime) -> Rad
         since_iso=since_macro_iso,
         limit=12,
     )
-    macro_catalysts = [news_screen._row_to_brief_item(r) for r in macro_rows]
+    external_macro_catalysts = [news_screen._row_to_brief_item(r) for r in macro_rows]
+    macro_catalysts = _merge_macro_catalysts_with_calendar(external_macro_catalysts, now)
 
     try:
         active_dossier_syms = {
@@ -1869,6 +1986,7 @@ def _build_feed_freshness(
     for sql in (
         "SELECT MAX(added_at) FROM watchlist",
         "SELECT MAX(updated_at) FROM watchlist_triggers",
+        "SELECT value FROM meta WHERE key = 'watchlist_synced_at'",
     ):
         try:
             row = conn.execute(sql).fetchone()
@@ -1918,6 +2036,7 @@ def _radar_extra_watermark(conn: sqlite3.Connection) -> str:
         "SELECT COUNT(*), COALESCE(MAX(added_at), '') FROM watchlist",
         "SELECT COUNT(*), COALESCE(MAX(updated_at), '') FROM watchlist_triggers",
         "SELECT COUNT(*), COALESCE(MAX(published_at), '') FROM news_briefs",
+        "SELECT COALESCE(MAX(value), '') FROM meta WHERE key = 'watchlist_synced_at'",
     )
     for sql in queries:
         try:

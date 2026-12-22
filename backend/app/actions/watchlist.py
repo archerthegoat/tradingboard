@@ -106,6 +106,9 @@ class AddResult(BaseModel):
     has_bars: bool
 
 
+WatchlistPruneBucket = Literal["portfolio", "plan", "watch"]
+
+
 class SyncWatchlistRequest(BaseModel):
     """Strict payload for `PUT /api/watchlist/sync` (rejects holding/shares/cost fields)."""
 
@@ -115,6 +118,7 @@ class SyncWatchlistRequest(BaseModel):
     portfolio: list[str] = Field(default_factory=list)
     prune: bool = False
     prune_watch: bool = False
+    prune_buckets: list[WatchlistPruneBucket] | None = None
 
     @field_validator("plan", "portfolio")
     @classmethod
@@ -137,6 +141,16 @@ class SyncWatchlistRequest(BaseModel):
             else:
                 pass
         return out
+
+    @field_validator("prune_buckets")
+    @classmethod
+    def normalize_prune_buckets(
+        cls, items: list[WatchlistPruneBucket] | None
+    ) -> list[WatchlistPruneBucket] | None:
+        if items is None:
+            return None
+        else:
+            return list(dict.fromkeys(items))
 
 
 class SyncWatchlistResponse(BaseModel):
@@ -442,9 +456,11 @@ def sync_watchlist(body: SyncWatchlistRequest, conn: Conn, now: Now) -> SyncWatc
             portfolio_symbols=port_clean,
             prune=body.prune,
             prune_watch=body.prune_watch,
+            prune_buckets=body.prune_buckets,
             known_etf_symbols=_KNOWN_ETF_SYMBOLS,
             added_at=added_at,
         )
+        store.set_meta(conn, "watchlist_synced_at", added_at)
         gen = store.bump_generation(conn)
         conn.commit()
     except Exception:

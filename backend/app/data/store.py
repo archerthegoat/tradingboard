@@ -2336,6 +2336,28 @@ def bump_generation(conn: sqlite3.Connection) -> int:
     return int(row[0]) if row is not None else 1
 
 
+def get_meta(conn: sqlite3.Connection, key: str) -> str | None:
+    """Read a string value from the `meta` key-value table (returns None if missing)."""
+    try:
+        row = conn.execute("SELECT value FROM meta WHERE key = ?", (key,)).fetchone()
+    except sqlite3.OperationalError:
+        return None
+    if row is None or row[0] is None:
+        return None
+    else:
+        val = str(row[0]).strip()
+        return val if val else None
+
+
+def set_meta(conn: sqlite3.Connection, key: str, value: str) -> None:
+    """Upsert a string value into the `meta` key-value table (caller commits)."""
+    conn.execute(
+        "INSERT INTO meta (key, value) VALUES (?, ?) "
+        "ON CONFLICT (key) DO UPDATE SET value = excluded.value",
+        (key, value),
+    )
+
+
 LB_BUDGET_CAP = 120
 LB_BUDGET_WINDOW_DAYS = 30
 
@@ -6549,6 +6571,7 @@ def sync_watchlist_lists(
     prune: bool,
     added_at: str,
     prune_watch: bool = False,
+    prune_buckets: Sequence[str] | None = None,
     known_etf_symbols: Iterable[str] = (),
 ) -> tuple[list[str], list[str], list[str]]:
     """Sync `'portfolio'` and `'plan'` lists with `portfolio > plan` precedence (caller commits).
@@ -6556,8 +6579,12 @@ def sync_watchlist_lists(
     Returns `(added, moved, pruned)`. Never deletes or modifies `'index'` rows.
     Supports both stocks and ETFs (`kind IN ('stock', 'etf')`); preserves existing instrument kind
     and classifies symbols in `known_etf_symbols` as `'etf'` on insert.
-    When `prune=True`, removes all unlisted `('plan', 'portfolio', 'watch')` rows.
-    When `prune=False` and `prune_watch=True`, removes ONLY unlisted legacy `'watch'` rows.
+    When `prune_buckets` is provided, prunes ONLY unlisted rows whose current bucket is in
+    `prune_buckets` (plus `'watch'` if `prune_watch=True`), so partial single-bucket syncs
+    never wipe the omitted bucket.
+    When `prune_buckets is None`:
+    - `prune=True` removes all unlisted `('plan', 'portfolio', 'watch')` rows.
+    - `prune=False` and `prune_watch=True` removes ONLY unlisted legacy `'watch'` rows.
     """
     existing = {
         str(r["symbol"]): str(r["list"])
@@ -6602,7 +6629,19 @@ def sync_watchlist_lists(
         else:
             pass
 
-    if prune:
+    if prune_buckets is not None:
+        allowed_prune = {b for b in prune_buckets if b in ("plan", "portfolio", "watch")}
+        if prune_watch:
+            allowed_prune.add("watch")
+        else:
+            pass
+        for sym, cur_list in existing.items():
+            if cur_list in allowed_prune and sym not in desired:
+                conn.execute("DELETE FROM watchlist WHERE symbol = ?", (sym,))
+                pruned.append(sym)
+            else:
+                pass
+    elif prune:
         for sym, cur_list in existing.items():
             if cur_list in ("plan", "portfolio", "watch") and sym not in desired:
                 conn.execute("DELETE FROM watchlist WHERE symbol = ?", (sym,))

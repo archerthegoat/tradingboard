@@ -43,10 +43,17 @@ from typing import Any
 
 DEFAULT_API_URL = "http://127.0.0.1:4200"
 DEFAULT_TIMEOUT = 20.0
+MAX_NEWS_BRIEFS_CHUNK = 50
+MAX_SOURCE_URL_LEN = 500
+MAX_REFRESH_SYMBOLS_CHUNK = 5
 
 _TICKER_RE = re.compile(r"^[A-Z][A-Z0-9._\-]{0,23}$")
+_INLINE_SPLIT_RE = re.compile(r"[;\s]+")
+_HEADER_NAMES: frozenset[str] = frozenset({"symbol", "ticker", "code"})
 _HTML_TAG_RE = re.compile(r"<[^>]+>")
-_CONTROL_CHAR_RE = re.compile(r"[\x00-\x08\x0b\x0c\x0e-\x1f\x7f\u200b-\u200f\ufeff]")
+_CONTROL_CHAR_RE = re.compile(
+    r"[\x00-\x08\x0b\x0c\x0e-\x1f\x7f\u200b-\u200f\u202a-\u202e\u2060-\u206f\ufeff]"
+)
 _WHITESPACE_RE = re.compile(r"\s+")
 _NEWS_SERIES_RE = re.compile(r"^NEWS_[A-Z0-9_]{2,48}$")
 _DATE_RE = re.compile(r"^[0-9]{4}-[0-9]{2}-[0-9]{2}$")
@@ -120,6 +127,17 @@ _VALID_CATALYSTS: frozenset[str] = frozenset(
 class BridgeError(RuntimeError):
     """Raised when sync inputs, privacy checks, or upstream HTTP requests fail."""
 
+    def __init__(
+        self,
+        message: str,
+        *,
+        status_code: int | None = None,
+        detail: str = "",
+    ) -> None:
+        super().__init__(message)
+        self.status_code = status_code
+        self.detail = detail
+
 
 def _atomic_write_text(path: Path, content: str, *, mode: int = 0o600) -> None:
     path.parent.mkdir(parents=True, exist_ok=True)
@@ -157,11 +175,15 @@ def _sanitize_https_url(raw: Any) -> str | None:
         return None
     else:
         pass
+    if any(ch.isspace() for ch in cleaned):
+        return None
+    else:
+        pass
     parsed = urllib.parse.urlparse(cleaned)
     if (parsed.scheme or "").lower() != "https" or not parsed.netloc:
         return None
     else:
-        return cleaned[:512]
+        return cleaned[:MAX_SOURCE_URL_LEN]
 
 
 def _resolve_agent_token(token_env: str) -> str:
@@ -205,7 +227,11 @@ def _http_json_request(
             status_code = getattr(resp, "status", 200)
     except urllib.error.HTTPError as exc:
         detail = exc.read().decode("utf-8", errors="replace")[:300]
-        raise BridgeError(f"{method} {url} -> HTTP {exc.code}: {detail}") from exc
+        raise BridgeError(
+            f"{method} {url} -> HTTP {exc.code}: {detail}",
+            status_code=int(exc.code),
+            detail=detail,
+        ) from exc
     except (urllib.error.URLError, OSError, TimeoutError) as exc:
         raise BridgeError(f"{method} {url} transport error: {exc}") from exc
 
@@ -487,49 +513,81 @@ def _scp_upload(local_file: Path, scp_target: str) -> None:
 # ---------------------------------------------------------------------------
 
 
-def parse_tradingview_symbols(content: str, *, is_csv: bool = False) -> list[str]:
-    """Parse TradingView TXT/CSV export: strip `###` headers & `EXCHANGE:` prefixes."""
-    raw_tokens: list[str] = []
-    if is_csv:
-        reader = csv.reader(io.StringIO(content))
-        rows = list(reader)
-        sym_col = 0
-        start_idx = 0
-        if rows:
-            header_lower = [c.strip().lower() for c in rows[0]]
-            for idx, name in enumerate(header_lower):
-                if name in ("symbol", "ticker", "code"):
-                    sym_col = idx
-                    start_idx = 1
-                    break
-                else:
-                    pass
+def _find_csv_header(rows: list[list[str]]) -> tuple[int, int] | None:
+    """Return `(header_row_idx, symbol_col_idx)` when the first substantive row is a CSV header."""
+    for row_idx, row in enumerate(rows):
+        if not any(cell.strip() for cell in row):
+            continue
         else:
             pass
-        for row in rows[start_idx:]:
-            if sym_col < len(row):
-                raw_tokens.append(row[sym_col])
+        if len(row) == 1 and row[0].strip().startswith("#"):
+            continue
+        else:
+            pass
+        for col_idx, cell in enumerate(row):
+            if cell.strip().strip('"').strip("'").lower() in _HEADER_NAMES:
+                return row_idx, col_idx
             else:
                 pass
+        return None
+    return None
+
+
+def parse_tradingview_symbols(content: str, *, is_csv: bool = False) -> list[str]:
+    """Parse TradingView TXT/CSV export: strip BOM, headers, and non-US exchange prefixes."""
+    cleaned_text = content.lstrip("\ufeff")
+    if not cleaned_text.strip():
+        return []
     else:
-        for line in content.splitlines():
-            stripped = line.strip()
-            if not stripped:
+        pass
+
+    rows = list(csv.reader(io.StringIO(cleaned_text)))
+    header_info = _find_csv_header(rows)
+
+    raw_tokens: list[str] = []
+    if header_info is not None:
+        header_idx, sym_col = header_info
+        for row in rows[header_idx + 1 :]:
+            if sym_col >= len(row):
                 continue
             else:
                 pass
-            for piece in stripped.split(","):
-                tok = piece.strip()
-                if not tok or tok.startswith("###"):
+            cell = row[sym_col].strip()
+            if not cell or cell.startswith("#"):
+                continue
+            else:
+                raw_tokens.append(cell)
+    else:
+        for row in rows:
+            if not any(cell.strip() for cell in row):
+                continue
+            else:
+                pass
+            if len(row) == 1:
+                cell = row[0].strip()
+                if not cell or cell.startswith("#"):
                     continue
                 else:
-                    raw_tokens.append(tok)
+                    pass
+                for piece in _INLINE_SPLIT_RE.split(cell):
+                    tok = piece.strip()
+                    if tok and not tok.startswith("#"):
+                        raw_tokens.append(tok)
+                    else:
+                        pass
+            else:
+                for cell in row:
+                    tok = cell.strip()
+                    if tok and not tok.startswith("#"):
+                        raw_tokens.append(tok)
+                    else:
+                        pass
 
     seen: set[str] = set()
     symbols: list[str] = []
     for tok in raw_tokens:
         cleaned = tok.strip().strip('"').strip("'").upper()
-        if not cleaned or cleaned.startswith("###"):
+        if not cleaned or cleaned.startswith("#"):
             continue
         else:
             pass
@@ -561,7 +619,7 @@ def load_tv_file(path: Path) -> list[str]:
     else:
         pass
     return parse_tradingview_symbols(
-        path.read_text(encoding="utf-8"),
+        path.read_text(encoding="utf-8-sig"),
         is_csv=path.suffix.lower() == ".csv",
     )
 
@@ -572,6 +630,7 @@ def build_watchlist_sync_payload(
     portfolio_symbols: list[str],
     prune: bool = False,
     prune_watch: bool = False,
+    prune_buckets: list[str] | None = None,
 ) -> dict[str, Any]:
     """Apply `portfolio > plan` precedence (1 row/symbol, zero dupes, zero holding metadata)."""
     portfolio_set = set(portfolio_symbols)
@@ -585,6 +644,10 @@ def build_watchlist_sync_payload(
         payload["prune_watch"] = True
     else:
         pass
+    if prune_buckets is not None:
+        payload["prune_buckets"] = list(dict.fromkeys(prune_buckets))
+    else:
+        pass
     return payload
 
 
@@ -594,18 +657,12 @@ def build_watchlist_sync_payload(
 
 
 def _compute_brief_dedup_hash(brief: dict[str, Any]) -> str:
-    canonical = json.dumps(
-        {
-            "scope": brief.get("scope"),
-            "symbol": brief.get("symbol"),
-            "title": brief.get("title"),
-            "published_at": brief.get("published_at"),
-            "source_name": brief.get("source_name"),
-        },
-        sort_keys=True,
-        ensure_ascii=False,
-        separators=(",", ":"),
-    )
+    """Compute SHA-256 dedup key matching Core `app.screens.news.compute_brief_dedup_hash`."""
+    scope = str(brief.get("scope") or "").strip().lower()
+    symbol = str(brief.get("symbol") or "").strip().upper()
+    published_at = str(brief.get("published_at") or "").strip()
+    title = str(brief.get("title") or "").strip().lower()
+    canonical = f"{scope}|{symbol}|{published_at[:10]}|{title}"
     return hashlib.sha256(canonical.encode("utf-8")).hexdigest()
 
 
@@ -961,11 +1018,22 @@ def run_bridge(
         port_syms = load_tv_file(Path(args.tv_portfolio)) if args.tv_portfolio else []
         prune_flag = bool(args.prune)
         prune_watch_flag = bool(getattr(args, "prune_watch", False))
+        prune_buckets: list[str] | None = None
+        if prune_flag and bool(args.tv_plan) != bool(args.tv_portfolio):
+            supplied_bucket = "plan" if args.tv_plan else "portfolio"
+            prune_buckets = [supplied_bucket]
+            if prune_watch_flag:
+                prune_buckets.append("watch")
+            else:
+                pass
+        else:
+            pass
         wl_payload = build_watchlist_sync_payload(
             plan_symbols=plan_syms,
             portfolio_symbols=port_syms,
             prune=prune_flag,
             prune_watch=prune_watch_flag,
+            prune_buckets=prune_buckets,
         )
         pushed = False
         api_resp: dict[str, Any] | None = None
@@ -989,22 +1057,57 @@ def run_bridge(
         else:
             wl_guidance = None
         pruned_count: int | None = None
+        added_syms: list[str] = []
         if api_resp is not None and isinstance(api_resp.get("body"), dict):
             raw_pruned = api_resp["body"].get("pruned")
             if isinstance(raw_pruned, list):
                 pruned_count = len(raw_pruned)
             else:
                 pass
+            raw_added = api_resp["body"].get("added")
+            if isinstance(raw_added, list):
+                added_syms = [
+                    str(s).strip().upper()
+                    for s in raw_added
+                    if isinstance(s, str) and str(s).strip()
+                ]
+            else:
+                pass
         else:
             pass
+
+        refresh_triggered: list[str] = []
+        refresh_errors: list[str] = []
+        if added_syms and not args.dry_run:
+            for start in range(0, len(added_syms), MAX_REFRESH_SYMBOLS_CHUNK):
+                chunk = added_syms[start : start + MAX_REFRESH_SYMBOLS_CHUNK]
+                try:
+                    _http_json_request(
+                        method="POST",
+                        url=f"{api_base}/api/data/refresh/symbols",
+                        payload={"symbols": chunk},
+                        agent_token=agent_token,
+                        timeout=float(args.timeout),
+                        opener=opener,
+                    )
+                    refresh_triggered.extend(chunk)
+                except BridgeError as exc:
+                    refresh_errors.append(_sanitize_text(str(exc), max_len=160))
+        else:
+            pass
+
         report["lanes"]["watchlist_sync"] = {
             "plan_count": len(wl_payload["plan"]),
             "portfolio_count": len(wl_payload["portfolio"]),
             "prune": wl_payload["prune"],
             "prune_watch": prune_watch_flag,
+            "prune_buckets": prune_buckets,
             "pushed": pushed,
             "api_status": api_resp["status"] if api_resp is not None else None,
             "pruned_count": pruned_count,
+            "added_count": len(added_syms),
+            "refresh_triggered": refresh_triggered,
+            "refresh_errors": refresh_errors,
             "guidance": wl_guidance,
         }
     else:
@@ -1022,24 +1125,91 @@ def run_bridge(
         sent_metrics = set(state["sent_metric_keys"])
         state_dirty = False
 
+        def _flush_state() -> None:
+            if state_dirty and not args.dry_run:
+                state["sent_news_hashes"] = sorted(sent_news)[-5000:]
+                state["sent_metric_keys"] = sorted(sent_metrics)[-5000:]
+                state["updated_at"] = ts
+                _atomic_write_json(state_path, state, mode=0o600)
+            else:
+                pass
+
         if args.grok_news_dir:
             discovered = discover_grok_news_briefs(Path(args.grok_news_dir), fallback_ts=ts)
             new_briefs = [b for b in discovered if str(b["dedup_hash"]) not in sent_news]
             skipped_dupes = len(discovered) - len(new_briefs)
             pushed_count = 0
+            batches_sent = 0
+            quarantined: list[dict[str, str]] = []
             if new_briefs and not args.dry_run:
-                _http_json_request(
-                    method="POST",
-                    url=f"{api_base}/api/news/briefs",
-                    payload={"briefs": new_briefs},
-                    agent_token=agent_token,
-                    timeout=float(args.timeout),
-                    opener=opener,
-                )
-                for b in new_briefs:
-                    sent_news.add(str(b["dedup_hash"]))
-                pushed_count = len(new_briefs)
-                state_dirty = True
+                try:
+                    for start in range(0, len(new_briefs), MAX_NEWS_BRIEFS_CHUNK):
+                        chunk = new_briefs[start : start + MAX_NEWS_BRIEFS_CHUNK]
+                        batches_sent += 1
+                        try:
+                            _http_json_request(
+                                method="POST",
+                                url=f"{api_base}/api/news/briefs",
+                                payload={"briefs": chunk},
+                                agent_token=agent_token,
+                                timeout=float(args.timeout),
+                                opener=opener,
+                            )
+                        except BridgeError as exc:
+                            if exc.status_code != 422:
+                                raise
+                            else:
+                                pass
+                            if len(chunk) == 1:
+                                only_item = chunk[0]
+                                quarantined.append(
+                                    {
+                                        "dedup_hash": str(only_item["dedup_hash"])[:12],
+                                        "title": _sanitize_text(only_item.get("title"), max_len=80),
+                                        "reason": _sanitize_text(
+                                            exc.detail or str(exc), max_len=160
+                                        ),
+                                    }
+                                )
+                            else:
+                                for item in chunk:
+                                    try:
+                                        _http_json_request(
+                                            method="POST",
+                                            url=f"{api_base}/api/news/briefs",
+                                            payload={"briefs": [item]},
+                                            agent_token=agent_token,
+                                            timeout=float(args.timeout),
+                                            opener=opener,
+                                        )
+                                    except BridgeError as item_exc:
+                                        if item_exc.status_code != 422:
+                                            raise
+                                        else:
+                                            quarantined.append(
+                                                {
+                                                    "dedup_hash": str(item["dedup_hash"])[:12],
+                                                    "title": _sanitize_text(
+                                                        item.get("title"), max_len=80
+                                                    ),
+                                                    "reason": _sanitize_text(
+                                                        item_exc.detail or str(item_exc),
+                                                        max_len=160,
+                                                    ),
+                                                }
+                                            )
+                                    else:
+                                        sent_news.add(str(item["dedup_hash"]))
+                                        pushed_count += 1
+                                        state_dirty = True
+                        else:
+                            for b in chunk:
+                                sent_news.add(str(b["dedup_hash"]))
+                            pushed_count += len(chunk)
+                            state_dirty = True
+                except BridgeError:
+                    _flush_state()
+                    raise
             else:
                 pass
             report["lanes"]["grok_news"] = {
@@ -1047,6 +1217,9 @@ def run_bridge(
                 "skipped_dedup": skipped_dupes,
                 "pending_or_pushed": len(new_briefs),
                 "pushed": pushed_count,
+                "batches": batches_sent,
+                "quarantined_count": len(quarantined),
+                "quarantined_reasons": quarantined,
             }
         else:
             pass
@@ -1062,14 +1235,18 @@ def run_bridge(
                     pass
             pushed_m = 0
             if new_metrics and not args.dry_run:
-                _http_json_request(
-                    method="POST",
-                    url=f"{api_base}/api/news/metrics",
-                    payload={"metrics": new_metrics},
-                    agent_token=agent_token,
-                    timeout=float(args.timeout),
-                    opener=opener,
-                )
+                try:
+                    _http_json_request(
+                        method="POST",
+                        url=f"{api_base}/api/news/metrics",
+                        payload={"metrics": new_metrics},
+                        agent_token=agent_token,
+                        timeout=float(args.timeout),
+                        opener=opener,
+                    )
+                except BridgeError:
+                    _flush_state()
+                    raise
                 for m in new_metrics:
                     sent_metrics.add(f"{m['series']}|{m['obs_date']}|{m['value']}")
                 pushed_m = len(new_metrics)
@@ -1084,13 +1261,7 @@ def run_bridge(
         else:
             pass
 
-        if state_dirty and not args.dry_run:
-            state["sent_news_hashes"] = sorted(sent_news)[-5000:]
-            state["sent_metric_keys"] = sorted(sent_metrics)[-5000:]
-            state["updated_at"] = ts
-            _atomic_write_json(state_path, state, mode=0o600)
-        else:
-            pass
+        _flush_state()
     else:
         pass
 

@@ -180,6 +180,8 @@ KNOWN_FULL_FLAGS: frozenset[str] = frozenset(
         "--portfolio",
         "--protocol-version",
         "--prune",
+        "--prune-buckets",
+        "--prune-watch",
         "--purge",
         "--require-positive-net-income",
         "--require-positive-ocf",

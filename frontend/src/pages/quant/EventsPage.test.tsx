@@ -828,14 +828,15 @@ test('v3.0 Events Hub renders Active Event Radar, target-symbol timeline & 21/63
   )
 
   renderEvents('/events?view=radar')
-  const radar = await screen.findByRole('region', { name: '生效事件雷达' })
-  await waitFor(() => expect(radar).toHaveTextContent('SMH_PE_COMPRESS'))
-  expect(radar).toHaveTextContent('SMH')
-  expect(radar).toHaveTextContent('今日已触发')
+  const bannerAccordion = await screen.findByTestId('radar-event-banner-accordion')
+  await waitFor(() => expect(bannerAccordion).toHaveTextContent('半导体估值压缩均值回归'))
+  await userEvent.click(within(bannerAccordion).getByRole('button', { name: /展开历史统计/ }))
+  const bannerDetails = await screen.findByTestId('radar-event-banner-details')
+  expect(bannerDetails).toHaveTextContent('SMH')
+  expect(bannerDetails).toHaveTextContent('低位特征')
 
-  // Clicking "事件档案" on the published radar card opens Research Lab directly on SMH_PE_COMPRESS
-  const smhCard = within(radar).getByRole('article', { name: '事件 SMH_PE_COMPRESS' })
-  await userEvent.click(within(smhCard).getByRole('button', { name: /事件档案/ }))
+  // Clicking "查看完整历史图谱 →" on the expanded banner accordion opens Research Lab directly on SMH_PE_COMPRESS
+  await userEvent.click(within(bannerDetails).getByRole('link', { name: /查看完整历史图谱/ }))
 
   // Timeline header & collapsed episode ledger for SMH published event (OOS disclosed)
   const tl = await screen.findByRole('region', { name: '目标标的历史触发时间轴' })
@@ -1341,10 +1342,13 @@ test('renders v3.1 Dual-Layer Active Radar, orthogonal confluence, 6-category fi
 
   renderEvents('/events?view=radar')
 
-  // Active Radar + Orthogonal Confluence on /radar (v9 moved Research Backlog into /quant?tab=events)
-  const radar = await screen.findByRole('region', { name: '生效事件雷达' })
-  await waitFor(() => expect(radar).toHaveTextContent('2026-11-03'))
-  expect(radar).toHaveTextContent('机会窗口支柱 2 · 共振激活')
+  // Active event surfaces via compact HUD event banner accordion + Layer 3 rail (zero duplicate bottom RadarActiveEventsPanel)
+  const bannerAccordion = await screen.findByTestId('radar-event-banner-accordion')
+  await userEvent.click(within(bannerAccordion).getByRole('button', { name: /展开历史统计/ }))
+  const bannerDetails = await screen.findByTestId('radar-event-banner-details')
+  await waitFor(() => expect(bannerDetails).toHaveTextContent('2026-11-03'))
+  expect(screen.getByTestId('radar-quant-event-rail')).toHaveTextContent('历史特征触发 (1)')
+  expect(screen.queryByRole('region', { name: '生效事件雷达' })).toBeNull()
 
   // Switch to Quant Lab workbench -> default tab is 策略流水线, then click 风险预警验证 to inspect Research Backlog & Event Definition Card
   await userEvent.click(within(screen.getByRole('navigation', { name: '主导航' })).getByRole('link', { name: '量化验证' }))

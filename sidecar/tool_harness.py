@@ -2,7 +2,9 @@
 
 from __future__ import annotations
 
+import csv
 import hashlib
+import io
 import json
 import math
 import re
@@ -228,8 +230,9 @@ _TOOL_ROWS: tuple[str, ...] = (
     "propose_watchlist_trigger|[Ring 1 提案] 新增/修改/删除/批量观察池触发器卡片。"
     "|action:trig_a symbol:s trigger_id:i metric:trig_m op:trig_o value:n "
     "note:s active:b items:oa|action",
-    "propose_watchlist_sync|[Ring 1 提案] 同步自选池(plan/portfolio)卡片。"
-    "|plan:sa portfolio:sa prune:b|",
+    "propose_watchlist_sync|[Ring 1 提案] 同步自选池(plan/portfolio)卡片，"
+    "支持 TradingView 原文与旧版 watch 清理。"
+    "|plan:sa portfolio:sa prune:b prune_watch:b raw_plan_text:s raw_portfolio_text:s|",
     "propose_pin_combiner_preset|[Ring 1 提案] 钉选组合配方到 /radar 卡片。"
     "|strategy_ids:ia weighting:comb_w rebalance:preset_r cov_window:cw_60 "
     "preset_key:s|strategy_ids",
@@ -1614,6 +1617,142 @@ def _execute_tb_explain_screen_or_symbol(
         raise ValueError(f"target_kind must be 'symbol' or 'screen' (got {target_kind!r})")
 
 
+_TV_TICKER_RE = re.compile(r"^[A-Z][A-Z0-9._\-]{0,23}$")
+_TV_INLINE_SPLIT_RE = re.compile(r"[;\s]+")
+_TV_HEADER_NAMES: frozenset[str] = frozenset({"symbol", "ticker", "code"})
+_TV_NON_US_EXCHANGE_PREFIXES: frozenset[str] = frozenset(
+    {
+        "TSE",
+        "HKEX",
+        "SSE",
+        "SZSE",
+        "LSE",
+        "XETR",
+        "EPA",
+        "BIT",
+        "TSX",
+        "ASX",
+        "KRX",
+        "TWSE",
+        "NSE",
+        "BSE",
+        "BINANCE",
+        "COINBASE",
+        "KRAKEN",
+        "CRYPTO",
+        "FX",
+        "OANDA",
+        "FOREXCOM",
+        "INDEX",
+        "TVC",
+        "ECONOMICS",
+        "FRED",
+        "CBOE",
+        "CME",
+        "CBOT",
+        "COMEX",
+        "NYMEX",
+    }
+)
+
+
+def _find_tv_csv_header(rows: list[list[str]]) -> tuple[int, int] | None:
+    for row_idx, row in enumerate(rows):
+        if not any(cell.strip() for cell in row):
+            continue
+        else:
+            pass
+        if len(row) == 1 and row[0].strip().startswith("#"):
+            continue
+        else:
+            pass
+        for col_idx, cell in enumerate(row):
+            if cell.strip().strip('"').strip("'").lower() in _TV_HEADER_NAMES:
+                return row_idx, col_idx
+            else:
+                pass
+        return None
+    return None
+
+
+def _parse_tradingview_symbols(raw_text: str) -> list[str]:
+    """Pure-stdlib TradingView TXT/CSV parser mirroring Core `tv_parser.py` (ZERO `app.*`)."""
+    cleaned_text = raw_text.lstrip("\ufeff")
+    if not cleaned_text.strip():
+        return []
+    else:
+        pass
+    rows = list(csv.reader(io.StringIO(cleaned_text)))
+    header_info = _find_tv_csv_header(rows)
+    raw_tokens: list[str] = []
+    if header_info is not None:
+        header_idx, sym_col = header_info
+        for row in rows[header_idx + 1 :]:
+            if sym_col >= len(row):
+                continue
+            else:
+                pass
+            cell = row[sym_col].strip()
+            if not cell or cell.startswith("#"):
+                continue
+            else:
+                raw_tokens.append(cell)
+    else:
+        for row in rows:
+            if not any(cell.strip() for cell in row):
+                continue
+            else:
+                pass
+            if len(row) == 1:
+                cell = row[0].strip()
+                if not cell or cell.startswith("#"):
+                    continue
+                else:
+                    pass
+                for piece in _TV_INLINE_SPLIT_RE.split(cell):
+                    tok = piece.strip()
+                    if tok and not tok.startswith("#"):
+                        raw_tokens.append(tok)
+                    else:
+                        pass
+            else:
+                for cell in row:
+                    tok = cell.strip()
+                    if tok and not tok.startswith("#"):
+                        raw_tokens.append(tok)
+                    else:
+                        pass
+
+    out: list[str] = []
+    seen: set[str] = set()
+    for tok in raw_tokens:
+        cleaned = tok.strip().strip('"').strip("'").upper()
+        if not cleaned or cleaned.startswith("#"):
+            continue
+        else:
+            pass
+        if ":" in cleaned:
+            exchange, sym = cleaned.split(":", 1)
+            exchange = exchange.strip()
+            sym = sym.strip()
+            if exchange in _TV_NON_US_EXCHANGE_PREFIXES:
+                continue
+            else:
+                pass
+        else:
+            sym = cleaned
+        if not _TV_TICKER_RE.match(sym):
+            continue
+        else:
+            pass
+        if sym not in seen:
+            seen.add(sym)
+            out.append(sym)
+        else:
+            pass
+    return out
+
+
 def _norm_sym_list(raw_list: Any, fallback: list[str]) -> list[str]:
     if raw_list is None:
         return list(fallback)
@@ -1761,49 +1900,148 @@ def _propose_ring1_tool(
     elif name == "propose_watchlist_sync":
         cur_plan: list[str] = []
         cur_port: list[str] = []
-        val_screen = _safe_opt_get(client, "/api/screens/valuation")
-        rows = (
-            val_screen.get("rows")
-            if isinstance(val_screen, dict) and isinstance(val_screen.get("rows"), list)
+        cur_watch: list[str] = []
+        raw_port_txt = args.get("raw_portfolio_text")
+        raw_plan_txt = args.get("raw_plan_text")
+        _require(
+            raw_port_txt is None or isinstance(raw_port_txt, str),
+            "raw_portfolio_text must be a string",
+        )
+        _require(
+            raw_plan_txt is None or isinstance(raw_plan_txt, str),
+            "raw_plan_text must be a string",
+        )
+        parsed_raw_port = (
+            _parse_tradingview_symbols(raw_port_txt)
+            if isinstance(raw_port_txt, str) and raw_port_txt.strip()
+            else None
+        )
+        parsed_raw_plan = (
+            _parse_tradingview_symbols(raw_plan_txt)
+            if isinstance(raw_plan_txt, str) and raw_plan_txt.strip()
+            else None
+        )
+        port_supplied = args.get("portfolio") is not None or parsed_raw_port is not None
+        plan_supplied = args.get("plan") is not None or parsed_raw_plan is not None
+        prune = bool(args.get("prune", False))
+        prune_watch = bool(args.get("prune_watch", False))
+        # Fail closed when an omitted bucket requires current Core state (prevents accidental wipe).
+        if not port_supplied or not plan_supplied or prune:
+            wl_screen = client.request_json("GET", "/api/screens/watchlist", ring=0)
+        else:
+            wl_screen = _safe_opt_get(client, "/api/screens/watchlist")
+        wl_lists = (
+            wl_screen.get("lists")
+            if isinstance(wl_screen, dict) and isinstance(wl_screen.get("lists"), list)
             else []
         )
-        for row in rows:
-            if isinstance(row, dict):
-                s, b = (
-                    str(row.get("symbol") or "").strip().upper(),
-                    str(row.get("list_bucket") or "").strip().lower(),
-                )
-                if s and b == "portfolio" and s not in cur_port:
-                    cur_port.append(s)
-                elif s and b == "plan" and s not in cur_plan:
-                    cur_plan.append(s)
-                else:
-                    pass
+        for bucket_obj in wl_lists:
+            if not isinstance(bucket_obj, dict):
+                continue
             else:
                 pass
-        new_port = _norm_sym_list(args.get("portfolio"), cur_port)
-        new_plan = [s for s in _norm_sym_list(args.get("plan"), cur_plan) if s not in set(new_port)]
-        prune = bool(args.get("prune", False))
+            b_key = str(bucket_obj.get("key") or "").strip().lower()
+            b_rows = bucket_obj.get("rows") if isinstance(bucket_obj.get("rows"), list) else []
+            for row in b_rows:
+                if not isinstance(row, dict):
+                    continue
+                else:
+                    pass
+                s = str(row.get("symbol") or "").strip().upper()
+                if not s:
+                    continue
+                else:
+                    pass
+                if b_key == "portfolio" and s not in cur_port:
+                    cur_port.append(s)
+                elif b_key == "plan" and s not in cur_plan:
+                    cur_plan.append(s)
+                elif b_key == "watch" and s not in cur_watch:
+                    cur_watch.append(s)
+                else:
+                    pass
+
+        if port_supplied:
+            merged_port = _norm_sym_list(args.get("portfolio"), [])
+            for sym in parsed_raw_port or []:
+                if sym not in merged_port:
+                    merged_port.append(sym)
+                else:
+                    pass
+            new_port = merged_port
+        else:
+            new_port = list(cur_port)
+
+        if plan_supplied:
+            merged_plan = _norm_sym_list(args.get("plan"), [])
+            for sym in parsed_raw_plan or []:
+                if sym not in merged_plan:
+                    merged_plan.append(sym)
+                else:
+                    pass
+            cand_plan = merged_plan
+        else:
+            cand_plan = list(cur_plan)
+
+        new_port_set = set(new_port)
+        new_plan = [s for s in cand_plan if s not in new_port_set]
+        prune_buckets: list[str] | None = None
+        if prune and (port_supplied != plan_supplied):
+            prune_buckets = ["portfolio"] if port_supplied else ["plan"]
+            if prune_watch:
+                prune_buckets.append("watch")
+            else:
+                pass
+        else:
+            pass
         added_port = [s for s in new_port if s not in cur_port]
         added_plan = [s for s in new_plan if s not in cur_plan]
-        pruned = (
-            sorted((set(cur_plan) | set(cur_port)) - (set(new_plan) | set(new_port)))
-            if prune
-            else []
-        )
+        kept_union = set(new_plan) | new_port_set
+        if prune_buckets is not None:
+            pool_map = {"portfolio": cur_port, "plan": cur_plan, "watch": cur_watch}
+            scoped_cur: set[str] = set()
+            for bk in prune_buckets:
+                scoped_cur.update(pool_map.get(bk, []))
+            pruned = sorted(scoped_cur - kept_union)
+        elif prune:
+            pruned = sorted((set(cur_plan) | set(cur_port) | set(cur_watch)) - kept_union)
+        else:
+            pruned = []
+        pruned_watch = sorted(set(cur_watch) - kept_union) if (not prune and prune_watch) else []
         diff = (
             ([f"+ 加入 portfolio: {', '.join(added_port)}"] if added_port else [])
             + ([f"+ 加入 plan: {', '.join(added_plan)}"] if added_plan else [])
             + ([f"- 清理移除 (prune=true): {', '.join(pruned)}"] if pruned else [])
-        ) or [f"~ 保持当前名单（portfolio={len(new_port)}, plan={len(new_plan)}, prune={prune}）"]
+            + (
+                [f"- 清理旧版 watch (prune_watch=true): {', '.join(pruned_watch)}"]
+                if pruned_watch
+                else []
+            )
+        ) or [
+            f"~ 保持当前名单（portfolio={len(new_port)}, plan={len(new_plan)}, "
+            f"prune={prune}, prune_watch={prune_watch}）"
+        ]
+        wl_body: dict[str, Any] = {
+            "plan": new_plan,
+            "portfolio": new_port,
+            "prune": prune,
+            "prune_watch": prune_watch,
+        }
+        if prune_buckets is not None:
+            wl_body["prune_buckets"] = prune_buckets
+        else:
+            pass
         return store.create_proposal(
             tool_name=name,
             title="同步自选观察池（plan / portfolio）",
-            summary=f"portfolio={len(new_port)} 只, plan={len(new_plan)} 只, prune={prune}",
+            summary=(
+                f"portfolio={len(new_port)} 只, plan={len(new_plan)} 只, "
+                f"prune={prune}, prune_watch={prune_watch}"
+            ),
             diff_lines=diff,
             payload={
                 "kind": "watchlist_sync",
-                "body": {"plan": new_plan, "portfolio": new_port, "prune": prune},
+                "body": wl_body,
             },
             invalidate_scopes=["watchlist", "radar", "valuation"],
         )

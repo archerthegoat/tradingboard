@@ -192,6 +192,52 @@ export function normalizePendingDossierItems(
   return out
 }
 
+function escapeRegExp(raw: string): string {
+  return raw.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')
+}
+
+function stripTickerCatalystPrefix(rawTitle: string, symbol: string): string {
+  const trimmed = rawTitle.trim()
+  const prefixRe = new RegExp(`^${escapeRegExp(symbol)}\\s*(?:催化\\s*[:：]|[:：·-]\\s*)`, 'i')
+  const stripped = trimmed.replace(prefixRe, '').trim()
+  return stripped || trimmed
+}
+
+function alertToTickerCatalyst(
+  alert: RadarWatchlistAlert,
+  symbol: string,
+  index: number,
+  cleanTitle: string,
+): RadarMacroCatalyst {
+  const publishedAt = alert.published_at ?? (alert.as_of ? `${alert.as_of}T00:00:00Z` : '')
+  const importance = isNum(alert.metric_value)
+    ? Math.max(1, Math.min(3, Math.round(alert.metric_value)))
+    : alert.severity === 'high'
+      ? 3
+      : alert.severity === 'medium'
+        ? 2
+        : 1
+  return {
+    id: -(index + 1),
+    dedup_hash: `alert-catalyst-${symbol}-${index}`,
+    scope: 'ticker',
+    symbol,
+    pillar: null,
+    catalyst_type: 'risk',
+    sentiment: isNum(alert.sentiment) ? alert.sentiment : 0,
+    importance,
+    title: cleanTitle,
+    summary: alert.detail ?? '',
+    tags: ['ticker_catalyst'],
+    source_name: alert.source_name ?? 'Watchlist',
+    source_url: alert.source_url ?? null,
+    published_at: publishedAt,
+    ingested_at: publishedAt,
+    expires_at: '',
+    provenance: alert.provenance ?? 'fact',
+  }
+}
+
 export function buildPortfolioRows(params: {
   overview: readonly RadarWatchlistOverviewItemModel[]
   snapshots: readonly InstrumentSnapshotItem[]
@@ -231,13 +277,34 @@ export function buildPortfolioRows(params: {
   }
 
   const catalystsBySym = new Map<string, RadarMacroCatalyst[]>()
+  const seenCatalystTitlesBySym = new Map<string, Set<string>>()
+
+  const registerCatalyst = (sym: string, item: RadarMacroCatalyst, dedupTitle: string) => {
+    const seenSet = seenCatalystTitlesBySym.get(sym) ?? new Set<string>()
+    const key = dedupTitle.trim().toLowerCase()
+    if (key && seenSet.has(key)) return
+    if (key) seenSet.add(key)
+    seenCatalystTitlesBySym.set(sym, seenSet)
+    const arr = catalystsBySym.get(sym) ?? []
+    arr.push(item)
+    catalystsBySym.set(sym, arr)
+  }
+
   for (const c of params.catalysts) {
     const sym = c.symbol?.trim().toUpperCase()
     if (!sym) continue
-    const arr = catalystsBySym.get(sym) ?? []
-    arr.push(c)
-    catalystsBySym.set(sym, arr)
+    registerCatalyst(sym, c, stripTickerCatalystPrefix(c.title, sym))
   }
+
+  // Merge per-ticker catalysts emitted via `watchlist_alerts` (`kind === 'ticker_catalyst'`)
+  // so `/portfolio` tables surface real symbol catalysts (deduped against `params.catalysts`).
+  params.alerts.forEach((a, idx) => {
+    if (a.kind !== 'ticker_catalyst') return
+    const sym = a.symbol.trim().toUpperCase()
+    if (!sym) return
+    const cleanTitle = stripTickerCatalystPrefix(a.title, sym)
+    registerCatalyst(sym, alertToTickerCatalyst(a, sym, idx, cleanTitle), cleanTitle)
+  })
 
   const pendingSymSet = new Set(params.pendingReviews.map((r) => r.symbol.trim().toUpperCase()))
 
