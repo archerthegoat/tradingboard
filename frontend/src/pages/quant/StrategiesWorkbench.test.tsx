@@ -653,11 +653,12 @@ test('keeps 4 top-level read-only workbenches, shows unified Quant sub-tab count
   const nav = screen.getByRole('navigation')
   expect(within(nav).getAllByRole('link')).toHaveLength(4)
 
-  // Unified Quant sub-tabs strictly expose ONLY 2 top tabs (策略流水线 & 风险预警验证); Ledger is demoted to header audit pill!
+  // Unified Quant sub-tabs expose 3 top tabs (策略 / 因子 / 事件); Ledger is demoted to header audit pill!
   await waitFor(() => {
     expect(within(viewSwitch).getByRole('button', { name: '策略流水线 (2)' })).toBeInTheDocument()
-    expect(within(viewSwitch).getByRole('button', { name: '风险预警验证 (1)' })).toBeInTheDocument()
-    expect(within(viewSwitch).getAllByRole('button')).toHaveLength(2)
+    expect(within(viewSwitch).getByRole('button', { name: /因子/ })).toBeInTheDocument()
+    expect(within(viewSwitch).getByRole('button', { name: '风险预警 (1)' })).toBeInTheDocument()
+    expect(within(viewSwitch).getAllByRole('button')).toHaveLength(3)
   })
   expect(screen.getByRole('button', { name: '打开不可篡改账本审计抽屉' })).toHaveTextContent('防过拟合链 ✓')
   // Heavy strategy detail endpoints stay lazy until /quant?tab=strategies is opened
@@ -1553,8 +1554,8 @@ test('B3 + B4: landing on /quant?tab=strategies skips unrelated events queries a
   const viewSwitch = await screen.findByRole('group', { name: '量化验证子视图' }, { timeout: 5000 })
   await waitFor(() => expect(within(viewSwitch).getByRole('button', { name: '策略流水线 (1)' })).toBeInTheDocument())
 
-  // Top tab bar strictly has ONLY 2 tabs (Ledger demoted to compact header status pill!)
-  expect(within(viewSwitch).getAllByRole('button')).toHaveLength(2)
+  // Top tab bar exposes 3 workbenches (策略 / 因子 / 事件); Ledger demoted to compact header status pill!
+  expect(within(viewSwitch).getAllByRole('button')).toHaveLength(3)
   expect(within(viewSwitch).queryByRole('button', { name: /不可篡改账本/ })).toBeNull()
   expect(screen.getByRole('button', { name: '打开不可篡改账本审计抽屉' })).toHaveTextContent('防过拟合链 ✓')
 

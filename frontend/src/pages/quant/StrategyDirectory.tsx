@@ -289,26 +289,12 @@ export function StrategyDirectory({
             ))}
             {row.symbols.length > 2 && <span className="font-mono text-muted">+{row.symbols.length - 2}</span>}
           </div>
-          <div className="flex shrink-0 items-center gap-1.5">
-            <div
-              className="flex items-center gap-0.5"
-              aria-label={`门控进度 ${row.gateProgress.passedCount}/${row.gateProgress.totalCount}`}
-            >
-              {row.gateProgress.gates.map((g) => (
-                <span
-                  key={g.id}
-                  title={`${g.label}: ${g.observedLabel}`}
-                  className={cn(
-                    'inline-block h-2 w-1 rounded-[1px]',
-                    g.status === 'pass' ? 'bg-pos' : g.status === 'fail' ? 'bg-neg/75' : 'bg-white/[0.08]',
-                  )}
-                />
-              ))}
-            </div>
-            <span className="font-mono text-xs text-secondary">
-              {row.gateProgress.passedCount}/{row.gateProgress.totalCount}
-            </span>
-          </div>
+          <span
+            aria-label={`门控进度 ${row.gateProgress.passedCount}/${row.gateProgress.totalCount}`}
+            className="shrink-0 font-mono text-xs text-secondary"
+          >
+            {row.gateProgress.passedCount}/{row.gateProgress.totalCount}
+          </span>
         </div>
       </div>
     )

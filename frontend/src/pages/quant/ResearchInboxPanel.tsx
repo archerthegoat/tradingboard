@@ -1,7 +1,7 @@
 import { useQuery } from '@tanstack/react-query'
 import { ArrowRight, Check, CheckCircle2, Copy, Inbox, MessageSquareText, XCircle } from 'lucide-react'
 import { useEffect, useRef, useState } from 'react'
-import { StatusBadge } from '@/components/Primitives'
+import { Disclosure, StatusBadge } from '@/components/Primitives'
 import { cn } from '@/lib/utils'
 import {
   formatCriticLines,
@@ -61,55 +61,62 @@ export function ResearchInboxPanel({
     timerRef.current = setTimeout(() => setCopiedKey(null), 2000)
   }
 
+  // Keep zero-card state ultra-compact so Strategy Tearsheet stays above the fold.
+  if (cards.length === 0) {
+    if (!data.configured) return null
+    return (
+      <div
+        role="region"
+        aria-label="Loop b 夜间研发收件箱"
+        className="tb-plate-hairline inline-flex w-fit flex-wrap items-center gap-2 px-3 py-1.5 text-xs text-secondary tabular-nums"
+      >
+        <Inbox className="h-3.5 w-3.5 text-muted" aria-hidden="true" />
+        <span className="font-medium text-primary">夜间研发收件箱</span>
+        <StatusBadge tone="neutral">待人工解封 OOS · 0 项</StatusBadge>
+        {data.as_of && <span className="font-mono text-muted">截至 {data.as_of}</span>}
+      </div>
+    )
+  }
+
   return (
-    <section
-      aria-label="Loop b 夜间研发收件箱"
-      className="tb-plate flex flex-col gap-3 rounded-xl border-sky-500/25 p-4 text-xs"
+    <Disclosure
+      ariaLabel="Loop b 夜间研发收件箱"
+      defaultOpen={false}
+      label={
+        <span className="inline-flex items-center gap-1.5">
+          <Inbox className="h-4 w-4 shrink-0 text-info" aria-hidden="true" />
+          <span>Loop (b) 夜间研发收件箱</span>
+        </span>
+      }
+      summary={`近 7 日夜间漏斗${data.as_of ? ` · 截至 ${data.as_of}` : ''}`}
+      badge={<StatusBadge tone="info">待人工解封 OOS · {cards.length} 项</StatusBadge>}
     >
-      <header className="flex flex-wrap items-center justify-between gap-2 border-b border-border pb-2.5">
-        <div className="flex flex-wrap items-center gap-2">
-          <Inbox className="h-4 w-4 text-info" aria-hidden="true" />
-          <h3 className="text-body font-semibold text-primary">Loop (b) 夜间研发收件箱</h3>
-          <StatusBadge tone={cards.length > 0 ? 'info' : 'neutral'}>
-            待人工解封 OOS · {cards.length} 项
-          </StatusBadge>
-        </div>
-        <div className="flex items-center gap-2 font-mono text-muted tabular-nums">
-          <span>近 7 日夜间漏斗</span>
-          {data.as_of && <span>截至 {data.as_of}</span>}
-        </div>
-      </header>
-
-      {/* 7-Day Nightly Funnel Strip */}
-      {days.length > 0 && (
-        <div
-          aria-label="近 7 日夜间研发漏斗"
-          className="flex flex-wrap items-stretch gap-2 tabular-nums"
-        >
-          {days.slice(0, 7).map((d) => {
-            const countSummary = summarizeInboxDayCounts(d.counts)
-            return (
-              <div
-                key={d.utc_date}
-                className="flex min-w-[140px] flex-1 flex-col gap-1 rounded-lg border border-border bg-canvas/80 px-2.5 py-2"
-              >
-                <div className="flex items-center justify-between gap-1.5">
-                  <span className="font-mono font-medium text-primary">{d.utc_date.slice(5)}</span>
-                  <StatusBadge tone={dayStatusTone(d.status)}>{d.run_count} 轮</StatusBadge>
+      <div className="flex flex-col gap-3 p-4 text-xs">
+        {/* 7-Day Nightly Funnel Strip */}
+        {days.length > 0 && (
+          <div
+            aria-label="近 7 日夜间研发漏斗"
+            className="flex flex-wrap items-stretch gap-2 tabular-nums"
+          >
+            {days.slice(0, 7).map((d) => {
+              const countSummary = summarizeInboxDayCounts(d.counts)
+              return (
+                <div
+                  key={d.utc_date}
+                  className="flex min-w-[140px] flex-1 flex-col gap-1 rounded-lg border border-border bg-canvas/80 px-2.5 py-2"
+                >
+                  <div className="flex items-center justify-between gap-1.5">
+                    <span className="font-mono font-medium text-primary">{d.utc_date.slice(5)}</span>
+                    <StatusBadge tone={dayStatusTone(d.status)}>{d.run_count} 轮</StatusBadge>
+                  </div>
+                  <span className="truncate text-secondary">{countSummary || d.status || '—'}</span>
                 </div>
-                <span className="truncate text-secondary">{countSummary || d.status || '—'}</span>
-              </div>
-            )
-          })}
-        </div>
-      )}
+              )
+            })}
+          </div>
+        )}
 
-      {/* Promote-Ready Candidate Cards + Role-3 Critique Memo + 1-Click Copy Command */}
-      {cards.length === 0 ? (
-        <div className="rounded-lg border border-dashed border-border bg-canvas/60 px-3.5 py-3 text-secondary">
-          近 7 日暂无新增待人工解封 OOS 候选（夜间研发代理仅通过全部硬门控后入箱）。
-        </div>
-      ) : (
+        {/* Promote-Ready Candidate Cards + Role-3 Critique Memo + 1-Click Copy Command */}
         <div className="grid gap-3 lg:grid-cols-2">
           {cards.map((card: ResearchInboxPromoteCard, idx: number) => {
             const cardKey = `${card.utc_date}-${card.kind}-${card.strategy_id ?? card.event_id ?? idx}`
@@ -267,7 +274,7 @@ export function ResearchInboxPanel({
             )
           })}
         </div>
-      )}
-    </section>
+      </div>
+    </Disclosure>
   )
 }
