@@ -883,8 +883,21 @@ def _validate_factor_ast(
     max_nodes: int = _MAX_FACTOR_AST_NODES,
 ) -> tuple[bool, str]:
     """Mirror `backend/app/domain/factor_screen.py::parse_factor_expression` in pure stdlib."""
+    if not isinstance(expr, str):
+        return False, "expression must be a string"
+    else:
+        pass
+    cleaned = expr.strip()
+    if not cleaned:
+        return False, "expression must be non-empty"
+    else:
+        pass
+    if len(cleaned) > 256:
+        return False, f"expression length {len(cleaned)} exceeds 256 chars"
+    else:
+        pass
     try:
-        parsed_tree = ast.parse(expr, mode="eval")
+        parsed_tree = ast.parse(cleaned, mode="eval")
     except SyntaxError as exc:
         return False, f"factor expression syntax error: {exc.msg}"
 
@@ -1023,7 +1036,11 @@ def validate_proposed_factor(item: Any) -> tuple[bool, str]:
     else:
         pass
     name = str(item.get("name") or "").strip()
-    expr = " ".join(str(item.get("expression") or "").strip().split())
+    raw_expr = item.get("expression")
+    if not isinstance(raw_expr, str):
+        return False, "expression must be a string"
+    else:
+        expr = " ".join(raw_expr.strip().split())
     family = str(item.get("family") or "").strip().lower()
     hypothesis = str(item.get("economic_hypothesis") or "").strip()
     mapping = item.get("strategy3_mapping")

@@ -515,6 +515,15 @@ def test_factor_propose_validation_and_prompt_rs_and_sign_rules():
             fs_ok = False
         assert agent_ok is fs_ok, f"parity mismatch for {expr!r}: agent=({agent_ok}, {agent_msg!r})"
 
+    # Standalone _validate_factor_ast strip/empty/length/type parity and non-string rejection.
+    assert agent_mod._validate_factor_ast("  roc(21)  ")[0] is True
+    assert agent_mod._validate_factor_ast("")[0] is False
+    assert agent_mod._validate_factor_ast("roc(21) + " + "1" * 250)[0] is False
+    assert agent_mod._validate_factor_ast(123)[0] is False  # type: ignore[arg-type]
+    bad_type_cand = _cand("roc(21)")
+    bad_type_cand["expression"] = 123
+    assert agent_mod.validate_proposed_factor(bad_type_cand)[0] is False
+
 
 def test_loop_b_status_and_exit_code_on_operational_stage1_errors(
     tmp_path: Path, capsys: pytest.CaptureFixture[str]
