@@ -1606,17 +1606,18 @@ test('v8.0 Macro tab renders Hero 3 MacroPlumbingFlow (with $50B ON RRP tick, ze
   expect(await screen.findByTestId('macro-fed-bs-chart')).toBeInTheDocument()
   const flowPlate = screen.getByRole('region', { name: '宏观流动性管道与传导拓扑' })
   expect(await within(flowPlate).findByText('低于 $50B 预警线')).toBeInTheDocument()
-  expect(flowPlate).toHaveTextContent('① 联储 4 独立蓄水池液位')
+  expect(flowPlate).toHaveTextContent('① 联储 4 蓄水池')
   expect(flowPlate).toHaveTextContent('② 隔夜融资阀门')
-  expect(flowPlate).toHaveTextContent('③ 利率曲线与信用放大器')
+  expect(flowPlate).toHaveTextContent('③ 曲线与信用放大器')
   expect(flowPlate).toHaveTextContent('④ 风险资产承载')
   expect(flowPlate.querySelector('[data-testid="rrp-50b-warning-tick"]')).not.toBeNull()
 
-  // Clicking ON RRP node highlights downstream edges & shows plain-Chinese meaning
+  // Clicking ON RRP node selects it & shows plain-Chinese causal explanation without cascading downstream edges
   const rrpNode = flowPlate.querySelector('[data-node-id="rrp"]') as HTMLElement
   await user.click(rrpNode)
   expect(within(flowPlate).getByTestId('plumbing-flow-readout')).toHaveTextContent('隔夜逆回购蓄水池')
-  expect(flowPlate.querySelector('[data-edge="rrp->sofr_iorb"]')).toHaveAttribute('data-highlighted', 'true')
+  expect(rrpNode).toHaveAttribute('data-highlighted', 'true')
+  expect(flowPlate.querySelector('[data-edge]')).toBeNull()
 
   // Fed Pivot 3-Trigger + RMP/QE + Oil+UST + USD/JPY 160 strip
   const pivotsPlate = screen.getByRole('region', { name: '联储转向三触发器与日元套息监控' })
@@ -1730,7 +1731,7 @@ test('v8.0 MacroNarrativeTimeline 5Y Y-axis scales comfortably above 7,340 with 
   expect(minSegY).toBeGreaterThan(padT + 8)
 })
 
-test('v8.0 MacroPlumbingFlow resolves WALCL, TGA, HY_OAS, SPX, and 50MA via multi-source fallbacks when macroData is missing or null', () => {
+test('v8.0 MacroPlumbingFlow resolves WALCL, TGA, HY_OAS, SPX, VIX, and BAA10Y via multi-source fallbacks when macroData is missing or null', () => {
   const fallbackPlumbing: PlumbingPanelData = {
     as_of: '2026-12-18',
     methodology_version: 'plumbing-v1.0',
@@ -1808,15 +1809,16 @@ test('v8.0 MacroPlumbingFlow resolves WALCL, TGA, HY_OAS, SPX, and 50MA via mult
   expect(flow.querySelector('[data-node-id="wresbal"]')).toHaveTextContent('$3.24T')
   expect(flow.querySelector('[data-node-id="rrp"]')).toHaveTextContent('$42.5B')
   expect(flow.querySelector('[data-node-id="hy_oas"]')).toHaveTextContent('3.08%')
+  expect(flow.querySelector('[data-node-id="baa10y"]')).toHaveTextContent('1.62%')
   expect(flow.querySelector('[data-node-id="spx"]')).toHaveTextContent('7,353.7')
-  expect(flow.querySelector('[data-node-id="breadth_ma50"]')).toHaveTextContent('64.8%')
-  // None of the 5 target nodes show '—'
-  for (const id of ['walcl', 'tga', 'hy_oas', 'spx', 'breadth_ma50'] as const) {
+  expect(flow.querySelector('[data-node-id="vix"]')).toHaveTextContent('28.18')
+  // None of the resolved target nodes show '—'
+  for (const id of ['walcl', 'tga', 'hy_oas', 'baa10y', 'spx', 'vix'] as const) {
     expect(flow.querySelector(`[data-node-id="${id}"]`)).not.toHaveTextContent('—')
   }
 })
 
-test('v9 Wave 2: MacroOctantCompass keeps composite score=53 amber (alert), surfaces single_axis_breaches pill, and renders 2.5D bezel & independent wedges', () => {
+test('v9 Wave 2 + v13: MacroOctantCompass keeps composite score=53 amber (alert), surfaces single_axis_breaches pill, and renders monochrome quartz dial', () => {
   render(
     <MacroOctantCompass
       octant={{
@@ -1851,12 +1853,15 @@ test('v9 Wave 2: MacroOctantCompass keeps composite score=53 amber (alert), surf
   const breachPill = within(compass).getByTestId('octant-single-axis-breach-pill')
   expect(breachPill).toHaveTextContent('单轴超阈: VIX 隐含波动率')
 
-  // 2.5D optical instrument elements: 72-tick degree bezel, raised center hub, independent per-axis wedges, ZERO neon glow filters
+  // Monochrome-quartz instrument: 72-tick degree bezel, raised center hub, zero colored wedges, zero 3D tilt, semantic halos ONLY on alert/high nodes
   const bezel = within(compass).getByTestId('octant-degree-bezel')
   expect(bezel.querySelectorAll('line')).toHaveLength(72)
   expect(within(compass).getByTestId('octant-center-hub')).toBeInTheDocument()
-  expect(compass.querySelector('[data-axis-wedge="vix_level"]')).toHaveAttribute('data-wedge-band', 'high')
-  expect(compass.querySelector('[data-axis-wedge="trend_spx"]')).toHaveAttribute('data-wedge-band', 'normal')
+  expect(compass.querySelectorAll('[data-axis-wedge]')).toHaveLength(0)
+  expect(compass.querySelector('.tb-compass-3d-stage')).toBeNull()
+  expect(compass.querySelector('.tb-hero-refraction')).toBeNull()
+  expect(compass.querySelector('[data-axis-key="vix_level"] [data-stress-pulse="high"]')).not.toBeNull()
+  expect(compass.querySelector('[data-axis-key="trend_spx"] [data-stress-pulse]')).toBeNull()
   expect(compass.innerHTML).not.toContain('feGaussianBlur')
   expect(compass.innerHTML).not.toContain('tb-octant-sweep-arm')
 })

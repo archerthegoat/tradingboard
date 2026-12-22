@@ -12,12 +12,14 @@ import {
   LineSeries,
   type LineType,
   type LineWidth,
+  type LogicalRange,
   type MouseEventParams,
   type SeriesMarker,
   type SeriesType,
   type Time,
 } from 'lightweight-charts'
-import { type ReactNode, useEffect, useMemo, useRef, useState } from 'react'
+import { RotateCcw } from 'lucide-react'
+import { type ReactNode, useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { cn } from '@/lib/utils'
 import {
   type BeaconMarker,
@@ -33,6 +35,8 @@ import {
   CATEGORICAL_8,
   CHART_COLORS,
   getDarkChartOptions,
+  INTERACTIVE_SCALE_OPTIONS,
+  INTERACTIVE_SCROLL_OPTIONS,
   LWC_LINE_DASHED,
   LWC_LINE_DOTTED,
   LWC_LINE_SOLID,
@@ -190,6 +194,7 @@ export function LightweightChartWrapper({
   const needsReadyEmitRef = useRef(false)
   const lastFittedSigRef = useRef<string | null>(null)
   const hadExplicitRangeRef = useRef(false)
+  const leadCountRef = useRef<number>(0)
   const readyHandleRef = useRef<ChartReadyHandle | null>(null)
 
   const onCrosshairRef = useRef(onCrosshairTimeChange)
@@ -198,9 +203,15 @@ export function LightweightChartWrapper({
   onChartReadyRef.current = onChartReady
 
   const [localHoverTime, setLocalHoverTime] = useState<string | null>(null)
+  const [isZoomed, setIsZoomed] = useState(false)
   const [localScaleMode, setLocalScaleMode] = useState<'normal' | 'logarithmic'>(
     scaleMode ?? defaultScaleMode ?? (priceScaleMode === 'log' ? 'logarithmic' : 'normal'),
   )
+
+  const handleResetZoom = useCallback(() => {
+    chartRef.current?.timeScale?.().fitContent?.()
+    setIsZoomed(false)
+  }, [])
 
   const resolvedScaleMode: 'normal' | 'logarithmic' =
     scaleMode !== undefined
@@ -288,8 +299,8 @@ export function LightweightChartWrapper({
             visible: showTimeAxis,
             borderVisible: true,
           },
-          handleScroll: interactive,
-          handleScale: interactive,
+          handleScroll: interactive ? INTERACTIVE_SCROLL_OPTIONS : false,
+          handleScale: interactive ? INTERACTIVE_SCALE_OPTIONS : false,
         }),
       )
     } catch {
@@ -322,11 +333,11 @@ export function LightweightChartWrapper({
         api = chart.addSeries(BaselineSeries, {
           baseValue: { type: 'price', price: s.baseValue ?? 0 },
           topLineColor: CHART_COLORS.pos,
-          topFillColor1: 'rgba(52, 211, 153, 0.24)',
-          topFillColor2: 'rgba(52, 211, 153, 0.02)',
+          topFillColor1: 'rgba(106, 229, 188, 0.22)',
+          topFillColor2: 'rgba(106, 229, 188, 0.02)',
           bottomLineColor: CHART_COLORS.neg,
-          bottomFillColor1: 'rgba(251, 113, 133, 0.02)',
-          bottomFillColor2: 'rgba(251, 113, 133, 0.24)',
+          bottomFillColor1: 'rgba(242, 130, 149, 0.02)',
+          bottomFillColor2: 'rgba(242, 130, 149, 0.22)',
           lineWidth: s.lineWidth ?? (s.glow ? 3 : 2),
           lineType: resolveLineType(s.lineType),
           priceScaleId,
@@ -406,6 +417,25 @@ export function LightweightChartWrapper({
     }
     chart.subscribeCrosshairMove?.(onCrosshair)
 
+    const ts = chart.timeScale?.()
+    const onLogicalRange = (logicalRange: LogicalRange | null) => {
+      if (!logicalRange || updatingDataRef.current) return
+      const count = leadCountRef.current
+      if (count <= 1) {
+        setIsZoomed(false)
+        return
+      }
+      const tol = Math.min(2, count * 0.04)
+      const span = logicalRange.to - logicalRange.from
+      const atFullStart = logicalRange.from <= tol
+      const atFullEnd = logicalRange.to >= count - 1 - tol
+      const fullCoverage = span >= Math.max(0.5, count - 1 - tol * 2)
+      setIsZoomed(!(atFullStart && atFullEnd && fullCoverage))
+    }
+    if (interactive && ts && typeof ts.subscribeVisibleLogicalRangeChange === 'function') {
+      ts.subscribeVisibleLogicalRangeChange(onLogicalRange)
+    }
+
     chartRef.current = chart
     seriesApisRef.current = apis
     leadSeriesRef.current = leadApi
@@ -416,12 +446,16 @@ export function LightweightChartWrapper({
     seriesMarkersPluginRef.current = markersPlugin
     lastFittedSigRef.current = null
     hadExplicitRangeRef.current = false
+    setIsZoomed(false)
 
     readyHandleRef.current = {
       chart,
       leadSeries: leadApi,
       byTime: leadByTimeRef.current,
-      fitContent: () => chart.timeScale?.().fitContent?.(),
+      fitContent: () => {
+        chart.timeScale?.().fitContent?.()
+        setIsZoomed(false)
+      },
       isUpdatingData: () => updatingDataRef.current,
     }
     needsReadyEmitRef.current = true
@@ -438,6 +472,9 @@ export function LightweightChartWrapper({
       leadSeriesRef.current = null
       seriesApisRef.current = new Map()
       chartRef.current = null
+      if (interactive && ts && typeof ts.unsubscribeVisibleLogicalRangeChange === 'function') {
+        ts.unsubscribeVisibleLogicalRangeChange(onLogicalRange)
+      }
       chart.unsubscribeCrosshairMove?.(onCrosshair)
       chart.remove?.()
       onChartReadyRef.current?.(null)
@@ -492,6 +529,7 @@ export function LightweightChartWrapper({
         }
       })
 
+      leadCountRef.current = leadCount
       const ts = chart.timeScale?.()
       const dataSig = `${structureKey}|${leadCount}|${allDates[0] ?? ''}|${allDates[allDates.length - 1] ?? ''}`
       const hasExplicitTimeRange = visibleRangeFrom != null && visibleRangeTo != null
@@ -500,6 +538,7 @@ export function LightweightChartWrapper({
       if (hasExplicitTimeRange) {
         hadExplicitRangeRef.current = true
         lastFittedSigRef.current = dataSig
+        setIsZoomed(true)
         try {
           ts?.setVisibleRange?.({ from: visibleRangeFrom as Time, to: visibleRangeTo as Time })
         } catch {
@@ -508,10 +547,12 @@ export function LightweightChartWrapper({
       } else if (hasExplicitLogicalRange) {
         hadExplicitRangeRef.current = true
         lastFittedSigRef.current = dataSig
+        setIsZoomed(true)
         ts?.setVisibleLogicalRange?.({ from: visibleLogicalFrom, to: visibleLogicalTo })
       } else if (visibleLogicalTail && leadCount > visibleLogicalTail) {
         hadExplicitRangeRef.current = true
         lastFittedSigRef.current = dataSig
+        setIsZoomed(true)
         ts?.setVisibleLogicalRange?.({
           from: Math.max(0, leadCount - visibleLogicalTail),
           to: leadCount + 2,
@@ -524,6 +565,7 @@ export function LightweightChartWrapper({
         }
         if (dataChanged || rangeCleared) {
           lastFittedSigRef.current = dataSig
+          setIsZoomed(false)
           ts?.fitContent?.()
         }
       }
@@ -610,7 +652,7 @@ export function LightweightChartWrapper({
   const visibleLegendSeries = useMemo(() => series.filter((s) => !s.hideInLegend), [series])
   const displayDate = activeTime ?? allDates[allDates.length - 1] ?? null
   const showHeader = Boolean(
-    (showHudLegend && (paneTitle || visibleLegendSeries.length > 0)) || headerRight || showScaleToggle,
+    (showHudLegend && (paneTitle || visibleLegendSeries.length > 0)) || headerRight || showScaleToggle || interactive,
   )
 
   if (!hasData) {
@@ -630,7 +672,7 @@ export function LightweightChartWrapper({
   return (
     <div
       className={cn('w-full overflow-hidden rounded-md border border-border bg-surface', className)}
-      onDoubleClick={() => chartRef.current?.timeScale?.().fitContent?.()}
+      onDoubleClick={interactive ? handleResetZoom : undefined}
     >
       {showHeader && (
         <div
@@ -672,7 +714,7 @@ export function LightweightChartWrapper({
                 )
               })}
           </div>
-          {(headerRight || showScaleToggle) && (
+          {(headerRight || showScaleToggle || interactive) && (
             <div className="flex shrink-0 items-center gap-2">
               {showScaleToggle && (
                 <div
@@ -707,6 +749,25 @@ export function LightweightChartWrapper({
                 </div>
               )}
               {headerRight}
+              {interactive && (
+                <button
+                  type="button"
+                  aria-label="重置此图缩放"
+                  data-testid={`${testId}-reset-zoom`}
+                  data-zoomed={isZoomed ? 'true' : 'false'}
+                  onClick={handleResetZoom}
+                  title="重置此图缩放至全区间（或双击画布）"
+                  className={cn(
+                    'inline-flex h-6 items-center gap-1 rounded border px-2 text-xs transition-colors',
+                    isZoomed
+                      ? 'border-info/35 bg-info/10 font-medium text-info hover:bg-info/15'
+                      : 'border-border bg-canvas/70 text-muted hover:border-border-strong hover:text-primary',
+                  )}
+                >
+                  <RotateCcw className="h-3 w-3 shrink-0" aria-hidden="true" />
+                  <span>重置</span>
+                </button>
+              )}
             </div>
           )}
         </div>

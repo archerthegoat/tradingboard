@@ -1,6 +1,7 @@
 import type { BreadthExtremeSpanModel, PillarState, PlumbingPanel as PlumbingPanelData } from '@/api/queries'
 import type { components } from '@/api/schema'
 import type { ShadedZone } from '@/components/charts/chartPrimitives'
+import { CHART_COLORS } from '@/components/charts/chartTheme'
 import type { ChartPoint } from '@/components/charts/LightweightChartWrapper'
 import type { ObsidianBadgeTone, StatusBadgeTone } from '@/components/Primitives'
 
@@ -81,10 +82,10 @@ export const VOL_TERM_STATE_META: Record<
   VolTermHysteresisModel['term_state'],
   { en: string; zh: string; tone: ObsidianBadgeTone; color: string }
 > = {
-  contango: { en: 'contango', zh: '升水', tone: 'pos', color: '#34D399' },
-  flat: { en: 'flat', zh: '趋平', tone: 'warn', color: '#FBBF24' },
-  backwardation: { en: 'backwardation', zh: '倒挂', tone: 'neg', color: '#FB7185' },
-  missing: { en: 'missing', zh: '缺失保护', tone: 'neutral', color: '#8492AA' },
+  contango: { en: 'contango', zh: '升水', tone: 'pos', color: CHART_COLORS.pos },
+  flat: { en: 'flat', zh: '趋平', tone: 'warn', color: CHART_COLORS.warn },
+  backwardation: { en: 'backwardation', zh: '倒挂', tone: 'neg', color: CHART_COLORS.neg },
+  missing: { en: 'missing', zh: '缺失保护', tone: 'neutral', color: CHART_COLORS.axisText },
 }
 
 export type OctantAxisMeta = {

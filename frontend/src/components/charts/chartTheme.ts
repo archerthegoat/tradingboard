@@ -94,6 +94,20 @@ export const LWC_PRICE_SCALE_LOG = 1
 
 export const RIGHT_PRICE_SCALE_MIN_WIDTH = 72
 
+export const INTERACTIVE_SCROLL_OPTIONS = {
+  mouseWheel: false,
+  pressedMouseMove: true,
+  horzTouchDrag: true,
+  vertTouchDrag: false,
+} as const
+
+export const INTERACTIVE_SCALE_OPTIONS = {
+  mouseWheel: false,
+  pinch: true,
+  axisPressedMouseMove: { time: true, price: false },
+  axisDoubleClickReset: true,
+} as const
+
 export function getDarkChartOptions(overrides?: DeepPartial<ChartOptions>): DeepPartial<ChartOptions> {
   return {
     autoSize: true,
@@ -140,8 +154,8 @@ export function getDarkChartOptions(overrides?: DeepPartial<ChartOptions>): Deep
       minBarSpacing: 0.05,
       ...overrides?.timeScale,
     },
-    handleScroll: overrides?.handleScroll ?? true,
-    handleScale: overrides?.handleScale ?? true,
+    handleScroll: overrides?.handleScroll ?? INTERACTIVE_SCROLL_OPTIONS,
+    handleScale: overrides?.handleScale ?? INTERACTIVE_SCALE_OPTIONS,
   }
 }
 
