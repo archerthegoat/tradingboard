@@ -811,6 +811,91 @@ test('RadarPage renders lean 60s Obsidian Dark cockpit without 550KB momentum fe
           items: [],
         })
       }
+      if (url.pathname === '/api/screens/radar') {
+        return json({
+          as_of: '2026-12-10',
+          oos_start: '2022-12-01',
+          generated_at: '2026-12-10T18:00:00Z',
+          chain_valid: true,
+          chain_errors: [],
+          market_summary: {
+            as_of: '2026-12-10',
+            funding_state: 'ample',
+            overall_state: 'normal',
+            regime_label: '常态扩张',
+            pillars: [
+              { key: 'trend_breadth', title: '趋势与广度', state: 'normal', state_label: '常态', summary: 'SPY/QQQ 站稳 200DMA' },
+              { key: 'vol_tail', title: '波动与尾部', state: 'normal', state_label: '常态', summary: 'VIX 14.8' },
+              { key: 'credit_funding', title: '信用与资金', state: 'alert', state_label: '关注', summary: 'HY_OAS 3.65%' },
+              { key: 'rates_carry', title: '利率与套息', state: 'normal', state_label: '常态', summary: 'US10Y 4.18%' },
+            ],
+            anchors: [],
+          },
+          events_radar: {
+            events_version: 'v2.1',
+            as_of: '2026-12-10',
+            oos_start: '2022-12-01',
+            recent_window_days: 30,
+            published_active: [
+              {
+                event_id: 91,
+                key: 'ai_capex_breakout',
+                version: 1,
+                name: 'AI 算力景气扩散',
+                target_symbol: 'NVDA',
+                direction: 'better',
+                status: 'triggered',
+                triggered_today: true,
+                recently_active: true,
+                current_episode_start: '2026-12-08',
+                active_trading_days: 3,
+                historical_impact: [
+                  { horizon_days: 21, n_episodes: 14, median_return_pct: 6.2, excess_median_return_pp: 4.1, win_rate_pct: 71 },
+                ],
+                recent_analogs: [],
+              },
+            ],
+            published_all: [],
+            waiting_oos_pool: [],
+            watch_pool: [],
+            confluence: null,
+          },
+          active_events: [],
+          warning_events: [],
+          promoted_strategies: [],
+          backlog_counts: {
+            dev_strategies: 0,
+            unreviewed_dev_ready: 0,
+            event_drafts: 0,
+            promoted_strategies: 0,
+            published_events: 1,
+          },
+          daily_verdict: null,
+          macro_catalysts: [],
+          watchlist_alerts: [],
+          watchlist_overview: [
+            {
+              symbol: 'NVDA',
+              name: 'NVIDIA Corp.',
+              list_bucket: 'portfolio',
+              close: 145.0,
+              ret_1d_pct: 1.2,
+              days_to_earnings: 9,
+              active_trigger_count: 1,
+              fired_trigger_count: 0,
+            },
+          ],
+          core_pool_empty: false,
+          legacy_watch_count: 0,
+          pending_dossier_reviews: [
+            {
+              symbol: 'NVDA',
+              version: 2,
+              trigger_reason: '增量重估待人工复核',
+            },
+          ],
+        })
+      }
       if (url.pathname === '/api/status') {
         return json({
           generation: 1,
@@ -843,14 +928,14 @@ test('RadarPage renders lean 60s Obsidian Dark cockpit without 550KB momentum fe
   // RadarPage MUST NOT drag the 550 KB /api/screens/momentum payload on morning checks.
   expect(fetchedPaths).not.toContain('/api/screens/momentum')
 
-  // Active event details expand cleanly inside the HUD event banner accordion (no duplicate bottom RadarActiveEventsPanel).
-  const eventBanner = await screen.findByTestId('radar-event-banner-accordion')
+  // Active event surfaces via sleek 1-line HUD banner linking directly to /quant?tab=events (full table & analogs moved out of /radar).
+  const eventBanner = await screen.findByTestId('radar-event-alert-banner')
   expect(eventBanner).toHaveTextContent('AI 算力景气扩散')
-  await user.click(within(eventBanner).getByRole('button', { name: /展开历史统计/ }))
-  const bannerDetails = await screen.findByTestId('radar-event-banner-details')
-  expect(bannerDetails).toHaveTextContent('NVDA')
+  expect(within(eventBanner).getByRole('link', { name: /查看统计与图谱/ })).toHaveAttribute('href', '/quant?tab=events')
 
-  await user.click(within(bannerDetails).getByRole('button', { name: 'NVDA' }))
+  // Clicking NVDA from the Watchlist alert row on /radar opens QuickFactDrawer.
+  const nvdaBtn = await screen.findByRole('button', { name: '打开 NVDA 标的速览' })
+  await user.click(nvdaBtn)
   const drawer = await screen.findByRole('complementary', { name: '标的速览 NVDA' })
   await waitFor(() => expect(drawer).toHaveTextContent('NVIDIA Corp.'))
   expect(document.body.textContent ?? '').not.toMatch(FORBIDDEN_WORDING_RE)

@@ -1019,7 +1019,7 @@ test('unrecognized ?symbol=UNKNOWN normalizes cleanly back to default RRG view',
   expect(screen.queryByRole('complementary', { name: 'UNKNOWN 详情' })).toBeNull()
 })
 
-test('smart money disclosure lazily defers volatilityQuery until opened + flow sub-tab selected, preserving proxy disclaimer', async () => {
+test('smart money disclosure is COT-only (no duplicated ETF flow proxy tab) and never fetches volatilityQuery', async () => {
   renderAt('/sectors')
   const smart = await screen.findByRole('region', { name: '聪明钱面板' })
   expect(await within(smart).findByText(/GC 多头拥挤 88%/)).toBeInTheDocument()
@@ -1031,18 +1031,12 @@ test('smart money disclosure lazily defers volatilityQuery until opened + flow s
   expect(cot).toHaveTextContent('空头拥挤')
   expect(cot).toHaveTextContent('多头拥挤')
   expect(cot).toHaveTextContent('-1,048,899')
+  expect(within(smart).queryByRole('group', { name: '聪明钱子视图' })).toBeNull()
+  expect(within(smart).queryByRole('region', { name: '核心 ETF 大单流向代理' })).toBeNull()
   expect(fetchedPaths).not.toContain('/api/screens/volatility')
-
-  const subGroup = within(smart).getByRole('group', { name: '聪明钱子视图' })
-  await userEvent.click(within(subGroup).getByRole('button', { name: '大单代理·非申赎' }))
-  const flow = await within(smart).findByRole('region', { name: '核心 ETF 大单流向代理' })
-  expect(await within(flow).findByText(/不代表 ETF 一级市场官方申赎净流入/)).toBeInTheDocument()
-  expect(fetchedPaths).toContain('/api/screens/volatility')
-  expect(flow).toHaveTextContent('SPY')
-  expect(flow).toHaveTextContent('-1200M')
 })
 
-test('smart money disclosure shows explicit error states when secondary queries fail', async () => {
+test('smart money disclosure shows explicit COT error state when marketQuery fails', async () => {
   vi.stubGlobal(
     'fetch',
     vi.fn(async (request: Request) => {
@@ -1055,9 +1049,8 @@ test('smart money disclosure shows explicit error states when secondary queries 
   const smart = await screen.findByRole('region', { name: '聪明钱面板' })
   expect(await within(smart).findByText(/COT 持仓读取失败/)).toBeInTheDocument()
   await userEvent.click(within(smart).getByRole('button', { expanded: false }))
-  expect(within(smart).getByText('COT 持仓读取失败')).toBeInTheDocument()
-  await userEvent.click(within(smart).getByRole('button', { name: '大单代理·非申赎' }))
-  expect(await within(smart).findByText('核心 ETF 大单流向读取失败')).toBeInTheDocument()
+  const cot = within(smart).getByRole('region', { name: 'CFTC COT 机构持仓' })
+  expect(within(cot).getByText('COT 持仓读取失败')).toBeInTheDocument()
 })
 
 test('TB-S4: cluster pills filter ranking & RRG, deep-link resets mismatched cluster/class, and pullback active enables 回调选股 & 隐藏情绪股', async () => {

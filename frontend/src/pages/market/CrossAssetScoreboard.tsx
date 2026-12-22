@@ -172,6 +172,7 @@ export function CrossAssetScoreboard() {
   const volQuery = useQuery(volatilityQuery)
   const macroQuery = useQuery(macroChartsQuery('MAX'))
   const [selectedSymbol, setSelectedSymbol] = useState<string | null>(null)
+  const [rv20Open, setRv20Open] = useState(false)
   const [classFilter, setClassFilter] = useState<AssetClassFilter>('all')
   const [sortKey, setSortKey] = useState<SortKey>('ret_1m')
   const [sortDir, setSortDir] = useState<'desc' | 'asc'>('desc')
@@ -379,7 +380,7 @@ export function CrossAssetScoreboard() {
                 <div className="flex items-center justify-between gap-2 border-b border-border pb-1.5 text-xs">
                   <div className="flex items-center gap-2">
                     <span className="text-table font-semibold text-primary">{grp.label}</span>
-                    <StatusBadge tone="neutral">{grp.tag}</StatusBadge>
+                    <span className="text-xs text-muted">{grp.tag}</span>
                   </div>
                   <span className={cn('font-mono font-medium tabular-nums', changeColor(avg1m))}>
                     1M 均值 {percent(avg1m)}
@@ -395,7 +396,10 @@ export function CrossAssetScoreboard() {
                           type="button"
                           data-anchor-symbol={anchor.symbol}
                           aria-pressed={isSel}
-                          onClick={() => setSelectedSymbol(anchor.symbol)}
+                          onClick={() => {
+                            setSelectedSymbol(anchor.symbol)
+                            setRv20Open(true)
+                          }}
                           className={cn(
                             'relative flex min-w-0 flex-1 items-center justify-between gap-2 overflow-hidden rounded-md border px-3 py-2 text-left text-xs tabular-nums transition-colors',
                             isSel
@@ -450,43 +454,67 @@ export function CrossAssetScoreboard() {
         </div>
 
         <div ref={rv20ChartRef} role="region" aria-label="核心锚 1Y 波动率走势" className="scroll-mt-16">
-          <ChartCard
-            title={
-              <div className="flex flex-wrap items-center gap-2">
-                <span className="font-mono text-table font-semibold text-primary">{activeSymbol}</span>
+          <section className="overflow-hidden rounded-lg border border-white/[0.07]">
+            <button
+              type="button"
+              aria-expanded={rv20Open}
+              onClick={() => setRv20Open((v) => !v)}
+              className="flex w-full items-center justify-between gap-3 px-4 py-2.5 text-left text-table transition-colors hover:bg-white/[0.04]"
+            >
+              <div className="flex min-w-0 flex-1 items-center gap-2">
+                <span className="shrink-0 font-medium text-primary">
+                  展开 {activeSymbol} 1Y RV20 波动率走势
+                </span>
                 {activeAnchor && (
-                  <>
-                    <span className="text-secondary">{activeAnchor.label}</span>
-                    <StatusBadge tone="info">RV20 {fmtPct(activeAnchor.rv20_pct)}</StatusBadge>
-                    <StatusBadge tone="neutral">1Y 回撤 {fmtDrawdown(activeAnchor.max_dd_1y_pct)}</StatusBadge>
-                  </>
+                  <span className="min-w-0 truncate font-mono text-xs text-secondary tabular-nums">
+                    RV20 {fmtPct(activeAnchor.rv20_pct)} · 1Y 回撤 {fmtDrawdown(activeAnchor.max_dd_1y_pct)} · 1M {percent(activeAnchor.ret_1m_pct)}
+                  </span>
                 )}
               </div>
-            }
-            subtitle={
-              activeAnchor
-                ? `1M ${percent(activeAnchor.ret_1m_pct)} · 6M ${percent(activeAnchor.ret_6m_pct)} · 0ms 本地内联 1Y RV20 序列`
-                : '点击上方核心锚立即切换 1Y RV20 走势'
-            }
-            actions={
-              <button
-                type="button"
-                onClick={() => openQuickFact(activeSymbol)}
-                className="inline-flex items-center gap-1 rounded border border-sky-500/35 bg-sky-500/14 px-2.5 py-0.5 font-mono text-xs font-medium text-info hover:bg-sky-500/24"
-              >
-                <span>{activeSymbol} 速览</span>
-                <ArrowUpRight className="h-3.5 w-3.5" aria-hidden="true" />
-              </button>
-            }
-          >
-            <LightweightChartWrapper
-              series={inlineRv20Series}
-              height={224}
-              testId="cross-asset-rv20-chart"
-              emptyMessage={`暂无 ${activeSymbol} 内联 1Y RV20 波动轨迹`}
-              className="rounded-none border-0"
-            />
-          </ChartCard>
+              <span className="shrink-0 text-xs text-muted">{rv20Open ? '收起' : '展开'}</span>
+            </button>
+            {rv20Open && (
+              <div className="border-t border-white/[0.07] p-3">
+                <ChartCard
+                  title={
+                    <div className="flex flex-wrap items-center gap-2">
+                      <span className="font-mono text-table font-semibold text-primary">{activeSymbol}</span>
+                      {activeAnchor && (
+                        <>
+                          <span className="text-secondary">{activeAnchor.label}</span>
+                          <span className="font-mono text-xs text-info">RV20 {fmtPct(activeAnchor.rv20_pct)}</span>
+                          <span className="font-mono text-xs text-muted">1Y 回撤 {fmtDrawdown(activeAnchor.max_dd_1y_pct)}</span>
+                        </>
+                      )}
+                    </div>
+                  }
+                  subtitle={
+                    activeAnchor
+                      ? `1M ${percent(activeAnchor.ret_1m_pct)} · 6M ${percent(activeAnchor.ret_6m_pct)} · 0ms 本地内联 1Y RV20 序列`
+                      : '点击上方核心锚立即切换 1Y RV20 走势'
+                  }
+                  actions={
+                    <button
+                      type="button"
+                      onClick={() => openQuickFact(activeSymbol)}
+                      className="inline-flex items-center gap-1 rounded border border-sky-500/35 bg-sky-500/14 px-2.5 py-0.5 font-mono text-xs font-medium text-info hover:bg-sky-500/24"
+                    >
+                      <span>{activeSymbol} 速览</span>
+                      <ArrowUpRight className="h-3.5 w-3.5" aria-hidden="true" />
+                    </button>
+                  }
+                >
+                  <LightweightChartWrapper
+                    frameless
+                    series={inlineRv20Series}
+                    height={224}
+                    testId="cross-asset-rv20-chart"
+                    emptyMessage={`暂无 ${activeSymbol} 内联 1Y RV20 波动轨迹`}
+                  />
+                </ChartCard>
+              </div>
+            )}
+          </section>
         </div>
 
         {rows.length > 0 && (
@@ -494,7 +522,7 @@ export function CrossAssetScoreboard() {
             ariaLabel="全部跨资产 ETF 明细折叠栏"
             label={`全部跨资产 ETF 明细（共 ${rows.length} 只）`}
             summary="按 7 大资产类别筛选与排序 · 6M 动量 / RV20 / 1Y 最大回撤（默认折叠）"
-            badge={<StatusBadge tone="neutral">{rows.length} ETF</StatusBadge>}
+            badge={<span className="font-mono text-xs text-muted tabular-nums">{rows.length} ETF</span>}
           >
             <div className="flex flex-col gap-3 p-3.5">
               <div role="group" aria-label="资产类别筛选" className="flex flex-wrap items-center gap-1.5">
@@ -553,6 +581,7 @@ export function CrossAssetScoreboard() {
                       const isSelected = isAnchor && row.symbol.toUpperCase() === activeSymbol
                       const handleSelectAnchor = () => {
                         setSelectedSymbol(row.symbol)
+                        setRv20Open(true)
                         rv20ChartRef.current?.scrollIntoView?.({ behavior: 'smooth', block: 'nearest' })
                       }
                       return (
@@ -596,11 +625,11 @@ export function CrossAssetScoreboard() {
                               <span className="max-w-[160px] truncate text-secondary" title={row.name}>
                                 {row.name}
                               </span>
-                              <StatusBadge tone="neutral">{CLASS_LABELS[row.asset_class]}</StatusBadge>
+                              <span className="text-xs text-muted">{CLASS_LABELS[row.asset_class]}</span>
                               {isAnchor && (
-                                <StatusBadge tone={isSelected ? 'info' : 'neutral'}>
+                                <span className={cn('text-xs font-medium', isSelected ? 'text-info' : 'text-muted')}>
                                   {isSelected ? '当前 RV20' : '核心锚'}
-                                </StatusBadge>
+                                </span>
                               )}
                             </div>
                           </td>

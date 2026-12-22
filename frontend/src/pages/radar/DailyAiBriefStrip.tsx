@@ -4,8 +4,8 @@ import { useState } from 'react'
 import { type DailyBriefResponse, fetchDailyBrief } from '@/api/sidecar'
 import { useAiWorkspace } from '@/components/AiWorkspaceContext'
 import { CopilotMarkdown } from '@/components/CopilotMarkdown'
-import { StatusBadge } from '@/components/Primitives'
 import { useQuickFact } from '@/components/QuickFactContext'
+import { cn } from '@/lib/utils'
 
 type ResolvedBrief = {
   markdown: string | null
@@ -73,10 +73,17 @@ function resolveDailyBriefView(data: DailyBriefResponse, fallbackAsOf: string | 
 }
 
 /**
- * Tab 1 auto-cached `今日 AI 盘面简报` collapsible strip (`GET /ai/daily-brief`).
- * Silently hides when Sidecar is offline (`null`) or `unconfigured`.
+ * Tab 1 daily AI brief hairline strip (`GET /ai/daily-brief`).
+ * Silently hides (renders `null`) when Sidecar is offline or `unconfigured`.
+ * Data hash citations live in hover tooltips only to keep the executive cockpit free of raw hashes.
  */
-export function DailyAiBriefStrip({ asOf = null }: { asOf?: string | null }) {
+export function DailyAiBriefStrip({
+  asOf = null,
+  embedded = true,
+}: {
+  asOf?: string | null
+  embedded?: boolean
+}) {
   const { openCopilot } = useAiWorkspace()
   const { openQuickFact } = useQuickFact()
   const [collapsed, setCollapsed] = useState(false)
@@ -103,6 +110,11 @@ export function DailyAiBriefStrip({ asOf = null }: { asOf?: string | null }) {
 
   const view = resolveDailyBriefView(data, asOf)
   const isGenerating = data.status === 'generating'
+  const citationTooltip = view.citation ? `数据校验 ${view.citation}` : undefined
+
+  const containerCls = embedded
+    ? 'border-t border-white/[0.07] bg-white/[0.015]'
+    : 'border-t border-b border-white/[0.08]'
 
   if (isGenerating && !view.markdown) {
     return (
@@ -110,18 +122,20 @@ export function DailyAiBriefStrip({ asOf = null }: { asOf?: string | null }) {
         aria-label="今日 AI 盘面简报"
         data-testid="daily-ai-brief-strip"
         data-brief-status="generating"
-        className="tb-plate flex flex-wrap items-center justify-between gap-3 px-5 py-3 text-xs"
+        className={cn(containerCls, 'flex flex-wrap items-center justify-between gap-3 px-6 py-3 text-xs')}
       >
         <div className="flex min-w-0 flex-1 items-center gap-2.5">
           <Cpu className="h-3.5 w-3.5 shrink-0 text-info" aria-hidden="true" />
-          <span className="shrink-0 font-medium text-primary">今日 AI 盘面简报</span>
-          <StatusBadge tone="info">生成中…</StatusBadge>
+          <span className="shrink-0 font-medium text-primary" title={citationTooltip}>
+            今日 AI 盘面简报
+          </span>
+          <span className="shrink-0 text-info">生成中…</span>
           <div
             role="status"
             aria-busy="true"
             aria-label="正在生成今日 AI 盘面简报"
             data-testid="daily-ai-brief-skeleton"
-            className="h-3.5 max-w-xs flex-1 animate-pulse rounded bg-white/[0.08]"
+            className="h-3 max-w-xs flex-1 animate-pulse rounded bg-white/[0.08]"
           />
         </div>
         {view.asOf && (
@@ -140,33 +154,29 @@ export function DailyAiBriefStrip({ asOf = null }: { asOf?: string | null }) {
       aria-label="今日 AI 盘面简报"
       data-testid="daily-ai-brief-strip"
       data-brief-status={data.status}
-      className="tb-plate flex flex-col overflow-hidden"
+      className={cn(containerCls, 'flex flex-col')}
     >
-      <header className="flex flex-wrap items-center justify-between gap-2.5 border-b border-white/[0.07] px-5 py-3">
-        <div className="flex flex-wrap items-center gap-2">
-          <h2 className="inline-flex items-center gap-1.5 text-table font-semibold text-primary">
+      <header className="flex flex-wrap items-center justify-between gap-2.5 px-6 py-3">
+        <div className="flex flex-wrap items-center gap-2.5">
+          <h2
+            title={citationTooltip}
+            className="inline-flex items-center gap-1.5 text-table font-medium text-primary"
+          >
             <Cpu className="h-3.5 w-3.5 text-info" aria-hidden="true" />
             <span>今日 AI 盘面简报</span>
           </h2>
-          {view.isStale ? (
-            <StatusBadge tone="warn">更新中 · 上期缓存</StatusBadge>
-          ) : (
-            <StatusBadge tone="neutral">自动缓存</StatusBadge>
-          )}
-          {view.citation && (
-            <code
-              data-testid="daily-ai-brief-citation"
-              className="rounded border border-sky-500/30 bg-sky-500/10 px-1.5 py-0.5 font-mono text-xs text-info"
-            >
-              {view.citation}
-            </code>
-          )}
+          {view.isStale && <span className="text-xs text-warn">更新中</span>}
           {view.asOf && (
-            <span className="font-mono text-xs text-muted tabular-nums">基准 {view.asOf}</span>
+            <span
+              title={citationTooltip}
+              className="font-mono text-xs text-muted tabular-nums"
+            >
+              基准 {view.asOf}
+            </span>
           )}
         </div>
 
-        <div className="flex shrink-0 items-center gap-2">
+        <div className="flex shrink-0 items-center gap-3">
           <button
             type="button"
             onClick={() =>
@@ -174,17 +184,17 @@ export function DailyAiBriefStrip({ asOf = null }: { asOf?: string | null }) {
                 prompt: `请结合今日 AI 盘面简报（基准 ${view.asOf ?? '最新'}）继续深聊关键驱动、板块分化与核心证伪观测点。`,
               })
             }
-            className="inline-flex h-7 items-center gap-1 rounded-full border border-white/[0.10] bg-white/[0.035] px-3 text-xs font-medium text-info transition-colors hover:border-info/35 hover:bg-info/[0.08] hover:text-primary"
+            className="inline-flex items-center gap-1 text-xs font-medium text-info transition-colors hover:text-primary"
           >
-            <MessageSquare className="h-3 w-3" aria-hidden="true" />
-            <span>带入 Copilot 深聊</span>
+            <MessageSquare className="h-3.5 w-3.5" aria-hidden="true" />
+            <span>继续深聊</span>
           </button>
           <button
             type="button"
             aria-expanded={!collapsed}
             aria-label={collapsed ? '展开今日 AI 盘面简报' : '收起今日 AI 盘面简报'}
             onClick={() => setCollapsed((v) => !v)}
-            className="inline-flex h-7 items-center gap-1 rounded-full border border-white/[0.08] bg-white/[0.025] px-2.5 text-xs text-secondary transition-colors hover:border-white/[0.16] hover:text-primary"
+            className="inline-flex items-center gap-1 text-xs text-secondary transition-colors hover:text-primary"
           >
             {collapsed ? (
               <>
@@ -202,7 +212,7 @@ export function DailyAiBriefStrip({ asOf = null }: { asOf?: string | null }) {
       </header>
 
       {!collapsed && (
-        <div className="px-5 py-3.5">
+        <div className="border-t border-white/[0.06] px-6 py-3.5">
           <CopilotMarkdown content={view.markdown} onSelectSymbol={openQuickFact} />
         </div>
       )}

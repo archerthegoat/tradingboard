@@ -343,8 +343,14 @@ describe('v1.3 PR B: SPX GEX (+ DIX) UI', () => {
     const chip = await screen.findByTestId('market-spx-gex-chip')
     expect(chip).toHaveAttribute('href', '/market?tab=volatility')
     expect(chip).toHaveTextContent('SPX GEX +5.07B · 正Gamma压波')
-    const strip = screen.getByTestId('macro-fx-gold-anchor-strip')
-    expect(strip.querySelectorAll('[data-anchor-chip]')).toHaveLength(5)
+    const anchors = screen.getByTestId('ribbon-fx-gold-anchors')
+    expect(anchors).toHaveTextContent('DXY')
+    expect(anchors).toHaveTextContent('GOLD')
+    expect(screen.getByTestId('market-expected-ranges-link')).toHaveAttribute(
+      'href',
+      '/market?tab=volatility#expected-ranges',
+    )
+    expect(screen.queryByTestId('macro-fx-gold-anchor-strip')).toBeNull()
     unmount()
 
     mockFetch({ '/api/screens/market': { ...baseMarket, spx_gex: null }, '/api/status': statusStub, '/api/screens/breadth': { internal: { coverage: { gate_passed: false } } } })
@@ -360,7 +366,7 @@ describe('v1.3 PR B: SPX GEX (+ DIX) UI', () => {
       </QueryClientProvider>,
     )
 
-    await screen.findByTestId('macro-fx-gold-anchor-strip')
+    await screen.findByTestId('ribbon-fx-gold-anchors')
     expect(screen.queryByTestId('market-spx-gex-chip')).toBeNull()
   })
 })

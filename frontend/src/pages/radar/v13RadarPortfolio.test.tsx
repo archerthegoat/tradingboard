@@ -14,7 +14,6 @@ import { DailyWarRoomVerdictCard } from './DailyWarRoomVerdictCard'
 import { RadarPage } from './RadarPage'
 import type {
   EnrichedPublishedRadarEventItem,
-  RadarActiveEventItemModel,
   RadarMacroCatalyst,
   RadarWatchlistAlert,
   RadarWatchlistOverviewItemModel,
@@ -41,10 +40,8 @@ afterEach(() => {
   resetSidecarBaseCache()
 })
 
-describe('v13 PR2 Tab 1 (/radar): Event Banner Accordion, 1W|1M XL Top3, Polarity Strip, and Macro Calendar', () => {
-  test('1. DailyWarRoomVerdictCard removes duplicate 4-dot pillars and upgrades warning_banner into emerald bottom_fishing expandable accordion with 21D/63D stats, latest 5 analogs, and clean degradation', async () => {
-    const user = userEvent.setup()
-
+describe('v13 PR2 Tab 1 (/radar): 1-Line Event Banner, 1W|1M XL Top3, Polarity Strip, and Macro Calendar', () => {
+  test('1. DailyWarRoomVerdictCard renders borderless Swiss-light posture header, 4 telemetry pillars (incl. octant stress + post-close verdict), and crisp 1-line event alert banner linking to /quant?tab=events', () => {
     const bottomEvent: EnrichedPublishedRadarEventItem = {
       event_id: 42,
       key: 'hy_oas_capitulation',
@@ -61,50 +58,10 @@ describe('v13 PR2 Tab 1 (/radar): Event Banner Accordion, 1W|1M XL Top3, Polarit
       recently_active: true,
       current_episode_start: '2026-12-16',
       active_trading_days: 3,
-      prompt: 'HY OAS 突破 5 年 P90 后 5 日回落超过 30bp，历史上多对应风险溢价出清低位。',
-      historical_impact: [
-        {
-          horizon_days: 21,
-          n_episodes: 16,
-          metric: 'return',
-          win_rate_pct: 81.3,
-          median_return_pct: 4.6,
-          mean_return_pct: 5.1,
-          excess_median_return_pp: 3.4,
-          median_drawdown_pct: -2.1,
-          max_drawdown_pct: -6.8,
-          stat_basis: 'unconditional_median_return',
-        },
-        {
-          horizon_days: 63,
-          n_episodes: 14,
-          metric: 'return',
-          win_rate_pct: 85.7,
-          median_return_pct: 11.2,
-          mean_return_pct: null, // missing metric must honestly display `—`
-          excess_median_return_pp: 8.5,
-          median_drawdown_pct: -3.5,
-          max_drawdown_pct: -9.4,
-          stat_basis: 'unconditional_median_return',
-        },
-      ],
-      recent_analogs: [
-        { start_date: '2016-02-12', end_date: '2016-02-22', active_days: 6, split: 'dev', return_21d_pct: 7.8, return_63d_pct: 12.1 },
-        { start_date: '2018-12-26', end_date: '2019-01-04', active_days: 5, split: 'dev', return_21d_pct: 6.4, return_63d_pct: 14.2 },
-        { start_date: '2020-03-24', end_date: '2020-04-06', active_days: 9, split: 'dev', return_21d_pct: 15.1, return_63d_pct: 29.3 },
-        { start_date: '2022-07-06', end_date: '2022-07-14', active_days: 6, split: 'dev', return_21d_pct: 8.2, return_63d_pct: -4.1 },
-        { start_date: '2023-10-30', end_date: '2023-11-06', active_days: 5, split: 'oos', return_21d_pct: 9.1, return_63d_pct: 17.5 },
-        { start_date: '2024-08-06', end_date: '2024-08-12', active_days: 4, split: 'oos', return_21d_pct: 5.5, return_63d_pct: 11.8 },
-      ],
+      prompt: 'HY OAS 突破 5 年 P90 后 5 日回落超过 30bp。',
+      historical_impact: [],
+      recent_analogs: [],
     }
-
-    const warningEvents: RadarActiveEventItemModel[] = [
-      {
-        event: bottomEvent,
-        pattern_kind: 'bottom_fishing',
-        price_series: { dates: [], closes: [] },
-      },
-    ]
 
     render(
       <MemoryRouter initialEntries={['/radar']}>
@@ -139,8 +96,29 @@ describe('v13 PR2 Tab 1 (/radar): Event Banner Accordion, 1W|1M XL Top3, Polarit
               ],
               anchors: [],
             }}
+            octantTelemetry={{
+              axes: [],
+              composite_stress_score: 62.5,
+              composite_band: 'alert',
+              composite_regime_zh: '部分轴警戒',
+              available_axes: 8,
+              single_axis_breaches: [
+                { key: 'vix_term', label_zh: '波动期限', stress_score: 82 },
+                { key: 'hy_oas', label_zh: 'HY 利差', stress_score: 76 },
+              ],
+              has_single_axis_breach: true,
+            }}
+            postcloseConfirmation={{
+              as_of: '2026-12-18',
+              columns: [],
+              passed_count: 2,
+              available_count: 4,
+              verdict_code: 'mixed_rebound',
+              verdict_label_zh: '分歧修复',
+              summary_zh: '2/4 确认',
+              tone: 'warn',
+            }}
             activeEvents={[bottomEvent]}
-            warningEvents={warningEvents}
             rawFundingKey="ample"
             showFundingBadge={true}
             combinedExposurePct={75}
@@ -150,95 +128,24 @@ describe('v13 PR2 Tab 1 (/radar): Event Banner Accordion, 1W|1M XL Top3, Polarit
       </MemoryRouter>,
     )
 
-    // Duplicate 4-dot `四柱` summary MUST be removed from Top HUD Tier 2
-    expect(screen.queryByLabelText('盘后四柱确认摘要')).toBeNull()
+    // Borderless Swiss-light header (no .tb-plate wrapper)
+    const hud = screen.getByTestId('radar-macro-hud-ribbon')
+    expect(hud.className).not.toContain('tb-plate')
+    expect(within(hud).getByTestId('daily-posture-badge').className).toContain('text-hero')
+    expect(within(hud).getByTestId('octant-stress-pillar')).toHaveTextContent('62.5')
+    expect(within(hud).getByTestId('octant-breach-pill')).toHaveTextContent('波动期限 82 +1')
+    expect(within(hud).getByTestId('postclose-verdict-pillar')).toHaveTextContent(/2\/4\s*·\s*分歧修复/)
 
-    // Collapsed emerald bottom_fishing banner accordion
-    const accordion = screen.getByTestId('radar-event-banner-accordion')
-    expect(accordion).toHaveAttribute('data-banner-kind', 'bottom_fishing')
-    expect(accordion.className).toContain('bg-pos/')
-    expect(accordion).toHaveTextContent('历史低位特征触发')
-    expect(accordion).toHaveTextContent('HY OAS 冲高回落')
-    expect(accordion).toHaveTextContent('(仅统计参考)')
-    expect(accordion).toHaveTextContent('1 项触发')
-
-    const toggleBtn = within(accordion).getByRole('button', { name: /展开历史统计/ })
-    expect(toggleBtn).toHaveAttribute('aria-expanded', 'false')
+    // Crisp 1-line bottom_fishing alert banner linking to /quant?tab=events (no giant expandable table/analogs accordion)
+    const banner = screen.getByTestId('radar-event-alert-banner')
+    expect(banner).toHaveAttribute('data-banner-kind', 'bottom_fishing')
+    expect(banner.className).toContain('border-l-pos')
+    expect(banner).toHaveTextContent('历史低位特征触发')
+    expect(banner).toHaveTextContent('HY OAS 冲高回落')
+    expect(banner).toHaveTextContent('1 项 · 仅统计参考')
+    expect(within(banner).getByRole('link', { name: /查看统计与图谱/ })).toHaveAttribute('href', '/quant?tab=events')
     expect(screen.queryByTestId('radar-event-banner-details')).toBeNull()
-
-    // Click expands detailed stats, polarity badge, 21D/63D metrics, latest 5 analogs, and /quant link
-    await user.click(toggleBtn)
-    expect(toggleBtn).toHaveAttribute('aria-expanded', 'true')
-    expect(toggleBtn).toHaveTextContent('收起')
-
-    const details = screen.getByTestId('radar-event-banner-details')
-    expect(details).toHaveTextContent('高收益债利差极端冲高回落')
-    expect(details).toHaveTextContent('HY OAS 突破 5 年 P90')
-    expect(details).toHaveTextContent('低位特征')
-    expect(details).toHaveTextContent('样本 16 轮')
-    expect(details).toHaveTextContent('21D (1M)')
-    expect(details).toHaveTextContent('81.3%')
-    expect(details).toHaveTextContent('+4.6%')
-    expect(details).toHaveTextContent('+5.1%')
-    expect(details).toHaveTextContent('+3.4pp')
-    expect(details).toHaveTextContent('-2.1%')
-    expect(details).toHaveTextContent('-6.8%')
-    expect(details).toHaveTextContent('63D (3M)')
-    expect(details).toHaveTextContent('85.7%')
-    expect(details).toHaveTextContent('+11.2%')
-    expect(details).toHaveTextContent('+8.5pp')
-    expect(details).toHaveTextContent('-3.5%')
-    expect(details).toHaveTextContent('-9.4%')
-    expect(details).toHaveTextContent('—') // honest missing mean_return_pct
-
-    // Latest up to 5 analogs only (2016-02-12 is 6th oldest -> excluded!)
-    expect(details).toHaveTextContent('2024-08-06')
-    expect(details).toHaveTextContent('2023-10-30')
-    expect(details).toHaveTextContent('2018-12-26')
-    expect(details).not.toHaveTextContent('2016-02-12')
-
-    const link = within(details).getByRole('link', { name: /查看完整历史图谱/ })
-    expect(link).toHaveAttribute('href', '/quant?tab=events&key=hy_oas_capitulation&v=2')
-
-    // Clean degradation when neither activeEvents nor warningEvents has detailed stats
-    render(
-      <MemoryRouter initialEntries={['/radar']}>
-        <DailyWarRoomVerdictCard
-          dailyVerdict={{
-            version: 'radar-synthesis-v1.0',
-            posture_code: 'cautious',
-            posture_label: '谨慎防御',
-            headline: '压力抬升',
-            warning_banner: {
-              kind: 'risk_warning',
-              title: '风险预警触发',
-              detail: '1 项压力模式',
-              event_keys: ['missing_detail_key'],
-              count: 1,
-            },
-            stress_score: 3,
-            n_risk_warnings: 1,
-            n_bottom_fishing: 0,
-            watchlist_alert_count: 0,
-            macro_catalyst_count: 0,
-          }}
-          marketVerdict={null}
-          activeEvents={[]}
-          warningEvents={[]}
-          rawFundingKey="unknown"
-          showFundingBadge={false}
-          asOf="2026-12-18"
-        />
-      </MemoryRouter>,
-    )
-    const allAccordions = screen.getAllByTestId('radar-event-banner-accordion')
-    const degradedAccordion = allAccordions[1]!
-    expect(degradedAccordion.className).toContain('bg-neg/')
-    await user.click(within(degradedAccordion).getByRole('button', { name: /展开历史统计/ }))
-    expect(within(degradedAccordion).getByRole('link', { name: /查看完整历史图谱/ })).toHaveAttribute(
-      'href',
-      '/quant?tab=events',
-    )
+    expect(within(banner).queryByRole('button', { name: /展开历史统计/ })).toBeNull()
   })
 
   test('2. WarRoomIntelligencePlate filters strictly to xl group (excludes SPY, themes & baskets), defaults to 1W with pp suffix, enforces zero cross-horizon fallback, and toggles cleanly to 1M', async () => {
@@ -832,7 +739,7 @@ describe('v13 PR2 Tab 2 (/portfolio): tvParser, ticker_catalyst surfacing, and T
 
     const portfolioInput = within(panel).getByLabelText('持仓 Portfolio（TradingView 导出）')
     const planInput = within(panel).getByLabelText('待买计划 Plan（TradingView 导出）')
-    const pruneCheckbox = within(panel).getByLabelText('清理旧 watch 残留 (prune_watch=true)')
+    const pruneCheckbox = within(panel).getByLabelText('清理旧观察池残留')
     expect(pruneCheckbox).toBeChecked()
 
     await user.type(portfolioInput, '###Core,NASDAQ:NVDA,NYSE:MSFT,HKEX:0700')
@@ -849,7 +756,7 @@ describe('v13 PR2 Tab 2 (/portfolio): tvParser, ticker_catalyst surfacing, and T
     expect(within(panel).getByTestId('tv-dedup-preview')).toHaveTextContent('NVDA')
 
     // 3. Click handoff button -> opens Copilot with structured `/watch` prompt & ZERO direct write calls
-    await user.click(within(panel).getByRole('button', { name: /交给 Copilot 生成 1-Click 同步卡/ }))
+    await user.click(within(panel).getByRole('button', { name: /生成同步确认卡/ }))
     const probe = screen.getByTestId('v13-copilot-probe')
     expect(probe).toHaveTextContent('open=true')
     expect(probe).toHaveTextContent('/watch')

@@ -122,6 +122,17 @@ const PRIOR_CHECK_META: Record<
 }
 
 const ALLOWED_RANGE_SYMBOLS = new Set(['SPX', 'SPY', 'QQQ'])
+// Macro series whose canonical homes are /market?tab=macro (Compass, Yield Curve, Credit Spreads, Ribbon anchors).
+const DUP_MACRO_CREDIT_KEYS = new Set([
+  'HY_OAS',
+  'DXY',
+  'USDJPY',
+  'US2Y',
+  'US10Y',
+  'US30Y',
+  'CURVE_10Y_2Y',
+  'GOLD',
+])
 
 function fmtRangePrice(val: number | null | undefined, symbol: string): string {
   if (!isNum(val)) return '—'
@@ -401,6 +412,7 @@ export function VolatilityPage({ embedded = false }: { embedded?: boolean } = {}
     data.collateral_state?.state_code === 'state_2_centripetal'
 
   const hasV8Telemetry = !embedded && Boolean(data.vol_term_hysteresis || data.collateral_state)
+  const filteredCreditLiquidity = data.credit_liquidity.filter((item) => !DUP_MACRO_CREDIT_KEYS.has(item.key))
 
   const content = (
     <div className={cn('flex flex-col gap-4', !embedded && 'mx-auto max-w-[1440px] p-4')}>
@@ -442,14 +454,13 @@ export function VolatilityPage({ embedded = false }: { embedded?: boolean } = {}
               </StatusBadge>
             )}
             {gexAvailable && isNum(gex.dix_pct) && (
-              <StatusBadge
-                tone="neutral"
+              <span
+                data-testid="volatility-spx-dix-pill"
                 title={`SqueezeMetrics 暗池买压指数（DIX） · 1Y ${pctP(gex.dix_pct_1y)} · 截至 ${gex.as_of ?? '—'}`}
+                className="font-mono text-xs text-secondary tabular-nums"
               >
-                <span data-testid="volatility-spx-dix-pill" className="font-mono tabular-nums">
-                  DIX {gex.dix_pct.toFixed(1)}%
-                </span>
-              </StatusBadge>
+                DIX {gex.dix_pct.toFixed(1)}%
+              </span>
             )}
             <span className="text-secondary">{data.iv_curve.regime_note}</span>
             <MethodologyPopover
@@ -599,6 +610,7 @@ export function VolatilityPage({ embedded = false }: { embedded?: boolean } = {}
         }}
       >
         <LightweightChartWrapper
+          frameless
           series={heroSeries}
           height={292}
           zones={heroZones}
@@ -647,6 +659,7 @@ export function VolatilityPage({ embedded = false }: { embedded?: boolean } = {}
           }}
         >
           <LightweightChartWrapper
+            frameless
             series={gexSeries}
             height={224}
             priceLines={GEX_ZERO_PRICE_LINES}
@@ -674,7 +687,9 @@ export function VolatilityPage({ embedded = false }: { embedded?: boolean } = {}
       )}
 
       {data.expected_ranges && (data.expected_ranges.symbols?.length ?? 0) > 0 && (
-        <ExpectedRangesPanel panel={data.expected_ranges} fallbackAsOf={data.as_of} />
+        <div id="expected-ranges" className="scroll-mt-16">
+          <ExpectedRangesPanel panel={data.expected_ranges} fallbackAsOf={data.as_of} />
+        </div>
       )}
 
       <div className="grid items-start gap-4 lg:grid-cols-12">
@@ -782,14 +797,14 @@ export function VolatilityPage({ embedded = false }: { embedded?: boolean } = {}
         </div>
       </div>
 
-      <Disclosure ariaLabel="CBOE IV 节点明细" label="CBOE IV 节点明细" summary={data.iv_curve.points.map((p) => `${p.key} ${p.value == null ? '—' : p.value.toFixed(1)}`).join(' · ') || '无节点数据'} badge={<StatusBadge tone="neutral">{data.iv_curve.points.length} 节点</StatusBadge>}>
+      <Disclosure ariaLabel="CBOE IV 节点明细" label="CBOE IV 节点明细" summary={data.iv_curve.points.map((p) => `${p.key} ${p.value == null ? '—' : p.value.toFixed(1)}`).join(' · ') || '无节点数据'} badge={<span className="font-mono text-xs text-muted tabular-nums">{data.iv_curve.points.length} 节点</span>}>
         <DataTable columns={IV_NODE_COLS} rows={data.iv_curve.points} getRowKey={(p) => p.key} stickyHeader={false} />
       </Disclosure>
 
-      {data.credit_liquidity.length > 0 && (
+      {filteredCreditLiquidity.length > 0 && (
         <div id="credit">
-          <Disclosure ariaLabel="信用与跨资产流动性折叠栏" label="信用、利率与跨资产流动性明细" summary={`共 ${data.credit_liquidity.length} 项 · 逐行核对新鲜度账本与周度口径`} badge={<StatusBadge tone="neutral">{data.credit_liquidity.length} 项</StatusBadge>}>
-            <CreditLiquidityTable items={data.credit_liquidity} statusData={status.data} screenAsOf={data.as_of} />
+          <Disclosure ariaLabel="信用与跨资产流动性折叠栏" label="信用、利率与跨资产流动性明细" summary={`共 ${filteredCreditLiquidity.length} 项独特序列 · 已剔除与宏观主视图重复项`} badge={<span className="font-mono text-xs text-muted tabular-nums">{filteredCreditLiquidity.length} 项</span>}>
+            <CreditLiquidityTable items={filteredCreditLiquidity} statusData={status.data} screenAsOf={data.as_of} />
           </Disclosure>
         </div>
       )}
@@ -1122,7 +1137,7 @@ function CreditLiquidityTable({ items, statusData, screenAsOf }: { items: Credit
                 >
                   <td className="px-3 py-2 whitespace-nowrap">
                     <span className={cn('font-medium', isStale ? 'text-muted' : 'text-primary')}>{item.label}</span>
-                    {isWeekly && <StatusBadge tone="neutral" className="ml-2">周度</StatusBadge>}
+                    {isWeekly && <span className="ml-2 text-xs text-muted">周度</span>}
                   </td>
                   <td className={cn('px-2.5 py-2 text-right font-mono font-semibold whitespace-nowrap', isStale ? 'text-muted' : 'text-primary')}>
                     {formatCreditReading(item)}
@@ -1135,12 +1150,12 @@ function CreditLiquidityTable({ items, statusData, screenAsOf }: { items: Credit
                     {isStale ? (
                       <StaleMark shortDate={sInfo.shortDate} state={sInfo.state === 'ok' ? 'stale' : sInfo.state} reason={sInfo.reason} />
                     ) : isWeeklyLag ? (
-                      <StatusBadge
-                        tone="neutral"
+                      <span
                         title={`周度发布滞后 · 截至 ${item.as_of ?? '—'}（不按日度过期判定）`}
+                        className="font-mono text-xs text-muted"
                       >
                         滞后 · {formatShortDate(item.as_of) ?? '—'}
-                      </StatusBadge>
+                      </span>
                     ) : (
                       <span className="font-mono text-xs text-muted">{formatShortDate(item.as_of) ?? '—'}</span>
                     )}

@@ -36,7 +36,7 @@
   --color-primary: var(--tb-text-primary);          /* #F8FAFC — also emits bg-primary / border-primary */
   --text-color-primary: var(--tb-text-primary);     /* #F8FAFC */
   --text-color-secondary: var(--tb-text-secondary); /* rgba(232, 241, 252, 0.78) */
-  --text-color-muted: var(--tb-text-muted);         /* rgba(208, 224, 244, 0.52) */
+  --text-color-muted: var(--tb-text-muted);         /* rgba(208, 224, 244, 0.56) */
 
   /* Back-compat aliases for existing page classes */
   --color-foreground: var(--tb-text-primary);
@@ -92,7 +92,7 @@
   /* 3-Tier High-Legibility Glacial Ink Hierarchy */
   --tb-text-primary: #F8FAFC;
   --tb-text-secondary: rgba(232, 241, 252, 0.78);
-  --tb-text-muted: rgba(208, 224, 244, 0.52);
+  --tb-text-muted: rgba(208, 224, 244, 0.56);
 
   /* Desaturated Luxury Semantic Palette */
   --tb-pos: #6AE5BC;                             /* Jade */
@@ -127,34 +127,49 @@
   .tb-warroom-bg {
     background-color: var(--tb-canvas);
     background-image:
-      radial-gradient(75% 58% at 50% -8%, rgba(165, 200, 245, 0.085) 0%, rgba(110, 152, 205, 0.032) 46%, transparent 78%),
-      radial-gradient(45% 45% at 12% 70%, rgba(126, 200, 224, 0.038) 0%, transparent 72%),
-      radial-gradient(45% 42% at 88% 34%, rgba(175, 198, 242, 0.038) 0%, transparent 70%),
-      radial-gradient(rgba(225, 238, 255, 0.024) 1px, transparent 1px);
+      radial-gradient(75% 58% at 50% -8%, rgba(165, 200, 245, 0.135) 0%, rgba(110, 152, 205, 0.048) 46%, transparent 78%),
+      radial-gradient(45% 45% at 12% 70%, rgba(126, 200, 224, 0.042) 0%, transparent 72%),
+      radial-gradient(45% 42% at 88% 34%, rgba(175, 198, 242, 0.042) 0%, transparent 70%),
+      radial-gradient(rgba(225, 238, 255, 0.032) 1px, transparent 1px);
     background-size: 100% 100%, 100% 100%, 100% 100%, 28px 28px;
   }
 
-  /* Quiet Vision Pro / Linear Frosted Quartz Plate with restrained top specular ice rim */
+  /* Quiet Vision Pro / Linear Frosted Quartz Plate with crisp top specular ice rim */
   .tb-plate {
     background: linear-gradient(
       162deg,
-      rgba(255, 255, 255, 0.055) 0%,
-      rgba(225, 238, 255, 0.022) 60%,
-      rgba(255, 255, 255, 0.028) 100%
+      rgba(255, 255, 255, 0.08) 0%,
+      rgba(225, 238, 255, 0.03) 60%,
+      rgba(255, 255, 255, 0.038) 100%
     );
     backdrop-filter: blur(28px) saturate(180%);
     -webkit-backdrop-filter: blur(28px) saturate(180%);
-    border: 1px solid rgba(235, 245, 255, 0.085);
+    border: 1px solid rgba(235, 245, 255, 0.115);
     border-radius: 16px;
     box-shadow:
-      inset 0 1px 0 0 rgba(255, 255, 255, 0.14),
-      inset 1px 0 0 0 rgba(255, 255, 255, 0.04),
+      inset 0 1px 0 0 rgba(255, 255, 255, 0.20),
+      inset 1px 0 0 0 rgba(255, 255, 255, 0.06),
       0 24px 60px -28px rgba(2, 8, 20, 0.68);
-    transition: border-color 260ms var(--tb-ease-apple);
+    transition: border-color 260ms var(--tb-ease-apple), box-shadow 260ms var(--tb-ease-apple);
   }
 
   .tb-plate:hover {
-    border-color: rgba(235, 245, 255, 0.15);
+    border-color: rgba(235, 245, 255, 0.185);
+    box-shadow:
+      inset 0 1px 0 0 rgba(255, 255, 255, 0.24),
+      inset 1px 0 0 0 rgba(255, 255, 255, 0.08),
+      0 24px 60px -28px rgba(2, 8, 20, 0.72);
+  }
+
+  /* Subtle recessed well for frameless charts (replaces harsh opaque bg-canvas cutouts) */
+  .tb-chart-well {
+    background: rgba(7, 11, 18, 0.5);
+  }
+
+  /* Flat hairline-divided editorial grid utility (use with gap-px instead of nested bordered boxes) */
+  .tb-hairline-grid {
+    gap: 1px;
+    background-color: rgba(228, 240, 255, 0.08);
   }
 
   /* Weightless frosted sub-plate for flat breathing-room layout without box-in-box clutter */
@@ -187,14 +202,14 @@
   .tb-quartz-bar {
     background: linear-gradient(
       162deg,
-      rgba(255, 255, 255, 0.055) 0%,
-      rgba(225, 238, 255, 0.022) 60%,
-      rgba(255, 255, 255, 0.028) 100%
+      rgba(255, 255, 255, 0.075) 0%,
+      rgba(225, 238, 255, 0.028) 60%,
+      rgba(255, 255, 255, 0.034) 100%
     );
     backdrop-filter: blur(28px) saturate(180%);
     -webkit-backdrop-filter: blur(28px) saturate(180%);
-    border-bottom: 1px solid rgba(235, 245, 255, 0.085);
-    box-shadow: inset 0 -1px 0 0 rgba(255, 255, 255, 0.03);
+    border-bottom: 1px solid rgba(235, 245, 255, 0.105);
+    box-shadow: inset 0 -1px 0 0 rgba(255, 255, 255, 0.04);
   }
 
   /* Docked Side-by-Side Frosted Quartz Right Rail (ZERO full-screen scrim over <main>) */
@@ -257,17 +272,6 @@
     filter: blur(42px);
     pointer-events: none;
     z-index: 0;
-  }
-
-  /* 3D Optical Instrument Perspective Stage */
-  .tb-compass-3d-stage {
-    perspective: 1100px;
-  }
-
-  .tb-compass-3d-card {
-    transform-style: preserve-3d;
-    transition: transform 240ms var(--tb-ease-apple);
-    will-change: transform;
   }
 
   .tb-pulse-redline {

@@ -4,14 +4,12 @@ import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { useSearchParams } from 'react-router'
 import {
   type CotRow,
-  type EtfFlowProxyRow,
   marketQuery,
   type Period,
   sectorQuery,
   type SectorRow,
   type SectorsScreen,
   sectorsQuery,
-  volatilityQuery,
 } from '@/api/queries'
 import { useReportAiContext } from '@/components/AiWorkspaceContext'
 import {
@@ -31,7 +29,7 @@ import { formatShortDate } from '@/lib/stale'
 import { useLocalStorageState } from '@/lib/urlState'
 import { useRowCursor } from '@/lib/useRowCursor'
 import { cn } from '@/lib/utils'
-import { fmtPct, isNum } from '@/pages/market/marketFormat'
+import { isNum } from '@/pages/market/marketFormat'
 import { SectorCapitalFlowPanel } from './SectorCapitalFlowPanel'
 import { SectorDrawer } from './SectorDrawer'
 import { SectorMomentumScatter } from './SectorMomentumScatter'
@@ -109,14 +107,6 @@ const COT_COLS: readonly DataTableColumn<CotRow>[] = [
   { id: 'net', header: '非商业净头寸', numeric: true, render: (r) => <span className={changeColor(r.net)}>{r.net == null ? '—' : `${r.net > 0 ? '+' : ''}${Math.round(r.net).toLocaleString('en-US')}`}</span> },
   { id: 'pct', header: '3 年分位', numeric: true, render: (r) => <span className="text-secondary">{r.percentile == null ? '—' : `${r.percentile.toFixed(0)}%`}</span> },
   { id: 'crowd', header: '拥挤度', render: (r) => (r.crowd ? <StatusBadge tone={r.crowd === '空头拥挤' ? 'neg' : 'warn'}>{r.crowd}</StatusBadge> : r.percentile != null ? <span className="text-secondary">中性</span> : <span className="text-muted">—</span>) },
-  { id: 'asof', header: '截至', numeric: true, render: (r) => <span className="text-xs text-muted">{r.as_of ?? '—'}</span> },
-]
-
-const FLOW_COLS: readonly DataTableColumn<EtfFlowProxyRow>[] = [
-  { id: 'sym', header: 'ETF', render: (r) => <><span className="font-mono font-medium text-primary">{r.symbol}</span><span className="ml-2 text-secondary">{r.label}</span></> },
-  { id: 'net', header: '当日大单净额', numeric: true, render: (r) => <span className={cn('font-medium', changeColor(r.large_net))}>{money(r.large_net)}</span> },
-  { id: 'n5', header: '5日累计', numeric: true, render: (r) => <span className={changeColor(r.large_net_5d)}>{money(r.large_net_5d)}</span> },
-  { id: 'share', header: '大单占比', numeric: true, render: (r) => <span className="text-secondary">{fmtPct(r.large_share_pct)}</span> },
   { id: 'asof', header: '截至', numeric: true, render: (r) => <span className="text-xs text-muted">{r.as_of ?? '—'}</span> },
 ]
 
@@ -1092,10 +1082,6 @@ function SmartMoneyDisclosure(p: {
   cotError: boolean
 }) {
   const [open, setOpen] = useState(false)
-  const [sub, setSub] = useState<'cot' | 'flow'>('cot')
-  // Defer volatilityQuery strictly until the user expands SmartMoney AND selects the ETF flow sub-tab!
-  const vol = useQuery({ ...volatilityQuery, enabled: open && sub === 'flow' })
-  const flowPanel = vol.data?.etf_flow_proxy
 
   const latestCot = p.cotRows?.map((r) => r.as_of).find(Boolean)
   const cotPreview = p.cotError
@@ -1109,11 +1095,6 @@ function SmartMoneyDisclosure(p: {
               `${r.symbol} ${r.crowd ?? (r.percentile != null ? '中性' : '—')} ${r.percentile != null ? `${r.percentile.toFixed(0)}%` : '—'}`,
           )
           .join(' · ')
-  const flowPreview = vol.isError
-    ? '大单流向读取失败'
-    : flowPanel?.rows.length
-      ? flowPanel.rows.slice(0, 2).map((r) => `${r.symbol} ${money(r.large_net)}`).join(' · ')
-      : '大单代理·按需展开'
 
   return (
     <section aria-label="聪明钱面板" className="tb-plate overflow-hidden">
@@ -1129,78 +1110,35 @@ function SmartMoneyDisclosure(p: {
           ) : (
             <ChevronRight className="h-4 w-4 shrink-0 text-secondary" aria-hidden="true" />
           )}
-          <span className="shrink-0 font-medium text-primary">聪明钱 · COT 周度 & 大单代理·非申赎</span>
+          <span className="shrink-0 font-medium text-primary">聪明钱 · CFTC COT 周度机构持仓</span>
           <span className="min-w-0 truncate text-xs text-secondary tabular-nums">
-            {cotPreview} ｜ {flowPreview}
+            {cotPreview}
           </span>
         </div>
         <div className="flex shrink-0 items-center gap-2">
           {latestCot && <span className="font-mono text-xs text-muted">COT {formatShortDate(latestCot) ?? latestCot}</span>}
-          {flowPanel && (
-            <StatusBadge tone={flowPanel.connected ? 'pos' : 'neutral'}>
-              {flowPanel.connected ? '长桥已连接' : '未连接'}
-            </StatusBadge>
-          )}
         </div>
       </button>
 
       {open && (
-        <div className="border-t border-border">
-          <div className="flex flex-col gap-3 p-4">
-            <div className="flex flex-wrap items-center justify-between gap-2">
-              <Segmented
-                ariaLabel="聪明钱子视图"
-                value={sub}
-                options={[
-                  { value: 'cot', label: 'CFTC COT 机构持仓' },
-                  { value: 'flow', label: '大单代理·非申赎' },
-                ]}
-                onChange={setSub}
-                size="xs"
-              />
-              {sub === 'cot' && <span className="text-xs text-muted">{p.cotNote ?? 'CFTC 官方周度非商业持仓'}</span>}
-            </div>
-            {sub === 'cot' ? (
-              <section aria-label="CFTC COT 机构持仓">
-                {p.cotError ? (
-                  <p className="text-table text-neg">COT 持仓读取失败</p>
-                ) : p.cotLoading && !p.cotRows ? (
-                  <p className="text-table text-secondary">正在读取 COT 持仓…</p>
-                ) : (
-                  <DataTable
-                    columns={COT_COLS}
-                    rows={p.cotRows ?? []}
-                    getRowKey={(r) => r.symbol}
-                    emptyMessage="暂无 COT 持仓数据"
-                    stickyHeader={false}
-                    className="rounded-md border border-border"
-                  />
-                )}
-              </section>
+        <div className="border-t border-border p-4">
+          <section aria-label="CFTC COT 机构持仓" className="flex flex-col gap-2.5">
+            <span className="text-xs text-muted">{p.cotNote ?? 'CFTC 官方周度非商业持仓'}</span>
+            {p.cotError ? (
+              <p className="text-table text-neg">COT 持仓读取失败</p>
+            ) : p.cotLoading && !p.cotRows ? (
+              <p className="text-table text-secondary">正在读取 COT 持仓…</p>
             ) : (
-              <section aria-label="核心 ETF 大单流向代理" className="flex flex-col gap-2.5">
-                {flowPanel && (
-                  <p aria-label="流向代理免责声明" className="rounded-md border border-amber-500/30 bg-amber-500/12 px-3 py-2 text-xs text-warn">
-                    {flowPanel.disclaimer}
-                  </p>
-                )}
-                {vol.isError ? (
-                  <p className="text-table text-neg">核心 ETF 大单流向读取失败</p>
-                ) : vol.isPending && !flowPanel ? (
-                  <p className="text-table text-secondary">正在读取核心 ETF 资金分布…</p>
-                ) : (
-                  <DataTable
-                    columns={FLOW_COLS}
-                    rows={flowPanel?.rows ?? []}
-                    getRowKey={(r) => r.symbol}
-                    emptyMessage="暂无核心 ETF 盘中大单流向快照"
-                    stickyHeader={false}
-                    className="rounded-md border border-border"
-                  />
-                )}
-              </section>
+              <DataTable
+                columns={COT_COLS}
+                rows={p.cotRows ?? []}
+                getRowKey={(r) => r.symbol}
+                emptyMessage="暂无 COT 持仓数据"
+                stickyHeader={false}
+                className="rounded-md border border-border"
+              />
             )}
-          </div>
+          </section>
         </div>
       )}
     </section>

@@ -365,10 +365,10 @@ test('v7.0 volatility page renders VRP hero chart, Rule-of-16 implied daily move
   expect(within(header).getByLabelText('日均隐含振幅')).toHaveTextContent('日均隐含振幅 ±1.49%')
   expect(header).toHaveTextContent('VRP +4.9pt')
 
-  // Hero single VRP chart renders VIX, RV20, and VRP spread in its external HUD.
+  // Hero single VRP chart renders frameless inside TelemetryPlate with VIX, RV20, and VRP spread in its external HUD.
   const vrpHero = screen.getByRole('region', { name: 'VRP 恐慌溢价主图' })
+  expect(vrpHero).toHaveTextContent('VIX vs RV20 (VRP 恐慌溢价)')
   const hud = within(vrpHero).getByTestId('vrp-hero-chart-hud')
-  expect(hud).toHaveTextContent('VIX vs 20 日已实现波动率 (VRP 恐慌溢价)')
   expect(hud).toHaveTextContent('VIX (30日隐含)')
   expect(hud).toHaveTextContent('RV20 (20日已实现)')
   expect(hud).toHaveTextContent('VRP 溢价 (VIX−RV20)')
@@ -426,7 +426,7 @@ test('v7.0 volatility page renders VRP hero chart, Rule-of-16 implied daily move
   expect(within(credit).getByText(/FRED T\+1 延迟/)).toBeInTheDocument()
 })
 
-test('PlumbingPanel inside /market?tab=macro#plumbing renders 6 KPIs, NFCILEVERAGE sign legend, and only 2 unique charts', async () => {
+test('PlumbingPanel inside /market?tab=macro#plumbing removes 6 duplicated KPI cards and renders NFCILEVERAGE sign legend + 2 frameless charts', async () => {
   window.localStorage.clear()
   vi.stubGlobal(
     'fetch',
@@ -468,11 +468,9 @@ test('PlumbingPanel inside /market?tab=macro#plumbing renders 6 KPIs, NFCILEVERA
   expect(plumbing).not.toHaveTextContent(/Funding, Credit & Leverage Context|（ample）/)
   await userEvent.click(within(plumbing).getByRole('button', { name: '流动性管道分档与因果滞后口径' }))
   expect(await screen.findByText(/NO-GO/)).toBeInTheDocument()
-  expect(within(plumbing).getByRole('article', { name: 'SOFR − IORB 利差' })).toHaveTextContent('-1.5 bp')
-  expect(within(plumbing).getByRole('article', { name: 'SRF 动用' })).toHaveTextContent('$0.000B')
-  expect(within(plumbing).getByRole('article', { name: 'ON RRP 缓冲' })).toHaveTextContent('$85.50B')
-  expect(within(plumbing).getByRole('article', { name: '银行准备金' })).toHaveTextContent('$3.250T')
-  expect(within(plumbing).getByRole('article', { name: 'BAA10Y 投资级利差' })).toHaveTextContent('1.62%')
+  expect(within(plumbing).queryByRole('article', { name: 'SOFR − IORB 利差' })).toBeNull()
+  expect(within(plumbing).queryByRole('article', { name: 'SRF 动用' })).toBeNull()
+  expect(within(plumbing).queryByRole('article', { name: 'BAA10Y 投资级利差' })).toBeNull()
   const signLegend = within(plumbing).getByRole('region', { name: 'NFCILEVERAGE 符号图例' })
   expect(signLegend).toHaveTextContent('正值（> 0）：杠杆紧绷 / 去杠杆压力态')
   expect(signLegend).toHaveTextContent('负值（< 0）：杠杆宽松 / 债务扩张态')

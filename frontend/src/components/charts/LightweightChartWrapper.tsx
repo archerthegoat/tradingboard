@@ -140,6 +140,7 @@ export function LightweightChartWrapper({
   paneTitle,
   headerRight,
   showHudLegend = true,
+  frameless = false,
   externalCrosshairTime,
   onCrosshairTimeChange,
   onChartReady,
@@ -172,6 +173,7 @@ export function LightweightChartWrapper({
   paneTitle?: string
   headerRight?: ReactNode
   showHudLegend?: boolean
+  frameless?: boolean
   externalCrosshairTime?: string | null
   onCrosshairTimeChange?: (time: string | null) => void
   onChartReady?: (handle: ChartReadyHandle | null) => void
@@ -651,8 +653,13 @@ export function LightweightChartWrapper({
   const activeTime = externalCrosshairTime !== undefined ? externalCrosshairTime : localHoverTime
   const visibleLegendSeries = useMemo(() => series.filter((s) => !s.hideInLegend), [series])
   const displayDate = activeTime ?? allDates[allDates.length - 1] ?? null
+  const showZoomReset = interactive && isZoomed
+  const showPaneTitle = Boolean(!frameless && paneTitle)
   const showHeader = Boolean(
-    (showHudLegend && (paneTitle || visibleLegendSeries.length > 0)) || headerRight || showScaleToggle || interactive,
+    (showHudLegend && (showPaneTitle || visibleLegendSeries.length > 0)) ||
+      headerRight ||
+      showScaleToggle ||
+      showZoomReset,
   )
 
   if (!hasData) {
@@ -660,7 +667,8 @@ export function LightweightChartWrapper({
       <div
         style={{ height }}
         className={cn(
-          'flex w-full items-center justify-center rounded-md border border-dashed border-border bg-canvas text-xs text-muted',
+          'flex w-full items-center justify-center rounded-md text-xs text-muted',
+          frameless ? 'bg-[#070B12]/50' : 'border border-dashed border-border bg-canvas',
           className,
         )}
       >
@@ -671,16 +679,23 @@ export function LightweightChartWrapper({
 
   return (
     <div
-      className={cn('w-full overflow-hidden rounded-md border border-border bg-surface', className)}
+      className={cn(
+        'w-full overflow-hidden',
+        !frameless && 'rounded-md border border-border bg-surface',
+        className,
+      )}
       onDoubleClick={interactive ? handleResetZoom : undefined}
     >
       {showHeader && (
         <div
           data-testid={`${testId}-hud`}
-          className="flex flex-wrap items-center justify-between gap-x-3 gap-y-1 border-b border-border px-3 py-1.5 text-xs tabular-nums"
+          className={cn(
+            'flex flex-wrap items-center justify-between gap-x-3 gap-y-1 border-b text-xs tabular-nums',
+            frameless ? 'border-white/[0.06] px-1 pb-1.5 pt-0' : 'border-border px-3 py-1.5',
+          )}
         >
           <div className="flex min-w-0 flex-wrap items-center gap-x-3 gap-y-1">
-            {paneTitle && <span className="font-medium text-primary">{paneTitle}</span>}
+            {showPaneTitle && <span className="font-medium text-primary">{paneTitle}</span>}
             {displayDate && <span className="font-mono text-xs text-muted">{displayDate}</span>}
             {showHudLegend &&
               visibleLegendSeries.map((s, idx) => {
@@ -714,13 +729,16 @@ export function LightweightChartWrapper({
                 )
               })}
           </div>
-          {(headerRight || showScaleToggle || interactive) && (
+          {(headerRight || showScaleToggle || showZoomReset) && (
             <div className="flex shrink-0 items-center gap-2">
               {showScaleToggle && (
                 <div
                   role="group"
                   aria-label="价格坐标尺度"
-                  className="inline-flex items-center gap-0.5 rounded-md border border-border bg-canvas p-0.5"
+                  className={cn(
+                    'inline-flex items-center gap-0.5 rounded-md border p-0.5',
+                    frameless ? 'border-white/[0.08] bg-white/[0.02]' : 'border-border bg-canvas',
+                  )}
                 >
                   {(
                     [
@@ -749,20 +767,15 @@ export function LightweightChartWrapper({
                 </div>
               )}
               {headerRight}
-              {interactive && (
+              {showZoomReset && (
                 <button
                   type="button"
                   aria-label="重置此图缩放"
                   data-testid={`${testId}-reset-zoom`}
-                  data-zoomed={isZoomed ? 'true' : 'false'}
+                  data-zoomed="true"
                   onClick={handleResetZoom}
                   title="重置此图缩放至全区间（或双击画布）"
-                  className={cn(
-                    'inline-flex h-6 items-center gap-1 rounded border px-2 text-xs transition-colors',
-                    isZoomed
-                      ? 'border-info/35 bg-info/10 font-medium text-info hover:bg-info/15'
-                      : 'border-border bg-canvas/70 text-muted hover:border-border-strong hover:text-primary',
-                  )}
+                  className="inline-flex h-6 items-center gap-1 rounded border border-info/35 bg-info/10 px-2 text-xs font-medium text-info transition-colors hover:bg-info/15"
                 >
                   <RotateCcw className="h-3 w-3 shrink-0" aria-hidden="true" />
                   <span>重置</span>
@@ -772,7 +785,12 @@ export function LightweightChartWrapper({
           )}
         </div>
       )}
-      <div ref={containerRef} data-testid={testId} style={{ height }} className="w-full bg-canvas" />
+      <div
+        ref={containerRef}
+        data-testid={testId}
+        style={{ height }}
+        className={cn('w-full', frameless ? 'rounded-md bg-[#070B12]/50' : 'bg-canvas')}
+      />
     </div>
   )
 }

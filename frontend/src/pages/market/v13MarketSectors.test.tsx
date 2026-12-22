@@ -17,7 +17,6 @@ import { QuickFactProvider } from '@/components/QuickFactContext'
 import { SectorDrawer } from '@/pages/sectors/SectorDrawer'
 import { MacroChartsTab } from './MacroChartsTab'
 import { MacroOctantCompass } from './MacroOctantCompass'
-import { MacroPlumbingFlow } from './MacroPlumbingFlow'
 import { MarketPage } from './MarketPage'
 
 type TimeRange = { from: string; to: string }
@@ -318,11 +317,11 @@ describe('v13 PR3 Track B: Market Compass, FX/Gold Anchor Bar, Plumbing Pipeline
     )
 
     const compass = screen.getByTestId('macro-octant-compass')
-    // Zero per-axis colored wedges, zero 3D tilt stage/transform, zero ambient blur orb
+    // Zero per-axis colored wedges, zero 3D tilt stage/transform; subtle ambient refraction glow present
     expect(compass.querySelectorAll('[data-axis-wedge]')).toHaveLength(0)
     expect(compass.querySelector('.tb-compass-3d-stage')).toBeNull()
     expect(compass.querySelector('.tb-compass-3d-card')).toBeNull()
-    expect(compass.querySelector('.tb-hero-refraction')).toBeNull()
+    expect(compass.querySelector('.tb-hero-refraction')).not.toBeNull()
     expect(compass.innerHTML).not.toContain('rotateY(')
 
     // Exactly 8 axes rendered
@@ -343,7 +342,7 @@ describe('v13 PR3 Track B: Market Compass, FX/Gold Anchor Bar, Plumbing Pipeline
     expect(within(compass).getByTestId('octant-axis-readout')).toHaveTextContent('29.50')
   })
 
-  test('2. 5-chip macro-fx-gold-anchor-strip renders DXY, USD/JPY, 黄金, 金银解耦, 抵押品三态 + 63D股金相关 and honest — on null', async () => {
+  test('2. sticky editorial ribbon elevates DXY / GOLD anchors and removes duplicated MacroFxGoldAnchorStrip', async () => {
     const populated = makeBaseMarket()
     vi.stubGlobal(
       'fetch',
@@ -368,17 +367,14 @@ describe('v13 PR3 Track B: Market Compass, FX/Gold Anchor Bar, Plumbing Pipeline
       </QueryClientProvider>,
     )
 
-    const strip = await screen.findByTestId('macro-fx-gold-anchor-strip')
-    expect(strip.querySelectorAll('[data-anchor-chip]')).toHaveLength(5)
-    expect(strip.querySelector('[data-anchor-chip="dxy"]')).toHaveTextContent('106.42')
-    expect(strip.querySelector('[data-anchor-chip="dxy"]')).toHaveTextContent('+1.85%')
-    expect(strip.querySelector('[data-anchor-chip="usdjpy"]')).toHaveTextContent('158.75')
-    expect(strip.querySelector('[data-anchor-chip="usdjpy"]')).toHaveTextContent('-2.35%')
-    expect(strip.querySelector('[data-anchor-chip="gold"]')).toHaveTextContent('2,685.4')
-    expect(strip.querySelector('[data-anchor-chip="gold"]')).toHaveTextContent('+1.64%')
-    expect(strip.querySelector('[data-anchor-chip="gold_silver_decoupling"]')).toHaveTextContent('+2.6pp')
-    expect(strip.querySelector('[data-anchor-chip="collateral_corr"]')).toHaveTextContent('常规避险有效')
-    expect(strip.querySelector('[data-anchor-chip="collateral_corr"]')).toHaveTextContent('-0.18')
+    const anchors = await screen.findByTestId('ribbon-fx-gold-anchors')
+    expect(anchors).toHaveTextContent('106.42')
+    expect(anchors).toHaveTextContent('2,685.4')
+    expect(screen.queryByTestId('macro-fx-gold-anchor-strip')).toBeNull()
+    expect(screen.getByTestId('market-expected-ranges-link')).toHaveAttribute(
+      'href',
+      '/market?tab=volatility#expected-ranges',
+    )
     unmount()
 
     // Null / missing readings MUST show honest — without fabricated zeros
@@ -417,86 +413,41 @@ describe('v13 PR3 Track B: Market Compass, FX/Gold Anchor Bar, Plumbing Pipeline
       </QueryClientProvider>,
     )
 
-    const emptyStrip = await screen.findByTestId('macro-fx-gold-anchor-strip')
-    for (const chipKey of ['dxy', 'usdjpy', 'gold', 'gold_silver_decoupling', 'collateral_corr']) {
-      expect(emptyStrip.querySelector(`[data-anchor-chip="${chipKey}"]`)).toHaveTextContent('—')
-    }
+    const emptyAnchors = await screen.findByTestId('ribbon-fx-gold-anchors')
+    expect(emptyAnchors).toHaveTextContent('DXY —')
+    expect(emptyAnchors).toHaveTextContent('GOLD —')
   })
 
-  test('3. 4-stage MacroPlumbingFlow CSS causal pipeline renders all 4 stages, explicit causal tags, and idle RRP < $50B does NOT flood downstream calm stages', () => {
-    const calmWithLowRrp = makeBaseMarket({
-      plumbing: {
-        ...makeBaseMarket().plumbing,
-        funding_state: 'ample',
-        sofr_iorb_5d_median_bp: -2.0,
-        srf_takeup_bn: 0,
-        rrp_buffer_bn: 28.5,
-        reserves_tn: 3.35,
-        baa10y_pct: 1.55,
-        anfci: -0.4,
-      },
-      groups: [
-        { key: 'equity', title: '股市', cards: [makeCard({ key: 'SPX', value: 6050 })] },
-        { key: 'volatility', title: '波动', cards: [makeCard({ key: 'VIX', value: 14.5 })] },
-        { key: 'liquidity', title: '流动性', cards: [makeCard({ key: 'DXY', value: 103.2 }), makeCard({ key: 'NFCI', value: -0.45 })] },
-      ],
-    })
-
-    const calmMacro: MacroChartsResponse = {
+  test('3. deleted MacroPlumbingFlow is absent from MacroChartsTab DOM', async () => {
+    const macroPayload: MacroChartsResponse = {
       range: 'MAX',
       as_of: '2026-12-20',
       spx_regime: { dates: ['2026-12-20'], spx_close: [6050], sma200: [5500], regime_zones: [] },
-      yield_curve: {
-        tenors: ['3M', '2Y', '10Y'],
-        today: [4.3, 4.1, 4.4],
-        ago_1m: [4.4, 4.2, 4.3],
-        ago_1y: [5.2, 4.8, 4.5],
-        spread_dates: ['2026-12-20'],
-        spread_2s10s: [0.3],
-        spread_3m10s: [0.1],
-      },
-      credit_spreads: {
-        dates: ['2026-12-20'],
-        hy_oas: [2.95],
-        baa10y: [1.55],
-        hy_oas_p20: [3.0],
-        hy_oas_p50: [4.0],
-        hy_oas_p80: [5.5],
-      },
-      fed_balance_sheet: {
-        dates: ['2026-12-20'],
-        walcl_t: [6.85],
-        wresbal_t: [3.35],
-        wdtgal_t: [0.68],
-        rrpontsyd_t: [0.0285],
-        spx_close: [6050],
-      },
+      yield_curve: { tenors: ['3M', '2Y', '10Y'], today: [4.3, 4.1, 4.4], ago_1m: [4.4, 4.2, 4.3], ago_1y: [5.2, 4.8, 4.5], spread_dates: ['2026-12-20'], spread_2s10s: [0.3], spread_3m10s: [0.1] },
+      credit_spreads: { dates: ['2026-12-20'], hy_oas: [2.95], baa10y: [1.55], hy_oas_p20: [3.0], hy_oas_p50: [4.0], hy_oas_p80: [5.5] },
+      fed_balance_sheet: { dates: ['2026-12-20'], walcl_t: [6.85], wresbal_t: [3.35], wdtgal_t: [0.68], rrpontsyd_t: [0.0285], spx_close: [6050] },
       cross_asset_36: [],
     }
-
-    render(
-      <AiWorkspaceProvider>
-        <MacroPlumbingFlow macroData={calmMacro} marketData={calmWithLowRrp} />
-      </AiWorkspaceProvider>,
+    vi.stubGlobal(
+      'fetch',
+      vi.fn(async (request: Request) => {
+        const url = new URL(request.url)
+        if (url.pathname === '/api/screens/macro-charts') return json(macroPayload)
+        if (url.pathname === '/api/screens/volatility') return new Response('{}', { status: 404 })
+        return new Response('{}', { status: 404 })
+      }),
     )
-
-    const flow = screen.getByTestId('macro-plumbing-flow')
-    expect(flow).toHaveTextContent('① 联储 4 蓄水池')
-    expect(flow).toHaveTextContent('② 隔夜融资阀门')
-    expect(flow).toHaveTextContent('③ 曲线与信用放大器')
-    expect(flow).toHaveTextContent('④ 风险资产承载')
-    expect(flow).toHaveTextContent('TGA ↑ = 抽水')
-    expect(flow).toHaveTextContent('RRP < $50B = 缓冲见底')
-    expect(flow.querySelector('[data-edge]')).toBeNull()
-
-    // ONLY ON RRP is warn/highlighted; downstream calm nodes MUST NOT be flooded!
-    expect(flow.querySelector('[data-node-id="rrp"]')).toHaveAttribute('data-stress', 'warn')
-    expect(flow.querySelector('[data-node-id="rrp"]')).toHaveAttribute('data-highlighted', 'true')
-    for (const calmId of ['sofr_iorb', 'srf', 'curve_2s10s', 'hy_oas', 'baa10y', 'nfci', 'spx', 'vix', 'dxy', 'collateral']) {
-      const node = flow.querySelector(`[data-node-id="${calmId}"]`)
-      expect(node).toHaveAttribute('data-stress', 'calm')
-      expect(node).toHaveAttribute('data-highlighted', 'false')
-    }
+    render(
+      <QueryClientProvider client={new QueryClient({ defaultOptions: { queries: { retry: false } } })}>
+        <AiWorkspaceProvider>
+          <MemoryRouter initialEntries={['/market?tab=macro']}>
+            <MacroChartsTab marketDataOverride={makeBaseMarket()} />
+          </MemoryRouter>
+        </AiWorkspaceProvider>
+      </QueryClientProvider>,
+    )
+    await screen.findByTestId('macro-yield-spread-chart')
+    expect(screen.queryByTestId('macro-plumbing-flow')).toBeNull()
   })
 
   test('4. LightweightChartWrapper disables mouseWheel scroll/scale hijack and exposes visible per-chart reset-zoom calling fitContent on that chart alone', () => {
@@ -538,28 +489,29 @@ describe('v13 PR3 Track B: Market Compass, FX/Gold Anchor Bar, Plumbing Pipeline
       axisDoubleClickReset: true,
     })
 
-    const alphaResetBtn = screen.getByTestId('chart-alpha-reset-zoom')
-    const betaResetBtn = screen.getByTestId('chart-beta-reset-zoom')
-    expect(alphaResetBtn).toHaveAttribute('aria-label', '重置此图缩放')
-    expect(alphaResetBtn).toHaveAttribute('data-zoomed', 'false')
+    // Reset button is hidden while unzoomed (isZoomed === false)
+    expect(screen.queryByTestId('chart-alpha-reset-zoom')).toBeNull()
+    expect(screen.queryByTestId('chart-beta-reset-zoom')).toBeNull()
 
-    // Simulate zooming into bars [1, 3] on chart-alpha -> flips isZoomed=true & highlights button
+    // Simulate zooming into bars [1, 3] on chart-alpha -> mounts reset button with data-zoomed=true
     act(() => {
       alphaChart!.logicalRangeCallbacks[0]?.({ from: 1.5, to: 3.0 })
     })
+    const alphaResetBtn = screen.getByTestId('chart-alpha-reset-zoom')
+    expect(alphaResetBtn).toHaveAttribute('aria-label', '重置此图缩放')
     expect(alphaResetBtn).toHaveAttribute('data-zoomed', 'true')
     expect(alphaResetBtn.className).toContain('text-info')
     expect(alphaResetBtn.className).toContain('border-info/35')
-    expect(betaResetBtn).toHaveAttribute('data-zoomed', 'false')
+    expect(screen.queryByTestId('chart-beta-reset-zoom')).toBeNull()
 
     alphaChart!.fitContent.mockClear()
     betaChart!.fitContent.mockClear()
 
-    // Clicking reset on chart-alpha calls fitContent ONLY on chart-alpha
+    // Clicking reset on chart-alpha calls fitContent ONLY on chart-alpha and hides reset button again
     fireEvent.click(alphaResetBtn)
     expect(alphaChart!.fitContent).toHaveBeenCalledTimes(1)
     expect(betaChart!.fitContent).not.toHaveBeenCalled()
-    expect(alphaResetBtn).toHaveAttribute('data-zoomed', 'false')
+    expect(screen.queryByTestId('chart-alpha-reset-zoom')).toBeNull()
   })
 
   test('5. MacroChartsTab keeps Yield Curve, Credit Spreads, and Fed Liquidity zoom 100% independent while preserving crosshair sync', async () => {
@@ -622,7 +574,9 @@ describe('v13 PR3 Track B: Market Compass, FX/Gold Anchor Bar, Plumbing Pipeline
 
     expect(await screen.findByTestId('macro-yield-spread-chart')).toBeInTheDocument()
     expect(screen.getByTestId('macro-credit-spreads-chart')).toBeInTheDocument()
-    expect(screen.getByTestId('macro-fed-bs-chart')).toBeInTheDocument()
+    expect(screen.queryByTestId('macro-fed-bs-chart')).toBeNull()
+    await userEvent.click(screen.getByRole('button', { name: /联储 H\.4\.1 资产负债表独立分项/ }))
+    expect(await screen.findByTestId('macro-fed-bs-chart')).toBeInTheDocument()
 
     const yieldChart = mockCharts.find((c) => c.el.getAttribute('data-testid') === 'macro-yield-spread-chart')!
     const creditChart = mockCharts.find((c) => c.el.getAttribute('data-testid') === 'macro-credit-spreads-chart')!

@@ -1,5 +1,5 @@
 import { Popover } from '@base-ui/react/popover'
-import { GripVertical, X } from 'lucide-react'
+import { HelpCircle, GripVertical, X } from 'lucide-react'
 import { type ReactNode, useState } from 'react'
 import {
   type AiChartFocus,
@@ -45,8 +45,7 @@ const STRESS_GLOW_TONE: Partial<Record<ObsidianBadgeTone, 'warn' | 'info' | 'vio
  * Universal v9.0 Charcoal Institutional Telemetry Plate:
  * - Razor-thin hairline outer plate with breathing room (no box-in-box nesting)
  * - Optional 1-line dynamic Chinese verdict ribbon directly under header
- * - Built-in `? 怎么看` Base UI Popover reading guide
- * - Built-in draggable `AI` grip-chip wired into `AiWorkspaceContext` (never makes `<section>` draggable)
+ * - Built-in understated hairline `?` guide popover and draggable `AI` grip button wired into `AiWorkspaceContext`
  */
 export function TelemetryPlate({
   title,
@@ -81,12 +80,12 @@ export function TelemetryPlate({
       data-tone={glowTone}
       className={cn('tb-plate overflow-hidden', stressed && 'tb-glow-stress', className)}
     >
-      <header className="flex flex-wrap items-center justify-between gap-3 border-b border-white/[0.07] px-6 py-4">
+      <header className="flex flex-wrap items-center justify-between gap-3 border-b border-white/[0.06] px-5 py-3">
         <div className="flex min-w-0 flex-wrap items-baseline gap-2.5">
           <h2 className="text-heading font-medium tracking-tight text-primary">{title}</h2>
           {subtitle && <span className="text-xs text-muted">{subtitle}</span>}
         </div>
-        <div className="flex shrink-0 flex-wrap items-center gap-2">
+        <div className="flex shrink-0 flex-wrap items-center gap-1.5">
           {actions}
           {hasExplainer && (
             <Popover.Root
@@ -99,12 +98,10 @@ export function TelemetryPlate({
               <Popover.Trigger
                 type="button"
                 aria-label={`${resolvedExplainerTitle}（怎么看）`}
-                className="inline-flex h-7 items-center gap-1.5 rounded-full border border-white/[0.08] bg-white/[0.025] px-2.5 text-xs font-medium text-secondary transition-colors hover:border-white/[0.16] hover:bg-white/[0.06] hover:text-primary"
+                title="怎么看"
+                className="inline-flex h-7 w-7 items-center justify-center rounded-md border border-transparent text-muted transition-colors hover:border-white/[0.11] hover:bg-white/[0.05] hover:text-primary"
               >
-                <span aria-hidden="true" className="font-mono font-semibold text-info">
-                  ?
-                </span>
-                <span>怎么看</span>
+                <HelpCircle className="h-3.5 w-3.5" aria-hidden="true" />
               </Popover.Trigger>
               <Popover.Portal>
                 <Popover.Positioner side="bottom" align="end" sideOffset={8} className="z-40">
@@ -155,10 +152,10 @@ export function TelemetryPlate({
               onDragEnd={() => setDraggingChart(null)}
               aria-label={`拖拽或点击挂载至 Copilot：${chartFocus.title}`}
               title={`拖拽或点击挂载至 Copilot：${chartFocus.title}`}
-              className="inline-flex h-7 cursor-grab items-center gap-1 rounded-full border border-white/[0.08] bg-white/[0.025] px-2.5 text-xs font-medium text-secondary transition-colors hover:border-info/35 hover:bg-info/[0.08] hover:text-primary active:cursor-grabbing"
+              className="inline-flex h-7 cursor-grab items-center gap-0.5 rounded-md border border-transparent px-1.5 text-xs font-medium text-muted transition-colors hover:border-white/[0.11] hover:bg-info/[0.08] hover:text-info active:cursor-grabbing"
             >
-              <GripVertical className="h-3.5 w-3.5 text-muted" aria-hidden="true" />
-              <span>AI</span>
+              <GripVertical className="h-3.5 w-3.5" aria-hidden="true" />
+              <span className="sr-only">AI</span>
             </button>
           )}
         </div>
@@ -168,14 +165,14 @@ export function TelemetryPlate({
         <div
           data-role="verdict-ribbon"
           data-tone={verdictTone}
-          className={cn('flex items-center gap-2.5 border-b border-white/[0.07] px-6 py-2.5', ribbonStyle.bar)}
+          className={cn('flex items-center gap-2.5 border-b border-white/[0.05] px-5 py-2', ribbonStyle.bar)}
         >
           <span aria-hidden="true" className={cn('h-1.5 w-1.5 shrink-0 rounded-full', ribbonStyle.dot)} />
           <p className="min-w-0 flex-1 text-table font-medium leading-snug text-primary">{verdictHeadline}</p>
         </div>
       )}
 
-      <div className="p-6">{children}</div>
+      <div className="p-5">{children}</div>
     </section>
   )
 }

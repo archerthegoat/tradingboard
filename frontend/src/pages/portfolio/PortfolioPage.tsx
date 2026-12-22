@@ -15,7 +15,7 @@ import {
   watchlistTriggersQuery,
 } from '@/api/queries'
 import { useAiWorkspace, useReportAiContext } from '@/components/AiWorkspaceContext'
-import { Segmented, type SegmentedOption, StatusBadge } from '@/components/Primitives'
+import { Segmented, type SegmentedOption } from '@/components/Primitives'
 import { useUrlState } from '@/lib/urlState'
 import { cn } from '@/lib/utils'
 import { PendingDossierReviewStrip } from '@/pages/radar/PendingDossierReviewStrip'
@@ -217,7 +217,6 @@ export function PortfolioPage() {
                 <ClipboardPaste className="h-3.5 w-3.5" aria-hidden="true" />
                 <span>粘贴 TradingView 同步</span>
               </button>
-              <StatusBadge tone="neutral">纯确定性 · 零 Sidecar 依赖</StatusBadge>
               {radar?.feed_freshness?.watchlist_updated_at && (
                 <span className="font-mono text-muted">
                   自选同步 {formatPublishedTimeShort(radar.feed_freshness.watchlist_updated_at)}
@@ -251,7 +250,10 @@ export function PortfolioPage() {
                   <ClipboardPaste className="h-4 w-4 text-info" aria-hidden="true" />
                   <span>粘贴 TradingView 同步</span>
                 </h2>
-                <StatusBadge tone="info">Ring-1 人工确认卡</StatusBadge>
+                <span className="inline-flex items-center gap-1.5 text-xs text-info">
+                  <span aria-hidden="true" className="h-1.5 w-1.5 rounded-full bg-info" />
+                  <span>需人工确认</span>
+                </span>
                 <span className="text-xs text-muted">
                   自动去除交易所前缀、分组标题与非美股标的，不直接写库
                 </span>
@@ -333,7 +335,7 @@ export function PortfolioPage() {
                   onChange={(e) => setPruneWatch(e.target.checked)}
                   className="h-3.5 w-3.5 rounded border-white/20 bg-canvas accent-info"
                 />
-                <span>清理旧 watch 残留 (prune_watch=true)</span>
+                <span>清理旧观察池残留</span>
               </label>
 
               <div className="flex flex-wrap items-center gap-3">
@@ -355,7 +357,7 @@ export function PortfolioPage() {
                   )}
                 >
                   <SlidersHorizontal className="h-3.5 w-3.5 text-info" aria-hidden="true" />
-                  <span>交给 Copilot 生成 1-Click 同步卡</span>
+                  <span>生成同步确认卡</span>
                 </button>
               </div>
             </div>
@@ -489,10 +491,10 @@ export function PortfolioPage() {
                     </p>
                   </div>
                 </div>
-                <StatusBadge tone="neutral">
-                  <FileCheck2 className="h-3 w-3" aria-hidden="true" />
+                <span className="inline-flex items-center gap-1.5 font-mono text-xs text-muted">
+                  <FileCheck2 className="h-3.5 w-3.5" aria-hidden="true" />
                   <span>0 待审</span>
-                </StatusBadge>
+                </span>
               </div>
             )}
           </section>

@@ -159,6 +159,12 @@ export type Trail = S<'Trail'>
 export type Period = SectorDetail['period']
 export type MomentumScreen = S<'MomentumScreen'>
 
+export type RotationPullbacksScreen = S<'RotationPullbacksScreen'>
+export type RotationTargetSectorModel = S<'TargetSectorModel'>
+export type RotationExcludedSectorModel = S<'ExcludedSectorModel'>
+export type RotationPullbackCandidateModel = S<'PullbackCandidateModel'>
+export type RotationExcludedCandidateModel = S<'ExcludedCandidateModel'>
+
 export type ValuationScreen = S<'ValuationScreen'>
 export type ValuationFactsRow = S<'ValuationFactsRow'>
 export type ValuationMacroContextModel = S<'ValuationMacroContextModel'>
@@ -462,6 +468,21 @@ export const momentumQuery = queryOptions({
     unwrap(
       await api.GET('/api/screens/momentum', { params: { query: { sector_scope: 'all', only_pullback: false, top_n: 0 } }, signal }),
       '动量索引读取失败',
+    ),
+})
+
+export const rotationPullbacksQuery = queryOptions({
+  queryKey: ['rotation-pullbacks', 'themes,xl', true, 25],
+  staleTime: Infinity,
+  gcTime: Infinity,
+  retry: false,
+  queryFn: async ({ signal }): Promise<RotationPullbacksScreen | null> =>
+    unwrapOptional(
+      await api.GET('/api/screens/rotation-pullbacks', {
+        params: { query: { groups: 'themes,xl', include_overextended: true, limit: 25 } },
+        signal,
+      }),
+      '轮动回调扫描读取失败',
     ),
 })
 

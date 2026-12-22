@@ -1267,38 +1267,31 @@ test('v4 unified /radar displays Promoted Active Strategies live target_exposure
   await waitFor(() => expect(rail).toHaveTextContent('已上线策略 (2)'))
 
   const monitor = await screen.findByRole('region', { name: '已晋升策略实时暴露监控' })
-  expect(monitor).toHaveTextContent('已上线生效 2 项')
+  await waitFor(() => expect(monitor).toHaveTextContent('已上线生效 2 项'))
+  expect(monitor).toHaveTextContent('1 项数据未齐暂停')
   expect(monitor).not.toHaveTextContent('index_drawdown_guard')
 
-  // Healthy promoted strategy card shows clean Chinese status badge (zero raw debug/command strings), normalized exposure, per-leg weight & raw-price ATR reference stop
-  const healthyCard = await within(monitor).findByRole('article', { name: '策略暴露 spx_trend_vol_guard' })
-  await waitFor(() => expect(healthyCard).toHaveTextContent('数据完整'))
-  expect(healthyCard).toHaveTextContent('100.0%')
-  expect(healthyCard).toHaveTextContent('前日 50.0%')
-  expect(healthyCard).toHaveTextContent('548.25')
-  expect(healthyCard.textContent ?? '').not.toMatch(/complete=true|actionable=true|target_exposure\/1|PRAGMA/)
+  // L0 combined exposure bar surfaces merged weight without per-strategy SignalPulseChart cards (which live on /quant?tab=strategies)
+  expect(monitor).toHaveTextContent('100.0%')
+  expect(monitor).toHaveTextContent('SPY')
+  expect(monitor.textContent ?? '').not.toMatch(/complete=true|actionable=true|target_exposure\/1|PRAGMA/)
 
-  // Incomplete-data promoted strategy card shows crisp Chinese pause alert & localized reason badge (zero raw Fail-Closed / code jargon; never carries forward prior exposure)
-  const failCard = await within(monitor).findByRole('article', { name: '策略暴露 qqq_dip_sleeve' })
-  await waitFor(() => expect(failCard).toHaveTextContent('数据缺失·暂停'))
-  const pauseAlert = within(failCard).getByRole('alert')
+  // Fail-closed incomplete-data promoted strategy MUST still surface a crisp 1-line alert (never silently dropped!)
+  const pauseAlert = await within(monitor).findByTestId('promoted-strategy-paused-qqq_dip_sleeve')
+  expect(pauseAlert).toHaveAttribute('role', 'alert')
   expect(pauseAlert).toHaveTextContent('数据未齐 · 暂停输出目标仓位（严禁沿用前值）')
   expect(pauseAlert).toHaveTextContent('缺少覆盖全区间的分红核验')
-  expect(failCard).toHaveTextContent('严禁沿用前值')
-  expect(failCard).toHaveTextContent('数据未齐 · 暂停')
-  expect(failCard.textContent ?? '').not.toMatch(
+  expect(pauseAlert.textContent ?? '').not.toMatch(
     /Fail-Closed|missing_dividend_coverage|complete=false|sleeve_exposure=null|PRAGMA/,
   )
 
-  // Clicking "详情与历史回放" deep-links straight to /quant?tab=strategies&skey=...&sv=1&stab=signal
-  await user.click(within(healthyCard).getByRole('button', { name: /详情与历史回放/ }))
-  await waitFor(() =>
-    expect(screen.getByTestId('location')).toHaveTextContent(
-      '/quant?tab=strategies&skey=spx_trend_vol_guard&sv=1&stab=signal',
-    ),
-  )
-  const signalCard = await screen.findByRole('region', { name: '实时只读信号契约预览' }, { timeout: 5000 })
-  expect(signalCard).toHaveTextContent('548.25')
+  // Clicking "查看策略信号轨迹" deep-links straight to /quant?tab=strategies
+  const traceLink = within(monitor).getByTestId('view-strategy-traces-link')
+  expect(traceLink).toHaveAttribute('href', '/quant?tab=strategies')
+  await user.click(traceLink)
+  await waitFor(() => expect(screen.getByTestId('location')).toHaveTextContent('/quant?tab=strategies'))
+  const stratCard = await screen.findByRole('region', { name: '策略规格定义卡' }, { timeout: 5000 })
+  expect(stratCard).toBeInTheDocument()
 })
 
 test('v4 unified /quant?tab=ledger combines event_trials and strategy_trials with dual hash-chain status, tampered alert, and strategy jump', async () => {
@@ -1499,7 +1492,7 @@ test('UI polish: sorts tested/promoted strategies ahead of untested draft, rende
   await user.click(within(screen.getByRole('navigation', { name: '主导航' })).getByRole('link', { name: '今日决策' }))
   const rail = await screen.findByRole('region', { name: '量化策略与历史特征简报条' }, { timeout: 5000 })
   expect(rail).toHaveTextContent('已上线策略 (0)')
-  expect(rail).toHaveTextContent('候选研究池 2')
+  expect(rail).toHaveTextContent('待解封 OOS (1)')
   expect(screen.queryByRole('region', { name: '已晋升策略实时暴露监控' })).not.toBeInTheDocument()
   expect(rail.textContent ?? '').not.toMatch(/PRAGMA query_only = ON|Fail-Closed/)
   const link = within(rail).getByRole('link', { name: /量化验证/ })

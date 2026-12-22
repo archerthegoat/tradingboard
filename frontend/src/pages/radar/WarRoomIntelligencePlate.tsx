@@ -1,21 +1,30 @@
 import {
-  Activity,
   ArrowRight,
-  Cpu,
+  Check,
   ExternalLink,
+  MessageSquare,
   Newspaper,
   TrendingDown,
   TrendingUp,
+  X,
 } from 'lucide-react'
-import { useMemo, useState } from 'react'
+import { type ReactNode, useMemo, useState } from 'react'
 import { Link } from 'react-router'
-import { PILLAR_STATE_STYLE } from '@/api/queries'
+import {
+  type BreadthScreen,
+  type ExpectedRangeHorizonModel,
+  type MarketCard,
+  type MarketScreen,
+  PILLAR_STATE_STYLE,
+  type RotationPullbacksScreen,
+  type SymbolExpectedRangeModel,
+} from '@/api/queries'
 import type { components } from '@/api/schema'
 import { useAiWorkspace } from '@/components/AiWorkspaceContext'
 import { StatusBadge, type StatusBadgeTone } from '@/components/Primitives'
 import { useQuickFact } from '@/components/QuickFactContext'
 import { cn } from '@/lib/utils'
-import { fmtSignedPp, isNum } from '@/pages/market/marketFormat'
+import { fmtFixed, fmtSignedPct, fmtSignedPp, isNum } from '@/pages/market/marketFormat'
 import {
   formatPillarLabel,
   formatPublishedTimeShort,
@@ -30,6 +39,7 @@ import { WatchlistSymbolAlertsPanel } from './WatchlistSymbolAlertsPanel'
 
 type SectorsScreenModel = components['schemas']['SectorsScreen']
 type VolatilityScreenModel = components['schemas']['VolatilityScreen']
+type GexRegime = components['schemas']['GexSlot']['regime']
 type SectorRankHorizon = '1w' | '1m'
 
 type RankedSectorItem = {
@@ -38,6 +48,31 @@ type RankedSectorItem = {
   score: number
   rel1d: number | null
 }
+
+const GEX_REGIME_STYLE: Record<GexRegime, { short: string; tone: StatusBadgeTone; bandCls: string }> = {
+  positive_dampening: {
+    short: '正Gamma压波',
+    tone: 'pos',
+    bandCls: 'bg-pos/35 border-pos/65',
+  },
+  negative_amplifying: {
+    short: '负Gamma放波',
+    tone: 'neg',
+    bandCls: 'bg-neg/35 border-neg/65',
+  },
+  neutral: {
+    short: 'Gamma Flip 临界',
+    tone: 'warn',
+    bandCls: 'bg-warn/35 border-warn/65',
+  },
+  unavailable: {
+    short: '暂不可用',
+    tone: 'neutral',
+    bandCls: 'bg-info/25 border-info/50',
+  },
+}
+
+const RANGE_SYMBOLS = ['SPX', 'SPY', 'QQQ'] as const
 
 function provenanceBadge(raw: string | null | undefined): { label: string; tone: StatusBadgeTone } {
   const s = (raw ?? 'fact').trim().toLowerCase()
@@ -94,54 +129,266 @@ function rankSectors(
   return { leaders, laggards }
 }
 
+function fmtLevel(v: number | null): string {
+  if (v == null) return '—'
+  if (Math.abs(v) >= 1000) {
+    return v.toLocaleString('en-US', { minimumFractionDigits: 1, maximumFractionDigits: 1 })
+  }
+  return fmtFixed(v, 2)
+}
+
+function fmtRangePrice(v: number | null | undefined, symbol: string): string {
+  if (!isNum(v)) return '—'
+  const digits = symbol === 'SPX' ? 0 : 2
+  return v.toLocaleString('en-US', { minimumFractionDigits: digits, maximumFractionDigits: digits })
+}
+
+function fmtSignedBn(val: number | null | undefined): string {
+  if (!isNum(val)) return '—'
+  return `${val > 0 ? '+' : ''}${val.toFixed(2)}B`
+}
+
+function isCoreBucket(raw: string | null | undefined): boolean {
+  const b = (raw ?? '').trim().toLowerCase()
+  return b === 'portfolio' || b === 'plan'
+}
+
+function extractFxGoldPulse(market: MarketScreen | null | undefined) {
+  const cardByKey = new Map<string, MarketCard>()
+  for (const g of market?.groups ?? []) {
+    for (const c of g.cards ?? []) {
+      cardByKey.set(c.key, c)
+    }
+  }
+  const col = market?.collateral_state
+  const jpyAlert = market?.fed_pivots_and_carry?.jpy_carry_alert
+  const dxyCard = cardByKey.get('DXY')
+  const goldCard = cardByKey.get('GOLD') ?? cardByKey.get('GLD')
+  const usdjpyCard = cardByKey.get('USDJPY')
+
+  const dxyVal = isNum(dxyCard?.value) ? dxyCard.value : null
+  const dxy5d = isNum(dxyCard?.change_1w) ? dxyCard.change_1w : (isNum(col?.dxy_5d_pct) ? col.dxy_5d_pct : null)
+  const goldVal = isNum(goldCard?.value) ? goldCard.value : null
+  const gold5d = isNum(goldCard?.change_1w) ? goldCard.change_1w : (isNum(col?.gld_5d_pct) ? col.gld_5d_pct : null)
+  const usdjpyVal = isNum(usdjpyCard?.value)
+    ? usdjpyCard.value
+    : isNum(jpyAlert?.usdjpy_now)
+      ? jpyAlert.usdjpy_now
+      : null
+  const usdjpy5d = isNum(usdjpyCard?.change_1w)
+    ? usdjpyCard.change_1w
+    : isNum(jpyAlert?.usdjpy_5d_pct)
+      ? jpyAlert.usdjpy_5d_pct
+      : null
+
+  return [
+    { key: 'dxy', label: 'DXY 美元', val: dxyVal, delta5d: dxy5d, warnFn: (v: number | null, d: number | null) => (d != null && d >= 1.5 ? 'text-warn' : d != null && d <= -1.5 ? 'text-pos' : v == null ? 'text-muted' : 'text-secondary') },
+    { key: 'gold', label: '黄金 GLD', val: goldVal, delta5d: gold5d, warnFn: (_v: number | null, d: number | null) => (d == null ? 'text-muted' : d > 0 ? 'text-pos' : d < 0 ? 'text-neg' : 'text-secondary') },
+    { key: 'usdjpy', label: 'USD/JPY', val: usdjpyVal, delta5d: usdjpy5d, warnFn: (_v: number | null, d: number | null) => (d == null ? 'text-muted' : d <= -2 ? 'text-neg' : 'text-secondary') },
+  ]
+}
+
+function RangeMiniBar({
+  symbol,
+  close,
+  horizon,
+  gexRegime,
+}: {
+  symbol: string
+  close: number
+  horizon: ExpectedRangeHorizonModel | undefined
+  gexRegime: GexRegime
+}) {
+  if (!horizon) {
+    return <span className="font-mono text-muted">—</span>
+  }
+  const activeBand = horizon.gex_band_68 ?? horizon.raw_1sigma
+  const rawBand = horizon.raw_1sigma
+  const lo = Math.min(close, activeBand.low, rawBand.low)
+  const hi = Math.max(close, activeBand.high, rawBand.high)
+  const span = Math.max(1e-6, hi - lo)
+  const pct = (v: number) => Math.max(0, Math.min(100, ((v - lo) / span) * 100))
+
+  const activeLeft = pct(activeBand.low)
+  const activeWidth = Math.max(6, pct(activeBand.high) - activeLeft)
+  const spotLeft = pct(close)
+  const style = GEX_REGIME_STYLE[gexRegime] ?? GEX_REGIME_STYLE.unavailable
+
+  return (
+    <div className="flex flex-col gap-1 tabular-nums">
+      <div className="flex items-baseline justify-between gap-2 font-mono text-xs">
+        <span className="text-secondary">
+          {fmtRangePrice(activeBand.low, symbol)}–{fmtRangePrice(activeBand.high, symbol)}
+        </span>
+        <span className="text-muted">±{(activeBand.width_pct / 2).toFixed(2)}%</span>
+      </div>
+      <div className="relative h-1.5 w-full rounded-full bg-white/[0.08]" aria-hidden="true">
+        <div
+          className={cn('absolute top-0 h-full rounded-full border', style.bandCls)}
+          style={{ left: `${activeLeft}%`, width: `${activeWidth}%` }}
+        />
+        <span
+          className="absolute top-1/2 h-2.5 w-0.5 -translate-x-1/2 -translate-y-1/2 rounded-full bg-primary"
+          style={{ left: `${spotLeft}%` }}
+        />
+      </div>
+    </div>
+  )
+}
+
 /**
- * Pure deterministic War-Room Intelligence Plate for Tab 1 (`/radar`):
- * - Zero Sidecar/LLM fetch on page load!
- * - Left (7/12): Macro 4-Pillar delta + Standard 11 XL Sector Leaders/Laggards Top 3 (1W | 1M) +
- *   VIX1D/VVIX/Weekly ±1σ event-risk alert + 1-click button handing off to DSH Copilot (`tb_explain_screen_or_symbol`).
- * - Right (5/12): `72h 宏观催化` + `今日自选与行动`.
+ * Single unified 12-col hairline-divided L0 Command Cockpit for Tab 1 (`/radar`):
+ * - Zero nested `.tb-plate-hairline` boxes, zero engineering jargon, `≤1` semantic badge per section header.
+ * - Left (7/12): 市场归因摘要区 (4-pillar row, DXY/GOLD/USDJPY pulse, SPX GEX/DIX + SPX/SPY/QQQ 1D/5D mini-bars,
+ *   SP500 Breadth 50MA/200MA + 3-state tag, 11-XL Top 3 Leaders/Laggards, v3.5 rotation-pullbacks 1-line summary).
+ * - Right (5/12): 自选与提醒摘要区 (always-visible KPI count strip + Top 6 urgent alerts) + 72h 宏观催化.
+ * - Optional inline bottom hairline slot for DailyAiBriefStrip.
  */
 export function WarRoomIntelligencePlate({
   marketVerdict = null,
+  market = null,
+  breadth = null,
   sectors = null,
   volatility = null,
+  rotationPullbacks = null,
   macroCatalysts = [],
   watchlistAlerts = [],
   watchlistOverview = [],
   pendingDossierReviews = [],
+  aiBrief = null,
 }: {
   marketVerdict?: RadarResolvedMarketVerdict | null
+  market?: MarketScreen | null
+  breadth?: BreadthScreen | null
   sectors?: SectorsScreenModel | null
   volatility?: VolatilityScreenModel | null
+  rotationPullbacks?: RotationPullbacksScreen | null
   macroCatalysts?: readonly RadarMacroCatalyst[]
   watchlistAlerts?: readonly RadarWatchlistAlert[]
   watchlistOverview?: readonly RadarWatchlistOverviewItemModel[]
   pendingDossierReviews?: readonly QuickFactPendingDossierReviewModel[]
+  aiBrief?: ReactNode
 }) {
   const { openQuickFact } = useQuickFact()
   const { openCopilot } = useAiWorkspace()
   const [sectorHorizon, setSectorHorizon] = useState<SectorRankHorizon>('1w')
 
   const pillars = useMemo(() => (marketVerdict?.pillars ?? []).slice(0, 4), [marketVerdict?.pillars])
+  const fxGoldItems = useMemo(() => extractFxGoldPulse(market), [market])
+
   const { leaders, laggards } = useMemo(
     () => rankSectors(sectors, sectorHorizon),
     [sectors, sectorHorizon],
   )
   const horizonLabel = sectorHorizon === '1w' ? '1W' : '1M'
 
-  const vix1dVal = isNum(volatility?.vix1d?.value) ? volatility!.vix1d!.value : null
-  const vix1dRatio = isNum(volatility?.vix1d_vix_ratio?.ratio)
-    ? volatility!.vix1d_vix_ratio!.ratio
-    : null
-  const vvixVal = isNum(volatility?.vvix?.value) ? volatility!.vvix!.value : null
-  const vvixPct1y = isNum(volatility?.vvix?.pct_1y) ? volatility!.vvix!.pct_1y : null
-  const spx1wPct = isNum(volatility?.weekly_implied_move_pct?.spx_1w_pct)
-    ? volatility!.weekly_implied_move_pct!.spx_1w_pct
-    : null
-  const ndx1wPct = isNum(volatility?.weekly_implied_move_pct?.ndx_1w_pct)
-    ? volatility!.weekly_implied_move_pct!.ndx_1w_pct
-    : null
-  const isEventPremiumElevated = vix1dRatio != null && vix1dRatio >= 1.05
+  // Resolve GEX / DIX (prefer volatility.gex, cleanly fall back to market.spx_gex)
+  const volGex = volatility?.gex
+  const mktGex = market?.spx_gex
+  const hasVolGex = Boolean(volGex?.available) && isNum(volGex?.value)
+  const hasMktGex = Boolean(mktGex?.available) && isNum(mktGex?.value_bn)
+  const gexValueBn = hasVolGex ? volGex!.value! : hasMktGex ? mktGex!.value_bn! : null
+  const gexRegime: GexRegime = hasVolGex
+    ? volGex!.regime
+    : hasMktGex
+      ? mktGex!.regime
+      : 'unavailable'
+  const gexPct1y = hasVolGex && isNum(volGex?.pct_1y)
+    ? volGex!.pct_1y!
+    : hasMktGex && isNum(mktGex?.pct_1y)
+      ? mktGex!.pct_1y!
+      : null
+  const dixPct = isNum(volGex?.dix_pct)
+    ? volGex!.dix_pct!
+    : isNum(mktGex?.dix_pct)
+      ? mktGex!.dix_pct!
+      : null
+  const dixPct1y = isNum(volGex?.dix_pct_1y) ? volGex!.dix_pct_1y! : null
+  const gexStyle = GEX_REGIME_STYLE[gexRegime] ?? GEX_REGIME_STYLE.unavailable
+
+  const rangeRows = useMemo<SymbolExpectedRangeModel[]>(() => {
+    const bySym = new Map<string, SymbolExpectedRangeModel>()
+    for (const item of volatility?.expected_ranges?.symbols ?? []) {
+      const sym = item.symbol.trim().toUpperCase()
+      if ((RANGE_SYMBOLS as readonly string[]).includes(sym)) {
+        bySym.set(sym, item)
+      }
+    }
+    return RANGE_SYMBOLS
+      .map((sym) => bySym.get(sym))
+      .filter((it): it is SymbolExpectedRangeModel => Boolean(it))
+  }, [volatility?.expected_ranges?.symbols])
+
+  // Breadth 50MA / 200MA + 3-state tag
+  const ma50 = isNum(breadth?.internal?.above_ma50_pct) ? breadth!.internal.above_ma50_pct! : null
+  const ma200 = isNum(breadth?.internal?.above_ma200_pct) ? breadth!.internal.above_ma200_pct! : null
+  const breadthStateLabel =
+    breadth && breadth.breadth_state !== 'unknown' && breadth.breadth_state_label_zh?.trim()
+      ? breadth.breadth_state_label_zh.trim()
+      : null
+  const breadthTone: StatusBadgeTone =
+    breadth?.breadth_state_tone === 'pos' ||
+    breadth?.breadth_state_tone === 'warn' ||
+    breadth?.breadth_state_tone === 'neg'
+      ? breadth.breadth_state_tone
+      : 'neutral'
+
+  // v3.5 Rotation & Healthy Pullback Scanner 1-line L0 counts ONLY (zero speculative names leaked)
+  const pullbackCounts = useMemo(() => {
+    if (!rotationPullbacks) return null
+    const targetSectorCount = rotationPullbacks.target_sectors?.length ?? 0
+    const candidates = rotationPullbacks.candidates ?? []
+    const healthyCount = candidates.length
+    const leaderDryUpCount = candidates.filter(
+      (c) => c.tier === 'leader' && c.volume_contraction === 'dry_up',
+    ).length
+    const overextendedCount = rotationPullbacks.overextended_leaders?.length ?? 0
+    return { targetSectorCount, healthyCount, leaderDryUpCount, overextendedCount }
+  }, [rotationPullbacks])
+
+  // Always-visible Watchlist KPI counts (core portfolio/plan only)
+  const watchlistKpis = useMemo(() => {
+    let coreCount = 0
+    let planCount = 0
+    let earnings14dCount = 0
+    const coreFiredBySym = new Map<string, number>()
+
+    for (const ov of watchlistOverview) {
+      const sym = ov.symbol.trim().toUpperCase()
+      const bucket = (ov.list_bucket ?? '').trim().toLowerCase()
+      if (bucket === 'portfolio') coreCount += 1
+      else if (bucket === 'plan') planCount += 1
+      if (!isCoreBucket(bucket) || !sym) continue
+      if (ov.fired_trigger_count > 0) {
+        coreFiredBySym.set(sym, Math.max(coreFiredBySym.get(sym) ?? 0, ov.fired_trigger_count))
+      }
+      if (isNum(ov.earnings_countdown_days) && ov.earnings_countdown_days >= 0 && ov.earnings_countdown_days <= 14) {
+        earnings14dCount += 1
+      }
+    }
+
+    const alertFiredBySym = new Map<string, number>()
+    for (const al of watchlistAlerts) {
+      if (!isCoreBucket(al.list_bucket)) continue
+      if (al.kind !== 'trigger_hit') continue
+      const sym = al.symbol.trim().toUpperCase()
+      if (!sym) continue
+      alertFiredBySym.set(sym, (alertFiredBySym.get(sym) ?? 0) + 1)
+    }
+    const allFiredSyms = new Set([...coreFiredBySym.keys(), ...alertFiredBySym.keys()])
+    let firedCount = 0
+    for (const sym of allFiredSyms) {
+      firedCount += Math.max(coreFiredBySym.get(sym) ?? 0, alertFiredBySym.get(sym) ?? 0)
+    }
+
+    return {
+      coreCount,
+      planCount,
+      firedCount,
+      earnings14dCount,
+      pendingCount: pendingDossierReviews.length,
+    }
+  }, [pendingDossierReviews.length, watchlistAlerts, watchlistOverview])
 
   const topCatalysts = useMemo(() => {
     const macroOnly = macroCatalysts.filter((c) => c.scope === 'macro')
@@ -152,63 +399,62 @@ export function WarRoomIntelligencePlate({
   const handleDeepExplain = () => {
     openCopilot({
       prompt:
-        '请调用 tb_explain_screen_or_symbol（target_kind="screen", screen="radar"）深度拆解今日盘面：' +
-        '四柱状态变化、领涨与走弱板块 Top3、VIX1D/VVIX/周度隐含波动事件风险，并给出证伪观测点。',
+        '请深度拆解今日盘面：宏观四柱变化、SPX GEX 与预期波动区间、标普广度、11 板块领涨与走弱 Top 3，以及核心证伪观测点。',
     })
   }
 
   return (
     <section
-      aria-label="盘面确定性情报与宏观催化"
+      aria-label="盘面总览与催化"
       data-testid="war-room-intelligence-plate"
       className="tb-plate flex flex-col overflow-hidden"
     >
-      <header className="flex flex-wrap items-center justify-between gap-3 border-b border-white/[0.07] px-6 py-4">
-        <div className="flex flex-wrap items-center gap-2.5">
-          <h2 className="inline-flex items-center gap-2 text-table font-semibold tracking-tight text-primary">
-            <Activity className="h-4 w-4 text-info" aria-hidden="true" />
-            <span>盘面确定性情报</span>
-          </h2>
-          <StatusBadge tone="neutral">零 LLM 首屏直出</StatusBadge>
-        </div>
+      <header className="flex flex-wrap items-center justify-between gap-3 border-b border-white/[0.07] px-6 py-3.5">
+        <h2 className="text-table font-semibold tracking-tight text-primary">
+          盘面与提醒总览
+        </h2>
 
         <button
           type="button"
-          data-testid="dsh-explain-radar-btn"
+          data-testid="radar-deep-explain-btn"
           onClick={handleDeepExplain}
-          className="inline-flex h-8 items-center gap-1.5 rounded-full border border-white/[0.10] bg-white/[0.035] px-3.5 text-xs font-medium text-info transition-colors hover:border-info/35 hover:bg-info/[0.08] hover:text-primary"
+          className="inline-flex items-center gap-1.5 text-xs font-medium text-info transition-colors hover:text-primary"
         >
-          <Cpu className="h-3.5 w-3.5" aria-hidden="true" />
-          <span>让 DSH 深度拆解今日盘面</span>
+          <MessageSquare className="h-3.5 w-3.5" aria-hidden="true" />
+          <span>深度解读</span>
         </button>
       </header>
 
       <div className="grid gap-6 p-6 text-xs lg:grid-cols-12">
-        {/* Left 7/12: 4-Pillar Delta + Sector Leaders/Laggards Top3 + Event-Risk Vol */}
-        <div className="flex min-w-0 flex-col gap-6 lg:col-span-7">
-          {/* Macro 4-Pillar Status Strip */}
-          <div className="flex flex-col gap-3" data-testid="war-room-four-pillars">
+        {/* Left 7/12: 市场归因摘要区 */}
+        <div className="flex min-w-0 flex-col gap-5 lg:col-span-7">
+          {/* 1. 宏观四柱状态 + 市场归因入口 */}
+          <div className="flex flex-col gap-2.5" data-testid="war-room-four-pillars">
             <div className="flex items-center justify-between gap-2">
-              <h3 className="text-xs font-medium uppercase tracking-[0.08em] text-muted">宏观四柱状态</h3>
+              <h3 className="text-xs font-medium uppercase tracking-[0.08em] text-muted">宏观四柱</h3>
               <Link
                 to="/market"
-                className="inline-flex items-center gap-1 text-xs font-medium text-info hover:text-primary"
+                className="inline-flex items-center gap-1 text-xs font-medium text-info transition-colors hover:text-primary"
               >
-                <span>完整归因</span>
+                <span>市场归因</span>
                 <ArrowRight className="h-3.5 w-3.5" aria-hidden="true" />
               </Link>
             </div>
             {pillars.length > 0 ? (
-              <div className="grid grid-cols-2 gap-2.5 sm:grid-cols-4">
-                {pillars.map((p) => {
+              <div className="grid grid-cols-2 gap-3 border-t border-white/[0.06] pt-2.5 sm:grid-cols-4 sm:gap-0 sm:divide-x sm:divide-white/[0.06]">
+                {pillars.map((p, idx) => {
                   const st = PILLAR_STATE_STYLE[p.state] ?? PILLAR_STATE_STYLE.unknown
                   return (
                     <div
                       key={p.key}
-                      className="tb-plate-hairline flex flex-col gap-1 px-3.5 py-2.5 tabular-nums"
+                      className={cn(
+                        'flex flex-col gap-1 tabular-nums',
+                        idx > 0 && 'sm:pl-4',
+                        idx < pillars.length - 1 && 'sm:pr-3',
+                      )}
                     >
                       <span className="text-xs text-muted">{p.title}</span>
-                      <span className="inline-flex items-center gap-1.5 text-table font-semibold text-primary">
+                      <span className="inline-flex items-center gap-1.5 text-table font-medium text-primary">
                         <span className={cn('h-2 w-2 shrink-0 rounded-full', st.dot)} aria-hidden="true" />
                         <span className="truncate">{p.stateLabel}</span>
                       </span>
@@ -217,15 +463,182 @@ export function WarRoomIntelligencePlate({
                 })}
               </div>
             ) : (
-              <div className="tb-plate-hairline px-3.5 py-2.5 text-xs text-muted">
-                四柱状态暂缺，待 Core 刷新
+              <div className="border-t border-white/[0.06] pt-2.5 text-xs text-muted">
+                四柱状态暂缺
               </div>
             )}
           </div>
 
-          {/* Standard 11 XL Sector Leaders / Laggards Top 3 with 1W | 1M Horizon Toggle */}
+          {/* 2. DXY / GOLD / USDJPY 3-number pulse */}
           <div
-            className="flex flex-col gap-3 border-t border-white/[0.07] pt-5"
+            data-testid="war-room-fx-gold-pulse"
+            className="grid grid-cols-3 divide-x divide-white/[0.06] border-t border-white/[0.07] pt-3.5 tabular-nums"
+          >
+            {fxGoldItems.map((item, idx) => (
+              <div
+                key={item.key}
+                className={cn(
+                  'flex flex-wrap items-baseline justify-between gap-x-2 gap-y-0.5',
+                  idx > 0 && 'pl-4',
+                  idx < fxGoldItems.length - 1 && 'pr-3',
+                )}
+              >
+                <span className="text-muted">{item.label}</span>
+                <div className="flex items-baseline gap-2 font-mono">
+                  <span className="text-table font-semibold text-primary">{fmtLevel(item.val)}</span>
+                  <span className={cn('text-xs', item.warnFn(item.val, item.delta5d))}>
+                    5D {fmtSignedPct(item.delta5d, 2)}
+                  </span>
+                </div>
+              </div>
+            ))}
+          </div>
+
+          {/* 3. Elevated SPX GEX / DIX + SPX / SPY / QQQ 1D/5D Expected Range compact mini-bars */}
+          <div
+            data-testid="war-room-gex-expected-ranges"
+            className="flex flex-col gap-3 border-t border-white/[0.07] pt-4"
+          >
+            <div className="flex flex-wrap items-center justify-between gap-2">
+              <div className="flex flex-wrap items-center gap-2.5">
+                <h3 className="text-xs font-medium uppercase tracking-[0.08em] text-muted">
+                  Gamma 与预期波动区间
+                </h3>
+                <StatusBadge tone={gexStyle.tone}>{gexStyle.short}</StatusBadge>
+              </div>
+              <Link
+                to="/market?tab=volatility#expected-ranges"
+                className="inline-flex items-center gap-1 text-xs font-medium text-info transition-colors hover:text-primary"
+              >
+                <span>波动详情</span>
+                <ArrowRight className="h-3.5 w-3.5" aria-hidden="true" />
+              </Link>
+            </div>
+
+            <div className="flex flex-wrap items-center gap-x-5 gap-y-1 font-mono text-xs tabular-nums">
+              <span className="text-secondary">
+                SPX GEX{' '}
+                <strong className="font-semibold text-primary">{fmtSignedBn(gexValueBn)}</strong>
+                {gexPct1y != null && (
+                  <span className="ml-1.5 text-muted">1Y P{Math.round(gexPct1y)}</span>
+                )}
+              </span>
+              <span className="text-secondary">
+                DIX{' '}
+                <strong className="font-semibold text-primary">
+                  {dixPct != null ? `${dixPct.toFixed(1)}%` : '—'}
+                </strong>
+                {dixPct1y != null && (
+                  <span className="ml-1.5 text-muted">1Y P{Math.round(dixPct1y)}</span>
+                )}
+              </span>
+            </div>
+
+            {rangeRows.length > 0 ? (
+              <div className="divide-y divide-white/[0.06] border-t border-white/[0.06]">
+                <div className="grid grid-cols-[64px_1fr_1fr_44px] gap-3 py-1.5 text-xs text-muted">
+                  <span>标的</span>
+                  <span>1D 预期区间</span>
+                  <span>5D 预期区间</span>
+                  <span className="text-right">昨日</span>
+                </div>
+                {rangeRows.map((item) => {
+                  const sym = item.symbol.trim().toUpperCase()
+                  const h1 = item.horizons.find((h) => h.horizon_days === 1)
+                  const h5 = item.horizons.find((h) => h.horizon_days === 5)
+                  const prior = item.prior_1d_check
+                  const priorTitle = prior
+                    ? `${prior.prior_as_of} 实际 ${fmtSignedPct(prior.realized_return_pct, 2)} · 区间 ${fmtRangePrice(prior.band_low, sym)}–${fmtRangePrice(prior.band_high, sym)}`
+                    : undefined
+                  return (
+                    <div
+                      key={sym}
+                      data-testid={`expected-range-row-${sym}`}
+                      className="grid grid-cols-[64px_1fr_1fr_44px] items-center gap-3 py-2.5 tabular-nums"
+                    >
+                      <button
+                        type="button"
+                        onClick={() => openQuickFact(sym === 'SPX' ? 'SPY' : sym)}
+                        className="text-left font-mono font-semibold text-primary transition-colors hover:text-info"
+                      >
+                        {sym}
+                      </button>
+                      <RangeMiniBar symbol={sym} close={item.close} horizon={h1} gexRegime={item.gex_regime} />
+                      <RangeMiniBar symbol={sym} close={item.close} horizon={h5} gexRegime={item.gex_regime} />
+                      <div className="flex justify-end" title={priorTitle}>
+                        {!prior ? (
+                          <span className="font-mono text-muted">—</span>
+                        ) : prior.status === 'in_band' ? (
+                          <span
+                            aria-label={`${sym} 昨日落在校准带内`}
+                            className="inline-flex items-center gap-0.5 font-mono font-semibold text-pos"
+                          >
+                            <Check className="h-3.5 w-3.5" aria-hidden="true" />
+                            <span>✓</span>
+                          </span>
+                        ) : (
+                          <span
+                            aria-label={`${sym} 昨日${prior.status === 'upper_exceed' ? '向上' : '向下'}越界`}
+                            className={cn(
+                              'inline-flex items-center gap-0.5 font-mono font-semibold',
+                              prior.status === 'upper_exceed' ? 'text-warn' : 'text-neg',
+                            )}
+                          >
+                            <X className="h-3.5 w-3.5" aria-hidden="true" />
+                            <span>✗</span>
+                          </span>
+                        )}
+                      </div>
+                    </div>
+                  )
+                })}
+              </div>
+            ) : (
+              <div className="border-t border-white/[0.06] pt-2 text-xs text-muted">
+                预期波动区间暂缺
+              </div>
+            )}
+          </div>
+
+          {/* 4. SP500 Breadth 50MA / 200MA + 3-state tag */}
+          <div
+            data-testid="war-room-breadth-summary"
+            className="flex flex-wrap items-center justify-between gap-3 border-t border-white/[0.07] pt-3.5 tabular-nums"
+          >
+            <div className="flex flex-wrap items-center gap-x-4 gap-y-1.5">
+              <span className="text-xs font-medium uppercase tracking-[0.08em] text-muted">
+                标普广度
+              </span>
+              <span className="text-secondary">
+                50MA{' '}
+                <strong className="font-mono font-semibold text-primary">
+                  {ma50 != null ? `${ma50.toFixed(1)}%` : '—'}
+                </strong>
+              </span>
+              <span className="text-secondary">
+                200MA{' '}
+                <strong className="font-mono font-semibold text-primary">
+                  {ma200 != null ? `${ma200.toFixed(1)}%` : '—'}
+                </strong>
+              </span>
+              {breadthStateLabel ? (
+                <StatusBadge tone={breadthTone}>{breadthStateLabel}</StatusBadge>
+              ) : (
+                <span className="text-xs text-muted">状态暂缺</span>
+              )}
+            </div>
+            <Link
+              to="/market?tab=sectors"
+              className="inline-flex items-center gap-1 text-xs font-medium text-info transition-colors hover:text-primary"
+            >
+              <span>广度与板块</span>
+              <ArrowRight className="h-3.5 w-3.5" aria-hidden="true" />
+            </Link>
+          </div>
+
+          {/* 5. Standard 11 XL Sector Leaders / Laggards Top 3 with 1W | 1M Toggle */}
+          <div
+            className="flex flex-col gap-3 border-t border-white/[0.07] pt-4"
             data-testid="war-room-sector-rotation"
           >
             <div className="flex flex-wrap items-center justify-between gap-2">
@@ -248,9 +661,7 @@ export function WarRoomIntelligencePlate({
                       onClick={() => setSectorHorizon(hz)}
                       className={cn(
                         'rounded px-2.5 py-0.5 font-mono font-medium transition-colors',
-                        active
-                          ? 'bg-white/[0.12] text-primary'
-                          : 'text-muted hover:text-primary',
+                        active ? 'bg-white/[0.12] text-primary' : 'text-muted hover:text-primary',
                       )}
                     >
                       {hz === '1w' ? '1W' : '1M'}
@@ -261,7 +672,7 @@ export function WarRoomIntelligencePlate({
             </div>
 
             <div className="grid gap-5 sm:grid-cols-2">
-              <div className="flex flex-col gap-2.5" data-testid="sector-leaders-list">
+              <div className="flex flex-col gap-2" data-testid="sector-leaders-list">
                 <h3 className="inline-flex items-center gap-1.5 text-xs font-medium tracking-[0.04em] text-pos">
                   <TrendingUp className="h-3.5 w-3.5 shrink-0" aria-hidden="true" />
                   <span>领涨板块 Top 3（{horizonLabel} vs SPY · pp）</span>
@@ -271,7 +682,7 @@ export function WarRoomIntelligencePlate({
                     {leaders.map((sec) => (
                       <li
                         key={`lead-${sec.symbol}`}
-                        className="flex items-center justify-between gap-2 py-2.5 tabular-nums transition-colors hover:bg-white/[0.02]"
+                        className="flex items-center justify-between gap-2 py-2 tabular-nums transition-colors hover:bg-white/[0.02]"
                       >
                         <button
                           type="button"
@@ -297,7 +708,7 @@ export function WarRoomIntelligencePlate({
                 )}
               </div>
 
-              <div className="flex flex-col gap-2.5" data-testid="sector-laggards-list">
+              <div className="flex flex-col gap-2" data-testid="sector-laggards-list">
                 <h3 className="inline-flex items-center gap-1.5 text-xs font-medium tracking-[0.04em] text-neg">
                   <TrendingDown className="h-3.5 w-3.5 shrink-0" aria-hidden="true" />
                   <span>走弱板块 Top 3（{horizonLabel} vs SPY · pp）</span>
@@ -307,7 +718,7 @@ export function WarRoomIntelligencePlate({
                     {laggards.map((sec) => (
                       <li
                         key={`lag-${sec.symbol}`}
-                        className="flex items-center justify-between gap-2 py-2.5 tabular-nums transition-colors hover:bg-white/[0.02]"
+                        className="flex items-center justify-between gap-2 py-2 tabular-nums transition-colors hover:bg-white/[0.02]"
                       >
                         <button
                           type="button"
@@ -335,60 +746,110 @@ export function WarRoomIntelligencePlate({
             </div>
           </div>
 
-          {/* VIX1D / VVIX / Weekly ±1σ Event-Risk Alert Strip */}
+          {/* 6. v3.5 Rotation & Healthy Pullback Scanner 1-line L0 summary (ZERO speculative names) */}
           <div
-            data-testid="war-room-event-risk-vol"
-            className={cn(
-              'tb-plate-hairline flex flex-wrap items-center justify-between gap-3 px-4 py-3 tabular-nums',
-              isEventPremiumElevated && 'border-l-2 border-l-warn bg-warn/[0.04]',
-            )}
+            data-testid="war-room-rotation-pullbacks-line"
+            className="flex flex-wrap items-center justify-between gap-2 border-t border-white/[0.07] pt-3.5 text-xs tabular-nums"
           >
-            <div className="flex flex-wrap items-center gap-x-4 gap-y-2">
-              <span className="font-medium text-secondary">事件风险波动</span>
-              <span>
-                VIX1D{' '}
+            {pullbackCounts ? (
+              <span className="text-secondary">
+                轮动回调：目标板块{' '}
                 <strong className="font-mono font-semibold text-primary">
-                  {vix1dVal != null ? vix1dVal.toFixed(1) : '—'}
-                </strong>
-                {vix1dRatio != null && (
-                  <span
-                    className={cn(
-                      'ml-1 font-mono text-xs',
-                      isEventPremiumElevated ? 'text-warn' : 'text-muted',
-                    )}
-                  >
-                    ({vix1dRatio.toFixed(2)}×)
-                  </span>
-                )}
-              </span>
-              <span>
-                VVIX{' '}
+                  {pullbackCounts.targetSectorCount}
+                </strong>{' '}
+                · 健康回调{' '}
                 <strong className="font-mono font-semibold text-primary">
-                  {vvixVal != null ? vvixVal.toFixed(1) : '—'}
+                  {pullbackCounts.healthyCount}
                 </strong>
-                {vvixPct1y != null && (
-                  <span className="ml-1 font-mono text-muted">P{Math.round(vvixPct1y)}</span>
-                )}
-              </span>
-              <span>
-                周度 ±1σ{' '}
-                <strong className="font-mono font-semibold text-info">
-                  SPX {spx1wPct != null ? `±${spx1wPct.toFixed(2)}%` : '—'}
+                （龙头缩量{' '}
+                <strong className="font-mono font-semibold text-pos">
+                  {pullbackCounts.leaderDryUpCount}
                 </strong>
-                {ndx1wPct != null && (
-                  <span className="ml-1.5 font-mono text-secondary">
-                    NDX ±{ndx1wPct.toFixed(2)}%
-                  </span>
-                )}
+                ）· 过热{' '}
+                <strong className="font-mono font-semibold text-warn">
+                  {pullbackCounts.overextendedCount}
+                </strong>
               </span>
-            </div>
-            {isEventPremiumElevated && <StatusBadge tone="warn">事件溢价抬升</StatusBadge>}
+            ) : (
+              <span className="text-muted">轮动回调：扫描数据暂缺</span>
+            )}
+            <Link
+              to="/market?tab=sectors&view=pullbacks"
+              className="inline-flex shrink-0 items-center gap-1 font-medium text-info transition-colors hover:text-primary"
+            >
+              <span>查看扫描</span>
+              <ArrowRight className="h-3.5 w-3.5" aria-hidden="true" />
+            </Link>
           </div>
         </div>
 
-        {/* Right 5/12: 72h Macro Catalysts + Today's Watchlist & Action Strip */}
-        <div className="flex min-w-0 flex-col gap-6 lg:col-span-5 lg:border-l lg:border-white/[0.07] lg:pl-6">
-          <div aria-label="72h 宏观催化" data-testid="radar-macro-catalysts" className="flex flex-col gap-3">
+        {/* Right 5/12: 自选与提醒摘要区 + 72h 催化槽位 */}
+        <div className="flex min-w-0 flex-col gap-5 lg:col-span-5 lg:border-l lg:border-white/[0.07] lg:pl-6">
+          {/* Always-visible compact Watchlist KPI count strip */}
+          <div className="flex flex-col gap-3">
+            <div
+              data-testid="war-room-watchlist-kpis"
+              aria-label="自选核心指标计数"
+              className="flex flex-wrap items-center gap-x-2.5 gap-y-1 border-b border-white/[0.06] pb-3 text-xs tabular-nums text-secondary"
+            >
+              <span>
+                核心 <strong className="font-mono font-semibold text-primary">{watchlistKpis.coreCount}</strong>
+              </span>
+              <span className="text-white/20">·</span>
+              <span>
+                计划 <strong className="font-mono font-semibold text-primary">{watchlistKpis.planCount}</strong>
+              </span>
+              <span className="text-white/20">·</span>
+              <span>
+                触发{' '}
+                <strong
+                  className={cn(
+                    'font-mono font-semibold',
+                    watchlistKpis.firedCount > 0 ? 'text-neg' : 'text-primary',
+                  )}
+                >
+                  {watchlistKpis.firedCount}
+                </strong>
+              </span>
+              <span className="text-white/20">·</span>
+              <span>
+                14D财报{' '}
+                <strong
+                  className={cn(
+                    'font-mono font-semibold',
+                    watchlistKpis.earnings14dCount > 0 ? 'text-info' : 'text-primary',
+                  )}
+                >
+                  {watchlistKpis.earnings14dCount}
+                </strong>
+              </span>
+              <span className="text-white/20">·</span>
+              <span>
+                待审研报{' '}
+                <strong
+                  className={cn(
+                    'font-mono font-semibold',
+                    watchlistKpis.pendingCount > 0 ? 'text-warn' : 'text-primary',
+                  )}
+                >
+                  {watchlistKpis.pendingCount}
+                </strong>
+              </span>
+            </div>
+
+            <WatchlistSymbolAlertsPanel
+              alerts={watchlistAlerts}
+              overview={watchlistOverview}
+              pendingDossierReviews={pendingDossierReviews}
+            />
+          </div>
+
+          {/* 72h 宏观催化槽位 */}
+          <div
+            aria-label="72h 宏观催化"
+            data-testid="radar-macro-catalysts"
+            className="flex flex-col gap-3 border-t border-white/[0.07] pt-5"
+          >
             <div className="flex items-center justify-between gap-2">
               <h3 className="inline-flex items-center gap-1.5 text-xs font-medium uppercase tracking-[0.08em] text-muted">
                 <Newspaper className="h-3.5 w-3.5 text-info" aria-hidden="true" />
@@ -397,12 +858,11 @@ export function WarRoomIntelligencePlate({
                   <span className="font-mono text-secondary">({macroCatalysts.length})</span>
                 )}
               </h3>
-              <span className="text-xs text-muted">含来源溯源</span>
             </div>
 
             {topCatalysts.length === 0 ? (
               <div className="border-t border-white/[0.06] py-3 text-xs text-muted">
-                近 72 小时暂无高优宏观催化推送
+                近 72 小时暂无高优宏观催化
               </div>
             ) : (
               <ul className="divide-y divide-white/[0.06] border-t border-white/[0.06]">
@@ -418,19 +878,19 @@ export function WarRoomIntelligencePlate({
                       className="flex flex-col gap-1.5 py-3 text-xs transition-colors hover:bg-white/[0.015]"
                     >
                       <div className="flex items-start justify-between gap-2">
-                        <div className="flex min-w-0 flex-1 flex-wrap items-center gap-1.5">
+                        <div className="flex min-w-0 flex-1 flex-wrap items-center gap-2">
                           {calendarBadge ? (
                             <StatusBadge tone={calendarBadge.tone}>宏观日历</StatusBadge>
                           ) : (
                             <StatusBadge tone={prov.tone}>{prov.label}</StatusBadge>
                           )}
-                          {pillarLabel && <StatusBadge tone="neutral">{pillarLabel}</StatusBadge>}
+                          {pillarLabel && <span className="text-muted">{pillarLabel}</span>}
                           {sym && (
                             <button
                               type="button"
                               onClick={() => openQuickFact(sym)}
                               aria-label={`打开 ${sym} 标的速览`}
-                              className="font-mono text-xs font-semibold text-info hover:underline"
+                              className="font-mono font-semibold text-info hover:underline"
                             >
                               {sym}
                             </button>
@@ -468,16 +928,11 @@ export function WarRoomIntelligencePlate({
               </ul>
             )}
           </div>
-
-          <div className="border-t border-white/[0.07] pt-5">
-            <WatchlistSymbolAlertsPanel
-              alerts={watchlistAlerts}
-              overview={watchlistOverview}
-              pendingDossierReviews={pendingDossierReviews}
-            />
-          </div>
         </div>
       </div>
+
+      {/* Inline AI brief hairline slot (renders zero DOM when offline/unconfigured) */}
+      {aiBrief}
     </section>
   )
 }
