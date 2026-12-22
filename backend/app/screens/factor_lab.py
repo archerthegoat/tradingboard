@@ -240,7 +240,7 @@ def _resolve_registry_file(base_dir: Path) -> Path | None:
 
 
 def _read_json_nofollow(path: Path) -> dict[str, Any] | None:
-    flags = os.O_RDONLY | getattr(os, "O_NOFOLLOW", 0)
+    flags = os.O_RDONLY | getattr(os, "O_NOFOLLOW", 0) | getattr(os, "O_NONBLOCK", 0)
     try:
         fd = os.open(path, flags)
     except OSError:

@@ -71,8 +71,7 @@ const METHODOLOGY_ITEMS: readonly MethodologyItem[] = [
   },
   {
     label: '因子实验室 Stage-0 筛查',
-    detail:
-      '严守 Dev 封存（< 2024-01-01）与 OOS 零访问边界，按 Rank IC、IC IR、Lag-1 自相关、与注册库去相关 (<0.70) 及 HAC Alpha 显著性筛选候选因子，沙盒仅执行纯只读 GET 试跑。',
+    detail: `严守 Dev 封存（< ${STRATEGY_FINAL_OOS_START}）与 OOS 零访问边界，按 Rank IC、IC IR、Lag-1 自相关、与注册库去相关 (<0.70) 及 HAC Alpha 显著性筛选候选因子，沙盒仅执行纯只读 GET 试跑。`,
   },
   {
     label: '风险预警 Pattern 验证（非交易执行）',

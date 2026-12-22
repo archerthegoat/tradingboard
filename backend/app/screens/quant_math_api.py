@@ -3609,16 +3609,29 @@ def _run_factor_screen(
 def screen_math_factor_get_endpoint(
     conn: ReadConn,
     expression: Annotated[str, Query(min_length=1, max_length=fs.MAX_EXPR_CHARS)],
-    name: str | None = None,
-    symbols: str | None = None,
+    name: Annotated[str | None, Query(max_length=120)] = None,
+    symbols: Annotated[str | None, Query(max_length=512)] = None,
     window: Annotated[int, Query(ge=80, le=5000)] = 1500,
     embargo_sessions: Annotated[int, Query(ge=21, le=252)] = fs.MIN_EMBARGO_SESSIONS,
-    as_of: str | None = None,
+    as_of: Annotated[str | None, Query(max_length=32)] = None,
 ) -> MathFactorScreenResponse:
     """Read-only GET Stage-0 causal factor screener strictly sealed `< FINAL_OOS_START`."""
-    sym_list = (
-        [s.strip().upper() for s in symbols.split(",") if s.strip()] if symbols is not None else []
-    )
+    if symbols is None:
+        sym_list: list[str] = []
+    else:
+        raw_parts = [s.strip().upper() for s in symbols.split(",") if s.strip()]
+        if not raw_parts:
+            raise HTTPException(status_code=422, detail="symbols 不能为空白或纯分隔符")
+        elif len(raw_parts) > 50:
+            raise HTTPException(status_code=422, detail="symbols 数量不能超过 50 个")
+        else:
+            pass
+        for sym in raw_parts:
+            if not fs._SYMBOL_RE.match(sym):
+                raise HTTPException(status_code=422, detail=f"非法标的代码：{sym}")
+            else:
+                pass
+        sym_list = list(dict.fromkeys(raw_parts))
     payload = _run_factor_screen(
         conn,
         expression=expression,

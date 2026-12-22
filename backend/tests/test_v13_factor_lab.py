@@ -254,6 +254,45 @@ def test_factor_lab_unconfigured_missing_and_corrupt(
         assert r_corrupt.json()["oos_accessed"] is False
         assert r_corrupt.json()["factors"] == []
 
+        # 4. Non-dict JSON root
+        (empty_dir / "factor_registry.json").write_text("[1, 2, 3]", encoding="utf-8")
+        r_list = client.get("/api/screens/factor-lab")
+        assert r_list.status_code == 200
+        assert r_list.json()["configured"] is True
+        assert r_list.json()["oos_accessed"] is False
+        assert r_list.json()["factors"] == []
+
+    memo.clear()
+
+
+def test_factor_lab_symlinked_inbox_file_blocks_sibling_fallback(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    db_path = tmp_path / "fl-inbox-sym-block.sqlite"
+    monkeypatch.setenv("TRADINGBOARD_DB", str(db_path))
+    _clear_registry_env(monkeypatch)
+    memo.clear()
+
+    outside = tmp_path / "outside.json"
+    outside.write_text(json.dumps(_sample_registry("deadbeef", "deadbeef2")), encoding="utf-8")
+    parent = tmp_path / "state"
+    inbox = parent / "inbox"
+    inbox.mkdir(parents=True)
+    # Valid sibling exists in parent, but symlink inside inbox MUST block fallback
+    (parent / "factor_registry.json").write_text(
+        json.dumps(_sample_registry("cafebabe", "cafebabe2")), encoding="utf-8"
+    )
+    (inbox / "factor_registry.json").symlink_to(outside)
+
+    monkeypatch.setenv(factor_lab.RESEARCH_INBOX_ENV, str(inbox))
+    with TestClient(app) as client:
+        res = client.get("/api/screens/factor-lab")
+        assert res.status_code == 200
+        body = res.json()
+        assert body["configured"] is True
+        assert body["oos_accessed"] is False
+        assert body["factors"] == []
+
     memo.clear()
 
 
@@ -498,6 +537,54 @@ def test_factor_screen_get_and_post_oos_seal_and_ast_gate(
         res_bad = client.get("/api/math/factor-screen", params={"expression": "eval('1+1')"})
         assert res_bad.status_code == 422
 
+        # GET parameter validation bounds & malformed inputs -> 422
+        res_empty_syms = client.get(
+            "/api/math/factor-screen", params={"expression": "cs_rank(roc(63))", "symbols": " , , "}
+        )
+        assert res_empty_syms.status_code == 422
+        res_bad_sym = client.get(
+            "/api/math/factor-screen",
+            params={"expression": "cs_rank(roc(63))", "symbols": "SPY,DROP TABLE;"},
+        )
+        assert res_bad_sym.status_code == 422
+        many_syms = ",".join(f"S{i}" for i in range(55))
+        res_many_syms = client.get(
+            "/api/math/factor-screen",
+            params={"expression": "cs_rank(roc(63))", "symbols": many_syms},
+        )
+        assert res_many_syms.status_code == 422
+        res_bad_asof = client.get(
+            "/api/math/factor-screen",
+            params={"expression": "cs_rank(roc(63))", "as_of": "not-a-date"},
+        )
+        assert res_bad_asof.status_code == 422
+
+        # GET with as_of == FINAL_OOS_START and omitted as_of stay strictly sealed < FINAL_OOS_START
+        res_eq_oos = client.get(
+            "/api/math/factor-screen",
+            params={
+                "expression": "cs_rank(roc(63))",
+                "name": "CS Mom",
+                "symbols": ",".join(syms),
+                "as_of": verify_core.FINAL_OOS_START,
+            },
+        )
+        assert res_eq_oos.status_code == 200
+        assert res_eq_oos.json()["result"] == get_body["result"]
+        assert res_default.json()["result"]["end_date"] < verify_core.FINAL_OOS_START
+
+        # GET with pre-OOS as_of truncates strictly earlier than FINAL_OOS_START
+        res_pre_oos = client.get(
+            "/api/math/factor-screen",
+            params={
+                "expression": "cs_rank(roc(63))",
+                "symbols": ",".join(syms),
+                "as_of": "2021-12-31",
+            },
+        )
+        assert res_pre_oos.status_code == 200
+        assert res_pre_oos.json()["result"]["end_date"] < "2021-12-31"
+
         # POST regression check: identical result when include_mimic_returns=False.
         res_post = client.post(
             "/api/math/factor-screen",
@@ -526,6 +613,30 @@ def test_factor_screen_get_and_post_oos_seal_and_ast_gate(
         assert res_post_mimic.status_code == 200, res_post_mimic.text
         assert res_post_mimic.json()["oos_accessed"] is False
         assert "mimic_returns" in res_post_mimic.json()["result"]
+
+    # OOS-bar invariance: deleting >= FINAL_OOS_START bars keeps GET output bit-for-bit identical
+    conn = connect(db_path)
+    try:
+        conn.execute("DELETE FROM daily_bars WHERE date >= ?", (verify_core.FINAL_OOS_START,))
+        store.bump_generation(conn)
+        conn.commit()
+    finally:
+        conn.close()
+    memo.clear()
+    with TestClient(app) as client:
+        res_no_oos = client.get(
+            "/api/math/factor-screen",
+            params={
+                "expression": "cs_rank(roc(63))",
+                "name": "CS Mom",
+                "symbols": ",".join(syms),
+                "window": 1500,
+                "embargo_sessions": 21,
+                "as_of": "2026-06-01",
+            },
+        )
+        assert res_no_oos.status_code == 200
+        assert res_no_oos.json() == get_body
 
     memo.clear()
 

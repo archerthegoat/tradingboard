@@ -7,6 +7,7 @@ import { AiWorkspaceProvider, useAiWorkspace } from '@/components/AiWorkspaceCon
 import { QuickFactProvider } from '@/components/QuickFactContext'
 import type { FactorLabResponse, MathFactorScreenResponse } from './factorLabContracts'
 import { QuantPage } from './QuantPage'
+import { ResearchInboxPanel } from './ResearchInboxPanel'
 
 function LocationProbe() {
   const loc = useLocation()
@@ -51,7 +52,7 @@ function renderQuant(initialEntry: string) {
 const sampleFactorLab: FactorLabResponse = {
   configured: true,
   oos_accessed: false,
-  dev_cutoff: '2024-01-01',
+  dev_cutoff: '2022-12-01',
   utc_date: '2026-12-22',
   max_daily_candidates: 64,
   daily_screened_count: 18,
@@ -100,7 +101,7 @@ const sampleFactorLab: FactorLabResponse = {
         lag1_autocorr: 0.512,
         max_corr_registry: 0.785,
         hac_alpha_t_stat: 0.82,
-        failed_reasons: ['high_corr_with_registry', 'rank_ic_below_min'],
+        failed_reasons: ['orthogonality_ok', 'ic_mag_ok'],
       },
       compiled_strategy_key: null,
       compiled_strategy_id: null,
@@ -132,10 +133,10 @@ const sampleScreenResponse: MathFactorScreenResponse = {
   schema_version: 'tb.math.factor_screen/1',
   name: 'sandbox_eval',
   oos_accessed: false,
-  dev_cutoff: '2024-01-01',
+  dev_cutoff: '2022-12-01',
   embargo_sessions: 21,
   return_basis: 'total_return',
-  as_of: '2023-12-29',
+  as_of: '2022-10-31',
   symbols: ['SPY', 'QQQ', 'IWM', 'TLT', 'GLD'],
   result: {
     version: 'factor-screen-v1',
@@ -145,13 +146,13 @@ const sampleScreenResponse: MathFactorScreenResponse = {
     expression: 'ts_zscore(roc(63), 126)',
     ast_depth: 2,
     ast_nodes: 4,
-    dev_cutoff: '2024-01-01',
+    dev_cutoff: '2022-12-01',
     embargo_sessions: 21,
     n_sessions_input: 1500,
     n_sessions_used: 1353,
     n_assets: 5,
     start_date: '2018-06-01',
-    end_date: '2023-11-30',
+    end_date: '2022-10-31',
     by_horizon: {
       '1d': { horizon: 1, rank_ic_mean: 0.015, rank_ic_std: 0.08, rank_ic_ir: 0.19, rank_ic_n_dates: 1200, ts_ic_mean: 0.01, ts_ic_n_assets: 5 },
       '5d': { horizon: 5, rank_ic_mean: 0.028, rank_ic_std: 0.07, rank_ic_ir: 0.4, rank_ic_n_dates: 1196, ts_ic_mean: 0.02, ts_ic_n_assets: 5 },
@@ -172,12 +173,12 @@ const sampleScreenResponse: MathFactorScreenResponse = {
     ols_valid: true,
     ols_missing_reason: null,
     checks: {
-      valid_ast: true,
-      rank_ic_mean: true,
-      rank_ic_ir: true,
-      lag1_autocorr: true,
-      max_corr_registry: true,
-      hac_alpha_t_stat: true,
+      ic_mag_ok: true,
+      rank_ic_ir_ok: true,
+      autocorr_ok: true,
+      decay_ok: true,
+      orthogonality_ok: true,
+      hac_alpha_ok: true,
     },
     failed_reasons: [],
   },
@@ -304,7 +305,7 @@ describe('FactorLabView & 3-tab /quant integration', () => {
     // Plate 1 funnel
     const funnel = screen.getByRole('region', { name: 'Stage-0 因子挖掘漏斗' })
     expect(within(funnel).getByRole('progressbar', { name: '今日候选筛选配额' })).toHaveAttribute('aria-valuenow', '18')
-    expect(funnel).toHaveTextContent('Dev 封存 (< 2024-01-01) · OOS 零访问')
+    expect(funnel).toHaveTextContent('Dev 封存 (< 2022-12-01) · OOS 零访问')
 
     // Plate 2 filters by family & status
     const registry = screen.getByRole('region', { name: '已挖掘因子榜单' })
@@ -320,7 +321,7 @@ describe('FactorLabView & 3-tab /quant integration', () => {
     await user.click(within(registry).getByRole('button', { name: '展开因子 短波反转因子' }))
     expect(within(registry).getByText(/极端高波动后风险厌恶回落可能产生估值修复/)).toBeInTheDocument()
     expect(within(registry).getByText('与已注册因子相关性过高 (≥0.70)')).toBeInTheDocument()
-    expect(within(registry).getByText('Rank IC 绝对值未达阈值')).toBeInTheDocument()
+    expect(within(registry).getByText('IC 幅度未达阈值 (Rank ≥0.03 / TS ≥0.025)')).toBeInTheDocument()
 
     // Reset filter to all, filter passed, expand trend row -> load into sandbox & jump to compiled strategy
     await user.click(within(registry).getByRole('button', { name: '全部族类' }))
@@ -344,6 +345,8 @@ describe('FactorLabView & 3-tab /quant integration', () => {
     expect(within(result).getByTestId('ic-decay-10d')).toHaveTextContent('+0.0360')
     expect(within(result).getByTestId('ic-decay-21d')).toHaveTextContent('+0.0425')
     expect(within(result).getByLabelText('Stage-0 检验清单')).toHaveTextContent('6/6 通过')
+    expect(within(result).getByLabelText('Stage-0 检验清单')).toHaveTextContent('HAC Alpha 显著性 (t > 1.5)')
+    expect(within(result).getByLabelText('Stage-0 检验清单')).not.toHaveTextContent('hac_alpha_ok')
 
     // Copilot explain button opens drawer with concise prompt
     await user.click(within(result).getByRole('button', { name: '交给 Copilot 解读' }))
@@ -379,7 +382,7 @@ describe('FactorLabView & 3-tab /quant integration', () => {
           return jsonResponse({
             configured: false,
             oos_accessed: false,
-            dev_cutoff: '2024-01-01',
+            dev_cutoff: '2022-12-01',
             utc_date: null,
             max_daily_candidates: 64,
             daily_screened_count: 0,
@@ -403,5 +406,118 @@ describe('FactorLabView & 3-tab /quant integration', () => {
     await user.click(within(banner).getByRole('button', { name: '前往交互沙盒试跑' }))
     const exprInput = screen.getByLabelText('因子表达式')
     expect(exprInput).toHaveFocus()
+  })
+
+  test('handles null metrics/decay, omitted optional fields, and ResearchInboxPanel 0-card vs unconfigured states', async () => {
+    const user = userEvent.setup()
+    vi.stubGlobal(
+      'fetch',
+      vi.fn(async (request: Request) => {
+        const url = new URL(request.url)
+        if (url.pathname === '/api/screens/factor-lab') {
+          return jsonResponse({
+            configured: true,
+            oos_accessed: false,
+            dev_cutoff: '2022-12-01',
+            utc_date: '2026-12-22',
+            max_daily_candidates: 64,
+            daily_screened_count: 1,
+            total_factors: 1,
+            passed_count: 0,
+            rejected_count: 1,
+            compiled_strategy_count: 0,
+            by_family: [{ family: 'trend', total: 1, passed: 0, rejected: 1 }],
+            factors: [
+              {
+                expr_hash: 'nullhash1234',
+                expression: 'roc(21)',
+                name: '空值边界因子',
+                family: 'trend',
+                economic_hypothesis: '',
+                status: 'rejected',
+                metrics: {
+                  rank_ic_mean: null,
+                  rank_ic_ir: null,
+                  ts_ic_mean: null,
+                  lag1_autocorr: null,
+                  max_corr_registry: null,
+                  hac_alpha_t_stat: null,
+                },
+              },
+            ],
+          } satisfies FactorLabResponse)
+        }
+        if (url.pathname === '/api/math/factor-screen') {
+          return jsonResponse({
+            ...sampleScreenResponse,
+            result: {
+              ...sampleScreenResponse.result,
+              passed: false,
+              ic_decay: { '1d': null, '5d': null, '10d': null, '21d': null },
+              by_horizon: {},
+              failed_reasons: ['invalid_expression: bad syntax'],
+            },
+          })
+        }
+        return jsonResponse({}, 404)
+      }),
+    )
+
+    renderQuant('/quant?tab=factors')
+    const registry = await screen.findByRole('region', { name: '已挖掘因子榜单' })
+    await user.click(await within(registry).findByRole('button', { name: '展开因子 空值边界因子' }))
+    expect(within(registry).getByText('全部 Stage-0 检验项均已通过')).toBeInTheDocument()
+
+    await user.click(within(registry).getByRole('button', { name: '载入沙盒试跑' }))
+    const result = await screen.findByTestId('factor-sandbox-result')
+    expect(within(result).getAllByText('数据不足')).toHaveLength(4)
+    expect(result).toHaveTextContent('非法因子表达式：bad syntax')
+
+    cleanup()
+
+    // ResearchInboxPanel: configured with 0 cards renders compact 1-line pill
+    vi.stubGlobal(
+      'fetch',
+      vi.fn(async () =>
+        jsonResponse({
+          configured: true,
+          as_of: '2026-12-22',
+          days: [],
+          promote_ready_cards: [],
+        }),
+      ),
+    )
+    const qc1 = new QueryClient({ defaultOptions: { queries: { retry: false, gcTime: 0 } } })
+    render(
+      <QueryClientProvider client={qc1}>
+        <ResearchInboxPanel onSelectStrategyById={() => {}} />
+      </QueryClientProvider>,
+    )
+    expect(await screen.findByText('夜间研发收件箱')).toBeInTheDocument()
+    expect(screen.getByText('待人工解封 OOS · 0 项')).toBeInTheDocument()
+
+    cleanup()
+
+    // ResearchInboxPanel: unconfigured renders nothing
+    vi.stubGlobal(
+      'fetch',
+      vi.fn(async () =>
+        jsonResponse({
+          configured: false,
+          as_of: null,
+          days: [],
+          promote_ready_cards: [],
+        }),
+      ),
+    )
+    const qc2 = new QueryClient({ defaultOptions: { queries: { retry: false, gcTime: 0 } } })
+    const { container } = render(
+      <QueryClientProvider client={qc2}>
+        <ResearchInboxPanel onSelectStrategyById={() => {}} />
+      </QueryClientProvider>,
+    )
+    await waitFor(() => {
+      expect(container).toBeEmptyDOMElement()
+    })
   })
 })

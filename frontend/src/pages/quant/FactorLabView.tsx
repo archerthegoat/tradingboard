@@ -31,8 +31,9 @@ import {
   formatFactorFailReason,
   type MathFactorScreenHorizon,
 } from './factorLabContracts'
+import { STRATEGY_FINAL_OOS_START } from './quantHelpers'
 
-const DEFAULT_DEV_CUTOFF = '2024-01-01'
+const DEFAULT_DEV_CUTOFF = STRATEGY_FINAL_OOS_START
 const DEFAULT_WINDOW = 1500
 const DEFAULT_EMBARGO = 21
 
@@ -941,7 +942,7 @@ export function FactorLabView({
                             <div
                               key={row.label}
                               data-testid={`ic-decay-${row.label}`}
-                              className="grid grid-cols-[44px_minmax(0,1fr)_84px] items-center gap-3 text-xs tabular-nums"
+                              className="grid grid-cols-[44px_minmax(0,1fr)_minmax(108px,auto)] items-center gap-3 text-xs tabular-nums"
                             >
                               <span className="font-mono font-semibold text-primary">{row.label}</span>
                               {hasVal ? (
@@ -965,7 +966,7 @@ export function FactorLabView({
                               ) : (
                                 <span className="text-muted">数据不足</span>
                               )}
-                              <div className="text-right font-mono">
+                              <div className="whitespace-nowrap text-right font-mono">
                                 <span
                                   className={cn(
                                     !hasVal

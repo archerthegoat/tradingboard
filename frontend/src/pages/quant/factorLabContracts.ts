@@ -41,37 +41,27 @@ export const FACTOR_STATUS_META: Record<FactorStatus, { label: string; tone: Obs
 }
 
 const CHECK_LABELS: Record<string, string> = {
-  valid_ast: 'AST 表达式合法',
-  min_sessions: '最小样本长度',
-  min_assets: '最小标的覆盖',
-  rank_ic_mean: 'Rank IC 均值',
-  rank_ic_ir: 'Rank IC IR',
-  rank_ic_abs: 'Rank IC 显著强度',
-  ic_ir: 'IC 信息比率',
-  ts_ic_mean: '时序 IC 均值',
-  lag1_autocorr: 'Lag-1 自相关 (换手控制)',
-  turnover_autocorr: 'Lag-1 自相关 (换手控制)',
-  max_corr_registry: '与注册库最大相关 (<0.70)',
-  registry_corr: '与注册库最大相关 (<0.70)',
-  hac_alpha_t_stat: 'HAC Alpha t 统计量',
-  hac_alpha: 'HAC Alpha 显著性',
-  ols_valid: 'OLS 回归条件数有效',
+  ic_mag_ok: 'IC 幅度达标 (Rank ≥0.03 或 TS ≥0.025)',
+  rank_ic_ir_ok: 'Rank IC IR 达标 (≥0.40)',
+  autocorr_ok: 'Lag-1 自相关达标 (≥0.70)',
+  decay_ok: 'IC 衰减稳定 (5d ≥ 50% × 1d)',
+  orthogonality_ok: '与注册库去相关 (<0.70)',
+  hac_alpha_ok: 'HAC Alpha 显著性 (t > 1.5)',
 }
 
 const FAIL_REASON_LABELS: Record<string, string> = {
-  invalid_ast: 'AST 语法或算子不合法',
-  ast_depth_exceeded: 'AST 深度超出限制',
-  insufficient_sessions: '有效交易日样本不足',
-  insufficient_assets: '有效标的数不足',
-  rank_ic_below_min: 'Rank IC 绝对值未达阈值',
-  rank_ic_ir_below_min: 'IC IR 未达阈值',
-  ic_ir_below_min: 'IC IR 未达阈值',
-  autocorr_too_low: 'Lag-1 自相关过低（换手过高）',
-  lag1_autocorr_below_min: 'Lag-1 自相关过低（换手过高）',
-  high_corr_with_registry: '与已注册因子相关性过高 (≥0.70)',
-  max_corr_registry_exceeded: '与已注册因子相关性过高 (≥0.70)',
-  hac_alpha_insignificant: 'HAC Alpha 未达统计显著',
-  ols_ill_conditioned: 'OLS 回归矩阵病态',
+  ic_mag_ok: 'IC 幅度未达阈值 (Rank ≥0.03 / TS ≥0.025)',
+  rank_ic_ir_ok: 'Rank IC IR 未达阈值 (≥0.40)',
+  autocorr_ok: 'Lag-1 自相关过低 (<0.70，换手偏高)',
+  decay_ok: 'IC 衰减过快 (5d 低于 1d 的 50%)',
+  orthogonality_ok: '与已注册因子相关性过高 (≥0.70)',
+  hac_alpha_ok: 'HAC Alpha 未达显著 (t ≤ 1.5)',
+  insufficient_obs: '有效交易日样本不足',
+  all_nan_signal: '因子信号全部为空值或无效值',
+  shape_mismatch: '输入收益率面板维度不匹配',
+  prices_shape_mismatch: '输入价格面板维度不匹配',
+  invalid_dates: '交易日期格式非 ISO YYYY-MM-DD',
+  unsorted_dates: '交易日期未严格升序排列',
 }
 
 export function fmtFactorNum(
@@ -99,5 +89,9 @@ export function formatFactorCheckLabel(key: string): string {
 }
 
 export function formatFactorFailReason(reason: string): string {
+  if (reason.startsWith('invalid_expression:')) {
+    const detailText = reason.slice('invalid_expression:'.length).trim()
+    return detailText ? `非法因子表达式：${detailText}` : '非法因子表达式'
+  }
   return FAIL_REASON_LABELS[reason] ?? reason
 }
