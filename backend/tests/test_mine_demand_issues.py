@@ -406,3 +406,190 @@ def test_demand_miner_allowlist_dedup_daily_cap_and_secret_scrubbing(tmp_path, m
     tree = ast.parse(Path(__file__).read_text(encoding="utf-8"))
     bare = [node.lineno for node in ast.walk(tree) if isinstance(node, ast.If) and not node.orelse]
     assert bare == []
+
+
+def test_demand_miner_exclude_prefixes_and_ci_bot_var(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+):
+    # 1. parse_exclude_prefixes merges env + CLI, normalizes trailing slashes, deduplicates,
+    #    handles bare str, and fails closed on traversal, .// bypasses, control chars, & globs.
+    parsed = miner.parse_exclude_prefixes(
+        ["./frontend/src/pages/market/", "frontend/src/pages/quant,frontend/src/pages/market"],
+        env_raw="backend/app/screens/market.py,\nfrontend/src/pages/sectors/\n",
+    )
+    assert parsed == (
+        "backend/app/screens/market.py",
+        "frontend/src/pages/market",
+        "frontend/src/pages/quant",
+        "frontend/src/pages/sectors",
+    )
+    assert miner.parse_exclude_prefixes("frontend/src/pages/market/") == (
+        "frontend/src/pages/market",
+    )
+    for bad in (
+        "../secret",
+        "a/../b",
+        "/etc/passwd",
+        ".//",
+        ".//frontend/src",
+        ".///etc/passwd",
+        "././",
+        "frontend/src/*.tsx",
+        "a\\b",
+        "frontend/src/pages/a\nb",
+        "frontend/src/pages/a\tb",
+        ".",
+        "..",
+    ):
+        with pytest.raises(miner.DemandMinerError, match="invalid exclude prefix"):
+            miner.parse_exclude_prefixes([bad])
+    with pytest.raises(miner.DemandMinerError, match="invalid exclude prefix"):
+        miner.parse_exclude_prefixes(b"frontend/src")  # type: ignore[arg-type]
+
+    # 2. Static signals & filter_proposals exclude exact file/dir prefix without partial match,
+    #    and normalize unnormalized exclude_prefixes passed directly to library functions.
+    repo = _init_miner_repo(tmp_path)
+    (repo / "frontend" / "src" / "components" / "ChartBadgeExtra.tsx").write_text(
+        "export function ChartBadgeExtra() {\n"
+        "  return <button onClick={() => {}}><img src='b.png' /></button>;\n"
+        "}\n" + "\n".join(f"export const e{i} = {i};" for i in range(90)) + "\n",
+        encoding="utf-8",
+    )
+    (repo / "frontend" / "src" / "pages" / "market").mkdir(parents=True)
+    (repo / "frontend" / "src" / "pages" / "market" / "Page.tsx").write_text(
+        "export function MarketPage() {\n"
+        "  return <button onClick={() => {}}><img src='m.png' /></button>;\n"
+        "}\n" + "\n".join(f"export const m{i} = {i};" for i in range(90)) + "\n",
+        encoding="utf-8",
+    )
+    (repo / "frontend" / "src" / "pages" / "market_v2").mkdir(parents=True)
+    (repo / "frontend" / "src" / "pages" / "market_v2" / "Page.tsx").write_text(
+        "export function MarketV2Page() {\n"
+        "  return <button onClick={() => {}}><img src='v2.png' /></button>;\n"
+        "}\n" + "\n".join(f"export const v{i} = {i};" for i in range(90)) + "\n",
+        encoding="utf-8",
+    )
+    subprocess.run(
+        [
+            "git",
+            "-C",
+            str(repo),
+            "add",
+            "frontend/src/components/ChartBadgeExtra.tsx",
+            "frontend/src/pages/market/Page.tsx",
+            "frontend/src/pages/market_v2/Page.tsx",
+        ],
+        check=True,
+        capture_output=True,
+    )
+    subprocess.run(
+        ["git", "-C", str(repo), "commit", "-m", "add siblings"],
+        check=True,
+        capture_output=True,
+    )
+
+    tmap = land.parse_tier_map(REPO_ROOT / "tier-map.yaml")
+    land_mod, guard_mod, scanner_mod = miner._load_guard_deps()
+    raw_excl = [
+        "./frontend/src/components/ChartBadge.tsx",
+        "backend/app/screens/",
+        "./frontend/src/pages/market/",
+    ]
+    excl = miner.parse_exclude_prefixes(raw_excl)
+    sigs = miner.collect_static_signals(
+        repo, tmap, land_mod, guard_mod, scanner_mod, exclude_prefixes=raw_excl
+    )
+    a11y_paths = [item["path"] for item in sigs["frontend_a11y_gaps"]]
+    assert "frontend/src/components/ChartBadge.tsx" not in a11y_paths
+    assert "frontend/src/pages/market/Page.tsx" not in a11y_paths
+    assert "frontend/src/components/ChartBadgeExtra.tsx" in a11y_paths
+    assert "frontend/src/pages/market_v2/Page.tsx" in a11y_paths
+    assert "frontend/src/components/ChartBadge.tsx" not in sigs["frontend_vitest_gaps"]
+    assert "frontend/src/pages/market/Page.tsx" not in sigs["frontend_vitest_gaps"]
+    assert "frontend/src/components/ChartBadgeExtra.tsx" in sigs["frontend_vitest_gaps"]
+    assert "frontend/src/pages/market_v2/Page.tsx" in sigs["frontend_vitest_gaps"]
+    assert "backend/app/screens/helper_screen.py" not in sigs["quant_screen_gaps"]
+
+    # Direct _is_forbidden_target_path bypass regressions (.//, traversal, control chars).
+    for bypass in (
+        ".//",
+        ".//frontend/src/components/ChartBadgeExtra.tsx",
+        ".//backend/app/domain/math.py",
+        ".//scripts/land.py",
+        ".//tier-map.yaml",
+        ".//data/tradingboard.sqlite",
+        ".///etc/passwd",
+        "a/../b",
+        "frontend/src/foo\nbar.tsx",
+    ):
+        blocked, _norm, _msg = miner._is_forbidden_target_path(
+            bypass, tmap, land_mod, guard_mod, scanner_mod, exclude_prefixes=excl
+        )
+        assert blocked is True, f"expected {bypass!r} to be blocked"
+
+    accepted, rejected = miner.filter_proposals(
+        [
+            _proposal("excl-file", ["frontend/src/components/ChartBadge.tsx"]),
+            _proposal("excl-dir", ["backend/app/screens/helper_screen.py"]),
+            _proposal("excl-market", ["frontend/src/pages/market/Page.tsx"]),
+            _proposal("bypass-slashes", [".//frontend/src/components/ChartBadge.tsx"]),
+            _proposal("bypass-domain", [".//backend/app/domain/math.py"]),
+            _proposal("ok-sibling", ["frontend/src/components/ChartBadgeExtra.tsx"]),
+            _proposal("ok-market-v2", ["frontend/src/pages/market_v2/Page.tsx"]),
+        ],
+        tmap,
+        land_mod,
+        guard_mod,
+        scanner_mod,
+        exclude_prefixes=raw_excl,
+    )
+    assert [p["demand_id"] for p in accepted] == ["ok-sibling", "ok-market-v2"]
+    assert len(rejected) == 5
+    excl_rejected = rejected[:3]
+    assert all("excluded active-dev path" in " ".join(r["reasons"]) for r in excl_rejected)
+
+    # 3. run_miner forwards excluded_active_dev_paths in CLI stdin prompt & report JSON,
+    #    and main() merges TB_DEMAND_EXCLUDE_PREFIXES with --exclude-prefix.
+    captured_prompt = tmp_path / "prompt.txt"
+    cli_stub = tmp_path / "cli_excl.py"
+    cli_stub.write_text(
+        "import json, sys\n"
+        "from pathlib import Path\n"
+        f"Path({str(captured_prompt)!r}).write_text(sys.stdin.read(), encoding='utf-8')\n"
+        "print(json.dumps({'schema_version': 'tb.demand_proposal/1', 'proposals': [\n"
+        f"  {json.dumps(_proposal('blocked-p', ['frontend/src/components/ChartBadge.tsx']))},\n"
+        "  "
+        f"{json.dumps(_proposal('allowed-p', ['frontend/src/components/ChartBadgeExtra.tsx']))},\n"
+        "]}))\n",
+        encoding="utf-8",
+    )
+    monkeypatch.setenv(
+        "TB_DEMAND_EXCLUDE_PREFIXES",
+        "backend/app/screens/,frontend/src/pages/market",
+    )
+    rc = miner.main(
+        [
+            "--repo",
+            str(repo),
+            "--cli-cmd",
+            f"{sys.executable} {cli_stub}",
+            "--exclude-prefix",
+            "./frontend/src/components/ChartBadge.tsx",
+            "--dry-run",
+        ]
+    )
+    assert rc == 0
+    report = json.loads(capsys.readouterr().out)
+    prompt_seen = captured_prompt.read_text(encoding="utf-8")
+    assert "excluded_active_dev_paths" in prompt_seen
+    assert "Never target any path listed under excluded_active_dev_paths" in prompt_seen
+    assert report["excluded_prefixes"] == list(excl)
+    assert report["accepted_count"] == 1
+    assert report["would_open"] == "allowed-p"
+    assert len(report["rejected"]) == 1
+
+    # 4. CI bot-path-guard forwards optional Mode 2B repo variable.
+    ci_text = (REPO_ROOT / ".github" / "workflows" / "ci.yml").read_text(encoding="utf-8")
+    assert "bot-path-guard:" in ci_text
+    guard_section = ci_text.split("bot-path-guard:", 1)[1]
+    assert "TB_TRUSTED_PROPOSAL_BOT_ID: ${{ vars.TB_TRUSTED_PROPOSAL_BOT_ID }}" in guard_section
