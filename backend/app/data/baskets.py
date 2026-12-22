@@ -352,8 +352,10 @@ def build_basket_series(
         pass
 
     closes = [_closes(part) for part in parts]
-    ew_series = market.linked_basket(closes) if symbol == "MEM" else market.basket(closes)
+    ew_series = market.linked_basket(closes)
     max_member_day = max(part[-1].date for part in parts)
+    common_dates = set.intersection(*({d for d, _ in part} for part in closes))
+    common_last = max(common_dates) if common_dates else None
 
     mcaps_by_sym: dict[str, dict[str, float]] = {}
     unverified_members: list[str] = []
@@ -391,8 +393,9 @@ def build_basket_series(
         latest_seg = []
 
     if len(ew_series) >= 2:
-        min_needed = min(max(2, min_capped_cw_bars), len(ew_series))
-        fresh_floor = ew_series[-1][0]
+        fresh_floor = common_last if common_last is not None else ew_series[-1][0]
+        ew_common_len = sum(1 for d, _ in ew_series if d <= fresh_floor)
+        min_needed = min(max(2, min_capped_cw_bars), max(2, ew_common_len))
     else:
         min_needed = max(2, min_capped_cw_bars)
         fresh_floor = max_member_day

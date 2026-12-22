@@ -645,7 +645,7 @@ describe('v13 PR3 Track B: Market Compass, FX/Gold Anchor Bar, Plumbing Pipeline
     expect(fedChart.setCrosshairPosition).toHaveBeenCalledWith(6.85, '2026-12-20', expect.anything())
   })
 
-  test('6. SectorDrawer renders 3-role badges (incl. 生态巨头 · 0%指数权), filters IBM/GOOGL via role pills, and hands off 调整成分 to Ring 1 Copilot', async () => {
+  test('6. SectorDrawer hides weight column on custom baskets, separates ecosystem giants into collapsible disclosure without 0.0% or 龙头 pill, filters core roles, and hands off 调整成分 to Ring 1 Copilot', async () => {
     const user = userEvent.setup()
     const roleHoldings = [
       {
@@ -783,24 +783,40 @@ describe('v13 PR3 Track B: Market Compass, FX/Gold Anchor Bar, Plumbing Pipeline
     const drawer = await screen.findByTestId('sector-drawer')
     expect(await within(drawer).findByText('IONQ')).toBeInTheDocument()
 
-    // All 3 role badges render cleanly inside holding rows with explicit non-dilution tooltip on ecosystem_giant
+    // Clean title without Capped-CW jargon, and no 权重 column on custom basket table
+    expect(within(drawer).getByText(/自建篮子成分（2 只 · 上限市值聚合）/)).toBeInTheDocument()
     const holdingsTable = drawer.querySelector('table') as HTMLElement
+    expect(within(holdingsTable).queryByText('权重')).toBeNull()
     expect(within(holdingsTable).getByText('核心纯血')).toBeInTheDocument()
     expect(within(holdingsTable).getByText('关键供应链')).toBeInTheDocument()
-    const giantBadges = within(holdingsTable).getAllByText('生态巨头 · 0%指数权')
-    expect(giantBadges).toHaveLength(2)
-    expect(giantBadges[0]).toHaveAttribute('title', expect.stringContaining('不稀释'))
-    expect(drawer.querySelector('tr[data-holding-symbol="IBM"]')).toHaveTextContent('0.0%')
+    expect(within(holdingsTable).queryByText('IBM')).toBeNull()
+    expect(within(holdingsTable).queryByText('GOOGL')).toBeNull()
 
-    // Role filter pills isolate IBM & GOOGL under 生态巨头
+    // Role filter pills cover core members only (全部 / 核心纯血 / 关键供应链)
     const roleFilter = within(drawer).getByTestId('sector-role-filter')
-    await user.click(within(roleFilter).getByRole('button', { name: /生态巨头/ }))
-    const visibleSymbols = Array.from(drawer.querySelectorAll('tbody tr')).map((r) => r.getAttribute('data-holding-symbol'))
-    expect(visibleSymbols).toEqual(['IBM', 'GOOGL'])
+    expect(within(roleFilter).queryByRole('button', { name: /生态巨头/ })).toBeNull()
+    expect(within(roleFilter).getByRole('button', { name: /全部/ })).toHaveTextContent('(2)')
 
-    // Switch back to 核心纯血 -> isolates IONQ
+    // Separate collapsible ecosystem-giants-section starts collapsed with 2 只
+    const giantsSection = within(drawer).getByTestId('ecosystem-giants-section')
+    const giantsToggle = within(giantsSection).getByRole('button', { name: /关联生态巨头参考（不计入板块走势）/ })
+    expect(giantsToggle).toHaveAttribute('aria-expanded', 'false')
+    expect(giantsToggle).toHaveTextContent('2 只')
+    expect(within(giantsSection).queryByText('IBM')).toBeNull()
+
+    // Expanding shows clean reference rows with 生态参考 badge, ZERO 0.0%, ZERO 权重, ZERO 龙头 pill
+    await user.click(giantsToggle)
+    expect(giantsToggle).toHaveAttribute('aria-expanded', 'true')
+    expect(within(giantsSection).getByText('IBM')).toBeInTheDocument()
+    expect(within(giantsSection).getByText('GOOGL')).toBeInTheDocument()
+    expect(within(giantsSection).getAllByText('生态参考')).toHaveLength(2)
+    expect(within(giantsSection).queryByText('权重')).toBeNull()
+    expect(within(giantsSection).queryByText('0.0%')).toBeNull()
+    expect(within(giantsSection).queryByText('龙头')).toBeNull()
+
+    // Switch core table filter to 核心纯血 -> isolates IONQ inside main table
     await user.click(within(roleFilter).getByRole('button', { name: /核心纯血/ }))
-    const pureSymbols = Array.from(drawer.querySelectorAll('tbody tr')).map((r) => r.getAttribute('data-holding-symbol'))
+    const pureSymbols = Array.from(holdingsTable.querySelectorAll('tbody tr')).map((r) => r.getAttribute('data-holding-symbol'))
     expect(pureSymbols).toEqual(['IONQ'])
 
     // Click quiet "调整成分" button -> opens Copilot with Ring 1 propose_theme_members_update prompt (ZERO direct writes!)
