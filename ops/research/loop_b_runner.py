@@ -1061,6 +1061,102 @@ def _merge_errors_by_key(
     return [by_key[k] for k in order]
 
 
+def _merge_factor_mining(prev_fm: Any, cur_fm: Any) -> dict[str, Any] | None:
+    """Merge Stage-0 factor mining summaries across same-UTC-day Loop (b) cycles."""
+    prev_is_dict = isinstance(prev_fm, dict)
+    cur_is_dict = isinstance(cur_fm, dict)
+    if not prev_is_dict and not cur_is_dict:
+        return None
+    elif prev_is_dict and not cur_is_dict:
+        return copy.deepcopy(prev_fm)
+    elif cur_is_dict and not prev_is_dict:
+        return copy.deepcopy(cur_fm)
+    else:
+        pass
+
+    queued_files: list[str] = []
+    seen_q: set[str] = set()
+    for src in (prev_fm, cur_fm):
+        raw_qf = src.get("queued_files")
+        if not isinstance(raw_qf, list):
+            continue
+        else:
+            pass
+        for fname in raw_qf:
+            fname_s = str(fname).strip()
+            if fname_s and fname_s not in seen_q:
+                seen_q.add(fname_s)
+                queued_files.append(fname_s)
+            else:
+                pass
+
+    merged_errors: list[dict[str, Any]] = []
+    seen_err_keys: set[tuple[str, str]] = set()
+    for src in (prev_fm, cur_fm):
+        raw_errs = src.get("errors")
+        if not isinstance(raw_errs, list):
+            continue
+        else:
+            pass
+        for err in raw_errs:
+            if not isinstance(err, dict):
+                continue
+            else:
+                pass
+            ek = (str(err.get("expression") or ""), str(err.get("error") or ""))
+            if ek not in seen_err_keys:
+                seen_err_keys.add(ek)
+                merged_errors.append(copy.deepcopy(err))
+            else:
+                pass
+
+    prev_status = str(prev_fm.get("status") or "")
+    cur_status = str(cur_fm.get("status") or "")
+    if prev_status == "daily_cap_reached" or cur_status == "daily_cap_reached":
+        status = "daily_cap_reached"
+    elif cur_status == "skipped_no_api" and prev_status and prev_status != "skipped_no_api":
+        status = prev_status
+    else:
+        status = cur_status or prev_status or "ok"
+
+    if cur_fm.get("propose") is not None:
+        propose = copy.deepcopy(cur_fm["propose"])
+    else:
+        propose = copy.deepcopy(prev_fm.get("propose"))
+
+    if queued_files:
+        compiled = len(queued_files)
+    else:
+        compiled = int(prev_fm.get("compiled") or 0) + int(cur_fm.get("compiled") or 0)
+
+    return {
+        "invoked": bool(prev_fm.get("invoked")) or bool(cur_fm.get("invoked")),
+        "status": status,
+        "oos_accessed": bool(prev_fm.get("oos_accessed")) or bool(cur_fm.get("oos_accessed")),
+        "propose": propose,
+        "candidates_loaded": int(prev_fm.get("candidates_loaded") or 0)
+        + int(cur_fm.get("candidates_loaded") or 0),
+        "skipped_seen": int(prev_fm.get("skipped_seen") or 0)
+        + int(cur_fm.get("skipped_seen") or 0),
+        "screened": int(prev_fm.get("screened") or 0) + int(cur_fm.get("screened") or 0),
+        "passed_new": int(prev_fm.get("passed_new") or 0) + int(cur_fm.get("passed_new") or 0),
+        "daily_screened_count": max(
+            int(prev_fm.get("daily_screened_count") or 0),
+            int(cur_fm.get("daily_screened_count") or 0),
+        ),
+        "max_daily_candidates": int(
+            cur_fm.get("max_daily_candidates") or prev_fm.get("max_daily_candidates") or 64
+        ),
+        "total_survivors": max(
+            int(prev_fm.get("total_survivors") or 0),
+            int(cur_fm.get("total_survivors") or 0),
+        ),
+        "compiled": compiled,
+        "queued_files": queued_files,
+        "errors": merged_errors,
+    }
+
+
 def merge_daily_inbox_summary(
     inbox_json_path: Path,
     current_summary: dict[str, Any],
@@ -1128,6 +1224,9 @@ def merge_daily_inbox_summary(
         "ui_base_url": current_summary.get("ui_base_url") or prev.get("ui_base_url"),
         "oos_accessed": False,
         "inbox_path": current_summary["inbox_path"],
+        "factor_mining": _merge_factor_mining(
+            prev.get("factor_mining"), current_summary.get("factor_mining")
+        ),
         "budget": {
             "max_daily_trials": int(cur_budget.get("max_daily_trials") or 0),
             "used_before": int(prev_budget.get("used_before") or 0),
@@ -1248,6 +1347,46 @@ def render_daily_inbox(summary: dict[str, Any]) -> str:
         f"**Promote-Ready Survivors**: `{counts['promote_ready']}`",
         "",
     ]
+
+    fm = summary.get("factor_mining")
+    if isinstance(fm, dict) and fm.get("invoked"):
+        fm_status = _sanitize_md_inline(fm.get("status") or "ok", max_len=40)
+        fm_daily = int(fm.get("daily_screened_count") or 0)
+        fm_cap = int(fm.get("max_daily_candidates") or 64)
+        fm_screened = int(fm.get("screened") or 0)
+        fm_passed = int(fm.get("passed_new") or 0)
+        fm_survivors = int(fm.get("total_survivors") or 0)
+        fm_compiled = int(fm.get("compiled") or 0)
+        fm_errors = len(fm.get("errors") or [])
+        raw_qf = fm.get("queued_files")
+        fm_queued: list[str] = []
+        if isinstance(raw_qf, list):
+            for name in raw_qf:
+                cleaned = _sanitize_md_inline(name, max_len=80).replace("`", "")
+                if cleaned:
+                    fm_queued.append(cleaned)
+                else:
+                    pass
+        else:
+            pass
+        lines.extend(
+            [
+                "## Stage-0 Factor Mining Summary (Dev-Only, OOS Sealed)",
+                "",
+                f"- Status: `{fm_status}` | Daily Cap: `{fm_daily}/{fm_cap}` | "
+                f"Screened: `{fm_screened}` | Passed New: `{fm_passed}` | "
+                f"Total Survivors: `{fm_survivors}` | Compiled: `{fm_compiled}` | "
+                f"Errors: `{fm_errors}`",
+            ]
+        )
+        if fm_queued:
+            joined = ", ".join(f"`{name}`" for name in fm_queued)
+            lines.append(f"- Queued Strategy Specs: {joined}")
+        else:
+            pass
+        lines.append("")
+    else:
+        pass
 
     survivors: list[dict[str, Any]] = summary.get("survivors") or []
     lines.append("## Promote-Ready Survivors (Awaiting Human OOS Unseal)")

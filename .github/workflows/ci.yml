@@ -130,6 +130,7 @@ jobs:
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
           BASE_SHA: ${{ github.event.pull_request.base.sha }}
           HEAD_SHA: ${{ github.event.pull_request.head.sha }}
+          TB_TRUSTED_PROPOSAL_BOT_ID: ${{ vars.TB_TRUSTED_PROPOSAL_BOT_ID }}
         run: |
           set -euo pipefail
           if [[ ! "${BASE_SHA}" =~ ^[0-9a-f]{40}$ ]] || [[ ! "${HEAD_SHA}" =~ ^[0-9a-f]{40}$ ]]; then
