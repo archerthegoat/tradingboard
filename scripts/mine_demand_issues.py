@@ -855,12 +855,35 @@ def open_proposal_issue(
     if not isinstance(res, dict):
         raise DemandMinerError("unexpected non-object response creating proposal issue")
     else:
+        raw_labels = res.get("labels")
+        if not isinstance(raw_labels, list):
+            raise DemandMinerError(
+                f"GitHub response missing valid labels list on issue #{res.get('number')}"
+            )
+        else:
+            applied = _issue_label_names(res)
+            forbidden_applied = [lbl for lbl in applied if lbl.strip().lower() in FORBIDDEN_LABELS]
+            if forbidden_applied:
+                raise DemandMinerError(
+                    f"GitHub returned forbidden label(s) {sorted(forbidden_applied)} "
+                    f"on issue #{res.get('number')}"
+                )
+            else:
+                pass
+            missing = [lbl for lbl in labels if lbl not in applied]
+            if missing:
+                raise DemandMinerError(
+                    f"GitHub stripped requested label(s) {missing} on issue #{res.get('number')} "
+                    "(verify GitHub App has issues:write permission)"
+                )
+            else:
+                pass
         return {
             "demand_id": proposal["demand_id"],
             "demand_hash": proposal["demand_hash"],
             "issue_number": res.get("number"),
             "html_url": res.get("html_url"),
-            "labels": list(labels),
+            "labels": sorted(applied),
         }
 
 

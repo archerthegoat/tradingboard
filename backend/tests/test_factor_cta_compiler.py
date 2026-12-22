@@ -13,6 +13,7 @@ from typing import Any
 
 import pytest
 
+from app.domain import factor_screen as fs
 from app.domain import strategy_spec as sp
 
 REPO_ROOT = Path(__file__).resolve().parents[2]
@@ -461,6 +462,67 @@ def test_factor_propose_validation_and_prompt_rs_and_sign_rules():
     ):
         ok, reason = agent_mod.validate_proposed_factor(_cand(valid_expr))
         assert ok is True, f"{valid_expr!r} unexpectedly rejected: {reason}"
+
+    # Real 2026-12-22 depth-5 proposals rejected client-side before hitting Core 422.
+    for depth5_expr in (
+        "cs_rank(roc(126) / (vol(126) + 1)) - cs_rank(vol(21))",
+        "cs_rank(ema(21) / ema(63) - 1) - cs_rank(roc(126))",
+    ):
+        ok_d5, msg_d5 = agent_mod.validate_proposed_factor(_cand(depth5_expr))
+        assert ok_d5 is False
+        assert "AST depth exceeds max 4" in msg_d5
+
+    # System prompt documents depth budget rule.
+    assert "Depth budget rule:" in agent_mod._FACTOR_PROPOSE_SYSTEM_PROMPT
+    assert "depth 5 (INVALID)" in agent_mod._FACTOR_PROPOSE_SYSTEM_PROMPT
+
+    # Node cap (>12 nodes) rejection & explicit boundary/parity check vs frozen factor_screen.py.
+    too_many_nodes = (
+        "((roc(5) + roc(10)) + (roc(21) + roc(63))) + ((vol(5) + vol(10)) + (vol(21) + vol(63)))"
+    )
+    ok_nodes, msg_nodes = agent_mod.validate_proposed_factor(_cand(too_many_nodes))
+    assert ok_nodes is False
+    assert "AST node count exceeds max 12" in msg_nodes
+
+    parity_cases = (
+        "cs_rank(roc(126) / vol(63)) - cs_rank(vol(21))",
+        "clip(ts_zscore(roc(21), 63), -2.5, 2.5)",
+        "cs_rank(rs(63, 'SPY'))",
+        "cs_rank(rs(63, SPY))",
+        "-(vol(21) / vol(126))",
+        "roc(1)",
+        "ema(504)",
+        "cs_rank(roc(126) / (vol(126) + 1)) - cs_rank(vol(21))",
+        "cs_rank(ema(21) / ema(63) - 1) - cs_rank(roc(126))",
+        too_many_nodes,
+        "abs(roc(21))",
+        "roc(0)",
+        "ema(1)",
+        "ema(505)",
+        "clip(roc(21), 2.0, 1.0)",
+        "~roc(21)",
+        "roc(21) ** 2",
+        "roc(21) + True",
+        "cs_rank(roc(21), 2)",
+        "rs(63, 252)",
+    )
+    for expr in parity_cases:
+        agent_ok, agent_msg = agent_mod.validate_proposed_factor(_cand(expr))
+        try:
+            fs.parse_factor_expression(expr)
+            fs_ok = True
+        except fs.FactorExpressionError:
+            fs_ok = False
+        assert agent_ok is fs_ok, f"parity mismatch for {expr!r}: agent=({agent_ok}, {agent_msg!r})"
+
+    # Standalone _validate_factor_ast strip/empty/length/type parity and non-string rejection.
+    assert agent_mod._validate_factor_ast("  roc(21)  ")[0] is True
+    assert agent_mod._validate_factor_ast("")[0] is False
+    assert agent_mod._validate_factor_ast("roc(21) + " + "1" * 250)[0] is False
+    assert agent_mod._validate_factor_ast(123)[0] is False  # type: ignore[arg-type]
+    bad_type_cand = _cand("roc(21)")
+    bad_type_cand["expression"] = 123
+    assert agent_mod.validate_proposed_factor(bad_type_cand)[0] is False
 
 
 def test_loop_b_status_and_exit_code_on_operational_stage1_errors(

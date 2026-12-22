@@ -63,6 +63,10 @@ _VALID_VERDICTS: frozenset[str] = frozenset(
     {"pass_with_caution", "caution", "reject_thesis", "reviewed"}
 )
 _VALID_FACTOR_FAMILIES: frozenset[str] = frozenset({"trend", "vol_regime", "cross_sectional"})
+_MAX_FACTOR_AST_DEPTH = 4
+_MAX_FACTOR_AST_NODES = 12
+_PRICE_WINDOW_OPS: frozenset[str] = frozenset({"roc", "ema", "sma", "vol", "dd"})
+_ALLOWED_FACTOR_OPS: frozenset[str] = _PRICE_WINDOW_OPS | {"rs", "ts_zscore", "cs_rank", "clip"}
 _FORBIDDEN_EXPR_TOKENS_RE = re.compile(
     r"(__|import|lambda|exec|eval|open|getattr|setattr|delattr|globals|locals|\[|\])",
     re.IGNORECASE,
@@ -79,6 +83,11 @@ _FACTOR_PROPOSE_SYSTEM_PROMPT = (
     "- `rs(w, bench)` benchmark rule: `bench` MUST be a benchmark ETF ticker symbol identifier "
     "or quoted string such as `'SPY'`, `'QQQ'`, `'IWM'`, or `'TLT'` "
     "(NEVER an integer window like `rs(63, 252)`).\n"
+    "- Depth budget rule: EVERY unary/binary operator and function call adds +1 depth "
+    "(root=1, max depth=4, max nodes=12). For example, "
+    "`cs_rank(roc(126) / (vol(126) + 1)) - cs_rank(vol(21))` is depth 5 (INVALID); "
+    "keep outer expressions flat like `cs_rank(roc(126) / vol(126))` (depth 3) or "
+    "`-cs_rank(vol(21))` (depth 3).\n"
     "- Sign orientation rule: Stage-0 screening checks positive `rank_ic_ir >= 0.40` and "
     "positive `hac_alpha_t_stat > 1.5`. Whenever an economic hypothesis expects a negative "
     "relationship (e.g., lower volatility or shallower drawdown outperforms), wrap the "
@@ -863,6 +872,163 @@ def load_factor_registry_summary(state_dir: Path | None) -> dict[str, Any]:
     return summary
 
 
+class _FactorASTError(ValueError):
+    """Fail-closed error mirroring `factor_screen.parse_factor_expression`."""
+
+
+def _validate_factor_ast(
+    expr: str,
+    *,
+    max_depth: int = _MAX_FACTOR_AST_DEPTH,
+    max_nodes: int = _MAX_FACTOR_AST_NODES,
+) -> tuple[bool, str]:
+    """Mirror `backend/app/domain/factor_screen.py::parse_factor_expression` in pure stdlib."""
+    if not isinstance(expr, str):
+        return False, "expression must be a string"
+    else:
+        pass
+    cleaned = expr.strip()
+    if not cleaned:
+        return False, "expression must be non-empty"
+    else:
+        pass
+    if len(cleaned) > 256:
+        return False, f"expression length {len(cleaned)} exceeds 256 chars"
+    else:
+        pass
+    try:
+        parsed_tree = ast.parse(cleaned, mode="eval")
+    except SyntaxError as exc:
+        return False, f"factor expression syntax error: {exc.msg}"
+
+    def _parse_const_number(node: ast.AST, ctx: str) -> float:
+        if isinstance(node, ast.Constant) and isinstance(node.value, (int, float)):
+            if isinstance(node.value, bool):
+                raise _FactorASTError(f"{ctx}: boolean literal forbidden")
+            else:
+                val = float(node.value)
+                if math.isfinite(val):
+                    return val
+                else:
+                    raise _FactorASTError(f"{ctx}: non-finite numeric literal")
+        elif isinstance(node, ast.UnaryOp) and isinstance(node.op, (ast.USub, ast.UAdd)):
+            inner = _parse_const_number(node.operand, ctx)
+            return -inner if isinstance(node.op, ast.USub) else inner
+        else:
+            raise _FactorASTError(f"{ctx}: expected finite numeric constant")
+
+    def _parse_window(node: ast.AST, ctx: str, *, min_val: int = 2) -> int:
+        if (
+            isinstance(node, ast.Constant)
+            and isinstance(node.value, int)
+            and not isinstance(node.value, bool)
+        ):
+            w = int(node.value)
+            if min_val <= w <= 504:
+                return w
+            else:
+                raise _FactorASTError(f"{ctx}: window {w} outside [{min_val}, 504]")
+        else:
+            raise _FactorASTError(f"{ctx}: window must be an integer literal")
+
+    def _parse_bench(node: ast.AST, ctx: str) -> str:
+        if isinstance(node, ast.Name):
+            sym = node.id.strip().upper()
+        elif isinstance(node, ast.Constant) and isinstance(node.value, str):
+            sym = node.value.strip().upper()
+        else:
+            raise _FactorASTError(f"{ctx}: benchmark must be ticker identifier or string")
+        if _SYMBOL_RE.match(sym):
+            return sym
+        else:
+            raise _FactorASTError(f"{ctx}: invalid benchmark symbol {sym!r}")
+
+    node_counter = [0]
+
+    def _bump(depth: int) -> None:
+        if depth > max_depth:
+            raise _FactorASTError(f"AST depth exceeds max {max_depth}")
+        else:
+            pass
+        node_counter[0] += 1
+        if node_counter[0] > max_nodes:
+            raise _FactorASTError(f"AST node count exceeds max {max_nodes}")
+        else:
+            pass
+
+    def _visit(node: ast.AST, depth: int) -> None:
+        _bump(depth)
+        if isinstance(node, ast.Constant):
+            _parse_const_number(node, "constant")
+        elif isinstance(node, ast.UnaryOp):
+            if not isinstance(node.op, (ast.USub, ast.UAdd)):
+                raise _FactorASTError(f"disallowed unary op: {type(node.op).__name__}")
+            else:
+                _visit(node.operand, depth + 1)
+        elif isinstance(node, ast.BinOp):
+            if not isinstance(node.op, (ast.Add, ast.Sub, ast.Mult, ast.Div)):
+                raise _FactorASTError(f"disallowed binary op: {type(node.op).__name__}")
+            else:
+                _visit(node.left, depth + 1)
+                _visit(node.right, depth + 1)
+        elif isinstance(node, ast.Call):
+            if node.keywords:
+                raise _FactorASTError("keyword arguments are not permitted")
+            else:
+                pass
+            if not isinstance(node.func, ast.Name):
+                raise _FactorASTError("only direct function calls are permitted")
+            else:
+                pass
+            fn_name = node.func.id
+            if fn_name not in _ALLOWED_FACTOR_OPS:
+                raise _FactorASTError(f"disallowed operator {fn_name!r}")
+            else:
+                pass
+            args = node.args
+            if fn_name in _PRICE_WINDOW_OPS:
+                if len(args) != 1:
+                    raise _FactorASTError(f"{fn_name}(w) requires exactly 1 arg")
+                else:
+                    min_w = 1 if fn_name == "roc" else 2
+                    _parse_window(args[0], fn_name, min_val=min_w)
+            elif fn_name == "rs":
+                if len(args) != 2:
+                    raise _FactorASTError("rs(w, bench) requires exactly 2 args")
+                else:
+                    _parse_window(args[0], "rs", min_val=2)
+                    _parse_bench(args[1], "rs.bench")
+            elif fn_name == "ts_zscore":
+                if len(args) != 2:
+                    raise _FactorASTError("ts_zscore(expr, w) requires exactly 2 args")
+                else:
+                    _parse_window(args[1], "ts_zscore", min_val=2)
+                    _visit(args[0], depth + 1)
+            elif fn_name == "cs_rank":
+                if len(args) != 1:
+                    raise _FactorASTError("cs_rank(expr) requires exactly 1 arg")
+                else:
+                    _visit(args[0], depth + 1)
+            else:
+                if len(args) != 3:
+                    raise _FactorASTError("clip(expr, lo, hi) requires exactly 3 args")
+                else:
+                    lo = _parse_const_number(args[1], "clip.lo")
+                    hi = _parse_const_number(args[2], "clip.hi")
+                    if lo >= hi:
+                        raise _FactorASTError(f"clip requires lo ({lo}) < hi ({hi})")
+                    else:
+                        _visit(args[0], depth + 1)
+        else:
+            raise _FactorASTError(f"disallowed AST node: {type(node).__name__}")
+
+    try:
+        _visit(parsed_tree.body, 1)
+    except _FactorASTError as exc:
+        return False, str(exc)
+    return True, "ok"
+
+
 def validate_proposed_factor(item: Any) -> tuple[bool, str]:
     """Fail-closed validation for LLM-proposed Stage-0 causal factor hypotheses."""
     if not isinstance(item, dict):
@@ -870,7 +1036,11 @@ def validate_proposed_factor(item: Any) -> tuple[bool, str]:
     else:
         pass
     name = str(item.get("name") or "").strip()
-    expr = " ".join(str(item.get("expression") or "").strip().split())
+    raw_expr = item.get("expression")
+    if not isinstance(raw_expr, str):
+        return False, "expression must be a string"
+    else:
+        expr = " ".join(raw_expr.strip().split())
     family = str(item.get("family") or "").strip().lower()
     hypothesis = str(item.get("economic_hypothesis") or "").strip()
     mapping = item.get("strategy3_mapping")
@@ -904,40 +1074,7 @@ def validate_proposed_factor(item: Any) -> tuple[bool, str]:
         return False, "forbidden trade-order/account word in name/economic_hypothesis"
     else:
         pass
-    try:
-        parsed_tree = ast.parse(expr, mode="eval")
-    except SyntaxError as exc:
-        return False, f"factor expression syntax error: {exc.msg}"
-    for node in ast.walk(parsed_tree):
-        if isinstance(node, ast.Call) and isinstance(node.func, ast.Name) and node.func.id == "rs":
-            if node.keywords or len(node.args) != 2:
-                return False, "rs(w, bench) requires exactly 2 positional args"
-            else:
-                pass
-            win_arg = node.args[0]
-            if (
-                not isinstance(win_arg, ast.Constant)
-                or isinstance(win_arg.value, bool)
-                or type(win_arg.value) is not int
-                or not (2 <= win_arg.value <= 504)
-            ):
-                return False, "rs window arg must be an integer literal in [2, 504]"
-            else:
-                pass
-            bench_arg = node.args[1]
-            if isinstance(bench_arg, ast.Name):
-                bench_sym = bench_arg.id.strip().upper()
-            elif isinstance(bench_arg, ast.Constant) and isinstance(bench_arg.value, str):
-                bench_sym = bench_arg.value.strip().upper()
-            else:
-                return False, "rs benchmark arg must be a ticker symbol identifier or string"
-            if not _SYMBOL_RE.match(bench_sym):
-                return False, f"invalid rs benchmark symbol: {bench_sym!r}"
-            else:
-                pass
-        else:
-            pass
-    return True, "ok"
+    return _validate_factor_ast(expr)
 
 
 def run_factor_propose_mode(
