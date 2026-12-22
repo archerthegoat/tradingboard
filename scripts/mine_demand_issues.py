@@ -862,9 +862,7 @@ def open_proposal_issue(
             )
         else:
             applied = _issue_label_names(res)
-            forbidden_applied = [
-                lbl for lbl in applied if lbl.strip().lower() in FORBIDDEN_LABELS
-            ]
+            forbidden_applied = [lbl for lbl in applied if lbl.strip().lower() in FORBIDDEN_LABELS]
             if forbidden_applied:
                 raise DemandMinerError(
                     f"GitHub returned forbidden label(s) {sorted(forbidden_applied)} "
