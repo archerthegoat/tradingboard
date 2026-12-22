@@ -1,4 +1,4 @@
-"""TB-as-Plugin Active Command Harness v9.0 (13 Ring 0 Auto Tools + 7 Ring 1 Confirm Proposals)."""
+"""TB-as-Plugin Active Command Harness v9.0 (13 Ring 0 Auto Tools + 8 Ring 1 Confirm Proposals)."""
 
 from __future__ import annotations
 
@@ -41,6 +41,10 @@ VALID_COMBINER_REBALANCES: frozenset[str] = frozenset({"monthly", "weekly", "dai
 VALID_PRESET_REBALANCES: frozenset[str] = frozenset({"monthly", "weekly"})
 MIN_PRESET_COV_WINDOW = 60
 MAX_PRESET_COV_WINDOW = 504
+VALID_THEME_MEMBER_ROLES: frozenset[str] = frozenset(
+    {"pure_play", "supply_chain", "ecosystem_giant"}
+)
+_US_MEMBER_SYMBOL_RE = re.compile(r"^[A-Z]{1,5}([.-][A-Z])?$")
 # Decoupled canonical sector/theme/style symbols (NO `app.*` imports in sidecar).
 _KNOWN_SECTOR_SYMBOLS: frozenset[str] = frozenset(
     {
@@ -62,13 +66,17 @@ _KNOWN_SECTOR_SYMBOLS: frozenset[str] = frozenset(
         "AIPOWER",
         "AIDC",
         "IGV",
-        "CYBERSEC",
+        "CIBR",
         "QUANTUM",
         "ORBITAL",
-        "RETAIL",
+        "ROBOTICS",
+        "XRT",
+        "XME",
         "XBI",
         "ITA",
         "KRE",
+        "FINTECH",
+        "DEFENSE_TECH",
         "QQQ",
         "IWM",
         "RSP",
@@ -129,6 +137,7 @@ RING1_TOOL_NAMES: frozenset[str] = frozenset(
         "propose_save_monte_carlo",
         "propose_push_catalyst_note",
         "propose_decide_pending_dossier",
+        "propose_theme_members_update",
     }
 )
 
@@ -248,6 +257,9 @@ _TOOL_ROWS: tuple[str, ...] = (
     "|scope catalyst_type sentiment importance title summary",
     "propose_decide_pending_dossier|[Ring 1 提案] 待审档案 approve/reject/ignore 卡片。"
     "|symbol:s version:i action:dec_a note:s|symbol version action",
+    "propose_theme_members_update|[Ring 1 提案] 编辑自定义主题篮子三角色成分股确认卡片"
+    "（pure_play/supply_chain/ecosystem_giant，pure_play 全局互斥）。"
+    "|theme_symbol:s add_members:oa remove_members:sa note:s|theme_symbol",
 )
 OPENAI_TOOLS: tuple[dict[str, Any], ...] = tuple(_mk_tool(*row.split("|", 3)) for row in _TOOL_ROWS)
 
@@ -2314,6 +2326,227 @@ def _propose_ring1_tool(
                 f"dossier:{sym}",
             ],
         )
+
+    elif name == "propose_theme_members_update":
+        theme_sym = _validate_symbol(args.get("theme_symbol"), required=True)
+        assert theme_sym is not None
+        raw_add = args.get("add_members")
+        raw_rem = args.get("remove_members")
+        _require(
+            raw_add is None or isinstance(raw_add, list),
+            "add_members must be a list of {symbol, role} objects",
+        )
+        _require(
+            raw_rem is None or isinstance(raw_rem, list),
+            "remove_members must be a list of ticker symbols",
+        )
+        add_list: list[dict[str, Any]] = []
+        add_seen: set[str] = set()
+        for idx, entry in enumerate(raw_add if isinstance(raw_add, list) else ()):
+            _require(isinstance(entry, Mapping), f"add_members[{idx}] must be an object")
+            assert isinstance(entry, Mapping)
+            m_sym = str(entry.get("symbol") or "").strip().upper()
+            _require(
+                bool(m_sym) and _US_MEMBER_SYMBOL_RE.fullmatch(m_sym) is not None,
+                f"add_members[{idx}].symbol invalid US ticker: {entry.get('symbol')!r}",
+            )
+            m_role = str(entry.get("role") or "").strip().lower()
+            _require(
+                m_role in VALID_THEME_MEMBER_ROLES,
+                f"add_members[{idx}].role invalid: {m_role!r}; "
+                f"allowed: {sorted(VALID_THEME_MEMBER_ROLES)}",
+            )
+            _require(m_sym not in add_seen, f"Duplicate symbol in add_members: {m_sym}")
+            add_seen.add(m_sym)
+            m_note = context_pack.sanitize_research_text(
+                entry.get("note") or "", strict_action_words=True, max_len=280
+            )
+            add_list.append({"symbol": m_sym, "role": m_role, "note": m_note or None})
+
+        rem_list: list[str] = []
+        for idx, raw_s in enumerate(raw_rem if isinstance(raw_rem, list) else ()):
+            _require(isinstance(raw_s, str), f"remove_members[{idx}] must be a string")
+            r_sym = str(raw_s).strip().upper()
+            _require(
+                bool(r_sym) and _US_MEMBER_SYMBOL_RE.fullmatch(r_sym) is not None,
+                f"remove_members[{idx}] invalid ticker: {raw_s!r}",
+            )
+            if r_sym not in rem_list:
+                rem_list.append(r_sym)
+            else:
+                pass
+        _require(
+            bool(add_list or rem_list),
+            "propose_theme_members_update requires non-empty add_members or remove_members",
+        )
+        note_clean = context_pack.sanitize_research_text(
+            args.get("note") or "", strict_action_words=True, max_len=280
+        )
+
+        # Fail-closed read of live Core `/api/themes` taxonomy (never invent current members).
+        themes_raw = client.request_json("GET", "/api/themes", ring=0)
+        themes_list = (
+            themes_raw.get("themes")
+            if isinstance(themes_raw, Mapping) and isinstance(themes_raw.get("themes"), list)
+            else None
+        )
+        _require(
+            themes_list is not None,
+            "Core /api/themes returned unexpected payload; cannot compute safe theme diff",
+        )
+        assert themes_list is not None
+
+        target_theme: Mapping[str, Any] | None = None
+        other_pure_play_owner: dict[str, str] = {}
+        for th in themes_list:
+            if not isinstance(th, Mapping):
+                continue
+            else:
+                pass
+            t_sym = str(th.get("symbol") or "").strip().upper()
+            if t_sym == theme_sym:
+                target_theme = th
+                continue
+            else:
+                pass
+            if str(th.get("asset_class") or "").strip().lower() != "basket":
+                continue
+            else:
+                pass
+            for mem in th.get("members") if isinstance(th.get("members"), list) else ():
+                if (
+                    isinstance(mem, Mapping)
+                    and str(mem.get("role") or "").strip().lower() == "pure_play"
+                ):
+                    msym = str(mem.get("symbol") or "").strip().upper()
+                    if msym:
+                        other_pure_play_owner[msym] = t_sym
+                    else:
+                        pass
+                else:
+                    pass
+
+        _require(target_theme is not None, f"Theme {theme_sym} not found in active themes")
+        assert target_theme is not None
+        _require(
+            str(target_theme.get("asset_class") or "").strip().lower() == "basket",
+            f"{theme_sym} is an official ETF; only custom baskets support member edits",
+        )
+
+        cur_members: list[dict[str, Any]] = []
+        old_role_by_sym: dict[str, str] = {}
+        for mem in (
+            target_theme.get("members") if isinstance(target_theme.get("members"), list) else ()
+        ):
+            if not isinstance(mem, Mapping):
+                continue
+            else:
+                pass
+            msym = str(mem.get("symbol") or "").strip().upper()
+            mrole = str(mem.get("role") or "pure_play").strip().lower()
+            if msym and mrole in VALID_THEME_MEMBER_ROLES:
+                mnote = str(mem.get("note") or "").strip() or None
+                cur_members.append({"symbol": msym, "role": mrole, "note": mnote})
+                old_role_by_sym[msym] = mrole
+            else:
+                pass
+
+        rem_set = set(rem_list)
+        add_by_sym = {item["symbol"]: item for item in add_list}
+        result_members: list[dict[str, Any]] = []
+        seen_result: set[str] = set()
+        for existing in cur_members:
+            esym = existing["symbol"]
+            if esym in rem_set and esym not in add_by_sym:
+                continue
+            else:
+                pass
+            if esym in add_by_sym:
+                upd = add_by_sym[esym]
+                result_members.append(
+                    {
+                        "symbol": esym,
+                        "role": upd["role"],
+                        "note": upd["note"] if upd["note"] is not None else existing["note"],
+                    }
+                )
+            else:
+                result_members.append(existing)
+            seen_result.add(esym)
+
+        for item in add_list:
+            if item["symbol"] not in seen_result:
+                result_members.append(item)
+                seen_result.add(item["symbol"])
+            else:
+                pass
+
+        index_count = sum(1 for m in result_members if m["role"] in ("pure_play", "supply_chain"))
+        _require(
+            len(result_members) >= 1 and index_count >= 1,
+            f"{theme_sym} must retain at least 1 pure_play or supply_chain index member",
+        )
+
+        # Client-side global pure_play uniqueness guard before emitting proposal card.
+        conflicts = [
+            f"{m['symbol']}（已归属 {other_pure_play_owner[m['symbol']]}）"
+            for m in result_members
+            if m["role"] == "pure_play" and m["symbol"] in other_pure_play_owner
+        ]
+        _require(
+            not conflicts,
+            f"pure_play 全局互斥冲突：{'、'.join(conflicts)}；"
+            "请改用 supply_chain 或 ecosystem_giant",
+        )
+
+        diff_lines: list[str] = []
+        newly_added: list[str] = []
+        changed_roles: list[str] = []
+        for m in result_members:
+            msym, mrole = m["symbol"], m["role"]
+            if msym not in old_role_by_sym:
+                diff_lines.append(f"+ {msym} ({mrole})")
+                newly_added.append(msym)
+            elif old_role_by_sym[msym] != mrole:
+                diff_lines.append(f"~ {msym} ({old_role_by_sym[msym]} -> {mrole})")
+                changed_roles.append(msym)
+            else:
+                pass
+        removed_actual = [s for s in old_role_by_sym if s not in seen_result]
+        for rsym in removed_actual:
+            diff_lines.append(f"- {rsym}")
+        _require(bool(diff_lines), f"No effective member changes for {theme_sym}")
+        if note_clean:
+            diff_lines.append(f"~ 备注: {note_clean}")
+        else:
+            pass
+
+        body_members: list[dict[str, Any]] = []
+        for m in result_members:
+            row_obj: dict[str, Any] = {"symbol": m["symbol"], "role": m["role"]}
+            if m.get("note"):
+                row_obj["note"] = m["note"]
+            else:
+                pass
+            body_members.append(row_obj)
+
+        t_label = str(target_theme.get("label") or theme_sym)
+        return store.create_proposal(
+            tool_name=name,
+            title=f"更新主题篮子 {theme_sym}（{t_label}）成分股",
+            summary=(
+                f"{theme_sym}: +{len(newly_added)} / ~{len(changed_roles)} / "
+                f"-{len(removed_actual)}（更新后共 {len(result_members)} 只）"
+            ),
+            diff_lines=diff_lines,
+            payload={
+                "kind": "theme_members_update",
+                "theme_symbol": theme_sym,
+                "body": {"members": body_members},
+                "added_symbols": newly_added,
+            },
+            invalidate_scopes=["sectors", "themes"],
+        )
     else:
         raise ValueError(f"Unknown Ring 1 proposal tool: {name!r}")
 
@@ -2429,6 +2662,54 @@ def execute_confirmed_proposal(
             client,
             scopes,
         )
+    elif kind == "theme_members_update":
+        theme_sym = urllib.parse.quote(str(p["theme_symbol"]), safe="")
+        put_res = client.request_json(
+            "PUT", f"/api/themes/{theme_sym}/members", json_body=p["body"], ring=1
+        )
+        raw_added = (
+            put_res.get("added_symbols")
+            if isinstance(put_res, Mapping) and isinstance(put_res.get("added_symbols"), list)
+            else p.get("added_symbols")
+        )
+        to_refresh: list[str] = []
+        for raw_s in raw_added if isinstance(raw_added, list) else ():
+            s_clean = str(raw_s or "").strip().upper()
+            if (
+                s_clean
+                and _US_MEMBER_SYMBOL_RE.fullmatch(s_clean) is not None
+                and s_clean not in to_refresh
+            ):
+                to_refresh.append(s_clean)
+            else:
+                pass
+        refresh_chunks: list[Any] = []
+        refresh_warnings: list[str] = []
+        for idx in range(0, len(to_refresh), 5):
+            chunk = to_refresh[idx : idx + 5]
+            try:
+                ref_resp = client.request_json(
+                    "POST",
+                    "/api/data/refresh/symbols",
+                    json_body={"symbols": chunk, "scopes": ["bars", "edgar"]},
+                    ring=1,
+                    timeout=30.0,
+                )
+                refresh_chunks.append(ref_resp)
+            except (tb_client.TradingBoardClientError, context_pack.SidecarIsolationError) as exc:
+                refresh_warnings.append(_safe_tool_error(exc))
+        out_res: dict[str, Any] = (
+            dict(put_res) if isinstance(put_res, Mapping) else {"update": put_res}
+        )
+        if to_refresh:
+            out_res["symbol_refresh"] = {
+                "requested": to_refresh,
+                "chunks": refresh_chunks,
+                "warnings": refresh_warnings,
+            }
+        else:
+            pass
+        return _sync_result(out_res, client, scopes)
     elif kind in ("strategy_explore", "event_explore"):
         target_path, body = (
             ("/api/strategies/trials" if kind == "strategy_explore" else "/api/events/trials"),

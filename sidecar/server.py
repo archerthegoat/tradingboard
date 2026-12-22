@@ -314,8 +314,39 @@ _DAILY_BRIEF_SYSTEM_PROMPT = (
     + "   - **盘面定调**：1-2 句概括宏观姿态、四柱状态与目标暴露。\n"
     + "   - **板块与波动异动**：点出领涨/走弱板块 Top 信号与 VIX1D/VVIX/SPX 周度 ±1σ 关键数字。\n"
     + "   - **今日关键证伪点**：列出 1-2 条可观测证伪阈值或风险触发点。\n"
-    + "7. 严禁虚构数值或输出买卖下单指令，末尾必须附带提供的 `[tb_data_hash:<12位哈希>]`。"
+    + "7. 严禁虚构数值或输出买卖下单指令，注意区分量纲："
+    + "`daily_verdict.stress_score` 为四柱压力计数（`0-8` 分制，见 `stress_score_scale`），"
+    + "与八象限综合压力分（`octant_composite_score_0_100`，`0-100` 分制）完全不同，切勿混用；"
+    + "末尾必须附带提供的 `[tb_data_hash:<12位哈希>]`。"
 )
+
+
+def _extract_octant_score_0_100(
+    rd: Mapping[str, Any],
+    ms_raw: Mapping[str, Any],
+    dv_raw: Mapping[str, Any],
+) -> float | None:
+    """Extract 0-100 Octant Compass composite score if present on radar/market_summary."""
+    containers: list[Mapping[str, Any]] = [dv_raw, ms_raw, rd]
+    for parent in (ms_raw, rd):
+        for sub_key in ("octant_compass", "octant_telemetry"):
+            sub = parent.get(sub_key)
+            if isinstance(sub, Mapping):
+                containers.append(sub)
+            else:
+                pass
+    for box in containers:
+        for fld in (
+            "octant_composite_score_0_100",
+            "composite_stress_score",
+            "composite_score",
+        ):
+            val = context_pack._finite_float(box.get(fld))
+            if val is not None:
+                return round(val, 2)
+            else:
+                pass
+    return None
 
 
 def _compact_daily_brief_radar(radar_raw: Any) -> dict[str, Any]:
@@ -339,7 +370,13 @@ def _compact_daily_brief_radar(radar_raw: Any) -> dict[str, Any]:
             verdict[k] = context_pack._compact_value(dv_raw[k], key_name=k)
         else:
             pass
+    verdict["stress_score_scale"] = "0-8"
     ms_raw = rd.get("market_summary") if isinstance(rd.get("market_summary"), Mapping) else {}
+    octant_score = _extract_octant_score_0_100(rd, ms_raw, dv_raw)
+    if octant_score is not None:
+        verdict["octant_composite_score_0_100"] = octant_score
+    else:
+        pass
     pillars_out: list[dict[str, Any]] = []
     for pil in ms_raw.get("pillars") if isinstance(ms_raw.get("pillars"), list) else ():
         if isinstance(pil, Mapping):
@@ -394,18 +431,23 @@ def _compact_daily_brief_radar(radar_raw: Any) -> dict[str, Any]:
         rd.get("vol_term_hysteresis") if isinstance(rd.get("vol_term_hysteresis"), Mapping) else {}
     )
     catalysts = context_pack._normalize_news_items(rd.get("macro_catalysts"))[:8]
+    market_summary_out: dict[str, Any] = {
+        "overall_state": ms_raw.get("overall_state"),
+        "regime_label": ms_raw.get("regime_label"),
+        "funding_state": ms_raw.get("funding_state"),
+        "pillars": pillars_out,
+        "anchors": anchors_out,
+    }
+    if octant_score is not None:
+        market_summary_out["octant_composite_score_0_100"] = octant_score
+    else:
+        pass
     return {
         "posture": rd.get("posture"),
         "combined_exposure_pct": rd.get("combined_exposure_pct"),
         "cash_weight": rd.get("cash_weight"),
         "daily_verdict": verdict,
-        "market_summary": {
-            "overall_state": ms_raw.get("overall_state"),
-            "regime_label": ms_raw.get("regime_label"),
-            "funding_state": ms_raw.get("funding_state"),
-            "pillars": pillars_out,
-            "anchors": anchors_out,
-        },
+        "market_summary": market_summary_out,
         "collateral_state": (
             {
                 "state_code": coll_raw.get("state_code"),

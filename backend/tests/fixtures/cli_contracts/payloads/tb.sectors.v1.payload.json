@@ -969,7 +969,7 @@
           },
           {
             "symbol": "MEM",
-            "label": "DRAM",
+            "label": "DRAM / 存储",
             "rel_1d": null,
             "rel_1w": null,
             "rel_1m": null,
@@ -1029,7 +1029,7 @@
             "breadth_sma50_pct": null,
             "leader_count": null,
             "spec_count": null,
-            "flow_coverage": "0/5",
+            "flow_coverage": "0/8",
             "trend_enum": {
               "code": "insufficient_history",
               "label": "历史不足"
@@ -1337,7 +1337,7 @@
             "breadth_sma50_pct": null,
             "leader_count": null,
             "spec_count": null,
-            "flow_coverage": "0/6",
+            "flow_coverage": "0/7",
             "trend_enum": {
               "code": "insufficient_history",
               "label": "历史不足"
@@ -1430,7 +1430,7 @@
             }
           },
           {
-            "symbol": "CYBERSEC",
+            "symbol": "CIBR",
             "label": "网络安全",
             "rel_1d": null,
             "rel_1w": null,
@@ -1468,17 +1468,17 @@
               "rv20_rv60_ratio": null,
               "rel63_pct": null,
               "rel63_as_of": null,
-              "rank_null_reason": "incomplete_basket_membership",
-              "is_custom_basket": true,
-              "basket_caveat": "2026 篮子 · 仅描述现状（含选股幸存者偏差，不作历史预测）",
+              "rank_null_reason": "insufficient_obs",
+              "is_custom_basket": false,
+              "basket_caveat": null,
               "evidence_status": "descriptive_only",
               "rank_null_reason_enum": {
-                "code": "incomplete_basket_membership",
-                "label": "篮子成分未全员上市"
+                "code": "insufficient_obs",
+                "label": "有效观测不足"
               }
             },
             "cluster": "software_frontier",
-            "weighting_mode": "equal_weight_fallback",
+            "weighting_mode": "etf",
             "median_1w": null,
             "median_1m": null,
             "median_3m": null,
@@ -1491,7 +1491,7 @@
             "breadth_sma50_pct": null,
             "leader_count": null,
             "spec_count": null,
-            "flow_coverage": "0/10",
+            "flow_coverage": null,
             "trend_enum": {
               "code": "insufficient_history",
               "label": "历史不足"
@@ -1502,8 +1502,8 @@
               "label": "软件前沿"
             },
             "weighting_mode_enum": {
-              "code": "equal_weight_fallback",
-              "label": "等权回退"
+              "code": "etf",
+              "label": "直连 ETF"
             }
           },
           {
@@ -1568,7 +1568,7 @@
             "breadth_sma50_pct": null,
             "leader_count": null,
             "spec_count": null,
-            "flow_coverage": "0/5",
+            "flow_coverage": "0/7",
             "trend_enum": {
               "code": "insufficient_history",
               "label": "历史不足"
@@ -1661,8 +1661,8 @@
             }
           },
           {
-            "symbol": "RETAIL",
-            "label": "核心消费零售",
+            "symbol": "ROBOTICS",
+            "label": "机器人与自主系统",
             "rel_1d": null,
             "rel_1w": null,
             "rel_1m": null,
@@ -1708,7 +1708,7 @@
                 "label": "篮子成分未全员上市"
               }
             },
-            "cluster": "consumer_defense",
+            "cluster": "software_frontier",
             "weighting_mode": "equal_weight_fallback",
             "median_1w": null,
             "median_1m": null,
@@ -1722,7 +1722,84 @@
             "breadth_sma50_pct": null,
             "leader_count": null,
             "spec_count": null,
-            "flow_coverage": "0/8",
+            "flow_coverage": "0/9",
+            "trend_enum": {
+              "code": "insufficient_history",
+              "label": "历史不足"
+            },
+            "quadrant_enum": null,
+            "cluster_enum": {
+              "code": "software_frontier",
+              "label": "软件前沿"
+            },
+            "weighting_mode_enum": {
+              "code": "equal_weight_fallback",
+              "label": "等权回退"
+            }
+          },
+          {
+            "symbol": "XRT",
+            "label": "零售消费",
+            "rel_1d": null,
+            "rel_1w": null,
+            "rel_1m": null,
+            "rel_3m": null,
+            "rel_6m": null,
+            "trend": "历史不足",
+            "drawdown": null,
+            "rvol_1d": null,
+            "rvol_5d": null,
+            "large_net": null,
+            "large_net_5d": null,
+            "flow_date": null,
+            "quadrant": null,
+            "as_of": null,
+            "gap": "没有日线",
+            "stretch": {
+              "as_of": null,
+              "stale": true,
+              "obs_days": 0,
+              "history_start": null,
+              "rank_basis_start": null,
+              "ext50_pct": null,
+              "ext50_pct_rank": null,
+              "ext50_obs": 0,
+              "ext200_pct": null,
+              "ext200_pct_rank": null,
+              "ext200_obs": 0,
+              "sigma_200d": null,
+              "sigma_200d_pct_rank": null,
+              "sigma_200d_obs": 0,
+              "rv20_pct": null,
+              "rv20_pct_rank": null,
+              "rv20_obs": 0,
+              "rv20_rv60_ratio": null,
+              "rel63_pct": null,
+              "rel63_as_of": null,
+              "rank_null_reason": "insufficient_obs",
+              "is_custom_basket": false,
+              "basket_caveat": null,
+              "evidence_status": "descriptive_only",
+              "rank_null_reason_enum": {
+                "code": "insufficient_obs",
+                "label": "有效观测不足"
+              }
+            },
+            "cluster": "consumer_defense",
+            "weighting_mode": "etf",
+            "median_1w": null,
+            "median_1m": null,
+            "median_3m": null,
+            "skew_gap_1w": null,
+            "skew_gap_1m": null,
+            "hype_share_1w": null,
+            "is_local_hype": null,
+            "spec_spread_1w": null,
+            "breadth_ema20_pct": null,
+            "breadth_sma50_pct": null,
+            "leader_count": null,
+            "spec_count": null,
+            "flow_coverage": null,
             "trend_enum": {
               "code": "insufficient_history",
               "label": "历史不足"
@@ -1733,8 +1810,85 @@
               "label": "消费防御"
             },
             "weighting_mode_enum": {
-              "code": "equal_weight_fallback",
-              "label": "等权回退"
+              "code": "etf",
+              "label": "直连 ETF"
+            }
+          },
+          {
+            "symbol": "XME",
+            "label": "金属矿业",
+            "rel_1d": null,
+            "rel_1w": null,
+            "rel_1m": null,
+            "rel_3m": null,
+            "rel_6m": null,
+            "trend": "历史不足",
+            "drawdown": null,
+            "rvol_1d": null,
+            "rvol_5d": null,
+            "large_net": null,
+            "large_net_5d": null,
+            "flow_date": null,
+            "quadrant": null,
+            "as_of": null,
+            "gap": "没有日线",
+            "stretch": {
+              "as_of": null,
+              "stale": true,
+              "obs_days": 0,
+              "history_start": null,
+              "rank_basis_start": null,
+              "ext50_pct": null,
+              "ext50_pct_rank": null,
+              "ext50_obs": 0,
+              "ext200_pct": null,
+              "ext200_pct_rank": null,
+              "ext200_obs": 0,
+              "sigma_200d": null,
+              "sigma_200d_pct_rank": null,
+              "sigma_200d_obs": 0,
+              "rv20_pct": null,
+              "rv20_pct_rank": null,
+              "rv20_obs": 0,
+              "rv20_rv60_ratio": null,
+              "rel63_pct": null,
+              "rel63_as_of": null,
+              "rank_null_reason": "insufficient_obs",
+              "is_custom_basket": false,
+              "basket_caveat": null,
+              "evidence_status": "descriptive_only",
+              "rank_null_reason_enum": {
+                "code": "insufficient_obs",
+                "label": "有效观测不足"
+              }
+            },
+            "cluster": "cyclical_bio",
+            "weighting_mode": "etf",
+            "median_1w": null,
+            "median_1m": null,
+            "median_3m": null,
+            "skew_gap_1w": null,
+            "skew_gap_1m": null,
+            "hype_share_1w": null,
+            "is_local_hype": null,
+            "spec_spread_1w": null,
+            "breadth_ema20_pct": null,
+            "breadth_sma50_pct": null,
+            "leader_count": null,
+            "spec_count": null,
+            "flow_coverage": null,
+            "trend_enum": {
+              "code": "insufficient_history",
+              "label": "历史不足"
+            },
+            "quadrant_enum": null,
+            "cluster_enum": {
+              "code": "cyclical_bio",
+              "label": "周期国防"
+            },
+            "weighting_mode_enum": {
+              "code": "etf",
+              "label": "直连 ETF"
             }
           },
           {
@@ -1966,6 +2120,160 @@
             "weighting_mode_enum": {
               "code": "etf",
               "label": "直连 ETF"
+            }
+          },
+          {
+            "symbol": "FINTECH",
+            "label": "加密基建与金融科技",
+            "rel_1d": null,
+            "rel_1w": null,
+            "rel_1m": null,
+            "rel_3m": null,
+            "rel_6m": null,
+            "trend": "历史不足",
+            "drawdown": null,
+            "rvol_1d": null,
+            "rvol_5d": null,
+            "large_net": null,
+            "large_net_5d": null,
+            "flow_date": null,
+            "quadrant": null,
+            "as_of": null,
+            "gap": "没有日线",
+            "stretch": {
+              "as_of": null,
+              "stale": true,
+              "obs_days": 0,
+              "history_start": null,
+              "rank_basis_start": null,
+              "ext50_pct": null,
+              "ext50_pct_rank": null,
+              "ext50_obs": 0,
+              "ext200_pct": null,
+              "ext200_pct_rank": null,
+              "ext200_obs": 0,
+              "sigma_200d": null,
+              "sigma_200d_pct_rank": null,
+              "sigma_200d_obs": 0,
+              "rv20_pct": null,
+              "rv20_pct_rank": null,
+              "rv20_obs": 0,
+              "rv20_rv60_ratio": null,
+              "rel63_pct": null,
+              "rel63_as_of": null,
+              "rank_null_reason": "incomplete_basket_membership",
+              "is_custom_basket": true,
+              "basket_caveat": "2026 篮子 · 仅描述现状（含选股幸存者偏差，不作历史预测）",
+              "evidence_status": "descriptive_only",
+              "rank_null_reason_enum": {
+                "code": "incomplete_basket_membership",
+                "label": "篮子成分未全员上市"
+              }
+            },
+            "cluster": "cyclical_bio",
+            "weighting_mode": "equal_weight_fallback",
+            "median_1w": null,
+            "median_1m": null,
+            "median_3m": null,
+            "skew_gap_1w": null,
+            "skew_gap_1m": null,
+            "hype_share_1w": null,
+            "is_local_hype": null,
+            "spec_spread_1w": null,
+            "breadth_ema20_pct": null,
+            "breadth_sma50_pct": null,
+            "leader_count": null,
+            "spec_count": null,
+            "flow_coverage": "0/12",
+            "trend_enum": {
+              "code": "insufficient_history",
+              "label": "历史不足"
+            },
+            "quadrant_enum": null,
+            "cluster_enum": {
+              "code": "cyclical_bio",
+              "label": "周期国防"
+            },
+            "weighting_mode_enum": {
+              "code": "equal_weight_fallback",
+              "label": "等权回退"
+            }
+          },
+          {
+            "symbol": "DEFENSE_TECH",
+            "label": "国防科技与无人机",
+            "rel_1d": null,
+            "rel_1w": null,
+            "rel_1m": null,
+            "rel_3m": null,
+            "rel_6m": null,
+            "trend": "历史不足",
+            "drawdown": null,
+            "rvol_1d": null,
+            "rvol_5d": null,
+            "large_net": null,
+            "large_net_5d": null,
+            "flow_date": null,
+            "quadrant": null,
+            "as_of": null,
+            "gap": "没有日线",
+            "stretch": {
+              "as_of": null,
+              "stale": true,
+              "obs_days": 0,
+              "history_start": null,
+              "rank_basis_start": null,
+              "ext50_pct": null,
+              "ext50_pct_rank": null,
+              "ext50_obs": 0,
+              "ext200_pct": null,
+              "ext200_pct_rank": null,
+              "ext200_obs": 0,
+              "sigma_200d": null,
+              "sigma_200d_pct_rank": null,
+              "sigma_200d_obs": 0,
+              "rv20_pct": null,
+              "rv20_pct_rank": null,
+              "rv20_obs": 0,
+              "rv20_rv60_ratio": null,
+              "rel63_pct": null,
+              "rel63_as_of": null,
+              "rank_null_reason": "incomplete_basket_membership",
+              "is_custom_basket": true,
+              "basket_caveat": "2026 篮子 · 仅描述现状（含选股幸存者偏差，不作历史预测）",
+              "evidence_status": "descriptive_only",
+              "rank_null_reason_enum": {
+                "code": "incomplete_basket_membership",
+                "label": "篮子成分未全员上市"
+              }
+            },
+            "cluster": "cyclical_bio",
+            "weighting_mode": "equal_weight_fallback",
+            "median_1w": null,
+            "median_1m": null,
+            "median_3m": null,
+            "skew_gap_1w": null,
+            "skew_gap_1m": null,
+            "hype_share_1w": null,
+            "is_local_hype": null,
+            "spec_spread_1w": null,
+            "breadth_ema20_pct": null,
+            "breadth_sma50_pct": null,
+            "leader_count": null,
+            "spec_count": null,
+            "flow_coverage": "0/10",
+            "trend_enum": {
+              "code": "insufficient_history",
+              "label": "历史不足"
+            },
+            "quadrant_enum": null,
+            "cluster_enum": {
+              "code": "cyclical_bio",
+              "label": "周期国防"
+            },
+            "weighting_mode_enum": {
+              "code": "equal_weight_fallback",
+              "label": "等权回退"
             }
           }
         ]
@@ -4349,6 +4657,6 @@
   },
   "warnings": [
     "SPX 分层覆盖率未达 90% 门禁（MCap 0/500、Vol63 0/500），个股分层与情绪诊断已保持空/unknown",
-    "没有日线：XLC、XLF、XLV、XLI、XLB、XLRE、SMH、MEM、OPTX、SERV、AIPOWER、AIDC、IGV、CYBERSEC、QUANTUM、ORBITAL、RETAIL、XBI、ITA、KRE、DJI"
+    "没有日线：XLC、XLF、XLV、XLI、XLB、XLRE、SMH、MEM、OPTX、SERV、AIPOWER、AIDC、IGV、CIBR、QUANTUM、ORBITAL、ROBOTICS、XRT、XME、XBI、ITA、KRE、FINTECH、DEFENSE_TECH、DJI"
   ]
 }
