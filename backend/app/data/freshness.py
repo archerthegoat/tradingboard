@@ -15,7 +15,7 @@ from typing import Literal
 
 import httpx
 
-from app.data import cboe, cftc, edgar, fred, holdings_free, shiller, store, yahoo
+from app.data import cboe, cftc, edgar, fred, holdings_free, shiller, squeezemetrics, store, yahoo
 from app.domain.bars import NEW_YORK, is_session_complete
 from app.domain.calendar import (
     expected_obs_date,
@@ -72,6 +72,7 @@ SLA_FRED_WEEKLY = 7
 # Monthly causal release (`monthly_next_15th`) spans ~53 NYSE sessions if DataHub lags 1 day
 # past the 15th of M+1; 65 sessions provides ~12 trading-day grace before marking stale.
 SLA_SHILLER_MONTHLY = 65
+SLA_SQUEEZEMETRICS = 2
 SLA_CBOE_IV = 1
 SLA_CFTC_WEEKLY = 8
 SLA_HOLDINGS_WEEKLY = 10
@@ -80,7 +81,9 @@ SLA_FUNDAMENTALS_EDGAR = 1
 SLA_FUNDAMENTALS_LEGACY = 100
 
 # Supplemental best-effort datasets whose transient upstream failures should never fail daily EOD.
-NON_BLOCKING_SUPPLEMENTAL_KEYS: frozenset[str] = frozenset({shiller.SERIES_KEY})
+NON_BLOCKING_SUPPLEMENTAL_KEYS: frozenset[str] = frozenset(
+    {shiller.SERIES_KEY, *squeezemetrics.SERIES}
+)
 
 RATE_BASIS_ALERT_BP = 15.0
 RATE_CROSSCHECK_FRED: dict[str, str] = {
@@ -408,6 +411,7 @@ def evaluate_freshness(
     macro_bar_meta = store.bars_as_of_map(conn, list(MACRO_BAR_LIST))
     fred_meta = store.series_as_of_map(conn, list(fred.SERIES))
     shiller_meta = store.series_as_of_map(conn, [shiller.SERIES_KEY])
+    sm_meta = store.series_as_of_map(conn, list(squeezemetrics.SERIES))
     cboe_meta = store.series_as_of_map(conn, list(cboe.SERIES))
     cot_meta = store.cot_as_of_map(conn)
     holdings_meta = store.etf_holdings_as_of_map(conn, list(holdings_free.SUPPORTED_ETFS))
@@ -573,6 +577,24 @@ def evaluate_freshness(
         )
     else:
         pass
+
+    for sm_key in squeezemetrics.SERIES:
+        if sm_key in sm_meta or sm_key in recorded:
+            sm_as_of, sm_src = sm_meta.get(sm_key, (None, None))
+            items.append(
+                _classify_item(
+                    key=sm_key,
+                    group="macro",
+                    as_of=sm_as_of,
+                    source=sm_src or squeezemetrics.SOURCE,
+                    sla_sessions=SLA_SQUEEZEMETRICS,
+                    expected=expected,
+                    spy_sessions=spy_sessions,
+                    recorded=recorded,
+                )
+            )
+        else:
+            pass
 
     for key in cboe.SERIES:
         as_of, src = cboe_meta.get(key, (None, None))
@@ -771,7 +793,12 @@ def persist_freshness(
 
 
 def _group_for_key(key: str) -> GroupKey:
-    if key in yahoo.MACRO_BAR_SYMBOLS or key in fred.SERIES or key == shiller.SERIES_KEY:
+    if (
+        key in yahoo.MACRO_BAR_SYMBOLS
+        or key in fred.SERIES
+        or key == shiller.SERIES_KEY
+        or key in squeezemetrics.SERIES
+    ):
         return "macro"
     elif key in cboe.SERIES:
         return "iv"
@@ -786,6 +813,8 @@ def _group_for_key(key: str) -> GroupKey:
 def _default_source_for_key(key: str) -> str:
     if key == shiller.SERIES_KEY:
         return shiller.SOURCE
+    elif key in squeezemetrics.SERIES:
+        return squeezemetrics.SOURCE
     elif key in fred.SERIES:
         return "fred"
     elif key in cboe.SERIES:
@@ -804,6 +833,8 @@ def _default_source_for_key(key: str) -> str:
 def _default_sla_for_key(key: str) -> int:
     if key == shiller.SERIES_KEY:
         return SLA_SHILLER_MONTHLY
+    elif key in squeezemetrics.SERIES:
+        return SLA_SQUEEZEMETRICS
     elif key.startswith("DIV_"):
         return SLA_DIVIDENDS_WEEKLY
     elif key in fred.SERIES:

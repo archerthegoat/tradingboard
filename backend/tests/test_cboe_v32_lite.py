@@ -295,12 +295,22 @@ def test_volatility_screen_v32_lite_math_regime_isolation_and_gex_note(tmp_path:
     ]
     assert body["iv_curve"]["regime"] == "contango"
 
-    # Honest GEX slot
+    # Honest GEX slot (with backward-compatible PR B defaults when SM_SPX_GEX is absent)
     assert body["gex"] == {
         "available": False,
         "value": None,
         "as_of": None,
         "note": GEX_UNAVAILABLE_NOTE,
+        "regime": "unavailable",
+        "change_1d": None,
+        "pct_1y": None,
+        "pct_5y": None,
+        "obs_count": 0,
+        "basis": "dealer_oi_assumption_eod",
+        "source": "squeezemetrics",
+        "dix_pct": None,
+        "dix_pct_1y": None,
+        "history": [],
     }
     assert body["gex"]["note"] == (
         "暂不基于公开 OI 静态方向假设估算 GEX，仅预留经成交方向标定的真 GEX 扩展槽"

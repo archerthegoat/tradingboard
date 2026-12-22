@@ -2,6 +2,7 @@ import { useQuery } from '@tanstack/react-query'
 import { Fragment, useMemo, useState } from 'react'
 import {
   type CreditLiquidityCard,
+  type GexSlot,
   type IvPoint,
   type StatusResponse,
   statusQuery,
@@ -12,7 +13,7 @@ import {
 import { useReportAiContext } from '@/components/AiWorkspaceContext'
 import type { ShadedZone } from '@/components/charts/chartPrimitives'
 import { CHART_COLORS } from '@/components/charts/chartTheme'
-import { type ChartSeriesConfig, LightweightChartWrapper } from '@/components/charts/LightweightChartWrapper'
+import { type ChartPriceLine, type ChartSeriesConfig, LightweightChartWrapper } from '@/components/charts/LightweightChartWrapper'
 import {
   DataTable,
   type DataTableColumn,
@@ -43,6 +44,51 @@ const REGIME_STYLE: Record<VolatilityScreen['iv_curve']['regime'], { label: stri
 const TERM_NODES = ['VIX9D', 'VIX', 'VIX3M', 'VIX6M'] as const
 const pct0 = (v: number | null | undefined) => (isNum(v) ? `${v.toFixed(0)}%` : '—')
 const pctP = (v: number | null | undefined) => (isNum(v) ? `P${Math.round(v)}` : '—')
+
+const GEX_ZERO_PRICE_LINES: readonly ChartPriceLine[] = [
+  { price: 0, color: 'rgba(148, 163, 184, 0.5)', lineStyle: 'dashed', title: '0' },
+]
+
+const GEX_REGIME_META: Record<
+  NonNullable<GexSlot['regime']>,
+  { short: string; tone: StatusBadgeTone; badgeTone: ObsidianBadgeTone; headline: string }
+> = {
+  positive_dampening: {
+    short: '正Gamma压波',
+    tone: 'pos',
+    badgeTone: 'pos',
+    headline: '正 Gamma 区间：做市商高抛低吸倾向压制波动',
+  },
+  negative_amplifying: {
+    short: '负Gamma放波',
+    tone: 'neg',
+    badgeTone: 'neg',
+    headline: '负 Gamma 区间：做市商顺势对冲放大双向波动',
+  },
+  neutral: {
+    short: 'Gamma Flip 临界区',
+    tone: 'warn',
+    badgeTone: 'warn',
+    headline: 'Gamma Flip 临界区：正负对冲切换敏感，波动弹性抬升',
+  },
+  unavailable: {
+    short: '暂不可用',
+    tone: 'neutral',
+    badgeTone: 'neutral',
+    headline: 'SPX GEX 暂不可用',
+  },
+}
+
+const GEX_EXPLAINER: readonly string[] = [
+  'SqueezeMetrics GEX 衡量做市商净 Gamma 敞口（单位：$B / SPX 1% 变动），绿柱位于 0 轴上方表示做市商净正 Gamma（高抛低吸倾向压制日内波动），红柱位于 0 轴下方表示净负 Gamma（顺势对冲容易放大双向波动）。',
+  '接近 0 轴（0 至 +$1B）视为 Gamma Flip 临界区；同步参考 DIX（暗池买压指数）与 1Y / 5Y 历史分位观察拥挤度变化。',
+  '重要声明：该序列基于公开收盘持仓量（EOD OI）静态方向假设估算，仅作波动体制参考，绝非具体点位支撑或阻力墙。',
+]
+
+function fmtSignedBn(val: number | null | undefined, digits = 2): string {
+  if (!isNum(val)) return '—'
+  return `${val > 0 ? '+' : ''}${val.toFixed(digits)}B`
+}
 
 const VRP_EXPLAINER: readonly string[] = [
   'VRP（波动率风险溢价）= VIX（30日隐含波动）− RV20（20日年化已实现波动），绿柱代表期权定价包含正恐慌溢价。',
@@ -226,6 +272,35 @@ export function VolatilityPage({ embedded = false }: { embedded?: boolean } = {}
     }
   }, [data, range])
 
+  const { gexSeries, gexPointCount } = useMemo(() => {
+    const rawHist = (data?.gex?.history ?? []).filter((p) => Boolean(p.date) && isNum(p.value))
+    if (!data?.gex?.available || rawHist.length === 0) {
+      return { gexSeries: [] as ChartSeriesConfig[], gexPointCount: 0 }
+    }
+    const sliced = filterPointsByRange(
+      rawHist.map((p) => ({ time: p.date, value: p.value })),
+      range,
+    )
+    return {
+      gexPointCount: sliced.length,
+      gexSeries: [
+        {
+          id: 'spx-gex',
+          label: 'SPX GEX ($B/1%)',
+          kind: 'histogram' as const,
+          color: CHART_COLORS.pos,
+          priceScaleId: 'right',
+          data: sliced.map((p) => ({
+            time: p.time,
+            value: p.value,
+            color: p.value >= 0 ? 'rgba(79, 216, 162, 0.72)' : 'rgba(242, 130, 149, 0.76)',
+          })),
+          formatValue: (v: number) => `${v > 0 ? '+' : ''}${v.toFixed(2)}B`,
+        },
+      ],
+    }
+  }, [data, range])
+
   if (query.isPending) return <PageSkeleton />
   if (query.isError) return <p className="p-6 text-body text-neg">{query.error.message}</p>
   if (!data) return null
@@ -266,6 +341,13 @@ export function VolatilityPage({ embedded = false }: { embedded?: boolean } = {}
           : `VRP 维持温和正溢价 (+${latestVrp.toFixed(1)}pt)：隐含波动稳健高于已实现波动${vrpAvg != null ? `（${range} 均值 ${vrpAvg > 0 ? '+' : ''}${vrpAvg.toFixed(1)}pt）` : ''}`
       : data.iv_curve.regime_note
 
+  const gex = data.gex
+  const gexAvailable = Boolean(gex?.available) && isNum(gex?.value)
+  const gexRegimeKey: NonNullable<GexSlot['regime']> = gex?.regime ?? (gexAvailable ? (gex.value! < 0 ? 'negative_amplifying' : gex.value! >= 1 ? 'positive_dampening' : 'neutral') : 'unavailable')
+  const gexMeta = GEX_REGIME_META[gexRegimeKey]
+  const gexPct1yText = isNum(gex?.pct_1y) ? ` (${pctP(gex.pct_1y)})` : ''
+  const hasGexChart = gexAvailable && gexPointCount > 0
+
   const isHeaderStressed =
     data.iv_curve.regime === 'backwardation' ||
     data.vol_term_hysteresis?.throttle_active ||
@@ -300,6 +382,26 @@ export function VolatilityPage({ embedded = false }: { embedded?: boolean } = {}
                 title="VRP = VIX − RV20；正值代表隐含波动高于已实现波动（恐慌溢价），负值代表实际波动倒挂"
               >
                 VRP {latestVrp > 0 ? '+' : ''}{latestVrp.toFixed(1)}pt
+              </StatusBadge>
+            )}
+            {gexAvailable && (
+              <StatusBadge
+                tone={gexMeta.tone}
+                title={gex.note}
+              >
+                <span data-testid="volatility-spx-gex-pill" className="font-mono tabular-nums">
+                  SPX GEX {fmtSignedBn(gex.value)} · {gexMeta.short}{gexPct1yText}
+                </span>
+              </StatusBadge>
+            )}
+            {gexAvailable && isNum(gex.dix_pct) && (
+              <StatusBadge
+                tone="neutral"
+                title={`SqueezeMetrics 暗池买压指数（DIX） · 1Y ${pctP(gex.dix_pct_1y)} · 截至 ${gex.as_of ?? '—'}`}
+              >
+                <span data-testid="volatility-spx-dix-pill" className="font-mono tabular-nums">
+                  DIX {gex.dix_pct.toFixed(1)}%
+                </span>
               </StatusBadge>
             )}
             <span className="text-secondary">{data.iv_curve.regime_note}</span>
@@ -472,6 +574,57 @@ export function VolatilityPage({ embedded = false }: { embedded?: boolean } = {}
           testId="vrp-hero-chart"
         />
       </TelemetryPlate>
+
+      {hasGexChart && (
+        <TelemetryPlate
+          ariaLabel="SPX 日频做市商 Gamma 敞口（GEX）与 0 轴分界"
+          title="SPX 日频做市商 Gamma 敞口（GEX）与 0 轴分界"
+          subtitle={`截至 ${gex.as_of ?? '—'} · 区间 ${range}`}
+          verdictHeadline={`${gexMeta.headline}（${fmtSignedBn(gex.value)}）`}
+          verdictTone={gexMeta.badgeTone}
+          stressed={gexRegimeKey === 'negative_amplifying'}
+          explainerTitle="SPX 日频做市商 Gamma 敞口（GEX） · 怎么看"
+          explainerSteps={GEX_EXPLAINER}
+          chartFocus={{
+            chartId: 'volatility-spx-gex',
+            title: 'SPX 日频做市商 Gamma 敞口（GEX）',
+            summaryMetrics: {
+              range,
+              gex_bn: gex.value ?? null,
+              change_1d_bn: gex.change_1d ?? null,
+              regime: gexRegimeKey,
+              pct_1y: gex.pct_1y ?? null,
+              pct_5y: gex.pct_5y ?? null,
+              dix_pct: gex.dix_pct ?? null,
+            },
+          }}
+        >
+          <LightweightChartWrapper
+            series={gexSeries}
+            height={224}
+            priceLines={GEX_ZERO_PRICE_LINES}
+            paneTitle="SPX Dealer Net GEX ($B / 1% 变动)"
+            headerRight={
+              <div className="flex flex-wrap items-center gap-x-3 gap-y-1 font-mono text-xs text-secondary tabular-nums">
+                <span>1D {fmtSignedBn(gex.change_1d)}</span>
+                <span>1Y {pctP(gex.pct_1y)}</span>
+                <span>5Y {pctP(gex.pct_5y)}</span>
+                {isNum(gex.dix_pct) && (
+                  <span>
+                    DIX {gex.dix_pct.toFixed(1)}%
+                    {isNum(gex.dix_pct_1y) ? ` (${pctP(gex.dix_pct_1y)})` : ''}
+                  </span>
+                )}
+              </div>
+            }
+            emptyMessage="暂无 SqueezeMetrics GEX 历史序列"
+            testId="spx-gex-chart"
+          />
+          <p className="border-t border-white/[0.07] px-6 py-2.5 text-xs text-muted">
+            EOD OI 假设口径 · 仅作波动体制参考，非支撑阻力 · 来源 SqueezeMetrics · 截至 {gex.as_of ?? '—'}
+          </p>
+        </TelemetryPlate>
+      )}
 
       <div className="grid items-start gap-4 lg:grid-cols-12">
         <div id="iv" className="lg:col-span-7">

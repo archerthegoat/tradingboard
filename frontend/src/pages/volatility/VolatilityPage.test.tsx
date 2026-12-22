@@ -132,6 +132,10 @@ const volScreen: VolatilityScreen = {
     value: null,
     as_of: null,
     note: '当前无稳定免费公开 SPX Gamma 敞口（GEX）数据源，按数据诚实原则暂不估算填充，仅预留扩展槽。',
+    regime: 'unavailable',
+    obs_count: 0,
+    basis: 'dealer_oi_assumption_eod',
+    source: 'squeezemetrics',
   },
   credit_liquidity: [
     { key: 'MOVE', label: 'MOVE（美债波动率）', unit: '', source: 'daily_bars', cadence: 'daily', change_mode: 'pct', as_of: '2026-11-27', value: 98.4, change_1d: 1.2, change_1w: 4.5, change_1m: -2.1, pct_1y: 52.0 },

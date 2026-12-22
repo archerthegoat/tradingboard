@@ -4423,6 +4423,39 @@ export interface components {
              * @default 暂不基于公开 OI 静态方向假设估算 GEX，仅预留经成交方向标定的真 GEX 扩展槽
              */
             note: string;
+            /**
+             * Regime
+             * @default unavailable
+             * @enum {string}
+             */
+            regime: "positive_dampening" | "negative_amplifying" | "neutral" | "unavailable";
+            /** Change 1D */
+            change_1d?: number | null;
+            /** Pct 1Y */
+            pct_1y?: number | null;
+            /** Pct 5Y */
+            pct_5y?: number | null;
+            /**
+             * Obs Count
+             * @default 0
+             */
+            obs_count: number;
+            /**
+             * Basis
+             * @default dealer_oi_assumption_eod
+             */
+            basis: string;
+            /**
+             * Source
+             * @default squeezemetrics
+             */
+            source: string;
+            /** Dix Pct */
+            dix_pct?: number | null;
+            /** Dix Pct 1Y */
+            dix_pct_1y?: number | null;
+            /** History */
+            history?: components["schemas"]["HistoryPoint"][];
         };
         /** Group */
         Group: {
@@ -5094,6 +5127,40 @@ export interface components {
             /** Check By */
             check_by: string;
         };
+        /** MarketGexSummaryModel */
+        MarketGexSummaryModel: {
+            /**
+             * Available
+             * @default true
+             */
+            available: boolean;
+            /** Value Bn */
+            value_bn?: number | null;
+            /** Change 1D Bn */
+            change_1d_bn?: number | null;
+            /**
+             * Regime
+             * @default unavailable
+             * @enum {string}
+             */
+            regime: "positive_dampening" | "negative_amplifying" | "neutral" | "unavailable";
+            /** Pct 1Y */
+            pct_1y?: number | null;
+            /** Dix Pct */
+            dix_pct?: number | null;
+            /** As Of */
+            as_of?: string | null;
+            /**
+             * Source
+             * @default squeezemetrics
+             */
+            source: string;
+            /**
+             * Basis
+             * @default dealer_oi_assumption_eod
+             */
+            basis: string;
+        };
         /** MarketScreen */
         MarketScreen: {
             /** As Of */
@@ -5109,6 +5176,7 @@ export interface components {
             spy_qqq_structure?: components["schemas"]["SpyQqqStructureModel"] | null;
             collateral_state?: components["schemas"]["CollateralStateModel"] | null;
             vol_term_hysteresis?: components["schemas"]["VolTermHysteresisModel"] | null;
+            spx_gex?: components["schemas"]["MarketGexSummaryModel"] | null;
             fed_pivots_and_carry?: components["schemas"]["FedPivotsAndCarryModel"] | null;
             postclose_confirmation?: components["schemas"]["PostcloseConfirmationModel"] | null;
             octant_telemetry?: components["schemas"]["OctantTelemetryModel"] | null;

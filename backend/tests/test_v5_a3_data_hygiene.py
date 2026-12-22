@@ -871,6 +871,7 @@ def test_daily_refresh_wires_non_fatal_fred_rate_crosscheck(
         monkeypatch.setattr(refresh, "refresh_shiller", lambda *a, **k: [])
         monkeypatch.setattr(refresh, "refresh_cboe", lambda *a, **k: [])
         monkeypatch.setattr(refresh, "refresh_cftc", lambda *a, **k: [])
+        monkeypatch.setattr(refresh, "refresh_squeezemetrics", lambda *a, **k: [])
 
         fr_http = httpx.Client(
             base_url="https://fred.test", transport=httpx.MockTransport(fred_handler)

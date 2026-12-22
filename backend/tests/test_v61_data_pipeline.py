@@ -327,6 +327,7 @@ def test_v61_dividends_wired_into_catchup_api_and_cli_with_massive_fallback(monk
         monkeypatch.setattr(refresh, "refresh_shiller", lambda *a, **kw: [])
         monkeypatch.setattr(refresh, "refresh_cboe", lambda *a, **kw: [])
         monkeypatch.setattr(refresh, "refresh_cftc", lambda *a, **kw: [])
+        monkeypatch.setattr(refresh, "refresh_squeezemetrics", lambda *a, **kw: [])
 
         resp = refresh.refresh(
             conn=conn,
@@ -383,6 +384,7 @@ def test_v61_dividends_wired_into_catchup_api_and_cli_with_massive_fallback(monk
     monkeypatch.setattr(refresh_script, "refresh_shiller", lambda *a, **kw: [])
     monkeypatch.setattr(refresh_script, "refresh_cboe", lambda *a, **kw: [])
     monkeypatch.setattr(refresh_script, "refresh_cftc", lambda *a, **kw: [])
+    monkeypatch.setattr(refresh_script, "refresh_squeezemetrics", lambda *a, **kw: [])
     monkeypatch.setattr(refresh_script, "capture_flows", lambda *a, **kw: [])
     monkeypatch.setattr(
         refresh_script,

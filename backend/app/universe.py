@@ -455,6 +455,8 @@ NON_STOCK_SERIES: frozenset[str] = frozenset(
         "CBOE_SKEW",
         "CBOE_VIX1D",
         "CBOE_VVIX",
+        "SM_SPX_GEX",
+        "SM_SPX_DIX",
         "HY_OAS",
         "BAA10Y",
         "AAA10Y",

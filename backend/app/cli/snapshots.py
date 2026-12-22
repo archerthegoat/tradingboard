@@ -202,7 +202,12 @@ def _volatility_from_screen(screen: VolatilityScreen) -> Snapshot:
             "points": [p.model_dump() for p in screen.iv_curve.points],
             "ratios": [r.model_dump() for r in screen.iv_curve.ratios],
         },
-        "gex": screen.gex.model_dump(),
+        "gex": {
+            "available": screen.gex.available,
+            "value": screen.gex.value,
+            "as_of": screen.gex.as_of,
+            "note": screen.gex.note,
+        },
         "credit_liquidity": [c.model_dump() for c in screen.credit_liquidity],
         "funding_credit_leverage": {
             "as_of": fcl.as_of,

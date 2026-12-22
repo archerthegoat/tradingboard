@@ -1080,6 +1080,18 @@ def test_refresh_script_default_and_flows_only_exit_codes(tmp_path, monkeypatch)
         ),
     )
     monkeypatch.setattr(
+        refresh_script.squeezemetrics,
+        "client",
+        lambda: httpx.Client(
+            transport=httpx.MockTransport(
+                lambda r: httpx.Response(
+                    200,
+                    text="date,price,dix,gex\n2026-11-05,5800.0,0.43,5070000000\n",
+                )
+            )
+        ),
+    )
+    monkeypatch.setattr(
         refresh.longbridge,
         "fetch_daily",
         lambda symbol, start, end: [Bar("2026-11-05", 10.0, 11.0, 9.5, 10.5, 1000.0)],

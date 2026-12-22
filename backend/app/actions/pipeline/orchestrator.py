@@ -43,6 +43,7 @@ from app.actions.pipeline.datasets import (
     refresh_holdings_free,
     refresh_series,
     refresh_shiller,
+    refresh_squeezemetrics,
 )
 from app.actions.pipeline.seam import commit_ok_state
 from app.actions.watchlist import SYMBOL as WATCHLIST_SYMBOL_RE
@@ -55,6 +56,7 @@ from app.data import (
     massive,
     nasdaq,
     shiller,
+    squeezemetrics,
     store,
     yahoo,
 )
@@ -320,6 +322,7 @@ def refresh_catchup(
     yahoo_breaker: yahoo.YahooCircuitBreaker | None = None,
     lb_budget_cap: int = store.LB_BUDGET_CAP,
     shiller_http: httpx.Client | None = None,
+    squeezemetrics_http: httpx.Client | None = None,
     edgar_http: httpx.Client | None = None,
     edgar_limiter: edgar.EdgarRateLimiter | None = None,
 ) -> list[SymbolResult]:
@@ -337,6 +340,7 @@ def refresh_catchup(
     lagging_fundamentals: list[str] = []
     need_fred = False
     need_shiller = False
+    need_sm_keys: list[str] = []
     need_cboe = False
     need_cftc = False
 
@@ -374,6 +378,7 @@ def refresh_catchup(
             and item.key not in freshness.FRED_WEEKLY_KEYS
             and item.key not in freshness.FRED_DISCONTINUED_KEYS
         )
+        is_daily_sm = item.group == "macro" and item.key in squeezemetrics.SERIES
         is_daily_iv = item.group == "iv"
         is_shiller_behind = (
             item.group == "macro"
@@ -384,7 +389,7 @@ def refresh_catchup(
         is_unsynced_fund = item.group == "fundamentals" and bool(item.last_error)
         needs_fix = (
             item.state in {"stale", "missing", "quarantined"}
-            or (behind_expected and (is_daily_bar or is_daily_fred or is_daily_iv))
+            or (behind_expected and (is_daily_bar or is_daily_fred or is_daily_sm or is_daily_iv))
             or is_shiller_behind
             or is_unsynced_fund
         )
@@ -401,6 +406,11 @@ def refresh_catchup(
             need_fred = True
         elif item.group == "macro" and item.key == shiller.SERIES_KEY:
             need_shiller = True
+        elif item.group == "macro" and item.key in squeezemetrics.SERIES:
+            if item.key not in need_sm_keys:
+                need_sm_keys.append(item.key)
+            else:
+                pass
         elif item.group == "iv":
             need_cboe = True
         elif item.group == "positioning" and item.key.startswith("COT_"):
@@ -495,6 +505,10 @@ def refresh_catchup(
         pass
     if need_cboe and cboe_http is not None:
         results += refresh_cboe(conn, cboe_http, now)
+    else:
+        pass
+    if need_sm_keys and squeezemetrics_http is not None:
+        results += refresh_squeezemetrics(conn, squeezemetrics_http, now, keys=need_sm_keys)
     else:
         pass
     if need_cftc and cftc_http is not None:
@@ -628,8 +642,9 @@ def _heal_series_quarantined(
     cboe_http: httpx.Client | None,
     cnbc_http: httpx.Client | None,
     shiller_http: httpx.Client | None,
+    squeezemetrics_http: httpx.Client | None = None,
 ) -> SymbolResult:
-    """Heal a quarantined `series_points` key (FRED/CNBC `US2Y`, CBOE IV, Shiller CAPE)."""
+    """Heal a quarantined `series_points` key (FRED/CNBC `US2Y`, CBOE IV, Shiller, SM GEX/DIX)."""
     if key in fred.SERIES:
         if fred_http is None and not (key in cnbc.SERIES_SYMBOLS and cnbc_http is not None):
             return SymbolResult(key, "failed", 0, "未配置 FRED/CNBC 序列客户端，跳过序列修复")
@@ -663,6 +678,22 @@ def _heal_series_quarantined(
         else:
             batch = refresh_shiller(conn, shiller_http, now, force=True)
             return batch[0] if batch else SymbolResult(key, "failed", 0, "未返回 Shiller 修复结果")
+    elif key in squeezemetrics.SERIES:
+        if squeezemetrics_http is None:
+            return SymbolResult(
+                key,
+                "failed",
+                0,
+                "未配置 SqueezeMetrics 客户端，跳过序列修复",
+                non_blocking=True,
+            )
+        else:
+            batch = refresh_squeezemetrics(conn, squeezemetrics_http, now, keys=[key], force=True)
+            return (
+                batch[0]
+                if batch
+                else SymbolResult(key, "failed", 0, "未返回 SqueezeMetrics 修复结果")
+            )
     else:
         return SymbolResult(key, "failed", 0, "未登记的标的，仅清除隔离状态，跳过行情重拉")
 
@@ -681,6 +712,7 @@ def unquarantine_symbols(
     cboe_http: httpx.Client | None = None,
     cnbc_http: httpx.Client | None = None,
     shiller_http: httpx.Client | None = None,
+    squeezemetrics_http: httpx.Client | None = None,
     massive_stock_limiter: massive.MassiveRateLimiter | None = None,
     massive_fx_limiter: massive.MassiveRateLimiter | None = None,
     yahoo_limiter: yahoo.YahooRateLimiter | None = None,
@@ -780,6 +812,7 @@ def unquarantine_symbols(
                     cboe_http=cboe_http,
                     cnbc_http=cnbc_http,
                     shiller_http=shiller_http,
+                    squeezemetrics_http=squeezemetrics_http,
                 )
             elif (
                 eff_source == "massive"

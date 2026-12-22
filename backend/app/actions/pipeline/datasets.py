@@ -46,6 +46,7 @@ from app.data import (
     massive,
     nasdaq,
     shiller,
+    squeezemetrics,
     store,
     yahoo,
 )
@@ -822,6 +823,72 @@ def refresh_cboe(
             to_write = points
         if to_write:
             store.upsert_series(conn, key, to_write, "cboe", fetched_at)
+            store.bump_generation(conn)
+            conn.commit()
+        else:
+            pass
+        new = sum(1 for d, _ in to_write if d not in known)
+        results.append(SymbolResult(key, "updated" if new else "unchanged", new))
+    return results
+
+
+def refresh_squeezemetrics(
+    conn: sqlite3.Connection,
+    http: httpx.Client,
+    now: datetime,
+    *,
+    keys: list[str] | tuple[str, ...] | None = None,
+    force: bool = False,
+) -> list[SymbolResult]:
+    """SqueezeMetrics official free daily SPX GEX + DIX CSV (single GET, non-blocking)."""
+    target_keys = (
+        list(squeezemetrics.SERIES)
+        if keys is None
+        else [k for k in keys if k in squeezemetrics.SERIES]
+    )
+    if not target_keys:
+        return []
+    else:
+        pass
+    try:
+        payload = squeezemetrics.fetch_all(http)
+    except (httpx.HTTPError, ValueError) as exc:
+        msg = f"无法从 SqueezeMetrics 取得数据：{_safe_error(exc)}"
+        return [SymbolResult(key, "failed", 0, msg, non_blocking=True) for key in target_keys]
+
+    results: list[SymbolResult] = []
+    fetched_at = now.isoformat(timespec="seconds")
+    for key in target_keys:
+        stored = store.get_series(conn, key)
+        raw_points = payload.get(key, [])
+        points = [(d, v) for d, v in raw_points if is_session_complete(d, now)]
+        if not points:
+            results.append(
+                SymbolResult(
+                    key,
+                    "failed",
+                    0,
+                    "SqueezeMetrics 没有返回有效收盘观测",
+                    non_blocking=True,
+                )
+            )
+            continue
+        else:
+            pass
+        known = {d for d, _ in stored}
+        if force or not stored:
+            to_write = points
+        else:
+            cutoff = (date.fromisoformat(stored[-1][0]) - timedelta(days=OVERLAP_DAYS)).isoformat()
+            to_write = [(d, v) for d, v in points if d >= cutoff]
+        if to_write:
+            store.upsert_series(conn, key, to_write, squeezemetrics.SOURCE, fetched_at)
+            if force:
+                _record_freshness_state(
+                    conn, key, squeezemetrics.SOURCE, points[-1][0], "ok", None, now
+                )
+            else:
+                pass
             store.bump_generation(conn)
             conn.commit()
         else:
