@@ -320,7 +320,14 @@ def test_demand_miner_allowlist_dedup_daily_cap_and_secret_scrubbing(tmp_path, m
             body = json.loads(req.data.decode("utf-8"))
             posted.append(body)
             return _FakeHTTPResp(
-                {"number": 401, "html_url": f"https://github.com/{REPO_SLUG}/issues/401"}
+                {
+                    "number": 401,
+                    "html_url": f"https://github.com/{REPO_SLUG}/issues/401",
+                    "labels": [
+                        {"name": "agent-demand-proposal"},
+                        {"name": "lane:demand"},
+                    ],
+                }
             )
 
     # Dry-run never posts.
@@ -593,3 +600,95 @@ def test_demand_miner_exclude_prefixes_and_ci_bot_var(
     assert "bot-path-guard:" in ci_text
     guard_section = ci_text.split("bot-path-guard:", 1)[1]
     assert "TB_TRUSTED_PROPOSAL_BOT_ID: ${{ vars.TB_TRUSTED_PROPOSAL_BOT_ID }}" in guard_section
+
+
+def test_open_proposal_issue_fails_closed_when_github_strips_labels():
+    tmap = land.parse_tier_map(REPO_ROOT / "tier-map.yaml")
+    land_mod, guard_mod, scanner_mod = miner._load_guard_deps()
+    proposal = miner._validate_single_proposal(
+        _proposal("lbl-check", ["frontend/src/components/ChartBadge.tsx"]),
+        tmap,
+        land_mod,
+        guard_mod,
+        scanner_mod,
+    )[0]
+    assert proposal is not None
+
+    def _make_opener(resp_payload: dict[str, Any]):
+        def _opener(_req, timeout=20.0):
+            return _FakeHTTPResp(resp_payload)
+
+        return _opener
+
+    # Omitted or non-list labels must fail closed.
+    for bad_payload, pattern in (
+        (
+            {"number": 114, "html_url": f"https://github.com/{REPO_SLUG}/issues/114"},
+            "missing valid labels list",
+        ),
+        (
+            {
+                "number": 114,
+                "html_url": f"https://github.com/{REPO_SLUG}/issues/114",
+                "labels": None,
+            },
+            "missing valid labels list",
+        ),
+        (
+            {
+                "number": 114,
+                "html_url": f"https://github.com/{REPO_SLUG}/issues/114",
+                "labels": [],
+            },
+            "stripped requested label",
+        ),
+        (
+            {
+                "number": 114,
+                "html_url": f"https://github.com/{REPO_SLUG}/issues/114",
+                "labels": [{"name": "agent-demand-proposal"}],
+            },
+            "stripped requested label",
+        ),
+        (
+            {
+                "number": 114,
+                "html_url": f"https://github.com/{REPO_SLUG}/issues/114",
+                "labels": ["agent-demand-proposal", "lane:demand"],
+            },
+            "stripped requested label",
+        ),
+        (
+            {
+                "number": 114,
+                "html_url": f"https://github.com/{REPO_SLUG}/issues/114",
+                "labels": [
+                    {"name": "agent-demand-proposal"},
+                    {"name": "lane:demand"},
+                    {"name": "agent-ok"},
+                ],
+            },
+            "forbidden label",
+        ),
+    ):
+        with pytest.raises(miner.DemandMinerError, match=pattern):
+            miner.open_proposal_issue(
+                proposal,
+                repo_slug=REPO_SLUG,
+                token="tok",
+                opener=_make_opener(bad_payload),
+            )
+
+    res = miner.open_proposal_issue(
+        proposal,
+        repo_slug=REPO_SLUG,
+        token="tok",
+        opener=_make_opener(
+            {
+                "number": 114,
+                "html_url": f"https://github.com/{REPO_SLUG}/issues/114",
+                "labels": [{"name": "agent-demand-proposal"}, {"name": "lane:demand"}],
+            }
+        ),
+    )
+    assert res["labels"] == ["agent-demand-proposal", "lane:demand"]
