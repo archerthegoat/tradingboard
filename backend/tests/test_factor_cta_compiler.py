@@ -568,3 +568,129 @@ def test_research_loop_service_template_synced():
     assert "--factor-mining" in svc
     assert "--factor-propose-cmd" in svc
     assert "ExecStartPre=/usr/bin/env mkdir -p __STATE_DIR__/uv-cache" in svc
+
+
+def test_loop_b_merge_and_render_factor_mining_across_cycles(tmp_path: Path):
+    inbox_json = tmp_path / "2026-12-22.json"
+
+    def _base_summary(fm: dict[str, Any] | None, *, ts: str) -> dict[str, Any]:
+        return {
+            "schema_version": "tb.loop_b.run/1",
+            "status": "ok",
+            "utc_date": "2026-12-22",
+            "generated_at": ts,
+            "transport": "api:http://127.0.0.1:4202",
+            "ui_base_url": "http://127.0.0.1:4200",
+            "oos_accessed": False,
+            "inbox_path": str(tmp_path / "2026-12-22.md"),
+            "factor_mining": fm,
+            "budget": {
+                "max_daily_trials": 5,
+                "used_before": 0,
+                "used_after": 1,
+                "reached": False,
+            },
+            "counts": {
+                "queued": 2,
+                "skipped_seen": 0,
+                "invalid": 0,
+                "stage1_screened": 1,
+                "stage1_rejected": 1,
+                "stage1_passed": 0,
+                "stage2_committed": 0,
+                "deferred_budget": 0,
+                "promote_ready": 0,
+                "errors": 0,
+            },
+            "survivors": [],
+            "stage2_failed": [],
+            "stage1_rejected": [],
+            "deferred_budget": [],
+            "errors": [],
+        }
+
+    # Cycle 1 with factor_mining populated.
+    fm1 = {
+        "invoked": True,
+        "status": "ok",
+        "oos_accessed": False,
+        "propose": {"invoked": True, "returncode": 0},
+        "candidates_loaded": 6,
+        "skipped_seen": 1,
+        "screened": 5,
+        "passed_new": 1,
+        "daily_screened_count": 5,
+        "max_daily_candidates": 64,
+        "total_survivors": 1,
+        "compiled": 1,
+        "queued_files": ["fm_2026-12-22_01_aaaa1111.json"],
+        "errors": [{"expression": "bad(1)", "error": "syntax error"}],
+    }
+    merged1 = runner_mod.merge_daily_inbox_summary(
+        inbox_json, _base_summary(fm1, ts="2026-12-22T01:00:00+00:00")
+    )
+    inbox_json.write_text(json.dumps(merged1), encoding="utf-8")
+
+    # Cycle 2 with factor_mining populated (overlapping queued_files & error -> deduped).
+    fm2 = {
+        "invoked": True,
+        "status": "daily_cap_reached",
+        "oos_accessed": False,
+        "propose": {"invoked": True, "returncode": 0},
+        "candidates_loaded": 4,
+        "skipped_seen": 0,
+        "screened": 4,
+        "passed_new": 0,
+        "daily_screened_count": 9,
+        "max_daily_candidates": 64,
+        "total_survivors": 1,
+        "compiled": 1,
+        "queued_files": [
+            "fm_2026-12-22_01_aaaa1111.json",
+            "fm_2026-12-22_02_bbbb2222.json",
+        ],
+        "errors": [
+            {"expression": "bad(1)", "error": "syntax error"},
+            {"expression": "bad(2)", "error": "timeout"},
+        ],
+    }
+    merged2 = runner_mod.merge_daily_inbox_summary(
+        inbox_json, _base_summary(fm2, ts="2026-12-22T02:00:00+00:00")
+    )
+    inbox_json.write_text(json.dumps(merged2), encoding="utf-8")
+    fm_out = merged2["factor_mining"]
+    assert fm_out["invoked"] is True
+    assert fm_out["status"] == "daily_cap_reached"
+    assert fm_out["oos_accessed"] is False
+    assert fm_out["candidates_loaded"] == 10
+    assert fm_out["skipped_seen"] == 1
+    assert fm_out["screened"] == 9
+    assert fm_out["passed_new"] == 1
+    assert fm_out["daily_screened_count"] == 9
+    assert fm_out["max_daily_candidates"] == 64
+    assert fm_out["total_survivors"] == 1
+    assert fm_out["compiled"] == 2
+    assert fm_out["queued_files"] == [
+        "fm_2026-12-22_01_aaaa1111.json",
+        "fm_2026-12-22_02_bbbb2222.json",
+    ]
+    assert len(fm_out["errors"]) == 2
+
+    # Cycle 3 with factor_mining=None preserves prior summary intact.
+    merged3 = runner_mod.merge_daily_inbox_summary(
+        inbox_json, _base_summary(None, ts="2026-12-22T03:00:00+00:00")
+    )
+    assert merged3["factor_mining"] == fm_out
+
+    md_with_fm = runner_mod.render_daily_inbox(merged3)
+    assert "## Stage-0 Factor Mining Summary (Dev-Only, OOS Sealed)" in md_with_fm
+    assert "Daily Cap: `9/64`" in md_with_fm
+    assert "Screened: `9`" in md_with_fm
+    assert "Errors: `2`" in md_with_fm
+    assert "fm_2026-12-22_01_aaaa1111.json" in md_with_fm
+    assert "fm_2026-12-22_02_bbbb2222.json" in md_with_fm
+
+    md_without_fm = runner_mod.render_daily_inbox(
+        _base_summary(None, ts="2026-12-22T04:00:00+00:00")
+    )
+    assert "## Stage-0 Factor Mining Summary" not in md_without_fm

@@ -24,7 +24,7 @@ import sys
 import urllib.error
 import urllib.parse
 import urllib.request
-from collections.abc import Mapping
+from collections.abc import Mapping, Sequence
 from datetime import UTC, datetime
 from pathlib import Path
 from typing import Any
@@ -139,6 +139,57 @@ def normalize_target_path(raw: str) -> str:
     return posixpath.normpath(cleaned) if cleaned else ""
 
 
+def parse_exclude_prefixes(
+    raw_values: Sequence[str] | None = None,
+    *,
+    env_raw: str = "",
+) -> tuple[str, ...]:
+    """Validate and normalize repo-relative active-dev exclusion prefixes (fail-closed)."""
+    tokens: list[str] = []
+    if env_raw:
+        tokens.extend(re.split(r"[,\n]", env_raw))
+    else:
+        pass
+    if raw_values is not None:
+        for item in raw_values:
+            tokens.extend(re.split(r"[,\n]", str(item)))
+    else:
+        pass
+    normalized: set[str] = set()
+    for raw_tok in tokens:
+        tok = raw_tok.strip()
+        if not tok:
+            continue
+        else:
+            pass
+        if (
+            "\x00" in tok
+            or "\\" in tok
+            or tok.startswith("/")
+            or re.match(r"^[A-Za-z]:", tok)
+            or any(ch in tok for ch in ("*", "?", "["))
+        ):
+            raise DemandMinerError(f"invalid exclude prefix: {tok!r}")
+        else:
+            pass
+        norm = normalize_target_path(tok).rstrip("/")
+        if not norm or norm == "." or norm == ".." or norm.startswith("../"):
+            raise DemandMinerError(f"invalid exclude prefix: {tok!r}")
+        else:
+            normalized.add(norm)
+    return tuple(sorted(normalized))
+
+
+def _matches_excluded_prefix(norm_path: str, exclude_prefixes: Sequence[str]) -> str | None:
+    """Match an exact file or directory prefix (avoid partial basename collisions)."""
+    for excl in exclude_prefixes:
+        if norm_path == excl or norm_path.startswith(f"{excl}/"):
+            return excl
+        else:
+            pass
+    return None
+
+
 def compute_demand_hash(signal_source: str, target_files: list[str]) -> str:
     norm_src = normalize_signal_source(signal_source)
     norm_files = sorted(normalize_target_path(p) for p in target_files)
@@ -182,7 +233,13 @@ def load_telemetry(path: Path | None) -> dict[str, Any]:
 
 
 def collect_static_signals(
-    repo: Path, tmap: Any, land: Any, guard: Any, scanner: Any
+    repo: Path,
+    tmap: Any,
+    land: Any,
+    guard: Any,
+    scanner: Any,
+    *,
+    exclude_prefixes: Sequence[str] = (),
 ) -> dict[str, Any]:
     """Scan bot-safe frontend UX/a11y/Vitest gaps and Quant screen test/TODO gaps."""
     tracked = scanner._git_ls_files(repo)
@@ -192,6 +249,7 @@ def collect_static_signals(
         if scanner._is_source_code_path(rel)
         and scanner.is_bot_safe_path(rel, tmap, land, guard)
         and rel not in scanner.HOT_FILE_LOCK_PATHS
+        and _matches_excluded_prefix(normalize_target_path(rel), exclude_prefixes) is None
     )
     a11y_gaps: list[dict[str, Any]] = []
     fe_vitest_gaps: list[str] = []
@@ -317,6 +375,14 @@ def invoke_demand_miner_cli(
         raise DemandMinerError("TB_DEMAND_MINER_CLI_CMD (or --candidates-file) is required")
     else:
         pass
+    excl_rule = ""
+    if prompt_payload.get("excluded_active_dev_paths"):
+        excl_rule = (
+            "Never target any path listed under excluded_active_dev_paths "
+            "(active in-flight development).\n"
+        )
+    else:
+        pass
     prompt_text = (
         f"Synthesize at most {MAX_PROPOSALS} bounded Mode B proposals in JSON "
         f'envelope `{{"schema_version": "{PROPOSAL_SCHEMA_VERSION}", "proposals": [...]}}` '
@@ -324,7 +390,9 @@ def invoke_demand_miner_cli(
         "acceptance_criteria, estimated_prod_loc, estimated_test_loc.\n"
         f"HARD LIMITS: <= {MAX_TARGET_FILES} files, <= {MAX_PROD_LOC} prod LOC, "
         f"<= {MAX_TEST_LOC} test LOC. Never target T1, gate_infra, domain/, data/, sidecar/, "
-        "ops/, AGENTS.md, or docs/PRD.md. Return JSON only.\n\n"
+        "ops/, AGENTS.md, or docs/PRD.md. "
+        + excl_rule
+        + "Return JSON only.\n\n"
         + json.dumps(prompt_payload, indent=2, ensure_ascii=False)
         + "\n"
     )
@@ -351,7 +419,13 @@ def invoke_demand_miner_cli(
 
 
 def _is_forbidden_target_path(
-    raw_path: str, tmap: Any, land: Any, guard: Any, scanner: Any
+    raw_path: str,
+    tmap: Any,
+    land: Any,
+    guard: Any,
+    scanner: Any,
+    *,
+    exclude_prefixes: Sequence[str] = (),
 ) -> tuple[bool, str, str]:
     text = str(raw_path or "").strip()
     if not text or "\x00" in text or "\\" in text:
@@ -365,6 +439,11 @@ def _is_forbidden_target_path(
     norm = normalize_target_path(text)
     if not norm or norm == "." or norm == ".." or norm.startswith("../"):
         return True, norm, f"path traversal forbidden: {text}"
+    else:
+        pass
+    matched_excl = _matches_excluded_prefix(norm, exclude_prefixes)
+    if matched_excl is not None:
+        return True, norm, f"excluded active-dev path ({matched_excl}): {norm}"
     elif norm in EXTRA_BLOCKED_EXACT or any(norm.startswith(p) for p in EXTRA_BLOCKED_PREFIXES):
         return True, norm, f"forbidden protected path: {norm}"
     elif norm in scanner.HOT_FILE_LOCK_PATHS:
@@ -378,7 +457,13 @@ def _is_forbidden_target_path(
 
 
 def _validate_single_proposal(
-    raw: Any, tmap: Any, land: Any, guard: Any, scanner: Any
+    raw: Any,
+    tmap: Any,
+    land: Any,
+    guard: Any,
+    scanner: Any,
+    *,
+    exclude_prefixes: Sequence[str] = (),
 ) -> tuple[dict[str, Any] | None, list[str]]:
     reasons: list[str] = []
     if not isinstance(raw, dict):
@@ -444,7 +529,9 @@ def _validate_single_proposal(
                 continue
             else:
                 pass
-            blocked, norm, msg = _is_forbidden_target_path(item, tmap, land, guard, scanner)
+            blocked, norm, msg = _is_forbidden_target_path(
+                item, tmap, land, guard, scanner, exclude_prefixes=exclude_prefixes
+            )
             if blocked:
                 reasons.append(msg)
             elif norm not in norm_targets:
@@ -496,14 +583,22 @@ def _validate_single_proposal(
 
 
 def filter_proposals(
-    raw_proposals: list[Any], tmap: Any, land: Any, guard: Any, scanner: Any
+    raw_proposals: list[Any],
+    tmap: Any,
+    land: Any,
+    guard: Any,
+    scanner: Any,
+    *,
+    exclude_prefixes: Sequence[str] = (),
 ) -> tuple[list[dict[str, Any]], list[dict[str, Any]]]:
     """Apply mechanical fail-closed allowlist & budget gates to every proposal."""
     accepted: list[dict[str, Any]] = []
     rejected: list[dict[str, Any]] = []
     seen_fps: set[str] = set()
     for idx, raw in enumerate(raw_proposals):
-        clean, reasons = _validate_single_proposal(raw, tmap, land, guard, scanner)
+        clean, reasons = _validate_single_proposal(
+            raw, tmap, land, guard, scanner, exclude_prefixes=exclude_prefixes
+        )
         if clean is None:
             rejected.append({"index": idx, "reasons": reasons})
         elif clean["fingerprint"] in seen_fps:
@@ -760,6 +855,7 @@ def run_miner(
     api_base: str = DEFAULT_API_BASE,
     opener: Any = None,
     now_utc: datetime | None = None,
+    exclude_prefixes: Sequence[str] = (),
 ) -> dict[str, Any]:
     """End-to-end demand mining pipeline; posts at most 1 proposal/day when `post=True`."""
     land, guard, scanner = _load_guard_deps()
@@ -767,19 +863,30 @@ def run_miner(
     effective_slug = repo_slug.strip() or scanner._infer_repo_slug(repo)
     now = (now_utc if now_utc is not None else datetime.now(UTC)).astimezone(UTC)
     today_utc = now.strftime("%Y-%m-%d")
+    excl = parse_exclude_prefixes(exclude_prefixes)
 
     telemetry = load_telemetry(telemetry_file)
-    static_signals = collect_static_signals(repo, tmap, land, guard, scanner)
+    static_signals = collect_static_signals(repo, tmap, land, guard, scanner, exclude_prefixes=excl)
+    prompt_payload: dict[str, Any] = {
+        "telemetry": telemetry,
+        "static_signals": static_signals,
+    }
+    if excl:
+        prompt_payload["excluded_active_dev_paths"] = list(excl)
+    else:
+        pass
     if candidates_file is not None:
         raw_proposals = _parse_proposals_json(candidates_file.read_text(encoding="utf-8"))
     else:
         raw_proposals = invoke_demand_miner_cli(
             cli_cmd,
-            {"telemetry": telemetry, "static_signals": static_signals},
+            prompt_payload,
             cwd=repo,
         )
 
-    accepted, rejected = filter_proposals(raw_proposals, tmap, land, guard, scanner)
+    accepted, rejected = filter_proposals(
+        raw_proposals, tmap, land, guard, scanner, exclude_prefixes=excl
+    )
     existing_issues: list[dict[str, Any]] = []
     if existing_issues_file is not None:
         loaded = json.loads(existing_issues_file.read_text(encoding="utf-8"))
@@ -826,6 +933,7 @@ def run_miner(
         "opened_today": opened_today,
         "daily_cap": MAX_OPENED_PER_DAY,
         "labels": list(PROPOSAL_LABELS),
+        "excluded_prefixes": list(excl),
         "raw_count": len(raw_proposals),
         "accepted_count": len(accepted),
         "rejected": rejected,
@@ -846,6 +954,15 @@ def build_parser() -> argparse.ArgumentParser:
     p.add_argument("--cli-cmd", default=os.environ.get("TB_DEMAND_MINER_CLI_CMD", ""))
     p.add_argument("--repo-slug", default=os.environ.get("TB_MODE_B_REPO_SLUG", ""))
     p.add_argument("--api-base", default=DEFAULT_API_BASE)
+    p.add_argument(
+        "--exclude-prefix",
+        action="append",
+        default=None,
+        help=(
+            "Repo-relative file or directory prefix excluded for active in-flight development "
+            "(repeatable; merges with TB_DEMAND_EXCLUDE_PREFIXES)"
+        ),
+    )
     p.add_argument("--post", action="store_true", help="Open at most 1 proposal issue/day")
     p.add_argument("--dry-run", action="store_true", help="Never mutate GitHub")
     return p
@@ -854,6 +971,10 @@ def build_parser() -> argparse.ArgumentParser:
 def main(argv: list[str] | None = None) -> int:
     args = build_parser().parse_args(argv)
     try:
+        excl = parse_exclude_prefixes(
+            args.exclude_prefix,
+            env_raw=os.environ.get("TB_DEMAND_EXCLUDE_PREFIXES", ""),
+        )
         token = ""
         if args.post and not args.dry_run:
             worker = _load_sibling_module("_tb_mode_b_worker_shared", "mode_b_worker.py")
@@ -871,6 +992,7 @@ def main(argv: list[str] | None = None) -> int:
             post=args.post,
             dry_run=args.dry_run,
             api_base=args.api_base,
+            exclude_prefixes=excl,
         )
     except (DemandMinerError, OSError, json.JSONDecodeError) as exc:
         print(f"mine-demand-issues: ERROR: {exc}", file=sys.stderr)
