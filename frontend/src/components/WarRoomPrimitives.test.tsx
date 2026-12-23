@@ -6,7 +6,7 @@ import { HotkeysProvider } from '@/lib/hotkeys'
 import { AmbientSparklineSvg } from './charts/AmbientSparklineSvg'
 import { ExposureArcGauge } from './charts/ExposureArcGauge'
 import { FreshnessIndicator } from './FreshnessIndicator'
-import { ChartCard, MethodologyPopover, Section } from './Primitives'
+import { ChartCard, Disclosure, MethodologyPopover, Section, Segmented, StatusGem } from './Primitives'
 
 const json = (body: unknown) => new Response(JSON.stringify(body), { headers: { 'content-type': 'application/json' } })
 
@@ -183,5 +183,55 @@ describe('v6.1 War-Room Core Primitives', () => {
     expect(dialog).toHaveTextContent('宏观 10/17')
     expect(dialog).toHaveTextContent('期权IV 4/6')
     expect(dialog).toHaveTextContent('持仓 3/5')
+  })
+
+  test('Segmented, Disclosure, and StatusGem integrate optical dock, smooth grid disclosure, and gem dots standalone', async () => {
+    const user = userEvent.setup()
+    const onChange = vi.fn()
+    render(
+      <>
+        <Segmented
+          ariaLabel="周期切换"
+          value="1d"
+          onChange={onChange}
+          options={[
+            { value: '1d', label: '1D' },
+            { value: '5d', label: '5D' },
+          ]}
+        />
+        <Disclosure ariaLabel="细节折叠" label="展开口径" summary="共 3 条" defaultOpen={false}>
+          <p>隐藏详情</p>
+        </Disclosure>
+        <StatusGem tone="pos" ariaLabel="正常状态" />
+        <StatusGem tone="neg" ariaLabel="异常状态" />
+        <StatusGem tone="violet" ariaLabel="AI 状态" />
+      </>,
+    )
+
+    // Segmented works standalone without OpticalMotionProvider
+    const dock = screen.getByRole('group', { name: '周期切换' })
+    expect(dock.className).toContain('tb-dock-trough')
+    expect(dock.querySelector('.tb-dock-pill')).not.toBeNull()
+    await user.click(screen.getByRole('button', { name: '5D' }))
+    expect(onChange).toHaveBeenCalledWith('5d')
+
+    // Disclosure toggles aria-expanded and smooth disclosure data-open
+    const disclosureSection = screen.getByRole('region', { name: '细节折叠' })
+    const toggle = screen.getByRole('button', { name: /展开口径/ })
+    const body = disclosureSection.querySelector('.tb-disclosure-body')
+    expect(toggle).toHaveAttribute('aria-expanded', 'false')
+    expect(body).toHaveAttribute('data-open', 'false')
+    expect(screen.queryByText('隐藏详情')).toBeNull()
+    await user.click(toggle)
+    expect(toggle).toHaveAttribute('aria-expanded', 'true')
+    expect(body).toHaveAttribute('data-open', 'true')
+    expect(screen.getByText('隐藏详情')).toBeInTheDocument()
+
+    // StatusGem maps tones to CSS custom properties
+    const posGem = screen.getByRole('img', { name: '正常状态' })
+    expect(posGem.className).toContain('tb-gem-dot')
+    expect(posGem.style.getPropertyValue('--gem')).toBe('var(--tb-pos)')
+    expect(screen.getByRole('img', { name: '异常状态' }).style.getPropertyValue('--gem')).toBe('var(--tb-neg)')
+    expect(screen.getByRole('img', { name: 'AI 状态' }).style.getPropertyValue('--gem')).toBe('var(--tb-violet)')
   })
 })

@@ -1,6 +1,6 @@
 import { Dialog } from '@base-ui/react/dialog'
 import { useQuery, useQueryClient } from '@tanstack/react-query'
-import { Search, X } from 'lucide-react'
+import { ArrowLeft, Loader2, X } from 'lucide-react'
 import { useEffect, useMemo, useRef, useState } from 'react'
 import { useNavigate } from 'react-router'
 import {
@@ -14,19 +14,41 @@ import {
   type ValuationScreen,
   valuationQuery,
 } from '@/api/queries'
+import {
+  proposeSidecarAction,
+  type SidecarActionProposal,
+  SidecarApiError,
+} from '@/api/sidecar'
+import { AiActionConfirmCard } from '@/components/AiActionConfirmCard'
+import { useAiWorkspace } from '@/components/AiWorkspaceContext'
+import { LivingAiOrb } from '@/components/motion'
+import { StatusGem, type StatusGemTone } from '@/components/Primitives'
 import { ESC_PRIORITY, isImeComposingEvent, useEscHandler } from '@/lib/hotkeysStore'
 import { cn } from '@/lib/utils'
 import { useQuickFact } from './QuickFactContext'
 
+type TriggerOp = 'gt' | 'ge' | 'lt' | 'le'
+
+type ParsedQuickTrigger = {
+  symbol: string
+  op: TriggerOp
+  opLabel: string
+  value: number
+  note?: string
+}
+
 type PaletteEntry = {
   id: string
-  kind: 'page' | 'sector' | 'stock' | 'etf' | 'strategy' | 'event'
+  kind: 'page' | 'sector' | 'stock' | 'etf' | 'strategy' | 'event' | 'ambient' | 'ask_dsh' | 'quick_action'
   code: string
   label: string
   subtitle: string
   badges: string[]
   defaultTo?: string
   quickFactSymbol?: string
+  askPrompt?: string
+  quickTrigger?: ParsedQuickTrigger
+  prefillQuery?: string
 }
 
 const PAGES: readonly PaletteEntry[] = [
@@ -59,12 +81,85 @@ const ASSET_CLASS_LABELS: Record<string, string> = {
 }
 
 const TICKER_QUERY_RE = /^[A-Z][A-Z0-9.-]{0,6}$/
+const TRIGGER_EXPLICIT_RE =
+  /^(?:提醒|触发器?|alert|trigger)\s+([A-Za-z][A-Za-z0-9.-]{0,6})\s*(>=|<=|>|<|gt|ge|lt|le)\s*(-?[0-9]+(?:\.[0-9]+)?)(?:\s+(.*))?$/i
+const TRIGGER_SHORTHAND_RE =
+  /^([A-Za-z][A-Za-z0-9.-]{0,6})\s*(>=|<=|>|<)\s*(-?[0-9]+(?:\.[0-9]+)?)(?:\s+(.*))?$/i
+const TRIGGER_HINT_RE = /^(?:提醒|触发器?|alert|trigger)$/i
+const AMBIENT_MATCH_RE = /(ambient|极简|copilot|侧栏|隐藏|显示)/i
 
-function rankEntries(entries: PaletteEntry[], rawQuery: string): PaletteEntry[] {
+const ENTRY_GEM_TONE: Record<PaletteEntry['kind'], StatusGemTone> = {
+  page: 'info',
+  sector: 'violet',
+  etf: 'info',
+  stock: 'pos',
+  strategy: 'violet',
+  event: 'warn',
+  ambient: 'neutral',
+  ask_dsh: 'info',
+  quick_action: 'warn',
+}
+
+function normalizeTriggerOp(raw: string): { op: TriggerOp; opLabel: string } | null {
+  switch (raw.toLowerCase()) {
+    case '>':
+    case 'gt':
+      return { op: 'gt', opLabel: '>' }
+    case '>=':
+    case 'ge':
+      return { op: 'ge', opLabel: '>=' }
+    case '<':
+    case 'lt':
+      return { op: 'lt', opLabel: '<' }
+    case '<=':
+    case 'le':
+      return { op: 'le', opLabel: '<=' }
+    default:
+      return null
+  }
+}
+
+function parseQuickTriggerQuery(raw: string): ParsedQuickTrigger | null {
+  const trimmed = raw.trim()
+  if (!trimmed) return null
+  const match = TRIGGER_EXPLICIT_RE.exec(trimmed) ?? TRIGGER_SHORTHAND_RE.exec(trimmed)
+  if (!match) return null
+  const symbol = match[1]?.toUpperCase() ?? ''
+  const normalizedOp = normalizeTriggerOp(match[2] ?? '')
+  const value = Number(match[3])
+  const note = match[4]?.trim() || undefined
+  if (!symbol || !normalizedOp || !Number.isFinite(value)) return null
+  return {
+    symbol,
+    op: normalizedOp.op,
+    opLabel: normalizedOp.opLabel,
+    value,
+    note,
+  }
+}
+
+function buildAmbientEntry(ambientOnly: boolean): PaletteEntry {
+  return {
+    id: 'action:toggle-ambient',
+    kind: 'ambient',
+    code: 'UI',
+    label: ambientOnly ? '显示 Copilot 侧栏' : '切换仅 Ambient 极简模式',
+    subtitle: ambientOnly ? '恢复顶栏 AI Copilot 入口与侧栏快捷控制' : '隐藏顶栏 AI Copilot 按钮并收起侧栏，保留 ⌘K 与速览',
+    badges: [ambientOnly ? '当前极简' : '界面模式'],
+  }
+}
+
+function rankEntries(entries: PaletteEntry[], rawQuery: string, ambientOnly: boolean): PaletteEntry[] {
   const q = rawQuery.trim()
-  if (!q) return entries.slice(0, 20)
+  const ambientEntry = buildAmbientEntry(ambientOnly)
+
+  if (!q) {
+    return [ambientEntry, ...entries].slice(0, 20)
+  }
+
   const upper = q.toUpperCase()
   const lower = q.toLowerCase()
+  const parsedTrigger = parseQuickTriggerQuery(q)
 
   const scored: { entry: PaletteEntry; score: number }[] = []
   let hasExactCode = false
@@ -85,9 +180,35 @@ function rankEntries(entries: PaletteEntry[], rawQuery: string): PaletteEntry[] 
   }
 
   scored.sort((a, b) => b.score - a.score || a.entry.code.localeCompare(b.entry.code))
-  const top = scored.slice(0, 20).map((s) => s.entry)
+  const top: PaletteEntry[] = []
 
-  if (!hasExactCode && TICKER_QUERY_RE.test(upper)) {
+  if (parsedTrigger) {
+    top.push({
+      id: `quick-trigger:${parsedTrigger.symbol}:${parsedTrigger.op}:${parsedTrigger.value}`,
+      kind: 'quick_action',
+      code: 'ACT',
+      label: `创建触发器：${parsedTrigger.symbol} 价格 ${parsedTrigger.opLabel} ${parsedTrigger.value}`,
+      subtitle: parsedTrigger.note
+        ? `0-LLM Ring 1 提案 · 备注：${parsedTrigger.note}（需人工一键确认）`
+        : '0-LLM Ring 1 提案 · 生成确认卡片，需人工一键确认',
+      badges: ['快捷提案'],
+      quickTrigger: parsedTrigger,
+    })
+  } else if (TRIGGER_HINT_RE.test(q)) {
+    top.push({
+      id: 'quick-trigger:hint',
+      kind: 'quick_action',
+      code: 'ACT',
+      label: '输入格式：提醒 SPY > 600',
+      subtitle: '支持 > / >= / < / <=，一键生成 0-LLM 观察触发器确认卡片',
+      badges: ['模板'],
+      prefillQuery: '提醒 SPY > 600',
+    })
+  }
+
+  top.push(...scored.slice(0, 18).map((s) => s.entry))
+
+  if (!parsedTrigger && !hasExactCode && TICKER_QUERY_RE.test(upper)) {
     top.push({
       id: `adhoc:${upper}`,
       kind: 'stock',
@@ -98,6 +219,21 @@ function rankEntries(entries: PaletteEntry[], rawQuery: string): PaletteEntry[] 
       quickFactSymbol: upper,
     })
   }
+
+  if (AMBIENT_MATCH_RE.test(q)) {
+    top.push(ambientEntry)
+  }
+
+  top.push({
+    id: `ask-dsh:${q}`,
+    kind: 'ask_dsh',
+    code: 'DSH',
+    label: `问 DSH：${q}`,
+    subtitle: '打开 DeepSeek Copilot 并带入当前问题继续分析',
+    badges: ['AI 对话'],
+    askPrompt: q,
+  })
+
   return top
 }
 
@@ -130,12 +266,23 @@ function CommandPaletteDialog({ onClose }: { onClose: () => void }) {
   const queryClient = useQueryClient()
   const navigate = useNavigate()
   const { openQuickFact } = useQuickFact()
+  const { ambientOnly, setAmbientOnly, openCopilot } = useAiWorkspace()
   const inputRef = useRef<HTMLInputElement | null>(null)
   const optionRefs = useRef<Array<HTMLLIElement | null>>([])
+  const proposeAbortRef = useRef<AbortController | null>(null)
   const [query, setQuery] = useState('')
   const [activeIndex, setActiveIndex] = useState(0)
   const [loadingLegacy, setLoadingLegacy] = useState(false)
+  const [proposing, setProposing] = useState(false)
+  const [proposal, setProposal] = useState<SidecarActionProposal | null>(null)
+  const [proposalError, setProposalError] = useState<string | null>(null)
   const [, setTick] = useState(0)
+
+  useEffect(() => {
+    return () => {
+      proposeAbortRef.current?.abort()
+    }
+  }, [])
 
   // Compact 1-trip `/api/screens/search-index` (~8–15 KB gz); only falls back to legacy screens if unavailable (404).
   const indexQuery = useQuery(searchIndexQuery)
@@ -324,7 +471,7 @@ function CommandPaletteDialog({ onClose }: { onClose: () => void }) {
     return out
   }, [crossAssetData, momentumData, searchIndex, sectorsData, valuationData])
 
-  const filtered = useMemo(() => rankEntries(allEntries, query), [allEntries, query])
+  const filtered = useMemo(() => rankEntries(allEntries, query, ambientOnly), [allEntries, ambientOnly, query])
   const clampedActiveIndex = filtered.length === 0 ? 0 : Math.min(activeIndex, filtered.length - 1)
 
   useEffect(() => {
@@ -334,8 +481,68 @@ function CommandPaletteDialog({ onClose }: { onClose: () => void }) {
     }
   }, [clampedActiveIndex])
 
+  const submitQuickTrigger = async (trigger: ParsedQuickTrigger) => {
+    proposeAbortRef.current?.abort()
+    const controller = new AbortController()
+    proposeAbortRef.current = controller
+    setProposing(true)
+    setProposalError(null)
+    setProposal(null)
+    try {
+      const args: Record<string, unknown> = {
+        action: 'create',
+        symbol: trigger.symbol,
+        metric: 'price',
+        op: trigger.op,
+        value: trigger.value,
+      }
+      if (trigger.note) {
+        args.note = trigger.note
+      }
+      const created = await proposeSidecarAction('propose_watchlist_trigger', args, controller.signal)
+      if (controller.signal.aborted) return
+      setProposal(created)
+    } catch (err) {
+      if (controller.signal.aborted) return
+      const detail =
+        err instanceof SidecarApiError
+          ? err.detail
+          : err instanceof Error && err.message.trim()
+            ? err.message.trim()
+            : '生成操作确认卡片失败，请稍后重试'
+      setProposalError(detail)
+    } finally {
+      if (!controller.signal.aborted) {
+        setProposing(false)
+      }
+    }
+  }
+
   const commit = (entry: PaletteEntry | undefined) => {
     if (!entry) return
+    if (entry.kind === 'ambient') {
+      setAmbientOnly(!ambientOnly)
+      onClose()
+      return
+    }
+    if (entry.kind === 'ask_dsh') {
+      openCopilot({ prompt: entry.askPrompt ?? query })
+      onClose()
+      return
+    }
+    if (entry.kind === 'quick_action') {
+      if (entry.prefillQuery) {
+        setQuery(entry.prefillQuery)
+        setActiveIndex(0)
+        setProposalError(null)
+        inputRef.current?.focus()
+        return
+      }
+      if (entry.quickTrigger && !proposing) {
+        void submitQuickTrigger(entry.quickTrigger)
+      }
+      return
+    }
     onClose()
     if (entry.kind === 'stock' || !entry.defaultTo) {
       if (entry.quickFactSymbol) openQuickFact(entry.quickFactSymbol)
@@ -360,119 +567,183 @@ function CommandPaletteDialog({ onClose }: { onClose: () => void }) {
       <Dialog.Backdrop className="fixed inset-0 z-50 bg-transparent" />
       <Dialog.Popup
         aria-label="命令面板"
+        data-beam="on"
         finalFocus={false}
-        className="tb-glass fixed top-14 left-1/2 z-50 flex w-full max-w-xl -translate-x-1/2 flex-col overflow-hidden text-primary"
+        className="tb-glass tb-grain tb-beam-border fixed top-14 left-1/2 z-50 flex w-full max-w-xl -translate-x-1/2 flex-col text-primary"
       >
+        <span aria-hidden="true" data-beam="on" className="tb-beam-ring" />
         <Dialog.Title className="sr-only">命令面板</Dialog.Title>
-        <div className="flex items-center gap-2.5 border-b border-white/[0.08] bg-white/[0.02] px-3.5 py-3">
-          <Search className="h-4 w-4 shrink-0 text-muted" aria-hidden="true" />
-          <input
-            ref={inputRef}
-            type="text"
-            value={query}
-            onChange={(e) => {
-              setQuery(e.target.value)
-              setActiveIndex(0)
-            }}
-            onKeyDown={(e) => {
-              if (e.nativeEvent.isComposing || isImeComposingEvent(e.nativeEvent)) return
-              if (e.key === 'ArrowDown') {
-                e.preventDefault()
-                setActiveIndex((i) => (filtered.length === 0 ? 0 : (i + 1) % filtered.length))
-              } else if (e.key === 'ArrowUp') {
-                e.preventDefault()
-                setActiveIndex((i) => (filtered.length === 0 ? 0 : (i - 1 + filtered.length) % filtered.length))
-              } else if (e.key === 'Enter') {
-                e.preventDefault()
-                e.stopPropagation()
-                const active = filtered[clampedActiveIndex]
-                if (e.shiftKey && active?.quickFactSymbol) commitQuickFact(active)
-                else commit(active)
-              }
-            }}
-            placeholder="跳转工作台、打开个股/ETF 标的速览、搜索策略或事件…"
-            aria-label="命令搜索"
-            className="w-full bg-transparent text-sm text-primary outline-none placeholder:text-muted"
-          />
-          <button
-            type="button"
-            onClick={onClose}
-            aria-label="关闭命令面板"
-            className="rounded p-1 text-secondary transition-colors hover:bg-hover hover:text-primary"
-          >
-            <X className="h-4 w-4" aria-hidden="true" />
-          </button>
-        </div>
-        {loadingSources && (
-          <p className="border-b border-white/[0.07] bg-white/[0.015] px-3.5 py-1.5 text-xs text-muted">
-            全局搜索索引加载中…
-          </p>
-        )}
-        <ul role="listbox" aria-label="搜索结果" className="max-h-80 overflow-y-auto py-1 text-table">
-          {filtered.length === 0 ? (
-            <li className="px-4 py-6 text-center text-xs text-muted">无匹配项</li>
-          ) : (
-            filtered.map((item, idx) => (
-              <li
-                key={item.id}
-                ref={(el) => {
-                  optionRefs.current[idx] = el
-                }}
-                role="option"
-                aria-selected={idx === clampedActiveIndex}
-                onMouseEnter={() => setActiveIndex(idx)}
-                className={cn(
-                  'flex items-center justify-between gap-2 px-3.5 py-2 transition-colors',
-                  idx === clampedActiveIndex ? 'bg-white/[0.08] text-primary' : 'text-primary hover:bg-white/[0.04]',
-                )}
+        <div className="relative z-10 flex flex-col overflow-hidden rounded-[inherit]">
+          <div className="flex items-center gap-2.5 bg-white/[0.02] px-3.5 py-3">
+            <LivingAiOrb size={18} busy={loadingSources || proposing} />
+            <input
+              ref={inputRef}
+              type="text"
+              value={query}
+              onChange={(e) => {
+                setQuery(e.target.value)
+                setActiveIndex(0)
+                setProposalError(null)
+              }}
+              onKeyDown={(e) => {
+                if (e.nativeEvent.isComposing || isImeComposingEvent(e.nativeEvent)) return
+                if (proposal) return
+                if (e.key === 'ArrowDown') {
+                  e.preventDefault()
+                  setActiveIndex((i) => (filtered.length === 0 ? 0 : (i + 1) % filtered.length))
+                } else if (e.key === 'ArrowUp') {
+                  e.preventDefault()
+                  setActiveIndex((i) => (filtered.length === 0 ? 0 : (i - 1 + filtered.length) % filtered.length))
+                } else if (e.key === 'Enter') {
+                  e.preventDefault()
+                  e.stopPropagation()
+                  const active = filtered[clampedActiveIndex]
+                  if (e.shiftKey && active?.quickFactSymbol) commitQuickFact(active)
+                  else commit(active)
+                }
+              }}
+              placeholder="搜索标的/策略、问 DSH，或输入「提醒 SPY > 600」…"
+              aria-label="命令搜索"
+              className="w-full bg-transparent text-sm text-primary outline-none placeholder:text-muted"
+            />
+            <button
+              type="button"
+              onClick={onClose}
+              aria-label="关闭命令面板"
+              className="rounded-full p-1 text-secondary transition-colors hover:bg-hover hover:text-primary"
+            >
+              <X className="h-4 w-4" aria-hidden="true" />
+            </button>
+          </div>
+          <hr aria-hidden="true" className="tb-hairline" />
+          {loadingSources && (
+            <>
+              <p className="bg-white/[0.015] px-3.5 py-1.5 text-xs text-muted">
+                全局搜索索引加载中…
+              </p>
+              <hr aria-hidden="true" className="tb-hairline" />
+            </>
+          )}
+          {proposing && (
+            <>
+              <div
+                role="status"
+                aria-live="polite"
+                className="flex items-center gap-2 bg-white/[0.02] px-3.5 py-2 text-xs text-info"
               >
+                <Loader2 className="h-3.5 w-3.5 animate-spin" aria-hidden="true" />
+                <span>正在生成 0-LLM 操作确认卡片…</span>
+              </div>
+              <hr aria-hidden="true" className="tb-hairline" />
+            </>
+          )}
+          {proposalError && (
+            <>
+              <div role="alert" className="bg-neg/[0.08] px-3.5 py-2 text-xs text-neg">
+                {proposalError}
+              </div>
+              <hr aria-hidden="true" className="tb-hairline" />
+            </>
+          )}
+          {proposal ? (
+            <div className="flex flex-col gap-2.5 px-3.5 py-3">
+              <div className="flex items-center justify-between gap-2">
+                <span className="text-xs font-medium text-secondary">快捷操作提案 · 请核对变更后一键确认</span>
                 <button
                   type="button"
-                  onClick={() => commit(item)}
-                  className="flex min-w-0 flex-1 items-baseline gap-2.5 text-left"
+                  onClick={() => {
+                    setProposal(null)
+                    setProposalError(null)
+                    window.setTimeout(() => inputRef.current?.focus(), 0)
+                  }}
+                  className="inline-flex items-center gap-1 rounded-full border border-white/[0.10] bg-white/[0.04] px-2.5 py-0.5 text-xs text-secondary transition-colors hover:bg-white/[0.08] hover:text-primary"
                 >
-                  <span className="shrink-0 font-mono font-semibold text-primary">{item.code}</span>
-                  <span className="truncate text-primary">{item.label}</span>
-                  <span className="truncate text-xs text-muted">{item.subtitle}</span>
+                  <ArrowLeft className="h-3 w-3" aria-hidden="true" />
+                  <span>返回搜索</span>
                 </button>
-                <div className="flex shrink-0 items-center gap-1.5">
-                  {item.badges.map((b) => (
-                    <span
-                      key={b}
-                      className="rounded border border-white/[0.09] bg-white/[0.04] px-1.5 py-0.5 text-xs text-secondary"
-                    >
-                      {b}
-                    </span>
-                  ))}
-                  {item.quickFactSymbol && item.defaultTo && (
+              </div>
+              <AiActionConfirmCard proposal={proposal} />
+            </div>
+          ) : (
+            <ul role="listbox" aria-label="搜索结果" className="max-h-80 overflow-y-auto py-1 text-table">
+              {filtered.length === 0 ? (
+                <li className="px-4 py-6 text-center text-xs text-muted">无匹配项</li>
+              ) : (
+                filtered.map((item, idx) => (
+                  <li
+                    key={item.id}
+                    ref={(el) => {
+                      optionRefs.current[idx] = el
+                    }}
+                    role="option"
+                    aria-selected={idx === clampedActiveIndex}
+                    onMouseEnter={() => setActiveIndex(idx)}
+                    className={cn(
+                      'tb-editorial-row flex items-center justify-between gap-2 px-3.5 py-2 transition-colors',
+                      idx === clampedActiveIndex ? 'bg-white/[0.08] text-primary' : 'text-primary hover:bg-white/[0.04]',
+                    )}
+                  >
                     <button
                       type="button"
-                      aria-label={`标的速览 ${item.code}`}
-                      title={`在当前页打开 ${item.code} 标的速览 (Shift+Enter)`}
-                      onClick={(e) => {
-                        e.stopPropagation()
-                        commitQuickFact(item)
-                      }}
-                      className="inline-flex items-center rounded border border-white/[0.12] bg-white/[0.05] px-2 py-0.5 text-xs font-medium text-info transition-colors hover:bg-white/[0.10] hover:text-primary"
+                      onClick={() => commit(item)}
+                      className="flex min-w-0 flex-1 items-center gap-2.5 text-left"
                     >
-                      <span>速览</span>
+                      <StatusGem tone={ENTRY_GEM_TONE[item.kind]} />
+                      <span className="shrink-0 font-mono text-xs font-semibold text-primary">{item.code}</span>
+                      <span className="truncate text-primary">{item.label}</span>
+                      <span className="truncate text-xs text-muted">{item.subtitle}</span>
                     </button>
-                  )}
-                </div>
-              </li>
-            ))
+                    <div className="flex shrink-0 items-center gap-1.5">
+                      {item.badges.map((b) => (
+                        <span
+                          key={b}
+                          className="rounded-md border border-white/[0.09] bg-white/[0.04] px-1.5 py-0.5 text-xs text-secondary"
+                        >
+                          {b}
+                        </span>
+                      ))}
+                      {item.quickFactSymbol && item.defaultTo && (
+                        <button
+                          type="button"
+                          aria-label={`标的速览 ${item.code}`}
+                          title={`在当前页打开 ${item.code} 标的速览 (Shift+Enter)`}
+                          onClick={(e) => {
+                            e.stopPropagation()
+                            commitQuickFact(item)
+                          }}
+                          className="inline-flex items-center rounded-md border border-white/[0.12] bg-white/[0.05] px-2 py-0.5 text-xs font-medium text-info transition-colors hover:bg-white/[0.10] hover:text-primary"
+                        >
+                          <span>速览</span>
+                        </button>
+                      )}
+                    </div>
+                  </li>
+                ))
+              )}
+            </ul>
           )}
-        </ul>
-        <footer className="flex flex-wrap items-center justify-between gap-2 border-t border-white/[0.08] bg-white/[0.015] px-3.5 py-2 text-xs text-muted">
-          <span>
-            个股/ETF Enter 直开标的速览 · 页面/策略/事件 Enter 跳转
-            {stockCount > 0 ? ` · 已索引 ${stockCount} 股` : ''}
-            {etfCount > 0 ? ` · ${etfCount} ETF` : ''}
-            {strategyCount > 0 ? ` · ${strategyCount} 策略` : ''}
-            {eventCount > 0 ? ` · ${eventCount} 事件` : ''}
-          </span>
-          <span>Esc 关闭</span>
-        </footer>
+          <hr aria-hidden="true" className="tb-hairline" />
+          <footer className="flex flex-wrap items-center justify-between gap-2 bg-white/[0.015] px-3.5 py-2 text-xs text-muted">
+            <span className="truncate">
+              个股/ETF Enter 速览 · 提醒 SPY &gt; 600 生成提案
+              {stockCount > 0 ? ` · 已索引 ${stockCount} 股` : ''}
+              {etfCount > 0 ? ` · ${etfCount} ETF` : ''}
+              {strategyCount > 0 ? ` · ${strategyCount} 策略` : ''}
+              {eventCount > 0 ? ` · ${eventCount} 事件` : ''}
+            </span>
+            <span className="inline-flex shrink-0 items-center gap-1.5">
+              <kbd className="rounded border border-white/[0.12] bg-white/[0.05] px-1.5 py-0.5 font-mono text-xs text-secondary">
+                ↑↓
+              </kbd>
+              <kbd className="rounded border border-white/[0.12] bg-white/[0.05] px-1.5 py-0.5 font-mono text-xs text-secondary">
+                ↵
+              </kbd>
+              <kbd className="rounded border border-white/[0.12] bg-white/[0.05] px-1.5 py-0.5 font-mono text-xs text-secondary">
+                Esc
+              </kbd>
+            </span>
+          </footer>
+        </div>
       </Dialog.Popup>
     </Dialog.Portal>
   )

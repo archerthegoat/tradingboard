@@ -1670,3 +1670,55 @@ test('v11.0: keep-alive Copilot preserves turns across $NVDA tab switch & ⌘I c
   expect(within(reopenedCopilot).getByLabelText('当前上下文')).toHaveTextContent('自选与提醒')
   expect(within(reopenedCopilot).queryByTestId('copilot-focus-symbol-chip')).toBeNull()
 })
+
+test('Wave 4: Optical dock nav, ambientOnly persistence hides AI Copilot button while keeping ⌘K and QuickFactDrawer independent', async () => {
+  renderShell('/radar')
+  await waitFor(() => expect(screen.getByTestId('location')).toHaveTextContent('/radar'))
+
+  const nav = screen.getByRole('navigation', { name: '主导航' })
+  expect(nav.className).toContain('tb-dock-trough')
+  expect(nav.querySelector('.tb-dock-pill')).not.toBeNull()
+
+  // Open Copilot rail first so we verify enabling Ambient mode also closes it.
+  await userEvent.keyboard('{Control>}i{/Control}')
+  expect(await screen.findByTestId('docked-right-rail')).toBeInTheDocument()
+  expect(screen.getByRole('button', { name: '打开 AI Copilot' })).toBeInTheDocument()
+
+  // Toggle Ambient mode via CommandPalette.
+  await userEvent.click(screen.getByRole('button', { name: '打开命令面板' }))
+  const palette = await screen.findByRole('dialog', { name: '命令面板' })
+  await userEvent.click(within(palette).getByRole('button', { name: /切换仅 Ambient 极简模式/ }))
+
+  await waitFor(() => {
+    expect(window.localStorage.getItem('tb:ambient-only')).toBe('true')
+    expect(screen.queryByRole('button', { name: '打开 AI Copilot' })).toBeNull()
+    expect(screen.queryByTestId('docked-right-rail')).toBeNull()
+  })
+  expect(screen.getByRole('button', { name: '打开命令面板' })).toBeInTheDocument()
+
+  // QuickFactDrawer remains fully usable and independent in Ambient mode.
+  await userEvent.click(screen.getByRole('button', { name: '打开命令面板' }))
+  const input = await screen.findByLabelText('命令搜索')
+  await userEvent.type(input, 'NVDA')
+  await userEvent.keyboard('{Enter}')
+
+  const rail = await screen.findByTestId('docked-right-rail')
+  const tablist = within(rail).getByRole('tablist', { name: '右侧面板切换' })
+  expect(within(tablist).getAllByRole('tab')).toHaveLength(1)
+  expect(within(tablist).getByRole('tab', { name: 'NVDA 速览' })).toHaveAttribute('aria-selected', 'true')
+  expect(await within(rail).findByRole('complementary', { name: '标的速览 NVDA' })).toHaveTextContent('NVIDIA Corp.')
+
+  // Dismissing QuickFact in Ambient mode closes the rail cleanly instead of opening Copilot.
+  await userEvent.click(within(tablist).getByRole('button', { name: '关闭 NVDA 速览' }))
+  await waitFor(() => expect(screen.queryByTestId('docked-right-rail')).toBeNull())
+
+  // Restore Copilot button via CommandPalette toggle.
+  await userEvent.click(screen.getByRole('button', { name: '打开命令面板' }))
+  const palette2 = await screen.findByRole('dialog', { name: '命令面板' })
+  await userEvent.click(within(palette2).getByRole('button', { name: /显示 Copilot 侧栏/ }))
+
+  await waitFor(() => {
+    expect(window.localStorage.getItem('tb:ambient-only')).toBe('false')
+    expect(screen.getByRole('button', { name: '打开 AI Copilot' })).toBeInTheDocument()
+  })
+})

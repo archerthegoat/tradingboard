@@ -1,9 +1,10 @@
-import { useQuery } from '@tanstack/react-query'
-import { ChevronDown, ChevronUp, Cpu, MessageSquare } from 'lucide-react'
-import { useState } from 'react'
-import { type DailyBriefResponse, fetchDailyBrief } from '@/api/sidecar'
+import { useQuery, useQueryClient } from '@tanstack/react-query'
+import { ChevronDown, ChevronUp, MessageSquare, RefreshCw } from 'lucide-react'
+import { useEffect, useRef, useState } from 'react'
+import { type DailyBriefResponse, fetchDailyBrief, warmDailyBrief } from '@/api/sidecar'
 import { useAiWorkspace } from '@/components/AiWorkspaceContext'
 import { CopilotMarkdown } from '@/components/CopilotMarkdown'
+import { LivingAiOrb, OpticalPlate, SmoothDisclosure, TactileButton } from '@/components/motion'
 import { useQuickFact } from '@/components/QuickFactContext'
 import { cn } from '@/lib/utils'
 
@@ -84,12 +85,26 @@ export function DailyAiBriefStrip({
   asOf?: string | null
   embedded?: boolean
 }) {
+  const queryClient = useQueryClient()
   const { openCopilot } = useAiWorkspace()
   const { openQuickFact } = useQuickFact()
   const [collapsed, setCollapsed] = useState(false)
+  const [isWarming, setIsWarming] = useState(false)
+  const [warmError, setWarmError] = useState<string | null>(null)
+  const mountedRef = useRef(true)
+  const warmAbortRef = useRef<AbortController | null>(null)
 
+  useEffect(() => {
+    mountedRef.current = true
+    return () => {
+      mountedRef.current = false
+      warmAbortRef.current?.abort()
+    }
+  }, [])
+
+  const queryKey = ['sidecar-daily-brief', asOf ?? 'latest'] as const
   const briefQuery = useQuery({
-    queryKey: ['sidecar-daily-brief', asOf ?? 'latest'] as const,
+    queryKey,
     queryFn: ({ signal }) => fetchDailyBrief(signal),
     retry: false,
     staleTime: Infinity,
@@ -103,6 +118,34 @@ export function DailyAiBriefStrip({
     },
   })
 
+  const handleRefreshBrief = async () => {
+    if (isWarming) return
+    warmAbortRef.current?.abort()
+    const controller = new AbortController()
+    warmAbortRef.current = controller
+    setIsWarming(true)
+    setWarmError(null)
+    try {
+      const refreshed = await warmDailyBrief(controller.signal)
+      if (!mountedRef.current || controller.signal.aborted) return
+      if (refreshed && (refreshed.status === 'ready' || refreshed.status === 'generating')) {
+        queryClient.setQueryData(queryKey, refreshed)
+      } else {
+        setWarmError('刷新暂不可用')
+      }
+    } catch {
+      if (!mountedRef.current || controller.signal.aborted) return
+      setWarmError('刷新暂不可用')
+    } finally {
+      if (warmAbortRef.current === controller) {
+        warmAbortRef.current = null
+      }
+      if (mountedRef.current) {
+        setIsWarming(false)
+      }
+    }
+  }
+
   const data = briefQuery.data ?? null
   if (!data || data.status === 'unconfigured') {
     return null
@@ -110,38 +153,41 @@ export function DailyAiBriefStrip({
 
   const view = resolveDailyBriefView(data, asOf)
   const isGenerating = data.status === 'generating'
+  const isBusy = isGenerating || isWarming
   const citationTooltip = view.citation ? `数据校验 ${view.citation}` : undefined
 
-  const containerCls = embedded
-    ? 'border-t border-white/[0.07] bg-white/[0.015]'
-    : 'border-t border-b border-white/[0.08]'
+  const containerCls = embedded ? 'mx-6 mb-5' : ''
 
   if (isGenerating && !view.markdown) {
     return (
-      <section
+      <OpticalPlate
+        as="section"
+        beam={true}
         aria-label="今日 AI 盘面简报"
         data-testid="daily-ai-brief-strip"
         data-brief-status="generating"
-        className={cn(containerCls, 'flex flex-wrap items-center justify-between gap-3 px-6 py-3 text-xs')}
+        className={cn(containerCls, 'px-5 py-3.5 text-xs')}
       >
-        <div className="flex min-w-0 flex-1 items-center gap-2.5">
-          <Cpu className="h-3.5 w-3.5 shrink-0 text-info" aria-hidden="true" />
-          <span className="shrink-0 font-medium text-primary" title={citationTooltip}>
-            今日 AI 盘面简报
-          </span>
-          <span className="shrink-0 text-info">生成中…</span>
-          <div
-            role="status"
-            aria-busy="true"
-            aria-label="正在生成今日 AI 盘面简报"
-            data-testid="daily-ai-brief-skeleton"
-            className="h-3 max-w-xs flex-1 animate-pulse rounded bg-white/[0.08]"
-          />
+        <div className="relative z-10 flex flex-wrap items-center justify-between gap-3">
+          <div className="flex min-w-0 flex-1 items-center gap-2.5">
+            <LivingAiOrb busy={true} size={24} />
+            <span className="tb-shimmer-active shrink-0 font-medium" title={citationTooltip}>
+              今日 AI 盘面简报
+            </span>
+            <span className="shrink-0 text-info">生成中…</span>
+            <div
+              role="status"
+              aria-busy="true"
+              aria-label="正在生成今日 AI 盘面简报"
+              data-testid="daily-ai-brief-skeleton"
+              className="h-3 max-w-xs flex-1 animate-pulse rounded bg-white/[0.08]"
+            />
+          </div>
+          {view.asOf && (
+            <span className="shrink-0 font-mono text-xs text-muted tabular-nums">基准 {view.asOf}</span>
+          )}
         </div>
-        {view.asOf && (
-          <span className="shrink-0 font-mono text-xs text-muted tabular-nums">基准 {view.asOf}</span>
-        )}
-      </section>
+      </OpticalPlate>
     )
   }
 
@@ -150,22 +196,28 @@ export function DailyAiBriefStrip({
   }
 
   return (
-    <section
+    <OpticalPlate
+      as="section"
+      beam={true}
       aria-label="今日 AI 盘面简报"
       data-testid="daily-ai-brief-strip"
       data-brief-status={data.status}
       className={cn(containerCls, 'flex flex-col')}
     >
-      <header className="flex flex-wrap items-center justify-between gap-2.5 px-6 py-3">
+      <header className="relative z-10 flex flex-wrap items-center justify-between gap-2.5 px-5 py-3.5">
         <div className="flex flex-wrap items-center gap-2.5">
+          <LivingAiOrb busy={isBusy} size={24} />
           <h2
             title={citationTooltip}
-            className="inline-flex items-center gap-1.5 text-table font-medium text-primary"
+            className={cn(
+              'text-table font-medium',
+              isBusy ? 'tb-shimmer-active' : 'text-primary',
+            )}
           >
-            <Cpu className="h-3.5 w-3.5 text-info" aria-hidden="true" />
-            <span>今日 AI 盘面简报</span>
+            今日 AI 盘面简报
           </h2>
-          {view.isStale && <span className="text-xs text-warn">更新中</span>}
+          {(view.isStale || isWarming) && <span className="text-xs text-warn">更新中</span>}
+          {warmError && <span className="text-xs text-muted">{warmError}</span>}
           {view.asOf && (
             <span
               title={citationTooltip}
@@ -176,25 +228,37 @@ export function DailyAiBriefStrip({
           )}
         </div>
 
-        <div className="flex shrink-0 items-center gap-3">
-          <button
-            type="button"
+        <div className="flex shrink-0 flex-wrap items-center gap-2">
+          <TactileButton
+            variant="glass"
+            size="xs"
+            data-testid="daily-ai-brief-refresh-btn"
+            disabled={isBusy}
+            onClick={() => {
+              void handleRefreshBrief()
+            }}
+          >
+            <RefreshCw className={cn('h-3.5 w-3.5 text-info', isBusy && 'animate-spin')} aria-hidden="true" />
+            <span>刷新简报</span>
+          </TactileButton>
+          <TactileButton
+            variant="primary"
+            size="xs"
             onClick={() =>
               openCopilot({
                 prompt: `请结合今日 AI 盘面简报（基准 ${view.asOf ?? '最新'}）继续深聊关键驱动、板块分化与核心证伪观测点。`,
               })
             }
-            className="inline-flex items-center gap-1 text-xs font-medium text-info transition-colors hover:text-primary"
           >
-            <MessageSquare className="h-3.5 w-3.5" aria-hidden="true" />
+            <MessageSquare className="h-3.5 w-3.5 text-info" aria-hidden="true" />
             <span>继续深聊</span>
-          </button>
-          <button
-            type="button"
+          </TactileButton>
+          <TactileButton
+            variant="ghost"
+            size="xs"
             aria-expanded={!collapsed}
             aria-label={collapsed ? '展开今日 AI 盘面简报' : '收起今日 AI 盘面简报'}
             onClick={() => setCollapsed((v) => !v)}
-            className="inline-flex items-center gap-1 text-xs text-secondary transition-colors hover:text-primary"
           >
             {collapsed ? (
               <>
@@ -207,15 +271,20 @@ export function DailyAiBriefStrip({
                 <ChevronUp className="h-3.5 w-3.5" aria-hidden="true" />
               </>
             )}
-          </button>
+          </TactileButton>
         </div>
       </header>
 
-      {!collapsed && (
-        <div className="border-t border-white/[0.06] px-6 py-3.5">
-          <CopilotMarkdown content={view.markdown} onSelectSymbol={openQuickFact} />
-        </div>
-      )}
-    </section>
+      <SmoothDisclosure open={!collapsed} className="relative z-10">
+        {!collapsed && (
+          <>
+            <hr className="tb-hairline mx-5" />
+            <div className="px-5 py-3.5">
+              <CopilotMarkdown content={view.markdown} onSelectSymbol={openQuickFact} />
+            </div>
+          </>
+        )}
+      </SmoothDisclosure>
+    </OpticalPlate>
   )
 }

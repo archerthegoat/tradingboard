@@ -39,6 +39,23 @@ export type AiChartFocus = {
 
 export const MAX_ATTACHED_CHARTS = 3
 export const TB_CHART_FOCUS_MIME = 'application/x-tb-chart-focus'
+export const AMBIENT_ONLY_STORAGE_KEY = 'tb:ambient-only'
+
+function readStoredAmbientOnly(): boolean {
+  try {
+    return globalThis.localStorage?.getItem(AMBIENT_ONLY_STORAGE_KEY) === 'true'
+  } catch {
+    return false
+  }
+}
+
+function persistAmbientOnly(next: boolean): void {
+  try {
+    globalThis.localStorage?.setItem(AMBIENT_ONLY_STORAGE_KEY, next ? 'true' : 'false')
+  } catch {
+    // Ignore storage write errors in restricted environments.
+  }
+}
 
 export function parseChartFocusTransfer(raw: string | null | undefined): AiChartFocus | null {
   if (!raw || !raw.trim()) return null
@@ -89,6 +106,8 @@ export type AiWorkspaceContextValue = {
   draggingChart: AiChartFocus | null
   drawerOpen: boolean
   setDrawerOpen: (next: boolean | ((prev: boolean) => boolean)) => void
+  ambientOnly: boolean
+  setAmbientOnly: (next: boolean) => void
   copilotOpenSeq: number
   hasFocusSymbolOverride: boolean
   pendingPrompt: string | null
@@ -197,6 +216,8 @@ const NOOP_AI_WORKSPACE_VALUE: AiWorkspaceContextValue = {
   draggingChart: null,
   drawerOpen: false,
   setDrawerOpen: () => {},
+  ambientOnly: false,
+  setAmbientOnly: () => {},
   copilotOpenSeq: 0,
   hasFocusSymbolOverride: false,
   pendingPrompt: null,
@@ -242,6 +263,7 @@ function AiWorkspaceProviderInner({
   onDrawerOpenChange,
 }: AiWorkspaceProviderProps) {
   const [uncontrolledOpen, setUncontrolledOpen] = useState(false)
+  const [ambientOnly, setAmbientOnlyState] = useState<boolean>(() => readStoredAmbientOnly())
   const [copilotOpenSeq, setCopilotOpenSeq] = useState(0)
   const [pendingPrompt, setPendingPrompt] = useState<string | null>(null)
   const [layers, setLayers] = useState<ContextLayerEntry[]>([])
@@ -274,6 +296,17 @@ function AiWorkspaceProviderInner({
       onDrawerOpenChange?.(resolved)
     },
     [isControlled, onDrawerOpenChange],
+  )
+
+  const setAmbientOnly = useCallback(
+    (next: boolean) => {
+      setAmbientOnlyState(next)
+      persistAmbientOnly(next)
+      if (next) {
+        setDrawerOpen(false)
+      }
+    },
+    [setDrawerOpen],
   )
 
   const registerContextLayer = useCallback((layerId: string, patch: Partial<AiWorkspaceUiContext>) => {
@@ -456,6 +489,8 @@ function AiWorkspaceProviderInner({
       draggingChart,
       drawerOpen,
       setDrawerOpen,
+      ambientOnly,
+      setAmbientOnly,
       copilotOpenSeq,
       hasFocusSymbolOverride,
       pendingPrompt,
@@ -474,6 +509,7 @@ function AiWorkspaceProviderInner({
       unregisterContextLayer,
     }),
     [
+      ambientOnly,
       attachChart,
       attachedCharts,
       clearAttachedCharts,
@@ -490,6 +526,7 @@ function AiWorkspaceProviderInner({
       pendingPrompt,
       registerContextLayer,
       removeAttachedChart,
+      setAmbientOnly,
       setChartFocus,
       setContextPatch,
       setDrawerOpen,

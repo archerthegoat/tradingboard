@@ -1,11 +1,14 @@
-import { render, screen, within } from '@testing-library/react'
+import { QueryClient, QueryClientProvider } from '@tanstack/react-query'
+import { fireEvent, render, screen, within } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
 import { MemoryRouter } from 'react-router'
 import { expect, test, vi } from 'vitest'
 import type { BreadthScreen, MarketScreen, RotationPullbacksScreen } from '@/api/queries'
 import type { components } from '@/api/schema'
+import { resetSidecarBaseCache } from '@/api/sidecar'
 import { AiWorkspaceProvider, useAiWorkspace } from '@/components/AiWorkspaceContext'
 import { QuickFactProvider } from '@/components/QuickFactContext'
+import { DailyAiBriefStrip } from './DailyAiBriefStrip'
 import { WarRoomIntelligencePlate } from './WarRoomIntelligencePlate'
 
 type SectorsScreenModel = components['schemas']['SectorsScreen']
@@ -337,10 +340,18 @@ test('WarRoomIntelligencePlate renders unified L0 cockpit with FX/Gold pulse, GE
   expect(spxTooltipEl?.getAttribute('title')).toContain('1σ 落带率 74.3%')
   expect(spxTooltipEl?.getAttribute('title')).toContain('z_p68 0.88')
   expect(spxTooltipEl?.getAttribute('title')).toContain('z_p90 1.45')
-  expect(within(spxRow).getByLabelText('SPX 昨日向下越界')).toHaveTextContent(/^✗$/)
-  expect(spxRow.querySelector('svg')).toBeNull()
-  expect(within(spyRow).getByLabelText('SPY 昨日落在校准带内')).toHaveTextContent(/^✓$/)
-  expect(spyRow.querySelector('svg')).toBeNull()
+  const spxPrior = within(spxRow).getByLabelText('SPX 昨日向下越界')
+  expect(spxPrior).toHaveTextContent(/^✗$/)
+  expect(spxPrior.querySelector('svg')).toBeNull()
+  expect(spxRow.querySelectorAll('svg [data-role="ruler-tick"]')).toHaveLength(24)
+  expect(spxRow.querySelector('[data-role="range-band"]')).not.toBeNull()
+  expect(spxRow.querySelector('[data-role="ema20-pin"]')).not.toBeNull()
+  expect(spxRow.querySelector('[data-role="ma200-pin"]')).not.toBeNull()
+  expect(spxRow.querySelector('[data-role="spot-pin"]')).not.toBeNull()
+  const spyPrior = within(spyRow).getByLabelText('SPY 昨日落在校准带内')
+  expect(spyPrior).toHaveTextContent(/^✓$/)
+  expect(spyPrior.querySelector('svg')).toBeNull()
+  expect(spyRow.querySelectorAll('svg [data-role="ruler-tick"]')).toHaveLength(24)
   expect(within(gexPanel).getByTestId('expected-range-row-QQQ')).toHaveTextContent('—')
   expect(within(gexPanel).getByRole('link', { name: /波动详情/ })).toHaveAttribute('href', '/market?tab=volatility')
 
@@ -397,4 +408,315 @@ test('WarRoomIntelligencePlate renders unified L0 cockpit with FX/Gold pulse, GE
   expect(screen.getByTestId('copilot-probe')).toHaveTextContent('SPX GEX')
 
   vi.unstubAllGlobals()
+})
+
+test('Wave 4 optical cockpit: sole rotating beam belongs to DailyAiBriefStrip with LivingAiOrb, SmoothDisclosure, warmDailyBrief refresh, and optical dock controls on WarRoomIntelligencePlate', async () => {
+  const user = userEvent.setup()
+  const qc = new QueryClient({ defaultOptions: { queries: { retry: false } } })
+  let warmCalls = 0
+  let resolveWarm!: (res: Response) => void
+  const warmPromise = new Promise<Response>((resolve) => {
+    resolveWarm = resolve
+  })
+
+  vi.stubGlobal(
+    'fetch',
+    vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
+      const req = input instanceof Request ? input : new Request(input, init)
+      const url = new URL(req.url)
+      if (url.pathname === '/ai/daily-brief' && req.method === 'GET') {
+        return new Response(
+          JSON.stringify({
+            status: 'ready',
+            cached: true,
+            oos_accessed: false,
+            as_of: '2026-12-18',
+            tb_data_hash: '1122334455667788',
+            citation: '[tb_data_hash:112233445566]',
+            summary_md: '初始简报内容。',
+          }),
+          { status: 200, headers: { 'content-type': 'application/json' } },
+        )
+      }
+      if (url.pathname === '/ai/daily-brief/warm' && req.method === 'POST') {
+        warmCalls += 1
+        return warmPromise
+      }
+      return new Response('{}', { status: 404, headers: { 'content-type': 'application/json' } })
+    }),
+  )
+
+  render(
+    <QueryClientProvider client={qc}>
+      <MemoryRouter initialEntries={['/radar']}>
+        <AiWorkspaceProvider>
+          <QuickFactProvider>
+            <WarRoomIntelligencePlate
+              marketVerdict={{
+                overallState: 'normal',
+                regimeLabel: '常态扩张',
+                pillars: [
+                  { key: 'trend_breadth', title: '趋势', state: 'normal', stateLabel: '正常', sparkline: [] },
+                  { key: 'vol_tail', title: '波动', state: 'alert', stateLabel: '警戒', sparkline: [] },
+                ],
+                anchors: [],
+              }}
+              market={sampleMarket}
+              breadth={sampleBreadth}
+              sectors={sampleSectors}
+              volatility={sampleVol}
+              aiBrief={<DailyAiBriefStrip asOf="2026-12-18" embedded />}
+            />
+          </QuickFactProvider>
+        </AiWorkspaceProvider>
+      </MemoryRouter>
+    </QueryClientProvider>,
+  )
+
+  const plate = screen.getByTestId('war-room-intelligence-plate')
+  const brief = await screen.findByTestId('daily-ai-brief-strip')
+
+  // Sole persistent beam ring on /radar belongs to DailyAiBriefStrip
+  expect(brief).toHaveAttribute('data-beam', 'on')
+  expect(brief.className).toContain('tb-optical-plate')
+  expect(plate.querySelectorAll('[data-beam="on"].tb-optical-plate')).toHaveLength(1)
+  expect(plate.querySelectorAll('.tb-hairline').length).toBeGreaterThanOrEqual(4)
+  expect(plate.querySelectorAll('[data-testid="war-room-four-pillars"] .tb-gem-dot')).toHaveLength(2)
+
+  // Segmented optical dock troughs on both horizon toggles
+  expect(
+    within(plate).getByTestId('war-room-range-horizon-toggle').querySelector('.tb-dock-trough'),
+  ).not.toBeNull()
+  expect(
+    within(plate).getByTestId('sector-top3-horizon-toggle').querySelector('.tb-dock-trough'),
+  ).not.toBeNull()
+
+  // LivingAiOrb idle -> busy with shimmer while refreshing via warmDailyBrief
+  const orb = brief.querySelector('.tb-living-orb')
+  expect(orb).not.toBeNull()
+  expect(orb).toHaveAttribute('data-busy', 'false')
+
+  // SmoothDisclosure toggles data-open cleanly
+  const disclosure = brief.querySelector('.tb-disclosure-body')
+  expect(disclosure).toHaveAttribute('data-open', 'true')
+  await user.click(within(brief).getByRole('button', { name: '收起今日 AI 盘面简报' }))
+  expect(disclosure).toHaveAttribute('data-open', 'false')
+  expect(brief).not.toHaveTextContent('初始简报内容。')
+  await user.click(within(brief).getByRole('button', { name: '展开今日 AI 盘面简报' }))
+  expect(disclosure).toHaveAttribute('data-open', 'true')
+  expect(brief).toHaveTextContent('初始简报内容。')
+
+  // Refresh button calls warmDailyBrief and updates React Query cache cleanly
+  const refreshBtn = within(brief).getByTestId('daily-ai-brief-refresh-btn')
+  expect(refreshBtn.className).toContain('tb-fused-btn')
+  await user.click(refreshBtn)
+  expect(warmCalls).toBe(1)
+  expect(orb).toHaveAttribute('data-busy', 'true')
+  expect(within(brief).getByRole('heading', { name: '今日 AI 盘面简报' }).className).toContain(
+    'tb-shimmer-active',
+  )
+
+  resolveWarm(
+    new Response(
+      JSON.stringify({
+        status: 'ready',
+        cached: false,
+        oos_accessed: false,
+        as_of: '2026-12-18',
+        tb_data_hash: 'fedcba9876543210',
+        citation: '[tb_data_hash:fedcba987654]',
+        summary_md: '刷新后的 1D 板块简报。',
+      }),
+      { status: 200, headers: { 'content-type': 'application/json' } },
+    ),
+  )
+
+  expect(await within(brief).findByText('刷新后的 1D 板块简报。')).toBeInTheDocument()
+  expect(orb).toHaveAttribute('data-busy', 'false')
+
+  // Verify GraduatedRangeRuler pointer calibration tooltip & OpticalOdometer clean text
+  const gexPanel = within(plate).getByTestId('war-room-gex-expected-ranges')
+  expect(gexPanel).toHaveTextContent('SPX GEX -1.85B')
+  const spxRow = within(gexPanel).getByTestId('expected-range-row-SPX')
+  fireEvent.pointerMove(brief, { clientX: 80, clientY: 20 })
+  expect(brief.style.getPropertyValue('--mx')).not.toBe('')
+  expect(spxRow.querySelector('[title*="n=90"]')).not.toBeNull()
+
+  vi.unstubAllGlobals()
+  resetSidecarBaseCache()
+})
+
+test('Round 2 regressions: DailyAiBriefStrip preserves ready brief on HTTP 200 warm error/unavailable response', async () => {
+  const user = userEvent.setup()
+  const qc = new QueryClient({ defaultOptions: { queries: { retry: false } } })
+
+  vi.stubGlobal(
+    'fetch',
+    vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
+      const req = input instanceof Request ? input : new Request(input, init)
+      const url = new URL(req.url)
+      if (url.pathname === '/ai/daily-brief' && req.method === 'GET') {
+        return new Response(
+          JSON.stringify({
+            status: 'ready',
+            cached: true,
+            oos_accessed: false,
+            as_of: '2026-12-18',
+            tb_data_hash: '1122334455667788',
+            citation: '[tb_data_hash:112233445566]',
+            summary_md: '已缓存的完整简报正文。',
+          }),
+          { status: 200, headers: { 'content-type': 'application/json' } },
+        )
+      }
+      if (url.pathname === '/ai/daily-brief/warm' && req.method === 'POST') {
+        return new Response(
+          JSON.stringify({
+            status: 'error',
+            cached: false,
+            oos_accessed: false,
+            as_of: '2026-12-18',
+            stale_brief: { summary_md: '旧缓存。', as_of: '2026-12-18' },
+          }),
+          { status: 200, headers: { 'content-type': 'application/json' } },
+        )
+      }
+      return new Response('{}', { status: 404, headers: { 'content-type': 'application/json' } })
+    }),
+  )
+
+  render(
+    <QueryClientProvider client={qc}>
+      <MemoryRouter initialEntries={['/radar']}>
+        <AiWorkspaceProvider>
+          <QuickFactProvider>
+            <DailyAiBriefStrip asOf="2026-12-18" embedded />
+          </QuickFactProvider>
+        </AiWorkspaceProvider>
+      </MemoryRouter>
+    </QueryClientProvider>,
+  )
+
+  const brief = await screen.findByTestId('daily-ai-brief-strip')
+  expect(brief).toHaveTextContent('已缓存的完整简报正文。')
+
+  await user.click(within(brief).getByTestId('daily-ai-brief-refresh-btn'))
+  expect(await within(brief).findByText('刷新暂不可用')).toBeInTheDocument()
+  // Existing ready brief remains mounted and untouched
+  expect(screen.getByTestId('daily-ai-brief-strip')).toHaveAttribute('data-brief-status', 'ready')
+  expect(brief).toHaveTextContent('已缓存的完整简报正文。')
+
+  vi.unstubAllGlobals()
+  resetSidecarBaseCache()
+})
+
+test('Round 2 /radar sectors & themes: merges xl + themes (incl. custom baskets) with scope/1D|1W|1M toggles, basket deep-links, and pullback target tooltip', async () => {
+  const user = userEvent.setup()
+  const mixedSectors = {
+    as_of: '2026-12-18',
+    groups: [
+      {
+        key: 'xl',
+        title: '标准 11 板块',
+        computed: 4,
+        rows: [
+          { symbol: 'XLK', label: '科技板块', rel_1d: 1.2, rel_1w: 2.5, rel_1m: 5.0 },
+          { symbol: 'XLF', label: '金融板块', rel_1d: 0.4, rel_1w: 1.1, rel_1m: 2.2 },
+          { symbol: 'XLI', label: '工业板块', rel_1d: 0.1, rel_1w: 0.3, rel_1m: 0.8 },
+          { symbol: 'XLU', label: '公用板块', rel_1d: -1.8, rel_1w: -2.4, rel_1m: -4.1 },
+        ],
+      },
+      {
+        key: 'themes',
+        title: '核心赛道',
+        computed: 3,
+        rows: [
+          { symbol: 'SYN_BASKET', label: 'Synthetic Basket Full', short_label: '合成篮子', asset_class: 'basket', rel_1d: 3.9, rel_1w: 4.8, rel_1m: 9.5 },
+          { symbol: 'SYN_ETF', label: 'Synthetic Theme ETF', short_label: '合成主题', asset_class: 'etf', rel_1d: null, rel_1w: 3.2, rel_1m: 6.1 },
+          { symbol: 'SYN_WEAK', label: 'Weak Theme Basket', short_label: '弱势篮子', asset_class: 'basket', rel_1d: -2.6, rel_1w: -3.5, rel_1m: -6.8 },
+        ],
+      },
+      {
+        key: 'styles',
+        title: '风格',
+        computed: 1,
+        rows: [
+          { symbol: 'SYN_STYLE', label: 'Style Excluded', rel_1d: 9.9, rel_1w: 9.9, rel_1m: 9.9 },
+        ],
+      },
+    ],
+  } as unknown as SectorsScreenModel
+
+  const mixedPullbacks = {
+    ...samplePullbacks,
+    target_sectors: [
+      { symbol: 'XLK', label: '科技', group: 'xl', rotation_bucket: 'persistent_leader', rotation_subtype: 'persistent_leader', leader_streak_weeks: 3 },
+      { symbol: 'SYN_BASKET', label: '合成篮子', group: 'themes', rotation_bucket: 'improving_rotation', rotation_subtype: 'lagging_to_improving', leader_streak_weeks: 0 },
+    ],
+  } as unknown as RotationPullbacksScreen
+
+  render(
+    <MemoryRouter initialEntries={['/radar']}>
+      <AiWorkspaceProvider>
+        <QuickFactProvider>
+          <WarRoomIntelligencePlate
+            sectors={mixedSectors}
+            rotationPullbacks={mixedPullbacks}
+          />
+        </QuickFactProvider>
+      </AiWorkspaceProvider>
+    </MemoryRouter>,
+  )
+
+  const rot = screen.getByTestId('war-room-sector-rotation')
+  expect(rot).toHaveTextContent('板块与细分主题动量')
+  expect(rot).not.toHaveTextContent('SYN_STYLE')
+
+  // Default 全部 + 1W includes BOTH custom baskets and XL
+  const leaders = within(rot).getByTestId('sector-leaders-list')
+  const laggards = within(rot).getByTestId('sector-laggards-list')
+  expect(leaders).toHaveTextContent('SYN_BASKET')
+  expect(leaders).toHaveTextContent('合成篮子')
+  expect(leaders).toHaveTextContent('自建')
+  expect(leaders).toHaveTextContent('SYN_ETF')
+  expect(leaders).toHaveTextContent('主题')
+  expect(leaders).toHaveTextContent('XLK')
+  expect(leaders).toHaveTextContent('标准')
+  expect(laggards).toHaveTextContent('SYN_WEAK')
+  expect(laggards).toHaveTextContent('XLU')
+
+  // Custom basket navigates via Link to /market?tab=sectors&group=themes&symbol=...
+  const basketLink = within(leaders).getByRole('link', { name: /SYN_BASKET/ })
+  expect(basketLink).toHaveAttribute('href', '/market?tab=sectors&group=themes&symbol=SYN_BASKET')
+  // Official ETF stays a button (QuickFact trigger)
+  expect(within(leaders).getByRole('button', { name: /XLK/ })).toBeInTheDocument()
+
+  // 1D toggle strictly omits rows lacking rel_1d (zero cross-horizon fallback)
+  const horizonToggle = within(rot).getByTestId('sector-top3-horizon-toggle')
+  await user.click(within(horizonToggle).getByRole('button', { name: '1D' }))
+  expect(leaders).toHaveTextContent('领涨板块 Top 3（1D vs SPY · pp）')
+  expect(leaders).toHaveTextContent('SYN_BASKET')
+  expect(leaders).toHaveTextContent('+3.9pp')
+  expect(leaders).not.toHaveTextContent('SYN_ETF')
+  expect(laggards).toHaveTextContent('SYN_WEAK')
+  expect(laggards).toHaveTextContent('-2.6pp')
+
+  // Scope toggle: 细分主题 strictly excludes XL; 标准 11 strictly excludes themes
+  const scopeToggle = within(rot).getByTestId('sector-top3-scope-toggle')
+  await user.click(within(scopeToggle).getByRole('button', { name: '细分主题' }))
+  expect(rot).not.toHaveTextContent('XLK')
+  expect(rot).not.toHaveTextContent('XLU')
+  expect(leaders).toHaveTextContent('SYN_BASKET')
+
+  await user.click(within(scopeToggle).getByRole('button', { name: '标准 11' }))
+  expect(rot).not.toHaveTextContent('SYN_BASKET')
+  expect(rot).not.toHaveTextContent('SYN_WEAK')
+  expect(leaders).toHaveTextContent('XLK')
+  expect(laggards).toHaveTextContent('XLU')
+
+  // Pullback summary line tooltip lists target sector/theme symbols with zero stock ticker leak
+  const pbLine = screen.getByTestId('war-room-rotation-pullbacks-line')
+  expect(pbLine).toHaveAttribute('title', '目标板块与主题：XLK(标准) · SYN_BASKET(主题)')
+  expect(pbLine).not.toHaveTextContent('LEADER_HIDDEN')
+  expect(pbLine).not.toHaveTextContent('SPEC_MEME_HIDDEN')
 })

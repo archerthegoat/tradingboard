@@ -840,3 +840,104 @@ describe('v13 今日 AI 盘面简报 (DailyAiBriefStrip + fetchDailyBrief)', () 
     expect(screen.queryByRole('alert')).toBeNull()
   })
 })
+
+describe('Wave 4 CommandPalette optical beam, ask DSH, and 0-LLM action propose', () => {
+  test('renders beam border + LivingAiOrb, hands off unmatched queries via "问 DSH", proposes trigger inline as AiActionConfirmCard, and surfaces errors gracefully', async () => {
+    const proposeBodies: Array<Record<string, unknown>> = []
+    let failPropose = false
+    vi.stubGlobal(
+      'fetch',
+      vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
+        const req = input instanceof Request ? input : new Request(input, init)
+        const url = new URL(req.url)
+        if (url.pathname === '/ai/health') return json(ONLINE_HEALTH)
+        if (url.pathname === '/api/screens/search-index') {
+          return json({ etfs: [], stocks: [], strategies: [], events: [] })
+        }
+        if (url.pathname === '/ai/actions/propose') {
+          const text = init?.body ? String(init.body) : await req.text()
+          proposeBodies.push(JSON.parse(text) as Record<string, unknown>)
+          if (failPropose) {
+            return json({ detail: 'Sidecar 暂不可用' }, 502)
+          }
+          return json({
+            proposal_id: 'prop_spy_1',
+            confirm_nonce: 'nonce_spy_1',
+            tool_name: 'propose_watchlist_trigger',
+            title: '新增 SPY 观察触发器',
+            summary: 'SPY price > 600',
+            diff_lines: ['+ 新增触发器: SPY price > 600', '+ 备注（已自动规范化）: 突破前高'],
+            expires_at: new Date(Date.now() + 300_000).toISOString(),
+            status: 'pending',
+          })
+        }
+        if (url.pathname === '/ai/actions/prop_spy_1/confirm') {
+          return json({ ok: true, result: { id: 1 }, invalidate_scopes: ['watchlist_triggers'] })
+        }
+        return json({}, 404)
+      }),
+    )
+
+    const qc = new QueryClient({ defaultOptions: { queries: { retry: false } } })
+    render(
+      <QueryClientProvider client={qc}>
+        <MemoryRouter initialEntries={['/radar']}>
+          <App enableIdleBootstrap={false} />
+        </MemoryRouter>
+      </QueryClientProvider>,
+    )
+
+    // 1. Open ⌘K and verify Optical Glass Lens + Beam + LivingAiOrb
+    await userEvent.keyboard('{Control>}k{/Control}')
+    const palette = await screen.findByRole('dialog', { name: '命令面板' })
+    expect(palette).toHaveAttribute('data-beam', 'on')
+    expect(palette.className).toContain('tb-beam-border')
+    expect(palette.querySelector('.tb-beam-ring')).not.toBeNull()
+    expect(palette.querySelector('.tb-living-orb')).not.toBeNull()
+
+    // 2. Unmatched natural-language query -> "问 DSH" opens Copilot with prompt and closes palette
+    const searchInput = within(palette).getByLabelText('命令搜索')
+    await userEvent.type(searchInput, '今日大盘风险是否偏高')
+    expect(within(palette).getByRole('listbox')).toHaveTextContent('问 DSH：今日大盘风险是否偏高')
+    await userEvent.keyboard('{Enter}')
+
+    await waitFor(() => expect(screen.queryByRole('dialog', { name: '命令面板' })).toBeNull())
+    const rail = await screen.findByTestId('docked-right-rail')
+    const copilot = await within(rail).findByRole('dialog', { name: 'DeepSeek AI Copilot 抽屉' })
+    expect(copilot).toBeInTheDocument()
+
+    // 3. Natural alert command -> 0-LLM proposeSidecarAction -> inline AiActionConfirmCard inside ⌘K
+    await userEvent.keyboard('{Control>}k{/Control}')
+    const palette2 = await screen.findByRole('dialog', { name: '命令面板' })
+    const searchInput2 = within(palette2).getByLabelText('命令搜索')
+    await userEvent.type(searchInput2, '提醒 SPY > 600 突破前高')
+    expect(within(palette2).getByRole('listbox')).toHaveTextContent('创建触发器：SPY 价格 > 600')
+    await userEvent.keyboard('{Enter}')
+
+    const confirmCard = await within(palette2).findByTestId('ai-action-confirm-card')
+    expect(confirmCard).toHaveTextContent('新增 SPY 观察触发器')
+    expect(confirmCard).toHaveTextContent('+ 新增触发器: SPY price > 600')
+    expect(within(confirmCard).getByRole('button', { name: '确认执行' })).toBeInTheDocument()
+    expect(proposeBodies).toEqual([
+      {
+        tool_name: 'propose_watchlist_trigger',
+        args: {
+          action: 'create',
+          symbol: 'SPY',
+          metric: 'price',
+          op: 'gt',
+          value: 600,
+          note: '突破前高',
+        },
+      },
+    ])
+
+    // Return to search & verify graceful Chinese error surface on propose failure
+    await userEvent.click(within(palette2).getByRole('button', { name: '返回搜索' }))
+    failPropose = true
+    await userEvent.keyboard('{Enter}')
+    expect(await within(palette2).findByRole('alert')).toHaveTextContent('Sidecar 暂不可用')
+    await userEvent.keyboard('{Escape}')
+    await waitFor(() => expect(screen.queryByRole('dialog', { name: '命令面板' })).toBeNull())
+  })
+})

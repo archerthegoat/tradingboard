@@ -1,6 +1,8 @@
 import { Popover } from '@base-ui/react/popover'
 import { Ban, ChevronDown, ChevronRight, Clock, Info, X } from 'lucide-react'
-import { type ReactNode, useState } from 'react'
+import { m } from 'motion/react'
+import { type CSSProperties, type ReactNode, useId, useState } from 'react'
+import { SmoothDisclosure } from '@/components/motion/SmoothDisclosure'
 import { ESC_PRIORITY, useEscHandler } from '@/lib/hotkeysStore'
 import { cn } from '@/lib/utils'
 
@@ -47,6 +49,41 @@ const STATUS_BADGE_TONE: Record<ObsidianBadgeTone, string> = {
   info: 'border-info/[0.16] bg-info/[0.07] text-info',
   violet: 'border-accent-violet/[0.18] bg-accent-violet/[0.08] text-accent-violet',
   stale: 'border-dashed border-white/[0.14] bg-transparent text-muted',
+}
+
+export type StatusGemTone = 'pos' | 'neg' | 'warn' | 'info' | 'violet' | 'neutral'
+
+const STATUS_GEM_VAR: Record<StatusGemTone, string> = {
+  pos: 'var(--tb-pos)',
+  neg: 'var(--tb-neg)',
+  warn: 'var(--tb-warn)',
+  info: 'var(--tb-info)',
+  violet: 'var(--tb-violet)',
+  neutral: 'var(--tb-text-muted)',
+}
+
+/** 6px optical status jewel mapped onto semantic palette tokens. */
+export function StatusGem({
+  tone = 'neutral',
+  title,
+  ariaLabel,
+  className,
+}: {
+  tone?: StatusGemTone
+  title?: string
+  ariaLabel?: string
+  className?: string
+}) {
+  return (
+    <span
+      role={ariaLabel ? 'img' : undefined}
+      aria-label={ariaLabel}
+      aria-hidden={ariaLabel ? undefined : true}
+      title={title}
+      style={{ '--gem': STATUS_GEM_VAR[tone] } as CSSProperties}
+      className={cn('tb-gem-dot', className)}
+    />
+  )
 }
 
 /** Quiet 12px translucent mineral micro-chip — soft tint, crisp hairline border, zero loud neon. */
@@ -454,7 +491,7 @@ export type SegmentedOption<T extends string> = {
   label: string
 }
 
-/** Unified Obsidian segmented control (12px floor). */
+/** Unified Obsidian segmented dock control with spring sliding glass pill (12px floor). */
 export function Segmented<T extends string>({
   ariaLabel,
   value,
@@ -470,11 +507,12 @@ export function Segmented<T extends string>({
   size?: 'xs' | 'sm'
   className?: string
 }) {
+  const pillId = `tb-segmented-${useId()}`
   return (
     <div
       role="group"
       aria-label={ariaLabel}
-      className={cn('inline-flex items-center gap-0.5 rounded-full border border-white/[0.08] bg-white/[0.025] p-0.5', className)}
+      className={cn('tb-dock-trough inline-flex items-center gap-0.5', className)}
     >
       {options.map((opt) => {
         const active = opt.value === value
@@ -485,14 +523,20 @@ export function Segmented<T extends string>({
             aria-pressed={active}
             onClick={() => onChange(opt.value)}
             className={cn(
-              'rounded-full whitespace-nowrap transition-all',
+              'relative rounded-full whitespace-nowrap transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring',
               size === 'xs' ? 'px-3 py-0.5 text-xs' : 'px-3.5 py-1 text-table',
-              active
-                ? 'bg-white/[0.10] font-medium text-primary shadow-[inset_0_1px_0_rgba(255,255,255,0.16)]'
-                : 'text-secondary hover:text-primary',
+              active ? 'font-medium text-primary' : 'text-secondary hover:text-primary',
             )}
           >
-            {opt.label}
+            {active && (
+              <m.span
+                layoutId={pillId}
+                aria-hidden="true"
+                transition={{ type: 'spring', stiffness: 420, damping: 34 }}
+                className="tb-dock-pill pointer-events-none absolute inset-0 rounded-full"
+              />
+            )}
+            <span className="relative z-10">{opt.label}</span>
           </button>
         )
       })}
@@ -596,7 +640,9 @@ export function Disclosure({
         </div>
         {activeBadge && <span className="shrink-0">{activeBadge}</span>}
       </button>
-      {open && <div className="border-t border-border">{children}</div>}
+      <SmoothDisclosure open={open}>
+        {open && <div className="border-t border-border">{children}</div>}
+      </SmoothDisclosure>
     </section>
   )
 }

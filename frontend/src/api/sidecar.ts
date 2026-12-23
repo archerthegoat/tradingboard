@@ -419,6 +419,18 @@ export async function fetchDailyBrief(signal?: AbortSignal): Promise<DailyBriefR
   }
 }
 
+/**
+ * Triggers synchronous generation/warm-up of the cached daily AI brief (`POST /ai/daily-brief/warm`).
+ */
+export async function warmDailyBrief(signal?: AbortSignal): Promise<DailyBriefResponse> {
+  const base = await resolveSidecarBase(signal)
+  return requestSidecarJson<DailyBriefResponse>(base, '/ai/daily-brief/warm', {
+    method: 'POST',
+    body: {},
+    signal,
+  })
+}
+
 export const SIDECAR_QUERY_STALE_TIME_MS = 30_000
 const SIDECAR_QUERY_GC_TIME_MS = 5 * 60_000
 
@@ -646,6 +658,20 @@ export async function streamSidecarChat(
   } finally {
     reader.releaseLock()
   }
+}
+
+/** Creates a pending 0-LLM Ring 1 action proposal via `POST /ai/actions/propose`. */
+export async function proposeSidecarAction(
+  toolName: string,
+  args: Record<string, unknown>,
+  signal?: AbortSignal,
+): Promise<SidecarActionProposal> {
+  const base = await resolveSidecarBase(signal)
+  return requestSidecarJson<SidecarActionProposal>(base, '/ai/actions/propose', {
+    method: 'POST',
+    body: { tool_name: toolName, args },
+    signal,
+  })
 }
 
 /** Confirms a human-approved Ring 1 action proposal via `POST /ai/actions/{id}/confirm`. */

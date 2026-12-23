@@ -1,5 +1,6 @@
 import { keepPreviousData, useQuery } from '@tanstack/react-query'
 import { ArrowUpRight, ChevronDown, ChevronUp, Search, SlidersHorizontal, X } from 'lucide-react'
+import { m } from 'motion/react'
 import { type FocusEvent, type KeyboardEvent, useEffect, useMemo, useRef, useState } from 'react'
 import { type Period, type SectorDetail, type SectorRow, type SectorStretch, sectorQuery } from '@/api/queries'
 import { useAiWorkspace } from '@/components/AiWorkspaceContext'
@@ -649,12 +650,15 @@ export function SectorDrawer({
         onClick={onClose}
         className="fixed inset-x-0 top-[52px] bottom-0 z-29 bg-black/45 backdrop-blur-[2px] xl:hidden"
       />
-      <aside
+      <m.aside
         ref={asideRef}
         aria-label={`${normalizedSymbol} 详情`}
         data-testid="sector-drawer"
         data-drawer-symbol={normalizedSymbol}
         data-stale-transition={isStaleSymbol ? 'true' : 'false'}
+        initial={{ x: '100%' }}
+        animate={{ x: 0 }}
+        transition={{ type: 'spring', stiffness: 380, damping: 34 }}
         onFocusCapture={handleFocusCapture}
         onBlurCapture={handleBlurCapture}
         className={cn(
@@ -676,7 +680,7 @@ export function SectorDrawer({
           )}
         </div>
 
-        <header className="flex shrink-0 flex-col gap-1 border-b border-white/[0.07] bg-[#0B1019]/95 px-4 py-2.5">
+        <header className="flex shrink-0 flex-col gap-1 bg-[#0B1019]/95 px-4 py-2.5">
           <div className="flex items-center justify-between gap-2">
             <div className="flex min-w-0 flex-wrap items-center gap-2">
               <h2 className="truncate text-heading font-semibold text-primary">
@@ -778,6 +782,7 @@ export function SectorDrawer({
             )}
           </div>
         </header>
+        <hr className="tb-hairline shrink-0" />
 
         <div tabIndex={-1} className="relative min-h-0 flex-1 overflow-y-auto px-4 py-3 outline-none">
           {!query.data && query.isPending ? (
@@ -815,11 +820,12 @@ export function SectorDrawer({
                 )}
                 <SyncedPaneGroup panes={panes} layout="stacked" showZones={false} />
               </div>
+              <hr className="tb-hairline" />
               <Holdings key={freshData.symbol} data={freshData} stretch={stretch} rowMeta={rowMeta} />
             </div>
           ) : null}
         </div>
-      </aside>
+      </m.aside>
     </>
   )
 }
