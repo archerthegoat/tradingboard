@@ -5,19 +5,18 @@ import { Link } from 'react-router'
 import {
   type StrategyRecordModel,
   strategySignalQuery,
-  strategyTearsheetQuery,
   type TargetExposureSignalResponse,
 } from '@/api/queries'
 import { CATEGORICAL_8 } from '@/components/charts/chartTheme'
 import { ExposureArcGauge } from '@/components/charts/ExposureArcGauge'
-import { Section, StatusBadge } from '@/components/Primitives'
+import { StatusBadge } from '@/components/Primitives'
 import { useQuickFact } from '@/components/QuickFactContext'
 import { isNum } from '@/pages/market/marketFormat'
 import {
   normalizeAllocationWeights,
   type PinnedCombinerPresetModel,
 } from './radarContracts'
-import { type RecentSignalTrace, SignalPulseChart } from './SignalPulseChart'
+import type { RecentSignalTrace } from './SignalPulseChart'
 
 function clampPct(v: number): number {
   return Math.max(0, Math.min(100, v * 100))
@@ -29,11 +28,9 @@ function fmtFracPct(v: number | null | undefined, digits = 0): string {
 }
 
 /**
- * Promoted Strategies Monitor for Tab 1 (Radar):
- * - When `promotedStrategies.length === 0`, collapses to a clean 1-line hairline bar linking to `/quant`
- *   ("暂无已上线策略 · 前往量化验证查看候选 →"), dropping `topDevWatchlist` from Tab 1.
- * - When `promotedStrategies.length > 0`, displays aggregate `<ExposureArcGauge />`, merged ETF target-weight bar,
- *   optional pinned combiner preset badge, and live `<SignalPulseChart />` lanes.
+ * L0 Combined Exposure Bar for Tab 1 (`/radar`):
+ * - Surfaces aggregate `<ExposureArcGauge />` + merged ETF target-weight bar ONLY.
+ * - Per-strategy `<SignalPulseChart />` lanes live on `/quant?tab=strategies` to keep `/radar` focused.
  */
 export function PortfolioExposureAndPulse({
   promotedStrategies,
@@ -41,7 +38,6 @@ export function PortfolioExposureAndPulse({
   unreviewedDevReadyCount = 0,
   pinnedCombinerPreset = null,
   signalsById,
-  recentSignalTraces,
   combinedExposurePct,
   exposureDeltaPp,
   combinedSymbolWeights,
@@ -51,8 +47,6 @@ export function PortfolioExposureAndPulse({
   errorMessage,
   chainValid,
   chainErrors,
-  onInspectStrategy,
-  onOpenStrategiesLab,
 }: {
   promotedStrategies: StrategyRecordModel[]
   candidateCount?: number
@@ -69,8 +63,8 @@ export function PortfolioExposureAndPulse({
   errorMessage?: string
   chainValid?: boolean
   chainErrors?: string[]
-  onInspectStrategy: (key: string, version: number) => void
-  onOpenStrategiesLab: () => void
+  onInspectStrategy?: (key: string, version: number) => void
+  onOpenStrategiesLab?: () => void
 }) {
   const { openQuickFact } = useQuickFact()
   const promotedCount = promotedStrategies.length
@@ -82,16 +76,25 @@ export function PortfolioExposureAndPulse({
     })),
   })
 
-  const tearsheetQueries = useQueries({
-    queries: promotedStrategies.map((s) => ({
-      ...strategyTearsheetQuery(s.id, 'full_unsealed', 'daily'),
-      enabled: s.id > 0 && !recentSignalTraces?.[s.id],
-    })),
-  })
-
   const aggregate = useMemo(() => {
     const backendHasExp = isNum(combinedExposurePct)
     const { entries: bffEntries, cashWeight: bffCash } = normalizeAllocationWeights(combinedSymbolWeights, cashWeight)
+
+    const loadedAll = promotedStrategies.map((s, idx) => {
+      const bffSig = signalsById?.[s.id]
+      const q = signalQueries[idx]
+      return {
+        strategy: s,
+        signal: bffSig ?? q?.data ?? null,
+        isError: !bffSig && Boolean(q?.isError),
+        errorMessage: !bffSig && q?.error instanceof Error ? q.error.message : null,
+      }
+    })
+    const incompleteEntries = loadedAll.filter((entry) => entry.signal != null && !entry.signal.complete)
+    const errorEntries = loadedAll.filter((entry) => entry.signal == null && entry.isError)
+    const loadedSignals = loadedAll
+      .map((entry) => entry.signal)
+      .filter((sig): sig is TargetExposureSignalResponse => Boolean(sig && sig.complete && isNum(sig.sleeve_exposure)))
 
     if (backendHasExp || bffEntries.length > 0) {
       const expFrac = backendHasExp ? Math.max(0, Math.min(1, combinedExposurePct / 100)) : null
@@ -107,12 +110,11 @@ export function PortfolioExposureAndPulse({
         symbolEntries: bffEntries,
         cashFrac: resolvedCash,
         hasLiveAggregate: expFrac != null || bffEntries.length > 0,
+        incompleteEntries,
+        errorEntries,
       }
     }
 
-    const loadedSignals = promotedStrategies
-      .map((s, idx) => signalsById?.[s.id] ?? signalQueries[idx]?.data)
-      .filter((sig): sig is TargetExposureSignalResponse => Boolean(sig && sig.complete && isNum(sig.sleeve_exposure)))
     if (loadedSignals.length === 0) {
       return {
         exposureFrac: null,
@@ -120,6 +122,8 @@ export function PortfolioExposureAndPulse({
         symbolEntries: [] as Array<{ symbol: string; weight: number }>,
         cashFrac: null,
         hasLiveAggregate: false,
+        incompleteEntries,
+        errorEntries,
       }
     }
 
@@ -147,17 +151,18 @@ export function PortfolioExposureAndPulse({
       symbolEntries,
       cashFrac: Math.max(0, 1 - avgExp),
       hasLiveAggregate: true,
+      incompleteEntries,
+      errorEntries,
     }
   }, [cashWeight, combinedExposurePct, combinedSymbolWeights, exposureDeltaPp, promotedStrategies, signalQueries, signalsById])
 
-  // Compact 1-Line Hairline Bar when 0 promoted strategies exist
   if (!isPending && !isError && promotedCount === 0) {
     return (
-      <section aria-label="已晋升策略实时暴露监控" className="flex flex-col gap-3">
+      <section aria-label="已晋升策略实时暴露监控" className="flex flex-col gap-2">
         {chainValid === false && (
           <div
             role="alert"
-            className="flex flex-col gap-1 rounded-lg border border-rose-500/30 bg-rose-500/12 px-3.5 py-2.5 text-xs text-neg"
+            className="flex flex-col gap-1 border-l-2 border-l-neg px-3.5 py-2 text-xs text-neg"
           >
             <div className="flex items-center gap-1.5 font-semibold">
               <ShieldAlert className="h-4 w-4 shrink-0" aria-hidden="true" />
@@ -176,7 +181,7 @@ export function PortfolioExposureAndPulse({
         <div
           aria-label="实盘策略空态提示"
           data-testid="zero-promoted-pipeline-bar"
-          className="tb-plate flex flex-wrap items-center justify-between gap-3 px-4 py-2.5 text-xs tabular-nums"
+          className="flex flex-wrap items-center justify-between gap-3 border-t border-white/[0.08] pt-3 text-xs tabular-nums"
         >
           <div className="flex flex-wrap items-center gap-2.5">
             <Lock className="h-3.5 w-3.5 shrink-0 text-muted" aria-hidden="true" />
@@ -185,18 +190,10 @@ export function PortfolioExposureAndPulse({
               <>
                 <span className="text-muted">·</span>
                 <span className="text-secondary">
-                  待揭封 OOS <strong className="font-mono text-info">{unreviewedDevReadyCount}</strong> · 研究中{' '}
+                  待解封样本外 <strong className="font-mono text-info">{unreviewedDevReadyCount}</strong> · 研究中{' '}
                   <strong className="font-mono text-primary">{candidateCount}</strong>
                 </span>
               </>
-            )}
-            {pinnedCombinerPreset && (
-              <StatusBadge tone="info">
-                <Pin className="h-3 w-3" aria-hidden="true" />
-                <span>
-                  已钉选组合（{pinnedCombinerPreset.strategy_ids?.length ?? 0} 策略 · {pinnedCombinerPreset.weighting}）
-                </span>
-              </StatusBadge>
             )}
           </div>
 
@@ -213,39 +210,45 @@ export function PortfolioExposureAndPulse({
   }
 
   return (
-    <Section
-      ariaLabel="已晋升策略实时暴露监控"
-      title={
-        <span className="inline-flex items-center gap-2">
-          <Radio className="h-4 w-4 text-info" aria-hidden="true" />
-          <span>组合目标敞口与策略脉冲</span>
-        </span>
-      }
-      subtitle={`已上线生效 ${promotedCount} 项`}
-      actions={
-        <div className="flex flex-wrap items-center gap-2">
+    <section
+      aria-label="已晋升策略实时暴露监控"
+      data-testid="promoted-exposure-bar"
+      className="flex flex-col gap-3 border-t border-white/[0.08] pt-4"
+    >
+      <div className="flex flex-wrap items-center justify-between gap-2 text-xs">
+        <div className="flex flex-wrap items-center gap-2.5">
+          <Radio className="h-3.5 w-3.5 text-pos" aria-hidden="true" />
+          <h2 className="text-table font-semibold tracking-tight text-primary">
+            已上线组合目标敞口
+          </h2>
+          <span className="font-mono text-muted">
+            已上线生效 {promotedCount} 项
+            {aggregate.incompleteEntries.length > 0
+              ? ` · ${aggregate.incompleteEntries.length} 项数据未齐暂停`
+              : ''}
+          </span>
           {pinnedCombinerPreset && (
             <StatusBadge tone="info">
               <Pin className="h-3 w-3" aria-hidden="true" />
               <span>已钉选配方 ({pinnedCombinerPreset.weighting})</span>
             </StatusBadge>
           )}
-          <button
-            type="button"
-            onClick={onOpenStrategiesLab}
-            className="inline-flex items-center gap-1 whitespace-nowrap text-xs font-medium text-info hover:underline"
-          >
-            <span>策略流水线</span>
-            <ArrowRight className="h-3.5 w-3.5" aria-hidden="true" />
-          </button>
         </div>
-      }
-      divided={false}
-    >
+
+        <Link
+          to="/quant?tab=strategies"
+          data-testid="view-strategy-traces-link"
+          className="inline-flex items-center gap-1 whitespace-nowrap font-medium text-info transition-colors hover:text-primary"
+        >
+          <span>查看策略信号轨迹</span>
+          <ArrowRight className="h-3.5 w-3.5" aria-hidden="true" />
+        </Link>
+      </div>
+
       {chainValid === false && (
         <div
           role="alert"
-          className="flex flex-col gap-1 rounded-lg border border-rose-500/30 bg-rose-500/12 px-3.5 py-2.5 text-xs text-neg"
+          className="flex flex-col gap-1 border-l-2 border-l-neg px-3.5 py-2 text-xs text-neg"
         >
           <div className="flex items-center gap-1.5 font-semibold">
             <ShieldAlert className="h-4 w-4 shrink-0" aria-hidden="true" />
@@ -261,49 +264,77 @@ export function PortfolioExposureAndPulse({
         </div>
       )}
 
-      {!isPending && !isError && (aggregate.hasLiveAggregate || promotedCount > 0) && (
-        <AggregateExposureSummaryCard aggregate={aggregate} onOpenQuickFact={openQuickFact} />
-      )}
-
       {isError ? (
         <div
           role="alert"
-          className="rounded-lg border border-rose-500/30 bg-rose-500/12 px-3.5 py-3 text-table text-neg"
+          className="border-l-2 border-l-neg px-3.5 py-2 text-table text-neg"
         >
           策略实时信号读取失败：{errorMessage ?? '请检查本地服务'}
         </div>
       ) : isPending ? (
-        <div role="status" aria-busy="true" className="tb-plate h-32 animate-pulse p-4" />
+        <div role="status" aria-busy="true" className="h-20 animate-pulse rounded bg-white/[0.04]" />
       ) : (
-        <div className="flex flex-col gap-4">
-          {promotedStrategies.map((strategy, idx) => {
-            const sigQ = signalQueries[idx]
-            const tsQ = tearsheetQueries[idx]
-            const bffSignal = signalsById?.[strategy.id]
-            const bffTrace = recentSignalTraces?.[strategy.id] ?? null
-            return (
-              <SignalPulseChart
-                key={`${strategy.key}-v${strategy.version}`}
-                strategy={strategy}
-                signal={bffSignal ?? sigQ?.data}
-                signalPending={!bffSignal && Boolean(sigQ?.isPending)}
-                signalError={
-                  !bffSignal && sigQ?.isError ? (sigQ.error instanceof Error ? sigQ.error.message : '未知错误') : null
-                }
-                tearsheet={bffTrace ? null : (tsQ?.data ?? null)}
-                tearsheetPending={!bffTrace && Boolean(tsQ?.isPending)}
-                recentSignalTrace={bffTrace}
-                onInspectStrategy={onInspectStrategy}
-              />
-            )
-          })}
-        </div>
+        <>
+          <AggregateExposureSummaryRow aggregate={aggregate} onOpenQuickFact={openQuickFact} />
+          {(aggregate.incompleteEntries.length > 0 || aggregate.errorEntries.length > 0) && (
+            <div className="flex flex-col gap-1.5 border-t border-white/[0.06] pt-2.5">
+              {aggregate.errorEntries.map(({ strategy, errorMessage: sigErr }) => (
+                <div
+                  key={`err-${strategy.id}`}
+                  role="alert"
+                  data-testid={`promoted-strategy-error-${strategy.key}`}
+                  className="flex flex-wrap items-center justify-between gap-2 border-l-2 border-l-neg pl-3 py-1 text-xs text-neg"
+                >
+                  <div className="flex min-w-0 flex-wrap items-center gap-2">
+                    <ShieldAlert className="h-3.5 w-3.5 shrink-0" aria-hidden="true" />
+                    <span className="font-mono font-semibold text-primary">{strategy.key}</span>
+                    <span>实时信号读取失败（严禁沿用前值）</span>
+                    {sigErr && <span className="text-secondary">· {sigErr}</span>}
+                  </div>
+                  <Link
+                    to={`/quant?tab=strategies&skey=${encodeURIComponent(strategy.key)}&sv=${strategy.version}&stab=signal`}
+                    className="shrink-0 whitespace-nowrap font-medium text-info hover:text-primary"
+                  >
+                    详情 →
+                  </Link>
+                </div>
+              ))}
+              {aggregate.incompleteEntries.map(({ strategy, signal }) => {
+                const reasonText =
+                  signal?.missing_reasons && signal.missing_reasons.length > 0
+                    ? signal.missing_reasons.map((r) => r.label).join('、')
+                    : '输入数据不完整'
+                return (
+                  <div
+                    key={strategy.id}
+                    role="alert"
+                    data-testid={`promoted-strategy-paused-${strategy.key}`}
+                    className="flex flex-wrap items-center justify-between gap-2 border-l-2 border-l-warn pl-3 py-1 text-xs text-warn"
+                  >
+                    <div className="flex min-w-0 flex-wrap items-center gap-2">
+                      <ShieldAlert className="h-3.5 w-3.5 shrink-0" aria-hidden="true" />
+                      <span className="font-mono font-semibold text-primary">{strategy.key}</span>
+                      <span>数据未齐 · 暂停输出目标仓位（严禁沿用前值）</span>
+                      <span className="text-secondary">· {reasonText}</span>
+                    </div>
+                    <Link
+                      to={`/quant?tab=strategies&skey=${encodeURIComponent(strategy.key)}&sv=${strategy.version}&stab=signal`}
+                      className="shrink-0 whitespace-nowrap font-medium text-info hover:text-primary"
+                    >
+                      详情 →
+                    </Link>
+                  </div>
+                )
+              })}
+            </div>
+          )}
+        </>
       )}
-    </Section>
+    </section>
   )
 }
 
-function AggregateExposureSummaryCard({
+function AggregateExposureSummaryRow({
   aggregate,
   onOpenQuickFact,
 }: {
@@ -318,7 +349,7 @@ function AggregateExposureSummaryCard({
   return (
     <div
       aria-label="实盘组合汇总敞口"
-      className="tb-plate grid grid-cols-1 items-center gap-3.5 p-4 sm:grid-cols-[164px_minmax(0,1fr)]"
+      className="grid grid-cols-1 items-center gap-4 border-t border-white/[0.06] pt-3 sm:grid-cols-[152px_minmax(0,1fr)]"
     >
       <div className="flex justify-center">
         <ExposureArcGauge
@@ -326,23 +357,29 @@ function AggregateExposureSummaryCard({
           prevExposure={aggregate.prevExposureFrac}
           complete={aggregate.exposureFrac != null}
           label="实盘合并敞口"
-          width={160}
+          width={148}
           ariaLabel="实盘组合汇总目标敞口"
         />
       </div>
       <div className="flex min-w-0 flex-col gap-2.5 text-xs">
         <div className="flex flex-wrap items-center justify-between gap-2">
-          <span className="text-table font-semibold text-primary">实盘合并 ETF 目标权重</span>
-          <StatusBadge tone={aggregate.exposureFrac != null ? 'pos' : 'neutral'}>
+          <span className="text-table font-medium text-primary">合并目标权重</span>
+          <span
+            className={
+              aggregate.exposureFrac != null
+                ? 'font-mono font-semibold text-pos tabular-nums'
+                : 'font-mono text-muted'
+            }
+          >
             {aggregate.exposureFrac != null
               ? `合并敞口 ${(aggregate.exposureFrac * 100).toFixed(1)}%`
               : '待完整信号'}
-          </StatusBadge>
+          </span>
         </div>
 
         <div
           aria-label="合并目标权重条"
-          className="flex h-3 w-full overflow-hidden rounded-full border border-border bg-canvas"
+          className="flex h-2.5 w-full overflow-hidden rounded-full bg-white/[0.08]"
         >
           {aggregate.symbolEntries.map((item, idx) => (
             <div
@@ -359,7 +396,7 @@ function AggregateExposureSummaryCard({
             <div
               title={`现金 ${fmtFracPct(aggregate.cashFrac, 1)}`}
               style={{ width: `${clampPct(aggregate.cashFrac)}%` }}
-              className="h-full bg-slate-700/60"
+              className="h-full bg-slate-600/55"
             />
           )}
         </div>

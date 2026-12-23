@@ -33,7 +33,7 @@
 | --- | --- | --- |
 | **页 1：总览（Regime 驾驶舱）** | `TB-P2`（事件联动 `TB-P4`） | 趋势 / 广度 / 波动 / 信用四维客观状态灯号（标出相对前一日状态切换与 `as_of`）+ 与事件回测引擎共用判定函数的过硬门槛宏观事件提示 |
 | **页 2：市场广度与结构** | `TB-P1` / `TB-P2` | 大小盘与等权背离（`SPY/QQQ/IWM`、`RSP ÷ SPY`、`QQQ ÷ SPY`、`RUT ÷ NDX`）+ SP500 内部广度（`20EMA / 50MA / 200MA` 占比、52 周新高-新低、进攻/防守比） |
-| **页 3：波动、信用与期权 IV 曲线** | `TB-P1` / `TB-P2` | CBOE 官方免费每日 CSV（`VIX9D / VIX / VIX3M / VIX6M / VXN / SKEW` 期限结构倒挂判定与 1Y/5Y 分位；SPX GEX 仅预留扩展槽）+ 信用与跨资产流动性（`MOVE`、`HY_OAS`、`HYG ÷ IEF`、`NFCI`、`SOFR`、`DXY`、`USDJPY`、收益率曲线、铜金比、原油、黄金） |
+| **页 3：波动、信用与期权 IV 曲线** | `TB-P1` / `TB-P2` | CBOE 官方免费每日 CSV（`VIX9D / VIX / VIX3M / VIX6M / VXN / SKEW` 期限结构倒挂判定与 1Y/5Y 分位；SPX 日频 `SM_SPX_GEX` / `SM_SPX_DIX` 仅接入 SqueezeMetrics 免费公开 `DIX.csv`，限于 SPX）+ 信用与跨资产流动性（`MOVE`、`HY_OAS`、`HYG ÷ IEF`、`NFCI`、`SOFR`、`DXY`、`USDJPY`、收益率曲线、铜金比、原油、黄金） |
 | **页 4：聪明钱与板块轮动** | 已含底座 + `TB-P1` / `TB-P2` / `TB-S1–S4` | CFTC COT 机构持仓分位独立面板（`ES / NQ / 黄金 / 美债 / 美元`）+ 长桥核心指数 ETF 与扩展核心赛道大单资金分布 + 11 SPDR 与 17 核心赛道 RRG 轮动 |
 | **页 5：动量与扫描（Screener）** | `V2-02`～`V2-03h` 已落地，`TB-P2` 纳入 6 页导航 | SP500 + 自建科技篮子双标签自动归类与 SPMO v3 强趋势 + 回调 + 流动性/财报窗口过滤（`tb momentum scan` + `GET /api/screens/momentum`） |
 | **页 6：观察池估值研究台（无状态）** | `TB-P3` | 先剥离 `valuation.py` 个人策略字段；提供观察池横向对比（财务质量、5 年关键倍数分位、30/90 天 EPS 一致预期修正方向、财报倒计时）+ 按商业模式分类型（成熟盈利 / 强周期 / 高增速或高 CapEx / 新股前瞻期）客观估值详情、无状态情景计算器及公开 ETF 成分权重只读导出 CLI |
@@ -41,7 +41,7 @@
 
 **强制数据诚实与质量门禁不变量**：
 1. **SP500 内部广度覆盖率门禁**：广度聚合强制 **≥95% 成分覆盖率门禁**（不足则阻断出数或标为不可用），并在界面与 CLI 中显式标明静态成分列表可能存在的幸存者偏差。
-2. **SPX GEX 诚实缺省**：当前无可靠免费稳定公开源，**严禁以脆弱爬虫或估算充数**，仅在 schema 中预留可选扩展槽。
+2. **SPX GEX / DIX 免费公开源边界**：仅接入 SqueezeMetrics 免费公开 `DIX.csv` 日频序列（`SM_SPX_GEX` / `SM_SPX_DIX`，**仅限 SPX**）；明确标注为基于 EOD 持仓量静态方向假设的波动体制参考，**非点位支撑/阻力墙**；严禁以脆弱爬虫或付费估算冒充 QQQ/个股 Gamma。
 3. **ETF 资金流命名边界**：长桥接口拉取的 `SPY / QQQ / IWM / RSP / HYG / TLT` 资金流必须诚实标注为「**盘中大单/主动流向（ETF Block/Active Flow Proxy）**」，**严禁冒充 ETF 一级市场官方申赎净流入（Creation/Redemption Flow）**。
 4. **估值事实 / 无状态情景 / 已发布研究档案分离（v2.5 修订）**：
    - `tb valuation facts` 仅输出客观财务质量、历史倍数分位、EPS 修正与财报日历；

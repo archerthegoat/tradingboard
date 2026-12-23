@@ -275,8 +275,6 @@ test('v8.0 breadth renders true 3-state emerald thrust banner, decoupled 3-track
   const header = await screen.findByRole('region', { name: '广度顶部' })
   expect(header).toHaveTextContent('市场广度与结构')
   expect(header).toHaveTextContent('门禁通过 · 499/500（99.8%）')
-  expect(header).toHaveTextContent('近 6M 结构收窄 1 次')
-  expect(header).toHaveTextContent('近 6M 广度推力 1 次')
   expect(screen.queryByRole('region', { name: '覆盖率门禁阻断' })).toBeNull()
   expect(screen.getByRole('region', { name: '幸存者偏差提示' })).toHaveTextContent('静态成分·存在幸存者偏差')
 
@@ -293,10 +291,13 @@ test('v8.0 breadth renders true 3-state emerald thrust banner, decoupled 3-track
   expect(await screen.findByText(/上轨「SPX × RSP ÷ SPY」/)).toBeInTheDocument()
   expect(within(chartSection).getByRole('button', { name: /拖拽或点击挂载至 Copilot/ })).toHaveAttribute('draggable', 'true')
 
-  // Decoupled 3-track synchronized charts render cleanly
+  // Core 2 synced charts render above the fold; 52W NH-NL sits collapsed in a Disclosure; heatwave strip is removed
   const tracks = screen.getByTestId('breadth-synced-tracks')
   expect(tracks).toHaveAttribute('data-range', '6M')
-  expect(within(tracks).getAllByTestId('line-chart')).toHaveLength(3)
+  expect(within(tracks).getAllByTestId('line-chart')).toHaveLength(2)
+  expect(screen.queryByTestId('breadth-heatwave-strip')).toBeNull()
+  const net52Disclosure = within(tracks).getByRole('region', { name: '52周净新高新低折叠栏' })
+  expect(within(net52Disclosure).queryByTestId('line-chart')).toBeNull()
 
   // Pane 1: SPX + RSP÷SPY dual-scale + narrowing (amber) & thrust (emerald) beacons
   const spxPane = tracks.querySelector('[data-pane-id="breadth-spx-chart"]')!
@@ -323,15 +324,8 @@ test('v8.0 breadth renders true 3-state emerald thrust banner, decoupled 3-track
   expect(maPane).toHaveTextContent('● 200MA%')
   expect(maPane.getAttribute('data-price-lines')).toBe('80:80%,50:50%,20:20%')
 
-  // 3-Track Continuous Color Heatwave Strip (20EMA% / 50MA% / 200MA%) — >=80% is emerald, NEVER red!
-  const heatwave = screen.getByTestId('breadth-heatwave-strip')
-  expect(heatwave.querySelector('[data-heatwave-track="ema20"]')).not.toBeNull()
-  expect(heatwave.querySelector('[data-heatwave-track="ma50"]')).not.toBeNull()
-  expect(heatwave.querySelector('[data-heatwave-track="ma200"]')).not.toBeNull()
-  const thrustCell = heatwave.querySelector('[data-heatwave-track="ema20"] rect[data-date="2026-11-25"]')
-  expect(thrustCell).toHaveAttribute('fill', '#34D399')
-  const iceCell = heatwave.querySelector('[data-heatwave-track="ema20"] rect[data-date="2026-11-24"]')
-  expect(iceCell).toHaveAttribute('fill', '#0EA5E9')
+  // Heatwave strip permanently removed to reduce visual clutter
+  expect(screen.queryByTestId('breadth-heatwave-strip')).toBeNull()
 
   // Right-side 3-Ring Concentric Gauge: starts at 当前最新 with smooth stroke-dashoffset attributes
   const internal = screen.getByRole('region', { name: 'SP500 内部广度' })
@@ -379,24 +373,6 @@ test('v8.0 breadth renders true 3-state emerald thrust banner, decoupled 3-track
   fireEvent.change(scrubber, { target: { value: '0' } })
   expect(internal).toHaveAttribute('data-snapshot-date', '2026-11-24')
   await userEvent.click(within(internal).getByRole('button', { name: '恢复最新广度快照' }))
-  expect(internal).toHaveAttribute('data-snapshot-mode', 'latest')
-
-  // Pointer hover on 3-Track Heatwave Strip synchronously drives 3-ring gauge & clears on leave
-  const emaHeatSvg = heatwave.querySelector('[data-heatwave-track="ema20"]') as SVGSVGElement
-  vi.spyOn(emaHeatSvg, 'getBoundingClientRect').mockReturnValue({
-    left: 0,
-    top: 0,
-    width: 400,
-    height: 14,
-    right: 400,
-    bottom: 14,
-    x: 0,
-    y: 0,
-    toJSON: () => ({}),
-  })
-  fireEvent.mouseMove(emaHeatSvg, { clientX: 25 })
-  expect(internal).toHaveAttribute('data-snapshot-date', '2026-11-24')
-  fireEvent.mouseLeave(emaHeatSvg)
   expect(internal).toHaveAttribute('data-snapshot-mode', 'latest')
 
   // Range switcher persists to shared tb.chart.range localStorage.
@@ -480,6 +456,8 @@ test('breadth page honestly blocks internal figures and charts when coverage fal
   expect(within(internal).getByRole('article', { name: '站上 50 日均线（MA50）' })).toHaveTextContent('—')
   expect(within(internal).getByRole('article', { name: '52 周净新高' })).toHaveTextContent('—')
   expect(screen.queryAllByTestId('line-chart')).toHaveLength(0)
+  expect(screen.getAllByText('门禁通过历史点不足，暂不绘图')).toHaveLength(2)
+  await userEvent.click(screen.getByRole('button', { name: /展开 SP500 52 周净新高/ }))
   expect(screen.getAllByText('门禁通过历史点不足，暂不绘图')).toHaveLength(3)
   expect(screen.queryByTestId('breadth-heatwave-strip')).toBeNull()
 })
@@ -521,6 +499,7 @@ test('B1: breadth charts emit shared-calendar whitespace points for missing net5
   renderBreadth(partialNet52Breadth)
   const header = await screen.findByRole('region', { name: '广度顶部' })
   const charts = screen.getByTestId('breadth-synced-tracks')
+  await userEvent.click(within(charts).getByRole('button', { name: /展开 SP500 52 周净新高/ }))
   expect(charts).toHaveTextContent('SPX 收盘 × RSP ÷ SPY 等权相对强弱（近 6M）')
   expect(charts).toHaveTextContent('SP500 成分股站上均线占比 (%)（近 6M）')
   expect(charts).toHaveTextContent('SP500 52 周净新高 − 新低（近 6M）')

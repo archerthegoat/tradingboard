@@ -14,9 +14,7 @@ import {
   type SlowCycleFootnoteModel,
   type TrendBenchmark,
 } from '@/api/queries'
-import { AmbientSparklineSvg } from '@/components/charts/AmbientSparklineSvg'
-import { CHART_COLORS } from '@/components/charts/chartTheme'
-import { KpiMetric, MethodologyPopover, StatusBadge } from '@/components/Primitives'
+import { MethodologyPopover, StatusBadge } from '@/components/Primitives'
 import { useQuickFact } from '@/components/QuickFactContext'
 import { percent, reading } from '@/lib/format'
 import type { StaleStatus } from '@/lib/stale'
@@ -28,7 +26,6 @@ import {
   type OctantTelemetryModel,
   sanitizeRegimeLabel,
   scoreToOctantBand,
-  STATE_TONE,
 } from './marketFormat'
 import type { components } from '@/api/schema'
 
@@ -191,13 +188,6 @@ function resolveHistoricalMetric(
   return { ...base, detail: '—' }
 }
 
-const PILLAR_SPARK_SPEC: Record<FourPillarKey, { keys: readonly string[]; label: string; unit: string }> = {
-  trend_breadth: { keys: ['SPX', 'SPY'], label: 'SPX 60日走势', unit: '' },
-  vol_tail: { keys: ['VIX'], label: 'VIX 60日走势', unit: '' },
-  credit_funding: { keys: ['HY_OAS', 'HYG_IEF'], label: 'HY_OAS 60日走势', unit: '%' },
-  rates_carry: { keys: ['US10Y', 'REAL10Y'], label: 'US10Y 60日走势', unit: '%' },
-}
-
 const QUICK_TICKERS = new Set(['SPY', 'QQQ', 'IWM', 'RSP', 'HYG', 'IEF', 'TLT', 'GLD', 'USO', 'UUP'])
 
 function quickTicker(key: string): string | null {
@@ -255,13 +245,6 @@ function fmtMetric(m: PillarMetricModel): string {
   const digits = Math.abs(m.value) >= 1000 ? 0 : Math.abs(m.value) >= 10 ? 2 : 3
   const base = m.value.toLocaleString('en-US', { minimumFractionDigits: digits, maximumFractionDigits: digits })
   return u ? `${base} ${u}` : base
-}
-
-function sparkColorForPillar(state: PillarState): string {
-  if (state === 'high') return CHART_COLORS.neg
-  if (state === 'alert') return CHART_COLORS.warn
-  if (state === 'normal') return CHART_COLORS.info
-  return CHART_COLORS.benchB
 }
 
 /**
@@ -442,19 +425,6 @@ export function FourPillarRadar({
     : sanitizeRegimeLabel(fourPillars?.regime_label)
   const headerAsOf = scrubbedPoint ? scrubbedPoint.date : fourPillars?.as_of
 
-  const resolveSparkline = (pillarKey: FourPillarKey): { values: readonly number[]; label: string; unit: string } | null => {
-    const spec = PILLAR_SPARK_SPEC[pillarKey]
-    const cards = fallback?.cardByKey
-    if (!spec || !cards) return null
-    for (const k of spec.keys) {
-      const sp = cards.get(k)?.sparkline
-      if (sp && sp.length >= 2) {
-        return { values: sp.slice(-63), label: spec.label, unit: cards.get(k)?.unit ?? spec.unit }
-      }
-    }
-    return null
-  }
-
   return (
     <section aria-label="四柱双平面雷达" className="flex flex-col gap-3">
       <div className="flex flex-wrap items-center justify-between gap-2 text-xs tabular-nums">
@@ -463,7 +433,10 @@ export function FourPillarRadar({
             四柱宏观雷达
           </h3>
           {cleanRegimeLabel && (
-            <StatusBadge tone={STATE_TONE[activeOverallState]}>{cleanRegimeLabel}</StatusBadge>
+            <span className={cn('inline-flex items-center gap-1.5 font-medium', PILLAR_STATE_STYLE[activeOverallState].text)}>
+              <span aria-hidden="true" className={cn('h-1.5 w-1.5 rounded-full', PILLAR_STATE_STYLE[activeOverallState].dot)} />
+              <span>{cleanRegimeLabel}</span>
+            </span>
           )}
           {isScrubbed && (
             <StatusBadge tone="violet">历史回放</StatusBadge>
@@ -496,8 +469,13 @@ export function FourPillarRadar({
         </div>
       </div>
 
-      <div className={cn('grid grid-cols-1 gap-4 sm:grid-cols-2', !embedded && 'lg:grid-cols-4')}>
-        {pillars.map((pillar) => {
+      <div
+        className={cn(
+          'grid grid-cols-1 border-t border-white/[0.07] sm:grid-cols-2',
+          !embedded && 'lg:grid-cols-4',
+        )}
+      >
+        {pillars.map((pillar, idx) => {
           const histSnap = scrubbedPoint?.pillar_states?.[pillar.key]
           const stressScore = resolvePillarStressScore(pillar.key)
           const effectiveState: PillarState = scrubbedPoint
@@ -511,7 +489,7 @@ export function FourPillarRadar({
             : (pillar.state_label || stBase.label)
           const dest = PILLAR_DEST[pillar.key]
           const effectiveMetrics = scrubbedPoint
-            ? pillar.metrics.map((m, idx) => resolveHistoricalMetric(m, scrubbedPoint, histSnap, idx === 0))
+            ? pillar.metrics.map((m, mIdx) => resolveHistoricalMetric(m, scrubbedPoint, histSnap, mIdx === 0))
             : pillar.metrics
           const staleKeys =
             !scrubbedPoint && fallback
@@ -520,8 +498,6 @@ export function FourPillarRadar({
           const [lead, ...rest] = effectiveMetrics
           const leadStale = !scrubbedPoint && lead ? Boolean(fallback?.staleByCardKey.get(lead.key)?.stale) : false
           const leadQuick = lead ? quickTicker(lead.key) : null
-          const spark = scrubbedPoint ? null : resolveSparkline(pillar.key)
-          const sparkColor = sparkColorForPillar(effectiveState)
           const isHighlighted = activeQuadrant === pillar.key
           const isHighStress = effectiveState === 'high'
           const stressBand = stressScore != null ? scoreToOctantBand(stressScore) : effectiveState
@@ -547,10 +523,11 @@ export function FourPillarRadar({
               onFocus={() => onHoverQuadrant?.(pillar.key)}
               onBlur={() => onHoverQuadrant?.(null)}
               className={cn(
-                'flex flex-col gap-3 rounded-xl border p-4 transition-colors',
-                isHighlighted
-                  ? 'border-info/30 bg-white/[0.055]'
-                  : 'border-white/[0.06] bg-white/[0.015] hover:bg-white/[0.03]',
+                'flex flex-col gap-2.5 border-b border-white/[0.07] px-4 py-3.5 transition-colors last:border-b-0',
+                idx % 2 === 0 && 'sm:border-r sm:border-r-white/[0.07]',
+                idx >= 2 && 'sm:border-b-0',
+                !embedded && idx < 3 && 'lg:border-b-0 lg:border-r lg:border-r-white/[0.07]',
+                isHighlighted ? 'bg-white/[0.045]' : 'hover:bg-white/[0.025]',
               )}
             >
               <div className="flex items-center justify-between gap-2">
@@ -567,10 +544,13 @@ export function FourPillarRadar({
                 </Link>
                 <div className="flex shrink-0 items-center gap-2">
                   {staleKeys.length > 0 && (
-                    <StatusBadge tone="stale" title={`含滞后输入：${staleKeys.join('、')}`}>
+                    <span
+                      title={`含滞后输入：${staleKeys.join('、')}`}
+                      className="inline-flex items-center gap-1 text-xs text-muted"
+                    >
                       <Clock className="h-3 w-3" aria-hidden="true" />
                       <span>滞后</span>
-                    </StatusBadge>
+                    </span>
                   )}
                   <span data-testid={`pillar-state-badge-${pillar.key}`} className={cn('inline-flex items-center gap-1.5 font-mono text-xs', st.text)}>
                     <span className={cn('h-1.5 w-1.5 rounded-full', st.dot)} aria-hidden="true" />
@@ -584,7 +564,7 @@ export function FourPillarRadar({
                   data-testid={`pillar-stress-bar-${pillar.key}`}
                   className="flex items-baseline justify-between gap-3 tabular-nums"
                 >
-                  <div className="font-mono text-2xl font-semibold tracking-tight text-primary">
+                  <div className="font-mono text-kpi font-light tracking-[-0.025em] text-primary">
                     {stressScore.toFixed(1)} <span className="text-xs font-normal text-muted">分</span>
                   </div>
                   <div
@@ -602,9 +582,9 @@ export function FourPillarRadar({
               )}
 
               {lead ? (
-                <KpiMetric
-                  label={
-                    leadQuick ? (
+                <div className="flex items-baseline justify-between gap-2 text-xs tabular-nums">
+                  <span className="min-w-0 truncate text-secondary">
+                    {leadQuick ? (
                       <button
                         type="button"
                         onClick={() => openQuickFact(leadQuick)}
@@ -615,38 +595,24 @@ export function FourPillarRadar({
                       </button>
                     ) : (
                       lead.label
-                    )
-                  }
-                  value={fmtMetric(lead)}
-                  valueClassName={cn(
-                    'font-semibold text-2xl',
-                    leadStale ? 'text-muted' : lead.state ? PILLAR_STATE_STYLE[lead.state].text : 'text-primary',
-                  )}
-                />
+                    )}
+                  </span>
+                  <span
+                    className={cn(
+                      'shrink-0 font-mono text-sm font-medium',
+                      leadStale ? 'text-muted' : lead.state ? PILLAR_STATE_STYLE[lead.state].text : 'text-primary',
+                    )}
+                    title={lead.as_of ? `截至 ${lead.as_of}` : undefined}
+                  >
+                    {fmtMetric(lead)}
+                  </span>
+                </div>
               ) : (
                 <p className="text-table text-muted">暂无该支柱细分读数</p>
               )}
 
-              {spark && (
-                <div className="-mx-1 my-0.5" data-testid={`pillar-sparkline-${pillar.key}`}>
-                  <AmbientSparklineSvg
-                    values={spark.values}
-                    color={sparkColor}
-                    height={38}
-                    ariaLabel={spark.label}
-                    formatValue={(v) =>
-                      spark.unit === '%'
-                        ? `${v.toFixed(2)}%`
-                        : Math.abs(v) >= 1000
-                          ? v.toLocaleString('en-US', { maximumFractionDigits: 1 })
-                          : v.toFixed(2)
-                    }
-                  />
-                </div>
-              )}
-
               {rest.length > 0 && (
-                <dl className="flex flex-col gap-1.5 border-t border-white/[0.07] pt-2.5 text-xs tabular-nums">
+                <dl className="flex flex-col gap-1.5 border-t border-white/[0.06] pt-2 text-xs tabular-nums">
                   {rest.map((m) => {
                     const ms = m.state ? PILLAR_STATE_STYLE[m.state] : null
                     const qt = quickTicker(m.key)

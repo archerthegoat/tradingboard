@@ -148,7 +148,7 @@ function mergeTextClasses(defaultSize: string, baseClasses: string, extra?: stri
   return `${sizeClass} ${cn(baseClasses, restTokens.join(' '))}`
 }
 
-/** Institutional KPI readout: 26px (or 36px hero) tabular numeral + 12px secondary label + optional delta/meta. */
+/** Institutional KPI readout: Swiss-light tabular numeral (26px or 36px hero) + 12px secondary label + optional delta/meta. */
 export function KpiMetric({
   label,
   value,
@@ -173,7 +173,7 @@ export function KpiMetric({
         <span
           className={mergeTextClasses(
             hero ? 'text-hero' : 'text-kpi',
-            hero ? 'font-mono font-semibold text-primary tabular-nums' : 'font-mono font-semibold tracking-tight text-primary tabular-nums',
+            'font-light tracking-[-0.025em] text-primary tabular-nums',
             valueClassName,
           )}
         >
@@ -237,7 +237,7 @@ export function KpiCard({
         <span
           className={mergeTextClasses(
             hero ? 'text-hero' : 'text-kpi',
-            hero ? 'font-mono font-semibold text-primary tabular-nums' : 'font-mono font-semibold tracking-tight text-primary tabular-nums',
+            'font-light tracking-[-0.025em] text-primary tabular-nums',
             valueClassName,
           )}
         >

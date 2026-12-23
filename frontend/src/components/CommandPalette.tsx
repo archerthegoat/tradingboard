@@ -361,10 +361,10 @@ function CommandPaletteDialog({ onClose }: { onClose: () => void }) {
       <Dialog.Popup
         aria-label="命令面板"
         finalFocus={false}
-        className="fixed top-14 left-1/2 z-50 flex w-full max-w-xl -translate-x-1/2 flex-col overflow-hidden rounded-lg border border-border-strong bg-elevated text-primary shadow-xl"
+        className="tb-glass fixed top-14 left-1/2 z-50 flex w-full max-w-xl -translate-x-1/2 flex-col overflow-hidden text-primary"
       >
         <Dialog.Title className="sr-only">命令面板</Dialog.Title>
-        <div className="flex items-center gap-2.5 border-b border-border bg-surface px-3.5 py-3">
+        <div className="flex items-center gap-2.5 border-b border-white/[0.08] bg-white/[0.02] px-3.5 py-3">
           <Search className="h-4 w-4 shrink-0 text-muted" aria-hidden="true" />
           <input
             ref={inputRef}
@@ -404,7 +404,7 @@ function CommandPaletteDialog({ onClose }: { onClose: () => void }) {
           </button>
         </div>
         {loadingSources && (
-          <p className="border-b border-border bg-canvas px-3.5 py-1.5 text-xs text-muted">
+          <p className="border-b border-white/[0.07] bg-white/[0.015] px-3.5 py-1.5 text-xs text-muted">
             全局搜索索引加载中…
           </p>
         )}
@@ -423,7 +423,7 @@ function CommandPaletteDialog({ onClose }: { onClose: () => void }) {
                 onMouseEnter={() => setActiveIndex(idx)}
                 className={cn(
                   'flex items-center justify-between gap-2 px-3.5 py-2 transition-colors',
-                  idx === clampedActiveIndex ? 'bg-hover text-primary' : 'text-primary hover:bg-hover/60',
+                  idx === clampedActiveIndex ? 'bg-white/[0.08] text-primary' : 'text-primary hover:bg-white/[0.04]',
                 )}
               >
                 <button
@@ -439,7 +439,7 @@ function CommandPaletteDialog({ onClose }: { onClose: () => void }) {
                   {item.badges.map((b) => (
                     <span
                       key={b}
-                      className="rounded border border-border bg-canvas px-1.5 py-0.5 text-xs text-secondary"
+                      className="rounded border border-white/[0.09] bg-white/[0.04] px-1.5 py-0.5 text-xs text-secondary"
                     >
                       {b}
                     </span>
@@ -453,7 +453,7 @@ function CommandPaletteDialog({ onClose }: { onClose: () => void }) {
                         e.stopPropagation()
                         commitQuickFact(item)
                       }}
-                      className="inline-flex items-center rounded border border-border-strong bg-surface px-2 py-0.5 text-xs font-medium text-info transition-colors hover:bg-hover hover:text-primary"
+                      className="inline-flex items-center rounded border border-white/[0.12] bg-white/[0.05] px-2 py-0.5 text-xs font-medium text-info transition-colors hover:bg-white/[0.10] hover:text-primary"
                     >
                       <span>速览</span>
                     </button>
@@ -463,7 +463,7 @@ function CommandPaletteDialog({ onClose }: { onClose: () => void }) {
             ))
           )}
         </ul>
-        <footer className="flex flex-wrap items-center justify-between gap-2 border-t border-border bg-canvas px-3.5 py-2 text-xs text-muted">
+        <footer className="flex flex-wrap items-center justify-between gap-2 border-t border-white/[0.08] bg-white/[0.015] px-3.5 py-2 text-xs text-muted">
           <span>
             个股/ETF Enter 直开标的速览 · 页面/策略/事件 Enter 跳转
             {stockCount > 0 ? ` · 已索引 ${stockCount} 股` : ''}
@@ -514,7 +514,7 @@ export function ShortcutSheet({ open, onOpenChange }: { open: boolean; onOpenCha
         <Dialog.Backdrop className="fixed inset-0 z-50 bg-transparent" />
         <Dialog.Popup
           aria-label="快捷键速查表"
-          className="fixed top-16 left-1/2 z-50 w-full max-w-md -translate-x-1/2 rounded-lg border border-border-strong bg-elevated p-4 text-table text-primary shadow-xl"
+          className="tb-glass fixed top-16 left-1/2 z-50 w-full max-w-md -translate-x-1/2 p-5 text-table text-primary"
         >
           <div className="mb-3 flex items-center justify-between">
             <Dialog.Title className="text-heading font-semibold text-primary">键盘快捷键</Dialog.Title>
@@ -522,7 +522,7 @@ export function ShortcutSheet({ open, onOpenChange }: { open: boolean; onOpenCha
               type="button"
               onClick={() => onOpenChange(false)}
               aria-label="关闭快捷键速查表"
-              className="rounded p-1 text-secondary transition-colors hover:bg-hover hover:text-primary"
+              className="rounded p-1 text-secondary transition-colors hover:bg-white/[0.08] hover:text-primary"
             >
               <X className="h-4 w-4" aria-hidden="true" />
             </button>
@@ -531,9 +531,9 @@ export function ShortcutSheet({ open, onOpenChange }: { open: boolean; onOpenCha
             {SHORTCUTS.map(([keys, desc]) => (
               <div
                 key={keys}
-                className="flex items-baseline justify-between gap-4 border-b border-border pb-2 last:border-0 last:pb-0"
+                className="flex items-baseline justify-between gap-4 border-b border-white/[0.07] pb-2 last:border-0 last:pb-0"
               >
-                <dt className="shrink-0 rounded border border-border-strong bg-canvas px-2 py-0.5 font-mono text-xs text-primary">
+                <dt className="shrink-0 rounded border border-white/[0.12] bg-white/[0.05] px-2 py-0.5 font-mono text-xs text-primary">
                   {keys}
                 </dt>
                 <dd className="text-right text-xs text-secondary">{desc}</dd>

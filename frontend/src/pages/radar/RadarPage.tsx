@@ -1,7 +1,14 @@
 import { useQuery } from '@tanstack/react-query'
 import { ArrowRight, Radio, ShieldAlert } from 'lucide-react'
-import { Link, useNavigate } from 'react-router'
-import { sectorsQuery, volatilityQuery } from '@/api/queries'
+import { Link } from 'react-router'
+import {
+  breadthQuery,
+  factorLabQuery,
+  marketQuery,
+  rotationPullbacksQuery,
+  sectorsQuery,
+  volatilityQuery,
+} from '@/api/queries'
 import { useReportAiContext } from '@/components/AiWorkspaceContext'
 import { cn } from '@/lib/utils'
 import { DailyAiBriefStrip } from './DailyAiBriefStrip'
@@ -11,17 +18,25 @@ import { useRadarBattleDeskData } from './radarContracts'
 import { WarRoomIntelligencePlate } from './WarRoomIntelligencePlate'
 
 /**
- * Tab 1 — `今日决策` (`/radar`): Pure Deterministic 60-Second Executive Morning Cockpit
- * 1. Top 64px Frosted Macro HUD Ribbon + Click-to-Expand Historical Event Accordion
- * 2. Pure Deterministic War-Room Intelligence Plate (Zero Sidecar fetch on mount)
- * 2.5 Auto-Cached Daily AI Brief Strip (silently hides when Sidecar offline/unconfigured)
- * 3. Bottom Compact 1-Line Quant/Event Rail + Full-Width Promoted Strategies Monitor (ONLY when promoted > 0)
+ * Tab 1 — `今日决策` (`/radar`): L0 Executive Summary Cockpit
+ * 1. Borderless Editorial Posture Header (`DailyWarRoomVerdictCard`)
+ * 2. Single unified 12-col Cockpit Plate (`WarRoomIntelligencePlate` + inline `DailyAiBriefStrip`)
+ * 3. Compact L0 Exposure Bar ONLY when `promoted > 0`
+ * 4. Single compact bottom hairline Quant Verification Rail
  */
 export function RadarPage() {
-  const navigate = useNavigate()
   const desk = useRadarBattleDeskData()
   const sectorsQ = useQuery({ ...sectorsQuery, retry: false })
   const volatilityQ = useQuery({ ...volatilityQuery, retry: false })
+  const breadthQ = useQuery({ ...breadthQuery, retry: false })
+  const factorLabQ = useQuery({ ...factorLabQuery, retry: false })
+  const rotationPullbacksQ = useQuery({ ...rotationPullbacksQuery, retry: false })
+  // Shares `['market']` cache with legacy 404 fallback; skips fetching on `/api/screens/radar` 5xx error.
+  const marketQ = useQuery({
+    ...marketQuery,
+    retry: false,
+    enabled: !desk.isPending && !desk.topError,
+  })
 
   useReportAiContext({ page: 'radar' })
 
@@ -31,17 +46,21 @@ export function RadarPage() {
   const hasPromoted = promotedCount > 0
   const hasActiveEvents = activeCount > 0
 
+  const factorLab = factorLabQ.data?.configured ? factorLabQ.data : null
+  const showUnreviewedOos = desk.backlogCounts != null || desk.unreviewedDevReadyCount > 0
+
   return (
     <main className="tb-warroom-bg min-h-0 flex-1 overflow-y-auto bg-canvas text-primary">
       <div className="mx-auto flex max-w-[1440px] flex-col gap-5 px-6 py-5">
-        {/* Layer 1: Top 64px Frosted Macro HUD Ribbon + Expandable Event Banner Accordion */}
+        {/* Layer 1: Borderless Editorial Posture Header + 4-Pillar Telemetry + 1-Line Event Banner */}
         <DailyWarRoomVerdictCard
           dailyVerdict={desk.dailyVerdict}
           marketVerdict={desk.marketVerdict}
           collateralState={desk.collateralState}
           volTermHysteresis={desk.volTermHysteresis}
+          octantTelemetry={marketQ.data?.octant_telemetry ?? null}
+          postcloseConfirmation={marketQ.data?.postclose_confirmation ?? null}
           activeEvents={activeEvents}
-          warningEvents={desk.warningEvents}
           rawFundingKey={desk.rawFundingKey}
           showFundingBadge={desk.showFundingBadge}
           combinedExposurePct={desk.combinedExposurePct}
@@ -49,30 +68,51 @@ export function RadarPage() {
         />
 
         {desk.topError && (
-          <div role="alert" className="tb-plate border-l-2 border-l-neg px-4 py-3 text-table text-neg">
+          <div role="alert" className="border-l-2 border-l-neg px-4 py-2.5 text-table text-neg">
             实战雷达数据读取失败：{desk.topError}
           </div>
         )}
 
-        {/* Layer 2: Pure Deterministic War-Room Intelligence Plate */}
+        {/* Layer 2: Single Unified 12-col Cockpit Plate (+ inline AI brief hairline slot) */}
         <WarRoomIntelligencePlate
           marketVerdict={desk.marketVerdict}
+          market={marketQ.data ?? null}
+          breadth={breadthQ.data ?? null}
           sectors={sectorsQ.data ?? null}
           volatility={volatilityQ.data ?? null}
+          rotationPullbacks={rotationPullbacksQ.data ?? null}
           macroCatalysts={desk.macroCatalysts}
           watchlistAlerts={desk.watchlistAlerts}
           watchlistOverview={desk.watchlistOverview}
           pendingDossierReviews={desk.pendingDossierReviews}
+          aiBrief={<DailyAiBriefStrip asOf={desk.asOf} embedded />}
         />
 
-        {/* Layer 2.5: Auto-Cached Daily AI Brief Strip (silently hides when Sidecar offline/unconfigured) */}
-        <DailyAiBriefStrip asOf={desk.asOf} />
+        {/* Layer 3: Compact L0 Combined Exposure Bar ONLY when promoted > 0 */}
+        {hasPromoted && (
+          <PortfolioExposureAndPulse
+            promotedStrategies={desk.promotedStrategies}
+            candidateCount={desk.candidateCount}
+            unreviewedDevReadyCount={desk.unreviewedDevReadyCount}
+            pinnedCombinerPreset={desk.pinnedCombinerPreset}
+            signalsById={desk.signalsById}
+            combinedExposurePct={desk.combinedExposurePct}
+            exposureDeltaPp={desk.exposureDeltaPp}
+            combinedSymbolWeights={desk.combinedSymbolWeights}
+            cashWeight={desk.cashWeight}
+            isPending={desk.stratPending}
+            isError={desk.stratError}
+            errorMessage={desk.stratErrorMessage}
+            chainValid={desk.chainValid}
+            chainErrors={desk.chainErrors}
+          />
+        )}
 
-        {/* Layer 3: Bottom Compact 1-Line Quant/Event Rail */}
+        {/* Layer 4: Single Compact Borderless Hairline Quant Verification Rail */}
         <section
           aria-label="量化策略与历史特征简报条"
           data-testid="radar-quant-event-rail"
-          className="tb-plate flex flex-wrap items-center justify-between gap-3 px-5 py-3 text-xs tabular-nums"
+          className="flex flex-wrap items-center justify-between gap-3 border-t border-white/[0.08] pt-3.5 text-xs tabular-nums"
         >
           <div className="flex flex-wrap items-center gap-3">
             <Radio
@@ -85,19 +125,40 @@ export function RadarPage() {
             >
               已上线策略 <strong className="font-mono font-semibold text-primary">({promotedCount})</strong>
             </Link>
-            <span className="text-muted">·</span>
+            <span className="text-white/20">·</span>
             <Link
               to="/quant?tab=events"
               className="text-secondary transition-colors hover:text-primary"
             >
               历史特征触发 <strong className="font-mono font-semibold text-primary">({activeCount})</strong>
             </Link>
-            {desk.candidateCount > 0 && (
+            {factorLab && (
               <>
-                <span className="text-muted">·</span>
-                <span className="text-muted">
-                  候选研究池 <span className="font-mono text-secondary">{desk.candidateCount}</span>
-                </span>
+                <span className="text-white/20">·</span>
+                <Link
+                  to="/quant?tab=factors"
+                  title={`存活 ${factorLab.passed_count} / 累计候选 ${factorLab.total_factors} · 已编译策略 ${factorLab.compiled_strategy_count} · 今日筛选 ${factorLab.daily_screened_count}/${factorLab.max_daily_candidates}`}
+                  className="text-secondary transition-colors hover:text-primary"
+                >
+                  存活因子{' '}
+                  <strong className="font-mono font-semibold text-primary">
+                    ({factorLab.passed_count}/{factorLab.total_factors})
+                  </strong>
+                </Link>
+              </>
+            )}
+            {showUnreviewedOos && (
+              <>
+                <span className="text-white/20">·</span>
+                <Link
+                  to="/quant?tab=strategies"
+                  className="text-secondary transition-colors hover:text-primary"
+                >
+                  待解封 OOS{' '}
+                  <strong className="font-mono font-semibold text-primary">
+                    ({desk.unreviewedDevReadyCount})
+                  </strong>
+                </Link>
               </>
             )}
             {desk.chainValid === false && (
@@ -119,31 +180,6 @@ export function RadarPage() {
             <ArrowRight className="h-3.5 w-3.5" aria-hidden="true" />
           </Link>
         </section>
-
-        {/* Full-Width Promoted Strategies Monitor: ONLY mounted when promoted > 0 */}
-        {hasPromoted && (
-          <PortfolioExposureAndPulse
-            promotedStrategies={desk.promotedStrategies}
-            candidateCount={desk.candidateCount}
-            unreviewedDevReadyCount={desk.unreviewedDevReadyCount}
-            pinnedCombinerPreset={desk.pinnedCombinerPreset}
-            signalsById={desk.signalsById}
-            recentSignalTraces={desk.recentSignalTraces}
-            combinedExposurePct={desk.combinedExposurePct}
-            exposureDeltaPp={desk.exposureDeltaPp}
-            combinedSymbolWeights={desk.combinedSymbolWeights}
-            cashWeight={desk.cashWeight}
-            isPending={desk.stratPending}
-            isError={desk.stratError}
-            errorMessage={desk.stratErrorMessage}
-            chainValid={desk.chainValid}
-            chainErrors={desk.chainErrors}
-            onInspectStrategy={(k, v) =>
-              navigate(`/quant?tab=strategies&skey=${encodeURIComponent(k)}&sv=${v}&stab=signal`)
-            }
-            onOpenStrategiesLab={() => navigate('/quant?tab=strategies')}
-          />
-        )}
       </div>
     </main>
   )

@@ -680,7 +680,10 @@ describe('v13 今日 AI 盘面简报 (DailyAiBriefStrip + fetchDailyBrief)', () 
     renderBriefStrip('2026-12-21')
     const strip = await screen.findByTestId('daily-ai-brief-strip')
     expect(strip).toHaveAttribute('data-brief-status', 'ready')
-    expect(within(strip).getByTestId('daily-ai-brief-citation')).toHaveTextContent('[tb_data_hash:aabbccddeeff]')
+    expect(within(strip).getByRole('heading', { name: '今日 AI 盘面简报' })).toHaveAttribute(
+      'title',
+      '数据校验 [tb_data_hash:aabbccddeeff]',
+    )
     expect(strip).toHaveTextContent('基准 2026-12-21')
     expect(strip).toHaveTextContent('顺势扩张')
 
@@ -691,8 +694,8 @@ describe('v13 今日 AI 盘面简报 (DailyAiBriefStrip + fetchDailyBrief)', () 
     await userEvent.click(within(strip).getByRole('button', { name: '展开今日 AI 盘面简报' }))
     expect(strip).toHaveTextContent('顺势扩张')
 
-    // "带入 Copilot 深聊" opens Copilot with contextual prompt
-    await userEvent.click(within(strip).getByRole('button', { name: '带入 Copilot 深聊' }))
+    // "继续深聊" opens Copilot with contextual prompt
+    await userEvent.click(within(strip).getByRole('button', { name: '继续深聊' }))
     expect(screen.getByTestId('brief-copilot-probe')).toHaveTextContent('open=true')
     expect(screen.getByTestId('brief-copilot-probe')).toHaveTextContent('2026-12-21')
   })
@@ -747,9 +750,12 @@ describe('v13 今日 AI 盘面简报 (DailyAiBriefStrip + fetchDailyBrief)', () 
 
     renderBriefStrip('2026-12-21')
     const staleStrip = await screen.findByTestId('daily-ai-brief-strip')
-    expect(staleStrip).toHaveTextContent('更新中 · 上期缓存')
+    expect(staleStrip).toHaveTextContent('更新中')
     expect(staleStrip).toHaveTextContent('上期缓存简报：信用利差保持平稳。')
-    expect(within(staleStrip).getByTestId('daily-ai-brief-citation')).toHaveTextContent('[tb_data_hash:001122334455]')
+    expect(within(staleStrip).getByRole('heading', { name: '今日 AI 盘面简报' })).toHaveAttribute(
+      'title',
+      '数据校验 [tb_data_hash:001122334455]',
+    )
   })
 
   test('polls GET /ai/daily-brief every 3s while generating and stops after transitioning to ready', async () => {

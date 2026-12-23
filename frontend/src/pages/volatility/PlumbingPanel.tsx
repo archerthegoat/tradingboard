@@ -9,24 +9,13 @@ import {
 import { MethodologyPopover, StatusBadge } from '@/components/Primitives'
 import { type ChartRange, filterPointsByRange } from '@/lib/chartRange'
 import { cn } from '@/lib/utils'
-import { FUNDING_STATE_STYLE, isNum } from '@/pages/market/marketFormat'
+import { FUNDING_STATE_STYLE } from '@/pages/market/marketFormat'
 
 const PERIOD_END_LABELS: Record<string, string> = {
   year_end: '年末窗口',
   quarter_end: '季末窗口',
   month_end: '月末窗口',
   tax_date: '美税日窗口',
-}
-
-function fmtOpt(v: number | null | undefined, digits: number, suffix = '', signed = false): string {
-  return isNum(v) ? `${signed && v > 0 ? '+' : ''}${v.toFixed(digits)}${suffix}` : '—'
-}
-
-function fmtPctMeta(s: PlumbingSeries | undefined): string {
-  if (!s) return '扩展分位 —'
-  if (s.percentile_status === 'not_applicable') return '常态多为 0 · 不计分位'
-  if (s.expanding_percentile == null) return `扩展分位不足（${s.n_obs}期）`
-  return `扩展分位 ${s.expanding_percentile.toFixed(0)}%${s.history_start_observed ? `（自 ${s.history_start_observed.slice(0, 4)}）` : ''}`
 }
 
 export function PlumbingPanel({
@@ -162,66 +151,12 @@ export function PlumbingPanel({
     ]
   }, [byKey, data.sofr_iorb_5d_median_history, range])
 
-  const spread = byKey.get('SOFR_IORB_BP')
-  const srf = byKey.get('RPONTSYD')
-  const rrp = byKey.get('RRPONTSYD')
-  const res = byKey.get('WRESBAL')
-  const baa = byKey.get('BAA10Y')
-  const lev = byKey.get('NFCILEVERAGE')
   const periodEnd = summary.is_period_end_window
     ? (PERIOD_END_LABELS[summary.period_end_reason ?? ''] ?? '期末/税日窗口')
     : null
   const missing = summary.missing_inputs ?? []
   const stale = summary.stale_inputs ?? []
   const isStressed = summary.funding_state === 'stressed'
-
-  const kpis = [
-    {
-      aria: 'SOFR − IORB 利差',
-      label: 'SOFR − IORB (5d)',
-      tag: summary.admin_rate_source ?? 'IORB',
-      val: fmtOpt(summary.sofr_iorb_5d_median_bp, 1, ' bp', true),
-      sub: `单日 ${fmtOpt(summary.sofr_iorb_bp, 1, ' bp', true)} · ${fmtPctMeta(spread)}`,
-      date: `观测 ${spread?.obs_date ?? '—'} (T+1)`,
-      stressed: isNum(summary.sofr_iorb_5d_median_bp) && summary.sofr_iorb_5d_median_bp > 5,
-    },
-    {
-      aria: 'SRF 动用',
-      label: 'SRF 动用',
-      tag: 'RPONTSYD',
-      val: summary.srf_takeup_bn == null ? '—' : `$${summary.srf_takeup_bn.toFixed(3)}B`,
-      sub: `近 252 日动用 ${data.srf_takeup_days_252 ?? '—'} 天`,
-      date: `观测 ${srf?.obs_date ?? '—'} (T+1)`,
-      stressed: !summary.is_period_end_window && isNum(summary.srf_takeup_bn) && summary.srf_takeup_bn > 0.5,
-    },
-    {
-      aria: 'ON RRP 缓冲',
-      label: 'ON RRP 缓冲',
-      tag: 'RRPONTSYD',
-      val: summary.rrp_buffer_bn == null ? '—' : `$${summary.rrp_buffer_bn.toFixed(2)}B`,
-      sub: `1M ${fmtOpt(rrp?.change_1m, 1, 'B', true)} · ${fmtPctMeta(rrp)}`,
-      date: `观测 ${rrp?.obs_date ?? '—'} (T+1)`,
-      stressed: false,
-    },
-    {
-      aria: '银行准备金',
-      label: '银行准备金 (周均)',
-      tag: 'WRESBAL',
-      val: summary.reserves_tn == null ? '—' : `$${summary.reserves_tn.toFixed(3)}T`,
-      sub: `13周 ${fmtOpt(data.reserves_13w_change_tn, 3, 'T', true)} · 4周 ${fmtOpt(data.reserves_4w_change_tn, 3, 'T', true)}`,
-      date: `观测 ${res?.obs_date ?? '—'} (H.4.1)`,
-      stressed: false,
-    },
-    {
-      aria: 'BAA10Y 投资级利差',
-      label: 'BAA10Y 信用利差',
-      tag: '可回测',
-      val: fmtOpt(summary.baa10y_pct, 2, '%'),
-      sub: `1M ${fmtOpt(baa?.change_1m, 2, 'pp', true)} · ${fmtPctMeta(baa)}`,
-      date: `观测 ${baa?.obs_date ?? '—'} (T+1)`,
-      stressed: false,
-    },
-  ]
 
   return (
     <section
@@ -240,7 +175,7 @@ export function PlumbingPanel({
             <span className={cn('h-1.5 w-1.5 rounded-full', st.dot)} aria-hidden="true" />
             <span>{st.label}</span>
           </StatusBadge>
-          {periodEnd && <StatusBadge tone="warn">{periodEnd}（排除单日 SRF 毛刺）</StatusBadge>}
+          {periodEnd && <span className="text-xs text-warn">{periodEnd}（排除单日 SRF 毛刺）</span>}
           <span className="text-secondary">仅作宏观流动性环境观测，非择时或交易信号</span>
         </div>
         <div className="flex items-center gap-2 text-muted tabular-nums">
@@ -263,52 +198,7 @@ export function PlumbingPanel({
         </div>
       </div>
 
-      <div className="grid gap-2.5 sm:grid-cols-2 lg:grid-cols-3">
-        {kpis.map((item) => (
-          <article
-            key={item.aria}
-            aria-label={item.aria}
-            className={cn(
-              'tb-plate-hairline flex flex-col gap-1 p-3 text-xs tabular-nums',
-              item.stressed && 'tb-glow-stress',
-            )}
-          >
-            <div className="flex items-center justify-between gap-2 text-secondary">
-              <span>{item.label}</span>
-              <span className="font-mono text-muted">{item.tag}</span>
-            </div>
-            <div className="font-mono text-lg font-semibold text-primary">{item.val}</div>
-            <div className="text-secondary">{item.sub}</div>
-            <div className="text-muted">{item.date}</div>
-          </article>
-        ))}
-        <article aria-label="ANFCI 与 NFCILEVERAGE" className="tb-plate-hairline flex flex-col gap-1 p-3 text-xs tabular-nums">
-          <div className="flex items-center justify-between gap-2 text-secondary">
-            <span>ANFCI / 杠杆</span>
-            <span className="text-muted">周度重估</span>
-          </div>
-          <div className="flex items-baseline gap-2 font-mono text-lg font-semibold">
-            <span className="text-primary" title="ANFCI">{fmtOpt(summary.anfci, 2, '', true)}</span>
-            <span className="text-muted">/</span>
-            <span
-              className={
-                legend.sign_state === 'tight_stress'
-                  ? 'text-neg'
-                  : legend.sign_state === 'loose_expansion'
-                    ? 'text-pos'
-                    : 'text-primary'
-              }
-              title="NFCILEVERAGE"
-            >
-              {fmtOpt(summary.nfci_leverage, 2, '', true)}
-            </span>
-          </div>
-          <div className="text-secondary">杠杆 {fmtPctMeta(lev)}</div>
-          <div className="text-muted">观测 {lev?.obs_date ?? '—'} (+5d 周三发)</div>
-        </article>
-      </div>
-
-      <section aria-label="NFCILEVERAGE 符号图例" className="flex flex-wrap items-center justify-between gap-2 rounded-md border border-dashed border-border bg-canvas px-3 py-2 text-xs text-secondary">
+      <section aria-label="NFCILEVERAGE 符号图例" className="flex flex-wrap items-center justify-between gap-2 border-b border-white/[0.06] pb-2 text-xs text-secondary">
         <div className="flex flex-wrap items-center gap-3">
           <span className="font-medium text-primary">NFCILEVERAGE 符号说明：</span>
           <span className="text-neg">{legend.positive_meaning}</span>
@@ -321,6 +211,7 @@ export function PlumbingPanel({
         {panes.map((pane) => (
           <figure key={pane.id} className="flex min-w-0 flex-col gap-1 px-0.5">
             <LightweightChartWrapper
+              frameless
               series={pane.series}
               height={224}
               scaleMargins={{ top: 0.16, bottom: 0.14 }}

@@ -17,7 +17,6 @@ import {
   type OctantSingleAxisBreachModel,
   type OctantTelemetryModel,
   scoreToOctantBand,
-  STATE_TONE,
 } from './marketFormat'
 
 const VIEW_W = 500
@@ -26,8 +25,8 @@ const CX = 250
 const CY = 200
 const OUTER_R = 118
 const BEZEL_R = 128
-const HUB_R = 28
-const HUB_ARC_R = 32
+const HUB_R = 30
+const HUB_ARC_R = 34
 const MORPH_DURATION_MS = 420
 const BEZEL_TICKS = Array.from({ length: 72 }, (_, i) => i * 5)
 
@@ -69,8 +68,8 @@ function describeArcPath(cx: number, cy: number, radius: number, startDeg: numbe
 
 function scoreToRadius(score: number): number {
   const clamped = Math.max(0, Math.min(100, score))
-  // Keep 0 outside center hub gauge ring (34px) so low stress stays visually crisp.
-  return 34 + (clamped / 100) * (OUTER_R - 34)
+  // Keep 0 outside center hub gauge ring (37px) so low stress stays visually crisp.
+  return 37 + (clamped / 100) * (OUTER_R - 37)
 }
 
 function springEase(t: number): number {
@@ -418,7 +417,11 @@ export function MacroOctantCompass({
       </div>
 
       <div className="relative flex items-center justify-center py-1">
-        <div className="relative w-full max-w-[500px]">
+        <div
+          aria-hidden="true"
+          className="tb-hero-refraction left-1/2 top-1/2 -translate-x-1/2 -translate-y-1/2"
+        />
+        <div className="relative z-10 w-full max-w-[500px]">
         <svg
           role="img"
           aria-label="八维宏观压力罗盘图"
@@ -695,10 +698,10 @@ export function MacroOctantCompass({
             />
             <text
               x={CX}
-              y={CY}
+              y={CY + 1}
               textAnchor="middle"
-              fontSize={18}
-              fontWeight="400"
+              fontSize={24}
+              fontWeight={300}
               fill={activeCompositeScore != null ? CHART_COLORS.primaryText : CHART_COLORS.benchB}
               fontFamily="var(--font-mono)"
             >
@@ -706,7 +709,7 @@ export function MacroOctantCompass({
             </text>
             <text
               x={CX}
-              y={CY + 14}
+              y={CY + 16}
               textAnchor="middle"
               fontSize={12}
               fill={CHART_COLORS.axisText}
@@ -866,9 +869,33 @@ export function MacroOctantCompass({
             <div className="flex flex-wrap items-center gap-2">
               <span className="font-semibold text-primary">{hoveredAxis.labelZh}</span>
               <span className="font-mono text-primary">{hoveredAxis.rawFormatted}</span>
-              <StatusBadge tone={STATE_TONE[hoveredAxis.band]}>
-                {isNum(hoveredAxis.score) ? `${hoveredAxis.score.toFixed(1)} 分` : '暂缺'}
-              </StatusBadge>
+              <span
+                className={cn(
+                  'inline-flex items-center gap-1.5 font-mono text-xs',
+                  hoveredAxis.band === 'high'
+                    ? 'text-neg'
+                    : hoveredAxis.band === 'alert'
+                      ? 'text-warn'
+                      : hoveredAxis.band === 'normal'
+                        ? 'text-pos'
+                        : 'text-muted',
+                )}
+              >
+                <span
+                  aria-hidden="true"
+                  className={cn(
+                    'h-1.5 w-1.5 rounded-full',
+                    hoveredAxis.band === 'high'
+                      ? 'bg-neg'
+                      : hoveredAxis.band === 'alert'
+                        ? 'bg-warn'
+                        : hoveredAxis.band === 'normal'
+                          ? 'bg-pos'
+                          : 'bg-slate-500',
+                  )}
+                />
+                <span>{isNum(hoveredAxis.score) ? `${hoveredAxis.score.toFixed(1)} 分` : '暂缺'}</span>
+              </span>
               {hoveredAxis.deltaScore != null && (
                 <span className={cn('font-mono', hoveredAxis.deltaScore > 0 ? 'text-neg' : hoveredAxis.deltaScore < 0 ? 'text-pos' : 'text-muted')}>
                   {isScrubbed ? '较今日 ' : '1M '}

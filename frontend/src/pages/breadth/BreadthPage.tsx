@@ -19,6 +19,7 @@ import {
 } from '@/components/charts/LightweightChartWrapper'
 import { WarRoomSvgDefs } from '@/components/charts/warRoomSvg'
 import {
+  Disclosure,
   MethodologyPopover,
   type ObsidianBadgeTone,
   PageSkeleton,
@@ -190,17 +191,6 @@ function clusterBeaconDates(dates: readonly string[], cooldownDays = 14): string
   return kept
 }
 
-/** Honest continuous breadth heatwave color (icy cyan <20% -> neutral slate 40-60% -> luminous emerald >=80%, NEVER red!). */
-function heatwaveColor(pct: number | null | undefined): string {
-  if (!isNum(pct)) return '#0A0D16'
-  if (pct < 20) return '#0EA5E9'
-  if (pct < 35) return '#1D4ED8'
-  if (pct < 50) return '#334155'
-  if (pct < 65) return '#0F766E'
-  if (pct < 80) return '#10B981'
-  return '#34D399'
-}
-
 export function BreadthPage({ embedded = false }: { embedded?: boolean } = {}) {
   const query = useQuery(breadthQuery)
   const [rawRange, setRange] = useLocalStorageState<ChartRange>(CHART_RANGE_STORAGE_KEY, '6M')
@@ -274,14 +264,6 @@ export function BreadthPage({ embedded = false }: { embedded?: boolean } = {}) {
     (sourcePaneId: string, time: string | null) => {
       setHoveredDate(time)
       syncCrosshairAcrossPanes(sourcePaneId, time ?? validPinnedDate)
-    },
-    [syncCrosshairAcrossPanes, validPinnedDate],
-  )
-
-  const handleExternalHover = useCallback(
-    (time: string | null) => {
-      setHoveredDate(time)
-      syncCrosshairAcrossPanes(null, time ?? validPinnedDate)
     },
     [syncCrosshairAcrossPanes, validPinnedDate],
   )
@@ -608,12 +590,6 @@ export function BreadthPage({ embedded = false }: { embedded?: boolean } = {}) {
             {cov.gate_passed ? '门禁通过' : '门禁阻断'} · {cov.aligned}/{cov.total}（{cov.coverage_pct.toFixed(1)}%）
             {cov.gate_passed && data.internal.as_of && data.internal.as_of !== data.as_of ? ` · 内部截至 ${data.internal.as_of}` : ''}
           </StatusBadge>
-          {chartModel.narrowingCount > 0 && (
-            <StatusBadge tone="warn">近 {range} 结构收窄 {chartModel.narrowingCount} 次</StatusBadge>
-          )}
-          {chartModel.thrustCount > 0 && (
-            <StatusBadge tone="pos">近 {range} 广度推力 {chartModel.thrustCount} 次</StatusBadge>
-          )}
           <span role="region" aria-label="幸存者偏差提示" title={data.survivor_bias_warning} className="text-secondary">
             静态成分·存在幸存者偏差
           </span>
@@ -679,10 +655,10 @@ export function BreadthPage({ embedded = false }: { embedded?: boolean } = {}) {
             <p className="text-table leading-snug text-secondary">{stateExplainer}</p>
           </div>
         </div>
-        <div className="flex shrink-0 flex-wrap items-center gap-2 text-xs tabular-nums">
-          <StatusBadge tone="warn">收窄 {chartModel.narrowingCount}</StatusBadge>
-          <StatusBadge tone="pos">推力 {chartModel.thrustCount}</StatusBadge>
-          <StatusBadge tone="info">出清 {chartModel.washoutCount}</StatusBadge>
+        <div className="flex shrink-0 flex-wrap items-center gap-3 font-mono text-xs tabular-nums">
+          <span className="text-warn">收窄 {chartModel.narrowingCount}</span>
+          <span className="text-pos">推力 {chartModel.thrustCount}</span>
+          <span className="text-info">出清 {chartModel.washoutCount}</span>
         </div>
       </section>
 
@@ -755,22 +731,13 @@ export function BreadthPage({ embedded = false }: { embedded?: boolean } = {}) {
             {/* Pane 1: Clean SPX Close + toggleable dual-scale RSP ÷ SPY + Narrowing (amber) & Thrust (emerald) beacons */}
             <figure className="flex flex-col gap-1">
               <LightweightChartWrapper
+                frameless
                 series={chartModel.pane1Series}
                 height={224}
                 beacons={chartModel.pane1Beacons}
                 verticalLines={chartModel.pane1VerticalLines}
                 showTimeAxis={false}
                 paneTitle={`SPX 收盘${showRspSpy && hasRspSpy ? ' × RSP ÷ SPY 等权相对强弱' : ''}（近 ${range}）`}
-                headerRight={
-                  <div className="flex items-center gap-1.5">
-                    {chartModel.narrowingCount > 0 && (
-                      <StatusBadge tone="warn">收窄 {chartModel.narrowingCount}</StatusBadge>
-                    )}
-                    {chartModel.thrustCount > 0 && (
-                      <StatusBadge tone="pos">推力 {chartModel.thrustCount}</StatusBadge>
-                    )}
-                  </div>
-                }
                 externalCrosshairTime={activeScrubDate}
                 onCrosshairTimeChange={(t) => handlePaneCrosshair('breadth-spx', t)}
                 onChartReady={(h) => handleChartReady('breadth-spx', h)}
@@ -785,9 +752,10 @@ export function BreadthPage({ embedded = false }: { embedded?: boolean } = {}) {
             {/* Pane 2: Explicit 0%–100% Y-Axis Title + Restored 200MA% alongside 20EMA% & 50MA% */}
             <figure className="flex flex-col gap-1">
               <LightweightChartWrapper
+                frameless
                 series={chartModel.pane2Series}
                 height={212}
-                showTimeAxis={false}
+                showTimeAxis
                 scaleMargins={{ top: 0.06, bottom: 0.06 }}
                 verticalLines={chartModel.pane1VerticalLines}
                 priceLines={[
@@ -797,7 +765,7 @@ export function BreadthPage({ embedded = false }: { embedded?: boolean } = {}) {
                 ]}
                 paneTitle={`SP500 成分股站上均线占比 (%)（近 ${range}）`}
                 headerRight={
-                  <span className="rounded border border-border bg-canvas px-2 py-0.5 font-mono text-xs text-secondary">
+                  <span className="font-mono text-xs text-muted">
                     0%–100% 固定轴 · 80% / 50% / 20%
                   </span>
                 }
@@ -812,34 +780,29 @@ export function BreadthPage({ embedded = false }: { embedded?: boolean } = {}) {
               </p>
             </figure>
 
-            {/* 3-Track Continuous Color Heatwave Strip (20EMA% / 50MA% / 200MA%) */}
-            {rangedHistory.length > 0 && (
-              <BreadthHeatwaveStrip
-                points={rangedHistory}
-                activeDate={activeScrubDate}
-                onHoverDate={handleExternalHover}
-                onSelectDate={handlePinDate}
-              />
-            )}
-
-            {/* Pane 3: 52W Net New Highs - New Lows Histogram */}
-            <figure className="flex flex-col gap-1">
-              <LightweightChartWrapper
-                series={chartModel.pane3Series}
-                height={142}
-                showTimeAxis
-                priceLines={[{ price: 0, color: CHART_COLORS.axisText, title: '0', lineStyle: 'dashed' }]}
-                paneTitle={`SP500 52 周净新高 − 新低（近 ${range}）`}
-                externalCrosshairTime={activeScrubDate}
-                onCrosshairTimeChange={(t) => handlePaneCrosshair('breadth-net52', t)}
-                onChartReady={(h) => handleChartReady('breadth-net52', h)}
-                emptyMessage="门禁通过历史点不足，暂不绘图"
-                testId="breadth-net52-chart"
-              />
-              <p className="px-1 text-xs text-muted">
-                翡翠绿为净新高，玫瑰红为净新低（点时截断，零前瞻）
-              </p>
-            </figure>
+            {/* Pane 3: 52W Net New Highs - New Lows Histogram — default collapsed */}
+            <Disclosure
+              ariaLabel="52周净新高新低折叠栏"
+              label={`展开 SP500 52 周净新高 − 新低（近 ${range}）`}
+              summary="翡翠绿为净新高，玫瑰红为净新低（点时截断，零前瞻）"
+              defaultOpen={false}
+            >
+              <div className="p-3">
+                <LightweightChartWrapper
+                  frameless
+                  series={chartModel.pane3Series}
+                  height={160}
+                  showTimeAxis
+                  priceLines={[{ price: 0, color: CHART_COLORS.axisText, title: '0', lineStyle: 'dashed' }]}
+                  paneTitle={`SP500 52 周净新高 − 新低（近 ${range}）`}
+                  externalCrosshairTime={activeScrubDate}
+                  onCrosshairTimeChange={(t) => handlePaneCrosshair('breadth-net52', t)}
+                  onChartReady={(h) => handleChartReady('breadth-net52', h)}
+                  emptyMessage="门禁通过历史点不足，暂不绘图"
+                  testId="breadth-net52-chart"
+                />
+              </div>
+            </Disclosure>
 
             {/* Interactive Timeline Scrubber synced with right-side 3-Ring Gauge */}
             {rangedHistory.length >= 2 && (
@@ -936,117 +899,6 @@ export function BreadthPage({ embedded = false }: { embedded?: boolean } = {}) {
   )
 
   return embedded ? content : <main className="tb-warroom-bg min-h-0 flex-1 overflow-y-auto bg-canvas">{content}</main>
-}
-
-const HEATWAVE_TRACKS = [
-  { key: 'ema20', label: '20EMA%', get: (p: BreadthHistoryPoint) => p.above_ema20_pct },
-  { key: 'ma50', label: '50MA%', get: (p: BreadthHistoryPoint) => p.above_ma50_pct },
-  { key: 'ma200', label: '200MA%', get: (p: BreadthHistoryPoint) => p.above_ma200_pct },
-] as const
-
-function BreadthHeatwaveStrip({
-  points,
-  activeDate,
-  onHoverDate,
-  onSelectDate,
-}: {
-  points: readonly BreadthHistoryPoint[]
-  activeDate: string | null
-  onHoverDate: (date: string | null) => void
-  onSelectDate: (date: string | null) => void
-}) {
-  const n = points.length
-  const activeIdx = activeDate ? points.findIndex((p) => p.date === activeDate) : -1
-  const activePt = activeIdx >= 0 ? points[activeIdx] : points[n - 1]
-
-  const resolveDateFromClientX = (clientX: number, rect: DOMRect): string | null => {
-    if (n === 0 || rect.width <= 0) return null
-    const rel = Math.max(0, Math.min(0.9999, (clientX - rect.left) / rect.width))
-    const idx = Math.min(n - 1, Math.floor(rel * n))
-    return points[idx]?.date ?? null
-  }
-
-  return (
-    <div
-      data-testid="breadth-heatwave-strip"
-      aria-label="三轨均线广度连续热浪带"
-      className="tb-plate-hairline flex flex-col gap-2 px-3 py-2.5 text-xs tabular-nums"
-    >
-      <div className="flex flex-wrap items-center justify-between gap-2">
-        <div className="flex flex-wrap items-center gap-2">
-          <span className="font-medium text-primary">三轨均线广度连续热浪带</span>
-          {activePt && (
-            <span className="font-mono text-secondary">
-              {activePt.date} · 20EMA {fmtPct(activePt.above_ema20_pct)} · 50MA {fmtPct(activePt.above_ma50_pct)} · 200MA{' '}
-              {fmtPct(activePt.above_ma200_pct)}
-            </span>
-          )}
-        </div>
-        <div className="flex flex-wrap items-center gap-2 text-xs text-muted">
-          <span className="inline-flex items-center gap-1">
-            <span className="h-2 w-2 rounded-sm" style={{ backgroundColor: '#0EA5E9' }} aria-hidden="true" />
-            &lt;20% 冰点
-          </span>
-          <span className="inline-flex items-center gap-1">
-            <span className="h-2 w-2 rounded-sm" style={{ backgroundColor: '#334155' }} aria-hidden="true" />
-            50% 中枢
-          </span>
-          <span className="inline-flex items-center gap-1">
-            <span className="h-2 w-2 rounded-sm" style={{ backgroundColor: '#34D399' }} aria-hidden="true" />
-            ≥80% 推力/强势
-          </span>
-        </div>
-      </div>
-
-      <div className="flex flex-col gap-1">
-        {HEATWAVE_TRACKS.map((track) => (
-          <div key={track.key} className="grid grid-cols-[54px_1fr] items-center gap-2">
-            <span className="font-mono text-xs text-secondary">{track.label}</span>
-            <svg
-              role="img"
-              aria-label={`${track.label} 连续热浪条`}
-              data-heatwave-track={track.key}
-              viewBox={`0 0 ${Math.max(1, n)} 10`}
-              preserveAspectRatio="none"
-              className="h-3.5 w-full cursor-crosshair overflow-hidden rounded-sm border border-border bg-canvas"
-              onMouseMove={(e) => {
-                const d = resolveDateFromClientX(e.clientX, e.currentTarget.getBoundingClientRect())
-                if (d) onHoverDate(d)
-              }}
-              onMouseLeave={() => onHoverDate(null)}
-              onClick={(e) => {
-                const d = resolveDateFromClientX(e.clientX, e.currentTarget.getBoundingClientRect())
-                if (d) onSelectDate(d)
-              }}
-            >
-              {points.map((pt, idx) => (
-                <rect
-                  key={pt.date}
-                  data-date={pt.date}
-                  x={idx}
-                  y={0}
-                  width={1.04}
-                  height={10}
-                  fill={heatwaveColor(track.get(pt))}
-                />
-              ))}
-              {activeIdx >= 0 && (
-                <rect
-                  data-role="heatwave-cursor"
-                  x={activeIdx}
-                  y={0}
-                  width={Math.max(0.9, n / 120)}
-                  height={10}
-                  fill="#EEF2FF"
-                  fillOpacity="0.92"
-                />
-              )}
-            </svg>
-          </div>
-        ))}
-      </div>
-    </div>
-  )
 }
 
 function ConcentricBreadthGaugePanel({
@@ -1286,7 +1138,7 @@ function RatioTugOfWarCard({ row }: { row: UnifiedRatioRow }) {
     >
       <div className="flex items-start justify-between gap-2">
         <div className="flex min-w-0 flex-wrap items-center gap-1.5">
-          <StatusBadge tone={row.categoryLabel === '攻防' ? 'info' : 'neutral'}>{row.categoryLabel}</StatusBadge>
+          <span className="text-xs text-muted">{row.categoryLabel}</span>
           {poles.quickSym ? (
             <button
               type="button"

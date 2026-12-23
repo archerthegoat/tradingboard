@@ -5,6 +5,7 @@ import { CHART_COLORS } from '@/components/charts/chartTheme'
 import { ResponsiveSvgChart, SvgChartAxes } from '@/components/charts/ResponsiveSvgChart'
 import { type ObsidianBadgeTone, Segmented, type SegmentedOption, StatusBadge } from '@/components/Primitives'
 import { TelemetryPlate } from '@/components/TelemetryPlate'
+import { ESC_PRIORITY, useEscHandler } from '@/lib/hotkeysStore'
 import { cn } from '@/lib/utils'
 import {
   COLLATERAL_STATE_META,
@@ -296,6 +297,11 @@ export function MacroNarrativeTimeline({
   const uid = useId().replace(/:/g, '')
   const [span, setSpan] = useState<TimelineSpan>('1Y')
   const [playing, setPlaying] = useState(false)
+  const [hoverPreview, setHoverPreview] = useState<{
+    point: NarrativeTimelinePointModel
+    pin: NarrativeMilestonePinModel | null
+    leftPct: number
+  } | null>(null)
   const draggingRef = useRef(false)
 
   const allPoints = useMemo(
@@ -340,6 +346,11 @@ export function MacroNarrativeTimeline({
 
   const activePoint = visiblePoints[activeIdx] ?? null
   const isScrubbed = selectedPoint != null && visiblePoints.length > 0 && activeIdx < visiblePoints.length - 1
+
+  useEscHandler(ESC_PRIORITY.CURSOR, isScrubbed, () => {
+    setPlaying(false)
+    onSelectPoint(null)
+  })
 
   const activePins = useMemo(() => {
     if (!activePoint) return []
@@ -524,7 +535,39 @@ export function MacroNarrativeTimeline({
       ) : (
         <div data-testid="macro-narrative-timeline" className="flex flex-col gap-3.5">
           {/* Interactive Regime-Colored SPX Narrative SVG */}
-          <div className="rounded-lg border border-border bg-canvas/85 p-2">
+          <div className="relative rounded-lg border border-white/[0.07] bg-[#070B12]/50 p-2">
+            {hoverPreview && (
+              <div
+                role="tooltip"
+                data-testid="narrative-hover-tooltip"
+                className="tb-glass pointer-events-none absolute top-3 z-20 flex max-w-[260px] flex-col gap-1 rounded-lg px-3 py-2 text-xs tabular-nums"
+                style={{
+                  left: `${Math.min(72, Math.max(4, hoverPreview.leftPct))}%`,
+                }}
+              >
+                <div className="flex items-center justify-between gap-2 font-mono">
+                  <span className="font-semibold text-primary">{hoverPreview.point.date}</span>
+                  <span className="text-secondary">
+                    SPX {hoverPreview.point.spx_close.toLocaleString('en-US', { maximumFractionDigits: 1 })}
+                  </span>
+                </div>
+                {hoverPreview.pin ? (
+                  <div className="flex flex-col gap-0.5">
+                    <span className="font-medium text-primary">{hoverPreview.pin.label_zh}</span>
+                    <span className="text-secondary">{hoverPreview.pin.detail_zh}</span>
+                  </div>
+                ) : (
+                  <div className="flex flex-wrap items-center gap-2 font-mono text-muted">
+                    {isNum(hoverPreview.point.vix) && <span>VIX {hoverPreview.point.vix.toFixed(1)}</span>}
+                    {isNum(hoverPreview.point.hy_oas) && <span>HY {hoverPreview.point.hy_oas.toFixed(2)}%</span>}
+                    {isNum(hoverPreview.point.breadth_ma50_pct) && (
+                      <span>50MA {hoverPreview.point.breadth_ma50_pct.toFixed(0)}%</span>
+                    )}
+                  </div>
+                )}
+                <span className="text-muted">点击锁定 · Esc 回到今日</span>
+              </div>
+            )}
             <ResponsiveSvgChart
               height={232}
               defaultWidth={1080}
@@ -591,6 +634,20 @@ export function MacroNarrativeTimeline({
                         handlePointer(e.clientX, e.currentTarget)
                       }}
                       onPointerMove={(e) => {
+                        const svg = e.currentTarget.closest('svg')
+                        if (svg) {
+                          const rect = svg.getBoundingClientRect()
+                          if (rect.width > 0) {
+                            const relX = ((e.clientX - rect.left) / rect.width) * width
+                            const frac = Math.max(0, Math.min(1, (relX - padL) / plotW))
+                            const hIdx = Math.round(frac * (visiblePoints.length - 1))
+                            const pt = visiblePoints[hIdx]
+                            if (pt) {
+                              const pin = visiblePins.find((p) => p.date === pt.date) ?? null
+                              setHoverPreview({ point: pt, pin, leftPct: (xAtIdx(hIdx) / width) * 100 })
+                            }
+                          }
+                        }
                         if (!draggingRef.current) return
                         handlePointer(e.clientX, e.currentTarget)
                       }}
@@ -602,6 +659,7 @@ export function MacroNarrativeTimeline({
                       }}
                       onPointerCancel={(e) => {
                         draggingRef.current = false
+                        setHoverPreview(null)
                         if (e.currentTarget.hasPointerCapture?.(e.pointerId)) {
                           e.currentTarget.releasePointerCapture?.(e.pointerId)
                         }
@@ -609,6 +667,7 @@ export function MacroNarrativeTimeline({
                       onPointerLeave={(e) => {
                         if (!e.currentTarget.hasPointerCapture?.(e.pointerId)) {
                           draggingRef.current = false
+                          setHoverPreview(null)
                         }
                       }}
                     />
@@ -663,6 +722,14 @@ export function MacroNarrativeTimeline({
                             e.stopPropagation()
                             jumpToDate(pin.date)
                           }}
+                          onMouseEnter={() =>
+                            setHoverPreview({ point: pt, pin, leftPct: (px / width) * 100 })
+                          }
+                          onMouseLeave={() => setHoverPreview(null)}
+                          onFocus={() =>
+                            setHoverPreview({ point: pt, pin, leftPct: (px / width) * 100 })
+                          }
+                          onBlur={() => setHoverPreview(null)}
                           onKeyDown={(e) => {
                             if (e.key === 'Enter' || e.key === ' ') {
                               e.preventDefault()
@@ -783,14 +850,17 @@ export function MacroNarrativeTimeline({
               )}
             >
               <div className="flex flex-wrap items-center justify-between gap-2">
-                <div className="flex flex-wrap items-center gap-2">
+                <div className="flex flex-wrap items-center gap-2.5">
                   <span className="font-mono text-table font-semibold text-primary">{activePoint.date}</span>
-                  <StatusBadge tone={isScrubbed ? 'violet' : 'info'}>
+                  <span className={cn('text-xs font-medium', isScrubbed ? 'text-accent-violet' : 'text-info')}>
                     {isScrubbed ? '历史截面回放' : '当前最新'}
-                  </StatusBadge>
+                  </span>
                   <StatusBadge tone={STATE_TONE[activePoint.regime]}>{regimeStyle.label}</StatusBadge>
                   {collateralMeta && (
-                    <StatusBadge tone={collateralMeta.tone}>{collateralMeta.shortBadge}</StatusBadge>
+                    <span className="inline-flex items-center gap-1.5 text-xs text-secondary">
+                      <span aria-hidden="true" className={cn('h-1.5 w-1.5 rounded-full', collateralMeta.dot)} />
+                      <span>{collateralMeta.shortBadge}</span>
+                    </span>
                   )}
                 </div>
                 {isScrubbed && (

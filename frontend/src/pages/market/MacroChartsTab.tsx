@@ -19,6 +19,7 @@ import {
   LightweightChartWrapper,
 } from '@/components/charts/LightweightChartWrapper'
 import {
+  Disclosure,
   MethodologyPopover,
   type ObsidianBadgeTone,
   PageSkeleton,
@@ -30,7 +31,6 @@ import { TelemetryPlate } from '@/components/TelemetryPlate'
 import { filterPointsByRange } from '@/lib/chartRange'
 import { cn } from '@/lib/utils'
 import { PlumbingPanel } from '@/pages/volatility/PlumbingPanel'
-import { MacroPlumbingFlow } from './MacroPlumbingFlow'
 import {
   type FedPivotsAndCarryModel,
   fmtSignedBn,
@@ -62,159 +62,110 @@ function latestNum(values: readonly (number | null | undefined)[]): number | nul
 function FedPivotsAndCarryStrip({ model }: { model: FedPivotsAndCarryModel }) {
   const { fed_pivot_triggers: pivots, rmp_vs_qe_test: rmp, growth_scare_flip: growth, jpy_carry_alert: jpy } = model
   const anyStressed = Boolean(jpy.active || growth.oil_firm_and_ust_down || pivots.triggered_count >= 2)
-  const headlineTone: ObsidianBadgeTone = anyStressed
-    ? 'neg'
-    : pivots.triggered_count >= 1 || rmp.tone === 'warn'
-      ? 'warn'
-      : 'pos'
 
-  const triggerRows: readonly { label: string; state: boolean | null | undefined; rule: string }[] = [
-    { label: '初请失业金 > 240k', state: pivots.claims_gt_240k, rule: 'ICSA > 240k' },
-    { label: '2s10s 利差倒挂 (< 0)', state: pivots.curve_2s10s_inverted, rule: '2s10s < 0bp' },
-    { label: 'SPX 跌破前低', state: pivots.spx_below_prior_swing_low, rule: 'SPX < 63d 低点' },
+  const triggerRows: readonly { label: string; state: boolean | null | undefined }[] = [
+    { label: '初请失业金 > 240k', state: pivots.claims_gt_240k },
+    { label: '2s10s 倒挂', state: pivots.curve_2s10s_inverted },
+    { label: 'SPX 破前低', state: pivots.spx_below_prior_swing_low },
   ]
 
-  const verdictHeadline = `${pivots.summary_zh} · RMP/QE：${rmp.label_zh} · 日元套息：${jpy.label_zh}`
+  const dotCls = (tone: 'pos' | 'warn' | 'neg' | 'neutral' | 'info' | undefined) =>
+    tone === 'neg' ? 'bg-neg' : tone === 'warn' ? 'bg-warn' : tone === 'pos' ? 'bg-pos' : tone === 'info' ? 'bg-info' : 'bg-slate-400'
+  const textCls = (tone: 'pos' | 'warn' | 'neg' | 'neutral' | 'info' | undefined) =>
+    tone === 'neg' ? 'text-neg' : tone === 'warn' ? 'text-warn' : tone === 'pos' ? 'text-pos' : tone === 'info' ? 'text-info' : 'text-secondary'
 
   return (
-    <TelemetryPlate
-      title="联储转向三触发器、RMP/QE 检验与日元套息监控"
-      ariaLabel="联储转向三触发器与日元套息监控"
-      subtitle={`截至 ${model.as_of ?? '—'} · 转向触发 ${pivots.triggered_count}/${pivots.available_count}`}
-      verdictHeadline={verdictHeadline}
-      verdictTone={headlineTone}
-      stressed={anyStressed}
-      explainerTitle="联储转向与套息监控 · 怎么看"
-      explainerSteps={[
-        '联储转向三触发器同步监测初请失业金 (>240k)、2s10s 曲线倒挂与 SPX 跌破前 63 日低点，衡量政策宽松压力是否共振。',
-        'RMP vs QE 曲线检验比较 3M 短端与 10Y 长端 21 日变动：仅压低短端属尾部流动性护盘（RMP），压低长端才属久期宽松（QE）。',
-        'Oil↑ + UST↓ 切换识别油价上行叠加美债收益率下行时的滞胀/增长担忧翻面；USD/JPY 160 监控警惕日元套息平仓冲击。',
-      ]}
-      chartFocus={{
-        chartId: 'macro-fed-pivots-carry',
-        title: '联储转向三触发器与日元套息监控',
-        summaryMetrics: {
-          pivots_triggered: pivots.triggered_count,
-          rmp_code: rmp.code,
-          growth_flip: growth.oil_firm_and_ust_down ? 'yes' : 'no',
-          usdjpy_now: jpy.usdjpy_now ?? null,
-          jpy_alert: jpy.active ? 'active' : 'calm',
-        },
-      }}
+    <section
+      aria-label="联储转向三触发器与日元套息监控"
+      data-testid="fed-pivots-carry-strip"
+      className={cn(
+        'tb-plate grid grid-cols-1 divide-y divide-white/[0.07] overflow-hidden text-xs tabular-nums sm:grid-cols-2 lg:grid-cols-4 lg:divide-x lg:divide-y-0',
+        anyStressed && 'tb-glow-stress',
+      )}
     >
-      <div data-testid="fed-pivots-carry-strip" className="grid gap-3 md:grid-cols-2 xl:grid-cols-4">
-        {/* Card 1: Fed Pivot 3 Triggers */}
-        <article aria-label="联储转向三触发器" className="tb-plate-hairline flex flex-col gap-2 p-3.5 text-xs tabular-nums">
-          <div className="flex items-center justify-between gap-2">
-            <span className="text-table font-semibold text-primary">联储转向三触发器</span>
-            <StatusBadge tone={pivots.triggered_count >= 2 ? 'neg' : pivots.triggered_count === 1 ? 'warn' : 'pos'}>
-              {pivots.triggered_count}/{pivots.available_count} 触发
-            </StatusBadge>
-          </div>
-          <ul className="flex flex-col gap-1.5">
-            {triggerRows.map((row) => (
-              <li key={row.label} className="flex items-center justify-between gap-2">
-                <span className="inline-flex items-center gap-1.5 text-secondary">
-                  {row.state === true ? (
-                    <Check className="h-3.5 w-3.5 text-neg" aria-hidden="true" />
-                  ) : row.state === false ? (
-                    <X className="h-3.5 w-3.5 text-pos" aria-hidden="true" />
-                  ) : (
-                    <Minus className="h-3.5 w-3.5 text-muted" aria-hidden="true" />
-                  )}
-                  <span>{row.label}</span>
-                </span>
-                <span className={cn('font-mono', row.state === true ? 'font-semibold text-neg' : row.state === false ? 'text-pos' : 'text-muted')}>
-                  {row.state === true ? '已触发' : row.state === false ? '未触发' : '暂缺'}
-                </span>
-              </li>
-            ))}
-          </ul>
-          <p className="border-t border-border pt-1.5 text-muted">{pivots.summary_zh}</p>
-        </article>
-
-        {/* Card 2: RMP vs QE Curve Test */}
-        <article aria-label="RMP vs QE 曲线检验" className="tb-plate-hairline flex flex-col justify-between gap-2 p-3.5 text-xs tabular-nums">
-          <div className="flex items-center justify-between gap-2">
-            <span className="text-table font-semibold text-primary">RMP vs QE 检验</span>
-            <StatusBadge tone={rmp.tone}>{rmp.label_zh}</StatusBadge>
-          </div>
-          <div className="grid grid-cols-2 gap-2 font-mono">
-            <div className="rounded border border-border bg-canvas/75 px-2.5 py-1.5">
-              <div className="font-sans text-muted">US3M 21D</div>
-              <div className="text-table font-semibold text-primary">
-                {isNum(rmp.us3m_chg_21d_bp) ? `${rmp.us3m_chg_21d_bp > 0 ? '+' : ''}${rmp.us3m_chg_21d_bp.toFixed(0)} bp` : '—'}
-              </div>
-            </div>
-            <div className="rounded border border-border bg-canvas/75 px-2.5 py-1.5">
-              <div className="font-sans text-muted">US10Y 21D</div>
-              <div className="text-table font-semibold text-primary">
-                {isNum(rmp.us10y_chg_21d_bp) ? `${rmp.us10y_chg_21d_bp > 0 ? '+' : ''}${rmp.us10y_chg_21d_bp.toFixed(0)} bp` : '—'}
-              </div>
-            </div>
-          </div>
-          <p className="text-secondary">{rmp.explainer_zh}</p>
-        </article>
-
-        {/* Card 3: Oil↑ + UST↓ Growth Scare Flip */}
-        <article
-          aria-label="油债增长担忧翻面"
-          className={cn(
-            'tb-plate-hairline flex flex-col justify-between gap-2 p-3.5 text-xs tabular-nums',
-            growth.oil_firm_and_ust_down && 'border-rose-500/45',
-          )}
-        >
-          <div className="flex items-center justify-between gap-2">
-            <span className="text-table font-semibold text-primary">Oil↑ + UST↓ 翻面</span>
-            <StatusBadge tone={growth.tone}>{growth.label_zh}</StatusBadge>
-          </div>
-          <div className="grid grid-cols-2 gap-2 font-mono">
-            <div className="rounded border border-border bg-canvas/75 px-2.5 py-1.5">
-              <div className="font-sans text-muted">WTI 21D</div>
-              <div className={`text-table ${cn('font-semibold', isNum(growth.wti_21d_pct) && growth.wti_21d_pct > 0 ? 'text-warn' : 'text-primary')}`}>
-                {isNum(growth.wti_21d_pct) ? `${growth.wti_21d_pct > 0 ? '+' : ''}${growth.wti_21d_pct.toFixed(1)}%` : '—'}
-              </div>
-            </div>
-            <div className="rounded border border-border bg-canvas/75 px-2.5 py-1.5">
-              <div className="font-sans text-muted">US10Y 21D</div>
-              <div className="text-table font-semibold text-primary">
-                {isNum(growth.us10y_chg_21d_bp) ? `${growth.us10y_chg_21d_bp > 0 ? '+' : ''}${growth.us10y_chg_21d_bp.toFixed(0)} bp` : '—'}
-              </div>
-            </div>
-          </div>
-          <p className="text-secondary">{growth.explainer_zh}</p>
-        </article>
-
-        {/* Card 4: USD/JPY 160 Carry Watch */}
-        <article
-          aria-label="USD/JPY 160 套息监控"
-          className={cn(
-            'tb-plate-hairline flex flex-col justify-between gap-2 p-3.5 text-xs tabular-nums',
-            jpy.active && 'border-rose-500/45',
-          )}
-        >
-          <div className="flex items-center justify-between gap-2">
-            <span className="text-table font-semibold text-primary">USD/JPY 160 监控</span>
-            <StatusBadge tone={jpy.tone}>{jpy.label_zh}</StatusBadge>
-          </div>
-          <div className="grid grid-cols-2 gap-2 font-mono">
-            <div className="rounded border border-border bg-canvas/75 px-2.5 py-1.5">
-              <div className="font-sans text-muted">USD/JPY 现价</div>
-              <div className={`text-table ${cn('font-semibold', isNum(jpy.usdjpy_now) && jpy.usdjpy_now >= 158 ? 'text-warn' : 'text-primary')}`}>
-                {isNum(jpy.usdjpy_now) ? jpy.usdjpy_now.toFixed(2) : '—'}
-              </div>
-            </div>
-            <div className="rounded border border-border bg-canvas/75 px-2.5 py-1.5">
-              <div className="font-sans text-muted">5D 变动</div>
-              <div className={`text-table ${cn('font-semibold', isNum(jpy.usdjpy_5d_pct) && jpy.usdjpy_5d_pct <= -2 ? 'text-neg' : 'text-primary')}`}>
-                {isNum(jpy.usdjpy_5d_pct) ? `${jpy.usdjpy_5d_pct > 0 ? '+' : ''}${jpy.usdjpy_5d_pct.toFixed(2)}%` : '—'}
-              </div>
-            </div>
-          </div>
-          <p className="text-secondary">{jpy.explainer_zh}</p>
-        </article>
+      <div
+        aria-label="联储转向三触发器"
+        title={pivots.summary_zh}
+        className="flex min-w-0 flex-col gap-1 px-4 py-2.5"
+      >
+        <div className="flex items-center justify-between gap-2">
+          <span className="font-medium text-secondary">联储转向三触发器</span>
+          <span className={cn('inline-flex items-center gap-1.5 font-mono font-medium', pivots.triggered_count >= 2 ? 'text-neg' : pivots.triggered_count === 1 ? 'text-warn' : 'text-pos')}>
+            <span aria-hidden="true" className={cn('h-1.5 w-1.5 rounded-full', pivots.triggered_count >= 2 ? 'bg-neg' : pivots.triggered_count === 1 ? 'bg-warn' : 'bg-pos')} />
+            {pivots.triggered_count}/{pivots.available_count} 触发
+          </span>
+        </div>
+        <div className="flex flex-wrap items-center gap-x-2.5 gap-y-0.5 text-muted">
+          {triggerRows.map((row) => (
+            <span key={row.label} className="inline-flex items-center gap-1">
+              {row.state === true ? (
+                <Check className="h-3 w-3 text-neg" aria-hidden="true" />
+              ) : row.state === false ? (
+                <X className="h-3 w-3 text-pos" aria-hidden="true" />
+              ) : (
+                <Minus className="h-3 w-3 text-muted" aria-hidden="true" />
+              )}
+              <span className={row.state === true ? 'text-primary' : undefined}>{row.label}</span>
+              <span className="sr-only">{row.state === true ? '已触发' : row.state === false ? '未触发' : '暂缺'}</span>
+            </span>
+          ))}
+        </div>
       </div>
-    </TelemetryPlate>
+
+      <div
+        aria-label="RMP vs QE 曲线检验"
+        title={rmp.explainer_zh}
+        className="flex min-w-0 flex-col gap-1 px-4 py-2.5"
+      >
+        <div className="flex items-center justify-between gap-2">
+          <span className="font-medium text-secondary">RMP vs QE</span>
+          <span className={cn('inline-flex items-center gap-1.5 font-medium', textCls(rmp.tone))}>
+            <span aria-hidden="true" className={cn('h-1.5 w-1.5 rounded-full', dotCls(rmp.tone))} />
+            {rmp.label_zh}
+          </span>
+        </div>
+        <div className="flex items-center gap-3 font-mono text-muted">
+          <span>3M <strong className="font-medium text-primary">{isNum(rmp.us3m_chg_21d_bp) ? `${rmp.us3m_chg_21d_bp > 0 ? '+' : ''}${rmp.us3m_chg_21d_bp.toFixed(0)}bp` : '—'}</strong></span>
+          <span>10Y <strong className="font-medium text-primary">{isNum(rmp.us10y_chg_21d_bp) ? `${rmp.us10y_chg_21d_bp > 0 ? '+' : ''}${rmp.us10y_chg_21d_bp.toFixed(0)}bp` : '—'}</strong></span>
+        </div>
+      </div>
+
+      <div
+        aria-label="油债增长担忧翻面"
+        title={growth.explainer_zh}
+        className="flex min-w-0 flex-col gap-1 px-4 py-2.5"
+      >
+        <div className="flex items-center justify-between gap-2">
+          <span className="font-medium text-secondary">Oil↑ + UST↓</span>
+          <span className={cn('inline-flex items-center gap-1.5 font-medium', textCls(growth.tone))}>
+            <span aria-hidden="true" className={cn('h-1.5 w-1.5 rounded-full', dotCls(growth.tone))} />
+            {growth.label_zh}
+          </span>
+        </div>
+        <div className="flex items-center gap-3 font-mono text-muted">
+          <span>WTI <strong className={cn('font-medium', isNum(growth.wti_21d_pct) && growth.wti_21d_pct > 0 ? 'text-warn' : 'text-primary')}>{isNum(growth.wti_21d_pct) ? `${growth.wti_21d_pct > 0 ? '+' : ''}${growth.wti_21d_pct.toFixed(1)}%` : '—'}</strong></span>
+          <span>10Y <strong className="font-medium text-primary">{isNum(growth.us10y_chg_21d_bp) ? `${growth.us10y_chg_21d_bp > 0 ? '+' : ''}${growth.us10y_chg_21d_bp.toFixed(0)}bp` : '—'}</strong></span>
+        </div>
+      </div>
+
+      <div
+        aria-label="USD/JPY 160 套息监控"
+        title={jpy.explainer_zh}
+        className="flex min-w-0 flex-col gap-1 px-4 py-2.5"
+      >
+        <div className="flex items-center justify-between gap-2">
+          <span className="font-medium text-secondary">USD/JPY 160</span>
+          <span className={cn('inline-flex items-center gap-1.5 font-medium', textCls(jpy.tone))}>
+            <span aria-hidden="true" className={cn('h-1.5 w-1.5 rounded-full', dotCls(jpy.tone))} />
+            {jpy.label_zh}
+          </span>
+        </div>
+        <div className="flex items-center gap-3 font-mono text-muted">
+          <span>现价 <strong className={cn('font-medium', isNum(jpy.usdjpy_now) && jpy.usdjpy_now >= 158 ? 'text-warn' : 'text-primary')}>{isNum(jpy.usdjpy_now) ? jpy.usdjpy_now.toFixed(2) : '—'}</strong></span>
+          <span>5D <strong className={cn('font-medium', isNum(jpy.usdjpy_5d_pct) && jpy.usdjpy_5d_pct <= -2 ? 'text-neg' : 'text-primary')}>{isNum(jpy.usdjpy_5d_pct) ? `${jpy.usdjpy_5d_pct > 0 ? '+' : ''}${jpy.usdjpy_5d_pct.toFixed(2)}%` : '—'}</strong></span>
+        </div>
+      </div>
+    </section>
   )
 }
 
@@ -566,7 +517,7 @@ export function MacroChartsTab({
             title="美债收益率曲线与期限利差"
             subtitle={
               ycRegime ? (
-                <StatusBadge tone={ycRegime.tone}>{ycRegime.label_zh}</StatusBadge>
+                <span className="font-medium text-secondary">{ycRegime.label_zh}</span>
               ) : (
                 '2s10s / 3m10s 期限利差与 3M–30Y 曲线'
               )
@@ -609,6 +560,7 @@ export function MacroChartsTab({
               </div>
             ) : (
               <LightweightChartWrapper
+                frameless
                 series={computed.spreadSeries}
                 height={272}
                 priceLines={[{ price: 0, color: CHART_COLORS.neg, title: '0% 倒挂线', lineStyle: 'dashed' }]}
@@ -626,12 +578,12 @@ export function MacroChartsTab({
           <TelemetryPlate
             title="信用利差（HY_OAS & BAA10Y）"
             subtitle={
-              <span className="inline-flex flex-wrap items-center gap-2">
-                {data.hy_oas_start_date && <span className="font-mono">HY_OAS 样本自 {data.hy_oas_start_date}</span>}
+              <span className="inline-flex flex-wrap items-center gap-2 font-mono text-xs text-muted">
+                {data.hy_oas_start_date && <span>HY_OAS 样本自 {data.hy_oas_start_date}</span>}
                 {baa40y && isNum(baa40y.p50) && (
-                  <StatusBadge tone="info" title={`穆迪 BAA10Y 长历史扩展分位（自 ${baa40y.start_date ?? '1986'}，N=${baa40y.obs_count}）`}>
+                  <span title={`穆迪 BAA10Y 长历史扩展分位（自 ${baa40y.start_date ?? '1986'}，N=${baa40y.obs_count}）`}>
                     BAA10Y 40Y · P20 {isNum(baa40y.p20) ? `${baa40y.p20.toFixed(2)}%` : '—'} / P50 {baa40y.p50.toFixed(2)}% / P80 {isNum(baa40y.p80) ? `${baa40y.p80.toFixed(2)}%` : '—'}
-                  </StatusBadge>
+                  </span>
                 )}
               </span>
             }
@@ -657,6 +609,7 @@ export function MacroChartsTab({
           >
             <div className="relative">
               <LightweightChartWrapper
+                frameless
                 series={computed.creditSeries}
                 height={272}
                 thresholds={computed.creditThresholds}
@@ -705,73 +658,82 @@ export function MacroChartsTab({
             </div>
           </TelemetryPlate>
 
-          {/* Chart 3: Fed H.4.1 Dual-Axis Split + 13W Marginal Delta ($B) */}
+          {/* Chart 3: Fed H.4.1 Dual-Axis Split + 13W Marginal Delta ($B) — default collapsed */}
           <div className="lg:col-span-2">
-          <TelemetryPlate
-            title="联储 H.4.1 资产负债表独立分项 ($T)"
-            subtitle={
-              computed.effectiveFedMode === 'delta13w'
-                ? '13 周独立边际变动 ($B) · 周五可用因果对齐'
-                : '左轴 WALCL+WRESBAL ($T) · 右轴 TGA+ON RRP ($T)'
-            }
-            verdictHeadline={computed.fedHeadline}
-            verdictTone="info"
-            explainerTitle="联储资产负债表分项 · 怎么看"
-            explainerSteps={[
-              '采用双纵轴独立拆分：左轴承载大尺度的总资产（WALCL）与银行准备金（WRESBAL），右轴承载财政部账户（TGA）与 ON RRP，彻底避免小尺度曲线被压成水平死线。',
-              '点击「Δ13W ($B)」可切换查看过去 13 周各分项的独立边际增减量，直接识别是准备金缩水、TGA 抽水还是 RRP 释放。',
-              '严格遵守因果与诚实口径：四项数据保持独立展示，严禁人为加减构造合成净流动性标量。',
-            ]}
-            chartFocus={{
-              chartId: 'macro-fed-bs',
-              title: '联储 H.4.1 资产负债表独立分项',
-              summaryMetrics: {
-                range,
-                mode: computed.effectiveFedMode,
-                walcl_t: computed.lastWalcl,
-                wresbal_t: computed.lastWresbal,
-                tga_t: computed.lastTga,
-                rrp_t: computed.lastRrp,
-              },
-            }}
-            actions={
-              <div className="flex flex-wrap items-center gap-2">
-                <StatusBadge tone="neutral">严禁合成净流动性</StatusBadge>
-                {computed.hasDelta13w && (
-                  <Segmented
-                    ariaLabel="联储分项视角"
-                    value={computed.effectiveFedMode}
-                    options={FED_MODE_OPTIONS}
-                    onChange={setFedMode}
-                    size="xs"
+            <Disclosure
+              ariaLabel="联储 H.4.1 资产负债表折叠栏"
+              label="联储 H.4.1 资产负债表独立分项 ($T)"
+              summary={computed.fedHeadline}
+              defaultOpen={false}
+            >
+              <div className="p-4">
+                <TelemetryPlate
+                  title="联储 H.4.1 资产负债表独立分项 ($T)"
+                  subtitle={
+                    computed.effectiveFedMode === 'delta13w'
+                      ? '13 周独立边际变动 ($B) · 周五可用因果对齐'
+                      : '左轴 WALCL+WRESBAL ($T) · 右轴 TGA+ON RRP ($T)'
+                  }
+                  verdictHeadline={computed.fedHeadline}
+                  verdictTone="info"
+                  explainerTitle="联储资产负债表分项 · 怎么看"
+                  explainerSteps={[
+                    '采用双纵轴独立拆分：左轴承载大尺度的总资产（WALCL）与银行准备金（WRESBAL），右轴承载财政部账户（TGA）与 ON RRP，彻底避免小尺度曲线被压成水平死线。',
+                    '点击「Δ13W ($B)」可切换查看过去 13 周各分项的独立边际增减量，直接识别是准备金缩水、TGA 抽水还是 RRP 释放。',
+                    '严格遵守因果与诚实口径：四项数据保持独立展示，严禁人为加减构造合成净流动性标量。',
+                  ]}
+                  chartFocus={{
+                    chartId: 'macro-fed-bs',
+                    title: '联储 H.4.1 资产负债表独立分项',
+                    summaryMetrics: {
+                      range,
+                      mode: computed.effectiveFedMode,
+                      walcl_t: computed.lastWalcl,
+                      wresbal_t: computed.lastWresbal,
+                      tga_t: computed.lastTga,
+                      rrp_t: computed.lastRrp,
+                    },
+                  }}
+                  actions={
+                    <div className="flex flex-wrap items-center gap-2">
+                      <span className="text-xs text-muted">严禁合成净流动性</span>
+                      {computed.hasDelta13w && (
+                        <Segmented
+                          ariaLabel="联储分项视角"
+                          value={computed.effectiveFedMode}
+                          options={FED_MODE_OPTIONS}
+                          onChange={setFedMode}
+                          size="xs"
+                        />
+                      )}
+                    </div>
+                  }
+                >
+                  <LightweightChartWrapper
+                    frameless
+                    series={computed.fedSeries}
+                    height={272}
+                    leftAxisVisible={computed.effectiveFedMode === 'levels'}
+                    priceLines={
+                      computed.effectiveFedMode === 'delta13w'
+                        ? [{ price: 0, color: '#64748B', title: '$0B', lineStyle: 'dashed' }]
+                        : undefined
+                    }
+                    externalCrosshairTime={hoveredTime}
+                    onCrosshairTimeChange={(t) => handleCrosshairFromPane('fed', t)}
+                    onChartReady={(h) => handleChartReady('fed', h)}
+                    emptyMessage="暂无联储 H.4.1 分项序列"
+                    testId="macro-fed-bs-chart"
                   />
-                )}
+                </TelemetryPlate>
               </div>
-            }
-          >
-            <LightweightChartWrapper
-              series={computed.fedSeries}
-              height={272}
-              leftAxisVisible={computed.effectiveFedMode === 'levels'}
-              priceLines={
-                computed.effectiveFedMode === 'delta13w'
-                  ? [{ price: 0, color: '#64748B', title: '$0B', lineStyle: 'dashed' }]
-                  : undefined
-              }
-              externalCrosshairTime={hoveredTime}
-              onCrosshairTimeChange={(t) => handleCrosshairFromPane('fed', t)}
-              onChartReady={(h) => handleChartReady('fed', h)}
-              emptyMessage="暂无联储 H.4.1 分项序列"
-              testId="macro-fed-bs-chart"
-            />
-          </TelemetryPlate>
+            </Disclosure>
           </div>
         </section>
       )}
 
-      {/* Plumbing Flow Topology & Detail Disclosure */}
+      {/* Plumbing Detail Disclosure */}
       <div id="plumbing" className="flex scroll-mt-16 flex-col gap-5">
-        <MacroPlumbingFlow macroData={data} marketData={marketData} plumbingPanel={plumbing} />
         {plumbing && (
           <section aria-label="联储资金管道与杠杆明细" className="tb-plate overflow-hidden">
             <button

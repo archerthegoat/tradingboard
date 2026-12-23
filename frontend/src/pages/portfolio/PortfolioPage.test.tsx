@@ -268,7 +268,7 @@ test('PortfolioPage renders deterministic 6-metric watchlist status strip, enric
   expect(strip).toHaveTextContent('已触发提醒 1')
   expect(strip).toHaveTextContent('14D 财报窗口 1')
   expect(strip).toHaveTextContent('待审研报 1')
-  expect(strip).toHaveTextContent('零 Sidecar 依赖')
+  expect(strip).not.toHaveTextContent('零 Sidecar 依赖')
 
   // 2. Sub-Tab 1: 核心观察 (3) — NVDA (Red pinned first), SPY (ETF enriched via snapshot!), MSFT (calm green visible!)
   const holdingsTable = await screen.findByRole('table', { name: '核心观察清单' })

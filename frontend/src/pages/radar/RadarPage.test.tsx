@@ -203,10 +203,132 @@ test('v12.0 /radar renders pure deterministic WarRoomIntelligencePlate with ZERO
       if (url.pathname === '/api/screens/volatility') {
         return json({
           as_of: '2026-12-10',
-          vix1d: { value: 14.2 },
-          vix1d_vix_ratio: { ratio: 0.94 },
-          vvix: { value: 88.0, pct_1y: 42 },
-          weekly_implied_move_pct: { spx_1w_pct: 1.25, ndx_1w_pct: 1.75 },
+          gex: {
+            available: true,
+            value: 3.45,
+            regime: 'positive_dampening',
+            pct_1y: 68,
+            dix_pct: 44.2,
+            dix_pct_1y: 55,
+          },
+          expected_ranges: {
+            basis: 'gex_calibrated_statistical_dispersion_not_sr_wall',
+            min_regime_obs: 60,
+            disclaimer: '统计学波动标尺',
+            symbols: [
+              {
+                symbol: 'SPX',
+                label: '标普 500',
+                as_of: '2026-12-10',
+                close: 6000,
+                iv_key: 'VIX',
+                iv_value: 14.5,
+                iv_as_of: '2026-12-10',
+                gex_regime: 'positive_dampening',
+                basis: 'gex_calibrated',
+                anchors: {},
+                horizons: [
+                  { horizon_days: 1, label: '1D', raw_sigma_pct: 0.91, raw_1sigma: { low: 5945, high: 6055, width_pct: 1.83 }, calibrated: true, regime_obs_count: 120, gex_band_68: { low: 5952, high: 6048, width_pct: 1.6 } },
+                  { horizon_days: 5, label: '5D', raw_sigma_pct: 2.01, raw_1sigma: { low: 5879, high: 6121, width_pct: 4.02 }, calibrated: true, regime_obs_count: 120, gex_band_68: { low: 5898, high: 6102, width_pct: 3.4 } },
+                ],
+                prior_1d_check: { prior_as_of: '2026-12-09', band_source: 'gex_band_68', band_low: 5940, band_high: 6040, actual_close: 6000, realized_return_pct: 0.25, status: 'in_band', intraday_breach: 'none' },
+              },
+            ],
+          },
+        })
+      }
+      if (url.pathname === '/api/screens/market') {
+        return json({
+          ...marketPayload,
+          octant_telemetry: {
+            axes: [],
+            composite_stress_score: 38.4,
+            composite_band: 'normal',
+            composite_regime_zh: '风险温和可控',
+            available_axes: 8,
+            single_axis_breaches: [{ key: 'hy_oas', label_zh: 'HY 利差', stress_score: 78 }],
+            has_single_axis_breach: true,
+          },
+          postclose_confirmation: {
+            as_of: '2026-12-10',
+            columns: [],
+            passed_count: 3,
+            available_count: 4,
+            verdict_code: 'institutional_confirmed',
+            verdict_label_zh: '机构共振确认',
+            summary_zh: '三项核心维度确认',
+            tone: 'pos',
+          },
+          groups: [
+            {
+              key: 'fx',
+              title: '汇金',
+              cards: [
+                { key: 'DXY', label: '美元指数', value: 104.2, unit: '', change_1w: -0.45, state: 'normal', as_of: '2026-12-10' },
+                { key: 'GOLD', label: '黄金', value: 2680.5, unit: '', change_1w: 1.25, state: 'normal', as_of: '2026-12-10' },
+                { key: 'USDJPY', label: 'USD/JPY', value: 152.3, unit: '', change_1w: -0.8, state: 'normal', as_of: '2026-12-10' },
+              ],
+            },
+          ],
+        })
+      }
+      if (url.pathname === '/api/screens/breadth') {
+        return json({
+          as_of: '2026-12-10',
+          breadth_version: 'v3',
+          survivor_bias_warning: '',
+          internal: {
+            as_of: '2026-12-10',
+            coverage: { gate_passed: true },
+            above_ema20_pct: 61.0,
+            above_ma50_pct: 64.5,
+            above_ma200_pct: 71.2,
+            new_high_52w: 24,
+            new_low_52w: 6,
+            net_new_high_52w: 18,
+            eligible_ema20: 500,
+            eligible_ma50: 500,
+            eligible_ma200: 500,
+            eligible_52w: 500,
+            survivor_bias_warning: '',
+          },
+          history: [],
+          breadth_state: 'balanced',
+          breadth_state_label_zh: '健康扩散',
+          breadth_state_explainer_zh: '',
+          breadth_state_tone: 'pos',
+          indices: [],
+        })
+      }
+      if (url.pathname === '/api/screens/rotation-pullbacks') {
+        return json({
+          as_of: '2026-12-10',
+          scanner_version: 'rotation-pullbacks-v1',
+          groups: ['themes', 'xl'],
+          advisory_only: true,
+          contains_personal_positions: false,
+          target_sectors: [{ symbol: 'XLK' }, { symbol: 'XLF' }],
+          candidates: [
+            { symbol: 'SECRET_CANDIDATE', tier: 'leader', volume_contraction: 'dry_up' },
+            { symbol: 'SECOND_CANDIDATE', tier: 'core_mid', volume_contraction: 'elevated' },
+          ],
+          overextended_leaders: [{ symbol: 'HOT_LEADER', tier: 'leader', volume_contraction: 'elevated' }],
+          speculative_watchlist: [{ symbol: 'SPEC_HIDDEN_TICKER', tier: 'speculative', volume_contraction: 'dry_up' }],
+        })
+      }
+      if (url.pathname === '/api/screens/factor-lab') {
+        return json({
+          configured: true,
+          oos_accessed: false,
+          dev_cutoff: '2022-11-30',
+          max_daily_candidates: 64,
+          daily_screened_count: 12,
+          total_factors: 20,
+          passed_count: 3,
+          rejected_count: 17,
+          compiled_strategy_count: 1,
+          by_family: [],
+          factors: [],
         })
       }
       if (url.pathname === '/api/screens/radar') {
@@ -323,26 +445,51 @@ test('v12.0 /radar renders pure deterministic WarRoomIntelligencePlate with ZERO
     </QueryClientProvider>,
   )
 
-  // 1. Top 64px Macro HUD Ribbon
+  // 1. Borderless Editorial Posture Header + 4-Pillar Telemetry Row
   const hud = await screen.findByTestId('radar-macro-hud-ribbon')
   await within(hud).findByText('常态均衡')
   expect(within(hud).getByTestId('daily-posture-badge')).toHaveTextContent('常态均衡')
+  expect(within(hud).getByTestId('daily-posture-badge').className).toContain('text-hero')
+  expect(within(hud).getByTestId('daily-posture-badge').className).toContain('font-light')
+  expect(hud.className).not.toContain('tb-plate')
   expect(within(hud).getByTestId('collateral-state-badge')).toHaveTextContent('State 1 · 正常对冲')
   expect(within(hud).getByTestId('vol-term-hysteresis-gauge')).toHaveTextContent('VIX/VIX3M 2/2')
+  expect(await within(hud).findByTestId('octant-stress-pillar')).toHaveTextContent('38.4')
+  expect(within(hud).getByTestId('octant-breach-pill')).toHaveTextContent('HY 利差 78')
+  expect(within(hud).getByTestId('postclose-verdict-pillar')).toHaveTextContent(/3\/4\s*·\s*机构共振确认/)
   expect(within(hud).getByTestId('hud-exposure-comparison')).toHaveTextContent('策略目标暴露 60%')
   expect(within(hud).getByTestId('hud-exposure-comparison')).not.toHaveTextContent('我的已投')
   expect(within(hud).getByRole('link', { name: /市场归因/ })).toHaveAttribute('href', '/market')
 
-  // 2. Pure deterministic WarRoomIntelligencePlate (zero /ai/* fetches on mount!)
+  // 2. Single unified 12-col Cockpit Plate (zero engineering jargon, zero nested tb-plate-hairline boxes)
   const intelPlate = screen.getByTestId('war-room-intelligence-plate')
   await within(intelPlate).findByText('XLK')
+  expect(intelPlate).not.toHaveTextContent('零 LLM 首屏直出')
+  expect(intelPlate).not.toHaveTextContent('让 DSH 深度拆解今日盘面')
+  expect(intelPlate.querySelector('.tb-plate-hairline')).toBeNull()
+  expect(within(intelPlate).getByTestId('war-room-fx-gold-pulse')).toHaveTextContent('104.20')
+  expect(within(intelPlate).getByTestId('war-room-fx-gold-pulse')).toHaveTextContent('2,680.5')
+  expect(within(intelPlate).getByTestId('war-room-fx-gold-pulse')).toHaveTextContent('152.30')
+  expect(within(intelPlate).getByTestId('war-room-gex-expected-ranges')).toHaveTextContent('SPX GEX +3.45B')
+  expect(within(intelPlate).getByTestId('war-room-gex-expected-ranges')).toHaveTextContent('DIX 44.2%')
+  expect(within(intelPlate).getByTestId('expected-range-row-SPX')).toHaveTextContent('✓')
+  expect(within(intelPlate).getByTestId('war-room-breadth-summary')).toHaveTextContent('50MA 64.5%')
+  expect(within(intelPlate).getByTestId('war-room-breadth-summary')).toHaveTextContent('200MA 71.2%')
+  expect(within(intelPlate).getByTestId('war-room-breadth-summary')).toHaveTextContent('健康扩散')
   expect(within(intelPlate).getByTestId('war-room-sector-rotation')).toHaveTextContent('XLU')
   expect(within(intelPlate).getByTestId('war-room-sector-rotation')).toHaveTextContent('+2.8pp')
-  expect(within(intelPlate).getByTestId('war-room-event-risk-vol')).toHaveTextContent('SPX ±1.25%')
+  const pbLine = await within(intelPlate).findByTestId('war-room-rotation-pullbacks-line')
+  expect(pbLine).toHaveTextContent('轮动回调：目标板块 2 · 健康回调 2（龙头缩量 1）· 过热 1')
+  expect(within(pbLine).getByRole('link', { name: /查看扫描/ })).toHaveAttribute('href', '/market?tab=sectors&view=pullbacks')
+  expect(intelPlate).not.toHaveTextContent('SPEC_HIDDEN_TICKER')
+  expect(intelPlate).not.toHaveTextContent('SECRET_CANDIDATE')
   expect(within(intelPlate).getByTestId('radar-macro-catalysts')).toHaveTextContent('美债拍卖需求强劲')
-  expect(within(intelPlate).getByTestId('dsh-explain-radar-btn')).toHaveTextContent('让 DSH 深度拆解今日盘面')
+  expect(within(intelPlate).getByTestId('radar-deep-explain-btn')).toHaveTextContent('深度解读')
 
-  // Strict watch exclusion & clean all-clear strip
+  // Always-visible Watchlist KPI count strip + strict watch exclusion & clean all-clear strip
+  expect(within(intelPlate).getByTestId('war-room-watchlist-kpis')).toHaveTextContent(
+    /核心 0\s*·\s*计划 0\s*·\s*触发 0\s*·\s*14D财报 0\s*·\s*待审研报 0/,
+  )
   const exStrip = within(intelPlate).getByTestId('today-exception-action-strip')
   expect(exStrip).toHaveAttribute('aria-label', '今日自选与行动')
   expect(exStrip).not.toHaveTextContent('LEGACY_WATCH_SYM')
@@ -350,10 +497,13 @@ test('v12.0 /radar renders pure deterministic WarRoomIntelligencePlate with ZERO
   expect(within(exStrip).getAllByRole('link', { name: /自选与提醒/ })).toHaveLength(1)
   expect(within(exStrip).getByRole('link', { name: /进入自选与提醒/ })).toHaveAttribute('href', '/portfolio')
 
-  // 3. Bottom Compact 1-Line Quant/Event Rail: ZERO empty apology bars when promoted=0 & activeEvents=0!
+  // 3. Bottom Compact 1-Line Quant Verification Rail (with factor lab & unreviewed OOS!)
   const rail = screen.getByTestId('radar-quant-event-rail')
   expect(rail).toHaveTextContent('已上线策略 (0)')
   expect(rail).toHaveTextContent('历史特征触发 (0)')
+  expect(await within(rail).findByText(/存活因子/)).toBeInTheDocument()
+  expect(rail).toHaveTextContent('存活因子 (3/20)')
+  expect(rail).toHaveTextContent('待解封 OOS (1)')
   expect(within(rail).getByRole('link', { name: /量化验证/ })).toHaveAttribute('href', '/quant')
   expect(screen.queryByTestId('zero-promoted-pipeline-bar')).toBeNull()
   expect(screen.queryByLabelText('宏观事件观察池雷达')).toBeNull()
@@ -520,24 +670,23 @@ test('v11.0 /radar surfaces urgent red-light exceptions (pending dossiers, fired
   await user.click(within(list).getByRole('button', { name: '打开 NVDA 标的速览' }))
   expect(screen.getByTestId('radar-probe')).toHaveTextContent('page=radar')
 
-  // Rail shows counts, full-width Promoted Strategies monitor mounts, and duplicate bottom RadarActiveEventsPanel is removed!
+  // Rail shows counts, L0 exposure bar mounts WITHOUT per-strategy pulse charts, and duplicate RadarActiveEventsPanel is removed!
   const rail = screen.getByTestId('radar-quant-event-rail')
   expect(rail).toHaveTextContent('已上线策略 (1)')
   expect(rail).toHaveTextContent('历史特征触发 (1)')
-  expect(screen.getByRole('region', { name: '已晋升策略实时暴露监控' })).toHaveTextContent('85.0%')
+  const exposureBar = screen.getByRole('region', { name: '已晋升策略实时暴露监控' })
+  expect(exposureBar).toHaveTextContent('85.0%')
+  expect(within(exposureBar).getByTestId('view-strategy-traces-link')).toHaveAttribute('href', '/quant?tab=strategies')
+  expect(within(exposureBar).queryByText('标普趋势暴露袖子')).toBeNull()
   expect(screen.queryByTestId('event-return-cone-vix_term_stress')).toBeNull()
   expect(screen.queryByRole('region', { name: '生效事件雷达' })).toBeNull()
 
-  // Event details live cleanly inside the click-to-expand HUD banner accordion
-  const bannerAccordion = screen.getByTestId('radar-event-banner-accordion')
-  await user.click(within(bannerAccordion).getByRole('button', { name: /展开历史统计/ }))
-  const bannerDetails = screen.getByTestId('radar-event-banner-details')
-  expect(bannerDetails).toHaveTextContent('波动期限压力')
-  expect(bannerDetails).toHaveTextContent('21D (1M)')
-  expect(bannerDetails).toHaveTextContent('-3.1%')
-  expect(bannerDetails).toHaveTextContent('2020-03-16')
-  await user.click(within(bannerDetails).getByRole('link', { name: /查看完整历史图谱/ }))
-  expect(screen.getByTestId('radar-probe')).toHaveTextContent('/quant?tab=events&key=vix_term_stress&v=1')
+  // Crisp 1-line triggered-event alert banner replaces the giant expandable 21D/63D table & analogs accordion
+  const eventBanner = screen.getByTestId('radar-event-alert-banner')
+  expect(eventBanner).toHaveTextContent('风险预警模式触发（1 项）')
+  expect(screen.queryByTestId('radar-event-banner-details')).toBeNull()
+  await user.click(within(eventBanner).getByRole('link', { name: /查看统计与图谱/ }))
+  expect(screen.getByTestId('radar-probe')).toHaveTextContent('/quant?tab=events')
 })
 
 test('Radar surfaces graceful error state when /api/screens/radar returns HTTP 500 without legacy 3-route storm', async () => {
@@ -601,6 +750,41 @@ test('Legacy 404 fallback on /api/screens/radar degrades cleanly without crashin
   expect(screen.getByTestId('radar-quant-event-rail')).toHaveTextContent('已上线策略 (0)')
 })
 
+test('Legacy 404 fallback surfaces per-strategy role=alert when /api/strategies/{id}/signal fails', async () => {
+  vi.stubGlobal(
+    'fetch',
+    vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
+      const req = input instanceof Request ? input : new Request(input, init)
+      const url = new URL(req.url)
+      if (url.pathname === '/api/screens/market') return json(marketPayload)
+      if (url.pathname === '/api/events/radar') return json({ ...radarPayload, published_active: [], published_all: [] })
+      if (url.pathname === '/api/strategies') return json({ ...strategiesPayload, items: [strategiesPayload.items[1]] })
+      if (url.pathname === '/api/strategies/102/signal') return json({ detail: '信号服务超时' }, 500)
+      if (url.pathname === '/api/status') {
+        return json({ generation: 1, as_of: '2026-12-10', generated_at: '2026-12-10T18:00:00Z', cache_entries: 1, cache_bytes: 1000, freshness: { expected_session: '2026-12-10', groups: [], stale: [] } })
+      }
+      return json({}, 404)
+    }),
+  )
+
+  render(
+    <QueryClientProvider client={new QueryClient({ defaultOptions: { queries: { retry: false } } })}>
+      <MemoryRouter initialEntries={['/radar']}>
+        <App />
+      </MemoryRouter>
+    </QueryClientProvider>,
+  )
+
+  const errAlert = await screen.findByTestId('promoted-strategy-error-fail_closed_sleeve')
+  expect(errAlert).toHaveAttribute('role', 'alert')
+  expect(errAlert).toHaveTextContent('实时信号读取失败')
+  expect(errAlert).toHaveTextContent('信号服务超时')
+  expect(within(errAlert).getByRole('link', { name: /详情/ })).toHaveAttribute(
+    'href',
+    '/quant?tab=strategies&skey=fail_closed_sleeve&sv=1&stab=signal',
+  )
+})
+
 test('v11.0 Tab 1 static hygiene guard: ZERO Sparkles/✦, backdrop-blur, tb-glass, shadow-[0_0_*], or sidecar-* query keys in owned radar files', () => {
   const ownedSources = import.meta.glob<string>(
     [
@@ -610,12 +794,11 @@ test('v11.0 Tab 1 static hygiene guard: ZERO Sparkles/✦, backdrop-blur, tb-gla
       './WatchlistSymbolAlertsPanel.tsx',
       './PendingDossierReviewStrip.tsx',
       './PromotedStrategiesMonitor.tsx',
-      './RadarActiveEventsPanel.tsx',
       './radarContracts.ts',
     ],
     { query: '?raw', import: 'default', eager: true },
   )
-  expect(Object.keys(ownedSources)).toHaveLength(8)
+  expect(Object.keys(ownedSources)).toHaveLength(7)
 
   const violations: string[] = []
   for (const [path, code] of Object.entries(ownedSources)) {

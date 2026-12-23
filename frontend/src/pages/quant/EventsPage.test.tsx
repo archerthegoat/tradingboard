@@ -829,15 +829,14 @@ test('v3.0 Events Hub renders Active Event Radar, target-symbol timeline & 21/63
   )
 
   renderEvents('/events?view=radar')
-  const bannerAccordion = await screen.findByTestId('radar-event-banner-accordion')
-  await waitFor(() => expect(bannerAccordion).toHaveTextContent('半导体估值压缩均值回归'))
-  await userEvent.click(within(bannerAccordion).getByRole('button', { name: /展开历史统计/ }))
-  const bannerDetails = await screen.findByTestId('radar-event-banner-details')
-  expect(bannerDetails).toHaveTextContent('SMH')
-  expect(bannerDetails).toHaveTextContent('低位特征')
+  const banner = await screen.findByTestId('radar-event-alert-banner')
+  await waitFor(() => expect(banner).toHaveTextContent('半导体估值压缩均值回归'))
+  expect(banner).toHaveTextContent('1 项 · 仅统计参考')
 
-  // Clicking "查看完整历史图谱 →" on the expanded banner accordion opens Research Lab directly on SMH_PE_COMPRESS
-  await userEvent.click(within(bannerDetails).getByRole('link', { name: /查看完整历史图谱/ }))
+  // Clicking "查看统计与图谱" routes to canonical /quant?tab=events hub where full timeline & episode ledger live.
+  await userEvent.click(within(banner).getByRole('link', { name: /查看统计与图谱/ }))
+  const list0 = await screen.findByRole('complementary', { name: '事件列表' })
+  await userEvent.click(within(list0).getByRole('button', { name: /SMH_PE_COMPRESS/ }))
 
   // Timeline header & collapsed episode ledger for SMH published event (OOS disclosed)
   const tl = await screen.findByRole('region', { name: '目标标的历史触发时间轴' })
@@ -1343,11 +1342,10 @@ test('renders v3.1 Dual-Layer Active Radar, orthogonal confluence, 6-category fi
 
   renderEvents('/events?view=radar')
 
-  // Active event surfaces via compact HUD event banner accordion + Layer 3 rail (zero duplicate bottom RadarActiveEventsPanel)
-  const bannerAccordion = await screen.findByTestId('radar-event-banner-accordion')
-  await userEvent.click(within(bannerAccordion).getByRole('button', { name: /展开历史统计/ }))
-  const bannerDetails = await screen.findByTestId('radar-event-banner-details')
-  await waitFor(() => expect(bannerDetails).toHaveTextContent('2026-11-03'))
+  // Active event surfaces via sleek 1-line HUD banner + Layer 3 rail (full stats & analogs live on /quant?tab=events)
+  const banner = await screen.findByTestId('radar-event-alert-banner')
+  await waitFor(() => expect(banner).toHaveTextContent('1 项 · 仅统计参考'))
+  expect(within(banner).getByRole('link', { name: /查看统计与图谱/ })).toHaveAttribute('href', '/quant?tab=events')
   expect(screen.getByTestId('radar-quant-event-rail')).toHaveTextContent('历史特征触发 (1)')
   expect(screen.queryByRole('region', { name: '生效事件雷达' })).toBeNull()
 

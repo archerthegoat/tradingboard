@@ -2,6 +2,7 @@ import { render, screen, within } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
 import { MemoryRouter } from 'react-router'
 import { expect, test, vi } from 'vitest'
+import type { BreadthScreen, MarketScreen, RotationPullbacksScreen } from '@/api/queries'
 import type { components } from '@/api/schema'
 import { AiWorkspaceProvider, useAiWorkspace } from '@/components/AiWorkspaceContext'
 import { QuickFactProvider } from '@/components/QuickFactContext'
@@ -40,13 +41,133 @@ const sampleSectors = {
 
 const sampleVol = {
   as_of: '2026-12-18',
-  vix1d: { value: 16.4 },
-  vix1d_vix_ratio: { ratio: 1.09 },
-  vvix: { value: 98.5, pct_1y: 72 },
-  weekly_implied_move_pct: { spx_1w_pct: 1.85, ndx_1w_pct: 2.45 },
+  gex: {
+    available: true,
+    value: -1.85,
+    regime: 'negative_amplifying',
+    pct_1y: 14,
+    dix_pct: 46.8,
+    dix_pct_1y: 71,
+  },
+  expected_ranges: {
+    basis: 'gex_calibrated_statistical_dispersion_not_sr_wall',
+    min_regime_obs: 60,
+    disclaimer: '统计学波动标尺',
+    symbols: [
+      {
+        symbol: 'SPX',
+        label: '标普 500',
+        as_of: '2026-12-18',
+        close: 5900,
+        iv_key: 'VIX',
+        iv_value: 20.1,
+        iv_as_of: '2026-12-18',
+        gex_regime: 'negative_amplifying',
+        basis: 'gex_calibrated',
+        anchors: {},
+        horizons: [
+          { horizon_days: 1, label: '1D', raw_sigma_pct: 1.27, raw_1sigma: { low: 5825, high: 5975, width_pct: 2.54 }, calibrated: true, regime_obs_count: 90, gex_band_68: { low: 5810, high: 5990, width_pct: 3.05 } },
+          { horizon_days: 5, label: '5D', raw_sigma_pct: 2.79, raw_1sigma: { low: 5735, high: 6065, width_pct: 5.58 }, calibrated: true, regime_obs_count: 90, gex_band_68: { low: 5710, high: 6090, width_pct: 6.44 } },
+        ],
+        prior_1d_check: { prior_as_of: '2026-12-17', band_source: 'gex_band_68', band_low: 5840, band_high: 5980, actual_close: 5820, realized_return_pct: -1.6, status: 'lower_exceed', intraday_breach: 'lower' },
+      },
+      {
+        symbol: 'SPY',
+        label: 'SPY',
+        as_of: '2026-12-18',
+        close: 588.5,
+        iv_key: 'VIX',
+        iv_value: 20.1,
+        iv_as_of: '2026-12-18',
+        gex_regime: 'negative_amplifying',
+        basis: 'gex_calibrated',
+        anchors: {},
+        horizons: [
+          { horizon_days: 1, label: '1D', raw_sigma_pct: 1.27, raw_1sigma: { low: 581.0, high: 596.0, width_pct: 2.55 }, calibrated: false, regime_obs_count: 30 },
+          { horizon_days: 5, label: '5D', raw_sigma_pct: 2.79, raw_1sigma: { low: 572.1, high: 604.9, width_pct: 5.58 }, calibrated: false, regime_obs_count: 30 },
+        ],
+        prior_1d_check: { prior_as_of: '2026-12-17', band_source: 'raw_1sigma', band_low: 582.0, band_high: 597.0, actual_close: 588.5, realized_return_pct: 0.1, status: 'in_band', intraday_breach: 'none' },
+      },
+      {
+        symbol: 'QQQ',
+        label: 'QQQ',
+        as_of: '2026-12-18',
+        close: 512.0,
+        iv_key: 'VXN',
+        iv_value: 24.0,
+        iv_as_of: '2026-12-18',
+        gex_regime: 'negative_amplifying',
+        basis: 'gex_calibrated',
+        anchors: {},
+        horizons: [
+          { horizon_days: 1, label: '1D', raw_sigma_pct: 1.51, raw_1sigma: { low: 504.3, high: 519.7, width_pct: 3.01 }, calibrated: false, regime_obs_count: 30 },
+          { horizon_days: 5, label: '5D', raw_sigma_pct: 3.33, raw_1sigma: { low: 495.0, high: 529.0, width_pct: 6.64 }, calibrated: false, regime_obs_count: 30 },
+        ],
+        prior_1d_check: null,
+      },
+    ],
+  },
 } as unknown as VolatilityScreenModel
 
-test('WarRoomIntelligencePlate renders deterministic 4 pillars, sector top 3 leaders/laggards, VIX1D/VVIX/±1σ event risk, DSH handoff, safe 72h catalysts, and alert strip with zero fetch', async () => {
+const sampleMarket = {
+  as_of: '2026-12-18',
+  groups: [
+    {
+      key: 'fx',
+      title: '汇率商品',
+      cards: [
+        { key: 'DXY', label: '美元指数', value: 106.4, change_1w: 1.8, unit: '', state: 'alert', as_of: '2026-12-18' },
+        { key: 'GOLD', label: '黄金', value: 2650.2, change_1w: -0.9, unit: '', state: 'normal', as_of: '2026-12-18' },
+        { key: 'USDJPY', label: 'USD/JPY', value: 156.8, change_1w: -2.4, unit: '', state: 'alert', as_of: '2026-12-18' },
+      ],
+    },
+  ],
+} as unknown as MarketScreen
+
+const sampleBreadth = {
+  as_of: '2026-12-18',
+  breadth_version: 'v3',
+  survivor_bias_warning: '',
+  internal: {
+    as_of: '2026-12-18',
+    coverage: { gate_passed: true },
+    above_ema20_pct: 38.0,
+    above_ma50_pct: 42.3,
+    above_ma200_pct: 58.6,
+    new_high_52w: 5,
+    new_low_52w: 22,
+    net_new_high_52w: -17,
+    eligible_ema20: 500,
+    eligible_ma50: 500,
+    eligible_ma200: 500,
+    eligible_52w: 500,
+    survivor_bias_warning: '',
+  },
+  history: [],
+  breadth_state: 'structural_narrowing',
+  breadth_state_label_zh: '结构收窄',
+  breadth_state_explainer_zh: '',
+  breadth_state_tone: 'warn',
+  indices: [],
+} as unknown as BreadthScreen
+
+const samplePullbacks = {
+  as_of: '2026-12-18',
+  scanner_version: 'rotation-pullbacks-v1',
+  groups: ['themes', 'xl'],
+  advisory_only: true,
+  contains_personal_positions: false,
+  target_sectors: [{ symbol: 'XLK' }, { symbol: 'XLF' }, { symbol: 'XLI' }],
+  candidates: [
+    { symbol: 'LEADER_HIDDEN', tier: 'leader', volume_contraction: 'dry_up' },
+    { symbol: 'LEADER_HIDDEN_2', tier: 'leader', volume_contraction: 'dry_up' },
+    { symbol: 'MID_HIDDEN', tier: 'core_mid', volume_contraction: 'elevated' },
+  ],
+  overextended_leaders: [{ symbol: 'OVER_HIDDEN', tier: 'leader', volume_contraction: 'elevated' }],
+  speculative_watchlist: [{ symbol: 'SPEC_MEME_HIDDEN', tier: 'speculative', volume_contraction: 'dry_up' }],
+} as unknown as RotationPullbacksScreen
+
+test('WarRoomIntelligencePlate renders unified L0 cockpit with FX/Gold pulse, GEX/DIX + expected ranges, breadth, 11-XL top 3, rotation pullbacks count line (no speculative leak), KPI strip, safe 72h catalysts, and alert strip with zero fetch', async () => {
   const fetchSpy = vi.fn()
   vi.stubGlobal('fetch', fetchSpy)
   const user = userEvent.setup()
@@ -67,8 +188,11 @@ test('WarRoomIntelligencePlate renders deterministic 4 pillars, sector top 3 lea
               ],
               anchors: [],
             }}
+            market={sampleMarket}
+            breadth={sampleBreadth}
             sectors={sampleSectors}
             volatility={sampleVol}
+            rotationPullbacks={samplePullbacks}
             macroCatalysts={[
               {
                 id: 1,
@@ -122,7 +246,34 @@ test('WarRoomIntelligencePlate renders deterministic 4 pillars, sector top 3 lea
                 as_of: '2026-12-18',
               },
             ]}
-            watchlistOverview={[]}
+            watchlistOverview={[
+              {
+                symbol: 'NVDA',
+                name: 'NVIDIA',
+                kind: 'stock',
+                list_bucket: 'portfolio',
+                as_of: '2026-12-18',
+                price: 150,
+                active_trigger_count: 1,
+                fired_trigger_count: 1,
+                earnings_countdown_days: 7,
+                has_active_dossier: true,
+                has_pending_dossier: false,
+              },
+              {
+                symbol: 'MSFT',
+                name: 'Microsoft',
+                kind: 'stock',
+                list_bucket: 'plan',
+                as_of: '2026-12-18',
+                price: 420,
+                active_trigger_count: 0,
+                fired_trigger_count: 0,
+                earnings_countdown_days: 28,
+                has_active_dossier: false,
+                has_pending_dossier: false,
+              },
+            ]}
             pendingDossierReviews={[]}
           />
           <CopilotProbe />
@@ -134,12 +285,39 @@ test('WarRoomIntelligencePlate renders deterministic 4 pillars, sector top 3 lea
   expect(fetchSpy).not.toHaveBeenCalled()
 
   const plate = screen.getByTestId('war-room-intelligence-plate')
-  expect(plate).toHaveTextContent('零 LLM 首屏直出')
+  expect(plate).not.toHaveTextContent('零 LLM 首屏直出')
+  expect(plate).not.toHaveTextContent('让 DSH 深度拆解今日盘面')
+  expect(plate.querySelector('.tb-plate-hairline')).toBeNull()
 
   const pillars = within(plate).getByTestId('war-room-four-pillars')
   expect(pillars).toHaveTextContent('趋势')
   expect(pillars).toHaveTextContent('波动')
   expect(pillars).toHaveTextContent('警戒')
+
+  const fxPulse = within(plate).getByTestId('war-room-fx-gold-pulse')
+  expect(fxPulse).toHaveTextContent('106.40')
+  expect(fxPulse).toHaveTextContent('2,650.2')
+  expect(fxPulse).toHaveTextContent('156.80')
+
+  const gexPanel = within(plate).getByTestId('war-room-gex-expected-ranges')
+  expect(gexPanel).toHaveTextContent('负Gamma放波')
+  expect(gexPanel).toHaveTextContent('SPX GEX -1.85B')
+  expect(gexPanel).toHaveTextContent('DIX 46.8%')
+  const spxRow = within(gexPanel).getByTestId('expected-range-row-SPX')
+  const spyRow = within(gexPanel).getByTestId('expected-range-row-SPY')
+  expect(spxRow).toHaveTextContent('5,810–5,990')
+  expect(within(spxRow).getByLabelText('SPX 昨日向下越界')).toHaveTextContent(/^✗$/)
+  expect(spxRow.querySelector('svg')).toBeNull()
+  expect(within(spyRow).getByLabelText('SPY 昨日落在校准带内')).toHaveTextContent(/^✓$/)
+  expect(spyRow.querySelector('svg')).toBeNull()
+  expect(within(gexPanel).getByTestId('expected-range-row-QQQ')).toHaveTextContent('—')
+  expect(within(gexPanel).getByRole('link', { name: /波动详情/ })).toHaveAttribute('href', '/market?tab=volatility#expected-ranges')
+
+  const breadthRow = within(plate).getByTestId('war-room-breadth-summary')
+  expect(breadthRow).toHaveTextContent('50MA 42.3%')
+  expect(breadthRow).toHaveTextContent('200MA 58.6%')
+  expect(breadthRow).toHaveTextContent('结构收窄')
+  expect(within(breadthRow).getByRole('link', { name: /广度与板块/ })).toHaveAttribute('href', '/market?tab=sectors')
 
   const rot = within(plate).getByTestId('war-room-sector-rotation')
   expect(rot).toHaveTextContent('领涨板块 Top 3（1W vs SPY · pp）')
@@ -154,14 +332,15 @@ test('WarRoomIntelligencePlate renders deterministic 4 pillars, sector top 3 lea
   expect(rot).toHaveTextContent('+7.4pp')
   expect(rot).toHaveTextContent('-5.2pp')
 
-  const vol = within(plate).getByTestId('war-room-event-risk-vol')
-  expect(vol).toHaveTextContent('16.4')
-  expect(vol).toHaveTextContent('(1.09×)')
-  expect(vol).toHaveTextContent('98.5')
-  expect(vol).toHaveTextContent('P72')
-  expect(vol).toHaveTextContent('SPX ±1.85%')
-  expect(vol).toHaveTextContent('NDX ±2.45%')
-  expect(vol).toHaveTextContent('事件溢价抬升')
+  const pbLine = within(plate).getByTestId('war-room-rotation-pullbacks-line')
+  expect(pbLine).toHaveTextContent('轮动回调：目标板块 3 · 健康回调 3（龙头缩量 2）· 过热 1')
+  expect(within(pbLine).getByRole('link', { name: /查看扫描/ })).toHaveAttribute('href', '/market?tab=sectors&view=pullbacks')
+  expect(plate).not.toHaveTextContent('SPEC_MEME_HIDDEN')
+  expect(plate).not.toHaveTextContent('LEADER_HIDDEN')
+  expect(plate).not.toHaveTextContent('OVER_HIDDEN')
+
+  const kpis = within(plate).getByTestId('war-room-watchlist-kpis')
+  expect(kpis).toHaveTextContent(/核心 1\s*·\s*计划 1\s*·\s*触发 1\s*·\s*14D财报 1\s*·\s*待审研报 0/)
 
   const cats = within(plate).getByTestId('radar-macro-catalysts')
   expect(cats).toHaveTextContent('CPI 核心数据公布前夕')
@@ -175,9 +354,9 @@ test('WarRoomIntelligencePlate renders deterministic 4 pillars, sector top 3 lea
   expect(alerts).toHaveTextContent('NVDA')
   expect(within(alerts).getByRole('link', { name: /进入自选与提醒/ })).toHaveAttribute('href', '/portfolio')
 
-  await user.click(within(plate).getByTestId('dsh-explain-radar-btn'))
+  await user.click(within(plate).getByTestId('radar-deep-explain-btn'))
   expect(screen.getByTestId('copilot-probe')).toHaveTextContent('open=true')
-  expect(screen.getByTestId('copilot-probe')).toHaveTextContent('tb_explain_screen_or_symbol')
+  expect(screen.getByTestId('copilot-probe')).toHaveTextContent('SPX GEX')
 
   vi.unstubAllGlobals()
 })
