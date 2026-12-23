@@ -4,13 +4,15 @@ close and before the next open."""
 
 import json
 import logging
+import math
 import os
 import re
 import subprocess
 import time
 from collections.abc import Callable
 from dataclasses import dataclass
-from datetime import datetime
+from datetime import date, datetime
+from typing import Any
 
 from app.domain.bars import NEW_YORK, Bar
 
@@ -111,6 +113,88 @@ class Flow:
     small_out: float
 
 
+@dataclass(frozen=True)
+class OptionVolumeSnapshot:
+    symbol: str
+    call_volume: int
+    put_volume: int
+    volume_pcr: float | None
+
+
+def _decode_cli_json(text: str) -> Any:
+    """Decode the first JSON object/array in CLI output, tolerating prefix/suffix banners."""
+    stripped = text.lstrip()
+    if not stripped:
+        raise ValueError("longbridge CLI 输出为空")
+    else:
+        pass
+    decoder = json.JSONDecoder()
+    if stripped[0] in "{[":
+        try:
+            data, _ = decoder.raw_decode(stripped)
+            return data
+        except json.JSONDecodeError:
+            pass
+    else:
+        pass
+    pos = 0
+    length = len(text)
+    while pos < length:
+        brace_idx = text.find("{", pos)
+        bracket_idx = text.find("[", pos)
+        if brace_idx == -1 and bracket_idx == -1:
+            break
+        elif brace_idx == -1:
+            start = bracket_idx
+        elif bracket_idx == -1:
+            start = brace_idx
+        else:
+            start = brace_idx if brace_idx < bracket_idx else bracket_idx
+        try:
+            data, _ = decoder.raw_decode(text, start)
+            return data
+        except json.JSONDecodeError:
+            pos = start + 1
+    raise ValueError("longbridge CLI 输出中未找到有效 JSON")
+
+
+def _parse_non_negative_int(raw: object, field_name: str) -> int:
+    if isinstance(raw, bool):
+        raise ValueError(f"{field_name} 不能为布尔值")
+    elif isinstance(raw, int):
+        value = raw
+    elif isinstance(raw, float):
+        if not math.isfinite(raw) or not raw.is_integer():
+            raise ValueError(f"{field_name} 必须为有限整数：{raw!r}")
+        else:
+            value = int(raw)
+    elif isinstance(raw, str):
+        cleaned = raw.strip()
+        if not cleaned:
+            raise ValueError(f"{field_name} 不能为空")
+        else:
+            pass
+        try:
+            value = int(cleaned)
+        except ValueError as exc:
+            raise ValueError(f"{field_name} 必须为整数：{raw!r}") from exc
+    else:
+        raise ValueError(f"{field_name} 类型无效：{raw!r}")
+    if value < 0:
+        raise ValueError(f"{field_name} 不能为负数：{value}")
+    else:
+        return value
+
+
+def _normalize_option_cli_symbol(symbol: str) -> tuple[str, str]:
+    cleaned = symbol.strip().upper()
+    base = cleaned[:-3] if cleaned.endswith(".US") else cleaned
+    if not base:
+        raise ValueError("期权标的 symbol 不能为空")
+    else:
+        return base, f"{base.replace('-', '.')}.US"
+
+
 def binary() -> str:
     """The server's PATH does not include /usr/local/bin, where the cask installs this."""
     override = os.environ.get("LONGBRIDGE")
@@ -155,8 +239,8 @@ def run_cli(args: list[str]) -> str:
 
 
 def parse_capital(text: str) -> Flow:
-    """The CLI prints JSON, sometimes followed by an update notice."""
-    data, _ = json.JSONDecoder().raw_decode(text.lstrip())
+    """The CLI prints JSON, sometimes prefixed or followed by an update notice."""
+    data = _decode_cli_json(text)
     session = datetime.fromisoformat(data["timestamp"].replace("Z", "+00:00"))
     cin, cout = data["capital_in"], data["capital_out"]
     return Flow(
@@ -172,6 +256,78 @@ def parse_capital(text: str) -> Flow:
 
 def fetch_capital(symbol: str, run: Runner = run_cli) -> Flow:
     return parse_capital(run(["capital", f"{symbol.replace('-', '.')}.US", "--format", "json"]))
+
+
+def parse_option_volume(symbol: str, text: str) -> OptionVolumeSnapshot:
+    """Parse `longbridge option volume <SYM>.US --format json` payload."""
+    base, _ = _normalize_option_cli_symbol(symbol)
+    data = _decode_cli_json(text)
+    if not isinstance(data, dict):
+        raise ValueError("option volume JSON 必须为对象")
+    else:
+        pass
+    if "c" in data and data["c"] is not None:
+        raw_call = data["c"]
+    elif "call_volume" in data and data["call_volume"] is not None:
+        raw_call = data["call_volume"]
+    else:
+        raise ValueError("option volume JSON 缺少 c / call_volume 字段")
+    if "p" in data and data["p"] is not None:
+        raw_put = data["p"]
+    elif "put_volume" in data and data["put_volume"] is not None:
+        raw_put = data["put_volume"]
+    else:
+        raise ValueError("option volume JSON 缺少 p / put_volume 字段")
+    call_vol = _parse_non_negative_int(raw_call, "call_volume")
+    put_vol = _parse_non_negative_int(raw_put, "put_volume")
+    pcr = round(put_vol / call_vol, 4) if call_vol > 0 else None
+    return OptionVolumeSnapshot(
+        symbol=base,
+        call_volume=call_vol,
+        put_volume=put_vol,
+        volume_pcr=pcr,
+    )
+
+
+def fetch_option_volume(symbol: str, run: Runner = run_cli) -> OptionVolumeSnapshot:
+    base, quoted = _normalize_option_cli_symbol(symbol)
+    return parse_option_volume(base, run(["option", "volume", quoted, "--format", "json"]))
+
+
+def parse_option_expiries(text: str) -> list[str]:
+    """Parse `longbridge option chain <SYM>.US --format json` (no `--date`) expiry dates."""
+    data = _decode_cli_json(text)
+    if not isinstance(data, list):
+        raise ValueError("option chain expiries JSON 必须为数组")
+    else:
+        pass
+    expiries: set[str] = set()
+    for item in data:
+        if isinstance(item, dict):
+            raw_date = item.get("expiry_date")
+        elif isinstance(item, str):
+            raw_date = item
+        else:
+            raw_date = None
+        if not isinstance(raw_date, str):
+            continue
+        else:
+            pass
+        cleaned = raw_date.strip()
+        if len(cleaned) != 10:
+            continue
+        else:
+            pass
+        try:
+            expiries.add(date.fromisoformat(cleaned).isoformat())
+        except ValueError:
+            continue
+    return sorted(expiries)
+
+
+def fetch_option_expiries(symbol: str, run: Runner = run_cli) -> list[str]:
+    _, quoted = _normalize_option_cli_symbol(symbol)
+    return parse_option_expiries(run(["option", "chain", quoted, "--format", "json"]))
 
 
 def daily_symbol(symbol: str) -> str | None:
@@ -241,12 +397,12 @@ def fetch_daily(
                     return []
             else:
                 break
-        stripped = text.lstrip()
+        stripped = text.strip()
         if not stripped:
             return []
         else:
             pass
-        data, _ = json.JSONDecoder().raw_decode(stripped)
+        data = _decode_cli_json(stripped)
         if not isinstance(data, list):
             return []
         else:

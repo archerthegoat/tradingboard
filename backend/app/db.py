@@ -2407,6 +2407,24 @@ MIGRATIONS = [
     );
     ALTER TABLE basket_constituents ADD COLUMN role TEXT NOT NULL DEFAULT 'pure_play';
     """,
+    # Migration #31 (v15.0): Persist options structure snapshots (`expiries_only` vs `full_chain`)
+    # so unavailable chain analytics (OI/GEX/Walls/Max Pain) never fabricate placeholder numbers.
+    """
+    CREATE TABLE IF NOT EXISTS options_chain_snapshots (
+        symbol TEXT NOT NULL,
+        as_of TEXT NOT NULL,
+        snapshot_kind TEXT NOT NULL CHECK (snapshot_kind IN ('expiries_only', 'full_chain')),
+        source TEXT NOT NULL,
+        spot REAL,
+        expiries_json TEXT NOT NULL,
+        contracts_json TEXT,
+        analytics_json TEXT,
+        fetched_at TEXT NOT NULL,
+        PRIMARY KEY (symbol, as_of, snapshot_kind)
+    );
+    CREATE INDEX IF NOT EXISTS idx_options_chain_snapshots_sym_kind_date
+        ON options_chain_snapshots (symbol, snapshot_kind, as_of DESC);
+    """,
 ]
 
 _INIT_LOCK = threading.Lock()

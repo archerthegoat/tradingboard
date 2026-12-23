@@ -1,6 +1,6 @@
--- Canonical squashed TradingBoard SQLite schema at user_version = 30.
+-- Canonical squashed TradingBoard SQLite schema at user_version = 31.
 -- Used exclusively for fresh/empty DB initialization (zero migration replay).
--- Existing v0..v29 databases continue to upgrade step-by-step via db.MIGRATIONS.
+-- Existing v0..v30 databases continue to upgrade step-by-step via db.MIGRATIONS.
 
 BEGIN;
 
@@ -784,6 +784,19 @@ CREATE TABLE theme_members (
         PRIMARY KEY (theme_symbol, member_symbol)
     );
 
+CREATE TABLE options_chain_snapshots (
+        symbol TEXT NOT NULL,
+        as_of TEXT NOT NULL,
+        snapshot_kind TEXT NOT NULL CHECK (snapshot_kind IN ('expiries_only', 'full_chain')),
+        source TEXT NOT NULL,
+        spot REAL,
+        expiries_json TEXT NOT NULL,
+        contracts_json TEXT,
+        analytics_json TEXT,
+        fetched_at TEXT NOT NULL,
+        PRIMARY KEY (symbol, as_of, snapshot_kind)
+    );
+
 CREATE INDEX idx_valuation_dossiers_symbol_status
         ON valuation_dossiers (symbol, status);
 
@@ -870,6 +883,9 @@ CREATE INDEX idx_news_briefs_scope_importance_published_at
 
 CREATE INDEX idx_sector_playbooks_status_updated
         ON sector_playbooks (status, updated_at DESC);
+
+CREATE INDEX idx_options_chain_snapshots_sym_kind_date
+        ON options_chain_snapshots (symbol, snapshot_kind, as_of DESC);
 
 CREATE TRIGGER trg_event_trials_no_update
     BEFORE UPDATE ON event_trials
@@ -1086,5 +1102,5 @@ CREATE TRIGGER trg_series_points_news_no_delete
 
 INSERT OR IGNORE INTO meta (key, value) VALUES ('generation', '1');
 
-PRAGMA user_version = 30;
+PRAGMA user_version = 31;
 COMMIT;

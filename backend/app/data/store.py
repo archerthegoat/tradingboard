@@ -7121,3 +7121,95 @@ def list_news_briefs(
         "ORDER BY published_at DESC, id DESC LIMIT ?",
         params,
     ).fetchall()
+
+
+def list_series_by_prefix(
+    conn: sqlite3.Connection,
+    prefix: str,
+) -> dict[str, list[tuple[str, float]]]:
+    """Return ascending `(date, value)` series for all keys starting with `prefix`."""
+    if not prefix:
+        return {}
+    else:
+        pass
+    escaped = prefix.replace("\\", "\\\\").replace("%", "\\%").replace("_", "\\_")
+    rows = conn.execute(
+        "SELECT series, date, value FROM series_points "
+        r"WHERE series LIKE ? ESCAPE '\' ORDER BY series, date",
+        (f"{escaped}%",),
+    ).fetchall()
+    out: dict[str, list[tuple[str, float]]] = {}
+    for row in rows:
+        out.setdefault(str(row[0]), []).append((str(row[1]), float(row[2])))
+    return out
+
+
+def upsert_options_chain_snapshot(
+    conn: sqlite3.Connection,
+    *,
+    symbol: str,
+    as_of: str,
+    snapshot_kind: str,
+    source: str,
+    spot: float | None,
+    expiries_json: str,
+    contracts_json: str | None,
+    analytics_json: str | None,
+    fetched_at: str,
+) -> None:
+    """Insert or update an `options_chain_snapshots` row (caller commits)."""
+    sym = symbol.strip().upper()
+    conn.execute(
+        "INSERT INTO options_chain_snapshots ("
+        "symbol, as_of, snapshot_kind, source, spot, expiries_json, "
+        "contracts_json, analytics_json, fetched_at"
+        ") VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?) "
+        "ON CONFLICT (symbol, as_of, snapshot_kind) DO UPDATE SET "
+        "source = excluded.source, "
+        "spot = excluded.spot, "
+        "expiries_json = excluded.expiries_json, "
+        "contracts_json = excluded.contracts_json, "
+        "analytics_json = excluded.analytics_json, "
+        "fetched_at = excluded.fetched_at",
+        (
+            sym,
+            as_of,
+            snapshot_kind,
+            source,
+            spot,
+            expiries_json,
+            contracts_json,
+            analytics_json,
+            fetched_at,
+        ),
+    )
+
+
+def get_latest_options_chain_snapshot(
+    conn: sqlite3.Connection,
+    symbol: str,
+    snapshot_kind: str,
+) -> dict[str, object] | None:
+    """Return the latest stored snapshot for `(symbol, snapshot_kind)`, or None."""
+    row = conn.execute(
+        "SELECT symbol, as_of, snapshot_kind, source, spot, expiries_json, "
+        "contracts_json, analytics_json, fetched_at "
+        "FROM options_chain_snapshots "
+        "WHERE symbol = ? AND snapshot_kind = ? "
+        "ORDER BY as_of DESC LIMIT 1",
+        (symbol.strip().upper(), snapshot_kind),
+    ).fetchone()
+    if row is None:
+        return None
+    else:
+        return {
+            "symbol": str(row[0]),
+            "as_of": str(row[1]),
+            "snapshot_kind": str(row[2]),
+            "source": str(row[3]),
+            "spot": float(row[4]) if row[4] is not None else None,
+            "expiries_json": str(row[5]),
+            "contracts_json": str(row[6]) if row[6] is not None else None,
+            "analytics_json": str(row[7]) if row[7] is not None else None,
+            "fetched_at": str(row[8]),
+        }
