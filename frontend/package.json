@@ -39,7 +39,7 @@
     "jsdom": "^31.0.0",
     "openapi-typescript": "^7.13.0",
     "oxlint": "^1.90.0",
-    "tailwindcss": "^4.3.4",
+    "tailwindcss": "^4.3.5",
     "typescript": "~5.9",
     "vite": "^8.3.6",
     "vitest": "^5.1.0"
