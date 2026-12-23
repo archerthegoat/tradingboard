@@ -4,6 +4,8 @@ from __future__ import annotations
 
 import logging
 import math
+import time
+from collections.abc import Callable
 from dataclasses import dataclass
 from datetime import date
 
@@ -25,6 +27,9 @@ FED_POLICY_FRED_SERIES: dict[str, str] = {
 CME_MONTH_CODES = "FGHJKMNQUVXZ"
 MIN_ZQ_PRICE = 75.0
 MAX_ZQ_PRICE = 105.0
+ZQ_RATE_PER_SEC = 1.0
+ZQ_BACKOFF_SECONDS: tuple[float, ...] = (2.0, 6.0)
+ZQ_MAX_CONSECUTIVE_429 = 3
 
 
 @dataclass(frozen=True)
@@ -61,23 +66,89 @@ def fetch_zq_strip(
     as_of: date,
     *,
     months: int = 12,
+    limiter: yahoo.YahooRateLimiter | None = None,
+    breaker: yahoo.YahooCircuitBreaker | None = None,
+    sleeper: Callable[[float], None] = time.sleep,
+    backoff_seconds: tuple[float, ...] | None = None,
 ) -> list[ZqContractQuote]:
     """Fetch latest valid daily close for the forward CME ZQ Fed Funds futures strip.
 
-    Missing, errored, or out-of-bounds far-month contracts are skipped cleanly so partial
-    strips remain usable without fabricating quotes.
+    Supports rate limiting, alternating `query2`/`query1` retries on HTTP 429/999, and
+    circuit-breaking without fabricating missing or rate-limited quotes.
     """
+    schedule = ZQ_BACKOFF_SECONDS if backoff_seconds is None else backoff_seconds
     quotes: list[ZqContractQuote] = []
     for series_key, ticker, contract_month in build_zq_contract_specs(as_of, months):
+        if breaker is not None and breaker.is_open:
+            logger.debug("Yahoo ZQ circuit breaker open; stopping strip at %s", ticker)
+            break
+        else:
+            pass
+        path = f"/v8/finance/chart/{ticker}"
+        payload: object | None = None
+        attempt = 0
+        while True:
+            if limiter is not None:
+                limiter.acquire()
+            else:
+                pass
+            try:
+                response = yahoo_http.get(
+                    yahoo._request_url(attempt, path),
+                    params={"range": "1mo", "interval": "1d"},
+                )
+            except httpx.HTTPError as exc:
+                logger.debug("Skipping ZQ contract %s (%s): %s", ticker, contract_month, exc)
+                break
+            if response.status_code in yahoo.RATE_LIMIT_STATUSES:
+                if attempt < len(schedule):
+                    sleeper(yahoo._compute_retry_delay(response, schedule[attempt]))
+                    attempt += 1
+                    continue
+                else:
+                    if breaker is not None:
+                        breaker.record_rate_limit()
+                    else:
+                        pass
+                    logger.debug(
+                        "Skipping ZQ contract %s (%s): HTTP %s after %d retries",
+                        ticker,
+                        contract_month,
+                        response.status_code,
+                        len(schedule),
+                    )
+                    break
+            elif response.status_code == 404:
+                if breaker is not None:
+                    breaker.record_success()
+                else:
+                    pass
+                logger.debug("Skipping ZQ contract %s (%s): HTTP 404", ticker, contract_month)
+                break
+            else:
+                try:
+                    response.raise_for_status()
+                    payload = response.json()
+                except (httpx.HTTPError, ValueError) as exc:
+                    logger.debug("Skipping ZQ contract %s (%s): %s", ticker, contract_month, exc)
+                    payload = None
+                else:
+                    if breaker is not None:
+                        breaker.record_success()
+                    else:
+                        pass
+                break
+        if payload is None:
+            if breaker is not None and breaker.is_open:
+                logger.debug("Yahoo ZQ circuit breaker tripped at %s", ticker)
+                break
+            else:
+                continue
+        else:
+            pass
         try:
-            response = yahoo_http.get(
-                f"/v8/finance/chart/{ticker}",
-                params={"range": "1mo", "interval": "1d"},
-            )
-            response.raise_for_status()
-            payload = response.json()
             bars, _, _, valid_result = yahoo.parse_chart_with_events(payload)
-        except (httpx.HTTPError, ValueError) as exc:
+        except ValueError as exc:
             logger.debug("Skipping ZQ contract %s (%s): %s", ticker, contract_month, exc)
             continue
         if not valid_result or not bars:

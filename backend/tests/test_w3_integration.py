@@ -395,3 +395,96 @@ def test_w3_screens_honest_empty_and_refresh_macro_intel_roundtrip(
     assert opt_sum.status_code == 200
     sum_pcr = {r["symbol"]: r["volume_pcr"] for r in opt_sum.json()["volume_pcr"]}
     assert sum_pcr == {"SPY": 1.2, "QQQ": 1.05, "IWM": 1.8}
+
+
+def test_w3_options_session_date_premarket_and_weekend_holiday(
+    w3_env: tuple[TestClient, Path],
+) -> None:
+    client, db_file = w3_env
+
+    def fake_opt_lb(args: list[str]) -> str:
+        if args[:2] == ["option", "volume"]:
+            sym = args[2]
+            if sym == "SPY.US":
+                return json.dumps({"c": "100", "p": "125"})
+            elif sym == "QQQ.US":
+                return json.dumps({"c": "200", "p": "180"})
+            else:
+                return json.dumps({"c": "50", "p": "85"})
+        else:
+            return json.dumps([{"expiry_date": "2027-01-15"}])
+
+    # Pre-market ET (2026-12-23 05:00 NY = 10:00 UTC) with SPY latest bar 2026-12-22
+    premarket_now = datetime(2026, 12, 23, 10, 0, tzinfo=UTC)
+    conn = db.connect(db_file)
+    try:
+        res = refresh_act.refresh_options_volume(conn, premarket_now, run_lb=fake_opt_lb)
+        assert all(r.status == "updated" for r in res)
+        assert store.get_series(conn, "OPT_VOL_PCR_SPY") == [("2026-12-22", 1.25)]
+        snap = store.get_latest_options_chain_snapshot(conn, "SPY", "expiries_only")
+        assert snap is not None and snap["as_of"] == "2026-12-22"
+    finally:
+        conn.close()
+
+    memo.clear()
+    vol = client.get("/api/screens/volatility")
+    assert vol.status_code == 200
+    opt = vol.json()["options_structure"]
+    assert {r["symbol"]: r["volume_pcr"] for r in opt["volume_pcr"]} == {
+        "SPY": 1.25,
+        "QQQ": 0.9,
+        "IWM": 1.7,
+    }
+    assert opt["expiries"] == ["2027-01-15"]
+
+    # Weekend after Friday holiday: Sat 2026-12-26 with SPY Thu 2026-12-24 -> stamps 2026-12-24
+    conn2 = db.connect(db_file)
+    try:
+        store.upsert_bars(
+            conn2,
+            "SPY",
+            [Bar("2026-12-24", 603.0, 605.0, 602.0, 604.0, 900000.0)],
+            "synthetic",
+            "2026-12-24T21:00:00Z",
+        )
+        conn2.commit()
+        sat_now = datetime(2026, 12, 26, 15, 0, tzinfo=UTC)
+        refresh_act.refresh_options_volume(conn2, sat_now, run_lb=fake_opt_lb)
+        pcr_dates = [d for d, _ in store.get_series(conn2, "OPT_VOL_PCR_SPY")]
+        assert "2026-12-24" in pcr_dates
+        assert "2026-12-25" not in pcr_dates
+        assert "2026-12-26" not in pcr_dates
+    finally:
+        conn2.close()
+
+
+def test_w3_refresh_fed_rate_path_reports_breaker_message(
+    w3_env: tuple[TestClient, Path],
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    _, db_file = w3_env
+    monkeypatch.setattr(fed_futures, "ZQ_BACKOFF_SECONDS", ())
+    monkeypatch.setattr(fed_futures, "ZQ_RATE_PER_SEC", 1000.0)
+
+    def always_429(req: httpx.Request) -> httpx.Response:
+        return httpx.Response(429)
+
+    conn = db.connect(db_file)
+    try:
+        with httpx.Client(
+            base_url="https://yahoo.test",
+            transport=httpx.MockTransport(always_429),
+        ) as y_http:
+            res = refresh_act.refresh_fed_rate_path(
+                conn,
+                None,
+                y_http,
+                datetime(2026, 12, 23, 10, 0, tzinfo=UTC),
+            )
+    finally:
+        conn.close()
+    assert len(res) == 1
+    assert res[0].symbol == "FF_FUT_STRIP"
+    assert res[0].status == "failed"
+    assert "429" in (res[0].message or "")
+    assert "熔断" in (res[0].message or "")

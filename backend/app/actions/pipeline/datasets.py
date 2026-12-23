@@ -54,7 +54,7 @@ from app.data import (
     yahoo,
 )
 from app.domain import edgar_facts
-from app.domain.bars import NEW_YORK, Bar, is_session_complete
+from app.domain.bars import MARKET_CLOSE, NEW_YORK, Bar, is_session_complete
 from app.domain.calendar import expected_obs_date
 from app.universe import (
     BASKET_MEMBERS,
@@ -1990,8 +1990,16 @@ def refresh_fed_rate_path(
         pass
 
     if yahoo_http is not None:
+        zq_limiter = yahoo.YahooRateLimiter(rate_per_sec=fed_futures.ZQ_RATE_PER_SEC)
+        zq_breaker = yahoo.YahooCircuitBreaker(max_consecutive=fed_futures.ZQ_MAX_CONSECUTIVE_429)
         try:
-            quotes = fed_futures.fetch_zq_strip(yahoo_http, today, months=13)
+            quotes = fed_futures.fetch_zq_strip(
+                yahoo_http,
+                today,
+                months=13,
+                limiter=zq_limiter,
+                breaker=zq_breaker,
+            )
         except Exception as exc:  # noqa: BLE001 - supplemental feed must never block EOD
             results.append(
                 SymbolResult(
@@ -2025,12 +2033,16 @@ def refresh_fed_rate_path(
                 )
             )
         elif not any(r.symbol == "FF_FUT_STRIP" for r in results):
+            if zq_breaker.is_open:
+                zq_msg = "Yahoo ZQ 期货接口限流（HTTP 429），已触发熔断等待下轮重试"
+            else:
+                zq_msg = "未获取到有效 ZQ 联邦基金期货报价"
             results.append(
                 SymbolResult(
                     "FF_FUT_STRIP",
                     "failed",
                     0,
-                    "未获取到有效 ZQ 联邦基金期货报价",
+                    zq_msg,
                     non_blocking=True,
                 )
             )
@@ -2162,6 +2174,37 @@ def refresh_news_feeds(
     return [SymbolResult("NEWS_FEEDS", status, resp.inserted, detail, non_blocking=True)]
 
 
+def _resolve_options_session_date(conn: sqlite3.Connection, now: datetime) -> str:
+    """Align options volume/expiries snapshots with the latest completed trading session."""
+    local = now.astimezone(NEW_YORK)
+    today_date = local.date()
+    today_iso = today_date.isoformat()
+    spy_bars = store.recent_bars(conn, ["SPY"], limit=1).get("SPY", ())
+    spy_latest_date = spy_bars[-1].date[:10] if spy_bars else None
+
+    if today_date.weekday() >= 5:
+        if (
+            spy_latest_date is not None
+            and (today_date - date.fromisoformat(spy_latest_date)).days <= 4
+        ):
+            return spy_latest_date
+        else:
+            return (today_date - timedelta(days=today_date.weekday() - 4)).isoformat()
+    elif local.time() >= MARKET_CLOSE or (
+        spy_latest_date is not None and spy_latest_date >= today_iso
+    ):
+        return today_iso
+    elif spy_latest_date is not None and spy_latest_date < today_iso:
+        return spy_latest_date
+    else:
+        prev = today_date - timedelta(days=1)
+        if prev.weekday() >= 5:
+            prev = prev - timedelta(days=prev.weekday() - 4)
+        else:
+            pass
+        return prev.isoformat()
+
+
 def refresh_options_volume(
     conn: sqlite3.Connection,
     now: datetime,
@@ -2170,12 +2213,7 @@ def refresh_options_volume(
 ) -> list[SymbolResult]:
     """Fetch independent ETF options volume PCR & expiry dates via Longbridge (non-blocking)."""
     runner = longbridge.run_cli if run_lb is None else run_lb
-    today_date = now.astimezone(NEW_YORK).date()
-    if today_date.weekday() >= 5:
-        today_date = today_date - timedelta(days=today_date.weekday() - 4)
-    else:
-        pass
-    today_ny = today_date.isoformat()
+    today_ny = _resolve_options_session_date(conn, now)
     fetched_at = now.isoformat(timespec="seconds")
     results: list[SymbolResult] = []
     wrote_any = False

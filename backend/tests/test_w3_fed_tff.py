@@ -368,3 +368,73 @@ def test_tff_contract_summary_percentiles_crowding_and_pit_cutoff():
     assert empty.asset_manager.net is None
     assert empty.leveraged_money.net is None
     assert "不完整" in empty.divergence_note_zh
+
+
+def test_fetch_zq_strip_retries_query2_on_429_respects_limiter_and_trips_breaker():
+    from app.data import yahoo
+
+    ts = int(datetime(2026, 12, 18, 17, 0, tzinfo=UTC).timestamp())
+    requested_urls: list[str] = []
+    sleeps: list[float] = []
+    limiter_calls: list[int] = []
+
+    class _CountingLimiter(yahoo.YahooRateLimiter):
+        def acquire(self) -> float:
+            limiter_calls.append(1)
+            return 0.0
+
+    # 1) Alternating query2 retry succeeds on HTTP 429 and resets breaker counter.
+    def retry_handler(req: httpx.Request) -> httpx.Response:
+        requested_urls.append(str(req.url))
+        if req.url.host == "yahoo.test":
+            return httpx.Response(429, headers={"Retry-After": "2"})
+        return httpx.Response(200, json=_yahoo_chart_payload("ZQZ26.CBT", ts, 95.8))
+
+    limiter = _CountingLimiter()
+    breaker = yahoo.YahooCircuitBreaker(max_consecutive=2)
+    with httpx.Client(
+        base_url="https://yahoo.test",
+        transport=httpx.MockTransport(retry_handler),
+    ) as http:
+        quotes = fed_futures.fetch_zq_strip(
+            http,
+            date(2026, 12, 18),
+            months=1,
+            limiter=limiter,
+            breaker=breaker,
+            sleeper=sleeps.append,
+            backoff_seconds=(1.0,),
+        )
+    assert len(quotes) == 1
+    assert quotes[0].implied_rate == 4.2
+    assert len(requested_urls) == 2
+    assert requested_urls[0].startswith("https://yahoo.test/")
+    assert requested_urls[1].startswith("https://query2.finance.yahoo.com/")
+    assert len(limiter_calls) == 2
+    assert len(sleeps) == 1
+    assert not breaker.is_open
+
+    # 2) Persistent HTTP 429 trips breaker after max_consecutive contracts and halts loop early.
+    calls_429: list[str] = []
+
+    def always_429(req: httpx.Request) -> httpx.Response:
+        calls_429.append(str(req.url))
+        return httpx.Response(429)
+
+    breaker2 = yahoo.YahooCircuitBreaker(max_consecutive=2)
+    with httpx.Client(
+        base_url="https://yahoo.test",
+        transport=httpx.MockTransport(always_429),
+    ) as http:
+        empty_quotes = fed_futures.fetch_zq_strip(
+            http,
+            date(2026, 12, 18),
+            months=6,
+            breaker=breaker2,
+            sleeper=lambda _: None,
+            backoff_seconds=(0.1,),
+        )
+    assert empty_quotes == []
+    assert breaker2.is_open
+    # 2 contracts * (attempt 0 + 1 retry) = 4 requests total instead of 6 * 2 = 12
+    assert len(calls_429) == 4
