@@ -19,7 +19,8 @@ export type InstrumentSnapshotItem = components['schemas']['InstrumentSnapshotIt
 export type InstrumentSnapshotResponse = components['schemas']['InstrumentSnapshotResponse']
 
 export type PortfolioRowTier = 'red' | 'yellow' | 'green'
-export type PortfolioRowBucket = 'portfolio' | 'plan'
+export type PortfolioCoreBucket = 'portfolio' | 'plan'
+export type PortfolioRowBucket = PortfolioCoreBucket | 'watch'
 
 export type PortfolioWorkbenchRow = {
   symbol: string
@@ -45,7 +46,7 @@ export type PortfolioWorkbenchRow = {
 }
 
 export type PortfolioTriggerRow = WatchlistTriggerItem & {
-  bucket: PortfolioRowBucket | null
+  bucket: PortfolioCoreBucket | null
   fired: boolean
   name: string | null
 }
@@ -135,18 +136,33 @@ function classifyRowTier(params: {
 
 export function extractMissingSnapshotSymbols(
   overview: readonly RadarWatchlistOverviewItemModel[],
+  watchOverview: readonly RadarWatchlistOverviewItemModel[] = [],
 ): string[] {
-  const missing: string[] = []
+  const coreMissing: string[] = []
+  const coreSeen = new Set<string>()
   for (const ov of overview) {
     if (ov.list_bucket !== 'portfolio' && ov.list_bucket !== 'plan') continue
     const sym = ov.symbol.trim().toUpperCase()
-    if (!sym) continue
+    if (!sym || coreSeen.has(sym)) continue
+    coreSeen.add(sym)
     const hasLivePrice = isNum(ov.price) || isNum(ov.close)
     if (!hasLivePrice) {
-      missing.push(sym)
+      coreMissing.push(sym)
     }
   }
-  return Array.from(new Set(missing)).sort()
+  const combined = [...coreMissing]
+  const combinedSeen = new Set(coreMissing)
+  for (const ov of watchOverview) {
+    if (combined.length >= 60) break
+    const sym = ov.symbol.trim().toUpperCase()
+    if (!sym || coreSeen.has(sym) || combinedSeen.has(sym)) continue
+    const hasLivePrice = isNum(ov.price) || isNum(ov.close)
+    if (!hasLivePrice) {
+      combinedSeen.add(sym)
+      combined.push(sym)
+    }
+  }
+  return combined.sort()
 }
 
 export function normalizePendingDossierItems(
@@ -240,6 +256,7 @@ function alertToTickerCatalyst(
 
 export function buildPortfolioRows(params: {
   overview: readonly RadarWatchlistOverviewItemModel[]
+  watchOverview?: readonly RadarWatchlistOverviewItemModel[]
   snapshots: readonly InstrumentSnapshotItem[]
   alerts: readonly RadarWatchlistAlert[]
   catalysts: readonly RadarMacroCatalyst[]
@@ -247,7 +264,8 @@ export function buildPortfolioRows(params: {
 }): {
   holdingsRows: PortfolioWorkbenchRow[]
   planRows: PortfolioWorkbenchRow[]
-  coreSymbolBuckets: Map<string, PortfolioRowBucket>
+  watchRows: PortfolioWorkbenchRow[]
+  coreSymbolBuckets: Map<string, PortfolioCoreBucket>
   watchSymbols: Set<string>
 } {
   const ovBySym = new Map<string, RadarWatchlistOverviewItemModel>()
@@ -308,8 +326,8 @@ export function buildPortfolioRows(params: {
 
   const pendingSymSet = new Set(params.pendingReviews.map((r) => r.symbol.trim().toUpperCase()))
 
-  // Strict core bucket scoping: ONLY `portfolio` and `plan`; strictly exclude legacy `watch`.
-  const coreSymbolBuckets = new Map<string, PortfolioRowBucket>()
+  // Strict core bucket scoping: ONLY `portfolio` and `plan`; strictly exclude `watch`.
+  const coreSymbolBuckets = new Map<string, PortfolioCoreBucket>()
   for (const [sym, ov] of ovBySym.entries()) {
     if (ov.list_bucket === 'portfolio') {
       coreSymbolBuckets.set(sym, 'portfolio')
@@ -318,13 +336,13 @@ export function buildPortfolioRows(params: {
     }
   }
 
-  const holdingsRows: PortfolioWorkbenchRow[] = []
-  const planRows: PortfolioWorkbenchRow[] = []
-
-  for (const [sym, bucket] of coreSymbolBuckets.entries()) {
-    const ov = ovBySym.get(sym) ?? null
+  const toRow = (
+    sym: string,
+    bucket: PortfolioRowBucket,
+    ov: RadarWatchlistOverviewItemModel | null,
+    symAlerts: RadarWatchlistAlert[],
+  ): PortfolioWorkbenchRow => {
     const snap = snapBySym.get(sym) ?? null
-    const symAlerts = alertsBySym.get(sym) ?? []
     const symCatalysts = catalystsBySym.get(sym) ?? []
 
     const kind = resolveKind(ov, snap)
@@ -353,7 +371,7 @@ export function buildPortfolioRows(params: {
       catalysts: symCatalysts,
     })
 
-    const row: PortfolioWorkbenchRow = {
+    return {
       symbol: sym,
       name: ov?.name ?? snap?.name ?? symAlerts[0]?.name ?? null,
       kind,
@@ -375,12 +393,28 @@ export function buildPortfolioRows(params: {
       alerts: symAlerts,
       catalysts: symCatalysts,
     }
+  }
 
+  const holdingsRows: PortfolioWorkbenchRow[] = []
+  const planRows: PortfolioWorkbenchRow[] = []
+  for (const [sym, bucket] of coreSymbolBuckets.entries()) {
+    const row = toRow(sym, bucket, ovBySym.get(sym) ?? null, alertsBySym.get(sym) ?? [])
     if (bucket === 'portfolio') holdingsRows.push(row)
     else planRows.push(row)
   }
 
-  return { holdingsRows, planRows, coreSymbolBuckets, watchSymbols }
+  // Dedicated `watch_overview` bucket strictly isolated from core alerts/triggers/earnings counts.
+  const watchRows: PortfolioWorkbenchRow[] = []
+  const watchSeen = new Set<string>()
+  for (const ov of params.watchOverview ?? []) {
+    const sym = ov.symbol.trim().toUpperCase()
+    if (!sym || watchSeen.has(sym) || coreSymbolBuckets.has(sym)) continue
+    watchSeen.add(sym)
+    watchSymbols.add(sym)
+    watchRows.push(toRow(sym, 'watch', ov, []))
+  }
+
+  return { holdingsRows, planRows, watchRows, coreSymbolBuckets, watchSymbols }
 }
 
 const TRIGGER_METRIC_LABELS: Record<WatchlistTriggerMetric, { label: string; suffix: string; prefix?: string }> = {
@@ -411,7 +445,7 @@ export function formatTriggerRule(metric: WatchlistTriggerMetric, op: WatchlistT
 
 export function buildCoreTriggerRows(params: {
   triggers: readonly WatchlistTriggerItem[]
-  coreSymbolBuckets: Map<string, PortfolioRowBucket>
+  coreSymbolBuckets: Map<string, PortfolioCoreBucket>
   watchSymbols: Set<string>
   alerts: readonly RadarWatchlistAlert[]
   overview: readonly RadarWatchlistOverviewItemModel[]

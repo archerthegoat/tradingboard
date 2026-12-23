@@ -152,7 +152,14 @@ afterEach(() => {
 
 test('RrgChart locks to balanced (asinh) scale, expands dense core around outliers, preserves exact (100,100) quadrant geometry, and flips right-edge labels', () => {
   const onSelect = vi.fn()
-  render(<RrgChart trails={liveLikeTrails} count={3} onSelect={onSelect} />)
+  render(
+    <RrgChart
+      trails={liveLikeTrails}
+      count={3}
+      shortLabelBySymbol={{ QUANTUM: '量子', CYBERSEC: '网安', RETAIL: '零售' }}
+      onSelect={onSelect}
+    />,
+  )
   const svg = screen.getByRole('img', { name: 'RRG 轮动图' })
   expect(svg).toHaveAttribute('data-scale', 'balanced')
 
@@ -337,11 +344,20 @@ test('v8.0 Obsidian Orbital RRG renders #0A0D16 canvas, clockwise watermark, pla
 
   const flowMeta: Record<string, RrgFlowResonanceMeta> = {
     XLK: { flow_regime: 'sustained_inflow', is_local_hype: false },
-    XLE: { flow_regime: 'distribution', is_local_hype: false },
+    XLE: { flow_regime: 'distribution', is_local_hype: false, large_net_pct_dv: -1.4 },
     AIDC: { flow_regime: 'unavailable', is_local_hype: true },
   }
 
-  render(<RrgChart trails={twelveWeekTrails} count={6} period="week" flowMetaBySymbol={flowMeta} onSelect={vi.fn()} />)
+  render(
+    <RrgChart
+      trails={twelveWeekTrails}
+      count={6}
+      period="week"
+      flowMetaBySymbol={flowMeta}
+      shortLabelBySymbol={{ AIDC: 'AI云' }}
+      onSelect={vi.fn()}
+    />,
+  )
   const svg = screen.getByRole('img', { name: 'RRG 轮动图' })
 
   // Deep Obsidian #0A0D16 plot backdrop and clockwise rotation watermark
@@ -356,17 +372,23 @@ test('v8.0 Obsidian Orbital RRG renders #0A0D16 canvas, clockwise watermark, pla
   expect(guide).toHaveTextContent('转弱：仍跑赢 SPY 但动量减速，留意派发')
   expect(guide).toHaveTextContent('领先：跑赢 SPY 且动量加速，主线强势')
 
-  // Optional outer flow-resonance halos: emerald for sustained_inflow, amber dashed for distribution/local_hype
+  // Orthogonal outer halos: emerald for sustained_inflow, rose dashed for distribution/outflow, amber dashed ONLY for local_hype
   const xlkHalo = svg.querySelector('g[data-symbol="XLK"] circle[data-role="flow-resonance-halo"]')
   const xleHalo = svg.querySelector('g[data-symbol="XLE"] circle[data-role="flow-resonance-halo"]')
   const aidcHalo = svg.querySelector('g[data-symbol="AIDC"] circle[data-role="flow-resonance-halo"]')
   expect(xlkHalo).toHaveAttribute('data-resonance', 'sustained_inflow')
   expect(xlkHalo).toHaveAttribute('stroke', '#34D399')
   expect(xleHalo).toHaveAttribute('data-resonance', 'distribution')
-  expect(xleHalo).toHaveAttribute('stroke', '#FBBF24')
+  expect(xleHalo).toHaveAttribute('stroke', '#FB7185')
   expect(xleHalo).toHaveAttribute('stroke-dasharray', '3 2.5')
   expect(aidcHalo).toHaveAttribute('data-resonance', 'local_hype')
   expect(aidcHalo).toHaveAttribute('stroke', '#FBBF24')
+  expect(aidcHalo).toHaveAttribute('stroke-dasharray', '3 2.5')
+
+  const haloLegend = screen.getByTestId('rrg-halo-legend')
+  expect(haloLegend).toHaveTextContent('持续流入')
+  expect(haloLegend).toHaveTextContent('窄涨失真')
+  expect(haloLegend).toHaveTextContent('高位派发 / 持续流出')
 
   // Toggle 资金光环 hides/shows outer halos without disturbing price comets
   const haloBtn = screen.getByRole('button', { name: '资金光环' })
@@ -418,10 +440,36 @@ test('v8.0 Obsidian Orbital RRG renders #0A0D16 canvas, clockwise watermark, pla
   fireEvent.click(within(bar).getByRole('button', { name: '暂停轮动回放' }))
   expect(svg).toHaveAttribute('data-playing', 'false')
 
-  // Reset restores latest week 12/12
-  fireEvent.click(resetBtn)
+  expect(svg.querySelector('g[data-symbol="AIDC"] text')).toHaveTextContent('AI云')
+  fireEvent.click(within(bar).getByRole('button', { name: '重置至最新帧' }))
   expect(within(bar).getByTestId('rrg-playhead-readout')).toHaveTextContent('2026-09-12 · 第 12/12 周')
   expect(resetBtn).toBeDisabled()
+})
+
+test('v14 RrgChart separates coexisting local_hype amber and sustained_outflow rose dashed rings', () => {
+  render(
+    <RrgChart
+      trails={twelveWeekTrails.slice(0, 2)}
+      count={6}
+      period="week"
+      flowMetaBySymbol={{
+        XLK: { flow_regime: 'sustained_outflow', is_local_hype: true, large_net_pct_dv: -2.5 },
+        XLE: { flow_regime: 'unavailable', is_local_hype: false, large_net_pct_dv: -1.2 },
+      }}
+      onSelect={vi.fn()}
+    />,
+  )
+  const svg = screen.getByRole('img', { name: 'RRG 轮动图' })
+  const xlkHalos = svg.querySelectorAll('g[data-symbol="XLK"] circle[data-role="flow-resonance-halo"]')
+  expect(xlkHalos).toHaveLength(2)
+  expect(xlkHalos[0]).toHaveAttribute('data-resonance', 'sustained_outflow')
+  expect(xlkHalos[0]).toHaveAttribute('stroke', '#FB7185')
+  expect(xlkHalos[1]).toHaveAttribute('data-resonance', 'local_hype')
+  expect(xlkHalos[1]).toHaveAttribute('stroke', '#FBBF24')
+
+  const xleHalo = svg.querySelector('g[data-symbol="XLE"] circle[data-role="flow-resonance-halo"]')
+  expect(xleHalo).toHaveAttribute('data-resonance', 'sustained_outflow')
+  expect(xleHalo).toHaveAttribute('stroke', '#FB7185')
 })
 
 test('v8.0 RrgChart respects prefers-reduced-motion by suppressing pulse animations and stepping discretely', () => {

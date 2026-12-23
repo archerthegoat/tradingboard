@@ -178,14 +178,18 @@ export const SectorMomentumScatter = memo(function SectorMomentumScatter({
           const y = row.rel_1m!
           const prevX = isNum(row.prev_1w_rel_3m) ? row.prev_1w_rel_3m : null
           const prevY = isNum(row.prev_1w_rel_1m) ? row.prev_1w_rel_1m : null
-          const identity = formatSectorIdentity(row.symbol, row.label)
+          const identity = formatSectorIdentity(row.symbol, row.label, row.short_label)
           const assetClass = resolveAssetClass(row)
           return {
             row,
             symbol: row.symbol,
             identity,
             assetClass,
-            label: formatRrgLabel(row.symbol),
+            label: formatRrgLabel(row.symbol, {
+              short_label: row.short_label,
+              label: row.label,
+              asset_class: assetClass,
+            }),
             x,
             y,
             prevX,

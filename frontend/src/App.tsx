@@ -501,7 +501,7 @@ function AppShell({ enableIdleBootstrap }: { enableIdleBootstrap: boolean }) {
     <div
       data-testid="app-shell-root"
       style={{ '--tb-right-rail-w': `${rightRailWidth}px` } as CSSProperties}
-      className="tb-warroom-bg flex h-screen flex-col text-primary"
+      className="tb-warroom-bg flex h-dvh flex-col overflow-hidden text-primary"
     >
       <header className="tb-quartz-bar relative z-30 flex h-13 shrink-0 items-center justify-between gap-2 px-3 lg:gap-4 lg:px-5">
         <div className="flex shrink-0 items-center gap-2.5 lg:gap-5">

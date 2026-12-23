@@ -4,26 +4,6 @@ import type { ObsidianBadgeTone } from '@/components/Primitives'
 export type SectorAssetClass = 'etf' | 'basket'
 export type HoldingsSource = SectorDetail['holdings_source']
 
-/**
- * Frontend-only display abbreviations for the 9 custom sector baskets.
- *
- * Canonical API / CLI / URL / SQLite symbols (`QUANTUM`, `CYBERSEC`, `AIPOWER`, `ORBITAL`,
- * `RETAIL`, `SERV`, `OPTX`, `MEM`, `AIDC`) remain unchanged everywhere in data contracts,
- * URL parameters, hover tooltips, and drawer headers. Real tradable ETFs (`SMH`, `IGV`,
- * `XLK`, ...) always render their ticker code.
- */
-export const BASKET_SHORT_NAME: Readonly<Record<string, string>> = {
-  QUANTUM: '量子',
-  CYBERSEC: '网安',
-  AIPOWER: 'AI电力',
-  ORBITAL: '航天',
-  RETAIL: '零售',
-  SERV: '服务器',
-  OPTX: '光通信',
-  MEM: '存储',
-  AIDC: 'AI云',
-}
-
 /** Non-tradable market indices that should not expose a QuickFact ticker button. */
 export const NON_TRADABLE_INDEX_SYMBOLS: ReadonlySet<string> = new Set([
   'DJI',
@@ -35,13 +15,30 @@ export const NON_TRADABLE_INDEX_SYMBOLS: ReadonlySet<string> = new Set([
   'DXY',
 ])
 
-export function basketShortName(symbol: string): string | null {
-  return BASKET_SHORT_NAME[symbol.toUpperCase()] ?? null
+/** Safely derive compact short display label from backend `short_label ?? label ?? symbol`. */
+export function resolveShortLabel(row: {
+  symbol: string
+  label?: string | null
+  short_label?: string | null
+}): string {
+  return row.short_label?.trim() || row.label?.trim() || row.symbol
 }
 
-/** Compact label for RRG trail heads: 2-3 char Chinese short name for custom baskets, ticker for real ETFs. */
-export function formatRrgLabel(symbol: string): string {
-  return basketShortName(symbol) ?? symbol
+/**
+ * Compact label for RRG trail heads & scatter bubbles:
+ * uses backend `short_label` when supplied (custom baskets), basket `label` fallback,
+ * and preserves ticker code for real tradable ETFs.
+ */
+export function formatRrgLabel(
+  symbol: string,
+  meta?: { short_label?: string | null; label?: string | null; asset_class?: SectorAssetClass | null },
+): string {
+  const short = meta?.short_label?.trim()
+  if (short) return short
+  if (meta?.asset_class === 'basket' && meta?.label?.trim()) {
+    return meta.label.trim()
+  }
+  return symbol
 }
 
 /** Full canonical tooltip text preserving both symbol and full label. */
@@ -54,6 +51,7 @@ export function resolveAssetClass(row: {
   symbol: string
   asset_class?: SectorAssetClass | null
   weighting_mode?: string | null
+  short_label?: string | null
 }): SectorAssetClass {
   if (row.asset_class === 'etf' || row.asset_class === 'basket') {
     return row.asset_class
@@ -61,20 +59,23 @@ export function resolveAssetClass(row: {
   if (row.weighting_mode && row.weighting_mode !== 'etf') {
     return 'basket'
   }
-  return basketShortName(row.symbol) ? 'basket' : 'etf'
+  if (row.short_label?.trim()) {
+    return 'basket'
+  }
+  return 'etf'
 }
 
 /** True only for real tradable ETFs (excludes custom synthetic baskets and non-tradable indices like DJI). */
 export function isQuickFactEligible(symbol: string, assetClass?: SectorAssetClass | null): boolean {
   const code = symbol.trim().toUpperCase()
   if (!code) return false
-  if (assetClass === 'basket' || basketShortName(code) != null) return false
+  if (assetClass === 'basket') return false
   if (NON_TRADABLE_INDEX_SYMBOLS.has(code)) return false
   return true
 }
 
 export type SectorDualIdentity = {
-  /** Compact Chinese display name (e.g. "服务器", "半导体", "AI云", "科技") */
+  /** Compact display name derived from `short_label ?? label ?? symbol` */
   name: string
   /** Full backend label (e.g. "服务器与液冷", "NeoCloud", "半导体") */
   fullLabel: string
@@ -82,7 +83,7 @@ export type SectorDualIdentity = {
   code: string
   /** Unified dual identity string: "服务器 · SERV", "半导体 · SMH", "科技 · XLK" */
   dual: string
-  /** Extra full label when distinct from compact name and code (e.g. "服务器与液冷", "NeoCloud") */
+  /** Extra full label when distinct from compact name and code */
   extraSubtitle: string | null
 }
 
@@ -90,9 +91,13 @@ export type SectorDualIdentity = {
  * Unified Dual Identity formatter used consistently across Ranking Table, RRG tooltips,
  * Scatter tooltips, Capital Flow rows, and SectorDrawer headers.
  */
-export function formatSectorIdentity(symbol: string, label?: string | null): SectorDualIdentity {
+export function formatSectorIdentity(
+  symbol: string,
+  label?: string | null,
+  shortLabel?: string | null,
+): SectorDualIdentity {
   const code = symbol.trim().toUpperCase()
-  const shortZh = basketShortName(code)
+  const shortZh = shortLabel?.trim() || null
   const fullLabel = label?.trim() || ''
   const name = shortZh ?? (fullLabel || code)
   const dual = name !== code ? `${name} · ${code}` : code
@@ -108,6 +113,7 @@ export function formatSectorIdentity(symbol: string, label?: string | null): Sec
 
 export type AssetClassBadge = {
   label: string
+  compactLabel: 'ETF' | '篮子'
   tone: ObsidianBadgeTone
   title: string
 }
@@ -116,12 +122,14 @@ export function describeAssetClassBadge(assetClass: SectorAssetClass): AssetClas
   if (assetClass === 'basket') {
     return {
       label: '自建篮子',
+      compactLabel: '篮子',
       tone: 'neutral',
       title: '主题精选自建篮子（按成分市值上限加权或等权回退合成，非实盘 ETF）',
     }
   }
   return {
     label: '官方 ETF',
+    compactLabel: 'ETF',
     tone: 'info',
     title: '实盘可交易官方行业 / 宽基 ETF',
   }
@@ -189,7 +197,7 @@ export function describeHoldingsHeader(
   }
 
   const incompleteBadge = detail.data_incomplete
-    ? `数据未就绪 · 覆盖 ${detail.bar_coverage_pct != null && Number.isFinite(detail.bar_coverage_pct) ? `${Math.round(detail.bar_coverage_pct)}%` : '—'}`
+    ? `覆盖 ${detail.bar_coverage_pct != null && Number.isFinite(detail.bar_coverage_pct) ? `${Math.round(detail.bar_coverage_pct)}%` : '—'}`
     : null
 
   const mcapFallbackBadge =
@@ -238,7 +246,7 @@ export const FLOW_REGIME_META: Readonly<Record<FlowRegimeKey, FlowRegimeMeta>> =
     label: '高位派发',
     badge: '高位派发 1D−5D+',
     shortTag: '1D−5D+',
-    tone: 'warn',
+    tone: 'neg',
     desc: '5 日累计仍为净流入但当日大单转负，留意逢高兑现',
   },
   sustained_outflow: {
@@ -286,6 +294,20 @@ export function resolveFlowRegime(
   if (d1 > 0 && d5 < 0) return 'short_bounce'
   if (d1 < 0 && d5 > 0) return 'distribution'
   return 'sustained_outflow'
+}
+
+export function isSignificantOutflow(largeNetPctDv: number | null | undefined): boolean {
+  return typeof largeNetPctDv === 'number' && Number.isFinite(largeNetPctDv) && largeNetPctDv <= -1.0
+}
+
+export function isCoverageIncomplete(row: {
+  data_incomplete?: boolean | null
+  bar_coverage_pct?: number | null
+}): boolean {
+  return Boolean(
+    row.data_incomplete ||
+      (typeof row.bar_coverage_pct === 'number' && Number.isFinite(row.bar_coverage_pct) && row.bar_coverage_pct < 70),
+  )
 }
 
 export function parseFlowCoveragePct(

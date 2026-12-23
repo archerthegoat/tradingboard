@@ -367,13 +367,14 @@ describe('v13 PR3 Track B: Market Compass, FX/Gold Anchor Bar, Plumbing Pipeline
       </QueryClientProvider>,
     )
 
-    const anchors = await screen.findByTestId('ribbon-fx-gold-anchors')
-    expect(anchors).toHaveTextContent('106.42')
-    expect(anchors).toHaveTextContent('2,685.4')
+    const outerRing = await screen.findByTestId('compass-outer-ring')
+    expect(outerRing).toHaveTextContent('106.4')
+    expect(outerRing).toHaveTextContent('2,685')
+    expect(screen.queryByTestId('ribbon-fx-gold-anchors')).toBeNull()
     expect(screen.queryByTestId('macro-fx-gold-anchor-strip')).toBeNull()
     expect(screen.getByTestId('market-expected-ranges-link')).toHaveAttribute(
       'href',
-      '/market?tab=volatility#expected-ranges',
+      '/market?tab=volatility',
     )
     unmount()
 
@@ -413,9 +414,9 @@ describe('v13 PR3 Track B: Market Compass, FX/Gold Anchor Bar, Plumbing Pipeline
       </QueryClientProvider>,
     )
 
-    const emptyAnchors = await screen.findByTestId('ribbon-fx-gold-anchors')
-    expect(emptyAnchors).toHaveTextContent('DXY —')
-    expect(emptyAnchors).toHaveTextContent('GOLD —')
+    const emptyRing = await screen.findByTestId('compass-outer-ring')
+    expect(emptyRing).toHaveTextContent('DXY —')
+    expect(emptyRing).toHaveTextContent('GOLD —')
   })
 
   test('3. deleted MacroPlumbingFlow is absent from MacroChartsTab DOM', async () => {
@@ -737,10 +738,10 @@ describe('v13 PR3 Track B: Market Compass, FX/Gold Anchor Bar, Plumbing Pipeline
     const drawer = await screen.findByTestId('sector-drawer')
     expect(await within(drawer).findByText('IONQ')).toBeInTheDocument()
 
-    // Clean title without Capped-CW jargon, and no 权重 column on custom basket table
+    // Clean title without Capped-CW jargon, and unified 权重 column for capped_cw custom basket table
     expect(within(drawer).getByText(/自建篮子成分（2 只 · 上限市值聚合）/)).toBeInTheDocument()
     const holdingsTable = drawer.querySelector('table') as HTMLElement
-    expect(within(holdingsTable).queryByText('权重')).toBeNull()
+    expect(within(holdingsTable).getByText('权重')).toBeInTheDocument()
     expect(within(holdingsTable).getByText('核心纯血')).toBeInTheDocument()
     expect(within(holdingsTable).getByText('关键供应链')).toBeInTheDocument()
     expect(within(holdingsTable).queryByText('IBM')).toBeNull()

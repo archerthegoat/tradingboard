@@ -28,6 +28,20 @@ type HoldingRow = SectorDetail['holdings'][number]
 type BasketRoleTag = 'pure_play' | 'supply_chain' | 'ecosystem_giant'
 type RoleFilterValue = 'all' | BasketRoleTag
 type HoldingView = 'strength' | 'pullback'
+type PriceDisplayMode = 'raw' | 'rebased'
+type RsWindowKey = '3m' | '6m' | '1y'
+type HighlightBadgeKind = 'institutional' | 'frontier_elastic' | 'pure_play_leader'
+
+const RS_WINDOW_OPTIONS: readonly { value: RsWindowKey; label: string }[] = [
+  { value: '3m', label: '3M' },
+  { value: '6m', label: '6M' },
+  { value: '1y', label: '1Y' },
+]
+
+const PRICE_MODE_OPTIONS: readonly { value: PriceDisplayMode; label: string }[] = [
+  { value: 'raw', label: '原价' },
+  { value: 'rebased', label: '100归一' },
+]
 
 function readHoldingRole(row: HoldingRow): BasketRoleTag | null {
   const raw = (row as { role?: string | null }).role
@@ -164,11 +178,149 @@ function resolvePeriodMaLabels(period: Period, rawLabels?: readonly string[] | n
   return [s, l]
 }
 
+function fmtSignedPp(v: number | null | undefined): string | null {
+  if (v == null || !Number.isFinite(v)) return null
+  const rounded = Number(v.toFixed(1))
+  const normalized = Object.is(rounded, -0) || rounded === 0 ? 0 : rounded
+  return `${normalized > 0 ? '+' : ''}${normalized.toFixed(1)}pp`
+}
+
+function computeTrailingRatioDeltaPp(
+  points: readonly { time: string; value?: number }[],
+  barsBack: number,
+): number | null {
+  const valid = points.filter((p): p is { time: string; value: number } => p.value != null && Number.isFinite(p.value) && p.value > 0)
+  if (valid.length < 2) return null
+  const last = valid[valid.length - 1]!
+  const baseIdx = Math.max(0, valid.length - 1 - barsBack)
+  if (valid.length - 1 < Math.min(barsBack, Math.max(1, Math.floor(barsBack * 0.5)))) return null
+  const base = valid[baseIdx]!
+  return ((last.value / base.value) - 1) * 100
+}
+
+function computeSimpleMovingAvg(
+  points: readonly { time: string; value?: number }[],
+  windowSize: number,
+): Array<{ time: string; value?: number }> {
+  const out: Array<{ time: string; value?: number }> = []
+  const ring: number[] = []
+  let sum = 0
+  for (const pt of points) {
+    if (pt.value != null && Number.isFinite(pt.value)) {
+      ring.push(pt.value)
+      sum += pt.value
+      if (ring.length > windowSize) {
+        sum -= ring.shift()!
+      }
+      if (ring.length >= Math.min(3, windowSize)) {
+        out.push({ time: pt.time, value: sum / ring.length })
+      } else {
+        out.push({ time: pt.time })
+      }
+    } else {
+      out.push({ time: pt.time })
+    }
+  }
+  return out
+}
+
+function computeHoldingHighlightBadges(
+  coreHoldings: readonly HoldingRow[],
+  isCustomBasket: boolean,
+): {
+  highlightBySymbol: Map<string, HighlightBadgeKind>
+  etfTopLeaders: Set<string>
+} {
+  const highlightBySymbol = new Map<string, HighlightBadgeKind>()
+  const etfTopLeaders = new Set<string>()
+
+  const institutionalRows = coreHoldings.filter(
+    (h) => h.anchor_kind === 'institutional' || (h.anchor_kind == null && h.is_theme_anchor),
+  )
+  for (const row of institutionalRows.slice(0, 2)) {
+    highlightBySymbol.set(row.symbol, 'institutional')
+  }
+
+  if (highlightBySymbol.size === 0) {
+    const frontierRows = coreHoldings.filter((h) => h.anchor_kind === 'frontier_elastic')
+    for (const row of frontierRows.slice(0, 1)) {
+      highlightBySymbol.set(row.symbol, 'frontier_elastic')
+    }
+  }
+
+  if (isCustomBasket) {
+    const hasSupplyChainAnchor = institutionalRows.some((r) => readHoldingRole(r) === 'supply_chain')
+    if (highlightBySymbol.size < 2 && hasSupplyChainAnchor) {
+      let maxMcap = 0
+      for (const h of coreHoldings) {
+        if (typeof h.market_cap === 'number' && Number.isFinite(h.market_cap) && h.market_cap > maxMcap) {
+          maxMcap = h.market_cap
+        }
+      }
+      const purePlayCandidate = [...coreHoldings]
+        .filter((h) => {
+          if (highlightBySymbol.has(h.symbol)) return false
+          if (readHoldingRole(h) !== 'pure_play') return false
+          if (h.tier === 'speculative') return false
+          const flags = h.flags ?? []
+          if (flags.includes('fund_weak_low_vol') || flags.includes('fund_weak')) return false
+          if (maxMcap > 0) {
+            if (typeof h.market_cap !== 'number' || !Number.isFinite(h.market_cap)) return false
+            return h.market_cap >= 0.25 * maxMcap
+          }
+          return true
+        })
+        .sort((a, b) => {
+          const mcDiff = (b.market_cap ?? 0) - (a.market_cap ?? 0)
+          if (mcDiff !== 0) return mcDiff
+          const wtDiff = (b.weight ?? 0) - (a.weight ?? 0)
+          if (wtDiff !== 0) return wtDiff
+          return a.symbol.localeCompare(b.symbol)
+        })[0]
+      if (purePlayCandidate) {
+        highlightBySymbol.set(purePlayCandidate.symbol, 'pure_play_leader')
+      }
+    }
+  } else {
+    const topTwoLeaders = [...coreHoldings]
+      .filter((h) => h.tier === 'leader')
+      .sort((a, b) => {
+        const wtDiff = (b.weight ?? 0) - (a.weight ?? 0)
+        if (wtDiff !== 0) return wtDiff
+        return a.symbol.localeCompare(b.symbol)
+      })
+      .slice(0, 2)
+    for (const row of topTwoLeaders) {
+      etfTopLeaders.add(row.symbol)
+    }
+  }
+
+  return { highlightBySymbol, etfTopLeaders }
+}
+
 /**
- * Aligns SectorDrawer Candle & `Sector ÷ SPY` Ratio series onto the exact same trailing
- * calendar bounds so both panes in `SyncedPaneGroup` share identical X-axes & crosshair sync.
+ * Aligns unified SectorDrawer Area/Line & Relative-to-SPY Baseline Excess Return (%) panes
+ * onto identical trailing calendar bounds for exact X-axis & crosshair sync.
  */
-function buildAlignedDrawerPanes(d: SectorDetail, symbol: string, period: Period): SyncedGroupPane[] {
+function buildAlignedDrawerPanes({
+  d,
+  symbol,
+  period,
+  priceMode,
+  onPriceModeChange,
+  rsWindow,
+  onRsWindowChange,
+  rowMeta,
+}: {
+  d: SectorDetail
+  symbol: string
+  period: Period
+  priceMode: PriceDisplayMode
+  onPriceModeChange: (next: PriceDisplayMode) => void
+  rsWindow: RsWindowKey
+  onRsWindowChange: (next: RsWindowKey) => void
+  rowMeta?: SectorDrawerRowMeta | null
+}): SyncedGroupPane[] {
   const effectivePeriod: Period = d.period === 'week' || period === 'week' ? period : 'day'
   const tail = effectivePeriod === 'week' ? 160 : 260
   const candles = d.candles.slice(-tail)
@@ -178,68 +330,187 @@ function buildAlignedDrawerPanes(d: SectorDetail, symbol: string, period: Period
   const clipLine = (pts: readonly { time: string; value: number }[]) =>
     startDate && endDate ? pts.filter((p) => p.time >= startDate && p.time <= endDate) : pts.slice(-tail)
 
+  const baseClose =
+    priceMode === 'rebased'
+      ? (candles.find((c) => Number.isFinite(c.close) && c.close > 0)?.close ?? null)
+      : null
+  const scalePrice = (v: number) => (baseClose != null ? (v / baseClose) * 100 : v)
+  const fmtPrice = (v: number) => (baseClose != null ? v.toFixed(1) : v.toFixed(2))
+
   const ratioMap = new Map(d.ratio.map((p) => [p.time, p.value]))
-  const alignedRatio =
+  const alignedRatio: Array<{ time: string; value?: number }> =
     candles.length > 0
       ? candles.map((c) => {
           const v = ratioMap.get(c.time)
-          return v != null && Number.isFinite(v) ? { time: c.time, value: v } : { time: c.time }
+          return v != null && Number.isFinite(v) && v > 0 ? { time: c.time, value: v } : { time: c.time }
         })
-      : d.ratio.slice(-tail)
+      : d.ratio.slice(-tail).map((p) => ({ time: p.time, value: p.value }))
 
-  const isBasketOrFlat =
-    d.asset_class === 'basket' ||
-    d.holdings_mode === 'custom_basket' ||
-    (candles.length > 0 && candles.every((c) => c.open === c.close && c.high === c.low && c.open === c.high))
+  const windowBars =
+    effectivePeriod === 'week'
+      ? rsWindow === '3m'
+        ? 13
+        : rsWindow === '6m'
+          ? 26
+          : 52
+      : rsWindow === '3m'
+        ? 63
+        : rsWindow === '6m'
+          ? 126
+          : 252
+  const windowStartIdx = Math.max(0, alignedRatio.length - windowBars)
+  let rsAnchorValue: number | null = null
+  for (let i = windowStartIdx; i < alignedRatio.length; i += 1) {
+    const v = alignedRatio[i]?.value
+    if (v != null && Number.isFinite(v) && v > 0) {
+      rsAnchorValue = v
+      break
+    }
+  }
+  if (rsAnchorValue == null) {
+    for (let i = 0; i < alignedRatio.length; i += 1) {
+      const v = alignedRatio[i]?.value
+      if (v != null && Number.isFinite(v) && v > 0) {
+        rsAnchorValue = v
+        break
+      }
+    }
+  }
+
+  const rsExcessSeries: Array<{ time: string; value?: number }> = alignedRatio.map((pt) => {
+    if (rsAnchorValue != null && pt.value != null && Number.isFinite(pt.value)) {
+      return { time: pt.time, value: ((pt.value / rsAnchorValue) - 1) * 100 }
+    }
+    return { time: pt.time }
+  })
+  const rsTrendWindow = effectivePeriod === 'week' ? 4 : 20
+  const rsTrendLabel = effectivePeriod === 'week' ? 'RS 4W' : 'RS 20D'
+  const rsTrendSeries = computeSimpleMovingAvg(rsExcessSeries, rsTrendWindow)
+
+  const latestRawRatio = [...alignedRatio].reverse().find((p) => p.value != null && Number.isFinite(p.value))?.value ?? null
+  const rel1mPp =
+    rowMeta?.rel_1m != null && Number.isFinite(rowMeta.rel_1m)
+      ? rowMeta.rel_1m
+      : computeTrailingRatioDeltaPp(alignedRatio, effectivePeriod === 'week' ? 4 : 21)
+  const rel3mPp =
+    rowMeta?.rel_3m != null && Number.isFinite(rowMeta.rel_3m)
+      ? rowMeta.rel_3m
+      : computeTrailingRatioDeltaPp(alignedRatio, effectivePeriod === 'week' ? 13 : 63)
+  const rel1mText = fmtSignedPp(rel1mPp)
+  const rel3mText = fmtSignedPp(rel3mPp)
+  const rawRatioTooltip =
+    latestRawRatio != null
+      ? `最新原始比率 ${symbol} ÷ SPY = ${latestRawRatio.toFixed(3)}（Y轴显示 ${rsWindow.toUpperCase()} 窗口归一超额收益 %）`
+      : `相对 SPY 窗口归一超额收益（%）`
+
   const [maShortLabel, maLongLabel] = resolvePeriodMaLabels(effectivePeriod, d.ma_labels)
+  const fmtExcessPct = (v: number) => `${v >= 0 ? '+' : ''}${v.toFixed(1)}%`
 
   return [
     {
-      id: 'sector-candles',
-      title: isBasketOrFlat
-        ? `${d.symbol} ${effectivePeriod === 'week' ? '周线' : '日线'}聚合走势`
-        : `${d.symbol} ${effectivePeriod === 'week' ? '周线' : '日线'}走势`,
-      height: 204,
+      id: 'sector-price',
+      title: `${d.symbol} ${effectivePeriod === 'week' ? '周线' : '日线'}走势${baseClose != null ? ' · 100归一' : ''}`,
+      height: 196,
       testId: 'sector-chart',
-      emptyMessage: '暂无 K 线历史序列',
+      emptyMessage: '暂无价格历史序列',
+      priceLines:
+        baseClose != null
+          ? [{ price: 100, color: 'rgba(148, 163, 184, 0.45)', title: '100', lineStyle: 'dashed' }]
+          : undefined,
+      headerRight: (
+        <Segmented<PriceDisplayMode>
+          ariaLabel="价格归一模式"
+          value={priceMode}
+          options={PRICE_MODE_OPTIONS}
+          onChange={onPriceModeChange}
+          size="xs"
+        />
+      ),
       series: [
-        isBasketOrFlat
-          ? {
-              id: 'candles',
-              label: d.symbol,
-              kind: 'area',
-              color: CHART_COLORS.info,
-              lineWidth: 2,
-              glow: true,
-              topColor: 'rgba(147, 197, 253, 0.22)',
-              bottomColor: 'rgba(147, 197, 253, 0.01)',
-              data: candles.map((c) => ({ time: c.time, value: c.close })),
-              formatValue: (v) => v.toFixed(2),
-            }
-          : { id: 'candles', label: d.symbol, kind: 'candlestick', data: [], candles, formatValue: (v) => v.toFixed(2) },
-        { id: 'ma-short', label: maShortLabel, kind: 'line', color: CHART_COLORS.warn, lineWidth: 1, data: clipLine(d.ma_short), formatValue: (v) => v.toFixed(2) },
-        { id: 'ma-long', label: maLongLabel, kind: 'line', color: isBasketOrFlat ? CHART_COLORS.benchB : CHART_COLORS.info, lineWidth: 1, data: clipLine(d.ma_long), formatValue: (v) => v.toFixed(2) },
+        {
+          id: 'price',
+          label: baseClose != null ? `${d.symbol} (100基)` : d.symbol,
+          kind: 'area',
+          color: CHART_COLORS.info,
+          lineWidth: 2,
+          glow: true,
+          topColor: 'rgba(147, 197, 253, 0.22)',
+          bottomColor: 'rgba(147, 197, 253, 0.01)',
+          data: candles.map((c) => ({ time: c.time, value: scalePrice(c.close) })),
+          formatValue: fmtPrice,
+        },
+        {
+          id: 'ma-short',
+          label: maShortLabel,
+          kind: 'line',
+          color: CHART_COLORS.warn,
+          lineWidth: 1,
+          data: clipLine(d.ma_short).map((p) => ({ time: p.time, value: scalePrice(p.value) })),
+          formatValue: fmtPrice,
+        },
+        {
+          id: 'ma-long',
+          label: maLongLabel,
+          kind: 'line',
+          color: CHART_COLORS.benchB,
+          lineWidth: 1,
+          data: clipLine(d.ma_long).map((p) => ({ time: p.time, value: scalePrice(p.value) })),
+          formatValue: fmtPrice,
+        },
       ],
     },
     {
       id: 'sector-ratio',
-      title: `相对 SPY 比值 (${symbol} ÷ SPY)`,
-      height: 88,
-      scaleMargins: { top: 0.12, bottom: 0.08 },
+      title: `相对 SPY 超额收益 (${rsWindow.toUpperCase()})`,
+      height: 160,
+      scaleMargins: { top: 0.14, bottom: 0.1 },
       testId: 'line-chart',
-      emptyMessage: '暂无相对强弱比值序列',
+      emptyMessage: '暂无相对强弱序列',
+      priceLines: [{ price: 0, color: 'rgba(148, 163, 184, 0.45)', title: '0%', lineStyle: 'dashed' }],
+      headerRight: (
+        <div className="flex flex-wrap items-center gap-1.5" title={rawRatioTooltip}>
+          {(rel1mText || rel3mText) && (
+            <span
+              data-testid="sector-rs-deltas"
+              className="inline-flex items-center gap-1 rounded border border-border bg-canvas px-1.5 py-0.5 font-mono text-xs text-secondary"
+            >
+              {rel1mText && (
+                <span className={rel1mPp != null && rel1mPp >= 0 ? 'text-pos' : 'text-neg'}>1M {rel1mText}</span>
+              )}
+              {rel1mText && rel3mText && <span className="text-muted">·</span>}
+              {rel3mText && (
+                <span className={rel3mPp != null && rel3mPp >= 0 ? 'text-pos' : 'text-neg'}>3M {rel3mText}</span>
+              )}
+            </span>
+          )}
+          <Segmented<RsWindowKey>
+            ariaLabel="相对强弱窗口"
+            value={rsWindow}
+            options={RS_WINDOW_OPTIONS}
+            onChange={onRsWindowChange}
+            size="xs"
+          />
+        </div>
+      ),
       series: [
         {
           id: 'ratio',
-          label: `${symbol} ÷ SPY`,
-          kind: 'area',
-          glow: true,
-          color: CHART_COLORS.info,
-          topColor: 'rgba(147, 197, 253, 0.18)',
-          bottomColor: 'rgba(147, 197, 253, 0.01)',
+          label: `${symbol}/SPY 超额`,
+          kind: 'baseline',
+          baseValue: 0,
           lineWidth: 2,
-          data: alignedRatio,
-          formatValue: (v) => v.toFixed(3),
+          data: rsExcessSeries,
+          formatValue: fmtExcessPct,
+        },
+        {
+          id: 'rs-ma20',
+          label: rsTrendLabel,
+          kind: 'line',
+          lineStyle: 'dashed',
+          color: CHART_COLORS.warn,
+          lineWidth: 1,
+          data: rsTrendSeries,
+          formatValue: fmtExcessPct,
         },
       ],
     },
@@ -249,8 +520,8 @@ function buildAlignedDrawerPanes(d: SectorDetail, symbol: string, period: Period
 function DrawerSkeleton() {
   return (
     <div data-testid="sector-drawer-skeleton" aria-busy="true" className="flex animate-pulse flex-col gap-4">
-      <div className="h-[204px] rounded-md border border-white/[0.07] bg-white/[0.02]" />
-      <div className="h-[88px] rounded-md border border-white/[0.07] bg-white/[0.02]" />
+      <div className="h-[196px] rounded-md border border-white/[0.07] bg-white/[0.02]" />
+      <div className="h-[160px] rounded-md border border-white/[0.07] bg-white/[0.02]" />
       <div className="h-9 rounded-md border border-border bg-white/[0.03]" />
       <div className="flex flex-col gap-2">
         {Array.from({ length: 6 }, (_, i) => (
@@ -264,6 +535,9 @@ function DrawerSkeleton() {
 export type SectorDrawerRowMeta = Pick<
   SectorRow,
   | 'label'
+  | 'short_label'
+  | 'rel_1m'
+  | 'rel_3m'
   | 'asset_class'
   | 'weighting_mode'
   | 'coverage_status'
@@ -310,6 +584,8 @@ export function SectorDrawer({
     }
   }, [onFocusWithinChange])
 
+  const [priceMode, setPriceMode] = useState<PriceDisplayMode>('raw')
+  const [rsWindow, setRsWindow] = useState<RsWindowKey>('3m')
   const normalizedSymbol = symbol.trim().toUpperCase()
   const isStaleSymbol = Boolean(query.data && query.data.symbol.toUpperCase() !== normalizedSymbol)
   const freshData = !isStaleSymbol ? query.data : undefined
@@ -320,8 +596,9 @@ export function SectorDrawer({
     symbol: normalizedSymbol,
     asset_class: freshData?.asset_class ?? rowMeta?.asset_class,
     weighting_mode: freshData?.weighting_mode ?? rowMeta?.weighting_mode,
+    short_label: rowMeta?.short_label,
   })
-  const identity = formatSectorIdentity(normalizedSymbol, freshData?.label ?? rowMeta?.label)
+  const identity = formatSectorIdentity(normalizedSymbol, freshData?.label ?? rowMeta?.label, rowMeta?.short_label)
   const classBadge = describeAssetClassBadge(targetAssetClass)
   const canQuickFact = isQuickFactEligible(normalizedSymbol, targetAssetClass)
   const isCustomBasket = targetAssetClass === 'basket' || freshData?.holdings_mode === 'custom_basket'
@@ -337,8 +614,20 @@ export function SectorDrawer({
   )
 
   const panes = useMemo<SyncedGroupPane[]>(
-    () => (query.data ? buildAlignedDrawerPanes(query.data, query.data.symbol, isStaleSymbol ? query.data.period : period) : []),
-    [isStaleSymbol, period, query.data],
+    () =>
+      query.data
+        ? buildAlignedDrawerPanes({
+            d: query.data,
+            symbol: query.data.symbol,
+            period: isStaleSymbol ? query.data.period : period,
+            priceMode,
+            onPriceModeChange: setPriceMode,
+            rsWindow,
+            onRsWindowChange: setRsWindow,
+            rowMeta,
+          })
+        : [],
+    [isStaleSymbol, period, priceMode, query.data, rowMeta, rsWindow],
   )
 
   const handleFocusCapture = () => {
@@ -387,7 +676,7 @@ export function SectorDrawer({
           )}
         </div>
 
-        <header className="flex shrink-0 flex-col gap-1 border-b border-white/[0.07] bg-white/[0.015] px-4 py-2.5">
+        <header className="flex shrink-0 flex-col gap-1 border-b border-white/[0.07] bg-[#0B1019]/95 px-4 py-2.5">
           <div className="flex items-center justify-between gap-2">
             <div className="flex min-w-0 flex-wrap items-center gap-2">
               <h2 className="truncate text-heading font-semibold text-primary">
@@ -403,7 +692,7 @@ export function SectorDrawer({
                 <span className="truncate text-xs text-muted">{identity.extraSubtitle}</span>
               )}
               <StatusBadge tone={classBadge.tone} title={classBadge.title}>
-                {classBadge.label}
+                {classBadge.compactLabel}
               </StatusBadge>
             </div>
             <div className="flex shrink-0 items-center gap-1.5 text-xs">
@@ -455,13 +744,21 @@ export function SectorDrawer({
             {sourceHeader ? (
               <>
                 <span>{sourceHeader.primaryText}</span>
+                {rowMeta?.rel_3m != null && Number.isFinite(rowMeta.rel_3m) && (
+                  <span data-testid="sector-header-rel3m" className="font-mono">
+                    <span className="text-muted">3M </span>
+                    <span className={rowMeta.rel_3m >= 0 ? 'text-pos' : 'text-neg'}>
+                      {percent(rowMeta.rel_3m)}
+                    </span>
+                  </span>
+                )}
                 {sourceHeader.incompleteBadge && (
-                  <StatusBadge
-                    tone="warn"
+                  <span
+                    className="font-mono text-xs text-muted tabular-nums"
                     title="部分成分缺少近期 K 线，合成指标与宽度覆盖不足"
                   >
                     {sourceHeader.incompleteBadge}
-                  </StatusBadge>
+                  </span>
                 )}
                 {sourceHeader.mcapFallbackBadge && (
                   <StatusBadge
@@ -475,7 +772,7 @@ export function SectorDrawer({
             ) : (
               <span className="text-muted">
                 {rowMeta?.data_incomplete
-                  ? `正在读取 ${identity.dual} · 数据覆盖 ${rowMeta.bar_coverage_pct != null ? `${Math.round(rowMeta.bar_coverage_pct)}%` : '—'}`
+                  ? `正在读取 ${identity.dual} · 覆盖 ${rowMeta.bar_coverage_pct != null ? `${Math.round(rowMeta.bar_coverage_pct)}%` : '—'}`
                   : `正在读取 ${identity.dual} 持仓与行情…`}
               </span>
             )}
@@ -676,6 +973,13 @@ function Holdings({
   }, [effectiveView, giantHoldings, pw?.phase])
   const totalCount = data.holdings_total_count > 0 ? data.holdings_total_count : data.holdings.length
 
+  const showWeightColumn =
+    !isCustomBasket ||
+    (data.weighting_mode === 'capped_cw' && coreHoldings.some((h) => Number.isFinite(h.weight) && h.weight > 0))
+  const { highlightBySymbol, etfTopLeaders } = useMemo(
+    () => computeHoldingHighlightBadges(coreHoldings, isCustomBasket),
+    [coreHoldings, isCustomBasket],
+  )
   const modeTitle = isCustomBasket
     ? `自建篮子成分（${coreHoldings.length} 只 · ${data.weighting_mode === 'capped_cw' ? '上限市值聚合' : '等权聚合'}）`
     : data.holdings_mode === 'curated_proxy'
@@ -683,9 +987,9 @@ function Holdings({
       : `完整持仓明细（${totalCount} 只）`
   const headers =
     effectiveView === 'strength'
-      ? isCustomBasket
-        ? STRENGTH_HEADERS.filter((h) => h.key !== 'weight')
-        : STRENGTH_HEADERS
+      ? showWeightColumn
+        ? STRENGTH_HEADERS
+        : STRENGTH_HEADERS.filter((h) => h.key !== 'weight')
       : PULLBACK_HEADERS
 
   const handleRowKeyDown = (e: KeyboardEvent<HTMLTableRowElement>, holdingSymbol: string) => {
@@ -728,7 +1032,7 @@ function Holdings({
         <span className={pullbackActive ? (pw?.phase === 'rebound' ? 'font-medium text-info' : 'font-medium text-warn') : undefined}>
           {pullbackActive ? (pw?.phase === 'rebound' ? `反弹期 ${percent(pw.spx_drawdown_pct)}/${percent(pw.spx_rebound_pct)}` : `下跌期 ${percent(pw?.spx_drawdown_pct)}`) : '无回调窗口'}
         </span>
-        {data.is_local_hype && <StatusBadge tone="warn">情绪偏热</StatusBadge>}
+        {data.is_local_hype && <StatusBadge tone="warn">窄涨失真</StatusBadge>}
         {data.holdings_mode === 'curated_proxy' && <StatusBadge tone="neutral">代理成分</StatusBadge>}
       </div>
 
@@ -869,14 +1173,16 @@ function Holdings({
                   const stInfo = STATUS_META[h.resilience_status] ?? STATUS_META.inactive!
                   const ema = fmtMa(h.ema20_state, h.reclaim_ema20_date)
                   const sma = fmtMa(h.sma50_state, h.reclaim_sma50_date)
-                  const tier =
-                    h.tier === 'leader'
-                      ? { l: '龙头', t: 'pos' as const }
-                      : h.tier === 'core_mid'
-                        ? { l: '中坚', t: 'neutral' as const }
-                        : h.tier === 'speculative'
-                          ? { l: '情绪偏热', t: 'warn' as const }
-                          : null
+                  const highlightKind = highlightBySymbol.get(h.symbol) ?? null
+                  const showEtfTopLeader = !isCustomBasket && etfTopLeaders.has(h.symbol)
+                  const tierBadge =
+                    h.tier === 'speculative'
+                      ? { l: '高波弱基本面', t: 'warn' as const }
+                      : showEtfTopLeader
+                        ? { l: '龙头', t: 'pos' as const }
+                        : null
+                  const scaleTag =
+                    h.scale === 'L' || h.scale === 'M' || h.scale === 'S' ? h.scale : null
                   return (
                     <tr
                       key={h.symbol}
@@ -903,14 +1209,27 @@ function Holdings({
                           >
                             {h.symbol}
                           </span>
+                          {scaleTag && (
+                            <span className="font-mono text-xs text-muted">{scaleTag}</span>
+                          )}
                           {roleBadge && (
                             <StatusBadge tone={roleBadge.tone} title={roleBadge.title} className={roleBadge.className}>
                               {roleBadge.label}
                             </StatusBadge>
                           )}
-                          {tier && <StatusBadge tone={tier.t}>{tier.l}</StatusBadge>}
-                          {h.is_theme_anchor ? (
-                            <StatusBadge tone="info" title="赛道流动性中军">中军</StatusBadge>
+                          {tierBadge && <StatusBadge tone={tierBadge.t}>{tierBadge.l}</StatusBadge>}
+                          {highlightKind === 'institutional' ? (
+                            <StatusBadge tone="info" title="赛道机构流动性中军">中军</StatusBadge>
+                          ) : highlightKind === 'frontier_elastic' ? (
+                            <StatusBadge
+                              tone="neutral"
+                              title="前沿高弹性参考锚点（非传统低波机构中军）"
+                              className="border-slate-500/35 bg-slate-800/70 text-slate-300"
+                            >
+                              高弹性锚
+                            </StatusBadge>
+                          ) : highlightKind === 'pure_play_leader' ? (
+                            <StatusBadge tone="pos" title="核心纯血龙头（与供应链中军区分展示）">纯血龙头</StatusBadge>
                           ) : h.event_gap_flag || flags.includes('event_gap') ? (
                             <span aria-label="事件跳空标记" title="回调窗口内存在财报日或单日跳空 ≥15%" className="text-xs text-warn">⚠</span>
                           ) : missingBars ? (
@@ -930,7 +1249,7 @@ function Holdings({
                       </td>
                       {effectiveView === 'strength' ? (
                         <>
-                          {!isCustomBasket && (
+                          {showWeightColumn && (
                             <td className="px-1.5 py-1.5 text-right font-mono">
                               {h.weight.toFixed(1)}%
                             </td>

@@ -116,11 +116,12 @@ class SyncWatchlistRequest(BaseModel):
 
     plan: list[str] = Field(default_factory=list)
     portfolio: list[str] = Field(default_factory=list)
+    watch: list[str] = Field(default_factory=list)
     prune: bool = False
     prune_watch: bool = False
     prune_buckets: list[WatchlistPruneBucket] | None = None
 
-    @field_validator("plan", "portfolio")
+    @field_validator("plan", "portfolio", "watch")
     @classmethod
     def normalize_symbol_list(cls, items: list[str]) -> list[str]:
         out: list[str] = []
@@ -156,6 +157,7 @@ class SyncWatchlistRequest(BaseModel):
 class SyncWatchlistResponse(BaseModel):
     plan: list[str]
     portfolio: list[str]
+    watch: list[str] = Field(default_factory=list)
     added: list[str]
     moved: list[str]
     pruned: list[str]
@@ -352,6 +354,18 @@ def resolve_sync_precedence(
     return plan_clean, port_clean
 
 
+def resolve_sync_precedence_3(
+    plan: list[str],
+    portfolio: list[str],
+    watch: list[str],
+) -> tuple[list[str], list[str], list[str]]:
+    """Enforce `portfolio > plan > watch` precedence with deduplicated deterministic order."""
+    plan_clean, port_clean = resolve_sync_precedence(plan, portfolio)
+    taken = set(port_clean) | set(plan_clean)
+    watch_clean = [sym for sym in dict.fromkeys(watch) if sym not in taken]
+    return plan_clean, port_clean, watch_clean
+
+
 @router.post(
     "/api/watchlist",
     operation_id="addToWatchlist",
@@ -441,8 +455,10 @@ def add(body: AddRequest, conn: Conn, now: Now) -> AddResult:
     dependencies=[Depends(require_write_token)],
 )
 def sync_watchlist(body: SyncWatchlistRequest, conn: Conn, now: Now) -> SyncWatchlistResponse:
-    """Sync TradingView `portfolio` and `plan` symbol lists with `portfolio > plan` precedence."""
-    plan_clean, port_clean = resolve_sync_precedence(body.plan, body.portfolio)
+    """Sync `portfolio`, `plan`, and `watch` lists with `portfolio > plan > watch` precedence."""
+    plan_clean, port_clean, watch_clean = resolve_sync_precedence_3(
+        body.plan, body.portfolio, body.watch
+    )
     added_at = now.isoformat(timespec="seconds")
 
     if not conn.in_transaction:
@@ -454,6 +470,7 @@ def sync_watchlist(body: SyncWatchlistRequest, conn: Conn, now: Now) -> SyncWatc
             conn,
             plan_symbols=plan_clean,
             portfolio_symbols=port_clean,
+            watch_symbols=watch_clean,
             prune=body.prune,
             prune_watch=body.prune_watch,
             prune_buckets=body.prune_buckets,
@@ -471,6 +488,7 @@ def sync_watchlist(body: SyncWatchlistRequest, conn: Conn, now: Now) -> SyncWatc
     return SyncWatchlistResponse(
         plan=plan_clean,
         portfolio=port_clean,
+        watch=watch_clean,
         added=added,
         moved=moved,
         pruned=pruned,

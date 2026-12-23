@@ -482,6 +482,29 @@ def test_layer1_anti_fake_strength_gates_and_buckets() -> None:
     assert reasons["STYLE_EXCL"] == "group_excluded"
 
 
+def test_is_flow_confirmed_requires_confirmed_regime_not_net_5d_alone() -> None:
+    def _inp(regime: Any, net_5d: float | None) -> rp.SectorInput:
+        return rp.SectorInput(
+            symbol="SYNTH_SEC",
+            label="Synth Sector",
+            group="themes",
+            bars=(),
+            is_custom_basket=False,
+            bar_coverage_ratio=1.0,
+            is_local_hype=False,
+            hype_share_1w=0.1,
+            breadth_ema20_pct=60.0,
+            large_net_5d=net_5d,
+            flow_regime=regime,
+        )
+
+    assert rp._is_flow_confirmed(_inp("distribution", 500.0)) is False
+    assert rp._is_flow_confirmed(_inp("sustained_outflow", 500.0)) is False
+    assert rp._is_flow_confirmed(_inp("unavailable", 500.0)) is False
+    assert rp._is_flow_confirmed(_inp("sustained_inflow", -10.0)) is True
+    assert rp._is_flow_confirmed(_inp("short_bounce", None)) is True
+
+
 def test_layer2_five_way_routing_and_cross_sector_dedup() -> None:
     days = _trading_days(220, end_day="2026-12-18")
     as_of = days[-1]

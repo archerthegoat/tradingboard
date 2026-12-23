@@ -343,13 +343,12 @@ describe('v1.3 PR B: SPX GEX (+ DIX) UI', () => {
     const chip = await screen.findByTestId('market-spx-gex-chip')
     expect(chip).toHaveAttribute('href', '/market?tab=volatility')
     expect(chip).toHaveTextContent('SPX GEX +5.07B · 正Gamma压波')
-    const anchors = screen.getByTestId('ribbon-fx-gold-anchors')
-    expect(anchors).toHaveTextContent('DXY')
-    expect(anchors).toHaveTextContent('GOLD')
+    expect(screen.queryByTestId('ribbon-fx-gold-anchors')).toBeNull()
     expect(screen.getByTestId('market-expected-ranges-link')).toHaveAttribute(
       'href',
-      '/market?tab=volatility#expected-ranges',
+      '/market?tab=volatility',
     )
+    expect(screen.getByTestId('market-expected-ranges-link')).toHaveTextContent('波动率结构 →')
     expect(screen.queryByTestId('macro-fx-gold-anchor-strip')).toBeNull()
     unmount()
 
@@ -366,7 +365,7 @@ describe('v1.3 PR B: SPX GEX (+ DIX) UI', () => {
       </QueryClientProvider>,
     )
 
-    await screen.findByTestId('ribbon-fx-gold-anchors')
+    await screen.findByTestId('market-expected-ranges-link')
     expect(screen.queryByTestId('market-spx-gex-chip')).toBeNull()
   })
 })

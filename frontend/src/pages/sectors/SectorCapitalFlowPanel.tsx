@@ -12,6 +12,7 @@ import {
   type FlowRegimeKey,
   formatBasketTooltip,
   formatSectorIdentity,
+  isCoverageIncomplete,
   resolveAssetClass,
   resolveFlowRegime,
 } from './sectorDisplay'
@@ -121,7 +122,7 @@ export const SectorCapitalFlowPanel = memo(function SectorCapitalFlowPanel({
         const assetClass = resolveAssetClass(row)
         const regime = resolveFlowRegime(row)
         const source = describeFlowSource({ ...row, asset_class: assetClass })
-        const identity = formatSectorIdentity(row.symbol, row.label)
+        const identity = formatSectorIdentity(row.symbol, row.label, row.short_label)
         return { row, assetClass, regime, source, identity }
       }),
     [rows],
@@ -322,12 +323,15 @@ export const SectorCapitalFlowPanel = memo(function SectorCapitalFlowPanel({
                       <StatusBadge tone={classBadge.tone} title={classBadge.title}>
                         {classBadge.label}
                       </StatusBadge>
-                      {row.data_incomplete && (
+                      {isCoverageIncomplete(row) && (
                         <span
-                          aria-label="数据未就绪"
-                          title={`数据未就绪 · K线覆盖 ${row.bar_coverage_pct != null ? `${Math.round(row.bar_coverage_pct)}%` : '—'}`}
-                          className="h-2 w-2 shrink-0 rounded-full bg-amber-400 ring-2 ring-amber-400/25"
-                        />
+                          data-incomplete="true"
+                          aria-label={`覆盖${row.bar_coverage_pct != null ? `${Math.round(row.bar_coverage_pct)}%` : '不足'}`}
+                          title={`K线覆盖不足 · 当前覆盖 ${row.bar_coverage_pct != null ? `${Math.round(row.bar_coverage_pct)}%` : '—'}`}
+                          className="font-mono text-xs text-muted tabular-nums"
+                        >
+                          覆盖{row.bar_coverage_pct != null ? `${Math.round(row.bar_coverage_pct)}%` : '—'}
+                        </span>
                       )}
                     </div>
                     <div className="flex flex-wrap items-center gap-1.5">

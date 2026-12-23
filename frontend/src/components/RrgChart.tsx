@@ -388,6 +388,7 @@ function sliceTrailAtPlayhead(
 export type RrgFlowResonanceMeta = {
   flow_regime?: SectorRow['flow_regime']
   is_local_hype?: boolean | null
+  large_net_pct_dv?: number | null
 }
 
 type Props = {
@@ -399,6 +400,8 @@ type Props = {
   onHover?: (symbol: string | null) => void
   /** Optional decoupled flow/hype metadata for subtle outer resonance rings around comet heads. */
   flowMetaBySymbol?: Readonly<Record<string, RrgFlowResonanceMeta>>
+  /** Optional short-label map from backend `SectorRow.short_label` (custom baskets). */
+  shortLabelBySymbol?: Readonly<Record<string, string | null | undefined>>
   /** Optional period indicator ('week' | 'day') for timeline playback readout. */
   period?: 'day' | 'week'
   /** Render the interactive 12-week/20-day orbital playback bar (default true). */
@@ -413,6 +416,7 @@ export const RrgChart = memo(function RrgChart({
   selected,
   onHover,
   flowMetaBySymbol,
+  shortLabelBySymbol,
   period,
   showPlaybackBar = true,
 }: Props) {
@@ -593,9 +597,12 @@ export const RrgChart = memo(function RrgChart({
     if (!flowMetaBySymbol) return false
     return cleanedTrails.some((t) => {
       const m = flowMetaBySymbol[t.symbol]
-      return Boolean(
-        m && (m.flow_regime === 'sustained_inflow' || m.flow_regime === 'distribution' || m.is_local_hype),
-      )
+      if (!m) return false
+      const hasOutflow =
+        m.flow_regime === 'sustained_outflow' ||
+        m.flow_regime === 'distribution' ||
+        (typeof m.large_net_pct_dv === 'number' && Number.isFinite(m.large_net_pct_dv) && m.large_net_pct_dv <= -1.0)
+      return Boolean(m.flow_regime === 'sustained_inflow' || m.is_local_hype || hasOutflow)
     })
   }, [cleanedTrails, flowMetaBySymbol])
 
@@ -644,7 +651,9 @@ export const RrgChart = memo(function RrgChart({
           visible.forEach((t, i) => {
             const last = t.points.at(-1)
             if (!last) return
-            const text = formatRrgLabel(t.symbol)
+            const text = formatRrgLabel(t.symbol, {
+              short_label: shortLabelBySymbol?.[t.symbol],
+            })
             rawHeads.push({
               symbol: t.symbol,
               text,
@@ -818,16 +827,21 @@ export const RrgChart = memo(function RrgChart({
                   : quadrantFromCoords(last.ratio, last.momentum)
                 const tailPoints = t.points.slice(0, -1)
                 const flowMeta = showResonance ? flowMetaBySymbol?.[t.symbol] : undefined
-                const isInflowHalo = isAtLatest && flowMeta?.flow_regime === 'sustained_inflow'
-                const isCautionHalo =
-                  isAtLatest && Boolean(flowMeta?.is_local_hype || flowMeta?.flow_regime === 'distribution')
-                const resonanceKind = isCautionHalo
-                  ? flowMeta?.is_local_hype
-                    ? 'local_hype'
-                    : 'distribution'
-                  : isInflowHalo
-                    ? 'sustained_inflow'
-                    : null
+                const hasLargeOutflow =
+                  typeof flowMeta?.large_net_pct_dv === 'number' &&
+                  Number.isFinite(flowMeta.large_net_pct_dv) &&
+                  flowMeta.large_net_pct_dv <= -1.0
+                const isOutflowHalo =
+                  isAtLatest &&
+                  Boolean(
+                    flowMeta?.flow_regime === 'sustained_outflow' ||
+                      flowMeta?.flow_regime === 'distribution' ||
+                      hasLargeOutflow,
+                  )
+                const isInflowHalo = isAtLatest && !isOutflowHalo && flowMeta?.flow_regime === 'sustained_inflow'
+                const isHypeHalo = isAtLatest && Boolean(flowMeta?.is_local_hype)
+                const outflowKind =
+                  flowMeta?.flow_regime === 'distribution' ? 'distribution' : 'sustained_outflow'
 
                 const showTip = () =>
                   setTooltip({
@@ -846,12 +860,14 @@ export const RrgChart = memo(function RrgChart({
                         <div className="text-secondary">
                           {last.date} · {quadrantZh}（{QUADRANT_SUBTITLE_BY_ZH[quadrantZh] ?? ''}）
                         </div>
-                        {isAtLatest && flowMeta && (flowMeta.flow_regime || flowMeta.is_local_hype) && (
+                        {isAtLatest && flowMeta && (flowMeta.flow_regime || flowMeta.is_local_hype || hasLargeOutflow) && (
                           <div className="text-muted">
                             {flowMeta.flow_regime && flowMeta.flow_regime !== 'unavailable'
                               ? `资金共振：${FLOW_REGIME_META[flowMeta.flow_regime].badge}`
-                              : ''}
-                            {flowMeta.is_local_hype ? ' · 情绪偏热' : ''}
+                              : hasLargeOutflow
+                                ? `资金共振：大单流出 ${flowMeta.large_net_pct_dv!.toFixed(1)}%`
+                                : ''}
+                            {flowMeta.is_local_hype ? ' · 窄涨失真' : ''}
                           </div>
                         )}
                       </div>
@@ -922,8 +938,8 @@ export const RrgChart = memo(function RrgChart({
                         strokeDasharray="2 1.5"
                       />
                     )}
-                    {/* Optional decoupled outer flow-resonance halo (price comet stays clean) */}
-                    {resonanceKind === 'sustained_inflow' && (
+                    {/* Optional decoupled outer flow/hype halos: green = inflow, amber dashed = local_hype ONLY, rose dashed = outflow/distribution */}
+                    {isInflowHalo && (
                       <circle
                         data-role="flow-resonance-halo"
                         data-resonance="sustained_inflow"
@@ -937,13 +953,35 @@ export const RrgChart = memo(function RrgChart({
                         className={reducedMotion ? undefined : 'tb-pulse-redline'}
                       />
                     )}
-                    {(resonanceKind === 'local_hype' || resonanceKind === 'distribution') && (
+                    {isOutflowHalo && (
                       <circle
                         data-role="flow-resonance-halo"
-                        data-resonance={resonanceKind}
+                        data-resonance={outflowKind}
                         cx={layout.cx}
                         cy={layout.cy}
                         r={isActive ? '13' : '10.5'}
+                        fill="none"
+                        stroke="#FB7185"
+                        strokeWidth="1.4"
+                        strokeOpacity={isActive ? '0.92' : '0.76'}
+                        strokeDasharray="3 2.5"
+                      />
+                    )}
+                    {isHypeHalo && (
+                      <circle
+                        data-role="flow-resonance-halo"
+                        data-resonance="local_hype"
+                        cx={layout.cx}
+                        cy={layout.cy}
+                        r={
+                          isOutflowHalo || isInflowHalo
+                            ? isActive
+                              ? '16'
+                              : '13.5'
+                            : isActive
+                              ? '13'
+                              : '10.5'
+                        }
                         fill="none"
                         stroke="#FBBF24"
                         strokeWidth="1.35"
@@ -1068,7 +1106,7 @@ export const RrgChart = memo(function RrgChart({
                       ? 'border-emerald-400/35 bg-emerald-500/10 text-pos'
                       : 'border-border bg-canvas text-secondary hover:text-primary',
                   )}
-                  title="外圈可选叠加资金流共振光环（绿环 = 持续流入，琥珀虚线 = 高位派发或局部情绪）"
+                  title="外圈光环：绿环 = 持续流入，琥珀虚线 = 窄涨失真，玫红虚线 = 高位派发或持续流出"
                 >
                   <span>资金光环</span>
                 </button>
@@ -1098,6 +1136,26 @@ export const RrgChart = memo(function RrgChart({
             />
             <span className="shrink-0 font-mono text-xs text-muted">{timelineDates.at(-1)?.slice(5) ?? ''}</span>
           </div>
+        </div>
+      )}
+
+      {hasAnyResonanceMeta && showResonance && (
+        <div
+          data-testid="rrg-halo-legend"
+          className="flex flex-wrap items-center gap-x-4 gap-y-1 rounded-md border border-border bg-canvas/55 px-3 py-1.5 text-xs text-secondary"
+        >
+          <span className="inline-flex items-center gap-1.5">
+            <span className="inline-block h-2.5 w-2.5 rounded-full border border-emerald-400" aria-hidden="true" />
+            持续流入
+          </span>
+          <span className="inline-flex items-center gap-1.5">
+            <span className="inline-block h-2.5 w-2.5 rounded-full border border-dashed border-amber-400" aria-hidden="true" />
+            窄涨失真
+          </span>
+          <span className="inline-flex items-center gap-1.5">
+            <span className="inline-block h-2.5 w-2.5 rounded-full border border-dashed border-rose-400" aria-hidden="true" />
+            高位派发 / 持续流出
+          </span>
         </div>
       )}
 

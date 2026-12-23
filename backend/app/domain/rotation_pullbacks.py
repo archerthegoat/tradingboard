@@ -369,8 +369,7 @@ def _stretch_warning(inp: SectorInput) -> bool:
 
 
 def _is_flow_confirmed(inp: SectorInput) -> bool:
-    net_5d = _finite(inp.large_net_5d)
-    return (net_5d is not None and net_5d > 0.0) or (inp.flow_regime in FLOW_CONFIRMED_REGIMES)
+    return inp.flow_regime in FLOW_CONFIRMED_REGIMES
 
 
 def _classify_rotation_bucket(

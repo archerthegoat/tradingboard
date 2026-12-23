@@ -116,6 +116,8 @@ _SECTORS_CLI_ROW_EXCLUDE = {
     "coverage_status",
     "data_incomplete",
     "bar_coverage_pct",
+    "is_high_beta_theme",
+    "short_label",
 }
 
 

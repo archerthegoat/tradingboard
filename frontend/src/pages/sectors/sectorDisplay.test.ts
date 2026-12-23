@@ -1,95 +1,54 @@
 // @vitest-environment node
 import { describe, expect, test } from 'vitest'
 import {
-  BASKET_SHORT_NAME,
-  basketShortName,
   describeHoldingsHeader,
   formatBasketTooltip,
   formatRrgLabel,
   formatSectorIdentity,
+  isCoverageIncomplete,
   isQuickFactEligible,
+  isSignificantOutflow,
   resolveAssetClass,
+  resolveShortLabel,
 } from './sectorDisplay'
 
-const EXPECTED_BASKETS: ReadonlyArray<readonly [string, string]> = [
-  ['QUANTUM', '量子'],
-  ['CYBERSEC', '网安'],
-  ['AIPOWER', 'AI电力'],
-  ['ORBITAL', '航天'],
-  ['RETAIL', '零售'],
-  ['SERV', '服务器'],
-  ['OPTX', '光通信'],
-  ['MEM', '存储'],
-  ['AIDC', 'AI云'],
-]
-
-describe('BASKET_SHORT_NAME & basketShortName', () => {
-  test('maps all 9 custom baskets to their Chinese short names', () => {
-    expect(Object.keys(BASKET_SHORT_NAME)).toHaveLength(9)
-    expect(BASKET_SHORT_NAME).toEqual(Object.fromEntries(EXPECTED_BASKETS))
-    for (const [symbol, shortName] of EXPECTED_BASKETS) {
-      expect(basketShortName(symbol)).toBe(shortName)
-    }
+describe('resolveShortLabel & formatRrgLabel (backend short_label driven)', () => {
+  test('derives short label from short_label ?? label ?? symbol with safe fallbacks', () => {
+    expect(resolveShortLabel({ symbol: 'SYNTH_A', label: '合成篮子全称', short_label: '合成简称' })).toBe('合成简称')
+    expect(resolveShortLabel({ symbol: 'SYNTH_B', label: '合成篮子全称', short_label: null })).toBe('合成篮子全称')
+    expect(resolveShortLabel({ symbol: 'SMH', label: '', short_label: '   ' })).toBe('SMH')
   })
 
-  test('performs case-insensitive lookup for custom baskets', () => {
-    expect(basketShortName('aidc')).toBe('AI云')
-    expect(basketShortName('CyberSec')).toBe('网安')
-    expect(basketShortName('aiPower')).toBe('AI电力')
-  })
-
-  test('returns null for real ETFs, unknown symbols, and empty strings', () => {
-    for (const symbol of ['SMH', 'XLK', 'IGV', 'UNKNOWN', '']) {
-      expect(basketShortName(symbol)).toBeNull()
-    }
-  })
-})
-
-describe('formatRrgLabel', () => {
-  test('returns compact Chinese short name for custom baskets', () => {
-    for (const [symbol, shortName] of EXPECTED_BASKETS) {
-      expect(formatRrgLabel(symbol)).toBe(shortName)
-    }
-    expect(formatRrgLabel('aidc')).toBe('AI云')
-  })
-
-  test('preserves original ticker for real ETFs and unknown symbols', () => {
-    for (const symbol of ['SMH', 'XLK', 'smh', 'UNKNOWN', '']) {
-      expect(formatRrgLabel(symbol)).toBe(symbol)
-    }
+  test('formatRrgLabel uses short_label for baskets and preserves ticker for ETFs', () => {
+    expect(formatRrgLabel('SYNTH_A', { short_label: '合成简称', label: '合成全称', asset_class: 'basket' })).toBe('合成简称')
+    expect(formatRrgLabel('SYNTH_B', { short_label: null, label: '合成全称', asset_class: 'basket' })).toBe('合成全称')
+    expect(formatRrgLabel('SMH', { short_label: null, label: '半导体', asset_class: 'etf' })).toBe('SMH')
+    expect(formatRrgLabel('XLK')).toBe('XLK')
   })
 })
 
 describe('formatBasketTooltip', () => {
   test('formats canonical symbol, label, and custom basket suffix', () => {
-    expect(formatBasketTooltip('AIDC', 'NeoCloud')).toBe('AIDC · NeoCloud（自建篮子）')
-    expect(formatBasketTooltip('CYBERSEC', '网络安全')).toBe('CYBERSEC · 网络安全（自建篮子）')
-    expect(formatBasketTooltip('OPTX', '光通信')).toBe('OPTX · 光通信（自建篮子）')
+    expect(formatBasketTooltip('SYNTH_A', '合成赛道A')).toBe('SYNTH_A · 合成赛道A（自建篮子）')
+    expect(formatBasketTooltip('SYNTH_B', '合成赛道B')).toBe('SYNTH_B · 合成赛道B（自建篮子）')
   })
 })
 
-describe('v11 dual identity, 2-class helpers & holdings header', () => {
-  test('formatSectorIdentity produces consistent dual identity for baskets and ETFs', () => {
-    expect(formatSectorIdentity('SERV', '服务器与液冷')).toEqual({
-      name: '服务器',
-      fullLabel: '服务器与液冷',
-      code: 'SERV',
-      dual: '服务器 · SERV',
-      extraSubtitle: '服务器与液冷',
+describe('v14 dual identity, 2-class helpers, warning predicates & holdings header', () => {
+  test('formatSectorIdentity uses backend short_label with clean fallback to label or code', () => {
+    expect(formatSectorIdentity('SYNTH_A', '合成服务器与液冷', '合成服')).toEqual({
+      name: '合成服',
+      fullLabel: '合成服务器与液冷',
+      code: 'SYNTH_A',
+      dual: '合成服 · SYNTH_A',
+      extraSubtitle: '合成服务器与液冷',
     })
-    expect(formatSectorIdentity('SMH', '半导体')).toEqual({
+    expect(formatSectorIdentity('SMH', '半导体', null)).toEqual({
       name: '半导体',
       fullLabel: '半导体',
       code: 'SMH',
       dual: '半导体 · SMH',
       extraSubtitle: null,
-    })
-    expect(formatSectorIdentity('AIDC', 'NeoCloud')).toEqual({
-      name: 'AI云',
-      fullLabel: 'NeoCloud',
-      code: 'AIDC',
-      dual: 'AI云 · AIDC',
-      extraSubtitle: 'NeoCloud',
     })
     expect(formatSectorIdentity('XLK', '科技')).toEqual({
       name: '科技',
@@ -100,20 +59,32 @@ describe('v11 dual identity, 2-class helpers & holdings header', () => {
     })
   })
 
-  test('resolveAssetClass & isQuickFactEligible enforce 2-class + index boundaries', () => {
+  test('resolveAssetClass & isQuickFactEligible enforce 2-class + index boundaries without hardcoded symbols', () => {
     expect(resolveAssetClass({ symbol: 'SMH', asset_class: 'etf', weighting_mode: 'etf' })).toBe('etf')
-    expect(resolveAssetClass({ symbol: 'SERV', asset_class: 'basket', weighting_mode: 'capped_cw' })).toBe('basket')
-    expect(resolveAssetClass({ symbol: 'AIDC', weighting_mode: 'equal_weight_fallback' })).toBe('basket')
+    expect(resolveAssetClass({ symbol: 'SYNTH_A', asset_class: 'basket', weighting_mode: 'capped_cw' })).toBe('basket')
+    expect(resolveAssetClass({ symbol: 'SYNTH_B', weighting_mode: 'equal_weight_fallback' })).toBe('basket')
+    expect(resolveAssetClass({ symbol: 'SYNTH_C', short_label: '合成C' })).toBe('basket')
 
     expect(isQuickFactEligible('SMH', 'etf')).toBe(true)
     expect(isQuickFactEligible('XLK', 'etf')).toBe(true)
-    expect(isQuickFactEligible('AIDC', 'basket')).toBe(false)
-    expect(isQuickFactEligible('SERV', 'basket')).toBe(false)
+    expect(isQuickFactEligible('SYNTH_A', 'basket')).toBe(false)
     expect(isQuickFactEligible('DJI', 'etf')).toBe(false)
     expect(isQuickFactEligible('SPX', 'etf')).toBe(false)
   })
 
-  test('describeHoldingsHeader formats official ETF N-PORT vs custom basket and incomplete coverage', () => {
+  test('warning predicates evaluate coverage < 70% and large_net_pct_dv <= -1.0%', () => {
+    expect(isCoverageIncomplete({ data_incomplete: true, bar_coverage_pct: 90 })).toBe(true)
+    expect(isCoverageIncomplete({ data_incomplete: false, bar_coverage_pct: 69.9 })).toBe(true)
+    expect(isCoverageIncomplete({ data_incomplete: false, bar_coverage_pct: 70 })).toBe(false)
+    expect(isCoverageIncomplete({ data_incomplete: false, bar_coverage_pct: null })).toBe(false)
+
+    expect(isSignificantOutflow(-1.0)).toBe(true)
+    expect(isSignificantOutflow(-2.4)).toBe(true)
+    expect(isSignificantOutflow(-0.99)).toBe(false)
+    expect(isSignificantOutflow(null)).toBe(false)
+  })
+
+  test('describeHoldingsHeader formats official ETF N-PORT vs custom basket and muted coverage badge', () => {
     const etfSummary = describeHoldingsHeader({
       asset_class: 'etf',
       holdings: [],
@@ -144,6 +115,6 @@ describe('v11 dual identity, 2-class helpers & holdings header', () => {
       bar_coverage_pct: 50,
     })
     expect(basketSummary.primaryText).toBe('自建篮子 · 6只 · Capped-CW · K线覆盖 50%')
-    expect(basketSummary.incompleteBadge).toBe('数据未就绪 · 覆盖 50%')
+    expect(basketSummary.incompleteBadge).toBe('覆盖 50%')
   })
 })

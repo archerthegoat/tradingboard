@@ -319,3 +319,77 @@ def test_bar_gaps_lower_coverage_and_trigger_segment_break_and_sigma_excludes_cu
     diag_b = b2.compute_basket_diagnostics(bars_b, tiers)
     assert diag_a.hype_vol_sigma_1w is not None
     assert diag_b.hype_vol_sigma_1w == diag_a.hype_vol_sigma_1w
+
+
+def test_evaluate_hype_warning_tightened_thresholds_and_high_beta_theme():
+    assert b2.HYPE_GAIN_SHARE_MIN == 0.65
+    assert b2.HYPE_VOL_SIGMA_MULT == 1.5
+    assert b2.HYPE_SKEW_GAP_MIN == 2.0
+    assert b2.HIGH_BETA_THEME_SPEC_SHARE_MIN == 0.50
+    assert b2.HIGH_BETA_THEME_MIN_MEMBERS == 3
+
+    # Below 0.65 gain share -> False.
+    assert b2.evaluate_hype_warning(
+        classified_count=10,
+        spec_count=2,
+        hype_share_1w=0.64,
+        skew_gap_1w=3.0,
+        hype_materiality_passed=True,
+    ) == (False, False)
+
+    # Exact 0.65 gain share + skew >= 2.0 + materiality -> True.
+    assert b2.evaluate_hype_warning(
+        classified_count=10,
+        spec_count=2,
+        hype_share_1w=0.65,
+        skew_gap_1w=2.0,
+        hype_materiality_passed=True,
+    ) == (True, False)
+
+    # Insufficient skew gap (< 2.0pp) suppresses local hype warning even if materiality passed.
+    assert b2.evaluate_hype_warning(
+        classified_count=10,
+        spec_count=2,
+        hype_share_1w=0.80,
+        skew_gap_1w=1.9,
+        hype_materiality_passed=True,
+    ) == (False, False)
+
+    # Narrow-breadth distortion (median < 0.5 * ew_mean with ew_mean > 0) triggers even if
+    # hype_materiality_passed is False/None.
+    assert b2.evaluate_hype_warning(
+        classified_count=10,
+        spec_count=2,
+        hype_share_1w=0.70,
+        skew_gap_1w=2.5,
+        hype_materiality_passed=False,
+        w1_median=1.0,
+        w1_ew=4.0,
+    ) == (True, False)
+
+    # Non-distorted breadth (median >= 0.5 * ew_mean) with materiality False stays False.
+    assert b2.evaluate_hype_warning(
+        classified_count=10,
+        spec_count=2,
+        hype_share_1w=0.70,
+        skew_gap_1w=2.5,
+        hype_materiality_passed=False,
+        w1_median=2.0,
+        w1_ew=4.0,
+    ) == (False, False)
+
+    # High-beta theme flag requires >= 3 classified members and >= 50% speculative share.
+    assert b2.evaluate_hype_warning(
+        classified_count=4,
+        spec_count=2,
+        hype_share_1w=0.90,
+        skew_gap_1w=5.0,
+        hype_materiality_passed=True,
+    ) == (False, True)
+    assert b2.evaluate_hype_warning(
+        classified_count=2,
+        spec_count=2,
+        hype_share_1w=1.0,
+        skew_gap_1w=5.0,
+        hype_materiality_passed=True,
+    ) == (False, False)

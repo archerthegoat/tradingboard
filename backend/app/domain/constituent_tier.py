@@ -81,6 +81,7 @@ FundamentalsMethod = Literal[
     "market_fallback",
     "unavailable",
 ]
+AnchorKind = Literal["institutional", "frontier_elastic"]
 ConfidenceLevel = Literal["high", "medium", "low"]
 BenchmarkStatus = Literal["ok", "insufficient_universe"]
 SharesSource = Literal["cover_page", "diluted_q", "fmp_quarter", "valuation_snapshot", "explicit"]
@@ -183,6 +184,7 @@ class ConstituentTierResult:
     adv20: float | None
     turnover20: float | None
     vol63_pct: float | None
+    anchor_kind: AnchorKind | None = None
     version: str = TIER_VERSION
 
 
@@ -1242,52 +1244,110 @@ def assign_theme_anchors(
     *,
     params: TierParams = DEFAULT_TIER_PARAMS,
 ) -> dict[str, ConstituentTierResult]:
-    """Attach neutral `is_theme_anchor` (「中军」) to top 1-2 liquid leaders within one theme.
+    """Attach strict within-theme liquidity anchors (`is_theme_anchor` & `anchor_kind`).
 
-    - Eligible: `adv20 >= params.anchor_min_adv20` (default `$100M`) and positive `mcap20d`.
-    - Neutral across tiers (including `speculative`) so frontier themes with `leader_count == 0`
-      still surface their liquidity anchor.
-    - Deterministic rank-sum `rank_mcap + rank_adv`, tie-break `(-mcap20d, -adv20, symbol)`.
-    - Count: `k = 1` when `len(results) <= 4`, else `k = 2` (capped by eligible count; `0` if
-      fewer than 2 configured theme members).
+    - Cap: `k = 1` when `len(results) <= 6`, else `k = 2` (and `0` when fewer than 2 members).
+    - Institutional eligibility: `tier != "speculative"`, `fund_weak is not True`,
+      `mcap20d > 0`, and `adv20 >= params.anchor_min_adv20`.
+    - Relative materiality floor among institutional-eligible members:
+      `mcap20d >= 0.25 * max_mcap` AND `adv20 >= max(params.anchor_min_adv20, 0.15 * max_adv)`.
+      Top `k` by `(rank_mcap + rank_adv, -mcap20d, -adv20, symbol)` receive
+      `is_theme_anchor=True, anchor_kind="institutional"`.
+    - Frontier fallback: ONLY when `institutional_eligible` is empty, top 1 liquid member
+      (`mcap20d > 0` and `adv20 >= params.anchor_min_adv20`) receives
+      `is_theme_anchor=False, anchor_kind="frontier_elastic"`.
     """
     validate_tier_params(params)
-    by_sym = {r.symbol: replace(r, is_theme_anchor=False) for r in results}
+    by_sym = {r.symbol: replace(r, is_theme_anchor=False, anchor_kind=None) for r in results}
     if len(by_sym) < 2:
         return by_sym
     else:
         pass
 
-    eligible = [
+    liquid = [
         r
         for r in by_sym.values()
         if _finite_pos(r.mcap20d) is not None
         and _finite_real(r.adv20) is not None
         and float(r.adv20) >= params.anchor_min_adv20  # type: ignore[arg-type]
     ]
-    if not eligible:
+    if not liquid:
         return by_sym
     else:
         pass
 
-    by_mcap = sorted(eligible, key=lambda r: (-float(r.mcap20d), -float(r.adv20), r.symbol))  # type: ignore[arg-type]
-    by_adv = sorted(eligible, key=lambda r: (-float(r.adv20), -float(r.mcap20d), r.symbol))  # type: ignore[arg-type]
-    mcap_rank = {r.symbol: idx + 1 for idx, r in enumerate(by_mcap)}
-    adv_rank = {r.symbol: idx + 1 for idx, r in enumerate(by_adv)}
+    institutional_eligible = [
+        r for r in liquid if r.tier != "speculative" and r.fund_weak is not True
+    ]
 
-    ranked = sorted(
-        eligible,
-        key=lambda r: (
-            mcap_rank[r.symbol] + adv_rank[r.symbol],
-            -float(r.mcap20d),  # type: ignore[arg-type]
-            -float(r.adv20),  # type: ignore[arg-type]
-            r.symbol,
-        ),
-    )
-    anchor_cap = 1 if len(by_sym) <= 4 else 2
-    for item in ranked[:anchor_cap]:
-        by_sym[item.symbol] = replace(by_sym[item.symbol], is_theme_anchor=True)
-    return by_sym
+    if institutional_eligible:
+        max_mcap = max(float(r.mcap20d) for r in institutional_eligible)  # type: ignore[arg-type]
+        max_adv = max(float(r.adv20) for r in institutional_eligible)  # type: ignore[arg-type]
+        adv_floor = max(params.anchor_min_adv20, 0.15 * max_adv)
+        material_inst = [
+            r
+            for r in institutional_eligible
+            if float(r.mcap20d) >= 0.25 * max_mcap  # type: ignore[arg-type]
+            and float(r.adv20) >= adv_floor  # type: ignore[arg-type]
+        ]
+        if not material_inst:
+            return by_sym
+        else:
+            pass
+        by_mcap = sorted(
+            material_inst,
+            key=lambda r: (-float(r.mcap20d), -float(r.adv20), r.symbol),  # type: ignore[arg-type]
+        )
+        by_adv = sorted(
+            material_inst,
+            key=lambda r: (-float(r.adv20), -float(r.mcap20d), r.symbol),  # type: ignore[arg-type]
+        )
+        mcap_rank = {r.symbol: idx + 1 for idx, r in enumerate(by_mcap)}
+        adv_rank = {r.symbol: idx + 1 for idx, r in enumerate(by_adv)}
+        ranked = sorted(
+            material_inst,
+            key=lambda r: (
+                mcap_rank[r.symbol] + adv_rank[r.symbol],
+                -float(r.mcap20d),  # type: ignore[arg-type]
+                -float(r.adv20),  # type: ignore[arg-type]
+                r.symbol,
+            ),
+        )
+        anchor_cap = 1 if len(by_sym) <= 6 else 2
+        for item in ranked[:anchor_cap]:
+            by_sym[item.symbol] = replace(
+                by_sym[item.symbol],
+                is_theme_anchor=True,
+                anchor_kind="institutional",
+            )
+        return by_sym
+    else:
+        by_mcap_f = sorted(
+            liquid,
+            key=lambda r: (-float(r.mcap20d), -float(r.adv20), r.symbol),  # type: ignore[arg-type]
+        )
+        by_adv_f = sorted(
+            liquid,
+            key=lambda r: (-float(r.adv20), -float(r.mcap20d), r.symbol),  # type: ignore[arg-type]
+        )
+        mcap_rank_f = {r.symbol: idx + 1 for idx, r in enumerate(by_mcap_f)}
+        adv_rank_f = {r.symbol: idx + 1 for idx, r in enumerate(by_adv_f)}
+        ranked_f = sorted(
+            liquid,
+            key=lambda r: (
+                mcap_rank_f[r.symbol] + adv_rank_f[r.symbol],
+                -float(r.mcap20d),  # type: ignore[arg-type]
+                -float(r.adv20),  # type: ignore[arg-type]
+                r.symbol,
+            ),
+        )
+        top_elastic = ranked_f[0]
+        by_sym[top_elastic.symbol] = replace(
+            by_sym[top_elastic.symbol],
+            is_theme_anchor=False,
+            anchor_kind="frontier_elastic",
+        )
+        return by_sym
 
 
 # --- Monthly rebalance calendar & hysteresis replay -----------------------------------------

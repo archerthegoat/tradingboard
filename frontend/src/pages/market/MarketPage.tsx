@@ -37,7 +37,6 @@ import { MacroNarrativeTimeline } from './MacroNarrativeTimeline'
 import { MacroOctantCompass } from './MacroOctantCompass'
 import {
   computeCompositeStressScore,
-  fmtFixed,
   fmtSignedPp,
   FUNDING_STATE_STYLE,
   isNum,
@@ -163,6 +162,42 @@ export function MarketPage() {
     return map
   }, [data, status.data])
 
+  const { cardByKey, cardByLabel } = useMemo(() => {
+    const byKey = new Map<string, MarketCard>()
+    const byLabel = new Map<string, MarketCard>()
+    for (const g of data?.groups ?? []) {
+      for (const c of g.cards) {
+        byKey.set(c.key, c)
+        byLabel.set(c.label, c)
+      }
+    }
+    return { cardByKey: byKey, cardByLabel: byLabel }
+  }, [data])
+
+  const compassMacroAnchors = useMemo(() => {
+    const col = data?.collateral_state
+    const dxyCard = cardByKey.get('DXY')
+    const goldCard = cardByKey.get('GOLD') ?? cardByKey.get('GLD')
+    const cashificationActive = Boolean(
+      col &&
+        (col.state_code === 'state_2_centripetal' ||
+          (col.cashification_signal_codes?.length ?? 0) > 0 ||
+          (col.cashification_signals?.length ?? 0) > 0),
+    )
+    return {
+      dxy: {
+        value: isNum(dxyCard?.value) ? dxyCard.value : null,
+        chg5dPct: isNum(dxyCard?.change_1w) ? dxyCard.change_1w : isNum(col?.dxy_5d_pct) ? col.dxy_5d_pct : null,
+      },
+      gold: {
+        value: isNum(goldCard?.value) ? goldCard.value : null,
+        chg5dPct: isNum(goldCard?.change_1w) ? goldCard.change_1w : isNum(col?.gld_5d_pct) ? col.gld_5d_pct : null,
+      },
+      corrGldSpy63d: isNum(col?.corr_gld_spy_63d) ? col.corr_gld_spy_63d : null,
+      cashificationActive,
+    }
+  }, [data, cardByKey])
+
   const warmTab = (tab: MarketTab) => {
     if (tab === 'macro') {
       void qc.prefetchQuery(macroChartsQuery('MAX'))
@@ -186,14 +221,6 @@ export function MarketPage() {
   const prompts = data?.event_prompts ?? []
   const equityGroup = data?.groups?.find((g) => g.key === 'equity')
   const anchorCards = (data?.groups ?? []).filter((g) => g.key !== 'equity' && g.key !== 'concentration').flatMap((g) => g.cards).filter((c) => ANCHOR_KEYS.has(c.key))
-  const cardByKey = new Map<string, MarketCard>()
-  const cardByLabel = new Map<string, MarketCard>()
-  for (const g of data?.groups ?? []) {
-    for (const c of g.cards) {
-      cardByKey.set(c.key, c)
-      cardByLabel.set(c.label, c)
-    }
-  }
   const totalReadings = (equityGroup?.cards.length ?? 0) + anchorCards.length
   const bTag = breadthTag(breadth.data)
 
@@ -217,14 +244,13 @@ export function MarketPage() {
   const heroStressed = !scrubbedPoint && activeCompositeBand === 'high'
 
   return (
-    <main ref={mainRef} className="tb-warroom-bg min-h-0 flex-1 overflow-y-auto">
+    <main ref={mainRef} className="tb-warroom-bg min-h-0 flex-1 overflow-y-auto overscroll-y-contain">
       <div className="mx-auto flex max-w-[1440px] flex-col gap-5 px-6 pb-6">
         <div className="sticky top-0 z-20 -mx-6 border-b border-white/[0.08] bg-[#0B1019]/92 px-6 py-2 backdrop-blur-md">
           <EditorialMarketRibbon
             activeTab={activeTab}
             breadth={breadth.data}
             bTag={bTag}
-            cardByKey={cardByKey}
             data={data}
             prompts={prompts}
             onNavigateTab={(tab) => activeTab !== tab && navigate(tab === 'macro' ? '/market' : `/market?tab=${tab}`)}
@@ -267,6 +293,7 @@ export function MarketPage() {
                     <div className="xl:col-span-5">
                       <MacroOctantCompass
                         octant={data.octant_telemetry}
+                        macroAnchors={compassMacroAnchors}
                         scrubbedPoint={scrubbedPoint}
                         onResetScrub={() => setScrubbedPoint(null)}
                         hoveredQuadrant={hoveredQuadrant}
@@ -391,7 +418,6 @@ function EditorialMarketRibbon({
   activeTab,
   breadth,
   bTag,
-  cardByKey,
   data,
   prompts,
   onNavigateTab,
@@ -401,7 +427,6 @@ function EditorialMarketRibbon({
   activeTab: MarketTab
   breadth: BreadthScreen | undefined
   bTag: string | null
-  cardByKey: Map<string, MarketCard>
   data: MarketScreenWithPillars | undefined
   prompts: EventPrompt[]
   onNavigateTab: (tab: MarketTab) => void
@@ -438,17 +463,6 @@ function EditorialMarketRibbon({
       : spxGex?.regime === 'positive_dampening'
         ? 'border-pos/30 bg-pos/[0.07] text-pos hover:bg-pos/[0.12]'
         : 'border-warn/30 bg-warn/[0.07] text-warn hover:bg-warn/[0.12]'
-
-  const dxyCard = cardByKey.get('DXY')
-  const goldCard = cardByKey.get('GOLD') ?? cardByKey.get('GLD')
-  const dxyVal = isNum(dxyCard?.value) ? dxyCard.value : null
-  const goldVal = isNum(goldCard?.value) ? goldCard.value : null
-  const fmtAnchorLevel = (v: number | null) =>
-    v == null
-      ? '—'
-      : Math.abs(v) >= 1000
-        ? v.toLocaleString('en-US', { minimumFractionDigits: 1, maximumFractionDigits: 1 })
-        : fmtFixed(v, 2)
 
   const dur = conclusion?.since
     ? (conclusion.duration_days != null ? `第 ${conclusion.duration_days} 日（自 ${conclusion.since}）` : `自 ${conclusion.since}`)
@@ -566,20 +580,12 @@ function EditorialMarketRibbon({
               SPX GEX {spxGex.value_bn! > 0 ? '+' : ''}{spxGex.value_bn!.toFixed(2)}B · {gexRegimeShort}
             </Link>
           )}
-          <span
-            data-testid="ribbon-fx-gold-anchors"
-            className="hidden items-center gap-2 font-mono text-secondary xl:inline-flex"
-            title={`美元指数 DXY ${fmtAnchorLevel(dxyVal)} · 黄金 ${fmtAnchorLevel(goldVal)}`}
-          >
-            <span>DXY <strong className="font-medium text-primary">{fmtAnchorLevel(dxyVal)}</strong></span>
-            <span>GOLD <strong className="font-medium text-primary">{fmtAnchorLevel(goldVal)}</strong></span>
-          </span>
           <Link
-            to="/market?tab=volatility#expected-ranges"
+            to="/market?tab=volatility"
             data-testid="market-expected-ranges-link"
             className="whitespace-nowrap font-medium text-info hover:underline"
           >
-            1D/5D 预期区间 →
+            波动率结构 →
           </Link>
           {fundingMeta && plumbing && (
             <Link

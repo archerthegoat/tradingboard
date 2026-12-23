@@ -158,6 +158,24 @@ test('PortfolioPage renders deterministic 6-metric watchlist status strip, enric
               has_pending_dossier: false,
             },
           ],
+          watch_overview: [
+            {
+              symbol: 'STOCK_C',
+              name: 'Synthetic Watch Corp',
+              kind: 'stock',
+              list_bucket: 'watch',
+              as_of: '2026-12-10',
+              price: null,
+              close: null,
+              ret_1d_pct: null,
+              ret_1m_pct: null,
+              earnings_countdown_days: 3,
+              active_trigger_count: 0,
+              fired_trigger_count: 0,
+              has_active_dossier: false,
+              has_pending_dossier: false,
+            },
+          ],
           pending_dossier_reviews: [
             {
               symbol: 'NVDA',
@@ -203,6 +221,19 @@ test('PortfolioPage renders deterministic 6-metric watchlist status strip, enric
               ma200_dist_pct: 11.4,
               dd_52w_pct: -0.8,
             },
+            {
+              symbol: 'STOCK_C',
+              name: 'Synthetic Watch Corp',
+              kind: 'stock',
+              list_bucket: null,
+              as_of: '2026-12-10',
+              price: 88.2,
+              close: 88.2,
+              ret_1d_pct: 1.4,
+              ret_1m_pct: 5.2,
+              ma200_dist_pct: 4.5,
+              dd_52w_pct: -3.2,
+            },
           ],
         })
       }
@@ -228,6 +259,17 @@ test('PortfolioPage renders deterministic 6-metric watchlist status strip, enric
               op: 'lt',
               value: 50,
               note: '旧观察池触发器应被过滤',
+              active: true,
+              created_at: '2026-12-01T00:00:00Z',
+              updated_at: '2026-12-10T00:00:00Z',
+            },
+            {
+              id: 3,
+              symbol: 'STOCK_C',
+              metric: 'price',
+              op: 'lt',
+              value: 80,
+              note: '观察列表触发器不混入核心管理表',
               active: true,
               created_at: '2026-12-01T00:00:00Z',
               updated_at: '2026-12-10T00:00:00Z',
@@ -261,7 +303,7 @@ test('PortfolioPage renders deterministic 6-metric watchlist status strip, enric
   const strip = await screen.findByTestId('watchlist-status-strip')
   await waitFor(() => {
     expect(strip).toHaveTextContent('核心观察 3')
-    expect(strip).toHaveTextContent('监控中提醒 1')
+    expect(strip).toHaveTextContent('观察列表 1')
   })
   expect(strip).toHaveTextContent('自选与提醒')
   expect(strip).toHaveTextContent('待买计划 1')
@@ -273,7 +315,7 @@ test('PortfolioPage renders deterministic 6-metric watchlist status strip, enric
   // 2. Sub-Tab 1: 核心观察 (3) — NVDA (Red pinned first), SPY (ETF enriched via snapshot!), MSFT (calm green visible!)
   const holdingsTable = await screen.findByRole('table', { name: '核心观察清单' })
   await within(holdingsTable).findByText('$602.5')
-  expect(fetchedUrls).toContain('/api/screens/instruments/snapshot?symbols=SPY')
+  expect(fetchedUrls).toContain('/api/screens/instruments/snapshot?symbols=SPY%2CSTOCK_C')
   expect(holdingsTable).not.toHaveTextContent('占比%')
 
   const bodyRows = within(holdingsTable).getAllByRole('row').slice(1)
@@ -287,25 +329,41 @@ test('PortfolioPage renders deterministic 6-metric watchlist status strip, enric
   expect(holdingsTable).toHaveTextContent('52W回撤 -0.8%')
   expect(holdingsTable).toHaveTextContent('MSFT')
   expect(holdingsTable).not.toHaveTextContent('LEGACY_WATCH')
+  expect(holdingsTable).not.toHaveTextContent('STOCK_C')
 
   await user.click(bodyRows[0]!)
   expect(screen.getByTestId('portfolio-probe')).toHaveTextContent('quickFact=NVDA')
 
-  // 3. Sub-Tab 2: 待买计划 Plan (1)
-  await user.click(screen.getByRole('button', { name: '待买计划 Plan (1)' }))
-  const planTable = await screen.findByRole('table', { name: '待买计划列表' })
+  // 3. Sub-Tab 2: 待买与观察 (1 / 1) — clean split between 本周待买计划 & 观察列表
+  await user.click(screen.getByRole('button', { name: '待买与观察 (1 / 1)' }))
+  const planSection = await screen.findByTestId('portfolio-plan-section')
+  expect(planSection).toHaveTextContent('本周待买计划')
+  expect(planSection).toHaveTextContent('每周更新一次 · 本周高概率操作标的')
+  const planTable = within(planSection).getByRole('table', { name: '本周待买计划列表' })
   expect(planTable).toHaveTextContent('SMH')
   expect(planTable).toHaveTextContent('200DMA +9.3%')
   expect(planTable).not.toHaveTextContent('NVDA')
   expect(planTable).not.toHaveTextContent('LEGACY_WATCH')
+  expect(planTable).not.toHaveTextContent('STOCK_C')
 
-  // 4. Sub-Tab 3: 触发器管理 (1)
+  const watchSection = screen.getByTestId('portfolio-watch-section')
+  expect(watchSection).toHaveTextContent('观察列表')
+  expect(watchSection).toHaveTextContent('持续跟踪候选池（不混入首页核心告警）')
+  const watchTable = within(watchSection).getByRole('table', { name: '观察列表' })
+  expect(watchTable).toHaveTextContent('STOCK_C')
+  expect(watchTable).toHaveTextContent('$88.20')
+  expect(watchTable).toHaveTextContent('观察')
+  expect(watchTable).not.toHaveTextContent('SMH')
+  expect(watchTable).not.toHaveTextContent('NVDA')
+
+  // 4. Sub-Tab 3: 触发器管理 (1) — strictly excludes legacy watch & watch_overview triggers
   await user.click(screen.getByRole('button', { name: '触发器管理 (1)' }))
   const trigTable = await screen.findByRole('table', { name: '核心标的触发器管理表' })
   expect(trigTable).toHaveTextContent('NVDA')
   expect(trigTable).toHaveTextContent('PE 5Y 分位 ≤ 20%')
   expect(trigTable).toHaveTextContent('已触发')
   expect(trigTable).not.toHaveTextContent('LEGACY_WATCH')
+  expect(trigTable).not.toHaveTextContent('STOCK_C')
   await user.click(within(trigTable).getByRole('button', { name: 'AI 编辑' }))
   expect(screen.getByTestId('portfolio-probe')).toHaveTextContent('copilotOpen=true')
 
@@ -315,6 +373,21 @@ test('PortfolioPage renders deterministic 6-metric watchlist status strip, enric
   expect(reviewStrip).toHaveTextContent('Blackwell 毛利率重估')
   expect(reviewStrip).toHaveTextContent('$145.0')
   expect(reviewStrip).toHaveTextContent('$168.0')
+
+  // 6. TradingView 3-bucket paste dedup (portfolio > plan > watch) using valid synthetic US tickers
+  await user.click(screen.getByTestId('toggle-tv-paste-sync-btn'))
+  await user.type(screen.getByLabelText('持仓 Portfolio（TradingView 导出）'), 'NASDAQ:SYNA,AMEX:SPY')
+  await user.type(screen.getByLabelText('待买计划 Plan（TradingView 导出）'), 'NASDAQ:SYNA,NASDAQ:SYNB')
+  await user.type(screen.getByLabelText('观察列表 Watch（可选）'), 'NASDAQ:SYNA,NASDAQ:SYNB,NYSE:SYND')
+  expect(screen.getByTestId('tv-portfolio-preview')).toHaveTextContent('解析到 2 个美股代码')
+  expect(screen.getByTestId('tv-plan-preview')).toHaveTextContent('解析到 1 个美股代码')
+  expect(screen.getByTestId('tv-dedup-preview')).toHaveTextContent('SYNA')
+  expect(screen.getByTestId('tv-watch-preview')).toHaveTextContent('解析到 1 个美股代码')
+  expect(screen.getByTestId('tv-watch-preview')).toHaveTextContent('SYND')
+  expect(screen.getByTestId('tv-watch-dedup-preview')).toHaveTextContent('SYNA, SYNB')
+  await user.click(screen.getByTestId('tv-sync-handoff-copilot-btn'))
+  expect(screen.getByTestId('portfolio-probe')).toHaveTextContent('portfolio > plan > watch')
+  expect(screen.getByTestId('portfolio-probe')).toHaveTextContent('watch (1): SYND')
 
   // ZERO /ai/* fetches and ZERO sidecar-* query keys!
   const queryKeys = qc.getQueryCache().getAll().map((q) => String(q.queryKey[0]))
@@ -345,6 +418,24 @@ test('PortfolioPage displays sleek Sync Setup Card with honest legacy_watch_coun
           macro_catalysts: [],
           watchlist_alerts: [],
           watchlist_overview: [],
+          watch_overview: [
+            {
+              symbol: 'STOCK_C',
+              name: 'Synthetic Watch Corp',
+              kind: 'stock',
+              list_bucket: 'watch',
+              as_of: '2026-12-10',
+              price: null,
+              close: null,
+              ret_1d_pct: null,
+              ret_1m_pct: null,
+              earnings_countdown_days: 3,
+              active_trigger_count: 0,
+              fired_trigger_count: 0,
+              has_active_dossier: false,
+              has_pending_dossier: false,
+            },
+          ],
           pending_dossier_reviews: [],
           active_events: [],
           promoted_strategies: [],

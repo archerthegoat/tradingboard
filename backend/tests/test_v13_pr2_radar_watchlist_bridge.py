@@ -818,3 +818,133 @@ def test_radar_endpoint_propagates_ticker_catalyst_sentiment_from_db(
     assert cat_alerts[0]["source_url"] == "https://example.org/nvda-up"
     assert cat_alerts[0]["published_at"] == "2026-06-09T10:00:00Z"
     assert cat_alerts[0]["provenance"] in ("fact", "mixed", "attribution_hypothesis")
+
+
+def test_three_bucket_watchlist_sync_and_radar_watch_overview_isolation(
+    isolated_pr2: tuple[TestClient, Path],
+) -> None:
+    from datetime import date
+
+    from app.domain.bars import Bar
+
+    client, db_file = isolated_pr2
+    ref_now = datetime(2026, 6, 9, 12, 0, tzinfo=UTC)
+    main_app.dependency_overrides[get_now] = lambda: ref_now
+    headers = {"X-TB-Agent-Token": "agent-pr2-secret"}
+    stamp = ref_now.isoformat(timespec="seconds").replace("+00:00", "Z")
+
+    # Seed historical bars & a stale watch symbol before sync.
+    conn = db.connect(db_file)
+    try:
+        bars = [
+            Bar(
+                (date(2026, 1, 1) + timedelta(days=i)).isoformat(),
+                100.0 + i * 0.2,
+                101.0 + i * 0.2,
+                99.0 + i * 0.2,
+                100.0 + i * 0.2,
+                1_000_000.0,
+            )
+            for i in range(60)
+        ]
+        for sym, kind in (
+            ("STOCK_WATCH_A", "stock"),
+            ("STOCK_OLD_W", "stock"),
+            ("QQQ", "etf"),
+        ):
+            store.upsert_instrument(conn, sym, kind, sym)
+            store.upsert_bars(conn, sym, bars, "synthetic", stamp)
+        store.insert_watchlist(conn, "STOCK_OLD_W", "watch", False, stamp)
+        # Add triggered alert & catalyst on watch stock: MUST NEVER leak into watchlist_alerts!
+        store.create_watchlist_trigger(
+            conn,
+            symbol="STOCK_WATCH_A",
+            metric="price",
+            op="gt",
+            value=1.0,
+            note="Watch trigger isolation check",
+            created_at=stamp,
+        )
+        store.upsert_news_briefs(
+            conn,
+            [
+                {
+                    "dedup_hash": "d" * 64,
+                    "scope": "ticker",
+                    "symbol": "STOCK_WATCH_A",
+                    "pillar": None,
+                    "catalyst_type": "guidance",
+                    "sentiment": 1,
+                    "importance": 3,
+                    "title": "Synthetic watch catalyst",
+                    "summary": "Must stay out of core watchlist alerts.",
+                    "tags_json": json.dumps(["watch"]),
+                    "source_name": "SynthWire",
+                    "source_url": "https://example.org/watch",
+                    "published_at": "2026-06-09T09:00:00Z",
+                    "ingested_at": stamp,
+                    "expires_at": "2026-09-09T12:00:00Z",
+                }
+            ],
+        )
+        store.bump_generation(conn)
+        conn.commit()
+    finally:
+        conn.close()
+
+    # 1) Watch-only sync with prune=True leaves portfolio/plan empty (core_pool_empty=True)
+    #    while populating watch_overview and pruning STOCK_OLD_W!
+    r_watch = client.put(
+        "/api/watchlist/sync",
+        headers=headers,
+        json={"watch": ["STOCK_WATCH_A", "QQQ"], "prune": True},
+    )
+    assert r_watch.status_code == 200, r_watch.text
+    bw = r_watch.json()
+    assert bw["portfolio"] == []
+    assert bw["plan"] == []
+    assert bw["watch"] == ["STOCK_WATCH_A", "QQQ"]
+    assert bw["pruned"] == ["STOCK_OLD_W"]
+
+    r_rad1 = client.get("/api/screens/radar")
+    assert r_rad1.status_code == 200, r_rad1.text
+    d1 = r_rad1.json()
+    assert d1["core_pool_empty"] is True
+    assert d1["watchlist_overview"] == []
+    assert d1["watchlist_alerts"] == []
+    watch_syms = [item["symbol"] for item in d1["watch_overview"]]
+    assert watch_syms == ["QQQ", "STOCK_WATCH_A"] or set(watch_syms) == {"QQQ", "STOCK_WATCH_A"}
+    by_wsym = {item["symbol"]: item for item in d1["watch_overview"]}
+    assert by_wsym["STOCK_WATCH_A"]["list_bucket"] == "watch"
+    assert by_wsym["STOCK_WATCH_A"]["price"] is not None
+    assert by_wsym["STOCK_WATCH_A"]["fired_trigger_count"] == 1
+    assert by_wsym["QQQ"]["kind"] == "etf"
+    assert by_wsym["QQQ"]["list_bucket"] == "watch"
+    assert by_wsym["QQQ"]["price"] is not None
+
+    # 2) Precedence `portfolio > plan > watch` strips overlapping symbols from lower buckets.
+    r_prec = client.put(
+        "/api/watchlist/sync",
+        headers=headers,
+        json={
+            "portfolio": ["STOCK_PORT_A"],
+            "plan": ["STOCK_PORT_A", "STOCK_PLAN_A"],
+            "watch": ["STOCK_PORT_A", "STOCK_PLAN_A", "STOCK_WATCH_A"],
+            "prune_watch": True,
+        },
+    )
+    assert r_prec.status_code == 200, r_prec.text
+    bp = r_prec.json()
+    assert bp["portfolio"] == ["STOCK_PORT_A"]
+    assert bp["plan"] == ["STOCK_PLAN_A"]
+    assert bp["watch"] == ["STOCK_WATCH_A"]
+    assert "QQQ" in bp["pruned"]
+
+    # 3) Backward-compat when `watch` is omitted from request.
+    r_compat = client.put(
+        "/api/watchlist/sync",
+        headers=headers,
+        json={"portfolio": ["STOCK_PORT_A"], "plan": ["STOCK_PLAN_A"], "prune": False},
+    )
+    assert r_compat.status_code == 200, r_compat.text
+    assert r_compat.json()["watch"] == []
