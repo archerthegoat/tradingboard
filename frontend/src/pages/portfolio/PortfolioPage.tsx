@@ -15,7 +15,8 @@ import {
   watchlistTriggersQuery,
 } from '@/api/queries'
 import { useAiWorkspace, useReportAiContext } from '@/components/AiWorkspaceContext'
-import { Segmented, type SegmentedOption } from '@/components/Primitives'
+import { OpticalPlate, TactileButton } from '@/components/motion'
+import { Segmented, type SegmentedOption, StatusGem } from '@/components/Primitives'
 import { useUrlState } from '@/lib/urlState'
 import { cn } from '@/lib/utils'
 import { PendingDossierReviewStrip } from '@/pages/radar/PendingDossierReviewStrip'
@@ -211,28 +212,23 @@ export function PortfolioPage() {
           data-testid="watchlist-status-strip"
           className="tb-plate flex flex-col overflow-hidden"
         >
-          <div className="flex flex-wrap items-center justify-between gap-3 border-b border-white/[0.07] px-6 py-3.5 tabular-nums">
+          <div className="flex flex-wrap items-center justify-between gap-3 px-6 py-3.5 tabular-nums">
             <h1 className="inline-flex items-center gap-2 text-heading font-semibold tracking-tight text-primary">
               <BellRing className="h-4 w-4 text-info" aria-hidden="true" />
               <span>自选与提醒</span>
             </h1>
 
             <div className="flex flex-wrap items-center gap-2.5 text-xs tabular-nums">
-              <button
-                type="button"
+              <TactileButton
+                variant={tvSyncOpen ? 'primary' : 'glass'}
+                size="xs"
                 data-testid="toggle-tv-paste-sync-btn"
                 aria-expanded={tvSyncOpen}
                 onClick={() => setTvSyncOpen((v) => !v)}
-                className={cn(
-                  'inline-flex h-7 items-center gap-1.5 rounded-full border px-3 text-xs font-medium transition-colors',
-                  tvSyncOpen
-                    ? 'border-info/40 bg-info/[0.12] text-primary'
-                    : 'border-white/[0.12] bg-white/[0.045] text-info hover:border-info/35 hover:bg-info/[0.08] hover:text-primary',
-                )}
               >
-                <ClipboardPaste className="h-3.5 w-3.5" aria-hidden="true" />
+                <ClipboardPaste className="h-3.5 w-3.5 text-info" aria-hidden="true" />
                 <span>粘贴 TradingView 同步</span>
-              </button>
+              </TactileButton>
               {radar?.feed_freshness?.watchlist_updated_at && (
                 <span className="font-mono text-muted">
                   自选同步 {formatPublishedTimeShort(radar.feed_freshness.watchlist_updated_at)}
@@ -240,6 +236,7 @@ export function PortfolioPage() {
               )}
             </div>
           </div>
+          <hr className="tb-hairline" />
 
           <div className="grid grid-cols-2 divide-x divide-y divide-white/[0.06] sm:grid-cols-3 lg:grid-cols-6 lg:divide-y-0 tabular-nums">
             {metrics.map((m) => (
@@ -260,30 +257,31 @@ export function PortfolioPage() {
             data-testid="tv-paste-sync-panel"
             className="tb-plate flex flex-col gap-4 p-6 text-xs"
           >
-            <div className="flex flex-wrap items-center justify-between gap-3 border-b border-white/[0.07] pb-3">
+            <div className="flex flex-wrap items-center justify-between gap-3">
               <div className="flex flex-wrap items-center gap-2.5">
                 <h2 className="inline-flex items-center gap-2 text-table font-semibold text-primary">
                   <ClipboardPaste className="h-4 w-4 text-info" aria-hidden="true" />
                   <span>粘贴 TradingView 同步</span>
                 </h2>
                 <span className="inline-flex items-center gap-1.5 text-xs text-info">
-                  <span aria-hidden="true" className="h-1.5 w-1.5 rounded-full bg-info" />
+                  <StatusGem tone="info" />
                   <span>需人工确认</span>
                 </span>
                 <span className="text-xs text-muted">
                   自动去除交易所前缀、分组标题与非美股标的，不直接写库
                 </span>
               </div>
-              <button
-                type="button"
+              <TactileButton
+                variant="glass"
+                size="xs"
                 aria-label="收起粘贴同步面板"
                 onClick={() => setTvSyncOpen(false)}
-                className="inline-flex h-7 items-center gap-1 rounded-full border border-white/[0.09] bg-white/[0.03] px-2.5 text-xs text-secondary transition-colors hover:border-white/[0.18] hover:text-primary"
               >
                 <X className="h-3.5 w-3.5" aria-hidden="true" />
                 <span>收起</span>
-              </button>
+              </TactileButton>
             </div>
+            <hr className="tb-hairline" />
 
             <div className="grid gap-4 md:grid-cols-3">
               <div className="flex flex-col gap-2">
@@ -374,7 +372,8 @@ export function PortfolioPage() {
               </div>
             </div>
 
-            <div className="flex flex-wrap items-center justify-between gap-3 border-t border-white/[0.07] pt-3">
+            <hr className="tb-hairline" />
+            <div className="flex flex-wrap items-center justify-between gap-3">
               <label className="inline-flex cursor-pointer items-center gap-2 text-xs text-secondary">
                 <input
                   type="checkbox"
@@ -391,21 +390,16 @@ export function PortfolioPage() {
                     合计 {totalParsedSymbols} 个美股标的
                   </span>
                 )}
-                <button
-                  type="button"
+                <TactileButton
+                  variant={totalParsedSymbols > 0 ? 'primary' : 'glass'}
+                  size="sm"
                   data-testid="tv-sync-handoff-copilot-btn"
                   disabled={totalParsedSymbols === 0}
                   onClick={handleSubmitTvSyncToCopilot}
-                  className={cn(
-                    'inline-flex h-8 items-center gap-1.5 rounded-full border px-4 text-xs font-medium transition-colors',
-                    totalParsedSymbols > 0
-                      ? 'border-info/40 bg-info/[0.12] text-primary hover:bg-info/[0.20]'
-                      : 'cursor-not-allowed border-white/[0.08] bg-white/[0.02] text-muted',
-                  )}
                 >
                   <SlidersHorizontal className="h-3.5 w-3.5 text-info" aria-hidden="true" />
                   <span>生成同步确认卡</span>
-                </button>
+                </TactileButton>
               </div>
             </div>
           </section>
@@ -435,27 +429,27 @@ export function PortfolioPage() {
                 </p>
               </div>
               <div className="flex flex-wrap items-center gap-2.5">
-                <button
-                  type="button"
+                <TactileButton
+                  variant="primary"
+                  size="sm"
                   data-testid="setup-card-tv-paste-sync-btn"
                   onClick={() => setTvSyncOpen(true)}
-                  className="inline-flex h-8 shrink-0 items-center gap-1.5 whitespace-nowrap rounded-full border border-info/35 bg-info/[0.10] px-4 text-xs font-medium text-primary transition-colors hover:bg-info/[0.18]"
                 >
                   <ClipboardPaste className="h-3.5 w-3.5 text-info" aria-hidden="true" />
                   <span>粘贴 TradingView 同步</span>
-                </button>
-                <button
-                  type="button"
+                </TactileButton>
+                <TactileButton
+                  variant="glass"
+                  size="sm"
                   onClick={() =>
                     openCopilot({
                       prompt: '/watch 请指导我完成核心观察（portfolio）与待买计划（plan）自选分组同步，并配置关键估值与趋势提醒。',
                     })
                   }
-                  className="inline-flex h-8 shrink-0 items-center gap-1.5 whitespace-nowrap rounded-full border border-white/[0.12] bg-white/[0.05] px-4 text-xs font-medium text-primary transition-colors hover:border-white/[0.22] hover:bg-white/[0.10]"
                 >
                   <SlidersHorizontal className="h-3.5 w-3.5 text-info" aria-hidden="true" />
                   <span>通过 Copilot 引导同步</span>
-                </button>
+                </TactileButton>
               </div>
             </div>
 
@@ -504,29 +498,53 @@ export function PortfolioPage() {
         {/* Sub-Tab 2: 待买与观察 (M / W) */}
         {subTab === 'plan' && (
           <section aria-label="待买与观察工作区" data-testid="portfolio-tab-plan" className="flex flex-col gap-5">
-            <div data-testid="portfolio-plan-section" className="flex flex-col gap-2.5">
-              <div className="flex flex-wrap items-baseline justify-between gap-2">
-                <h2 className="text-table font-semibold tracking-tight text-primary">本周待买计划</h2>
+            <OpticalPlate
+              as="div"
+              beam={false}
+              data-testid="portfolio-plan-section"
+              className="flex flex-col gap-3 p-5"
+            >
+              <div className="relative z-10 flex flex-wrap items-baseline justify-between gap-2">
+                <h2 className="inline-flex items-center gap-2 text-table font-semibold tracking-tight text-primary">
+                  <StatusGem tone="info" />
+                  <span>本周待买计划</span>
+                </h2>
                 <span className="text-xs text-muted">每周更新一次 · 本周高概率操作标的</span>
               </div>
-              <PortfolioInstrumentTable
-                rows={planRows}
-                mode="plan"
-                emptyMessage="本周暂无高概率待买计划标的"
-              />
-            </div>
+              <hr className="tb-hairline relative z-10" />
+              <div className="relative z-10">
+                <PortfolioInstrumentTable
+                  rows={planRows}
+                  mode="plan"
+                  emptyMessage="本周暂无高概率待买计划标的"
+                />
+              </div>
+            </OpticalPlate>
 
-            <div data-testid="portfolio-watch-section" className="flex flex-col gap-2.5 border-t border-white/[0.10] pt-5">
-              <div className="flex flex-wrap items-baseline justify-between gap-2">
-                <h2 className="text-table font-semibold tracking-tight text-primary">观察列表</h2>
+            <hr className="tb-hairline" />
+
+            <OpticalPlate
+              as="div"
+              beam={false}
+              data-testid="portfolio-watch-section"
+              className="flex flex-col gap-3 p-5"
+            >
+              <div className="relative z-10 flex flex-wrap items-baseline justify-between gap-2">
+                <h2 className="inline-flex items-center gap-2 text-table font-semibold tracking-tight text-primary">
+                  <StatusGem tone="neutral" />
+                  <span>观察列表</span>
+                </h2>
                 <span className="text-xs text-muted">持续跟踪候选池（不混入首页核心告警）</span>
               </div>
-              <PortfolioInstrumentTable
-                rows={watchRows}
-                mode="watch"
-                emptyMessage="当前暂无持续观察标的"
-              />
-            </div>
+              <hr className="tb-hairline relative z-10" />
+              <div className="relative z-10">
+                <PortfolioInstrumentTable
+                  rows={watchRows}
+                  mode="watch"
+                  emptyMessage="当前暂无持续观察标的"
+                />
+              </div>
+            </OpticalPlate>
           </section>
         )}
 

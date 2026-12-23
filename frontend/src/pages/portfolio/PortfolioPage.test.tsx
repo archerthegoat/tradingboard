@@ -493,3 +493,93 @@ test('v11.0 Tab 2 static hygiene guard: ZERO Sparkles/✦, backdrop-blur, tb-gla
   }
   expect(violations).toEqual([])
 })
+
+test('v14 Wave 4 optical polish: plan & watch sections use OpticalPlate (beam off), hairline dividers, StatusGem, and TactileButton without violating static hygiene', async () => {
+  vi.stubGlobal(
+    'fetch',
+    vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
+      const req = input instanceof Request ? input : new Request(input, init)
+      const url = new URL(req.url)
+      if (url.pathname === '/api/screens/radar') {
+        return json({
+          schema_version: 'tb.radar/1',
+          as_of: '2026-12-10',
+          oos_start: '2022-12-01',
+          chain_valid: true,
+          chain_errors: [],
+          core_pool_empty: false,
+          legacy_watch_count: 0,
+          market_summary: { as_of: '2026-12-10', overall_state: 'normal', regime_label: '常态扩张', funding_state: 'ample', pillars: [], anchors: [] },
+          macro_catalysts: [],
+          watchlist_alerts: [],
+          watchlist_overview: [
+            {
+              symbol: 'SYNA',
+              name: 'Synth Plan ETF',
+              kind: 'etf',
+              list_bucket: 'plan',
+              as_of: '2026-12-10',
+              price: 100,
+              close: 100,
+              ret_1d_pct: 0.5,
+              ret_1m_pct: 2.0,
+              active_trigger_count: 0,
+              fired_trigger_count: 0,
+              has_active_dossier: false,
+              has_pending_dossier: false,
+            },
+          ],
+          watch_overview: [
+            {
+              symbol: 'SYNB',
+              name: 'Synth Watch Corp',
+              kind: 'stock',
+              list_bucket: 'watch',
+              as_of: '2026-12-10',
+              price: 50,
+              close: 50,
+              ret_1d_pct: -0.3,
+              ret_1m_pct: 1.0,
+              active_trigger_count: 0,
+              fired_trigger_count: 0,
+              has_active_dossier: false,
+              has_pending_dossier: false,
+            },
+          ],
+          pending_dossier_reviews: [],
+          active_events: [],
+          promoted_strategies: [],
+          backlog_counts: { dev_strategies: 0, published_events: 0, promoted_strategies: 0, unreviewed_dev_ready: 0 },
+          events_radar: { events_version: 'v2.1', as_of: '2026-12-10', oos_start: '2022-12-01', recent_window_days: 30, published_active: [], published_all: [], waiting_oos_pool: [], watch_pool: [] },
+        })
+      }
+      if (url.pathname === '/api/watchlist/triggers') return json({ items: [] })
+      if (url.pathname === '/api/valuation/dossiers/pending') return json({ as_of: '2026-12-10', items: [] })
+      return json({}, 404)
+    }),
+  )
+
+  render(
+    <QueryClientProvider client={new QueryClient({ defaultOptions: { queries: { retry: false } } })}>
+      <MemoryRouter initialEntries={['/portfolio?tab=plan']}>
+        <AiWorkspaceProvider>
+          <QuickFactProvider>
+            <PortfolioPage />
+          </QuickFactProvider>
+        </AiWorkspaceProvider>
+      </MemoryRouter>
+    </QueryClientProvider>,
+  )
+
+  const planSection = await screen.findByTestId('portfolio-plan-section')
+  const watchSection = screen.getByTestId('portfolio-watch-section')
+  expect(planSection.className).toContain('tb-optical-plate')
+  expect(planSection.className).toContain('tb-grain')
+  expect(planSection).toHaveAttribute('data-beam', 'off')
+  expect(planSection.querySelector('.tb-gem-dot')).not.toBeNull()
+  expect(planSection.querySelector('.tb-hairline')).not.toBeNull()
+  expect(watchSection.className).toContain('tb-optical-plate')
+  expect(watchSection).toHaveAttribute('data-beam', 'off')
+  expect(watchSection.querySelector('.tb-gem-dot')).not.toBeNull()
+  expect(screen.getByTestId('toggle-tv-paste-sync-btn').className).toContain('tb-fused-btn')
+})

@@ -60,6 +60,11 @@ class SidecarChatRequest(BaseModel):
     conversation_id: str | None = None
 
 
+class ActionProposeRequest(_StrictBody):
+    tool_name: str = Field(min_length=1, max_length=128)
+    args: dict[str, Any] = Field(default_factory=dict)
+
+
 class ActionConfirmRequest(_StrictBody):
     confirm_nonce: str = Field(min_length=1, max_length=256)
 
@@ -307,18 +312,122 @@ def _sse_stream_headers() -> dict[str, str]:
     return {"Cache-Control": "no-cache", "X-Accel-Buffering": "no"}
 
 
+_DAILY_BRIEF_PROMPT_VERSION = "w4_1d_first_v1"
+
 _DAILY_BRIEF_SYSTEM_PROMPT = (
     context_pack.ANTI_INJECTION_SYSTEM_PROMPT
     + "\n6. 请输出精炼中文「每日盘面简报」，严格采用以下 3 段 Markdown 结构"
-    + "（总字数不超过 240 字）：\n"
+    + "（总字数不超过 260 字）：\n"
     + "   - **盘面定调**：1-2 句概括宏观姿态、四柱状态与目标暴露。\n"
-    + "   - **板块与波动异动**：点出领涨/走弱板块 Top 信号与 VIX1D/VVIX/SPX 周度 ±1σ 关键数字。\n"
-    + "   - **今日关键证伪点**：列出 1-2 条可观测证伪阈值或风险触发点。\n"
+    + "   - **板块与波动异动**：必须优先引用当日 `1D`（`rel_1d`）单日板块涨跌"
+    + "与当日资金流（`flow_1d_large_net` / `flow_1d_pct_dv`），"
+    + "`background_context` 中的 `1W`/`1M`（`rel_1w`/`rel_1m`）仅作背景参考"
+    + "（严禁将 `1W`/`1M` 表述为当日涨跌；若 `rel_1d_available=false` 或 `rel_1d` 为空，"
+    + "必须明示当日 1D 缺失，严禁补零）；同时点出 VIX1D/VVIX/SPX 周度 ±1σ 关键数字。\n"
+    + "   - **今日关键证伪点**：列出 1-2 条条件句式证伪阈值，"
+    + "严格使用「若 <具体可观测价位/指标/状态>，则 <对应判断失效>」格式。\n"
     + "7. 严禁虚构数值或输出买卖下单指令，注意区分量纲："
     + "`daily_verdict.stress_score` 为四柱压力计数（`0-8` 分制，见 `stress_score_scale`），"
     + "与八象限综合压力分（`octant_composite_score_0_100`，`0-100` 分制）完全不同，切勿混用；"
     + "末尾必须附带提供的 `[tb_data_hash:<12位哈希>]`。"
 )
+
+
+def _compact_daily_brief_sectors(sectors_raw: Any) -> dict[str, Any]:
+    """Rank sectors `1D`-first (`rel_1d`); label `1W`/`1M` strictly as `background_context`."""
+    rows: list[Mapping[str, Any]] = []
+    if isinstance(sectors_raw, Mapping) and isinstance(sectors_raw.get("groups"), list):
+        for grp in sectors_raw["groups"]:
+            if isinstance(grp, Mapping) and isinstance(grp.get("rows"), list):
+                rows.extend(r for r in grp["rows"] if isinstance(r, Mapping))
+            else:
+                pass
+    elif isinstance(sectors_raw, Mapping) and isinstance(sectors_raw.get("rows"), list):
+        rows.extend(r for r in sectors_raw["rows"] if isinstance(r, Mapping))
+    else:
+        pass
+
+    scored_1d: list[tuple[float, dict[str, Any]]] = []
+    scored_bg: list[tuple[float, dict[str, Any]]] = []
+    seen: set[str] = set()
+    for row in rows:
+        sym = str(row.get("symbol") or "").strip().upper()
+        if not sym or sym in seen:
+            continue
+        else:
+            pass
+        rel_1d = context_pack._finite_float(row.get("rel_1d"))
+        rel_1w = context_pack._finite_float(row.get("rel_1w"))
+        rel_1m = context_pack._finite_float(row.get("rel_1m"))
+        bg_score = rel_1w if rel_1w is not None else rel_1m
+        if rel_1d is None and bg_score is None:
+            continue
+        else:
+            pass
+        seen.add(sym)
+        bg_ctx: dict[str, Any] = {
+            "rel_1w": rel_1w,
+            "rel_1m": rel_1m,
+            "quadrant": row.get("quadrant"),
+        }
+        large_net_5d = context_pack._finite_float(row.get("large_net_5d"))
+        if large_net_5d is not None:
+            bg_ctx["large_net_5d"] = large_net_5d
+        else:
+            pass
+        entry: dict[str, Any] = {
+            "symbol": sym,
+            "label": str(row.get("label") or sym),
+            "rel_1d": rel_1d,
+            "background_context": bg_ctx,
+        }
+        large_net_1d = context_pack._finite_float(row.get("large_net"))
+        if large_net_1d is not None:
+            entry["flow_1d_large_net"] = large_net_1d
+        else:
+            pass
+        flow_1d_pct_dv = context_pack._finite_float(row.get("large_net_pct_dv"))
+        if flow_1d_pct_dv is not None:
+            entry["flow_1d_pct_dv"] = flow_1d_pct_dv
+        else:
+            pass
+        rvol_1d = context_pack._finite_float(row.get("rvol_1d"))
+        if rvol_1d is not None:
+            entry["rvol_1d"] = rvol_1d
+        else:
+            pass
+        if rel_1d is not None:
+            scored_1d.append((rel_1d, entry))
+        elif bg_score is not None:
+            scored_bg.append((bg_score, entry))
+        else:
+            pass
+
+    if scored_1d:
+        scored_1d.sort(key=lambda item: item[0], reverse=True)
+        return {
+            "ranking_basis": "rel_1d",
+            "rel_1d_available": True,
+            "leaders": [it[1] for it in scored_1d[:3]],
+            "laggards": [it[1] for it in reversed(scored_1d[-3:])],
+        }
+    elif scored_bg:
+        scored_bg.sort(key=lambda item: item[0], reverse=True)
+        return {
+            "ranking_basis": "background_1w_1m_missing_1d",
+            "rel_1d_available": False,
+            "leaders": [],
+            "laggards": [],
+            "background_leaders": [it[1] for it in scored_bg[:3]],
+            "background_laggards": [it[1] for it in reversed(scored_bg[-3:])],
+        }
+    else:
+        return {
+            "ranking_basis": "unavailable",
+            "rel_1d_available": False,
+            "leaders": [],
+            "laggards": [],
+        }
 
 
 def _extract_octant_score_0_100(
@@ -489,7 +598,7 @@ def _build_daily_brief_facts(
         else None
     )
     compact_radar = _compact_daily_brief_radar(rd)
-    sectors_s = tool_harness._extract_sector_leaders_laggards(sd)
+    sectors_s = _compact_daily_brief_sectors(sd)
     vol_s = tool_harness._extract_vol_event_risk(vd)
     facts_payload = {
         "as_of": as_of,
@@ -497,7 +606,11 @@ def _build_daily_brief_facts(
         "sectors": sectors_s,
         "volatility": vol_s,
     }
-    canon = json.dumps(facts_payload, ensure_ascii=False, sort_keys=True, separators=(",", ":"))
+    hash_input = {
+        "prompt_version": _DAILY_BRIEF_PROMPT_VERSION,
+        "facts": facts_payload,
+    }
+    canon = json.dumps(hash_input, ensure_ascii=False, sort_keys=True, separators=(",", ":"))
     fact_hash = hashlib.sha256(canon.encode("utf-8")).hexdigest()[:12]
     return as_of, facts_payload, fact_hash
 
@@ -1099,6 +1212,42 @@ def create_app(runtime: SidecarRuntime | None = None, *, enforce_isolation: bool
         return HTTPException(
             code, _safe_http_detail(fallback, exc, sensitive_paths=_sensitive_paths())
         )
+
+    @api.post("/ai/actions/propose")
+    def ai_action_propose(body: ActionProposeRequest, request: Request) -> dict[str, Any]:
+        _enforce_post_csrf_guard(request)
+        tool_name = body.tool_name.strip()
+        if not tool_name:
+            raise HTTPException(status_code=422, detail="tool_name must not be empty")
+        elif tool_name in tool_harness.RING0_TOOL_NAMES:
+            raise HTTPException(
+                status_code=403,
+                detail="Ring 0 read tools are not allowed on /ai/actions/propose",
+            )
+        elif tool_name not in tool_harness.RING1_TOOL_NAMES:
+            raise HTTPException(
+                status_code=403,
+                detail="Only allowlisted Ring 1 write tools may be proposed",
+            )
+        else:
+            pass
+        try:
+            proposal = tool_harness.propose_ring1_action(
+                tool_name,
+                body.args,
+                client=rt.get_core_client(),
+                store=rt.get_action_store(),
+            )
+        except context_pack.SidecarIsolationError as exc:
+            raise _err_resp(403, "Blocked by Sidecar Ring 2 isolation wall", exc) from exc
+        except ValueError as exc:
+            raise _err_resp(422, "Invalid Ring 1 proposal arguments", exc) from exc
+        except tb_client.TradingBoardClientError as exc:
+            code = exc.status_code if exc.status_code in (400, 404, 409, 412, 422) else 502
+            raise _err_resp(
+                code, "TradingBoard Core read failed while building proposal", exc
+            ) from exc
+        return proposal.to_public_dict()
 
     @api.post("/ai/actions/{proposal_id}/confirm")
     def ai_action_confirm(

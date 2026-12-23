@@ -1,5 +1,5 @@
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query'
-import { render, screen, waitFor, within } from '@testing-library/react'
+import { fireEvent, render, screen, waitFor, within } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
 import { MemoryRouter } from 'react-router'
 import { afterEach, beforeEach, expect, test, vi } from 'vitest'
@@ -2214,4 +2214,43 @@ test('v14 4th view tab 轮动回调 lazy-loads rotation-pullbacks, filters leade
   // Clicking target sector chip opens SectorDrawer
   await userEvent.click(within(chips).getByRole('button', { name: /半导体/ }))
   expect(await screen.findByRole('complementary', { name: 'SMH 详情' })).toBeInTheDocument()
+})
+
+test('v14 Wave 4 optical polish: ranking rows use tb-editorial-row + --rx + StatusGem and SectorDrawer uses hairline dividers with opaque header', async () => {
+  vi.stubGlobal(
+    'fetch',
+    vi.fn(async (request: Request) => {
+      const url = new URL(request.url)
+      if (url.pathname === '/api/screens/sectors') return json(sectors)
+      if (url.pathname === '/api/screens/market') return json(marketCotPayload)
+      if (url.pathname === '/api/screens/sector') return json(makeDetail('SMH', '半导体'))
+      return new Response('{}', { status: 404 })
+    }),
+  )
+
+  renderAt('/sectors')
+  const table = await screen.findByRole('region', { name: '强弱排名' })
+  const firstRow = table.querySelector('tbody tr') as HTMLTableRowElement | null
+  expect(firstRow).not.toBeNull()
+  expect(firstRow!.className).toContain('tb-editorial-row')
+  expect(firstRow!.querySelector('.tb-gem-dot')).not.toBeNull()
+
+  vi.spyOn(firstRow!, 'getBoundingClientRect').mockReturnValue({
+    x: 10,
+    y: 20,
+    left: 10,
+    top: 20,
+    right: 410,
+    bottom: 60,
+    width: 400,
+    height: 40,
+    toJSON: () => ({}),
+  })
+  fireEvent.pointerMove(firstRow!, { clientX: 110, clientY: 35 })
+  expect(firstRow!.style.getPropertyValue('--rx')).toBe('100.0px')
+
+  await userEvent.click(firstRow!)
+  const drawer = await screen.findByTestId('sector-drawer')
+  expect(drawer.querySelector('header')?.className).toContain('bg-[#0B1019]/95')
+  expect(drawer.querySelectorAll('.tb-hairline').length).toBeGreaterThanOrEqual(1)
 })

@@ -303,7 +303,7 @@ def test_sidecar_server_health_sse_and_research_inbox(tmp_path: Path, monkeypatc
         pass
     monkeypatch.delenv("TB_HUMAN_TOKEN", raising=False)
 
-    # 2. Verify exact 9 DSH v13 routes and NO PUT/PATCH/DELETE methods.
+    # 2. Verify exact 10 DSH v14 routes and NO PUT/PATCH/DELETE methods.
     expected_ai_paths = {
         "/ai/health",
         "/ai/synthesize",
@@ -311,6 +311,7 @@ def test_sidecar_server_health_sse_and_research_inbox(tmp_path: Path, monkeypatc
         "/ai/daily-brief",
         "/ai/daily-brief/warm",
         "/ai/chat",
+        "/ai/actions/propose",
         "/ai/actions/{proposal_id}/confirm",
         "/ai/actions/{proposal_id}/cancel",
         "/ai/jobs/{job_id}",

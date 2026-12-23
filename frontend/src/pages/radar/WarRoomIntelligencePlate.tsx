@@ -13,13 +13,13 @@ import {
   type ExpectedRangeHorizonModel,
   type MarketCard,
   type MarketScreen,
-  PILLAR_STATE_STYLE,
   type RotationPullbacksScreen,
   type SymbolExpectedRangeModel,
 } from '@/api/queries'
 import type { components } from '@/api/schema'
 import { useAiWorkspace } from '@/components/AiWorkspaceContext'
-import { StatusBadge, type StatusBadgeTone } from '@/components/Primitives'
+import { GraduatedRangeRuler, OpticalOdometer, TactileButton } from '@/components/motion'
+import { Segmented, StatusBadge, type StatusBadgeTone, StatusGem, type StatusGemTone } from '@/components/Primitives'
 import { useQuickFact } from '@/components/QuickFactContext'
 import { cn } from '@/lib/utils'
 import { fmtFixed, fmtSignedPct, fmtSignedPp, isNum } from '@/pages/market/marketFormat'
@@ -215,6 +215,23 @@ function buildRangeCalibrationTooltip(
   return parts.join(' · ')
 }
 
+function pillarStateToGemTone(state: string | null | undefined): StatusGemTone {
+  if (state === 'normal') return 'pos'
+  if (state === 'alert') return 'warn'
+  if (state === 'high') return 'neg'
+  return 'neutral'
+}
+
+const RANGE_HORIZON_OPTIONS = [
+  { value: '1', label: '1D' },
+  { value: '5', label: '5D' },
+] as const
+
+const SECTOR_HORIZON_OPTIONS = [
+  { value: '1w', label: '1W' },
+  { value: '1m', label: '1M' },
+] as const
+
 function RangeMiniBar({
   symbol,
   close,
@@ -235,53 +252,26 @@ function RangeMiniBar({
   const rawBand = horizon.raw_1sigma
   const lo = Math.min(close, activeBand.low, rawBand.low)
   const hi = Math.max(close, activeBand.high, rawBand.high)
-  const span = Math.max(1e-6, hi - lo)
-  const pct = (v: number) => Math.max(0, Math.min(100, ((v - lo) / span) * 100))
-  const markerPos = (v: number) => ({
-    left: Math.max(1, Math.min(99, ((v - lo) / span) * 100)),
-    clamped: v < lo || v > hi,
-  })
-
-  const activeLeft = pct(activeBand.low)
-  const activeWidth = Math.max(6, pct(activeBand.high) - activeLeft)
-  const spotLeft = pct(close)
   const style = GEX_REGIME_STYLE[gexRegime] ?? GEX_REGIME_STYLE.unavailable
   const ema20 = isNum(anchors?.ema20) ? anchors!.ema20! : null
   const ma200 = isNum(anchors?.ma200) ? anchors!.ma200! : null
-  const emaTick = ema20 != null ? markerPos(ema20) : null
-  const ma200Tick = ma200 != null ? markerPos(ma200) : null
   const calibrationTitle = buildRangeCalibrationTooltip(symbol, horizon)
 
   return (
-    <div className="flex flex-col gap-1 tabular-nums" title={calibrationTitle}>
-      <div className="flex items-baseline justify-between gap-2 font-mono text-xs">
-        <span className="text-secondary">
-          {fmtRangePrice(activeBand.low, symbol)}–{fmtRangePrice(activeBand.high, symbol)}
-        </span>
-        <span className="text-muted">±{(activeBand.width_pct / 2).toFixed(2)}%</span>
-      </div>
-      <div className="relative h-2 w-full rounded-full bg-white/[0.08]" aria-hidden="true">
-        <div
-          className={cn('absolute top-0 h-full rounded-full border', style.bandCls)}
-          style={{ left: `${activeLeft}%`, width: `${activeWidth}%` }}
-        />
-        {emaTick && (
-          <span
-            className="absolute top-1/2 h-2.5 w-0.5 -translate-x-1/2 -translate-y-1/2 rounded-full bg-warn/85"
-            style={{ left: `${emaTick.left}%` }}
-          />
-        )}
-        {ma200Tick && (
-          <span
-            className="absolute top-1/2 h-2.5 w-0.5 -translate-x-1/2 -translate-y-1/2 rounded-full bg-accent-violet/85"
-            style={{ left: `${ma200Tick.left}%` }}
-          />
-        )}
-        <span
-          className="absolute top-1/2 h-3 w-0.5 -translate-x-1/2 -translate-y-1/2 rounded-full bg-primary"
-          style={{ left: `${spotLeft}%` }}
-        />
-      </div>
+    <div className="flex flex-col gap-1 tabular-nums">
+      <GraduatedRangeRuler
+        low={lo}
+        high={hi}
+        bandLow={activeBand.low}
+        bandHigh={activeBand.high}
+        spot={close}
+        bandClassName={style.bandCls}
+        ema20={ema20}
+        ma200={ma200}
+        title={calibrationTitle}
+        leftLabel={`${fmtRangePrice(activeBand.low, symbol)}–${fmtRangePrice(activeBand.high, symbol)}`}
+        rightLabel={<OpticalOdometer value={`±${(activeBand.width_pct / 2).toFixed(2)}%`} />}
+      />
       {(ema20 != null || ma200 != null) && (
         <div className="flex flex-wrap items-center gap-x-3 gap-y-0.5 font-mono text-xs text-muted">
           {ema20 != null && <span>EMA20 {fmtRangePrice(ema20, symbol)}</span>}
@@ -466,21 +456,23 @@ export function WarRoomIntelligencePlate({
       data-testid="war-room-intelligence-plate"
       className="tb-plate flex flex-col overflow-hidden"
     >
-      <header className="flex flex-wrap items-center justify-between gap-3 border-b border-white/[0.07] px-6 py-3.5">
+      <header className="flex flex-wrap items-center justify-between gap-3 px-6 py-3.5">
         <h2 className="text-table font-semibold tracking-tight text-primary">
           盘面与提醒总览
         </h2>
 
-        <button
-          type="button"
+        <TactileButton
+          variant="ghost"
+          size="xs"
           data-testid="radar-deep-explain-btn"
           onClick={handleDeepExplain}
-          className="inline-flex items-center gap-1.5 text-xs font-medium text-info transition-colors hover:text-primary"
+          className="text-info hover:text-primary"
         >
           <MessageSquare className="h-3.5 w-3.5" aria-hidden="true" />
           <span>深度解读</span>
-        </button>
+        </TactileButton>
       </header>
+      <hr className="tb-hairline" />
 
       <div className="grid gap-6 p-6 text-xs lg:grid-cols-12">
         {/* Left 7/12: 市场归因摘要区 */}
@@ -499,25 +491,22 @@ export function WarRoomIntelligencePlate({
             </div>
             {pillars.length > 0 ? (
               <div className="grid grid-cols-2 gap-3 border-t border-white/[0.06] pt-2.5 sm:grid-cols-4 sm:gap-0 sm:divide-x sm:divide-white/[0.06]">
-                {pillars.map((p, idx) => {
-                  const st = PILLAR_STATE_STYLE[p.state] ?? PILLAR_STATE_STYLE.unknown
-                  return (
-                    <div
-                      key={p.key}
-                      className={cn(
-                        'flex flex-col gap-1 tabular-nums',
-                        idx > 0 && 'sm:pl-4',
-                        idx < pillars.length - 1 && 'sm:pr-3',
-                      )}
-                    >
-                      <span className="text-xs text-muted">{p.title}</span>
-                      <span className="inline-flex items-center gap-1.5 text-table font-medium text-primary">
-                        <span className={cn('h-2 w-2 shrink-0 rounded-full', st.dot)} aria-hidden="true" />
-                        <span className="truncate">{p.stateLabel}</span>
-                      </span>
-                    </div>
-                  )
-                })}
+                {pillars.map((p, idx) => (
+                  <div
+                    key={p.key}
+                    className={cn(
+                      'flex flex-col gap-1 tabular-nums',
+                      idx > 0 && 'sm:pl-4',
+                      idx < pillars.length - 1 && 'sm:pr-3',
+                    )}
+                  >
+                    <span className="text-xs text-muted">{p.title}</span>
+                    <span className="inline-flex items-center gap-1.5 text-table font-medium text-primary">
+                      <StatusGem tone={pillarStateToGemTone(p.state)} />
+                      <span className="truncate">{p.stateLabel}</span>
+                    </span>
+                  </div>
+                ))}
               </div>
             ) : (
               <div className="border-t border-white/[0.06] pt-2.5 text-xs text-muted">
@@ -527,9 +516,10 @@ export function WarRoomIntelligencePlate({
           </div>
 
           {/* 2. DXY / GOLD / USDJPY 3-number pulse */}
+          <hr className="tb-hairline" />
           <div
             data-testid="war-room-fx-gold-pulse"
-            className="grid grid-cols-3 divide-x divide-white/[0.06] border-t border-white/[0.07] pt-3.5 tabular-nums"
+            className="grid grid-cols-3 divide-x divide-white/[0.06] tabular-nums"
           >
             {fxGoldItems.map((item, idx) => (
               <div
@@ -542,7 +532,10 @@ export function WarRoomIntelligencePlate({
               >
                 <span className="text-muted">{item.label}</span>
                 <div className="flex items-baseline gap-2 font-mono">
-                  <span className="text-table font-semibold text-primary">{fmtLevel(item.val)}</span>
+                  <OpticalOdometer
+                    value={fmtLevel(item.val)}
+                    className="text-table font-semibold text-primary"
+                  />
                   <span className={cn('text-xs', item.warnFn(item.val, item.delta5d))}>
                     5D {fmtSignedPct(item.delta5d, 2)}
                   </span>
@@ -552,9 +545,10 @@ export function WarRoomIntelligencePlate({
           </div>
 
           {/* 3. Elevated SPX GEX / DIX + SPX / SPY / QQQ 1D/5D Expected Range compact mini-bars */}
+          <hr className="tb-hairline" />
           <div
             data-testid="war-room-gex-expected-ranges"
-            className="flex flex-col gap-3 border-t border-white/[0.07] pt-4"
+            className="flex flex-col gap-3"
           >
             <div className="flex flex-wrap items-center justify-between gap-2">
               <div className="flex flex-wrap items-center gap-2.5">
@@ -564,29 +558,15 @@ export function WarRoomIntelligencePlate({
                 <StatusBadge tone={gexStyle.tone}>{gexStyle.short}</StatusBadge>
               </div>
               <div className="flex items-center gap-3">
-                <div
-                  role="group"
-                  aria-label="预期波动区间周期切换"
-                  data-testid="war-room-range-horizon-toggle"
-                  className="inline-flex items-center rounded-md border border-white/[0.09] bg-white/[0.03] p-0.5 text-xs"
-                >
-                  {([1, 5] as const).map((days) => {
-                    const active = rangeHorizon === days
-                    return (
-                      <button
-                        key={days}
-                        type="button"
-                        aria-pressed={active}
-                        onClick={() => setRangeHorizon(days)}
-                        className={cn(
-                          'rounded px-2.5 py-0.5 font-mono font-medium transition-colors',
-                          active ? 'bg-white/[0.12] text-primary' : 'text-muted hover:text-primary',
-                        )}
-                      >
-                        {days}D
-                      </button>
-                    )
-                  })}
+                <div data-testid="war-room-range-horizon-toggle">
+                  <Segmented<'1' | '5'>
+                    ariaLabel="预期波动区间周期切换"
+                    value={String(rangeHorizon) as '1' | '5'}
+                    options={RANGE_HORIZON_OPTIONS}
+                    onChange={(next) => setRangeHorizon(next === '5' ? 5 : 1)}
+                    size="xs"
+                    className="font-mono"
+                  />
                 </div>
                 <Link
                   to="/market?tab=volatility"
@@ -601,7 +581,9 @@ export function WarRoomIntelligencePlate({
             <div className="flex flex-wrap items-center gap-x-5 gap-y-1 font-mono text-xs tabular-nums">
               <span className="text-secondary">
                 SPX GEX{' '}
-                <strong className="font-semibold text-primary">{fmtSignedBn(gexValueBn)}</strong>
+                <strong className="font-semibold text-primary">
+                  <OpticalOdometer value={fmtSignedBn(gexValueBn)} />
+                </strong>
                 {gexPct1y != null && (
                   <span className="ml-1.5 text-muted">1Y P{Math.round(gexPct1y)}</span>
                 )}
@@ -609,7 +591,7 @@ export function WarRoomIntelligencePlate({
               <span className="text-secondary">
                 DIX{' '}
                 <strong className="font-semibold text-primary">
-                  {dixPct != null ? `${dixPct.toFixed(1)}%` : '—'}
+                  <OpticalOdometer value={dixPct != null ? `${dixPct.toFixed(1)}%` : '—'} />
                 </strong>
                 {dixPct1y != null && (
                   <span className="ml-1.5 text-muted">1Y P{Math.round(dixPct1y)}</span>
@@ -685,9 +667,10 @@ export function WarRoomIntelligencePlate({
           </div>
 
           {/* 4. SP500 Breadth 50MA / 200MA + 3-state tag */}
+          <hr className="tb-hairline" />
           <div
             data-testid="war-room-breadth-summary"
-            className="flex flex-wrap items-center justify-between gap-3 border-t border-white/[0.07] pt-3.5 tabular-nums"
+            className="flex flex-wrap items-center justify-between gap-3 tabular-nums"
           >
             <div className="flex flex-wrap items-center gap-x-4 gap-y-1.5">
               <span className="text-xs font-medium uppercase tracking-[0.08em] text-muted">
@@ -696,13 +679,13 @@ export function WarRoomIntelligencePlate({
               <span className="text-secondary">
                 50MA{' '}
                 <strong className="font-mono font-semibold text-primary">
-                  {ma50 != null ? `${ma50.toFixed(1)}%` : '—'}
+                  <OpticalOdometer value={ma50 != null ? `${ma50.toFixed(1)}%` : '—'} />
                 </strong>
               </span>
               <span className="text-secondary">
                 200MA{' '}
                 <strong className="font-mono font-semibold text-primary">
-                  {ma200 != null ? `${ma200.toFixed(1)}%` : '—'}
+                  <OpticalOdometer value={ma200 != null ? `${ma200.toFixed(1)}%` : '—'} />
                 </strong>
               </span>
               {breadthStateLabel ? (
@@ -721,37 +704,24 @@ export function WarRoomIntelligencePlate({
           </div>
 
           {/* 5. Standard 11 XL Sector Leaders / Laggards Top 3 with 1W | 1M Toggle */}
+          <hr className="tb-hairline" />
           <div
-            className="flex flex-col gap-3 border-t border-white/[0.07] pt-4"
+            className="flex flex-col gap-3"
             data-testid="war-room-sector-rotation"
           >
             <div className="flex flex-wrap items-center justify-between gap-2">
               <span className="text-xs font-medium uppercase tracking-[0.08em] text-muted">
                 标准 11 板块相对动量
               </span>
-              <div
-                role="group"
-                aria-label="板块动量周期切换"
-                data-testid="sector-top3-horizon-toggle"
-                className="inline-flex items-center rounded-md border border-white/[0.09] bg-white/[0.03] p-0.5 text-xs"
-              >
-                {(['1w', '1m'] as const).map((hz) => {
-                  const active = sectorHorizon === hz
-                  return (
-                    <button
-                      key={hz}
-                      type="button"
-                      aria-pressed={active}
-                      onClick={() => setSectorHorizon(hz)}
-                      className={cn(
-                        'rounded px-2.5 py-0.5 font-mono font-medium transition-colors',
-                        active ? 'bg-white/[0.12] text-primary' : 'text-muted hover:text-primary',
-                      )}
-                    >
-                      {hz === '1w' ? '1W' : '1M'}
-                    </button>
-                  )
-                })}
+              <div data-testid="sector-top3-horizon-toggle">
+                <Segmented<SectorRankHorizon>
+                  ariaLabel="板块动量周期切换"
+                  value={sectorHorizon}
+                  options={SECTOR_HORIZON_OPTIONS}
+                  onChange={setSectorHorizon}
+                  size="xs"
+                  className="font-mono"
+                />
               </div>
             </div>
 
@@ -831,9 +801,10 @@ export function WarRoomIntelligencePlate({
           </div>
 
           {/* 6. v3.5 Rotation & Healthy Pullback Scanner 1-line L0 summary (ZERO speculative names) */}
+          <hr className="tb-hairline" />
           <div
             data-testid="war-room-rotation-pullbacks-line"
-            className="flex flex-wrap items-center justify-between gap-2 border-t border-white/[0.07] pt-3.5 text-xs tabular-nums"
+            className="flex flex-wrap items-center justify-between gap-2 text-xs tabular-nums"
           >
             {pullbackCounts ? (
               <span className="text-secondary">
@@ -929,10 +900,11 @@ export function WarRoomIntelligencePlate({
           </div>
 
           {/* 72h 宏观催化槽位 */}
+          <hr className="tb-hairline" />
           <div
             aria-label="72h 宏观催化"
             data-testid="radar-macro-catalysts"
-            className="flex flex-col gap-3 border-t border-white/[0.07] pt-5"
+            className="flex flex-col gap-3"
           >
             <div className="flex items-center justify-between gap-2">
               <h3 className="inline-flex items-center gap-1.5 text-xs font-medium uppercase tracking-[0.08em] text-muted">

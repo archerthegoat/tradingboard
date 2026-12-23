@@ -1,11 +1,14 @@
-import { render, screen, within } from '@testing-library/react'
+import { QueryClient, QueryClientProvider } from '@tanstack/react-query'
+import { fireEvent, render, screen, within } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
 import { MemoryRouter } from 'react-router'
 import { expect, test, vi } from 'vitest'
 import type { BreadthScreen, MarketScreen, RotationPullbacksScreen } from '@/api/queries'
 import type { components } from '@/api/schema'
+import { resetSidecarBaseCache } from '@/api/sidecar'
 import { AiWorkspaceProvider, useAiWorkspace } from '@/components/AiWorkspaceContext'
 import { QuickFactProvider } from '@/components/QuickFactContext'
+import { DailyAiBriefStrip } from './DailyAiBriefStrip'
 import { WarRoomIntelligencePlate } from './WarRoomIntelligencePlate'
 
 type SectorsScreenModel = components['schemas']['SectorsScreen']
@@ -337,10 +340,18 @@ test('WarRoomIntelligencePlate renders unified L0 cockpit with FX/Gold pulse, GE
   expect(spxTooltipEl?.getAttribute('title')).toContain('1σ 落带率 74.3%')
   expect(spxTooltipEl?.getAttribute('title')).toContain('z_p68 0.88')
   expect(spxTooltipEl?.getAttribute('title')).toContain('z_p90 1.45')
-  expect(within(spxRow).getByLabelText('SPX 昨日向下越界')).toHaveTextContent(/^✗$/)
-  expect(spxRow.querySelector('svg')).toBeNull()
-  expect(within(spyRow).getByLabelText('SPY 昨日落在校准带内')).toHaveTextContent(/^✓$/)
-  expect(spyRow.querySelector('svg')).toBeNull()
+  const spxPrior = within(spxRow).getByLabelText('SPX 昨日向下越界')
+  expect(spxPrior).toHaveTextContent(/^✗$/)
+  expect(spxPrior.querySelector('svg')).toBeNull()
+  expect(spxRow.querySelectorAll('svg [data-role="ruler-tick"]')).toHaveLength(24)
+  expect(spxRow.querySelector('[data-role="range-band"]')).not.toBeNull()
+  expect(spxRow.querySelector('[data-role="ema20-pin"]')).not.toBeNull()
+  expect(spxRow.querySelector('[data-role="ma200-pin"]')).not.toBeNull()
+  expect(spxRow.querySelector('[data-role="spot-pin"]')).not.toBeNull()
+  const spyPrior = within(spyRow).getByLabelText('SPY 昨日落在校准带内')
+  expect(spyPrior).toHaveTextContent(/^✓$/)
+  expect(spyPrior.querySelector('svg')).toBeNull()
+  expect(spyRow.querySelectorAll('svg [data-role="ruler-tick"]')).toHaveLength(24)
   expect(within(gexPanel).getByTestId('expected-range-row-QQQ')).toHaveTextContent('—')
   expect(within(gexPanel).getByRole('link', { name: /波动详情/ })).toHaveAttribute('href', '/market?tab=volatility')
 
@@ -397,4 +408,140 @@ test('WarRoomIntelligencePlate renders unified L0 cockpit with FX/Gold pulse, GE
   expect(screen.getByTestId('copilot-probe')).toHaveTextContent('SPX GEX')
 
   vi.unstubAllGlobals()
+})
+
+test('Wave 4 optical cockpit: sole rotating beam belongs to DailyAiBriefStrip with LivingAiOrb, SmoothDisclosure, warmDailyBrief refresh, and optical dock controls on WarRoomIntelligencePlate', async () => {
+  const user = userEvent.setup()
+  const qc = new QueryClient({ defaultOptions: { queries: { retry: false } } })
+  let warmCalls = 0
+  let resolveWarm!: (res: Response) => void
+  const warmPromise = new Promise<Response>((resolve) => {
+    resolveWarm = resolve
+  })
+
+  vi.stubGlobal(
+    'fetch',
+    vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
+      const req = input instanceof Request ? input : new Request(input, init)
+      const url = new URL(req.url)
+      if (url.pathname === '/ai/daily-brief' && req.method === 'GET') {
+        return new Response(
+          JSON.stringify({
+            status: 'ready',
+            cached: true,
+            oos_accessed: false,
+            as_of: '2026-12-18',
+            tb_data_hash: '1122334455667788',
+            citation: '[tb_data_hash:112233445566]',
+            summary_md: '初始简报内容。',
+          }),
+          { status: 200, headers: { 'content-type': 'application/json' } },
+        )
+      }
+      if (url.pathname === '/ai/daily-brief/warm' && req.method === 'POST') {
+        warmCalls += 1
+        return warmPromise
+      }
+      return new Response('{}', { status: 404, headers: { 'content-type': 'application/json' } })
+    }),
+  )
+
+  render(
+    <QueryClientProvider client={qc}>
+      <MemoryRouter initialEntries={['/radar']}>
+        <AiWorkspaceProvider>
+          <QuickFactProvider>
+            <WarRoomIntelligencePlate
+              marketVerdict={{
+                overallState: 'normal',
+                regimeLabel: '常态扩张',
+                pillars: [
+                  { key: 'trend_breadth', title: '趋势', state: 'normal', stateLabel: '正常', sparkline: [] },
+                  { key: 'vol_tail', title: '波动', state: 'alert', stateLabel: '警戒', sparkline: [] },
+                ],
+                anchors: [],
+              }}
+              market={sampleMarket}
+              breadth={sampleBreadth}
+              sectors={sampleSectors}
+              volatility={sampleVol}
+              aiBrief={<DailyAiBriefStrip asOf="2026-12-18" embedded />}
+            />
+          </QuickFactProvider>
+        </AiWorkspaceProvider>
+      </MemoryRouter>
+    </QueryClientProvider>,
+  )
+
+  const plate = screen.getByTestId('war-room-intelligence-plate')
+  const brief = await screen.findByTestId('daily-ai-brief-strip')
+
+  // Sole persistent beam ring on /radar belongs to DailyAiBriefStrip
+  expect(brief).toHaveAttribute('data-beam', 'on')
+  expect(brief.className).toContain('tb-optical-plate')
+  expect(plate.querySelectorAll('[data-beam="on"].tb-optical-plate')).toHaveLength(1)
+  expect(plate.querySelectorAll('.tb-hairline').length).toBeGreaterThanOrEqual(4)
+  expect(plate.querySelectorAll('[data-testid="war-room-four-pillars"] .tb-gem-dot')).toHaveLength(2)
+
+  // Segmented optical dock troughs on both horizon toggles
+  expect(
+    within(plate).getByTestId('war-room-range-horizon-toggle').querySelector('.tb-dock-trough'),
+  ).not.toBeNull()
+  expect(
+    within(plate).getByTestId('sector-top3-horizon-toggle').querySelector('.tb-dock-trough'),
+  ).not.toBeNull()
+
+  // LivingAiOrb idle -> busy with shimmer while refreshing via warmDailyBrief
+  const orb = brief.querySelector('.tb-living-orb')
+  expect(orb).not.toBeNull()
+  expect(orb).toHaveAttribute('data-busy', 'false')
+
+  // SmoothDisclosure toggles data-open cleanly
+  const disclosure = brief.querySelector('.tb-disclosure-body')
+  expect(disclosure).toHaveAttribute('data-open', 'true')
+  await user.click(within(brief).getByRole('button', { name: '收起今日 AI 盘面简报' }))
+  expect(disclosure).toHaveAttribute('data-open', 'false')
+  expect(brief).not.toHaveTextContent('初始简报内容。')
+  await user.click(within(brief).getByRole('button', { name: '展开今日 AI 盘面简报' }))
+  expect(disclosure).toHaveAttribute('data-open', 'true')
+  expect(brief).toHaveTextContent('初始简报内容。')
+
+  // Refresh button calls warmDailyBrief and updates React Query cache cleanly
+  const refreshBtn = within(brief).getByTestId('daily-ai-brief-refresh-btn')
+  expect(refreshBtn.className).toContain('tb-fused-btn')
+  await user.click(refreshBtn)
+  expect(warmCalls).toBe(1)
+  expect(orb).toHaveAttribute('data-busy', 'true')
+  expect(within(brief).getByRole('heading', { name: '今日 AI 盘面简报' }).className).toContain(
+    'tb-shimmer-active',
+  )
+
+  resolveWarm(
+    new Response(
+      JSON.stringify({
+        status: 'ready',
+        cached: false,
+        oos_accessed: false,
+        as_of: '2026-12-18',
+        tb_data_hash: 'fedcba9876543210',
+        citation: '[tb_data_hash:fedcba987654]',
+        summary_md: '刷新后的 1D 板块简报。',
+      }),
+      { status: 200, headers: { 'content-type': 'application/json' } },
+    ),
+  )
+
+  expect(await within(brief).findByText('刷新后的 1D 板块简报。')).toBeInTheDocument()
+  expect(orb).toHaveAttribute('data-busy', 'false')
+
+  // Verify GraduatedRangeRuler pointer calibration tooltip & OpticalOdometer clean text
+  const gexPanel = within(plate).getByTestId('war-room-gex-expected-ranges')
+  expect(gexPanel).toHaveTextContent('SPX GEX -1.85B')
+  const spxRow = within(gexPanel).getByTestId('expected-range-row-SPX')
+  fireEvent.pointerMove(brief, { clientX: 80, clientY: 20 })
+  expect(brief.style.getPropertyValue('--mx')).not.toBe('')
+  expect(spxRow.querySelector('[title*="n=90"]')).not.toBeNull()
+
+  vi.unstubAllGlobals()
+  resetSidecarBaseCache()
 })

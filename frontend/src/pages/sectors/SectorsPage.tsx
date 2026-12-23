@@ -1,6 +1,6 @@
 import { useQuery, useQueryClient } from '@tanstack/react-query'
 import { CheckCircle2, ChevronDown, ChevronRight, Info, MinusCircle, XCircle } from 'lucide-react'
-import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
+import { type CSSProperties, useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { useSearchParams } from 'react-router'
 import {
   type CotRow,
@@ -22,6 +22,8 @@ import {
   Segmented,
   SortHeader,
   StatusBadge,
+  StatusGem,
+  type StatusGemTone,
 } from '@/components/Primitives'
 import { RrgChart, type RrgFlowResonanceMeta } from '@/components/RrgChart'
 import { TelemetryPlate } from '@/components/TelemetryPlate'
@@ -860,6 +862,17 @@ function PostcloseConfirmationBar({
   )
 }
 
+function resolveRankingRowTone(
+  row: SectorRow,
+  showRoseOutflowPill: boolean,
+): { gemTone: StatusGemTone; accentVar: string } {
+  if (showRoseOutflowPill) return { gemTone: 'neg', accentVar: 'var(--tb-neg)' }
+  if (row.is_local_hype) return { gemTone: 'warn', accentVar: 'var(--tb-warn)' }
+  if (isNum(row.rel_1w) && row.rel_1w > 0) return { gemTone: 'pos', accentVar: 'var(--tb-pos)' }
+  if (isNum(row.rel_1w) && row.rel_1w < 0) return { gemTone: 'neg', accentVar: 'var(--tb-neg)' }
+  return { gemTone: 'neutral', accentVar: 'var(--tb-info)' }
+}
+
 function RankingTable(p: {
   effectiveGroup: GroupKey
   assetClass: AssetClassFilter
@@ -1002,6 +1015,7 @@ function RankingTable(p: {
               const showRoseOutflowPill =
                 isSignificantOutflow(row.large_net_pct_dv) &&
                 (regime === 'sustained_outflow' || regime === 'distribution')
+              const { gemTone, accentVar } = resolveRankingRowTone(row, showRoseOutflowPill)
               return (
                 <tr
                   key={row.symbol}
@@ -1010,6 +1024,11 @@ function RankingTable(p: {
                   data-asset-class={assetClass}
                   ref={p.rowRef(row.symbol)}
                   aria-selected={sel}
+                  style={{ '--row-accent': accentVar } as CSSProperties}
+                  onPointerMove={(e) => {
+                    const rect = e.currentTarget.getBoundingClientRect()
+                    e.currentTarget.style.setProperty('--rx', `${(e.clientX - rect.left).toFixed(1)}px`)
+                  }}
                   onClick={() => p.onSelect(row.symbol)}
                   onMouseEnter={() => {
                     p.onHover(row.symbol)
@@ -1029,7 +1048,7 @@ function RankingTable(p: {
                     p.onHover(null)
                   }}
                   className={cn(
-                    'h-10 cursor-pointer border-b border-border last:border-b-0 transition-colors',
+                    'tb-editorial-row h-10 cursor-pointer border-b border-border last:border-b-0 transition-colors',
                     sel
                       ? 'bg-hover ring-1 ring-inset ring-sky-400/40'
                       : p.hovered === row.symbol
@@ -1041,6 +1060,7 @@ function RankingTable(p: {
                 >
                   <td className="px-3 py-2 whitespace-nowrap">
                     <span className="inline-flex items-center gap-1.5">
+                      <StatusGem tone={gemTone} className="shrink-0" />
                       <span
                         className="inline-flex items-baseline gap-1"
                         title={assetClass === 'basket' ? formatBasketTooltip(row.symbol, row.label) : identity.dual}

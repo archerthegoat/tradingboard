@@ -2737,6 +2737,29 @@ def _propose_ring1_tool(
         raise ValueError(f"Unknown Ring 1 proposal tool: {name!r}")
 
 
+def propose_ring1_action(
+    tool_name: str,
+    args: Mapping[str, Any],
+    *,
+    client: tb_client.TradingBoardClient,
+    store: action_store.ActionStore,
+) -> action_store.ActionProposal:
+    """0-LLM helper: validate and create a pending Ring 1 `ActionProposal` without executing it."""
+    cleaned_name = str(tool_name or "").strip()
+    if cleaned_name in RING0_TOOL_NAMES:
+        raise context_pack.SidecarIsolationError(
+            f"Ring 0 read tool {cleaned_name!r} is not allowed on /ai/actions/propose"
+        )
+    elif cleaned_name not in RING1_TOOL_NAMES:
+        raise context_pack.SidecarIsolationError(
+            f"Blocked non-Ring-1 tool on /ai/actions/propose: {cleaned_name!r}"
+        )
+    else:
+        pass
+    _require(isinstance(args, Mapping), "args must be a JSON object")
+    return _propose_ring1_tool(cleaned_name, args, client=client, store=store)
+
+
 def _extract_generation(result: Any, client: tb_client.TradingBoardClient) -> int | None:
     if isinstance(result, dict):
         rg = result.get("generation", result.get("new_generation"))
