@@ -117,7 +117,7 @@ export function StrategyTearsheetChart({
       key: w.key,
       start: w.start as Time,
       end: w.end as Time,
-      fill: hoveredCrisisKey === w.key ? 'rgba(242, 130, 149, 0.18)' : CHART_COLORS.crisisBand,
+      fill: hoveredCrisisKey === w.key ? 'rgba(251, 113, 133, 0.18)' : CHART_COLORS.crisisBand,
     }))
     const oosStart = tearsheet?.oos_start
     const lastDate = dates[dates.length - 1]
@@ -126,7 +126,7 @@ export function StrategyTearsheetChart({
         key: 'oos-unsealed-band',
         start: oosStart as Time,
         end: lastDate as Time,
-        fill: 'rgba(106, 229, 188, 0.04)',
+        fill: 'rgba(94, 234, 212, 0.05)',
       })
     }
     return out
@@ -146,7 +146,7 @@ export function StrategyTearsheetChart({
       {
         key: 'max-tolerable-dd',
         price: -mag,
-        color: '#F28295',
+        color: '#FB7185',
         glowColor: CHART_COLORS.glowNeg,
         label: `容忍红线 -${mag.toFixed(0)}%`,
         shadeBelow: true,
@@ -166,8 +166,8 @@ export function StrategyTearsheetChart({
               label: 'Stage B (含摩擦)',
               kind: 'area' as const,
               color: CHART_COLORS.stageB,
-              topColor: 'rgba(106, 229, 188, 0.18)',
-              bottomColor: 'rgba(106, 229, 188, 0.00)',
+              topColor: 'rgba(94, 234, 212, 0.18)',
+              bottomColor: 'rgba(94, 234, 212, 0.00)',
               glow: true,
               lineWidth: 3 as const,
               data: pairSeries(dates, s.equity_b),
@@ -227,8 +227,8 @@ export function StrategyTearsheetChart({
               label: 'Stage B (含摩擦)',
               kind: 'area' as const,
               color: CHART_COLORS.stageB,
-              topColor: 'rgba(106, 229, 188, 0.18)',
-              bottomColor: 'rgba(106, 229, 188, 0.00)',
+              topColor: 'rgba(94, 234, 212, 0.18)',
+              bottomColor: 'rgba(94, 234, 212, 0.00)',
               glow: true,
               lineWidth: 3 as const,
               data: pairSeries(dates, s.equity_b),
@@ -431,7 +431,7 @@ export function StrategyTearsheetChart({
             className={cn(
               'rounded border px-2 py-0.5 text-xs transition-colors disabled:cursor-not-allowed disabled:opacity-80',
               showStageB
-                ? 'border-emerald-500/45 bg-emerald-500/15 font-medium text-pos'
+                ? 'border-pos/45 bg-pos/12 font-medium text-pos'
                 : 'border-border bg-elevated text-secondary hover:text-primary',
             )}
           >
@@ -448,7 +448,7 @@ export function StrategyTearsheetChart({
             className={cn(
               'rounded border px-2 py-0.5 text-xs transition-colors disabled:cursor-not-allowed disabled:opacity-80',
               showStageA
-                ? 'border-sky-500/45 bg-sky-500/15 font-medium text-info'
+                ? 'border-warn/45 bg-warn/12 font-medium text-info'
                 : 'border-border bg-elevated text-secondary hover:text-primary',
             )}
           >
@@ -584,7 +584,7 @@ function StackedWeightsStrip({
               key={sym}
               type="button"
               onClick={() => openQuickFact(sym)}
-              className="inline-flex items-center gap-1 rounded border border-border bg-surface px-2 py-0.5 font-mono text-xs text-primary hover:border-sky-400/50 hover:text-info"
+              className="inline-flex items-center gap-1 rounded border border-border bg-surface px-2 py-0.5 font-mono text-xs text-primary hover:border-warn/55 hover:text-warn"
             >
               <span
                 aria-hidden="true"
@@ -765,9 +765,9 @@ export function MonthlyReturnHeatmap({ rows, isPending }: { rows: readonly Tears
 
       <div className="max-h-[340px] overflow-auto">
         <table className="w-full border-separate border-spacing-[3px] font-mono text-xs tabular-nums">
-          <thead className="sticky top-0 z-10 bg-[#111927]/95 backdrop-blur-md text-xs text-muted">
+          <thead className="sticky top-0 z-10 bg-surface/95 backdrop-blur-md text-xs text-muted">
             <tr>
-              <th className="sticky left-0 z-20 bg-[#111927]/95 px-2 py-1.5 text-left font-medium">年份</th>
+              <th className="sticky left-0 z-20 bg-surface/95 px-2 py-1.5 text-left font-medium">年份</th>
               {MONTH_LABELS.map((m) => (
                 <th key={m} className="px-1.5 py-1.5 text-center font-normal">
                   {m}
@@ -781,7 +781,7 @@ export function MonthlyReturnHeatmap({ rows, isPending }: { rows: readonly Tears
           <tbody>
             {sortedRows.map((row) => (
               <tr key={row.year}>
-                <th scope="row" className="sticky left-0 z-10 bg-[#111927]/95 px-2 py-1 text-left font-semibold text-primary">
+                <th scope="row" className="sticky left-0 z-10 bg-surface/95 px-2 py-1 text-left font-semibold text-primary">
                   {row.year}
                 </th>
                 {(mode === 'strategy' ? row.stratMonths : row.activeMonths).map((val, mIdx) => {
@@ -805,7 +805,7 @@ export function MonthlyReturnHeatmap({ rows, isPending }: { rows: readonly Tears
                         style={darkDivergingCellStyle(val, mode === 'strategy' ? 8 : 5)}
                         className={cn(
                           'flex h-7 w-full min-w-[44px] items-center justify-center rounded px-1 text-xs',
-                          active && 'ring-1 ring-sky-400',
+                          active && 'ring-1 ring-warn/70',
                         )}
                       >
                         {val != null ? `${val > 0 ? '+' : ''}${val.toFixed(1)}` : '—'}
@@ -1194,7 +1194,7 @@ export function RebalanceBlotterPanel({
                     setSymbolFilter(e.target.value)
                     setVisibleCount(20)
                   }}
-                  className="h-7 rounded border border-border bg-elevated px-2 font-mono text-xs text-primary outline-none focus:border-sky-400/60"
+                  className="h-7 rounded border border-border bg-elevated px-2 font-mono text-xs text-primary outline-none focus:border-warn/60"
                 >
                   {symbolOptions.map((sym) => (
                     <option key={sym} value={sym}>
@@ -1212,7 +1212,7 @@ export function RebalanceBlotterPanel({
                 }}
                 className={cn(
                   'inline-flex h-7 items-center gap-1 rounded border px-2.5 text-xs tabular-nums',
-                  onlyStops ? 'border-rose-500/40 bg-rose-500/15 font-medium text-neg' : 'border-border bg-elevated text-secondary hover:text-primary',
+                  onlyStops ? 'border-neg/40 bg-neg/12 font-medium text-neg' : 'border-border bg-elevated text-secondary hover:text-primary',
                 )}
               >
                 <ShieldAlert className="h-3.5 w-3.5" aria-hidden="true" />
@@ -1254,7 +1254,7 @@ export function RebalanceBlotterPanel({
                             key={`${ev.date}-${leg.symbol}`}
                             type="button"
                             onClick={() => openQuickFact(leg.symbol)}
-                            className="inline-flex items-center gap-1 rounded border border-border bg-elevated px-2 py-0.5 font-mono text-xs hover:border-sky-400/50"
+                            className="inline-flex items-center gap-1 rounded border border-border bg-elevated px-2 py-0.5 font-mono text-xs hover:border-warn/55"
                           >
                             <span className="font-semibold text-primary">{leg.symbol}</span>
                             <span className={leg.delta_w > 0 ? 'text-pos' : leg.delta_w < 0 ? 'text-neg' : 'text-muted'}>

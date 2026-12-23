@@ -26,10 +26,10 @@ export function ToggleChip({
 }) {
   const onCls =
     tone === 'neg'
-      ? 'border-rose-500/35 bg-rose-500/12 font-medium text-neg'
+      ? 'border-neg/35 bg-neg/12 font-medium text-neg'
       : tone === 'warn'
-        ? 'border-amber-500/35 bg-amber-500/14 font-medium text-warn'
-        : 'border-sky-500/35 bg-sky-500/12 font-medium text-info'
+        ? 'border-warn/35 bg-warn/14 font-medium text-warn'
+        : 'border-warn/40 bg-warn/12 font-medium text-info'
   return (
     <button
       type="button"
@@ -60,7 +60,7 @@ export function DivergingBar({
       <span aria-hidden="true" className="absolute inset-y-0 left-1/2 w-px bg-border-strong" />
       {isNum(value) && (
         <div
-          className={cn('absolute inset-y-0 rounded-full', value >= 0 ? 'bg-emerald-400/80' : 'bg-rose-400/80')}
+          className={cn('absolute inset-y-0 rounded-full', value >= 0 ? 'bg-pos/80' : 'bg-neg/80')}
           style={
             value >= 0
               ? { left: '50%', width: `${Math.max(3, halfPct)}%` }
@@ -103,11 +103,11 @@ export function CollateralStateBadge({
       className={cn(
         'inline-flex flex-wrap items-center gap-2 rounded-md border px-2.5 py-1 text-xs tabular-nums',
         isState2
-          ? 'border-rose-400/55 bg-rose-500/12 text-primary'
+          ? 'border-neg/55 bg-neg/12 text-primary'
           : collateral.state_code === 'state_3_macro_washout'
-            ? 'border-amber-400/35 bg-amber-500/10 text-primary'
+            ? 'border-warn/35 bg-warn/10 text-primary'
             : collateral.state_code === 'state_1_normal_hedge'
-              ? 'border-emerald-400/25 bg-emerald-500/[0.07] text-primary'
+              ? 'border-pos/25 bg-pos/[0.07] text-primary'
               : 'border-border bg-canvas/80 text-secondary',
         className,
       )}
@@ -167,9 +167,9 @@ export function VolTermHysteresisGauge({
       className={cn(
         'inline-flex flex-wrap items-center gap-2.5 rounded-md border px-2.5 py-1 text-xs tabular-nums',
         stressed
-          ? 'border-rose-400/50 bg-rose-500/10'
+          ? 'border-neg/50 bg-neg/10'
           : hysteresis.term_state === 'flat'
-            ? 'border-amber-400/30 bg-amber-500/[0.08]'
+            ? 'border-warn/30 bg-warn/[0.08]'
             : 'border-border bg-canvas/80',
         className,
       )}
@@ -183,9 +183,9 @@ export function VolTermHysteresisGauge({
         aria-hidden="true"
         className="relative flex h-2 w-24 shrink-0 overflow-visible rounded-full border border-border-strong bg-surface"
       >
-        <span className="h-full w-[43%] rounded-l-full bg-emerald-500/35" />
-        <span className="h-full w-[14%] bg-amber-400/40" />
-        <span className="h-full w-[43%] rounded-r-full bg-rose-500/40" />
+        <span className="h-full w-[43%] rounded-l-full bg-pos/35" />
+        <span className="h-full w-[14%] bg-warn/40" />
+        <span className="h-full w-[43%] rounded-r-full bg-neg/40" />
         {pointerPct != null && (
           <span
             data-testid="vol-term-pointer"
@@ -214,7 +214,7 @@ export function VolTermHysteresisGauge({
               className={cn(
                 'h-2 w-2 rounded-full border',
                 i < streak
-                  ? 'border-emerald-400/80 bg-emerald-400'
+                  ? 'border-pos/80 bg-pos'
                   : 'border-border-strong bg-surface',
               )}
             />
@@ -388,7 +388,7 @@ export function TermCurveSvg({
                       setTooltip(null)
                     }}
                   >
-                    <rect x={cx - colW / 2} y={padT} width={colW} height={plotH} fill={active ? 'rgba(56, 189, 248, 0.08)' : 'transparent'} />
+                    <rect x={cx - colW / 2} y={padT} width={colW} height={plotH} fill={active ? 'rgba(222, 192, 138, 0.08)' : 'transparent'} />
                     {cy != null && (
                       <>
                         <circle cx={cx} cy={cy} r={active ? 5 : 4} fill={primary?.color ?? CHART_COLORS.info} stroke={CHART_COLORS.canvas} strokeWidth="1.5" />

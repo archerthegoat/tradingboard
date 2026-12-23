@@ -1,6 +1,7 @@
 import { ArrowRight, BellRing, CheckCircle2 } from 'lucide-react'
 import { useMemo } from 'react'
 import { Link } from 'react-router'
+import { StatusGem, type StatusGemTone } from '@/components/Primitives'
 import { useQuickFact } from '@/components/QuickFactContext'
 import { cn } from '@/lib/utils'
 import { isNum } from '@/pages/market/marketFormat'
@@ -38,6 +39,12 @@ function stripLeadingSymbol(title: string, symbol: string): string {
   const re = new RegExp(`^${escaped}(?:\\s*催化[:：]\\s*|\\s*·\\s*|\\s+)`, 'i')
   const stripped = clean.replace(re, '').trim()
   return stripped || clean
+}
+
+function severityToGemTone(severity: AlertSeverity): StatusGemTone {
+  if (severity === 'red') return 'neg'
+  if (severity === 'pos') return 'pos'
+  return 'warn'
 }
 
 function resolveCatalystSeverity(alert: RadarWatchlistAlert): AlertSeverity {
@@ -219,62 +226,65 @@ export function WatchlistSymbolAlertsPanel({
       {urgentItems.length === 0 ? (
         <div
           data-testid="today-exceptions-all-clear"
-          className="flex items-center gap-2 border-t border-white/[0.06] py-3 text-xs text-secondary"
+          className="flex items-center gap-2.5 border-t border-white/[0.07] py-3.5 text-xs text-secondary"
         >
           <CheckCircle2 className="h-3.5 w-3.5 shrink-0 text-pos" aria-hidden="true" />
           <span>今日核心自选、触发条件与待审队列均无异常</span>
         </div>
       ) : (
-        <ul className="divide-y divide-white/[0.06] border-t border-white/[0.06]" data-testid="today-exceptions-list">
+        <ul className="divide-y divide-white/[0.06] border-t border-white/[0.07]" data-testid="today-exceptions-list">
           {urgentItems.slice(0, 6).map((item) => (
             <li
               key={item.id}
               data-severity={item.severity}
               data-category={item.category}
               className={cn(
-                'flex items-center justify-between gap-3 border-l-2 py-2.5 pl-3 pr-1 text-xs transition-colors hover:bg-white/[0.015]',
+                'flex items-center justify-between gap-3 border-l-2 py-2.5 pl-3 pr-1.5 text-xs transition-colors hover:bg-white/[0.025]',
                 item.severity === 'red'
-                  ? 'border-l-neg/80'
+                  ? 'border-l-neg/75'
                   : item.severity === 'pos'
-                    ? 'border-l-pos/80'
-                    : 'border-l-warn/80',
+                    ? 'border-l-pos/75'
+                    : 'border-l-warn/75',
               )}
             >
-              <div className="flex min-w-0 flex-1 items-baseline gap-2">
-                {item.symbol ? (
-                  <button
-                    type="button"
-                    onClick={() => openQuickFact(item.symbol!)}
-                    aria-label={`打开 ${item.symbol} 标的速览`}
-                    className="shrink-0 font-mono font-semibold text-primary hover:text-info"
-                  >
-                    {item.symbol}
-                  </button>
-                ) : null}
-                <div className="min-w-0 flex-1 truncate">
-                  <span
-                    className={cn(
-                      'mr-1.5 font-medium',
-                      item.severity === 'red'
-                        ? 'text-neg'
-                        : item.severity === 'pos'
-                          ? 'text-pos'
-                          : 'text-warn',
-                    )}
-                  >
-                    {item.badge}
-                  </span>
-                  <span className="text-secondary" title={item.title}>
-                    {item.symbol ? stripLeadingSymbol(item.title, item.symbol) : item.title}
-                  </span>
-                  {item.detail && <span className="ml-1.5 text-muted">· {item.detail}</span>}
+              <div className="flex min-w-0 flex-1 items-center gap-2.5">
+                <StatusGem tone={severityToGemTone(item.severity)} />
+                <div className="flex min-w-0 flex-1 items-baseline gap-2">
+                  {item.symbol ? (
+                    <button
+                      type="button"
+                      onClick={() => openQuickFact(item.symbol!)}
+                      aria-label={`打开 ${item.symbol} 标的速览`}
+                      className="shrink-0 font-mono font-semibold text-primary transition-colors hover:text-info"
+                    >
+                      {item.symbol}
+                    </button>
+                  ) : null}
+                  <div className="min-w-0 flex-1 truncate">
+                    <span
+                      className={cn(
+                        'mr-1.5 font-medium',
+                        item.severity === 'red'
+                          ? 'text-neg'
+                          : item.severity === 'pos'
+                            ? 'text-pos'
+                            : 'text-warn',
+                      )}
+                    >
+                      {item.badge}
+                    </span>
+                    <span className="text-secondary" title={item.title}>
+                      {item.symbol ? stripLeadingSymbol(item.title, item.symbol) : item.title}
+                    </span>
+                    {item.detail && <span className="ml-1.5 text-muted">· {item.detail}</span>}
+                  </div>
                 </div>
               </div>
 
               {item.to && (
                 <Link
                   to={item.to}
-                  className="shrink-0 whitespace-nowrap text-xs font-medium text-info hover:underline"
+                  className="shrink-0 whitespace-nowrap text-xs font-medium text-info transition-colors hover:text-primary hover:underline"
                 >
                   处理 →
                 </Link>

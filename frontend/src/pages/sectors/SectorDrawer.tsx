@@ -76,7 +76,7 @@ const ROLE_BADGE_META: Readonly<
     label: '生态巨头 · 0%指数权',
     tone: 'warn',
     title: '生态巨头参考标的（0% 指数权重），仅作生态映射观察，不稀释自建篮子收益曲线与 RRG 轨迹',
-    className: 'border-amber-400/25 bg-slate-800/75 text-amber-200/85',
+    className: 'border-warn/30 bg-elevated text-warn',
   },
 }
 type HoldingSortKey =
@@ -416,7 +416,7 @@ function buildAlignedDrawerPanes({
       emptyMessage: '暂无价格历史序列',
       priceLines:
         baseClose != null
-          ? [{ price: 100, color: 'rgba(148, 163, 184, 0.45)', title: '100', lineStyle: 'dashed' }]
+          ? [{ price: 100, color: 'rgba(222, 192, 138, 0.34)', title: '100', lineStyle: 'dashed' }]
           : undefined,
       headerRight: (
         <Segmented<PriceDisplayMode>
@@ -435,8 +435,8 @@ function buildAlignedDrawerPanes({
           color: CHART_COLORS.info,
           lineWidth: 2,
           glow: true,
-          topColor: 'rgba(147, 197, 253, 0.22)',
-          bottomColor: 'rgba(147, 197, 253, 0.01)',
+          topColor: 'rgba(222, 192, 138, 0.20)',
+          bottomColor: 'rgba(222, 192, 138, 0.01)',
           data: candles.map((c) => ({ time: c.time, value: scalePrice(c.close) })),
           formatValue: fmtPrice,
         },
@@ -467,7 +467,7 @@ function buildAlignedDrawerPanes({
       scaleMargins: { top: 0.14, bottom: 0.1 },
       testId: 'line-chart',
       emptyMessage: '暂无相对强弱序列',
-      priceLines: [{ price: 0, color: 'rgba(148, 163, 184, 0.45)', title: '0%', lineStyle: 'dashed' }],
+      priceLines: [{ price: 0, color: 'rgba(222, 192, 138, 0.34)', title: '0%', lineStyle: 'dashed' }],
       headerRight: (
         <div className="flex flex-wrap items-center gap-1.5" title={rawRatioTooltip}>
           {(rel1mText || rel3mText) && (
@@ -521,12 +521,12 @@ function buildAlignedDrawerPanes({
 function DrawerSkeleton() {
   return (
     <div data-testid="sector-drawer-skeleton" aria-busy="true" className="flex animate-pulse flex-col gap-4">
-      <div className="h-[196px] rounded-md border border-white/[0.07] bg-white/[0.02]" />
-      <div className="h-[160px] rounded-md border border-white/[0.07] bg-white/[0.02]" />
-      <div className="h-9 rounded-md border border-border bg-white/[0.03]" />
+      <div className="h-[196px] rounded-md border border-border bg-elevated/60" />
+      <div className="h-[160px] rounded-md border border-border bg-elevated/60" />
+      <div className="h-9 rounded-md border border-border bg-surface/80" />
       <div className="flex flex-col gap-2">
         {Array.from({ length: 6 }, (_, i) => (
-          <div key={i} className="h-9 rounded border border-border/60 bg-white/[0.025]" />
+          <div key={i} className="h-9 rounded border border-border/60 bg-elevated/50" />
         ))}
       </div>
     </div>
@@ -675,12 +675,12 @@ export function SectorDrawer({
           {showLoadingBar && (
             <div
               data-testid="sector-drawer-loading-bar"
-              className="h-full w-full animate-pulse bg-gradient-to-r from-sky-400/20 via-sky-400 to-cyan-300/20"
+              className="h-full w-full animate-pulse bg-gradient-to-r from-warn/20 via-warn to-primary/30"
             />
           )}
         </div>
 
-        <header className="flex shrink-0 flex-col gap-1 bg-[#0B1019]/95 px-4 py-2.5">
+        <header className="tb-drawer-header flex shrink-0 flex-col gap-1 bg-[#0B1019]/95 px-4 py-2.5">
           <div className="flex items-center justify-between gap-2">
             <div className="flex min-w-0 flex-wrap items-center gap-2">
               <h2 className="truncate text-heading font-semibold text-primary">
@@ -795,9 +795,9 @@ export function SectorDrawer({
                 data-testid="sector-drawer-stale-overlay"
                 aria-busy="true"
                 role="status"
-                className="sticky top-2 z-20 mb-3 flex items-center justify-center gap-2 rounded-md border border-sky-400/35 bg-[#0B1019]/92 px-3 py-2 text-xs font-medium text-sky-200 shadow-lg backdrop-blur-md"
+                className="sticky top-2 z-20 mb-3 flex items-center justify-center gap-2 rounded-md border border-warn/35 bg-surface/95 px-3 py-2 text-xs font-medium text-warn shadow-lg backdrop-blur-md"
               >
-                <span className="h-2 w-2 animate-ping rounded-full bg-sky-400" aria-hidden="true" />
+                <span className="h-2 w-2 animate-ping rounded-full bg-warn" aria-hidden="true" />
                 <span>正在切换至 {identity.dual}…</span>
               </div>
               <div aria-hidden="true" className="pointer-events-none select-none opacity-25 transition-opacity">
@@ -811,9 +811,9 @@ export function SectorDrawer({
                   <div
                     role="status"
                     aria-live="polite"
-                    className="absolute inset-0 z-10 flex items-center justify-center rounded-md bg-[#0B1019]/65 backdrop-blur-[2px]"
+                    className="absolute inset-0 z-10 flex items-center justify-center rounded-md bg-canvas/70 backdrop-blur-[2px]"
                   >
-                    <span className="rounded-full border border-sky-400/35 bg-[#0B1019]/90 px-3 py-1 text-xs font-medium text-sky-200">
+                    <span className="rounded-full border border-warn/35 bg-surface/95 px-3 py-1 text-xs font-medium text-warn">
                       正在切换至{period === 'week' ? '周线' : '日线'}…
                     </span>
                   </div>
@@ -1009,7 +1009,7 @@ function Holdings({
     <section aria-label="成分股明细" className="flex flex-col gap-2.5">
       <div
         aria-label="成分摘要"
-        className="flex flex-wrap items-center gap-x-2 gap-y-1 rounded-md border border-white/[0.07] bg-white/[0.02] px-2.5 py-1.5 text-xs text-secondary tabular-nums"
+        className="flex flex-wrap items-center gap-x-2 gap-y-1 rounded-md border border-border bg-surface/70 px-2.5 py-1.5 text-xs text-secondary tabular-nums"
       >
         <span>机构龙头 <strong className="font-mono text-primary">{data.leader_count ?? '—'}</strong> 只</span>
         <span>·</span>
@@ -1057,7 +1057,7 @@ function Holdings({
                 value={searchTerm}
                 onChange={(e) => setSearchTerm(e.target.value)}
                 placeholder="筛选代码/名称..."
-                className="h-7 w-36 rounded border border-border bg-canvas pr-6 pl-7 text-xs text-primary placeholder:text-muted focus:border-sky-400/60 focus:outline-none sm:w-44"
+                className="h-7 w-36 rounded border border-border bg-canvas pr-6 pl-7 text-xs text-primary placeholder:text-muted focus:border-warn/60 focus:outline-none sm:w-44"
               />
               {searchTerm && (
                 <button
@@ -1156,8 +1156,8 @@ function Holdings({
           )}
           <div className="overflow-x-auto rounded-md border border-border">
             <table className="w-full border-collapse text-xs tabular-nums">
-              <thead className="sticky top-0 z-10 bg-[#111927]/95 backdrop-blur-md text-xs text-muted">
-                <tr className="border-b border-white/[0.08]">
+              <thead className="sticky top-0 z-10 bg-surface/95 backdrop-blur-md text-xs text-muted">
+                <tr className="border-b border-border">
                   <th className="h-8 px-2.5 text-left font-medium whitespace-nowrap">
                     <SortHeader label="代码" align="left" active={sort.key === 'symbol'} direction={sort.dir} onClick={() => toggleSort('symbol')} />
                   </th>
@@ -1230,7 +1230,7 @@ function Holdings({
                             <StatusBadge
                               tone="neutral"
                               title="前沿高弹性参考锚点（非传统低波机构中军）"
-                              className="border-slate-500/35 bg-slate-800/70 text-slate-300"
+                              className="border-border-strong bg-elevated text-secondary"
                             >
                               高弹性锚
                             </StatusBadge>
@@ -1319,8 +1319,8 @@ function Holdings({
           >
             <div className="overflow-x-auto">
               <table className="w-full border-collapse text-xs tabular-nums">
-                <thead className="bg-[#111927]/95 text-xs text-muted">
-                  <tr className="border-b border-white/[0.08]">
+                <thead className="bg-surface/95 text-xs text-muted">
+                  <tr className="border-b border-border">
                     <th className="h-8 px-2.5 text-left font-medium whitespace-nowrap">代码</th>
                     {effectiveView === 'pullback' ? (
                       PULLBACK_HEADERS.map((header) => (
@@ -1383,7 +1383,7 @@ function Holdings({
                             <StatusBadge
                               tone="neutral"
                               title="关联生态巨头参考标的，不计入自建篮子权重与走势聚合"
-                              className="border-amber-400/25 bg-slate-800/75 text-amber-200/85"
+                              className="border-warn/30 bg-elevated text-warn"
                             >
                               生态参考
                             </StatusBadge>

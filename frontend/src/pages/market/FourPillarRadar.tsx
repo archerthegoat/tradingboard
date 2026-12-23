@@ -50,7 +50,7 @@ const TONE_TEXT_DOT: Record<NarrativePillarSnapshotModel['tone'], { text: string
   pos: { text: 'text-pos', dot: 'bg-pos' },
   warn: { text: 'text-warn', dot: 'bg-warn' },
   neg: { text: 'text-neg', dot: 'bg-neg' },
-  neutral: { text: 'text-muted', dot: 'bg-slate-500' },
+  neutral: { text: 'text-muted', dot: 'bg-muted' },
 }
 
 function resolveHistoricalMetric(
@@ -429,7 +429,7 @@ export function FourPillarRadar({
     <section aria-label="四柱双平面雷达" className="flex flex-col gap-3">
       <div className="flex flex-wrap items-center justify-between gap-2 text-xs tabular-nums">
         <div className="flex flex-wrap items-center gap-2">
-          <h3 className={`${embedded ? 'text-table' : 'text-heading'} font-semibold tracking-tight text-primary`}>
+          <h3 className={cn('font-semibold tracking-tight', embedded ? 'text-table text-primary' : 'tb-hero-metallic text-heading')}>
             四柱宏观雷达
           </h3>
           {cleanRegimeLabel && (
@@ -471,7 +471,7 @@ export function FourPillarRadar({
 
       <div
         className={cn(
-          'grid grid-cols-1 border-t border-white/[0.07] sm:grid-cols-2',
+          'grid grid-cols-1 border-t border-border sm:grid-cols-2',
           !embedded && 'lg:grid-cols-4',
         )}
       >
@@ -508,7 +508,7 @@ export function FourPillarRadar({
                 ? 'bg-warn'
                 : stressBand === 'normal'
                   ? 'bg-pos'
-                  : 'bg-slate-400'
+                  : 'bg-muted'
 
           return (
             <article
@@ -523,11 +523,11 @@ export function FourPillarRadar({
               onFocus={() => onHoverQuadrant?.(pillar.key)}
               onBlur={() => onHoverQuadrant?.(null)}
               className={cn(
-                'flex flex-col gap-2.5 border-b border-white/[0.07] px-4 py-3.5 transition-colors last:border-b-0',
-                idx % 2 === 0 && 'sm:border-r sm:border-r-white/[0.07]',
+                'flex flex-col gap-2.5 border-b border-border px-4 py-3.5 transition-colors last:border-b-0',
+                idx % 2 === 0 && 'sm:border-r sm:border-r-border',
                 idx >= 2 && 'sm:border-b-0',
-                !embedded && idx < 3 && 'lg:border-b-0 lg:border-r lg:border-r-white/[0.07]',
-                isHighlighted ? 'bg-white/[0.045]' : 'hover:bg-white/[0.025]',
+                !embedded && idx < 3 && 'lg:border-b-0 lg:border-r lg:border-r-border',
+                isHighlighted ? 'bg-warn/[0.06] ring-1 ring-inset ring-warn/30' : 'hover:bg-hover/40',
               )}
             >
               <div className="flex items-center justify-between gap-2">
@@ -569,10 +569,10 @@ export function FourPillarRadar({
                   </div>
                   <div
                     aria-hidden="true"
-                    className="relative h-1 w-24 overflow-hidden rounded-full bg-white/10"
+                    className="relative h-1 w-24 overflow-hidden rounded-full bg-elevated"
                   >
-                    <span className="absolute inset-y-0 left-[45%] w-px bg-white/25" />
-                    <span className="absolute inset-y-0 left-[75%] w-px bg-white/25" />
+                    <span className="absolute inset-y-0 left-[45%] w-px bg-border-strong" />
+                    <span className="absolute inset-y-0 left-[75%] w-px bg-border-strong" />
                     <div
                       className={cn('h-full rounded-full transition-all duration-300', stressBarFill)}
                       style={{ width: `${Math.max(2, Math.min(100, stressScore)).toFixed(1)}%` }}
@@ -612,7 +612,7 @@ export function FourPillarRadar({
               )}
 
               {rest.length > 0 && (
-                <dl className="flex flex-col gap-1.5 border-t border-white/[0.06] pt-2 text-xs tabular-nums">
+                <dl className="flex flex-col gap-1.5 border-t border-border pt-2 text-xs tabular-nums">
                   {rest.map((m) => {
                     const ms = m.state ? PILLAR_STATE_STYLE[m.state] : null
                     const qt = quickTicker(m.key)

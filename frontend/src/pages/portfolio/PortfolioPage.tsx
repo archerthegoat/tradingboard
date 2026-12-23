@@ -15,8 +15,8 @@ import {
   watchlistTriggersQuery,
 } from '@/api/queries'
 import { useAiWorkspace, useReportAiContext } from '@/components/AiWorkspaceContext'
-import { OpticalPlate, TactileButton } from '@/components/motion'
-import { Segmented, type SegmentedOption, StatusGem } from '@/components/Primitives'
+import { OpticalOdometer, OpticalPlate, TactileButton } from '@/components/motion'
+import { Segmented, type SegmentedOption, StatusGem, type StatusGemTone } from '@/components/Primitives'
 import { useUrlState } from '@/lib/urlState'
 import { cn } from '@/lib/utils'
 import { PendingDossierReviewStrip } from '@/pages/radar/PendingDossierReviewStrip'
@@ -194,56 +194,97 @@ export function PortfolioPage() {
     [coreTriggerRows.length, holdingsRows.length, pendingReviews.length, planRows.length, watchRows.length],
   )
 
-  const metrics = [
-    { label: '核心观察', value: holdingsRows.length, tone: 'text-primary' },
-    { label: '待买计划', value: planRows.length, tone: 'text-info' },
+  const metrics: readonly {
+    label: string
+    value: number
+    tone: string
+    gem?: StatusGemTone
+    rail?: string
+  }[] = [
+    {
+      label: '核心观察',
+      value: holdingsRows.length,
+      tone: holdingsRows.length > 0 ? 'text-primary' : 'text-secondary',
+      gem: holdingsRows.length > 0 ? 'pos' : undefined,
+      rail: holdingsRows.length > 0 ? 'border-l-2 border-l-pos/60' : undefined,
+    },
+    {
+      label: '待买计划',
+      value: planRows.length,
+      tone: 'text-warn',
+      gem: planRows.length > 0 ? 'warn' : undefined,
+      rail: planRows.length > 0 ? 'border-l-2 border-l-warn/75' : undefined,
+    },
     { label: '观察列表', value: watchRows.length, tone: 'text-secondary' },
-    { label: '已触发提醒', value: firedTriggerCount, tone: firedTriggerCount > 0 ? 'text-neg' : 'text-primary' },
+    {
+      label: '已触发提醒',
+      value: firedTriggerCount,
+      tone: firedTriggerCount > 0 ? 'text-neg' : 'text-primary',
+      gem: firedTriggerCount > 0 ? 'neg' : undefined,
+      rail: firedTriggerCount > 0 ? 'border-l-2 border-l-neg/85' : undefined,
+    },
     { label: '14D 财报窗口', value: upcomingEarningsCount, tone: upcomingEarningsCount > 0 ? 'text-warn' : 'text-primary' },
     { label: '待审研报', value: pendingReviews.length, tone: pendingReviews.length > 0 ? 'text-warn' : 'text-primary' },
-  ] as const
+  ]
 
   return (
     <main className="tb-warroom-bg min-h-0 flex-1 overflow-y-auto overscroll-y-contain bg-canvas text-primary">
-      <div className="mx-auto flex max-w-[1440px] flex-col gap-5 px-6 py-5">
-        {/* Top Deterministic Watchlist & Alert Metrics Strip (6 Hairline KPI Grid) */}
+      <div className="mx-auto flex max-w-[1320px] flex-col gap-6 px-5 py-6 sm:px-8">
+        {/* Editorial Heading + Airy 6-Metric Brushed-Graphite KPI Strip */}
         <section
           aria-label="自选与提醒状态总览"
           data-testid="watchlist-status-strip"
-          className="tb-plate flex flex-col overflow-hidden"
+          className="flex flex-col gap-5"
         >
-          <div className="flex flex-wrap items-center justify-between gap-3 px-6 py-3.5 tabular-nums">
-            <h1 className="inline-flex items-center gap-2 text-heading font-semibold tracking-tight text-primary">
-              <BellRing className="h-4 w-4 text-info" aria-hidden="true" />
-              <span>自选与提醒</span>
-            </h1>
+          <header className="flex flex-wrap items-end justify-between gap-4">
+            <div className="flex min-w-0 flex-col gap-1.5">
+              <div className="inline-flex items-center gap-2 text-xs font-medium tracking-[0.06em] text-warn">
+                <StatusGem tone="warn" />
+                <span>三桶隔离 · portfolio &gt; plan &gt; watch</span>
+              </div>
+              <div className="flex flex-wrap items-center gap-3">
+                <BellRing className="h-5 w-5 shrink-0 text-warn" aria-hidden="true" />
+                <h1 className="tb-hero-metallic text-[28px] font-semibold leading-tight tracking-tight">
+                  自选与提醒
+                </h1>
+                {radar?.feed_freshness?.watchlist_updated_at && (
+                  <span className="font-mono text-xs text-muted tabular-nums">
+                    自选同步 {formatPublishedTimeShort(radar.feed_freshness.watchlist_updated_at)}
+                  </span>
+                )}
+              </div>
+            </div>
 
             <div className="flex flex-wrap items-center gap-2.5 text-xs tabular-nums">
               <TactileButton
                 variant={tvSyncOpen ? 'primary' : 'glass'}
-                size="xs"
+                size="sm"
                 data-testid="toggle-tv-paste-sync-btn"
                 aria-expanded={tvSyncOpen}
                 onClick={() => setTvSyncOpen((v) => !v)}
               >
-                <ClipboardPaste className="h-3.5 w-3.5 text-info" aria-hidden="true" />
+                <ClipboardPaste
+                  className={cn('h-3.5 w-3.5', tvSyncOpen ? 'text-current' : 'text-warn')}
+                  aria-hidden="true"
+                />
                 <span>粘贴 TradingView 同步</span>
               </TactileButton>
-              {radar?.feed_freshness?.watchlist_updated_at && (
-                <span className="font-mono text-muted">
-                  自选同步 {formatPublishedTimeShort(radar.feed_freshness.watchlist_updated_at)}
-                </span>
-              )}
             </div>
-          </div>
-          <hr className="tb-hairline" />
+          </header>
 
-          <div className="grid grid-cols-2 divide-x divide-y divide-white/[0.06] sm:grid-cols-3 lg:grid-cols-6 lg:divide-y-0 tabular-nums">
+          <div className="grid grid-cols-2 gap-3 sm:grid-cols-3 lg:grid-cols-6 tabular-nums">
             {metrics.map((m) => (
-              <div key={m.label} className="flex min-w-0 flex-col gap-1 px-5 py-3.5">
-                <span className="text-xs font-medium uppercase tracking-[0.08em] text-muted">{m.label}</span>{' '}
-                <strong className={`text-kpi ${cn('font-mono font-semibold leading-tight tabular-nums', m.tone)}`}>
-                  {m.value}
+              <div
+                key={m.label}
+                className={cn('tb-plate flex min-w-0 flex-col gap-2.5 px-5 py-4', m.rail)}
+              >
+                <div className="flex items-center justify-between gap-2">
+                  <span className="text-xs font-medium tracking-[0.06em] text-muted">{m.label}</span>
+                  {m.gem && <StatusGem tone={m.gem} />}
+                </div>
+                {' '}
+                <strong className={cn('font-mono text-kpi font-light leading-none tracking-[-0.025em] tabular-nums', m.tone)}>
+                  <OpticalOdometer value={m.value} />
                 </strong>
               </div>
             ))}
@@ -255,16 +296,16 @@ export function PortfolioPage() {
           <section
             aria-label="粘贴 TradingView 同步工作区"
             data-testid="tv-paste-sync-panel"
-            className="tb-plate flex flex-col gap-4 p-6 text-xs"
+            className="tb-plate flex flex-col gap-5 p-6 text-xs"
           >
             <div className="flex flex-wrap items-center justify-between gap-3">
               <div className="flex flex-wrap items-center gap-2.5">
                 <h2 className="inline-flex items-center gap-2 text-table font-semibold text-primary">
-                  <ClipboardPaste className="h-4 w-4 text-info" aria-hidden="true" />
+                  <ClipboardPaste className="h-4 w-4 text-warn" aria-hidden="true" />
                   <span>粘贴 TradingView 同步</span>
                 </h2>
-                <span className="inline-flex items-center gap-1.5 text-xs text-info">
-                  <StatusGem tone="info" />
+                <span className="inline-flex items-center gap-1.5 text-xs text-warn">
+                  <StatusGem tone="warn" />
                   <span>需人工确认</span>
                 </span>
                 <span className="text-xs text-muted">
@@ -294,7 +335,7 @@ export function PortfolioPage() {
                   value={tvPortfolioText}
                   onChange={(e) => setTvPortfolioText(e.target.value)}
                   placeholder="粘贴 TradingView .txt / .csv 导出或代码，如：###Tech,NASDAQ:SYNA,AMEX:SPY"
-                  className="w-full rounded-lg border border-white/[0.10] bg-canvas/80 px-3 py-2 font-mono text-xs leading-relaxed text-primary placeholder:text-muted focus:border-info/50 focus:outline-none"
+                  className="w-full rounded-xl border border-white/[0.10] bg-canvas/85 px-3.5 py-2.5 font-mono text-xs leading-relaxed text-primary placeholder:text-muted focus:border-warn/55 focus:outline-none"
                 />
                 <div data-testid="tv-portfolio-preview" className="flex flex-col gap-1 text-xs tabular-nums">
                   {parsedPortfolio.symbols.length > 0 ? (
@@ -319,12 +360,12 @@ export function PortfolioPage() {
                   value={tvPlanText}
                   onChange={(e) => setTvPlanText(e.target.value)}
                   placeholder="粘贴本周待买计划代码，如：NASDAQ:SYNB,AMEX:SMH"
-                  className="w-full rounded-lg border border-white/[0.10] bg-canvas/80 px-3 py-2 font-mono text-xs leading-relaxed text-primary placeholder:text-muted focus:border-info/50 focus:outline-none"
+                  className="w-full rounded-xl border border-white/[0.10] bg-canvas/85 px-3.5 py-2.5 font-mono text-xs leading-relaxed text-primary placeholder:text-muted focus:border-warn/55 focus:outline-none"
                 />
                 <div data-testid="tv-plan-preview" className="flex flex-col gap-1 text-xs tabular-nums">
                   {dedupedPlanSymbols.length > 0 ? (
                     <span className="text-secondary">
-                      解析到 <strong className="font-mono text-info">{dedupedPlanSymbols.length}</strong> 个美股代码：
+                      解析到 <strong className="font-mono text-warn">{dedupedPlanSymbols.length}</strong> 个美股代码：
                       <span className="font-mono text-primary">{formatSymbolPreview(dedupedPlanSymbols)}</span>
                     </span>
                   ) : (
@@ -350,7 +391,7 @@ export function PortfolioPage() {
                   value={tvWatchText}
                   onChange={(e) => setTvWatchText(e.target.value)}
                   placeholder="粘贴持续跟踪观察池代码，如：NYSE:SYNC,AMEX:XLK"
-                  className="w-full rounded-lg border border-white/[0.10] bg-canvas/80 px-3 py-2 font-mono text-xs leading-relaxed text-primary placeholder:text-muted focus:border-info/50 focus:outline-none"
+                  className="w-full rounded-xl border border-white/[0.10] bg-canvas/85 px-3.5 py-2.5 font-mono text-xs leading-relaxed text-primary placeholder:text-muted focus:border-warn/55 focus:outline-none"
                 />
                 <div data-testid="tv-watch-preview" className="flex flex-col gap-1 text-xs tabular-nums">
                   {dedupedWatchSymbols.length > 0 ? (
@@ -379,7 +420,7 @@ export function PortfolioPage() {
                   type="checkbox"
                   checked={pruneWatch}
                   onChange={(e) => setPruneWatch(e.target.checked)}
-                  className="h-3.5 w-3.5 rounded border-white/20 bg-canvas accent-info"
+                  className="h-3.5 w-3.5 rounded border-white/20 bg-canvas accent-warn"
                 />
                 <span>清理旧观察池残留</span>
               </label>
@@ -397,7 +438,10 @@ export function PortfolioPage() {
                   disabled={totalParsedSymbols === 0}
                   onClick={handleSubmitTvSyncToCopilot}
                 >
-                  <SlidersHorizontal className="h-3.5 w-3.5 text-info" aria-hidden="true" />
+                  <SlidersHorizontal
+                    className={cn('h-3.5 w-3.5', totalParsedSymbols > 0 ? 'text-current' : 'text-warn')}
+                    aria-hidden="true"
+                  />
                   <span>生成同步确认卡</span>
                 </TactileButton>
               </div>
@@ -406,12 +450,12 @@ export function PortfolioPage() {
         )}
 
         {radarQuery.isError && (
-          <div role="alert" className="tb-plate border-l-2 border-l-neg px-4 py-3 text-table text-neg">
+          <div role="alert" className="tb-plate border-l-2 border-l-neg px-5 py-3.5 text-table text-neg">
             核心观察池数据读取失败：{radarQuery.error instanceof Error ? radarQuery.error.message : '未知错误'}
           </div>
         )}
 
-        {/* Clean Frosted Sync Setup Card when core_pool_empty */}
+        {/* Clean Sync Setup Card when core_pool_empty */}
         {showSyncSetupCard && (
           <section
             aria-label="自选与提醒同步引导"
@@ -421,7 +465,7 @@ export function PortfolioPage() {
             <div className="flex flex-wrap items-center justify-between gap-4">
               <div className="min-w-0 flex-1 space-y-1.5">
                 <h2 className="inline-flex items-center gap-2 text-heading font-semibold text-primary">
-                  <FolderSync className="h-4 w-4 shrink-0 text-info" aria-hidden="true" />
+                  <FolderSync className="h-4 w-4 shrink-0 text-warn" aria-hidden="true" />
                   <span>尚未同步核心观察与待买计划</span>
                 </h2>
                 <p className="max-w-2xl text-body leading-relaxed text-secondary">
@@ -435,7 +479,7 @@ export function PortfolioPage() {
                   data-testid="setup-card-tv-paste-sync-btn"
                   onClick={() => setTvSyncOpen(true)}
                 >
-                  <ClipboardPaste className="h-3.5 w-3.5 text-info" aria-hidden="true" />
+                  <ClipboardPaste className="h-3.5 w-3.5 text-current" aria-hidden="true" />
                   <span>粘贴 TradingView 同步</span>
                 </TactileButton>
                 <TactileButton
@@ -447,7 +491,7 @@ export function PortfolioPage() {
                     })
                   }
                 >
-                  <SlidersHorizontal className="h-3.5 w-3.5 text-info" aria-hidden="true" />
+                  <SlidersHorizontal className="h-3.5 w-3.5 text-warn" aria-hidden="true" />
                   <span>通过 Copilot 引导同步</span>
                 </TactileButton>
               </div>
@@ -456,7 +500,7 @@ export function PortfolioPage() {
             <div className="tb-plate-hairline flex flex-col gap-1.5 px-5 py-4 text-xs">
               <div className="text-table font-medium text-primary">同步自选分组以启用完整提醒</div>
               <p className="leading-relaxed text-secondary">
-                点击上方「粘贴 TradingView 同步」直接粘贴导出清单，或在右侧 Copilot 中输入 <span className="font-mono font-medium text-info">/watch</span> 发起同步提案，一键确认后即可导入核心观察与待买计划列表（支持美股个股与 ETF 实时行情快照）。
+                点击上方「粘贴 TradingView 同步」直接粘贴导出清单，或在右侧 Copilot 中输入 <span className="font-mono font-medium text-warn">/watch</span> 发起同步提案，一键确认后即可导入核心观察与待买计划列表（支持美股个股与 ETF 实时行情快照）。
               </p>
             </div>
 
@@ -497,16 +541,16 @@ export function PortfolioPage() {
 
         {/* Sub-Tab 2: 待买与观察 (M / W) */}
         {subTab === 'plan' && (
-          <section aria-label="待买与观察工作区" data-testid="portfolio-tab-plan" className="flex flex-col gap-5">
+          <section aria-label="待买与观察工作区" data-testid="portfolio-tab-plan" className="flex flex-col gap-6">
             <OpticalPlate
               as="div"
               beam={false}
               data-testid="portfolio-plan-section"
-              className="flex flex-col gap-3 p-5"
+              className="flex flex-col gap-3.5 p-6"
             >
               <div className="relative z-10 flex flex-wrap items-baseline justify-between gap-2">
                 <h2 className="inline-flex items-center gap-2 text-table font-semibold tracking-tight text-primary">
-                  <StatusGem tone="info" />
+                  <StatusGem tone="warn" />
                   <span>本周待买计划</span>
                 </h2>
                 <span className="text-xs text-muted">每周更新一次 · 本周高概率操作标的</span>
@@ -528,7 +572,7 @@ export function PortfolioPage() {
               as="div"
               beam={false}
               data-testid="portfolio-watch-section"
-              className="flex flex-col gap-3 p-5"
+              className="flex flex-col gap-3.5 p-6"
             >
               <div className="relative z-10 flex flex-wrap items-baseline justify-between gap-2">
                 <h2 className="inline-flex items-center gap-2 text-table font-semibold tracking-tight text-primary">

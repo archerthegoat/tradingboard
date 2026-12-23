@@ -1,7 +1,7 @@
 import { BellRing, CalendarClock, Eye, FileText, Newspaper, SlidersHorizontal } from 'lucide-react'
-import { useCallback, useMemo, useState } from 'react'
+import { type CSSProperties, type KeyboardEvent, type PointerEvent, type ReactNode, useCallback, useMemo, useState } from 'react'
 import { useAiWorkspace } from '@/components/AiWorkspaceContext'
-import { DataTable, type DataTableColumn, SortHeader, StatusBadge } from '@/components/Primitives'
+import { SortHeader, StatusBadge } from '@/components/Primitives'
 import { useQuickFact } from '@/components/QuickFactContext'
 import { cn } from '@/lib/utils'
 import { isNum } from '@/pages/market/marketFormat'
@@ -16,6 +16,8 @@ type SortKey = 'priority' | 'symbol' | 'ret1d' | 'ret1m' | 'valuation'
 type SortDir = 'asc' | 'desc'
 
 const TIER_RANK: Record<PortfolioRowTier, number> = { red: 0, yellow: 1, green: 2 }
+const DMA_SCALE_CAP_PCT = 30
+const DD_52W_SCALE_CAP_PCT = 40
 
 function fmtPrice(v: number | null | undefined): string {
   if (!isNum(v)) return '—'
@@ -34,20 +36,214 @@ function fmtMultiple(rule: string | null | undefined, val: number | null | undef
 }
 
 function tierRailClass(tier: PortfolioRowTier): string {
-  if (tier === 'red') return 'border-l-neg/80'
-  if (tier === 'yellow') return 'border-l-warn/80'
-  return 'border-l-pos/45'
+  if (tier === 'red') return 'border-l-neg/85'
+  if (tier === 'yellow') return 'border-l-warn/75'
+  return 'border-l-pos/60'
 }
 
+function tierAccentVar(tier: PortfolioRowTier): string {
+  if (tier === 'red') return 'var(--tb-neg)'
+  if (tier === 'yellow') return 'var(--tb-warn)'
+  return 'var(--tb-pos)'
+}
+
+function handleRowPointerMove(event: PointerEvent<HTMLTableRowElement>) {
+  const rect = event.currentTarget.getBoundingClientRect()
+  event.currentTarget.style.setProperty('--rx', `${(event.clientX - rect.left).toFixed(1)}px`)
+}
+
+function handleRowKeyDown(event: KeyboardEvent<HTMLTableRowElement>, onActivate: () => void) {
+  if (event.target !== event.currentTarget) return
+  if (event.key === 'Enter' || event.key === ' ') {
+    event.preventDefault()
+    onActivate()
+  }
+}
+
+/**
+ * Sleek satin champagne gradient percentile rail with a pearl marker dot (`bg-primary`).
+ */
 function FiveYearPercentileBar({ pct }: { pct: number }) {
   const clamped = Math.max(0, Math.min(100, pct))
-  const barColor = clamped <= 25 ? 'bg-pos' : clamped >= 80 ? 'bg-neg' : 'bg-info'
+  const labelColor = clamped <= 25 ? 'text-pos' : clamped >= 80 ? 'text-neg' : 'text-warn'
   return (
-    <div className="inline-flex items-center gap-2 tabular-nums">
-      <div className="h-1.5 w-14 overflow-hidden rounded-full bg-white/[0.08]">
-        <div className={cn('h-full rounded-full', barColor)} style={{ width: `${Math.max(6, clamped)}%` }} />
+    <div className="inline-flex items-center gap-2.5 tabular-nums">
+      <div
+        aria-hidden="true"
+        data-testid="five-year-pct-bar"
+        className="relative h-1.5 w-20 rounded-full bg-white/[0.08]"
+      >
+        <div
+          className="h-full rounded-full bg-gradient-to-r from-warn/25 via-warn/65 to-warn"
+          style={{ width: `${Math.max(6, clamped)}%` }}
+        />
+        <span
+          className="absolute top-1/2 h-2.5 w-2.5 -translate-x-1/2 -translate-y-1/2 rounded-full bg-primary ring-2 ring-canvas"
+          style={{ left: `${clamped}%` }}
+        />
       </div>
-      <span className="font-mono text-xs text-secondary">P{Math.round(clamped)}</span>
+      <span className={cn('font-mono text-xs font-medium', labelColor)}>P{Math.round(clamped)}</span>
+    </div>
+  )
+}
+
+/**
+ * Centered bidirectional 200DMA mini-track:
+ * - Warm champagne `0%` centerline tick (`bg-warn/80`)
+ * - Jade bar expanding right for `pct >= 0`
+ * - Rose bar expanding left for `pct < 0`
+ */
+function Bidirectional200DmaTrack({ pct }: { pct: number }) {
+  const isPositive = pct >= 0
+  const halfWidthPct = Math.min(50, (Math.abs(pct) / DMA_SCALE_CAP_PCT) * 50)
+  const barWidth = pct === 0 ? 0 : Math.max(3, halfWidthPct)
+  return (
+    <div
+      aria-hidden="true"
+      data-testid="dma-200-mini-track"
+      className="relative h-1.5 w-20 shrink-0 rounded-full bg-white/[0.08]"
+    >
+      {barWidth > 0 && (
+        <span
+          className={cn(
+            'absolute top-0 bottom-0 rounded-full',
+            isPositive ? 'bg-pos/85' : 'bg-neg/85',
+          )}
+          style={
+            isPositive
+              ? { left: '50%', width: `${barWidth}%` }
+              : { left: `${50 - barWidth}%`, width: `${barWidth}%` }
+          }
+        />
+      )}
+      <span className="pointer-events-none absolute -top-0.5 -bottom-0.5 left-1/2 w-[1.5px] -translate-x-1/2 rounded-full bg-warn/80" />
+    </div>
+  )
+}
+
+/**
+ * Restrained right-anchored drawdown bar representing pullback from 52-week high.
+ */
+function Drawdown52WTrack({ pct }: { pct: number }) {
+  const depth = Math.max(0, Math.min(100, (Math.abs(pct) / DD_52W_SCALE_CAP_PCT) * 100))
+  return (
+    <div
+      aria-hidden="true"
+      data-testid="dd-52w-mini-track"
+      className="relative h-1 w-20 shrink-0 overflow-hidden rounded-full bg-white/[0.06]"
+    >
+      {depth > 0 && (
+        <span
+          className="absolute top-0 right-0 bottom-0 rounded-full bg-neg/55"
+          style={{ width: `${Math.max(4, depth)}%` }}
+        />
+      )}
+    </div>
+  )
+}
+
+type EditorialTableColumn<T> = {
+  id: string
+  header: ReactNode
+  align?: 'left' | 'right'
+  numeric?: boolean
+  headerClassName?: string
+  cellClassName?: string
+  render: (row: T) => ReactNode
+}
+
+function EditorialCardTable<T>({
+  ariaLabel,
+  columns,
+  rows,
+  getRowKey,
+  getRowTierRail,
+  getRowAccent,
+  getRowTierLabel,
+  onRowClick,
+  emptyMessage,
+}: {
+  ariaLabel: string
+  columns: readonly EditorialTableColumn<T>[]
+  rows: readonly T[]
+  getRowKey: (row: T) => string
+  getRowTierRail: (row: T) => string
+  getRowAccent: (row: T) => string
+  getRowTierLabel: (row: T) => string
+  onRowClick: (row: T) => void
+  emptyMessage: string
+}) {
+  return (
+    <div className="w-full overflow-x-auto">
+      <table aria-label={ariaLabel} className="w-full border-collapse text-table tabular-nums">
+        <thead className="sticky top-0 z-10 bg-surface/95 text-xs text-muted">
+          <tr className="border-b border-white/[0.08]">
+            {columns.map((col, idx) => {
+              const isRight = col.align === 'right' || (col.align === undefined && col.numeric)
+              return (
+                <th
+                  key={col.id}
+                  scope="col"
+                  className={cn(
+                    'h-10 px-3.5 font-medium uppercase tracking-[0.06em] whitespace-nowrap',
+                    idx === 0 && 'pl-4',
+                    idx === columns.length - 1 && 'pr-4',
+                    isRight ? 'text-right' : 'text-left',
+                    col.headerClassName,
+                  )}
+                >
+                  {col.header}
+                </th>
+              )
+            })}
+          </tr>
+        </thead>
+        <tbody>
+          {rows.length === 0 ? (
+            <tr>
+              <td colSpan={columns.length} className="px-4 py-10 text-center text-xs text-muted">
+                {emptyMessage}
+              </td>
+            </tr>
+          ) : (
+            rows.map((row) => {
+              const key = getRowKey(row)
+              const activate = () => onRowClick(row)
+              return (
+                <tr
+                  key={key}
+                  tabIndex={0}
+                  data-row-tier={getRowTierLabel(row)}
+                  onClick={activate}
+                  onKeyDown={(e) => handleRowKeyDown(e, activate)}
+                  onPointerMove={handleRowPointerMove}
+                  style={{ '--row-accent': getRowAccent(row) } as CSSProperties}
+                  className="tb-editorial-row group cursor-pointer border-b border-white/[0.06] last:border-b-0 transition-colors hover:bg-white/[0.025] focus-visible:bg-white/[0.04] focus-visible:outline-none"
+                >
+                  {columns.map((col, idx) => {
+                    const isRight = col.align === 'right' || (col.align === undefined && col.numeric)
+                    return (
+                      <td
+                        key={col.id}
+                        className={cn(
+                          'px-3.5 py-3.5 align-middle',
+                          idx === 0 && cn('border-l-2 pl-4', getRowTierRail(row)),
+                          idx === columns.length - 1 && 'pr-4',
+                          isRight ? 'text-right' : 'text-left',
+                          col.numeric && 'font-mono tabular-nums',
+                          col.cellClassName,
+                        )}
+                      >
+                        {col.render(row)}
+                      </td>
+                    )
+                  })}
+                </tr>
+              )
+            })
+          )}
+        </tbody>
+      </table>
     </div>
   )
 }
@@ -62,10 +258,12 @@ function compareNullableNum(a: number | null, b: number | null, dir: SortDir): n
 }
 
 /**
- * Dense Sortable Stock + ETF Table for `/portfolio` (`当前持仓` & `待买计划 Plan`):
+ * Airy Brushed-Graphite Card-Row Table for `/portfolio` (`当前持仓`, `本周待买计划` & `观察列表`):
+ * - Preserves semantic `<table>`/`<thead>`/`<tbody>`/`<tr>`/`<td>` and all accessible names.
  * - Calm green holdings are ALWAYS visible by default (never hidden behind a collapsed toggle).
- * - Default sort pins Red/Yellow alerts at top, followed by weight desc / symbol asc.
- * - Full row clickable to open `标的速览` (`useQuickFact().openQuickFact`).
+ * - Default sort pins Red/Yellow alerts at top, followed by symbol asc.
+ * - Inline 5Y champagne percentile bar + bidirectional 200DMA mini-track surface structure at a glance.
+ * - Full row clickable + Enter/Space keyboard accessible to open `标的速览` (`useQuickFact().openQuickFact`).
  */
 export function PortfolioInstrumentTable({
   rows,
@@ -111,7 +309,6 @@ export function PortfolioInstrumentTable({
       if (sortKey === 'ret1m') {
         return compareNullableNum(a.ret_1m_pct, b.ret_1m_pct, sortDir) || a.symbol.localeCompare(b.symbol)
       }
-      // valuation / technicals: use 5Y pct when available, else ma200_dist_pct
       const aMetric = a.primary_pct_5y ?? a.ma200_dist_pct
       const bMetric = b.primary_pct_5y ?? b.ma200_dist_pct
       return compareNullableNum(aMetric, bMetric, sortDir) || a.symbol.localeCompare(b.symbol)
@@ -119,8 +316,8 @@ export function PortfolioInstrumentTable({
     return copy
   }, [rows, sortDir, sortKey])
 
-  const columns = useMemo<readonly DataTableColumn<PortfolioWorkbenchRow>[]>(() => {
-    const cols: DataTableColumn<PortfolioWorkbenchRow>[] = [
+  const columns = useMemo<readonly EditorialTableColumn<PortfolioWorkbenchRow>[]>(() => {
+    return [
       {
         id: 'symbol',
         header: (
@@ -134,30 +331,24 @@ export function PortfolioInstrumentTable({
         ),
         render: (row) => (
           <div
-            className={cn('flex min-w-0 items-center gap-2.5 border-l-2 pl-2.5', tierRailClass(row.tier))}
-            data-row-tier={row.tier}
+            className="flex min-w-0 flex-col gap-1"
             aria-label={row.tier === 'red' ? '红灯异常' : row.tier === 'yellow' ? '黄灯关注' : '平稳'}
           >
-            <span className="font-mono text-table font-semibold text-primary">
-              {row.symbol}
-            </span>
-            <div className="min-w-0">
-              <div className="flex flex-wrap items-center gap-1.5">
-                <span className="max-w-[170px] truncate text-xs font-medium text-secondary">
-                  {row.name ?? row.symbol}
-                </span>
-                <StatusBadge tone={row.bucket === 'portfolio' ? 'info' : 'neutral'}>
-                  {row.bucket === 'portfolio' ? '核心观察' : row.bucket === 'plan' ? '计划' : '观察'}
-                </StatusBadge>
-                {row.kind === 'etf' && <StatusBadge tone="violet">ETF</StatusBadge>}
-              </div>
+            <div className="flex flex-wrap items-center gap-2">
+              <span className="font-mono text-table font-semibold tracking-tight text-primary">
+                {row.symbol}
+              </span>
+              <StatusBadge tone={row.bucket === 'portfolio' ? 'info' : row.bucket === 'plan' ? 'warn' : 'neutral'}>
+                {row.bucket === 'portfolio' ? '核心观察' : row.bucket === 'plan' ? '计划' : '观察'}
+              </StatusBadge>
+              {row.kind === 'etf' && <StatusBadge tone="violet">ETF</StatusBadge>}
             </div>
+            <span className="max-w-[240px] truncate text-xs text-muted">
+              {row.name ?? row.symbol}
+            </span>
           </div>
         ),
       },
-    ]
-
-    cols.push(
       {
         id: 'price',
         header: (
@@ -181,11 +372,12 @@ export function PortfolioInstrumentTable({
         ),
         numeric: true,
         render: (row) => (
-          <div className="flex flex-col items-end font-mono tabular-nums">
-            <span className="font-semibold text-primary">{fmtPrice(row.price)}</span>
-            <div className="flex items-center gap-2 text-xs">
+          <div className="flex flex-col items-end gap-1 font-mono tabular-nums">
+            <span className="text-table font-semibold text-primary">{fmtPrice(row.price)}</span>
+            <div className="flex items-center gap-2.5 text-xs">
               <span
                 className={cn(
+                  'font-medium',
                   !isNum(row.ret_1d_pct)
                     ? 'text-muted'
                     : row.ret_1d_pct >= 0
@@ -200,8 +392,8 @@ export function PortfolioInstrumentTable({
                   !isNum(row.ret_1m_pct)
                     ? 'text-muted'
                     : row.ret_1m_pct >= 0
-                      ? 'text-pos'
-                      : 'text-neg',
+                      ? 'text-pos/80'
+                      : 'text-neg/80',
                 )}
               >
                 1M {fmtSignedPct(row.ret_1m_pct, 1)}
@@ -224,37 +416,60 @@ export function PortfolioInstrumentTable({
         align: 'left',
         render: (row) => {
           const has5y = isNum(row.primary_pct_5y)
-          const hasTech = isNum(row.ma200_dist_pct) || isNum(row.dd_52w_pct)
+          const hasDma = isNum(row.ma200_dist_pct)
+          const hasDd = isNum(row.dd_52w_pct)
+
           if (row.kind !== 'etf' && has5y) {
             return (
-              <div className="flex flex-col gap-1">
-                <span className="font-mono text-xs text-primary">
-                  {fmtMultiple(row.primary_multiple_rule, row.primary_multiple_value)}
-                </span>
-                <FiveYearPercentileBar pct={row.primary_pct_5y!} />
-              </div>
-            )
-          }
-          if (hasTech) {
-            return (
-              <div className="flex flex-col gap-0.5 font-mono text-xs tabular-nums">
-                <span
-                  className={cn(
-                    !isNum(row.ma200_dist_pct)
-                      ? 'text-muted'
-                      : row.ma200_dist_pct >= 0
-                        ? 'text-pos'
-                        : 'text-neg',
-                  )}
-                >
-                  200DMA {fmtSignedPct(row.ma200_dist_pct, 1)}
-                </span>
-                {isNum(row.dd_52w_pct) && (
-                  <span className="text-muted">52W回撤 {row.dd_52w_pct.toFixed(1)}%</span>
+              <div className="flex flex-col gap-1.5">
+                <div className="flex flex-wrap items-center gap-2.5">
+                  <FiveYearPercentileBar pct={row.primary_pct_5y!} />
+                  <span className="font-mono text-xs text-primary">
+                    {fmtMultiple(row.primary_multiple_rule, row.primary_multiple_value)}
+                  </span>
+                </div>
+                {hasDma && (
+                  <div className="flex items-center gap-2.5 font-mono text-xs tabular-nums">
+                    <Bidirectional200DmaTrack pct={row.ma200_dist_pct!} />
+                    <span className={row.ma200_dist_pct! >= 0 ? 'text-pos' : 'text-neg'}>
+                      200DMA {fmtSignedPct(row.ma200_dist_pct, 1)}
+                    </span>
+                    {hasDd && (
+                      <span className="text-muted">52W回撤 {row.dd_52w_pct!.toFixed(1)}%</span>
+                    )}
+                  </div>
+                )}
+                {!hasDma && hasDd && (
+                  <div className="flex items-center gap-2.5 font-mono text-xs tabular-nums">
+                    <Drawdown52WTrack pct={row.dd_52w_pct!} />
+                    <span className="text-muted">52W回撤 {row.dd_52w_pct!.toFixed(1)}%</span>
+                  </div>
                 )}
               </div>
             )
           }
+
+          if (hasDma || hasDd) {
+            return (
+              <div className="flex flex-col gap-1.5 font-mono text-xs tabular-nums">
+                {hasDma && (
+                  <div className="flex items-center gap-2.5">
+                    <Bidirectional200DmaTrack pct={row.ma200_dist_pct!} />
+                    <span className={row.ma200_dist_pct! >= 0 ? 'text-pos' : 'text-neg'}>
+                      200DMA {fmtSignedPct(row.ma200_dist_pct, 1)}
+                    </span>
+                  </div>
+                )}
+                {hasDd && (
+                  <div className="flex items-center gap-2.5">
+                    <Drawdown52WTrack pct={row.dd_52w_pct!} />
+                    <span className="text-muted">52W回撤 {row.dd_52w_pct!.toFixed(1)}%</span>
+                  </div>
+                )}
+              </div>
+            )
+          }
+
           return <span className="font-mono text-xs text-muted">数据待同步</span>
         },
       },
@@ -290,9 +505,9 @@ export function PortfolioInstrumentTable({
             {row.catalysts.length > 0 && (
               <span
                 title={row.catalysts[0]!.title}
-                className="inline-flex max-w-[200px] items-center gap-1 truncate text-secondary"
+                className="inline-flex max-w-[210px] items-center gap-1 truncate text-secondary"
               >
-                <Newspaper className="h-3 w-3 shrink-0 text-info" aria-hidden="true" />
+                <Newspaper className="h-3 w-3 shrink-0 text-warn" aria-hidden="true" />
                 <span className="truncate">{row.catalysts[0]!.title}</span>
               </span>
             )}
@@ -305,18 +520,19 @@ export function PortfolioInstrumentTable({
           </div>
         ),
       },
-    )
-
-    return cols
+    ]
   }, [sortDir, sortKey, toggleSort])
 
   return (
     <div className={bare ? 'overflow-hidden' : 'tb-plate overflow-hidden'}>
-      <DataTable
+      <EditorialCardTable
         ariaLabel={mode === 'holdings' ? '核心观察清单' : mode === 'plan' ? '本周待买计划列表' : '观察列表'}
         columns={columns}
         rows={sortedRows}
         getRowKey={(row) => `${row.bucket}-${row.symbol}`}
+        getRowTierRail={(row) => tierRailClass(row.tier)}
+        getRowAccent={(row) => tierAccentVar(row.tier)}
+        getRowTierLabel={(row) => row.tier}
         onRowClick={(row) => openQuickFact(row.symbol)}
         emptyMessage={emptyMessage}
       />
@@ -339,10 +555,16 @@ const TRIGGER_PRESET_ACTIONS = [
   },
 ] as const
 
+function triggerTier(row: PortfolioTriggerRow): PortfolioRowTier {
+  if (row.fired) return 'red'
+  if (row.active) return 'green'
+  return 'yellow'
+}
+
 /**
  * Clean Trigger Management Table for `/portfolio` (`触发器管理 (K)`):
- * - Displays configured triggers across core tickers with clear status & symbol-scoped Copilot quick-add/edit.
- * - ZERO mysterious unlabeled `+` buttons!
+ * - Airy brushed-graphite card-row aesthetic keeping semantic `<table>` & accessible names.
+ * - Full row click / Enter opens QuickFact; inner action pills stop propagation cleanly.
  */
 export function PortfolioTriggersTable({
   triggers,
@@ -354,27 +576,32 @@ export function PortfolioTriggersTable({
   const { openQuickFact } = useQuickFact()
   const { openCopilot } = useAiWorkspace()
 
-  const columns = useMemo<readonly DataTableColumn<PortfolioTriggerRow>[]>(
+  const columns = useMemo<readonly EditorialTableColumn<PortfolioTriggerRow>[]>(
     () => [
       {
         id: 'symbol',
         header: '标的 & 分组',
         render: (row) => (
-          <div className="flex items-center gap-2">
-            <button
-              type="button"
-              onClick={() => openQuickFact(row.symbol)}
-              aria-label={`打开 ${row.symbol} 标的速览`}
-              className="font-mono text-table font-semibold text-primary transition-colors hover:text-info"
-            >
-              {row.symbol}
-            </button>
-            {row.bucket && (
-              <StatusBadge tone={row.bucket === 'portfolio' ? 'info' : 'neutral'}>
-                {row.bucket === 'portfolio' ? '核心观察' : '计划'}
-              </StatusBadge>
-            )}
-            {row.name && <span className="max-w-[140px] truncate text-xs text-secondary">{row.name}</span>}
+          <div className="flex flex-col gap-1">
+            <div className="flex flex-wrap items-center gap-2">
+              <button
+                type="button"
+                onClick={(e) => {
+                  e.stopPropagation()
+                  openQuickFact(row.symbol)
+                }}
+                aria-label={`打开 ${row.symbol} 标的速览`}
+                className="font-mono text-table font-semibold tracking-tight text-primary transition-colors hover:text-warn"
+              >
+                {row.symbol}
+              </button>
+              {row.bucket && (
+                <StatusBadge tone={row.bucket === 'portfolio' ? 'info' : 'warn'}>
+                  {row.bucket === 'portfolio' ? '核心观察' : '计划'}
+                </StatusBadge>
+              )}
+            </div>
+            {row.name && <span className="max-w-[180px] truncate text-xs text-muted">{row.name}</span>}
           </div>
         ),
       },
@@ -416,23 +643,27 @@ export function PortfolioTriggersTable({
           <div className="inline-flex items-center justify-end gap-2">
             <button
               type="button"
-              onClick={() => openQuickFact(row.symbol)}
-              className="inline-flex h-7 items-center gap-1 rounded-full border border-white/[0.08] bg-white/[0.025] px-2.5 text-xs font-medium text-secondary transition-colors hover:border-white/[0.16] hover:text-primary"
+              onClick={(e) => {
+                e.stopPropagation()
+                openQuickFact(row.symbol)
+              }}
+              className="inline-flex h-7 items-center gap-1 rounded-full border border-white/[0.10] bg-white/[0.03] px-2.5 text-xs font-medium text-secondary transition-colors hover:border-white/[0.20] hover:text-primary"
             >
-              <Eye className="h-3.5 w-3.5 text-info" aria-hidden="true" />
+              <Eye className="h-3.5 w-3.5 text-warn" aria-hidden="true" />
               <span>标的速览</span>
             </button>
             <button
               type="button"
-              onClick={() =>
+              onClick={(e) => {
+                e.stopPropagation()
                 openCopilot({
                   focusSymbol: row.symbol,
                   prompt: `/alert 请帮我调整或更新 ${row.symbol} 的监控条件 #${row.id}（当前：${formatTriggerRule(row.metric, row.op, row.value)}）。`,
                 })
-              }
-              className="inline-flex h-7 items-center gap-1 rounded-full border border-white/[0.09] bg-white/[0.035] px-2.5 text-xs font-medium text-primary transition-colors hover:border-white/[0.18] hover:bg-white/[0.08]"
+              }}
+              className="inline-flex h-7 items-center gap-1 rounded-full border border-warn/25 bg-warn/[0.08] px-2.5 text-xs font-medium text-primary transition-colors hover:border-warn/45 hover:bg-warn/[0.14]"
             >
-              <SlidersHorizontal className="h-3.5 w-3.5 text-info" aria-hidden="true" />
+              <SlidersHorizontal className="h-3.5 w-3.5 text-warn" aria-hidden="true" />
               <span>AI 编辑</span>
             </button>
           </div>
@@ -443,9 +674,8 @@ export function PortfolioTriggersTable({
   )
 
   return (
-    <div className="flex flex-col gap-3">
-      {/* Clear Labeled Action Bar (NO mysterious unlabeled `+` buttons!) */}
-      <div className="tb-plate flex flex-wrap items-center justify-between gap-3 px-4 py-3 text-xs">
+    <div className="flex flex-col gap-4">
+      <div className="tb-plate flex flex-wrap items-center justify-between gap-3 px-5 py-3.5 text-xs">
         <div className="flex flex-wrap items-center gap-2">
           <span className="font-medium text-secondary">快捷新增提醒：</span>
           {TRIGGER_PRESET_ACTIONS.map((preset) => (
@@ -453,7 +683,7 @@ export function PortfolioTriggersTable({
               key={preset.label}
               type="button"
               onClick={() => openCopilot({ prompt: preset.prompt })}
-              className="rounded-full border border-white/[0.09] bg-white/[0.035] px-3 py-1 text-xs font-medium text-primary transition-colors hover:border-white/[0.18] hover:bg-white/[0.08] hover:text-info"
+              className="rounded-full border border-white/[0.09] bg-white/[0.035] px-3 py-1 text-xs font-medium text-primary transition-colors hover:border-warn/40 hover:bg-warn/[0.08] hover:text-warn"
             >
               {preset.label}
             </button>
@@ -466,9 +696,9 @@ export function PortfolioTriggersTable({
               prompt: '/alert 请基于我的核心观察与待买计划，为我新增或批量管理监控条件提醒。',
             })
           }
-          className="inline-flex h-7 items-center gap-1.5 rounded-full border border-white/[0.10] bg-white/[0.04] px-3 text-xs font-medium text-info transition-colors hover:border-white/[0.20] hover:bg-white/[0.08]"
+          className="inline-flex h-7 items-center gap-1.5 rounded-full border border-warn/30 bg-warn/[0.09] px-3 text-xs font-medium text-warn transition-colors hover:border-warn/50 hover:bg-warn/[0.16]"
         >
-          <SlidersHorizontal className="h-3.5 w-3.5" aria-hidden="true" />
+          <SlidersHorizontal className="h-3.5 w-3.5 text-current" aria-hidden="true" />
           <span>AI 配置条件提醒</span>
         </button>
       </div>
@@ -477,11 +707,15 @@ export function PortfolioTriggersTable({
         <div className="tb-plate h-28 animate-pulse" />
       ) : (
         <div className="tb-plate overflow-hidden">
-          <DataTable
+          <EditorialCardTable
             ariaLabel="核心标的触发器管理表"
             columns={columns}
             rows={triggers}
             getRowKey={(row) => `${row.id}-${row.symbol}`}
+            getRowTierRail={(row) => (row.fired ? 'border-l-neg/85' : row.active ? 'border-l-pos/60' : 'border-l-white/[0.14]')}
+            getRowAccent={(row) => (row.fired ? 'var(--tb-neg)' : row.active ? 'var(--tb-pos)' : 'var(--tb-warn)')}
+            getRowTierLabel={(row) => triggerTier(row)}
+            onRowClick={(row) => openQuickFact(row.symbol)}
             emptyMessage="当前核心标的暂无已配置条件提醒 · 点击上方快捷按钮通过 AI 助手配置"
           />
         </div>

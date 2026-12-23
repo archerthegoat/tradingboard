@@ -46,7 +46,7 @@ const pct0 = (v: number | null | undefined) => (isNum(v) ? `${v.toFixed(0)}%` : 
 const pctP = (v: number | null | undefined) => (isNum(v) ? `P${Math.round(v)}` : '—')
 
 const GEX_ZERO_PRICE_LINES: readonly ChartPriceLine[] = [
-  { price: 0, color: 'rgba(148, 163, 184, 0.5)', lineStyle: 'dashed', title: '0' },
+  { price: 0, color: 'rgba(222, 192, 138, 0.42)', lineStyle: 'dashed', title: '0' },
 ]
 
 const GEX_REGIME_META: Record<
@@ -140,9 +140,9 @@ function buildVrpZones(points: readonly (VrpPointModel & { time: string })[]): S
       key: `vrp-${activeKind}-${startPt.time}`,
       start: startPt.time,
       end: endPt.time,
-      fill: activeKind === 'inverted' ? 'rgba(242, 130, 149, 0.10)' : 'rgba(240, 198, 123, 0.06)',
+      fill: activeKind === 'inverted' ? 'rgba(251, 113, 133, 0.11)' : 'rgba(222, 192, 138, 0.07)',
       label: activeKind === 'inverted' ? 'VRP 倒挂' : '恐慌溢价高位',
-      labelColor: activeKind === 'inverted' ? 'rgba(242, 130, 149, 0.88)' : 'rgba(240, 198, 123, 0.84)',
+      labelColor: activeKind === 'inverted' ? 'rgba(251, 113, 133, 0.88)' : 'rgba(222, 192, 138, 0.86)',
     })
   }
 
@@ -220,7 +220,7 @@ export function VolatilityPage({ embedded = false }: { embedded?: boolean } = {}
               ? {
                   time: p.time,
                   value: p.vrp,
-                  color: p.vrp >= 0 ? 'rgba(106, 229, 188, 0.44)' : 'rgba(242, 130, 149, 0.52)',
+                  color: p.vrp >= 0 ? 'rgba(94, 234, 212, 0.44)' : 'rgba(251, 113, 133, 0.52)',
                 }
               : { time: p.time },
           ),
@@ -305,7 +305,7 @@ export function VolatilityPage({ embedded = false }: { embedded?: boolean } = {}
           data: sliced.map((p) => ({
             time: p.time,
             value: p.value,
-            color: p.value >= 0 ? 'rgba(79, 216, 162, 0.72)' : 'rgba(242, 130, 149, 0.76)',
+            color: p.value >= 0 ? 'rgba(94, 234, 212, 0.72)' : 'rgba(251, 113, 133, 0.76)',
           })),
           formatValue: (v: number) => `${v > 0 ? '+' : ''}${v.toFixed(2)}B`,
         },
@@ -369,17 +369,17 @@ export function VolatilityPage({ embedded = false }: { embedded?: boolean } = {}
   const filteredCreditLiquidity = data.credit_liquidity.filter((item) => !DUP_MACRO_CREDIT_KEYS.has(item.key))
 
   const content = (
-    <div className={cn('flex flex-col gap-4', !embedded && 'mx-auto max-w-[1440px] p-4')}>
+    <div className={cn('flex flex-col gap-5', !embedded && 'mx-auto max-w-[1320px] px-5 py-6 sm:px-8')}>
       <section
         aria-label="波动顶部"
         className={cn(
-          'tb-plate flex flex-col gap-2.5 px-4 py-3 text-xs',
+          'tb-plate flex flex-col gap-2.5 px-5 py-3.5 text-xs',
           isHeaderStressed && 'tb-glow-stress',
         )}
       >
         <div className="flex flex-wrap items-center justify-between gap-2">
           <div className="flex flex-wrap items-center gap-2.5">
-            <Heading className="text-heading font-semibold tracking-tight text-primary">波动、信用与期权 IV 曲线</Heading>
+            <Heading className="tb-hero-metallic text-heading font-semibold tracking-tight">波动、信用与期权 IV 曲线</Heading>
             <StatusBadge tone={style.tone}>{style.label}</StatusBadge>
             {impliedDailyMove != null && (
               <StatusBadge
@@ -667,13 +667,13 @@ export function VolatilityPage({ embedded = false }: { embedded?: boolean } = {}
                 </span>
                 {hasW1 && (
                   <span className="inline-flex items-center gap-1.5">
-                    <span aria-hidden="true" className="h-2 w-2 rounded-full bg-slate-400" />
+                    <span aria-hidden="true" className="h-2 w-2 rounded-full bg-secondary/70" />
                     <span>1周前</span>
                   </span>
                 )}
                 {hasM1 && (
                   <span className="inline-flex items-center gap-1.5">
-                    <span aria-hidden="true" className="h-2 w-2 rounded-full bg-slate-600" />
+                    <span aria-hidden="true" className="h-2 w-2 rounded-full bg-muted" />
                     <span>1月前</span>
                   </span>
                 )}
@@ -687,8 +687,8 @@ export function VolatilityPage({ embedded = false }: { embedded?: boolean } = {}
                   height={232}
                   ariaLabel="CBOE IV 期限结构图"
                   curves={[
-                    ...(hasM1 ? [{ id: '1m', label: '1月前', values: m1Vals, color: '#4B586E', dashed: '2 3' }] : []),
-                    ...(hasW1 ? [{ id: '1w', label: '1周前', values: w1Vals, color: '#94A3B8', dashed: '5 3' }] : []),
+                    ...(hasM1 ? [{ id: '1m', label: '1月前', values: m1Vals, color: '#57534E', dashed: '2 3' }] : []),
+                    ...(hasW1 ? [{ id: '1w', label: '1周前', values: w1Vals, color: '#A8A29E', dashed: '5 3' }] : []),
                     { id: 'today', label: '今日', values: todayVals, color: style.stroke, primary: true },
                   ]}
                 />
@@ -814,7 +814,7 @@ function CreditLiquidityTable({ items, statusData, screenAsOf }: { items: Credit
                     }
                   }}
                   className={cn(
-                    'h-10 cursor-pointer border-b border-border last:border-b-0 transition-colors hover:bg-hover/60 focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-inset focus-visible:ring-sky-400/60',
+                    'h-10 cursor-pointer border-b border-border last:border-b-0 transition-colors hover:bg-hover/60 focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-inset focus-visible:ring-warn/60',
                     isStale && 'bg-canvas text-muted',
                   )}
                 >

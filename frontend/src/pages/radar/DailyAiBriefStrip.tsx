@@ -156,7 +156,7 @@ export function DailyAiBriefStrip({
   const isBusy = isGenerating || isWarming
   const citationTooltip = view.citation ? `数据校验 ${view.citation}` : undefined
 
-  const containerCls = embedded ? 'mx-6 mb-5' : ''
+  const containerCls = embedded ? 'mx-6 mt-5 mb-0' : ''
 
   if (isGenerating && !view.markdown) {
     return (
@@ -166,22 +166,27 @@ export function DailyAiBriefStrip({
         aria-label="今日 AI 盘面简报"
         data-testid="daily-ai-brief-strip"
         data-brief-status="generating"
-        className={cn(containerCls, 'px-5 py-3.5 text-xs')}
+        className={cn(containerCls, 'px-6 py-5 text-xs')}
       >
         <div className="relative z-10 flex flex-wrap items-center justify-between gap-3">
-          <div className="flex min-w-0 flex-1 items-center gap-2.5">
-            <LivingAiOrb busy={true} size={24} />
-            <span className="tb-shimmer-active shrink-0 font-medium" title={citationTooltip}>
-              今日 AI 盘面简报
-            </span>
-            <span className="shrink-0 text-info">生成中…</span>
-            <div
-              role="status"
-              aria-busy="true"
-              aria-label="正在生成今日 AI 盘面简报"
-              data-testid="daily-ai-brief-skeleton"
-              className="h-3 max-w-xs flex-1 animate-pulse rounded bg-white/[0.08]"
-            />
+          <div className="flex min-w-0 flex-1 flex-col gap-1.5">
+            <div className="flex min-w-0 items-center gap-2.5">
+              <LivingAiOrb busy={true} size={24} />
+              <span className="tb-shimmer-active shrink-0 text-table font-medium" title={citationTooltip}>
+                今日 AI 盘面简报
+              </span>
+              <span className="shrink-0 text-info">生成中…</span>
+              <div
+                role="status"
+                aria-busy="true"
+                aria-label="正在生成今日 AI 盘面简报"
+                data-testid="daily-ai-brief-skeleton"
+                className="h-3 max-w-xs flex-1 animate-pulse rounded bg-white/[0.08]"
+              />
+            </div>
+            <p className="pl-[34px] text-xs text-muted">
+              同时覆盖标准 11 板块与细分自定义主题 · 1W/1M 仅作背景
+            </p>
           </div>
           {view.asOf && (
             <span className="shrink-0 font-mono text-xs text-muted tabular-nums">基准 {view.asOf}</span>
@@ -204,31 +209,36 @@ export function DailyAiBriefStrip({
       data-brief-status={data.status}
       className={cn(containerCls, 'flex flex-col')}
     >
-      <header className="relative z-10 flex flex-wrap items-center justify-between gap-2.5 px-5 py-3.5">
-        <div className="flex flex-wrap items-center gap-2.5">
-          <LivingAiOrb busy={isBusy} size={24} />
-          <h2
-            title={citationTooltip}
-            className={cn(
-              'text-table font-medium',
-              isBusy ? 'tb-shimmer-active' : 'text-primary',
-            )}
-          >
-            今日 AI 盘面简报
-          </h2>
-          {(view.isStale || isWarming) && <span className="text-xs text-warn">更新中</span>}
-          {warmError && <span className="text-xs text-muted">{warmError}</span>}
-          {view.asOf && (
-            <span
+      <header className="relative z-10 flex flex-wrap items-start justify-between gap-3 px-6 py-5">
+        <div className="flex min-w-0 flex-col gap-1">
+          <div className="flex flex-wrap items-center gap-2.5">
+            <LivingAiOrb busy={isBusy} size={24} />
+            <h2
               title={citationTooltip}
-              className="font-mono text-xs text-muted tabular-nums"
+              className={cn(
+                'text-table font-semibold tracking-tight',
+                isBusy ? 'tb-shimmer-active' : 'text-primary',
+              )}
             >
-              基准 {view.asOf}
-            </span>
-          )}
+              今日 AI 盘面简报
+            </h2>
+            {(view.isStale || isWarming) && <span className="text-xs text-warn">更新中</span>}
+            {warmError && <span className="text-xs text-muted">{warmError}</span>}
+            {view.asOf && (
+              <span
+                title={citationTooltip}
+                className="font-mono text-xs text-muted tabular-nums"
+              >
+                基准 {view.asOf}
+              </span>
+            )}
+          </div>
+          <p className="pl-[34px] text-xs text-muted">
+            同时覆盖标准 11 板块与细分自定义主题 · 1W/1M 仅作背景
+          </p>
         </div>
 
-        <div className="flex shrink-0 flex-wrap items-center gap-2">
+        <div className="flex shrink-0 flex-wrap items-center gap-2 pt-0.5">
           <TactileButton
             variant="glass"
             size="xs"
@@ -238,7 +248,7 @@ export function DailyAiBriefStrip({
               void handleRefreshBrief()
             }}
           >
-            <RefreshCw className={cn('h-3.5 w-3.5 text-info', isBusy && 'animate-spin')} aria-hidden="true" />
+            <RefreshCw className={cn('h-3.5 w-3.5 text-current', isBusy && 'animate-spin')} aria-hidden="true" />
             <span>刷新简报</span>
           </TactileButton>
           <TactileButton
@@ -250,7 +260,7 @@ export function DailyAiBriefStrip({
               })
             }
           >
-            <MessageSquare className="h-3.5 w-3.5 text-info" aria-hidden="true" />
+            <MessageSquare className="h-3.5 w-3.5 text-current" aria-hidden="true" />
             <span>继续深聊</span>
           </TactileButton>
           <TactileButton
@@ -278,8 +288,8 @@ export function DailyAiBriefStrip({
       <SmoothDisclosure open={!collapsed} className="relative z-10">
         {!collapsed && (
           <>
-            <hr className="tb-hairline mx-5" />
-            <div className="px-5 py-3.5">
+            <hr className="tb-hairline mx-6" />
+            <div className="px-6 py-4">
               <CopilotMarkdown content={view.markdown} onSelectSymbol={openQuickFact} />
             </div>
           </>

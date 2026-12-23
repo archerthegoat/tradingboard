@@ -73,7 +73,7 @@ export function FreshnessIndicator() {
               aria-hidden="true"
               className={cn(
                 'h-2 w-2 shrink-0 rounded-full',
-                lateGroups.length === 0 ? 'bg-slate-400' : 'border border-dashed border-slate-400 bg-transparent',
+                lateGroups.length === 0 ? 'bg-[#B6B0A4]' : 'border border-dashed border-[#B6B0A4] bg-transparent',
               )}
             />
             <span className="shrink-0">收盘 {shortSession}</span>
@@ -154,7 +154,7 @@ export function FreshnessIndicator() {
             {staleItems.length > 0 ? (
               <div className="mt-3 max-h-60 overflow-auto rounded-md border border-white/[0.07] bg-surface">
                 <table className="w-full border-collapse text-xs tabular-nums" aria-label="异常数据集列表">
-                  <thead className="sticky top-0 bg-[#111927]/95 backdrop-blur-md text-left text-muted">
+                  <thead className="sticky top-0 bg-[#111114]/95 backdrop-blur-md text-left text-muted">
                     <tr className="border-b border-white/[0.08]">
                       <th className="px-2.5 py-2 font-medium">数据集</th>
                       <th className="px-2.5 py-2 font-medium">来源</th>

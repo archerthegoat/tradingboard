@@ -256,7 +256,7 @@ export function StrategiesWorkbenchPanel({
   if (listQuery.isPending) return <PageSkeleton />
   if (listQuery.isError) {
     return (
-      <div role="alert" className="rounded-xl border border-rose-500/35 bg-rose-500/10 p-4 text-xs text-neg">
+      <div role="alert" className="rounded-xl border border-neg/35 bg-neg/10 p-4 text-xs text-neg">
         策略验证数据加载失败：{listQuery.error.message}
       </div>
     )
@@ -400,7 +400,7 @@ export function StrategiesWorkbenchPanel({
   return (
     <div className="flex flex-col gap-4">
       {!chainValid && chainErrors.length > 0 && (
-        <div role="alert" className="rounded-xl border border-rose-500/40 bg-rose-500/15 px-4 py-2.5 text-xs text-rose-200">
+        <div role="alert" className="rounded-xl border border-neg/40 bg-neg/12 px-4 py-2.5 text-xs text-neg">
           <div className="font-semibold">不可篡改账本校验告警（已锁死晋升）：{chainErrors[0]}</div>
         </div>
       )}
@@ -510,7 +510,7 @@ export function StrategiesWorkbenchPanel({
                         <ChevronRight className="h-3.5 w-3.5" aria-hidden="true" />
                       </button>
                     )}
-                    <h2 className="truncate text-heading font-semibold tracking-tight text-primary">
+                    <h2 className="tb-hero-metallic truncate text-heading font-semibold tracking-tight">
                       {readStrategyName(selectedStrategy)}
                     </h2>
                     {singleStatusBadge && (
@@ -530,7 +530,7 @@ export function StrategiesWorkbenchPanel({
                             className={cn(
                               'rounded border px-1.5 py-0.5 font-mono text-xs',
                               ver.id === selectedStrategy.id
-                                ? 'border-sky-400/50 bg-sky-500/15 text-info'
+                                ? 'border-warn/45 bg-warn/14 text-warn'
                                 : 'border-border bg-elevated text-secondary hover:text-primary',
                             )}
                           >
@@ -549,7 +549,7 @@ export function StrategiesWorkbenchPanel({
                           prompt: `请诊断当前策略「${readStrategyName(selectedStrategy)} (${selectedStrategy.key} v${selectedStrategy.version})」的收益、回撤、换年代稳健性与当前门控卡点，给我 3 条具体且不违反防过拟合纪律的改进思路。`,
                         })
                       }
-                      className="inline-flex h-7 items-center gap-1.5 rounded-md border border-accent-violet/35 bg-accent-violet/10 px-2.5 text-xs font-medium text-primary transition-colors hover:border-accent-violet/65 hover:bg-accent-violet/18"
+                      className="inline-flex h-7 items-center gap-1.5 rounded-md border border-warn/35 bg-warn/[0.08] px-2.5 text-xs font-medium text-primary transition-colors hover:border-warn/60 hover:bg-warn/[0.14]"
                     >
                       <span>问 DeepSeek：怎么改进？</span>
                     </button>
@@ -576,7 +576,7 @@ export function StrategiesWorkbenchPanel({
                           onSelectEventByKey(ev.key, ev.version ?? undefined)
                         }
                       }}
-                      className="inline-flex shrink-0 items-center gap-1 rounded border border-sky-500/35 bg-sky-500/10 px-2 py-0.5 text-xs font-medium text-info transition-colors hover:border-sky-400 hover:bg-sky-500/18"
+                      className="inline-flex shrink-0 items-center gap-1 rounded border border-warn/35 bg-warn/10 px-2 py-0.5 text-xs font-medium text-warn transition-colors hover:border-warn/60 hover:bg-warn/18"
                     >
                       <Link2 className="h-3 w-3 shrink-0" aria-hidden="true" />
                       <span>依赖事件 {ev.name}</span>
@@ -588,9 +588,9 @@ export function StrategiesWorkbenchPanel({
                 {/* 4 Plain-Chinese Health Tiles (`赚不赚钱` · `抗不抗跌` · `换年代灵不灵` · `当前卡点`) */}
                 <div
                   aria-label="策略四维白话体检"
-                  className="grid grid-cols-2 gap-2.5 border-t border-border/80 pt-2.5 lg:grid-cols-4 tabular-nums"
+                  className="grid grid-cols-2 gap-2.5 border-t border-border pt-2.5 lg:grid-cols-4 tabular-nums"
                 >
-                  <div className="tb-plate-hairline flex flex-col gap-0.5 px-3 py-2">
+                  <div className="flex flex-col gap-0.5 rounded-xl border border-white/[0.06] bg-surface/70 px-3 py-2.5">
                     <span className="text-xs text-secondary">赚不赚钱</span>
                     <div className="flex items-baseline gap-1.5 font-mono">
                       <span
@@ -612,7 +612,7 @@ export function StrategiesWorkbenchPanel({
                     </span>
                   </div>
 
-                  <div className="tb-plate-hairline flex flex-col gap-0.5 px-3 py-2">
+                  <div className="flex flex-col gap-0.5 rounded-xl border border-white/[0.06] bg-surface/70 px-3 py-2.5">
                     <span className="text-xs text-secondary">抗不抗跌</span>
                     <div className="flex items-baseline gap-1.5 font-mono">
                       <span className={cn('text-sm font-semibold', mddBPct != null ? 'text-neg' : 'text-muted')}>
@@ -627,13 +627,13 @@ export function StrategiesWorkbenchPanel({
                     </span>
                   </div>
 
-                  <div className="tb-plate-hairline flex flex-col gap-0.5 px-3 py-2">
+                  <div className="flex flex-col gap-0.5 rounded-xl border border-white/[0.06] bg-surface/70 px-3 py-2.5">
                     <span className="text-xs text-secondary">换年代灵不灵</span>
                     <span className="font-mono text-sm font-semibold text-primary">{stabilitySummary.headline}</span>
                     <span className="text-xs text-muted">{stabilitySummary.sub}</span>
                   </div>
 
-                  <div className="tb-plate-hairline flex flex-col gap-0.5 px-3 py-2">
+                  <div className="flex flex-col gap-0.5 rounded-xl border border-white/[0.06] bg-surface/70 px-3 py-2.5">
                     <div className="flex items-center justify-between gap-2">
                       <span className="text-xs text-secondary">当前卡点</span>
                       <span className="font-mono text-xs text-muted">
@@ -682,7 +682,7 @@ export function StrategiesWorkbenchPanel({
                 <div
                   role="group"
                   aria-label="策略详情子视图"
-                  className="inline-flex flex-wrap items-center gap-0.5 rounded-full border border-white/[0.08] bg-white/[0.025] p-0.5"
+                  className="inline-flex flex-wrap items-center gap-0.5 rounded-full border border-border bg-surface/70 p-0.5"
                 >
                   <button
                     type="button"
@@ -691,7 +691,7 @@ export function StrategiesWorkbenchPanel({
                     className={cn(
                       'inline-flex items-center gap-1.5 rounded-full px-3.5 py-1 text-table transition-all',
                       activeTab === 'tearsheet'
-                        ? 'bg-white/[0.10] font-medium text-primary shadow-[inset_0_1px_0_rgba(255,255,255,0.16)]'
+                        ? 'bg-elevated font-medium text-primary shadow-[inset_0_1px_0_rgba(255,245,224,0.14)] ring-1 ring-inset ring-warn/30'
                         : 'text-secondary hover:text-primary',
                     )}
                   >
@@ -706,7 +706,7 @@ export function StrategiesWorkbenchPanel({
                     className={cn(
                       'inline-flex items-center gap-1.5 rounded-full px-3.5 py-1 text-table transition-all',
                       activeTab === 'mc_signal'
-                        ? 'bg-white/[0.10] font-medium text-info shadow-[inset_0_1px_0_rgba(255,255,255,0.16)]'
+                        ? 'bg-elevated font-medium text-info shadow-[inset_0_1px_0_rgba(255,245,224,0.14)] ring-1 ring-inset ring-warn/30'
                         : 'text-secondary hover:text-primary',
                     )}
                   >
@@ -716,7 +716,7 @@ export function StrategiesWorkbenchPanel({
                       aria-hidden="true"
                       className={cn(
                         'rounded-full px-1.5 py-0 font-mono text-xs tabular-nums',
-                        mcRunCount > 0 ? 'bg-info/[0.12] text-info' : 'bg-white/[0.05] text-muted',
+                        mcRunCount > 0 ? 'bg-warn/[0.14] text-warn' : 'bg-elevated/70 text-muted',
                       )}
                     >
                       {mcRunCount}
@@ -729,7 +729,7 @@ export function StrategiesWorkbenchPanel({
                     className={cn(
                       'inline-flex items-center gap-1.5 rounded-full px-3.5 py-1 text-table transition-all',
                       activeTab === 'friction_regime'
-                        ? 'bg-white/[0.10] font-medium text-primary shadow-[inset_0_1px_0_rgba(255,255,255,0.16)]'
+                        ? 'bg-elevated font-medium text-primary shadow-[inset_0_1px_0_rgba(255,245,224,0.14)] ring-1 ring-inset ring-warn/30'
                         : 'text-secondary hover:text-primary',
                     )}
                   >
@@ -950,12 +950,12 @@ function StrategySpecBar({
     <Disclosure ariaLabel="策略规格定义卡" label="策略规则摘要与技术审计" summary={summary}>
       <div className="flex flex-col gap-3 p-3.5 text-xs">
         <div className="grid gap-2.5 md:grid-cols-2 xl:grid-cols-4">
-          <div className="rounded border border-border bg-elevated p-2.5">
+          <div className="rounded-lg border border-white/[0.06] bg-surface/70 p-2.5">
             <div className="text-muted">状态信号与暴露阶梯</div>
             <div className="mt-1 break-words font-mono text-primary">{regimeExpr}</div>
             <div className="mt-1 text-secondary">阶梯：[{ladder.map((x) => fmtExposurePct(x)).join(' → ') || '—'}]</div>
           </div>
-          <div className="rounded border border-border bg-elevated p-2.5">
+          <div className="rounded-lg border border-white/[0.06] bg-surface/70 p-2.5">
             <div className="text-muted">滞后状态机与止损/轮动</div>
             <div className="mt-1 font-mono text-primary">
               确认 {String(hysteresis.persist_days ?? 1)}日 · 持仓 {String(hysteresis.min_hold_days ?? 0)}日 · 冷却{' '}
@@ -969,7 +969,7 @@ function StrategySpecBar({
                   : `标的池：${symbols.join(', ') || '—'}`}
             </div>
           </div>
-          <div className="rounded border border-border bg-elevated p-2.5">
+          <div className="rounded-lg border border-white/[0.06] bg-surface/70 p-2.5">
             <div className="text-muted">执行成本与避险资产</div>
             <div className="mt-1 font-mono text-primary">
               {execTag} · 佣{String(execution.commission_bps ?? 1)}/差{String(execution.spread_bps ?? 2)}/滑
@@ -980,7 +980,7 @@ function StrategySpecBar({
               {d3Config.maxTolerableDdPct != null ? `· 回撤红线 -${d3Config.maxTolerableDdPct.toFixed(0)}%` : ''}
             </div>
           </div>
-          <div className="rounded border border-border bg-elevated p-2.5">
+          <div className="rounded-lg border border-white/[0.06] bg-surface/70 p-2.5">
             <div className="text-muted">上游事件血缘</div>
             {referencedEvents.length === 0 ? (
               <div className="mt-1 text-secondary">纯行情原语策略（无外部事件引用）</div>
