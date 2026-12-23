@@ -1424,7 +1424,7 @@ export interface paths {
         get?: never;
         /**
          * Sync Watchlist
-         * @description Sync TradingView `portfolio` and `plan` symbol lists with `portfolio > plan` precedence.
+         * @description Sync `portfolio`, `plan`, and `watch` lists with `portfolio > plan > watch` precedence.
          */
         put: operations["syncWatchlist"];
         post?: never;
@@ -4695,6 +4695,8 @@ export interface components {
              * @default false
              */
             is_theme_anchor: boolean;
+            /** Anchor Kind */
+            anchor_kind?: ("institutional" | "frontier_elastic") | null;
             /** Adv20 */
             adv20?: number | null;
             /** Adr20 Pct */
@@ -7903,6 +7905,8 @@ export interface components {
             watchlist_alerts?: components["schemas"]["RadarWatchlistAlertModel"][];
             /** Watchlist Overview */
             watchlist_overview?: components["schemas"]["RadarWatchlistOverviewItemModel"][];
+            /** Watch Overview */
+            watch_overview?: components["schemas"]["RadarWatchlistOverviewItemModel"][];
             /**
              * Core Pool Empty
              * @default false
@@ -8917,6 +8921,13 @@ export interface components {
             hype_share_1w?: number | null;
             /** Is Local Hype */
             is_local_hype?: boolean | null;
+            /**
+             * Is High Beta Theme
+             * @default false
+             */
+            is_high_beta_theme: boolean;
+            /** Short Label */
+            short_label?: string | null;
             /** Spec Spread 1W */
             spec_spread_1w?: number | null;
             /** Breadth Ema20 Pct */
@@ -10265,6 +10276,8 @@ export interface components {
             plan?: string[];
             /** Portfolio */
             portfolio?: string[];
+            /** Watch */
+            watch?: string[];
             /**
              * Prune
              * @default false
@@ -10284,6 +10297,8 @@ export interface components {
             plan: string[];
             /** Portfolio */
             portfolio: string[];
+            /** Watch */
+            watch?: string[];
             /** Added */
             added: string[];
             /** Moved */

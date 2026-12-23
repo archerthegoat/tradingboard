@@ -3,15 +3,26 @@ import { render, screen, waitFor, within } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
 import { MemoryRouter } from 'react-router'
 import { afterEach, beforeEach, expect, test, vi } from 'vitest'
-import type { SectorDetail, SectorRow, SectorStretch, SectorsScreen } from '@/api/queries'
+import type { ReactNode } from 'react'
+import type { RotationPullbacksScreen, SectorDetail, SectorRow, SectorStretch, SectorsScreen } from '@/api/queries'
 import App from '@/App'
 import { CHART_COLORS } from '@/components/charts/chartTheme'
 
 const lwcPropsSpy = vi.fn()
 vi.mock('@/components/charts/LightweightChartWrapper', () => ({
-  LightweightChartWrapper: (props: { testId?: string; series?: unknown[] }) => {
+  LightweightChartWrapper: (props: {
+    testId?: string
+    paneTitle?: string
+    height?: number
+    headerRight?: ReactNode
+    series?: unknown[]
+  }) => {
     lwcPropsSpy(props)
-    return <div data-testid={props.testId ?? 'lwc-chart'} />
+    return (
+      <div data-testid={props.testId ?? 'lwc-chart'} data-height={props.height} data-pane-title={props.paneTitle}>
+        {props.headerRight}
+      </div>
+    )
   },
 }))
 
@@ -74,6 +85,8 @@ function row(symbol: string, label: string, rel_1m: number | null, overrides: Pa
     coverage_status: 'complete',
     data_incomplete: false,
     bar_coverage_pct: 100,
+    is_high_beta_theme: false,
+    short_label: null,
     flow_regime: 'sustained_inflow',
     flow_coverage: null,
     flow_coverage_pct: null,
@@ -231,6 +244,7 @@ const sectors: SectorsScreen = {
         row('SERV', '服务器与液冷', 7.8, {
           cluster: 'ai_infra',
           asset_class: 'basket',
+          short_label: '服务器',
           weighting_mode: 'capped_cw',
           coverage_status: 'data_incomplete',
           data_incomplete: true,
@@ -252,6 +266,7 @@ const sectors: SectorsScreen = {
         row('AIDC', 'NeoCloud', 12.1, {
           cluster: 'ai_infra',
           asset_class: 'basket',
+          short_label: 'AI云',
           rel_1w: 6.1,
           rel_3m: 22.0,
           prev_1w_rel_1m: 6.5,
@@ -259,6 +274,7 @@ const sectors: SectorsScreen = {
           rvol_5d: 1.9,
           weighting_mode: 'capped_cw',
           is_local_hype: true,
+          is_high_beta_theme: true,
           hype_share_1w: 0.72,
           spec_spread_1w: 8.4,
           large_net: null,
@@ -274,6 +290,7 @@ const sectors: SectorsScreen = {
         row('CYBERSEC', '网络安全', 3.5, {
           cluster: 'software_frontier',
           asset_class: 'basket',
+          short_label: '网安',
           rel_1w: 2.0,
           rel_3m: -4.2,
           prev_1w_rel_1m: -1.0,
@@ -636,12 +653,17 @@ test('v11 2-class sub-filter pills, dual identity, badges & data_incomplete warn
   const ranking = await screen.findByRole('region', { name: '强弱排名' })
   expect(order()).toEqual(['AIDC', 'SERV', 'SMH', 'CYBERSEC'])
 
-  // Dual identity visible for BOTH ETFs and baskets
+  // Dual identity visible for BOTH ETFs and baskets + orthogonal warning taxonomy
   const servRow = within(ranking).getByRole('row', { name: /SERV/ })
   expect(servRow).toHaveTextContent('服务器')
   expect(servRow).toHaveTextContent('SERV')
   expect(servRow).toHaveTextContent('自建篮子')
-  expect(within(servRow).getByLabelText('数据未就绪')).toBeInTheDocument()
+  expect(servRow).toHaveTextContent('覆盖50%')
+  expect(servRow.querySelector('.bg-amber-400')).toBeNull()
+
+  const aidcRow = within(ranking).getByRole('row', { name: /AIDC/ })
+  expect(aidcRow).toHaveTextContent('窄涨失真')
+  expect(aidcRow).toHaveTextContent('高弹性主题')
 
   const smhRow = within(ranking).getByRole('row', { name: /SMH/ })
   expect(smhRow).toHaveTextContent('半导体')
@@ -1183,7 +1205,10 @@ test('TB-S4: cluster pills filter ranking & RRG, deep-link resets mismatched clu
   expect(summary).toHaveTextContent('机构龙头 1 只')
   expect(summary).toHaveTextContent('情绪股 1 只')
   expect(summary).toHaveTextContent('反弹期 -5.20%/+2.80%')
-  expect(summary).toHaveTextContent('情绪偏热')
+  expect(summary).toHaveTextContent('窄涨失真')
+  // Strict badge discipline: zero 中坚 badge, speculative renamed to 高波弱基本面
+  expect(within(drawer).queryByText('中坚')).toBeNull()
+  expect(within(drawer).getByText('高波弱基本面')).toBeInTheDocument()
 
   const holdingOrder = () =>
     Array.from(drawer.querySelectorAll('tbody tr')).map((r) => r.getAttribute('data-holding-symbol'))
@@ -1273,13 +1298,13 @@ test('v6.1+v11 regressions: SectorDrawer aligns Candle + Ratio dates and SectorM
 
   const candleCall = lwcPropsSpy.mock.calls.find(
     (c) => (c[0] as { testId?: string }).testId === 'sector-chart',
-  )?.[0] as { paneTitle?: string; series?: { candles?: { time: string }[] }[] } | undefined
+  )?.[0] as { paneTitle?: string; series?: { data?: { time: string }[] }[] } | undefined
   const ratioCall = lwcPropsSpy.mock.calls.find(
     (c) => (c[0] as { testId?: string }).testId === 'line-chart',
   )?.[0] as { paneTitle?: string; series?: { data?: { time: string }[] }[] } | undefined
   expect(candleCall?.paneTitle).toBe('SMH 日线走势')
-  expect(ratioCall?.paneTitle).toBe('相对 SPY 比值 (SMH ÷ SPY)')
-  const candleDates = candleCall?.series?.[0]?.candles?.map((p) => p.time) ?? []
+  expect(ratioCall?.paneTitle).toBe('相对 SPY 超额收益 (3M)')
+  const candleDates = candleCall?.series?.[0]?.data?.map((p) => p.time) ?? []
   const ratioDates = ratioCall?.series?.[0]?.data?.map((p) => p.time) ?? []
   expect(candleDates).toHaveLength(5)
   expect(ratioDates).toEqual(candleDates)
@@ -1316,7 +1341,7 @@ test('RankingTable debounces row hover prefetch (250ms) and cancels on quick mou
   await waitFor(() => expect(sectorCalls).toEqual(['SMH']), { timeout: 1000 })
 })
 
-test('PR A: SectorDrawer uses area series for custom baskets/flat closes and candlestick for official ETFs', async () => {
+test('v14 SectorDrawer uses unified area chart for ALL ETFs & baskets, 100归一 toggle, capped_cw weights, and 160px baseline RS% chart', async () => {
   lwcPropsSpy.mockClear()
   vi.stubGlobal(
     'fetch',
@@ -1335,15 +1360,18 @@ test('PR A: SectorDrawer uses area series for custom baskets/flat closes and can
               weighting_mode: 'capped_cw',
               candles: [
                 { time: '2026-11-05', open: 100, high: 100, low: 100, close: 100 },
-                { time: '2026-11-06', open: 103.5, high: 103.5, low: 103.5, close: 103.5 },
+                { time: '2026-11-06', open: 105, high: 105, low: 105, close: 105 },
               ],
               ma_short: [{ time: '2026-11-06', value: 101 }],
               ma_long: [{ time: '2026-11-06', value: 98 }],
-              ratio: [{ time: '2026-11-06', value: 1.03 }],
+              ratio: [
+                { time: '2026-11-05', value: 1.0 },
+                { time: '2026-11-06', value: 1.03 },
+              ],
               holdings: [
                 {
-                  symbol: 'ORCL',
-                  name: 'Oracle',
+                  symbol: 'SYNTH_A',
+                  name: 'Synth Cloud A',
                   weight: 50,
                   us_listed: true,
                   rel_1w: 2.0,
@@ -1354,6 +1382,7 @@ test('PR A: SectorDrawer uses area series for custom baskets/flat closes and can
                   large_net: 10_000_000,
                   tier: 'leader',
                   is_theme_anchor: true,
+                  anchor_kind: 'institutional',
                   resilience_status: 'inactive',
                   event_gap_flag: false,
                 },
@@ -1368,12 +1397,15 @@ test('PR A: SectorDrawer uses area series for custom baskets/flat closes and can
             holdings_source: 'sec_nport',
             weighting_mode: 'etf',
             candles: [
-              { time: '2026-11-05', open: 200, high: 206, low: 199, close: 204 },
-              { time: '2026-11-06', open: 204, high: 215, low: 202, close: 214 },
+              { time: '2026-11-05', open: 200, high: 206, low: 199, close: 200 },
+              { time: '2026-11-06', open: 204, high: 215, low: 202, close: 210 },
             ],
-            ma_short: [{ time: '2026-11-06', value: 203 }],
-            ma_long: [{ time: '2026-11-06', value: 199 }],
-            ratio: [{ time: '2026-11-06', value: 0.358 }],
+            ma_short: [{ time: '2026-11-06', value: 220 }],
+            ma_long: [{ time: '2026-11-06', value: 180 }],
+            ratio: [
+              { time: '2026-11-05', value: 0.35 },
+              { time: '2026-11-06', value: 0.364 },
+            ],
           }),
         )
       }
@@ -1383,26 +1415,21 @@ test('PR A: SectorDrawer uses area series for custom baskets/flat closes and can
 
   renderAt('/sectors?symbol=AIDC')
   const aidcDrawer = await screen.findByRole('complementary', { name: 'AIDC 详情' })
+  // Compact single source badge (`篮子`) + capped_cw basket shows `权重` column + 3M return metadata
+  expect(within(aidcDrawer).getByText('篮子')).toBeInTheDocument()
+  expect(within(aidcDrawer).getByTestId('sector-header-rel3m')).toHaveTextContent('3M +22.00%')
+  expect(within(aidcDrawer).getByText('权重')).toBeInTheDocument()
   await waitFor(() => {
     const basketCall = lwcPropsSpy.mock.calls.find(
-      (c) =>
-        (c[0] as { testId?: string; paneTitle?: string }).testId === 'sector-chart' &&
-        (c[0] as { paneTitle?: string }).paneTitle === 'AIDC 日线聚合走势',
-    )?.[0] as { series?: { id?: string; kind?: string; color?: string; data?: { time: string; value: number }[]; glow?: boolean }[] } | undefined
-    expect(basketCall).toBeDefined()
+      (c) => (c[0] as { testId?: string }).testId === 'sector-chart',
+    )?.[0] as { height?: number; series?: { id?: string; kind?: string; color?: string }[] } | undefined
+    expect(basketCall?.height).toBe(196)
     expect(basketCall?.series?.[0]?.kind).toBe('area')
     expect(basketCall?.series?.[0]?.color).toBe(CHART_COLORS.info)
-    expect(basketCall?.series?.[0]?.glow).toBe(true)
-    const maLongSeries = basketCall?.series?.find((s) => s.id === 'ma-long')
-    expect(maLongSeries?.color).toBe(CHART_COLORS.benchB)
-    expect(maLongSeries?.color).not.toBe(basketCall?.series?.[0]?.color)
-    expect(basketCall?.series?.[0]?.data).toEqual([
-      { time: '2026-11-05', value: 100 },
-      { time: '2026-11-06', value: 103.5 },
-    ])
+    expect(basketCall?.series?.find((s) => s.id === 'ma-long')?.color).toBe(CHART_COLORS.benchB)
   })
-  expect(within(aidcDrawer).queryByText('权重')).toBeNull()
 
+  // Switch to official ETF SMH -> MUST still render `kind: 'area'` (NO candlesticks!), height 196, RS pane height 160 baseline
   lwcPropsSpy.mockClear()
   const ranking = screen.getByRole('region', { name: '强弱排名' })
   await userEvent.click(within(ranking).getByRole('row', { name: /SMH/ }))
@@ -1411,12 +1438,62 @@ test('PR A: SectorDrawer uses area series for custom baskets/flat closes and can
       (c) =>
         (c[0] as { testId?: string; paneTitle?: string }).testId === 'sector-chart' &&
         (c[0] as { paneTitle?: string }).paneTitle === 'SMH 日线走势',
-    )?.[0] as { series?: { id?: string; kind?: string }[] } | undefined
+    )?.[0] as { height?: number; series?: { id?: string; kind?: string; data?: { value?: number }[] }[] } | undefined
     expect(etfCall).toBeDefined()
-    expect(etfCall?.series?.[0]?.kind).toBe('candlestick')
+    expect(etfCall?.height).toBe(196)
+    expect(etfCall?.series?.[0]?.kind).toBe('area')
+    expect(etfCall?.series?.[0]?.data?.[0]?.value).toBe(200)
   })
+  const rsCall = lwcPropsSpy.mock.calls.find(
+    (c) => {
+      const p = c[0] as { testId?: string; series?: { id?: string; label?: string }[] }
+      return p.testId === 'line-chart' && p.series?.[0]?.label === 'SMH/SPY 超额'
+    },
+  )?.[0] as {
+    height?: number
+    series?: { id?: string; kind?: string; baseValue?: number; lineStyle?: string; data?: { value?: number }[] }[]
+  } | undefined
+  expect(rsCall).toBeDefined()
+  expect(rsCall?.height).toBe(160)
+  expect(rsCall?.series?.[0]?.kind).toBe('baseline')
+  expect(rsCall?.series?.[0]?.baseValue).toBe(0)
+  expect(rsCall?.series?.[0]?.data?.[0]?.value).toBeCloseTo(0, 5)
+  expect(rsCall?.series?.[0]?.data?.[1]?.value).toBeCloseTo(4.0, 2)
+  expect(rsCall?.series?.[1]?.id).toBe('rs-ma20')
+  expect(rsCall?.series?.[1]?.lineStyle).toBe('dashed')
+
   const smhDrawer = await screen.findByRole('complementary', { name: 'SMH 详情' })
-  expect(within(smhDrawer).getByText('权重')).toBeInTheDocument()
+  expect(within(smhDrawer).getByText('ETF')).toBeInTheDocument()
+  expect(within(smhDrawer).getByTestId('sector-rs-deltas')).toHaveTextContent('1M +9.4pp')
+  expect(within(smhDrawer).getByTestId('sector-rs-deltas')).toHaveTextContent('3M +18.2pp')
+
+  // Toggle 100归一 -> price & MA series rebase to 100
+  lwcPropsSpy.mockClear()
+  const modeGroup = within(smhDrawer).getByRole('group', { name: '价格归一模式' })
+  await userEvent.click(within(modeGroup).getByRole('button', { name: '100归一' }))
+  await waitFor(() => {
+    const rebasedCall = lwcPropsSpy.mock.calls.find(
+      (c) =>
+        (c[0] as { testId?: string; paneTitle?: string }).testId === 'sector-chart' &&
+        (c[0] as { paneTitle?: string }).paneTitle?.includes('100归一'),
+    )?.[0] as { series?: { id?: string; data?: { value?: number }[] }[] } | undefined
+    expect(rebasedCall).toBeDefined()
+    expect(rebasedCall?.series?.[0]?.data?.[0]?.value).toBeCloseTo(100, 3)
+    expect(rebasedCall?.series?.[0]?.data?.[1]?.value).toBeCloseTo(105, 3)
+    expect(rebasedCall?.series?.find((s) => s.id === 'ma-short')?.data?.[0]?.value).toBeCloseTo(110, 3)
+  })
+
+  // Toggle RS window 3M -> 1Y
+  const rsGroup = within(smhDrawer).getByRole('group', { name: '相对强弱窗口' })
+  await userEvent.click(within(rsGroup).getByRole('button', { name: '1Y' }))
+  await waitFor(() => {
+    const rs1yCall = lwcPropsSpy.mock.calls.find(
+      (c) =>
+        (c[0] as { testId?: string; paneTitle?: string }).testId === 'line-chart' &&
+        (c[0] as { paneTitle?: string }).paneTitle?.includes('(1Y)'),
+    )
+    expect(rs1yCall).toBeDefined()
+  })
 })
 
 test('PR A: official ETF hides missing_bars rows by default (XBI-style) and reveals via toggle chip', async () => {
@@ -1603,7 +1680,7 @@ test('PR A: weekly custom basket with non-flat candles stays area, and all-missi
     const weeklyCall = lwcPropsSpy.mock.calls.find(
       (c) =>
         (c[0] as { testId?: string; paneTitle?: string }).testId === 'sector-chart' &&
-        (c[0] as { paneTitle?: string }).paneTitle === 'AIDC 周线聚合走势',
+        (c[0] as { paneTitle?: string }).paneTitle === 'AIDC 周线走势',
     )?.[0] as { series?: { id?: string; kind?: string; color?: string }[] } | undefined
     expect(weeklyCall).toBeDefined()
     expect(weeklyCall?.series?.[0]?.kind).toBe('area')
@@ -1616,4 +1693,372 @@ test('PR A: weekly custom basket with non-flat candles stays area, and all-missi
   expect(await within(smhDrawer).findByText('ONLYGHOST1')).toBeInTheDocument()
   expect(within(smhDrawer).getByText('ONLYGHOST2')).toBeInTheDocument()
   expect(within(smhDrawer).queryByRole('button', { name: /显示缺行情成分/ })).toBeNull()
+})
+
+test('v14 ranking table shows 1D|1W|1M (no 3M header), explicit rose outflow pills, and overscroll-y-contain on standalone main', async () => {
+  renderAt('/sectors?group=xl')
+  const ranking = await screen.findByRole('region', { name: '强弱排名' })
+  const headers = within(ranking)
+    .getAllByRole('columnheader')
+    .map((h) => h.textContent?.trim())
+  expect(headers.map((h) => h?.replace(/[↑↓]/g, ''))).toEqual(['板块', '1D', '1W', '1M', '当日大单', '5D 累计'])
+  expect(headers).not.toContain('3M')
+
+  // XLU has sustained_outflow & large_net_pct_dv=-1.2 -> rose 持续流出 pill
+  const xluRow = within(ranking).getByRole('row', { name: /XLU/ })
+  expect(xluRow.querySelector('[data-outflow-pill="sustained_outflow"]')).toHaveTextContent('持续流出')
+  // XLP has distribution & large_net_pct_dv=-1.6 -> rose/coral 高位派发 pill
+  const xlpRow = within(ranking).getByRole('row', { name: /XLP/ })
+  expect(xlpRow.querySelector('[data-outflow-pill="distribution"]')).toHaveTextContent('高位派发')
+
+  // Standalone <main> contains overscroll
+  const main = screen.getByRole('main')
+  expect(main.className).toContain('overscroll-y-contain')
+})
+
+test('v14 strict badge discipline: official ETF caps 龙头 to top 2 weights and custom basket highlights supply_chain anchor + pure_play leader <= 2 rows', async () => {
+  const etfHoldings: SectorDetail['holdings'] = Array.from({ length: 6 }, (_, i) => ({
+    symbol: `SYNTH_E${i + 1}`,
+    name: `Synth ETF Holding ${i + 1}`,
+    weight: 20 - i * 2,
+    us_listed: true,
+    rel_1w: 1.0,
+    rel_1m: 2.0,
+    rel_vs_sector_1m: 0.5,
+    trend: '上升',
+    rvol_1d: 1.1,
+    large_net: 1_000_000,
+    tier: i === 5 ? 'speculative' : i === 4 ? 'core_mid' : 'leader',
+    scale: 'L',
+    is_theme_anchor: false,
+    flags: [],
+    resilience_status: 'inactive',
+    event_gap_flag: false,
+  }))
+  const basketHoldings: SectorDetail['holdings'] = [
+    {
+      symbol: 'SYNTH_SC',
+      name: 'Synth Supply Chain',
+      weight: 30,
+      role: 'supply_chain',
+      market_cap: 100_000_000_000,
+      us_listed: true,
+      rel_1w: 2.0,
+      rel_1m: 5.0,
+      rel_vs_sector_1m: 1.0,
+      trend: '上升',
+      rvol_1d: 1.2,
+      large_net: 5_000_000,
+      tier: 'leader',
+      is_theme_anchor: true,
+      anchor_kind: 'institutional',
+      flags: [],
+      resilience_status: 'inactive',
+      event_gap_flag: false,
+    },
+    {
+      symbol: 'SYNTH_PP',
+      name: 'Synth Pure Play',
+      weight: 25,
+      role: 'pure_play',
+      market_cap: 40_000_000_000,
+      us_listed: true,
+      rel_1w: 3.0,
+      rel_1m: 7.0,
+      rel_vs_sector_1m: 2.0,
+      trend: '上升',
+      rvol_1d: 1.4,
+      large_net: 6_000_000,
+      tier: 'leader',
+      is_theme_anchor: false,
+      anchor_kind: null,
+      flags: [],
+      resilience_status: 'inactive',
+      event_gap_flag: false,
+    },
+    {
+      symbol: 'SYNTH_FE',
+      name: 'Synth Frontier',
+      weight: 15,
+      role: 'pure_play',
+      market_cap: 10_000_000_000,
+      us_listed: true,
+      rel_1w: 1.0,
+      rel_1m: 1.0,
+      rel_vs_sector_1m: 0.0,
+      trend: '震荡',
+      rvol_1d: 1.0,
+      large_net: null,
+      tier: 'core_mid',
+      is_theme_anchor: false,
+      anchor_kind: 'frontier_elastic',
+      flags: [],
+      resilience_status: 'inactive',
+      event_gap_flag: false,
+    },
+  ]
+
+  vi.stubGlobal(
+    'fetch',
+    vi.fn(async (request: Request) => {
+      const url = new URL(request.url)
+      if (url.pathname === '/api/screens/sectors') return json(sectors)
+      if (url.pathname === '/api/screens/market') return json(marketCotPayload)
+      if (url.pathname === '/api/screens/sector') {
+        const sym = url.searchParams.get('symbol')
+        if (sym === 'AIDC') {
+          return json(
+            makeDetail('AIDC', 'NeoCloud', {
+              asset_class: 'basket',
+              holdings_mode: 'custom_basket',
+              holdings_source: 'custom_basket',
+              weighting_mode: 'capped_cw',
+              holdings: basketHoldings,
+            }),
+          )
+        }
+        return json(
+          makeDetail('SMH', '半导体', {
+            asset_class: 'etf',
+            holdings_mode: 'issuer_official',
+            holdings_source: 'sec_nport',
+            holdings: etfHoldings,
+          }),
+        )
+      }
+      return new Response('{}', { status: 404 })
+    }),
+  )
+
+  renderAt('/sectors?symbol=SMH')
+  const smhDrawer = await screen.findByRole('complementary', { name: 'SMH 详情' })
+  await within(smhDrawer).findByText('SYNTH_E1')
+  // Official ETF with 4 `leader` rows only badges top 2 by weight as 龙头; zero 中坚; speculative -> 高波弱基本面
+  expect(within(smhDrawer).getAllByText('龙头')).toHaveLength(2)
+  expect(within(smhDrawer).queryByText('中坚')).toBeNull()
+  expect(within(smhDrawer).getByText('高波弱基本面')).toBeInTheDocument()
+
+  // Switch to custom basket -> supply_chain institutional anchor = 中军 + distinct pure_play >=25% mcap = 纯血龙头 (<= 2 total)
+  const ranking = screen.getByRole('region', { name: '强弱排名' })
+  await userEvent.click(within(ranking).getByRole('row', { name: /AIDC/ }))
+  const aidcDrawer = await screen.findByRole('complementary', { name: 'AIDC 详情' })
+  await within(aidcDrawer).findByText('SYNTH_SC')
+  expect(within(aidcDrawer).getByText('中军')).toBeInTheDocument()
+  expect(within(aidcDrawer).getByText('纯血龙头')).toBeInTheDocument()
+  expect(within(aidcDrawer).queryByText('中坚')).toBeNull()
+})
+
+test('v14 4th view tab 轮动回调 lazy-loads rotation-pullbacks, filters leaders/dry_up, opens SectorDrawer & QuickFact, and isolates speculative watchlist', async () => {
+  const pullbacksPayload: RotationPullbacksScreen = {
+    as_of: '2026-11-06',
+    scanner_version: 'rotation-pullbacks-v1',
+    groups: ['themes', 'xl'],
+    advisory_only: true,
+    contains_personal_positions: false,
+    warnings: [],
+    target_sectors: [
+      {
+        symbol: 'SMH',
+        label: '半导体',
+        group: 'themes',
+        rotation_bucket: 'persistent_leader',
+        rotation_subtype: 'persistent_leader',
+        leader_streak_weeks: 4,
+        ratio: 102.5,
+        momentum: 101.2,
+        quadrant: '领先',
+        breadth_ema20_pct: 72,
+        flow_confirmed: true,
+        stretch_warning: false,
+        as_of_week: '2026-11-06',
+      },
+      {
+        symbol: 'XLE',
+        label: '能源',
+        group: 'xl',
+        rotation_bucket: 'improving_rotation',
+        rotation_subtype: 'lagging_to_improving',
+        leader_streak_weeks: 0,
+        ratio: 98.4,
+        momentum: 100.8,
+        quadrant: '改善',
+        breadth_ema20_pct: 61,
+        flow_confirmed: false,
+        stretch_warning: true,
+        as_of_week: '2026-11-06',
+      },
+    ],
+    candidates: [
+      {
+        symbol: 'STOCK_A',
+        name: 'Synth Leader A',
+        primary_sector: 'SMH',
+        tier: 'leader',
+        close: 100,
+        ema20_price: 99,
+        sma50_price: 95,
+        pullback_pct_from_20d_high: -4.2,
+        pullback_atr: 1.1,
+        dist_ema20_pct: 1.0,
+        dist_ema20_atr: 0.3,
+        dist_sma50_pct: 5.2,
+        pullback_anchor: 'ema20',
+        volume_contraction: 'dry_up',
+        flow_status: 'inflow',
+        stabilization_hint: 'reclaimed_ema20',
+        rr: 2.35,
+        resilience_status: 'held_plus',
+        sma200_unavailable: false,
+        sector_flow_confirmed: true,
+      },
+      {
+        symbol: 'STOCK_B',
+        name: '',
+        primary_sector: 'XLE',
+        tier: 'core_mid',
+        close: 52,
+        ema20_price: 53,
+        sma50_price: 51,
+        pullback_pct_from_20d_high: -5.5,
+        pullback_atr: 1.4,
+        dist_ema20_pct: -1.8,
+        dist_ema20_atr: -0.6,
+        dist_sma50_pct: 1.9,
+        pullback_anchor: 'sma50',
+        volume_contraction: 'elevated',
+        flow_status: 'outflow_warning',
+        stabilization_hint: 'still_pulling_back',
+        rr: 1.2,
+        resilience_status: 'normal',
+        sma200_unavailable: false,
+        sector_flow_confirmed: false,
+      },
+    ],
+    overextended_leaders: [
+      {
+        symbol: 'STOCK_OVER',
+        name: 'Synth Extended',
+        primary_sector: 'SMH',
+        tier: 'leader',
+        close: 150,
+        ema20_price: 130,
+        sma50_price: 120,
+        pullback_pct_from_20d_high: -0.5,
+        pullback_atr: 0.1,
+        dist_ema20_pct: 15.3,
+        dist_ema20_atr: 3.1,
+        dist_sma50_pct: 25.0,
+        pullback_anchor: null,
+        volume_contraction: 'elevated',
+        flow_status: 'inflow',
+        stabilization_hint: 'reclaimed_ema20',
+        rr: null,
+        resilience_status: 'inactive',
+        sma200_unavailable: false,
+        sector_flow_confirmed: true,
+      },
+    ],
+    speculative_watchlist: [
+      {
+        symbol: 'STOCK_SPEC',
+        name: 'Synth Speculative',
+        primary_sector: 'SMH',
+        tier: 'speculative',
+        close: 25,
+        ema20_price: 24,
+        sma50_price: 21,
+        pullback_pct_from_20d_high: -6.0,
+        pullback_atr: 1.2,
+        dist_ema20_pct: 4.1,
+        dist_ema20_atr: 0.5,
+        dist_sma50_pct: 19.0,
+        pullback_anchor: 'ema20',
+        volume_contraction: 'dry_up',
+        flow_status: 'neutral',
+        stabilization_hint: 'inside_day_tight',
+        rr: null,
+        resilience_status: 'inactive',
+        sma200_unavailable: false,
+        sector_flow_confirmed: false,
+      },
+    ],
+    excluded_sectors: [
+      {
+        symbol: 'AIDC',
+        label: 'NeoCloud',
+        group: 'themes',
+        exclude_reason: 'local_hype',
+        leader_streak_weeks: 0,
+      },
+    ],
+    excluded_candidates: [
+      {
+        symbol: 'STOCK_EX',
+        name: 'Synth Excluded',
+        primary_sector: 'SMH',
+        tier: 'core_mid',
+        exclude_reason: 'event_gap',
+      },
+    ],
+  }
+
+  let pullbackFetches = 0
+  vi.stubGlobal(
+    'fetch',
+    vi.fn(async (request: Request) => {
+      const url = new URL(request.url)
+      if (url.pathname === '/api/screens/sectors') return json(sectors)
+      if (url.pathname === '/api/screens/market') return json(marketCotPayload)
+      if (url.pathname === '/api/screens/rotation-pullbacks') {
+        pullbackFetches += 1
+        return json(pullbacksPayload)
+      }
+      if (url.pathname === '/api/screens/sector') return json(makeDetail('SMH', '半导体'))
+      if (url.pathname === '/api/screens/quick-fact') {
+        return json({ symbol: 'STOCK_A', name: 'Synth Leader A', price: 100 })
+      }
+      return new Response('{}', { status: 404 })
+    }),
+  )
+
+  renderAt('/sectors')
+  await screen.findByRole('region', { name: '强弱排名' })
+  // Lazy-load invariant: ZERO fetch on default RRG view
+  expect(pullbackFetches).toBe(0)
+
+  const chartToggle = screen.getByRole('group', { name: '轮动图表切换' })
+  await userEvent.click(within(chartToggle).getByRole('button', { name: '轮动回调' }))
+  const panel = await screen.findByTestId('rotation-pullbacks-panel')
+  expect(pullbackFetches).toBe(1)
+
+  // Target sector chips with bucket tags; clicking opens SectorDrawer
+  const chips = within(panel).getByTestId('pullback-target-sectors')
+  expect(chips).toHaveTextContent('持续领涨')
+  expect(chips).toHaveTextContent('后排复苏')
+
+  // Candidates table shows fallback symbol for empty name + filters work
+  expect(within(panel).getByText('STOCK_A')).toBeInTheDocument()
+  expect(within(panel).getByText('STOCK_B')).toBeInTheDocument()
+  expect(within(panel).queryByText('STOCK_SPEC')).toBeNull()
+  expect(within(panel).queryByText('STOCK_OVER')).toBeNull()
+
+  await userEvent.click(within(panel).getByRole('button', { name: '仅龙头' }))
+  expect(within(panel).getByText('STOCK_A')).toBeInTheDocument()
+  expect(within(panel).queryByText('STOCK_B')).toBeNull()
+
+  await userEvent.click(within(panel).getByRole('button', { name: '仅缩量' }))
+  expect(within(panel).getByText('STOCK_A')).toBeInTheDocument()
+
+  // Physically isolated 投机隔离池 disclosure expands cleanly
+  const iso = within(panel).getByTestId('speculative-watchlist-isolation')
+  await userEvent.click(within(iso).getByRole('button', { expanded: false }))
+  expect(within(iso).getByText('STOCK_SPEC')).toBeInTheDocument()
+
+  // Clicking candidate row opens QuickFact drawer
+  await userEvent.click(within(panel).getByText('STOCK_A'))
+  expect(await screen.findByTestId('docked-right-rail')).toBeInTheDocument()
+
+  // Clicking target sector chip opens SectorDrawer
+  await userEvent.click(within(chips).getByRole('button', { name: /半导体/ }))
+  expect(await screen.findByRole('complementary', { name: 'SMH 详情' })).toBeInTheDocument()
 })

@@ -1,6 +1,5 @@
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query'
-import { render, screen, within } from '@testing-library/react'
-import userEvent from '@testing-library/user-event'
+import { render, screen } from '@testing-library/react'
 import { MemoryRouter } from 'react-router'
 import { afterEach, describe, expect, test, vi } from 'vitest'
 import type { ExpectedRangesPanelModel, StatusResponse, VolatilityScreen } from '@/api/queries'
@@ -336,57 +335,34 @@ afterEach(() => {
   vi.unstubAllGlobals()
 })
 
-describe('v13 PR C expected range panel', () => {
-  test('renders SPX/SPY/QQQ range rails (no IWM), prior checks, fallback badge, and toggles 1D <-> 5D', async () => {
-    const user = userEvent.setup()
+describe('expected range single-home moved off VolatilityPage', () => {
+  test('does not render ExpectedRangesPanel on /volatility even when expected_ranges is populated', async () => {
     renderWithVol({ ...baseVol, expected_ranges: sampleRanges })
 
-    const panel = await screen.findByTestId('expected-ranges-panel')
-    expect(within(panel).getByTestId('expected-range-card-SPX')).toBeInTheDocument()
-    expect(within(panel).getByTestId('expected-range-card-SPY')).toBeInTheDocument()
-    expect(within(panel).getByTestId('expected-range-card-QQQ')).toBeInTheDocument()
-    expect(within(panel).queryByTestId('expected-range-card-IWM')).toBeNull()
-    expect(panel).not.toHaveTextContent('IWM')
-
-    const spxCard = within(panel).getByTestId('expected-range-card-SPX')
-    expect(spxCard).toHaveTextContent('正Gamma压波')
-    expect(spxCard).toHaveTextContent('VIX1D ±0.78%')
-    expect(spxCard).toHaveTextContent('1σ 落带率 74.3%')
-    expect(spxCard).toHaveTextContent('n=140')
-    expect(within(spxCard).getByTestId('expected-range-prior-SPX')).toHaveTextContent('昨日检验：落在校准带内 +0.44σ')
-
-    const spyCard = within(panel).getByTestId('expected-range-card-SPY')
-    expect(spyCard).toHaveTextContent('样本不足，纯 IV')
-    expect(within(spyCard).getByTestId('expected-range-prior-SPY')).toHaveTextContent('昨日检验：向上越界 +1.21σ')
-
-    const qqqCard = within(panel).getByTestId('expected-range-card-QQQ')
-    expect(qqqCard).toHaveTextContent('代理 SPX GEX')
-    expect(within(qqqCard).getByTestId('expected-range-prior-QQQ')).toHaveTextContent('昨日检验：向下越界 -1.44σ')
-
-    expect(panel).toHaveTextContent('统计学波动标尺，非支撑阻力墙或方向预测；QQQ 沿用 SPX 净 Gamma 体制代理')
-
-    const toggle = screen.getByTestId('expected-range-horizon-toggle')
-    await user.click(within(toggle).getByRole('button', { name: '5D（周度）' }))
-    expect(within(panel).getByTestId('expected-range-card-SPX')).toHaveTextContent('5,675')
-    expect(within(panel).getByTestId('expected-range-card-SPX')).toHaveTextContent('5,916')
-    expect(within(panel).getByTestId('expected-range-card-SPX')).not.toHaveTextContent('VIX1D')
+    await screen.findByText('波动、信用与期权 IV 曲线')
+    expect(screen.queryByTestId('expected-ranges-panel')).toBeNull()
+    expect(screen.queryByTestId('expected-range-card-SPX')).toBeNull()
+    expect(screen.queryByTestId('expected-range-horizon-toggle')).toBeNull()
+    expect(document.getElementById('expected-ranges')).toBeNull()
+    expect(screen.getByTestId('vrp-hero-chart')).toBeInTheDocument()
+    expect(screen.getByTestId('spx-gex-chart')).toBeInTheDocument()
   })
 
-  test('hides completely when expected_ranges is null', async () => {
+  test('does not render ExpectedRangesPanel when expected_ranges is null', async () => {
     renderWithVol({ ...baseVol, expected_ranges: null })
     await screen.findByText('波动、信用与期权 IV 曲线')
     expect(screen.queryByTestId('expected-ranges-panel')).toBeNull()
   })
 
-  test('scrolls #expected-ranges into view on /market?tab=volatility#expected-ranges navigation', async () => {
+  test('ignores legacy #expected-ranges hash without scrolling or rendering duplicate panel', async () => {
     const scrollIntoViewMock = vi.fn()
     const origScrollIntoView = Element.prototype.scrollIntoView
     Element.prototype.scrollIntoView = scrollIntoViewMock
     try {
       renderWithVol({ ...baseVol, expected_ranges: sampleRanges }, '/market?tab=volatility#expected-ranges')
-      await screen.findByTestId('expected-ranges-panel')
-      expect(scrollIntoViewMock).toHaveBeenCalledWith({ behavior: 'smooth', block: 'start' })
-      expect((scrollIntoViewMock.mock.instances[0] as HTMLElement | undefined)?.id).toBe('expected-ranges')
+      await screen.findByText('波动、信用与期权 IV 曲线')
+      expect(screen.queryByTestId('expected-ranges-panel')).toBeNull()
+      expect(scrollIntoViewMock).not.toHaveBeenCalled()
     } finally {
       Element.prototype.scrollIntoView = origScrollIntoView
     }

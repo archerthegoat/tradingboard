@@ -50,7 +50,7 @@ export function RadarPage() {
   const showUnreviewedOos = desk.backlogCounts != null || desk.unreviewedDevReadyCount > 0
 
   return (
-    <main className="tb-warroom-bg min-h-0 flex-1 overflow-y-auto bg-canvas text-primary">
+    <main className="tb-warroom-bg min-h-0 flex-1 overflow-y-auto overscroll-y-contain bg-canvas text-primary">
       <div className="mx-auto flex max-w-[1440px] flex-col gap-5 px-6 py-5">
         {/* Layer 1: Borderless Editorial Posture Header + 4-Pillar Telemetry + 1-Line Event Banner */}
         <DailyWarRoomVerdictCard

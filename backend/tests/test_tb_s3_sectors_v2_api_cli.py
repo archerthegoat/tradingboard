@@ -367,6 +367,12 @@ def test_sectors_screen_v31_additive_fields_hype_diagnostics_and_flow_gate(env, 
     assert q_row["spec_count"] == 1
     assert q_row["hype_share_1w"] is not None and q_row["hype_share_1w"] > 0.50
     assert q_row["is_local_hype"] is True
+    assert q_row["is_high_beta_theme"] is False
+    assert q_row["short_label"] == "量子"
+    assert theme_rows["MEM"]["short_label"] == "存储"
+    assert theme_rows["ROBOTICS"]["short_label"] == "机器人"
+    assert theme_rows["FINTECH"]["short_label"] == "金融科技"
+    assert theme_rows["DEFENSE_TECH"]["short_label"] == "国防科技"
     assert q_row["spec_spread_1w"] is not None and q_row["spec_spread_1w"] > 40.0
     assert q_row["skew_gap_1w"] is not None and q_row["skew_gap_1w"] > 5.0
     assert q_row["median_1w"] is not None and abs(q_row["median_1w"]) < 2.0
@@ -386,9 +392,29 @@ def test_sectors_screen_v31_additive_fields_hype_diagnostics_and_flow_gate(env, 
     # XLK direct ETF gets SPX GICS sector diagnostics & weighting_mode == "etf".
     xlk_row = {r["symbol"]: r for r in groups["xl"]["rows"]}["XLK"]
     assert xlk_row["weighting_mode"] == "etf"
+    assert xlk_row["short_label"] is None
     assert xlk_row["flow_coverage"] is None
     assert xlk_row["median_1w"] is not None
     assert xlk_row["leader_count"] is not None
+
+    # Stale ETF flow older than 1-session lag MUST NOT leak flow_date when large_net is None.
+    stale_conn = connect(db_path)
+    try:
+        store.upsert_flow(
+            stale_conn,
+            "XLE",
+            longbridge.Flow(days[-5], 500.0, 100.0, 0, 0, 0, 0),
+            "t",
+        )
+        _seed_bars(stale_conn, "XLE", _bars_from_closes(days, spy_closes), kind="etf")
+        stale_conn.commit()
+    finally:
+        stale_conn.close()
+    memo.clear()
+    body_stale = client.get("/api/screens/sectors").json()
+    xle_row = {r["symbol"]: r for r in body_stale["groups"][0]["rows"]}["XLE"]
+    assert xle_row["large_net"] is None
+    assert xle_row["flow_date"] is None
 
     # CLI snapshot + Markdown smoke verification against the exact same DB.
     conn = connect(db_path)
@@ -560,9 +586,10 @@ def test_sector_detail_pullback_resilience_proxy_mode_and_large_net_pct_dv(env, 
     assert h3["large_net"] is None
     assert h3["large_net_pct_dv"] is None
 
-    # Neutral theme anchors: top 2 liquid leaders flagged `is_theme_anchor == True`.
-    anchors = [h["symbol"] for h in detail["holdings"] if h["is_theme_anchor"]]
+    # Strict institutional theme anchors: top 2 liquid eligible leaders for >6-member basket.
+    anchors = [h for h in detail["holdings"] if h["is_theme_anchor"]]
     assert len(anchors) == 2
+    assert all(h["anchor_kind"] == "institutional" for h in anchors)
 
     # 2) SMH curated_proxy drawer (no etf_holdings stored, proxy member bars present).
     smh_resp = client.get("/api/screens/sector", params={"symbol": "SMH"})

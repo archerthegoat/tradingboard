@@ -751,12 +751,10 @@ test('overview links stay strictly on canonical 3 market subtabs and radar', asy
         h === '/market?tab=macro#plumbing' ||
         h === '/market?tab=macro#rates' ||
         h === '/market?tab=sectors' ||
-        h === '/market?tab=volatility' ||
-        h === '/market?tab=volatility#expected-ranges',
+        h === '/market?tab=volatility',
     ),
   ).toBe(true)
   expect(hrefs).toContain('/quant?tab=events')
-  expect(hrefs).toContain('/market?tab=volatility#expected-ranges')
   expect(hrefs).toContain('/market?tab=sectors')
   expect(hrefs).toContain('/market?tab=volatility')
   expect(hrefs).toContain('/market?tab=macro#rates')

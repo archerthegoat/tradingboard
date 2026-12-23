@@ -635,7 +635,7 @@ def test_spx_coverage_gate_90pct_and_r7_quantile():
 
 def test_theme_anchors_neutral_for_frontier_speculative_basket():
     bm = _make_spx_benchmarks()
-    # 5-stock frontier theme (like QTUM) where every member is speculative (leader_count == 0).
+    # 5-stock frontier theme where every member is speculative (institutional_eligible empty).
     specs = [
         ("STOCK_FRONTIER_ANCHOR", 8e9, 450e6),
         ("STOCK_FRONTIER_B", 5e9, 300e6),
@@ -664,15 +664,96 @@ def test_theme_anchors_neutral_for_frontier_speculative_basket():
     ]
     assert all(r.tier == "speculative" for r in raw_results)
     anchored = ct.assign_theme_anchors(raw_results)
-    assert anchored["STOCK_FRONTIER_ANCHOR"].is_theme_anchor is True
-    assert anchored["STOCK_FRONTIER_B"].is_theme_anchor is True
-    assert anchored["STOCK_FRONTIER_C"].is_theme_anchor is False
-    assert anchored["STOCK_FRONTIER_D"].is_theme_anchor is False
+    # Frontier fallback selects ONLY top 1 liquid member as frontier_elastic (NOT is_theme_anchor).
+    assert anchored["STOCK_FRONTIER_ANCHOR"].is_theme_anchor is False
+    assert anchored["STOCK_FRONTIER_ANCHOR"].anchor_kind == "frontier_elastic"
+    for sym in ("STOCK_FRONTIER_B", "STOCK_FRONTIER_C", "STOCK_FRONTIER_D", "STOCK_FRONTIER_E"):
+        assert anchored[sym].is_theme_anchor is False
+        assert anchored[sym].anchor_kind is None
 
-    # Small basket (N <= 4, like AIDC) caps anchors at 1.
+    # Small all-speculative basket (N <= 4) also surfaces only top 1 frontier_elastic.
     small_anchored = ct.assign_theme_anchors(raw_results[:3])
-    assert sum(r.is_theme_anchor for r in small_anchored.values()) == 1
-    assert small_anchored["STOCK_FRONTIER_ANCHOR"].is_theme_anchor is True
+    assert sum(r.is_theme_anchor for r in small_anchored.values()) == 0
+    assert [s for s, r in small_anchored.items() if r.anchor_kind == "frontier_elastic"] == [
+        "STOCK_FRONTIER_ANCHOR"
+    ]
+
+
+def test_theme_anchors_caps_relative_floor_and_institutional_priority():
+    bm = _make_spx_benchmarks()
+
+    def _inst_res(
+        sym: str,
+        mcap: float,
+        adv: float,
+        *,
+        weak: bool = False,
+        vol: float = 28.0,
+    ) -> ct.ConstituentTierResult:
+        return ct.classify_constituent(
+            ct.ConstituentMetrics(
+                symbol=sym,
+                as_of="2026-12-01",
+                mcap20d=mcap,
+                adv20=adv,
+                turnover20=adv / mcap,
+                vol63_pct=vol,
+                ttm_revenue=mcap * (0.005 if weak else 0.2),
+                ttm_net_income=(-100e6 if weak else mcap * 0.03),
+                ttm_operating_income=(-90e6 if weak else mcap * 0.04),
+                ttm_fcf=(-120e6 if weak else mcap * 0.03),
+                fundamentals_status="sec_10kq",
+            ),
+            bm,
+        )
+
+    # 6-stock theme (len <= 6) MUST cap institutional anchors at 1 (even with 2 strong leaders).
+    six_members = [
+        _inst_res("STOCK_A", 200e9, 1_500e6),
+        _inst_res("STOCK_B", 180e9, 1_400e6),
+        _inst_res("STOCK_C", 120e9, 900e6),
+        _inst_res("STOCK_D", 60e9, 500e6),
+        _inst_res("STOCK_E", 40e9, 300e6),
+        _inst_res("STOCK_F", 30e9, 200e6),
+    ]
+    res_six = ct.assign_theme_anchors(six_members)
+    assert [s for s, r in res_six.items() if r.is_theme_anchor] == ["STOCK_A"]
+    assert res_six["STOCK_A"].anchor_kind == "institutional"
+    assert res_six["STOCK_B"].anchor_kind is None
+
+    # 7-stock theme (len > 6) allows up to 2 institutional anchors meeting relative floor.
+    seven_members = [
+        *six_members,
+        _inst_res("STOCK_G", 25e9, 150e6),
+    ]
+    res_seven = ct.assign_theme_anchors(seven_members)
+    assert [s for s, r in res_seven.items() if r.is_theme_anchor] == ["STOCK_A", "STOCK_B"]
+    assert all(res_seven[s].anchor_kind == "institutional" for s in ("STOCK_A", "STOCK_B"))
+
+    # Relative materiality floor blocks #2 member when mcap < 0.25*max or adv < 0.15*max,
+    # and excludes fund_weak=True / speculative members without triggering frontier fallback.
+    skewed_seven = [
+        _inst_res("STOCK_GIANT", 400e9, 2_000e6),
+        _inst_res("STOCK_SPEC_BIG", 350e9, 3_000e6, weak=True, vol=90.0),  # speculative
+        _inst_res("STOCK_WEAK_LV", 300e9, 1_800e6, weak=True, vol=30.0),  # fund_weak_low_vol
+        _inst_res("STOCK_SMALL_CAP", 90e9, 1_000e6),  # < 0.25 * 400B = 100B
+        _inst_res("STOCK_LOW_ADV", 200e9, 250e6),  # < 0.15 * 2000M = 300M
+        _inst_res("STOCK_TINY_1", 15e9, 120e6),
+        _inst_res("STOCK_TINY_2", 12e9, 110e6),
+    ]
+    res_skew = ct.assign_theme_anchors(skewed_seven)
+    assert [s for s, r in res_skew.items() if r.is_theme_anchor] == ["STOCK_GIANT"]
+    assert res_skew["STOCK_GIANT"].anchor_kind == "institutional"
+    for sym in (
+        "STOCK_SPEC_BIG",
+        "STOCK_WEAK_LV",
+        "STOCK_SMALL_CAP",
+        "STOCK_LOW_ADV",
+        "STOCK_TINY_1",
+        "STOCK_TINY_2",
+    ):
+        assert res_skew[sym].is_theme_anchor is False
+        assert res_skew[sym].anchor_kind is None
 
 
 # --- 5. Extraction, truncation invariance, 20-F lag, operatingIncome & ADR ratio ------------

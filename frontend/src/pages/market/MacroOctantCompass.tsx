@@ -23,12 +23,62 @@ const VIEW_W = 500
 const VIEW_H = 400
 const CX = 250
 const CY = 200
+const OUTER_RING_VIEW_W = 560
+const OUTER_RING_VIEW_H = 444
+const OUTER_RING_CX = 280
+const OUTER_RING_CY = 208
 const OUTER_R = 118
 const BEZEL_R = 128
+const OUTER_RING_R = BEZEL_R + 22
 const HUB_R = 30
 const HUB_ARC_R = 34
 const MORPH_DURATION_MS = 420
 const BEZEL_TICKS = Array.from({ length: 72 }, (_, i) => i * 5)
+
+const OUTER_RING_ARCS = {
+  dxy: { startDeg: 156, endDeg: 264, anchorDeg: 180 },
+  gold: { startDeg: -84, endDeg: 24, anchorDeg: 0 },
+  corr: { startDeg: 36, endDeg: 144, anchorDeg: 90 },
+} as const
+
+export type CompassMacroAnchors = {
+  dxy?: { value?: number | null; chg5dPct?: number | null }
+  gold?: { value?: number | null; chg5dPct?: number | null }
+  corrGldSpy63d?: number | null
+  cashificationActive?: boolean
+}
+
+export type MacroOctantCompassProps = {
+  octant?: OctantTelemetryModel | null
+  scrubbedPoint?: NarrativeTimelinePointModel | null
+  onResetScrub?: () => void
+  hoveredQuadrant?: OctantQuadrant | null
+  hoveredAxisKey?: OctantAxisKey | null
+  onHoverQuadrant?: (q: OctantQuadrant | null) => void
+  onHoverAxis?: (k: OctantAxisKey | null) => void
+  onSelectAxis?: (axisKey: OctantAxisKey, quadrant: OctantQuadrant) => void
+  macroAnchors?: CompassMacroAnchors
+}
+
+function fmtSignedPctDelta(v: number | null | undefined, digits = 1): string {
+  if (!isNum(v)) return '—'
+  const rounded = Number(v.toFixed(digits))
+  const normalized = Object.is(rounded, -0) || rounded === 0 ? 0 : rounded
+  return `(${normalized > 0 ? '+' : ''}${normalized.toFixed(digits)}%)`
+}
+
+function fmtAnchorLevel(v: number | null | undefined, kind: 'dxy' | 'gold'): string {
+  if (!isNum(v)) return '—'
+  if (kind === 'gold') return Math.round(v).toLocaleString('en-US')
+  return v.toFixed(1)
+}
+
+function fmtSignedCorr(v: number | null | undefined): string {
+  if (!isNum(v)) return '—'
+  const rounded = Number(v.toFixed(2))
+  const normalized = Object.is(rounded, -0) || rounded === 0 ? 0 : rounded
+  return `${normalized > 0 ? '+' : ''}${normalized.toFixed(2)}`
+}
 
 type ResolvedAxis = {
   key: OctantAxisKey
@@ -99,10 +149,12 @@ type PolygonSegments = {
  */
 function buildHonestPolygonSegments(
   items: readonly { angleDeg: number; score: number | null }[],
+  cx: number,
+  cy: number,
 ): PolygonSegments {
   const n = items.length
   const coords = items.map((item) =>
-    isNum(item.score) ? polarToCartesian(CX, CY, scoreToRadius(item.score), item.angleDeg) : null,
+    isNum(item.score) ? polarToCartesian(cx, cy, scoreToRadius(item.score), item.angleDeg) : null,
   )
   const validIndices: number[] = []
   for (let i = 0; i < n; i += 1) {
@@ -219,19 +271,17 @@ export function MacroOctantCompass({
   onHoverQuadrant,
   onHoverAxis,
   onSelectAxis,
-}: {
-  octant?: OctantTelemetryModel | null
-  scrubbedPoint?: NarrativeTimelinePointModel | null
-  onResetScrub?: () => void
-  hoveredQuadrant?: OctantQuadrant | null
-  hoveredAxisKey?: OctantAxisKey | null
-  onHoverQuadrant?: (q: OctantQuadrant | null) => void
-  onHoverAxis?: (k: OctantAxisKey | null) => void
-  onSelectAxis?: (axisKey: OctantAxisKey, quadrant: OctantQuadrant) => void
-}) {
+  macroAnchors,
+}: MacroOctantCompassProps) {
   const uid = useId().replace(/:/g, '')
   const [localHoverAxis, setLocalHoverAxis] = useState<OctantAxisKey | null>(null)
   const activeAxisKey = hoveredAxisKey ?? localHoverAxis
+  const hasOuterRing = macroAnchors !== undefined
+  const viewW = hasOuterRing ? OUTER_RING_VIEW_W : VIEW_W
+  const viewH = hasOuterRing ? OUTER_RING_VIEW_H : VIEW_H
+  const cx = hasOuterRing ? OUTER_RING_CX : CX
+  const cy = hasOuterRing ? OUTER_RING_CY : CY
+  const labelR = hasOuterRing ? BEZEL_R + 44 : BEZEL_R + 18
 
   const axisMap = useMemo(() => {
     const map = new Map<OctantAxisKey, OctantAxisModel>()
@@ -350,16 +400,35 @@ export function MacroOctantCompass({
     () =>
       buildHonestPolygonSegments(
         resolvedAxes.map((ax) => ({ angleDeg: ax.angleDeg, score: animatedScores[ax.key] })),
+        cx,
+        cy,
       ),
-    [animatedScores, resolvedAxes],
+    [animatedScores, cx, cy, resolvedAxes],
   )
   const refPoly = useMemo(
     () =>
       buildHonestPolygonSegments(
         resolvedAxes.map((ax) => ({ angleDeg: ax.angleDeg, score: ax.refScore })),
+        cx,
+        cy,
       ),
-    [resolvedAxes],
+    [cx, cy, resolvedAxes],
   )
+
+  const cashificationActive = macroAnchors?.cashificationActive === true
+  const dxyVal = isNum(macroAnchors?.dxy?.value) ? macroAnchors.dxy.value : null
+  const dxyChg5d = isNum(macroAnchors?.dxy?.chg5dPct) ? macroAnchors.dxy.chg5dPct : null
+  const dxyMissing = dxyVal == null && dxyChg5d == null
+  const goldVal = isNum(macroAnchors?.gold?.value) ? macroAnchors.gold.value : null
+  const goldChg5d = isNum(macroAnchors?.gold?.chg5dPct) ? macroAnchors.gold.chg5dPct : null
+  const goldMissing = goldVal == null && goldChg5d == null
+  const corrGldSpy = isNum(macroAnchors?.corrGldSpy63d) ? macroAnchors.corrGldSpy63d : null
+  const corrMissing = corrGldSpy == null
+  const outerNeutralStroke = 'rgba(148, 163, 184, 0.38)'
+  const outerMissingStroke = 'rgba(100, 116, 139, 0.28)'
+  const dxyDotPos = polarToCartesian(cx, cy, OUTER_RING_R, OUTER_RING_ARCS.dxy.anchorDeg)
+  const goldDotPos = polarToCartesian(cx, cy, OUTER_RING_R, OUTER_RING_ARCS.gold.anchorDeg)
+  const corrDotPos = polarToCartesian(cx, cy, OUTER_RING_R, OUTER_RING_ARCS.corr.anchorDeg)
 
   const activeColor = bandStrokeColor(activeCompositeBand)
   const hoveredAxis = activeAxisKey ? (resolvedAxes.find((a) => a.key === activeAxisKey) ?? null) : null
@@ -421,11 +490,11 @@ export function MacroOctantCompass({
           aria-hidden="true"
           className="tb-hero-refraction left-1/2 top-1/2 -translate-x-1/2 -translate-y-1/2"
         />
-        <div className="relative z-10 w-full max-w-[500px]">
+        <div className={cn('relative z-10 w-full', hasOuterRing ? 'max-w-[560px]' : 'max-w-[500px]')}>
         <svg
           role="img"
           aria-label="八维宏观压力罗盘图"
-          viewBox={`0 0 ${VIEW_W} ${VIEW_H}`}
+          viewBox={`0 0 ${viewW} ${viewH}`}
           className="h-auto w-full select-none overflow-visible"
         >
           <defs>
@@ -458,10 +527,223 @@ export function MacroOctantCompass({
             </radialGradient>
           </defs>
 
+          {/* Outer quartz reference bezel ring (DXY / GOLD / GLD↔SPY 63D ρ) */}
+          {hasOuterRing && (
+            <g
+              data-testid="compass-outer-ring"
+              data-cashification={cashificationActive ? 'true' : 'false'}
+              aria-label="外圈跨资产参考环"
+            >
+              <circle
+                cx={cx}
+                cy={cy}
+                r={OUTER_RING_R}
+                fill="none"
+                stroke="rgba(228, 240, 255, 0.08)"
+                strokeWidth="0.9"
+                aria-hidden="true"
+              />
+
+              {/* DXY arc + label */}
+              <g
+                data-testid="compass-anchor-dxy"
+                data-missing={dxyMissing ? 'true' : 'false'}
+                aria-label={`DXY ${fmtAnchorLevel(dxyVal, 'dxy')} 5D ${fmtSignedPctDelta(dxyChg5d)}`}
+              >
+                <title>{`DXY 美元指数：${fmtAnchorLevel(dxyVal, 'dxy')} · 5D ${fmtSignedPctDelta(dxyChg5d)}`}</title>
+                <path
+                  data-anchor-arc="dxy"
+                  d={describeArcPath(cx, cy, OUTER_RING_R, OUTER_RING_ARCS.dxy.startDeg, OUTER_RING_ARCS.dxy.endDeg)}
+                  fill="none"
+                  stroke={dxyMissing ? outerMissingStroke : outerNeutralStroke}
+                  strokeWidth="2"
+                  strokeLinecap="round"
+                  strokeDasharray={dxyMissing ? '3 4' : undefined}
+                />
+                <circle
+                  cx={dxyDotPos.x}
+                  cy={dxyDotPos.y}
+                  r={2.5}
+                  fill={dxyMissing ? '#475569' : CHART_COLORS.labelText}
+                />
+                <line
+                  x1={cx - OUTER_RING_R - 4}
+                  y1={cy}
+                  x2={cx - OUTER_RING_R - 12}
+                  y2={cy}
+                  stroke="rgba(148, 163, 184, 0.34)"
+                  strokeWidth="0.9"
+                />
+                <text
+                  x={cx - OUTER_RING_R - 16}
+                  y={cy}
+                  textAnchor="end"
+                  fontSize={12}
+                  fontFamily="var(--font-mono)"
+                >
+                  <tspan
+                    x={cx - OUTER_RING_R - 16}
+                    dy={-4}
+                    fontWeight={500}
+                    fill={dxyVal == null ? CHART_COLORS.axisText : CHART_COLORS.primaryText}
+                  >
+                    {`DXY ${fmtAnchorLevel(dxyVal, 'dxy')}`}
+                  </tspan>
+                  {' '}
+                  <tspan
+                    x={cx - OUTER_RING_R - 16}
+                    dy={16}
+                    fill={dxyChg5d == null ? CHART_COLORS.axisText : CHART_COLORS.labelText}
+                  >
+                    {`5D ${fmtSignedPctDelta(dxyChg5d)}`}
+                  </tspan>
+                </text>
+              </g>
+
+              {/* GOLD arc + label */}
+              <g
+                data-testid="compass-anchor-gold"
+                data-missing={goldMissing ? 'true' : 'false'}
+                aria-label={`GOLD ${fmtAnchorLevel(goldVal, 'gold')} 5D ${fmtSignedPctDelta(goldChg5d)}`}
+              >
+                <title>{`GOLD 黄金：${fmtAnchorLevel(goldVal, 'gold')} · 5D ${fmtSignedPctDelta(goldChg5d)}`}</title>
+                <path
+                  data-anchor-arc="gold"
+                  d={describeArcPath(cx, cy, OUTER_RING_R, OUTER_RING_ARCS.gold.startDeg, OUTER_RING_ARCS.gold.endDeg)}
+                  fill="none"
+                  stroke={goldMissing ? outerMissingStroke : outerNeutralStroke}
+                  strokeWidth="2"
+                  strokeLinecap="round"
+                  strokeDasharray={goldMissing ? '3 4' : undefined}
+                />
+                <circle
+                  cx={goldDotPos.x}
+                  cy={goldDotPos.y}
+                  r={2.5}
+                  fill={goldMissing ? '#475569' : CHART_COLORS.labelText}
+                />
+                <line
+                  x1={cx + OUTER_RING_R + 4}
+                  y1={cy}
+                  x2={cx + OUTER_RING_R + 12}
+                  y2={cy}
+                  stroke="rgba(148, 163, 184, 0.34)"
+                  strokeWidth="0.9"
+                />
+                <text
+                  x={cx + OUTER_RING_R + 16}
+                  y={cy}
+                  textAnchor="start"
+                  fontSize={12}
+                  fontFamily="var(--font-mono)"
+                >
+                  <tspan
+                    x={cx + OUTER_RING_R + 16}
+                    dy={-4}
+                    fontWeight={500}
+                    fill={goldVal == null ? CHART_COLORS.axisText : CHART_COLORS.primaryText}
+                  >
+                    {`GOLD ${fmtAnchorLevel(goldVal, 'gold')}`}
+                  </tspan>
+                  {' '}
+                  <tspan
+                    x={cx + OUTER_RING_R + 16}
+                    dy={16}
+                    fill={goldChg5d == null ? CHART_COLORS.axisText : CHART_COLORS.labelText}
+                  >
+                    {`5D ${fmtSignedPctDelta(goldChg5d)}`}
+                  </tspan>
+                </text>
+              </g>
+
+              {/* GLD↔SPY 63D ρ arc + cashification-gated highlight */}
+              <g
+                data-testid="compass-anchor-corr"
+                data-missing={corrMissing ? 'true' : 'false'}
+                data-cashification={cashificationActive ? 'true' : 'false'}
+                aria-label={`GLD↔SPY 63D ρ ${fmtSignedCorr(corrGldSpy)}${cashificationActive ? ' 现金化警报' : ''}`}
+              >
+                <title>{`GLD↔SPY 63D 相关性 ρ：${fmtSignedCorr(corrGldSpy)}${cashificationActive ? '（现金化状态激活）' : ''}`}</title>
+                {cashificationActive && (
+                  <path
+                    data-cashification-halo="true"
+                    d={describeArcPath(cx, cy, OUTER_RING_R, OUTER_RING_ARCS.corr.startDeg, OUTER_RING_ARCS.corr.endDeg)}
+                    fill="none"
+                    stroke="rgba(242, 130, 149, 0.22)"
+                    strokeWidth="6"
+                    strokeLinecap="round"
+                  />
+                )}
+                <path
+                  data-anchor-arc="corr"
+                  d={describeArcPath(cx, cy, OUTER_RING_R, OUTER_RING_ARCS.corr.startDeg, OUTER_RING_ARCS.corr.endDeg)}
+                  fill="none"
+                  stroke={
+                    cashificationActive
+                      ? CHART_COLORS.neg
+                      : corrMissing
+                        ? outerMissingStroke
+                        : outerNeutralStroke
+                  }
+                  strokeWidth={cashificationActive ? 2.4 : 2}
+                  strokeLinecap="round"
+                  strokeDasharray={corrMissing ? '3 4' : undefined}
+                />
+                <circle
+                  cx={corrDotPos.x}
+                  cy={corrDotPos.y}
+                  r={cashificationActive ? 3.2 : 2.5}
+                  fill={cashificationActive ? CHART_COLORS.neg : corrMissing ? '#475569' : CHART_COLORS.labelText}
+                />
+                <line
+                  x1={cx}
+                  y1={cy + OUTER_RING_R + 4}
+                  x2={cx}
+                  y2={cy + 188}
+                  stroke={cashificationActive ? 'rgba(242, 130, 149, 0.56)' : 'rgba(148, 163, 184, 0.34)'}
+                  strokeWidth="0.9"
+                />
+                <rect
+                  x={cx - 102}
+                  y={cy + 188}
+                  width={204}
+                  height={24}
+                  rx={12}
+                  fill={cashificationActive ? 'rgba(242, 130, 149, 0.12)' : 'rgba(17, 25, 39, 0.72)'}
+                  stroke={cashificationActive ? 'rgba(242, 130, 149, 0.68)' : 'rgba(148, 163, 184, 0.24)'}
+                  strokeWidth={cashificationActive ? 1.15 : 0.85}
+                />
+                <text
+                  x={cx}
+                  y={cy + 204}
+                  textAnchor="middle"
+                  fontSize={12}
+                  fontFamily="var(--font-mono)"
+                >
+                  <tspan
+                    fontWeight={cashificationActive ? 600 : 500}
+                    fill={
+                      cashificationActive
+                        ? CHART_COLORS.neg
+                        : corrGldSpy == null
+                          ? CHART_COLORS.axisText
+                          : CHART_COLORS.primaryText
+                    }
+                  >
+                    {`GLD↔SPY ρ ${fmtSignedCorr(corrGldSpy)}`}
+                  </tspan>
+                  <tspan fill={cashificationActive ? CHART_COLORS.neg : CHART_COLORS.axisText}>
+                    {' · 63D'}
+                  </tspan>
+                </text>
+              </g>
+            </g>
+          )}
+
           {/* Outer Monochrome-Quartz bezel */}
           <circle
-            cx={CX}
-            cy={CY}
+            cx={cx}
+            cy={cy}
             r={BEZEL_R + 3}
             fill="none"
             stroke="rgba(235, 245, 255, 0.06)"
@@ -469,8 +751,8 @@ export function MacroOctantCompass({
             aria-hidden="true"
           />
           <circle
-            cx={CX}
-            cy={CY}
+            cx={cx}
+            cy={cy}
             r={BEZEL_R}
             fill={`url(#${uid}-dialGlass)`}
             stroke={`url(#${uid}-rimSpecular)`}
@@ -485,8 +767,8 @@ export function MacroOctantCompass({
               const isMajor = deg % 45 === 0
               const isMid = deg % 15 === 0
               const innerLen = isQuadrant ? 8 : isMajor ? 6 : isMid ? 4.5 : 2.5
-              const p1 = polarToCartesian(CX, CY, BEZEL_R - innerLen, deg)
-              const p2 = polarToCartesian(CX, CY, BEZEL_R - 0.5, deg)
+              const p1 = polarToCartesian(cx, cy, BEZEL_R - innerLen, deg)
+              const p2 = polarToCartesian(cx, cy, BEZEL_R - 0.5, deg)
               return (
                 <line
                   key={`tick-${deg}`}
@@ -510,17 +792,17 @@ export function MacroOctantCompass({
           </g>
 
           {/* Monochrome translucent quartz calibration rings (45 / 75 / 100) */}
-          <circle cx={CX} cy={CY} r={OUTER_R} fill="none" stroke="rgba(228, 240, 255, 0.16)" strokeWidth="0.8" />
-          <circle cx={CX} cy={CY} r={scoreToRadius(75)} fill="none" stroke="rgba(228, 240, 255, 0.14)" strokeWidth="0.65" strokeDasharray="3 3" />
-          <circle cx={CX} cy={CY} r={scoreToRadius(45)} fill="none" stroke="rgba(228, 240, 255, 0.11)" strokeWidth="0.6" strokeDasharray="2 3" />
+          <circle cx={cx} cy={cy} r={OUTER_R} fill="none" stroke="rgba(228, 240, 255, 0.16)" strokeWidth="0.8" />
+          <circle cx={cx} cy={cy} r={scoreToRadius(75)} fill="none" stroke="rgba(228, 240, 255, 0.14)" strokeWidth="0.65" strokeDasharray="3 3" />
+          <circle cx={cx} cy={cy} r={scoreToRadius(45)} fill="none" stroke="rgba(228, 240, 255, 0.11)" strokeWidth="0.6" strokeDasharray="2 3" />
 
           {/* Active hovered quadrant highlight sector */}
           {hoveredQuadrant && (
             <path
               data-testid={`compass-quadrant-${hoveredQuadrant}`}
               d={describeSectorPath(
-                CX,
-                CY,
+                cx,
+                cy,
                 OUTER_R,
                 OCTANT_QUADRANT_META[hoveredQuadrant].startDeg,
                 OCTANT_QUADRANT_META[hoveredQuadrant].endDeg,
@@ -533,8 +815,8 @@ export function MacroOctantCompass({
 
           {/* Orthogonal quadrant dividers */}
           <g stroke="rgba(228, 240, 255, 0.08)" strokeWidth="0.75" aria-hidden="true">
-            <line x1={CX} y1={CY - BEZEL_R} x2={CX} y2={CY + BEZEL_R} />
-            <line x1={CX - BEZEL_R} y1={CY} x2={CX + BEZEL_R} y2={CY} />
+            <line x1={cx} y1={cy - BEZEL_R} x2={cx} y2={cy + BEZEL_R} />
+            <line x1={cx - BEZEL_R} y1={cy} x2={cx + BEZEL_R} y2={cy} />
           </g>
 
           {/* Ring threshold labels seated inside each ring along the -45° bisector between SPX/200MA and 50MA广度 (strict >=12px floor) */}
@@ -544,7 +826,7 @@ export function MacroOctantCompass({
               { label: '75', r: scoreToRadius(75) - 8 },
               { label: '100', r: OUTER_R - 8 },
             ].map((tick) => {
-              const pos = polarToCartesian(CX, CY, tick.r, -45)
+              const pos = polarToCartesian(cx, cy, tick.r, -45)
               return (
                 <text key={tick.label} x={pos.x.toFixed(1)} y={pos.y.toFixed(1)}>
                   {tick.label}
@@ -555,7 +837,7 @@ export function MacroOctantCompass({
 
           {/* 8 monochrome quartz spokes */}
           {resolvedAxes.map((ax) => {
-            const outer = polarToCartesian(CX, CY, OUTER_R, ax.angleDeg)
+            const outer = polarToCartesian(cx, cy, OUTER_R, ax.angleDeg)
             const isMissing = !isNum(ax.score)
             const isHighlighted = hoveredQuadrant === ax.quadrant || activeAxisKey === ax.key
             return (
@@ -563,8 +845,8 @@ export function MacroOctantCompass({
                 key={`spoke-${ax.key}`}
                 data-spoke={ax.key}
                 data-axis-missing={isMissing ? 'true' : 'false'}
-                x1={CX}
-                y1={CY}
+                x1={cx}
+                y1={cy}
                 x2={outer.x}
                 y2={outer.y}
                 stroke={
@@ -644,21 +926,21 @@ export function MacroOctantCompass({
           {/* Recessed quartz center hub dial with monochrome track & semantic composite arc */}
           <g data-testid="octant-center-hub">
             <path
-              d={describeArcPath(CX, CY, HUB_ARC_R, -225, -225 + 270 * 0.45)}
+              d={describeArcPath(cx, cy, HUB_ARC_R, -225, -225 + 270 * 0.45)}
               fill="none"
               stroke="rgba(228, 240, 255, 0.14)"
               strokeWidth="2.4"
               strokeLinecap="round"
             />
             <path
-              d={describeArcPath(CX, CY, HUB_ARC_R, -225 + 270 * 0.45 + 3, -225 + 270 * 0.75)}
+              d={describeArcPath(cx, cy, HUB_ARC_R, -225 + 270 * 0.45 + 3, -225 + 270 * 0.75)}
               fill="none"
               stroke="rgba(228, 240, 255, 0.14)"
               strokeWidth="2.4"
               strokeLinecap="round"
             />
             <path
-              d={describeArcPath(CX, CY, HUB_ARC_R, -225 + 270 * 0.75 + 3, 45)}
+              d={describeArcPath(cx, cy, HUB_ARC_R, -225 + 270 * 0.75 + 3, 45)}
               fill="none"
               stroke="rgba(228, 240, 255, 0.14)"
               strokeWidth="2.4"
@@ -667,8 +949,8 @@ export function MacroOctantCompass({
             {activeCompositeScore != null && activeCompositeScore > 0 && (
               <path
                 d={describeArcPath(
-                  CX,
-                  CY,
+                  cx,
+                  cy,
                   HUB_ARC_R,
                   -225,
                   -225 + (Math.max(1, Math.min(100, activeCompositeScore)) / 100) * 270,
@@ -680,16 +962,16 @@ export function MacroOctantCompass({
               />
             )}
             <circle
-              cx={CX}
-              cy={CY}
+              cx={cx}
+              cy={cy}
               r={HUB_R}
               fill={`url(#${uid}-hubGlass)`}
               stroke={`url(#${uid}-rimSpecular)`}
               strokeWidth="1"
             />
             <circle
-              cx={CX}
-              cy={CY}
+              cx={cx}
+              cy={cy}
               r={HUB_R - 2.5}
               fill="none"
               stroke={activeCompositeScore != null ? activeColor : 'rgba(148, 163, 184, 0.25)'}
@@ -697,8 +979,8 @@ export function MacroOctantCompass({
               strokeWidth="0.75"
             />
             <text
-              x={CX}
-              y={CY + 1}
+              x={cx}
+              y={cy + 1}
               textAnchor="middle"
               fontSize={24}
               fontWeight={300}
@@ -708,8 +990,8 @@ export function MacroOctantCompass({
               {activeCompositeScore != null ? activeCompositeScore.toFixed(0) : '—'}
             </text>
             <text
-              x={CX}
-              y={CY + 16}
+              x={cx}
+              y={cy + 16}
               textAnchor="middle"
               fontSize={12}
               fill={CHART_COLORS.axisText}
@@ -722,8 +1004,8 @@ export function MacroOctantCompass({
           {resolvedAxes.map((ax) => {
             const animScore = animatedScores[ax.key]
             const isMissing = !isNum(ax.score)
-            const pt = isNum(animScore) ? polarToCartesian(CX, CY, scoreToRadius(animScore), ax.angleDeg) : null
-            const labelPos = polarToCartesian(CX, CY, BEZEL_R + 18, ax.angleDeg)
+            const pt = isNum(animScore) ? polarToCartesian(cx, cy, scoreToRadius(animScore), ax.angleDeg) : null
+            const labelPos = polarToCartesian(cx, cy, labelR, ax.angleDeg)
             const cosA = Math.cos((ax.angleDeg * Math.PI) / 180)
             const textAnchor: 'start' | 'end' | 'middle' =
               cosA > 0.2 ? 'start' : cosA < -0.2 ? 'end' : 'middle'
@@ -761,8 +1043,8 @@ export function MacroOctantCompass({
               >
                 {/* Generous invisible hit target along outer spoke */}
                 <line
-                  x1={CX}
-                  y1={CY}
+                  x1={cx}
+                  y1={cy}
                   x2={labelPos.x}
                   y2={labelPos.y}
                   stroke="transparent"
@@ -796,8 +1078,8 @@ export function MacroOctantCompass({
                 ) : (
                   <circle
                     data-missing-dot={ax.key}
-                    cx={polarToCartesian(CX, CY, OUTER_R * 0.56, ax.angleDeg).x}
-                    cy={polarToCartesian(CX, CY, OUTER_R * 0.56, ax.angleDeg).y}
+                    cx={polarToCartesian(cx, cy, OUTER_R * 0.56, ax.angleDeg).x}
+                    cy={polarToCartesian(cx, cy, OUTER_R * 0.56, ax.angleDeg).y}
                     r={4.5}
                     fill={CHART_COLORS.canvas}
                     stroke={CHART_COLORS.benchA}
@@ -808,7 +1090,7 @@ export function MacroOctantCompass({
 
                 <text
                   x={labelX}
-                  y={labelPos.y - 2}
+                  y={hasOuterRing ? labelPos.y - 3 : labelPos.y - 2}
                   textAnchor={textAnchor}
                   fontSize={12}
                   fontWeight={isActive || isStressedDot ? '600' : '500'}
@@ -818,7 +1100,7 @@ export function MacroOctantCompass({
                 </text>
                 <text
                   x={labelX}
-                  y={labelPos.y + 13}
+                  y={hasOuterRing ? labelPos.y + 12 : labelPos.y + 13}
                   textAnchor={textAnchor}
                   fontSize={12}
                   fontFamily="var(--font-mono)"

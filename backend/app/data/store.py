@@ -6570,13 +6570,14 @@ def sync_watchlist_lists(
     portfolio_symbols: Sequence[str],
     prune: bool,
     added_at: str,
+    watch_symbols: Sequence[str] = (),
     prune_watch: bool = False,
     prune_buckets: Sequence[str] | None = None,
     known_etf_symbols: Iterable[str] = (),
 ) -> tuple[list[str], list[str], list[str]]:
-    """Sync `'portfolio'` and `'plan'` lists with `portfolio > plan` precedence (caller commits).
+    """Sync `'portfolio'`, `'plan'`, and `'watch'` lists with `portfolio > plan > watch`.
 
-    Returns `(added, moved, pruned)`. Never deletes or modifies `'index'` rows.
+    Returns `(added, moved, pruned)` (caller commits). Never deletes or modifies `'index'` rows.
     Supports both stocks and ETFs (`kind IN ('stock', 'etf')`); preserves existing instrument kind
     and classifies symbols in `known_etf_symbols` as `'etf'` on insert.
     When `prune_buckets` is provided, prunes ONLY unlisted rows whose current bucket is in
@@ -6584,7 +6585,7 @@ def sync_watchlist_lists(
     never wipe the omitted bucket.
     When `prune_buckets is None`:
     - `prune=True` removes all unlisted `('plan', 'portfolio', 'watch')` rows.
-    - `prune=False` and `prune_watch=True` removes ONLY unlisted legacy `'watch'` rows.
+    - `prune=False` and `prune_watch=True` removes ONLY unlisted `'watch'` rows.
     """
     existing = {
         str(r["symbol"]): str(r["list"])
@@ -6597,6 +6598,11 @@ def sync_watchlist_lists(
     for sym in plan_symbols:
         if sym not in desired:
             desired[sym] = "plan"
+        else:
+            pass
+    for sym in watch_symbols:
+        if sym not in desired:
+            desired[sym] = "watch"
         else:
             pass
 

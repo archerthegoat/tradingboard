@@ -64,10 +64,32 @@ const sampleVol = {
         iv_as_of: '2026-12-18',
         gex_regime: 'negative_amplifying',
         basis: 'gex_calibrated',
-        anchors: {},
+        anchors: { ema20: 5860, ma200: 5400 },
         horizons: [
-          { horizon_days: 1, label: '1D', raw_sigma_pct: 1.27, raw_1sigma: { low: 5825, high: 5975, width_pct: 2.54 }, calibrated: true, regime_obs_count: 90, gex_band_68: { low: 5810, high: 5990, width_pct: 3.05 } },
-          { horizon_days: 5, label: '5D', raw_sigma_pct: 2.79, raw_1sigma: { low: 5735, high: 6065, width_pct: 5.58 }, calibrated: true, regime_obs_count: 90, gex_band_68: { low: 5710, high: 6090, width_pct: 6.44 } },
+          {
+            horizon_days: 1,
+            label: '1D',
+            raw_sigma_pct: 1.27,
+            raw_1sigma: { low: 5825, high: 5975, width_pct: 2.54 },
+            calibrated: true,
+            regime_obs_count: 90,
+            hist_in_1sigma_pct: 74.3,
+            z_p68: 0.88,
+            z_p90: 1.45,
+            gex_band_68: { low: 5810, high: 5990, width_pct: 3.05 },
+          },
+          {
+            horizon_days: 5,
+            label: '5D',
+            raw_sigma_pct: 2.79,
+            raw_1sigma: { low: 5735, high: 6065, width_pct: 5.58 },
+            calibrated: true,
+            regime_obs_count: 90,
+            hist_in_1sigma_pct: 71.1,
+            z_p68: 0.91,
+            z_p90: 1.52,
+            gex_band_68: { low: 5710, high: 6090, width_pct: 6.44 },
+          },
         ],
         prior_1d_check: { prior_as_of: '2026-12-17', band_source: 'gex_band_68', band_low: 5840, band_high: 5980, actual_close: 5820, realized_return_pct: -1.6, status: 'lower_exceed', intraday_breach: 'lower' },
       },
@@ -306,12 +328,28 @@ test('WarRoomIntelligencePlate renders unified L0 cockpit with FX/Gold pulse, GE
   const spxRow = within(gexPanel).getByTestId('expected-range-row-SPX')
   const spyRow = within(gexPanel).getByTestId('expected-range-row-SPY')
   expect(spxRow).toHaveTextContent('5,810–5,990')
+  expect(spxRow).toHaveTextContent('EMA20 5,860')
+  expect(spxRow).toHaveTextContent('200MA 5,400')
+  // Calibration plumbing MUST stay strictly inside hover title tooltip, never rendered inline.
+  expect(gexPanel.textContent ?? '').not.toMatch(/n=\d+|z_p68|z_p90|1σ 落带率/)
+  const spxTooltipEl = spxRow.querySelector('[title*="n=90"]')
+  expect(spxTooltipEl).not.toBeNull()
+  expect(spxTooltipEl?.getAttribute('title')).toContain('1σ 落带率 74.3%')
+  expect(spxTooltipEl?.getAttribute('title')).toContain('z_p68 0.88')
+  expect(spxTooltipEl?.getAttribute('title')).toContain('z_p90 1.45')
   expect(within(spxRow).getByLabelText('SPX 昨日向下越界')).toHaveTextContent(/^✗$/)
   expect(spxRow.querySelector('svg')).toBeNull()
   expect(within(spyRow).getByLabelText('SPY 昨日落在校准带内')).toHaveTextContent(/^✓$/)
   expect(spyRow.querySelector('svg')).toBeNull()
   expect(within(gexPanel).getByTestId('expected-range-row-QQQ')).toHaveTextContent('—')
-  expect(within(gexPanel).getByRole('link', { name: /波动详情/ })).toHaveAttribute('href', '/market?tab=volatility#expected-ranges')
+  expect(within(gexPanel).getByRole('link', { name: /波动详情/ })).toHaveAttribute('href', '/market?tab=volatility')
+
+  const rangeToggle = within(gexPanel).getByTestId('war-room-range-horizon-toggle')
+  await user.click(within(rangeToggle).getByRole('button', { name: '5D' }))
+  expect(gexPanel).toHaveTextContent('5D 预期区间')
+  expect(within(gexPanel).getByTestId('expected-range-row-SPX')).toHaveTextContent('5,710–6,090')
+  await user.click(within(rangeToggle).getByRole('button', { name: '1D' }))
+  expect(within(gexPanel).getByTestId('expected-range-row-SPX')).toHaveTextContent('5,810–5,990')
 
   const breadthRow = within(plate).getByTestId('war-room-breadth-summary')
   expect(breadthRow).toHaveTextContent('50MA 42.3%')

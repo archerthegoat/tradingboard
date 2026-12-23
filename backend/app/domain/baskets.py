@@ -64,9 +64,12 @@ _DILUTED_CONCEPT_RANK: dict[str, int] = {
     name: idx for idx, name in enumerate(ef.DILUTED_SHARES_CONCEPTS)
 }
 HYPE_SPEC_COUNT_SHARE_MAX = 0.30
-HYPE_GAIN_SHARE_MIN = 0.50
+HYPE_GAIN_SHARE_MIN = 0.65
 HYPE_MIN_MEMBERS = 5
-HYPE_VOL_SIGMA_MULT = 1.0
+HYPE_VOL_SIGMA_MULT = 1.5
+HYPE_SKEW_GAP_MIN = 2.0
+HIGH_BETA_THEME_SPEC_SHARE_MIN = 0.50
+HIGH_BETA_THEME_MIN_MEMBERS = 3
 HYPE_VOL_LOOKBACK_WEEKS = 52
 HYPE_VOL_MIN_WEEKS = 40
 EMA20_WINDOW = 20
@@ -149,6 +152,7 @@ class BasketDiagnostics:
     spec_count: int
     non_spec_count: int
     breadth: BasketBreadth
+    is_high_beta_theme: bool = False
 
 
 def _finite_pos(raw: object) -> float | None:
@@ -1130,6 +1134,37 @@ def _trailing_weekly_ew_sigma(
         return None, obs
 
 
+def evaluate_hype_warning(
+    *,
+    classified_count: int,
+    spec_count: int,
+    hype_share_1w: float | None,
+    skew_gap_1w: float | None,
+    hype_materiality_passed: bool | None,
+    w1_median: float | None = None,
+    w1_ew: float | None = None,
+) -> tuple[bool, bool]:
+    """Return `(is_local_hype, is_high_beta_theme)` with tightened anti-noise thresholds."""
+    is_high_beta_theme = (
+        classified_count >= HIGH_BETA_THEME_MIN_MEMBERS
+        and (spec_count / classified_count) >= HIGH_BETA_THEME_SPEC_SHARE_MIN
+    )
+    narrow_breadth_distortion = (
+        w1_median is not None and w1_ew is not None and w1_ew > 0.0 and w1_median < 0.5 * w1_ew
+    )
+    is_local_hype = (
+        classified_count >= HYPE_MIN_MEMBERS
+        and spec_count >= 1
+        and (spec_count / classified_count) < HYPE_SPEC_COUNT_SHARE_MAX
+        and hype_share_1w is not None
+        and hype_share_1w >= HYPE_GAIN_SHARE_MIN
+        and skew_gap_1w is not None
+        and skew_gap_1w >= HYPE_SKEW_GAP_MIN
+        and (hype_materiality_passed is True or narrow_breadth_distortion)
+    )
+    return is_local_hype, is_high_beta_theme
+
+
 def compute_basket_diagnostics(
     member_bars: Mapping[str, Sequence[Bar]],
     tiers_by_symbol: Mapping[str, str],
@@ -1237,13 +1272,14 @@ def compute_basket_diagnostics(
     else:
         pass
 
-    is_local_hype = (
-        classified_count >= HYPE_MIN_MEMBERS
-        and spec_count >= 1
-        and (spec_count / classified_count) < HYPE_SPEC_COUNT_SHARE_MAX
-        and hype_share_1w is not None
-        and hype_share_1w > HYPE_GAIN_SHARE_MIN
-        and hype_materiality_passed is True
+    is_local_hype, is_high_beta_theme = evaluate_hype_warning(
+        classified_count=classified_count,
+        spec_count=spec_count,
+        hype_share_1w=hype_share_1w,
+        skew_gap_1w=skew_gap_1w,
+        hype_materiality_passed=hype_materiality_passed,
+        w1_median=w1.median_pct if w1 is not None else None,
+        w1_ew=w1.ew_mean_pct if w1 is not None else None,
     )
 
     breadth = compute_basket_breadth(
@@ -1268,4 +1304,5 @@ def compute_basket_diagnostics(
         spec_count=spec_count,
         non_spec_count=non_spec_count,
         breadth=breadth,
+        is_high_beta_theme=is_high_beta_theme,
     )

@@ -99,8 +99,34 @@ _SECTORS_CACHE_TAG = (
     f"{sectors.STRETCH_VERSION}:"
     f"{constituent_tier.TIER_VERSION}:"
     f"{domain_baskets.BASKET_VERSION}:"
-    f"{resilience.RESILIENCE_VERSION}:v13"
+    f"{resilience.RESILIENCE_VERSION}:v14"
 )
+_BASKET_SHORT_LABELS: dict[str, str] = {
+    "MEM": "存储",
+    "OPTX": "光通信",
+    "SERV": "服务器",
+    "AIPOWER": "AI电力",
+    "AIDC": "AI云",
+    "QUANTUM": "量子",
+    "ORBITAL": "航天",
+    "ROBOTICS": "机器人",
+    "FINTECH": "金融科技",
+    "DEFENSE_TECH": "国防科技",
+    "CYBERSEC": "网安",
+    "RETAIL": "零售",
+}
+
+
+def _basket_short_label(symbol: str, row_label: str, is_custom_basket: bool) -> str | None:
+    if not is_custom_basket:
+        return None
+    else:
+        pass
+    mapped = _BASKET_SHORT_LABELS.get(symbol.upper())
+    if mapped is not None:
+        return mapped
+    else:
+        return row_label.split("与", 1)[0].split("/", 1)[0].strip() or row_label
 
 
 class SummaryCard(BaseModel):
@@ -188,6 +214,8 @@ class SectorRow(BaseModel):
     skew_gap_1m: float | None = None
     hype_share_1w: float | None = None
     is_local_hype: bool | None = None
+    is_high_beta_theme: bool = False
+    short_label: str | None = None
     spec_spread_1w: float | None = None
     breadth_ema20_pct: float | None = None
     breadth_sma50_pct: float | None = None
@@ -989,6 +1017,7 @@ class _RowDiagnostics:
     skew_gap_1m: float | None = None
     hype_share_1w: float | None = None
     is_local_hype: bool | None = None
+    is_high_beta_theme: bool = False
     spec_spread_1w: float | None = None
     breadth_ema20_pct: float | None = None
     breadth_sma50_pct: float | None = None
@@ -1192,9 +1221,9 @@ def _compute_row_diagnostics_fast(
 
     def _window_stats(
         lookback: int,
-    ) -> tuple[float | None, float | None, float | None, int, str | None]:
+    ) -> tuple[float | None, float | None, float | None, float | None, int, str | None]:
         if len(eff_cal) <= lookback:
-            return None, None, None, 0, None
+            return None, None, None, None, 0, None
         else:
             pass
         start_date = eff_cal[-1 - lookback]
@@ -1203,7 +1232,7 @@ def _compute_row_diagnostics_fast(
         )
         vals = list(rets_map.values())
         if not vals:
-            return None, None, None, 0, start_date
+            return None, None, None, None, 0, start_date
         else:
             pass
         ew_mean = math.fsum(vals) / len(vals)
@@ -1216,13 +1245,13 @@ def _compute_row_diagnostics_fast(
         else:
             pass
         med_rel = round(med - spy_ret, 4) if spy_ret is not None else None
-        return round(ew_mean, 4), med_rel, skew_gap, len(vals), start_date
+        return round(ew_mean, 4), round(med, 4), med_rel, skew_gap, len(vals), start_date
 
-    ew_1w, med_rel_1w, skew_1w_raw, valid_1w, start_1w = _window_stats(
+    ew_1w, med_1w_raw, med_rel_1w, skew_1w_raw, valid_1w, start_1w = _window_stats(
         domain_baskets.WINDOW_PERIODS["1w"]
     )
-    _, med_rel_1m, skew_1m_raw, valid_1m, _ = _window_stats(domain_baskets.WINDOW_PERIODS["1m"])
-    _, med_rel_3m, _, valid_3m, _ = _window_stats(domain_baskets.WINDOW_PERIODS["3m"])
+    _, _, med_rel_1m, skew_1m_raw, valid_1m, _ = _window_stats(domain_baskets.WINDOW_PERIODS["1m"])
+    _, _, med_rel_3m, _, valid_3m, _ = _window_stats(domain_baskets.WINDOW_PERIODS["3m"])
 
     w1_ok = _passes_diag_coverage(valid_1w, configured)
     w1m_ok = _passes_diag_coverage(valid_1m, configured)
@@ -1279,6 +1308,7 @@ def _compute_row_diagnostics_fast(
     spec_count: int | None = None
     hype_share_1w: float | None = None
     is_local_hype: bool | None = None
+    is_high_beta_theme = False
     spec_spread_1w: float | None = None
 
     if tier_ok:
@@ -1342,16 +1372,23 @@ def _compute_row_diagnostics_fast(
                     hype_mat = ew_1w >= domain_baskets.HYPE_VOL_SIGMA_MULT * sigma_w
                 else:
                     pass
-                is_local_hype = (
-                    n_cls >= domain_baskets.HYPE_MIN_MEMBERS
-                    and n_spec >= 1
-                    and (n_spec / n_cls) < domain_baskets.HYPE_SPEC_COUNT_SHARE_MAX
-                    and hype_share_1w is not None
-                    and hype_share_1w > domain_baskets.HYPE_GAIN_SHARE_MIN
-                    and hype_mat is True
+                is_local_hype, is_high_beta_theme = domain_baskets.evaluate_hype_warning(
+                    classified_count=n_cls,
+                    spec_count=n_spec,
+                    hype_share_1w=hype_share_1w,
+                    skew_gap_1w=skew_gap_1w,
+                    hype_materiality_passed=hype_mat,
+                    w1_median=med_1w_raw,
+                    w1_ew=ew_1w,
                 )
             else:
-                pass
+                _, is_high_beta_theme = domain_baskets.evaluate_hype_warning(
+                    classified_count=len(classified),
+                    spec_count=spec_count or 0,
+                    hype_share_1w=None,
+                    skew_gap_1w=None,
+                    hype_materiality_passed=None,
+                )
         else:
             pass
     else:
@@ -1365,6 +1402,7 @@ def _compute_row_diagnostics_fast(
         skew_gap_1m=skew_gap_1m,
         hype_share_1w=hype_share_1w,
         is_local_hype=is_local_hype,
+        is_high_beta_theme=is_high_beta_theme,
         spec_spread_1w=spec_spread_1w,
         breadth_ema20_pct=breadth_ema20_pct,
         breadth_sma50_pct=breadth_sma50_pct,
@@ -1437,6 +1475,7 @@ def _compute_row_diagnostics(
     spec_count: int | None = None
     hype_share_1w: float | None = None
     is_local_hype: bool | None = None
+    is_high_beta_theme = False
     spec_spread_1w: float | None = None
     if tier_ok:
         classified = [
@@ -1450,12 +1489,19 @@ def _compute_row_diagnostics(
         else:
             pass
         if _passes_diag_coverage(len(classified), configured):
+            is_high_beta_theme = diag.is_high_beta_theme
             if w1_ok:
                 hype_share_1w = diag.hype_share_1w
                 is_local_hype = diag.is_local_hype
                 spec_spread_1w = diag.spec_spread_1w
             else:
-                pass
+                _, is_high_beta_theme = domain_baskets.evaluate_hype_warning(
+                    classified_count=len(classified),
+                    spec_count=spec_count or 0,
+                    hype_share_1w=None,
+                    skew_gap_1w=None,
+                    hype_materiality_passed=None,
+                )
         else:
             pass
     else:
@@ -1469,6 +1515,7 @@ def _compute_row_diagnostics(
         skew_gap_1m=skew_gap_1m,
         hype_share_1w=hype_share_1w,
         is_local_hype=is_local_hype,
+        is_high_beta_theme=is_high_beta_theme,
         spec_spread_1w=spec_spread_1w,
         breadth_ema20_pct=breadth_ema20_pct,
         breadth_sma50_pct=breadth_sma50_pct,
@@ -2180,7 +2227,7 @@ def _row(
         eff_flow_day = last_flow[0] if (same_day or lag_1d) else None
         large_net_5d, large_net_5d_days = _tolerant_net_sum(flows, sessions[-5:])
         large_net_pct_dv = _row_large_net_pct_dv(large_net, bars, eff_flow_day)
-        flow_date = last_flow[0] if last_flow else None
+        flow_date = eff_flow_day
         flow_coverage_pct = (100.0 if large_net is not None else 0.0) if sessions else None
         full_since = None
         weighting_mode = "etf"
@@ -2236,6 +2283,8 @@ def _row(
         skew_gap_1m=diag.skew_gap_1m,
         hype_share_1w=diag.hype_share_1w,
         is_local_hype=diag.is_local_hype,
+        is_high_beta_theme=diag.is_high_beta_theme,
+        short_label=_basket_short_label(symbol, row_label, is_custom_basket),
         spec_spread_1w=diag.spec_spread_1w,
         breadth_ema20_pct=diag.breadth_ema20_pct,
         breadth_sma50_pct=diag.breadth_sma50_pct,
@@ -2902,6 +2951,7 @@ class HoldingRow(BaseModel):
     confidence: constituent_tier.ConfidenceLevel | None = None
     flags: list[str] = Field(default_factory=list)
     is_theme_anchor: bool = False
+    anchor_kind: constituent_tier.AnchorKind | None = None
     adv20: float | None = None
     adr20_pct: float | None = None
     vol63_pct: float | None = None
@@ -3112,6 +3162,7 @@ def _holding(
         confidence=tier_res.confidence if tier_res is not None else None,
         flags=flags,
         is_theme_anchor=tier_res.is_theme_anchor if tier_res is not None else False,
+        anchor_kind=tier_res.anchor_kind if tier_res is not None else None,
         adv20=tier_res.adv20 if tier_res is not None else None,
         adr20_pct=round(adr20, 4) if adr20 is not None else None,
         vol63_pct=round(tier_res.vol63_pct, 4)

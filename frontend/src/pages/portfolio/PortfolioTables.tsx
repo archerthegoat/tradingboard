@@ -73,7 +73,7 @@ export function PortfolioInstrumentTable({
   emptyMessage,
 }: {
   rows: readonly PortfolioWorkbenchRow[]
-  mode: 'holdings' | 'plan'
+  mode: 'holdings' | 'plan' | 'watch'
   emptyMessage: string
 }) {
   const { openQuickFact } = useQuickFact()
@@ -145,7 +145,7 @@ export function PortfolioInstrumentTable({
                   {row.name ?? row.symbol}
                 </span>
                 <StatusBadge tone={row.bucket === 'portfolio' ? 'info' : 'neutral'}>
-                  {row.bucket === 'portfolio' ? '核心观察' : '计划'}
+                  {row.bucket === 'portfolio' ? '核心观察' : row.bucket === 'plan' ? '计划' : '观察'}
                 </StatusBadge>
                 {row.kind === 'etf' && <StatusBadge tone="violet">ETF</StatusBadge>}
               </div>
@@ -311,7 +311,7 @@ export function PortfolioInstrumentTable({
   return (
     <div className="tb-plate overflow-hidden">
       <DataTable
-        ariaLabel={mode === 'holdings' ? '核心观察清单' : '待买计划列表'}
+        ariaLabel={mode === 'holdings' ? '核心观察清单' : mode === 'plan' ? '本周待买计划列表' : '观察列表'}
         columns={columns}
         rows={sortedRows}
         getRowKey={(row) => `${row.bucket}-${row.symbol}`}

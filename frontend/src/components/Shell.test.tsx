@@ -101,6 +101,7 @@ const sectorsPayload: SectorsScreen = {
           asset_class: 'etf',
           coverage_status: 'complete',
           data_incomplete: false,
+          is_high_beta_theme: false,
         },
       ],
     },

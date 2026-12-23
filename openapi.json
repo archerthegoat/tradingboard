@@ -4927,7 +4927,7 @@
     "/api/watchlist/sync": {
       "put": {
         "summary": "Sync Watchlist",
-        "description": "Sync TradingView `portfolio` and `plan` symbol lists with `portfolio > plan` precedence.",
+        "description": "Sync `portfolio`, `plan`, and `watch` lists with `portfolio > plan > watch` precedence.",
         "operationId": "syncWatchlist",
         "requestBody": {
           "content": {
@@ -15244,6 +15244,21 @@
             "type": "boolean",
             "title": "Is Theme Anchor",
             "default": false
+          },
+          "anchor_kind": {
+            "anyOf": [
+              {
+                "type": "string",
+                "enum": [
+                  "institutional",
+                  "frontier_elastic"
+                ]
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Anchor Kind"
           },
           "adv20": {
             "anyOf": [
@@ -26097,6 +26112,13 @@
             "type": "array",
             "title": "Watchlist Overview"
           },
+          "watch_overview": {
+            "items": {
+              "$ref": "#/components/schemas/RadarWatchlistOverviewItemModel"
+            },
+            "type": "array",
+            "title": "Watch Overview"
+          },
           "core_pool_empty": {
             "type": "boolean",
             "title": "Core Pool Empty",
@@ -29093,6 +29115,22 @@
               }
             ],
             "title": "Is Local Hype"
+          },
+          "is_high_beta_theme": {
+            "type": "boolean",
+            "title": "Is High Beta Theme",
+            "default": false
+          },
+          "short_label": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Short Label"
           },
           "spec_spread_1w": {
             "anyOf": [
@@ -33328,6 +33366,13 @@
             "type": "array",
             "title": "Portfolio"
           },
+          "watch": {
+            "items": {
+              "type": "string"
+            },
+            "type": "array",
+            "title": "Watch"
+          },
           "prune": {
             "type": "boolean",
             "title": "Prune",
@@ -33378,6 +33423,13 @@
             },
             "type": "array",
             "title": "Portfolio"
+          },
+          "watch": {
+            "items": {
+              "type": "string"
+            },
+            "type": "array",
+            "title": "Watch"
           },
           "added": {
             "items": {

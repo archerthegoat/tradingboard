@@ -51,7 +51,7 @@ function formatFilteredSummary(res: TradingViewParseResult): string | null {
  * 1. Top Status Strip: 6 deterministic watchlist / alert metrics + TradingView Paste Sync toggle (zero Sidecar fetch)
  * 2. Inline Collapsible TradingView Paste Sync Panel (pure client parse -> Ring-1 Copilot `/watch` confirm card)
  * 3. Clean Setup Card when `core_pool_empty`
- * 4. 4 Sub-Tabs: `核心观察 (N)` | `待买计划 Plan (M)` | `触发器管理 (K)` | `待审研报 (P)`
+ * 4. 4 Sub-Tabs: `核心观察 (N)` | `待买与观察 (M / W)` | `触发器管理 (K)` | `待审研报 (P)`
  */
 export function PortfolioPage() {
   const [subTab, setSubTab] = useUrlState<PortfolioSubTab>('tab', 'holdings', {
@@ -62,6 +62,7 @@ export function PortfolioPage() {
   const [tvSyncOpen, setTvSyncOpen] = useState(false)
   const [tvPortfolioText, setTvPortfolioText] = useState('')
   const [tvPlanText, setTvPlanText] = useState('')
+  const [tvWatchText, setTvWatchText] = useState('')
   const [pruneWatch, setPruneWatch] = useState(true)
 
   useReportAiContext({ page: 'portfolio', subTab })
@@ -72,13 +73,14 @@ export function PortfolioPage() {
 
   const radar = radarQuery.data ?? null
   const overview = useMemo(() => radar?.watchlist_overview ?? [], [radar?.watchlist_overview])
+  const watchOverview = useMemo(() => radar?.watch_overview ?? [], [radar?.watch_overview])
   const alerts = useMemo(() => radar?.watchlist_alerts ?? [], [radar?.watchlist_alerts])
   const catalysts = useMemo(() => radar?.macro_catalysts ?? [], [radar?.macro_catalysts])
 
-  // Enrich any core watchlist ETF/stock missing live price via /api/screens/instruments/snapshot.
+  // Enrich any core or watch ETF/stock missing live price via /api/screens/instruments/snapshot.
   const missingSnapshotSymbols = useMemo(
-    () => extractMissingSnapshotSymbols(overview),
-    [overview],
+    () => extractMissingSnapshotSymbols(overview, watchOverview),
+    [overview, watchOverview],
   )
   const snapshotQuery = useQuery(instrumentsSnapshotQuery(missingSnapshotSymbols))
   const snapshotItems = useMemo(() => snapshotQuery.data?.items ?? [], [snapshotQuery.data?.items])
@@ -92,16 +94,17 @@ export function PortfolioPage() {
     [pendingDossiersApiQuery.data?.items, radar?.pending_dossier_reviews],
   )
 
-  const { holdingsRows, planRows, coreSymbolBuckets, watchSymbols } = useMemo(
+  const { holdingsRows, planRows, watchRows, coreSymbolBuckets, watchSymbols } = useMemo(
     () =>
       buildPortfolioRows({
         overview,
+        watchOverview,
         snapshots: snapshotItems,
         alerts,
         catalysts,
         pendingReviews,
       }),
-    [alerts, catalysts, overview, pendingReviews, snapshotItems],
+    [alerts, catalysts, overview, pendingReviews, snapshotItems, watchOverview],
   )
 
   const coreTriggerRows = useMemo(
@@ -120,10 +123,6 @@ export function PortfolioPage() {
     () => coreTriggerRows.filter((t) => t.fired).length,
     [coreTriggerRows],
   )
-  const activeTriggerCount = useMemo(
-    () => coreTriggerRows.filter((t) => t.active).length,
-    [coreTriggerRows],
-  )
   const upcomingEarningsCount = useMemo(
     () =>
       [...holdingsRows, ...planRows].filter(
@@ -134,6 +133,7 @@ export function PortfolioPage() {
 
   const parsedPortfolio = useMemo(() => parseTradingViewDetails(tvPortfolioText), [tvPortfolioText])
   const parsedPlanRaw = useMemo(() => parseTradingViewDetails(tvPlanText), [tvPlanText])
+  const parsedWatchRaw = useMemo(() => parseTradingViewDetails(tvWatchText), [tvWatchText])
   const portfolioSymSet = useMemo(() => new Set(parsedPortfolio.symbols), [parsedPortfolio.symbols])
   const overlapPlanSymbols = useMemo(
     () => parsedPlanRaw.symbols.filter((sym) => portfolioSymSet.has(sym)),
@@ -143,19 +143,35 @@ export function PortfolioPage() {
     () => parsedPlanRaw.symbols.filter((sym) => !portfolioSymSet.has(sym)),
     [parsedPlanRaw.symbols, portfolioSymSet],
   )
-  const totalParsedSymbols = parsedPortfolio.symbols.length + dedupedPlanSymbols.length
+  const portfolioOrPlanSet = useMemo(
+    () => new Set([...parsedPortfolio.symbols, ...dedupedPlanSymbols]),
+    [dedupedPlanSymbols, parsedPortfolio.symbols],
+  )
+  const overlapWatchSymbols = useMemo(
+    () => parsedWatchRaw.symbols.filter((sym) => portfolioOrPlanSet.has(sym)),
+    [parsedWatchRaw.symbols, portfolioOrPlanSet],
+  )
+  const dedupedWatchSymbols = useMemo(
+    () => parsedWatchRaw.symbols.filter((sym) => !portfolioOrPlanSet.has(sym)),
+    [parsedWatchRaw.symbols, portfolioOrPlanSet],
+  )
+  const totalParsedSymbols =
+    parsedPortfolio.symbols.length + dedupedPlanSymbols.length + dedupedWatchSymbols.length
   const portfolioFilterNote = formatFilteredSummary(parsedPortfolio)
   const planFilterNote = formatFilteredSummary(parsedPlanRaw)
+  const watchFilterNote = formatFilteredSummary(parsedWatchRaw)
 
   const handleSubmitTvSyncToCopilot = () => {
     if (totalParsedSymbols === 0) return
     const portfolioStr =
       parsedPortfolio.symbols.length > 0 ? parsedPortfolio.symbols.join(', ') : '（空）'
     const planStr = dedupedPlanSymbols.length > 0 ? dedupedPlanSymbols.join(', ') : '（空）'
+    const watchStr = dedupedWatchSymbols.length > 0 ? dedupedWatchSymbols.join(', ') : '（空）'
     const prompt = [
-      '/watch 请基于以下 TradingView 解析结果生成 1-Click 自选同步确认卡（遵循 portfolio > plan 优先级）：',
+      '/watch 请基于以下 TradingView 解析结果生成 1-Click 自选同步确认卡（遵循 portfolio > plan > watch 优先级）：',
       `- portfolio (${parsedPortfolio.symbols.length}): ${portfolioStr}`,
       `- plan (${dedupedPlanSymbols.length}): ${planStr}`,
+      `- watch (${dedupedWatchSymbols.length}): ${watchStr}`,
       `- prune_watch=${pruneWatch ? 'true' : 'false'}`,
       '请直接生成确认卡交由人工一键授权，不修改现有监控触发器。',
     ].join('\n')
@@ -170,24 +186,24 @@ export function PortfolioPage() {
   const subTabOptions = useMemo<SegmentedOption<PortfolioSubTab>[]>(
     () => [
       { value: 'holdings', label: `核心观察 (${holdingsRows.length})` },
-      { value: 'plan', label: `待买计划 Plan (${planRows.length})` },
+      { value: 'plan', label: `待买与观察 (${planRows.length} / ${watchRows.length})` },
       { value: 'triggers', label: `触发器管理 (${coreTriggerRows.length})` },
       { value: 'dossiers', label: `待审研报 (${pendingReviews.length})` },
     ],
-    [coreTriggerRows.length, holdingsRows.length, pendingReviews.length, planRows.length],
+    [coreTriggerRows.length, holdingsRows.length, pendingReviews.length, planRows.length, watchRows.length],
   )
 
   const metrics = [
     { label: '核心观察', value: holdingsRows.length, tone: 'text-primary' },
     { label: '待买计划', value: planRows.length, tone: 'text-info' },
+    { label: '观察列表', value: watchRows.length, tone: 'text-secondary' },
     { label: '已触发提醒', value: firedTriggerCount, tone: firedTriggerCount > 0 ? 'text-neg' : 'text-primary' },
-    { label: '监控中提醒', value: activeTriggerCount, tone: 'text-primary' },
     { label: '14D 财报窗口', value: upcomingEarningsCount, tone: upcomingEarningsCount > 0 ? 'text-warn' : 'text-primary' },
     { label: '待审研报', value: pendingReviews.length, tone: pendingReviews.length > 0 ? 'text-warn' : 'text-primary' },
   ] as const
 
   return (
-    <main className="tb-warroom-bg min-h-0 flex-1 overflow-y-auto bg-canvas text-primary">
+    <main className="tb-warroom-bg min-h-0 flex-1 overflow-y-auto overscroll-y-contain bg-canvas text-primary">
       <div className="mx-auto flex max-w-[1440px] flex-col gap-5 px-6 py-5">
         {/* Top Deterministic Watchlist & Alert Metrics Strip (6 Hairline KPI Grid) */}
         <section
@@ -269,7 +285,7 @@ export function PortfolioPage() {
               </button>
             </div>
 
-            <div className="grid gap-4 md:grid-cols-2">
+            <div className="grid gap-4 md:grid-cols-3">
               <div className="flex flex-col gap-2">
                 <label htmlFor="tv-portfolio-textarea" className="text-xs font-medium text-primary">
                   持仓 Portfolio（TradingView 导出）
@@ -279,7 +295,7 @@ export function PortfolioPage() {
                   rows={4}
                   value={tvPortfolioText}
                   onChange={(e) => setTvPortfolioText(e.target.value)}
-                  placeholder="粘贴 TradingView .txt / .csv 导出或代码，如：###Tech,NASDAQ:NVDA,NYSE:MSFT,AMEX:SPY"
+                  placeholder="粘贴 TradingView .txt / .csv 导出或代码，如：###Tech,NASDAQ:SYNA,AMEX:SPY"
                   className="w-full rounded-lg border border-white/[0.10] bg-canvas/80 px-3 py-2 font-mono text-xs leading-relaxed text-primary placeholder:text-muted focus:border-info/50 focus:outline-none"
                 />
                 <div data-testid="tv-portfolio-preview" className="flex flex-col gap-1 text-xs tabular-nums">
@@ -304,7 +320,7 @@ export function PortfolioPage() {
                   rows={4}
                   value={tvPlanText}
                   onChange={(e) => setTvPlanText(e.target.value)}
-                  placeholder="粘贴待买计划代码，如：NASDAQ:AMD,AMEX:SMH"
+                  placeholder="粘贴本周待买计划代码，如：NASDAQ:SYNB,AMEX:SMH"
                   className="w-full rounded-lg border border-white/[0.10] bg-canvas/80 px-3 py-2 font-mono text-xs leading-relaxed text-primary placeholder:text-muted focus:border-info/50 focus:outline-none"
                 />
                 <div data-testid="tv-plan-preview" className="flex flex-col gap-1 text-xs tabular-nums">
@@ -323,6 +339,37 @@ export function PortfolioPage() {
                     </span>
                   )}
                   {planFilterNote && <span className="text-muted">{planFilterNote}</span>}
+                </div>
+              </div>
+
+              <div className="flex flex-col gap-2">
+                <label htmlFor="tv-watch-textarea" className="text-xs font-medium text-primary">
+                  观察列表 Watch（可选）
+                </label>
+                <textarea
+                  id="tv-watch-textarea"
+                  rows={4}
+                  value={tvWatchText}
+                  onChange={(e) => setTvWatchText(e.target.value)}
+                  placeholder="粘贴持续跟踪观察池代码，如：NYSE:SYNC,AMEX:XLK"
+                  className="w-full rounded-lg border border-white/[0.10] bg-canvas/80 px-3 py-2 font-mono text-xs leading-relaxed text-primary placeholder:text-muted focus:border-info/50 focus:outline-none"
+                />
+                <div data-testid="tv-watch-preview" className="flex flex-col gap-1 text-xs tabular-nums">
+                  {dedupedWatchSymbols.length > 0 ? (
+                    <span className="text-secondary">
+                      解析到 <strong className="font-mono text-primary">{dedupedWatchSymbols.length}</strong> 个美股代码：
+                      <span className="font-mono text-primary">{formatSymbolPreview(dedupedWatchSymbols)}</span>
+                    </span>
+                  ) : (
+                    <span className="text-muted">解析到 0 个美股代码</span>
+                  )}
+                  {overlapWatchSymbols.length > 0 && (
+                    <span data-testid="tv-watch-dedup-preview" className="text-warn">
+                      portfolio &gt; plan &gt; watch 去重：已从 Watch 移除 {overlapWatchSymbols.length} 个重复代码（
+                      <span className="font-mono">{overlapWatchSymbols.join(', ')}</span>）
+                    </span>
+                  )}
+                  {watchFilterNote && <span className="text-muted">{watchFilterNote}</span>}
                 </div>
               </div>
             </div>
@@ -454,14 +501,32 @@ export function PortfolioPage() {
           </section>
         )}
 
-        {/* Sub-Tab 2: 待买计划 Plan (M) */}
+        {/* Sub-Tab 2: 待买与观察 (M / W) */}
         {subTab === 'plan' && (
-          <section aria-label="待买计划工作区" data-testid="portfolio-tab-plan" className="flex flex-col gap-3">
-            <PortfolioInstrumentTable
-              rows={planRows}
-              mode="plan"
-              emptyMessage="当前暂无待买计划标的"
-            />
+          <section aria-label="待买与观察工作区" data-testid="portfolio-tab-plan" className="flex flex-col gap-5">
+            <div data-testid="portfolio-plan-section" className="flex flex-col gap-2.5">
+              <div className="flex flex-wrap items-baseline justify-between gap-2">
+                <h2 className="text-table font-semibold tracking-tight text-primary">本周待买计划</h2>
+                <span className="text-xs text-muted">每周更新一次 · 本周高概率操作标的</span>
+              </div>
+              <PortfolioInstrumentTable
+                rows={planRows}
+                mode="plan"
+                emptyMessage="本周暂无高概率待买计划标的"
+              />
+            </div>
+
+            <div data-testid="portfolio-watch-section" className="flex flex-col gap-2.5 border-t border-white/[0.10] pt-5">
+              <div className="flex flex-wrap items-baseline justify-between gap-2">
+                <h2 className="text-table font-semibold tracking-tight text-primary">观察列表</h2>
+                <span className="text-xs text-muted">持续跟踪候选池（不混入首页核心告警）</span>
+              </div>
+              <PortfolioInstrumentTable
+                rows={watchRows}
+                mode="watch"
+                emptyMessage="当前暂无持续观察标的"
+              />
+            </div>
           </section>
         )}
 
