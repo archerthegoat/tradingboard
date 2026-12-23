@@ -445,9 +445,7 @@ def build_opex_context(
             "正负 Gamma 切换敏感度较高，到期移仓可能改变次日对冲方向。"
         )
     else:
-        regime_note = (
-            f"{window_note}；{gex_txt}，暂无法判定正负 Gamma 阻尼/放大状态。"
-        )
+        regime_note = f"{window_note}；{gex_txt}，暂无法判定正负 Gamma 阻尼/放大状态。"
 
     return OpexContext(
         as_of=as_of.isoformat(),

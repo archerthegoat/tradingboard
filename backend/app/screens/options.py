@@ -69,6 +69,7 @@ def _lint_untrusted_text(field_name: str, text: str) -> str:
             pass
     return text
 
+
 CHAIN_MISSING_NOTE = (
     "尚未接入全量期权链快照（full_chain）；GEX、Gamma Flip、Call/Put Wall 与 Max Pain "
     "均保持空值，不作虚构估算。"

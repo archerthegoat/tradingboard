@@ -148,9 +148,7 @@ def test_w3_screens_honest_empty_and_refresh_macro_intel_roundtrip(
                         "meta": {"exchangeTimezoneName": "America/New_York"},
                         "timestamp": [1797969600],
                         "indicators": {
-                            "quote": [
-                                {"open": [px], "high": [px], "low": [px], "close": [px]}
-                            ]
+                            "quote": [{"open": [px], "high": [px], "low": [px], "close": [px]}]
                         },
                     }
                 ]

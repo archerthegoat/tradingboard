@@ -104,9 +104,9 @@ def test_migration_31_schema_parity_live_upgrade_and_constraints() -> None:
         assert c_up.execute("PRAGMA user_version").fetchone()[0] == 31
         assert c_up.execute("PRAGMA foreign_key_check").fetchall() == []
         assert (
-            c_up.execute(
-                "SELECT label FROM theme_definitions WHERE symbol = 'EXB'"
-            ).fetchone()["label"]
+            c_up.execute("SELECT label FROM theme_definitions WHERE symbol = 'EXB'").fetchone()[
+                "label"
+            ]
             == "Example Basket"
         )
 
@@ -210,8 +210,8 @@ def test_longbridge_decode_cli_json_and_option_parsers() -> None:
     )
     banner_after = '{"c": "100", "p": "250"}\nNew version 0.35.0 is available!'
     bogus_brace = (
-        '[info] checking {cache} status\n'
-        'New version 0.35.0 is available\n'
+        "[info] checking {cache} status\n"
+        "New version 0.35.0 is available\n"
         '[{"expiry_date": "2027-01-15"}, {"expiry_date": "2026-12-24"}, '
         '{"expiry_date": "2026-12-24"}, {"expiry_date": "not-a-date"}]'
     )

@@ -575,9 +575,7 @@ def fetch_longbridge_macro_calendar(
                 pass
 
             kv_summary = _format_calendar_data_kv(info.get("data_kv"))
-            summary_raw = (
-                f"{title} — {kv_summary}" if kv_summary else f"US 宏观数据日程：{title}"
-            )
+            summary_raw = f"{title} — {kv_summary}" if kv_summary else f"US 宏观数据日程：{title}"
             summary = _truncate(_clean_untrusted(summary_raw), MAX_SUMMARY_LEN)
 
             codes = _canonical_event_codes(title)

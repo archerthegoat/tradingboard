@@ -495,7 +495,4 @@ def test_merge_macro_catalysts_with_calendar_dedups_within_plus_minus_one_day() 
     # Duplicate external hash collapsed; static Macro Calendar PCE row suppressed via -1d match.
     assert [it.id for it in merged].count(1) == 1
     assert [it.id for it in merged].count(4) == 0
-    assert not any(
-        it.source_name == "Macro Calendar" and "pce" in it.tags
-        for it in merged
-    )
+    assert not any(it.source_name == "Macro Calendar" and "pce" in it.tags for it in merged)
