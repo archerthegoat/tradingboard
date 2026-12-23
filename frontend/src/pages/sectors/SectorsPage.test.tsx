@@ -274,7 +274,6 @@ const sectors: SectorsScreen = {
           rvol_5d: 1.9,
           weighting_mode: 'capped_cw',
           is_local_hype: true,
-          is_high_beta_theme: true,
           hype_share_1w: 0.72,
           spec_spread_1w: 8.4,
           large_net: null,
@@ -291,6 +290,7 @@ const sectors: SectorsScreen = {
           cluster: 'software_frontier',
           asset_class: 'basket',
           short_label: '网安',
+          is_high_beta_theme: true,
           rel_1w: 2.0,
           rel_3m: -4.2,
           prev_1w_rel_1m: -1.0,
@@ -663,7 +663,11 @@ test('v11 2-class sub-filter pills, dual identity, badges & data_incomplete warn
 
   const aidcRow = within(ranking).getByRole('row', { name: /AIDC/ })
   expect(aidcRow).toHaveTextContent('窄涨失真')
-  expect(aidcRow).toHaveTextContent('高弹性主题')
+  expect(aidcRow).not.toHaveTextContent('高弹性主题')
+
+  const cyberRow = within(ranking).getByRole('row', { name: /CYBERSEC/ })
+  expect(cyberRow).toHaveTextContent('高弹性主题')
+  expect(cyberRow).not.toHaveTextContent('窄涨失真')
 
   const smhRow = within(ranking).getByRole('row', { name: /SMH/ })
   expect(smhRow).toHaveTextContent('半导体')
@@ -1846,6 +1850,155 @@ test('v14 strict badge discipline: official ETF caps 龙头 to top 2 weights and
   expect(within(aidcDrawer).getByText('中军')).toBeInTheDocument()
   expect(within(aidcDrawer).getByText('纯血龙头')).toBeInTheDocument()
   expect(within(aidcDrawer).queryByText('中坚')).toBeNull()
+})
+
+test('v14 verifier regressions: pure_play_leader rejects fund_weak_low_vol & null market_cap, RS% fills full width across >63 bars, and -0.0pp normalizes cleanly', async () => {
+  lwcPropsSpy.mockClear()
+  const guardBasketHoldings: SectorDetail['holdings'] = [
+    {
+      symbol: 'SYNTH_SC',
+      name: 'Synth Supply Chain',
+      weight: 30,
+      role: 'supply_chain',
+      market_cap: 100_000_000_000,
+      us_listed: true,
+      rel_1w: 1.5,
+      rel_1m: 4.0,
+      rel_vs_sector_1m: 0.5,
+      trend: '上升',
+      rvol_1d: 1.2,
+      large_net: 4_000_000,
+      tier: 'leader',
+      is_theme_anchor: true,
+      anchor_kind: 'institutional',
+      flags: [],
+      resilience_status: 'inactive',
+      event_gap_flag: false,
+    },
+    {
+      symbol: 'SYNTH_WEAK_PP',
+      name: 'Synth Weak Fundamental PP',
+      weight: 28,
+      role: 'pure_play',
+      market_cap: 80_000_000_000,
+      us_listed: true,
+      rel_1w: 0.5,
+      rel_1m: 1.0,
+      rel_vs_sector_1m: -1.0,
+      trend: '震荡',
+      rvol_1d: 0.9,
+      large_net: null,
+      tier: 'core_mid',
+      is_theme_anchor: false,
+      anchor_kind: null,
+      flags: ['fund_weak_low_vol'],
+      resilience_status: 'inactive',
+      event_gap_flag: false,
+    },
+    {
+      symbol: 'SYNTH_NULL_MCAP',
+      name: 'Synth Missing Market Cap PP',
+      weight: 22,
+      role: 'pure_play',
+      market_cap: null,
+      us_listed: true,
+      rel_1w: 2.0,
+      rel_1m: 3.0,
+      rel_vs_sector_1m: 0.5,
+      trend: '上升',
+      rvol_1d: 1.1,
+      large_net: null,
+      tier: 'leader',
+      is_theme_anchor: false,
+      anchor_kind: null,
+      flags: [],
+      resilience_status: 'inactive',
+      event_gap_flag: false,
+    },
+  ]
+
+  const totalBars = 80
+  const candles = Array.from({ length: totalBars }, (_, i) => {
+    const dt = new Date(Date.UTC(2026, 7, 1 + i)).toISOString().slice(0, 10)
+    const close = 100 + i * 0.5
+    return { time: dt, open: close, high: close, low: close, close }
+  })
+  const ratio = Array.from({ length: totalBars }, (_, i) => ({
+    time: candles[i]!.time,
+    value: 1 + i * 0.01,
+  }))
+  const anchorIdx = totalBars - 63
+
+  const zeroDeltaSectors: SectorsScreen = {
+    ...sectors,
+    groups: sectors.groups.map((g) =>
+      g.key === 'themes'
+        ? {
+            ...g,
+            rows: g.rows.map((r) =>
+              r.symbol === 'AIDC' ? { ...r, rel_1m: -0.01, rel_3m: -0.02 } : r,
+            ),
+          }
+        : g,
+    ),
+  }
+
+  vi.stubGlobal(
+    'fetch',
+    vi.fn(async (request: Request) => {
+      const url = new URL(request.url)
+      if (url.pathname === '/api/screens/sectors') return json(zeroDeltaSectors)
+      if (url.pathname === '/api/screens/market') return json(marketCotPayload)
+      if (url.pathname === '/api/screens/sector') {
+        return json(
+          makeDetail('AIDC', 'NeoCloud', {
+            asset_class: 'basket',
+            holdings_mode: 'custom_basket',
+            holdings_source: 'custom_basket',
+            weighting_mode: 'capped_cw',
+            candles,
+            ma_short: candles.map((c) => ({ time: c.time, value: c.close })),
+            ma_long: candles.map((c) => ({ time: c.time, value: c.close * 0.95 })),
+            ratio,
+            holdings: guardBasketHoldings,
+          }),
+        )
+      }
+      return new Response('{}', { status: 404 })
+    }),
+  )
+
+  renderAt('/sectors?symbol=AIDC')
+  const drawer = await screen.findByRole('complementary', { name: 'AIDC 详情' })
+  await within(drawer).findByText('SYNTH_SC')
+
+  // Material #1: neither fund_weak_low_vol nor null market_cap pure_play gets 纯血龙头
+  expect(within(drawer).getByText('中军')).toBeInTheDocument()
+  expect(within(drawer).queryByText('纯血龙头')).toBeNull()
+
+  // Minor #2: negative near-zero normalizes to 0.0pp (never -0.0pp)
+  const deltas = within(drawer).getByTestId('sector-rs-deltas')
+  expect(deltas).toHaveTextContent('1M 0.0pp')
+  expect(deltas).toHaveTextContent('3M 0.0pp')
+  expect(deltas).not.toHaveTextContent('-0.0pp')
+
+  // Material #2: RS% fills 100% width across all 80 bars (no blank leading window) and crosses 0% at the 3M anchor
+  await waitFor(() => {
+    const rsCall = lwcPropsSpy.mock.calls.find(
+      (c) => (c[0] as { testId?: string; series?: { label?: string }[] }).testId === 'line-chart' &&
+        (c[0] as { series?: { label?: string }[] }).series?.[0]?.label === 'AIDC/SPY 超额',
+    )?.[0] as { series?: { data?: { time: string; value?: number }[] }[] } | undefined
+    expect(rsCall).toBeDefined()
+    const pts = rsCall?.series?.[0]?.data ?? []
+    expect(pts).toHaveLength(totalBars)
+    // Leading bar before the 3M anchor is populated (negative relative to 3M anchor)
+    expect(typeof pts[0]?.value).toBe('number')
+    expect(pts[0]!.value!).toBeLessThan(0)
+    // Exact anchor bar (totalBars - 63) equals 0%
+    expect(pts[anchorIdx]?.value).toBeCloseTo(0, 6)
+    // Final bar is positive relative to 3M anchor
+    expect(pts[totalBars - 1]!.value!).toBeGreaterThan(0)
+  })
 })
 
 test('v14 4th view tab 轮动回调 lazy-loads rotation-pullbacks, filters leaders/dry_up, opens SectorDrawer & QuickFact, and isolates speculative watchlist', async () => {

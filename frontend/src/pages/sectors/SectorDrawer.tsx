@@ -180,7 +180,9 @@ function resolvePeriodMaLabels(period: Period, rawLabels?: readonly string[] | n
 
 function fmtSignedPp(v: number | null | undefined): string | null {
   if (v == null || !Number.isFinite(v)) return null
-  return `${v >= 0 ? '+' : ''}${v.toFixed(1)}pp`
+  const rounded = Number(v.toFixed(1))
+  const normalized = Object.is(rounded, -0) || rounded === 0 ? 0 : rounded
+  return `${normalized > 0 ? '+' : ''}${normalized.toFixed(1)}pp`
 }
 
 function computeTrailingRatioDeltaPp(
@@ -260,8 +262,10 @@ function computeHoldingHighlightBadges(
           if (highlightBySymbol.has(h.symbol)) return false
           if (readHoldingRole(h) !== 'pure_play') return false
           if (h.tier === 'speculative') return false
-          if ((h.flags ?? []).includes('fund_weak')) return false
-          if (maxMcap > 0 && typeof h.market_cap === 'number' && Number.isFinite(h.market_cap)) {
+          const flags = h.flags ?? []
+          if (flags.includes('fund_weak_low_vol') || flags.includes('fund_weak')) return false
+          if (maxMcap > 0) {
+            if (typeof h.market_cap !== 'number' || !Number.isFinite(h.market_cap)) return false
             return h.market_cap >= 0.25 * maxMcap
           }
           return true
@@ -355,12 +359,10 @@ function buildAlignedDrawerPanes({
           ? 126
           : 252
   const windowStartIdx = Math.max(0, alignedRatio.length - windowBars)
-  let rsAnchorIdx = -1
   let rsAnchorValue: number | null = null
   for (let i = windowStartIdx; i < alignedRatio.length; i += 1) {
     const v = alignedRatio[i]?.value
     if (v != null && Number.isFinite(v) && v > 0) {
-      rsAnchorIdx = i
       rsAnchorValue = v
       break
     }
@@ -369,15 +371,14 @@ function buildAlignedDrawerPanes({
     for (let i = 0; i < alignedRatio.length; i += 1) {
       const v = alignedRatio[i]?.value
       if (v != null && Number.isFinite(v) && v > 0) {
-        rsAnchorIdx = i
         rsAnchorValue = v
         break
       }
     }
   }
 
-  const rsExcessSeries: Array<{ time: string; value?: number }> = alignedRatio.map((pt, idx) => {
-    if (rsAnchorValue != null && idx >= rsAnchorIdx && pt.value != null && Number.isFinite(pt.value)) {
+  const rsExcessSeries: Array<{ time: string; value?: number }> = alignedRatio.map((pt) => {
+    if (rsAnchorValue != null && pt.value != null && Number.isFinite(pt.value)) {
       return { time: pt.time, value: ((pt.value / rsAnchorValue) - 1) * 100 }
     }
     return { time: pt.time }
