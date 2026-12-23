@@ -14,6 +14,7 @@ from app.deps import ReadConn
 from app.domain import market, volatility
 from app.domain.market import ChangeMode, Series
 from app.screens import memo
+from app.screens import options as options_screen
 from app.screens.market import (
     GEX_AVAILABLE_NOTE,
     GEX_BASIS,
@@ -296,6 +297,7 @@ class VolatilityScreen(BaseModel):
     vol_term_hysteresis: VolTermHysteresisModel | None = None
     collateral_state: CollateralStateModel | None = None
     expected_ranges: ExpectedRangesPanelModel | None = None
+    options_structure: options_screen.OptionsStructurePanelModel | None = None
 
 
 class _Loader:
@@ -913,6 +915,13 @@ def _build_volatility_screen(conn: sqlite3.Connection) -> VolatilityScreen:
         gex_slot = GexSlot()
 
     expected_ranges = _build_expected_ranges(conn, gex_raw, iv_series_map, vix1d_pts, as_of)
+    options_structure = options_screen.build_options_structure(
+        conn,
+        gex_value_bn=gex_slot.value,
+        gex_regime=gex_slot.regime,
+        as_of=as_of,
+        symbol="SPY",
+    )
 
     return VolatilityScreen(
         as_of=as_of,
@@ -939,6 +948,7 @@ def _build_volatility_screen(conn: sqlite3.Connection) -> VolatilityScreen:
         vol_term_hysteresis=vol_term_hysteresis,
         collateral_state=collateral_state,
         expected_ranges=expected_ranges,
+        options_structure=options_structure,
     )
 
 

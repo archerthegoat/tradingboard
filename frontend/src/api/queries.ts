@@ -429,6 +429,23 @@ export type MonteCarloPreviewQueryParams = {
 }
 
 // ---------------------------------------------------------------------------
+// v15.0 Wave 3 OpenAPI Schema Types (Fed Rate Path, CFTC TFF, Options Structure)
+// ---------------------------------------------------------------------------
+
+export type RateCurveNodeModel = S<'RateCurveNodeModel'>
+export type FedFuturesNodeModel = S<'FedFuturesNodeModel'>
+export type FedRatePathModel = S<'FedRatePathModel'>
+
+export type TffCohortStatsModel = S<'TffCohortStatsModel'>
+export type TffContractSummaryModel = S<'TffContractSummaryModel'>
+export type CftcTffPanelModel = S<'CftcTffPanelModel'>
+
+export type ExpiryChainSummaryModel = S<'ExpiryChainSummaryModel'>
+export type OptionsVolumePcrRowModel = S<'OptionsVolumePcrRowModel'>
+export type OpexContextModel = S<'OpexContextModel'>
+export type OptionsStructurePanelModel = S<'OptionsStructurePanelModel'>
+
+// ---------------------------------------------------------------------------
 // Unified Pure-GET OpenAPI Queries (0 raw fetch, 0 mutations)
 // ---------------------------------------------------------------------------
 

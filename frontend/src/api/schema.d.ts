@@ -1088,6 +1088,46 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/options/chain-snapshot": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Ingest Options Chain Snapshot
+         * @description Validate, analyze, and persist a full options chain snapshot (token-gated).
+         */
+        post: operations["ingestOptionsChainSnapshot"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/options/summary": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Get Options Summary
+         * @description Return honest options volume PCR, OPEX context, expiries, and stored chain analytics.
+         */
+        get: operations["getOptionsSummary"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/ledger/verify": {
         parameters: {
             query?: never;
@@ -1714,6 +1754,26 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/data/refresh/macro-intel": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Refresh Macro Intel Endpoint
+         * @description Refresh Wave 3 supplemental feeds: Fed rate path, CFTC TFF, news, and options PCR.
+         */
+        post: operations["refreshMacroIntel"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
 }
 export type webhooks = Record<string, never>;
 export interface components {
@@ -2023,6 +2083,23 @@ export interface components {
              * @enum {string}
              */
             cadence: "daily" | "weekly" | "monthly";
+        };
+        /** CftcTffPanelModel */
+        CftcTffPanelModel: {
+            /** As Of */
+            as_of?: string | null;
+            /**
+             * Note
+             * @default CFTC TFF 周度报告（周二持仓、周五公布，区分资产管理机构与杠杆资金，仅作现状描述）
+             */
+            note: string;
+            /**
+             * Naaim Note
+             * @default naaim.org 未提供可直接抓取的结构化机器接口，当前采用 CFTC TFF 资产管理机构（Asset Manager）官方周报仓位作为机构参与度代理指标。
+             */
+            naaim_note: string;
+            /** Contracts */
+            contracts?: components["schemas"]["TffContractSummaryModel"][];
         };
         /** ChannelState */
         ChannelState: {
@@ -4108,6 +4185,25 @@ export interface components {
             /** Symbols */
             symbols?: components["schemas"]["SymbolExpectedRangeModel"][];
         };
+        /** ExpiryChainSummaryModel */
+        ExpiryChainSummaryModel: {
+            /** Expiry */
+            expiry: string;
+            /** Call Oi */
+            call_oi: number;
+            /** Put Oi */
+            put_oi: number;
+            /** Oi Pcr */
+            oi_pcr?: number | null;
+            /** Net Gex Bn */
+            net_gex_bn: number;
+            /** Call Wall */
+            call_wall?: number | null;
+            /** Put Wall */
+            put_wall?: number | null;
+            /** Max Pain */
+            max_pain?: number | null;
+        };
         /** FactorHorizonStatsModel */
         FactorHorizonStatsModel: {
             /** Horizon */
@@ -4350,6 +4446,21 @@ export interface components {
             /** Latest Rrpontsyd Delta 13W B */
             latest_rrpontsyd_delta_13w_b?: number | null;
         };
+        /** FedFuturesNodeModel */
+        FedFuturesNodeModel: {
+            /** Contract Month */
+            contract_month: string;
+            /** Series Key */
+            series_key: string;
+            /** Implied Rate */
+            implied_rate: number;
+            /** Obs Date */
+            obs_date: string;
+            /** Delta Vs Current Bp */
+            delta_vs_current_bp?: number | null;
+            /** Implied Cuts 25Bp */
+            implied_cuts_25bp?: number | null;
+        };
         /** FedPivotTriggersModel */
         FedPivotTriggersModel: {
             /** Claims Gt 240K */
@@ -4374,6 +4485,46 @@ export interface components {
             fed_pivot_triggers: components["schemas"]["FedPivotTriggersModel"];
             growth_scare_flip: components["schemas"]["GrowthScareFlipModel"];
             jpy_carry_alert: components["schemas"]["JpyCarryAlertModel"];
+        };
+        /** FedRatePathModel */
+        FedRatePathModel: {
+            /** As Of */
+            as_of?: string | null;
+            /** Target Lower */
+            target_lower?: number | null;
+            /** Target Upper */
+            target_upper?: number | null;
+            /** Target Mid */
+            target_mid?: number | null;
+            /** Effr */
+            effr?: number | null;
+            /** Sofr */
+            sofr?: number | null;
+            /** Iorb */
+            iorb?: number | null;
+            /** Baseline Rate */
+            baseline_rate?: number | null;
+            /** Baseline Source */
+            baseline_source?: string | null;
+            /** Terminal 6M Rate */
+            terminal_6m_rate?: number | null;
+            /** Terminal 12M Rate */
+            terminal_12m_rate?: number | null;
+            /** Priced Cuts 12M Bp */
+            priced_cuts_12m_bp?: number | null;
+            /** Priced Cuts 12M Steps */
+            priced_cuts_12m_steps?: number | null;
+            /** Front Curve Inversion Bp */
+            front_curve_inversion_bp?: number | null;
+            /**
+             * Stance Label Zh
+             * @default
+             */
+            stance_label_zh: string;
+            /** Curve Nodes */
+            curve_nodes?: components["schemas"]["RateCurveNodeModel"][];
+            /** Futures Strip */
+            futures_strip?: components["schemas"]["FedFuturesNodeModel"][];
         };
         /** FinancialQualitySummaryModel */
         FinancialQualitySummaryModel: {
@@ -5314,6 +5465,8 @@ export interface components {
             vol_term_hysteresis?: components["schemas"]["VolTermHysteresisModel"] | null;
             spx_gex?: components["schemas"]["MarketGexSummaryModel"] | null;
             fed_pivots_and_carry?: components["schemas"]["FedPivotsAndCarryModel"] | null;
+            fed_rate_path?: components["schemas"]["FedRatePathModel"] | null;
+            cftc_tff?: components["schemas"]["CftcTffPanelModel"] | null;
             postclose_confirmation?: components["schemas"]["PostcloseConfirmationModel"] | null;
             octant_telemetry?: components["schemas"]["OctantTelemetryModel"] | null;
             narrative_timeline?: components["schemas"]["NarrativeTimelineModel"] | null;
@@ -6483,6 +6636,168 @@ export interface components {
              * @default false
              */
             has_single_axis_breach: boolean;
+        };
+        /** OpexContextModel */
+        OpexContextModel: {
+            /** As Of */
+            as_of: string;
+            /** Next Monthly Opex */
+            next_monthly_opex: string;
+            /** Days To Opex */
+            days_to_opex: number;
+            /** Prev Monthly Opex */
+            prev_monthly_opex: string;
+            /** Days Since Prev Opex */
+            days_since_prev_opex: number;
+            /**
+             * Opex Window
+             * @enum {string}
+             */
+            opex_window: "opex_day" | "opex_week" | "post_opex" | "mid_cycle";
+            /**
+             * Gex Regime
+             * @enum {string}
+             */
+            gex_regime: "positive_dampening" | "negative_amplifying" | "neutral" | "unavailable";
+            /** Regime Explainer Zh */
+            regime_explainer_zh: string;
+        };
+        /** OptionContractInputModel */
+        OptionContractInputModel: {
+            /** Expiry */
+            expiry: string;
+            /** Strike */
+            strike: number;
+            /**
+             * Right
+             * @enum {string}
+             */
+            right: "call" | "put";
+            /** Oi */
+            oi: number;
+            /** Volume */
+            volume?: number | null;
+            /** Iv */
+            iv?: number | null;
+            /** Gamma */
+            gamma?: number | null;
+        };
+        /** OptionsChainIngestResponse */
+        OptionsChainIngestResponse: {
+            /** Symbol */
+            symbol: string;
+            /** As Of */
+            as_of: string;
+            /**
+             * Snapshot Kind
+             * @default full_chain
+             * @constant
+             */
+            snapshot_kind: "full_chain";
+            /** Contract Count */
+            contract_count: number;
+            /** Expiries Count */
+            expiries_count: number;
+            /** Total Net Gex Bn */
+            total_net_gex_bn: number;
+            /** Gamma Flip */
+            gamma_flip?: number | null;
+            /** Call Wall */
+            call_wall?: number | null;
+            /** Put Wall */
+            put_wall?: number | null;
+            /** Max Pain */
+            max_pain?: number | null;
+            /** Oi Pcr */
+            oi_pcr?: number | null;
+            /** Basis */
+            basis: string;
+            /** Generation */
+            generation: number;
+        };
+        /** OptionsChainSnapshotRequest */
+        OptionsChainSnapshotRequest: {
+            /** Symbol */
+            symbol: string;
+            /** As Of */
+            as_of: string;
+            /** Source */
+            source: string;
+            /** Spot */
+            spot: number;
+            /**
+             * Risk Free Rate
+             * @default 0.045
+             */
+            risk_free_rate: number;
+            /** Contracts */
+            contracts: components["schemas"]["OptionContractInputModel"][];
+        };
+        /** OptionsStructurePanelModel */
+        OptionsStructurePanelModel: {
+            /**
+             * Symbol
+             * @default SPY
+             */
+            symbol: string;
+            /** As Of */
+            as_of?: string | null;
+            /** Volume Pcr */
+            volume_pcr?: components["schemas"]["OptionsVolumePcrRowModel"][];
+            opex?: components["schemas"]["OpexContextModel"] | null;
+            /** Expiries */
+            expiries?: string[];
+            /** Expiries As Of */
+            expiries_as_of?: string | null;
+            /**
+             * Chain Available
+             * @default false
+             */
+            chain_available: boolean;
+            /** Chain Source */
+            chain_source?: string | null;
+            /** Chain As Of */
+            chain_as_of?: string | null;
+            /** Chain Spot */
+            chain_spot?: number | null;
+            /** Basis */
+            basis?: string | null;
+            /** Total Net Gex Bn */
+            total_net_gex_bn?: number | null;
+            /** Gamma Flip */
+            gamma_flip?: number | null;
+            /** Call Wall */
+            call_wall?: number | null;
+            /** Put Wall */
+            put_wall?: number | null;
+            /** Max Pain */
+            max_pain?: number | null;
+            /** Oi Pcr */
+            oi_pcr?: number | null;
+            /** Per Expiry */
+            per_expiry?: components["schemas"]["ExpiryChainSummaryModel"][];
+            /**
+             * Chain Note
+             * @default 尚未接入全量期权链快照（full_chain）；GEX、Gamma Flip、Call/Put Wall 与 Max Pain 均保持空值，不作虚构估算。
+             */
+            chain_note: string;
+        };
+        /** OptionsVolumePcrRowModel */
+        OptionsVolumePcrRowModel: {
+            /** Symbol */
+            symbol: string;
+            /** Label */
+            label: string;
+            /** As Of */
+            as_of?: string | null;
+            /** Call Volume */
+            call_volume?: number | null;
+            /** Put Volume */
+            put_volume?: number | null;
+            /** Volume Pcr */
+            volume_pcr?: number | null;
+            /** Volume Pcr 1Y Pct */
+            volume_pcr_1y_pct?: number | null;
         };
         /** PcaVerdictModel */
         PcaVerdictModel: {
@@ -8109,6 +8424,17 @@ export interface components {
             high: number;
             /** Width Pct */
             width_pct: number;
+        };
+        /** RateCurveNodeModel */
+        RateCurveNodeModel: {
+            /** Key */
+            key: string;
+            /** Label */
+            label: string;
+            /** Rate */
+            rate?: number | null;
+            /** As Of */
+            as_of?: string | null;
         };
         /**
          * RealizedComparisonCurveModel
@@ -10594,6 +10920,49 @@ export interface components {
             /** Obs Count */
             obs_count: number;
         };
+        /** TffCohortStatsModel */
+        TffCohortStatsModel: {
+            /**
+             * Cohort
+             * @enum {string}
+             */
+            cohort: "asset_manager" | "leveraged_money";
+            /** Label Zh */
+            label_zh: string;
+            /** Long */
+            long?: number | null;
+            /** Short */
+            short?: number | null;
+            /** Net */
+            net?: number | null;
+            /** Net Change 1W */
+            net_change_1w?: number | null;
+            /** Long Pct Oi */
+            long_pct_oi?: number | null;
+            /** Short Pct Oi */
+            short_pct_oi?: number | null;
+            /** Net Pct Oi */
+            net_pct_oi?: number | null;
+            /** Long Ratio Pct */
+            long_ratio_pct?: number | null;
+            /** Net Pct 3Y */
+            net_pct_3y?: number | null;
+            /** Crowd */
+            crowd?: ("多头拥挤" | "空头拥挤") | null;
+        };
+        /** TffContractSummaryModel */
+        TffContractSummaryModel: {
+            /** Symbol */
+            symbol: string;
+            /** Label */
+            label: string;
+            /** As Of */
+            as_of?: string | null;
+            asset_manager: components["schemas"]["TffCohortStatsModel"];
+            leveraged_money: components["schemas"]["TffCohortStatsModel"];
+            /** Divergence Note Zh */
+            divergence_note_zh: string;
+        };
         /** ThemeDefinitionItem */
         ThemeDefinitionItem: {
             /** Symbol */
@@ -11344,6 +11713,7 @@ export interface components {
             vol_term_hysteresis?: components["schemas"]["VolTermHysteresisModel"] | null;
             collateral_state?: components["schemas"]["CollateralStateModel"] | null;
             expected_ranges?: components["schemas"]["ExpectedRangesPanelModel"] | null;
+            options_structure?: components["schemas"]["OptionsStructurePanelModel"] | null;
         };
         /** VrpPointModel */
         VrpPointModel: {
@@ -13709,6 +14079,70 @@ export interface operations {
             };
         };
     };
+    ingestOptionsChainSnapshot: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["OptionsChainSnapshotRequest"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["OptionsChainIngestResponse"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    getOptionsSummary: {
+        parameters: {
+            query?: {
+                symbol?: string;
+            };
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["OptionsStructurePanelModel"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
     verifyLedger: {
         parameters: {
             query?: never;
@@ -14890,6 +15324,26 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    refreshMacroIntel: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["RefreshResponse"];
                 };
             };
         };

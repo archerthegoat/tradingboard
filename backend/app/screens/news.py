@@ -19,6 +19,7 @@ import json
 import math
 import re
 import sqlite3
+from collections.abc import Sequence
 from datetime import UTC, date, datetime, timedelta
 from typing import Annotated, Any, Literal
 from urllib.parse import urlparse
@@ -544,19 +545,14 @@ def read_news_briefs(
     return NewsBriefListResponse(as_of=as_of, count=len(items), items=items)
 
 
-@router.post(
-    "/api/news/briefs",
-    operation_id="ingestNewsBriefs",
-    response_model=NewsBriefIngestResponse,
-    dependencies=[Depends(require_write_token)],
-)
-def ingest_news_briefs(
-    body: NewsBriefBatchRequest | NewsBriefInput,
-    conn: Conn,
-    now: Now,
+def ingest_validated_briefs(
+    conn: sqlite3.Connection,
+    briefs: Sequence[NewsBriefInput],
+    now: datetime,
+    *,
+    freshness_source: str = "grokbot",
 ) -> NewsBriefIngestResponse:
-    """Ingest sanitized GrokBot news briefs idempotently by `dedup_hash` (token-gated)."""
-    briefs_in = body.briefs if isinstance(body, NewsBriefBatchRequest) else [body]
+    """Persist validated news briefs idempotently by `dedup_hash` and refresh cache/state."""
     now_utc = now.astimezone(UTC)
     ingested_iso = now_utc.isoformat(timespec="seconds").replace("+00:00", "Z")
     max_age_iso = (
@@ -568,7 +564,7 @@ def ingest_news_briefs(
 
     db_rows: list[dict[str, Any]] = []
     resolved_provenances: list[NewsProvenance] = []
-    for item in briefs_in:
+    for item in briefs:
         dh = item.dedup_hash or compute_brief_dedup_hash(
             item.scope, item.symbol, item.published_at, item.title
         )
@@ -613,7 +609,7 @@ def ingest_news_briefs(
             conn,
             dataset_key="NEWS_BRIEFS",
             dataset_group="news",
-            source="grokbot",
+            source=freshness_source,
             as_of=today_ny,
             sla_sessions=1,
             state="ok",
@@ -638,6 +634,22 @@ def ingest_news_briefs(
         dedup_hashes=hashes,
         provenances=resolved_provenances,
     )
+
+
+@router.post(
+    "/api/news/briefs",
+    operation_id="ingestNewsBriefs",
+    response_model=NewsBriefIngestResponse,
+    dependencies=[Depends(require_write_token)],
+)
+def ingest_news_briefs(
+    body: NewsBriefBatchRequest | NewsBriefInput,
+    conn: Conn,
+    now: Now,
+) -> NewsBriefIngestResponse:
+    """Ingest sanitized GrokBot news briefs idempotently by `dedup_hash` (token-gated)."""
+    briefs_in = body.briefs if isinstance(body, NewsBriefBatchRequest) else [body]
+    return ingest_validated_briefs(conn, briefs_in, now, freshness_source="grokbot")
 
 
 @router.get(

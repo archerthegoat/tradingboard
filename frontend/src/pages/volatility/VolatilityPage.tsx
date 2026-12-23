@@ -34,6 +34,7 @@ import { useLocalStorageState } from '@/lib/urlState'
 import { cn } from '@/lib/utils'
 import { fmtFixed, isNum } from '@/pages/market/marketFormat'
 import { CollateralStateBadge, TermCurveSvg, VolTermHysteresisGauge } from '@/pages/market/marketUi'
+import { OptionsStructureCard } from './OptionsStructureCard'
 
 const REGIME_STYLE: Record<VolatilityScreen['iv_curve']['regime'], { label: string; tone: StatusBadgeTone; stroke: string }> = {
   contango: { label: '正向（Contango）', tone: 'pos', stroke: CHART_COLORS.pos },
@@ -639,6 +640,8 @@ export function VolatilityPage({ embedded = false }: { embedded?: boolean } = {}
           </p>
         </TelemetryPlate>
       )}
+
+      <OptionsStructureCard optionsStructure={data.options_structure} />
 
       <div className="grid items-start gap-4 lg:grid-cols-12">
         <div id="iv" className="lg:col-span-7">
