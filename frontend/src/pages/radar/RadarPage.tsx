@@ -51,11 +51,13 @@ export function RadarPage() {
 
   return (
     <main className="tb-warroom-bg min-h-0 flex-1 overflow-y-auto overscroll-y-contain bg-canvas text-primary">
-      <div className="mx-auto flex max-w-[1320px] flex-col gap-6 px-5 py-6 sm:px-8">
-        {/* Layer 1: Borderless Editorial Posture Header + 4-Pillar Telemetry + 1-Line Event Banner */}
+      <div className="mx-auto flex max-w-[1280px] flex-col gap-6 px-5 py-6 sm:gap-7 sm:px-8 sm:py-8">
+        {/* Layer 1: Borderless Monumental Editorial Hero + 3 Optical Figures + Compact Secondary Strip */}
         <DailyWarRoomVerdictCard
           dailyVerdict={desk.dailyVerdict}
           marketVerdict={desk.marketVerdict}
+          market={marketQ.data ?? null}
+          volatility={volatilityQ.data ?? null}
           collateralState={desk.collateralState}
           volTermHysteresis={desk.volTermHysteresis}
           octantTelemetry={marketQ.data?.octant_telemetry ?? null}
@@ -73,7 +75,7 @@ export function RadarPage() {
           </div>
         )}
 
-        {/* Layer 2: Single Unified 12-col Cockpit Plate (+ top above-the-fold AI brief slot) */}
+        {/* Layer 2: Transparent Editorial Spine (Standalone AI Hero Card + Separate 2-Col Graphite Plates) */}
         <WarRoomIntelligencePlate
           marketVerdict={desk.marketVerdict}
           market={marketQ.data ?? null}
@@ -85,7 +87,7 @@ export function RadarPage() {
           watchlistAlerts={desk.watchlistAlerts}
           watchlistOverview={desk.watchlistOverview}
           pendingDossierReviews={desk.pendingDossierReviews}
-          aiBrief={<DailyAiBriefStrip asOf={desk.asOf} embedded />}
+          aiBrief={<DailyAiBriefStrip asOf={desk.asOf} embedded={false} />}
         />
 
         {/* Layer 3: Compact L0 Combined Exposure Bar ONLY when promoted > 0 */}

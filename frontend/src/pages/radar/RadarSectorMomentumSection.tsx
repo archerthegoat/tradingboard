@@ -219,7 +219,7 @@ export function RadarSectorMomentumSection({
         </div>
       </div>
 
-      <div className="grid gap-5 sm:grid-cols-2">
+      <div className="flex flex-col gap-4">
         <div className="flex flex-col gap-1.5" data-testid="sector-leaders-list">
           <h3 className="inline-flex items-center gap-1.5 text-xs font-medium tracking-[0.04em] text-pos">
             <TrendingUp className="h-3.5 w-3.5 shrink-0" aria-hidden="true" />
@@ -241,6 +241,8 @@ export function RadarSectorMomentumSection({
             <div className="border-t border-white/[0.06] py-2.5 text-xs text-muted">板块动量暂缺</div>
           )}
         </div>
+
+        <hr className="tb-hairline" />
 
         <div className="flex flex-col gap-1.5" data-testid="sector-laggards-list">
           <h3 className="inline-flex items-center gap-1.5 text-xs font-medium tracking-[0.04em] text-neg">

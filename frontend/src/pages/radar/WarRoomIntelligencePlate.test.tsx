@@ -9,6 +9,7 @@ import { resetSidecarBaseCache } from '@/api/sidecar'
 import { AiWorkspaceProvider, useAiWorkspace } from '@/components/AiWorkspaceContext'
 import { QuickFactProvider } from '@/components/QuickFactContext'
 import { DailyAiBriefStrip } from './DailyAiBriefStrip'
+import { DailyWarRoomVerdictCard } from './DailyWarRoomVerdictCard'
 import { WarRoomIntelligencePlate } from './WarRoomIntelligencePlate'
 
 type SectorsScreenModel = components['schemas']['SectorsScreen']
@@ -735,4 +736,247 @@ test('Round 2 /radar sectors & themes: merges xl + themes (incl. custom baskets)
   expect(pbLine).toHaveAttribute('title', '目标板块与主题：XLK(标准) · SYN_BASKET(主题)')
   expect(pbLine).not.toHaveTextContent('LEADER_HIDDEN')
   expect(pbLine).not.toHaveTextContent('SPEC_MEME_HIDDEN')
+})
+
+test('blueprint layout fidelity: DailyAiBriefStrip extracts 2 recessed falsification wells and DailyWarRoomVerdictCard renders SPX sparkline + 3 unboxed optical figures', async () => {
+  const qc = new QueryClient({ defaultOptions: { queries: { retry: false } } })
+  vi.stubGlobal(
+    'fetch',
+    vi.fn(async (input: RequestInfo | URL) => {
+      const url = new URL(input instanceof Request ? input.url : String(input))
+      if (url.pathname === '/ai/daily-brief') {
+        return new Response(
+          JSON.stringify({
+            status: 'ready',
+            cached: true,
+            oos_accessed: false,
+            as_of: '2026-12-23',
+            tb_data_hash: 'aabbccddeeff0011',
+            summary_md: [
+              '当日半导体与科技基建主题获资金回流，能源走弱。',
+              '',
+              '- **证伪条件 1**：若 SPX 连续 2 日跌破支撑且期限比倒挂，则撤回偏稳判断。',
+              '- **证伪条件 2**：若广度跌破 42%，则暂停科技强趋势假设。',
+            ].join('\n'),
+          }),
+          { status: 200, headers: { 'content-type': 'application/json' } },
+        )
+      }
+      return new Response('{}', { status: 404, headers: { 'content-type': 'application/json' } })
+    }),
+  )
+
+  render(
+    <QueryClientProvider client={qc}>
+      <MemoryRouter initialEntries={['/radar']}>
+        <AiWorkspaceProvider>
+          <QuickFactProvider>
+            <DailyWarRoomVerdictCard
+              dailyVerdict={{
+                posture_code: 'balanced',
+                posture_label: '常态均衡',
+                headline: '宏观四柱保持平稳。',
+                warning_banner: null,
+              } as never}
+              marketVerdict={null}
+              market={{
+                groups: [
+                  {
+                    key: 'idx',
+                    title: '指数',
+                    cards: [
+                      {
+                        key: 'SPX',
+                        label: '标普 500',
+                        value: 6112.4,
+                        change_1d: 0.48,
+                        sparkline: [6048, 6062, 6058, 6084, 6096, 6112.4],
+                      },
+                    ],
+                  },
+                ],
+              } as unknown as MarketScreen}
+              volatility={
+                {
+                  gex: { available: true, value: 4.51, regime: 'positive_dampening' },
+                } as unknown as VolatilityScreenModel
+              }
+              octantTelemetry={
+                {
+                  composite_stress_score: 24.0,
+                  composite_band: 'normal',
+                  has_single_axis_breach: false,
+                  single_axis_breaches: [],
+                } as never
+              }
+              rawFundingKey="ample"
+              showFundingBadge={false}
+              asOf="2026-12-23"
+            />
+            <DailyAiBriefStrip asOf="2026-12-23" embedded={false} />
+          </QuickFactProvider>
+        </AiWorkspaceProvider>
+      </MemoryRouter>
+    </QueryClientProvider>,
+  )
+
+  expect(screen.getByTestId('hero-spx-sparkline')).toBeInTheDocument()
+  expect(screen.getByTestId('hero-spx-value')).toHaveTextContent('6,112.40')
+  expect(screen.getByTestId('octant-stress-pillar')).toHaveTextContent('24.0')
+  expect(screen.getByTestId('hero-net-gex')).toHaveTextContent('+$4.51B')
+
+  const wells = await screen.findByTestId('daily-ai-brief-falsifications')
+  expect(wells).toHaveTextContent('证伪条件 1')
+  expect(wells).toHaveTextContent('证伪条件 2')
+  expect(screen.getByTestId('daily-ai-brief-strip')).toHaveTextContent('当日半导体与科技基建主题获资金回流')
+
+  vi.unstubAllGlobals()
+  resetSidecarBaseCache()
+})
+
+test('DailyAiBriefStrip handles Sidecar 今日关键证伪点, numbered lists, CJK 若 clauses, heading retention, and timestamp colons; Hero handles missing SPX/GEX and constant sparkline', async () => {
+  const cases: Array<{ id: string; md: string; expectWells: string[] | null; expectBody: string }> = [
+    {
+      id: 'sidecar-prompt',
+      md: '当日科技领先。\n\n- **今日关键证伪点**：若 SPX 跌破支撑且 VIX 倒挂，则撤回偏稳判断。\n1. **证伪条件 2**：10:30 前若广度低于 40%，暂停上修。',
+      expectWells: ['今日关键证伪点：', '若 SPX 跌破支撑且 VIX 倒挂', '证伪条件 2：', '10:30 前若广度低于 40%'],
+      expectBody: '当日科技领先。',
+    },
+    {
+      id: 'cjk-section',
+      md: '宏观维持均衡。\n\n### 证伪条件\n若广度跌破 42%，则暂停上修。\n1. 若 SMH 放量跌破 20 日线，则降温。',
+      expectWells: ['若广度跌破 42%', '若 SMH 放量跌破 20 日线'],
+      expectBody: '宏观维持均衡。',
+    },
+    {
+      id: 'plain-md',
+      md: '当日盘面无证伪区块，仅作客观汇总。',
+      expectWells: null,
+      expectBody: '当日盘面无证伪区块，仅作客观汇总。',
+    },
+    {
+      id: 'unbulleted-bold',
+      md: '当日科技领先。\n\n**今日关键证伪点**：若 VIX/VIX3M 突破 1.0 则转防守。',
+      expectWells: ['今日关键证伪点：', '若 VIX/VIX3M 突破 1.0 则转防守。'],
+      expectBody: '当日科技领先。',
+    },
+    {
+      id: 'bold-non-falsification-in-section',
+      md: '主正文。\n\n### 证伪条件\n\n**说明**：仅作参考。',
+      expectWells: null,
+      expectBody: '说明',
+    },
+    {
+      id: 'unlabeled-timestamp',
+      md: '宏观维持均衡。\n\n### 证伪条件\n1. 若 10:30 前广度跌破 40%，暂停上修。',
+      expectWells: ['若 10:30 前广度跌破 40%，暂停上修。'],
+      expectBody: '宏观维持均衡。',
+    },
+    {
+      id: 'orphan-heading',
+      md: '主正文。\n\n### 证伪条件\n\n普通说明段落非条件句。',
+      expectWells: null,
+      expectBody: '证伪条件',
+    },
+  ]
+
+  for (const tc of cases) {
+    const qc = new QueryClient({ defaultOptions: { queries: { retry: false } } })
+    vi.stubGlobal(
+      'fetch',
+      vi.fn(async (input: RequestInfo | URL) => {
+        const url = new URL(input instanceof Request ? input.url : String(input))
+        if (url.pathname === '/ai/daily-brief') {
+          return new Response(
+            JSON.stringify({ status: 'ready', cached: true, oos_accessed: false, as_of: '2026-12-23', summary_md: tc.md }),
+            { status: 200, headers: { 'content-type': 'application/json' } },
+          )
+        }
+        return new Response('{}', { status: 404, headers: { 'content-type': 'application/json' } })
+      }),
+    )
+    const { unmount } = render(
+      <QueryClientProvider client={qc}>
+        <MemoryRouter initialEntries={['/radar']}>
+          <AiWorkspaceProvider>
+            <QuickFactProvider>
+              <DailyAiBriefStrip asOf="2026-12-23" embedded={false} />
+            </QuickFactProvider>
+          </AiWorkspaceProvider>
+        </MemoryRouter>
+      </QueryClientProvider>,
+    )
+    const strip = await screen.findByTestId('daily-ai-brief-strip')
+    expect(strip, tc.id).toHaveTextContent(tc.expectBody)
+    if (tc.expectWells) {
+      const wells = within(strip).getByTestId('daily-ai-brief-falsifications')
+      for (const piece of tc.expectWells) {
+        expect(wells, `${tc.id}: ${piece}`).toHaveTextContent(piece)
+      }
+      if (tc.id === 'sidecar-prompt') {
+        expect(wells.querySelector('strong')).toHaveTextContent('今日关键证伪点：')
+        // Verify 10:30 timestamp does not trigger label splitting
+        expect(wells.querySelectorAll('strong')[1]).toHaveTextContent('证伪条件 2：')
+      }
+      if (tc.id === 'unbulleted-bold') {
+        expect(wells.textContent ?? '').not.toContain('*')
+        expect(wells.querySelector('strong')).toHaveTextContent('今日关键证伪点：')
+      }
+      if (tc.id === 'unlabeled-timestamp') {
+        expect(wells.querySelectorAll('strong')).toHaveLength(0)
+      }
+    } else {
+      expect(within(strip).queryByTestId('daily-ai-brief-falsifications'), tc.id).toBeNull()
+      if (tc.id === 'bold-non-falsification-in-section') {
+        expect(strip).toHaveTextContent('仅作参考。')
+        expect(strip.textContent ?? '').not.toContain('*')
+      }
+    }
+    unmount()
+    vi.unstubAllGlobals()
+    resetSidecarBaseCache()
+  }
+
+  // Constant-point sparkline & missing SPX/GEX fall back cleanly to — (never NaN/0)
+  const { unmount: unmountMissing } = render(
+    <MemoryRouter initialEntries={['/radar']}>
+      <AiWorkspaceProvider>
+        <QuickFactProvider>
+          <DailyWarRoomVerdictCard
+            dailyVerdict={null}
+            marketVerdict={null}
+            market={null}
+            volatility={null}
+            rawFundingKey="unknown"
+            showFundingBadge={false}
+            asOf="2026-12-23"
+          />
+        </QuickFactProvider>
+      </AiWorkspaceProvider>
+    </MemoryRouter>,
+  )
+  expect(screen.getByTestId('hero-spx-value')).toHaveTextContent('—')
+  expect(screen.getByTestId('hero-net-gex')).toHaveTextContent('—')
+  expect(screen.queryByTestId('hero-spx-sparkline')).toBeNull()
+  unmountMissing()
+
+  render(
+    <MemoryRouter initialEntries={['/radar']}>
+      <AiWorkspaceProvider>
+        <QuickFactProvider>
+          <DailyWarRoomVerdictCard
+            dailyVerdict={null}
+            marketVerdict={null}
+            market={{ groups: [{ key: 'idx', title: '指数', cards: [{ key: 'SPX', label: 'SPX', value: 6000, change_1d: 0, sparkline: [6000, 6000, 6000] }] }] } as unknown as MarketScreen}
+            volatility={null}
+            rawFundingKey="unknown"
+            showFundingBadge={false}
+            asOf="2026-12-23"
+          />
+        </QuickFactProvider>
+      </AiWorkspaceProvider>
+    </MemoryRouter>,
+  )
+  const spark = screen.getByTestId('hero-spx-sparkline')
+  expect(spark.innerHTML).not.toContain('NaN')
 })
