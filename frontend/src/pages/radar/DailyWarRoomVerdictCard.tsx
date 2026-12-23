@@ -48,12 +48,9 @@ function findSpxCard(market: MarketScreen | null | undefined): MarketCard | null
   return null
 }
 
-function formatSpxPrice(value: number | null): { intPart: string; decPart: string } | null {
+function formatSpxPrice(value: number | null): string | null {
   if (!isNum(value)) return null
-  const formatted = value.toLocaleString('en-US', { minimumFractionDigits: 2, maximumFractionDigits: 2 })
-  const dotIdx = formatted.lastIndexOf('.')
-  if (dotIdx === -1) return { intPart: formatted, decPart: '' }
-  return { intPart: formatted.slice(0, dotIdx), decPart: formatted.slice(dotIdx) }
+  return value.toLocaleString('en-US', { minimumFractionDigits: 2, maximumFractionDigits: 2 })
 }
 
 function HeroSparkline({ points, positive }: { points: readonly number[]; positive: boolean }) {
@@ -358,11 +355,9 @@ export function DailyWarRoomVerdictCard({
                   </span>
                 )}
               </div>
-              <div className="font-mono text-3xl font-light tracking-[-0.03em] text-primary">
+              <div className="font-mono text-3xl font-light tracking-[-0.03em] text-primary" data-testid="hero-spx-value">
                 {spxFormatted ? (
-                  <>
-                    <OpticalOdometer value={`${spxFormatted.intPart}${spxFormatted.decPart}`} />
-                  </>
+                  <OpticalOdometer value={spxFormatted} />
                 ) : (
                   <span className="text-muted">—</span>
                 )}

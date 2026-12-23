@@ -21,22 +21,38 @@ type SplitBriefContent = {
   falsifications: string[]
 }
 
-const FALSIFICATION_LINE_RE = /^(?:[-*•]\s*)?(?:\*\*)?(?:证伪条件|证伪观测点|核心证伪|失效条件)/
+const LIST_PREFIX_RE = /^(?:[-*•]|\d+[.)、])\s*/
+const FALSIFICATION_LINE_RE =
+  /^(?:(?:[-*•]|\d+[.)、])\s*)?(?:\*\*)?(?:(?:今日)?(?:关键)?证伪(?:条件|观测点|点)|核心证伪|失效条件)/
 const FALSIFICATION_HEADING_RE = /^#{1,4}\s*.*(?:证伪|失效)/
+const IF_CLAUSE_RE = /^(?:(?:[-*•]|\d+[.)、])\s*)?(?:\*\*)?若(?:\s|[\u4e00-\u9fffA-Za-z0-9])/
 
 function splitBriefFalsifications(markdown: string): SplitBriefContent {
   const lines = markdown.split(/\r?\n/)
   const mainLines: string[] = []
   const falsifications: string[] = []
   let inFalsificationSection = false
+  let pendingHeading: string | null = null
+  let extractedInSection = 0
+
+  const flushPendingHeading = () => {
+    if (pendingHeading !== null && extractedInSection === 0) {
+      mainLines.push(pendingHeading)
+    }
+    pendingHeading = null
+    extractedInSection = 0
+  }
 
   for (const rawLine of lines) {
     const trimmed = rawLine.trim()
     if (FALSIFICATION_HEADING_RE.test(trimmed)) {
+      flushPendingHeading()
       inFalsificationSection = true
+      pendingHeading = rawLine
       continue
     }
     if (/^#{1,4}\s+/.test(trimmed)) {
+      flushPendingHeading()
       inFalsificationSection = false
       mainLines.push(rawLine)
       continue
@@ -45,25 +61,31 @@ function splitBriefFalsifications(markdown: string): SplitBriefContent {
       falsifications.length < 3 &&
       trimmed &&
       (FALSIFICATION_LINE_RE.test(trimmed) ||
-        (inFalsificationSection && /^(?:[-*•]\s*)?(?:\*\*)?若\b/.test(trimmed)) ||
-        (inFalsificationSection && /^[-*•]\s+/.test(trimmed)))
+        (inFalsificationSection && (IF_CLAUSE_RE.test(trimmed) || LIST_PREFIX_RE.test(trimmed))))
     ) {
-      const cleaned = trimmed.replace(/^[-*•]\s*/, '').replace(/\*\*/g, '').trim()
-      if (cleaned) falsifications.push(cleaned)
-      continue
+      const cleaned = trimmed.replace(LIST_PREFIX_RE, '').replace(/\*\*/g, '').trim()
+      if (cleaned) {
+        falsifications.push(cleaned)
+        if (inFalsificationSection) extractedInSection += 1
+        continue
+      }
     }
     if (trimmed) {
+      if (inFalsificationSection && pendingHeading !== null && extractedInSection === 0) {
+        flushPendingHeading()
+        inFalsificationSection = false
+      }
       mainLines.push(rawLine)
     } else if (mainLines.length > 0 && mainLines[mainLines.length - 1] !== '') {
       mainLines.push('')
     }
   }
+  flushPendingHeading()
 
   if (falsifications.length === 0) {
     return { mainMd: markdown, falsifications: [] }
   }
-  const mainMd = mainLines.join('\n').trim()
-  return { mainMd: mainMd || markdown, falsifications }
+  return { mainMd: mainLines.join('\n').trim(), falsifications }
 }
 
 function resolveDailyBriefView(data: DailyBriefResponse, fallbackAsOf: string | null): ResolvedBrief {
@@ -347,20 +369,29 @@ export function DailyAiBriefStrip({
       <SmoothDisclosure open={!collapsed} className="relative z-10">
         {!collapsed && (
           <div className="mt-5 space-y-5">
-            <div className="max-w-4xl text-base font-light leading-relaxed">
-              <CopilotMarkdown content={split.mainMd} onSelectSymbol={openQuickFact} />
-            </div>
+            {split.mainMd && (
+              <div className="max-w-4xl text-base font-light leading-relaxed">
+                <CopilotMarkdown content={split.mainMd} onSelectSymbol={openQuickFact} />
+              </div>
+            )}
 
             {split.falsifications.length > 0 && (
               <>
-                <hr className="tb-hairline" />
+                {split.mainMd && <hr className="tb-hairline" />}
                 <div
                   data-testid="daily-ai-brief-falsifications"
                   className="grid grid-cols-1 gap-3 sm:grid-cols-2"
                 >
                   {split.falsifications.map((line, idx) => {
-                    const colonIdx = line.indexOf('：') >= 0 ? line.indexOf('：') : line.indexOf(':')
-                    const hasLabel = colonIdx > 0 && colonIdx <= 12
+                    const zhColon = line.indexOf('：')
+                    const asciiColon = line.indexOf(':')
+                    const colonIdx =
+                      zhColon > 0 && zhColon <= 14
+                        ? zhColon
+                        : asciiColon > 0 && asciiColon <= 14 && !/\d:\d/.test(line.slice(Math.max(0, asciiColon - 1), asciiColon + 2))
+                          ? asciiColon
+                          : -1
+                    const hasLabel = colonIdx > 0
                     const label = hasLabel ? line.slice(0, colonIdx + 1) : ''
                     const body = hasLabel ? line.slice(colonIdx + 1).trim() : line
                     return (
