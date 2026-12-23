@@ -103,8 +103,9 @@ function RangeMiniBar({
   }
   const activeBand = horizon.gex_band_68 ?? horizon.raw_1sigma
   const rawBand = horizon.raw_1sigma
-  const lo = Math.min(close, activeBand.low, rawBand.low)
-  const hi = Math.max(close, activeBand.high, rawBand.high)
+  const tailBand = horizon.gex_tail_90 ?? null
+  const lo = Math.min(close, activeBand.low, rawBand.low, tailBand?.low ?? close)
+  const hi = Math.max(close, activeBand.high, rawBand.high, tailBand?.high ?? close)
   const style = GEX_REGIME_STYLE[gexRegime] ?? GEX_REGIME_STYLE.unavailable
   const ema20 = isNum(anchors?.ema20) ? anchors!.ema20! : null
   const ma200 = isNum(anchors?.ma200) ? anchors!.ma200! : null
@@ -117,6 +118,8 @@ function RangeMiniBar({
         high={hi}
         bandLow={activeBand.low}
         bandHigh={activeBand.high}
+        tailLow={tailBand?.low ?? null}
+        tailHigh={tailBand?.high ?? null}
         spot={close}
         bandClassName={style.bandCls}
         ema20={ema20}
