@@ -82,11 +82,32 @@ describe('Optical motion primitives', () => {
         high={100}
         bandLow={Number.NaN}
         bandHigh={100}
+        tailLow={Number.NaN}
+        tailHigh={120}
         spot={100}
         ariaLabel="退化标尺"
       />,
     )
-    expect(screen.getByRole('img', { name: '退化标尺' }).innerHTML).not.toContain('NaN')
+    const degenerate = screen.getByRole('img', { name: '退化标尺' })
+    expect(degenerate.innerHTML).not.toContain('NaN')
+    expect(degenerate.querySelector('[data-role="tail-band"]')).toBeNull()
+
+    // Optional 90% outer tail frame renders dashed champagne border when finite bounds are provided
+    rerender(
+      <GraduatedRangeRuler
+        low={5700}
+        high={6100}
+        bandLow={5850}
+        bandHigh={5960}
+        tailLow={5760}
+        tailHigh={6040}
+        spot={5910}
+        ariaLabel="带尾部区间标尺"
+      />,
+    )
+    const tailBand = screen.getByRole('img', { name: '带尾部区间标尺' }).querySelector('[data-role="tail-band"]') as HTMLElement | null
+    expect(tailBand).not.toBeNull()
+    expect(tailBand?.style.border).toContain('dashed')
   })
 
   test('LivingAiOrb exposes data-busy, size, and shimmerText state', () => {
@@ -186,6 +207,17 @@ describe('Optical motion primitives', () => {
 
     fireEvent.click(btn)
     expect(onClick).toHaveBeenCalledTimes(1)
+  })
+
+  test('TactileButton maps primary to .tb-btn-ivory and glass to .tb-btn-champagne-glass', () => {
+    render(
+      <>
+        <TactileButton variant="primary">确认</TactileButton>
+        <TactileButton variant="glass">玻璃</TactileButton>
+      </>,
+    )
+    expect(screen.getByRole('button', { name: '确认' }).className).toContain('tb-btn-ivory')
+    expect(screen.getByRole('button', { name: '玻璃' }).className).toContain('tb-btn-champagne-glass')
   })
 
   test('SmoothDisclosure toggles data-open and aria-hidden cleanly', () => {

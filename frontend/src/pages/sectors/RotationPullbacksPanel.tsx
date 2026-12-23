@@ -25,7 +25,7 @@ const VOLUME_META: Record<RotationPullbackCandidateModel['volume_contraction'], 
 const FLOW_META: Record<RotationPullbackCandidateModel['flow_status'], { label: string; cls: string }> = {
   inflow: { label: '净流入', cls: 'text-pos' },
   neutral: { label: '中性', cls: 'text-secondary' },
-  outflow_warning: { label: '流出警示', cls: 'text-rose-300 font-medium' },
+  outflow_warning: { label: '流出警示', cls: 'text-neg font-medium' },
 }
 
 const STABILIZATION_META: Record<
@@ -110,8 +110,8 @@ function PullbackCandidatesTable({
   return (
     <div className="overflow-x-auto rounded-md border border-border">
       <table className="w-full border-collapse text-xs tabular-nums">
-        <thead className="sticky top-0 z-10 bg-[#111927]/95 text-xs text-muted backdrop-blur-md">
-          <tr className="border-b border-white/[0.08]">
+        <thead className="sticky top-0 z-10 bg-surface/95 text-xs text-muted backdrop-blur-md">
+          <tr className="border-b border-border">
             <th className="h-9 px-3 text-left font-medium whitespace-nowrap">标的</th>
             <th className="h-9 px-2 text-left font-medium whitespace-nowrap">所属板块</th>
             <th className="h-9 px-2 text-left font-medium whitespace-nowrap">层级</th>
@@ -240,9 +240,9 @@ export const RotationPullbacksPanel = memo(function RotationPullbacksPanel({
   if (isPending) {
     return (
       <section aria-label="轮动回调扫描" className="tb-plate flex flex-col gap-3 p-4">
-        <div className="h-6 w-52 animate-pulse rounded bg-white/[0.06]" />
-        <div className="h-9 animate-pulse rounded bg-white/[0.04]" />
-        <div className="h-44 animate-pulse rounded bg-white/[0.03]" />
+        <div className="h-6 w-52 animate-pulse rounded bg-elevated/70" />
+        <div className="h-9 animate-pulse rounded bg-elevated/55" />
+        <div className="h-44 animate-pulse rounded bg-surface/80" />
       </section>
     )
   }
@@ -286,7 +286,7 @@ export const RotationPullbacksPanel = memo(function RotationPullbacksPanel({
       </div>
 
       {data.warnings && data.warnings.length > 0 && (
-        <div className="rounded-md border border-amber-400/25 bg-amber-500/8 px-3 py-1.5 text-xs text-amber-200">
+        <div className="rounded-md border border-warn/30 bg-warn/10 px-3 py-1.5 text-xs text-warn">
           {data.warnings.join(' · ')}
         </div>
       )}
@@ -305,8 +305,8 @@ export const RotationPullbacksPanel = memo(function RotationPullbacksPanel({
               const bucketLabel = sector.rotation_bucket === 'persistent_leader' ? '持续领涨' : '后排复苏'
               const bucketCls =
                 sector.rotation_bucket === 'persistent_leader'
-                  ? 'border-emerald-400/35 bg-emerald-500/12 text-emerald-300'
-                  : 'border-sky-400/35 bg-sky-500/12 text-sky-300'
+                  ? 'border-pos/35 bg-pos/12 text-pos'
+                  : 'border-warn/35 bg-warn/12 text-warn'
               return (
                 <button
                   key={sector.symbol}
@@ -314,13 +314,13 @@ export const RotationPullbacksPanel = memo(function RotationPullbacksPanel({
                   data-target-sector={sector.symbol}
                   onClick={() => onSelectSector(sector.symbol)}
                   title={`${sector.label} (${sector.symbol}) · ${bucketLabel} · 点击滑出成分抽屉`}
-                  className="inline-flex shrink-0 items-center gap-1.5 rounded-full border border-border bg-canvas px-2.5 py-1 text-xs whitespace-nowrap transition-colors hover:border-sky-400/45 hover:bg-hover"
+                  className="inline-flex shrink-0 items-center gap-1.5 rounded-full border border-border bg-surface/80 px-2.5 py-1 text-xs whitespace-nowrap transition-colors hover:border-warn/50 hover:bg-hover"
                 >
                   <span className="font-medium text-primary">{sector.label || sector.symbol}</span>
                   <span className="font-mono text-muted">{sector.symbol}</span>
                   <span className={cn('rounded border px-1.5 py-0 text-xs', bucketCls)}>{bucketLabel}</span>
                   {sector.stretch_warning && (
-                    <span className="text-xs text-amber-300" title="板块乖离偏高">
+                    <span className="text-xs text-warn" title="板块乖离偏高">
                       偏热
                     </span>
                   )}
@@ -370,7 +370,7 @@ export const RotationPullbacksPanel = memo(function RotationPullbacksPanel({
 
         <div
           data-testid="speculative-watchlist-isolation"
-          className="rounded-md border border-slate-500/30 bg-slate-900/45 p-0.5"
+          className="rounded-md border border-border-strong bg-surface/70 p-0.5"
         >
           <Disclosure
             ariaLabel="投机隔离池"

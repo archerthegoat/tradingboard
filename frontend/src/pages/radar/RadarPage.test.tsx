@@ -451,6 +451,7 @@ test('v12.0 /radar renders pure deterministic WarRoomIntelligencePlate with ZERO
   expect(within(hud).getByTestId('daily-posture-badge')).toHaveTextContent('常态均衡')
   expect(within(hud).getByTestId('daily-posture-badge').className).toContain('text-hero')
   expect(within(hud).getByTestId('daily-posture-badge').className).toContain('font-light')
+  expect(within(hud).getByTestId('daily-posture-badge').className).toContain('tb-hero-metallic')
   expect(hud.className).not.toContain('tb-plate')
   expect(within(hud).getByTestId('collateral-state-badge')).toHaveTextContent('State 1 · 正常对冲')
   expect(within(hud).getByTestId('vol-term-hysteresis-gauge')).toHaveTextContent('VIX/VIX3M 2/2')
@@ -504,6 +505,8 @@ test('v12.0 /radar renders pure deterministic WarRoomIntelligencePlate with ZERO
   expect(await within(rail).findByText(/存活因子/)).toBeInTheDocument()
   expect(rail).toHaveTextContent('存活因子 (3/20)')
   expect(rail).toHaveTextContent('待解封 OOS (1)')
+  expect(within(rail).getByRole('link', { name: /自选与提醒/ })).toHaveAttribute('href', '/portfolio')
+  expect(within(rail).getByRole('link', { name: /市场归因/ })).toHaveAttribute('href', '/market')
   expect(within(rail).getByRole('link', { name: /量化验证/ })).toHaveAttribute('href', '/quant')
   expect(screen.queryByTestId('zero-promoted-pipeline-bar')).toBeNull()
   expect(screen.queryByLabelText('宏观事件观察池雷达')).toBeNull()
@@ -810,4 +813,20 @@ test('v11.0 Tab 1 static hygiene guard: ZERO Sparkles/✦, backdrop-blur, tb-gla
     if (/['"]sidecar-/.test(code)) violations.push(`${path}: sidecar-* queryKey`)
   }
   expect(violations).toEqual([])
+
+  const extractedSources = import.meta.glob<string>(
+    ['./RadarExpectedRangesSection.tsx', './RadarSectorMomentumSection.tsx'],
+    { query: '?raw', import: 'default', eager: true },
+  )
+  expect(Object.keys(extractedSources)).toHaveLength(2)
+  const extractedViolations: string[] = []
+  for (const [path, code] of Object.entries(extractedSources)) {
+    if (/\bSparkles\b/.test(code)) extractedViolations.push(`${path}: Sparkles`)
+    if (code.includes('✦')) extractedViolations.push(`${path}: ✦`)
+    if (code.includes('backdrop-blur')) extractedViolations.push(`${path}: backdrop-blur`)
+    if (code.includes('tb-glass')) extractedViolations.push(`${path}: tb-glass`)
+    if (/shadow-\[0_0_/.test(code)) extractedViolations.push(`${path}: shadow-[0_0_*]`)
+    if (/['"]sidecar-/.test(code)) extractedViolations.push(`${path}: sidecar-* queryKey`)
+  }
+  expect(extractedViolations).toEqual([])
 })

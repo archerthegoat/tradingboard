@@ -69,7 +69,7 @@ function DivergingBar({
               data-bar-dir={isPos ? 'pos' : 'neg'}
               className={cn(
                 'absolute inset-y-0.5 rounded-sm transition-[width,left] duration-200',
-                isPos ? 'bg-emerald-400/80' : 'bg-rose-400/80',
+                isPos ? 'bg-pos/80' : 'bg-neg/80',
               )}
               style={
                 isPos
@@ -251,8 +251,8 @@ export const SectorCapitalFlowPanel = memo(function SectorCapitalFlowPanel({
                   className={cn(
                     'inline-flex items-center gap-1 rounded-full border px-2 py-0.5 text-xs whitespace-nowrap transition-colors',
                     active
-                      ? 'border-sky-400/50 bg-sky-500/15 font-medium text-sky-200'
-                      : 'border-border bg-canvas/70 text-secondary hover:text-primary',
+                      ? 'border-warn/45 bg-warn/12 font-medium text-warn'
+                      : 'border-border bg-surface/70 text-secondary hover:text-primary',
                   )}
                 >
                   <span>{opt.label}</span>
@@ -278,7 +278,7 @@ export const SectorCapitalFlowPanel = memo(function SectorCapitalFlowPanel({
           <div
             data-testid="sector-capital-flow-list"
             data-flow-mode={mode}
-            className="flex flex-col divide-y divide-border rounded-lg border border-border bg-canvas/55"
+            className="flex flex-col divide-y divide-border rounded-lg border border-border bg-surface/60"
           >
             {filtered.map(({ row, assetClass, regime, source, identity }) => {
               const regimeMeta = FLOW_REGIME_META[regime]
@@ -304,7 +304,7 @@ export const SectorCapitalFlowPanel = memo(function SectorCapitalFlowPanel({
                   className={cn(
                     'flex cursor-pointer flex-col gap-1.5 px-3 py-2.5 transition-colors',
                     isSelected
-                      ? 'bg-hover ring-1 ring-inset ring-sky-400/40'
+                      ? 'bg-elevated/90 ring-1 ring-inset ring-warn/45'
                       : isHovered
                         ? 'bg-hover/70'
                         : 'hover:bg-hover/45',

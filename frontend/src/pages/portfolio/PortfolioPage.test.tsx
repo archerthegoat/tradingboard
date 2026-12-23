@@ -585,3 +585,150 @@ test('v14 Wave 4 optical polish: plan & watch sections use OpticalPlate (beam of
   expect(watchSection.querySelector('.tb-plate')).toBeNull()
   expect(screen.getByTestId('toggle-tv-paste-sync-btn').className).toContain('tb-fused-btn')
 })
+
+test('v15 Style 4 Pro editorial polish: metallic heading, champagne kicker, brushed-graphite KPI cards, airy card-rows with 200DMA mini-tracks, 5Y pearl dot & text-current primary icons', async () => {
+  const user = userEvent.setup()
+  vi.stubGlobal(
+    'fetch',
+    vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
+      const req = input instanceof Request ? input : new Request(input, init)
+      const url = new URL(req.url)
+      if (url.pathname === '/api/screens/radar') {
+        return json({
+          schema_version: 'tb.radar/1',
+          as_of: '2026-12-10',
+          oos_start: '2022-12-01',
+          chain_valid: true,
+          chain_errors: [],
+          core_pool_empty: false,
+          legacy_watch_count: 0,
+          market_summary: { as_of: '2026-12-10', overall_state: 'normal', regime_label: '常态扩张', funding_state: 'ample', pillars: [], anchors: [] },
+          macro_catalysts: [],
+          watchlist_alerts: [],
+          watchlist_overview: [
+            {
+              symbol: 'SYNA',
+              name: 'Synth Alpha Corp',
+              kind: 'stock',
+              list_bucket: 'portfolio',
+              as_of: '2026-12-10',
+              price: 120.5,
+              close: 120.5,
+              ret_1d_pct: -4.5,
+              ret_1m_pct: -6.2,
+              ma200_dist_pct: -8.4,
+              dd_52w_pct: -12.3,
+              primary_multiple_rule: 'PE',
+              primary_multiple_value: 19.2,
+              primary_pct_5y: 24,
+              earnings_countdown_days: 22,
+              active_trigger_count: 1,
+              fired_trigger_count: 0,
+              has_active_dossier: true,
+              has_pending_dossier: false,
+            },
+            {
+              symbol: 'SYNB',
+              name: 'Synth Beta ETF',
+              kind: 'etf',
+              list_bucket: 'portfolio',
+              as_of: '2026-12-10',
+              price: 210.0,
+              close: 210.0,
+              ret_1d_pct: 1.2,
+              ret_1m_pct: 4.5,
+              ma200_dist_pct: 12.6,
+              dd_52w_pct: -1.5,
+              earnings_countdown_days: null,
+              active_trigger_count: 0,
+              fired_trigger_count: 0,
+              has_active_dossier: false,
+              has_pending_dossier: false,
+            },
+            {
+              symbol: 'SYNC',
+              name: 'Synth Gamma ETF',
+              kind: 'etf',
+              list_bucket: 'plan',
+              as_of: '2026-12-10',
+              price: 88.0,
+              close: 88.0,
+              ret_1d_pct: 0.4,
+              ret_1m_pct: 1.9,
+              ma200_dist_pct: 5.0,
+              dd_52w_pct: -3.0,
+              earnings_countdown_days: null,
+              active_trigger_count: 0,
+              fired_trigger_count: 0,
+              has_active_dossier: false,
+              has_pending_dossier: false,
+            },
+          ],
+          watch_overview: [],
+          pending_dossier_reviews: [],
+          active_events: [],
+          promoted_strategies: [],
+          backlog_counts: { dev_strategies: 0, published_events: 0, promoted_strategies: 0, unreviewed_dev_ready: 0 },
+          events_radar: { events_version: 'v2.1', as_of: '2026-12-10', oos_start: '2022-12-01', recent_window_days: 30, published_active: [], published_all: [], waiting_oos_pool: [], watch_pool: [] },
+        })
+      }
+      if (url.pathname === '/api/watchlist/triggers') return json({ items: [] })
+      if (url.pathname === '/api/valuation/dossiers/pending') return json({ as_of: '2026-12-10', items: [] })
+      return json({}, 404)
+    }),
+  )
+
+  render(
+    <QueryClientProvider client={new QueryClient({ defaultOptions: { queries: { retry: false } } })}>
+      <MemoryRouter initialEntries={['/portfolio']}>
+        <AiWorkspaceProvider>
+          <QuickFactProvider>
+            <PortfolioPage />
+            <Probe />
+          </QuickFactProvider>
+        </AiWorkspaceProvider>
+      </MemoryRouter>
+    </QueryClientProvider>,
+  )
+
+  const strip = await screen.findByTestId('watchlist-status-strip')
+  const heading = within(strip).getByRole('heading', { name: '自选与提醒' })
+  expect(heading.className).toContain('tb-hero-metallic')
+  expect(strip).toHaveTextContent('三桶隔离 · portfolio > plan > watch')
+
+  const kpiCards = strip.querySelectorAll('.tb-plate')
+  expect(kpiCards).toHaveLength(6)
+  await waitFor(() => {
+    expect(strip).toHaveTextContent('核心观察 2')
+    expect(strip).toHaveTextContent('待买计划 1')
+  })
+
+  const holdingsTable = await screen.findByRole('table', { name: '核心观察清单' })
+  const bodyRows = within(holdingsTable).getAllByRole('row').slice(1)
+  expect(bodyRows).toHaveLength(2)
+  expect(bodyRows[0]!.className).toContain('tb-editorial-row')
+  expect(bodyRows[0]!.querySelector('td')?.className).toContain('py-3.5')
+  expect(bodyRows[0]!.querySelector('td')?.className).toContain('border-l-neg/85')
+  expect(bodyRows[1]!.querySelector('td')?.className).toContain('border-l-pos/60')
+
+  const pctBar = within(bodyRows[0]!).getByTestId('five-year-pct-bar')
+  expect(pctBar.querySelector('.bg-primary')).not.toBeNull()
+
+  const negDmaTrack = within(bodyRows[0]!).getByTestId('dma-200-mini-track')
+  expect(negDmaTrack.querySelector('.bg-neg\\/85')).not.toBeNull()
+  const posDmaTrack = within(bodyRows[1]!).getByTestId('dma-200-mini-track')
+  expect(posDmaTrack.querySelector('.bg-pos\\/85')).not.toBeNull()
+
+  // Keyboard Enter activates row -> opens QuickFact
+  bodyRows[1]!.focus()
+  await user.keyboard('{Enter}')
+  expect(screen.getByTestId('portfolio-probe')).toHaveTextContent('quickFact=SYNB')
+
+  // Primary TactileButton icons stay crisp via text-current when toggled active
+  const syncToggle = screen.getByTestId('toggle-tv-paste-sync-btn')
+  await user.click(syncToggle)
+  expect(syncToggle.querySelector('svg')?.getAttribute('class')).toContain('text-current')
+  await user.type(screen.getByLabelText('持仓 Portfolio（TradingView 导出）'), 'NASDAQ:SYNA')
+  const handoffBtn = screen.getByTestId('tv-sync-handoff-copilot-btn')
+  expect(handoffBtn.querySelector('svg')?.getAttribute('class')).toContain('text-current')
+})

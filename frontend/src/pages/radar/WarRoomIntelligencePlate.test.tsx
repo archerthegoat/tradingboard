@@ -476,10 +476,13 @@ test('Wave 4 optical cockpit: sole rotating beam belongs to DailyAiBriefStrip wi
   const plate = screen.getByTestId('war-room-intelligence-plate')
   const brief = await screen.findByTestId('daily-ai-brief-strip')
 
-  // Sole persistent beam ring on /radar belongs to DailyAiBriefStrip
+  // Sole persistent beam ring on /radar belongs to DailyAiBriefStrip at the TOP above-the-fold slot
   expect(brief).toHaveAttribute('data-beam', 'on')
   expect(brief.className).toContain('tb-optical-plate')
   expect(plate.querySelectorAll('[data-beam="on"].tb-optical-plate')).toHaveLength(1)
+  const pillarsEl = within(plate).getByTestId('war-room-four-pillars')
+  expect(brief.compareDocumentPosition(pillarsEl) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy()
+  expect(brief).toHaveTextContent('同时覆盖标准 11 板块与细分自定义主题 · 1W/1M 仅作背景')
   expect(plate.querySelectorAll('.tb-hairline').length).toBeGreaterThanOrEqual(4)
   expect(plate.querySelectorAll('[data-testid="war-room-four-pillars"] .tb-gem-dot')).toHaveLength(2)
 
@@ -684,6 +687,19 @@ test('Round 2 /radar sectors & themes: merges xl + themes (incl. custom baskets)
   expect(leaders).toHaveTextContent('标准')
   expect(laggards).toHaveTextContent('SYN_WEAK')
   expect(laggards).toHaveTextContent('XLU')
+
+  // Bidirectional zero-axis divergence bars centered on champagne 0% centerline
+  const leaderAxes = leaders.querySelectorAll('[data-role="zero-axis"]')
+  const laggardAxes = laggards.querySelectorAll('[data-role="zero-axis"]')
+  expect(leaderAxes.length).toBeGreaterThan(0)
+  expect(laggardAxes.length).toBeGreaterThan(0)
+  expect(leaderAxes[0]?.className).toContain('bg-warn/45')
+  const leaderBar = leaders.querySelector('[data-role="divergence-bar"]') as HTMLElement | null
+  const laggardBar = laggards.querySelector('[data-role="divergence-bar"]') as HTMLElement | null
+  expect(leaderBar).toHaveAttribute('data-direction', 'pos')
+  expect(leaderBar?.style.left).toBe('50%')
+  expect(laggardBar).toHaveAttribute('data-direction', 'neg')
+  expect(laggardBar?.style.right).toBe('50%')
 
   // Custom basket navigates via Link to /market?tab=sectors&group=themes&symbol=...
   const basketLink = within(leaders).getByRole('link', { name: /SYN_BASKET/ })

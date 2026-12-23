@@ -680,7 +680,7 @@ function CommandPaletteDialog({ onClose }: { onClose: () => void }) {
                     onMouseEnter={() => setActiveIndex(idx)}
                     className={cn(
                       'tb-editorial-row flex items-center justify-between gap-2 px-3.5 py-2 transition-colors',
-                      idx === clampedActiveIndex ? 'bg-white/[0.08] text-primary' : 'text-primary hover:bg-white/[0.04]',
+                      idx === clampedActiveIndex ? 'bg-warn/[0.08] text-primary' : 'text-primary hover:bg-white/[0.04]',
                     )}
                   >
                     <button
@@ -711,7 +711,7 @@ function CommandPaletteDialog({ onClose }: { onClose: () => void }) {
                             e.stopPropagation()
                             commitQuickFact(item)
                           }}
-                          className="inline-flex items-center rounded-md border border-white/[0.12] bg-white/[0.05] px-2 py-0.5 text-xs font-medium text-info transition-colors hover:bg-white/[0.10] hover:text-primary"
+                          className="inline-flex items-center rounded-md border border-warn/[0.24] bg-warn/[0.08] px-2 py-0.5 text-xs font-medium text-info transition-colors hover:bg-warn/[0.16] hover:text-primary"
                         >
                           <span>速览</span>
                         </button>
@@ -732,13 +732,13 @@ function CommandPaletteDialog({ onClose }: { onClose: () => void }) {
               {eventCount > 0 ? ` · ${eventCount} 事件` : ''}
             </span>
             <span className="inline-flex shrink-0 items-center gap-1.5">
-              <kbd className="rounded border border-white/[0.12] bg-white/[0.05] px-1.5 py-0.5 font-mono text-xs text-secondary">
+              <kbd className="rounded border border-white/[0.12] bg-white/[0.04] px-1.5 py-0.5 font-mono text-xs text-secondary">
                 ↑↓
               </kbd>
-              <kbd className="rounded border border-white/[0.12] bg-white/[0.05] px-1.5 py-0.5 font-mono text-xs text-secondary">
+              <kbd className="rounded border border-white/[0.12] bg-white/[0.04] px-1.5 py-0.5 font-mono text-xs text-secondary">
                 ↵
               </kbd>
-              <kbd className="rounded border border-white/[0.12] bg-white/[0.05] px-1.5 py-0.5 font-mono text-xs text-secondary">
+              <kbd className="rounded border border-white/[0.12] bg-white/[0.04] px-1.5 py-0.5 font-mono text-xs text-secondary">
                 Esc
               </kbd>
             </span>

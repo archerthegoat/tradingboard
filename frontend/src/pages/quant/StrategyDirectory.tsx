@@ -233,8 +233,12 @@ export function StrategyDirectory({
         ref={rowRef(row.group.key)}
         onClick={() => onSelectStrategy(row.group.key)}
         className={cn(
-          'flex cursor-pointer flex-col gap-1.5 border-b border-white/[0.06] px-3 py-2.5 transition-colors last:border-b-0',
-          isSelected ? 'border-l-2 border-l-info bg-white/[0.07]' : isCursor ? 'bg-white/[0.04]' : 'hover:bg-white/[0.03]',
+          'flex cursor-pointer flex-col gap-1.5 border-b border-border px-3 py-2.5 transition-colors last:border-b-0',
+          isSelected
+            ? 'border-l-2 border-l-warn bg-warn/[0.08] ring-1 ring-inset ring-warn/30'
+            : isCursor
+              ? 'bg-elevated/60'
+              : 'hover:bg-hover/40',
         )}
       >
         <div className="flex items-start justify-between gap-2">
@@ -246,7 +250,7 @@ export function StrategyDirectory({
               onChange={() => toggleOverlayId(row.rec.id)}
               onClick={(e) => e.stopPropagation()}
               aria-label={`叠加对比 ${row.group.key}`}
-              className="h-3.5 w-3.5 shrink-0 cursor-pointer rounded border-border-strong bg-canvas accent-sky-400 disabled:opacity-40"
+              className="h-3.5 w-3.5 shrink-0 cursor-pointer rounded border-border-strong bg-canvas accent-warn disabled:opacity-40"
             />
             <span aria-hidden="true" className={cn('h-2 w-2 shrink-0 rounded-full', stMeta.dot)} />
             <button
@@ -383,7 +387,7 @@ export function StrategyDirectory({
           </div>
 
           {validOverlayIds.length > 0 && (
-            <div className="flex items-center justify-between gap-2 rounded-md border border-sky-500/30 bg-sky-500/12 px-2.5 py-1 text-xs text-info">
+            <div className="flex items-center justify-between gap-2 rounded-md border border-warn/35 bg-warn/12 px-2.5 py-1 text-xs text-warn">
               <span className="inline-flex items-center gap-1.5">
                 <GitCompare className="h-3.5 w-3.5" aria-hidden="true" />
                 <span>
@@ -411,8 +415,8 @@ export function StrategyDirectory({
           ) : (
             <div className="flex flex-col">
               {/* Swimlane ①: 实盘运行中 */}
-              <div role="region" aria-label="泳道：实盘运行中" className="border-b border-white/[0.07]">
-                <div className="sticky top-0 z-20 flex items-center justify-between border-b border-white/[0.07] bg-[#111927]/92 backdrop-blur-md px-3 py-1.5 text-xs font-semibold text-pos">
+              <div role="region" aria-label="泳道：实盘运行中" className="border-b border-border">
+                <div className="sticky top-0 z-20 flex items-center justify-between border-b border-border bg-surface/94 backdrop-blur-md px-3 py-1.5 text-xs font-semibold text-pos">
                   <span className="inline-flex items-center gap-1.5 whitespace-nowrap">
                     <ShieldCheck className="h-3.5 w-3.5 shrink-0" aria-hidden="true" />
                     <span>实盘运行中</span>
@@ -427,8 +431,8 @@ export function StrategyDirectory({
               </div>
 
               {/* Swimlane ②: 已过硬门控 · 待人工解封 OOS */}
-              <div role="region" aria-label="泳道：已过硬门控待人工解封" className="border-b border-white/[0.07]">
-                <div className="sticky top-0 z-20 flex items-center justify-between border-b border-white/[0.07] bg-[#111927]/92 backdrop-blur-md px-3 py-1.5 text-xs font-semibold text-info">
+              <div role="region" aria-label="泳道：已过硬门控待人工解封" className="border-b border-border">
+                <div className="sticky top-0 z-20 flex items-center justify-between border-b border-border bg-surface/94 backdrop-blur-md px-3 py-1.5 text-xs font-semibold text-warn">
                   <span className="inline-flex items-center gap-1.5 whitespace-nowrap">
                     <MessageSquareText className="h-3.5 w-3.5 shrink-0" aria-hidden="true" />
                     <span>已过硬门控 · 待人工解封 OOS</span>
@@ -449,7 +453,7 @@ export function StrategyDirectory({
                     type="button"
                     aria-expanded={researchExpanded}
                     onClick={() => setResearchOpenManual((v) => !v)}
-                    className="sticky top-0 z-20 flex w-full items-center justify-between border-b border-white/[0.07] bg-[#111927]/92 backdrop-blur-md px-3 py-2 text-left text-xs font-semibold text-secondary transition-colors hover:bg-hover hover:text-primary"
+                    className="sticky top-0 z-20 flex w-full items-center justify-between border-b border-border bg-surface/94 backdrop-blur-md px-3 py-2 text-left text-xs font-semibold text-secondary transition-colors hover:bg-hover hover:text-primary"
                   >
                     <span className="inline-flex items-center gap-1.5 whitespace-nowrap">
                       {researchExpanded ? (
@@ -467,7 +471,7 @@ export function StrategyDirectory({
                     <div className="relative z-0 divide-y divide-border bg-canvas">
                       {researchByBlock.map((blk) => (
                         <div key={blk.code} data-block-group={blk.code}>
-                          <div className="border-b border-border/50 bg-surface/60 px-3 py-1.5 text-xs font-medium text-muted">
+                          <div className="border-b border-border/60 bg-surface/70 px-3 py-1.5 text-xs font-medium text-muted">
                             {blk.label} ({blk.rows.length})
                           </div>
                           {blk.rows.map(renderRailRow)}
@@ -499,7 +503,7 @@ export function StrategyDirectory({
           onClick={() => onSelectStrategy(row.group.key)}
           className={cn(
             'h-10 cursor-pointer border-b border-border last:border-b-0 transition-colors',
-            isSelected ? 'bg-hover' : isCursor ? 'bg-hover/70' : 'hover:bg-hover/60',
+            isSelected ? 'border-l-2 border-l-warn bg-elevated/85' : isCursor ? 'bg-hover/70' : 'hover:bg-hover/60',
           )}
         >
           <td className="px-2.5 py-2 text-center" onClick={(e) => e.stopPropagation()}>
@@ -509,7 +513,7 @@ export function StrategyDirectory({
               disabled={!isChecked && validOverlayIds.length >= MAX_STRATEGY_OVERLAY}
               onChange={() => toggleOverlayId(row.rec.id)}
               aria-label={`叠加对比 ${row.group.key}`}
-              className="h-4 w-4 cursor-pointer rounded border-border-strong bg-canvas accent-sky-400 disabled:opacity-40"
+              className="h-4 w-4 cursor-pointer rounded border-border-strong bg-canvas accent-warn disabled:opacity-40"
             />
           </td>
           <td className="max-w-[280px] px-3 py-2">
@@ -709,7 +713,7 @@ export function StrategyDirectory({
           ) : (
             <div className="max-h-[380px] overflow-auto">
               <table className="w-full border-collapse text-table tabular-nums" aria-label="策略横向指标排行表">
-                <thead className="sticky top-0 z-10 border-b border-white/[0.08] bg-[#111927]/95 backdrop-blur-md text-xs text-muted">
+                <thead className="sticky top-0 z-10 border-b border-border bg-surface/95 backdrop-blur-md text-xs text-muted">
                   <tr>
                     <th className="h-9 w-12 px-2.5 text-center font-medium whitespace-nowrap">组合</th>
                     <th className="h-9 px-3 text-left font-medium whitespace-nowrap">策略 / 标的</th>
@@ -732,7 +736,7 @@ export function StrategyDirectory({
                 <tbody>
                   {liveRows.length > 0 && (
                     <Fragment>
-                      <tr className="border-b border-border bg-emerald-500/8">
+                      <tr className="border-b border-border bg-pos/[0.08]">
                         <td colSpan={8} className="px-3 py-1.5 text-xs font-semibold text-pos">
                           实盘运行中 ({liveRows.length})
                         </td>
@@ -742,8 +746,8 @@ export function StrategyDirectory({
                   )}
                   {readyRows.length > 0 && (
                     <Fragment>
-                      <tr className="border-b border-border bg-sky-500/8">
-                        <td colSpan={8} className="px-3 py-1.5 text-xs font-semibold text-info">
+                      <tr className="border-b border-border bg-warn/[0.08]">
+                        <td colSpan={8} className="px-3 py-1.5 text-xs font-semibold text-warn">
                           已过硬门控 · 待人工解封 OOS ({readyRows.length})
                         </td>
                       </tr>

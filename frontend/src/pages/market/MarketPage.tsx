@@ -245,8 +245,8 @@ export function MarketPage() {
 
   return (
     <main ref={mainRef} className="tb-warroom-bg min-h-0 flex-1 overflow-y-auto overscroll-y-contain">
-      <div className="mx-auto flex max-w-[1440px] flex-col gap-5 px-6 pb-6">
-        <div className="sticky top-0 z-20 -mx-6 border-b border-white/[0.08] bg-[#0B1019]/92 px-6 py-2 backdrop-blur-md">
+      <div className="mx-auto flex max-w-[1320px] flex-col gap-6 px-5 py-6 sm:px-8">
+        <div className="sticky top-0 z-20 -mx-5 -mt-6 border-b border-border bg-surface/92 px-5 py-2.5 backdrop-blur-md sm:-mx-8 sm:px-8">
           <EditorialMarketRibbon
             activeTab={activeTab}
             breadth={breadth.data}
@@ -262,7 +262,7 @@ export function MarketPage() {
         {activeTab === 'macro' && (
           <>
             {query.isError && !data && (
-              <p role="alert" className="rounded-lg border border-neg/40 bg-neg-soft/20 px-4 py-3 text-body text-neg">
+              <p role="alert" className="rounded-lg border border-neg/40 bg-neg/10 px-4 py-3 text-body text-neg">
                 {query.error.message}
               </p>
             )}
@@ -487,7 +487,7 @@ function EditorialMarketRibbon({
         {cleanName && (
           <div className="flex items-center gap-2">
             <span aria-hidden="true" className={cn('h-2 w-2 rounded-full', levelStyle.dot)} />
-            <h1 className={cn('text-table font-semibold tracking-tight whitespace-nowrap', levelStyle.text)}>
+            <h1 className="tb-hero-metallic text-base font-semibold tracking-tight whitespace-nowrap">
               {cleanName}
             </h1>
             {changed && (
@@ -501,7 +501,7 @@ function EditorialMarketRibbon({
         <div
           role="tablist"
           aria-label="市场工作台视角"
-          className="inline-flex flex-wrap items-center gap-0.5 rounded-full border border-white/[0.08] bg-white/[0.025] p-0.5"
+          className="inline-flex flex-wrap items-center gap-0.5 rounded-full border border-border bg-elevated/55 p-0.5"
         >
           {TABS.map((tab) => {
             const active = tab.key === activeTab
@@ -517,7 +517,7 @@ function EditorialMarketRibbon({
                 className={cn(
                   'inline-flex h-7 items-center gap-1.5 rounded-full px-3 text-xs whitespace-nowrap transition-all',
                   active
-                    ? 'bg-white/[0.11] font-medium text-primary shadow-[inset_0_1px_0_rgba(255,255,255,0.16)]'
+                    ? 'border border-warn/30 bg-warn/[0.12] font-medium text-primary shadow-[inset_0_1px_0_rgba(255,245,224,0.14)]'
                     : 'text-secondary hover:text-primary',
                 )}
               >
@@ -683,7 +683,7 @@ function CoreReadingsTable({
   return (
     <section aria-label="核心风险与利率锚" className="overflow-x-auto">
       <table className="w-full border-collapse text-table tabular-nums">
-        <thead className="sticky top-0 z-10 bg-[#111927]/95 backdrop-blur-md text-xs text-muted">
+        <thead className="sticky top-0 z-10 bg-surface/95 backdrop-blur-md text-xs text-muted">
           <tr className="border-b border-border">
             <th className="h-9 px-3 text-left font-medium">指标</th>
             <th className="h-9 px-3 text-right font-medium">读数</th>
@@ -723,7 +723,7 @@ function CoreReadingsTable({
                         {open ? <ChevronDown className="h-3.5 w-3.5 text-secondary" aria-hidden="true" /> : <ChevronRight className="h-3.5 w-3.5 text-muted" aria-hidden="true" />}
                         <span className={cn('font-medium', stale ? 'text-muted' : 'text-primary')}>{card.label}</span>
                         {qSym && (
-                          <button type="button" onClick={(e) => { e.stopPropagation(); openQuickFact(qSym) }} title={`打开 ${qSym} 标的速览`} className="rounded border border-border-strong bg-canvas px-1.5 font-mono text-xs text-secondary hover:border-sky-400/60 hover:text-info">
+                          <button type="button" onClick={(e) => { e.stopPropagation(); openQuickFact(qSym) }} title={`打开 ${qSym} 标的速览`} className="rounded border border-border-strong bg-canvas px-1.5 font-mono text-xs text-secondary hover:border-warn/55 hover:text-warn">
                             {qSym}
                           </button>
                         )}
