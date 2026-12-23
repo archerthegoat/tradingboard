@@ -2,6 +2,7 @@ import { AlertTriangle, ArrowRight, Info } from 'lucide-react'
 import { useMemo } from 'react'
 import { Link } from 'react-router'
 import type { components } from '@/api/schema'
+import { OpticalOdometer } from '@/components/motion'
 import { MethodologyPopover } from '@/components/Primitives'
 import { cn } from '@/lib/utils'
 import {
@@ -166,11 +167,14 @@ export function DailyWarRoomVerdictCard({
   const hasPostclose =
     postcloseConfirmation != null && postcloseConfirmation.available_count > 0
 
+  const postureCode = dailyVerdict?.posture_code ?? 'unknown'
+  const useMetallicPosture = postureCode === 'balanced' || postureCode === 'unknown'
+
   return (
     <section
       aria-label="实战雷达概览"
       data-testid="radar-macro-hud-ribbon"
-      className="flex flex-col gap-4 border-b border-white/[0.08] pb-4"
+      className="flex flex-col gap-5 border-b border-white/[0.08] pb-5"
     >
       {/* Editorial Headline Row */}
       <div className="flex flex-wrap items-end justify-between gap-x-6 gap-y-3">
@@ -214,10 +218,15 @@ export function DailyWarRoomVerdictCard({
           <div className="flex flex-wrap items-baseline gap-x-5 gap-y-1.5">
             <span
               data-testid="daily-posture-badge"
-              data-posture={dailyVerdict?.posture_code ?? 'unknown'}
-              className={`text-hero font-light tracking-[-0.025em] whitespace-nowrap ${cn(
-                postureStyle ? postureStyle.heroText : 'text-primary',
-              )}`}
+              data-posture={postureCode}
+              className={cn(
+                'text-hero font-light tracking-[-0.025em] whitespace-nowrap',
+                useMetallicPosture
+                  ? 'tb-hero-metallic'
+                  : postureStyle
+                    ? postureStyle.heroText
+                    : 'tb-hero-metallic',
+              )}
             >
               {postureText}
             </span>
@@ -239,7 +248,10 @@ export function DailyWarRoomVerdictCard({
             className="inline-flex items-center gap-1.5 whitespace-nowrap text-secondary transition-colors hover:text-primary"
           >
             <span>
-              策略目标暴露 <strong className="font-mono font-semibold text-info">{targetLabel}</strong>
+              策略目标暴露{' '}
+              <strong className="font-mono font-semibold text-info">
+                <OpticalOdometer value={targetLabel} />
+              </strong>
             </span>
           </Link>
           <span aria-hidden="true" className="h-3.5 w-px bg-white/[0.10]" />
@@ -336,12 +348,12 @@ export function DailyWarRoomVerdictCard({
                 className="inline-flex items-baseline gap-1.5 whitespace-nowrap"
               >
                 <strong
-                  className={`text-table ${cn(
-                    'font-mono font-semibold',
+                  className={cn(
+                    'font-mono text-table font-semibold',
                     bandTextCls(octantTelemetry?.composite_band),
-                  )}`}
+                  )}
                 >
-                  {octantScore.toFixed(1)}
+                  <OpticalOdometer value={octantScore.toFixed(1)} />
                 </strong>
                 <span className="font-mono text-muted">/ 100</span>
                 <span className={cn('text-xs font-medium', bandTextCls(octantTelemetry?.composite_band))}>

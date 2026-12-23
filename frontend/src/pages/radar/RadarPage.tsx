@@ -20,9 +20,9 @@ import { WarRoomIntelligencePlate } from './WarRoomIntelligencePlate'
 /**
  * Tab 1 — `今日决策` (`/radar`): L0 Executive Summary Cockpit
  * 1. Borderless Editorial Posture Header (`DailyWarRoomVerdictCard`)
- * 2. Single unified 12-col Cockpit Plate (`WarRoomIntelligencePlate` + inline `DailyAiBriefStrip`)
+ * 2. Single unified 12-col Cockpit Plate (`WarRoomIntelligencePlate` + top above-the-fold `DailyAiBriefStrip`)
  * 3. Compact L0 Exposure Bar ONLY when `promoted > 0`
- * 4. Single compact bottom hairline Quant Verification Rail
+ * 4. Clean Obsidian hairline executive bridge rail linking `/portfolio`, `/market`, and `/quant`
  */
 export function RadarPage() {
   const desk = useRadarBattleDeskData()
@@ -51,7 +51,7 @@ export function RadarPage() {
 
   return (
     <main className="tb-warroom-bg min-h-0 flex-1 overflow-y-auto overscroll-y-contain bg-canvas text-primary">
-      <div className="mx-auto flex max-w-[1440px] flex-col gap-5 px-6 py-5">
+      <div className="mx-auto flex max-w-[1320px] flex-col gap-6 px-5 py-6 sm:px-8">
         {/* Layer 1: Borderless Editorial Posture Header + 4-Pillar Telemetry + 1-Line Event Banner */}
         <DailyWarRoomVerdictCard
           dailyVerdict={desk.dailyVerdict}
@@ -73,7 +73,7 @@ export function RadarPage() {
           </div>
         )}
 
-        {/* Layer 2: Single Unified 12-col Cockpit Plate (+ inline AI brief hairline slot) */}
+        {/* Layer 2: Single Unified 12-col Cockpit Plate (+ top above-the-fold AI brief slot) */}
         <WarRoomIntelligencePlate
           marketVerdict={desk.marketVerdict}
           market={marketQ.data ?? null}
@@ -108,13 +108,13 @@ export function RadarPage() {
           />
         )}
 
-        {/* Layer 4: Single Compact Borderless Hairline Quant Verification Rail */}
+        {/* Layer 4: Obsidian Hairline Executive Bridge Rail */}
         <section
           aria-label="量化策略与历史特征简报条"
           data-testid="radar-quant-event-rail"
-          className="flex flex-wrap items-center justify-between gap-3 border-t border-white/[0.08] pt-3.5 text-xs tabular-nums"
+          className="flex flex-wrap items-center justify-between gap-x-6 gap-y-2.5 border-t border-white/[0.08] pt-4 text-xs tabular-nums"
         >
-          <div className="flex flex-wrap items-center gap-3">
+          <div className="flex flex-wrap items-center gap-x-3 gap-y-1.5">
             <Radio
               className={cn('h-3.5 w-3.5 shrink-0', hasPromoted || hasActiveEvents ? 'text-pos' : 'text-muted')}
               aria-hidden="true"
@@ -125,7 +125,7 @@ export function RadarPage() {
             >
               已上线策略 <strong className="font-mono font-semibold text-primary">({promotedCount})</strong>
             </Link>
-            <span className="text-white/20">·</span>
+            <span aria-hidden="true" className="text-white/20">·</span>
             <Link
               to="/quant?tab=events"
               className="text-secondary transition-colors hover:text-primary"
@@ -134,7 +134,7 @@ export function RadarPage() {
             </Link>
             {factorLab && (
               <>
-                <span className="text-white/20">·</span>
+                <span aria-hidden="true" className="text-white/20">·</span>
                 <Link
                   to="/quant?tab=factors"
                   title={`存活 ${factorLab.passed_count} / 累计候选 ${factorLab.total_factors} · 已编译策略 ${factorLab.compiled_strategy_count} · 今日筛选 ${factorLab.daily_screened_count}/${factorLab.max_daily_candidates}`}
@@ -149,7 +149,7 @@ export function RadarPage() {
             )}
             {showUnreviewedOos && (
               <>
-                <span className="text-white/20">·</span>
+                <span aria-hidden="true" className="text-white/20">·</span>
                 <Link
                   to="/quant?tab=strategies"
                   className="text-secondary transition-colors hover:text-primary"
@@ -172,13 +172,29 @@ export function RadarPage() {
             )}
           </div>
 
-          <Link
-            to="/quant"
-            className="inline-flex items-center gap-1 font-medium text-info transition-colors hover:text-primary"
-          >
-            <span>量化验证</span>
-            <ArrowRight className="h-3.5 w-3.5" aria-hidden="true" />
-          </Link>
+          <nav aria-label="核心工作台快捷入口" className="flex flex-wrap items-center gap-3.5">
+            <Link
+              to="/portfolio"
+              className="text-secondary transition-colors hover:text-primary"
+            >
+              自选与提醒
+            </Link>
+            <span aria-hidden="true" className="h-3 w-px bg-white/[0.10]" />
+            <Link
+              to="/market"
+              className="text-secondary transition-colors hover:text-primary"
+            >
+              市场归因
+            </Link>
+            <span aria-hidden="true" className="h-3 w-px bg-white/[0.10]" />
+            <Link
+              to="/quant"
+              className="inline-flex items-center gap-1 font-medium text-info transition-colors hover:text-primary"
+            >
+              <span>量化验证</span>
+              <ArrowRight className="h-3.5 w-3.5" aria-hidden="true" />
+            </Link>
+          </nav>
         </section>
       </div>
     </main>
