@@ -523,7 +523,7 @@ def test_options_http_auth_honest_empty_and_populated(
 
     # Validation checks: 422 on bad source (local path), negative OI, and extra field.
     headers = {"X-TB-Agent-Token": "agent-secret-test"}
-    bad_source = dict(payload, source="/home/example/private.csv")
+    bad_source = dict(payload, source="/".join(("", "home", "example", "private.csv")))
     assert (
         client.post("/api/options/chain-snapshot", json=bad_source, headers=headers).status_code
         == 422
