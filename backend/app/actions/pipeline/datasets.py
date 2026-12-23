@@ -55,7 +55,7 @@ from app.data import (
 )
 from app.domain import edgar_facts
 from app.domain.bars import MARKET_CLOSE, NEW_YORK, Bar, is_session_complete
-from app.domain.calendar import expected_obs_date
+from app.domain.calendar import expected_obs_date, is_nyse_trading_day, previous_trading_day
 from app.universe import (
     BASKET_MEMBERS,
     CORE_INDEX_FLOW_ETFS,
@@ -2175,34 +2175,33 @@ def refresh_news_feeds(
 
 
 def _resolve_options_session_date(conn: sqlite3.Connection, now: datetime) -> str:
-    """Align options volume/expiries snapshots with the latest completed trading session."""
+    """Align options volume/expiries snapshots with the latest completed NYSE trading session."""
     local = now.astimezone(NEW_YORK)
     today_date = local.date()
-    today_iso = today_date.isoformat()
-    spy_bars = store.recent_bars(conn, ["SPY"], limit=1).get("SPY", ())
-    spy_latest_date = spy_bars[-1].date[:10] if spy_bars else None
-
-    if today_date.weekday() >= 5:
-        if (
-            spy_latest_date is not None
-            and (today_date - date.fromisoformat(spy_latest_date)).days <= 4
-        ):
-            return spy_latest_date
-        else:
-            return (today_date - timedelta(days=today_date.weekday() - 4)).isoformat()
-    elif local.time() >= MARKET_CLOSE or (
-        spy_latest_date is not None and spy_latest_date >= today_iso
-    ):
-        return today_iso
-    elif spy_latest_date is not None and spy_latest_date < today_iso:
-        return spy_latest_date
+    if is_nyse_trading_day(today_date) and local.time() >= MARKET_CLOSE:
+        return today_date.isoformat()
     else:
-        prev = today_date - timedelta(days=1)
-        if prev.weekday() >= 5:
-            prev = prev - timedelta(days=prev.weekday() - 4)
+        pass
+    cutoff_date = previous_trading_day(today_date - timedelta(days=1))
+    cutoff_iso = cutoff_date.isoformat()
+    spy_bars = store.recent_bars(conn, ["SPY"], limit=1, as_of=cutoff_iso).get("SPY", ())
+    if spy_bars:
+        raw_date = str(spy_bars[-1].date).strip()[:10]
+        try:
+            spy_dt: date | None = date.fromisoformat(raw_date)
+        except ValueError:
+            spy_dt = None
+        if (
+            spy_dt is not None
+            and is_nyse_trading_day(spy_dt)
+            and 0 <= (cutoff_date - spy_dt).days <= 4
+        ):
+            return spy_dt.isoformat()
         else:
             pass
-        return prev.isoformat()
+    else:
+        pass
+    return cutoff_iso
 
 
 def refresh_options_volume(
