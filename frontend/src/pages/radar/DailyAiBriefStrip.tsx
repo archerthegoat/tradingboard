@@ -21,11 +21,11 @@ type SplitBriefContent = {
   falsifications: string[]
 }
 
-const LIST_PREFIX_RE = /^(?:[-*•]|\d+[.)、])\s*/
+const LIST_PREFIX_RE = /^(?:[-*•]\s+|\d+[.)、]\s*)/
 const FALSIFICATION_LINE_RE =
-  /^(?:(?:[-*•]|\d+[.)、])\s*)?(?:\*\*)?(?:(?:今日)?(?:关键)?证伪(?:条件|观测点|点)|核心证伪|失效条件)/
+  /^(?:[-*•]\s+|\d+[.)、]\s*)?(?:\*\*)?(?:(?:今日)?(?:关键)?证伪(?:条件|观测点|点)|核心证伪|失效条件)/
 const FALSIFICATION_HEADING_RE = /^#{1,4}\s*.*(?:证伪|失效)/
-const IF_CLAUSE_RE = /^(?:(?:[-*•]|\d+[.)、])\s*)?(?:\*\*)?若(?:\s|[\u4e00-\u9fffA-Za-z0-9])/
+const IF_CLAUSE_RE = /^(?:[-*•]\s+|\d+[.)、]\s*)?(?:\*\*)?若(?:\s|[\u4e00-\u9fffA-Za-z0-9])/
 
 function splitBriefFalsifications(markdown: string): SplitBriefContent {
   const lines = markdown.split(/\r?\n/)

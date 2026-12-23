@@ -855,6 +855,24 @@ test('DailyAiBriefStrip handles Sidecar 今日关键证伪点, numbered lists, C
       expectBody: '当日盘面无证伪区块，仅作客观汇总。',
     },
     {
+      id: 'unbulleted-bold',
+      md: '当日科技领先。\n\n**今日关键证伪点**：若 VIX/VIX3M 突破 1.0 则转防守。',
+      expectWells: ['今日关键证伪点：', '若 VIX/VIX3M 突破 1.0 则转防守。'],
+      expectBody: '当日科技领先。',
+    },
+    {
+      id: 'bold-non-falsification-in-section',
+      md: '主正文。\n\n### 证伪条件\n\n**说明**：仅作参考。',
+      expectWells: null,
+      expectBody: '说明',
+    },
+    {
+      id: 'unlabeled-timestamp',
+      md: '宏观维持均衡。\n\n### 证伪条件\n1. 若 10:30 前广度跌破 40%，暂停上修。',
+      expectWells: ['若 10:30 前广度跌破 40%，暂停上修。'],
+      expectBody: '宏观维持均衡。',
+    },
+    {
       id: 'orphan-heading',
       md: '主正文。\n\n### 证伪条件\n\n普通说明段落非条件句。',
       expectWells: null,
@@ -900,8 +918,19 @@ test('DailyAiBriefStrip handles Sidecar 今日关键证伪点, numbered lists, C
         // Verify 10:30 timestamp does not trigger label splitting
         expect(wells.querySelectorAll('strong')[1]).toHaveTextContent('证伪条件 2：')
       }
+      if (tc.id === 'unbulleted-bold') {
+        expect(wells.textContent ?? '').not.toContain('*')
+        expect(wells.querySelector('strong')).toHaveTextContent('今日关键证伪点：')
+      }
+      if (tc.id === 'unlabeled-timestamp') {
+        expect(wells.querySelectorAll('strong')).toHaveLength(0)
+      }
     } else {
       expect(within(strip).queryByTestId('daily-ai-brief-falsifications'), tc.id).toBeNull()
+      if (tc.id === 'bold-non-falsification-in-section') {
+        expect(strip).toHaveTextContent('仅作参考。')
+        expect(strip.textContent ?? '').not.toContain('*')
+      }
     }
     unmount()
     vi.unstubAllGlobals()
