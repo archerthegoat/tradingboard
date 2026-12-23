@@ -43,11 +43,11 @@ export type ObsidianBadgeTone = StatusBadgeTone | 'violet'
 
 const STATUS_BADGE_TONE: Record<ObsidianBadgeTone, string> = {
   neutral: 'border-white/[0.09] bg-white/[0.04] text-secondary',
-  pos: 'border-pos/[0.16] bg-pos/[0.07] text-pos',
-  neg: 'border-neg/[0.18] bg-neg/[0.08] text-neg',
-  warn: 'border-warn/[0.16] bg-warn/[0.07] text-warn',
-  info: 'border-info/[0.16] bg-info/[0.07] text-info',
-  violet: 'border-accent-violet/[0.18] bg-accent-violet/[0.08] text-accent-violet',
+  pos: 'border-pos/[0.18] bg-pos/[0.08] text-pos',
+  neg: 'border-neg/[0.20] bg-neg/[0.09] text-neg',
+  warn: 'border-warn/[0.22] bg-warn/[0.09] text-warn',
+  info: 'border-info/[0.22] bg-info/[0.09] text-info',
+  violet: 'border-accent-violet/[0.20] bg-accent-violet/[0.08] text-accent-violet',
   stale: 'border-dashed border-white/[0.14] bg-transparent text-muted',
 }
 
@@ -385,7 +385,7 @@ export function DataTable<T>({
   return (
     <div className={cn('w-full overflow-x-auto', className)}>
       <table aria-label={ariaLabel} className="w-full border-collapse text-table tabular-nums">
-        <thead className={cn(stickyHeader && 'sticky top-0 z-10', 'bg-[#111927]/95 backdrop-blur-md text-xs text-muted')}>
+        <thead className={cn(stickyHeader && 'sticky top-0 z-10', 'bg-[#111114]/95 backdrop-blur-md text-xs text-muted')}>
           <tr className="border-b border-white/[0.08]">
             {columns.map((col) => {
               const isRight = col.align === 'right' || (col.align === undefined && col.numeric)
@@ -732,7 +732,7 @@ export function MethodologyPopover({
         type="button"
         aria-label={title}
         className={cn(
-          'inline-flex h-7 items-center gap-1.5 rounded-full border border-white/[0.08] bg-white/[0.025] px-2.5 text-xs text-secondary transition-colors hover:border-white/[0.16] hover:bg-white/[0.06] hover:text-primary',
+          'inline-flex h-7 items-center gap-1.5 rounded-full border border-white/[0.085] bg-white/[0.025] px-2.5 text-xs text-secondary transition-colors hover:border-warn/[0.26] hover:bg-warn/[0.07] hover:text-primary',
           className,
         )}
       >

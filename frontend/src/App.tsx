@@ -188,6 +188,34 @@ function EventsLegacyRedirect() {
 
 type SidecarDotState = 'online' | 'degraded' | 'offline' | 'idle'
 
+type ShellRegime = 'calm' | 'caution' | 'stress'
+
+function deriveShellRegime(
+  radar: { daily_verdict?: { posture_code?: string | null } | null; market_summary?: { overall_state?: string | null } | null } | null | undefined,
+  market: { summary?: { conclusion?: { level?: string | null } | null } | null; today?: { environment?: { level?: string | null } | null } | null } | null | undefined,
+): ShellRegime {
+  const posture = radar?.daily_verdict?.posture_code
+  if (posture === 'defensive') return 'stress'
+  if (posture === 'cautious') return 'caution'
+  if (posture === 'offensive' || posture === 'balanced') return 'calm'
+
+  const radarState = radar?.market_summary?.overall_state
+  if (radarState === 'high') return 'stress'
+  if (radarState === 'alert') return 'caution'
+  if (radarState === 'normal') return 'calm'
+
+  const marketLevel = market?.summary?.conclusion?.level ?? market?.today?.environment?.level
+  if (marketLevel === 'high') return 'stress'
+  if (marketLevel === 'alert') return 'caution'
+  return 'calm'
+}
+
+const REGIME_GEM_VAR: Record<ShellRegime, string> = {
+  calm: 'var(--tb-pos)',
+  caution: 'var(--tb-warn)',
+  stress: 'var(--tb-neg)',
+}
+
 const SIDECAR_DOT_STYLE: Record<SidecarDotState, { cls: string; title: string }> = {
   online: {
     cls: 'bg-pos',
@@ -198,11 +226,11 @@ const SIDECAR_DOT_STYLE: Record<SidecarDotState, { cls: string; title: string }>
     title: 'Sidecar 已连通（待配置 Key 或降级）',
   },
   offline: {
-    cls: 'bg-slate-500',
+    cls: 'bg-zinc-500',
     title: 'Sidecar 当前离线（核心数据不受影响）',
   },
   idle: {
-    cls: 'bg-slate-400',
+    cls: 'bg-zinc-400',
     title: 'DeepSeek AI Copilot (⌘I)',
   },
 }
@@ -430,6 +458,15 @@ function AppShell({ enableIdleBootstrap }: { enableIdleBootstrap: boolean }) {
     ...aiHealthQueryOptions,
     enabled: enableIdleBootstrap || aiOpen,
   })
+  const cachedRadarQuery = useQuery({
+    ...radarScreenQuery,
+    enabled: false,
+  })
+  const cachedMarketQuery = useQuery({
+    ...marketQuery,
+    enabled: false,
+  })
+  const regimeAttr = deriveShellRegime(cachedRadarQuery.data, cachedMarketQuery.data)
 
   const sidecarHealth = sidecarHealthQuery.data ?? null
   const sidecarDotState: SidecarDotState = sidecarHealth
@@ -508,123 +545,135 @@ function AppShell({ enableIdleBootstrap }: { enableIdleBootstrap: boolean }) {
   return (
     <div
       data-testid="app-shell-root"
+      data-theme="champagne"
+      data-regime={regimeAttr}
       style={{ '--tb-right-rail-w': `${rightRailWidth}px` } as CSSProperties}
-      className="tb-warroom-bg flex h-dvh flex-col overflow-hidden text-primary"
+      className="tb-warroom-bg relative flex h-dvh flex-col overflow-hidden text-primary"
     >
-      <header className="tb-quartz-bar relative z-30 flex h-13 shrink-0 items-center justify-between gap-2 px-3 lg:gap-4 lg:px-5">
-        <div className="flex shrink-0 items-center gap-2.5 lg:gap-5">
-          <div className="flex shrink-0 items-center gap-2">
-            <span aria-hidden="true" className="h-2 w-2 rounded-full bg-info" />
-            <span className="hidden text-sm font-medium tracking-[0.04em] text-primary lg:inline">tradingboard</span>
+      <div aria-hidden="true" data-regime={regimeAttr} className="tb-horizon-glow" />
+      <div aria-hidden="true" className="tb-micro-grain-fixed" />
+      <header className="relative z-30 flex h-[52px] shrink-0 items-center justify-center px-3 py-1 lg:px-5">
+        <div className="tb-dynamic-island inline-flex max-w-full items-center gap-1.5 overflow-x-auto rounded-full px-2 py-1 lg:gap-2.5">
+          <div className="flex shrink-0 items-center gap-2 pl-1.5 lg:gap-3">
+            <div className="flex shrink-0 items-center gap-2 pr-0.5">
+              <span
+                aria-hidden="true"
+                style={{ '--gem': REGIME_GEM_VAR[regimeAttr] } as CSSProperties}
+                className="tb-gem-dot"
+              />
+              <span className="hidden text-sm font-medium tracking-[0.04em] text-primary lg:inline">tradingboard</span>
+            </div>
+            <nav
+              aria-label="主导航"
+              className="tb-dock-trough inline-flex h-8 shrink-0 items-center gap-0.5"
+            >
+              {WORKBENCHES.map((item) => (
+                <NavLink
+                  key={item.to}
+                  to={item.to}
+                  aria-label={item.label}
+                  title={`${item.label} · ${item.hotkey}`}
+                  aria-keyshortcuts={item.hotkey}
+                  onMouseEnter={() => {
+                    item.preloadChunk()
+                    item.prefetch(queryClient)
+                  }}
+                  className={({ isActive }) =>
+                    cn(
+                      'relative inline-flex h-full shrink-0 items-center rounded-full px-2.5 text-sm whitespace-nowrap transition-colors lg:px-3.5',
+                      isActive ? 'font-medium text-primary' : 'text-secondary hover:text-primary',
+                    )
+                  }
+                >
+                  {({ isActive }) => (
+                    <>
+                      {isActive && (
+                        <m.span
+                          layoutId="tb-top-nav-pill"
+                          aria-hidden="true"
+                          transition={{ type: 'spring', stiffness: 420, damping: 34 }}
+                          className="tb-dock-pill pointer-events-none absolute inset-0 rounded-full"
+                        />
+                      )}
+                      <span className="relative z-10">{item.label}</span>
+                    </>
+                  )}
+                </NavLink>
+              ))}
+            </nav>
           </div>
-          <nav
-            aria-label="主导航"
-            className="tb-dock-trough inline-flex h-8 shrink-0 items-center gap-0.5"
-          >
-            {WORKBENCHES.map((item) => (
-              <NavLink
-                key={item.to}
-                to={item.to}
-                aria-label={item.label}
-                title={`${item.label} · ${item.hotkey}`}
-                aria-keyshortcuts={item.hotkey}
-                onMouseEnter={() => {
-                  item.preloadChunk()
-                  item.prefetch(queryClient)
-                }}
-                className={({ isActive }) =>
-                  cn(
-                    'relative inline-flex h-full shrink-0 items-center rounded-full px-2.5 text-sm whitespace-nowrap transition-colors lg:px-3.5',
-                    isActive ? 'font-medium text-primary' : 'text-secondary hover:text-primary',
-                  )
-                }
-              >
-                {({ isActive }) => (
-                  <>
-                    {isActive && (
-                      <m.span
-                        layoutId="tb-top-nav-pill"
-                        aria-hidden="true"
-                        transition={{ type: 'spring', stiffness: 420, damping: 34 }}
-                        className="tb-dock-pill pointer-events-none absolute inset-0 rounded-full"
-                      />
-                    )}
-                    <span className="relative z-10">{item.label}</span>
-                  </>
-                )}
-              </NavLink>
-            ))}
-          </nav>
-        </div>
 
-        <div className="flex min-w-0 shrink items-center justify-end gap-1.5 lg:gap-2.5">
-          <FreshnessIndicator />
-          {!ambientOnly && (
+          <span aria-hidden="true" className="h-4 w-px shrink-0 bg-border" />
+
+          <div className="flex shrink-0 items-center gap-1.5 lg:gap-2">
+            <FreshnessIndicator />
+            {!ambientOnly && (
+              <button
+                type="button"
+                onClick={() => {
+                  setPaletteOpen(false)
+                  setShortcutsOpen(false)
+                  if (railOpen && effectiveTab === 'copilot') {
+                    closeRightRail()
+                  } else {
+                    setAiOpen(true)
+                    setRailTab('copilot')
+                  }
+                }}
+                onMouseEnter={() => void loadAiSynthesisDrawer().catch(() => undefined)}
+                aria-label="打开 AI Copilot"
+                aria-expanded={railOpen && effectiveTab === 'copilot'}
+                aria-keyshortcuts="Meta+I Control+I"
+                title={`${dotMeta.title} (⌘I)`}
+                data-sidecar-health={sidecarDotState}
+                className={cn(
+                  'inline-flex h-8 shrink-0 items-center gap-1.5 rounded-full border px-2.5 text-xs font-medium transition-all lg:gap-2 lg:px-3.5',
+                  railOpen && effectiveTab === 'copilot'
+                    ? 'border-warn/[0.32] bg-warn/[0.12] text-primary shadow-[inset_0_1px_0_rgba(255,245,224,0.18)]'
+                    : 'border-white/[0.085] bg-white/[0.03] text-secondary hover:border-warn/[0.24] hover:bg-warn/[0.07] hover:text-primary',
+                )}
+              >
+                <span
+                  data-testid="sidecar-health-dot"
+                  data-status={sidecarDotState}
+                  aria-hidden="true"
+                  className={cn('h-1.5 w-1.5 shrink-0 rounded-full transition-colors', dotMeta.cls)}
+                />
+                <span className="whitespace-nowrap">AI Copilot</span>
+                <kbd className="hidden font-mono text-xs text-muted xl:inline">⌘I</kbd>
+              </button>
+            )}
+            <TactileButton
+              variant="glass"
+              size="sm"
+              onClick={() => {
+                setShortcutsOpen(false)
+                setPaletteOpen((v) => !v)
+              }}
+              aria-label="打开命令面板"
+              title="搜索标的 / 问 DSH / 跳转 (⌘K)"
+              className="h-8 shrink-0 px-2.5 text-xs text-secondary hover:text-primary lg:px-3"
+            >
+              <Search className="h-3.5 w-3.5 shrink-0" aria-hidden="true" />
+              <span className="hidden xl:inline">搜索 / 问 DSH</span>
+              <kbd className="hidden font-mono text-xs text-muted sm:inline">⌘K</kbd>
+            </TactileButton>
             <button
               type="button"
               onClick={() => {
                 setPaletteOpen(false)
-                setShortcutsOpen(false)
-                if (railOpen && effectiveTab === 'copilot') {
-                  closeRightRail()
-                } else {
-                  setAiOpen(true)
-                  setRailTab('copilot')
-                }
+                setShortcutsOpen((v) => !v)
               }}
-              onMouseEnter={() => void loadAiSynthesisDrawer().catch(() => undefined)}
-              aria-label="打开 AI Copilot"
-              aria-expanded={railOpen && effectiveTab === 'copilot'}
-              aria-keyshortcuts="Meta+I Control+I"
-              title={`${dotMeta.title} (⌘I)`}
-              data-sidecar-health={sidecarDotState}
-              className={cn(
-                'inline-flex h-8 shrink-0 items-center gap-1.5 rounded-full border px-2.5 text-xs font-medium transition-all lg:gap-2 lg:px-3.5',
-                railOpen && effectiveTab === 'copilot'
-                  ? 'border-white/[0.18] bg-white/[0.10] text-primary shadow-[inset_0_1px_0_rgba(255,255,255,0.16)]'
-                  : 'border-white/[0.07] bg-white/[0.025] text-secondary hover:border-white/[0.15] hover:bg-white/[0.06] hover:text-primary',
-              )}
+              aria-label="快捷键速查表"
+              title="快捷键速查表 (?)"
+              className="inline-flex h-8 w-8 shrink-0 items-center justify-center rounded-full border border-white/[0.085] bg-white/[0.03] font-mono text-xs text-secondary transition-colors hover:border-warn/[0.24] hover:bg-warn/[0.07] hover:text-primary"
             >
-              <span
-                data-testid="sidecar-health-dot"
-                data-status={sidecarDotState}
-                aria-hidden="true"
-                className={cn('h-1.5 w-1.5 shrink-0 rounded-full transition-colors', dotMeta.cls)}
-              />
-              <span>AI Copilot</span>
-              <kbd className="hidden font-mono text-xs text-muted xl:inline">⌘I</kbd>
+              ?
             </button>
-          )}
-          <TactileButton
-            variant="glass"
-            size="sm"
-            onClick={() => {
-              setShortcutsOpen(false)
-              setPaletteOpen((v) => !v)
-            }}
-            aria-label="打开命令面板"
-            title="搜索标的 / 问 DSH / 跳转 (⌘K)"
-            className="h-8 shrink-0 px-2.5 text-xs text-secondary hover:text-primary lg:px-3"
-          >
-            <Search className="h-3.5 w-3.5 shrink-0" aria-hidden="true" />
-            <span className="hidden xl:inline">搜索 / 问 DSH</span>
-            <kbd className="hidden font-mono text-xs text-muted sm:inline">⌘K</kbd>
-          </TactileButton>
-          <button
-            type="button"
-            onClick={() => {
-              setPaletteOpen(false)
-              setShortcutsOpen((v) => !v)
-            }}
-            aria-label="快捷键速查表"
-            title="快捷键速查表 (?)"
-            className="inline-flex h-8 w-8 shrink-0 items-center justify-center rounded-full border border-white/[0.07] bg-white/[0.025] font-mono text-xs text-secondary transition-colors hover:border-white/[0.15] hover:bg-white/[0.06] hover:text-primary"
-          >
-            ?
-          </button>
+          </div>
         </div>
       </header>
-      <div className="flex min-h-0 flex-1 overflow-hidden">
+      <div className="relative z-10 flex min-h-0 flex-1 overflow-hidden">
         <div className="flex min-h-0 min-w-0 flex-1 flex-col overflow-hidden">
           <Routes>
             <Route path="/" element={<Navigate to="/radar" replace />} />
@@ -703,7 +752,7 @@ function AppShell({ enableIdleBootstrap }: { enableIdleBootstrap: boolean }) {
               'fixed top-[52px] right-0 bottom-0 z-40 flex w-16 flex-col items-center justify-center gap-2 border-l transition-colors',
               showEdgeDragOver
                 ? 'border-info/70 bg-info/18 text-primary'
-                : 'border-info/35 bg-[#0D1422]/90 text-info',
+                : 'border-info/35 bg-[#101014]/92 text-info',
             )}
           >
             <span className="[writing-mode:vertical-rl] text-xs font-medium tracking-wider">
@@ -726,7 +775,7 @@ function AppShell({ enableIdleBootstrap }: { enableIdleBootstrap: boolean }) {
             hidden={!railOpen}
             aria-hidden={!railOpen}
             className={cn(
-              'tb-quartz-rail max-lg:bg-[#0D1422]/94 fixed top-[52px] right-0 bottom-0 z-40 flex w-full max-w-[95vw] flex-col lg:relative lg:top-auto lg:right-auto lg:bottom-auto lg:z-auto lg:w-[var(--tb-right-rail-w,480px)] lg:max-w-none lg:shrink-0',
+              'tb-quartz-rail max-lg:bg-[#101014]/96 fixed top-[52px] right-0 bottom-0 z-40 flex w-full max-w-[95vw] flex-col lg:relative lg:top-auto lg:right-auto lg:bottom-auto lg:z-auto lg:w-[var(--tb-right-rail-w,480px)] lg:max-w-none lg:shrink-0',
               !railOpen && 'hidden',
             )}
           >
@@ -758,12 +807,12 @@ function AppShell({ enableIdleBootstrap }: { enableIdleBootstrap: boolean }) {
                 )}
               />
             </div>
-            <div className="flex h-12 shrink-0 items-center justify-between gap-2 border-b border-white/[0.07] px-4">
+            <div className="tb-drawer-header flex h-12 shrink-0 items-center justify-between gap-2 border-b border-white/[0.08] px-4">
               {quickFactSymbol ? (
                 <div
                   role="tablist"
                   aria-label="右侧面板切换"
-                  className="inline-flex items-center gap-0.5 rounded-full border border-white/[0.07] bg-white/[0.025] p-0.5"
+                  className="inline-flex items-center gap-0.5 rounded-full border border-white/[0.085] bg-white/[0.025] p-0.5"
                 >
                   {(!ambientOnly || aiOpen) && (
                     <button
@@ -777,8 +826,8 @@ function AppShell({ enableIdleBootstrap }: { enableIdleBootstrap: boolean }) {
                       className={cn(
                         'inline-flex h-7 items-center rounded-full px-3 text-xs font-medium transition-all',
                         effectiveTab === 'copilot'
-                          ? 'bg-white/[0.10] text-primary shadow-[inset_0_1px_0_rgba(255,255,255,0.16)]'
-                          : 'text-secondary hover:text-primary',
+                          ? 'border border-warn/[0.26] bg-warn/[0.12] text-primary shadow-[inset_0_1px_0_rgba(255,245,224,0.18)]'
+                          : 'border border-transparent text-secondary hover:text-primary',
                       )}
                     >
                       Copilot
@@ -788,8 +837,8 @@ function AppShell({ enableIdleBootstrap }: { enableIdleBootstrap: boolean }) {
                     className={cn(
                       'inline-flex h-7 items-center rounded-full transition-all',
                       effectiveTab === 'inspector'
-                        ? 'bg-white/[0.10] text-primary shadow-[inset_0_1px_0_rgba(255,255,255,0.16)]'
-                        : 'text-secondary hover:text-primary',
+                        ? 'border border-warn/[0.26] bg-warn/[0.12] text-primary shadow-[inset_0_1px_0_rgba(255,245,224,0.18)]'
+                        : 'border border-transparent text-secondary hover:text-primary',
                     )}
                   >
                     <button
@@ -819,7 +868,7 @@ function AppShell({ enableIdleBootstrap }: { enableIdleBootstrap: boolean }) {
                 <div
                   role="tablist"
                   aria-label="右侧面板切换"
-                  className="inline-flex items-center rounded-full border border-white/[0.07] bg-white/[0.025] p-0.5"
+                  className="inline-flex items-center rounded-full border border-white/[0.085] bg-white/[0.025] p-0.5"
                 >
                   <button
                     type="button"
@@ -829,7 +878,7 @@ function AppShell({ enableIdleBootstrap }: { enableIdleBootstrap: boolean }) {
                       setAiOpen(true)
                       setRailTab('copilot')
                     }}
-                    className="inline-flex h-7 items-center rounded-full bg-white/[0.10] px-3 text-xs font-medium text-primary shadow-[inset_0_1px_0_rgba(255,255,255,0.16)]"
+                    className="inline-flex h-7 items-center rounded-full border border-warn/[0.26] bg-warn/[0.12] px-3 text-xs font-medium text-primary shadow-[inset_0_1px_0_rgba(255,245,224,0.18)]"
                   >
                     Copilot
                   </button>

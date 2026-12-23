@@ -18,6 +18,7 @@ import {
   newsBriefsQuery,
   pendingDossiersQuery,
   quickFactQuery,
+  type RadarScreenResponse,
   radarScreenQuery,
   researchInboxQuery,
   searchIndexQuery,
@@ -1721,4 +1722,115 @@ test('Wave 4: Optical dock nav, ambientOnly persistence hides AI Copilot button 
     expect(window.localStorage.getItem('tb:ambient-only')).toBe('false')
     expect(screen.getByRole('button', { name: '打开 AI Copilot' })).toBeInTheDocument()
   })
+})
+
+test('Style 4 Pro shell applies champagne theme, Dynamic Island capsule, horizon glow, micro-grain, and passive cache-only regime switching', async () => {
+  const fetchedPaths: string[] = []
+  vi.stubGlobal(
+    'fetch',
+    vi.fn(async (request: Request) => {
+      const url = new URL(request.url)
+      fetchedPaths.push(url.pathname)
+      if (url.pathname === '/api/status') {
+        return json({
+          generation: 7,
+          as_of: '2026-11-06',
+          generated_at: '2026-11-07T07:06:12+08:00',
+          cache_entries: 6,
+          cache_bytes: 120_000,
+          freshness: { expected_session: '2026-11-06', groups: [], stale: [] },
+        })
+      }
+      return new Response('{}', { status: 404 })
+    }),
+  )
+
+  const qc = new QueryClient({ defaultOptions: { queries: { retry: false } } })
+  render(
+    <QueryClientProvider client={qc}>
+      <MemoryRouter initialEntries={['/quant']}>
+        <LocationProbe />
+        <App enableIdleBootstrap={false} />
+      </MemoryRouter>
+    </QueryClientProvider>,
+  )
+
+  const root = screen.getByTestId('app-shell-root')
+  expect(root).toHaveAttribute('data-theme', 'champagne')
+  expect(root).toHaveAttribute('data-regime', 'calm')
+  expect(root.querySelector('.tb-horizon-glow')).toHaveAttribute('data-regime', 'calm')
+  expect(root.querySelector('.tb-micro-grain-fixed')).not.toBeNull()
+  const header = root.querySelector('header')
+  expect(header?.querySelector('.tb-dynamic-island')).not.toBeNull()
+  expect(header?.querySelector('nav[aria-label="主导航"]')).not.toBeNull()
+
+  // Passive regime observer must NOT fire unsolicited /api/screens/radar or /api/screens/market requests
+  expect(fetchedPaths).not.toContain('/api/screens/radar')
+  expect(fetchedPaths).not.toContain('/api/screens/market')
+
+  // Populating radarScreenQuery cache updates data-regime reactively without refetching
+  const radarFixture: RadarScreenResponse = {
+    schema_version: 'tb.radar/1',
+    oos_start: '2022-12-01',
+    chain_valid: true,
+    daily_verdict: {
+      version: 'radar-synthesis-v1.0',
+      posture_code: 'defensive',
+      posture_label: '防守',
+      headline: '风险升高',
+      stress_score: 80,
+      n_risk_warnings: 3,
+      n_bottom_fishing: 0,
+      watchlist_alert_count: 0,
+      macro_catalyst_count: 0,
+    },
+    market_summary: { overall_state: 'high', funding_state: 'tight' },
+    core_pool_empty: true,
+    legacy_watch_count: 0,
+    backlog_counts: {
+      dev_strategies: 0,
+      published_events: 0,
+      promoted_strategies: 0,
+      unreviewed_dev_ready: 0,
+    },
+    events_radar: {
+      events_version: 'v2.1',
+      recent_window_days: 30,
+      oos_start: '2022-12-01',
+      chain_valid: true,
+      published_active: [],
+      published_all: [],
+      watch_pool: [],
+      confluence: {
+        window_days: 30,
+        benchmark_symbol: 'SPX',
+        oos_start: '2022-12-01',
+        conflicting: false,
+        live_risk_warning: {
+          direction: 'worse',
+          active_event_count: 0,
+          orthogonal_pillar_count: 0,
+          resonance_active: false,
+          hits: [],
+        },
+        live_opportunity: {
+          direction: 'better',
+          active_event_count: 0,
+          orthogonal_pillar_count: 0,
+          resonance_active: false,
+          hits: [],
+        },
+        history_risk_warning: { direction: 'worse', dev: [], oos: [] },
+        history_opportunity: { direction: 'better', dev: [], oos: [] },
+      },
+    },
+  }
+  act(() => {
+    qc.setQueryData(radarScreenQuery.queryKey, radarFixture)
+  })
+  await waitFor(() => {
+    expect(root).toHaveAttribute('data-regime', 'stress')
+    expect(root.querySelector('.tb-horizon-glow')).toHaveAttribute('data-regime', 'stress')
+  })
+  expect(fetchedPaths).not.toContain('/api/screens/radar')
 })
