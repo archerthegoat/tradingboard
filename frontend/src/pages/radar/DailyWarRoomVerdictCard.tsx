@@ -1,11 +1,13 @@
 import { AlertTriangle, ArrowRight, Info } from 'lucide-react'
-import { useMemo } from 'react'
+import { useId, useMemo } from 'react'
 import { Link } from 'react-router'
+import type { MarketCard, MarketScreen } from '@/api/queries'
 import type { components } from '@/api/schema'
 import { OpticalOdometer } from '@/components/motion'
 import { MethodologyPopover } from '@/components/Primitives'
 import { cn } from '@/lib/utils'
 import {
+  fmtSignedPct,
   FUNDING_STATE_STYLE,
   isNum,
 } from '@/pages/market/marketFormat'
@@ -21,6 +23,7 @@ import {
 
 type OctantTelemetryModel = components['schemas']['OctantTelemetryModel']
 type PostcloseConfirmationModel = components['schemas']['PostcloseConfirmationModel']
+type VolatilityScreenModel = components['schemas']['VolatilityScreen']
 
 function bandTextCls(band: string | undefined): string {
   if (band === 'high') return 'text-neg'
@@ -29,18 +32,80 @@ function bandTextCls(band: string | undefined): string {
   return 'text-secondary'
 }
 
-function bandLabelZh(band: string | undefined): string {
-  if (band === 'high') return '高压'
-  if (band === 'alert') return '警戒'
-  if (band === 'normal') return '正常'
-  return '待补齐'
-}
-
 function toneTextCls(tone: string | undefined): string {
   if (tone === 'neg') return 'text-neg'
   if (tone === 'warn') return 'text-warn'
   if (tone === 'pos') return 'text-pos'
   return 'text-secondary'
+}
+
+function findSpxCard(market: MarketScreen | null | undefined): MarketCard | null {
+  for (const grp of market?.groups ?? []) {
+    for (const card of grp.cards ?? []) {
+      if (card.key.trim().toUpperCase() === 'SPX') return card
+    }
+  }
+  return null
+}
+
+function formatSpxPrice(value: number | null): { intPart: string; decPart: string } | null {
+  if (!isNum(value)) return null
+  const formatted = value.toLocaleString('en-US', { minimumFractionDigits: 2, maximumFractionDigits: 2 })
+  const dotIdx = formatted.lastIndexOf('.')
+  if (dotIdx === -1) return { intPart: formatted, decPart: '' }
+  return { intPart: formatted.slice(0, dotIdx), decPart: formatted.slice(dotIdx) }
+}
+
+function HeroSparkline({ points, positive }: { points: readonly number[]; positive: boolean }) {
+  const gradId = useId().replace(/:/g, '')
+  const w = 144
+  const h = 40
+  const pad = 4
+  const min = Math.min(...points)
+  const max = Math.max(...points)
+  const span = max - min || 1
+  const coords: Array<readonly [number, number]> = points.map((v, i) => [
+    pad + (i / (points.length - 1)) * (w - pad * 2),
+    h - pad - ((v - min) / span) * (h - pad * 2),
+  ])
+  const lineD = coords.map(([x, y], i) => `${i === 0 ? 'M' : 'L'}${x.toFixed(1)},${y.toFixed(1)}`).join(' ')
+  const last = coords[coords.length - 1]!
+  const first = coords[0]!
+  const areaD = `${lineD} L${last[0].toFixed(1)},${h - pad} L${first[0].toFixed(1)},${h - pad} Z`
+  const strokeColor = positive ? 'var(--tb-pos)' : 'var(--tb-neg)'
+
+  return (
+    <svg
+      viewBox={`0 0 ${w} ${h}`}
+      data-testid="hero-spx-sparkline"
+      className="h-10 w-36 shrink-0 overflow-visible"
+      aria-hidden="true"
+    >
+      <defs>
+        <linearGradient id={`spx-spark-${gradId}`} x1="0" y1="0" x2="0" y2="1">
+          <stop offset="0%" stopColor={strokeColor} stopOpacity={0.28} />
+          <stop offset="100%" stopColor={strokeColor} stopOpacity={0} />
+        </linearGradient>
+      </defs>
+      <path d={areaD} fill={`url(#spx-spark-${gradId})`} />
+      <path
+        d={lineD}
+        fill="none"
+        stroke={strokeColor}
+        strokeWidth={1.6}
+        strokeLinecap="round"
+        strokeLinejoin="round"
+      />
+      <circle
+        cx={last[0].toFixed(1)}
+        cy={last[1].toFixed(1)}
+        r={3}
+        fill="#FAF8F3"
+        stroke={strokeColor}
+        strokeWidth={1.6}
+      />
+    </svg>
+  )
 }
 
 function VolTermHysteresisCompact({ volTerm }: { volTerm: RadarVolTermHysteresisModel }) {
@@ -87,15 +152,17 @@ function VolTermHysteresisCompact({ volTerm }: { volTerm: RadarVolTermHysteresis
 }
 
 /**
- * Borderless Editorial Posture Header for Tab 1 (`今日决策` / `/radar`):
- * - Swiss-light `text-hero font-light tracking-[-0.025em]` verdict headline + concise thesis.
- * - Borderless hairline-separated 4-pillar telemetry row:
- *   Collateral 3-state | VIX/VIX3M 2-day hysteresis | Octant composite stress (+ single-axis ≥75 pill) | Post-close 4-col verdict.
- * - Crisp 1-line triggered-event alert banner linking to `/quant?tab=events` (full tables & analogs live there).
+ * Borderless Monumental Editorial Hero for Tab 1 (`今日决策` / `/radar`):
+ * - Matches Style 4 Pro blueprint: monumental platinum-ivory headline + relaxed subtitle on left,
+ *   3 large unboxed optical figures on right (SPX + SVG area sparkline, Octant stress /100, Net GEX).
+ * - Compact quiet secondary strip underneath for collateral state, vol_term hysteresis, post-close verdict,
+ *   strategy target exposure, methodology popover, and `/market` link.
  */
 export function DailyWarRoomVerdictCard({
   dailyVerdict,
   marketVerdict,
+  market = null,
+  volatility = null,
   collateralState,
   volTermHysteresis,
   octantTelemetry = null,
@@ -108,6 +175,8 @@ export function DailyWarRoomVerdictCard({
 }: {
   dailyVerdict: RadarDailyVerdict | null
   marketVerdict: RadarResolvedMarketVerdict | null
+  market?: MarketScreen | null
+  volatility?: VolatilityScreenModel | null
   collateralState?: RadarCollateralStateModel | null
   volTermHysteresis?: RadarVolTermHysteresisModel | null
   octantTelemetry?: OctantTelemetryModel | null
@@ -170,16 +239,53 @@ export function DailyWarRoomVerdictCard({
   const postureCode = dailyVerdict?.posture_code ?? 'unknown'
   const useMetallicPosture = postureCode === 'balanced' || postureCode === 'unknown'
 
+  const spxCard = useMemo(() => findSpxCard(market), [market])
+  const spxRangeClose = useMemo(() => {
+    const match = (volatility?.expected_ranges?.symbols ?? []).find(
+      (item) => item.symbol.trim().toUpperCase() === 'SPX',
+    )
+    return isNum(match?.close) ? match!.close : null
+  }, [volatility?.expected_ranges?.symbols])
+
+  const spxValue = isNum(spxCard?.value) ? spxCard!.value! : spxRangeClose
+  const spxFormatted = formatSpxPrice(spxValue)
+  const spxChg1d = isNum(spxCard?.change_1d) ? spxCard!.change_1d! : null
+  const spxSpark = useMemo(() => {
+    const raw = (spxCard?.sparkline ?? []).filter((v) => isNum(v))
+    return raw.length >= 2 ? raw : []
+  }, [spxCard?.sparkline])
+  const spxPositive = spxChg1d != null
+    ? spxChg1d >= 0
+    : spxSpark.length >= 2
+      ? spxSpark[spxSpark.length - 1]! >= spxSpark[0]!
+      : true
+
+  const volGex = volatility?.gex
+  const mktGex = market?.spx_gex
+  const gexValueBn = Boolean(volGex?.available) && isNum(volGex?.value)
+    ? volGex!.value!
+    : Boolean(mktGex?.available) && isNum(mktGex?.value_bn)
+      ? mktGex!.value_bn!
+      : null
+  const gexToneCls = gexValueBn == null
+    ? 'text-muted'
+    : gexValueBn > 0
+      ? 'text-pos'
+      : gexValueBn < 0
+        ? 'text-neg'
+        : 'text-warn'
+  const gexPrefix = gexValueBn == null ? '' : gexValueBn > 0 ? '+$' : gexValueBn < 0 ? '−$' : '$'
+
   return (
     <section
       aria-label="实战雷达概览"
       data-testid="radar-macro-hud-ribbon"
-      className="flex flex-col gap-5 border-b border-white/[0.08] pb-5"
+      className="flex flex-col gap-6 pt-1"
     >
-      {/* Editorial Headline Row */}
-      <div className="flex flex-wrap items-end justify-between gap-x-6 gap-y-3">
-        <div className="flex min-w-0 flex-1 flex-col gap-1.5">
-          <div className="flex flex-wrap items-center gap-3 text-xs text-muted">
+      {/* Monumental Editorial Hero Split */}
+      <div className="flex flex-col justify-between gap-7 lg:flex-row lg:items-end">
+        <div className="flex min-w-0 max-w-xl flex-col gap-3">
+          <div className="flex flex-wrap items-center gap-2.5 text-xs text-muted">
             <h1 className="sr-only">今日决策宏观总览</h1>
             <span className="inline-flex items-center gap-2 font-medium text-secondary">
               <span
@@ -215,33 +321,173 @@ export function DailyWarRoomVerdictCard({
             )}
           </div>
 
-          <div className="flex flex-wrap items-baseline gap-x-5 gap-y-1.5">
-            <span
-              data-testid="daily-posture-badge"
-              data-posture={postureCode}
-              className={cn(
-                'text-hero font-light tracking-[-0.025em] whitespace-nowrap',
-                useMetallicPosture
-                  ? 'tb-hero-metallic'
-                  : postureStyle
-                    ? postureStyle.heroText
-                    : 'tb-hero-metallic',
-              )}
-            >
-              {postureText}
-            </span>
-            {thesisText && (
-              <p
-                data-testid="hud-thesis-line"
-                className="min-w-0 flex-1 text-body leading-snug text-secondary"
-              >
-                {thesisText}
-              </p>
+          <span
+            data-testid="daily-posture-badge"
+            data-posture={postureCode}
+            className={cn(
+              'block text-hero font-light tracking-[-0.04em] sm:text-[48px] sm:leading-[1.06]',
+              useMetallicPosture
+                ? 'tb-hero-metallic'
+                : postureStyle
+                  ? postureStyle.heroText
+                  : 'tb-hero-metallic',
             )}
-          </div>
+          >
+            {postureText}
+          </span>
+
+          {thesisText && (
+            <p
+              data-testid="hud-thesis-line"
+              className="text-body leading-relaxed text-secondary"
+            >
+              {thesisText}
+            </p>
+          )}
         </div>
 
-        <div className="flex shrink-0 flex-wrap items-center gap-4 pb-1 text-xs tabular-nums">
+        {/* 3 Large Unboxed Optical Telemetry Figures */}
+        <div className="flex flex-wrap items-end gap-7 tabular-nums sm:gap-9">
+          <div className="flex items-end gap-3">
+            <div className="flex flex-col gap-1">
+              <div className="flex items-center gap-2 text-xs text-muted">
+                <span>标普 SPX</span>
+                {spxChg1d != null && (
+                  <span className={cn('font-mono', spxPositive ? 'text-pos' : 'text-neg')}>
+                    {fmtSignedPct(spxChg1d, 2)}
+                  </span>
+                )}
+              </div>
+              <div className="font-mono text-3xl font-light tracking-[-0.03em] text-primary">
+                {spxFormatted ? (
+                  <>
+                    <OpticalOdometer value={`${spxFormatted.intPart}${spxFormatted.decPart}`} />
+                  </>
+                ) : (
+                  <span className="text-muted">—</span>
+                )}
+              </div>
+            </div>
+            {spxSpark.length >= 2 && (
+              <div className="hidden sm:block">
+                <HeroSparkline points={spxSpark} positive={spxPositive} />
+              </div>
+            )}
+          </div>
+
+          <div className="flex flex-col gap-1" data-testid="octant-stress-pillar">
+            <span className="text-xs text-muted">八维压力</span>
+            <div className="flex flex-wrap items-baseline gap-2">
+              {octantScore != null ? (
+                <span
+                  title={octantTelemetry?.composite_regime_zh || undefined}
+                  className={cn(
+                    'font-mono text-3xl font-light tracking-[-0.03em]',
+                    bandTextCls(octantTelemetry?.composite_band),
+                  )}
+                >
+                  <OpticalOdometer value={octantScore.toFixed(1)} />
+                  <span className="ml-0.5 text-base text-muted">/100</span>
+                </span>
+              ) : (
+                <span className="font-mono text-3xl font-light text-muted">—</span>
+              )}
+              {hasBreach && topBreach && (
+                <span
+                  data-testid="octant-breach-pill"
+                  title={breaches.map((b) => `${b.label_zh} ${b.stress_score.toFixed(0)}`).join(' · ')}
+                  className="inline-flex items-center gap-1 rounded-full bg-neg/[0.12] px-2 py-0.5 font-mono text-xs font-medium text-neg whitespace-nowrap"
+                >
+                  {topBreach.label_zh} {Math.round(topBreach.stress_score)}
+                  {breaches.length > 1 ? ` +${breaches.length - 1}` : ''}
+                </span>
+              )}
+            </div>
+          </div>
+
+          <div className="flex flex-col gap-1" data-testid="hero-net-gex">
+            <span className="text-xs text-muted">Net GEX</span>
+            <div className={cn('font-mono text-3xl font-light tracking-[-0.03em]', gexToneCls)}>
+              {gexValueBn != null ? (
+                <>
+                  <span>{gexPrefix}</span>
+                  <OpticalOdometer value={Math.abs(gexValueBn).toFixed(2)} />
+                  <span className="text-base opacity-65">B</span>
+                </>
+              ) : (
+                '—'
+              )}
+            </div>
+          </div>
+        </div>
+      </div>
+
+      {/* Quiet Secondary Metadata Strip */}
+      <div
+        aria-label="宏观核心状态指标"
+        data-testid="hud-telemetry-pillars"
+        className="flex flex-wrap items-center justify-between gap-x-5 gap-y-2.5 border-t border-white/[0.07] pt-3.5 text-xs tabular-nums"
+      >
+        <div className="flex flex-wrap items-center gap-x-5 gap-y-2">
+          {collateralState ? (
+            <span
+              data-testid="collateral-state-badge"
+              data-collateral-state={collateralState.state_code}
+              title={collateralState.summary_zh}
+              className={cn(
+                'inline-flex items-center gap-1.5 whitespace-nowrap font-medium',
+                toneTextCls(collateralState.tone),
+              )}
+            >
+              <span
+                aria-hidden="true"
+                className={cn(
+                  'h-1.5 w-1.5 shrink-0 rounded-full',
+                  collateralState.tone === 'neg'
+                    ? 'bg-neg'
+                    : collateralState.tone === 'warn'
+                      ? 'bg-warn'
+                      : collateralState.tone === 'pos'
+                        ? 'bg-pos'
+                        : 'bg-slate-400',
+                )}
+              />
+              <span>
+                {formatCollateralBadgeCode(collateralState.state_code)} · {collateralState.label_zh}
+              </span>
+            </span>
+          ) : (
+            <span className="text-muted">抵押品三态 —</span>
+          )}
+
+          {volTermHysteresis && (
+            <>
+              <span aria-hidden="true" className="text-white/15">·</span>
+              <VolTermHysteresisCompact volTerm={volTermHysteresis} />
+            </>
+          )}
+
+          <span aria-hidden="true" className="text-white/15">·</span>
+          <span data-testid="postclose-verdict-pillar" className="inline-flex items-center gap-1.5 whitespace-nowrap">
+            <span className="text-muted">盘后四列</span>
+            {hasPostclose && postcloseConfirmation ? (
+              <span
+                title={postcloseConfirmation.summary_zh || undefined}
+                className={cn('font-medium', toneTextCls(postcloseConfirmation.tone))}
+              >
+                <span className="font-mono font-semibold">
+                  {postcloseConfirmation.passed_count}/{postcloseConfirmation.available_count}
+                </span>
+                {' · '}
+                {postcloseConfirmation.verdict_label_zh}
+              </span>
+            ) : (
+              <span className="font-mono text-muted">—</span>
+            )}
+          </span>
+        </div>
+
+        <div className="flex flex-wrap items-center gap-4">
           <Link
             to="/quant?tab=strategies"
             data-testid="hud-exposure-comparison"
@@ -254,15 +500,14 @@ export function DailyWarRoomVerdictCard({
               </strong>
             </span>
           </Link>
-          <span aria-hidden="true" className="h-3.5 w-px bg-white/[0.10]" />
           <MethodologyPopover
             label="口径"
             title="今日决策宏观口径"
             items={[
               {
-                label: '四维状态读数',
+                label: '顶部大字与状态条',
                 detail:
-                  '顶部状态行汇总抵押品三态、波动期限滞回、八象限综合压力与盘后四列确认，完整归因与历史走势见市场归因页。',
+                  '顶部汇总 SPX、八维综合压力分与 SqueezeMetrics Net GEX；次行展示抵押品三态、波动期限滞回与盘后四列确认。',
               },
               {
                 label: '策略目标暴露',
@@ -285,122 +530,7 @@ export function DailyWarRoomVerdictCard({
         </div>
       </div>
 
-      {/* Borderless Hairline-Separated 4-Pillar Telemetry Row */}
-      <div
-        aria-label="宏观核心状态指标"
-        data-testid="hud-telemetry-pillars"
-        className="grid grid-cols-1 gap-3 border-t border-white/[0.07] pt-3.5 text-xs tabular-nums sm:grid-cols-2 lg:grid-cols-4 lg:gap-0 lg:divide-x lg:divide-white/[0.07]"
-      >
-        {/* Pillar 1: Collateral 3-state */}
-        <div className="flex flex-col gap-1 lg:pr-5">
-          <span className="text-muted">抵押品三态</span>
-          {collateralState ? (
-            <span
-              data-testid="collateral-state-badge"
-              data-collateral-state={collateralState.state_code}
-              title={collateralState.summary_zh}
-              className={`text-table ${cn(
-                'inline-flex items-center gap-1.5 whitespace-nowrap font-medium',
-                toneTextCls(collateralState.tone),
-              )}`}
-            >
-              <span
-                aria-hidden="true"
-                className={cn(
-                  'h-1.5 w-1.5 shrink-0 rounded-full',
-                  collateralState.tone === 'neg'
-                    ? 'bg-neg'
-                    : collateralState.tone === 'warn'
-                      ? 'bg-warn'
-                      : collateralState.tone === 'pos'
-                        ? 'bg-pos'
-                        : 'bg-slate-400',
-                )}
-              />
-              <span>
-                {formatCollateralBadgeCode(collateralState.state_code)} · {collateralState.label_zh}
-              </span>
-            </span>
-          ) : (
-            <span className="font-mono text-table text-muted">—</span>
-          )}
-        </div>
-
-        {/* Pillar 2: vol_term 2-day hysteresis */}
-        <div className="flex flex-col gap-1 lg:px-5">
-          <span className="text-muted">波动期限滞回</span>
-          {volTermHysteresis ? (
-            <div className="flex items-center">
-              <VolTermHysteresisCompact volTerm={volTermHysteresis} />
-            </div>
-          ) : (
-            <span className="font-mono text-table text-muted">—</span>
-          )}
-        </div>
-
-        {/* Pillar 3: Octant composite stress (0–100) + single-axis ≥75 breach pill */}
-        <div className="flex flex-col gap-1 lg:px-5" data-testid="octant-stress-pillar">
-          <span className="text-muted">八象限综合压力</span>
-          <div className="flex flex-wrap items-center gap-2">
-            {octantScore != null ? (
-              <span
-                title={octantTelemetry?.composite_regime_zh || undefined}
-                className="inline-flex items-baseline gap-1.5 whitespace-nowrap"
-              >
-                <strong
-                  className={cn(
-                    'font-mono text-table font-semibold',
-                    bandTextCls(octantTelemetry?.composite_band),
-                  )}
-                >
-                  <OpticalOdometer value={octantScore.toFixed(1)} />
-                </strong>
-                <span className="font-mono text-muted">/ 100</span>
-                <span className={cn('text-xs font-medium', bandTextCls(octantTelemetry?.composite_band))}>
-                  {bandLabelZh(octantTelemetry?.composite_band)}
-                </span>
-              </span>
-            ) : (
-              <span className="font-mono text-table text-muted">—</span>
-            )}
-            {hasBreach && topBreach && (
-              <span
-                data-testid="octant-breach-pill"
-                title={breaches.map((b) => `${b.label_zh} ${b.stress_score.toFixed(0)}`).join(' · ')}
-                className="inline-flex items-center gap-1 rounded-full bg-neg/[0.12] px-2 py-0.5 font-mono text-xs font-medium text-neg whitespace-nowrap"
-              >
-                <span>
-                  {topBreach.label_zh} {Math.round(topBreach.stress_score)}
-                  {breaches.length > 1 ? ` +${breaches.length - 1}` : ''}
-                </span>
-              </span>
-            )}
-          </div>
-        </div>
-
-        {/* Pillar 4: Post-close 4-col verdict */}
-        <div className="flex flex-col gap-1 lg:pl-5" data-testid="postclose-verdict-pillar">
-          <span className="text-muted">盘后四列确认</span>
-          {hasPostclose && postcloseConfirmation ? (
-            <span
-              title={postcloseConfirmation.summary_zh || undefined}
-              className={`text-table ${cn(
-                'inline-flex items-center gap-1.5 whitespace-nowrap font-medium',
-                toneTextCls(postcloseConfirmation.tone),
-              )}`}
-            >
-              <span className="font-mono font-semibold">
-                {postcloseConfirmation.passed_count}/{postcloseConfirmation.available_count}
-              </span>
-              <span>· {postcloseConfirmation.verdict_label_zh}</span>
-            </span>
-          ) : (
-            <span className="font-mono text-table text-muted">—</span>
-          )}
-        </div>
-      </div>
-
-      {/* Crisp 1-Line Triggered-Event Alert Banner (full stats & analogs live on /quant?tab=events) */}
+      {/* Crisp 1-Line Triggered-Event Alert Banner */}
       {banner && (
         <div
           role="status"
@@ -408,7 +538,7 @@ export function DailyWarRoomVerdictCard({
           data-testid="radar-event-alert-banner"
           data-banner-kind={banner.kind}
           className={cn(
-            'flex flex-wrap items-center justify-between gap-x-4 gap-y-1.5 border-t border-white/[0.07] border-l-2 pt-2.5 pl-3.5 text-xs',
+            'flex flex-wrap items-center justify-between gap-x-4 gap-y-1.5 border-l-2 pl-3.5 text-xs',
             banner.kind === 'bottom_fishing'
               ? 'border-l-pos text-pos'
               : banner.kind === 'mixed'

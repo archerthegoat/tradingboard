@@ -1,10 +1,11 @@
 import { useQuery, useQueryClient } from '@tanstack/react-query'
 import { ChevronDown, ChevronUp, MessageSquare, RefreshCw } from 'lucide-react'
-import { useEffect, useRef, useState } from 'react'
+import { useEffect, useMemo, useRef, useState } from 'react'
 import { type DailyBriefResponse, fetchDailyBrief, warmDailyBrief } from '@/api/sidecar'
 import { useAiWorkspace } from '@/components/AiWorkspaceContext'
 import { CopilotMarkdown } from '@/components/CopilotMarkdown'
 import { LivingAiOrb, OpticalPlate, SmoothDisclosure, TactileButton } from '@/components/motion'
+import { StatusGem } from '@/components/Primitives'
 import { useQuickFact } from '@/components/QuickFactContext'
 import { cn } from '@/lib/utils'
 
@@ -13,6 +14,56 @@ type ResolvedBrief = {
   asOf: string | null
   citation: string | null
   isStale: boolean
+}
+
+type SplitBriefContent = {
+  mainMd: string
+  falsifications: string[]
+}
+
+const FALSIFICATION_LINE_RE = /^(?:[-*•]\s*)?(?:\*\*)?(?:证伪条件|证伪观测点|核心证伪|失效条件)/
+const FALSIFICATION_HEADING_RE = /^#{1,4}\s*.*(?:证伪|失效)/
+
+function splitBriefFalsifications(markdown: string): SplitBriefContent {
+  const lines = markdown.split(/\r?\n/)
+  const mainLines: string[] = []
+  const falsifications: string[] = []
+  let inFalsificationSection = false
+
+  for (const rawLine of lines) {
+    const trimmed = rawLine.trim()
+    if (FALSIFICATION_HEADING_RE.test(trimmed)) {
+      inFalsificationSection = true
+      continue
+    }
+    if (/^#{1,4}\s+/.test(trimmed)) {
+      inFalsificationSection = false
+      mainLines.push(rawLine)
+      continue
+    }
+    if (
+      falsifications.length < 3 &&
+      trimmed &&
+      (FALSIFICATION_LINE_RE.test(trimmed) ||
+        (inFalsificationSection && /^(?:[-*•]\s*)?(?:\*\*)?若\b/.test(trimmed)) ||
+        (inFalsificationSection && /^[-*•]\s+/.test(trimmed)))
+    ) {
+      const cleaned = trimmed.replace(/^[-*•]\s*/, '').replace(/\*\*/g, '').trim()
+      if (cleaned) falsifications.push(cleaned)
+      continue
+    }
+    if (trimmed) {
+      mainLines.push(rawLine)
+    } else if (mainLines.length > 0 && mainLines[mainLines.length - 1] !== '') {
+      mainLines.push('')
+    }
+  }
+
+  if (falsifications.length === 0) {
+    return { mainMd: markdown, falsifications: [] }
+  }
+  const mainMd = mainLines.join('\n').trim()
+  return { mainMd: mainMd || markdown, falsifications }
 }
 
 function resolveDailyBriefView(data: DailyBriefResponse, fallbackAsOf: string | null): ResolvedBrief {
@@ -74,13 +125,13 @@ function resolveDailyBriefView(data: DailyBriefResponse, fallbackAsOf: string | 
 }
 
 /**
- * Tab 1 daily AI brief hairline strip (`GET /ai/daily-brief`).
+ * Standalone Above-the-Fold AI 1D Brief Focal Card (`GET /ai/daily-brief`).
  * Silently hides (renders `null`) when Sidecar is offline or `unconfigured`.
- * Data hash citations live in hover tooltips only to keep the executive cockpit free of raw hashes.
+ * Sole persistent rotating `1px` champagne beam ring on `/radar`.
  */
 export function DailyAiBriefStrip({
   asOf = null,
-  embedded = true,
+  embedded = false,
 }: {
   asOf?: string | null
   embedded?: boolean
@@ -147,15 +198,20 @@ export function DailyAiBriefStrip({
   }
 
   const data = briefQuery.data ?? null
-  if (!data || data.status === 'unconfigured') {
+  const view = data ? resolveDailyBriefView(data, asOf) : null
+  const briefMarkdown = view?.markdown ?? null
+  const split = useMemo(
+    () => (briefMarkdown ? splitBriefFalsifications(briefMarkdown) : null),
+    [briefMarkdown],
+  )
+
+  if (!data || data.status === 'unconfigured' || !view) {
     return null
   }
 
-  const view = resolveDailyBriefView(data, asOf)
   const isGenerating = data.status === 'generating'
   const isBusy = isGenerating || isWarming
   const citationTooltip = view.citation ? `数据校验 ${view.citation}` : undefined
-
   const containerCls = embedded ? 'mx-6 mt-5 mb-0' : ''
 
   if (isGenerating && !view.markdown) {
@@ -166,27 +222,29 @@ export function DailyAiBriefStrip({
         aria-label="今日 AI 盘面简报"
         data-testid="daily-ai-brief-strip"
         data-brief-status="generating"
-        className={cn(containerCls, 'px-6 py-5 text-xs')}
+        className={cn(containerCls, 'p-6 sm:p-8 text-xs')}
       >
-        <div className="relative z-10 flex flex-wrap items-center justify-between gap-3">
-          <div className="flex min-w-0 flex-1 flex-col gap-1.5">
-            <div className="flex min-w-0 items-center gap-2.5">
-              <LivingAiOrb busy={true} size={24} />
-              <span className="tb-shimmer-active shrink-0 text-table font-medium" title={citationTooltip}>
-                今日 AI 盘面简报
-              </span>
-              <span className="shrink-0 text-info">生成中…</span>
-              <div
-                role="status"
-                aria-busy="true"
-                aria-label="正在生成今日 AI 盘面简报"
-                data-testid="daily-ai-brief-skeleton"
-                className="h-3 max-w-xs flex-1 animate-pulse rounded bg-white/[0.08]"
-              />
+        <div className="relative z-10 flex flex-wrap items-center justify-between gap-4">
+          <div className="flex min-w-0 flex-1 items-center gap-3.5">
+            <LivingAiOrb busy={true} size={28} />
+            <div className="flex min-w-0 flex-1 flex-col gap-1">
+              <div className="flex items-center gap-2.5">
+                <span className="tb-shimmer-active shrink-0 text-base font-semibold" title={citationTooltip}>
+                  今日 AI 盘面简报
+                </span>
+                <span className="shrink-0 text-info">生成中…</span>
+                <div
+                  role="status"
+                  aria-busy="true"
+                  aria-label="正在生成今日 AI 盘面简报"
+                  data-testid="daily-ai-brief-skeleton"
+                  className="h-3 max-w-xs flex-1 animate-pulse rounded bg-white/[0.08]"
+                />
+              </div>
+              <p className="text-xs text-muted">
+                同时覆盖标准 11 板块与细分自定义主题 · 1W/1M 仅作背景
+              </p>
             </div>
-            <p className="pl-[34px] text-xs text-muted">
-              同时覆盖标准 11 板块与细分自定义主题 · 1W/1M 仅作背景
-            </p>
           </div>
           {view.asOf && (
             <span className="shrink-0 font-mono text-xs text-muted tabular-nums">基准 {view.asOf}</span>
@@ -196,7 +254,7 @@ export function DailyAiBriefStrip({
     )
   }
 
-  if (!view.markdown) {
+  if (!view.markdown || !split) {
     return null
   }
 
@@ -207,58 +265,59 @@ export function DailyAiBriefStrip({
       aria-label="今日 AI 盘面简报"
       data-testid="daily-ai-brief-strip"
       data-brief-status={data.status}
-      className={cn(containerCls, 'flex flex-col')}
+      className={cn(containerCls, 'flex flex-col p-6 sm:p-8')}
     >
-      <header className="relative z-10 flex flex-wrap items-start justify-between gap-3 px-6 py-5">
-        <div className="flex min-w-0 flex-col gap-1">
-          <div className="flex flex-wrap items-center gap-2.5">
-            <LivingAiOrb busy={isBusy} size={24} />
-            <h2
-              title={citationTooltip}
-              className={cn(
-                'text-table font-semibold tracking-tight',
-                isBusy ? 'tb-shimmer-active' : 'text-primary',
-              )}
-            >
-              今日 AI 盘面简报
-            </h2>
-            {(view.isStale || isWarming) && <span className="text-xs text-warn">更新中</span>}
-            {warmError && <span className="text-xs text-muted">{warmError}</span>}
-            {view.asOf && (
-              <span
+      <header className="relative z-10 flex flex-wrap items-center justify-between gap-4">
+        <div className="flex min-w-0 items-center gap-3.5">
+          <LivingAiOrb busy={isBusy} size={28} />
+          <div className="flex min-w-0 flex-col gap-0.5">
+            <div className="flex flex-wrap items-center gap-2.5">
+              <h2
                 title={citationTooltip}
-                className="font-mono text-xs text-muted tabular-nums"
+                className={cn(
+                  'text-base font-semibold tracking-tight',
+                  isBusy ? 'tb-shimmer-active' : 'text-primary',
+                )}
               >
-                基准 {view.asOf}
-              </span>
-            )}
+                今日 AI 盘面简报
+              </h2>
+              {(view.isStale || isWarming) && <span className="text-xs text-warn">更新中</span>}
+              {warmError && <span className="text-xs text-muted">{warmError}</span>}
+              {view.asOf && (
+                <span title={citationTooltip} className="font-mono text-xs text-muted tabular-nums">
+                  基准 {view.asOf}
+                </span>
+              )}
+            </div>
+            <p className="text-xs text-muted">
+              同时覆盖标准 11 板块与细分自定义主题 · 1W/1M 仅作背景
+            </p>
           </div>
-          <p className="pl-[34px] text-xs text-muted">
-            同时覆盖标准 11 板块与细分自定义主题 · 1W/1M 仅作背景
-          </p>
         </div>
 
-        <div className="flex shrink-0 flex-wrap items-center gap-2 pt-0.5">
+        <div className="flex shrink-0 flex-wrap items-center gap-2.5">
           <TactileButton
             variant="glass"
-            size="xs"
+            size="sm"
             data-testid="daily-ai-brief-refresh-btn"
             disabled={isBusy}
             onClick={() => {
               void handleRefreshBrief()
             }}
+            className="px-4 text-xs"
           >
             <RefreshCw className={cn('h-3.5 w-3.5 text-current', isBusy && 'animate-spin')} aria-hidden="true" />
             <span>刷新简报</span>
           </TactileButton>
           <TactileButton
             variant="primary"
-            size="xs"
+            size="sm"
             onClick={() =>
               openCopilot({
                 prompt: `请结合今日 AI 盘面简报（基准 ${view.asOf ?? '最新'}）继续深聊关键驱动、板块分化与核心证伪观测点。`,
               })
             }
+            className="px-4 text-xs"
           >
             <MessageSquare className="h-3.5 w-3.5 text-current" aria-hidden="true" />
             <span>继续深聊</span>
@@ -287,12 +346,40 @@ export function DailyAiBriefStrip({
 
       <SmoothDisclosure open={!collapsed} className="relative z-10">
         {!collapsed && (
-          <>
-            <hr className="tb-hairline mx-6" />
-            <div className="px-6 py-4">
-              <CopilotMarkdown content={view.markdown} onSelectSymbol={openQuickFact} />
+          <div className="mt-5 space-y-5">
+            <div className="max-w-4xl text-base font-light leading-relaxed">
+              <CopilotMarkdown content={split.mainMd} onSelectSymbol={openQuickFact} />
             </div>
-          </>
+
+            {split.falsifications.length > 0 && (
+              <>
+                <hr className="tb-hairline" />
+                <div
+                  data-testid="daily-ai-brief-falsifications"
+                  className="grid grid-cols-1 gap-3 sm:grid-cols-2"
+                >
+                  {split.falsifications.map((line, idx) => {
+                    const colonIdx = line.indexOf('：') >= 0 ? line.indexOf('：') : line.indexOf(':')
+                    const hasLabel = colonIdx > 0 && colonIdx <= 12
+                    const label = hasLabel ? line.slice(0, colonIdx + 1) : ''
+                    const body = hasLabel ? line.slice(colonIdx + 1).trim() : line
+                    return (
+                      <div
+                        key={`${idx}-${line.slice(0, 16)}`}
+                        className="flex items-start gap-2.5 rounded-2xl border border-[#FFF5E0]/[0.06] bg-[#08080A]/50 px-4 py-3 text-xs leading-relaxed text-secondary"
+                      >
+                        <StatusGem tone={idx === 0 ? 'neg' : 'warn'} className="mt-1.5" />
+                        <span>
+                          {label && <strong className="font-medium text-primary">{label}</strong>}
+                          {body}
+                        </span>
+                      </div>
+                    )
+                  })}
+                </div>
+              </>
+            )}
+          </div>
         )}
       </SmoothDisclosure>
     </OpticalPlate>

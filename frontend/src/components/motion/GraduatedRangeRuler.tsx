@@ -100,23 +100,25 @@ export function GraduatedRangeRuler({
           <span className="text-muted">{rightLabel}</span>
         </div>
       )}
-      <div className="relative h-4 w-full" aria-hidden="true">
+      <div
+        className="relative h-6 w-full rounded-lg border border-[#FFF5E0]/[0.06] bg-[#08080A]/55"
+        aria-hidden="true"
+      >
         <svg
-          viewBox="0 0 240 16"
+          viewBox="0 0 240 24"
           preserveAspectRatio="none"
           className="h-full w-full overflow-visible"
         >
-          <line x1={0} y1={8} x2={240} y2={8} stroke="rgba(255, 245, 224, 0.16)" strokeWidth={1} />
           {ticks.map((tick) => (
             <line
               key={tick.idx}
               data-role="ruler-tick"
               x1={tick.x}
-              y1={tick.isMajor ? 2 : 5}
+              y1={tick.isMajor ? 15 : 19}
               x2={tick.x}
-              y2={tick.isMajor ? 14 : 11}
+              y2={24}
               stroke={tick.isMajor ? 'rgba(222, 192, 138, 0.42)' : 'rgba(255, 245, 224, 0.16)'}
-              strokeWidth={1}
+              strokeWidth={tick.isMajor ? 1.5 : 1}
             />
           ))}
         </svg>
@@ -127,7 +129,7 @@ export function GraduatedRangeRuler({
             animate={{ left: `${clampedTailLeftPct}%`, width: `${tailWidthPct}%` }}
             transition={{ duration: 0.34, ease: [0.22, 1, 0.36, 1] }}
             style={{ border: '1px dashed rgba(222, 192, 138, 0.34)' }}
-            className="pointer-events-none absolute top-0.5 h-3 rounded-full bg-transparent"
+            className="pointer-events-none absolute top-1 bottom-1 rounded bg-transparent"
           />
         )}
         <m.div
@@ -136,20 +138,20 @@ export function GraduatedRangeRuler({
           animate={{ left: `${clampedBandLeftPct}%`, width: `${bandWidthPct}%` }}
           transition={{ duration: 0.34, ease: [0.22, 1, 0.36, 1] }}
           style={customBandStyle}
-          className={cn('pointer-events-none absolute top-1 h-2 rounded-full border', bandClassName)}
+          className={cn('pointer-events-none absolute top-1.5 bottom-1.5 rounded border', bandClassName)}
         />
         {emaPct !== null && (
           <span
             data-role="ema20-pin"
             style={{ left: `${emaPct}%` }}
-            className="pointer-events-none absolute top-0.5 h-3 w-0.5 -translate-x-1/2 rounded-full bg-warn/90"
+            className="pointer-events-none absolute top-0 bottom-0 w-px -translate-x-1/2 bg-warn/70"
           />
         )}
         {ma200Pct !== null && (
           <span
             data-role="ma200-pin"
             style={{ left: `${ma200Pct}%` }}
-            className="pointer-events-none absolute top-0.5 h-3 w-0.5 -translate-x-1/2 rounded-full bg-pos/80"
+            className="pointer-events-none absolute top-0 bottom-0 w-px -translate-x-1/2 bg-[#FFF5E0]/35"
           />
         )}
         <m.span
@@ -157,7 +159,7 @@ export function GraduatedRangeRuler({
           initial={false}
           animate={{ left: `${spotLeftPct}%` }}
           transition={{ type: 'spring', stiffness: 360, damping: 30 }}
-          className="pointer-events-none absolute top-1/2 h-2.5 w-2.5 -translate-x-1/2 -translate-y-1/2 rounded-full border border-[#09090B] bg-[#FAF8F3] shadow-[0_0_8px_rgba(250,248,243,0.42)]"
+          className="pointer-events-none absolute top-1/2 h-3.5 w-3.5 -translate-x-1/2 -translate-y-1/2 rounded-full border-2 border-[#09090B] bg-[#FAF8F3] shadow-[0_0_10px_rgba(250,248,243,0.45)]"
         />
       </div>
     </div>

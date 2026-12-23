@@ -132,10 +132,10 @@ function pillarStateToGemTone(state: string | null | undefined): StatusGemTone {
 }
 
 /**
- * Unified 12-col hairline-divided L0 Command Cockpit for Tab 1 (`/radar`):
- * - Zero nested `.tb-plate-hairline` boxes, zero engineering jargon, top above-the-fold AI brief slot.
- * - Left (7/12): macro pillars, FX/gold pulse, GEX/DIX expected ranges, breadth, bidirectional sectors & pullbacks.
- * - Right (5/12): watchlist KPI strip, polarity-aware action alerts, and 72h macro catalysts.
+ * Transparent Editorial Layout Spine for Tab 1 (`/radar`) matching the Style 4 Pro blueprint:
+ * 1. Standalone full-width AI 1D Brief focal card (sole `[data-beam="on"].tb-optical-plate`)
+ * 2. Row 1: Two spacious equal brushed-graphite plates (`预期波动区间` | `板块与细分主题动量`)
+ * 3. Row 2: Two spacious secondary plates (`宏观脉搏与广度` 7/12 | `自选提醒与 72h 催化` 5/12)
  */
 export function WarRoomIntelligencePlate({
   marketVerdict = null,
@@ -220,28 +220,47 @@ export function WarRoomIntelligencePlate({
   }
 
   return (
-    <section aria-label="盘面总览与催化" data-testid="war-room-intelligence-plate" className="tb-plate flex flex-col overflow-hidden">
-      <header className="flex flex-wrap items-center justify-between gap-3 px-6 py-3.5">
-        <h2 className="text-table font-semibold tracking-tight text-primary">盘面与提醒总览</h2>
-        <TactileButton
-          variant="ghost"
-          size="xs"
-          data-testid="radar-deep-explain-btn"
-          onClick={handleDeepExplain}
-          className="text-info hover:text-primary"
-        >
-          <MessageSquare className="h-3.5 w-3.5" aria-hidden="true" />
-          <span>深度解读</span>
-        </TactileButton>
-      </header>
-      <hr className="tb-hairline" />
-
-      {/* Top above-the-fold AI 1D brief focal slot (renders zero DOM when offline/unconfigured) */}
+    <section
+      aria-label="盘面总览与催化"
+      data-testid="war-room-intelligence-plate"
+      className="flex flex-col gap-6"
+    >
+      {/* Standalone Focal AI 1D Brief Hero Card (zero outer box!) */}
       {aiBrief}
 
-      <div className="grid gap-7 p-6 text-xs lg:grid-cols-12">
-        {/* Left 7/12: 市场归因摘要区 */}
-        <div className="flex min-w-0 flex-col gap-5 lg:col-span-7">
+      {/* Row 1: Editorial 2-Column Separate Graphite Plates */}
+      <div className="grid grid-cols-1 gap-6 lg:grid-cols-12">
+        <div className="tb-plate flex flex-col p-6 sm:p-7 lg:col-span-6">
+          <RadarExpectedRangesSection
+            volatility={volatility}
+            market={market}
+            onSelectSymbol={openQuickFact}
+          />
+        </div>
+
+        <div className="tb-plate flex flex-col p-6 sm:p-7 lg:col-span-6">
+          <RadarSectorMomentumSection sectors={sectors} onSelectEtf={openQuickFact} />
+        </div>
+      </div>
+
+      {/* Row 2: Secondary 2-Column Separate Graphite Plates */}
+      <div className="grid grid-cols-1 gap-6 lg:grid-cols-12 text-xs">
+        {/* Left 7/12: 宏观脉搏与广度 */}
+        <article className="tb-plate flex min-w-0 flex-col gap-5 p-6 sm:p-7 lg:col-span-7">
+          <div className="flex items-center justify-between gap-3">
+            <h2 className="text-sm font-semibold tracking-tight text-primary">宏观脉搏与广度</h2>
+            <TactileButton
+              variant="ghost"
+              size="xs"
+              data-testid="radar-deep-explain-btn"
+              onClick={handleDeepExplain}
+              className="text-info hover:text-primary"
+            >
+              <MessageSquare className="h-3.5 w-3.5" aria-hidden="true" />
+              <span>深度解读</span>
+            </TactileButton>
+          </div>
+
           <div className="flex flex-col gap-2.5" data-testid="war-room-four-pillars">
             <div className="flex items-center justify-between gap-2">
               <h3 className="text-xs font-medium uppercase tracking-[0.08em] text-muted">宏观四柱</h3>
@@ -251,7 +270,7 @@ export function WarRoomIntelligencePlate({
               </Link>
             </div>
             {pillars.length > 0 ? (
-              <div className="grid grid-cols-2 gap-3 border-t border-white/[0.06] pt-2.5 sm:grid-cols-4 sm:gap-0 sm:divide-x sm:divide-white/[0.06]">
+              <div className="grid grid-cols-2 gap-3 border-t border-white/[0.06] pt-3 sm:grid-cols-4 sm:gap-0 sm:divide-x sm:divide-white/[0.06]">
                 {pillars.map((p, idx) => (
                   <div key={p.key} className={cn('flex flex-col gap-1 tabular-nums', idx > 0 && 'sm:pl-4', idx < pillars.length - 1 && 'sm:pr-3')}>
                     <span className="text-xs text-muted">{p.title}</span>
@@ -263,16 +282,16 @@ export function WarRoomIntelligencePlate({
                 ))}
               </div>
             ) : (
-              <div className="border-t border-white/[0.06] pt-2.5 text-xs text-muted">四柱状态暂缺</div>
+              <div className="border-t border-white/[0.06] pt-3 text-xs text-muted">四柱状态暂缺</div>
             )}
           </div>
 
           <hr className="tb-hairline" />
-          <div data-testid="war-room-fx-gold-pulse" className="grid grid-cols-3 divide-x divide-white/[0.06] tabular-nums">
+          <div data-testid="war-room-fx-gold-pulse" className="grid grid-cols-1 gap-3 sm:grid-cols-3 sm:gap-0 sm:divide-x sm:divide-white/[0.06] tabular-nums">
             {fxGoldItems.map((item, idx) => (
               <div
                 key={item.key}
-                className={cn('flex flex-wrap items-baseline justify-between gap-x-2 gap-y-0.5', idx > 0 && 'pl-4', idx < fxGoldItems.length - 1 && 'pr-3')}
+                className={cn('flex flex-wrap items-baseline justify-between gap-x-2 gap-y-0.5', idx > 0 && 'sm:pl-4', idx < fxGoldItems.length - 1 && 'sm:pr-3')}
               >
                 <span className="text-muted">{item.label}</span>
                 <div className="flex items-baseline gap-2 font-mono">
@@ -282,9 +301,6 @@ export function WarRoomIntelligencePlate({
               </div>
             ))}
           </div>
-
-          <hr className="tb-hairline" />
-          <RadarExpectedRangesSection volatility={volatility} market={market} onSelectSymbol={openQuickFact} />
 
           <hr className="tb-hairline" />
           <div data-testid="war-room-breadth-summary" className="flex flex-wrap items-center justify-between gap-3 tabular-nums">
@@ -305,9 +321,6 @@ export function WarRoomIntelligencePlate({
           </div>
 
           <hr className="tb-hairline" />
-          <RadarSectorMomentumSection sectors={sectors} onSelectEtf={openQuickFact} />
-
-          <hr className="tb-hairline" />
           <div data-testid="war-room-rotation-pullbacks-line" title={targetSectorTitle} className="flex flex-wrap items-center justify-between gap-2 text-xs tabular-nums">
             {pullbackCounts ? (
               <span className="text-secondary">
@@ -323,10 +336,10 @@ export function WarRoomIntelligencePlate({
               <ArrowRight className="h-3.5 w-3.5" aria-hidden="true" />
             </Link>
           </div>
-        </div>
+        </article>
 
-        {/* Right 5/12: 自选与提醒摘要区 + 72h 宏观催化 */}
-        <div className="flex min-w-0 flex-col gap-5 lg:col-span-5 lg:border-l lg:border-white/[0.07] lg:pl-6">
+        {/* Right 5/12: 自选提醒与 72h 催化 */}
+        <article className="tb-plate flex min-w-0 flex-col gap-5 p-6 sm:p-7 lg:col-span-5">
           <div className="flex flex-col gap-3">
             <div data-testid="war-room-watchlist-kpis" aria-label="自选核心指标计数" className="flex flex-wrap items-center gap-x-2.5 gap-y-1 border-b border-white/[0.06] pb-3 text-xs tabular-nums text-secondary">
               <span>核心 <strong className="font-mono font-semibold text-primary">{kpis.coreCount}</strong></span>
@@ -396,7 +409,7 @@ export function WarRoomIntelligencePlate({
               </ul>
             )}
           </div>
-        </div>
+        </article>
       </div>
     </section>
   )

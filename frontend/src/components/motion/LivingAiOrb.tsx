@@ -3,7 +3,7 @@ import { cn } from '@/lib/utils'
 
 export type LivingAiOrbProps = {
   busy?: boolean
-  size?: 18 | 24
+  size?: 18 | 24 | 28
   shimmerText?: ReactNode
   ariaLabel?: string
   className?: string
