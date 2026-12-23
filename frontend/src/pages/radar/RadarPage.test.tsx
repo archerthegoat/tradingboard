@@ -750,6 +750,41 @@ test('Legacy 404 fallback on /api/screens/radar degrades cleanly without crashin
   expect(screen.getByTestId('radar-quant-event-rail')).toHaveTextContent('已上线策略 (0)')
 })
 
+test('Legacy 404 fallback surfaces per-strategy role=alert when /api/strategies/{id}/signal fails', async () => {
+  vi.stubGlobal(
+    'fetch',
+    vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
+      const req = input instanceof Request ? input : new Request(input, init)
+      const url = new URL(req.url)
+      if (url.pathname === '/api/screens/market') return json(marketPayload)
+      if (url.pathname === '/api/events/radar') return json({ ...radarPayload, published_active: [], published_all: [] })
+      if (url.pathname === '/api/strategies') return json({ ...strategiesPayload, items: [strategiesPayload.items[1]] })
+      if (url.pathname === '/api/strategies/102/signal') return json({ detail: '信号服务超时' }, 500)
+      if (url.pathname === '/api/status') {
+        return json({ generation: 1, as_of: '2026-12-10', generated_at: '2026-12-10T18:00:00Z', cache_entries: 1, cache_bytes: 1000, freshness: { expected_session: '2026-12-10', groups: [], stale: [] } })
+      }
+      return json({}, 404)
+    }),
+  )
+
+  render(
+    <QueryClientProvider client={new QueryClient({ defaultOptions: { queries: { retry: false } } })}>
+      <MemoryRouter initialEntries={['/radar']}>
+        <App />
+      </MemoryRouter>
+    </QueryClientProvider>,
+  )
+
+  const errAlert = await screen.findByTestId('promoted-strategy-error-fail_closed_sleeve')
+  expect(errAlert).toHaveAttribute('role', 'alert')
+  expect(errAlert).toHaveTextContent('实时信号读取失败')
+  expect(errAlert).toHaveTextContent('信号服务超时')
+  expect(within(errAlert).getByRole('link', { name: /详情/ })).toHaveAttribute(
+    'href',
+    '/quant?tab=strategies&skey=fail_closed_sleeve&sv=1&stab=signal',
+  )
+})
+
 test('v11.0 Tab 1 static hygiene guard: ZERO Sparkles/✦, backdrop-blur, tb-glass, shadow-[0_0_*], or sidecar-* query keys in owned radar files', () => {
   const ownedSources = import.meta.glob<string>(
     [

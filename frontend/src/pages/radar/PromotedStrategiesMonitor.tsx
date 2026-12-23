@@ -80,11 +80,18 @@ export function PortfolioExposureAndPulse({
     const backendHasExp = isNum(combinedExposurePct)
     const { entries: bffEntries, cashWeight: bffCash } = normalizeAllocationWeights(combinedSymbolWeights, cashWeight)
 
-    const loadedAll = promotedStrategies.map((s, idx) => ({
-      strategy: s,
-      signal: signalsById?.[s.id] ?? signalQueries[idx]?.data ?? null,
-    }))
+    const loadedAll = promotedStrategies.map((s, idx) => {
+      const bffSig = signalsById?.[s.id]
+      const q = signalQueries[idx]
+      return {
+        strategy: s,
+        signal: bffSig ?? q?.data ?? null,
+        isError: !bffSig && Boolean(q?.isError),
+        errorMessage: !bffSig && q?.error instanceof Error ? q.error.message : null,
+      }
+    })
     const incompleteEntries = loadedAll.filter((entry) => entry.signal != null && !entry.signal.complete)
+    const errorEntries = loadedAll.filter((entry) => entry.signal == null && entry.isError)
     const loadedSignals = loadedAll
       .map((entry) => entry.signal)
       .filter((sig): sig is TargetExposureSignalResponse => Boolean(sig && sig.complete && isNum(sig.sleeve_exposure)))
@@ -104,6 +111,7 @@ export function PortfolioExposureAndPulse({
         cashFrac: resolvedCash,
         hasLiveAggregate: expFrac != null || bffEntries.length > 0,
         incompleteEntries,
+        errorEntries,
       }
     }
 
@@ -115,6 +123,7 @@ export function PortfolioExposureAndPulse({
         cashFrac: null,
         hasLiveAggregate: false,
         incompleteEntries,
+        errorEntries,
       }
     }
 
@@ -143,6 +152,7 @@ export function PortfolioExposureAndPulse({
       cashFrac: Math.max(0, 1 - avgExp),
       hasLiveAggregate: true,
       incompleteEntries,
+      errorEntries,
     }
   }, [cashWeight, combinedExposurePct, combinedSymbolWeights, exposureDeltaPp, promotedStrategies, signalQueries, signalsById])
 
@@ -266,8 +276,29 @@ export function PortfolioExposureAndPulse({
       ) : (
         <>
           <AggregateExposureSummaryRow aggregate={aggregate} onOpenQuickFact={openQuickFact} />
-          {aggregate.incompleteEntries.length > 0 && (
+          {(aggregate.incompleteEntries.length > 0 || aggregate.errorEntries.length > 0) && (
             <div className="flex flex-col gap-1.5 border-t border-white/[0.06] pt-2.5">
+              {aggregate.errorEntries.map(({ strategy, errorMessage: sigErr }) => (
+                <div
+                  key={`err-${strategy.id}`}
+                  role="alert"
+                  data-testid={`promoted-strategy-error-${strategy.key}`}
+                  className="flex flex-wrap items-center justify-between gap-2 border-l-2 border-l-neg pl-3 py-1 text-xs text-neg"
+                >
+                  <div className="flex min-w-0 flex-wrap items-center gap-2">
+                    <ShieldAlert className="h-3.5 w-3.5 shrink-0" aria-hidden="true" />
+                    <span className="font-mono font-semibold text-primary">{strategy.key}</span>
+                    <span>实时信号读取失败（严禁沿用前值）</span>
+                    {sigErr && <span className="text-secondary">· {sigErr}</span>}
+                  </div>
+                  <Link
+                    to={`/quant?tab=strategies&skey=${encodeURIComponent(strategy.key)}&sv=${strategy.version}&stab=signal`}
+                    className="shrink-0 whitespace-nowrap font-medium text-info hover:text-primary"
+                  >
+                    详情 →
+                  </Link>
+                </div>
+              ))}
               {aggregate.incompleteEntries.map(({ strategy, signal }) => {
                 const reasonText =
                   signal?.missing_reasons && signal.missing_reasons.length > 0

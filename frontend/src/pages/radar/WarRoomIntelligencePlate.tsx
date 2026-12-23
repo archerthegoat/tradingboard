@@ -1,12 +1,10 @@
 import {
   ArrowRight,
-  Check,
   ExternalLink,
   MessageSquare,
   Newspaper,
   TrendingDown,
   TrendingUp,
-  X,
 } from 'lucide-react'
 import { type ReactNode, useMemo, useState } from 'react'
 import { Link } from 'react-router'
@@ -571,21 +569,19 @@ export function WarRoomIntelligencePlate({
                         ) : prior.status === 'in_band' ? (
                           <span
                             aria-label={`${sym} 昨日落在校准带内`}
-                            className="inline-flex items-center gap-0.5 font-mono font-semibold text-pos"
+                            className="font-mono font-semibold text-pos"
                           >
-                            <Check className="h-3.5 w-3.5" aria-hidden="true" />
-                            <span>✓</span>
+                            ✓
                           </span>
                         ) : (
                           <span
                             aria-label={`${sym} 昨日${prior.status === 'upper_exceed' ? '向上' : '向下'}越界`}
                             className={cn(
-                              'inline-flex items-center gap-0.5 font-mono font-semibold',
+                              'font-mono font-semibold',
                               prior.status === 'upper_exceed' ? 'text-warn' : 'text-neg',
                             )}
                           >
-                            <X className="h-3.5 w-3.5" aria-hidden="true" />
-                            <span>✗</span>
+                            ✗
                           </span>
                         )}
                       </div>

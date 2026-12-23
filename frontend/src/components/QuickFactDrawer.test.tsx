@@ -880,7 +880,7 @@ test('RadarPage renders lean 60s Obsidian Dark cockpit without 550KB momentum fe
               list_bucket: 'portfolio',
               close: 145.0,
               ret_1d_pct: 1.2,
-              days_to_earnings: 9,
+              earnings_countdown_days: 9,
               active_trigger_count: 1,
               fired_trigger_count: 0,
             },

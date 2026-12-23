@@ -115,11 +115,11 @@ export function MarketPage() {
   useEffect(() => {
     if (prevTabRef.current !== activeTab) {
       prevTabRef.current = activeTab
-      if (mainRef.current) {
+      if (mainRef.current && !location.hash) {
         mainRef.current.scrollTop = 0
       }
     }
-  }, [activeTab])
+  }, [activeTab, location.hash])
 
   useEffect(() => {
     if (activeTab === 'volatility' && wantPcaOpen) {
@@ -450,6 +450,11 @@ function EditorialMarketRibbon({
         ? v.toLocaleString('en-US', { minimumFractionDigits: 1, maximumFractionDigits: 1 })
         : fmtFixed(v, 2)
 
+  const dur = conclusion?.since
+    ? (conclusion.duration_days != null ? `第 ${conclusion.duration_days} 日（自 ${conclusion.since}）` : `自 ${conclusion.since}`)
+    : conclusion?.duration_days != null
+      ? `持续 ${conclusion.duration_days} 日`
+      : null
   const colShort =
     col?.state_code === 'state_3_macro_washout'
       ? '状态三'
@@ -610,7 +615,7 @@ function EditorialMarketRibbon({
             items={[
               {
                 label: '纯事实状态口径',
-                detail: `截至 ${data.as_of ?? '—'} · 风险规则 ${data.risk_version} · ${(data.summary?.channels ?? []).map((ch) => `${ch.title} ${PILLAR_STATE_STYLE[ch.state].label}`).join(' · ')} · 广度 ${breadthTag(breadth) ?? '—'}。`,
+                detail: `截至 ${data.as_of ?? '—'}${dur ? ` · ${dur}` : ''} · 风险规则 ${data.risk_version} · ${(data.summary?.channels ?? []).map((ch) => `${ch.title} ${PILLAR_STATE_STYLE[ch.state].label}`).join(' · ')} · 广度 ${breadthTag(breadth) ?? '—'}。`,
               },
               {
                 label: `较 ${prevDate ?? '上一日'}`,

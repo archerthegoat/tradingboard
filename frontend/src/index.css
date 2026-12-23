@@ -161,17 +161,6 @@
       0 24px 60px -28px rgba(2, 8, 20, 0.72);
   }
 
-  /* Subtle recessed well for frameless charts (replaces harsh opaque bg-canvas cutouts) */
-  .tb-chart-well {
-    background: rgba(7, 11, 18, 0.5);
-  }
-
-  /* Flat hairline-divided editorial grid utility (use with gap-px instead of nested bordered boxes) */
-  .tb-hairline-grid {
-    gap: 1px;
-    background-color: rgba(228, 240, 255, 0.08);
-  }
-
   /* Weightless frosted sub-plate for flat breathing-room layout without box-in-box clutter */
   .tb-plate-hairline {
     background: rgba(235, 245, 255, 0.022);

@@ -303,7 +303,7 @@ const sampleRanges: ExpectedRangesPanelModel = {
   ],
 }
 
-function renderWithVol(payload: VolatilityScreen) {
+function renderWithVol(payload: VolatilityScreen, initialEntry = '/volatility') {
   vi.stubGlobal(
     'fetch',
     vi.fn(async (input: RequestInfo | URL) => {
@@ -321,7 +321,7 @@ function renderWithVol(payload: VolatilityScreen) {
   const qc = new QueryClient({ defaultOptions: { queries: { retry: false } } })
   return render(
     <QueryClientProvider client={qc}>
-      <MemoryRouter initialEntries={['/volatility']}>
+      <MemoryRouter initialEntries={[initialEntry]}>
         <AiWorkspaceProvider>
           <QuickFactProvider>
             <VolatilityPage />
@@ -376,5 +376,19 @@ describe('v13 PR C expected range panel', () => {
     renderWithVol({ ...baseVol, expected_ranges: null })
     await screen.findByText('波动、信用与期权 IV 曲线')
     expect(screen.queryByTestId('expected-ranges-panel')).toBeNull()
+  })
+
+  test('scrolls #expected-ranges into view on /market?tab=volatility#expected-ranges navigation', async () => {
+    const scrollIntoViewMock = vi.fn()
+    const origScrollIntoView = Element.prototype.scrollIntoView
+    Element.prototype.scrollIntoView = scrollIntoViewMock
+    try {
+      renderWithVol({ ...baseVol, expected_ranges: sampleRanges }, '/market?tab=volatility#expected-ranges')
+      await screen.findByTestId('expected-ranges-panel')
+      expect(scrollIntoViewMock).toHaveBeenCalledWith({ behavior: 'smooth', block: 'start' })
+      expect((scrollIntoViewMock.mock.instances[0] as HTMLElement | undefined)?.id).toBe('expected-ranges')
+    } finally {
+      Element.prototype.scrollIntoView = origScrollIntoView
+    }
   })
 })

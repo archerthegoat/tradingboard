@@ -267,7 +267,8 @@ test('the market page leads with Obsidian pure-fact header, four-pillar radar, f
   expect(screen.queryByTestId('macro-news-catalyst-strip')).toBeNull()
   expect(screen.queryByTestId('macro-fx-gold-anchor-strip')).toBeNull()
   await userEvent.click(within(today).getByRole('button', { name: '市场客观状态与独立轮次历史口径' }))
-  expect(await screen.findByText(/趋势 正常 · 波动 高 · 信用 高/)).toBeInTheDocument()
+  expect(await screen.findByText(/第 3 日（自 2026-11-05）/)).toBeInTheDocument()
+  expect(screen.getByText(/趋势 正常 · 波动 高 · 信用 高/)).toBeInTheDocument()
   expect(screen.getByText(/历史参照（63日）：9 轮独立样本，相对基准中位超额 \+1\.1pp（未达显著）/)).toBeInTheDocument()
   await userEvent.keyboard('{Escape}')
 

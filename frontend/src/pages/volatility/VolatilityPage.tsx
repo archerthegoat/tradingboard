@@ -1,5 +1,6 @@
 import { useQuery } from '@tanstack/react-query'
-import { Fragment, useMemo, useState } from 'react'
+import { Fragment, useEffect, useMemo, useState } from 'react'
+import { useLocation } from 'react-router'
 import {
   type CreditLiquidityCard,
   type ExpectedRangeHorizonModel,
@@ -206,6 +207,7 @@ function buildVrpZones(points: readonly (VrpPointModel & { time: string })[]): S
 }
 
 export function VolatilityPage({ embedded = false }: { embedded?: boolean } = {}) {
+  const location = useLocation()
   const query = useQuery(volatilityQuery)
   const status = useQuery(statusQuery)
   const [rawRange, setRange] = useLocalStorageState<ChartRange>(CHART_RANGE_STORAGE_KEY, '6M')
@@ -218,6 +220,12 @@ export function VolatilityPage({ embedded = false }: { embedded?: boolean } = {}
   })
 
   const data = query.data
+
+  useEffect(() => {
+    if (location.hash === '#expected-ranges' && (data?.expected_ranges?.symbols?.length ?? 0) > 0) {
+      document.getElementById('expected-ranges')?.scrollIntoView?.({ behavior: 'smooth', block: 'start' })
+    }
+  }, [data?.expected_ranges, location.hash, location.key])
 
   const { heroSeries, heroZones, hasVrpSeries, latestVrp, vrpAvg } = useMemo(() => {
     if (!data) {
