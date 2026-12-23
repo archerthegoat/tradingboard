@@ -60,12 +60,16 @@ from app.actions.pipeline.datasets import (
     reconcile_edgar_symbols,
     refresh_cboe,
     refresh_cftc,
+    refresh_cftc_tff,
     refresh_dividends,
     refresh_earnings,
     refresh_earnings_nasdaq,
+    refresh_fed_rate_path,
     refresh_fundamentals,
     refresh_fundamentals_edgar,
     refresh_holdings,
+    refresh_news_feeds,
+    refresh_options_volume,
     refresh_series,
     refresh_shiller,
     refresh_squeezemetrics,
@@ -504,6 +508,32 @@ def refresh_flows_endpoint(
     return _to_refresh_response(results)
 
 
+@router.post(
+    "/api/data/refresh/macro-intel",
+    operation_id="refreshMacroIntel",
+    dependencies=[Depends(require_write_token)],
+)
+def refresh_macro_intel_endpoint(
+    conn: Conn,
+    yahoo_http: Yahoo,
+    fred_http: Fred,
+    cftc_http: Cftc,
+    now: Now,
+) -> RefreshResponse:
+    """Refresh Wave 3 supplemental feeds: Fed rate path, CFTC TFF, news, and options PCR."""
+    results = refresh_fed_rate_path(conn, fred_http, yahoo_http, now)
+    results += refresh_cftc_tff(conn, cftc_http, now)
+    results += refresh_news_feeds(conn, now)
+    results += refresh_options_volume(conn, now)
+    memo.invalidate(conn, "market")
+    memo.invalidate(conn, "volatility")
+    memo.invalidate(conn, "options")
+    memo.invalidate(conn, "screen_radar")
+    memo.invalidate(conn, "news")
+    memo.invalidate(conn, "status")
+    return _to_refresh_response(results)
+
+
 __all__ = [
     "DAILY_WORKERS",
     "FLOW_WORKERS",
@@ -553,15 +583,20 @@ __all__ = [
     "refresh_catchup_endpoint",
     "refresh_cboe",
     "refresh_cftc",
+    "refresh_cftc_tff",
     "refresh_dividends",
     "refresh_dividends_endpoint",
     "refresh_earnings",
     "refresh_earnings_nasdaq",
+    "refresh_fed_rate_path",
     "refresh_flows_endpoint",
     "refresh_fundamentals",
     "refresh_fundamentals_edgar",
     "refresh_fundamentals_endpoint",
     "refresh_holdings",
+    "refresh_macro_intel_endpoint",
+    "refresh_news_feeds",
+    "refresh_options_volume",
     "refresh_series",
     "refresh_shiller",
     "refresh_single_symbols",

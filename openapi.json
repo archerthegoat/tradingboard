@@ -3884,6 +3884,86 @@
         }
       }
     },
+    "/api/options/chain-snapshot": {
+      "post": {
+        "summary": "Ingest Options Chain Snapshot",
+        "description": "Validate, analyze, and persist a full options chain snapshot (token-gated).",
+        "operationId": "ingestOptionsChainSnapshot",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/OptionsChainSnapshotRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/OptionsChainIngestResponse"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/options/summary": {
+      "get": {
+        "summary": "Get Options Summary",
+        "description": "Return honest options volume PCR, OPEX context, expiries, and stored chain analytics.",
+        "operationId": "getOptionsSummary",
+        "parameters": [
+          {
+            "name": "symbol",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "string",
+              "default": "SPY",
+              "title": "Symbol"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/OptionsStructurePanelModel"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
     "/api/ledger/verify": {
       "get": {
         "summary": "Verify Ledger Endpoint",
@@ -5649,6 +5729,25 @@
           }
         }
       }
+    },
+    "/api/data/refresh/macro-intel": {
+      "post": {
+        "summary": "Refresh Macro Intel Endpoint",
+        "description": "Refresh Wave 3 supplemental feeds: Fed rate path, CFTC TFF, news, and options PCR.",
+        "operationId": "refreshMacroIntel",
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/RefreshResponse"
+                }
+              }
+            }
+          }
+        }
+      }
     }
   },
   "components": {
@@ -6611,6 +6710,40 @@
           "cadence"
         ],
         "title": "CatalogItem"
+      },
+      "CftcTffPanelModel": {
+        "properties": {
+          "as_of": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "As Of"
+          },
+          "note": {
+            "type": "string",
+            "title": "Note",
+            "default": "CFTC TFF 周度报告（周二持仓、周五公布，区分资产管理机构与杠杆资金，仅作现状描述）"
+          },
+          "naaim_note": {
+            "type": "string",
+            "title": "Naaim Note",
+            "default": "naaim.org 未提供可直接抓取的结构化机器接口，当前采用 CFTC TFF 资产管理机构（Asset Manager）官方周报仓位作为机构参与度代理指标。"
+          },
+          "contracts": {
+            "items": {
+              "$ref": "#/components/schemas/TffContractSummaryModel"
+            },
+            "type": "array",
+            "title": "Contracts"
+          }
+        },
+        "type": "object",
+        "title": "CftcTffPanelModel"
       },
       "ChannelState": {
         "properties": {
@@ -13407,6 +13540,78 @@
         "type": "object",
         "title": "ExpectedRangesPanelModel"
       },
+      "ExpiryChainSummaryModel": {
+        "properties": {
+          "expiry": {
+            "type": "string",
+            "title": "Expiry"
+          },
+          "call_oi": {
+            "type": "integer",
+            "title": "Call Oi"
+          },
+          "put_oi": {
+            "type": "integer",
+            "title": "Put Oi"
+          },
+          "oi_pcr": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Oi Pcr"
+          },
+          "net_gex_bn": {
+            "type": "number",
+            "title": "Net Gex Bn"
+          },
+          "call_wall": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Call Wall"
+          },
+          "put_wall": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Put Wall"
+          },
+          "max_pain": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Max Pain"
+          }
+        },
+        "type": "object",
+        "required": [
+          "expiry",
+          "call_oi",
+          "put_oi",
+          "net_gex_bn"
+        ],
+        "title": "ExpiryChainSummaryModel"
+      },
       "FactorHorizonStatsModel": {
         "properties": {
           "horizon": {
@@ -14236,6 +14441,56 @@
         "title": "FedBalanceSheetDelta13wModel",
         "description": "13-week marginal change ($B) per independent H.4.1 component (zero summed scalar)."
       },
+      "FedFuturesNodeModel": {
+        "properties": {
+          "contract_month": {
+            "type": "string",
+            "title": "Contract Month"
+          },
+          "series_key": {
+            "type": "string",
+            "title": "Series Key"
+          },
+          "implied_rate": {
+            "type": "number",
+            "title": "Implied Rate"
+          },
+          "obs_date": {
+            "type": "string",
+            "title": "Obs Date"
+          },
+          "delta_vs_current_bp": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Delta Vs Current Bp"
+          },
+          "implied_cuts_25bp": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Implied Cuts 25Bp"
+          }
+        },
+        "type": "object",
+        "required": [
+          "contract_month",
+          "series_key",
+          "implied_rate",
+          "obs_date"
+        ],
+        "title": "FedFuturesNodeModel"
+      },
       "FedPivotTriggersModel": {
         "properties": {
           "claims_gt_240k": {
@@ -14330,6 +14585,185 @@
           "jpy_carry_alert"
         ],
         "title": "FedPivotsAndCarryModel"
+      },
+      "FedRatePathModel": {
+        "properties": {
+          "as_of": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "As Of"
+          },
+          "target_lower": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Target Lower"
+          },
+          "target_upper": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Target Upper"
+          },
+          "target_mid": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Target Mid"
+          },
+          "effr": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Effr"
+          },
+          "sofr": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Sofr"
+          },
+          "iorb": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Iorb"
+          },
+          "baseline_rate": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Baseline Rate"
+          },
+          "baseline_source": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Baseline Source"
+          },
+          "terminal_6m_rate": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Terminal 6M Rate"
+          },
+          "terminal_12m_rate": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Terminal 12M Rate"
+          },
+          "priced_cuts_12m_bp": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Priced Cuts 12M Bp"
+          },
+          "priced_cuts_12m_steps": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Priced Cuts 12M Steps"
+          },
+          "front_curve_inversion_bp": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Front Curve Inversion Bp"
+          },
+          "stance_label_zh": {
+            "type": "string",
+            "title": "Stance Label Zh",
+            "default": ""
+          },
+          "curve_nodes": {
+            "items": {
+              "$ref": "#/components/schemas/RateCurveNodeModel"
+            },
+            "type": "array",
+            "title": "Curve Nodes"
+          },
+          "futures_strip": {
+            "items": {
+              "$ref": "#/components/schemas/FedFuturesNodeModel"
+            },
+            "type": "array",
+            "title": "Futures Strip"
+          }
+        },
+        "type": "object",
+        "title": "FedRatePathModel"
       },
       "FinancialQualitySummaryModel": {
         "properties": {
@@ -17503,6 +17937,26 @@
             "anyOf": [
               {
                 "$ref": "#/components/schemas/FedPivotsAndCarryModel"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "fed_rate_path": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/FedRatePathModel"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "cftc_tff": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/CftcTffPanelModel"
               },
               {
                 "type": "null"
@@ -21319,6 +21773,539 @@
           "available_axes"
         ],
         "title": "OctantTelemetryModel"
+      },
+      "OpexContextModel": {
+        "properties": {
+          "as_of": {
+            "type": "string",
+            "title": "As Of"
+          },
+          "next_monthly_opex": {
+            "type": "string",
+            "title": "Next Monthly Opex"
+          },
+          "days_to_opex": {
+            "type": "integer",
+            "title": "Days To Opex"
+          },
+          "prev_monthly_opex": {
+            "type": "string",
+            "title": "Prev Monthly Opex"
+          },
+          "days_since_prev_opex": {
+            "type": "integer",
+            "title": "Days Since Prev Opex"
+          },
+          "opex_window": {
+            "type": "string",
+            "enum": [
+              "opex_day",
+              "opex_week",
+              "post_opex",
+              "mid_cycle"
+            ],
+            "title": "Opex Window"
+          },
+          "gex_regime": {
+            "type": "string",
+            "enum": [
+              "positive_dampening",
+              "negative_amplifying",
+              "neutral",
+              "unavailable"
+            ],
+            "title": "Gex Regime"
+          },
+          "regime_explainer_zh": {
+            "type": "string",
+            "title": "Regime Explainer Zh"
+          }
+        },
+        "type": "object",
+        "required": [
+          "as_of",
+          "next_monthly_opex",
+          "days_to_opex",
+          "prev_monthly_opex",
+          "days_since_prev_opex",
+          "opex_window",
+          "gex_regime",
+          "regime_explainer_zh"
+        ],
+        "title": "OpexContextModel"
+      },
+      "OptionContractInputModel": {
+        "properties": {
+          "expiry": {
+            "type": "string",
+            "title": "Expiry"
+          },
+          "strike": {
+            "type": "number",
+            "title": "Strike"
+          },
+          "right": {
+            "type": "string",
+            "enum": [
+              "call",
+              "put"
+            ],
+            "title": "Right"
+          },
+          "oi": {
+            "type": "integer",
+            "minimum": 0.0,
+            "title": "Oi"
+          },
+          "volume": {
+            "anyOf": [
+              {
+                "type": "integer",
+                "minimum": 0.0
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Volume"
+          },
+          "iv": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Iv"
+          },
+          "gamma": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Gamma"
+          }
+        },
+        "additionalProperties": false,
+        "type": "object",
+        "required": [
+          "expiry",
+          "strike",
+          "right",
+          "oi"
+        ],
+        "title": "OptionContractInputModel"
+      },
+      "OptionsChainIngestResponse": {
+        "properties": {
+          "symbol": {
+            "type": "string",
+            "title": "Symbol"
+          },
+          "as_of": {
+            "type": "string",
+            "title": "As Of"
+          },
+          "snapshot_kind": {
+            "type": "string",
+            "const": "full_chain",
+            "title": "Snapshot Kind",
+            "default": "full_chain"
+          },
+          "contract_count": {
+            "type": "integer",
+            "title": "Contract Count"
+          },
+          "expiries_count": {
+            "type": "integer",
+            "title": "Expiries Count"
+          },
+          "total_net_gex_bn": {
+            "type": "number",
+            "title": "Total Net Gex Bn"
+          },
+          "gamma_flip": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Gamma Flip"
+          },
+          "call_wall": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Call Wall"
+          },
+          "put_wall": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Put Wall"
+          },
+          "max_pain": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Max Pain"
+          },
+          "oi_pcr": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Oi Pcr"
+          },
+          "basis": {
+            "type": "string",
+            "title": "Basis"
+          },
+          "generation": {
+            "type": "integer",
+            "title": "Generation"
+          }
+        },
+        "type": "object",
+        "required": [
+          "symbol",
+          "as_of",
+          "contract_count",
+          "expiries_count",
+          "total_net_gex_bn",
+          "basis",
+          "generation"
+        ],
+        "title": "OptionsChainIngestResponse"
+      },
+      "OptionsChainSnapshotRequest": {
+        "properties": {
+          "symbol": {
+            "type": "string",
+            "title": "Symbol"
+          },
+          "as_of": {
+            "type": "string",
+            "title": "As Of"
+          },
+          "source": {
+            "type": "string",
+            "title": "Source"
+          },
+          "spot": {
+            "type": "number",
+            "title": "Spot"
+          },
+          "risk_free_rate": {
+            "type": "number",
+            "title": "Risk Free Rate",
+            "default": 0.045
+          },
+          "contracts": {
+            "items": {
+              "$ref": "#/components/schemas/OptionContractInputModel"
+            },
+            "type": "array",
+            "maxItems": 25000,
+            "minItems": 1,
+            "title": "Contracts"
+          }
+        },
+        "additionalProperties": false,
+        "type": "object",
+        "required": [
+          "symbol",
+          "as_of",
+          "source",
+          "spot",
+          "contracts"
+        ],
+        "title": "OptionsChainSnapshotRequest"
+      },
+      "OptionsStructurePanelModel": {
+        "properties": {
+          "symbol": {
+            "type": "string",
+            "title": "Symbol",
+            "default": "SPY"
+          },
+          "as_of": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "As Of"
+          },
+          "volume_pcr": {
+            "items": {
+              "$ref": "#/components/schemas/OptionsVolumePcrRowModel"
+            },
+            "type": "array",
+            "title": "Volume Pcr"
+          },
+          "opex": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/OpexContextModel"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "expiries": {
+            "items": {
+              "type": "string"
+            },
+            "type": "array",
+            "title": "Expiries"
+          },
+          "expiries_as_of": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Expiries As Of"
+          },
+          "chain_available": {
+            "type": "boolean",
+            "title": "Chain Available",
+            "default": false
+          },
+          "chain_source": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Chain Source"
+          },
+          "chain_as_of": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Chain As Of"
+          },
+          "chain_spot": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Chain Spot"
+          },
+          "basis": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Basis"
+          },
+          "total_net_gex_bn": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Total Net Gex Bn"
+          },
+          "gamma_flip": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Gamma Flip"
+          },
+          "call_wall": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Call Wall"
+          },
+          "put_wall": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Put Wall"
+          },
+          "max_pain": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Max Pain"
+          },
+          "oi_pcr": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Oi Pcr"
+          },
+          "per_expiry": {
+            "items": {
+              "$ref": "#/components/schemas/ExpiryChainSummaryModel"
+            },
+            "type": "array",
+            "title": "Per Expiry"
+          },
+          "chain_note": {
+            "type": "string",
+            "title": "Chain Note",
+            "default": "尚未接入全量期权链快照（full_chain）；GEX、Gamma Flip、Call/Put Wall 与 Max Pain 均保持空值，不作虚构估算。"
+          }
+        },
+        "type": "object",
+        "title": "OptionsStructurePanelModel"
+      },
+      "OptionsVolumePcrRowModel": {
+        "properties": {
+          "symbol": {
+            "type": "string",
+            "title": "Symbol"
+          },
+          "label": {
+            "type": "string",
+            "title": "Label"
+          },
+          "as_of": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "As Of"
+          },
+          "call_volume": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Call Volume"
+          },
+          "put_volume": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Put Volume"
+          },
+          "volume_pcr": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Volume Pcr"
+          },
+          "volume_pcr_1y_pct": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Volume Pcr 1Y Pct"
+          }
+        },
+        "type": "object",
+        "required": [
+          "symbol",
+          "label"
+        ],
+        "title": "OptionsVolumePcrRowModel"
       },
       "PcaVerdictModel": {
         "properties": {
@@ -26657,6 +27644,46 @@
           "width_pct"
         ],
         "title": "RangeBandModel"
+      },
+      "RateCurveNodeModel": {
+        "properties": {
+          "key": {
+            "type": "string",
+            "title": "Key"
+          },
+          "label": {
+            "type": "string",
+            "title": "Label"
+          },
+          "rate": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Rate"
+          },
+          "as_of": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "As Of"
+          }
+        },
+        "type": "object",
+        "required": [
+          "key",
+          "label"
+        ],
+        "title": "RateCurveNodeModel"
       },
       "RealizedComparisonCurveModel": {
         "properties": {
@@ -34437,6 +35464,184 @@
         ],
         "title": "TermRatioModel"
       },
+      "TffCohortStatsModel": {
+        "properties": {
+          "cohort": {
+            "type": "string",
+            "enum": [
+              "asset_manager",
+              "leveraged_money"
+            ],
+            "title": "Cohort"
+          },
+          "label_zh": {
+            "type": "string",
+            "title": "Label Zh"
+          },
+          "long": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Long"
+          },
+          "short": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Short"
+          },
+          "net": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Net"
+          },
+          "net_change_1w": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Net Change 1W"
+          },
+          "long_pct_oi": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Long Pct Oi"
+          },
+          "short_pct_oi": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Short Pct Oi"
+          },
+          "net_pct_oi": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Net Pct Oi"
+          },
+          "long_ratio_pct": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Long Ratio Pct"
+          },
+          "net_pct_3y": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Net Pct 3Y"
+          },
+          "crowd": {
+            "anyOf": [
+              {
+                "type": "string",
+                "enum": [
+                  "多头拥挤",
+                  "空头拥挤"
+                ]
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Crowd"
+          }
+        },
+        "type": "object",
+        "required": [
+          "cohort",
+          "label_zh"
+        ],
+        "title": "TffCohortStatsModel"
+      },
+      "TffContractSummaryModel": {
+        "properties": {
+          "symbol": {
+            "type": "string",
+            "title": "Symbol"
+          },
+          "label": {
+            "type": "string",
+            "title": "Label"
+          },
+          "as_of": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "As Of"
+          },
+          "asset_manager": {
+            "$ref": "#/components/schemas/TffCohortStatsModel"
+          },
+          "leveraged_money": {
+            "$ref": "#/components/schemas/TffCohortStatsModel"
+          },
+          "divergence_note_zh": {
+            "type": "string",
+            "title": "Divergence Note Zh"
+          }
+        },
+        "type": "object",
+        "required": [
+          "symbol",
+          "label",
+          "asset_manager",
+          "leveraged_money",
+          "divergence_note_zh"
+        ],
+        "title": "TffContractSummaryModel"
+      },
       "ThemeDefinitionItem": {
         "properties": {
           "symbol": {
@@ -37510,6 +38715,16 @@
             "anyOf": [
               {
                 "$ref": "#/components/schemas/ExpectedRangesPanelModel"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "options_structure": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/OptionsStructurePanelModel"
               },
               {
                 "type": "null"

@@ -128,6 +128,20 @@ sync_dividends() {
   fi
 }
 
+sync_macro_intel() {
+  if [ "${TB_SKIP_MACRO_INTEL:-0}" != "1" ]; then
+    if command -v "$UV_BIN" >/dev/null 2>&1; then
+      local mi_rc=0
+      "$UV_BIN" run --project "$REPO_ROOT/backend" python -m scripts.refresh --macro-intel || mi_rc=$?
+      if [ "$mi_rc" -ne 0 ]; then
+        echo "WARN: macro-intel sync exited with $mi_rc (non-fatal; core data preserved)"
+      fi
+    else
+      echo "WARN: $UV_BIN is unavailable; skipping macro-intel supplemental sync"
+    fi
+  fi
+}
+
 warm_cache() {
   if [ "${TB_SKIP_WARM:-0}" != "1" ]; then
     local warm_base="${TB_WARM_BASE:-http://127.0.0.1:4200}"
@@ -178,6 +192,7 @@ run_all() {
       echo "WARN: catchup refresh exited with $step_rc"
       rc=$step_rc
     fi
+    sync_macro_intel
     warm_cache
     echo "=== refresh-job end mode=$REFRESH_MODE $(date -u +%Y-%m-%dT%H:%M:%SZ) rc=$rc ==="
     return "$rc"
@@ -189,6 +204,7 @@ run_all() {
       echo "WARN: weekly refresh exited with $step_rc"
       rc=$step_rc
     fi
+    sync_macro_intel
     warm_cache
     echo "=== refresh-job end mode=$REFRESH_MODE $(date -u +%Y-%m-%dT%H:%M:%SZ) rc=$rc ==="
     return "$rc"
@@ -208,6 +224,7 @@ run_all() {
   fi
 
   sync_dividends
+  sync_macro_intel
 
   local has_sec_ua=0
   if [ -n "${SEC_USER_AGENT:-}" ]; then

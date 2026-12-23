@@ -36,12 +36,16 @@ from app.actions.refresh import (
     refresh_catchup,
     refresh_cboe,
     refresh_cftc,
+    refresh_cftc_tff,
     refresh_dividends,
     refresh_earnings,
     refresh_earnings_nasdaq,
+    refresh_fed_rate_path,
     refresh_fundamentals,
     refresh_fundamentals_edgar,
     refresh_holdings,
+    refresh_news_feeds,
+    refresh_options_volume,
     refresh_series,
     refresh_shiller,
     refresh_spx_bars,
@@ -103,6 +107,11 @@ def _build_parser() -> argparse.ArgumentParser:
         "--weekly",
         action="store_true",
         help="Weekly refresh: CFTC COT, free issuer ETF holdings (SSGA), dividends, and EDGAR",
+    )
+    parser.add_argument(
+        "--macro-intel",
+        action="store_true",
+        help="Wave 3 supplemental refresh: Fed rate path, CFTC TFF, news feeds, and options PCR",
     )
     parser.add_argument(
         "--macro-fallback",
@@ -239,6 +248,20 @@ def _optional_massive_ctx(source: str) -> tuple[object, bool]:
         return nullcontext(None), True
 
 
+def _run_macro_intel_block(conn, now: datetime) -> list:
+    """Run all Wave 3 supplemental feeds strictly non-blocking."""
+    with PipelineContext() as ctx:
+        fr_http = ctx.open("fred", fred.client)
+        y_http = ctx.open("yahoo", yahoo.client)
+        cf_http = ctx.open("cftc", cftc.client)
+        results = refresh_fed_rate_path(conn, fr_http, y_http, now)
+        results += refresh_cftc_tff(conn, cf_http, now)
+    results += refresh_news_feeds(conn, now)
+    results += refresh_options_volume(conn, now)
+    report("macro-intel (Fed path / CFTC TFF / News / Options PCR)", results)
+    return results
+
+
 def _sla_exclude_keys(source: str) -> frozenset[str]:
     if source == "massive":
         return MASSIVE_NON_BLOCKING_KEYS | freshness.NON_BLOCKING_SUPPLEMENTAL_KEYS
@@ -267,6 +290,12 @@ def main(argv: list[str] | None = None) -> int:
             )
             _report_flows(flows, len(flow_targets))
             return 1 if has_blocking_failure(flows) else 0
+        else:
+            pass
+
+        if args.macro_intel:
+            _run_macro_intel_block(conn, now)
+            return 0
         else:
             pass
 

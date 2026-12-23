@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import json
 import logging
 import sqlite3
 import time
@@ -38,6 +39,7 @@ from app.data import (
     cftc,
     cnbc,
     edgar,
+    fed_futures,
     fmp,
     fred,
     freshness,
@@ -45,6 +47,7 @@ from app.data import (
     longbridge,
     massive,
     nasdaq,
+    news_feeds,
     shiller,
     squeezemetrics,
     store,
@@ -1915,3 +1918,353 @@ def capture_flows(
     else:
         pass
     return [outcomes[s] for s in ordered]
+
+
+# ---------------------------------------------------------------------------
+# Wave 3 Supplemental Macro Intelligence (strictly non-blocking)
+# ---------------------------------------------------------------------------
+
+FED_POLICY_LOOKBACK_DAYS = 365 * 2
+FED_POLICY_OVERLAP_DAYS = 35
+WAVE3_OPTIONS_SYMBOLS: tuple[str, ...] = ("SPY", "QQQ", "IWM")
+
+
+def refresh_fed_rate_path(
+    conn: sqlite3.Connection,
+    fred_http: httpx.Client | None,
+    yahoo_http: httpx.Client | None,
+    now: datetime,
+    *,
+    force: bool = False,
+) -> list[SymbolResult]:
+    """Fetch Fed policy FRED series + CME ZQ futures implied-rate strip (non-blocking)."""
+    results: list[SymbolResult] = []
+    today = now.astimezone(NEW_YORK).date()
+    fetched_at = now.isoformat(timespec="seconds")
+    wrote_any = False
+
+    if fred_http is not None:
+        for key, fred_id in fed_futures.FED_POLICY_FRED_SERIES.items():
+            stored = store.get_series(conn, key)
+            if stored and not force:
+                overlap = date.fromisoformat(stored[-1][0]) - timedelta(
+                    days=FED_POLICY_OVERLAP_DAYS
+                )
+                start = min(overlap, today).isoformat()
+            else:
+                start = (today - timedelta(days=FED_POLICY_LOOKBACK_DAYS)).isoformat()
+            try:
+                pts = fred.fetch_series(fred_http, fred_id, start)
+            except (httpx.HTTPError, ValueError) as exc:
+                results.append(
+                    SymbolResult(
+                        key,
+                        "failed",
+                        0,
+                        f"无法从 FRED 取得 {fred_id}：{_safe_error(exc)}",
+                        non_blocking=True,
+                    )
+                )
+                continue
+            if not pts:
+                results.append(
+                    SymbolResult(
+                        key,
+                        "unchanged" if stored else "failed",
+                        0,
+                        None if stored else f"FRED {fred_id} 无有效观测",
+                        non_blocking=True,
+                    )
+                )
+                continue
+            else:
+                pass
+            known = {d for d, _ in stored}
+            store.upsert_series(conn, key, pts, "fred", fetched_at)
+            new_n = sum(1 for d, _ in pts if d not in known)
+            wrote_any = True
+            results.append(
+                SymbolResult(key, "updated" if new_n else "unchanged", new_n, non_blocking=True)
+            )
+    else:
+        pass
+
+    if yahoo_http is not None:
+        try:
+            quotes = fed_futures.fetch_zq_strip(yahoo_http, today, months=12)
+        except Exception as exc:  # noqa: BLE001 - supplemental feed must never block EOD
+            results.append(
+                SymbolResult(
+                    "FF_FUT_STRIP",
+                    "failed",
+                    0,
+                    f"无法拉取 ZQ 期货曲线：{_safe_error(exc)}",
+                    non_blocking=True,
+                )
+            )
+            quotes = []
+        if quotes:
+            new_zq = 0
+            for q in quotes:
+                existing = {d for d, _ in store.get_series(conn, q.series_key)}
+                store.upsert_series(
+                    conn, q.series_key, [(q.obs_date, q.implied_rate)], "yahoo_zq", fetched_at
+                )
+                if q.obs_date not in existing:
+                    new_zq += 1
+                else:
+                    pass
+            wrote_any = True
+            results.append(
+                SymbolResult(
+                    "FF_FUT_STRIP",
+                    "updated" if new_zq else "unchanged",
+                    new_zq,
+                    f"有效合约 {len(quotes)} 个",
+                    non_blocking=True,
+                )
+            )
+        elif not any(r.symbol == "FF_FUT_STRIP" for r in results):
+            results.append(
+                SymbolResult(
+                    "FF_FUT_STRIP",
+                    "failed",
+                    0,
+                    "未获取到有效 ZQ 联邦基金期货报价",
+                    non_blocking=True,
+                )
+            )
+        else:
+            pass
+    else:
+        pass
+
+    if wrote_any:
+        store.bump_generation(conn)
+        conn.commit()
+    else:
+        pass
+    return results
+
+
+def refresh_cftc_tff(
+    conn: sqlite3.Connection,
+    http: httpx.Client,
+    now: datetime,
+) -> list[SymbolResult]:
+    """Fetch official CFTC TFF Asset Manager & Leveraged Money positioning (non-blocking)."""
+    results: list[SymbolResult] = []
+    fetched_at = now.isoformat(timespec="seconds")
+    today = now.astimezone(NEW_YORK).date()
+    end = today.isoformat()
+    for symbol in cftc.TFF_CONTRACTS:
+        am_key = cftc.tff_series_key(symbol, "am_long")
+        stored = store.get_series(conn, am_key)
+        if stored:
+            overlap = date.fromisoformat(stored[-1][0]) - timedelta(days=COT_OVERLAP_DAYS)
+            start = min(overlap, today).isoformat()
+        else:
+            start = (today - timedelta(days=COT_LOOKBACK_DAYS)).isoformat()
+        try:
+            reports = cftc.fetch_tff(http, symbol, start, end)
+        except (httpx.HTTPError, ValueError) as exc:
+            results.append(
+                SymbolResult(
+                    f"TFF_{symbol}",
+                    "failed",
+                    0,
+                    f"无法从 CFTC TFF 取得持仓：{_safe_error(exc)}",
+                    non_blocking=True,
+                )
+            )
+            continue
+        if not reports:
+            results.append(
+                SymbolResult(
+                    f"TFF_{symbol}",
+                    "unchanged" if stored else "failed",
+                    0,
+                    None if stored else "CFTC TFF 没有返回有效持仓观测",
+                    non_blocking=True,
+                )
+            )
+            continue
+        else:
+            pass
+        known = {d for d, _ in stored}
+        for field in cftc.TFF_SERIES_FIELDS:
+            pts: list[tuple[str, float]] = []
+            for rep in reports:
+                raw_val = getattr(rep, field)
+                if raw_val is not None:
+                    pts.append((rep.date, float(raw_val)))
+                else:
+                    pass
+            if pts:
+                store.upsert_series(
+                    conn, cftc.tff_series_key(symbol, field), pts, "cftc_tff", fetched_at
+                )
+            else:
+                pass
+        store.bump_generation(conn)
+        conn.commit()
+        new_n = sum(1 for r in reports if r.date not in known)
+        results.append(
+            SymbolResult(
+                f"TFF_{symbol}", "updated" if new_n else "unchanged", new_n, non_blocking=True
+            )
+        )
+    return results
+
+
+def refresh_news_feeds(
+    conn: sqlite3.Connection,
+    now: datetime,
+    *,
+    rss_http: httpx.Client | None = None,
+    run_lb: Callable[[list[str]], str] | None = None,
+) -> list[SymbolResult]:
+    """Collect Longbridge calendar/news + safe RSS feeds into `news_briefs` (non-blocking)."""
+    from app.screens import news as news_screen
+
+    try:
+        briefs, errors = news_feeds.collect_live_news_briefs(now, rss_http=rss_http, run_lb=run_lb)
+    except Exception as exc:  # noqa: BLE001 - supplemental feed must never block EOD
+        return [
+            SymbolResult(
+                "NEWS_FEEDS",
+                "failed",
+                0,
+                f"新闻聚合异常：{_safe_error(exc)}",
+                non_blocking=True,
+            )
+        ]
+    err_note = f"部分源跳过({len(errors)}): {'; '.join(errors)[:220]}" if errors else None
+    if not briefs:
+        return [
+            SymbolResult(
+                "NEWS_FEEDS",
+                "failed" if errors else "unchanged",
+                0,
+                err_note or "近 72h 无新增合规简讯",
+                non_blocking=True,
+            )
+        ]
+    else:
+        pass
+    resp = news_screen.ingest_validated_briefs(conn, briefs, now, freshness_source="wave3_feeds")
+    status: Status = "updated" if (resp.inserted > 0 or resp.updated > 0) else "unchanged"
+    detail = f"新增 {resp.inserted} / 更新 {resp.updated}"
+    if err_note:
+        detail = f"{detail} · {err_note}"
+    else:
+        pass
+    return [SymbolResult("NEWS_FEEDS", status, resp.inserted, detail, non_blocking=True)]
+
+
+def refresh_options_volume(
+    conn: sqlite3.Connection,
+    now: datetime,
+    *,
+    run_lb: Callable[[list[str]], str] | None = None,
+) -> list[SymbolResult]:
+    """Fetch independent ETF options volume PCR & expiry dates via Longbridge (non-blocking)."""
+    runner = longbridge.run_cli if run_lb is None else run_lb
+    today_ny = now.astimezone(NEW_YORK).date().isoformat()
+    fetched_at = now.isoformat(timespec="seconds")
+    results: list[SymbolResult] = []
+    wrote_any = False
+
+    for sym in WAVE3_OPTIONS_SYMBOLS:
+        notes: list[str] = []
+        vol_ok = False
+        exp_ok = False
+        new_count = 0
+
+        try:
+            snap = longbridge.fetch_option_volume(sym, run=runner)
+        except Exception as exc:  # noqa: BLE001 - supplemental feed must never block EOD
+            notes.append(f"volume: {_safe_error(exc)}")
+            snap = None
+        if snap is not None:
+            call_key = f"OPT_VOL_CALL_{sym}"
+            known = {d for d, _ in store.get_series(conn, call_key)}
+            store.upsert_series(
+                conn, call_key, [(today_ny, float(snap.call_volume))], "longbridge", fetched_at
+            )
+            store.upsert_series(
+                conn,
+                f"OPT_VOL_PUT_{sym}",
+                [(today_ny, float(snap.put_volume))],
+                "longbridge",
+                fetched_at,
+            )
+            if snap.volume_pcr is not None:
+                store.upsert_series(
+                    conn,
+                    f"OPT_VOL_PCR_{sym}",
+                    [(today_ny, float(snap.volume_pcr))],
+                    "longbridge",
+                    fetched_at,
+                )
+            else:
+                pass
+            if today_ny not in known:
+                new_count += 1
+            else:
+                pass
+            vol_ok = True
+            wrote_any = True
+        else:
+            pass
+
+        try:
+            expiries = longbridge.fetch_option_expiries(sym, run=runner)
+        except Exception as exc:  # noqa: BLE001 - supplemental feed must never block EOD
+            notes.append(f"expiries: {_safe_error(exc)}")
+            expiries = []
+        if expiries:
+            store.upsert_options_chain_snapshot(
+                conn,
+                symbol=sym,
+                as_of=today_ny,
+                snapshot_kind="expiries_only",
+                source="longbridge",
+                spot=None,
+                expiries_json=json.dumps(expiries, separators=(",", ":")),
+                contracts_json=None,
+                analytics_json=None,
+                fetched_at=fetched_at,
+            )
+            exp_ok = True
+            wrote_any = True
+        else:
+            pass
+
+        if vol_ok or exp_ok:
+            results.append(
+                SymbolResult(
+                    f"OPT_{sym}",
+                    "updated" if (new_count or exp_ok) else "unchanged",
+                    new_count,
+                    "; ".join(notes) if notes else None,
+                    non_blocking=True,
+                )
+            )
+        else:
+            results.append(
+                SymbolResult(
+                    f"OPT_{sym}",
+                    "failed",
+                    0,
+                    "; ".join(notes) if notes else "未返回期权成交量或到期日",
+                    non_blocking=True,
+                )
+            )
+
+    if wrote_any:
+        store.bump_generation(conn)
+        conn.commit()
+    else:
+        pass
+    return results

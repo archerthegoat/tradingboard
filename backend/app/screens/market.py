@@ -17,7 +17,16 @@ from pydantic import BaseModel, Field
 from app.data import cftc, squeezemetrics, store
 from app.data import shiller as shiller_data
 from app.deps import Now, ReadConn
-from app.domain import breadth, macro_dimensions, market, plumbing, positioning, risk, volatility
+from app.domain import (
+    breadth,
+    fed_rate_path,
+    macro_dimensions,
+    market,
+    plumbing,
+    positioning,
+    risk,
+    volatility,
+)
 from app.domain import quant_math as qm
 from app.domain import regime_stability as rs
 from app.domain.calendar import available_on
@@ -647,6 +656,73 @@ class MarketGexSummaryModel(BaseModel):
     basis: str = GEX_BASIS
 
 
+class RateCurveNodeModel(BaseModel):
+    key: str
+    label: str
+    rate: float | None = None
+    as_of: str | None = None
+
+
+class FedFuturesNodeModel(BaseModel):
+    contract_month: str
+    series_key: str
+    implied_rate: float
+    obs_date: str
+    delta_vs_current_bp: float | None = None
+    implied_cuts_25bp: float | None = None
+
+
+class FedRatePathModel(BaseModel):
+    as_of: str | None = None
+    target_lower: float | None = None
+    target_upper: float | None = None
+    target_mid: float | None = None
+    effr: float | None = None
+    sofr: float | None = None
+    iorb: float | None = None
+    baseline_rate: float | None = None
+    baseline_source: str | None = None
+    terminal_6m_rate: float | None = None
+    terminal_12m_rate: float | None = None
+    priced_cuts_12m_bp: float | None = None
+    priced_cuts_12m_steps: float | None = None
+    front_curve_inversion_bp: float | None = None
+    stance_label_zh: str = ""
+    curve_nodes: list[RateCurveNodeModel] = Field(default_factory=list)
+    futures_strip: list[FedFuturesNodeModel] = Field(default_factory=list)
+
+
+class TffCohortStatsModel(BaseModel):
+    cohort: Literal["asset_manager", "leveraged_money"]
+    label_zh: str
+    long: float | None = None
+    short: float | None = None
+    net: float | None = None
+    net_change_1w: float | None = None
+    long_pct_oi: float | None = None
+    short_pct_oi: float | None = None
+    net_pct_oi: float | None = None
+    long_ratio_pct: float | None = None
+    net_pct_3y: float | None = None
+    crowd: positioning.Crowd | None = None
+
+
+class TffContractSummaryModel(BaseModel):
+    symbol: str
+    label: str
+    as_of: str | None = None
+    asset_manager: TffCohortStatsModel
+    leveraged_money: TffCohortStatsModel
+    divergence_note_zh: str
+
+
+class CftcTffPanelModel(BaseModel):
+    as_of: str | None = None
+    note: str = "CFTC TFF 周度报告（周二持仓、周五公布，区分资产管理机构与杠杆资金，仅作现状描述）"
+    naaim_note: str = positioning.NAAIM_UNAVAILABLE_NOTE
+    contracts: list[TffContractSummaryModel] = Field(default_factory=list)
+
+
 class MarketScreen(BaseModel):
     as_of: str | None
     risk_version: str
@@ -660,6 +736,8 @@ class MarketScreen(BaseModel):
     vol_term_hysteresis: VolTermHysteresisModel | None = None
     spx_gex: MarketGexSummaryModel | None = None
     fed_pivots_and_carry: FedPivotsAndCarryModel | None = None
+    fed_rate_path: FedRatePathModel | None = None
+    cftc_tff: CftcTffPanelModel | None = None
     postclose_confirmation: PostcloseConfirmationModel | None = None
     octant_telemetry: OctantTelemetryModel | None = None
     narrative_timeline: NarrativeTimelineModel | None = None
@@ -1043,6 +1121,148 @@ def _positioning(conn: sqlite3.Connection) -> Positioning:
     return Positioning(
         note="CFTC 官方周度非商业持仓（周二持仓、周五公布 → 下周一交易日可用，仅作现状描述）",
         rows=rows,
+    )
+
+
+def _latest_val_for(rows: Sequence[tuple[str, float]], as_of: str | None) -> float | None:
+    best: float | None = None
+    for day, val in rows:
+        if as_of is not None and day[:10] > as_of[:10]:
+            continue
+        else:
+            pass
+        best = float(val)
+    return best
+
+
+def _latest_pt_for(
+    rows: Sequence[tuple[str, float]],
+    as_of: str | None,
+) -> tuple[str, float] | None:
+    best: tuple[str, float] | None = None
+    for day, val in rows:
+        if as_of is not None and day[:10] > as_of[:10]:
+            continue
+        else:
+            pass
+        best = (day[:10], float(val))
+    return best
+
+
+def _build_fed_rate_path_model(
+    conn: sqlite3.Connection,
+    x: Loader,
+    as_of: str | None,
+) -> FedRatePathModel | None:
+    target_lower = _latest_val_for(x.fred("FED_TARGET_LOWER"), as_of)
+    target_upper = _latest_val_for(x.fred("FED_TARGET_UPPER"), as_of)
+    effr = _latest_val_for(x.fred("FED_EFFR"), as_of)
+    sofr = _latest_val_for(x.fred("SOFR"), as_of)
+    iorb = _latest_val_for(x.fred("IORB"), as_of)
+    ust_3m = _latest_pt_for(x.bars("US3M"), as_of)
+    ust_6m = _latest_pt_for(x.fred("UST_6M"), as_of)
+    ust_1y = _latest_pt_for(x.fred("UST_1Y"), as_of)
+    ust_2y = _latest_pt_for(x.fred("US2Y"), as_of)
+    futures_series = store.list_series_by_prefix(conn, "FF_FUT_")
+    summary = fed_rate_path.build_fed_rate_path(
+        as_of=as_of,
+        target_lower=target_lower,
+        target_upper=target_upper,
+        effr=effr,
+        sofr=sofr,
+        iorb=iorb,
+        ust_3m=ust_3m,
+        ust_6m=ust_6m,
+        ust_1y=ust_1y,
+        ust_2y=ust_2y,
+        futures_series=futures_series,
+    )
+    return FedRatePathModel(
+        as_of=summary.as_of,
+        target_lower=summary.target_lower,
+        target_upper=summary.target_upper,
+        target_mid=summary.target_mid,
+        effr=summary.effr,
+        sofr=summary.sofr,
+        iorb=summary.iorb,
+        baseline_rate=summary.baseline_rate,
+        baseline_source=summary.baseline_source,
+        terminal_6m_rate=summary.terminal_6m_rate,
+        terminal_12m_rate=summary.terminal_12m_rate,
+        priced_cuts_12m_bp=summary.priced_cuts_12m_bp,
+        priced_cuts_12m_steps=summary.priced_cuts_12m_steps,
+        front_curve_inversion_bp=summary.front_curve_inversion_bp,
+        stance_label_zh=summary.stance_label_zh,
+        curve_nodes=[
+            RateCurveNodeModel(key=n.key, label=n.label, rate=n.rate, as_of=n.as_of)
+            for n in summary.curve_nodes
+        ],
+        futures_strip=[
+            FedFuturesNodeModel(
+                contract_month=f.contract_month,
+                series_key=f.series_key,
+                implied_rate=f.implied_rate,
+                obs_date=f.obs_date,
+                delta_vs_current_bp=f.delta_vs_current_bp,
+                implied_cuts_25bp=f.implied_cuts_25bp,
+            )
+            for f in summary.futures_strip
+        ],
+    )
+
+
+def _to_tff_cohort_model(c: positioning.TffCohortStats) -> TffCohortStatsModel:
+    return TffCohortStatsModel(
+        cohort=c.cohort,
+        label_zh=c.label_zh,
+        long=c.long,
+        short=c.short,
+        net=c.net,
+        net_change_1w=c.net_change_1w,
+        long_pct_oi=c.long_pct_oi,
+        short_pct_oi=c.short_pct_oi,
+        net_pct_oi=c.net_pct_oi,
+        long_ratio_pct=c.long_ratio_pct,
+        net_pct_3y=c.net_pct_3y,
+        crowd=c.crowd,
+    )
+
+
+def _build_cftc_tff_panel(conn: sqlite3.Connection, as_of: str | None) -> CftcTffPanelModel:
+    series_map = store.list_series_by_prefix(conn, "CFTC_TFF_")
+    contracts: list[TffContractSummaryModel] = []
+    dates: list[str] = []
+    for symbol, (_, label) in cftc.TFF_CONTRACTS.items():
+        summary = positioning.summarize_tff_contract(
+            symbol,
+            label,
+            am_long=series_map.get(cftc.tff_series_key(symbol, "am_long"), ()),
+            am_short=series_map.get(cftc.tff_series_key(symbol, "am_short"), ()),
+            am_pct_oi_long=series_map.get(cftc.tff_series_key(symbol, "am_pct_oi_long"), ()),
+            am_pct_oi_short=series_map.get(cftc.tff_series_key(symbol, "am_pct_oi_short"), ()),
+            lev_long=series_map.get(cftc.tff_series_key(symbol, "lev_long"), ()),
+            lev_short=series_map.get(cftc.tff_series_key(symbol, "lev_short"), ()),
+            lev_pct_oi_long=series_map.get(cftc.tff_series_key(symbol, "lev_pct_oi_long"), ()),
+            lev_pct_oi_short=series_map.get(cftc.tff_series_key(symbol, "lev_pct_oi_short"), ()),
+            as_of=as_of,
+        )
+        if summary.as_of is not None:
+            dates.append(summary.as_of)
+        else:
+            pass
+        contracts.append(
+            TffContractSummaryModel(
+                symbol=summary.symbol,
+                label=summary.label,
+                as_of=summary.as_of,
+                asset_manager=_to_tff_cohort_model(summary.asset_manager),
+                leveraged_money=_to_tff_cohort_model(summary.leveraged_money),
+                divergence_note_zh=summary.divergence_note_zh,
+            )
+        )
+    return CftcTffPanelModel(
+        as_of=max(dates) if dates else None,
+        contracts=contracts,
     )
 
 
@@ -3084,6 +3304,8 @@ def _market_screen(conn: sqlite3.Connection, *, now: datetime | None = None) -> 
             as_of=screen_as_of,
         ),
         fed_pivots_and_carry=fed_pivots_and_carry,
+        fed_rate_path=_build_fed_rate_path_model(conn, x, screen_as_of),
+        cftc_tff=_build_cftc_tff_panel(conn, screen_as_of),
         postclose_confirmation=postclose_confirmation,
         octant_telemetry=octant_telemetry,
         narrative_timeline=narrative_timeline,
