@@ -302,7 +302,7 @@ export function FactorLabView({
           )}
 
           {/* Daily Cap Gauge Bar */}
-          <div className="tb-plate-hairline flex flex-col gap-2 px-4 py-3.5">
+          <div className="flex flex-col gap-2 rounded-xl border border-white/[0.06] bg-surface/70 px-4 py-3.5">
             <div className="flex flex-wrap items-center justify-between gap-2 text-xs tabular-nums">
               <span className="font-medium text-primary">今日候选筛选配额</span>
               <span className="font-mono text-secondary">
@@ -329,25 +329,25 @@ export function FactorLabView({
 
           {/* 4 Funnel Summary Tiles */}
           <div className="grid grid-cols-2 gap-3 lg:grid-cols-4 tabular-nums">
-            <div className="tb-plate-hairline flex flex-col gap-1 px-4 py-3">
+            <div className="flex flex-col gap-1 rounded-xl border border-white/[0.06] bg-surface/70 px-4 py-3">
               <span className="text-xs text-muted">累计候选因子</span>
               <span className="font-mono text-kpi font-semibold text-primary">
                 {data ? data.total_factors : '—'}
               </span>
             </div>
-            <div className="tb-plate-hairline flex flex-col gap-1 px-4 py-3">
+            <div className="flex flex-col gap-1 rounded-xl border border-white/[0.06] bg-surface/70 px-4 py-3">
               <span className="text-xs text-muted">Stage-0 存活</span>
               <span className="font-mono text-kpi font-semibold text-pos">
                 {data ? data.passed_count : '—'}
               </span>
             </div>
-            <div className="tb-plate-hairline flex flex-col gap-1 px-4 py-3">
+            <div className="flex flex-col gap-1 rounded-xl border border-white/[0.06] bg-surface/70 px-4 py-3">
               <span className="text-xs text-muted">已淘汰</span>
               <span className="font-mono text-kpi font-semibold text-secondary">
                 {data ? data.rejected_count : '—'}
               </span>
             </div>
-            <div className="tb-plate-hairline flex flex-col gap-1 px-4 py-3">
+            <div className="flex flex-col gap-1 rounded-xl border border-white/[0.06] bg-surface/70 px-4 py-3">
               <span className="text-xs text-muted">已编译策略</span>
               <span className="font-mono text-kpi font-semibold text-info">
                 {data ? data.compiled_strategy_count : '—'}
@@ -370,8 +370,8 @@ export function FactorLabView({
                   className={cn(
                     'inline-flex items-center gap-2 rounded-full border px-3 py-1 transition-colors',
                     active
-                      ? 'border-info/45 bg-info/[0.12] text-primary'
-                      : 'border-white/[0.08] bg-white/[0.03] text-secondary hover:border-white/[0.16] hover:text-primary',
+                      ? 'border-warn/45 bg-warn/[0.12] text-primary'
+                      : 'border-white/[0.08] bg-surface/60 text-secondary hover:border-warn/30 hover:text-primary',
                   )}
                 >
                   <StatusBadge tone={meta.tone}>{meta.label}</StatusBadge>
@@ -831,7 +831,7 @@ export function FactorLabView({
                     <button
                       type="button"
                       onClick={handleCopilotExplain}
-                      className="inline-flex h-7 items-center gap-1.5 rounded-md border border-accent-violet/35 bg-accent-violet/[0.10] px-3 text-xs font-medium text-primary transition-colors hover:border-accent-violet/65 hover:bg-accent-violet/[0.18]"
+                      className="inline-flex h-7 items-center gap-1.5 rounded-md border border-warn/35 bg-warn/[0.08] px-3 text-xs font-medium text-primary transition-colors hover:border-warn/60 hover:bg-warn/[0.14]"
                     >
                       <Sparkles className="h-3.5 w-3.5 text-accent-violet" aria-hidden="true" />
                       <span>交给 Copilot 解读</span>
@@ -840,7 +840,7 @@ export function FactorLabView({
 
                   {/* Key Metric Tiles */}
                   <div className="grid grid-cols-2 gap-3 md:grid-cols-3 xl:grid-cols-6 tabular-nums">
-                    <div className="tb-plate-hairline flex flex-col gap-1 px-3 py-2.5">
+                    <div className="flex flex-col gap-1 rounded-xl border border-white/[0.06] bg-surface/70 px-3 py-2.5">
                       <span className="text-xs text-muted">Rank IC</span>
                       <span
                         className={cn(
@@ -859,7 +859,7 @@ export function FactorLabView({
                       </span>
                     </div>
 
-                    <div className="tb-plate-hairline flex flex-col gap-1 px-3 py-2.5">
+                    <div className="flex flex-col gap-1 rounded-xl border border-white/[0.06] bg-surface/70 px-3 py-2.5">
                       <span className="text-xs text-muted">IC IR</span>
                       <span className="font-mono text-heading font-semibold text-primary">
                         {fmtFactorNum(res.rank_ic_ir, 2, true)}
@@ -869,7 +869,7 @@ export function FactorLabView({
                       </span>
                     </div>
 
-                    <div className="tb-plate-hairline flex flex-col gap-1 px-3 py-2.5">
+                    <div className="flex flex-col gap-1 rounded-xl border border-white/[0.06] bg-surface/70 px-3 py-2.5">
                       <span className="text-xs text-muted">HAC 年化 Alpha</span>
                       <span
                         className={cn(
@@ -889,7 +889,7 @@ export function FactorLabView({
                       </span>
                     </div>
 
-                    <div className="tb-plate-hairline flex flex-col gap-1 px-3 py-2.5">
+                    <div className="flex flex-col gap-1 rounded-xl border border-white/[0.06] bg-surface/70 px-3 py-2.5">
                       <span className="text-xs text-muted">Lag-1 AC</span>
                       <span className="font-mono text-heading font-semibold text-primary">
                         {fmtFactorNum(res.lag1_autocorr, 3)}
@@ -897,7 +897,7 @@ export function FactorLabView({
                       <span className="text-xs text-muted">换手稳定性</span>
                     </div>
 
-                    <div className="tb-plate-hairline flex flex-col gap-1 px-3 py-2.5">
+                    <div className="flex flex-col gap-1 rounded-xl border border-white/[0.06] bg-surface/70 px-3 py-2.5">
                       <span className="text-xs text-muted">OLS R²</span>
                       <span className="font-mono text-heading font-semibold text-primary">
                         {res.ols_valid ? fmtFactorNum(res.ols_r_squared, 3) : '—'}
@@ -909,7 +909,7 @@ export function FactorLabView({
                       </span>
                     </div>
 
-                    <div className="tb-plate-hairline flex flex-col gap-1 px-3 py-2.5">
+                    <div className="flex flex-col gap-1 rounded-xl border border-white/[0.06] bg-surface/70 px-3 py-2.5">
                       <span className="text-xs text-muted">样本区间 / 标的数</span>
                       <span className="font-mono text-heading font-semibold text-primary">
                         {res.n_assets} 标的
@@ -927,7 +927,7 @@ export function FactorLabView({
                     {/* Dev-only IC Decay */}
                     <div
                       aria-label="Dev IC 衰减分布"
-                      className="tb-plate-hairline flex flex-col gap-3 p-4"
+                      className="flex flex-col gap-3 rounded-xl border border-white/[0.06] bg-surface/70 p-4"
                     >
                       <div className="flex flex-wrap items-center justify-between gap-2 text-xs">
                         <span className="font-semibold text-primary">IC 衰减（1d / 5d / 10d / 21d）</span>
@@ -991,7 +991,7 @@ export function FactorLabView({
                     {/* Pass / Fail Checks Checklist */}
                     <div
                       aria-label="Stage-0 检验清单"
-                      className="tb-plate-hairline flex flex-col gap-3 p-4"
+                      className="flex flex-col gap-3 rounded-xl border border-white/[0.06] bg-surface/70 p-4"
                     >
                       <div className="flex flex-wrap items-center justify-between gap-2 text-xs">
                         <span className="font-semibold text-primary">Stage-0 检验清单</span>

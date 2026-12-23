@@ -305,16 +305,16 @@ export function QuantPage() {
     factorLabQ.isSuccess && factorLabQ.data.passed_count > 0 ? 'pos' : 'neutral'
 
   return (
-    <main className="min-h-0 flex-1 overflow-y-auto tb-warroom-bg text-primary">
-      <div className="mx-auto max-w-[1440px] space-y-5 p-4 sm:p-5">
+    <main className="min-h-0 flex-1 overflow-y-auto overscroll-y-contain tb-warroom-bg text-primary">
+      <div className="mx-auto max-w-[1320px] space-y-6 px-5 py-6 sm:px-8">
         {/* Sticky War-Room Glass 3-Tab Header + Compact 1-Line Verdict Ribbon */}
         <section
           aria-label="量化验证概览"
-          className="tb-plate sticky top-0 z-30 flex flex-col gap-2 bg-[#0B1019]/80 px-4 py-2.5 text-xs backdrop-blur-xl"
+          className="tb-plate sticky top-0 z-30 flex flex-col gap-2.5 bg-surface/88 px-5 py-3 text-xs backdrop-blur-xl"
         >
           <div className="flex flex-wrap items-center justify-between gap-3">
             <div className="flex flex-wrap items-center gap-3">
-              <h1 className="text-heading font-semibold tracking-tight text-primary">量化验证</h1>
+              <h1 className="tb-hero-metallic text-heading font-semibold tracking-tight">量化验证</h1>
               <Segmented ariaLabel="量化验证子视图" value={activeTab} options={tabOptions} onChange={setTab} />
             </div>
             <div className="flex flex-wrap items-center gap-2.5">
@@ -348,7 +348,7 @@ export function QuantPage() {
                   </>
                 )}
                 {activeTabTrialsCount != null && activeTabTrialsCount > 0 && (
-                  <span data-testid="ledger-header-count" className="rounded bg-canvas/70 px-1.5 py-0 font-mono text-xs text-secondary">
+                  <span data-testid="ledger-header-count" className="rounded bg-elevated/80 px-1.5 py-0 font-mono text-xs text-secondary">
                     {activeTabTrialsScopeLabel} {activeTabTrialsCount}
                   </span>
                 )}
@@ -364,7 +364,7 @@ export function QuantPage() {
           {/* 1-Line Verdict Ribbon */}
           <div
             aria-label="量化验证状态摘要"
-            className="flex flex-wrap items-center gap-x-3 gap-y-1 border-t border-white/[0.06] pt-2 text-xs text-secondary tabular-nums"
+            className="flex flex-wrap items-center gap-x-3 gap-y-1 border-t border-border pt-2 text-xs text-secondary tabular-nums"
           >
             <span className="inline-flex items-center gap-1.5 whitespace-nowrap">
               <span>实盘策略</span>
@@ -492,7 +492,7 @@ export function QuantPage() {
       {/* Demoted Slide-Over Audit Drawer for Immutable Hash-Chain Ledger */}
       {ledgerOpen && (
         <div
-          className="fixed inset-0 z-40 flex justify-end bg-black/65"
+          className="fixed inset-0 z-40 flex justify-end bg-black/70 backdrop-blur-[2px]"
           onClick={closeLedgerDrawer}
         >
           <div
@@ -502,14 +502,14 @@ export function QuantPage() {
             className="tb-quartz-rail flex h-full w-full max-w-[920px] flex-col"
             onClick={(e) => e.stopPropagation()}
           >
-            <header className="flex items-center justify-between gap-3 border-b border-white/[0.07] bg-white/[0.015] px-5 py-3.5">
+            <header className="tb-drawer-header flex items-center justify-between gap-3 border-b border-border bg-elevated/60 px-5 py-3.5">
               <div className="flex items-center gap-2">
                 {anyChainInvalid ? (
                   <ShieldAlert className="h-4 w-4 text-neg" aria-hidden="true" />
                 ) : (
                   <ShieldCheck className="h-4 w-4 text-pos" aria-hidden="true" />
                 )}
-                <h2 className="text-heading font-semibold text-primary">防过拟合不可篡改审计账本</h2>
+                <h2 className="tb-hero-metallic text-heading font-semibold tracking-tight">防过拟合不可篡改审计账本</h2>
               </div>
               <button
                 type="button"
@@ -587,7 +587,7 @@ function QuantResearchBacklog({
             {waitingOosPool.map((item) => (
               <div
                 key={`${item.key}-v${item.version}`}
-                className="flex flex-col gap-2 rounded-lg border border-amber-500/30 bg-amber-500/8 p-3"
+                className="flex flex-col gap-2 rounded-lg border border-warn/35 bg-warn/[0.08] p-3"
               >
                 <div className="flex flex-wrap items-center justify-between gap-2">
                   <div className="flex min-w-0 flex-wrap items-baseline gap-2">
@@ -614,7 +614,7 @@ function QuantResearchBacklog({
                   </button>
                 </div>
                 {item.oos_snapshot && (
-                  <div className="flex flex-wrap items-center gap-2 rounded border border-amber-500/25 bg-surface px-2.5 py-1.5 font-mono text-secondary">
+                  <div className="flex flex-wrap items-center gap-2 rounded border border-warn/25 bg-surface/80 px-2.5 py-1.5 font-mono text-secondary">
                     <Lock className="h-3.5 w-3.5 text-warn" aria-hidden="true" />
                     <span>
                       冻结快照 #{item.oos_snapshot.trial_id}：{item.oos_snapshot.n_episodes}/2 轮 ·{' '}

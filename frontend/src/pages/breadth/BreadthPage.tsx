@@ -82,9 +82,9 @@ const BREADTH_STATE_VISUAL: Record<BreadthScreen['breadth_state'], BreadthStateV
   structural_narrowing: {
     tone: 'warn',
     badgeText: '结构收窄警报',
-    borderCls: 'border-amber-400/35',
-    bgCls: 'bg-amber-500/[0.07]',
-    dotCls: 'bg-amber-400',
+    borderCls: 'border-warn/35',
+    bgCls: 'bg-warn/[0.07]',
+    dotCls: 'bg-warn',
     fallbackLabel: '结构收窄（头部集中）',
     fallbackExplainer: '少数权重股硬拉指数、内部广度持续走弱，需防范结构撕裂后的扩散回撤。',
     stressed: true,
@@ -92,9 +92,9 @@ const BREADTH_STATE_VISUAL: Record<BreadthScreen['breadth_state'], BreadthStateV
   breadth_thrust: {
     tone: 'pos',
     badgeText: '广度推力 · 偏强',
-    borderCls: 'border-emerald-400/35',
-    bgCls: 'bg-emerald-500/[0.07]',
-    dotCls: 'bg-emerald-400',
+    borderCls: 'border-pos/35',
+    bgCls: 'bg-pos/[0.07]',
+    dotCls: 'bg-pos',
     fallbackLabel: '广度推力（Breadth Thrust）',
     fallbackExplainer: '洗盘出清后 20EMA 广度迅速拉升至 ≥80%，呈广泛成分股同步转强的历史推力特征。',
     stressed: false,
@@ -102,9 +102,9 @@ const BREADTH_STATE_VISUAL: Record<BreadthScreen['breadth_state'], BreadthStateV
   capitulation_washout: {
     tone: 'info',
     badgeText: '恐慌出清 · 冰点观察',
-    borderCls: 'border-sky-400/35',
-    bgCls: 'bg-sky-500/[0.07]',
-    dotCls: 'bg-sky-400',
+    borderCls: 'border-info/35',
+    bgCls: 'bg-info/[0.07]',
+    dotCls: 'bg-info',
     fallbackLabel: '全面出清（Capitulation Washout）',
     fallbackExplainer: '20EMA 与 50MA 广度同步跌入极端冰点区间，属客观恐慌出清观察态，非操作指令。',
     stressed: true,
@@ -114,7 +114,7 @@ const BREADTH_STATE_VISUAL: Record<BreadthScreen['breadth_state'], BreadthStateV
     badgeText: '短线偏挤 · 中性',
     borderCls: 'border-border-strong',
     bgCls: 'bg-elevated/55',
-    dotCls: 'bg-slate-400',
+    dotCls: 'bg-muted',
     fallbackLabel: '短线偏拥挤（中性观察）',
     fallbackExplainer: '强势行情中短线参与度偏高，历史上属中性节奏消化特征而非空头反转信号。',
     stressed: false,
@@ -124,7 +124,7 @@ const BREADTH_STATE_VISUAL: Record<BreadthScreen['breadth_state'], BreadthStateV
     badgeText: '广度均衡',
     borderCls: 'border-border',
     bgCls: 'bg-surface',
-    dotCls: 'bg-slate-400',
+    dotCls: 'bg-muted',
     fallbackLabel: '广度均衡',
     fallbackExplainer: '成分股广度与指数走势总体匹配，未触发结构收窄、极端出清或广度推力状态。',
     stressed: false,
@@ -134,7 +134,7 @@ const BREADTH_STATE_VISUAL: Record<BreadthScreen['breadth_state'], BreadthStateV
     badgeText: '数据暂缺',
     borderCls: 'border-dashed border-border-strong',
     bgCls: 'bg-surface',
-    dotCls: 'bg-slate-500',
+    dotCls: 'bg-muted',
     fallbackLabel: '广度数据暂缺',
     fallbackExplainer: '缺少有效广度序列或成分覆盖门禁未通过，暂无法判定广度结构状态。',
     stressed: false,
@@ -406,7 +406,7 @@ export function BreadthPage({ embedded = false }: { embedded?: boolean } = {}) {
       vLines.push({
         key: `vline-narrow-${d}`,
         time: d as Time,
-        color: 'rgba(251, 191, 36, 0.42)',
+        color: 'rgba(222, 192, 138, 0.44)',
         label: '',
         dash: [3, 3],
       })
@@ -430,7 +430,7 @@ export function BreadthPage({ embedded = false }: { embedded?: boolean } = {}) {
       vLines.push({
         key: `vline-thrust-${d}`,
         time: d as Time,
-        color: 'rgba(52, 211, 153, 0.48)',
+        color: 'rgba(94, 234, 212, 0.48)',
         label: '',
         dash: [3, 3],
       })
@@ -517,7 +517,7 @@ export function BreadthPage({ embedded = false }: { embedded?: boolean } = {}) {
             ? {
                 time: p.date,
                 value: p.net_new_high_52w,
-                color: p.net_new_high_52w >= 0 ? 'rgba(52, 211, 153, 0.78)' : 'rgba(251, 113, 133, 0.78)',
+                color: p.net_new_high_52w >= 0 ? 'rgba(94, 234, 212, 0.78)' : 'rgba(251, 113, 133, 0.78)',
               }
             : { time: p.date },
         )
@@ -582,10 +582,10 @@ export function BreadthPage({ embedded = false }: { embedded?: boolean } = {}) {
       : Math.max(0, rangedHistory.length - 1)
 
   const content = (
-    <div className={cn('flex flex-col gap-4', !embedded && 'mx-auto max-w-[1440px] p-4')}>
-      <section aria-label="广度顶部" className="tb-plate flex flex-wrap items-center justify-between gap-2 px-4 py-2.5 text-xs">
+    <div className={cn('flex flex-col gap-5', !embedded && 'mx-auto max-w-[1320px] px-5 py-6 sm:px-8')}>
+      <section aria-label="广度顶部" className="tb-plate flex flex-wrap items-center justify-between gap-2 px-5 py-3 text-xs">
         <div className="flex flex-wrap items-center gap-2.5">
-          <Heading className="text-heading font-semibold tracking-tight text-primary">市场广度与结构</Heading>
+          <Heading className="tb-hero-metallic text-heading font-semibold tracking-tight">市场广度与结构</Heading>
           <StatusBadge tone={cov.gate_passed ? 'pos' : 'neg'}>
             {cov.gate_passed ? '门禁通过' : '门禁阻断'} · {cov.aligned}/{cov.total}（{cov.coverage_pct.toFixed(1)}%）
             {cov.gate_passed && data.internal.as_of && data.internal.as_of !== data.as_of ? ` · 内部截至 ${data.internal.as_of}` : ''}
@@ -663,7 +663,7 @@ export function BreadthPage({ embedded = false }: { embedded?: boolean } = {}) {
       </section>
 
       {!cov.gate_passed && (
-        <section aria-label="覆盖率门禁阻断" className="rounded-lg border border-rose-500/30 bg-rose-500/12 px-4 py-2.5 text-table text-neg">
+        <section aria-label="覆盖率门禁阻断" className="rounded-lg border border-neg/35 bg-neg/12 px-4 py-2.5 text-table text-neg">
           <span className="font-semibold">SP500 内部广度已阻断出数：</span>
           <span>{cov.gate_reason ?? `成分覆盖率低于 ${cov.gate_pct.toFixed(0)}% 门禁`}</span>
         </section>
@@ -704,8 +704,8 @@ export function BreadthPage({ embedded = false }: { embedded?: boolean } = {}) {
                   className={cn(
                     'inline-flex h-7 items-center gap-1.5 rounded-md border px-2.5 text-xs font-medium transition-colors',
                     showRspSpy
-                      ? 'border-sky-400/45 bg-sky-500/12 text-info'
-                      : 'border-border bg-canvas/70 text-secondary hover:text-primary',
+                      ? 'border-warn/45 bg-warn/12 text-warn'
+                      : 'border-border bg-surface/70 text-secondary hover:text-primary',
                   )}
                 >
                   <span>RSP ÷ SPY</span>
@@ -759,9 +759,9 @@ export function BreadthPage({ embedded = false }: { embedded?: boolean } = {}) {
                 scaleMargins={{ top: 0.06, bottom: 0.06 }}
                 verticalLines={chartModel.pane1VerticalLines}
                 priceLines={[
-                  { price: 80, color: 'rgba(52, 211, 153, 0.50)', title: '80%', lineStyle: 'dashed' },
-                  { price: 50, color: 'rgba(148, 163, 184, 0.42)', title: '50%', lineStyle: 'dotted' },
-                  { price: 20, color: 'rgba(56, 189, 248, 0.55)', title: '20%', lineStyle: 'dashed' },
+                  { price: 80, color: 'rgba(94, 234, 212, 0.50)', title: '80%', lineStyle: 'dashed' },
+                  { price: 50, color: 'rgba(255, 245, 224, 0.30)', title: '50%', lineStyle: 'dotted' },
+                  { price: 20, color: 'rgba(222, 192, 138, 0.52)', title: '20%', lineStyle: 'dashed' },
                 ]}
                 paneTitle={`SP500 成分股站上均线占比 (%)（近 ${range}）`}
                 headerRight={
@@ -842,7 +842,7 @@ export function BreadthPage({ embedded = false }: { embedded?: boolean } = {}) {
                   <input
                     type="range"
                     aria-label="广度历史日期滑块"
-                    className="h-1.5 flex-1 cursor-pointer accent-sky-400"
+                    className="h-1.5 flex-1 cursor-pointer accent-warn"
                     min={0}
                     max={rangedHistory.length - 1}
                     step={1}
@@ -898,7 +898,7 @@ export function BreadthPage({ embedded = false }: { embedded?: boolean } = {}) {
     </div>
   )
 
-  return embedded ? content : <main className="tb-warroom-bg min-h-0 flex-1 overflow-y-auto bg-canvas">{content}</main>
+  return embedded ? content : <main className="tb-warroom-bg min-h-0 flex-1 overflow-y-auto overscroll-y-contain bg-canvas">{content}</main>
 }
 
 function ConcentricBreadthGaugePanel({
@@ -1016,7 +1016,7 @@ function ConcentricBreadthGaugePanel({
                       cy={92}
                       r={ring.radius}
                       fill="none"
-                      stroke="#121726"
+                      stroke="#1E1E24"
                       strokeWidth="10"
                     />
                     <circle
@@ -1208,7 +1208,7 @@ function RatioTugOfWarCard({ row }: { row: UnifiedRatioRow }) {
             <>
               <div
                 aria-hidden="true"
-                className={cn('absolute inset-y-0 rounded-full', isRightSide ? 'bg-emerald-400/80' : 'bg-rose-400/80')}
+                className={cn('absolute inset-y-0 rounded-full', isRightSide ? 'bg-pos/80' : 'bg-neg/80')}
                 style={
                   isRightSide
                     ? { left: '50%', width: `${Math.max(2, spanPct)}%` }

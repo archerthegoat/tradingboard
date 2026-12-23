@@ -266,10 +266,10 @@ export function EventsVerificationView({
         className={cn(
           'flex w-full flex-col gap-1 border-b border-border px-3 py-2.5 text-left transition-colors last:border-b-0',
           active
-            ? 'border-l-2 border-l-sky-400 bg-sky-500/12'
+            ? 'border-l-2 border-l-warn bg-warn/[0.08] ring-1 ring-inset ring-warn/25'
             : isCursor
               ? 'bg-hover/70'
-              : 'hover:bg-hover/60',
+              : 'hover:bg-hover/50',
           autoShowingArchived && isArchivedFail && 'opacity-85',
         )}
       >
@@ -315,7 +315,7 @@ export function EventsVerificationView({
               onChange={(e) => setSearchText(e.target.value)}
               placeholder="搜索事件名称或 Key (/)…"
               aria-label="搜索事件"
-              className="h-8 w-full rounded-md border border-border bg-canvas pr-2.5 pl-8 text-xs text-primary placeholder:text-muted outline-none focus:border-sky-400/60"
+              className="h-8 w-full rounded-md border border-border bg-canvas pr-2.5 pl-8 text-xs text-primary placeholder:text-muted outline-none focus:border-warn/60"
             />
           </div>
           <div className="flex items-center gap-2">
@@ -323,7 +323,7 @@ export function EventsVerificationView({
               aria-label="筛选事件状态或分类"
               value={filterKey}
               onChange={(e) => setFilterKey(e.target.value)}
-              className="h-8 min-w-0 flex-1 rounded-md border border-border bg-elevated px-2 text-xs text-primary outline-none focus:border-sky-400/60"
+              className="h-8 min-w-0 flex-1 rounded-md border border-border bg-elevated px-2 text-xs text-primary outline-none focus:border-warn/60"
             >
               <option value="all">全部事件 ({groups.length})</option>
               <option value="published">已挂出</option>
@@ -343,7 +343,7 @@ export function EventsVerificationView({
               title="按晋升阶段分组"
               className={cn(
                 'inline-flex h-8 shrink-0 items-center gap-1 rounded-md border px-2 text-xs',
-                groupByStage ? 'border-sky-400/50 bg-sky-500/15 text-info' : 'border-border bg-elevated text-secondary hover:text-primary',
+                groupByStage ? 'border-warn/45 bg-warn/14 text-warn' : 'border-border bg-elevated text-secondary hover:text-primary',
               )}
             >
               <Layers className="h-3.5 w-3.5" aria-hidden="true" />
@@ -428,7 +428,7 @@ export function EventsVerificationView({
               <div className="flex flex-wrap items-start justify-between gap-2">
                 <div className="min-w-0 space-y-1">
                   <div className="flex flex-wrap items-center gap-2">
-                    <h2 className="text-heading font-semibold text-primary">{def.name || selectedEvent.key}</h2>
+                    <h2 className="tb-hero-metallic text-heading font-semibold tracking-tight">{def.name || selectedEvent.key}</h2>
                     <span className="font-mono text-xs text-muted">
                       {selectedEvent.key} v{selectedEvent.version}
                       {' · '}
@@ -461,7 +461,7 @@ export function EventsVerificationView({
                         prompt: `请分析事件「${def.name || selectedEvent.key} (${selectedEvent.key} v${selectedEvent.version})」的触发条件、样本内/样本外表现与当前卡点，告诉我该如何改进或升级为可执行策略。`,
                       })
                     }
-                    className="inline-flex h-7 items-center gap-1.5 rounded-md border border-accent-violet/35 bg-accent-violet/10 px-2.5 text-xs font-medium text-primary transition-colors hover:border-accent-violet/65 hover:bg-accent-violet/18"
+                    className="inline-flex h-7 items-center gap-1.5 rounded-md border border-warn/35 bg-warn/[0.08] px-2.5 text-xs font-medium text-primary transition-colors hover:border-warn/60 hover:bg-warn/[0.14]"
                   >
                     <span>问 DeepSeek：怎么改进？</span>
                   </button>
@@ -478,7 +478,7 @@ export function EventsVerificationView({
                           className={cn(
                             'rounded border px-2 py-0.5 font-mono text-xs',
                             ver.id === selectedEvent.id
-                              ? 'border-sky-400/50 bg-sky-500/15 text-info'
+                              ? 'border-warn/45 bg-warn/14 text-warn'
                               : 'border-border bg-elevated text-secondary hover:text-primary',
                           )}
                         >
@@ -528,7 +528,7 @@ export function EventsVerificationView({
                     aria-label="事件四维白话体检"
                     className="grid grid-cols-2 gap-2.5 border-t border-border/80 pt-3 lg:grid-cols-4 tabular-nums"
                   >
-                    <div className="tb-plate-hairline flex flex-col gap-0.5 px-3 py-2">
+                    <div className="flex flex-col gap-0.5 rounded-xl border border-white/[0.06] bg-surface/70 px-3 py-2.5">
                       <span className="text-xs text-secondary">
                         {def.gate.direction === 'worse' ? '预警有效度 / 避险幅度' : '赚不赚钱 / 有效度'}
                       </span>
@@ -541,7 +541,7 @@ export function EventsVerificationView({
                           : `63日主窗口 · ${basisLabel}`}
                       </span>
                     </div>
-                    <div className="tb-plate-hairline flex flex-col gap-0.5 px-3 py-2">
+                    <div className="flex flex-col gap-0.5 rounded-xl border border-white/[0.06] bg-surface/70 px-3 py-2.5">
                       <span className="text-xs text-secondary">抗不抗跌 / 风险特征</span>
                       <span className="font-mono text-table font-semibold text-neg">
                         {devMae != null ? fmtSignedPct(devMae) : '—'}
@@ -550,7 +550,7 @@ export function EventsVerificationView({
                         {def.gate.direction === 'worse' ? '触发后风险回撤幅度' : '触发后最大不利回撤 MAE'}
                       </span>
                     </div>
-                    <div className="tb-plate-hairline flex flex-col gap-0.5 px-3 py-2">
+                    <div className="flex flex-col gap-0.5 rounded-xl border border-white/[0.06] bg-surface/70 px-3 py-2.5">
                       <span className="text-xs text-secondary">换年代灵不灵</span>
                       <span className="font-mono text-table font-semibold text-primary">{wfText}</span>
                       <span className="text-xs text-muted">
@@ -559,7 +559,7 @@ export function EventsVerificationView({
                           : `OOS 额度 ${selectedEvent.oos_peek_count}/${PROTOCOL_V2_MAX_OOS_PEEKS}`}
                       </span>
                     </div>
-                    <div className="tb-plate-hairline flex flex-col gap-0.5 px-3 py-2">
+                    <div className="flex flex-col gap-0.5 rounded-xl border border-white/[0.06] bg-surface/70 px-3 py-2.5">
                       <span className="text-xs text-secondary">当前卡点</span>
                       <span
                         className={cn(
@@ -601,7 +601,7 @@ export function EventsVerificationView({
                     type="button"
                     data-testid={`event-lineage-strategy-${st.id}`}
                     onClick={() => onInspectStrategy?.(st.key, st.id)}
-                    className="inline-flex items-center gap-1 rounded border border-sky-500/35 bg-sky-500/10 px-2.5 py-1 text-xs font-medium text-info transition-colors hover:border-sky-400 hover:bg-sky-500/18"
+                    className="inline-flex items-center gap-1 rounded border border-warn/35 bg-warn/10 px-2.5 py-1 text-xs font-medium text-warn transition-colors hover:border-warn/60 hover:bg-warn/18"
                   >
                     <Link2 className="h-3 w-3 shrink-0" aria-hidden="true" />
                     <span>被策略 {st.name || st.key} 引用</span>
@@ -617,13 +617,13 @@ export function EventsVerificationView({
               )}
 
               {selectedEvent.status !== 'published' && selectedEvent.promote_eligible && selectedEvent.live_fdr_passed !== false && (
-                <div className="flex items-center gap-2 rounded border border-sky-500/30 bg-sky-500/10 px-3 py-1.5 text-xs text-info">
+                <div className="flex items-center gap-2 rounded border border-warn/35 bg-warn/10 px-3 py-1.5 text-xs text-warn">
                   <ShieldCheck className="h-3.5 w-3.5 shrink-0" aria-hidden="true" />
                   <span>Dev 达标 · 可由 CLI 发起晋升检验</span>
                 </div>
               )}
               {selectedEvent.legacy_trial && !selectedEvent.latest_trial && (
-                <div className="flex flex-col gap-1 rounded border border-amber-500/35 bg-amber-500/10 px-3 py-2 text-xs text-warn">
+                <div className="flex flex-col gap-1 rounded border border-warn/35 bg-warn/10 px-3 py-2 text-xs text-warn">
                   <span className="font-semibold">{selectedEvent.legacy_trial.events_version} 历史归档 · 需在 v2.1 重验</span>
                   {(selectedEvent.legacy_trial.failure_reasons ?? []).length > 0 && (
                     <span className="text-secondary">{(selectedEvent.legacy_trial.failure_reasons ?? []).join('；')}</span>
@@ -641,7 +641,7 @@ export function EventsVerificationView({
                   </div>
                 )}
               {readiness.driftedRefs.length > 0 && (
-                <div role="alert" className="flex items-start gap-2 rounded border border-amber-500/35 bg-amber-500/10 px-3 py-2 text-xs text-warn">
+                <div role="alert" className="flex items-start gap-2 rounded border border-warn/35 bg-warn/10 px-3 py-2 text-xs text-warn">
                   <AlertTriangle className="mt-0.5 h-4 w-4 shrink-0" aria-hidden="true" />
                   <span>引用子事件版本已漂移：{readiness.driftedRefs.map((d) => d.reason).join('；')}</span>
                 </div>
@@ -769,7 +769,7 @@ export function EventsVerificationView({
                             onClick={() => handleSelectEpisode(ep.episode_index)}
                             className={cn(
                               'cursor-pointer border-b border-border last:border-b-0 hover:bg-hover/50',
-                              focusedEp === ep.episode_index && 'bg-sky-500/12',
+                              focusedEp === ep.episode_index && 'bg-warn/[0.09]',
                             )}
                           >
                             <td className="px-3 py-2 font-mono text-secondary">#{ep.episode_index}</td>
@@ -911,12 +911,12 @@ function EventEpisodeScatterCard({
         </div>
         <div className="flex items-center gap-3 text-xs text-secondary">
           <span className="inline-flex items-center gap-1.5">
-            <span className="h-2.5 w-2.5 rounded-full bg-sky-400" />
+            <span className="h-2.5 w-2.5 rounded-full bg-info" />
             Dev ({devN})
           </span>
           {oosN > 0 && (
             <span className="inline-flex items-center gap-1.5">
-              <span className="h-2.5 w-2.5 rounded-full bg-emerald-400" />
+              <span className="h-2.5 w-2.5 rounded-full bg-pos" />
               OOS ({oosN})
             </span>
           )}
@@ -995,7 +995,7 @@ function EventEpisodeScatterCard({
                       r={isFocused ? 6.5 : isOos ? 5.5 : 4.5}
                       fill={fill}
                       fillOpacity={isFocused ? 1 : 0.85}
-                      stroke={isFocused ? '#F8FAFC' : CHART_COLORS.canvas}
+                      stroke={isFocused ? '#FAF8F3' : CHART_COLORS.canvas}
                       strokeWidth={isFocused ? 2 : 1.2}
                       filter={isOos || isFocused ? `url(#${uid}-glow-emerald)` : undefined}
                       className="cursor-pointer"
@@ -1074,7 +1074,7 @@ function HorizonMiniTable({
               <tr
                 key={h.horizon_days}
                 data-stat-basis={h.stat_basis}
-                className={cn('border-b border-border last:border-b-0', isPrimary && 'bg-sky-500/10 font-medium')}
+                className={cn('border-b border-border last:border-b-0', isPrimary && 'bg-warn/[0.09] font-medium')}
               >
                 <td className="px-2.5 py-1.5 text-primary whitespace-nowrap">
                   {h.horizon_days}日{isPrimary ? ' ★' : ''}
@@ -1169,7 +1169,7 @@ function DevVsOosCard({
     >
       <div className="grid gap-3 text-xs lg:grid-cols-2">
         {/* Dev Column */}
-        <div aria-label="回测阶段 Dev 表现" className="flex flex-col gap-2.5 rounded-lg border border-border bg-elevated/80 p-3.5">
+        <div aria-label="回测阶段 Dev 表现" className="flex flex-col gap-2.5 rounded-xl border border-white/[0.06] bg-surface/70 p-3.5">
           <div className="flex items-center justify-between gap-2">
             <span className="font-semibold text-primary">阶段 1 · 样本内 Dev（&lt; {oosStart}）</span>
             {latestVerdict && latestVerdict in TRIAL_VERDICT_META && (
@@ -1214,7 +1214,7 @@ function DevVsOosCard({
         </div>
 
         {/* OOS Column */}
-        <div aria-label="验证阶段 OOS 表现" className="flex flex-col gap-2.5 rounded-lg border border-border bg-elevated/80 p-3.5">
+        <div aria-label="验证阶段 OOS 表现" className="flex flex-col gap-2.5 rounded-xl border border-white/[0.06] bg-surface/70 p-3.5">
           <div className="flex items-center justify-between gap-2">
             <span className="font-semibold text-primary">阶段 2 · 封存 OOS（≥ {oosStart}）</span>
             {isUnsealed ? (
@@ -1272,10 +1272,10 @@ function DevVsOosCard({
               />
             </>
           ) : isContaminated ? (
-            <div className="flex flex-1 flex-col items-center justify-center gap-2 rounded border border-rose-500/35 bg-rose-500/10 p-6 text-center text-neg">
+            <div className="flex flex-1 flex-col items-center justify-center gap-2 rounded border border-neg/35 bg-neg/10 p-6 text-center text-neg">
               <AlertTriangle className="h-5 w-5" />
               <p className="font-semibold">所属假设族 OOS 查看额度已超限（已污染）</p>
-              <p className="text-xs text-rose-200/85">永久阻断 OOS 快照与晋升揭封。</p>
+              <p className="text-xs text-neg/85">永久阻断 OOS 快照与晋升揭封。</p>
             </div>
           ) : oosSnap ? (
             <div className="flex flex-col gap-2.5">
@@ -1295,7 +1295,7 @@ function DevVsOosCard({
                 </div>
               )}
               {oosSnap.recheck_after && (
-                <div className="flex items-center gap-1.5 rounded border border-amber-500/35 bg-amber-500/10 px-3 py-1.5 text-xs text-warn">
+                <div className="flex items-center gap-1.5 rounded border border-warn/35 bg-warn/10 px-3 py-1.5 text-xs text-warn">
                   <Clock className="h-3.5 w-3.5" />
                   <span>
                     固定周期复检解锁日：<strong className="font-mono">{oosSnap.recheck_after}</strong>
@@ -1323,7 +1323,7 @@ function LegacyV11Scorecard({ report, isLegacyV11 }: { report: ParsedBacktestRep
   return (
     <section aria-label="历史旧口径记分卡" className="flex flex-col gap-2.5 p-4 text-xs">
       {isLegacyV11 && (
-        <div className="rounded border border-amber-500/30 bg-amber-500/10 px-3 py-2 text-xs text-warn">
+        <div className="rounded border border-warn/30 bg-warn/10 px-3 py-2 text-xs text-warn">
           该记录基于历史 v1.1 重叠日口径生成，重新挂出须通过新版晋升检验。
         </div>
       )}
@@ -1359,7 +1359,7 @@ function LegacyV11Scorecard({ report, isLegacyV11 }: { report: ParsedBacktestRep
           </thead>
           <tbody>
             {report.horizons.map((h) => (
-              <tr key={h.horizon_days} className={cn('border-b border-border last:border-b-0', h.horizon_days === report.gate.primary_horizon && 'bg-sky-500/10 font-medium')}>
+              <tr key={h.horizon_days} className={cn('border-b border-border last:border-b-0', h.horizon_days === report.gate.primary_horizon && 'bg-warn/[0.09] font-medium')}>
                 <td className="px-2.5 py-1.5 text-primary">
                   {h.horizon_days}日{h.horizon_days === report.gate.primary_horizon ? ' ★' : ''}
                 </td>

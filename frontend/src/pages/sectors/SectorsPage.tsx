@@ -508,10 +508,10 @@ export function SectorsPage({ embedded = false }: { embedded?: boolean } = {}) {
   const scatterVerdictHeadline = `${groupLabel} 纯价格象限：强势延续 ${scatterQuadCounts.leading} · 反转改善 ${scatterQuadCounts.rebounding} · 强势回撤 ${scatterQuadCounts.weakening} · 持续弱势 ${scatterQuadCounts.lagging}`
 
   const content = (
-    <div className={cn('flex flex-col gap-4', !embedded && 'mx-auto max-w-[1440px] p-4')}>
-      <section aria-label="顶部" className="tb-plate flex flex-wrap items-center justify-between gap-2 px-4 py-2.5">
+    <div className={cn('flex flex-col gap-5', !embedded && 'mx-auto max-w-[1320px] px-5 py-6 sm:px-8')}>
+      <section aria-label="顶部" className="tb-plate flex flex-wrap items-center justify-between gap-2 px-5 py-3">
         <div className="flex flex-wrap items-center gap-3">
-          <Heading className="text-heading font-semibold text-primary">板块轮动</Heading>
+          <Heading className="tb-hero-metallic text-heading font-semibold tracking-tight">板块轮动</Heading>
           <Segmented
             ariaLabel="板块组"
             value={effectiveGroup}
@@ -671,7 +671,7 @@ export function SectorsPage({ embedded = false }: { embedded?: boolean } = {}) {
                       <input
                         type="range"
                         aria-label="轨迹长度"
-                        className="w-24 accent-sky-400"
+                        className="w-24 accent-warn"
                         min={period === 'week' ? 2 : 3}
                         max={period === 'week' ? 12 : 20}
                         value={length}
@@ -907,7 +907,7 @@ function RankingTable(p: {
 
   return (
     <section aria-label="强弱排名" className="tb-plate overflow-hidden">
-      <div className="flex flex-col gap-2 border-b border-border bg-canvas/75 px-3 py-2.5">
+      <div className="flex flex-col gap-2 border-b border-border bg-surface/80 px-3 py-2.5">
         <div className="flex flex-wrap items-center justify-between gap-2">
           <div className="flex flex-wrap items-center gap-2 text-xs">
             <span className="font-medium text-primary">强弱与资金流排名</span>
@@ -931,7 +931,7 @@ function RankingTable(p: {
                     className={cn(
                       'inline-flex items-center gap-1 rounded-full border px-2.5 py-0.5 text-xs whitespace-nowrap transition-colors',
                       active
-                        ? 'border-sky-400/55 bg-sky-500/18 font-medium text-sky-200'
+                        ? 'border-warn/45 bg-warn/12 font-medium text-warn'
                         : 'border-border bg-surface text-secondary hover:text-primary',
                     )}
                   >
@@ -956,7 +956,7 @@ function RankingTable(p: {
                 className={cn(
                   'inline-flex items-center gap-1 rounded-full border px-2 py-0.5 text-xs whitespace-nowrap transition-colors',
                   p.cluster === pill.value
-                    ? 'border-sky-400/50 bg-sky-500/15 font-medium text-sky-200'
+                    ? 'border-warn/45 bg-warn/12 font-medium text-warn'
                     : 'border-border bg-surface text-secondary hover:text-primary',
                 )}
               >
@@ -975,16 +975,16 @@ function RankingTable(p: {
           className="w-full border-collapse text-table tabular-nums"
           aria-activedescendant={p.cursorKey ? `sector-row-${p.cursorKey}` : undefined}
         >
-          <thead className="sticky top-0 z-10 bg-[#111927]/95 backdrop-blur-md text-xs text-muted">
-            <tr className="border-b border-white/[0.08]">
+          <thead className="sticky top-0 z-10 bg-surface/95 backdrop-blur-md text-xs text-muted">
+            <tr className="border-b border-border">
               <th className="h-9 px-3 text-left font-medium">板块</th>
-              <th className="h-9 px-2 text-right font-medium">
+              <th className="h-9 px-2 text-right font-semibold text-primary">
                 <SortHeader label="1D" active={p.sort === 'rel_1d'} onClick={() => p.onSort('rel_1d')} />
               </th>
               <th className="h-9 px-2 text-right font-medium">
                 <SortHeader label="1W" active={p.sort === 'rel_1w'} onClick={() => p.onSort('rel_1w')} />
               </th>
-              <th className="h-9 px-2 text-right font-medium">
+              <th className="h-9 px-2 text-right font-medium text-muted/80">
                 <SortHeader label="1M" active={p.sort === 'rel_1m'} onClick={() => p.onSort('rel_1m')} />
               </th>
               <th
@@ -1050,7 +1050,7 @@ function RankingTable(p: {
                   className={cn(
                     'tb-editorial-row h-10 cursor-pointer border-b border-border last:border-b-0 transition-colors',
                     sel
-                      ? 'bg-hover ring-1 ring-inset ring-sky-400/40'
+                      ? 'bg-elevated/90 ring-1 ring-inset ring-warn/45'
                       : p.hovered === row.symbol
                         ? 'bg-hover/70'
                         : p.cursorKey === row.symbol
@@ -1100,7 +1100,7 @@ function RankingTable(p: {
                         <StatusBadge
                           tone="neutral"
                           title="主题高波动成分占比较高，但未触发窄涨失真"
-                          className="border-slate-500/35 bg-slate-800/70 text-slate-300"
+                          className="border-border-strong bg-elevated text-secondary"
                         >
                           高弹性主题
                         </StatusBadge>
@@ -1121,13 +1121,13 @@ function RankingTable(p: {
                       )}
                     </span>
                   </td>
-                  <td className="px-2 py-2 text-right font-mono" style={strength(row.rel_1d)}>
+                  <td className="px-2 py-2 text-right font-mono font-semibold" style={strength(row.rel_1d)}>
                     {percent(row.rel_1d)}
                   </td>
                   <td className="px-2 py-2 text-right font-mono" style={strength(row.rel_1w)}>
                     {percent(row.rel_1w)}
                   </td>
-                  <td className="px-2 py-2 text-right font-mono" style={strength(row.rel_1m)}>
+                  <td className="px-2 py-2 text-right font-mono opacity-75" style={strength(row.rel_1m)}>
                     {percent(row.rel_1m)}
                   </td>
                   <td className="px-2 py-2 text-right font-mono whitespace-nowrap">
@@ -1151,8 +1151,8 @@ function RankingTable(p: {
                           className={cn(
                             'inline-flex items-center rounded border px-1.5 py-0 font-sans text-xs leading-tight whitespace-nowrap',
                             regime === 'sustained_outflow'
-                              ? 'border-rose-400/35 bg-rose-500/12 text-rose-300'
-                              : 'border-rose-300/35 bg-rose-500/10 text-rose-200',
+                              ? 'border-neg/40 bg-neg/12 text-neg'
+                              : 'border-neg/30 bg-neg/10 text-neg',
                           )}
                         >
                           {regime === 'sustained_outflow' ? '持续流出' : '高位派发'}
