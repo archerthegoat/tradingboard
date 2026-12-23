@@ -122,23 +122,49 @@ class OptionVolumeSnapshot:
 
 
 def _decode_cli_json(text: str) -> Any:
-    """Decode the first JSON object/array in CLI output, tolerating prefix/suffix banners."""
-    stripped = text.lstrip()
-    if not stripped:
+    """Decode JSON object/array from CLI output, ignoring banners with inline braces/brackets."""
+    if not text.strip():
         raise ValueError("longbridge CLI 输出为空")
     else:
         pass
     decoder = json.JSONDecoder()
-    if stripped[0] in "{[":
-        try:
-            data, _ = decoder.raw_decode(stripped)
-            return data
-        except json.JSONDecodeError:
+    length = len(text)
+    line_candidates: list[tuple[Any, int]] = []
+    fallback_candidates: list[tuple[Any, int, int]] = []
+
+    line_pos = 0
+    while line_pos < length:
+        nl_idx = text.find("\n", line_pos)
+        line_end = length if nl_idx == -1 else nl_idx
+        ws_idx = line_pos
+        while ws_idx < line_end and text[ws_idx] in " \t\r":
+            ws_idx += 1
+        if ws_idx < line_end and text[ws_idx] in "{[":
+            try:
+                decoded, end_pos = decoder.raw_decode(text, ws_idx)
+            except json.JSONDecodeError:
+                pass
+            else:
+                if isinstance(decoded, (dict, list)):
+                    next_nl = text.find("\n", end_pos)
+                    tail_end = length if next_nl == -1 else next_nl
+                    if not text[end_pos:tail_end].strip():
+                        line_candidates.append((decoded, end_pos - ws_idx))
+                    else:
+                        pass
+                else:
+                    pass
+        else:
             pass
+        line_pos = line_end + 1
+
+    if line_candidates:
+        best_obj, _ = max(line_candidates, key=lambda pair: pair[1])
+        return best_obj
     else:
         pass
+
     pos = 0
-    length = len(text)
     while pos < length:
         brace_idx = text.find("{", pos)
         bracket_idx = text.find("[", pos)
@@ -151,11 +177,24 @@ def _decode_cli_json(text: str) -> Any:
         else:
             start = brace_idx if brace_idx < bracket_idx else bracket_idx
         try:
-            data, _ = decoder.raw_decode(text, start)
-            return data
+            decoded, end_pos = decoder.raw_decode(text, start)
         except json.JSONDecodeError:
             pos = start + 1
-    raise ValueError("longbridge CLI 输出中未找到有效 JSON")
+            continue
+        if isinstance(decoded, (dict, list)):
+            next_nl = text.find("\n", end_pos)
+            tail_end = length if next_nl == -1 else next_nl
+            at_line_end = 1 if not text[end_pos:tail_end].strip() else 0
+            fallback_candidates.append((decoded, at_line_end, end_pos - start))
+            pos = end_pos
+        else:
+            pos = start + 1
+
+    if not fallback_candidates:
+        raise ValueError("longbridge CLI 输出中未找到有效 JSON")
+    else:
+        best_fb, _, _ = max(fallback_candidates, key=lambda item: (item[1], item[2]))
+        return best_fb
 
 
 def _parse_non_negative_int(raw: object, field_name: str) -> int:

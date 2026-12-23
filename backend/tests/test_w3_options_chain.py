@@ -195,6 +195,43 @@ def test_store_options_snapshots_and_escaped_prefix_scan() -> None:
         assert matched["OPT_VOL_PCR_SPY"] == [("2026-12-22", 1.1), ("2026-12-23", 1.2)]
         assert list(store.list_series_by_prefix(conn, "OPT%").keys()) == ["OPT%VOL_SPY"]
         assert store.list_series_by_prefix(conn, "") == {}
+
+        # PIT as_of filter on get_latest_options_chain_snapshot
+        store.upsert_options_chain_snapshot(
+            conn,
+            symbol="SPY",
+            as_of="2026-12-20",
+            snapshot_kind="expiries_only",
+            source="longbridge",
+            spot=None,
+            expiries_json='["2026-12-24"]',
+            contracts_json=None,
+            analytics_json=None,
+            fetched_at="t1",
+        )
+        store.upsert_options_chain_snapshot(
+            conn,
+            symbol="SPY",
+            as_of="2026-12-23",
+            snapshot_kind="expiries_only",
+            source="longbridge",
+            spot=None,
+            expiries_json='["2026-12-24","2027-01-15"]',
+            contracts_json=None,
+            analytics_json=None,
+            fetched_at="t2",
+        )
+        conn.commit()
+        pit_old = store.get_latest_options_chain_snapshot(
+            conn, "SPY", "expiries_only", as_of="2026-12-21"
+        )
+        assert pit_old is not None and pit_old["as_of"] == "2026-12-20"
+        pit_none = store.get_latest_options_chain_snapshot(
+            conn, "SPY", "expiries_only", as_of="2026-12-19"
+        )
+        assert pit_none is None
+        pit_latest = store.get_latest_options_chain_snapshot(conn, "SPY", "expiries_only")
+        assert pit_latest is not None and pit_latest["as_of"] == "2026-12-23"
     finally:
         conn.close()
 
@@ -245,6 +282,18 @@ def test_longbridge_decode_cli_json_and_option_parsers() -> None:
             longbridge.parse_option_volume("SPY", bad_payload)
 
     assert longbridge.parse_option_expiries(bogus_brace) == ["2026-12-24", "2027-01-15"]
+
+    # Inline banner mini-JSON tokens must never hijack actual line-aligned CLI payload.
+    assert longbridge.parse_option_volume(
+        "SPY", 'Notice [1]: update ready\n{"c": "100", "p": "200"}\n'
+    ) == longbridge.OptionVolumeSnapshot("SPY", 100, 200, 2.0)
+    assert longbridge.parse_option_volume(
+        "SPY", 'Notice {}: check cache\n{"c": "100", "p": "200"}\n'
+    ) == longbridge.OptionVolumeSnapshot("SPY", 100, 200, 2.0)
+    assert longbridge.parse_option_expiries(
+        '[2026] update ready\n[{"expiry_date": "2027-01-15"}]\n'
+    ) == ["2027-01-15"]
+    assert longbridge.parse_option_expiries("[2026] update ready\n[]\n") == []
 
     # Reuse in parse_capital & fetch_daily with leading banner.
     cap_txt = (

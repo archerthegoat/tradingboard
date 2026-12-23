@@ -7189,16 +7189,28 @@ def get_latest_options_chain_snapshot(
     conn: sqlite3.Connection,
     symbol: str,
     snapshot_kind: str,
+    *,
+    as_of: str | None = None,
 ) -> dict[str, object] | None:
-    """Return the latest stored snapshot for `(symbol, snapshot_kind)`, or None."""
-    row = conn.execute(
-        "SELECT symbol, as_of, snapshot_kind, source, spot, expiries_json, "
-        "contracts_json, analytics_json, fetched_at "
-        "FROM options_chain_snapshots "
-        "WHERE symbol = ? AND snapshot_kind = ? "
-        "ORDER BY as_of DESC LIMIT 1",
-        (symbol.strip().upper(), snapshot_kind),
-    ).fetchone()
+    """Return the latest stored snapshot for `(symbol, snapshot_kind)` (optionally `<= as_of`)."""
+    if as_of is not None:
+        row = conn.execute(
+            "SELECT symbol, as_of, snapshot_kind, source, spot, expiries_json, "
+            "contracts_json, analytics_json, fetched_at "
+            "FROM options_chain_snapshots "
+            "WHERE symbol = ? AND snapshot_kind = ? AND as_of <= ? "
+            "ORDER BY as_of DESC LIMIT 1",
+            (symbol.strip().upper(), snapshot_kind, as_of[:10]),
+        ).fetchone()
+    else:
+        row = conn.execute(
+            "SELECT symbol, as_of, snapshot_kind, source, spot, expiries_json, "
+            "contracts_json, analytics_json, fetched_at "
+            "FROM options_chain_snapshots "
+            "WHERE symbol = ? AND snapshot_kind = ? "
+            "ORDER BY as_of DESC LIMIT 1",
+            (symbol.strip().upper(), snapshot_kind),
+        ).fetchone()
     if row is None:
         return None
     else:

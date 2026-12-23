@@ -1991,7 +1991,7 @@ def refresh_fed_rate_path(
 
     if yahoo_http is not None:
         try:
-            quotes = fed_futures.fetch_zq_strip(yahoo_http, today, months=12)
+            quotes = fed_futures.fetch_zq_strip(yahoo_http, today, months=13)
         except Exception as exc:  # noqa: BLE001 - supplemental feed must never block EOD
             results.append(
                 SymbolResult(
@@ -2170,7 +2170,12 @@ def refresh_options_volume(
 ) -> list[SymbolResult]:
     """Fetch independent ETF options volume PCR & expiry dates via Longbridge (non-blocking)."""
     runner = longbridge.run_cli if run_lb is None else run_lb
-    today_ny = now.astimezone(NEW_YORK).date().isoformat()
+    today_date = now.astimezone(NEW_YORK).date()
+    if today_date.weekday() >= 5:
+        today_date = today_date - timedelta(days=today_date.weekday() - 4)
+    else:
+        pass
+    today_ny = today_date.isoformat()
     fetched_at = now.isoformat(timespec="seconds")
     results: list[SymbolResult] = []
     wrote_any = False

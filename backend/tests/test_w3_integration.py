@@ -291,7 +291,8 @@ def test_w3_screens_honest_empty_and_refresh_macro_intel_roundtrip(
     assert frp["baseline_rate"] == 4.14
     assert frp["baseline_source"] == "EFFR"
     assert frp["terminal_6m_rate"] == 3.64
-    assert len(frp["futures_strip"]) == 12
+    assert frp["terminal_12m_rate"] == 3.36
+    assert len(frp["futures_strip"]) == 13
 
     tff = mb1["cftc_tff"]
     es = next(c for c in tff["contracts"] if c["symbol"] == "ES")
@@ -381,3 +382,16 @@ def test_w3_screens_honest_empty_and_refresh_macro_intel_roundtrip(
     cat_sources = {c["source_name"] for c in rad.json()["macro_catalysts"]}
     assert "Longbridge Calendar" in cat_sources
     assert "Longbridge News" in cat_sources
+
+    # Verify GET /api/options/summary does NOT hide fresh OPT_VOL_* behind lagging SM_SPX_GEX.
+    conn_lag = db.connect(w3_env[1])
+    try:
+        store.upsert_series(conn_lag, "SM_SPX_GEX", [("2026-12-10", 2.5)], "sm", "t")
+        conn_lag.commit()
+    finally:
+        conn_lag.close()
+    memo.clear()
+    opt_sum = client.get("/api/options/summary?symbol=SPY")
+    assert opt_sum.status_code == 200
+    sum_pcr = {r["symbol"]: r["volume_pcr"] for r in opt_sum.json()["volume_pcr"]}
+    assert sum_pcr == {"SPY": 1.2, "QQQ": 1.05, "IWM": 1.8}

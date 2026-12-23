@@ -30,6 +30,8 @@ function fmtTargetRange(lower: number | null | undefined, upper: number | null |
   return '—'
 }
 
+const HOLD_BAND_BP = 12.5
+
 function fmtPricedChange(bp: number | null | undefined, steps: number | null | undefined): {
   primary: string
   meta: string
@@ -40,10 +42,14 @@ function fmtPricedChange(bp: number | null | undefined, steps: number | null | u
   }
   const absBp = Math.abs(bp)
   const absSteps = isNum(steps) ? Math.abs(steps) : null
-  if (absBp < 10) {
+  if (absBp < HOLD_BAND_BP) {
+    const deltaBp = -bp
+    const signedDelta =
+      deltaBp === 0 ? '0 bp' : `变动 ${deltaBp > 0 ? '+' : ''}${deltaBp.toFixed(0)} bp`
+    const dirLabel = bp > 0 ? '约降息' : bp < 0 ? '约加息' : '约'
     return {
-      primary: `${bp > 0 ? '+' : ''}${bp.toFixed(0)} bp`,
-      meta: absSteps != null ? `约 ${steps! > 0 ? '+' : ''}${steps!.toFixed(2)} ×25bp（基本持平）` : '基本持平',
+      primary: signedDelta,
+      meta: absSteps != null ? `${dirLabel} ${absSteps.toFixed(2)} ×25bp（基本持平）` : '基本持平',
       cls: 'text-primary',
     }
   }
@@ -201,7 +207,11 @@ function FedFuturesCurveSvg({
             ? ` · 较基准 ${node.delta_vs_current_bp > 0 ? '+' : ''}${node.delta_vs_current_bp.toFixed(1)}bp`
             : ''
           const cutsLabel = isNum(node.implied_cuts_25bp)
-            ? ` · 隐含 ${node.implied_cuts_25bp > 0 ? '+' : ''}${node.implied_cuts_25bp.toFixed(2)}×25bp`
+            ? node.implied_cuts_25bp === 0
+              ? ' · 隐含持平'
+              : node.implied_cuts_25bp > 0
+                ? ` · 隐含降息 ${Math.abs(node.implied_cuts_25bp).toFixed(2)}×25bp`
+                : ` · 隐含加息 ${Math.abs(node.implied_cuts_25bp).toFixed(2)}×25bp`
             : ''
           return (
             <g key={`${node.series_key}-${node.contract_month}`}>
@@ -293,9 +303,9 @@ export function FedRatePathCard({ fedRatePath }: { fedRatePath?: FedRatePathMode
 
   const badgeTone = !isNum(fedRatePath?.priced_cuts_12m_bp)
     ? 'neutral'
-    : fedRatePath!.priced_cuts_12m_bp! >= 10
+    : fedRatePath!.priced_cuts_12m_bp! >= HOLD_BAND_BP
       ? 'pos'
-      : fedRatePath!.priced_cuts_12m_bp! <= -10
+      : fedRatePath!.priced_cuts_12m_bp! <= -HOLD_BAND_BP
         ? 'warn'
         : 'neutral'
 
@@ -310,9 +320,9 @@ export function FedRatePathCard({ fedRatePath }: { fedRatePath?: FedRatePathMode
         actions={
           hasAnyNumeric && fedRatePath?.stance_label_zh ? (
             <StatusBadge tone={badgeTone}>
-              {isNum(fedRatePath.priced_cuts_12m_bp) && fedRatePath.priced_cuts_12m_bp >= 10
+              {isNum(fedRatePath.priced_cuts_12m_bp) && fedRatePath.priced_cuts_12m_bp >= HOLD_BAND_BP
                 ? '偏宽松定价'
-                : isNum(fedRatePath.priced_cuts_12m_bp) && fedRatePath.priced_cuts_12m_bp <= -10
+                : isNum(fedRatePath.priced_cuts_12m_bp) && fedRatePath.priced_cuts_12m_bp <= -HOLD_BAND_BP
                   ? '偏紧缩定价'
                   : '定价持平'}
             </StatusBadge>

@@ -16,7 +16,6 @@ Security & resilience:
 from __future__ import annotations
 
 import html
-import json
 import re
 import xml.etree.ElementTree as ET
 from collections.abc import Callable
@@ -27,7 +26,7 @@ from urllib.parse import urlparse
 import httpx
 from pydantic import ValidationError
 
-from app.data.longbridge import run_cli
+from app.data.longbridge import _decode_cli_json, run_cli
 from app.screens import news as news_screen
 from app.screens.news import (
     MAX_SOURCE_URL_LEN,
@@ -267,43 +266,6 @@ def _canonical_event_codes(text: str) -> list[str]:
 
 def _is_tier1_macro(text: str) -> bool:
     return any(pat.search(text) is not None for pat in _TIER1_MACRO_PATTERNS)
-
-
-def _decode_cli_json(text: str) -> object:
-    """Decode JSON dict/list from Longbridge CLI output, skipping banners before or after."""
-    decoder = json.JSONDecoder()
-    candidates: list[tuple[object, int]] = []
-    length = len(text)
-    pos = 0
-    while pos < length:
-        next_obj = text.find("{", pos)
-        next_arr = text.find("[", pos)
-        if next_obj == -1 and next_arr == -1:
-            break
-        elif next_obj == -1:
-            idx = next_arr
-        elif next_arr == -1:
-            idx = next_obj
-        else:
-            idx = min(next_obj, next_arr)
-
-        try:
-            decoded, end_pos = decoder.raw_decode(text, idx)
-        except json.JSONDecodeError:
-            pos = idx + 1
-            continue
-
-        if isinstance(decoded, (dict, list)):
-            candidates.append((decoded, end_pos - idx))
-            pos = end_pos
-        else:
-            pos = idx + 1
-
-    if not candidates:
-        raise ValueError("Longbridge CLI 输出中未找到有效 JSON 对象或数组")
-    else:
-        best_obj, _ = max(candidates, key=lambda pair: pair[1])
-        return best_obj
 
 
 def _extract_entry_text(entry: ET.Element, names: tuple[str, ...]) -> str:

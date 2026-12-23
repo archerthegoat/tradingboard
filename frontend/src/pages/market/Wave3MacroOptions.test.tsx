@@ -95,6 +95,32 @@ describe('Wave 3 FedRatePathCard', () => {
     expect(screen.getByText('暂无 ZQ 联邦基金期货曲线数据')).toBeInTheDocument()
     expect(fetchSpy).not.toHaveBeenCalled()
   })
+
+  test('aligns HOLD_BAND_BP=12.5 and sign labels across subtitle, KPI, badge, and SVG tooltip', () => {
+    const { unmount } = renderWithProviders(
+      <FedRatePathCard
+        fedRatePath={{
+          as_of: '2026-12-18',
+          baseline_rate: 4.25,
+          baseline_source: 'EFFR',
+          priced_cuts_12m_bp: 11.0,
+          priced_cuts_12m_steps: 0.44,
+          stance_label_zh: '市场定价基本持平（未来12M隐含变动 -11bp）',
+          curve_nodes: [],
+          futures_strip: [
+            { contract_month: '2027-01', series_key: 'FF_FUT_202701', implied_rate: 4.25, obs_date: '2026-12-18', delta_vs_current_bp: 0, implied_cuts_25bp: 0 },
+            { contract_month: '2027-12', series_key: 'FF_FUT_202712', implied_rate: 4.14, obs_date: '2026-12-18', delta_vs_current_bp: -11, implied_cuts_25bp: 0.44 },
+          ],
+        }}
+      />,
+    )
+    const card = screen.getByTestId('fed-rate-path-card')
+    expect(within(card).getByText('定价持平')).toBeInTheDocument()
+    expect(within(card).getByText('变动 -11 bp')).toBeInTheDocument()
+    expect(within(card).getByText('约降息 0.44 ×25bp（基本持平）')).toBeInTheDocument()
+    expect(within(card).getByTestId('fed-futures-curve-svg').innerHTML).toContain('隐含降息 0.44×25bp')
+    unmount()
+  })
 })
 
 describe('Wave 3 CftcTffPositioningCard', () => {

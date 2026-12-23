@@ -420,8 +420,8 @@ def build_options_structure(
             )
         )
 
-    exp_snap = store.get_latest_options_chain_snapshot(conn, sym, "expiries_only")
-    full_snap = store.get_latest_options_chain_snapshot(conn, sym, "full_chain")
+    exp_snap = store.get_latest_options_chain_snapshot(conn, sym, "expiries_only", as_of=as_of)
+    full_snap = store.get_latest_options_chain_snapshot(conn, sym, "full_chain", as_of=as_of)
 
     exp_list_only = _parse_str_list_json(exp_snap["expiries_json"]) if exp_snap is not None else []
     exp_date_only = str(exp_snap["as_of"]) if exp_snap is not None else None
@@ -659,19 +659,17 @@ def get_options_summary(
     def _build() -> OptionsStructurePanelModel:
         gex_rows = store.get_series(conn, squeezemetrics.GEX_KEY)
         if gex_rows:
-            gex_as_of: str | None = str(gex_rows[-1][0])[:10]
             gex_val: float | None = float(gex_rows[-1][1])
             gex_regime = volatility.classify_gex_regime(gex_val)
         else:
-            gex_as_of = None
             gex_val = None
             gex_regime = "unavailable"
         return build_options_structure(
             conn,
             gex_value_bn=gex_val,
             gex_regime=gex_regime,
-            as_of=gex_as_of,
-            opex_ref_date=gex_as_of or today_ny,
+            as_of=None,
+            opex_ref_date=today_ny,
             symbol=sym,
         )
 
