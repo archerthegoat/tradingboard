@@ -403,7 +403,7 @@ export function CrossAssetScoreboard() {
                           className={cn(
                             'relative flex min-w-0 flex-1 items-center justify-between gap-2 overflow-hidden rounded-md border px-3 py-2 text-left text-xs tabular-nums transition-colors',
                             isSel
-                              ? 'border-sky-400/60 bg-hover ring-1 ring-sky-400/30'
+                              ? 'border-warn/55 bg-hover ring-1 ring-warn/30'
                               : 'border-border bg-canvas/75 hover:border-border-strong hover:bg-hover/60',
                           )}
                         >

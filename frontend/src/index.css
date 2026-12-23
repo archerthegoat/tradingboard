@@ -693,6 +693,7 @@
     background: rgba(16, 16, 20, 0.96);
   }
 
+  [data-theme='champagne'].tb-warroom-bg,
   [data-theme='champagne'] .tb-warroom-bg {
     background-color: #09090B;
     background-image: none;
@@ -884,10 +885,6 @@
       transparent 72%
     );
   }
-
-  [data-theme='champagne'] .tb-drawer-header {
-    background: rgba(16, 16, 20, 0.96);
-  }
 }
 
 [data-theme='champagne'] {
@@ -913,6 +910,15 @@
   --color-glow-neg: rgba(251, 113, 133, 0.50);
   --color-glow-warn: rgba(222, 192, 138, 0.45);
   --color-glow-violet: rgba(222, 192, 138, 0.36);
+}
+
+[data-theme='champagne'] .tb-drawer-header {
+  background-color: rgba(16, 16, 20, 0.96);
+}
+
+[data-theme='champagne'] [data-testid='app-shell-root'] main {
+  background-color: transparent;
+  background-image: none;
 }
 
 [data-theme='champagne'] ::selection {
