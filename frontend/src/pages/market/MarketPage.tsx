@@ -30,7 +30,9 @@ import { TelemetryPlate } from '@/components/TelemetryPlate'
 import { delta, reading, riskColor } from '@/lib/format'
 import { type StaleStatus, resolveStaleStatus } from '@/lib/stale'
 import { cn } from '@/lib/utils'
+import { CftcTffPositioningCard } from './CftcTffPositioningCard'
 import { CrossAssetScoreboard } from './CrossAssetScoreboard'
+import { FedRatePathCard } from './FedRatePathCard'
 import { FourPillarRadar } from './FourPillarRadar'
 import { MacroChartsTab } from './MacroChartsTab'
 import { MacroNarrativeTimeline } from './MacroNarrativeTimeline'
@@ -352,6 +354,13 @@ export function MarketPage() {
 
             {/* Compact Fed Pivots & Carry strip + Multi-Year Macro LWC Charts */}
             <MacroChartsTab marketDataOverride={data ?? null} anchorRequest={anchorRequest} />
+
+            {data && (
+              <>
+                <FedRatePathCard fedRatePath={data.fed_rate_path} />
+                <CftcTffPositioningCard cftcTff={data.cftc_tff} />
+              </>
+            )}
 
             {data && totalReadings > 0 && (
               <Disclosure
