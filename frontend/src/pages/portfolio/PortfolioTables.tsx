@@ -71,10 +71,12 @@ export function PortfolioInstrumentTable({
   rows,
   mode,
   emptyMessage,
+  bare = false,
 }: {
   rows: readonly PortfolioWorkbenchRow[]
   mode: 'holdings' | 'plan' | 'watch'
   emptyMessage: string
+  bare?: boolean
 }) {
   const { openQuickFact } = useQuickFact()
   const [sortKey, setSortKey] = useState<SortKey>('priority')
@@ -309,7 +311,7 @@ export function PortfolioInstrumentTable({
   }, [sortDir, sortKey, toggleSort])
 
   return (
-    <div className="tb-plate overflow-hidden">
+    <div className={bare ? 'overflow-hidden' : 'tb-plate overflow-hidden'}>
       <DataTable
         ariaLabel={mode === 'holdings' ? '核心观察清单' : mode === 'plan' ? '本周待买计划列表' : '观察列表'}
         columns={columns}

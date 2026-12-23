@@ -128,8 +128,10 @@ export function DailyAiBriefStrip({
     try {
       const refreshed = await warmDailyBrief(controller.signal)
       if (!mountedRef.current || controller.signal.aborted) return
-      if (refreshed) {
+      if (refreshed && (refreshed.status === 'ready' || refreshed.status === 'generating')) {
         queryClient.setQueryData(queryKey, refreshed)
+      } else {
+        setWarmError('刷新暂不可用')
       }
     } catch {
       if (!mountedRef.current || controller.signal.aborted) return

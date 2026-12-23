@@ -312,14 +312,16 @@ def _sse_stream_headers() -> dict[str, str]:
     return {"Cache-Control": "no-cache", "X-Accel-Buffering": "no"}
 
 
-_DAILY_BRIEF_PROMPT_VERSION = "w4_1d_first_v1"
+_DAILY_BRIEF_PROMPT_VERSION = "w4_1d_themes_v2"
 
 _DAILY_BRIEF_SYSTEM_PROMPT = (
     context_pack.ANTI_INJECTION_SYSTEM_PROMPT
     + "\n6. 请输出精炼中文「每日盘面简报」，严格采用以下 3 段 Markdown 结构"
     + "（总字数不超过 260 字）：\n"
     + "   - **盘面定调**：1-2 句概括宏观姿态、四柱状态与目标暴露。\n"
-    + "   - **板块与波动异动**：必须优先引用当日 `1D`（`rel_1d`）单日板块涨跌"
+    + "   - **板块与波动异动**：必须同时覆盖标准板块与细分自定义主题（`themes`，"
+    + "参考 `theme_leaders`/`theme_laggards` 与 `group_key`/`asset_class`），"
+    + "优先引用当日 `1D`（`rel_1d`）单日板块涨跌"
     + "与当日资金流（`flow_1d_large_net` / `flow_1d_pct_dv`），"
     + "`background_context` 中的 `1W`/`1M`（`rel_1w`/`rel_1m`）仅作背景参考"
     + "（严禁将 `1W`/`1M` 表述为当日涨跌；若 `rel_1d_available=false` 或 `rel_1d` 为空，"
@@ -334,23 +336,45 @@ _DAILY_BRIEF_SYSTEM_PROMPT = (
 
 
 def _compact_daily_brief_sectors(sectors_raw: Any) -> dict[str, Any]:
-    """Rank sectors `1D`-first (`rel_1d`); label `1W`/`1M` strictly as `background_context`."""
-    rows: list[Mapping[str, Any]] = []
+    """Rank sectors & themes `1D`-first (`rel_1d`); label `1W`/`1M` as `background_context`."""
+    tagged_rows: list[tuple[str | None, Mapping[str, Any]]] = []
     if isinstance(sectors_raw, Mapping) and isinstance(sectors_raw.get("groups"), list):
         for grp in sectors_raw["groups"]:
             if isinstance(grp, Mapping) and isinstance(grp.get("rows"), list):
-                rows.extend(r for r in grp["rows"] if isinstance(r, Mapping))
+                raw_gkey = grp.get("key")
+                gkey = (
+                    raw_gkey.strip().lower()
+                    if isinstance(raw_gkey, str) and raw_gkey.strip()
+                    else None
+                )
+                for row_item in grp["rows"]:
+                    if isinstance(row_item, Mapping):
+                        tagged_rows.append((gkey, row_item))
+                    else:
+                        pass
             else:
                 pass
     elif isinstance(sectors_raw, Mapping) and isinstance(sectors_raw.get("rows"), list):
-        rows.extend(r for r in sectors_raw["rows"] if isinstance(r, Mapping))
+        for row_item in sectors_raw["rows"]:
+            if isinstance(row_item, Mapping):
+                raw_rkey = row_item.get("group_key")
+                rkey = (
+                    raw_rkey.strip().lower()
+                    if isinstance(raw_rkey, str) and raw_rkey.strip()
+                    else None
+                )
+                tagged_rows.append((rkey, row_item))
+            else:
+                pass
     else:
         pass
 
     scored_1d: list[tuple[float, dict[str, Any]]] = []
     scored_bg: list[tuple[float, dict[str, Any]]] = []
+    scored_themes_1d: list[tuple[float, dict[str, Any]]] = []
+    scored_themes_bg: list[tuple[float, dict[str, Any]]] = []
     seen: set[str] = set()
-    for row in rows:
+    for group_key, row in tagged_rows:
         sym = str(row.get("symbol") or "").strip().upper()
         if not sym or sym in seen:
             continue
@@ -381,6 +405,25 @@ def _compact_daily_brief_sectors(sectors_raw: Any) -> dict[str, Any]:
             "rel_1d": rel_1d,
             "background_context": bg_ctx,
         }
+        raw_row_gkey = row.get("group_key")
+        eff_gkey = (
+            group_key
+            if group_key is not None
+            else (
+                raw_row_gkey.strip().lower()
+                if isinstance(raw_row_gkey, str) and raw_row_gkey.strip()
+                else None
+            )
+        )
+        if eff_gkey is not None:
+            entry["group_key"] = eff_gkey
+        else:
+            pass
+        raw_asset_class = row.get("asset_class")
+        if isinstance(raw_asset_class, str) and raw_asset_class.strip():
+            entry["asset_class"] = raw_asset_class.strip()
+        else:
+            pass
         large_net_1d = context_pack._finite_float(row.get("large_net"))
         if large_net_1d is not None:
             entry["flow_1d_large_net"] = large_net_1d
@@ -398,14 +441,22 @@ def _compact_daily_brief_sectors(sectors_raw: Any) -> dict[str, Any]:
             pass
         if rel_1d is not None:
             scored_1d.append((rel_1d, entry))
+            if eff_gkey == "themes":
+                scored_themes_1d.append((rel_1d, entry))
+            else:
+                pass
         elif bg_score is not None:
             scored_bg.append((bg_score, entry))
+            if eff_gkey == "themes":
+                scored_themes_bg.append((bg_score, entry))
+            else:
+                pass
         else:
             pass
 
     if scored_1d:
         scored_1d.sort(key=lambda item: item[0], reverse=True)
-        return {
+        out: dict[str, Any] = {
             "ranking_basis": "rel_1d",
             "rel_1d_available": True,
             "leaders": [it[1] for it in scored_1d[:3]],
@@ -413,7 +464,7 @@ def _compact_daily_brief_sectors(sectors_raw: Any) -> dict[str, Any]:
         }
     elif scored_bg:
         scored_bg.sort(key=lambda item: item[0], reverse=True)
-        return {
+        out = {
             "ranking_basis": "background_1w_1m_missing_1d",
             "rel_1d_available": False,
             "leaders": [],
@@ -422,12 +473,28 @@ def _compact_daily_brief_sectors(sectors_raw: Any) -> dict[str, Any]:
             "background_laggards": [it[1] for it in reversed(scored_bg[-3:])],
         }
     else:
-        return {
+        out = {
             "ranking_basis": "unavailable",
             "rel_1d_available": False,
             "leaders": [],
             "laggards": [],
         }
+
+    if scored_themes_1d:
+        scored_themes_1d.sort(key=lambda item: item[0], reverse=True)
+        out["theme_rel_1d_available"] = True
+        out["theme_leaders"] = [it[1] for it in scored_themes_1d[:3]]
+        out["theme_laggards"] = [it[1] for it in reversed(scored_themes_1d[-3:])]
+    elif scored_themes_bg:
+        scored_themes_bg.sort(key=lambda item: item[0], reverse=True)
+        out["theme_rel_1d_available"] = False
+        out["theme_leaders"] = []
+        out["theme_laggards"] = []
+        out["background_theme_leaders"] = [it[1] for it in scored_themes_bg[:3]]
+        out["background_theme_laggards"] = [it[1] for it in reversed(scored_themes_bg[-3:])]
+    else:
+        pass
+    return out
 
 
 def _extract_octant_score_0_100(

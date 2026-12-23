@@ -1,6 +1,7 @@
 import { act, fireEvent, render, screen } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
-import { createRef } from 'react'
+import { MotionConfigContext } from 'motion/react'
+import { createRef, useContext } from 'react'
 import { afterEach, describe, expect, test, vi } from 'vitest'
 import {
   GraduatedRangeRuler,
@@ -31,13 +32,16 @@ describe('Optical motion primitives', () => {
     const dimmedCurrency = Array.from(container.querySelectorAll('.tb-odo-dim')).map((el) => el.textContent)
     expect(dimmedCurrency.join('')).toBe('$.50B')
 
-    rerender(<OpticalOdometer value="100" />)
-    expect(container.textContent).toBe('100')
-    rerender(<OpticalOdometer value="105" />)
-    expect(container.textContent).toBe('105')
-
     rerender(<OpticalOdometer value={Number.NaN} />)
     expect(container.textContent).toBe('—')
+
+    // Fresh instance: changing only the last digit animates strictly that slot
+    const { container: freshContainer, rerender: rerenderFresh } = render(<OpticalOdometer value="100" />)
+    expect(freshContainer.textContent).toBe('100')
+    rerenderFresh(<OpticalOdometer value="105" />)
+    expect(freshContainer.textContent).toBe('105')
+    const animatedDigits = Array.from(freshContainer.querySelectorAll('span.inline-block')).map((el) => el.textContent)
+    expect(animatedDigits).toEqual(['5'])
   })
 
   test('GraduatedRangeRuler renders 24 ticks, >=12px SVG text (if present), band/EMA20/MA200/spot pins, and guards degenerate bounds', () => {
@@ -204,11 +208,17 @@ describe('Optical motion primitives', () => {
     expect(body).toHaveAttribute('aria-hidden', 'false')
   })
 
-  test('SlidingDock renders inside OpticalMotionProvider with recessed trough and sliding glass pill', async () => {
+  test('SlidingDock renders inside OpticalMotionProvider with reducedMotion="user", recessed trough, and sliding glass pill', async () => {
+    function ReducedMotionProbe() {
+      const config = useContext(MotionConfigContext)
+      return <span data-testid="reduced-motion-mode">{config.reducedMotion}</span>
+    }
+
     const user = userEvent.setup()
     const onChange = vi.fn()
     const { rerender } = render(
       <OpticalMotionProvider>
+        <ReducedMotionProbe />
         <SlidingDock
           ariaLabel="视图切换"
           value="radar"
@@ -221,6 +231,7 @@ describe('Optical motion primitives', () => {
       </OpticalMotionProvider>,
     )
 
+    expect(screen.getByTestId('reduced-motion-mode')).toHaveTextContent('user')
     const group = screen.getByRole('group', { name: '视图切换' })
     expect(group.className).toContain('tb-dock-trough')
     expect(group.querySelectorAll('.tb-dock-pill')).toHaveLength(1)

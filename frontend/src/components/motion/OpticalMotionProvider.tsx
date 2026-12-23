@@ -1,7 +1,11 @@
-import { LazyMotion, domAnimation } from 'motion/react'
+import { LazyMotion, MotionConfig, domLayout } from 'motion/react'
 import type { ReactNode } from 'react'
 
-/** Lightweight Motion provider shipping only `domAnimation` features (zero WebGL, zero layout bloat). */
+/** Lightweight Motion provider shipping `domLayout` (animations + `layoutId` projection, zero drag bloat) and honoring user reduced-motion preferences. */
 export function OpticalMotionProvider({ children }: { children: ReactNode }) {
-  return <LazyMotion features={domAnimation}>{children}</LazyMotion>
+  return (
+    <MotionConfig reducedMotion="user">
+      <LazyMotion features={domLayout}>{children}</LazyMotion>
+    </MotionConfig>
+  )
 }

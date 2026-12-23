@@ -145,6 +145,121 @@ def test_compact_daily_brief_sectors_ranks_1d_first_and_labels_background() -> N
     assert sec_b["rel_1d"] == -1.95
     assert "flow_1d_pct_dv" not in sec_b
     assert "rvol_1d" not in sec_b
+    assert sec_a["group_key"] == "xl"
+    assert "asset_class" not in sec_a
+    assert "theme_leaders" not in out
+
+
+def test_compact_daily_brief_sectors_preserves_themes_and_asset_class() -> None:
+    sectors_raw = {
+        "as_of": "2026-12-22",
+        "groups": [
+            {
+                "key": "xl",
+                "rows": [
+                    {
+                        "symbol": "XL_SYN",
+                        "label": "Std Sector",
+                        "asset_class": "etf",
+                        "rel_1d": 1.1,
+                        "rel_1w": 0.4,
+                    }
+                ],
+            },
+            {
+                "key": "themes",
+                "rows": [
+                    {
+                        "symbol": "THM_BASK",
+                        "label": "Synth Basket",
+                        "asset_class": "basket",
+                        "rel_1d": 3.6,
+                        "rel_1w": -0.5,
+                        "rel_1m": -2.0,
+                        "large_net": 50_000_000.0,
+                    },
+                    {
+                        "symbol": "THM_ETF",
+                        "label": "Synth Theme ETF",
+                        "asset_class": "etf",
+                        "rel_1d": -1.4,
+                        "rel_1w": 2.2,
+                    },
+                    {
+                        "symbol": "THM_NO1D",
+                        "label": "Missing 1D Theme",
+                        "asset_class": "basket",
+                        "rel_1d": None,
+                        "rel_1w": 9.0,
+                    },
+                ],
+            },
+            {
+                "key": "styles",
+                "rows": [
+                    {
+                        "symbol": "STY_SYN",
+                        "label": "Style Factor",
+                        "asset_class": "etf",
+                        "rel_1d": 0.2,
+                    }
+                ],
+            },
+        ],
+    }
+
+    out = server._compact_daily_brief_sectors(sectors_raw)
+    assert out["ranking_basis"] == "rel_1d"
+    assert out["rel_1d_available"] is True
+    assert out["theme_rel_1d_available"] is True
+    assert [r["symbol"] for r in out["leaders"]] == ["THM_BASK", "XL_SYN", "STY_SYN"]
+    assert [r["symbol"] for r in out["theme_leaders"]] == ["THM_BASK", "THM_ETF"]
+    assert [r["symbol"] for r in out["theme_laggards"]] == ["THM_ETF", "THM_BASK"]
+    assert out["theme_leaders"][0]["group_key"] == "themes"
+    assert out["theme_leaders"][0]["asset_class"] == "basket"
+    assert out["theme_leaders"][1]["asset_class"] == "etf"
+    assert out["leaders"][1]["group_key"] == "xl"
+    assert out["leaders"][2]["group_key"] == "styles"
+    assert "background_theme_leaders" not in out
+
+    # When all `themes` rows lack `rel_1d`, keep theme 1D lists empty and surface background only.
+    missing_theme_1d = {
+        "groups": [
+            {
+                "key": "xl",
+                "rows": [{"symbol": "XL_SYN", "label": "Std", "asset_class": "etf", "rel_1d": 0.9}],
+            },
+            {
+                "key": "themes",
+                "rows": [
+                    {
+                        "symbol": "THM_A",
+                        "label": "Theme A",
+                        "asset_class": "basket",
+                        "rel_1d": None,
+                        "rel_1w": 4.5,
+                    },
+                    {
+                        "symbol": "THM_B",
+                        "label": "Theme B",
+                        "asset_class": "etf",
+                        "rel_1d": None,
+                        "rel_1m": -3.1,
+                    },
+                ],
+            },
+        ]
+    }
+    out_bg = server._compact_daily_brief_sectors(missing_theme_1d)
+    assert out_bg["ranking_basis"] == "rel_1d"
+    assert out_bg["rel_1d_available"] is True
+    assert out_bg["theme_rel_1d_available"] is False
+    assert out_bg["theme_leaders"] == []
+    assert out_bg["theme_laggards"] == []
+    assert [r["symbol"] for r in out_bg["background_theme_leaders"]] == ["THM_A", "THM_B"]
+    assert out_bg["background_theme_leaders"][0]["rel_1d"] is None
+    assert out_bg["background_theme_leaders"][0]["group_key"] == "themes"
+    assert out_bg["background_theme_leaders"][0]["asset_class"] == "basket"
 
 
 def test_compact_daily_brief_sectors_missing_1d_never_masquerades_as_daily() -> None:
@@ -185,6 +300,9 @@ def test_daily_brief_prompt_and_hash_version_salt_invalidate_stale_cache(
     prompt = server._DAILY_BRIEF_SYSTEM_PROMPT
     assert "1D" in prompt
     assert "rel_1d" in prompt
+    assert "themes" in prompt
+    assert "theme_leaders" in prompt
+    assert "group_key" in prompt and "asset_class" in prompt
     assert "background_context" in prompt
     assert "1W" in prompt and "1M" in prompt
     assert "若 <具体可观测价位/指标/状态>，则 <对应判断失效>" in prompt
@@ -199,8 +317,16 @@ def test_daily_brief_prompt_and_hash_version_salt_invalidate_stale_cache(
     _as_of, facts, new_hash = server._build_daily_brief_facts(radar_raw, sectors_raw, vol_raw)
     legacy_canon = json.dumps(facts, ensure_ascii=False, sort_keys=True, separators=(",", ":"))
     legacy_hash = hashlib.sha256(legacy_canon.encode("utf-8")).hexdigest()[:12]
+    v1_canon = json.dumps(
+        {"prompt_version": "w4_1d_first_v1", "facts": facts},
+        ensure_ascii=False,
+        sort_keys=True,
+        separators=(",", ":"),
+    )
+    v1_hash = hashlib.sha256(v1_canon.encode("utf-8")).hexdigest()[:12]
     assert new_hash != legacy_hash
-    assert server._DAILY_BRIEF_PROMPT_VERSION == "w4_1d_first_v1"
+    assert new_hash != v1_hash
+    assert server._DAILY_BRIEF_PROMPT_VERSION == "w4_1d_themes_v2"
 
     # Seed disk cache with a pre-Wave-4 brief hash and verify POST /warm regenerates cleanly.
     cache_dir = tmp_path / "brief_cache"

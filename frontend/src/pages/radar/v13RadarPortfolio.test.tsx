@@ -213,7 +213,16 @@ describe('v13 PR2 Tab 1 (/radar): 1-Line Event Banner, 1W|1M XL Top3, Polarity S
     expect(within(toggle).getByRole('button', { name: '1W' })).toHaveAttribute('aria-pressed', 'true')
     expect(within(toggle).getByRole('button', { name: '1M' })).toHaveAttribute('aria-pressed', 'false')
 
-    // Strict XL-only: SMH, IGV, IWM, SPY, BASK, and null-1W XLC MUST NOT appear in 1W!
+    // Default scope is `全部` (xl + themes incl. custom baskets), excluding styles (`IWM`), `SPY`, and null-1W `XLC`.
+    expect(rot).toHaveTextContent('SMH')
+    expect(rot).toHaveTextContent('BASK')
+    expect(rot).toHaveTextContent('IGV')
+    expect(rot).toHaveTextContent('XLK')
+    expect(rot).not.toHaveTextContent('IWM')
+    expect(rot).not.toHaveTextContent('XLC')
+
+    // Switch to `标准 11`: strict XL-only (SMH, IGV, IWM, SPY, BASK, and null-1W XLC MUST NOT appear in 1W!)
+    await user.click(within(rot).getByRole('button', { name: '标准 11' }))
     expect(rot).not.toHaveTextContent('SMH')
     expect(rot).not.toHaveTextContent('IGV')
     expect(rot).not.toHaveTextContent('IWM')
@@ -236,7 +245,7 @@ describe('v13 PR2 Tab 1 (/radar): 1-Line Event Banner, 1W|1M XL Top3, Polarity S
     // Zero overlap between leaders & laggards
     expect(laggardsList).not.toHaveTextContent('XLK')
 
-    // Toggle to 1M: XLC (+12.5pp) now ranks #1 while SMH/SPY/BASK stay excluded!
+    // Toggle to 1M while in `标准 11`: XLC (+12.5pp) now ranks #1 while SMH/SPY/BASK stay excluded!
     await user.click(within(toggle).getByRole('button', { name: '1M' }))
     expect(within(toggle).getByRole('button', { name: '1M' })).toHaveAttribute('aria-pressed', 'true')
     expect(leadersList).toHaveTextContent('领涨板块 Top 3（1M vs SPY · pp）')

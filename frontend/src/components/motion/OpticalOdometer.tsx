@@ -1,5 +1,5 @@
 import { m } from 'motion/react'
-import { useEffect, useMemo, useRef } from 'react'
+import { useMemo, useState } from 'react'
 import { cn } from '@/lib/utils'
 
 const DIM_SYMBOLS = new Set(['±', '%', '$', '+', 'B'])
@@ -71,26 +71,24 @@ export function OpticalOdometer({
     return `${prefix}${value}${suffix}`
   }, [decimals, format, prefix, suffix, value])
 
-  const prevRef = useRef<string>(formatted)
-  const versionsRef = useRef<number[]>([])
-
   const glyphs = useMemo(() => classifyGlyphs(formatted), [formatted])
-  const prevText = prevRef.current
+  const [slotState, setSlotState] = useState<{ text: string; versions: number[] }>(() => ({
+    text: formatted,
+    versions: glyphs.map(() => 0),
+  }))
 
-  // Track which positional digit slots changed since the prior render.
-  const slotVersions = glyphs.map((glyph, idx) => {
-    const prevVersion = versionsRef.current[idx] ?? 0
-    const prevChar = prevText[idx]
-    if (glyph.isDigit && prevChar !== undefined && prevChar !== glyph.char) {
-      return prevVersion + 1
-    }
-    return prevVersion
-  })
-
-  useEffect(() => {
-    prevRef.current = formatted
-    versionsRef.current = slotVersions
-  })
+  let slotVersions = slotState.versions
+  if (slotState.text !== formatted) {
+    slotVersions = glyphs.map((glyph, idx) => {
+      const prevVersion = slotState.versions[idx] ?? 0
+      const prevChar = slotState.text[idx]
+      if (glyph.isDigit && prevChar !== undefined && prevChar !== glyph.char) {
+        return prevVersion + 1
+      }
+      return prevVersion
+    })
+    setSlotState({ text: formatted, versions: slotVersions })
+  }
 
   return (
     <span aria-label={ariaLabel} className={cn('inline-flex items-baseline tabular-nums', className)}>

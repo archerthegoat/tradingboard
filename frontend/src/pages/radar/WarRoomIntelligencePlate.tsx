@@ -38,13 +38,17 @@ import { WatchlistSymbolAlertsPanel } from './WatchlistSymbolAlertsPanel'
 type SectorsScreenModel = components['schemas']['SectorsScreen']
 type VolatilityScreenModel = components['schemas']['VolatilityScreen']
 type GexRegime = components['schemas']['GexSlot']['regime']
-type SectorRankHorizon = '1w' | '1m'
+type SectorRankHorizon = '1d' | '1w' | '1m'
+type SectorRankScope = 'all' | 'themes' | 'xl'
 
 type RankedSectorItem = {
   symbol: string
   label: string
   score: number
   rel1d: number | null
+  groupKey: 'xl' | 'themes'
+  isBasket: boolean
+  scopeTag: '自建' | '主题' | '标准'
 }
 
 const GEX_REGIME_STYLE: Record<GexRegime, { short: string; tone: StatusBadgeTone; bandCls: string }> = {
@@ -93,6 +97,7 @@ function resolveCalendarBadge(cat: RadarMacroCatalyst): { tone: StatusBadgeTone 
 function rankSectors(
   sectors: SectorsScreenModel | null | undefined,
   horizon: SectorRankHorizon,
+  scope: SectorRankScope,
 ): {
   leaders: RankedSectorItem[]
   laggards: RankedSectorItem[]
@@ -101,21 +106,29 @@ function rankSectors(
   const seen = new Set<string>()
   const scored: RankedSectorItem[] = []
   for (const grp of sectors.groups ?? []) {
-    // Strictly filter to standard 11 XL sectors (never mix SPY, custom baskets, themes, or styles).
-    if (grp.key !== 'xl') continue
+    const grpKey = grp.key
+    const matchesScope =
+      scope === 'all'
+        ? grpKey === 'xl' || grpKey === 'themes'
+        : grpKey === scope
+    if (!matchesScope || (grpKey !== 'xl' && grpKey !== 'themes')) continue
     for (const row of grp.rows ?? []) {
       const sym = row.symbol?.trim().toUpperCase()
       if (!sym || sym === 'SPY' || seen.has(sym)) continue
-      if (row.asset_class === 'basket') continue
+      const isBasket = row.asset_class === 'basket'
+      if (scope === 'xl' && isBasket) continue
       // Strictly rank on the selected horizon with ZERO silent cross-horizon fallback.
-      const score = horizon === '1w' ? row.rel_1w : row.rel_1m
+      const score = horizon === '1d' ? row.rel_1d : horizon === '1w' ? row.rel_1w : row.rel_1m
       if (!isNum(score)) continue
       seen.add(sym)
       scored.push({
         symbol: sym,
-        label: row.label || sym,
+        label: row.short_label || row.label || sym,
         score,
         rel1d: isNum(row.rel_1d) ? row.rel_1d : null,
+        groupKey: grpKey,
+        isBasket,
+        scopeTag: isBasket ? '自建' : grpKey === 'themes' ? '主题' : '标准',
       })
     }
   }
@@ -227,10 +240,63 @@ const RANGE_HORIZON_OPTIONS = [
   { value: '5', label: '5D' },
 ] as const
 
+const SECTOR_SCOPE_OPTIONS = [
+  { value: 'all', label: '全部' },
+  { value: 'themes', label: '细分主题' },
+  { value: 'xl', label: '标准 11' },
+] as const
+
 const SECTOR_HORIZON_OPTIONS = [
+  { value: '1d', label: '1D' },
   { value: '1w', label: '1W' },
   { value: '1m', label: '1M' },
 ] as const
+
+function SectorRankRow({
+  sec,
+  horizon,
+  onSelectEtf,
+}: {
+  sec: RankedSectorItem
+  horizon: SectorRankHorizon
+  onSelectEtf: (symbol: string) => void
+}) {
+  const identityContent = (
+    <>
+      <span className="font-mono font-semibold text-primary">{sec.symbol}</span>
+      <span className="truncate text-secondary">{sec.label}</span>
+      <span className="shrink-0 text-xs text-muted">{sec.scopeTag}</span>
+    </>
+  )
+  return (
+    <li className="flex items-center justify-between gap-2 py-2 tabular-nums transition-colors hover:bg-white/[0.02]">
+      {sec.isBasket ? (
+        <Link
+          to={`/market?tab=sectors&group=themes&symbol=${encodeURIComponent(sec.symbol)}`}
+          className="inline-flex min-w-0 items-center gap-2 text-left hover:text-info"
+        >
+          {identityContent}
+        </Link>
+      ) : (
+        <button
+          type="button"
+          onClick={() => onSelectEtf(sec.symbol)}
+          className="inline-flex min-w-0 items-center gap-2 text-left hover:text-info"
+        >
+          {identityContent}
+        </button>
+      )}
+      <div className="flex shrink-0 items-baseline gap-2 font-mono">
+        {horizon !== '1d' && sec.rel1d != null && (
+          <span className="text-xs text-muted">1D {fmtSignedPp(sec.rel1d, 1)}</span>
+        )}
+        <span className={cn('font-medium', sec.score >= 0 ? 'text-pos' : 'text-neg')}>
+          {fmtSignedPp(sec.score, 1)}
+        </span>
+      </div>
+    </li>
+  )
+}
 
 function RangeMiniBar({
   symbol,
@@ -317,6 +383,7 @@ export function WarRoomIntelligencePlate({
 }) {
   const { openQuickFact } = useQuickFact()
   const { openCopilot } = useAiWorkspace()
+  const [sectorScope, setSectorScope] = useState<SectorRankScope>('all')
   const [sectorHorizon, setSectorHorizon] = useState<SectorRankHorizon>('1w')
   const [rangeHorizon, setRangeHorizon] = useState<1 | 5>(1)
 
@@ -324,10 +391,10 @@ export function WarRoomIntelligencePlate({
   const fxGoldItems = useMemo(() => extractFxGoldPulse(market), [market])
 
   const { leaders, laggards } = useMemo(
-    () => rankSectors(sectors, sectorHorizon),
-    [sectors, sectorHorizon],
+    () => rankSectors(sectors, sectorHorizon, sectorScope),
+    [sectors, sectorHorizon, sectorScope],
   )
-  const horizonLabel = sectorHorizon === '1w' ? '1W' : '1M'
+  const horizonLabel = sectorHorizon === '1d' ? '1D' : sectorHorizon === '1w' ? '1W' : '1M'
 
   // Resolve GEX / DIX (prefer volatility.gex, cleanly fall back to market.spx_gex)
   const volGex = volatility?.gex
@@ -393,6 +460,20 @@ export function WarRoomIntelligencePlate({
     return { targetSectorCount, healthyCount, leaderDryUpCount, overextendedCount }
   }, [rotationPullbacks])
 
+  const targetSectorTitle = useMemo(() => {
+    const targets = rotationPullbacks?.target_sectors ?? []
+    if (targets.length === 0) return undefined
+    const items = targets
+      .map((t) => {
+        const sym = t.symbol?.trim().toUpperCase()
+        if (!sym) return ''
+        const grp = t.group === 'themes' ? '主题' : t.group === 'xl' ? '标准' : ''
+        return grp ? `${sym}(${grp})` : sym
+      })
+      .filter(Boolean)
+    return items.length > 0 ? `目标板块与主题：${items.join(' · ')}` : undefined
+  }, [rotationPullbacks?.target_sectors])
+
   // Always-visible Watchlist KPI counts (core portfolio/plan only)
   const watchlistKpis = useMemo(() => {
     let coreCount = 0
@@ -446,7 +527,7 @@ export function WarRoomIntelligencePlate({
   const handleDeepExplain = () => {
     openCopilot({
       prompt:
-        '请深度拆解今日盘面：宏观四柱变化、SPX GEX 与预期波动区间、标普广度、11 板块领涨与走弱 Top 3，以及核心证伪观测点。',
+        '请深度拆解今日盘面：宏观四柱变化、SPX GEX 与预期波动区间、标普广度、板块与细分主题领涨与走弱 Top 3，以及核心证伪观测点。',
     })
   }
 
@@ -703,7 +784,7 @@ export function WarRoomIntelligencePlate({
             </Link>
           </div>
 
-          {/* 5. Standard 11 XL Sector Leaders / Laggards Top 3 with 1W | 1M Toggle */}
+          {/* 5. Standard 11 XL + Custom/Theme Subsector Leaders / Laggards Top 3 */}
           <hr className="tb-hairline" />
           <div
             className="flex flex-col gap-3"
@@ -711,17 +792,28 @@ export function WarRoomIntelligencePlate({
           >
             <div className="flex flex-wrap items-center justify-between gap-2">
               <span className="text-xs font-medium uppercase tracking-[0.08em] text-muted">
-                标准 11 板块相对动量
+                板块与细分主题动量
               </span>
-              <div data-testid="sector-top3-horizon-toggle">
-                <Segmented<SectorRankHorizon>
-                  ariaLabel="板块动量周期切换"
-                  value={sectorHorizon}
-                  options={SECTOR_HORIZON_OPTIONS}
-                  onChange={setSectorHorizon}
-                  size="xs"
-                  className="font-mono"
-                />
+              <div className="flex flex-wrap items-center gap-2">
+                <div data-testid="sector-top3-scope-toggle">
+                  <Segmented<SectorRankScope>
+                    ariaLabel="板块动量范围切换"
+                    value={sectorScope}
+                    options={SECTOR_SCOPE_OPTIONS}
+                    onChange={setSectorScope}
+                    size="xs"
+                  />
+                </div>
+                <div data-testid="sector-top3-horizon-toggle">
+                  <Segmented<SectorRankHorizon>
+                    ariaLabel="板块动量周期切换"
+                    value={sectorHorizon}
+                    options={SECTOR_HORIZON_OPTIONS}
+                    onChange={setSectorHorizon}
+                    size="xs"
+                    className="font-mono"
+                  />
+                </div>
               </div>
             </div>
 
@@ -734,27 +826,12 @@ export function WarRoomIntelligencePlate({
                 {leaders.length > 0 ? (
                   <ul className="divide-y divide-white/[0.06] border-t border-white/[0.06]">
                     {leaders.map((sec) => (
-                      <li
+                      <SectorRankRow
                         key={`lead-${sec.symbol}`}
-                        className="flex items-center justify-between gap-2 py-2 tabular-nums transition-colors hover:bg-white/[0.02]"
-                      >
-                        <button
-                          type="button"
-                          onClick={() => openQuickFact(sec.symbol)}
-                          className="inline-flex min-w-0 items-center gap-2 text-left hover:text-info"
-                        >
-                          <span className="font-mono font-semibold text-primary">{sec.symbol}</span>
-                          <span className="truncate text-secondary">{sec.label}</span>
-                        </button>
-                        <div className="flex shrink-0 items-baseline gap-2 font-mono">
-                          {sec.rel1d != null && (
-                            <span className="text-xs text-muted">1D {fmtSignedPp(sec.rel1d, 1)}</span>
-                          )}
-                          <span className={cn('font-medium', sec.score >= 0 ? 'text-pos' : 'text-neg')}>
-                            {fmtSignedPp(sec.score, 1)}
-                          </span>
-                        </div>
-                      </li>
+                        sec={sec}
+                        horizon={sectorHorizon}
+                        onSelectEtf={openQuickFact}
+                      />
                     ))}
                   </ul>
                 ) : (
@@ -770,27 +847,12 @@ export function WarRoomIntelligencePlate({
                 {laggards.length > 0 ? (
                   <ul className="divide-y divide-white/[0.06] border-t border-white/[0.06]">
                     {laggards.map((sec) => (
-                      <li
+                      <SectorRankRow
                         key={`lag-${sec.symbol}`}
-                        className="flex items-center justify-between gap-2 py-2 tabular-nums transition-colors hover:bg-white/[0.02]"
-                      >
-                        <button
-                          type="button"
-                          onClick={() => openQuickFact(sec.symbol)}
-                          className="inline-flex min-w-0 items-center gap-2 text-left hover:text-info"
-                        >
-                          <span className="font-mono font-semibold text-primary">{sec.symbol}</span>
-                          <span className="truncate text-secondary">{sec.label}</span>
-                        </button>
-                        <div className="flex shrink-0 items-baseline gap-2 font-mono">
-                          {sec.rel1d != null && (
-                            <span className="text-xs text-muted">1D {fmtSignedPp(sec.rel1d, 1)}</span>
-                          )}
-                          <span className={cn('font-medium', sec.score >= 0 ? 'text-pos' : 'text-neg')}>
-                            {fmtSignedPp(sec.score, 1)}
-                          </span>
-                        </div>
-                      </li>
+                        sec={sec}
+                        horizon={sectorHorizon}
+                        onSelectEtf={openQuickFact}
+                      />
                     ))}
                   </ul>
                 ) : (
@@ -804,6 +866,7 @@ export function WarRoomIntelligencePlate({
           <hr className="tb-hairline" />
           <div
             data-testid="war-room-rotation-pullbacks-line"
+            title={targetSectorTitle}
             className="flex flex-wrap items-center justify-between gap-2 text-xs tabular-nums"
           >
             {pullbackCounts ? (

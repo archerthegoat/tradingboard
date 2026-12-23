@@ -516,6 +516,7 @@ export function PortfolioPage() {
                 <PortfolioInstrumentTable
                   rows={planRows}
                   mode="plan"
+                  bare
                   emptyMessage="本周暂无高概率待买计划标的"
                 />
               </div>
@@ -541,6 +542,7 @@ export function PortfolioPage() {
                 <PortfolioInstrumentTable
                   rows={watchRows}
                   mode="watch"
+                  bare
                   emptyMessage="当前暂无持续观察标的"
                 />
               </div>
