@@ -1709,8 +1709,16 @@ def _external_briefs_cover_calendar_event(
         return False
     else:
         pass
+    try:
+        release_day = date.fromisoformat(release_date[:10])
+    except ValueError:
+        return False
     for brief in external_briefs:
-        if brief.published_at[:10] != release_date:
+        try:
+            brief_day = date.fromisoformat(brief.published_at[:10])
+        except ValueError:
+            continue
+        if abs((brief_day - release_day).days) > 1:
             continue
         else:
             pass
@@ -1729,7 +1737,14 @@ def _merge_macro_catalysts_with_calendar(
     """Keep external 72h macro briefs first, then append deduplicated US calendar entries."""
     now_utc = now.astimezone(UTC)
     ingested_iso = now_utc.isoformat(timespec="seconds").replace("+00:00", "Z")
-    merged: list[NewsBriefItem] = list(external_briefs)
+    merged: list[NewsBriefItem] = []
+    seen_hashes: set[str] = set()
+    for brief in external_briefs:
+        if brief.dedup_hash in seen_hashes:
+            continue
+        else:
+            seen_hashes.add(brief.dedup_hash)
+            merged.append(brief)
     cal_events = mcal.upcoming_macro_calendar_events(
         now_utc,
         window_hours=_MACRO_CATALYST_HOURS,
@@ -1739,7 +1754,7 @@ def _merge_macro_catalysts_with_calendar(
         code = str(ev["event_code"])
         published_at = str(ev["published_at"])
         if _external_briefs_cover_calendar_event(
-            external_briefs,
+            merged,
             event_code=code,
             release_date=published_at[:10],
         ):
@@ -1747,11 +1762,16 @@ def _merge_macro_catalysts_with_calendar(
         else:
             pass
         title = str(ev["title"])
+        dedup_hash = news_screen.compute_brief_dedup_hash("macro", None, published_at, title)
+        if dedup_hash in seen_hashes:
+            continue
+        else:
+            seen_hashes.add(dedup_hash)
         window_tag = str(ev["window_tag"])
         merged.append(
             NewsBriefItem(
                 id=int(ev["id"]),
-                dedup_hash=news_screen.compute_brief_dedup_hash("macro", None, published_at, title),
+                dedup_hash=dedup_hash,
                 scope="macro",
                 symbol=None,
                 pillar=ev["pillar"],
