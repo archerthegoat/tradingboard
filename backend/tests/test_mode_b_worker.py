@@ -1328,16 +1328,19 @@ def test_scripts_bare_if_zero_and_hardened_systemd_and_issue_template_contracts(
         assert bare == [], f"bare if statements found in {rel} at lines {bare}"
 
     # 2. Systemd service & timer templates enforce full hardening and zero local paths.
-    svc = (REPO_ROOT / "ops" / "systemd" / "tb-agent-pr-worker.service.tmpl").read_text(
-        encoding="utf-8"
-    )
-    timer = (REPO_ROOT / "ops" / "systemd" / "tb-agent-pr-worker.timer").read_text(encoding="utf-8")
-    miner_svc = (REPO_ROOT / "ops" / "systemd" / "tb-demand-miner.service.tmpl").read_text(
-        encoding="utf-8"
-    )
-    miner_timer = (REPO_ROOT / "ops" / "systemd" / "tb-demand-miner.timer").read_text(
-        encoding="utf-8"
-    )
+    svc = (REPO_ROOT / "ops" / "systemd" / "tb-mode-b.service.tmpl").read_text(encoding="utf-8")
+    timer = (REPO_ROOT / "ops" / "systemd" / "tb-mode-b.timer").read_text(encoding="utf-8")
+    preflight_sh_path = REPO_ROOT / "scripts" / "mode_b_preflight.sh"
+    preflight_sh = preflight_sh_path.read_text(encoding="utf-8")
+    for legacy_name in (
+        "tb-demand-miner.service.tmpl",
+        "tb-demand-miner.timer",
+        "tb-agent-pr-worker.service.tmpl",
+        "tb-agent-pr-worker.timer",
+    ):
+        assert not (REPO_ROOT / "ops" / "systemd" / legacy_name).exists(), (
+            f"legacy split unit must be deleted: {legacy_name}"
+        )
     runner_sh = (REPO_ROOT / "scripts" / "mode_b_runner.sh").read_text(encoding="utf-8")
     for token in (
         "User=__USER__",
@@ -1348,6 +1351,8 @@ def test_scripts_bare_if_zero_and_hardened_systemd_and_issue_template_contracts(
         'Environment="PYTEST_ADDOPTS=-n 1"',
         "Environment=TB_MODE_B_DAILY_CAP=2",
         "Environment=TB_MODE_B_LANE_CAP=1",
+        "Environment=TB_MODE_B_CHECK_CMD=__REPO__/scripts/mode_b_preflight.sh",
+        "Environment=TB_MODE_B_HEALTH_FILE=/var/lib/tb-health/mode-b/mode_b.json",
         "__STATE_DIR__/home/.gemini",
         "TB_TRUSTED_PROPOSAL_BOT_ID",
         "TB_MODE_B_AUDITOR_CMD",
@@ -1361,33 +1366,26 @@ def test_scripts_bare_if_zero_and_hardened_systemd_and_issue_template_contracts(
         "ProtectHome=read-only",
         "PrivateTmp=true",
         "RestrictAddressFamilies=AF_UNIX AF_INET AF_INET6",
-        "ReadWritePaths=__STATE_DIR__ __REPO__",
-        "mode_b_worker.py --once",
+        "ReadOnlyPaths=-/var/lib/tb-telemetry",
+        "ReadWritePaths=__STATE_DIR__ __REPO__ -/var/lib/tb-health/mode-b",
+        "mode_b_worker.py --sync-repo",
+        "mode_b_worker.py --cycle",
     ):
         assert token in svc
-    assert "Unit=tb-agent-pr-worker.service" in timer
-    assert "OnCalendar=*-*-* 03,04:30:00 Asia/Shanghai" in timer
+    assert "Unit=tb-mode-b.service" in timer
+    assert "OnCalendar=*-*-* 02:45,04:30:00 Asia/Shanghai" in timer
     assert "Persistent=true" in timer
-
-    for token in (
-        "Nice=19",
-        "MemoryMax=512M",
-        "ReadOnlyPaths=__REPO__",
-        "ReadWritePaths=__STATE_DIR__",
-        "mine_demand_issues.py",
-        "__STATE_DIR__/home/.gemini",
-    ):
-        assert token in miner_svc
-    assert "ReadWritePaths=__STATE_DIR__ __REPO__" not in miner_svc
-    assert "02:45:00 Asia/Shanghai" in miner_timer
-    assert "Unit=tb-demand-miner.service" in miner_timer
+    assert os.access(preflight_sh_path, os.X_OK)
+    assert "--testTimeout=" in preflight_sh
+    assert "scripts/mode_b_preflight.sh" in (REPO_ROOT / "tier-map.yaml").read_text(
+        encoding="utf-8"
+    )
 
     home_path_re = re.compile(r"(?:/Users/|/home/)[A-Za-z0-9._-]+/")
     for text in (
         svc,
         timer,
-        miner_svc,
-        miner_timer,
+        preflight_sh,
         runner_sh,
         (REPO_ROOT / "scripts" / "mode_b_worker.py").read_text(encoding="utf-8"),
         (REPO_ROOT / "scripts" / "scan_agent_issues.py").read_text(encoding="utf-8"),
@@ -1609,3 +1607,114 @@ def test_dual_lane_caps_mode_2b_auth_and_blind_auditor_hook(tmp_path, monkeypatc
             max_pages=1,
             fail_on_truncate=True,
         )
+
+
+def test_p1_sync_repo_autofix_state_save_and_unified_cycle_health(tmp_path, monkeypatch):
+    import stat
+
+    origin, repo = _init_origin_and_clone(tmp_path)
+    state_dir = tmp_path / "state"
+    health_file = tmp_path / "health" / "mode_b.json"
+
+    # 1. Advance origin/main via a temp clone and confirm sync_repo fast-forwards cleanly.
+    pusher = tmp_path / "pusher"
+    subprocess.run(["git", "clone", str(origin), str(pusher)], check=True, capture_output=True)
+    subprocess.run(
+        ["git", "-C", str(pusher), "config", "user.email", "p@example.com"],
+        check=True,
+        capture_output=True,
+    )
+    subprocess.run(
+        ["git", "-C", str(pusher), "config", "user.name", "Pusher"],
+        check=True,
+        capture_output=True,
+    )
+    (pusher / "new_file.txt").write_text("hello\n", encoding="utf-8")
+    subprocess.run(["git", "-C", str(pusher), "add", "."], check=True, capture_output=True)
+    subprocess.run(
+        ["git", "-C", str(pusher), "commit", "-m", "chore: advance main"],
+        check=True,
+        capture_output=True,
+    )
+    subprocess.run(
+        ["git", "-C", str(pusher), "push", "origin", "main"], check=True, capture_output=True
+    )
+    expected_sha = subprocess.check_output(
+        ["git", "-C", str(pusher), "rev-parse", "HEAD"], text=True
+    ).strip()
+
+    cfg = worker.WorkerConfig(
+        repo_dir=repo,
+        state_dir=state_dir,
+        repo_slug=REPO_SLUG,
+        check_cmd="",
+        auto_fix_open_prs=True,
+    )
+    sync_res = worker.sync_repo(cfg, health_file=health_file)
+    assert sync_res["status"] == "SYNC_REPO_DONE"
+    assert sync_res["updated"] is True
+    assert sync_res["after_sha"] == expected_sha
+
+    # Dirty tree must fail closed and emit status=failed heartbeat (0644).
+    (repo / "dirty.txt").write_text("x", encoding="utf-8")
+    with pytest.raises(worker.WorkerError, match="dirty working tree"):
+        worker.sync_repo(cfg, health_file=health_file)
+    (repo / "dirty.txt").unlink()
+    failed_hb = json.loads(health_file.read_text(encoding="utf-8"))
+    assert failed_hb["status"] == "failed"
+    assert stat.S_IMODE(health_file.stat().st_mode) == 0o644
+
+    # 2. _run_once_unlocked must persist state.json when auto_fix_open_prs returns non-FIX_IDLE.
+    gh = FakeGitHub()
+    monkeypatch.setattr(
+        worker,
+        "_fix_open_prs_unlocked",
+        lambda *_a, **_kw: {
+            "status": "FIX_DONE",
+            "timestamp": "2026-12-24T00:00:00+00:00",
+            "results": [],
+        },
+    )
+    once_res = worker._run_once_unlocked(cfg, gh, now=datetime(2026, 12, 24, 0, 0, tzinfo=UTC))
+    assert once_res["status"] == "FIX_DONE"
+    assert worker.load_state(state_dir, "2026-12-24")["last_status"] == "FIX_DONE"
+
+    # 3. run_cycle runs sync + worker + writes 0644 tb.unit_health/1 heartbeat (pending count).
+    monkeypatch.setattr(
+        worker,
+        "_fix_open_prs_unlocked",
+        lambda *_a, **_kw: {
+            "status": "FIX_IDLE",
+            "timestamp": "2026-12-24T00:00:00+00:00",
+            "results": [],
+        },
+    )
+    gh_pending = FakeGitHub(
+        issues=[
+            {
+                "number": 500,
+                "state": "open",
+                "user": {"id": 999},
+                "labels": [{"name": "agent-demand-proposal"}, {"name": "lane:demand"}],
+            }
+        ],
+    )
+    old_umask = os.umask(0o077)
+    try:
+        cyc_res = worker.run_cycle(
+            cfg,
+            gh_pending,
+            health_file=health_file,
+            now_utc=datetime(2026, 12, 24, 1, 0, tzinfo=UTC),
+        )
+    finally:
+        os.umask(old_umask)
+    assert cyc_res["status"] == "IDLE"
+    assert cyc_res["pending_proposals"] == 1
+    assert stat.S_IMODE(health_file.stat().st_mode) == 0o644
+    hb = json.loads(health_file.read_text(encoding="utf-8"))
+    assert hb["schema_version"] == "tb.unit_health/1"
+    assert hb["unit"] == "tb-mode-b"
+    assert hb["status"] == "ok"
+    assert hb["last_ok_at"] == "2026-12-24T01:00:00+00:00"
+    assert hb["action_needed_count"] == 1

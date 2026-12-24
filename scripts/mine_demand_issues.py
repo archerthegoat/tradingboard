@@ -25,12 +25,17 @@ import urllib.error
 import urllib.parse
 import urllib.request
 from collections.abc import Mapping, Sequence
-from datetime import UTC, datetime
+from datetime import UTC, datetime, timedelta
 from pathlib import Path
 from typing import Any
+from zoneinfo import ZoneInfo
 
 PROPOSAL_SCHEMA_VERSION = "tb.demand_proposal/1"
 TELEMETRY_SCHEMA_VERSION = "tb.telemetry.signals/1"
+SHANGHAI_TZ = ZoneInfo("Asia/Shanghai")
+DEFAULT_MAX_TELEMETRY_AGE_HOURS = 84.0
+DEFAULT_PROPOSAL_TTL_DAYS = 7
+STALE_SUPERSEDED_LABEL = "stale-superseded"
 MAX_PROPOSALS = 3
 MAX_TARGET_FILES = 8
 MAX_PROD_LOC = 200
@@ -88,6 +93,7 @@ REPO_SLUG_RE = re.compile(r"^[A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+$")
 DEMAND_ID_RE = re.compile(r"^[a-z0-9][a-z0-9._-]{2,63}$")
 MARKER_ID_RE = re.compile(r"mode-b-demand-id:\s*([A-Za-z0-9._-]+)")
 MARKER_FP_RE = re.compile(r"mode-b-demand-fingerprint:\s*([^\s>]+)")
+PROPOSAL_META_RE = re.compile(r"<!--\s*tb-proposal-meta:\s*(\{.*?\})\s*-->")
 NEXT_LINK_RE = re.compile(r'<([^>]+)>\s*;\s*rel="next"')
 HOME_LEAK_RE = re.compile(r"(?:/Users/|/home/)[A-Za-z0-9._-]+/")
 SECRET_LEAK_RE = re.compile(
@@ -184,13 +190,7 @@ def parse_exclude_prefixes(
         else:
             pass
         norm = normalize_target_path(tok).rstrip("/")
-        if (
-            not norm
-            or norm.startswith("/")
-            or norm == "."
-            or norm == ".."
-            or norm.startswith("../")
-        ):
+        if not norm or norm.startswith(("/", "../")) or norm == "." or norm == "..":
             raise DemandMinerError(f"invalid exclude prefix: {tok!r}")
         else:
             normalized.add(norm)
@@ -380,6 +380,99 @@ def _parse_proposals_json(raw_text: str) -> list[dict[str, Any]]:
         return items
 
 
+def inspect_telemetry_freshness(
+    telemetry: dict[str, Any],
+    *,
+    now_utc: datetime | None = None,
+    max_age_hours: float = DEFAULT_MAX_TELEMETRY_AGE_HOURS,
+    file_requested: bool = False,
+) -> dict[str, Any]:
+    """Evaluate `generated_at` staleness without changing `load_telemetry`'s contract."""
+    now = (now_utc if now_utc is not None else datetime.now(UTC)).astimezone(UTC)
+    raw_ts = telemetry.get("generated_at")
+    if not isinstance(raw_ts, str) or not raw_ts.strip():
+        return {
+            "generated_at": None,
+            "age_hours": None,
+            "max_age_hours": float(max_age_hours),
+            "stale": bool(file_requested),
+            "reason": "missing_generated_at" if file_requested else "not_requested",
+        }
+    else:
+        pass
+    try:
+        parsed_ts = datetime.fromisoformat(raw_ts.strip())
+        if parsed_ts.tzinfo is None:
+            parsed_ts = parsed_ts.replace(tzinfo=UTC)
+        else:
+            parsed_ts = parsed_ts.astimezone(UTC)
+    except ValueError:
+        return {
+            "generated_at": raw_ts,
+            "age_hours": None,
+            "max_age_hours": float(max_age_hours),
+            "stale": bool(file_requested),
+            "reason": "invalid_generated_at" if file_requested else "not_requested",
+        }
+    age_hours = round(max(0.0, (now - parsed_ts).total_seconds() / 3600.0), 2)
+    is_stale = age_hours > float(max_age_hours)
+    return {
+        "generated_at": parsed_ts.isoformat(),
+        "age_hours": age_hours,
+        "max_age_hours": float(max_age_hours),
+        "stale": is_stale,
+        "reason": "stale" if is_stale else "fresh",
+    }
+
+
+def _git_status_snapshot(cwd: Path) -> str | None:
+    if not (cwd / ".git").exists():
+        return None
+    else:
+        pass
+    res = subprocess.run(
+        ["git", "-C", str(cwd), "status", "--porcelain"],
+        capture_output=True,
+        text=True,
+        timeout=15,
+        check=False,
+    )
+    if res.returncode != 0:
+        return None
+    else:
+        return res.stdout
+
+
+def _resolve_head_sha(repo: Path) -> str:
+    if not (repo / ".git").exists():
+        return ""
+    else:
+        pass
+    res = subprocess.run(
+        ["git", "-C", str(repo), "rev-parse", "HEAD"],
+        capture_output=True,
+        text=True,
+        timeout=15,
+        check=False,
+    )
+    return res.stdout.strip() if res.returncode == 0 else ""
+
+
+def _parse_iso_utc(raw_ts: Any) -> datetime | None:
+    if not isinstance(raw_ts, str) or not raw_ts.strip():
+        return None
+    else:
+        pass
+    try:
+        dt = datetime.fromisoformat(raw_ts.strip())
+    except ValueError:
+        return None
+    if dt.tzinfo is None:
+        return dt.replace(tzinfo=UTC)
+    else:
+        return dt.astimezone(UTC)
+
+
 def invoke_demand_miner_cli(
     cli_cmd: str,
     prompt_payload: dict[str, Any],
@@ -414,6 +507,7 @@ def invoke_demand_miner_cli(
         + json.dumps(prompt_payload, indent=2, ensure_ascii=False)
         + "\n"
     )
+    status_before = _git_status_snapshot(cwd)
     try:
         res = subprocess.run(
             shlex.split(clean_cmd),
@@ -429,6 +523,11 @@ def invoke_demand_miner_cli(
         raise DemandMinerError(f"demand miner CLI timed out after {timeout_sec}s") from exc
     except OSError as exc:
         raise DemandMinerError(f"demand miner CLI failed to launch: {exc}") from exc
+    status_after = _git_status_snapshot(cwd)
+    if status_before is not None and status_after is not None and status_after != status_before:
+        raise DemandMinerError("demand miner CLI mutated repository working tree")
+    else:
+        pass
     if res.returncode != 0:
         detail = (res.stderr or res.stdout).strip()[:240]
         raise DemandMinerError(f"demand miner CLI exited {res.returncode}: {detail}")
@@ -458,7 +557,7 @@ def _is_forbidden_target_path(
     else:
         pass
     norm = normalize_target_path(text)
-    if not norm or norm.startswith("/") or norm == "." or norm == ".." or norm.startswith("../"):
+    if not norm or norm.startswith(("/", "../")) or norm == "." or norm == "..":
         return True, norm, f"path traversal forbidden: {text}"
     else:
         pass
@@ -686,8 +785,9 @@ def deduplicate_against_issues(
     existing_issues: list[dict[str, Any]],
     *,
     today_utc: str,
+    today_local: str | None = None,
 ) -> tuple[list[dict[str, Any]], list[dict[str, Any]], int]:
-    """Dedup proposals against ALL open+closed issues and count proposals opened today."""
+    """Dedup proposals against issues and count open proposals opened today."""
     known_ids: set[str] = set()
     known_fps: set[str] = set()
     opened_today = 0
@@ -696,14 +796,32 @@ def deduplicate_against_issues(
             continue
         else:
             pass
+        labels = _issue_label_names(issue)
+        is_stale_closed = issue.get("state") == "closed" and STALE_SUPERSEDED_LABEL in labels
         ids, fps = _extract_issue_fingerprints(issue)
         known_ids.update(ids)
-        known_fps.update(fps)
-        created_at = str(issue.get("created_at") or "")
-        if "agent-demand-proposal" in _issue_label_names(issue) and created_at.startswith(
-            today_utc
+        if not is_stale_closed:
+            known_fps.update(fps)
+        else:
+            pass
+        created_raw = str(issue.get("created_at") or "")
+        if (
+            issue.get("state") == "open"
+            and "agent-demand-proposal" in labels
+            and STALE_SUPERSEDED_LABEL not in labels
         ):
-            opened_today += 1
+            if today_local is not None:
+                created_dt = _parse_iso_utc(created_raw)
+                same_day = (
+                    created_dt is not None
+                    and created_dt.astimezone(SHANGHAI_TZ).strftime("%Y-%m-%d") == today_local
+                )
+            else:
+                same_day = created_raw.startswith(today_utc)
+            if same_day:
+                opened_today += 1
+            else:
+                pass
         else:
             pass
 
@@ -719,11 +837,27 @@ def deduplicate_against_issues(
     return unique, skipped, opened_today
 
 
-def render_proposal_body(proposal: dict[str, Any]) -> str:
-    """Render structured GitHub issue body containing dedup markers and bounds."""
+def render_proposal_body(
+    proposal: dict[str, Any],
+    *,
+    base_sha: str = "",
+    ttl_days: int = DEFAULT_PROPOSAL_TTL_DAYS,
+) -> str:
+    """Render structured GitHub issue body containing dedup/GC metadata and bounds."""
+    clamped_ttl = max(1, min(30, int(ttl_days)))
+    meta_json = json.dumps(
+        {
+            "base_sha": base_sha.strip(),
+            "target_files": list(proposal["target_files"]),
+            "ttl_days": clamped_ttl,
+        },
+        separators=(",", ":"),
+        sort_keys=True,
+    )
     lines = [
         f"<!-- mode-b-demand-id: {proposal['demand_hash']} -->",
         f"<!-- mode-b-demand-fingerprint: {proposal['fingerprint']} -->",
+        f"<!-- tb-proposal-meta: {meta_json} -->",
         f"Signal source: `{proposal['signal_source']}` | Demand ID: `{proposal['demand_id']}`",
         "",
         "### Problem Evidence",
@@ -821,7 +955,211 @@ def list_all_github_issues(
         m = NEXT_LINK_RE.search(hdrs.get("link", ""))
         next_url = m.group(1) if m is not None else None
         pages += 1
-    return items
+    if next_url is not None:
+        raise DemandMinerError(f"GitHub issues pagination truncated at max_pages={max_pages}")
+    else:
+        return items
+
+
+def _extract_proposal_meta(
+    issue: dict[str, Any], default_ttl_days: int
+) -> tuple[str, list[str], int]:
+    body = str(issue.get("body") or "")
+    base_sha = ""
+    targets: list[str] = []
+    ttl_days = max(1, min(30, int(default_ttl_days)))
+    meta_m = PROPOSAL_META_RE.search(body)
+    if meta_m is not None:
+        try:
+            meta = json.loads(meta_m.group(1))
+        except json.JSONDecodeError:
+            meta = {}
+        if isinstance(meta, dict):
+            raw_sha = meta.get("base_sha")
+            if isinstance(raw_sha, str) and re.fullmatch(r"[0-9a-fA-F]{7,64}", raw_sha.strip()):
+                base_sha = raw_sha.strip()
+            else:
+                pass
+            raw_targets = meta.get("target_files")
+            if isinstance(raw_targets, list):
+                targets = [
+                    normalize_target_path(str(x))
+                    for x in raw_targets
+                    if isinstance(x, str) and normalize_target_path(x)
+                ]
+            else:
+                pass
+            raw_ttl = meta.get("ttl_days")
+            if isinstance(raw_ttl, int) and not isinstance(raw_ttl, bool):
+                ttl_days = max(1, min(30, raw_ttl))
+            else:
+                pass
+        else:
+            pass
+    else:
+        pass
+    if not targets:
+        in_targets = False
+        for line in body.splitlines():
+            stripped = line.strip()
+            if stripped.lower().startswith("### target files"):
+                in_targets = True
+            elif in_targets and stripped.startswith("### "):
+                break
+            elif in_targets:
+                tf_m = TARGET_FILE_LINE_RE.match(stripped)
+                if tf_m is not None:
+                    norm = normalize_target_path(tf_m.group(1))
+                    if norm:
+                        targets.append(norm)
+                    else:
+                        pass
+                else:
+                    pass
+            else:
+                pass
+    else:
+        pass
+    return base_sha, sorted(set(targets)), ttl_days
+
+
+def _git_modified_targets(repo: Path, base_sha: str, target_files: list[str]) -> list[str]:
+    if not base_sha or not target_files or not (repo / ".git").exists():
+        return []
+    else:
+        pass
+    cat = subprocess.run(
+        ["git", "-C", str(repo), "cat-file", "-e", f"{base_sha}^{{commit}}"],
+        capture_output=True,
+        text=True,
+        timeout=15,
+        check=False,
+    )
+    if cat.returncode != 0:
+        return []
+    else:
+        pass
+    diff = subprocess.run(
+        [
+            "git",
+            "-C",
+            str(repo),
+            "diff",
+            "--name-only",
+            f"{base_sha}..HEAD",
+            "--",
+            *target_files,
+        ],
+        capture_output=True,
+        text=True,
+        timeout=15,
+        check=False,
+    )
+    if diff.returncode != 0:
+        return []
+    else:
+        return [ln.strip() for ln in diff.stdout.splitlines() if ln.strip()]
+
+
+def gc_stale_proposals(
+    repo: Path,
+    existing_issues: list[dict[str, Any]],
+    *,
+    repo_slug: str,
+    token: str,
+    now_utc: datetime | None = None,
+    dry_run: bool = False,
+    default_ttl_days: int = DEFAULT_PROPOSAL_TTL_DAYS,
+    api_base: str = DEFAULT_API_BASE,
+    opener: Any = None,
+) -> list[dict[str, Any]]:
+    """Auto-close stale unapproved `agent-demand-proposal` issues (never touches `agent-ok`)."""
+    now = (now_utc if now_utc is not None else datetime.now(UTC)).astimezone(UTC)
+    closed: list[dict[str, Any]] = []
+    for issue in existing_issues:
+        if not isinstance(issue, dict) or "pull_request" in issue or issue.get("state") != "open":
+            continue
+        else:
+            pass
+        labels = _issue_label_names(issue)
+        if "agent-demand-proposal" not in labels or "agent-ok" in labels:
+            continue
+        else:
+            pass
+        body = str(issue.get("body") or "")
+        if PROPOSAL_META_RE.search(body) is None and MARKER_ID_RE.search(body) is None:
+            continue
+        else:
+            pass
+        num = issue.get("number")
+        if isinstance(num, bool) or not isinstance(num, int) or num <= 0:
+            continue
+        else:
+            pass
+        base_sha, target_files, ttl_days = _extract_proposal_meta(issue, default_ttl_days)
+        modified = _git_modified_targets(repo, base_sha, target_files)
+        reason = ""
+        if modified:
+            reason = "target_files_modified_on_main"
+        else:
+            created_dt = _parse_iso_utc(issue.get("created_at"))
+            if created_dt is not None and (now - created_dt) > timedelta(days=ttl_days):
+                reason = "ttl_expired"
+            else:
+                pass
+        if not reason:
+            continue
+        else:
+            pass
+        new_labels = sorted((labels | {STALE_SUPERSEDED_LABEL}) - FORBIDDEN_LABELS)
+        record: dict[str, Any] = {
+            "issue_number": num,
+            "reason": reason,
+            "modified_files": modified,
+            "ttl_days": ttl_days,
+            "dry_run": bool(dry_run),
+        }
+        if not dry_run:
+            if not repo_slug.strip() or not token.strip():
+                raise DemandMinerError("repo_slug and token are required to close stale proposals")
+            else:
+                pass
+            if modified:
+                files_md = ", ".join(f"`{p}`" for p in modified[:8])
+                comment = (
+                    f"Auto-closing stale unapproved demand proposal (`{reason}`): "
+                    f"target file(s) modified on `main` since `{base_sha[:10]}` ({files_md}). "
+                    f"Labeled `{STALE_SUPERSEDED_LABEL}`."
+                )
+            else:
+                comment = (
+                    f"Auto-closing stale unapproved demand proposal (`{reason}`): "
+                    f"exceeded TTL of `{ttl_days}` day(s) without `agent-ok`. "
+                    f"Labeled `{STALE_SUPERSEDED_LABEL}`."
+                )
+            base_url = f"{api_base.rstrip('/')}/repos/{repo_slug}/issues/{num}"
+            _github_request_json(
+                "POST",
+                f"{base_url}/comments",
+                token=token,
+                api_base=api_base,
+                payload={"body": comment},
+                opener=opener,
+            )
+            _github_request_json(
+                "PATCH",
+                base_url,
+                token=token,
+                api_base=api_base,
+                payload={"state": "closed", "labels": new_labels},
+                opener=opener,
+            )
+            issue["state"] = "closed"
+            issue["labels"] = [{"name": lbl} for lbl in new_labels]
+        else:
+            pass
+        closed.append(record)
+    return closed
 
 
 def open_proposal_issue(
@@ -830,6 +1168,8 @@ def open_proposal_issue(
     repo_slug: str,
     token: str,
     labels: tuple[str, ...] = PROPOSAL_LABELS,
+    base_sha: str = "",
+    ttl_days: int = DEFAULT_PROPOSAL_TTL_DAYS,
     api_base: str = DEFAULT_API_BASE,
     opener: Any = None,
 ) -> dict[str, Any]:
@@ -847,7 +1187,7 @@ def open_proposal_issue(
         api_base=api_base,
         payload={
             "title": f"[demand] {proposal['title']}",
-            "body": render_proposal_body(proposal),
+            "body": render_proposal_body(proposal, base_sha=base_sha, ttl_days=ttl_days),
             "labels": list(labels),
         },
         opener=opener,
@@ -898,6 +1238,8 @@ def run_miner(
     token: str = "",
     post: bool = False,
     dry_run: bool = False,
+    gc_stale: bool = False,
+    max_telemetry_age_hours: float = DEFAULT_MAX_TELEMETRY_AGE_HOURS,
     api_base: str = DEFAULT_API_BASE,
     opener: Any = None,
     now_utc: datetime | None = None,
@@ -909,12 +1251,29 @@ def run_miner(
     effective_slug = repo_slug.strip() or scanner._infer_repo_slug(repo)
     now = (now_utc if now_utc is not None else datetime.now(UTC)).astimezone(UTC)
     today_utc = now.strftime("%Y-%m-%d")
+    today_local = now.astimezone(SHANGHAI_TZ).strftime("%Y-%m-%d")
     excl = parse_exclude_prefixes(exclude_prefixes)
+    head_sha = _resolve_head_sha(repo)
 
     telemetry = load_telemetry(telemetry_file)
+    telemetry_freshness = inspect_telemetry_freshness(
+        telemetry,
+        now_utc=now,
+        max_age_hours=max_telemetry_age_hours,
+        file_requested=telemetry_file is not None,
+    )
+    if telemetry_freshness["stale"]:
+        print(
+            f"mine-demand-issues: WARN: telemetry stale ({telemetry_freshness['reason']}, "
+            f"age_hours={telemetry_freshness['age_hours']})",
+            file=sys.stderr,
+        )
+    else:
+        pass
     static_signals = collect_static_signals(repo, tmap, land, guard, scanner, exclude_prefixes=excl)
     prompt_payload: dict[str, Any] = {
         "telemetry": telemetry,
+        "telemetry_freshness": telemetry_freshness,
         "static_signals": static_signals,
     }
     if excl:
@@ -940,15 +1299,30 @@ def run_miner(
             raise DemandMinerError("--existing-issues-file must contain a JSON list")
         else:
             existing_issues = loaded
-    elif (post or token.strip()) and effective_slug and token.strip():
+    elif (post or gc_stale or token.strip()) and effective_slug and token.strip():
         existing_issues = list_all_github_issues(
             effective_slug, token=token, api_base=api_base, opener=opener
         )
     else:
         pass
 
+    stale_closed: list[dict[str, Any]] = []
+    if gc_stale and existing_issues:
+        stale_closed = gc_stale_proposals(
+            repo,
+            existing_issues,
+            repo_slug=effective_slug,
+            token=token,
+            now_utc=now,
+            dry_run=(dry_run or not post),
+            api_base=api_base,
+            opener=opener,
+        )
+    else:
+        pass
+
     unique, dedup_skipped, opened_today = deduplicate_against_issues(
-        accepted, existing_issues, today_utc=today_utc
+        accepted, existing_issues, today_utc=today_utc, today_local=today_local
     )
     opened: list[dict[str, Any]] = []
     status = "DRY_RUN" if (dry_run or not post) else "NO_CANDIDATES"
@@ -964,6 +1338,7 @@ def run_miner(
                 unique[0],
                 repo_slug=effective_slug,
                 token=token,
+                base_sha=head_sha,
                 api_base=api_base,
                 opener=opener,
             )
@@ -976,10 +1351,13 @@ def run_miner(
         "schema_version": PROPOSAL_SCHEMA_VERSION,
         "status": status,
         "utc_date": today_utc,
+        "local_date": today_local,
         "opened_today": opened_today,
         "daily_cap": MAX_OPENED_PER_DAY,
         "labels": list(PROPOSAL_LABELS),
         "excluded_prefixes": list(excl),
+        "telemetry_freshness": telemetry_freshness,
+        "stale_closed": stale_closed,
         "raw_count": len(raw_proposals),
         "accepted_count": len(accepted),
         "rejected": rejected,
@@ -1009,6 +1387,17 @@ def build_parser() -> argparse.ArgumentParser:
             "(repeatable; merges with TB_DEMAND_EXCLUDE_PREFIXES)"
         ),
     )
+    p.add_argument(
+        "--gc-stale",
+        action="store_true",
+        help="Auto-close stale unapproved agent-demand-proposal issues before opening new ones",
+    )
+    p.add_argument(
+        "--max-telemetry-age-hours",
+        type=float,
+        default=DEFAULT_MAX_TELEMETRY_AGE_HOURS,
+        help="Mark telemetry stale when generated_at exceeds this age in hours",
+    )
     p.add_argument("--post", action="store_true", help="Open at most 1 proposal issue/day")
     p.add_argument("--dry-run", action="store_true", help="Never mutate GitHub")
     return p
@@ -1022,7 +1411,7 @@ def main(argv: list[str] | None = None) -> int:
             env_raw=os.environ.get("TB_DEMAND_EXCLUDE_PREFIXES", ""),
         )
         token = ""
-        if args.post and not args.dry_run:
+        if (args.post or args.gc_stale) and not args.dry_run:
             worker = _load_sibling_module("_tb_mode_b_worker_shared", "mode_b_worker.py")
             token = worker.resolve_github_token(api_base=args.api_base)
         else:
@@ -1037,6 +1426,8 @@ def main(argv: list[str] | None = None) -> int:
             token=token,
             post=args.post,
             dry_run=args.dry_run,
+            gc_stale=args.gc_stale,
+            max_telemetry_age_hours=args.max_telemetry_age_hours,
             api_base=args.api_base,
             exclude_prefixes=excl,
         )

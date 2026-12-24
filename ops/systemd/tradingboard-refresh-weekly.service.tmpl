@@ -15,6 +15,7 @@ Environment=OPENBLAS_NUM_THREADS=1
 Environment=OMP_NUM_THREADS=1
 Environment=MKL_NUM_THREADS=1
 Environment=TB_REFRESH_MODE=weekly
+Environment=TB_HEALTH_DIR=/var/lib/tb-health
 EnvironmentFile=-__REPO__/.env
 Nice=10
 MemoryMax=2G
@@ -25,5 +26,5 @@ NoNewPrivileges=true
 ProtectSystem=strict
 PrivateTmp=true
 UMask=0077
-ReadWritePaths=__REPO__/data
+ReadWritePaths=__REPO__/data -/var/lib/tb-telemetry -/var/lib/tb-health
 ExecStart=/bin/bash __REPO__/ops/systemd/refresh-job.sh
