@@ -294,7 +294,14 @@ export function FreshnessIndicator() {
                               : u.status === 'paused'
                                 ? 'border-border-strong bg-canvas text-muted'
                                 : 'border-border bg-canvas text-secondary'
-                        const runLabel = formatGeneratedTime(u.last_run_at) ?? u.last_run_at ?? '—'
+                        const shortRunDate = formatShortDate(u.last_run_at ? u.last_run_at.slice(0, 10) : null)
+                        const runClock = formatGeneratedTime(u.last_run_at)
+                        const runLabel =
+                          u.age_hours != null && shortRunDate
+                            ? `${shortRunDate} (${Math.round(u.age_hours)}h)`
+                            : shortRunDate && runClock
+                              ? `${shortRunDate} ${runClock}`
+                              : runClock ?? u.last_run_at ?? '—'
                         const detail = u.error || u.summary || '—'
                         return (
                           <tr key={u.unit} className="border-b border-border last:border-0 hover:bg-hover/60">

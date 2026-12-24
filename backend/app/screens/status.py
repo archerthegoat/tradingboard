@@ -26,6 +26,7 @@ HEALTH_STALE_HOURS_ENV = "TB_HEALTH_STALE_HOURS"
 HEALTH_MAX_FILE_BYTES = 65536
 _DAILY_STALE_HOURS = 36.0
 _REFRESH_STALE_HOURS = 84.0
+_WEEKLY_STALE_HOURS = 192.0
 _AUTOMATION_SEVERITY: dict[str, int] = {
     "failed": 0,
     "stale": 1,
@@ -193,7 +194,9 @@ def _health_stale_threshold(unit: str) -> float:
             pass
     else:
         pass
-    if unit.startswith("tradingboard-refresh"):
+    if unit == "tradingboard-refresh-weekly":
+        return _WEEKLY_STALE_HOURS
+    elif unit.startswith("tradingboard-refresh"):
         return _REFRESH_STALE_HOURS
     else:
         return _DAILY_STALE_HOURS

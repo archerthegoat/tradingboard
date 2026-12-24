@@ -350,8 +350,6 @@ curl -sf http://127.0.0.1:4200/ai/health && echo
   DEEPSEEK_DEEP_MODEL=deepseek-reasoner
   # 可选：只读纯百分比私有权重 JSON（严禁包含美元净值/现金/成本/股数/账号字段）
   TB_PRIVATE_HOLDINGS_FILE=<sidecar-state-dir>/holdings_weights.json
-  # 可选：Loop (b) 每日只读收件箱目录（供 GET /ai/research-inbox 读取）
-  TB_RESEARCH_INBOX_DIR=<research-state-dir>/inbox
   ```
 - **三环权限与安全边界**：Sidecar 硬拒绝/忽略 `TB_HUMAN_TOKEN`、`GITHUB_TOKEN` 与 SQLite 直写；`GET /ai/research-inbox` 统一代理 Core `GET /api/screens/research-inbox`（单真源，不再在 Sidecar 重复扫描收件箱目录）。
 

@@ -629,6 +629,21 @@ def test_status_reads_automation_health_with_nofollow_stale_and_size_caps(tmp_pa
         ),
         encoding="utf-8",
     )
+    # Weekly refresh ok aged 120h (<192h weekly cadence) must stay ok (NOT falsely stale).
+    (hdir / "refresh-weekly.json").write_text(
+        json.dumps(
+            {
+                "schema_version": "tb.unit_health/1",
+                "unit": "tradingboard-refresh-weekly",
+                "status": "ok",
+                "exit_code": 0,
+                "last_run_at": "2026-12-19T08:00:00+00:00",
+                "summary": "mode=weekly rc=0",
+                "action_needed_count": 0,
+            }
+        ),
+        encoding="utf-8",
+    )
     outside = tmp_path / "outside.json"
     outside.write_text(
         json.dumps(
@@ -648,14 +663,41 @@ def test_status_reads_automation_health_with_nofollow_stale_and_size_caps(tmp_pa
     now = datetime(2026, 12, 24, 8, 0, tzinfo=UTC)
     items = status_screen._read_automation_health(now)
     by_unit = {it.unit: it for it in items}
-    assert set(by_unit) == {"tb-mode-b", "tb-research-loop", "tradingboard-refresh"}
+    assert set(by_unit) == {
+        "tb-mode-b",
+        "tb-research-loop",
+        "tradingboard-refresh",
+        "tradingboard-refresh-weekly",
+    }
     assert [it.unit for it in items] == [
         "tb-mode-b",
         "tb-research-loop",
         "tradingboard-refresh",
+        "tradingboard-refresh-weekly",
     ]
     assert by_unit["tb-mode-b"].status == "failed"
     assert by_unit["tb-mode-b"].action_needed_count == 2
     assert by_unit["tb-research-loop"].status == "stale"
     assert by_unit["tb-research-loop"].action_needed_count == 1
     assert by_unit["tradingboard-refresh"].status == "ok"
+    assert by_unit["tradingboard-refresh-weekly"].status == "ok"
+
+    # Weekly refresh aged 200h (>192h) must promote to stale.
+    (hdir / "refresh-weekly.json").write_text(
+        json.dumps(
+            {
+                "schema_version": "tb.unit_health/1",
+                "unit": "tradingboard-refresh-weekly",
+                "status": "ok",
+                "exit_code": 0,
+                "last_run_at": "2026-12-16T00:00:00+00:00",
+                "summary": "mode=weekly rc=0",
+                "action_needed_count": 0,
+            }
+        ),
+        encoding="utf-8",
+    )
+    items_stale_wk = status_screen._read_automation_health(now)
+    wk_item = next(it for it in items_stale_wk if it.unit == "tradingboard-refresh-weekly")
+    assert wk_item.status == "stale"
+    assert wk_item.action_needed_count == 1
