@@ -238,6 +238,12 @@ test('WarRoomIntelligencePlate renders unified L0 cockpit with FX/Gold pulse, GE
                 ingested_at: '2026-12-18T10:01:00Z',
                 expires_at: '2026-12-21T10:00:00Z',
                 provenance: 'fact',
+                lang: 'zh',
+                title_en: 'Ahead of Core CPI Release',
+                summary_en: 'Core CPI consensus sits at 0.3% MoM.',
+                previous: '0.2%',
+                estimate: '0.3%',
+                actual: null,
               },
               {
                 id: 2,
@@ -257,6 +263,7 @@ test('WarRoomIntelligencePlate renders unified L0 cockpit with FX/Gold pulse, GE
                 ingested_at: '2026-12-18T11:01:00Z',
                 expires_at: '2026-12-21T11:00:00Z',
                 provenance: 'mixed',
+                lang: 'en',
               },
             ]}
             watchlistAlerts={[
@@ -301,6 +308,16 @@ test('WarRoomIntelligencePlate renders unified L0 cockpit with FX/Gold pulse, GE
               },
             ]}
             pendingDossierReviews={[]}
+            pinnedCombinerPreset={{
+              preset_key: 'balanced_pair',
+              strategy_ids: [101, 102],
+              weighting: 'inverse_vol',
+              rebalance: 'monthly',
+              cov_window: 63,
+              actor: 'human',
+              updated_at: '2026-12-18T12:00:00Z',
+            }}
+            promotedCount={0}
           />
           <CopilotProbe />
         </QuickFactProvider>
@@ -354,6 +371,7 @@ test('WarRoomIntelligencePlate renders unified L0 cockpit with FX/Gold pulse, GE
   expect(spyPrior.querySelector('svg')).toBeNull()
   expect(spyRow.querySelectorAll('svg [data-role="ruler-tick"]')).toHaveLength(24)
   expect(within(gexPanel).getByTestId('expected-range-row-QQQ')).toHaveTextContent('—')
+  expect(within(gexPanel).getByTestId('ranges-options-link')).toHaveAttribute('href', '/options')
   expect(within(gexPanel).getByRole('link', { name: /波动详情/ })).toHaveAttribute('href', '/market?tab=volatility')
 
   const rangeToggle = within(gexPanel).getByTestId('war-room-range-horizon-toggle')
@@ -370,11 +388,25 @@ test('WarRoomIntelligencePlate renders unified L0 cockpit with FX/Gold pulse, GE
   expect(within(breadthRow).getByRole('link', { name: /广度与板块/ })).toHaveAttribute('href', '/market?tab=sectors')
 
   const rot = within(plate).getByTestId('war-room-sector-rotation')
-  expect(rot).toHaveTextContent('领涨板块 Top 3（1W vs SPY · pp）')
+  // Default view is 1D Treemap (max 2 leader badges + docked bottom telemetry footer)
+  const mapGrid = within(rot).getByTestId('sector-treemap-grid')
+  expect(mapGrid.querySelectorAll('[data-role="leader-badge"]').length).toBeLessThanOrEqual(2)
+  await user.click(within(mapGrid).getByTestId('treemap-tile-XLU'))
+  expect(within(rot).getByTestId('sector-treemap-footer')).toHaveTextContent('XLU')
+  expect(within(rot).getByTestId('sector-treemap-footer')).toHaveTextContent('-1.2pp')
+
+  // Switch to 1D 动量柱 and then 1W / 1M
+  await user.click(within(rot).getByRole('button', { name: '1D 动量柱' }))
+  expect(rot).toHaveTextContent('领涨板块 Top 3（1D vs SPY · pp）')
   expect(rot).toHaveTextContent('XLK')
-  expect(rot).toHaveTextContent('+3.1pp')
-  expect(rot).toHaveTextContent('走弱板块 Top 3（1W vs SPY · pp）')
+  expect(rot).toHaveTextContent('+1.8pp')
+  expect(rot).toHaveTextContent('走弱板块 Top 3（1D vs SPY · pp）')
   expect(rot).toHaveTextContent('XLU')
+  expect(rot).toHaveTextContent('-1.2pp')
+
+  await user.click(within(rot).getByRole('button', { name: '1W' }))
+  expect(rot).toHaveTextContent('领涨板块 Top 3（1W vs SPY · pp）')
+  expect(rot).toHaveTextContent('+3.1pp')
   expect(rot).toHaveTextContent('-2.9pp')
 
   await user.click(within(rot).getByRole('button', { name: '1M' }))
@@ -389,11 +421,26 @@ test('WarRoomIntelligencePlate renders unified L0 cockpit with FX/Gold pulse, GE
   expect(plate).not.toHaveTextContent('LEADER_HIDDEN')
   expect(plate).not.toHaveTextContent('OVER_HIDDEN')
 
+  // Auto-hides 待审研报 / 估值档案复核 chip when pendingCount === 0
   const kpis = within(plate).getByTestId('war-room-watchlist-kpis')
-  expect(kpis).toHaveTextContent(/核心 1\s*·\s*计划 1\s*·\s*触发 1\s*·\s*14D财报 1\s*·\s*待审研报 0/)
+  expect(kpis).toHaveTextContent(/核心 1\s*·\s*计划 1\s*·\s*触发 1\s*·\s*14D财报 1/)
+  expect(within(plate).queryByTestId('pending-dossier-review-chip')).toBeNull()
+  expect(within(plate).queryByTestId('kpi-pending-dossier-count')).toBeNull()
+
+  // Always surfaces pinnedCombinerPreset even when promotedCount === 0
+  expect(within(plate).getByTestId('pinned-combiner-preset-chip')).toHaveTextContent('已钉选配方 (inverse_vol)')
 
   const cats = within(plate).getByTestId('radar-macro-catalysts')
   expect(cats).toHaveTextContent('CPI 核心数据公布前夕')
+  expect(within(cats).getByTestId('macro-wire-metrics-1')).toHaveTextContent('前值 0.2%')
+  expect(within(cats).getByTestId('macro-wire-metrics-1')).toHaveTextContent('预期 0.3%')
+  expect(within(cats).getByTestId('macro-wire-metrics-1')).toHaveTextContent('公布值 —')
+  // SmoothDisclosure reveals original English title/summary on row click
+  const cpiDisclosure = within(cats).getByTestId('macro-wire-row-1').querySelector('.tb-disclosure-body')
+  expect(cpiDisclosure).toHaveAttribute('data-open', 'false')
+  await user.click(within(cats).getByRole('button', { name: /CPI 核心数据公布前夕/ }))
+  expect(cpiDisclosure).toHaveAttribute('data-open', 'true')
+  expect(within(cats).getByTestId('macro-wire-en-1')).toHaveTextContent('Ahead of Core CPI Release')
   expect(within(cats).queryByRole('link', { name: /CPI 核心数据公布前夕/ })).toBeNull()
   expect(within(cats).getByRole('link', { name: /三巫日指数期权集中到期/ })).toHaveAttribute(
     'href',
@@ -483,8 +530,11 @@ test('Wave 4 optical cockpit: sole rotating beam belongs to DailyAiBriefStrip wi
   expect(plate.querySelectorAll('[data-beam="on"].tb-optical-plate')).toHaveLength(1)
   const pillarsEl = within(plate).getByTestId('war-room-four-pillars')
   expect(brief.compareDocumentPosition(pillarsEl) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy()
-  expect(brief).toHaveTextContent('同时覆盖标准 11 板块与细分自定义主题 · 1W/1M 仅作背景')
-  expect(plate.querySelectorAll('.tb-hairline').length).toBeGreaterThanOrEqual(4)
+  expect(
+    await within(brief).findByText('同时覆盖标准 11 板块与细分自定义主题 · 1W/1M 仅作背景'),
+  ).toBeInTheDocument()
+  expect(plate.querySelectorAll('.tb-hairline').length).toBeGreaterThanOrEqual(1)
+  expect(plate.querySelectorAll('.tb-porcelain').length).toBeGreaterThanOrEqual(4)
   expect(plate.querySelectorAll('[data-testid="war-room-four-pillars"] .tb-gem-dot')).toHaveLength(2)
 
   // Segmented optical dock troughs on both horizon toggles
@@ -495,8 +545,8 @@ test('Wave 4 optical cockpit: sole rotating beam belongs to DailyAiBriefStrip wi
     within(plate).getByTestId('sector-top3-horizon-toggle').querySelector('.tb-dock-trough'),
   ).not.toBeNull()
 
-  // LivingAiOrb idle -> busy with shimmer while refreshing via warmDailyBrief
-  const orb = brief.querySelector('.tb-living-orb')
+  // FluidOrbCanvas idle -> busy with shimmer while refreshing via warmDailyBrief
+  const orb = brief.querySelector('canvas[data-busy]')
   expect(orb).not.toBeNull()
   expect(orb).toHaveAttribute('data-busy', 'false')
 
@@ -676,7 +726,17 @@ test('Round 2 /radar sectors & themes: merges xl + themes (incl. custom baskets)
   expect(rot).toHaveTextContent('板块与细分主题动量')
   expect(rot).not.toHaveTextContent('SYN_STYLE')
 
-  // Default 全部 + 1W includes BOTH custom baskets and XL
+  // Default 全部 + 1D Treemap includes BOTH custom baskets and XL (omits SYN_ETF lacking rel_1d)
+  const mapGrid = within(rot).getByTestId('sector-treemap-grid')
+  expect(mapGrid).toHaveTextContent('SYN_BASKET')
+  expect(mapGrid).toHaveTextContent('SYN_WEAK')
+  expect(mapGrid).toHaveTextContent('XLK')
+  expect(mapGrid).not.toHaveTextContent('SYN_ETF')
+
+  // Switch to `1D 动量柱` then `1W` -> includes SYN_ETF and verifies GPU scaleX bars
+  await user.click(within(rot).getByRole('button', { name: '1D 动量柱' }))
+  const horizonToggle = within(rot).getByTestId('sector-top3-horizon-toggle')
+  await user.click(within(horizonToggle).getByRole('button', { name: '1W' }))
   const leaders = within(rot).getByTestId('sector-leaders-list')
   const laggards = within(rot).getByTestId('sector-laggards-list')
   expect(leaders).toHaveTextContent('SYN_BASKET')
@@ -689,18 +749,19 @@ test('Round 2 /radar sectors & themes: merges xl + themes (incl. custom baskets)
   expect(laggards).toHaveTextContent('SYN_WEAK')
   expect(laggards).toHaveTextContent('XLU')
 
-  // Bidirectional zero-axis divergence bars centered on champagne 0% centerline
+  // GPU scaleX() center-zero bidirectional bars centered on 0% centerline
   const leaderAxes = leaders.querySelectorAll('[data-role="zero-axis"]')
   const laggardAxes = laggards.querySelectorAll('[data-role="zero-axis"]')
   expect(leaderAxes.length).toBeGreaterThan(0)
   expect(laggardAxes.length).toBeGreaterThan(0)
-  expect(leaderAxes[0]?.className).toContain('bg-warn/45')
   const leaderBar = leaders.querySelector('[data-role="divergence-bar"]') as HTMLElement | null
   const laggardBar = laggards.querySelector('[data-role="divergence-bar"]') as HTMLElement | null
   expect(leaderBar).toHaveAttribute('data-direction', 'pos')
   expect(leaderBar?.style.left).toBe('50%')
+  expect(leaderBar?.style.transform).toContain('scaleX(')
   expect(laggardBar).toHaveAttribute('data-direction', 'neg')
   expect(laggardBar?.style.right).toBe('50%')
+  expect(laggardBar?.style.transform).toContain('scaleX(')
 
   // Custom basket navigates via Link to /market?tab=sectors&group=themes&symbol=...
   const basketLink = within(leaders).getByRole('link', { name: /SYN_BASKET/ })
@@ -709,7 +770,6 @@ test('Round 2 /radar sectors & themes: merges xl + themes (incl. custom baskets)
   expect(within(leaders).getByRole('button', { name: /XLK/ })).toBeInTheDocument()
 
   // 1D toggle strictly omits rows lacking rel_1d (zero cross-horizon fallback)
-  const horizonToggle = within(rot).getByTestId('sector-top3-horizon-toggle')
   await user.click(within(horizonToggle).getByRole('button', { name: '1D' }))
   expect(leaders).toHaveTextContent('领涨板块 Top 3（1D vs SPY · pp）')
   expect(leaders).toHaveTextContent('SYN_BASKET')
@@ -814,6 +874,7 @@ test('blueprint layout fidelity: DailyAiBriefStrip extracts 2 recessed falsifica
               asOf="2026-12-23"
             />
             <DailyAiBriefStrip asOf="2026-12-23" embedded={false} />
+            <CopilotProbe />
           </QuickFactProvider>
         </AiWorkspaceProvider>
       </MemoryRouter>
@@ -828,7 +889,13 @@ test('blueprint layout fidelity: DailyAiBriefStrip extracts 2 recessed falsifica
   const wells = await screen.findByTestId('daily-ai-brief-falsifications')
   expect(wells).toHaveTextContent('证伪条件 1')
   expect(wells).toHaveTextContent('证伪条件 2')
+  const wellBtns = within(wells).getAllByRole('button')
+  expect(wellBtns).toHaveLength(2)
   expect(screen.getByTestId('daily-ai-brief-strip')).toHaveTextContent('当日半导体与科技基建主题获资金回流')
+  // Clicking a falsification well opens Copilot pre-filled
+  fireEvent.click(wellBtns[0]!)
+  expect(screen.getByTestId('copilot-probe')).toHaveTextContent('open=true')
+  expect(screen.getByTestId('copilot-probe')).toHaveTextContent('证伪条件 1')
 
   vi.unstubAllGlobals()
   resetSidecarBaseCache()

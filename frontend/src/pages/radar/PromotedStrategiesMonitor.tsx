@@ -181,11 +181,17 @@ export function PortfolioExposureAndPulse({
         <div
           aria-label="实盘策略空态提示"
           data-testid="zero-promoted-pipeline-bar"
-          className="flex flex-wrap items-center justify-between gap-3 border-t border-white/[0.08] pt-3 text-xs tabular-nums"
+          className="flex flex-wrap items-center justify-between gap-3 border-t border-border pt-3 text-xs tabular-nums"
         >
           <div className="flex flex-wrap items-center gap-2.5">
             <Lock className="h-3.5 w-3.5 shrink-0 text-muted" aria-hidden="true" />
             <span className="font-medium text-primary">暂无已上线策略</span>
+            {pinnedCombinerPreset && (
+              <StatusBadge tone="info" className="text-xs">
+                <Pin className="h-3 w-3" aria-hidden="true" />
+                <span>已钉选配方 ({pinnedCombinerPreset.weighting})</span>
+              </StatusBadge>
+            )}
             {(unreviewedDevReadyCount > 0 || candidateCount > 0) && (
               <>
                 <span className="text-muted">·</span>
@@ -213,7 +219,7 @@ export function PortfolioExposureAndPulse({
     <section
       aria-label="已晋升策略实时暴露监控"
       data-testid="promoted-exposure-bar"
-      className="flex flex-col gap-3 border-t border-white/[0.08] pt-4"
+      className="tb-plate flex flex-col gap-3 p-5"
     >
       <div className="flex flex-wrap items-center justify-between gap-2 text-xs">
         <div className="flex flex-wrap items-center gap-2.5">
@@ -272,12 +278,12 @@ export function PortfolioExposureAndPulse({
           策略实时信号读取失败：{errorMessage ?? '请检查本地服务'}
         </div>
       ) : isPending ? (
-        <div role="status" aria-busy="true" className="h-20 animate-pulse rounded bg-white/[0.04]" />
+        <div role="status" aria-busy="true" className="h-20 animate-pulse rounded bg-elevated" />
       ) : (
         <>
           <AggregateExposureSummaryRow aggregate={aggregate} onOpenQuickFact={openQuickFact} />
           {(aggregate.incompleteEntries.length > 0 || aggregate.errorEntries.length > 0) && (
-            <div className="flex flex-col gap-1.5 border-t border-white/[0.06] pt-2.5">
+            <div className="flex flex-col gap-1.5 border-t border-border pt-2.5">
               {aggregate.errorEntries.map(({ strategy, errorMessage: sigErr }) => (
                 <div
                   key={`err-${strategy.id}`}
@@ -349,7 +355,7 @@ function AggregateExposureSummaryRow({
   return (
     <div
       aria-label="实盘组合汇总敞口"
-      className="grid grid-cols-1 items-center gap-4 border-t border-white/[0.06] pt-3 sm:grid-cols-[152px_minmax(0,1fr)]"
+      className="tb-porcelain grid grid-cols-1 items-center gap-4 p-4 sm:grid-cols-[152px_minmax(0,1fr)]"
     >
       <div className="flex justify-center">
         <ExposureArcGauge
@@ -379,7 +385,7 @@ function AggregateExposureSummaryRow({
 
         <div
           aria-label="合并目标权重条"
-          className="flex h-2.5 w-full overflow-hidden rounded-full bg-white/[0.08]"
+          className="flex h-2.5 w-full overflow-hidden rounded-full bg-elevated ring-1 ring-border"
         >
           {aggregate.symbolEntries.map((item, idx) => (
             <div
@@ -396,7 +402,7 @@ function AggregateExposureSummaryRow({
             <div
               title={`现金 ${fmtFracPct(aggregate.cashFrac, 1)}`}
               style={{ width: `${clampPct(aggregate.cashFrac)}%` }}
-              className="h-full bg-slate-600/55"
+              className="h-full bg-slate-300"
             />
           )}
         </div>
@@ -420,7 +426,7 @@ function AggregateExposureSummaryRow({
           ))}
           {aggregate.cashFrac != null && (
             <span className="inline-flex items-center gap-1.5 text-muted">
-              <span aria-hidden="true" className="h-2 w-2 rounded-full bg-slate-600" />
+              <span aria-hidden="true" className="h-2 w-2 rounded-full bg-slate-400" />
               <span className="font-mono">现金 {fmtFracPct(aggregate.cashFrac, 0)}</span>
             </span>
           )}

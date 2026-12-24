@@ -210,8 +210,14 @@ describe('v13 PR2 Tab 1 (/radar): 1-Line Event Banner, 1W|1M XL Top3, Polarity S
 
     const rot = within(plate).getByTestId('war-room-sector-rotation')
     const toggle = within(rot).getByTestId('sector-top3-horizon-toggle')
-    expect(within(toggle).getByRole('button', { name: '1W' })).toHaveAttribute('aria-pressed', 'true')
+    expect(within(toggle).getByRole('button', { name: '1D' })).toHaveAttribute('aria-pressed', 'true')
+    expect(within(toggle).getByRole('button', { name: '1W' })).toHaveAttribute('aria-pressed', 'false')
     expect(within(toggle).getByRole('button', { name: '1M' })).toHaveAttribute('aria-pressed', 'false')
+
+    // Switch to bar view and 1W horizon to verify strict XL-only filtering & zero cross-horizon fallback
+    await user.click(within(rot).getByRole('button', { name: '1D 动量柱' }))
+    await user.click(within(toggle).getByRole('button', { name: '1W' }))
+    expect(within(toggle).getByRole('button', { name: '1W' })).toHaveAttribute('aria-pressed', 'true')
 
     // Default scope is `全部` (xl + themes incl. custom baskets), excluding styles (`IWM`), `SPY`, and null-1W `XLC`.
     expect(rot).toHaveTextContent('SMH')
@@ -312,7 +318,7 @@ describe('v13 PR2 Tab 1 (/radar): 1-Line Event Banner, 1W|1M XL Top3, Polarity S
     expect(rows).toHaveLength(2)
     for (const row of rows) {
       expect(row).toHaveAttribute('data-severity', 'pos')
-      expect(row.className).toContain('border-l-pos/')
+      expect(row.className).toContain('border-l-pos')
     }
 
     // Warn-only (neutral/low-severity negative catalyst, no red) -> header bell & count MUST be text-warn!
@@ -390,6 +396,7 @@ describe('v13 PR2 Tab 1 (/radar): 1-Line Event Banner, 1W|1M XL Top3, Polarity S
         ingested_at: '2026-12-18T12:00:00Z',
         expires_at: '2026-12-20T12:00:00Z',
         provenance: 'fact',
+        lang: 'zh',
       },
       {
         id: 102,
@@ -409,6 +416,7 @@ describe('v13 PR2 Tab 1 (/radar): 1-Line Event Banner, 1W|1M XL Top3, Polarity S
         ingested_at: '2026-12-18T12:00:00Z',
         expires_at: '2026-12-24T12:00:00Z',
         provenance: 'fact',
+        lang: 'zh',
       },
       {
         id: 103,
@@ -428,6 +436,7 @@ describe('v13 PR2 Tab 1 (/radar): 1-Line Event Banner, 1W|1M XL Top3, Polarity S
         ingested_at: '2026-12-18T11:00:00Z',
         expires_at: '2026-12-21T11:00:00Z',
         provenance: 'attribution_hypothesis',
+        lang: 'zh',
       },
     ]
 
@@ -646,6 +655,7 @@ describe('v13 PR2 Tab 2 (/portfolio): tvParser, ticker_catalyst surfacing, and T
           ingested_at: '2026-12-18T10:01:00Z',
           expires_at: '2026-12-21T10:00:00Z',
           provenance: 'fact',
+          lang: 'zh',
         },
       ],
       pendingReviews: [],
