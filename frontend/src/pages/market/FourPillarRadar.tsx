@@ -41,7 +41,7 @@ const SPATIAL_PILLAR_ORDER: readonly FourPillarKey[] = [
 
 const PILLAR_DEST: Record<FourPillarKey, { to: string; cta: string; anchor?: 'rates' | 'plumbing' }> = {
   trend_breadth: { to: '/market?tab=sectors', cta: '板块与广度' },
-  vol_tail: { to: '/market?tab=volatility', cta: '跨资产与波动' },
+  vol_tail: { to: '/options', cta: '期权专舱' },
   credit_funding: { to: '/market?tab=macro#plumbing', cta: '信用 & 管道', anchor: 'plumbing' },
   rates_carry: { to: '/market?tab=macro#rates', cta: '美债曲线 & 利率', anchor: 'rates' },
 }

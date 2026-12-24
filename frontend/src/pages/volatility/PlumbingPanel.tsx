@@ -198,7 +198,7 @@ export function PlumbingPanel({
         </div>
       </div>
 
-      <section aria-label="NFCILEVERAGE 符号图例" className="flex flex-wrap items-center justify-between gap-2 border-b border-white/[0.06] pb-2 text-xs text-secondary">
+      <section aria-label="NFCILEVERAGE 符号图例" className="flex flex-wrap items-center justify-between gap-2 border-b border-border pb-2 text-xs text-secondary">
         <div className="flex flex-wrap items-center gap-3">
           <span className="font-medium text-primary">NFCILEVERAGE 符号说明：</span>
           <span className="text-neg">{legend.positive_meaning}</span>

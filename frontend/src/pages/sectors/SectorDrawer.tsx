@@ -680,7 +680,7 @@ export function SectorDrawer({
           )}
         </div>
 
-        <header className="tb-drawer-header flex shrink-0 flex-col gap-1 bg-[#0B1019]/95 px-4 py-2.5">
+        <header className="tb-drawer-header flex shrink-0 flex-col gap-1 border-b border-border px-4 py-2.5">
           <div className="flex items-center justify-between gap-2">
             <div className="flex min-w-0 flex-wrap items-center gap-2">
               <h2 className="truncate text-heading font-semibold text-primary">

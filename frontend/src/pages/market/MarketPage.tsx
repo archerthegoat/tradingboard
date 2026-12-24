@@ -30,7 +30,6 @@ import { TelemetryPlate } from '@/components/TelemetryPlate'
 import { delta, reading, riskColor } from '@/lib/format'
 import { type StaleStatus, resolveStaleStatus } from '@/lib/stale'
 import { cn } from '@/lib/utils'
-import { CftcTffPositioningCard } from './CftcTffPositioningCard'
 import { CrossAssetScoreboard } from './CrossAssetScoreboard'
 import { FedRatePathCard } from './FedRatePathCard'
 import { FourPillarRadar } from './FourPillarRadar'
@@ -59,12 +58,12 @@ const VolatilityPage = lazy(() => loadVol().then((m) => ({ default: m.Volatility
 const CrossAssetPcaPanel = lazy(() => loadPca().then((m) => ({ default: m.CrossAssetPcaPanel })))
 const SectorsPage = lazy(() => loadSectors().then((m) => ({ default: m.SectorsPage })))
 
-type MarketTab = 'macro' | 'sectors' | 'volatility'
+type MarketTab = 'macro' | 'sectors' | 'cross_asset'
 
 const TABS: readonly { key: MarketTab; label: string; ariaLabel?: string }[] = [
-  { key: 'macro', label: '宏观与流动性' },
+  { key: 'macro', label: '宏观与利率' },
   { key: 'sectors', label: '板块与广度' },
-  { key: 'volatility', label: '跨资产与波动' },
+  { key: 'cross_asset', label: '跨资产轮动' },
 ]
 
 const ANCHOR_KEYS = new Set(['VIX', 'VIX_RATIO', 'MOVE', 'HY_OAS', 'HYG_IEF', 'US10Y', 'REAL10Y', 'CURVE_2Y', 'DXY', 'USDJPY', 'GOLD'])
@@ -72,14 +71,14 @@ const CARD_QUICK: Record<string, string> = { SPX: 'SPY', SPY: 'SPY', NDX: 'QQQ',
 const EP_STATUS = { insufficient_episodes: '样本不足', not_significant: '未达显著', notable: '历史偏离显著' } as const
 
 const HERO_OCTANT_EXPLAINER: readonly string[] = [
-  '左侧八维石英罗盘将趋势、广度、波动、期限结构、信用利差、隔夜融资、实际利率与日元套息统一映射至 0–100 客观压力刻度；仅对警戒（45–75）与高压（75–100）节点着以语义光环，常态保持冷色调克制。',
+  '左侧八维罗盘将趋势、广度、波动、期限结构、信用利差、隔夜融资、实际利率与日元套息统一映射至 0–100 客观压力刻度；仅对警戒（45–75）与高压（75–100）节点着以语义光环，常态保持克制。',
   '综合压力分严格按 45/75 分档着重显示；单轴突破 75 分时以独立「单轴超阈」胶囊提示，不扭曲综合分色阶。缺失轴诚实留白，绝不补零。',
   '右侧四柱卡片按象限空间顺序（左上利率套息、右上趋势广度、左下信用资金、右下波动尾部）与罗盘一一镜像，底部以极简发丝线展示 CAPE / ERP 长周期背景。',
 ]
 
-function parseTab(raw: string | null): MarketTab {
+function parseTab(raw: string | null, wantPcaOpen: boolean): MarketTab {
+  if (wantPcaOpen || raw === 'cross_asset') return 'cross_asset'
   if (raw === 'sectors' || raw === 'breadth' || raw === 'breadth_sectors') return 'sectors'
-  if (raw === 'volatility' || raw === 'cross_asset') return 'volatility'
   return 'macro'
 }
 
@@ -96,15 +95,16 @@ export function MarketPage() {
   const [searchParams] = useSearchParams()
   const rawTab = searchParams.get('tab')
   const rawSub = searchParams.get('sub')
-  const activeTab = parseTab(rawTab)
+  const wantPcaOpen = rawSub === 'pca' || location.hash === '#cross-asset'
+  const isEmbeddedOptions = !wantPcaOpen && (rawTab === 'options' || rawTab === 'volatility')
+  const activeTab = parseTab(rawTab, wantPcaOpen)
 
   const mainRef = useRef<HTMLElement>(null)
-  const prevTabRef = useRef<MarketTab>(activeTab)
+  const prevViewKeyRef = useRef<string>(isEmbeddedOptions ? 'options' : activeTab)
   const [scrubbedPoint, setScrubbedPoint] = useState<NarrativeTimelinePointModel | null>(null)
   const [hoveredQuadrant, setHoveredQuadrant] = useState<FourPillarKey | null>(null)
   const [hoveredAxisKey, setHoveredAxisKey] = useState<OctantAxisKey | null>(null)
   const [anchorRequest, setAnchorRequest] = useState<{ id: 'rates' | 'plumbing'; nonce: number } | null>(null)
-  const wantPcaOpen = rawSub === 'pca' || location.hash === '#cross-asset'
   const pcaTriggerKey = `${location.key}:${rawSub ?? ''}:${location.hash}`
   const [pcaOverride, setPcaOverride] = useState<{ key: string; open: boolean } | null>(null)
   const pcaOpen = pcaOverride?.key === pcaTriggerKey ? pcaOverride.open : wantPcaOpen
@@ -114,16 +114,17 @@ export function MarketPage() {
   }, [])
 
   useEffect(() => {
-    if (prevTabRef.current !== activeTab) {
-      prevTabRef.current = activeTab
+    const viewKey = isEmbeddedOptions ? 'options' : activeTab
+    if (prevViewKeyRef.current !== viewKey) {
+      prevViewKeyRef.current = viewKey
       if (mainRef.current && !location.hash) {
         mainRef.current.scrollTop = 0
       }
     }
-  }, [activeTab, location.hash])
+  }, [activeTab, isEmbeddedOptions, location.hash])
 
   useEffect(() => {
-    if (activeTab === 'volatility' && wantPcaOpen) {
+    if (activeTab === 'cross_asset' && wantPcaOpen) {
       document.getElementById('cross-asset')?.scrollIntoView?.({ behavior: 'smooth', block: 'start' })
     }
   }, [activeTab, wantPcaOpen, pcaTriggerKey])
@@ -133,7 +134,7 @@ export function MarketPage() {
       if (quadrant === 'trend_breadth') {
         navigate('/market?tab=sectors')
       } else if (quadrant === 'vol_tail') {
-        navigate('/market?tab=volatility')
+        navigate('/options')
       } else if (quadrant === 'credit_funding') {
         navigate('/market?tab=macro#plumbing')
         triggerAnchor('plumbing')
@@ -147,12 +148,12 @@ export function MarketPage() {
 
   useReportAiContext({
     page: 'market',
-    subTab: activeTab,
-    ...(activeTab === 'macro' && scrubbedPoint ? { timeRange: scrubbedPoint.date } : {}),
+    subTab: isEmbeddedOptions ? 'options' : activeTab,
+    ...(activeTab === 'macro' && !isEmbeddedOptions && scrubbedPoint ? { timeRange: scrubbedPoint.date } : {}),
   })
 
   const query = useQuery(marketQuery)
-  const breadth = useQuery({ ...breadthQuery, enabled: activeTab === 'macro' || activeTab === 'sectors' })
+  const breadth = useQuery({ ...breadthQuery, enabled: !isEmbeddedOptions && (activeTab === 'macro' || activeTab === 'sectors') })
   const status = useQuery(statusQuery)
 
   const data = query.data
@@ -204,8 +205,7 @@ export function MarketPage() {
     if (tab === 'macro') {
       void qc.prefetchQuery(macroChartsQuery('MAX'))
       void qc.prefetchQuery(volatilityQuery)
-    } else if (tab === 'volatility') {
-      void loadVol().catch(() => undefined)
+    } else if (tab === 'cross_asset') {
       void loadPca().catch(() => undefined)
       void qc.prefetchQuery(macroChartsQuery('MAX'))
       void qc.prefetchQuery(volatilityQuery)
@@ -216,7 +216,7 @@ export function MarketPage() {
     }
   }
 
-  if (activeTab === 'macro' && query.isPending && location.hash !== '#plumbing') {
+  if (activeTab === 'macro' && !isEmbeddedOptions && query.isPending && location.hash !== '#plumbing') {
     return <PageSkeleton variant="overview" />
   }
 
@@ -247,21 +247,28 @@ export function MarketPage() {
 
   return (
     <main ref={mainRef} className="tb-warroom-bg min-h-0 flex-1 overflow-y-auto overscroll-y-contain">
-      <div className="mx-auto flex max-w-[1320px] flex-col gap-6 px-5 py-6 sm:px-8">
-        <div className="sticky top-0 z-20 -mx-5 -mt-6 border-b border-border bg-surface/92 px-5 py-2.5 backdrop-blur-md sm:-mx-8 sm:px-8">
+      <div className="mx-auto flex max-w-[1320px] flex-col gap-5 px-5 py-5 sm:px-8">
+        <div className="sticky top-0 z-20 -mx-5 -mt-5 border-b border-border bg-surface/90 px-5 py-2.5 backdrop-blur-md sm:-mx-8 sm:px-8">
           <EditorialMarketRibbon
-            activeTab={activeTab}
+            activeTab={isEmbeddedOptions ? null : activeTab}
             breadth={breadth.data}
             bTag={bTag}
             data={data}
             prompts={prompts}
-            onNavigateTab={(tab) => activeTab !== tab && navigate(tab === 'macro' ? '/market' : `/market?tab=${tab}`)}
+            onNavigateTab={(tab) => (isEmbeddedOptions || activeTab !== tab) && navigate(tab === 'macro' ? '/market' : `/market?tab=${tab}`)}
             onPlumbingClick={() => triggerAnchor('plumbing')}
             onWarmTab={warmTab}
+            onWarmOptions={() => void loadVol().catch(() => undefined)}
           />
         </div>
 
-        {activeTab === 'macro' && (
+        {isEmbeddedOptions && (
+          <div className="flex flex-col gap-4 pt-2">
+            <Suspense fallback={<PageSkeleton />}><VolatilityPage embedded /></Suspense>
+          </div>
+        )}
+
+        {!isEmbeddedOptions && activeTab === 'macro' && (
           <>
             {query.isError && !data && (
               <p role="alert" className="rounded-lg border border-neg/40 bg-neg/10 px-4 py-3 text-body text-neg">
@@ -270,7 +277,6 @@ export function MarketPage() {
             )}
             {data && (
               <>
-                {/* Hero 1: Monochrome-Quartz Octant Compass paired with hairline FourPillarRadar */}
                 <TelemetryPlate
                   title="八维宏观压力罗盘 & 四柱雷达"
                   ariaLabel="八维宏观压力罗盘与四柱雷达"
@@ -291,8 +297,8 @@ export function MarketPage() {
                     },
                   }}
                 >
-                  <div className="grid items-start gap-6 xl:grid-cols-12">
-                    <div className="xl:col-span-5">
+                  <div className="grid items-start gap-5 xl:grid-cols-12">
+                    <div className="tb-porcelain p-3 xl:col-span-5">
                       <MacroOctantCompass
                         octant={data.octant_telemetry}
                         macroAnchors={compassMacroAnchors}
@@ -337,7 +343,7 @@ export function MarketPage() {
                   summary={
                     scrubbedPoint
                       ? `当前锁定 ${scrubbedPoint.date} · 按 Esc 回到今日`
-                      : `近 1Y–5Y SPX 体制轨迹与转折里程碑 · 悬停预览 / 点击锁定`
+                      : '近 1Y–5Y SPX 体制轨迹与转折里程碑 · 悬停预览 / 点击锁定'
                   }
                   defaultOpen={false}
                 >
@@ -352,15 +358,10 @@ export function MarketPage() {
               </>
             )}
 
-            {/* Compact Fed Pivots & Carry strip + Multi-Year Macro LWC Charts */}
+            {/* 8/4 Split-Pane Macro Stage + Fed Pivots & Carry strip + collapsible Plumbing */}
             <MacroChartsTab marketDataOverride={data ?? null} anchorRequest={anchorRequest} />
 
-            {data && (
-              <>
-                <FedRatePathCard fedRatePath={data.fed_rate_path} />
-                <CftcTffPositioningCard cftcTff={data.cftc_tff} />
-              </>
-            )}
+            {data && <FedRatePathCard fedRatePath={data.fed_rate_path} />}
 
             {data && totalReadings > 0 && (
               <Disclosure
@@ -375,17 +376,16 @@ export function MarketPage() {
           </>
         )}
 
-        {activeTab === 'sectors' && (
-          <div className="flex flex-col gap-5 pt-4">
+        {!isEmbeddedOptions && activeTab === 'sectors' && (
+          <div className="flex flex-col gap-4 pt-2">
             <Suspense fallback={<PageSkeleton variant="sectors" />}><SectorsPage embedded /></Suspense>
             <Suspense fallback={<PageSkeleton />}><BreadthPage embedded /></Suspense>
           </div>
         )}
 
-        {activeTab === 'volatility' && (
-          <div className="flex flex-col gap-5 pt-4">
+        {!isEmbeddedOptions && activeTab === 'cross_asset' && (
+          <div className="flex flex-col gap-4 pt-2">
             <CrossAssetScoreboard />
-            <Suspense fallback={<PageSkeleton />}><VolatilityPage embedded /></Suspense>
             <section
               id="cross-asset"
               aria-label="跨资产相关性与 PCA 主成分"
@@ -395,7 +395,7 @@ export function MarketPage() {
                 type="button"
                 aria-expanded={pcaOpen}
                 onClick={() => setPcaOverride({ key: pcaTriggerKey, open: !pcaOpen })}
-                className="flex w-full items-center justify-between gap-3 px-4 py-2.5 text-left text-table transition-colors hover:bg-white/[0.04]"
+                className="flex w-full items-center justify-between gap-3 px-4 py-2.5 text-left text-table transition-colors hover:bg-hover/70"
               >
                 <div className="flex min-w-0 flex-1 items-center gap-2">
                   {pcaOpen ? (
@@ -432,8 +432,9 @@ function EditorialMarketRibbon({
   onNavigateTab,
   onPlumbingClick,
   onWarmTab,
+  onWarmOptions,
 }: {
-  activeTab: MarketTab
+  activeTab: MarketTab | null
   breadth: BreadthScreen | undefined
   bTag: string | null
   data: MarketScreenWithPillars | undefined
@@ -441,6 +442,7 @@ function EditorialMarketRibbon({
   onNavigateTab: (tab: MarketTab) => void
   onPlumbingClick?: () => void
   onWarmTab: (tab: MarketTab) => void
+  onWarmOptions: () => void
 }) {
   const conclusion = data?.summary?.conclusion
   const cleanName = conclusion ? (sanitizeRegimeLabel(conclusion.name) ?? conclusion.name) : null
@@ -510,7 +512,7 @@ function EditorialMarketRibbon({
         <div
           role="tablist"
           aria-label="市场工作台视角"
-          className="inline-flex flex-wrap items-center gap-0.5 rounded-full border border-border bg-elevated/55 p-0.5"
+          className="tb-dock-trough inline-flex flex-wrap items-center gap-0.5"
         >
           {TABS.map((tab) => {
             const active = tab.key === activeTab
@@ -526,7 +528,7 @@ function EditorialMarketRibbon({
                 className={cn(
                   'inline-flex h-7 items-center gap-1.5 rounded-full px-3 text-xs whitespace-nowrap transition-all',
                   active
-                    ? 'border border-warn/30 bg-warn/[0.12] font-medium text-primary shadow-[inset_0_1px_0_rgba(255,245,224,0.14)]'
+                    ? 'tb-dock-pill font-semibold text-primary'
                     : 'text-secondary hover:text-primary',
                 )}
               >
@@ -540,6 +542,15 @@ function EditorialMarketRibbon({
             )
           })}
         </div>
+
+        <Link
+          to="/options"
+          data-testid="market-options-link"
+          onMouseEnter={onWarmOptions}
+          className="inline-flex h-7 items-center rounded-full border border-info/30 bg-info/[0.08] px-3 text-xs font-medium whitespace-nowrap text-info transition-colors hover:bg-info/[0.14]"
+        >
+          期权专舱 →
+        </Link>
       </div>
 
       {data && (
@@ -578,9 +589,9 @@ function EditorialMarketRibbon({
           )}
           {hasSpxGex && spxGex && (
             <Link
-              to="/market?tab=volatility"
+              to="/options"
               data-testid="market-spx-gex-chip"
-              title={`SqueezeMetrics SPX 日频做市商净 Gamma · 1Y ${isNum(spxGex.pct_1y) ? `P${Math.round(spxGex.pct_1y)}` : '—'}${isNum(spxGex.dix_pct) ? ` · DIX ${spxGex.dix_pct.toFixed(1)}%` : ''} · 点击查看历史分布`}
+              title={`SqueezeMetrics SPX 日频做市商净 Gamma · 1Y ${isNum(spxGex.pct_1y) ? `P${Math.round(spxGex.pct_1y)}` : '—'}${isNum(spxGex.dix_pct) ? ` · DIX ${spxGex.dix_pct.toFixed(1)}%` : ''} · 点击前往期权专舱`}
               className={cn(
                 'inline-flex items-center gap-1 whitespace-nowrap rounded-full border px-2.5 py-0.5 font-mono text-xs font-medium transition-colors',
                 gexChipCls,
@@ -589,13 +600,6 @@ function EditorialMarketRibbon({
               SPX GEX {spxGex.value_bn! > 0 ? '+' : ''}{spxGex.value_bn!.toFixed(2)}B · {gexRegimeShort}
             </Link>
           )}
-          <Link
-            to="/market?tab=volatility"
-            data-testid="market-expected-ranges-link"
-            className="whitespace-nowrap font-medium text-info hover:underline"
-          >
-            波动率结构 →
-          </Link>
           {fundingMeta && plumbing && (
             <Link
               to="/market?tab=macro#plumbing"
@@ -686,13 +690,13 @@ function CoreReadingsTable({
   const [openKey, setOpenKey] = useState<string | null>(null)
   const groups = [
     { title: equityTitle, to: '/market?tab=sectors', cta: '完整板块与广度 →', cards: equityCards },
-    { title: '核心风险、信用与利率锚', to: '/market?tab=volatility', cta: '完整跨资产与波动 →', cards: anchorCards },
+    { title: '核心风险、信用与利率锚', to: '/options', cta: '期权专舱 →', cards: anchorCards },
   ].filter((g) => g.cards.length > 0)
 
   return (
-    <section aria-label="核心风险与利率锚" className="overflow-x-auto">
+    <section aria-label="核心风险与利率锚" className="tb-porcelain m-3 overflow-x-auto">
       <table className="w-full border-collapse text-table tabular-nums">
-        <thead className="sticky top-0 z-10 bg-surface/95 backdrop-blur-md text-xs text-muted">
+        <thead className="sticky top-0 z-10 bg-elevated text-xs text-muted">
           <tr className="border-b border-border">
             <th className="h-9 px-3 text-left font-medium">指标</th>
             <th className="h-9 px-3 text-right font-medium">读数</th>
@@ -703,7 +707,7 @@ function CoreReadingsTable({
         </thead>
         {groups.map((g) => (
           <tbody key={g.title}>
-            <tr className="border-b border-border bg-canvas">
+            <tr className="border-b border-border bg-elevated/70">
               <td colSpan={5} className="px-3 py-1.5 text-xs">
                 <div className="flex items-center justify-between gap-2">
                   <span className="font-medium text-secondary">{g.title}</span>
@@ -732,7 +736,7 @@ function CoreReadingsTable({
                         {open ? <ChevronDown className="h-3.5 w-3.5 text-secondary" aria-hidden="true" /> : <ChevronRight className="h-3.5 w-3.5 text-muted" aria-hidden="true" />}
                         <span className={cn('font-medium', stale ? 'text-muted' : 'text-primary')}>{card.label}</span>
                         {qSym && (
-                          <button type="button" onClick={(e) => { e.stopPropagation(); openQuickFact(qSym) }} title={`打开 ${qSym} 标的速览`} className="rounded border border-border-strong bg-canvas px-1.5 font-mono text-xs text-secondary hover:border-warn/55 hover:text-warn">
+                          <button type="button" onClick={(e) => { e.stopPropagation(); openQuickFact(qSym) }} title={`打开 ${qSym} 标的速览`} className="rounded border border-border-strong bg-elevated px-1.5 font-mono text-xs text-secondary hover:border-info/50 hover:text-info">
                             {qSym}
                           </button>
                         )}
@@ -748,7 +752,7 @@ function CoreReadingsTable({
                     </td>
                   </tr>
                   {open && (
-                    <tr className="border-b border-border bg-canvas">
+                    <tr className="border-b border-border bg-elevated/60">
                       <td colSpan={5} className="px-8 py-2 text-xs text-secondary">
                         <div className="flex flex-wrap items-baseline justify-between gap-2">
                           <span>{card.as_of ? card.note : '暂无数据'}</span>
