@@ -14,7 +14,7 @@ import { isFiniteNum } from './v4QuantFormat'
 function dayStatusTone(status: string | null | undefined): 'pos' | 'warn' | 'neg' | 'neutral' {
   const s = (status ?? '').trim().toLowerCase()
   if (s === 'ok' || s === 'completed' || s === 'success') return 'pos'
-  if (s === 'partial' || s === 'budget_reached' || s === 'running') return 'warn'
+  if (s === 'partial' || s === 'degraded' || s === 'budget_reached' || s === 'running') return 'warn'
   if (s === 'error' || s === 'failed') return 'neg'
   return 'neutral'
 }
@@ -61,8 +61,8 @@ export function ResearchInboxPanel({
     timerRef.current = setTimeout(() => setCopiedKey(null), 2000)
   }
 
-  // Keep zero-card state ultra-compact so Strategy Tearsheet stays above the fold.
-  if (cards.length === 0) {
+  // Keep zero-card, zero-day state ultra-compact so Strategy Tearsheet stays above the fold.
+  if (cards.length === 0 && days.length === 0) {
     if (!data.configured) return null
     return (
       <div
@@ -78,18 +78,24 @@ export function ResearchInboxPanel({
     )
   }
 
+  const badgeTone = cards.length > 0 ? 'info' : 'neutral'
+  const summaryText =
+    cards.length > 0
+      ? `近 7 日夜间漏斗${data.as_of ? ` · 截至 ${data.as_of}` : ''}`
+      : `近 ${days.length} 日漏斗 · 最近 ${days[0]?.utc_date ?? '—'}`
+
   return (
     <Disclosure
       ariaLabel="Loop b 夜间研发收件箱"
       defaultOpen={false}
       label={
         <span className="inline-flex items-center gap-1.5">
-          <Inbox className="h-4 w-4 shrink-0 text-info" aria-hidden="true" />
-          <span>Loop (b) 夜间研发收件箱</span>
+          <Inbox className={cn('h-4 w-4 shrink-0', cards.length > 0 ? 'text-info' : 'text-muted')} aria-hidden="true" />
+          <span>{cards.length > 0 ? 'Loop (b) 夜间研发收件箱' : '夜间研发收件箱'}</span>
         </span>
       }
-      summary={`近 7 日夜间漏斗${data.as_of ? ` · 截至 ${data.as_of}` : ''}`}
-      badge={<StatusBadge tone="info">待人工解封 OOS · {cards.length} 项</StatusBadge>}
+      summary={summaryText}
+      badge={<StatusBadge tone={badgeTone}>待人工解封 OOS · {cards.length} 项</StatusBadge>}
     >
       <div className="flex flex-col gap-3 p-4 text-xs">
         {/* 7-Day Nightly Funnel Strip */}
@@ -116,7 +122,12 @@ export function ResearchInboxPanel({
           </div>
         )}
 
-        {/* Promote-Ready Candidate Cards + Role-3 Critique Memo + 1-Click Copy Command */}
+        {cards.length === 0 ? (
+          <p className="rounded-md border border-border bg-surface/80 px-3 py-2 text-secondary">
+            近 7 日尚无通过全部 Dev 门槛的待解封候选。
+          </p>
+        ) : (
+        /* Promote-Ready Candidate Cards + Role-3 Critique Memo + 1-Click Copy Command */
         <div className="grid gap-3 lg:grid-cols-2">
           {cards.map((card: ResearchInboxPromoteCard, idx: number) => {
             const cardKey = `${card.utc_date}-${card.kind}-${card.strategy_id ?? card.event_id ?? idx}`
@@ -274,6 +285,7 @@ export function ResearchInboxPanel({
             )
           })}
         </div>
+        )}
       </div>
     </Disclosure>
   )

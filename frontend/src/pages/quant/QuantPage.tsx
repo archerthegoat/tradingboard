@@ -383,15 +383,27 @@ export function QuantPage() {
               </strong>
             </span>
             <span aria-hidden="true" className="text-muted">·</span>
-            <span className="inline-flex items-center gap-1.5 whitespace-nowrap">
+            <span
+              className="inline-flex items-center gap-1.5 whitespace-nowrap"
+              title={
+                factorLabQ.isSuccess
+                  ? `存活 ${factorLabQ.data.passed_count} / 累计候选 ${factorLabQ.data.total_factors} · 已编译策略 ${factorLabQ.data.compiled_strategy_count} · 今日筛选 ${factorLabQ.data.daily_screened_count}/${factorLabQ.data.max_daily_candidates}`
+                  : undefined
+              }
+            >
               <span>Stage-0 存活</span>
               <StatusBadge tone={factorRibbonTone} className="px-1.5 py-0">
                 <span className="font-mono">
                   {factorLabQ.isSuccess
-                    ? `${factorLabQ.data.passed_count}/${factorLabQ.data.max_daily_candidates}`
+                    ? `${factorLabQ.data.passed_count}/${factorLabQ.data.total_factors}`
                     : '—'}
                 </span>
               </StatusBadge>
+              {factorLabQ.isSuccess && (
+                <span className="font-mono text-muted">
+                  · 日 {factorLabQ.data.daily_screened_count}/{factorLabQ.data.max_daily_candidates}
+                </span>
+              )}
             </span>
             <span aria-hidden="true" className="text-muted">·</span>
             <span className="inline-flex items-center gap-1.5 whitespace-nowrap">

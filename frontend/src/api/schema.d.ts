@@ -9845,6 +9845,8 @@ export interface components {
             /** Cache Bytes */
             cache_bytes: number;
             freshness: components["schemas"]["FreshnessPayload"];
+            /** Automation */
+            automation?: components["schemas"]["UnitHealthModel"][];
         };
         /** StatusStaleResponse */
         StatusStaleResponse: {
@@ -11164,6 +11166,33 @@ export interface components {
             vs_ma200: number | null;
             /** Drawdown */
             drawdown: number | null;
+        };
+        /** UnitHealthModel */
+        UnitHealthModel: {
+            /** Unit */
+            unit: string;
+            /**
+             * Status
+             * @enum {string}
+             */
+            status: "ok" | "degraded" | "failed" | "paused" | "stale";
+            /** Last Run At */
+            last_run_at?: string | null;
+            /** Last Ok At */
+            last_ok_at?: string | null;
+            /** Age Hours */
+            age_hours?: number | null;
+            /** Exit Code */
+            exit_code?: number | null;
+            /** Summary */
+            summary?: string | null;
+            /** Error */
+            error?: string | null;
+            /**
+             * Action Needed Count
+             * @default 0
+             */
+            action_needed_count: number;
         };
         /** UniverseSpecInput */
         UniverseSpecInput: {

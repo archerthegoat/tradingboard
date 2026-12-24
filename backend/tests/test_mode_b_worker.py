@@ -1373,7 +1373,8 @@ def test_scripts_bare_if_zero_and_hardened_systemd_and_issue_template_contracts(
     ):
         assert token in svc
     assert "Unit=tb-mode-b.service" in timer
-    assert "OnCalendar=*-*-* 02:45,04:30:00 Asia/Shanghai" in timer
+    assert "OnCalendar=*-*-* 02:45:00 Asia/Shanghai" in timer
+    assert "OnCalendar=*-*-* 04:30:00 Asia/Shanghai" in timer
     assert "Persistent=true" in timer
     assert os.access(preflight_sh_path, os.X_OK)
     assert "--testTimeout=" in preflight_sh

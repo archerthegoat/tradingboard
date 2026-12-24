@@ -32038,6 +32038,13 @@
           },
           "freshness": {
             "$ref": "#/components/schemas/FreshnessPayload"
+          },
+          "automation": {
+            "items": {
+              "$ref": "#/components/schemas/UnitHealthModel"
+            },
+            "type": "array",
+            "title": "Automation"
           }
         },
         "type": "object",
@@ -36237,6 +36244,102 @@
           "drawdown"
         ],
         "title": "TrendRow"
+      },
+      "UnitHealthModel": {
+        "properties": {
+          "unit": {
+            "type": "string",
+            "title": "Unit"
+          },
+          "status": {
+            "type": "string",
+            "enum": [
+              "ok",
+              "degraded",
+              "failed",
+              "paused",
+              "stale"
+            ],
+            "title": "Status"
+          },
+          "last_run_at": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Last Run At"
+          },
+          "last_ok_at": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Last Ok At"
+          },
+          "age_hours": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Age Hours"
+          },
+          "exit_code": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Exit Code"
+          },
+          "summary": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Summary"
+          },
+          "error": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Error"
+          },
+          "action_needed_count": {
+            "type": "integer",
+            "title": "Action Needed Count",
+            "default": 0
+          }
+        },
+        "type": "object",
+        "required": [
+          "unit",
+          "status"
+        ],
+        "title": "UnitHealthModel"
       },
       "UniverseSpecInput": {
         "properties": {
