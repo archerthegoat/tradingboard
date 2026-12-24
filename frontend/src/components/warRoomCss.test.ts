@@ -139,6 +139,9 @@ describe('v6.1 War-Room CSS token & Tailwind compilation invariants', () => {
     const porcelainBlock = css.match(/\.tb-porcelain\s*\{([^}]*)\}/)?.[1] ?? ''
     expect(porcelainBlock).toContain('rgba(255, 255, 255, 0.92)')
     expect(porcelainBlock).not.toMatch(/backdrop-filter/i)
+    const backdropBefore = css.match(/\.tb-warroom-bg::before\s*\{([^}]*)\}/)?.[1] ?? ''
+    expect(backdropBefore).toMatch(/z-index\s*:\s*-1\s*;/)
+    expect(backdropBefore).not.toMatch(/z-index\s*:\s*0\s*;/)
 
     const compiled = await compile(css, {
       loadStylesheet: async (id) => {

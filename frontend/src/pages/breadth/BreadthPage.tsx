@@ -898,7 +898,7 @@ export function BreadthPage({ embedded = false }: { embedded?: boolean } = {}) {
     </div>
   )
 
-  return embedded ? content : <main className="tb-warroom-bg min-h-0 flex-1 overflow-y-auto overscroll-y-contain bg-canvas">{content}</main>
+  return embedded ? content : <main className="min-h-0 flex-1 overflow-y-auto overscroll-y-contain">{content}</main>
 }
 
 function ConcentricBreadthGaugePanel({

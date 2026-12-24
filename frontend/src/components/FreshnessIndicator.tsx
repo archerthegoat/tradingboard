@@ -60,7 +60,7 @@ export function FreshnessIndicator() {
         type="button"
         aria-label="数据新鲜度账本"
         title={sessionLabel ? `收盘 ${sessionLabel}` : undefined}
-        className="inline-flex h-8 min-w-0 max-w-[300px] shrink-0 items-center gap-1.5 whitespace-nowrap rounded-full border border-transparent px-2.5 text-xs text-secondary tabular-nums transition-colors hover:border-border hover:bg-hover/80 hover:text-primary"
+        className="inline-flex h-8 min-w-0 max-w-[300px] shrink-0 items-center gap-1.5 whitespace-nowrap rounded-full border border-transparent px-1.5 text-xs text-secondary tabular-nums transition-colors hover:border-border hover:bg-hover/80 hover:text-primary sm:px-2.5"
       >
         {status.isError ? (
           <>
@@ -76,8 +76,8 @@ export function FreshnessIndicator() {
                 lateGroups.length === 0 ? 'bg-slate-400' : 'border border-dashed border-slate-500 bg-transparent',
               )}
             />
-            <span className="shrink-0">收盘 {shortSession}</span>
-            <span aria-hidden="true" className="text-muted">
+            <span className="hidden shrink-0 sm:inline">收盘 {shortSession}</span>
+            <span aria-hidden="true" className="hidden text-muted sm:inline">
               {' · '}
             </span>
             {lateGroups.length === 0 ? (

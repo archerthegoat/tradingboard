@@ -51,7 +51,7 @@ export function RadarPage() {
   const showUnreviewedOos = desk.backlogCounts != null || desk.unreviewedDevReadyCount > 0
 
   return (
-    <main className="tb-warroom-bg min-h-0 flex-1 overflow-y-auto overscroll-y-contain bg-canvas text-primary">
+    <main className="min-h-0 flex-1 overflow-y-auto overscroll-y-contain text-primary">
       <div className="mx-auto flex max-w-[1320px] flex-col gap-5 px-4 py-5 sm:gap-6 sm:px-7 sm:py-6">
         {/* Band 0: Telemetry Ribbon + 8/4 Terminal Hero (Left: Posture + AI Brief | Right: 2×2 KPI Matrix) */}
         <MotionBand index={0}>

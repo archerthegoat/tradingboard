@@ -769,7 +769,7 @@ export function SectorsPage({ embedded = false }: { embedded?: boolean } = {}) {
       {drawer}
     </>
   ) : (
-    <main className="tb-warroom-bg min-h-0 flex-1 overflow-y-auto overscroll-y-contain bg-canvas">
+    <main className="min-h-0 flex-1 overflow-y-auto overscroll-y-contain">
       {content}
       {drawer}
     </main>

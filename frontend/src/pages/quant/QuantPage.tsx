@@ -308,7 +308,7 @@ export function QuantPage() {
     factorLabQ.isSuccess && factorLabQ.data.passed_count > 0 ? 'pos' : 'neutral'
 
   return (
-    <main className="min-h-0 flex-1 overflow-y-auto overscroll-y-contain tb-warroom-bg text-primary">
+    <main className="min-h-0 flex-1 overflow-y-auto overscroll-y-contain text-primary">
       <div className="mx-auto max-w-[1320px] space-y-6 px-5 py-6 sm:px-8">
         {/* Sticky Daylight Frosted 3-Tab Header + Compact 1-Line Verdict Ribbon */}
         <section

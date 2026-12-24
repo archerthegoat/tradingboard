@@ -907,7 +907,7 @@ export function MacroOctantCompass({
               key={`act-s-${i}`}
               d={d}
               fill="none"
-              stroke={isScrubbed ? '#B794F6' : 'rgba(247, 244, 236, 0.90)'}
+              stroke={isScrubbed ? '#7C3AED' : 'rgba(37, 99, 235, 0.45)'}
               strokeWidth="1.7"
               strokeLinecap="round"
             />

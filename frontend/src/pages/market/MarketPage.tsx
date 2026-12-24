@@ -246,7 +246,7 @@ export function MarketPage() {
   const heroStressed = !scrubbedPoint && activeCompositeBand === 'high'
 
   return (
-    <main ref={mainRef} className="tb-warroom-bg min-h-0 flex-1 overflow-y-auto overscroll-y-contain">
+    <main ref={mainRef} className="min-h-0 flex-1 overflow-y-auto overscroll-y-contain">
       <div className="mx-auto flex max-w-[1320px] flex-col gap-5 px-5 py-5 sm:px-8">
         <div className="sticky top-0 z-20 -mx-5 -mt-5 border-b border-border bg-surface/90 px-5 py-2.5 backdrop-blur-md sm:-mx-8 sm:px-8">
           <EditorialMarketRibbon

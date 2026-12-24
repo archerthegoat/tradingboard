@@ -250,7 +250,7 @@ export function PortfolioPage() {
   ]
 
   return (
-    <main className="tb-warroom-bg min-h-0 flex-1 overflow-y-auto overscroll-y-contain bg-canvas text-primary">
+    <main className="min-h-0 flex-1 overflow-y-auto overscroll-y-contain text-primary">
       <div className="mx-auto flex max-w-[1320px] flex-col gap-6 px-5 py-6 sm:px-8">
         {/* Editorial Heading + Airy 6-Metric Brushed-Graphite KPI Strip */}
         <section

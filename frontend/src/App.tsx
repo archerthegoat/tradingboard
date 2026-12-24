@@ -574,7 +574,7 @@ function AppShell({ enableIdleBootstrap }: { enableIdleBootstrap: boolean }) {
       className="tb-warroom-bg relative flex h-dvh flex-col overflow-hidden text-primary"
     >
       <header className="relative z-30 flex h-[56px] shrink-0 items-center justify-between gap-2 px-3 pt-2 pb-1 lg:px-4">
-        <div className="tb-quartz-bar flex h-11 w-full items-center justify-between gap-2 rounded-[16px] px-3">
+        <div className="tb-quartz-bar flex h-11 w-full items-center justify-between gap-2 rounded-[16px] px-2.5 sm:px-3">
           <div className="flex min-w-0 shrink-0 items-center gap-2.5">
             <span
               aria-hidden="true"
@@ -587,7 +587,7 @@ function AppShell({ enableIdleBootstrap }: { enableIdleBootstrap: boolean }) {
             </span>
           </div>
 
-          <div className="flex shrink-0 items-center gap-1.5 overflow-x-auto lg:gap-2">
+          <div className="flex min-w-0 shrink-0 items-center gap-1 sm:gap-1.5 lg:gap-2">
             <FreshnessIndicator />
             {!ambientOnly && (
               <button
@@ -609,7 +609,7 @@ function AppShell({ enableIdleBootstrap }: { enableIdleBootstrap: boolean }) {
                 title={`${dotMeta.title} (⌘I)`}
                 data-sidecar-health={sidecarDotState}
                 className={cn(
-                  'inline-flex h-8 shrink-0 items-center gap-1.5 rounded-full border px-2.5 text-xs font-medium transition-all lg:gap-2 lg:px-3.5',
+                  'inline-flex h-8 shrink-0 items-center gap-1.5 rounded-full border px-2 text-xs font-medium transition-all sm:px-2.5 lg:gap-2 lg:px-3.5',
                   railOpen && effectiveTab === 'copilot'
                     ? 'border-info/35 bg-info/10 text-info'
                     : 'border-border bg-surface/85 text-secondary hover:border-border-strong hover:bg-hover hover:text-primary',
@@ -621,7 +621,8 @@ function AppShell({ enableIdleBootstrap }: { enableIdleBootstrap: boolean }) {
                   aria-hidden="true"
                   className={cn('h-1.5 w-1.5 shrink-0 rounded-full transition-colors', dotMeta.cls)}
                 />
-                <span className="whitespace-nowrap">AI Copilot</span>
+                <span className="hidden whitespace-nowrap sm:inline">AI Copilot</span>
+                <span className="whitespace-nowrap sm:hidden">DSH</span>
                 <kbd className="hidden font-mono text-xs text-muted xl:inline">⌘I</kbd>
               </button>
             )}
@@ -648,7 +649,7 @@ function AppShell({ enableIdleBootstrap }: { enableIdleBootstrap: boolean }) {
               }}
               aria-label="快捷键速查表"
               title="快捷键速查表 (?)"
-              className="inline-flex h-8 w-8 shrink-0 items-center justify-center rounded-full border border-border bg-surface/85 font-mono text-xs text-secondary transition-colors hover:border-border-strong hover:bg-hover hover:text-primary"
+              className="hidden h-8 w-8 shrink-0 items-center justify-center rounded-full border border-border bg-surface/85 font-mono text-xs text-secondary transition-colors hover:border-border-strong hover:bg-hover hover:text-primary sm:inline-flex"
             >
               ?
             </button>
