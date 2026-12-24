@@ -416,7 +416,7 @@ export function StrategyDirectory({
             <div className="flex flex-col">
               {/* Swimlane ①: 实盘运行中 */}
               <div role="region" aria-label="泳道：实盘运行中" className="border-b border-border">
-                <div className="sticky top-0 z-20 flex items-center justify-between border-b border-border bg-surface/94 backdrop-blur-md px-3 py-1.5 text-xs font-semibold text-pos">
+                <div className="sticky top-0 z-20 flex items-center justify-between border-b border-border bg-surface/95 px-3 py-1.5 text-xs font-semibold text-pos">
                   <span className="inline-flex items-center gap-1.5 whitespace-nowrap">
                     <ShieldCheck className="h-3.5 w-3.5 shrink-0" aria-hidden="true" />
                     <span>实盘运行中</span>
@@ -432,7 +432,7 @@ export function StrategyDirectory({
 
               {/* Swimlane ②: 已过硬门控 · 待人工解封 OOS */}
               <div role="region" aria-label="泳道：已过硬门控待人工解封" className="border-b border-border">
-                <div className="sticky top-0 z-20 flex items-center justify-between border-b border-border bg-surface/94 backdrop-blur-md px-3 py-1.5 text-xs font-semibold text-warn">
+                <div className="sticky top-0 z-20 flex items-center justify-between border-b border-border bg-surface/95 px-3 py-1.5 text-xs font-semibold text-warn">
                   <span className="inline-flex items-center gap-1.5 whitespace-nowrap">
                     <MessageSquareText className="h-3.5 w-3.5 shrink-0" aria-hidden="true" />
                     <span>已过硬门控 · 待人工解封 OOS</span>
@@ -453,7 +453,7 @@ export function StrategyDirectory({
                     type="button"
                     aria-expanded={researchExpanded}
                     onClick={() => setResearchOpenManual((v) => !v)}
-                    className="sticky top-0 z-20 flex w-full items-center justify-between border-b border-border bg-surface/94 backdrop-blur-md px-3 py-2 text-left text-xs font-semibold text-secondary transition-colors hover:bg-hover hover:text-primary"
+                    className="sticky top-0 z-20 flex w-full items-center justify-between border-b border-border bg-surface/95 px-3 py-2 text-left text-xs font-semibold text-secondary transition-colors hover:bg-hover hover:text-primary"
                   >
                     <span className="inline-flex items-center gap-1.5 whitespace-nowrap">
                       {researchExpanded ? (
@@ -591,7 +591,7 @@ export function StrategyDirectory({
                     title={`${g.label}: ${g.observedLabel}`}
                     className={cn(
                       'inline-block h-2.5 w-1.5 rounded-[1px]',
-                      g.status === 'pass' ? 'bg-pos' : g.status === 'fail' ? 'bg-neg/75' : 'bg-white/[0.08]',
+                      g.status === 'pass' ? 'bg-pos' : g.status === 'fail' ? 'bg-neg/75' : 'bg-slate-900/[0.10]',
                     )}
                   />
                 ))}
@@ -713,7 +713,7 @@ export function StrategyDirectory({
           ) : (
             <div className="max-h-[380px] overflow-auto">
               <table className="w-full border-collapse text-table tabular-nums" aria-label="策略横向指标排行表">
-                <thead className="sticky top-0 z-10 border-b border-border bg-surface/95 backdrop-blur-md text-xs text-muted">
+                <thead className="sticky top-0 z-10 border-b border-border bg-surface/95 text-xs text-muted">
                   <tr>
                     <th className="h-9 w-12 px-2.5 text-center font-medium whitespace-nowrap">组合</th>
                     <th className="h-9 px-3 text-left font-medium whitespace-nowrap">策略 / 标的</th>

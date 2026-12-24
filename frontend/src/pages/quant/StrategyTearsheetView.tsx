@@ -386,7 +386,7 @@ export function StrategyTearsheetChart({
 
   return (
     <section aria-label="三联同步净值 Tearsheet" className={cn('flex flex-col gap-3 text-xs', !embedded && 'tb-plate rounded-xl p-4')}>
-      <div className="flex flex-wrap items-center justify-between gap-2 border-b border-white/[0.07] pb-2.5">
+      <div className="flex flex-wrap items-center justify-between gap-2 border-b border-border pb-2.5">
         <div className="flex flex-wrap items-center gap-2">
           <h3 className="flex items-center gap-1.5 text-sm font-semibold text-primary">
             <Activity className="h-4 w-4 text-pos" aria-hidden="true" />
@@ -509,7 +509,7 @@ export function StrategyTearsheetChart({
                 'inline-flex h-[18px] cursor-default items-center rounded px-1.5 font-mono text-xs transition-colors',
                 hoveredCrisisKey === w.key
                   ? 'bg-neg/[0.14] text-neg'
-                  : 'bg-white/[0.03] text-secondary hover:bg-neg/[0.09] hover:text-primary',
+                  : 'bg-elevated text-secondary hover:bg-neg/[0.09] hover:text-primary',
               )}
             >
               {w.label}
@@ -765,7 +765,7 @@ export function MonthlyReturnHeatmap({ rows, isPending }: { rows: readonly Tears
 
       <div className="max-h-[340px] overflow-auto">
         <table className="w-full border-separate border-spacing-[3px] font-mono text-xs tabular-nums">
-          <thead className="sticky top-0 z-10 bg-surface/95 backdrop-blur-md text-xs text-muted">
+          <thead className="sticky top-0 z-10 bg-surface/95 text-xs text-muted">
             <tr>
               <th className="sticky left-0 z-20 bg-surface/95 px-2 py-1.5 text-left font-medium">年份</th>
               {MONTH_LABELS.map((m) => (

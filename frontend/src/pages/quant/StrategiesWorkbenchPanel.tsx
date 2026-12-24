@@ -99,11 +99,15 @@ export function StrategiesWorkbenchPanel({
   onOpenLedgerDrawer,
   onSelectEventById,
   onSelectEventByKey,
+  autoOpenFullTableNonce = 0,
+  autoCombineNonce = 0,
 }: {
   urlTabParam?: { key: string; value: string }
   onOpenLedgerDrawer?: (scope?: LedgerScope) => void
   onSelectEventById?: (eventId: number) => void
   onSelectEventByKey?: (key: string, version?: number) => void
+  autoOpenFullTableNonce?: number
+  autoCombineNonce?: number
 } = {}) {
   const { openCopilot } = useAiWorkspace()
   const [searchParams, setSearchParams] = useSearchParams()
@@ -113,6 +117,15 @@ export function StrategiesWorkbenchPanel({
   const [railCollapsed, setRailCollapsed] = useState(false)
   const [fullTableOpen, setFullTableOpen] = useState(false)
   const [overlayIds, setOverlayIds] = useState<number[]>([])
+  const [prevFullTableNonce, setPrevFullTableNonce] = useState(autoOpenFullTableNonce)
+  const [prevAutoCombineNonce, setPrevAutoCombineNonce] = useState(autoCombineNonce)
+
+  if (autoOpenFullTableNonce !== prevFullTableNonce) {
+    setPrevFullTableNonce(autoOpenFullTableNonce)
+    if (autoOpenFullTableNonce > 0) {
+      setFullTableOpen(true)
+    }
+  }
 
   const items = listQuery.data?.items ?? EMPTY_STRATEGIES
   const families = trialsQuery.data?.families ?? EMPTY_FAMILIES
@@ -208,6 +221,38 @@ export function StrategiesWorkbenchPanel({
     const rows = buildEnrichedStrategyRows(groups, families, listQuery.data?.protocol_version)
     return new Map(rows.map((r) => [r.rec.id, r]))
   }, [families, groups, listQuery.data?.protocol_version])
+
+  if (autoCombineNonce !== prevAutoCombineNonce && enrichedRowMap.size > 0) {
+    setPrevAutoCombineNonce(autoCombineNonce)
+    if (autoCombineNonce > 0) {
+      const candidates = Array.from(enrichedRowMap.values()).filter((r) => r.rec.status !== 'archived')
+      const prioritized = [
+        ...candidates.filter((r) => r.rec.status === 'promoted'),
+        ...candidates.filter(
+          (r) =>
+            r.rec.status !== 'promoted' &&
+            (r.latestVerdict === 'pass_dev' || r.latestVerdict === 'promotable' || r.rec.promote_eligible),
+        ),
+        ...candidates.filter(
+          (r) =>
+            r.rec.status !== 'promoted' &&
+            r.latestVerdict !== 'pass_dev' &&
+            r.latestVerdict !== 'promotable' &&
+            !r.rec.promote_eligible,
+        ),
+      ]
+      const uniqueIds: number[] = []
+      for (const row of prioritized) {
+        if (uniqueIds.includes(row.rec.id)) continue
+        uniqueIds.push(row.rec.id)
+        if (uniqueIds.length >= 3) break
+      }
+      if (uniqueIds.length >= 2) {
+        setOverlayIds(uniqueIds)
+        setFullTableOpen(false)
+      }
+    }
+  }
 
   const validOverlayIds = useMemo(
     () => overlayIds.filter((id) => enrichedRowMap.has(id)),
@@ -590,7 +635,7 @@ export function StrategiesWorkbenchPanel({
                   aria-label="策略四维白话体检"
                   className="grid grid-cols-2 gap-2.5 border-t border-border pt-2.5 lg:grid-cols-4 tabular-nums"
                 >
-                  <div className="flex flex-col gap-0.5 rounded-xl border border-white/[0.06] bg-surface/70 px-3 py-2.5">
+                  <div className="tb-porcelain flex flex-col gap-0.5 px-3 py-2.5">
                     <span className="text-xs text-secondary">赚不赚钱</span>
                     <div className="flex items-baseline gap-1.5 font-mono">
                       <span
@@ -612,7 +657,7 @@ export function StrategiesWorkbenchPanel({
                     </span>
                   </div>
 
-                  <div className="flex flex-col gap-0.5 rounded-xl border border-white/[0.06] bg-surface/70 px-3 py-2.5">
+                  <div className="tb-porcelain flex flex-col gap-0.5 px-3 py-2.5">
                     <span className="text-xs text-secondary">抗不抗跌</span>
                     <div className="flex items-baseline gap-1.5 font-mono">
                       <span className={cn('text-sm font-semibold', mddBPct != null ? 'text-neg' : 'text-muted')}>
@@ -627,13 +672,13 @@ export function StrategiesWorkbenchPanel({
                     </span>
                   </div>
 
-                  <div className="flex flex-col gap-0.5 rounded-xl border border-white/[0.06] bg-surface/70 px-3 py-2.5">
+                  <div className="tb-porcelain flex flex-col gap-0.5 px-3 py-2.5">
                     <span className="text-xs text-secondary">换年代灵不灵</span>
                     <span className="font-mono text-sm font-semibold text-primary">{stabilitySummary.headline}</span>
                     <span className="text-xs text-muted">{stabilitySummary.sub}</span>
                   </div>
 
-                  <div className="flex flex-col gap-0.5 rounded-xl border border-white/[0.06] bg-surface/70 px-3 py-2.5">
+                  <div className="tb-porcelain flex flex-col gap-0.5 px-3 py-2.5">
                     <div className="flex items-center justify-between gap-2">
                       <span className="text-xs text-secondary">当前卡点</span>
                       <span className="font-mono text-xs text-muted">
@@ -950,12 +995,12 @@ function StrategySpecBar({
     <Disclosure ariaLabel="策略规格定义卡" label="策略规则摘要与技术审计" summary={summary}>
       <div className="flex flex-col gap-3 p-3.5 text-xs">
         <div className="grid gap-2.5 md:grid-cols-2 xl:grid-cols-4">
-          <div className="rounded-lg border border-white/[0.06] bg-surface/70 p-2.5">
+          <div className="tb-porcelain p-2.5">
             <div className="text-muted">状态信号与暴露阶梯</div>
             <div className="mt-1 break-words font-mono text-primary">{regimeExpr}</div>
             <div className="mt-1 text-secondary">阶梯：[{ladder.map((x) => fmtExposurePct(x)).join(' → ') || '—'}]</div>
           </div>
-          <div className="rounded-lg border border-white/[0.06] bg-surface/70 p-2.5">
+          <div className="tb-porcelain p-2.5">
             <div className="text-muted">滞后状态机与止损/轮动</div>
             <div className="mt-1 font-mono text-primary">
               确认 {String(hysteresis.persist_days ?? 1)}日 · 持仓 {String(hysteresis.min_hold_days ?? 0)}日 · 冷却{' '}
@@ -969,7 +1014,7 @@ function StrategySpecBar({
                   : `标的池：${symbols.join(', ') || '—'}`}
             </div>
           </div>
-          <div className="rounded-lg border border-white/[0.06] bg-surface/70 p-2.5">
+          <div className="tb-porcelain p-2.5">
             <div className="text-muted">执行成本与避险资产</div>
             <div className="mt-1 font-mono text-primary">
               {execTag} · 佣{String(execution.commission_bps ?? 1)}/差{String(execution.spread_bps ?? 2)}/滑
@@ -980,7 +1025,7 @@ function StrategySpecBar({
               {d3Config.maxTolerableDdPct != null ? `· 回撤红线 -${d3Config.maxTolerableDdPct.toFixed(0)}%` : ''}
             </div>
           </div>
-          <div className="rounded-lg border border-white/[0.06] bg-surface/70 p-2.5">
+          <div className="tb-porcelain p-2.5">
             <div className="text-muted">上游事件血缘</div>
             {referencedEvents.length === 0 ? (
               <div className="mt-1 text-secondary">纯行情原语策略（无外部事件引用）</div>

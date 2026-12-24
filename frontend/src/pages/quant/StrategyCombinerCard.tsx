@@ -1,13 +1,19 @@
 import { keepPreviousData, useQueries, useQuery } from '@tanstack/react-query'
 import type { Time } from 'lightweight-charts'
 import { Layers, Loader2, Lock, Pin, ShieldCheck } from 'lucide-react'
-import { useMemo, useState } from 'react'
+import { useMemo, useRef, useState } from 'react'
 import {
   type QuantSplitMode,
   strategiesCompareQuery,
   strategyTearsheetQuery,
 } from '@/api/queries'
-import { useAiWorkspace, useReportAiContext } from '@/components/AiWorkspaceContext'
+import {
+  proposeSidecarAction,
+  type SidecarActionProposal,
+  SidecarApiError,
+} from '@/api/sidecar'
+import { type AiActionCardResolution, AiActionConfirmCard } from '@/components/AiActionConfirmCard'
+import { useReportAiContext } from '@/components/AiWorkspaceContext'
 import type { ShadedZone } from '@/components/charts/chartPrimitives'
 import { CATEGORICAL_8, CHART_COLORS, darkCorrCellStyle } from '@/components/charts/chartTheme'
 import type { ChartSeriesConfig } from '@/components/charts/LightweightChartWrapper'
@@ -82,7 +88,6 @@ export function StrategyCombinerCard({
   onClear: () => void
 }) {
   const { openQuickFact } = useQuickFact()
-  const { openCopilot } = useAiWorkspace()
   const [weighting, setWeighting] = useState<CombinerWeighting>('equal_weight')
   const [rebalance, setRebalance] = useState<CombinerRebalance>('monthly')
   const [range, setRange] = useState<ChartRange>('MAX')
@@ -90,6 +95,69 @@ export function StrategyCombinerCard({
   const [showZones, setShowZones] = useState(true)
   const [corrMethod, setCorrMethod] = useState<'lw' | 'pearson'>('lw')
   const [legacyCorrBasis, setLegacyCorrBasis] = useState<'total' | 'active'>('total')
+
+  const pinContextKey = JSON.stringify([ids, weighting, rebalance])
+  const [pinState, setPinState] = useState<{
+    key: string
+    proposal: SidecarActionProposal
+  } | null>(null)
+  const [pinErrorState, setPinErrorState] = useState<{
+    key: string
+    message: string
+  } | null>(null)
+  const [pinLoading, setPinLoading] = useState(false)
+  const pinReqSeqRef = useRef(0)
+
+  const activePinProposal = pinState && pinState.key === pinContextKey ? pinState.proposal : null
+  const activePinError = pinErrorState && pinErrorState.key === pinContextKey ? pinErrorState.message : null
+  const pinDisabledForDaily = rebalance === 'daily'
+
+  const handlePinPreset = async () => {
+    if (pinDisabledForDaily) return
+    const currentKey = pinContextKey
+    const seq = pinReqSeqRef.current + 1
+    pinReqSeqRef.current = seq
+    setPinLoading(true)
+    setPinErrorState(null)
+    setPinState(null)
+    try {
+      const created = await proposeSidecarAction('propose_pin_combiner_preset', {
+        strategy_ids: ids,
+        weighting,
+        rebalance,
+        cov_window: 126,
+        preset_key: 'radar_default',
+      })
+      if (pinReqSeqRef.current !== seq) return
+      setPinState({ key: currentKey, proposal: created })
+    } catch (err) {
+      if (pinReqSeqRef.current !== seq) return
+      const detail =
+        err instanceof SidecarApiError
+          ? err.detail
+          : err instanceof Error
+            ? err.message
+            : '生成组合配方钉选提案失败'
+      setPinErrorState({ key: currentKey, message: detail })
+    } finally {
+      if (pinReqSeqRef.current === seq) {
+        setPinLoading(false)
+      }
+    }
+  }
+
+  const handlePinResolved = (update: AiActionCardResolution) => {
+    setPinState((prev) => {
+      if (!prev || prev.proposal.proposal_id !== update.proposalId) return prev
+      if (update.status === 'cancelled' || update.status === 'expired') {
+        return { ...prev, proposal: { ...prev.proposal, status: update.status as SidecarActionProposal['status'] } }
+      }
+      if (update.status === 'confirmed' || update.status === 'job_succeeded') {
+        return { ...prev, proposal: { ...prev.proposal, status: 'confirmed' } }
+      }
+      return prev
+    })
+  }
 
   useReportAiContext({ combinerState: { ids, weighting, rebalance } }, ids.length >= 2)
 
@@ -436,28 +504,56 @@ export function StrategyCombinerCard({
           />
           <button
             type="button"
-            onClick={() =>
-              openCopilot({
-                prompt: `请调用 propose_pin_combiner_preset 将当前多策略组合配方钉选为 /radar 组合配方：strategy_ids=[${ids.join(', ')}], weighting="${weighting}", rebalance="${rebalance}"。请先展示 Ring-1 确认卡待我一键确认。`,
-              })
+            disabled={pinDisabledForDaily || pinLoading}
+            title={
+              pinDisabledForDaily
+                ? '日频暂不支持钉选为今日决策预设，请切换至月频或周频'
+                : '生成 0-LLM Ring-1 确认卡并钉选至今日决策'
             }
-            className="inline-flex h-7 items-center gap-1.5 rounded-md border border-accent-violet/40 bg-accent-violet/12 px-2.5 text-xs font-medium text-primary transition-colors hover:border-accent-violet/70 hover:bg-accent-violet/20"
+            data-testid="pin-combiner-preset-btn"
+            onClick={() => void handlePinPreset()}
+            className="inline-flex h-7 items-center gap-1.5 rounded-md border border-accent-violet/40 bg-accent-violet/10 px-2.5 text-xs font-medium text-primary transition-colors hover:border-accent-violet/65 hover:bg-accent-violet/18 disabled:cursor-not-allowed disabled:opacity-45"
           >
-            <Pin className="h-3.5 w-3.5 text-accent-violet" aria-hidden="true" />
-            <span>钉选为 /radar 组合配方</span>
+            {pinLoading ? (
+              <Loader2 className="h-3.5 w-3.5 animate-spin text-accent-violet" aria-hidden="true" />
+            ) : (
+              <Pin className="h-3.5 w-3.5 text-accent-violet" aria-hidden="true" />
+            )}
+            <span>{pinLoading ? '生成提案…' : '钉选为 /radar 组合配方'}</span>
           </button>
           <button
             type="button"
             onClick={onClear}
-            className="rounded-md border border-border-strong bg-canvas px-2.5 py-1 text-xs text-secondary hover:bg-hover hover:text-primary"
+            className="rounded-md border border-border-strong bg-elevated px-2.5 py-1 text-xs text-secondary hover:bg-hover hover:text-primary"
           >
             关闭对比
           </button>
         </div>
       </div>
 
+      {pinDisabledForDaily && (
+        <div
+          data-testid="pin-daily-disabled-hint"
+          className="tb-porcelain border-warn/30 px-3 py-2 text-xs text-warn"
+        >
+          当前为日频再平衡：今日决策预设仅支持月频（monthly）或周频（weekly），请切换后钉选。
+        </div>
+      )}
+
+      {activePinError && (
+        <div role="alert" className="rounded-lg border border-neg/35 bg-neg/[0.08] px-3.5 py-2.5 text-neg">
+          钉选提案生成失败：{activePinError}
+        </div>
+      )}
+
+      {activePinProposal && (
+        <div data-testid="combiner-pin-confirm-slot" className="tb-porcelain p-2">
+          <AiActionConfirmCard proposal={activePinProposal} onResolved={handlePinResolved} />
+        </div>
+      )}
+
       {combineQuery.isError && (
-        <div role="alert" className="rounded-lg border border-rose-500/35 bg-rose-500/12 px-3.5 py-2.5 text-neg">
+        <div role="alert" className="rounded-lg border border-neg/35 bg-neg/[0.08] px-3.5 py-2.5 text-neg">
           多策略组合试算失败：{combineQuery.error instanceof Error ? combineQuery.error.message : '未知错误'}
         </div>
       )}
@@ -468,7 +564,7 @@ export function StrategyCombinerCard({
           aria-label="组合核心指标带"
           className="grid grid-cols-2 gap-2.5 lg:grid-cols-4 tabular-nums"
         >
-          <div className="rounded-lg border border-border bg-canvas/85 p-3">
+          <div className="tb-porcelain p-3">
             <div className="text-secondary">组合夏普 & ΔSharpe</div>
             <div className="mt-1 flex items-baseline gap-2 font-mono">
               <span className="text-heading font-semibold text-primary">
@@ -486,7 +582,7 @@ export function StrategyCombinerCard({
             </div>
           </div>
 
-          <div className="rounded-lg border border-border bg-canvas/85 p-3">
+          <div className="tb-porcelain p-3">
             <div className="text-secondary">组合最大回撤 & 降幅</div>
             <div className="mt-1 flex items-baseline gap-2 font-mono">
               <span className="text-heading font-semibold text-neg">
@@ -508,7 +604,7 @@ export function StrategyCombinerCard({
             </div>
           </div>
 
-          <div className="rounded-lg border border-border bg-canvas/85 p-3">
+          <div className="tb-porcelain p-3">
             <div className="text-secondary">有效独立押注 N_eff / K</div>
             <div className="mt-1 flex items-baseline gap-1.5 font-mono">
               <span className="text-heading font-semibold text-info">
@@ -521,7 +617,7 @@ export function StrategyCombinerCard({
             </div>
           </div>
 
-          <div className="rounded-lg border border-border bg-canvas/85 p-3">
+          <div className="tb-porcelain p-3">
             <div className="text-secondary">分散增益比</div>
             <div className="mt-1 flex items-baseline gap-1.5 font-mono">
               <span className="text-heading font-semibold text-pos">
@@ -555,7 +651,7 @@ export function StrategyCombinerCard({
       {combineData && (alloc.entries.length > 0 || alloc.cashWeight != null) && (
         <div
           aria-label="组合标的权重分配条"
-          className="flex flex-col gap-2 rounded-lg border border-border bg-canvas/85 p-3"
+          className="tb-porcelain flex flex-col gap-2 p-3"
         >
           <div className="flex flex-wrap items-center justify-between gap-2">
             <span className="font-semibold text-primary">合并底层 ETF 目标权重（含现金）</span>
@@ -585,7 +681,7 @@ export function StrategyCombinerCard({
               <div
                 title={`现金 ${fmtFracPct(alloc.cashWeight, 1)}`}
                 style={{ width: `${clampPct(alloc.cashWeight)}%` }}
-                className="h-full bg-slate-700/60"
+                className="h-full bg-slate-400/50"
               />
             )}
           </div>
@@ -618,10 +714,10 @@ export function StrategyCombinerCard({
 
       {/* Bottom Split: Left Strategy Weights & Risk Contributions Table | Right Ledoit-Wolf Correlation Heatmap */}
       <div className="grid gap-3 2xl:grid-cols-2">
-        <div className="min-w-0 overflow-x-auto rounded-md border border-border bg-canvas">
+        <div className="tb-porcelain min-w-0 overflow-x-auto">
           {combineData ? (
             <table className="w-full min-w-[460px] border-collapse text-xs tabular-nums" aria-label="多策略核心指标并排表">
-              <thead className="border-b border-border bg-surface text-xs text-secondary">
+              <thead className="border-b border-border bg-elevated text-xs text-secondary">
                 <tr>
                   <th className="h-9 px-2.5 text-left font-medium whitespace-nowrap">策略</th>
                   <th className="h-9 px-2 text-right font-medium whitespace-nowrap">权重</th>
@@ -632,7 +728,7 @@ export function StrategyCombinerCard({
                 </tr>
               </thead>
               <tbody>
-                <tr className="h-9 border-b border-border bg-emerald-500/8 font-semibold">
+                <tr className="h-9 border-b border-border bg-pos/[0.08] font-semibold">
                   <td className="px-2.5 py-1.5 text-primary whitespace-nowrap">
                     <span
                       className="mr-1.5 inline-block h-2.5 w-2.5 rounded-full"
@@ -748,7 +844,7 @@ export function StrategyCombinerCard({
         {corrInfo && corrInfo.matrix && corrInfo.matrix.length >= 2 && (
           <div
             aria-label="策略相关性热力矩阵"
-            className="min-w-0 flex flex-col gap-2 rounded-md border border-border bg-canvas p-3"
+            className="tb-porcelain min-w-0 flex flex-col gap-2 p-3"
           >
             <div className="flex flex-wrap items-center justify-between gap-2">
               <div className="flex items-center gap-2">

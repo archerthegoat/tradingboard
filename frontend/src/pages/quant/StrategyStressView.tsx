@@ -196,7 +196,7 @@ export function VolRegimeHeatmapCard({
                   data-regime={regKey}
                   data-low-sample={row?.low_sample ? 'true' : 'false'}
                   style={isNa ? DARK_HATCHED_NA_STYLE : metricColorStyle(metric, val)}
-                  className={cn('flex flex-col justify-between gap-2 rounded-lg border p-3', isNa ? 'border-dashed border-border-strong text-muted' : 'border-white/10')}
+                  className={cn('flex flex-col justify-between gap-2 rounded-lg border p-3', isNa ? 'border-dashed border-border-strong text-muted' : 'border-border')}
                 >
                   <div className="flex items-center justify-between gap-1">
                     <span className="inline-flex items-center gap-1.5 text-xs font-semibold">
@@ -206,7 +206,7 @@ export function VolRegimeHeatmapCard({
                     {row?.low_sample && <span className="rounded border border-border bg-canvas/85 px-1.5 py-0 text-xs text-secondary">低样本</span>}
                   </div>
                   <div className="font-mono text-lg font-semibold tracking-tight">{isNa ? 'N/A' : fmtMetricVal(metric, val)}</div>
-                  <dl className="grid grid-cols-2 gap-x-2 gap-y-1 rounded border border-white/10 bg-canvas/80 px-2.5 py-1.5 text-xs text-primary">
+                  <dl className="tb-porcelain grid grid-cols-2 gap-x-2 gap-y-1 px-2.5 py-1.5 text-xs text-primary">
                     <div><dt className="text-muted">样本</dt><dd className="font-mono">{row ? `${row.n_sessions}日 (${fmtFinitePct(row.pct_of_sample, 0)})` : '—'}</dd></div>
                     <div><dt className="text-muted">CAGR 贡献</dt><dd className="font-mono">{row?.low_sample ? 'N/A' : fmtFinitePp(row?.cagr_contrib_pp, 1, true)}</dd></div>
                     <div><dt className="text-muted">年化收益</dt><dd className="font-mono">{row?.low_sample ? 'N/A' : fmtFinitePct(row?.ann_return_pct, 1, true)}</dd></div>
@@ -262,7 +262,7 @@ export function VolRegimeHeatmapCard({
                                     : `${formatAssetClassLabel(ac)} × ${VOL_REGIME_META[regKey].shortLabel}：N/A`
                                 }
                                 style={isNa ? DARK_HATCHED_NA_STYLE : metricColorStyle(metric, val)}
-                                className={cn('flex h-9 w-full items-center justify-center rounded border font-mono text-xs font-medium', isNa ? 'border-dashed border-border-strong text-muted' : 'border-white/10', hoveredCell?.asset_class === ac && hoveredCell?.regime === regKey && 'ring-1 ring-sky-400')}
+                                className={cn('flex h-9 w-full items-center justify-center rounded border font-mono text-xs font-medium', isNa ? 'border-dashed border-border-strong text-muted' : 'border-border', hoveredCell?.asset_class === ac && hoveredCell?.regime === regKey && 'ring-1 ring-info')}
                               >
                                 {isNa ? 'N/A' : fmtMetricVal(metric, val)}
                               </button>
