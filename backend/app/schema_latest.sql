@@ -1,6 +1,6 @@
--- Canonical squashed TradingBoard SQLite schema at user_version = 31.
+-- Canonical squashed TradingBoard SQLite schema at user_version = 32.
 -- Used exclusively for fresh/empty DB initialization (zero migration replay).
--- Existing v0..v30 databases continue to upgrade step-by-step via db.MIGRATIONS.
+-- Existing v0..v31 databases continue to upgrade step-by-step via db.MIGRATIONS.
 
 BEGIN;
 
@@ -761,7 +761,7 @@ CREATE TABLE news_briefs (
         published_at TEXT NOT NULL,
         ingested_at TEXT NOT NULL,
         expires_at TEXT NOT NULL
-    );
+    , title_en TEXT, summary_en TEXT, lang TEXT NOT NULL DEFAULT 'en' CHECK (lang IN ('en', 'zh')), translated_at TEXT);
 
 CREATE TABLE theme_definitions (
         symbol TEXT PRIMARY KEY,
@@ -1102,5 +1102,5 @@ CREATE TRIGGER trg_series_points_news_no_delete
 
 INSERT OR IGNORE INTO meta (key, value) VALUES ('generation', '1');
 
-PRAGMA user_version = 31;
+PRAGMA user_version = 32;
 COMMIT;

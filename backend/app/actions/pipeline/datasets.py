@@ -48,6 +48,7 @@ from app.data import (
     massive,
     nasdaq,
     news_feeds,
+    news_translate,
     shiller,
     squeezemetrics,
     store,
@@ -2135,12 +2136,15 @@ def refresh_news_feeds(
     *,
     rss_http: httpx.Client | None = None,
     run_lb: Callable[[list[str]], str] | None = None,
+    translate_http: httpx.Client | None = None,
 ) -> list[SymbolResult]:
     """Collect Longbridge calendar/news + safe RSS feeds into `news_briefs` (non-blocking)."""
     from app.screens import news as news_screen
 
     try:
-        briefs, errors = news_feeds.collect_live_news_briefs(now, rss_http=rss_http, run_lb=run_lb)
+        prepared, errors = news_feeds.collect_live_news_briefs_prepared(
+            now, rss_http=rss_http, run_lb=run_lb
+        )
     except Exception as exc:  # noqa: BLE001 - supplemental feed must never block EOD
         return [
             SymbolResult(
@@ -2152,7 +2156,7 @@ def refresh_news_feeds(
             )
         ]
     err_note = f"部分源跳过({len(errors)}): {'; '.join(errors)[:220]}" if errors else None
-    if not briefs:
+    if not prepared:
         return [
             SymbolResult(
                 "NEWS_FEEDS",
@@ -2164,11 +2168,24 @@ def refresh_news_feeds(
         ]
     else:
         pass
-    resp = news_screen.ingest_validated_briefs(conn, briefs, now, freshness_source="wave3_feeds")
+    cached_hashes = store.existing_translated_hashes(conn, [entry.dedup_hash for entry in prepared])
+    localized, trans_warnings = news_translate.translate_prepared_briefs(
+        prepared,
+        existing_translated_hashes=cached_hashes,
+        now=now,
+        http_client=translate_http,
+    )
+    resp = news_screen.ingest_pretranslated_briefs(
+        conn, localized, now, freshness_source="wave3_feeds"
+    )
     status: Status = "updated" if (resp.inserted > 0 or resp.updated > 0) else "unchanged"
     detail = f"新增 {resp.inserted} / 更新 {resp.updated}"
     if err_note:
         detail = f"{detail} · {err_note}"
+    else:
+        pass
+    if trans_warnings:
+        detail = f"{detail} · {'; '.join(trans_warnings)[:220]}"
     else:
         pass
     return [SymbolResult("NEWS_FEEDS", status, resp.inserted, detail, non_blocking=True)]

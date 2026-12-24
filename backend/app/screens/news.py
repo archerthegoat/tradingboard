@@ -20,6 +20,7 @@ import math
 import re
 import sqlite3
 from collections.abc import Sequence
+from dataclasses import dataclass
 from datetime import UTC, date, datetime, timedelta
 from typing import Annotated, Any, Literal
 from urllib.parse import urlparse
@@ -29,6 +30,7 @@ from pydantic import BaseModel, ConfigDict, Field, field_validator, model_valida
 
 from app.data import store
 from app.deps import Conn, Now, ReadConn, require_write_token
+from app.domain import macro_zh
 from app.domain.bars import NEW_YORK
 from app.domain.dossier import (
     FORBIDDEN_POSITION_WORDS_ZH,
@@ -406,6 +408,26 @@ class NewsBriefItem(BaseModel):
     ingested_at: str
     expires_at: str
     provenance: NewsProvenance = "fact"
+    title_en: str | None = None
+    summary_en: str | None = None
+    lang: Literal["en", "zh"] = "en"
+    translated_at: str | None = None
+    previous: str | None = None
+    estimate: str | None = None
+    actual: str | None = None
+
+
+@dataclass(frozen=True)
+class PreparedNewsBrief:
+    """Validated brief paired with original English fields and translation cache metadata."""
+
+    brief: NewsBriefInput
+    dedup_hash: str
+    title_en: str | None = None
+    summary_en: str | None = None
+    lang: Literal["en", "zh"] = "en"
+    translated_at: str | None = None
+    dict_covered: bool = False
 
 
 class NewsBriefListResponse(BaseModel):
@@ -493,6 +515,10 @@ def _row_to_brief_item(row: sqlite3.Row) -> NewsBriefItem:
         tags = [str(t) for t in raw_tags] if isinstance(raw_tags, list) else []
     except (TypeError, json.JSONDecodeError):
         tags = []
+    summary_text = str(row["summary"])
+    prev_val, est_val, act_val = macro_zh.parse_macro_kv(summary_text)
+    raw_lang = str(row["lang"] or "en").strip().lower()
+    lang_val: Literal["en", "zh"] = "zh" if raw_lang == "zh" else "en"
     return NewsBriefItem(
         id=int(row["id"]),
         dedup_hash=str(row["dedup_hash"]),
@@ -503,7 +529,7 @@ def _row_to_brief_item(row: sqlite3.Row) -> NewsBriefItem:
         sentiment=int(row["sentiment"]),
         importance=int(row["importance"]),
         title=str(row["title"]),
-        summary=str(row["summary"]),
+        summary=summary_text,
         tags=tags,
         source_name=str(row["source_name"]),
         source_url=str(row["source_url"]) if row["source_url"] else None,
@@ -511,6 +537,13 @@ def _row_to_brief_item(row: sqlite3.Row) -> NewsBriefItem:
         ingested_at=str(row["ingested_at"]),
         expires_at=str(row["expires_at"]),
         provenance=_derive_news_provenance(str(row["catalyst_type"]), str(row["source_name"])),
+        title_en=str(row["title_en"]) if row["title_en"] else None,
+        summary_en=str(row["summary_en"]) if row["summary_en"] else None,
+        lang=lang_val,
+        translated_at=str(row["translated_at"]) if row["translated_at"] else None,
+        previous=prev_val,
+        estimate=est_val,
+        actual=act_val,
     )
 
 
@@ -545,14 +578,14 @@ def read_news_briefs(
     return NewsBriefListResponse(as_of=as_of, count=len(items), items=items)
 
 
-def ingest_validated_briefs(
+def ingest_pretranslated_briefs(
     conn: sqlite3.Connection,
-    briefs: Sequence[NewsBriefInput],
+    prepared: Sequence[PreparedNewsBrief],
     now: datetime,
     *,
-    freshness_source: str = "grokbot",
+    freshness_source: str = "wave3_feeds",
 ) -> NewsBriefIngestResponse:
-    """Persist validated news briefs idempotently by `dedup_hash` and refresh cache/state."""
+    """Persist pre-localized news briefs with explicit `dedup_hash` & bilingual cache columns."""
     now_utc = now.astimezone(UTC)
     ingested_iso = now_utc.isoformat(timespec="seconds").replace("+00:00", "Z")
     max_age_iso = (
@@ -564,9 +597,12 @@ def ingest_validated_briefs(
 
     db_rows: list[dict[str, Any]] = []
     resolved_provenances: list[NewsProvenance] = []
-    for item in briefs:
-        dh = item.dedup_hash or compute_brief_dedup_hash(
-            item.scope, item.symbol, item.published_at, item.title
+    for entry in prepared:
+        item = entry.brief
+        dh = (
+            entry.dedup_hash
+            or item.dedup_hash
+            or compute_brief_dedup_hash(item.scope, item.symbol, item.published_at, item.title)
         )
         resolved_provenances.append(
             _derive_news_provenance(item.catalyst_type, item.source_name, item.provenance)
@@ -593,6 +629,10 @@ def ingest_validated_briefs(
                 "published_at": item.published_at,
                 "ingested_at": ingested_iso,
                 "expires_at": expires_iso,
+                "title_en": entry.title_en,
+                "summary_en": entry.summary_en,
+                "lang": entry.lang,
+                "translated_at": entry.translated_at,
             }
         )
 
@@ -634,6 +674,34 @@ def ingest_validated_briefs(
         dedup_hashes=hashes,
         provenances=resolved_provenances,
     )
+
+
+def ingest_validated_briefs(
+    conn: sqlite3.Connection,
+    briefs: Sequence[NewsBriefInput],
+    now: datetime,
+    *,
+    freshness_source: str = "grokbot",
+) -> NewsBriefIngestResponse:
+    """Persist validated news briefs idempotently by `dedup_hash` and refresh cache/state."""
+    prepared: list[PreparedNewsBrief] = []
+    for item in briefs:
+        dh = item.dedup_hash or compute_brief_dedup_hash(
+            item.scope, item.symbol, item.published_at, item.title
+        )
+        lang_val: Literal["en", "zh"] = "zh" if macro_zh.has_cjk(item.title) else "en"
+        prepared.append(
+            PreparedNewsBrief(
+                brief=item,
+                dedup_hash=dh,
+                title_en=None,
+                summary_en=None,
+                lang=lang_val,
+                translated_at=None,
+                dict_covered=False,
+            )
+        )
+    return ingest_pretranslated_briefs(conn, prepared, now, freshness_source=freshness_source)
 
 
 @router.post(

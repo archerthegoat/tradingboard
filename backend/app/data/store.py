@@ -7031,19 +7031,34 @@ def upsert_news_briefs(
         else:
             inserted += 1
         seen_in_batch.add(dh)
+        raw_lang = str(item.get("lang") or "en").strip().lower()
+        lang_val = "zh" if raw_lang == "zh" else "en"
         conn.execute(
             "INSERT INTO news_briefs ("
             "dedup_hash, scope, symbol, pillar, catalyst_type, sentiment, importance, "
             "title, summary, tags_json, source_name, source_url, published_at, "
-            "ingested_at, expires_at"
-            ") VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?) "
+            "ingested_at, expires_at, title_en, summary_en, lang, translated_at"
+            ") VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?) "
             "ON CONFLICT (dedup_hash) DO UPDATE SET "
             "scope = excluded.scope, symbol = excluded.symbol, pillar = excluded.pillar, "
             "catalyst_type = excluded.catalyst_type, sentiment = excluded.sentiment, "
-            "importance = excluded.importance, title = excluded.title, summary = excluded.summary, "
+            "importance = excluded.importance, "
+            "title = CASE WHEN news_briefs.lang = 'zh' AND excluded.lang = 'en' "
+            "THEN news_briefs.title ELSE excluded.title END, "
+            "summary = CASE WHEN news_briefs.lang = 'zh' AND excluded.lang = 'en' "
+            "THEN news_briefs.summary ELSE excluded.summary END, "
             "tags_json = excluded.tags_json, source_name = excluded.source_name, "
             "source_url = excluded.source_url, published_at = excluded.published_at, "
-            "ingested_at = excluded.ingested_at, expires_at = excluded.expires_at",
+            "ingested_at = excluded.ingested_at, expires_at = excluded.expires_at, "
+            "title_en = CASE WHEN news_briefs.lang = 'zh' AND excluded.lang = 'en' "
+            "THEN news_briefs.title_en ELSE COALESCE(excluded.title_en, news_briefs.title_en) END, "
+            "summary_en = CASE WHEN news_briefs.lang = 'zh' AND excluded.lang = 'en' "
+            "THEN news_briefs.summary_en "
+            "ELSE COALESCE(excluded.summary_en, news_briefs.summary_en) END, "
+            "lang = CASE WHEN news_briefs.lang = 'zh' AND excluded.lang = 'en' "
+            "THEN news_briefs.lang ELSE excluded.lang END, "
+            "translated_at = CASE WHEN news_briefs.lang = 'zh' AND excluded.lang = 'en' "
+            "THEN news_briefs.translated_at ELSE excluded.translated_at END",
             (
                 dh,
                 str(item["scope"]),
@@ -7060,9 +7075,36 @@ def upsert_news_briefs(
                 str(item["published_at"]),
                 str(item["ingested_at"]),
                 str(item["expires_at"]),
+                item.get("title_en"),
+                item.get("summary_en"),
+                lang_val,
+                item.get("translated_at"),
             ),
         )
     return inserted, updated, unique_hashes
+
+
+def existing_translated_hashes(
+    conn: sqlite3.Connection,
+    hashes: Sequence[str],
+) -> set[str]:
+    """Return the subset of `dedup_hash` values already persisted with `lang = 'zh'`."""
+    unique_hashes = list(dict.fromkeys(str(h) for h in hashes if h))
+    if not unique_hashes:
+        return set()
+    else:
+        pass
+    found: set[str] = set()
+    chunk_size = 500
+    for start in range(0, len(unique_hashes), chunk_size):
+        chunk = unique_hashes[start : start + chunk_size]
+        ph = ",".join("?" for _ in chunk)
+        rows = conn.execute(
+            f"SELECT dedup_hash FROM news_briefs WHERE lang = 'zh' AND dedup_hash IN ({ph})",
+            chunk,
+        ).fetchall()
+        found.update(str(r[0]) for r in rows)
+    return found
 
 
 def prune_expired_news_briefs(
@@ -7116,7 +7158,8 @@ def list_news_briefs(
     params.append(int(limit))
     return conn.execute(
         "SELECT id, dedup_hash, scope, symbol, pillar, catalyst_type, sentiment, importance, "
-        "title, summary, tags_json, source_name, source_url, published_at, ingested_at, expires_at "
+        "title, summary, tags_json, source_name, source_url, published_at, ingested_at, "
+        "expires_at, title_en, summary_en, lang, translated_at "
         f"FROM news_briefs WHERE {where_sql} "
         "ORDER BY published_at DESC, id DESC LIMIT ?",
         params,

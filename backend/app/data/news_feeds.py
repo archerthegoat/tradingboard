@@ -27,6 +27,7 @@ import httpx
 from pydantic import ValidationError
 
 from app.data.longbridge import _decode_cli_json, run_cli
+from app.domain import macro_zh
 from app.screens import news as news_screen
 from app.screens.news import (
     MAX_SOURCE_URL_LEN,
@@ -36,6 +37,7 @@ from app.screens.news import (
     NewsCatalystType,
     NewsPillar,
     NewsProvenance,
+    PreparedNewsBrief,
     _sanitize_text,
 )
 
@@ -315,7 +317,7 @@ def _extract_entry_link(entry: ET.Element) -> str | None:
     return fallback_href
 
 
-def parse_rss_xml(
+def _parse_rss_xml_prepared(
     raw_bytes: bytes,
     *,
     source_name: str,
@@ -324,8 +326,8 @@ def parse_rss_xml(
     now: datetime,
     max_age_hours: int = FEED_WINDOW_HOURS,
     limit: int = 12,
-) -> list[NewsBriefInput]:
-    """Safely parse RSS 2.0 / Atom XML bytes into validated `NewsBriefInput` items."""
+) -> list[PreparedNewsBrief]:
+    """Safely parse RSS 2.0 / Atom XML bytes into `PreparedNewsBrief` items."""
     if len(raw_bytes) > MAX_RSS_BYTES:
         raise ValueError(f"RSS 响应体积超过上限 {MAX_RSS_BYTES} 字节（实际 {len(raw_bytes)}）")
     else:
@@ -357,15 +359,15 @@ def parse_rss_xml(
     cutoff_utc = now_utc - timedelta(hours=max(0, int(max_age_hours)))
 
     entries = [elem for elem in root.iter() if _local_name(elem.tag) in ("item", "entry")]
-    out: list[NewsBriefInput] = []
+    out: list[PreparedNewsBrief] = []
     for entry in entries:
         if len(out) >= limit:
             break
         else:
             pass
         raw_title = _extract_entry_text(entry, ("title",))
-        title = _truncate(_clean_untrusted(raw_title), MAX_TITLE_LEN)
-        if not title:
+        orig_title = _truncate(_clean_untrusted(raw_title), MAX_TITLE_LEN)
+        if not orig_title:
             continue
         else:
             pass
@@ -378,15 +380,17 @@ def parse_rss_xml(
             pass
 
         raw_summary = _extract_entry_text(entry, ("description", "summary", "content", "encoded"))
-        summary = _truncate(_clean_untrusted(raw_summary), MAX_SUMMARY_LEN)
-        if not summary:
-            summary = _truncate(title, MAX_SUMMARY_LEN)
+        orig_summary = _truncate(_clean_untrusted(raw_summary), MAX_SUMMARY_LEN)
+        if not orig_summary:
+            orig_summary = _truncate(orig_title, MAX_SUMMARY_LEN)
         else:
             pass
 
+        pub_iso = _to_utc_iso(pub_dt)
+        dh = news_screen.compute_brief_dedup_hash("macro", None, pub_iso, orig_title)
         raw_link = _extract_entry_link(entry)
         safe_url = _safe_https_url(raw_link)
-        combined_text = f"{title} {summary}"
+        combined_text = f"{orig_title} {orig_summary}"
         codes = _canonical_event_codes(combined_text)
         tags = ["rss", *codes]
         importance = 3 if (catalyst_type == "policy" or _is_tier1_macro(combined_text)) else 2
@@ -399,18 +403,53 @@ def parse_rss_xml(
                 catalyst_type=catalyst_type,
                 sentiment=0,
                 importance=importance,
-                title=title,
-                summary=summary,
+                title=orig_title,
+                summary=orig_summary,
                 tags=tags,
                 source_name=source_name,
                 source_url=safe_url,
-                published_at=_to_utc_iso(pub_dt),
+                published_at=pub_iso,
+                dedup_hash=dh,
                 provenance=provenance,
             )
         except ValidationError:
             continue
-        out.append(brief)
+        is_zh = macro_zh.has_cjk(orig_title)
+        out.append(
+            PreparedNewsBrief(
+                brief=brief,
+                dedup_hash=dh,
+                title_en=None if is_zh else orig_title,
+                summary_en=None if is_zh else orig_summary,
+                lang="zh" if is_zh else "en",
+                translated_at=None,
+                dict_covered=False,
+            )
+        )
     return out
+
+
+def parse_rss_xml(
+    raw_bytes: bytes,
+    *,
+    source_name: str,
+    catalyst_type: NewsCatalystType,
+    provenance: NewsProvenance,
+    now: datetime,
+    max_age_hours: int = FEED_WINDOW_HOURS,
+    limit: int = 12,
+) -> list[NewsBriefInput]:
+    """Safely parse RSS 2.0 / Atom XML bytes into validated `NewsBriefInput` items."""
+    prepared = _parse_rss_xml_prepared(
+        raw_bytes,
+        source_name=source_name,
+        catalyst_type=catalyst_type,
+        provenance=provenance,
+        now=now,
+        max_age_hours=max_age_hours,
+        limit=limit,
+    )
+    return [entry.brief for entry in prepared]
 
 
 def _parse_calendar_timestamp(
@@ -447,7 +486,7 @@ def _parse_calendar_timestamp(
     return _parse_datetime_any(iso_str)
 
 
-def _format_calendar_data_kv(raw_kv: object) -> str:
+def _format_calendar_data_kv_en(raw_kv: object) -> str:
     if not isinstance(raw_kv, list):
         return ""
     else:
@@ -460,8 +499,9 @@ def _format_calendar_data_kv(raw_kv: object) -> str:
             pass
         key_clean = _clean_untrusted(pair.get("key")).lower()
         val_clean = _clean_untrusted(pair.get("value"))
-        if key_clean in ("previous", "estimate", "actual") and val_clean:
-            values[key_clean] = val_clean
+        if key_clean in ("previous", "estimate", "forecast", "actual") and val_clean:
+            canon_key = "estimate" if key_clean == "forecast" else key_clean
+            values[canon_key] = val_clean
         else:
             pass
     ordered_labels = (
@@ -473,13 +513,17 @@ def _format_calendar_data_kv(raw_kv: object) -> str:
     return " · ".join(parts)
 
 
-def fetch_longbridge_macro_calendar(
+def _format_calendar_data_kv(raw_kv: object) -> str:
+    return macro_zh.format_macro_kv_zh(raw_kv)
+
+
+def _fetch_longbridge_macro_calendar_prepared(
     now: datetime,
     *,
     run: Callable[[list[str]], str] | None = None,
     limit: int = 20,
-) -> list[NewsBriefInput]:
-    """Fetch US macro calendar events within +/- 72h from Longbridge CLI."""
+) -> list[PreparedNewsBrief]:
+    """Fetch US macro calendar events within +/- 72h with Layer 1 Chinese localization."""
     if limit <= 0:
         return []
     else:
@@ -499,11 +543,12 @@ def fetch_longbridge_macro_calendar(
         pass
 
     now_utc = now.replace(tzinfo=UTC) if now.tzinfo is None else now.astimezone(UTC)
+    now_iso = _to_utc_iso(now_utc)
     win_start = now_utc - timedelta(hours=FEED_WINDOW_HOURS)
     win_end = now_utc + timedelta(hours=FEED_WINDOW_HOURS)
     root_day = str(decoded.get("date") or "")
 
-    candidates: list[tuple[int, float, datetime, NewsBriefInput]] = []
+    candidates: list[tuple[int, float, datetime, PreparedNewsBrief]] = []
     for block in day_blocks:
         if not isinstance(block, dict):
             continue
@@ -530,18 +575,38 @@ def fetch_longbridge_macro_calendar(
                 continue
             else:
                 pass
-            title = _truncate(_clean_untrusted(info.get("content")), MAX_TITLE_LEN)
-            if not title:
+            orig_title = _truncate(_clean_untrusted(info.get("content")), MAX_TITLE_LEN)
+            if not orig_title:
                 continue
             else:
                 pass
+            try:
+                news_screen._lint_untrusted_text("title", orig_title)
+            except ValueError:
+                continue
 
-            kv_summary = _format_calendar_data_kv(info.get("data_kv"))
-            summary_raw = f"{title} — {kv_summary}" if kv_summary else f"US 宏观数据日程：{title}"
-            summary = _truncate(_clean_untrusted(summary_raw), MAX_SUMMARY_LEN)
+            pub_iso = _to_utc_iso(pub_dt)
+            # Critical idempotency invariant: hash original English title BEFORE localization.
+            dedup_hash = news_screen.compute_brief_dedup_hash("macro", None, pub_iso, orig_title)
 
-            codes = _canonical_event_codes(title)
-            is_tier1 = _is_tier1_macro(title) or bool(codes)
+            kv_en = _format_calendar_data_kv_en(info.get("data_kv"))
+            kv_zh = macro_zh.format_macro_kv_zh(info.get("data_kv"))
+            orig_summary_raw = (
+                f"{orig_title} — {kv_en}" if kv_en else f"US macro calendar: {orig_title}"
+            )
+            orig_summary = _truncate(_clean_untrusted(orig_summary_raw), MAX_SUMMARY_LEN)
+
+            title_zh, dict_hit = macro_zh.localize_macro_title(orig_title)
+            display_title = _truncate(
+                _clean_untrusted(title_zh if dict_hit else orig_title), MAX_TITLE_LEN
+            )
+            zh_summary_raw = (
+                f"{display_title} — {kv_zh}" if kv_zh else f"美东宏观数据日程：{display_title}"
+            )
+            display_summary = _truncate(_clean_untrusted(zh_summary_raw), MAX_SUMMARY_LEN)
+
+            codes = _canonical_event_codes(orig_title)
+            is_tier1 = _is_tier1_macro(orig_title) or bool(codes)
             importance = 3 if is_tier1 else 2
             tags = ["calendar", *codes]
 
@@ -549,35 +614,69 @@ def fetch_longbridge_macro_calendar(
                 brief = NewsBriefInput(
                     scope="macro",
                     symbol=None,
-                    pillar=_derive_pillar(title),
+                    pillar=_derive_pillar(orig_title),
                     catalyst_type="macro",
                     sentiment=0,
                     importance=importance,
-                    title=title,
-                    summary=summary,
+                    title=display_title,
+                    summary=display_summary,
                     tags=tags,
                     source_name="Longbridge Calendar",
                     source_url=None,
-                    published_at=_to_utc_iso(pub_dt),
+                    published_at=pub_iso,
+                    dedup_hash=dedup_hash,
                     provenance="fact",
                 )
             except ValidationError:
                 continue
+
+            if dict_hit:
+                prepared = PreparedNewsBrief(
+                    brief=brief,
+                    dedup_hash=dedup_hash,
+                    title_en=orig_title,
+                    summary_en=orig_summary,
+                    lang="zh",
+                    translated_at=now_iso,
+                    dict_covered=True,
+                )
+            else:
+                is_zh = macro_zh.has_cjk(orig_title)
+                prepared = PreparedNewsBrief(
+                    brief=brief,
+                    dedup_hash=dedup_hash,
+                    title_en=None if is_zh else orig_title,
+                    summary_en=None if is_zh else orig_summary,
+                    lang="zh" if is_zh else "en",
+                    translated_at=None,
+                    dict_covered=False,
+                )
             dist_sec = abs((pub_dt - now_utc).total_seconds())
-            candidates.append((-importance, dist_sec, pub_dt, brief))
+            candidates.append((-importance, dist_sec, pub_dt, prepared))
 
     candidates.sort(key=lambda row: (row[0], row[1], row[2]))
     return [row[3] for row in candidates[:limit]]
 
 
-def fetch_longbridge_market_news(
+def fetch_longbridge_macro_calendar(
+    now: datetime,
+    *,
+    run: Callable[[list[str]], str] | None = None,
+    limit: int = 20,
+) -> list[NewsBriefInput]:
+    """Fetch US macro calendar events within +/- 72h from Longbridge CLI."""
+    prepared = _fetch_longbridge_macro_calendar_prepared(now, run=run, limit=limit)
+    return [entry.brief for entry in prepared]
+
+
+def _fetch_longbridge_market_news_prepared(
     now: datetime,
     *,
     symbols: tuple[str, ...] = ("SPY", "QQQ"),
     run: Callable[[list[str]], str] | None = None,
     limit_per_symbol: int = 8,
-) -> list[NewsBriefInput]:
-    """Fetch recent market-proxy headlines (e.g. SPY/QQQ) from Longbridge CLI."""
+) -> list[PreparedNewsBrief]:
+    """Fetch recent market-proxy headlines (e.g. SPY/QQQ) as `PreparedNewsBrief` items."""
     if limit_per_symbol <= 0:
         return []
     else:
@@ -585,7 +684,7 @@ def fetch_longbridge_market_news(
     runner = run_cli if run is None else run
     now_utc = now.replace(tzinfo=UTC) if now.tzinfo is None else now.astimezone(UTC)
     cutoff_utc = now_utc - timedelta(hours=FEED_WINDOW_HOURS)
-    out: list[NewsBriefInput] = []
+    out: list[PreparedNewsBrief] = []
 
     for sym in symbols:
         sym_clean = sym.strip().upper()
@@ -609,8 +708,8 @@ def fetch_longbridge_market_news(
                 continue
             else:
                 pass
-            title = _truncate(_clean_untrusted(row.get("title")), MAX_TITLE_LEN)
-            if not title:
+            orig_title = _truncate(_clean_untrusted(row.get("title")), MAX_TITLE_LEN)
+            if not orig_title:
                 continue
             else:
                 pass
@@ -619,35 +718,63 @@ def fetch_longbridge_market_news(
                 continue
             else:
                 pass
+            pub_iso = _to_utc_iso(pub_dt)
+            dedup_hash = news_screen.compute_brief_dedup_hash("macro", None, pub_iso, orig_title)
             safe_url = _safe_https_url(row.get("url"))
             summary = _truncate(
-                _clean_untrusted(f"{sym_clean} 关联市场快讯：{title}"),
+                _clean_untrusted(f"{sym_clean} 关联市场快讯：{orig_title}"),
                 MAX_SUMMARY_LEN,
             )
-            codes = _canonical_event_codes(title)
+            codes = _canonical_event_codes(orig_title)
             tags = ["longbridge", sym_clean.lower(), *codes]
-            importance = 3 if _is_tier1_macro(title) else 2
+            importance = 3 if _is_tier1_macro(orig_title) else 2
             try:
                 brief = NewsBriefInput(
                     scope="macro",
                     symbol=None,
-                    pillar=_derive_pillar(title),
+                    pillar=_derive_pillar(orig_title),
                     catalyst_type="macro",
                     sentiment=0,
                     importance=importance,
-                    title=title,
+                    title=orig_title,
                     summary=summary,
                     tags=tags,
                     source_name="Longbridge News",
                     source_url=safe_url,
-                    published_at=_to_utc_iso(pub_dt),
+                    published_at=pub_iso,
+                    dedup_hash=dedup_hash,
                     provenance="mixed",
                 )
             except ValidationError:
                 continue
-            out.append(brief)
+            is_zh = macro_zh.has_cjk(orig_title)
+            out.append(
+                PreparedNewsBrief(
+                    brief=brief,
+                    dedup_hash=dedup_hash,
+                    title_en=None if is_zh else orig_title,
+                    summary_en=None if is_zh else summary,
+                    lang="zh" if is_zh else "en",
+                    translated_at=None,
+                    dict_covered=False,
+                )
+            )
             kept += 1
     return out
+
+
+def fetch_longbridge_market_news(
+    now: datetime,
+    *,
+    symbols: tuple[str, ...] = ("SPY", "QQQ"),
+    run: Callable[[list[str]], str] | None = None,
+    limit_per_symbol: int = 8,
+) -> list[NewsBriefInput]:
+    """Fetch recent market-proxy headlines (e.g. SPY/QQQ) from Longbridge CLI."""
+    prepared = _fetch_longbridge_market_news_prepared(
+        now, symbols=symbols, run=run, limit_per_symbol=limit_per_symbol
+    )
+    return [entry.brief for entry in prepared]
 
 
 def _read_rss_bytes_limited(http: httpx.Client, url: str, max_bytes: int = MAX_RSS_BYTES) -> bytes:
@@ -669,16 +796,16 @@ def _format_source_error(label: str, exc: Exception) -> str:
     return _truncate(msg, _MAX_ERROR_LEN)
 
 
-def _collect_rss_feeds(
+def _collect_rss_feeds_prepared(
     http: httpx.Client,
     now: datetime,
-    collected: list[NewsBriefInput],
+    collected: list[PreparedNewsBrief],
     errors: list[str],
 ) -> None:
     for feed_key, source_name, url, catalyst_type, provenance in RSS_FEEDS:
         try:
             raw_bytes = _read_rss_bytes_limited(http, url, MAX_RSS_BYTES)
-            items = parse_rss_xml(
+            items = _parse_rss_xml_prepared(
                 raw_bytes,
                 source_name=source_name,
                 catalyst_type=catalyst_type,
@@ -690,6 +817,48 @@ def _collect_rss_feeds(
             errors.append(_format_source_error(feed_key, exc))
 
 
+def collect_live_news_briefs_prepared(
+    now: datetime,
+    *,
+    rss_http: httpx.Client | None = None,
+    run_lb: Callable[[list[str]], str] | None = None,
+) -> tuple[list[PreparedNewsBrief], list[str]]:
+    """Aggregate all live sources with original-title `dedup_hash` & Layer 1 metadata."""
+    collected: list[PreparedNewsBrief] = []
+    errors: list[str] = []
+
+    try:
+        collected.extend(_fetch_longbridge_macro_calendar_prepared(now, run=run_lb))
+    except Exception as exc:
+        errors.append(_format_source_error("LB_CALENDAR", exc))
+
+    for sym in ("SPY", "QQQ"):
+        try:
+            collected.extend(
+                _fetch_longbridge_market_news_prepared(now, symbols=(sym,), run=run_lb)
+            )
+        except Exception as exc:
+            errors.append(_format_source_error(f"LB_NEWS_{sym}", exc))
+
+    if rss_http is None:
+        with client() as owned_http:
+            _collect_rss_feeds_prepared(owned_http, now, collected, errors)
+    else:
+        _collect_rss_feeds_prepared(rss_http, now, collected, errors)
+
+    deduped: list[PreparedNewsBrief] = []
+    seen_hashes: set[str] = set()
+    for entry in collected:
+        dh = entry.dedup_hash
+        if dh in seen_hashes:
+            continue
+        else:
+            seen_hashes.add(dh)
+            deduped.append(entry)
+
+    return deduped, errors
+
+
 def collect_live_news_briefs(
     now: datetime,
     *,
@@ -697,39 +866,5 @@ def collect_live_news_briefs(
     run_lb: Callable[[list[str]], str] | None = None,
 ) -> tuple[list[NewsBriefInput], list[str]]:
     """Aggregate all live news/calendar sources with per-source error isolation and dedup."""
-    collected: list[NewsBriefInput] = []
-    errors: list[str] = []
-
-    try:
-        collected.extend(fetch_longbridge_macro_calendar(now, run=run_lb))
-    except Exception as exc:
-        errors.append(_format_source_error("LB_CALENDAR", exc))
-
-    for sym in ("SPY", "QQQ"):
-        try:
-            collected.extend(fetch_longbridge_market_news(now, symbols=(sym,), run=run_lb))
-        except Exception as exc:
-            errors.append(_format_source_error(f"LB_NEWS_{sym}", exc))
-
-    if rss_http is None:
-        with client() as owned_http:
-            _collect_rss_feeds(owned_http, now, collected, errors)
-    else:
-        _collect_rss_feeds(rss_http, now, collected, errors)
-
-    deduped: list[NewsBriefInput] = []
-    seen_hashes: set[str] = set()
-    for item in collected:
-        dh = item.dedup_hash or news_screen.compute_brief_dedup_hash(
-            item.scope,
-            item.symbol,
-            item.published_at,
-            item.title,
-        )
-        if dh in seen_hashes:
-            continue
-        else:
-            seen_hashes.add(dh)
-            deduped.append(item)
-
-    return deduped, errors
+    prepared, errors = collect_live_news_briefs_prepared(now, rss_http=rss_http, run_lb=run_lb)
+    return [entry.brief for entry in prepared], errors

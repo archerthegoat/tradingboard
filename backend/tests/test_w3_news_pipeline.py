@@ -255,24 +255,27 @@ def test_fetch_longbridge_macro_calendar_filters_us_tier1_window_and_formats_kv(
     assert len(items) == 3
 
     by_title = {it.title: it for it in items}
-    pce = by_title["Core PCE Price Index MoM"]
+    pce = by_title["核心 PCE 物价指数 环比"]
     assert pce.importance == 3
     assert pce.source_name == "Longbridge Calendar"
     assert pce.provenance == "fact"
     assert pce.scope == "macro"
     assert pce.symbol is None
     assert "calendar" in pce.tags and "pce" in pce.tags
-    assert "Previous: 0.3%" in pce.summary
-    assert "Estimate: 0.2%" in pce.summary
-    assert "Actual: 0.2%" in pce.summary
+    assert "前值 0.3%" in pce.summary
+    assert "预期 0.2%" in pce.summary
+    assert "公布值 0.2%" in pce.summary
+    assert pce.dedup_hash == news_screen.compute_brief_dedup_hash(
+        "macro", None, "2026-12-23T13:30:00Z", "Core PCE Price Index MoM"
+    )
     assert pce.published_at == "2026-12-23T13:30:00Z"
 
-    cpi = by_title["CPI MoM (Fallback Date)"]
+    cpi = by_title["CPI 消费者物价指数 环比 (Fallback Date)"]
     assert cpi.importance == 3
     assert "calendar" in cpi.tags and "cpi" in cpi.tags
     assert cpi.published_at == "2026-12-23T13:30:00Z"
 
-    minor = by_title["Consumer Sentiment Final"]
+    minor = by_title["密歇根消费者信心 终值"]
     assert minor.importance == 2
     assert minor.tags == ["calendar"]
 
