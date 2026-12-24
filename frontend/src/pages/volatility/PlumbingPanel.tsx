@@ -6,16 +6,35 @@ import {
   type ChartSeriesConfig,
   LightweightChartWrapper,
 } from '@/components/charts/LightweightChartWrapper'
+import { ModuleCard } from '@/components/ModuleCard'
 import { MethodologyPopover, StatusBadge } from '@/components/Primitives'
 import { type ChartRange, filterPointsByRange } from '@/lib/chartRange'
 import { cn } from '@/lib/utils'
-import { FUNDING_STATE_STYLE } from '@/pages/market/marketFormat'
+import { FUNDING_STATE_STYLE, isNum } from '@/pages/market/marketFormat'
 
 const PERIOD_END_LABELS: Record<string, string> = {
   year_end: '年末窗口',
   quarter_end: '季末窗口',
   month_end: '月末窗口',
   tax_date: '美税日窗口',
+}
+
+const FRED_LABEL_ZH: Record<string, string> = {
+  SOFR_IORB_BP: '隔夜融资利差 (SOFR − 准备金利率)',
+  ANFCI: '调整后金融状况指数',
+  NFCI: '芝加哥联储金融状况指数',
+  NFCILEVERAGE: '芝加哥联储杠杆分项',
+  WALCL: '联储总资产',
+  WDTGAL: '财政部一般账户 (TGA)',
+  WRESBAL: '银行准备金余额',
+  RRPONTSYD: '隔夜逆回购余额 (ON RRP)',
+  SRF: '常备回购便利借用 (SRF)',
+  BAA10Y: '穆迪 BAA 投资级信用利差',
+}
+
+function translateSeriesName(raw: string): string {
+  const key = raw.trim().toUpperCase()
+  return FRED_LABEL_ZH[key] ?? raw
 }
 
 export function PlumbingPanel({
@@ -106,7 +125,6 @@ export function PlumbingPanel({
     }
   }, [])
 
-  // Only render the 2 plumbing-unique charts (BAA10Y & Fed H.4.1 live in MacroChartsTab without duplication).
   const panes = useMemo<
     readonly {
       id: string
@@ -123,10 +141,10 @@ export function PlumbingPanel({
     return [
       {
         id: 'plumbing-sofr-iorb',
-        title: 'SOFR − IORB 利差与 5 日中位 (bp)',
-        emptyMessage: '暂无 SOFR / IORB / IOER 历史序列',
+        title: '隔夜融资利差（SOFR − 准备金利率，bp）',
+        emptyMessage: '暂无隔夜融资利差历史序列',
         series: [
-          { id: 'sofr-iorb', label: 'SOFR−IORB (bp)', kind: 'line', data: pts('SOFR_IORB_BP'), formatValue: (v) => `${v.toFixed(1)} bp` },
+          { id: 'sofr-iorb', label: '当日利差 (bp)', kind: 'line', data: pts('SOFR_IORB_BP'), formatValue: (v) => `${v.toFixed(1)} bp` },
           {
             id: 'sofr-iorb-5d',
             label: '5日中位 (bp)',
@@ -141,11 +159,11 @@ export function PlumbingPanel({
       },
       {
         id: 'plumbing-nfci-leverage',
-        title: 'ANFCI & NFCILEVERAGE (Z 分数 · >0 紧绷 / <0 宽松)',
-        emptyMessage: '暂无 ANFCI / NFCILEVERAGE 历史序列',
+        title: '金融状况与杠杆分项（Z 分数 · >0 紧绷 / <0 宽松）',
+        emptyMessage: '暂无金融状况与杠杆分项历史序列',
         series: [
-          { id: 'anfci', label: 'ANFCI', kind: 'line', data: pts('ANFCI'), formatValue: (v) => v.toFixed(2) },
-          { id: 'nfcileverage', label: 'NFCILEVERAGE', kind: 'line', data: pts('NFCILEVERAGE'), formatValue: (v) => v.toFixed(2) },
+          { id: 'anfci', label: '调整后金融状况指数', kind: 'line', data: pts('ANFCI'), formatValue: (v) => v.toFixed(2) },
+          { id: 'nfcileverage', label: '芝加哥联储杠杆分项', kind: 'line', data: pts('NFCILEVERAGE'), formatValue: (v) => v.toFixed(2) },
         ],
       },
     ]
@@ -154,53 +172,59 @@ export function PlumbingPanel({
   const periodEnd = summary.is_period_end_window
     ? (PERIOD_END_LABELS[summary.period_end_reason ?? ''] ?? '期末/税日窗口')
     : null
-  const missing = summary.missing_inputs ?? []
-  const stale = summary.stale_inputs ?? []
-  const isStressed = summary.funding_state === 'stressed'
+  const missing = (summary.missing_inputs ?? []).map(translateSeriesName)
+  const stale = (summary.stale_inputs ?? []).map(translateSeriesName)
+  const tgaLatest = useMemo(() => {
+    const hist = byKey.get('WDTGAL')?.history ?? []
+    const last = hist.length > 0 ? hist[hist.length - 1]?.value : null
+    return isNum(last) ? last : null
+  }, [byKey])
 
-  return (
-    <section
-      id={embeddedInDisclosure ? undefined : 'plumbing'}
-      aria-label="流动性与融资环境"
-      className={cn(
-        'flex flex-col gap-3',
-        !embeddedInDisclosure && 'tb-plate p-4',
-        !embeddedInDisclosure && isStressed && 'tb-glow-stress',
-      )}
-    >
-      <div className="flex flex-wrap items-center justify-between gap-2 border-b border-border pb-2.5 text-xs">
-        <div className="flex flex-wrap items-center gap-2">
-          <h3 className="text-table font-semibold text-primary">流动性与融资环境</h3>
-          <StatusBadge tone={st.tone}>
-            <span className={cn('h-1.5 w-1.5 rounded-full', st.dot)} aria-hidden="true" />
-            <span>{st.label}</span>
-          </StatusBadge>
-          {periodEnd && <span className="text-xs text-warn">{periodEnd}（排除单日 SRF 毛刺）</span>}
-          <span className="text-secondary">仅作宏观流动性环境观测，非择时或交易信号</span>
-        </div>
-        <div className="flex items-center gap-2 text-muted tabular-nums">
-          <span className="font-mono">截至 {data.as_of ?? '—'}</span>
-          <MethodologyPopover
-            label="口径"
-            title="流动性管道分档与因果滞后口径"
-            items={[
-              {
-                label: '机械分档标准',
-                detail:
-                  '资金充裕（5日中位 ≤ 0bp 且非期末 SRF = 0）；边际收紧（0 < 5日中位 ≤ 5bp 或 ON RRP < $50B 且准备金 13 周下行）；融资承压（5日中位 > 5bp 或非期末 SRF > $0.5B）；缺数或滞后显示数据不足。',
-              },
-              {
-                label: '非预测性边界',
-                detail: `${data.predictive_validity ? `${data.predictive_validity} · ` : ''}管道水位仅作客观描述性观测（规则 ${data.methodology_version}），严禁加减构造合成净流动性指数。`,
-              },
-            ]}
-          />
-        </div>
+  const kpis: readonly { label: string; value: string; note?: string }[] = [
+    {
+      label: 'SOFR − 准备金利率 (5日)',
+      value: isNum(summary.sofr_iorb_5d_median_bp)
+        ? `${summary.sofr_iorb_5d_median_bp > 0 ? '+' : ''}${summary.sofr_iorb_5d_median_bp.toFixed(1)} bp`
+        : '—',
+    },
+    {
+      label: '常备回购便利 (SRF)',
+      value: isNum(summary.srf_takeup_bn) ? `$${summary.srf_takeup_bn.toFixed(1)}B` : '—',
+      note: periodEnd ? '期末排除毛刺' : undefined,
+    },
+    {
+      label: '隔夜逆回购 (ON RRP)',
+      value: isNum(summary.rrp_buffer_bn) ? `$${summary.rrp_buffer_bn.toFixed(1)}B` : '—',
+    },
+    {
+      label: '银行准备金余额',
+      value: isNum(summary.reserves_tn) ? `$${summary.reserves_tn.toFixed(2)}T` : '—',
+    },
+    {
+      label: '财政部一般账户 (TGA)',
+      value: tgaLatest != null ? `$${tgaLatest.toFixed(2)}T` : '—',
+    },
+    {
+      label: '金融状况 / 杠杆分项',
+      value: `${isNum(summary.anfci) ? summary.anfci.toFixed(2) : '—'} / ${isNum(summary.nfci_leverage) ? summary.nfci_leverage.toFixed(2) : '—'}`,
+    },
+  ]
+
+  const content = (
+    <div className="flex flex-col gap-3.5">
+      <div className="grid grid-cols-2 gap-2.5 sm:grid-cols-3 lg:grid-cols-6 text-xs tabular-nums">
+        {kpis.map((item) => (
+          <div key={item.label} className="tb-porcelain flex flex-col gap-1 px-3 py-2.5">
+            <span className="truncate text-muted" title={item.label}>{item.label}</span>
+            <span className="font-mono text-sm font-semibold text-primary">{item.value}</span>
+            {item.note && <span className="text-warn">{item.note}</span>}
+          </div>
+        ))}
       </div>
 
-      <section aria-label="NFCILEVERAGE 符号图例" className="flex flex-wrap items-center justify-between gap-2 border-b border-border pb-2 text-xs text-secondary">
+      <section aria-label="金融状况杠杆符号图例" className="flex flex-wrap items-center justify-between gap-2 border-b border-border pb-2 text-xs text-secondary">
         <div className="flex flex-wrap items-center gap-3">
-          <span className="font-medium text-primary">NFCILEVERAGE 符号说明：</span>
+          <span className="font-medium text-primary">杠杆分项符号说明：</span>
           <span className="text-neg">{legend.positive_meaning}</span>
           <span className="text-pos">{legend.negative_meaning}</span>
         </div>
@@ -209,7 +233,7 @@ export function PlumbingPanel({
 
       <div className="grid gap-3 lg:grid-cols-2">
         {panes.map((pane) => (
-          <figure key={pane.id} className="flex min-w-0 flex-col gap-1 px-0.5">
+          <figure key={pane.id} className="tb-porcelain flex min-w-0 flex-col gap-1 p-2.5">
             <LightweightChartWrapper
               frameless
               series={pane.series}
@@ -238,6 +262,62 @@ export function PlumbingPanel({
           </span>
         )}
       </div>
-    </section>
+    </div>
+  )
+
+  if (embeddedInDisclosure) {
+    return (
+      <section aria-label="流动性与融资环境" className="flex flex-col gap-3">
+        {content}
+      </section>
+    )
+  }
+
+  return (
+    <div id="plumbing" className="scroll-mt-16">
+      <ModuleCard
+        moduleId="market:liquidity-plumbing"
+        kind="liquidity_plumbing"
+        title="流动性与融资环境"
+        subtitle={`截至 ${data.as_of ?? '—'} · 仅作宏观流动性环境观测，非择时信号`}
+        asOf={data.as_of ?? null}
+        route="/market?tab=liquidity"
+        testId="liquidity-plumbing-card"
+        getContext={() => ({
+          funding_state: st.label,
+          sofr_iorb_5d_bp: isNum(summary.sofr_iorb_5d_median_bp) ? Number(summary.sofr_iorb_5d_median_bp.toFixed(1)) : null,
+          srf_bn: isNum(summary.srf_takeup_bn) ? Number(summary.srf_takeup_bn.toFixed(1)) : null,
+          rrp_bn: isNum(summary.rrp_buffer_bn) ? Number(summary.rrp_buffer_bn.toFixed(1)) : null,
+          reserves_tn: isNum(summary.reserves_tn) ? Number(summary.reserves_tn.toFixed(2)) : null,
+          anfci: isNum(summary.anfci) ? Number(summary.anfci.toFixed(2)) : null,
+          nfci_leverage: isNum(summary.nfci_leverage) ? Number(summary.nfci_leverage.toFixed(2)) : null,
+        })}
+        actions={
+          <div className="flex flex-wrap items-center gap-2">
+            <StatusBadge tone={st.tone}>
+              <span className={cn('h-1.5 w-1.5 rounded-full', st.dot)} aria-hidden="true" />
+              <span>{st.label}</span>
+            </StatusBadge>
+            {periodEnd && <StatusBadge tone="warn">{periodEnd}</StatusBadge>}
+            <MethodologyPopover
+              label="口径"
+              title="流动性管道分档与因果滞后口径"
+              items={[
+                {
+                  label: '机械分档标准',
+                  detail: '资金充裕（5日中位 ≤ 0bp 且非期末常备回购 = 0）；边际收紧（0 < 5日中位 ≤ 5bp 或逆回购 < $50B 且准备金 13 周下行）；融资承压（5日中位 > 5bp 或非期末常备回购 > $0.5B）。',
+                },
+                {
+                  label: '非预测性边界',
+                  detail: `管道水位仅作客观描述性观测（规则 ${data.methodology_version}），严禁加减构造合成净流动性指数。`,
+                },
+              ]}
+            />
+          </div>
+        }
+      >
+        {content}
+      </ModuleCard>
+    </div>
   )
 }

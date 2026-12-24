@@ -149,6 +149,26 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/screens/spx-weekly-priors": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Get Spx Weekly Priors
+         * @description Native daily SPX scenario cone & trailing causal OOS scorecard (zero personal data).
+         */
+        get: operations["getSpxWeeklyPriors"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/screens/sectors": {
         parameters: {
             query?: never;
@@ -2592,6 +2612,37 @@ export interface components {
             hy_oas_p50: (number | null)[];
             /** Hy Oas P80 */
             hy_oas_p80: (number | null)[];
+        };
+        /** CrossAssetMatrixModel */
+        CrossAssetMatrixModel: {
+            /** As Of */
+            as_of?: string | null;
+            /**
+             * Summary Zh
+             * @default
+             */
+            summary_zh: string;
+            /** Rows */
+            rows?: components["schemas"]["CrossAssetMatrixRowModel"][];
+        };
+        /** CrossAssetMatrixRowModel */
+        CrossAssetMatrixRowModel: {
+            /** Symbol */
+            symbol: string;
+            /** Label Zh */
+            label_zh: string;
+            /** Ret 1M */
+            ret_1m?: number | null;
+            /** Ret 3M */
+            ret_3m?: number | null;
+            /** Ret 12M Ex1M */
+            ret_12m_ex1m?: number | null;
+            /** Above 200Dma */
+            above_200dma?: boolean | null;
+            /** Corr Spy 63D */
+            corr_spy_63d?: number | null;
+            /** As Of */
+            as_of?: string | null;
         };
         /** CrossAssetProfileResponse */
         CrossAssetProfileResponse: {
@@ -5483,6 +5534,7 @@ export interface components {
             fed_balance_sheet: components["schemas"]["FedBalanceSheetChartModel"];
             /** Cross Asset 36 */
             cross_asset_36: components["schemas"]["CrossAssetRowModel"][];
+            cross_asset_matrix?: components["schemas"]["CrossAssetMatrixModel"] | null;
             yield_curve_regime?: components["schemas"]["YieldCurveRegimeModel"] | null;
             rmp_vs_qe_test?: components["schemas"]["RmpVsQeModel"] | null;
             fed_pivots_and_carry?: components["schemas"]["FedPivotsAndCarryModel"] | null;
@@ -5490,6 +5542,144 @@ export interface components {
             hy_oas_start_date?: string | null;
             baa10y_percentiles?: components["schemas"]["Baa10yPercentilesModel"] | null;
             fed_balance_sheet_delta_13w?: components["schemas"]["FedBalanceSheetDelta13wModel"] | null;
+        };
+        /** MacroStressMetricModel */
+        MacroStressMetricModel: {
+            /** Key */
+            key: string;
+            /** Label */
+            label: string;
+            /** Raw Value */
+            raw_value?: number | null;
+            /** Unit */
+            unit: string;
+            /** Percentile */
+            percentile?: number | null;
+            /** Inverted */
+            inverted: boolean;
+            /** Source Key */
+            source_key: string;
+            /** Obs Date */
+            obs_date?: string | null;
+            /**
+             * N Obs
+             * @default 0
+             */
+            n_obs: number;
+            /**
+             * Stale
+             * @default false
+             */
+            stale: boolean;
+        };
+        /** MacroStressPillarModel */
+        MacroStressPillarModel: {
+            /**
+             * Key
+             * @enum {string}
+             */
+            key: "trend_breadth" | "vol_tail" | "credit_funding" | "rates_carry";
+            /** Title */
+            title: string;
+            /** Score */
+            score?: number | null;
+            /**
+             * Stressed
+             * @default false
+             */
+            stressed: boolean;
+            /**
+             * State
+             * @enum {string}
+             */
+            state: "normal" | "stressed" | "unknown";
+            /** State Label */
+            state_label: string;
+            /**
+             * Available Metrics
+             * @default 0
+             */
+            available_metrics: number;
+            /** Metrics */
+            metrics?: components["schemas"]["MacroStressMetricModel"][];
+        };
+        /** MacroStressSnapshotModel */
+        MacroStressSnapshotModel: {
+            /**
+             * Version
+             * @default v1
+             */
+            version: string;
+            /** As Of */
+            as_of?: string | null;
+            /**
+             * State
+             * @default unknown
+             * @enum {string}
+             */
+            state: "normal" | "caution" | "high" | "unknown";
+            /**
+             * Raw State
+             * @default unknown
+             * @enum {string}
+             */
+            raw_state: "normal" | "caution" | "high" | "unknown";
+            /**
+             * State Label
+             * @default 数据不足
+             */
+            state_label: string;
+            /**
+             * Stressed Pillar Count
+             * @default 0
+             */
+            stressed_pillar_count: number;
+            /**
+             * Available Pillar Count
+             * @default 0
+             */
+            available_pillar_count: number;
+            /**
+             * Calm Streak
+             * @default 0
+             */
+            calm_streak: number;
+            /**
+             * Exit Required Days
+             * @default 2
+             */
+            exit_required_days: number;
+            /**
+             * Hysteresis Active
+             * @default false
+             */
+            hysteresis_active: boolean;
+            /**
+             * Summary Zh
+             * @default
+             */
+            summary_zh: string;
+            /** Pillars */
+            pillars?: components["schemas"]["MacroStressPillarModel"][];
+            /** Transitions */
+            transitions?: components["schemas"]["MacroStressTransitionModel"][];
+        };
+        /** MacroStressTransitionModel */
+        MacroStressTransitionModel: {
+            /** Date */
+            date: string;
+            /**
+             * From State
+             * @enum {string}
+             */
+            from_state: "normal" | "caution" | "high" | "unknown";
+            /**
+             * To State
+             * @enum {string}
+             */
+            to_state: "normal" | "caution" | "high" | "unknown";
+            /** Stressed Pillar Count */
+            stressed_pillar_count: number;
         };
         /** MacroVolDrilldownResponse */
         MacroVolDrilldownResponse: {
@@ -5563,6 +5753,8 @@ export interface components {
             today: components["schemas"]["Today"];
             summary: components["schemas"]["Summary"];
             four_pillars?: components["schemas"]["FourPillarsRadarModel"] | null;
+            macro_stress?: components["schemas"]["MacroStressSnapshotModel"] | null;
+            cross_asset_matrix?: components["schemas"]["CrossAssetMatrixModel"] | null;
             slow_cycle_footnote?: components["schemas"]["SlowCycleFootnoteModel"] | null;
             /** Trend Benchmarks */
             trend_benchmarks?: components["schemas"]["TrendBenchmark"][];
@@ -8322,6 +8514,7 @@ export interface components {
             market_summary: components["schemas"]["RadarMarketSummaryModel"];
             collateral_state?: components["schemas"]["RadarCollateralStateModel"] | null;
             vol_term_hysteresis?: components["schemas"]["RadarVolTermHysteresisModel"] | null;
+            spx_path?: components["schemas"]["SpxPathCompactSummaryModel"] | null;
             /** Active Events */
             active_events?: components["schemas"]["RadarActiveEventItemModel"][];
             /** Warning Events */
@@ -9906,6 +10099,125 @@ export interface components {
             /** Supporting Periods */
             supporting_periods: number;
         };
+        /** SpxBranchProbsModel */
+        SpxBranchProbsModel: {
+            /** Bear */
+            bear: number;
+            /** Range */
+            range: number;
+            /** Bull */
+            bull: number;
+            /** Sample Count */
+            sample_count: number;
+            /** Dirichlet Prior */
+            dirichlet_prior: number;
+        };
+        /** SpxBucketScoreModel */
+        SpxBucketScoreModel: {
+            /** N Origins */
+            n_origins: number;
+            /** Brier Score */
+            brier_score?: number | null;
+            /** Brier Skill Vs Uniform */
+            brier_skill_vs_uniform?: number | null;
+            /** Cov 68 Pct */
+            cov_68_pct?: number | null;
+            /** Cov 90 Pct */
+            cov_90_pct?: number | null;
+        };
+        /** SpxForecastDayModel */
+        SpxForecastDayModel: {
+            /** Step */
+            step: number;
+            /** Date */
+            date: string;
+            /**
+             * Session Type
+             * @enum {string}
+             */
+            session_type: "regular" | "early_1300";
+            /** Events */
+            events?: string[];
+            /** Variance Mult */
+            variance_mult: number;
+            /** Mult Source */
+            mult_source: string;
+            /** Cum Sigma Pct */
+            cum_sigma_pct: number;
+            /** Median */
+            median: number;
+            band_68: components["schemas"]["SpxPriceBandModel"];
+            band_90: components["schemas"]["SpxPriceBandModel"];
+        };
+        /** SpxPathCompactSummaryModel */
+        SpxPathCompactSummaryModel: {
+            /**
+             * Model Version
+             * @default spx-path-v1
+             */
+            model_version: string;
+            /** As Of */
+            as_of?: string | null;
+            /** Spot */
+            spot?: number | null;
+            /** Horizon Days */
+            horizon_days: number;
+            /**
+             * Vol Term State
+             * @enum {string}
+             */
+            vol_term_state: "contango" | "flat" | "backwardation" | "unknown";
+            branch_probs: components["schemas"]["SpxBranchProbsModel"];
+            day_end_band_68?: components["schemas"]["SpxPriceBandModel"] | null;
+            day_end_band_90?: components["schemas"]["SpxPriceBandModel"] | null;
+            /** Brier Score */
+            brier_score?: number | null;
+            /** Cov 68 Pct */
+            cov_68_pct?: number | null;
+            /** Cov 90 Pct */
+            cov_90_pct?: number | null;
+            /**
+             * Event Count
+             * @default 0
+             */
+            event_count: number;
+            /**
+             * Is Sr Wall
+             * @default false
+             * @constant
+             */
+            is_sr_wall: false;
+        };
+        /** SpxPathScorecardModel */
+        SpxPathScorecardModel: {
+            /** N Origins */
+            n_origins: number;
+            /** Brier Score */
+            brier_score?: number | null;
+            /** Brier Uniform */
+            brier_uniform: number;
+            /** Brier Skill Vs Uniform */
+            brier_skill_vs_uniform?: number | null;
+            /** Cov 68 Pct */
+            cov_68_pct?: number | null;
+            /** Cov 90 Pct */
+            cov_90_pct?: number | null;
+            /** By Vol Term */
+            by_vol_term?: {
+                [key: string]: components["schemas"]["SpxBucketScoreModel"];
+            };
+            /** By Gex Regime */
+            by_gex_regime?: {
+                [key: string]: components["schemas"]["SpxBucketScoreModel"];
+            };
+        };
+        /** SpxPriceBandModel */
+        SpxPriceBandModel: {
+            /** Low */
+            low: number;
+            /** High */
+            high: number;
+        };
         /** SpxRegimeChartModel */
         SpxRegimeChartModel: {
             /** Dates */
@@ -9916,6 +10228,84 @@ export interface components {
             sma200: (number | null)[];
             /** Regime Zones */
             regime_zones: components["schemas"]["RegimeZoneModel"][];
+        };
+        /** SpxRegimeStateModel */
+        SpxRegimeStateModel: {
+            /** Above Ema20 */
+            above_ema20?: boolean | null;
+            /** Above Ma50 */
+            above_ma50?: boolean | null;
+        };
+        /** SpxWeeklyPriorsResponse */
+        SpxWeeklyPriorsResponse: {
+            /**
+             * Schema Version
+             * @default tb.spx_weekly_priors/1
+             * @constant
+             */
+            schema_version: "tb.spx_weekly_priors/1";
+            /**
+             * Model Version
+             * @default spx-path-v1
+             */
+            model_version: string;
+            /** As Of */
+            as_of?: string | null;
+            /** Spot */
+            spot?: number | null;
+            /** Horizon Days */
+            horizon_days: number;
+            /** Scorecard Days */
+            scorecard_days: number;
+            /**
+             * Contains Personal Positions
+             * @default false
+             * @constant
+             */
+            contains_personal_positions: false;
+            /**
+             * Is Sr Wall
+             * @default false
+             * @constant
+             */
+            is_sr_wall: false;
+            /**
+             * Vol Term State
+             * @enum {string}
+             */
+            vol_term_state: "contango" | "flat" | "backwardation" | "unknown";
+            /** Iv Source */
+            iv_source: string;
+            /** Iv Annual Pct */
+            iv_annual_pct?: number | null;
+            /** Rv Annual Pct */
+            rv_annual_pct?: number | null;
+            /** Vrp Shrinkage Factor */
+            vrp_shrinkage_factor: number;
+            /** Base Sigma Daily Pct */
+            base_sigma_daily_pct?: number | null;
+            /**
+             * Gex Regime
+             * @enum {string}
+             */
+            gex_regime: "positive_dampening" | "negative_amplifying" | "neutral" | "unavailable";
+            regime_state: components["schemas"]["SpxRegimeStateModel"];
+            branch_probs: components["schemas"]["SpxBranchProbsModel"];
+            /** Days */
+            days?: components["schemas"]["SpxForecastDayModel"][];
+            /**
+             * Fhs Sample Count
+             * @default 0
+             */
+            fhs_sample_count: number;
+            /**
+             * Fhs Fallback Normal
+             * @default true
+             */
+            fhs_fallback_normal: boolean;
+            scorecard: components["schemas"]["SpxPathScorecardModel"];
+            /** Warnings */
+            warnings?: string[];
         };
         /** SpyQqqStructureModel */
         SpyQqqStructureModel: {
@@ -11883,6 +12273,8 @@ export interface components {
             collateral_state?: components["schemas"]["CollateralStateModel"] | null;
             expected_ranges?: components["schemas"]["ExpectedRangesPanelModel"] | null;
             options_structure?: components["schemas"]["OptionsStructurePanelModel"] | null;
+            cross_asset_matrix?: components["schemas"]["CrossAssetMatrixModel"] | null;
+            spx_path?: components["schemas"]["SpxPathCompactSummaryModel"] | null;
         };
         /** VrpPointModel */
         VrpPointModel: {
@@ -12345,6 +12737,39 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["VolatilityScreen"];
+                };
+            };
+        };
+    };
+    getSpxWeeklyPriors: {
+        parameters: {
+            query?: {
+                horizon_days?: number;
+                scorecard_days?: number;
+                as_of?: string | null;
+            };
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["SpxWeeklyPriorsResponse"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
                 };
             };
         };

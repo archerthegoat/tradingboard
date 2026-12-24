@@ -1,7 +1,7 @@
 import { useQuery } from '@tanstack/react-query'
 import type { IRange, Time } from 'lightweight-charts'
 import { RotateCcw } from 'lucide-react'
-import { useCallback, useId, useMemo, useRef, useState } from 'react'
+import { useCallback, useMemo, useRef, useState } from 'react'
 import {
   type BreadthHistoryPoint,
   type BreadthScreen,
@@ -17,7 +17,6 @@ import {
   type ChartSeriesConfig,
   LightweightChartWrapper,
 } from '@/components/charts/LightweightChartWrapper'
-import { WarRoomSvgDefs } from '@/components/charts/warRoomSvg'
 import {
   Disclosure,
   MethodologyPopover,
@@ -197,7 +196,7 @@ export function BreadthPage({ embedded = false }: { embedded?: boolean } = {}) {
   const range: ChartRange = rawRange === '3M' || rawRange === '6M' || rawRange === '1Y' ? rawRange : '1Y'
   const [showRspSpy, setShowRspSpy] = useState(true)
   const [hoveredDate, setHoveredDate] = useState<string | null>(null)
-  const [pinnedDate, setPinnedDate] = useState<string | null>(null)
+  const [pinnedDate] = useState<string | null>(null)
 
   const handlesRef = useRef<Map<string, ChartReadyHandle>>(new Map())
   const rangeUnsubsRef = useRef<Map<string, () => void>>(new Map())
@@ -234,9 +233,6 @@ export function BreadthPage({ embedded = false }: { embedded?: boolean } = {}) {
   const validHoveredDate = hoveredDate && rangedByDate.has(hoveredDate) ? hoveredDate : null
   const validPinnedDate = pinnedDate && rangedByDate.has(pinnedDate) ? pinnedDate : null
   const activeScrubDate = validHoveredDate ?? validPinnedDate
-  const latestRangedDate = rangedHistory[rangedHistory.length - 1]?.date ?? null
-  const isHistoricalScrub = Boolean(activeScrubDate && activeScrubDate !== latestRangedDate)
-  const activeSnapshot = activeScrubDate ? (rangedByDate.get(activeScrubDate) ?? null) : null
 
   const syncCrosshairAcrossPanes = useCallback((sourcePaneId: string | null, time: string | null) => {
     if (syncingCrosshairRef.current) return
@@ -266,16 +262,6 @@ export function BreadthPage({ embedded = false }: { embedded?: boolean } = {}) {
       syncCrosshairAcrossPanes(sourcePaneId, time ?? validPinnedDate)
     },
     [syncCrosshairAcrossPanes, validPinnedDate],
-  )
-
-  const handlePinDate = useCallback(
-    (time: string | null) => {
-      const nextPin = time && time !== latestRangedDate ? time : null
-      setPinnedDate(nextPin)
-      setHoveredDate(null)
-      syncCrosshairAcrossPanes(null, nextPin)
-    },
-    [latestRangedDate, syncCrosshairAcrossPanes],
   )
 
   const handleChartReady = useCallback((paneId: string, handle: ChartReadyHandle | null) => {
@@ -546,16 +532,25 @@ export function BreadthPage({ embedded = false }: { embedded?: boolean } = {}) {
     }
   }, [data, hasRspSpy, hasSpx, rangedByDate, rangedHistory, showRspSpy])
 
-  const unifiedRatios = useMemo<UnifiedRatioRow[]>(
-    () =>
-      data
-        ? [
-            ...(Array.isArray(data.divergence_ratios) ? data.divergence_ratios.map((r) => ({ ...r, categoryLabel: '背离' })) : []),
-            ...(Array.isArray(data.offense_defense) ? data.offense_defense.map((r) => ({ ...r, categoryLabel: '攻防' })) : []),
-          ]
-        : [],
-    [data],
-  )
+  const unifiedRatios = useMemo<UnifiedRatioRow[]>(() => {
+    if (!data) return []
+    const combined: UnifiedRatioRow[] = [
+      ...(Array.isArray(data.divergence_ratios) ? data.divergence_ratios.map((r) => ({ ...r, categoryLabel: '背离' })) : []),
+      ...(Array.isArray(data.offense_defense) ? data.offense_defense.map((r) => ({ ...r, categoryLabel: '攻防' })) : []),
+    ]
+    // Deduplicate RSP÷SPY & QQQ÷SPY (and any duplicate keys) so every ratio renders strictly ONCE.
+    const seen = new Set<string>()
+    const deduped: UnifiedRatioRow[] = []
+    for (const r of combined) {
+      const normKey = r.key.trim().toUpperCase().replace(/[^A-Z0-9]+/g, '_')
+      if (seen.has(normKey)) continue
+      seen.add(normKey)
+      // When RSP÷SPY is already plotted in the top ratio line chart, exclude it from the card grid.
+      if (normKey === 'RSP_SPY' && showRspSpy && hasRspSpy) continue
+      deduped.push(r)
+    }
+    return deduped
+  }, [data, hasRspSpy, showRspSpy])
 
   if (query.isPending) return <PageSkeleton />
   if (query.isError) {
@@ -573,13 +568,11 @@ export function BreadthPage({ embedded = false }: { embedded?: boolean } = {}) {
   const stateLabel = data.breadth_state_label_zh?.trim() || stateVisual.fallbackLabel
   const stateExplainer = data.breadth_state_explainer_zh?.trim() || stateVisual.fallbackExplainer
 
-  const scrubberIdx =
-    activeScrubDate && rangedHistory.length > 0
-      ? Math.max(
-          0,
-          rangedHistory.findIndex((p) => p.date === activeScrubDate),
-        )
-      : Math.max(0, rangedHistory.length - 1)
+  const gatedLatest = cov.gate_passed
+  const headerEma20 = gatedLatest ? data.internal.above_ema20_pct : null
+  const headerMa50 = gatedLatest ? data.internal.above_ma50_pct : null
+  const headerMa200 = gatedLatest ? data.internal.above_ma200_pct : null
+  const headerNet52 = gatedLatest ? data.internal.net_new_high_52w : null
 
   const content = (
     <div className={cn('flex flex-col gap-4', !embedded && 'mx-auto max-w-[1320px] px-5 py-5 sm:px-8')}>
@@ -590,6 +583,23 @@ export function BreadthPage({ embedded = false }: { embedded?: boolean } = {}) {
             {cov.gate_passed ? '门禁通过' : '门禁阻断'} · {cov.aligned}/{cov.total}（{cov.coverage_pct.toFixed(1)}%）
             {cov.gate_passed && data.internal.as_of && data.internal.as_of !== data.as_of ? ` · 内部截至 ${data.internal.as_of}` : ''}
           </StatusBadge>
+          <span
+            data-testid="breadth-header-ma-pills"
+            className="inline-flex flex-wrap items-center gap-2 font-mono text-xs tabular-nums text-secondary"
+          >
+            <span>20EMA <strong className="text-primary">{fmtPct(headerEma20)}</strong></span>
+            <span>·</span>
+            <span>50MA <strong className="text-primary">{fmtPct(headerMa50)}</strong></span>
+            <span>·</span>
+            <span>200MA <strong className="text-primary">{fmtPct(headerMa200)}</strong></span>
+            <span>·</span>
+            <span>
+              净新高{' '}
+              <strong className={changeColor(headerNet52)}>
+                {headerNet52 == null ? '—' : `${headerNet52 > 0 ? '+' : ''}${headerNet52}`}
+              </strong>
+            </span>
+          </span>
           <span role="region" aria-label="幸存者偏差提示" title={data.survivor_bias_warning} className="text-secondary">
             静态成分·存在幸存者偏差
           </span>
@@ -622,7 +632,6 @@ export function BreadthPage({ embedded = false }: { embedded?: boolean } = {}) {
             onChange={(next) => {
               setRange(next)
               setHoveredDate(null)
-              setPinnedDate(null)
             }}
             size="xs"
           />
@@ -669,19 +678,19 @@ export function BreadthPage({ embedded = false }: { embedded?: boolean } = {}) {
         </section>
       )}
 
-      <div className="grid items-start gap-4 lg:grid-cols-12">
+      <div className="flex flex-col gap-4">
         <TelemetryPlate
           ariaLabel="内部广度走势"
-          title={`SPX × 均线广度 × 52W 净新高（近 ${range}）`}
-          subtitle="三轨时间轴同步 · 悬停或拖动滑块联动右侧三环仪表盘"
+          title={`SPX × RSP÷SPY 与均线广度（近 ${range}）`}
+          subtitle="上轨比值线图 · 下轨 0%–100% 均线广度 · 实时 50MA/200MA 见顶部胶囊"
           verdictHeadline={`${stateLabel} · ${stateExplainer}`}
           verdictTone={stateVisual.tone}
           stressed={stateVisual.stressed}
-          explainerTitle="市场广度三轨同步图 · 怎么看"
+          explainerTitle="市场广度与比值线图 · 怎么看"
           explainerSteps={BREADTH_CHART_EXPLAINER}
           chartFocus={{
             chartId: 'breadth-three-track',
-            title: `市场广度三轨同步走势（近 ${range}）`,
+            title: `市场广度与比值走势（近 ${range}）`,
             summaryMetrics: {
               breadth_state: data.breadth_state,
               breadth_state_label: stateLabel,
@@ -725,7 +734,7 @@ export function BreadthPage({ embedded = false }: { embedded?: boolean } = {}) {
               )}
             </>
           }
-          className="lg:col-span-8"
+          className="w-full"
         >
           <div data-testid="breadth-synced-tracks" data-range={range} className="flex flex-col gap-2.5">
             {/* Pane 1: Clean SPX Close + toggleable dual-scale RSP ÷ SPY + Narrowing (amber) & Thrust (emerald) beacons */}
@@ -803,82 +812,19 @@ export function BreadthPage({ embedded = false }: { embedded?: boolean } = {}) {
                 />
               </div>
             </Disclosure>
-
-            {/* Interactive Timeline Scrubber synced with right-side 3-Ring Gauge */}
-            {rangedHistory.length >= 2 && (
-              <div
-                data-testid="breadth-time-scrubber"
-                aria-label="广度历史时间轴滑块"
-                className="tb-plate-hairline flex flex-col gap-2 px-3 py-2.5 text-xs tabular-nums"
-              >
-                <div className="flex flex-wrap items-center justify-between gap-2">
-                  <div className="flex items-center gap-2">
-                    <span className="font-medium text-primary">历史快照时间轴</span>
-                    <span className="font-mono text-secondary">
-                      {activeSnapshot?.date ?? latestRangedDate ?? '—'}
-                    </span>
-                    {isHistoricalScrub ? (
-                      <StatusBadge tone="info">历史回放</StatusBadge>
-                    ) : (
-                      <StatusBadge tone="pos">当前最新</StatusBadge>
-                    )}
-                  </div>
-                  <div className="flex items-center gap-2">
-                    <span className="text-muted">拖动或悬停上方图表联动右侧三环</span>
-                    {isHistoricalScrub && (
-                      <button
-                        type="button"
-                        onClick={() => handlePinDate(null)}
-                        className="inline-flex h-6 items-center gap-1 rounded border border-border-strong bg-surface px-2 text-xs text-primary hover:bg-hover"
-                      >
-                        <RotateCcw className="h-3 w-3" aria-hidden="true" />
-                        <span>回到最新</span>
-                      </button>
-                    )}
-                  </div>
-                </div>
-                <div className="flex items-center gap-2.5">
-                  <span className="shrink-0 font-mono text-muted">{rangedHistory[0]?.date.slice(5) ?? ''}</span>
-                  <input
-                    type="range"
-                    aria-label="广度历史日期滑块"
-                    className="h-1.5 flex-1 cursor-pointer accent-warn"
-                    min={0}
-                    max={rangedHistory.length - 1}
-                    step={1}
-                    value={scrubberIdx}
-                    onChange={(e) => {
-                      const idx = Number(e.target.value)
-                      const pt = rangedHistory[idx]
-                      handlePinDate(pt ? pt.date : null)
-                    }}
-                  />
-                  <span className="shrink-0 font-mono text-muted">{latestRangedDate?.slice(5) ?? ''}</span>
-                </div>
-              </div>
-            )}
           </div>
         </TelemetryPlate>
-
-        <div className="flex flex-col gap-4 lg:sticky lg:top-3 lg:col-span-4">
-          <ConcentricBreadthGaugePanel
-            data={data}
-            activePoint={isHistoricalScrub ? activeSnapshot : null}
-            isHistorical={isHistoricalScrub}
-            onResetLatest={() => handlePinDate(null)}
-          />
-        </div>
       </div>
 
       <TelemetryPlate
         ariaLabel="市场结构比值"
-        title="攻防与背离 1Y 分位拔河图"
-        subtitle="以 50% 中位为拔河中轴，直观对比各比值 1 年所处分位与 50 日均线方向"
-        explainerTitle="攻防与背离比值 · 怎么看"
+        title="风格攻守 · 1Y 分位"
+        subtitle="以 50% 中位为中轴对比近 1 年分位与 50 日均线方向（RSP÷SPY 与 QQQ÷SPY 仅展示一次）"
+        explainerTitle="风格攻守 · 1Y 分位 · 怎么看"
         explainerSteps={RATIO_TUG_EXPLAINER}
         chartFocus={{
           chartId: 'breadth-structure-ratios',
-          title: '市场结构攻防与背离 1Y 分位拔河图',
+          title: '风格攻守 · 1Y 分位',
           summaryMetrics: {
             ratio_count: unifiedRatios.length,
             rsp_spy_pct_1y: data.divergence_ratios.find((r) => r.key === 'RSP_SPY')?.pct_1y ?? null,
@@ -886,7 +832,7 @@ export function BreadthPage({ embedded = false }: { embedded?: boolean } = {}) {
         }}
       >
         {unifiedRatios.length === 0 ? (
-          <p className="py-4 text-center text-xs text-muted">暂无市场结构比值数据</p>
+          <p className="py-4 text-center text-xs text-muted">暂无风格攻守比值数据</p>
         ) : (
           <div className="grid grid-cols-1 gap-3 md:grid-cols-2 xl:grid-cols-3">
             {unifiedRatios.map((r) => (
@@ -899,228 +845,6 @@ export function BreadthPage({ embedded = false }: { embedded?: boolean } = {}) {
   )
 
   return embedded ? content : <main className="min-h-0 flex-1 overflow-y-auto overscroll-y-contain">{content}</main>
-}
-
-function ConcentricBreadthGaugePanel({
-  data,
-  activePoint,
-  isHistorical,
-  onResetLatest,
-}: {
-  data: BreadthScreen
-  activePoint: BreadthHistoryPoint | null
-  isHistorical: boolean
-  onResetLatest: () => void
-}) {
-  const uid = useId().replace(/:/g, '')
-  const it = data.internal
-  const gated = isHistorical ? Boolean(activePoint?.gate_passed) : it.coverage.gate_passed
-
-  const ema20Val = isHistorical ? (activePoint?.above_ema20_pct ?? null) : gated ? it.above_ema20_pct : null
-  const ma50Val = isHistorical ? (activePoint?.above_ma50_pct ?? null) : gated ? it.above_ma50_pct : null
-  const ma200Val = isHistorical ? (activePoint?.above_ma200_pct ?? null) : gated ? it.above_ma200_pct : null
-  const netVal = isHistorical ? (activePoint?.net_new_high_52w ?? null) : gated ? it.net_new_high_52w : null
-
-  const rings = [
-    {
-      key: 'ema20',
-      label: '站上 20 日均线（EMA20）',
-      short: '20EMA',
-      value: ema20Val,
-      eligible: it.eligible_ema20,
-      radius: 74,
-      color: CHART_COLORS.info,
-      glowFilter: `url(#${uid}-glow-cyan)`,
-    },
-    {
-      key: 'ma50',
-      label: '站上 50 日均线（MA50）',
-      short: '50MA',
-      value: ma50Val,
-      eligible: it.eligible_ma50,
-      radius: 56,
-      color: CHART_COLORS.pos,
-      glowFilter: undefined,
-    },
-    {
-      key: 'ma200',
-      label: '站上 200 日均线（MA200）',
-      short: '200MA',
-      value: ma200Val,
-      eligible: it.eligible_ma200,
-      radius: 38,
-      color: CHART_COLORS.warn,
-      glowFilter: undefined,
-    },
-  ] as const
-
-  const centerValue = gated && isNum(ma50Val) ? `${ma50Val.toFixed(0)}%` : '—'
-  const subtitle = isHistorical && activePoint
-    ? `历史快照 ${activePoint.date} · 覆盖率 ${activePoint.coverage_pct.toFixed(1)}%`
-    : it.as_of && it.as_of !== data.as_of
-      ? `截至 ${it.as_of}（等待最新成分日线）`
-      : '20EMA 外环 · 50MA 中环 · 200MA 内环'
-
-  return (
-    <section
-      aria-label="SP500 内部广度"
-      data-snapshot-date={isHistorical && activePoint ? activePoint.date : (it.as_of ?? data.as_of ?? '')}
-      data-snapshot-mode={isHistorical ? 'historical' : 'latest'}
-      className="tb-plate overflow-hidden"
-    >
-      <header className="flex flex-wrap items-center justify-between gap-2 border-b border-border px-4 py-3">
-        <div className="flex min-w-0 flex-col gap-0.5">
-          <h2 className="text-heading font-semibold tracking-tight text-primary">SP500 三环广度仪表盘</h2>
-          <span className="text-xs text-secondary tabular-nums">{subtitle}</span>
-        </div>
-        <div className="flex shrink-0 items-center gap-1.5">
-          {isHistorical && activePoint ? (
-            <>
-              <StatusBadge tone="info">历史 · {activePoint.date}</StatusBadge>
-              <button
-                type="button"
-                onClick={onResetLatest}
-                aria-label="恢复最新广度快照"
-                className="inline-flex h-6 items-center gap-1 rounded border border-border-strong bg-canvas px-2 text-xs text-secondary hover:bg-hover hover:text-primary"
-              >
-                <RotateCcw className="h-3 w-3" aria-hidden="true" />
-                <span>最新</span>
-              </button>
-            </>
-          ) : (
-            <StatusBadge tone="pos">当前最新</StatusBadge>
-          )}
-        </div>
-      </header>
-
-      <div className="flex flex-col items-center gap-4 px-4 py-4">
-        <div className="flex items-center justify-center">
-          <svg
-            role="img"
-            aria-label="SP500 均线三环同心仪表盘"
-            width={184}
-            height={184}
-            viewBox="0 0 184 184"
-            className="select-none"
-          >
-            <WarRoomSvgDefs prefix={uid} />
-            <g transform="rotate(-90 92 92)">
-              {rings.map((ring) => {
-                const c = 2 * Math.PI * ring.radius
-                const pct = isNum(ring.value) ? Math.max(0, Math.min(100, ring.value)) : 0
-                const dashOffset = c * (1 - pct / 100)
-                return (
-                  <g key={ring.key} data-ring={ring.key} data-pct={isNum(ring.value) ? pct.toFixed(1) : ''}>
-                    <circle
-                      cx={92}
-                      cy={92}
-                      r={ring.radius}
-                      fill="none"
-                      stroke="#E2E8F0"
-                      strokeWidth="10"
-                    />
-                    <circle
-                      data-role="ring-progress"
-                      cx={92}
-                      cy={92}
-                      r={ring.radius}
-                      fill="none"
-                      stroke={ring.color}
-                      strokeOpacity={isNum(ring.value) ? 1 : 0}
-                      strokeWidth="10"
-                      strokeLinecap="round"
-                      strokeDasharray={c.toFixed(2)}
-                      strokeDashoffset={dashOffset.toFixed(2)}
-                      filter={isNum(ring.value) ? ring.glowFilter : undefined}
-                      className="transition-[stroke-dashoffset] duration-300 ease-out motion-reduce:transition-none"
-                    />
-                  </g>
-                )
-              })}
-            </g>
-            <text
-              x={92}
-              y={88}
-              textAnchor="middle"
-              fontSize="20"
-              fontWeight="700"
-              fill={CHART_COLORS.primaryText}
-              className="font-mono tabular-nums"
-            >
-              {centerValue}
-            </text>
-            <text x={92} y={108} textAnchor="middle" fontSize="12" fill={CHART_COLORS.axisText}>
-              {gated ? '50MA 中枢' : '门禁阻断'}
-            </text>
-          </svg>
-        </div>
-
-        <div className="w-full divide-y divide-border rounded-lg border border-border bg-canvas/80 px-3">
-          {rings.map((ring) => {
-            // Honest v8 semantics: >=80% is strong/thrust zone (emerald/neutral, NEVER red!), <20% is ice-point watch (info cyan).
-            const zoneTag = isNum(ring.value)
-              ? ring.value >= 80
-                ? data.breadth_state === 'short_term_crowded' && !isHistorical
-                  ? { text: '偏拥挤', tone: 'neutral' as const }
-                  : { text: '强势/推力区', tone: 'pos' as const }
-                : ring.value < 20
-                  ? { text: '冰点观察', tone: 'info' as const }
-                  : null
-              : null
-            return (
-              <article
-                key={ring.key}
-                aria-label={ring.label}
-                className="flex items-center justify-between gap-2 py-2.5 text-table tabular-nums"
-              >
-                <div className="flex items-center gap-2">
-                  <span className="h-2.5 w-2.5 shrink-0 rounded-full" style={{ backgroundColor: ring.color }} aria-hidden="true" />
-                  <span className="font-medium text-primary">{ring.short}</span>
-                  {zoneTag && <StatusBadge tone={zoneTag.tone}>{zoneTag.text}</StatusBadge>}
-                </div>
-                <div className="flex items-baseline gap-2.5 font-mono">
-                  <span className="font-semibold text-primary">{fmtPct(ring.value)}</span>
-                  {!isHistorical && (
-                    <span className="text-xs text-muted">
-                      {ring.eligible}/{it.coverage.total}
-                    </span>
-                  )}
-                </div>
-              </article>
-            )
-          })}
-
-          <article aria-label="52 周净新高" className="flex items-center justify-between gap-2 py-2.5 text-table tabular-nums">
-            <span className="font-medium text-primary">52 周新高 − 新低</span>
-            <div className="flex items-center gap-2.5">
-              {!isHistorical && (
-                <span className="text-xs text-secondary">
-                  新高 <span className="font-mono font-medium text-pos">{gated ? (it.new_high_52w ?? '—') : '—'}</span> · 新低{' '}
-                  <span className="font-mono font-medium text-neg">{gated ? (it.new_low_52w ?? '—') : '—'}</span>
-                </span>
-              )}
-              <span className={cn('min-w-[40px] text-right font-mono font-semibold', changeColor(netVal))}>
-                {netVal == null ? '—' : `${netVal > 0 ? '+' : ''}${netVal}`}
-              </span>
-            </div>
-          </article>
-
-          {isHistorical && activePoint && (isNum(activePoint.spx_close) || isNum(activePoint.rsp_spy_ratio)) && (
-            <div className="flex items-center justify-between gap-2 py-2 text-xs text-secondary tabular-nums">
-              <span>当日指数参考</span>
-              <span className="font-mono text-primary">
-                {isNum(activePoint.spx_close)
-                  ? `SPX ${activePoint.spx_close.toLocaleString('en-US', { maximumFractionDigits: 1 })}`
-                  : ''}
-                {isNum(activePoint.spx_close) && isNum(activePoint.rsp_spy_ratio) ? ' · ' : ''}
-                {isNum(activePoint.rsp_spy_ratio) ? `RSP÷SPY ${activePoint.rsp_spy_ratio.toFixed(4)}` : ''}
-              </span>
-            </div>
-          )}
-        </div>
-      </div>
-    </section>
-  )
 }
 
 function RatioTugOfWarCard({ row }: { row: UnifiedRatioRow }) {

@@ -66,6 +66,168 @@ function unwrapOptional<T>(res: { data?: T; error?: unknown; response: Response 
 
 export type MarketScreen = S<'MarketScreen'>
 export type MarketScreenWithPillars = MarketScreen
+
+// ---------------------------------------------------------------------------
+// Wave 2 Additive Contracts (local optional helpers until `make api` syncs schema.d.ts)
+// ---------------------------------------------------------------------------
+
+export type MacroStressState = 'normal' | 'caution' | 'high' | 'unknown' | 'stressed'
+export type MacroStressPillarKey = 'trend_breadth' | 'vol_tail' | 'credit_funding' | 'rates_carry'
+
+export type MacroStressMetricModel = {
+  key: string
+  label: string
+  raw_value?: number | null
+  unit?: string | null
+  percentile?: number | null
+  inverted?: boolean
+  source_key?: string | null
+  obs_date?: string | null
+  n_obs?: number | null
+  stale?: boolean
+}
+
+export type MacroStressPillarModel = {
+  key: MacroStressPillarKey
+  title: string
+  score?: number | null
+  stressed: boolean
+  state: MacroStressState
+  state_label?: string | null
+  available_metrics?: number
+  metrics?: MacroStressMetricModel[]
+}
+
+export type MacroStressTransitionModel = {
+  date: string
+  from_state: MacroStressState
+  to_state: MacroStressState
+  stressed_pillar_count: number
+}
+
+export type MacroStressModel = {
+  version: string
+  as_of?: string | null
+  state: MacroStressState
+  raw_state?: MacroStressState | null
+  state_label?: string | null
+  stressed_pillar_count: number
+  available_pillar_count: number
+  calm_streak: number
+  exit_required_days: number
+  hysteresis_active: boolean
+  summary_zh?: string | null
+  pillars?: MacroStressPillarModel[]
+  transitions?: MacroStressTransitionModel[]
+}
+
+export type CrossAssetMatrixRowModel = {
+  symbol: string
+  label_zh: string
+  ret_1m?: number | null
+  ret_3m?: number | null
+  ret_12m_ex1m?: number | null
+  above_200dma?: boolean | null
+  corr_spy_63d?: number | null
+  as_of?: string | null
+}
+
+export type CrossAssetMatrixModel = {
+  as_of?: string | null
+  summary_zh?: string | null
+  rows?: CrossAssetMatrixRowModel[]
+}
+
+export type SpxPathBandModel = {
+  low: number
+  high: number
+}
+
+export type SpxPathBranchProbsModel = {
+  bear: number
+  range: number
+  bull: number
+  sample_count?: number | null
+  dirichlet_prior?: number | null
+}
+
+export type SpxPathDayModel = {
+  step: number
+  date: string
+  session_type: 'regular' | 'early_1300' | string
+  events: string[]
+  variance_mult: number | null
+  mult_source?: string | null
+  cum_sigma_pct: number | null
+  median: number
+  band_68: SpxPathBandModel
+  band_90: SpxPathBandModel
+}
+
+export type SpxPathScorecardBucketModel = {
+  n_origins?: number | null
+  cov_68_pct?: number | null
+  cov_90_pct?: number | null
+  brier_score?: number | null
+}
+
+export type SpxPathScorecardModel = {
+  n_origins: number | null
+  brier_score: number | null
+  brier_uniform?: number | null
+  brier_skill_vs_uniform?: number | null
+  cov_68_pct: number | null
+  cov_90_pct: number | null
+  by_vol_term?: Record<string, SpxPathScorecardBucketModel>
+  by_gex_regime?: Record<string, SpxPathScorecardBucketModel>
+}
+
+export type SpxWeeklyPriorsResponse = {
+  schema_version?: string
+  model_version: string
+  as_of: string | null
+  spot: number | null
+  horizon_days: number
+  scorecard_days: number
+  contains_personal_positions?: boolean
+  is_sr_wall?: boolean
+  vol_term_state?: string | null
+  iv_source?: string | null
+  iv_annual_pct?: number | null
+  rv_annual_pct?: number | null
+  vrp_shrinkage_factor?: number | null
+  base_sigma_daily_pct?: number | null
+  gex_regime?: string | null
+  regime_state?: { above_ema20?: boolean | null; above_ma50?: boolean | null } | null
+  branch_probs: SpxPathBranchProbsModel | null
+  days: SpxPathDayModel[]
+  fhs_sample_count?: number | null
+  fhs_fallback_normal?: boolean
+  scorecard: SpxPathScorecardModel | null
+  warnings?: string[]
+}
+
+export type SpxPathCompactSummaryModel = {
+  model_version: string
+  as_of?: string | null
+  spot?: number | null
+  horizon_days: number
+  vol_term_state?: string | null
+  branch_probs?: SpxPathBranchProbsModel | null
+  day_end_band_68?: SpxPathBandModel | null
+  day_end_band_90?: SpxPathBandModel | null
+  brier_score?: number | null
+  cov_68_pct?: number | null
+  cov_90_pct?: number | null
+  event_count?: number | null
+  is_sr_wall?: boolean
+}
+
+export type MarketScreenV17 = MarketScreen
+
+export type VolatilityScreenV17 = VolatilityScreen
+
+export type RadarScreenV17 = RadarScreenResponse
 export type MarketCard = S<'Card'>
 export type TrendBenchmark = S<'TrendBenchmark'>
 export type EventPrompt = S<'EventPrompt'>
@@ -469,6 +631,34 @@ export const volatilityQuery = queryOptions({
   gcTime: Infinity,
   queryFn: async ({ signal }) => unwrap(await api.GET('/api/screens/volatility', { signal }), '波动与信用读取失败'),
 })
+
+export const spxWeeklyPriorsQuery = (horizonDays = 5, scorecardDays = 252) => {
+  const h = Math.max(3, Math.min(10, Math.round(horizonDays)))
+  const s = Math.max(20, Math.min(504, Math.round(scorecardDays)))
+  return queryOptions({
+    queryKey: ['spx-weekly-priors', h, s],
+    staleTime: Infinity,
+    gcTime: PARAMETERIZED_GC_TIME_MS,
+    retry: false,
+    queryFn: async ({ signal }): Promise<SpxWeeklyPriorsResponse | null> => {
+      const origin = globalThis.location?.origin ?? ''
+      const url = `${origin}/api/screens/spx-weekly-priors?horizon_days=${h}&scorecard_days=${s}`
+      const res = await globalThis.fetch(url, { signal })
+      if (res.status === 404 || res.status === 405 || res.status === 501) return null
+      if (!res.ok) {
+        let msg = 'SPX 概率路径推演读取失败'
+        try {
+          const body = (await res.json()) as { detail?: unknown }
+          msg = detail(body, msg)
+        } catch {
+          // Use fallback error message.
+        }
+        throw new ApiError(msg)
+      }
+      return (await res.json()) as SpxWeeklyPriorsResponse
+    },
+  })
+}
 
 export const sectorsQuery = queryOptions({
   queryKey: ['sectors'],

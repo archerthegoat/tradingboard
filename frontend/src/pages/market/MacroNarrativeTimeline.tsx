@@ -427,7 +427,7 @@ export function MacroNarrativeTimeline({
     : null
 
   const verdictTone: ObsidianBadgeTone = isScrubbed
-    ? 'violet'
+    ? 'info'
     : activePoint
       ? STATE_TONE[activePoint.regime]
       : 'neutral'
@@ -494,9 +494,9 @@ export function MacroNarrativeTimeline({
                 setPlaying(false)
                 onSelectPoint(null)
               }}
-              className="inline-flex h-7 items-center gap-1 rounded-md border border-accent-violet/45 bg-accent-violet/12 px-2.5 text-xs font-medium text-primary transition-colors hover:border-accent-violet/75 hover:bg-accent-violet/22"
+              className="inline-flex h-7 items-center gap-1 rounded-md border border-info/45 bg-info/10 px-2.5 text-xs font-medium text-primary transition-colors hover:border-info/70 hover:bg-info/15"
             >
-              <RotateCcw className="h-3.5 w-3.5 text-accent-violet" aria-hidden="true" />
+              <RotateCcw className="h-3.5 w-3.5 text-info" aria-hidden="true" />
               <span>回到今日</span>
             </button>
           )}
@@ -775,13 +775,13 @@ export function MacroNarrativeTimeline({
                 className={cn(
                   'inline-flex h-7 items-center gap-1.5 rounded-md border px-2.5 font-medium transition-colors',
                   playing
-                    ? 'border-accent-violet/60 bg-accent-violet/18 text-primary'
+                    ? 'border-info/55 bg-info/12 text-primary'
                     : 'border-border-strong bg-canvas text-primary hover:bg-hover',
                 )}
               >
                 {playing ? (
                   <>
-                    <Pause className="h-3.5 w-3.5 text-accent-violet" aria-hidden="true" />
+                    <Pause className="h-3.5 w-3.5 text-info" aria-hidden="true" />
                     <span>暂停</span>
                   </>
                 ) : (
@@ -825,7 +825,7 @@ export function MacroNarrativeTimeline({
                   setPlaying(false)
                   commitIndex(Number(e.target.value))
                 }}
-                className="h-1.5 flex-1 cursor-pointer accent-sky-400"
+                className="h-1.5 flex-1 cursor-pointer accent-info"
               />
               <span className="font-mono text-muted">{visibleEnd ?? '—'}</span>
             </div>
@@ -846,13 +846,13 @@ export function MacroNarrativeTimeline({
               data-story-date={activePoint.date}
               className={cn(
                 'tb-plate-hairline flex flex-col gap-2.5 px-4 py-3 text-xs tabular-nums',
-                isScrubbed && 'border-accent-violet/45',
+                isScrubbed && 'border-info/45',
               )}
             >
               <div className="flex flex-wrap items-center justify-between gap-2">
                 <div className="flex flex-wrap items-center gap-2.5">
                   <span className="font-mono text-table font-semibold text-primary">{activePoint.date}</span>
-                  <span className={cn('text-xs font-medium', isScrubbed ? 'text-accent-violet' : 'text-info')}>
+                  <span className={cn('text-xs font-medium', isScrubbed ? 'text-info' : 'text-secondary')}>
                     {isScrubbed ? '历史截面回放' : '当前最新'}
                   </span>
                   <StatusBadge tone={STATE_TONE[activePoint.regime]}>{regimeStyle.label}</StatusBadge>
@@ -870,7 +870,7 @@ export function MacroNarrativeTimeline({
                       setPlaying(false)
                       onSelectPoint(null)
                     }}
-                    className="text-xs font-medium text-accent-violet hover:underline"
+                    className="text-xs font-medium text-info hover:underline"
                   >
                     重置至今日 →
                   </button>
@@ -896,7 +896,7 @@ export function MacroNarrativeTimeline({
                   </div>
                 </div>
                 <div>
-                  <div className="text-muted">HY_OAS</div>
+                  <div className="text-muted">高收益债利差</div>
                   <div
                     className={cn(
                       'font-mono text-table font-semibold',
@@ -917,7 +917,7 @@ export function MacroNarrativeTimeline({
                   </div>
                 </div>
                 <div>
-                  <div className="text-muted">SOFR−IORB</div>
+                  <div className="text-muted">隔夜融资利差</div>
                   <div className="font-mono text-table font-semibold text-primary">
                     {isNum(activePoint.sofr_iorb_bp)
                       ? `${activePoint.sofr_iorb_bp > 0 ? '+' : ''}${activePoint.sofr_iorb_bp.toFixed(1)} bp`
@@ -954,7 +954,7 @@ export function MacroNarrativeTimeline({
                     className={cn(
                       'inline-flex items-center gap-1.5 rounded-full border px-2.5 py-0.5 font-mono text-xs transition-colors',
                       isSel
-                        ? 'border-accent-violet/65 bg-accent-violet/18 text-primary'
+                        ? 'border-info/60 bg-info/12 text-primary'
                         : 'border-border bg-canvas/80 text-secondary hover:border-border-strong hover:text-primary',
                     )}
                   >

@@ -1,5 +1,5 @@
 import { type QueryClient, useQuery, useQueryClient } from '@tanstack/react-query'
-import { Activity, BarChart3, Bookmark, Compass, FlaskConical, type LucideIcon, Search, X } from 'lucide-react'
+import { BarChart3, Bookmark, Compass, FlaskConical, type LucideIcon, Search, X } from 'lucide-react'
 import { m } from 'motion/react'
 import {
   type CSSProperties,
@@ -41,7 +41,6 @@ import { ValuationPage } from '@/pages/valuation/ValuationPage'
 const loadMarketPage = () => import('@/pages/market/MarketPage')
 const loadPortfolioPage = () => import('@/pages/portfolio/PortfolioPage')
 const loadRadarPage = () => import('@/pages/radar/RadarPage')
-const loadVolatilityPage = () => import('@/pages/volatility/VolatilityPage')
 const loadQuantPage = () => import('@/pages/quant/QuantPage')
 const loadCommandPalette = () => import('@/components/CommandPalette')
 const loadAiSynthesisDrawer = () => import('@/components/AiSynthesisDrawer')
@@ -50,7 +49,6 @@ const loadQuickFactDrawer = () => import('@/components/QuickFactDrawer')
 const MarketPage = lazy(() => loadMarketPage().then((m) => ({ default: m.MarketPage })))
 const PortfolioPage = lazy(() => loadPortfolioPage().then((m) => ({ default: m.PortfolioPage })))
 const RadarPage = lazy(() => loadRadarPage().then((m) => ({ default: m.RadarPage })))
-const VolatilityPage = lazy(() => loadVolatilityPage().then((m) => ({ default: m.VolatilityPage })))
 const QuantPage = lazy(() => loadQuantPage().then((m) => ({ default: m.QuantPage })))
 const CommandPalette = lazy(() => loadCommandPalette().then((m) => ({ default: m.CommandPalette })))
 const ShortcutSheet = lazy(() => loadCommandPalette().then((m) => ({ default: m.ShortcutSheet })))
@@ -63,7 +61,6 @@ function runIdleBootstrap(qc: QueryClient) {
   void loadMarketPage().catch(() => undefined)
   void loadPortfolioPage().catch(() => undefined)
   void loadRadarPage().catch(() => undefined)
-  void loadVolatilityPage().catch(() => undefined)
   void loadQuantPage().catch(() => undefined)
   void loadCommandPalette().catch(() => undefined)
   void loadAiSynthesisDrawer().catch(() => undefined)
@@ -107,17 +104,9 @@ const WORKBENCHES: readonly WorkbenchNavItem[] = [
     prefetch: (qc) => void qc.prefetchQuery(radarScreenQuery),
   },
   {
-    to: '/options',
-    label: '期权专舱',
-    hotkey: '2',
-    icon: Activity,
-    preloadChunk: () => void loadVolatilityPage().catch(() => undefined),
-    prefetch: (qc) => void qc.prefetchQuery(volatilityQuery),
-  },
-  {
     to: '/portfolio',
-    label: '自选与提醒',
-    hotkey: '3',
+    label: '自选与估值',
+    hotkey: '2',
     icon: Bookmark,
     preloadChunk: () => void loadPortfolioPage().catch(() => undefined),
     prefetch: (qc) => void qc.prefetchQuery(radarScreenQuery),
@@ -125,7 +114,7 @@ const WORKBENCHES: readonly WorkbenchNavItem[] = [
   {
     to: '/market',
     label: '市场归因',
-    hotkey: '4',
+    hotkey: '3',
     icon: BarChart3,
     preloadChunk: () => void loadMarketPage().catch(() => undefined),
     prefetch: (qc) => {
@@ -137,8 +126,8 @@ const WORKBENCHES: readonly WorkbenchNavItem[] = [
   },
   {
     to: '/quant',
-    label: '量化验证',
-    hotkey: '5',
+    label: '量化信号',
+    hotkey: '4',
     icon: FlaskConical,
     preloadChunk: () => void loadQuantPage().catch(() => undefined),
     prefetch: (qc) => {
@@ -151,9 +140,12 @@ const WORKBENCHES: readonly WorkbenchNavItem[] = [
 function VolatilityLegacyRedirect() {
   const location = useLocation()
   if (location.hash === '#cross-asset') {
-    return <Navigate to="/market?tab=cross_asset#cross-asset" replace />
+    return <Navigate to="/market?tab=sectors#cross-asset" replace />
   }
-  return <Navigate to="/options" replace />
+  if (location.hash === '#plumbing') {
+    return <Navigate to="/market?tab=liquidity" replace />
+  }
+  return <Navigate to="/market?tab=volatility" replace />
 }
 
 function LegacyRedirect({ toBase, defaultTab }: { toBase: string; defaultTab?: string }) {
@@ -620,7 +612,7 @@ function AppShell({ enableIdleBootstrap }: { enableIdleBootstrap: boolean }) {
         </div>
       </header>
       <div className="relative z-10 flex min-h-0 flex-1 overflow-hidden">
-        {/* Unified single-DOM 5-page dock: floating iOS bottom pill bar on <lg, vertical left frosted dock on lg+ */}
+        {/* Unified single-DOM 4-page dock: floating iOS bottom pill bar on <lg, vertical left frosted dock on lg+ */}
         <nav
           aria-label="主导航"
           className="tb-quartz-bar fixed right-3 bottom-3 left-3 z-30 flex flex-row items-center justify-around gap-1 rounded-2xl p-1.5 lg:static lg:my-2.5 lg:ml-4 lg:w-[84px] lg:shrink-0 lg:flex-col lg:justify-start lg:gap-1.5 lg:self-start lg:rounded-[18px] lg:px-1.5 lg:py-2"
@@ -682,14 +674,7 @@ function AppShell({ enableIdleBootstrap }: { enableIdleBootstrap: boolean }) {
                 </Suspense>
               }
             />
-            <Route
-              path="/options"
-              element={
-                <Suspense fallback={<PageSkeleton />}>
-                  <VolatilityPage />
-                </Suspense>
-              }
-            />
+            <Route path="/options" element={<Navigate to="/market?tab=volatility" replace />} />
             <Route
               path="/portfolio"
               element={

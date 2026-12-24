@@ -184,14 +184,15 @@ const TOOL_LABEL_MAP: Record<string, string> = {
 
 const PAGE_LABELS: Record<string, string> = {
   market: '市场归因',
-  macro: '宏观与利率',
-  options: '期权专舱',
-  cross_asset: '跨资产轮动',
-  volatility: '期权专舱',
-  sectors: '板块与广度',
+  macro: '宏观压力',
+  options: '波动与路径',
+  cross_asset: '板块轮动',
+  volatility: '波动与路径',
+  liquidity: '流动性详情',
+  sectors: '板块轮动',
   radar: '今日决策',
-  portfolio: '自选与提醒',
-  quant: '量化验证',
+  portfolio: '自选与估值',
+  quant: '量化信号',
   strategies: '策略验证',
   events: '事件验证',
 }
@@ -237,7 +238,7 @@ function deriveRouteFallbackContext(
 
   if (pathname.startsWith('/options') || pathname.startsWith('/volatility')) {
     return {
-      page: 'options',
+      page: 'volatility',
       subTab: rawTab,
       timeRange: rawRange,
       focusSymbol,

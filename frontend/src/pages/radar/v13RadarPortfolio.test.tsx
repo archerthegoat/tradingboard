@@ -21,6 +21,12 @@ import type {
 import { WarRoomIntelligencePlate } from './WarRoomIntelligencePlate'
 import { WatchlistSymbolAlertsPanel } from './WatchlistSymbolAlertsPanel'
 
+vi.mock('@/pages/volatility/SpxPathConeCard', () => ({
+  SpxPathConeCard: ({ compact }: { compact?: boolean }) => (
+    <div data-testid={compact ? 'spx-path-cone-compact' : 'spx-path-cone-card'} />
+  ),
+}))
+
 type SectorsScreenModel = components['schemas']['SectorsScreen']
 
 const json = (body: unknown, status = 200) =>

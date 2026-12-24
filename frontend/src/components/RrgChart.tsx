@@ -947,9 +947,9 @@ export const RrgChart = memo(function RrgChart({
                         cy={layout.cy}
                         r={isActive ? '13' : '10.5'}
                         fill="none"
-                        stroke="#34D399"
-                        strokeWidth="1.4"
-                        strokeOpacity={isActive ? '0.92' : '0.68'}
+                        stroke="#047857"
+                        strokeWidth="1.5"
+                        strokeOpacity={isActive ? '0.92' : '0.72'}
                         className={reducedMotion ? undefined : 'tb-pulse-redline'}
                       />
                     )}
@@ -961,9 +961,9 @@ export const RrgChart = memo(function RrgChart({
                         cy={layout.cy}
                         r={isActive ? '13' : '10.5'}
                         fill="none"
-                        stroke="#FB7185"
-                        strokeWidth="1.4"
-                        strokeOpacity={isActive ? '0.92' : '0.76'}
+                        stroke="#BE123C"
+                        strokeWidth="1.5"
+                        strokeOpacity={isActive ? '0.92' : '0.78'}
                         strokeDasharray="3 2.5"
                       />
                     )}
@@ -983,9 +983,9 @@ export const RrgChart = memo(function RrgChart({
                               : '10.5'
                         }
                         fill="none"
-                        stroke="#FBBF24"
-                        strokeWidth="1.35"
-                        strokeOpacity={isActive ? '0.92' : '0.72'}
+                        stroke="#B45309"
+                        strokeWidth="1.4"
+                        strokeOpacity={isActive ? '0.92' : '0.76'}
                         strokeDasharray="3 2.5"
                       />
                     )}
@@ -1041,7 +1041,7 @@ export const RrgChart = memo(function RrgChart({
                 className={cn(
                   'inline-flex h-7 items-center gap-1.5 rounded-md border px-2.5 text-xs font-medium transition-colors',
                   playing
-                    ? 'border-sky-400/50 bg-sky-500/15 text-sky-200'
+                    ? 'border-info/50 bg-info/12 text-info'
                     : 'border-border-strong bg-surface text-primary hover:bg-hover',
                 )}
               >
@@ -1103,7 +1103,7 @@ export const RrgChart = memo(function RrgChart({
                   className={cn(
                     'inline-flex h-7 items-center gap-1.5 rounded-md border px-2 text-xs transition-colors',
                     showResonance
-                      ? 'border-emerald-400/35 bg-emerald-500/10 text-pos'
+                      ? 'border-pos/40 bg-pos/10 text-pos'
                       : 'border-border bg-canvas text-secondary hover:text-primary',
                   )}
                   title="外圈光环：绿环 = 持续流入，琥珀虚线 = 窄涨失真，玫红虚线 = 高位派发或持续流出"
@@ -1115,7 +1115,7 @@ export const RrgChart = memo(function RrgChart({
                 {activeDate ?? '—'} · 第 {activeFrameIdx + 1}/{timelineDates.length} {unitLabel}
               </span>
               {isAtLatest && (
-                <span className="rounded border border-emerald-400/25 bg-emerald-500/10 px-1.5 py-0.5 text-xs font-medium text-pos">
+                <span className="rounded border border-pos/30 bg-pos/10 px-1.5 py-0.5 text-xs font-medium text-pos">
                   当前最新
                 </span>
               )}
@@ -1127,7 +1127,7 @@ export const RrgChart = memo(function RrgChart({
             <input
               type="range"
               aria-label="轮动时间轴滑块"
-              className="h-1.5 flex-1 cursor-pointer accent-sky-400"
+              className="h-1.5 flex-1 cursor-pointer accent-info"
               min={0}
               max={maxFrame}
               step={1}
@@ -1145,15 +1145,15 @@ export const RrgChart = memo(function RrgChart({
           className="flex flex-wrap items-center gap-x-4 gap-y-1 rounded-md border border-border bg-canvas/55 px-3 py-1.5 text-xs text-secondary"
         >
           <span className="inline-flex items-center gap-1.5">
-            <span className="inline-block h-2.5 w-2.5 rounded-full border border-emerald-400" aria-hidden="true" />
+            <span className="inline-block h-2.5 w-2.5 rounded-full border border-pos" aria-hidden="true" />
             持续流入
           </span>
           <span className="inline-flex items-center gap-1.5">
-            <span className="inline-block h-2.5 w-2.5 rounded-full border border-dashed border-amber-400" aria-hidden="true" />
+            <span className="inline-block h-2.5 w-2.5 rounded-full border border-dashed border-warn" aria-hidden="true" />
             窄涨失真
           </span>
           <span className="inline-flex items-center gap-1.5">
-            <span className="inline-block h-2.5 w-2.5 rounded-full border border-dashed border-rose-400" aria-hidden="true" />
+            <span className="inline-block h-2.5 w-2.5 rounded-full border border-dashed border-neg" aria-hidden="true" />
             高位派发 / 持续流出
           </span>
         </div>

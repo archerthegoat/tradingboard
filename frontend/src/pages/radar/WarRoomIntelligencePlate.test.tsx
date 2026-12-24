@@ -12,6 +12,15 @@ import { DailyAiBriefStrip } from './DailyAiBriefStrip'
 import { DailyWarRoomVerdictCard } from './DailyWarRoomVerdictCard'
 import { WarRoomIntelligencePlate } from './WarRoomIntelligencePlate'
 
+vi.mock('@/pages/volatility/SpxPathConeCard', () => ({
+  SpxPathConeCard: ({ compact }: { compact?: boolean }) => (
+    <div data-testid={compact ? 'spx-path-cone-compact' : 'spx-path-cone-card'}>
+      <span>SPX 5D 概率路径推演</span>
+      <a href="/market?tab=volatility" data-testid="spx-cone-detail-link">波动与路径 →</a>
+    </div>
+  ),
+}))
+
 type SectorsScreenModel = components['schemas']['SectorsScreen']
 type VolatilityScreenModel = components['schemas']['VolatilityScreen']
 
@@ -342,44 +351,11 @@ test('WarRoomIntelligencePlate renders unified L0 cockpit with FX/Gold pulse, GE
   expect(fxPulse).toHaveTextContent('2,650.2')
   expect(fxPulse).toHaveTextContent('156.80')
 
-  const gexPanel = within(plate).getByTestId('war-room-gex-expected-ranges')
-  expect(gexPanel).toHaveTextContent('负Gamma放波')
-  expect(gexPanel).toHaveTextContent('SPX GEX -1.85B')
-  expect(gexPanel).toHaveTextContent('DIX 46.8%')
-  const spxRow = within(gexPanel).getByTestId('expected-range-row-SPX')
-  const spyRow = within(gexPanel).getByTestId('expected-range-row-SPY')
-  expect(spxRow).toHaveTextContent('5,810–5,990')
-  expect(spxRow).toHaveTextContent('EMA20 5,860')
-  expect(spxRow).toHaveTextContent('200MA 5,400')
-  // Calibration plumbing MUST stay strictly inside hover title tooltip, never rendered inline.
-  expect(gexPanel.textContent ?? '').not.toMatch(/n=\d+|z_p68|z_p90|1σ 落带率/)
-  const spxTooltipEl = spxRow.querySelector('[title*="n=90"]')
-  expect(spxTooltipEl).not.toBeNull()
-  expect(spxTooltipEl?.getAttribute('title')).toContain('1σ 落带率 74.3%')
-  expect(spxTooltipEl?.getAttribute('title')).toContain('z_p68 0.88')
-  expect(spxTooltipEl?.getAttribute('title')).toContain('z_p90 1.45')
-  const spxPrior = within(spxRow).getByLabelText('SPX 昨日向下越界')
-  expect(spxPrior).toHaveTextContent(/^✗$/)
-  expect(spxPrior.querySelector('svg')).toBeNull()
-  expect(spxRow.querySelectorAll('svg [data-role="ruler-tick"]')).toHaveLength(24)
-  expect(spxRow.querySelector('[data-role="range-band"]')).not.toBeNull()
-  expect(spxRow.querySelector('[data-role="ema20-pin"]')).not.toBeNull()
-  expect(spxRow.querySelector('[data-role="ma200-pin"]')).not.toBeNull()
-  expect(spxRow.querySelector('[data-role="spot-pin"]')).not.toBeNull()
-  const spyPrior = within(spyRow).getByLabelText('SPY 昨日落在校准带内')
-  expect(spyPrior).toHaveTextContent(/^✓$/)
-  expect(spyPrior.querySelector('svg')).toBeNull()
-  expect(spyRow.querySelectorAll('svg [data-role="ruler-tick"]')).toHaveLength(24)
-  expect(within(gexPanel).getByTestId('expected-range-row-QQQ')).toHaveTextContent('—')
-  expect(within(gexPanel).getByTestId('ranges-options-link')).toHaveAttribute('href', '/options')
-  expect(within(gexPanel).getByRole('link', { name: /波动详情/ })).toHaveAttribute('href', '/market?tab=volatility')
-
-  const rangeToggle = within(gexPanel).getByTestId('war-room-range-horizon-toggle')
-  await user.click(within(rangeToggle).getByRole('button', { name: '5D' }))
-  expect(gexPanel).toHaveTextContent('5D 预期区间')
-  expect(within(gexPanel).getByTestId('expected-range-row-SPX')).toHaveTextContent('5,710–6,090')
-  await user.click(within(rangeToggle).getByRole('button', { name: '1D' }))
-  expect(within(gexPanel).getByTestId('expected-range-row-SPX')).toHaveTextContent('5,810–5,990')
+  const gexPanel = within(plate).getByTestId('war-room-spx-path-pcr')
+  expect(gexPanel).toHaveTextContent('SPX 5D 概率路径推演')
+  expect(within(gexPanel).getByTestId('spx-cone-detail-link')).toHaveAttribute('href', '/market?tab=volatility')
+  expect(within(gexPanel).queryByTestId('war-room-gex-expected-ranges')).toBeNull()
+  expect(within(gexPanel).queryByTestId('ranges-options-link')).toBeNull()
 
   const breadthRow = within(plate).getByTestId('war-room-breadth-summary')
   expect(breadthRow).toHaveTextContent('50MA 42.3%')
@@ -534,10 +510,8 @@ test('Wave 4 optical cockpit: sole rotating beam belongs to DailyAiBriefStrip wi
   expect(plate.querySelectorAll('.tb-porcelain').length).toBeGreaterThanOrEqual(4)
   expect(plate.querySelectorAll('[data-testid="war-room-four-pillars"] .tb-gem-dot')).toHaveLength(2)
 
-  // Segmented optical dock troughs on both horizon toggles
-  expect(
-    within(plate).getByTestId('war-room-range-horizon-toggle').querySelector('.tb-dock-trough'),
-  ).not.toBeNull()
+  // Segmented optical dock trough on sector horizon toggle + compact SPX path cone
+  expect(within(plate).getByTestId('spx-path-cone-compact')).toBeInTheDocument()
   expect(
     within(plate).getByTestId('sector-top3-horizon-toggle').querySelector('.tb-dock-trough'),
   ).not.toBeNull()
@@ -577,11 +551,8 @@ test('Wave 4 optical cockpit: sole rotating beam belongs to DailyAiBriefStrip wi
   expect(await within(brief).findByText('刷新后的 1D 板块简报。')).toBeInTheDocument()
   expect(brief).not.toHaveTextContent('更新中')
 
-  // Verify GraduatedRangeRuler pointer calibration tooltip & OpticalOdometer clean text
-  const gexPanel = within(plate).getByTestId('war-room-gex-expected-ranges')
-  expect(gexPanel).toHaveTextContent('SPX GEX -1.85B')
-  const spxRow = within(gexPanel).getByTestId('expected-range-row-SPX')
-  expect(spxRow.querySelector('[title*="n=90"]')).not.toBeNull()
+  const gexPanel = within(plate).getByTestId('war-room-spx-path-pcr')
+  expect(gexPanel).toHaveTextContent('SPX 5D 概率路径推演')
 
   vi.unstubAllGlobals()
   resetSidecarBaseCache()

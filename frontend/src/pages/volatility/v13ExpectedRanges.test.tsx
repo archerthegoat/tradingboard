@@ -341,19 +341,21 @@ describe('expected range single-home moved off VolatilityPage', () => {
     const user = userEvent.setup()
     renderWithVol({ ...baseVol, expected_ranges: sampleRanges })
 
-    await screen.findByText('波动、信用与期权 IV 曲线')
+    await screen.findByText('波动与路径')
     expect(screen.queryByTestId('expected-ranges-panel')).toBeNull()
     expect(screen.queryByTestId('expected-range-card-SPX')).toBeNull()
     expect(screen.queryByTestId('expected-range-horizon-toggle')).toBeNull()
     expect(document.getElementById('expected-ranges')).toBeNull()
     expect(screen.getByTestId('vrp-hero-chart')).toBeInTheDocument()
-    await user.click(screen.getByRole('button', { name: 'SPX 历史 GEX' }))
-    expect(await screen.findByTestId('spx-gex-chart')).toBeInTheDocument()
+    expect(screen.getByTestId('spx-path-cone-card')).toBeInTheDocument()
+    expect(screen.queryByRole('button', { name: 'SPX 历史 GEX' })).toBeNull()
+    await user.click(screen.getByRole('button', { name: 'VIX 期限结构' }))
+    expect(await screen.findByRole('region', { name: '期限比值判定' })).toBeInTheDocument()
   })
 
   test('does not render ExpectedRangesPanel when expected_ranges is null', async () => {
     renderWithVol({ ...baseVol, expected_ranges: null })
-    await screen.findByText('波动、信用与期权 IV 曲线')
+    await screen.findByText('波动与路径')
     expect(screen.queryByTestId('expected-ranges-panel')).toBeNull()
   })
 
@@ -363,7 +365,7 @@ describe('expected range single-home moved off VolatilityPage', () => {
     Element.prototype.scrollIntoView = scrollIntoViewMock
     try {
       renderWithVol({ ...baseVol, expected_ranges: sampleRanges }, '/market?tab=volatility#expected-ranges')
-      await screen.findByText('波动、信用与期权 IV 曲线')
+      await screen.findByText('波动与路径')
       expect(screen.queryByTestId('expected-ranges-panel')).toBeNull()
       expect(scrollIntoViewMock).not.toHaveBeenCalled()
     } finally {

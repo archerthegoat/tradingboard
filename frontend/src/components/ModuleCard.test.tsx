@@ -220,9 +220,9 @@ describe('v17 /max DailyAiBriefStrip hash sanitizer, Macro schedule localization
       />,
     )
 
-    const strip = screen.getByTestId('fed-comparison-strip')
+    const strip = screen.getByTestId('fed-rate-path-line')
     expect(strip).toHaveTextContent('暂无 12M 定价样本')
-    const card12m = strip.children[3]!
-    expect(card12m.textContent ?? '').not.toContain('-37.5 bp')
+    expect(strip.textContent ?? '').not.toContain('-37.5bp')
+    expect(strip.textContent ?? '').not.toContain('-38bp')
   })
 })

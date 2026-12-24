@@ -1346,7 +1346,7 @@ test('renders v3.1 Dual-Layer Active Radar, orthogonal confluence, 6-category fi
   expect(screen.queryByRole('region', { name: '生效事件雷达' })).toBeNull()
 
   // Switch to Quant Lab workbench -> default tab is 策略流水线, then click 风险预警 to inspect Research Backlog & Event Definition Card
-  await userEvent.click(within(screen.getByRole('navigation', { name: '主导航' })).getByRole('link', { name: '量化验证' }))
+  await userEvent.click(within(screen.getByRole('navigation', { name: '主导航' })).getByRole('link', { name: '量化信号' }))
   const quantTabs = await screen.findByRole('group', { name: '量化验证子视图' })
   await userEvent.click(within(quantTabs).getByRole('button', { name: /风险预警|事件/ }))
 
@@ -1644,7 +1644,7 @@ test('v3.2 Slice A1 read-only: separates Clean Radar (waiting_oos_pool), Promoti
   await waitFor(() => expect(rail).toHaveTextContent('历史特征触发 (0)'))
 
   // 2. Navigate to /quant?tab=events where collapsed OOS-safe Research Backlog lives (via top nav after removing bottom nav rail)
-  await userEvent.click(within(screen.getByRole('navigation', { name: '主导航' })).getByRole('link', { name: '量化验证' }))
+  await userEvent.click(within(screen.getByRole('navigation', { name: '主导航' })).getByRole('link', { name: '量化信号' }))
   const quantSwitch = await screen.findByRole('group', { name: '量化验证子视图' })
   await userEvent.click(within(quantSwitch).getByRole('button', { name: /风险预警|事件/ }))
   const backlogSection = await screen.findByRole('region', { name: '研究候补池与历史四柱共现对照' })

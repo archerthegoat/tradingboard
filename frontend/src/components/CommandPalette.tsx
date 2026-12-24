@@ -53,15 +53,14 @@ type PaletteEntry = {
 
 const PAGES: readonly PaletteEntry[] = [
   { id: 'page:/radar', kind: 'page', code: '1', label: '今日决策', subtitle: '今日决策概览、待审买方研报、生效事件与组合暴露', badges: ['工作台'], defaultTo: '/radar' },
-  { id: 'page:/options', kind: 'page', code: '2', label: '期权专舱', subtitle: 'CBOE IV 期限结构、VRP 恐慌溢价、偏度与预期波动标尺', badges: ['工作台'], defaultTo: '/options' },
-  { id: 'page:/portfolio', kind: 'page', code: '3', label: '自选与提醒', subtitle: '自选观察清单、条件触发提醒与待审研报队列', badges: ['工作台'], defaultTo: '/portfolio' },
-  { id: 'page:/market', kind: 'page', code: '4', label: '市场归因 · 概览与双平面雷达', subtitle: '市场裁决 · 四支柱雷达 · 宏观叙事时间轴', badges: ['工作台'], defaultTo: '/market' },
-  { id: 'page:/market?tab=macro', kind: 'page', code: 'M2', label: '市场 · 宏观与利率', subtitle: '资金管道拓扑、SPX 周期、国债曲线与信用利差', badges: ['市场视角'], defaultTo: '/market?tab=macro' },
-  { id: 'page:/market?tab=breadth_sectors', kind: 'page', code: 'M3', label: '市场 · 板块与广度', subtitle: '标普 500 252 日广度门禁 · RRG 轮动 · 伸展分位', badges: ['市场视角'], defaultTo: '/market?tab=breadth_sectors' },
-  { id: 'page:/market?tab=cross_asset', kind: 'page', code: 'M4', label: '市场 · 跨资产轮动', subtitle: '36 ETF 跨资产记分板、PCA 因子与相关性矩阵', badges: ['市场视角'], defaultTo: '/market?tab=cross_asset' },
-  { id: 'page:/quant', kind: 'page', code: '5', label: '量化验证 · 事件验证', subtitle: '事件标点图、Dev/OOS 记分卡与晋升档案', badges: ['工作台'], defaultTo: '/quant?tab=events' },
-  { id: 'page:/quant?tab=strategies', kind: 'page', code: 'Q2', label: '量化验证 · 策略验证', subtitle: '声明式策略双基准、Tearsheet、实时蒙特卡洛与危机解剖', badges: ['量化视角'], defaultTo: '/quant?tab=strategies' },
-  { id: 'page:/quant?tab=ledger', kind: 'page', code: 'Q3', label: '量化验证 · 不可篡改账本', subtitle: '事件与策略双哈希链审计与两级 FDR', badges: ['量化视角'], defaultTo: '/quant?tab=ledger' },
+  { id: 'page:/portfolio', kind: 'page', code: '2', label: '自选与估值', subtitle: '自选观察清单、条件触发提醒与待审研报队列', badges: ['工作台'], defaultTo: '/portfolio' },
+  { id: 'page:/market', kind: 'page', code: '3', label: '市场归因 · 宏观压力', subtitle: '四柱因果压力面板 · SPX 周期 · 收益率曲线 · 隐含利率路径', badges: ['工作台'], defaultTo: '/market' },
+  { id: 'page:/market?tab=sectors', kind: 'page', code: 'M2', label: '市场 · 板块轮动', subtitle: '11 GICS SPDR 周线 RRG v2 · 8 行跨资产矩阵 · 风格攻守', badges: ['市场视角'], defaultTo: '/market?tab=sectors' },
+  { id: 'page:/market?tab=volatility', kind: 'page', code: 'M3', label: '市场 · 波动与路径', subtitle: 'SPX 每日概率路径推演锥 · VRP 恐慌溢价 · Volume PCR 与 OPEX', badges: ['市场视角'], defaultTo: '/market?tab=volatility' },
+  { id: 'page:/market?tab=liquidity', kind: 'page', code: 'M4', label: '市场 · 流动性详情', subtitle: 'SOFR-IORB · SRF · ON RRP · 联储准备金与金融状况指数', badges: ['市场视角'], defaultTo: '/market?tab=liquidity' },
+  { id: 'page:/quant', kind: 'page', code: '4', label: '量化信号 · 事件验证', subtitle: '事件标点图、Dev/OOS 记分卡与晋升档案', badges: ['工作台'], defaultTo: '/quant?tab=events' },
+  { id: 'page:/quant?tab=strategies', kind: 'page', code: 'Q2', label: '量化信号 · 策略验证', subtitle: '声明式策略双基准、Tearsheet、实时蒙特卡洛与危机解剖', badges: ['量化视角'], defaultTo: '/quant?tab=strategies' },
+  { id: 'page:/quant?tab=ledger', kind: 'page', code: 'Q3', label: '量化信号 · 不可篡改账本', subtitle: '事件与策略双哈希链审计与两级 FDR', badges: ['量化视角'], defaultTo: '/quant?tab=ledger' },
 ]
 
 const GROUP_LABELS: Record<string, string> = { xl: '标准 11', themes: '科技细分', styles: '风格' }
@@ -754,7 +753,7 @@ const SHORTCUTS = [
   ['⌘K / Ctrl+K', '打开或关闭命令面板'],
   ['⌘I / Ctrl+I', '打开或关闭 DeepSeek AI Copilot 面板'],
   ['Shift+Enter', '在命令面板中直接打开标的速览'],
-  ['1 – 5', '直达工作台：1 今日决策 · 2 期权专舱 · 3 自选与提醒 · 4 市场归因 · 5 量化验证'],
+  ['1 – 4', '直达工作台：1 今日决策 · 2 自选与估值 · 3 市场归因 · 4 量化信号'],
   ['/', '聚焦页内搜索（其他页打开命令面板）'],
   ['↑ / ↓ 或 j / k', '在主表中移动行光标（详情抽屉打开时联动切换）'],
   ['Enter', '打开当前光标行详情'],

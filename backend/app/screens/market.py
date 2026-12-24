@@ -21,6 +21,7 @@ from app.domain import (
     breadth,
     fed_rate_path,
     macro_dimensions,
+    macro_stress,
     market,
     plumbing,
     positioning,
@@ -565,6 +566,70 @@ class FedBalanceSheetDelta13wModel(BaseModel):
     latest_rrpontsyd_delta_13w_b: float | None = None
 
 
+class MacroStressMetricModel(BaseModel):
+    key: str
+    label: str
+    raw_value: float | None = None
+    unit: str
+    percentile: float | None = None
+    inverted: bool
+    source_key: str
+    obs_date: str | None = None
+    n_obs: int = 0
+    stale: bool = False
+
+
+class MacroStressPillarModel(BaseModel):
+    key: macro_stress.MacroPillarKey
+    title: str
+    score: float | None = None
+    stressed: bool = False
+    state: macro_stress.MacroPillarState
+    state_label: str
+    available_metrics: int = 0
+    metrics: list[MacroStressMetricModel] = Field(default_factory=list)
+
+
+class MacroStressTransitionModel(BaseModel):
+    date: str
+    from_state: macro_stress.MacroStressState
+    to_state: macro_stress.MacroStressState
+    stressed_pillar_count: int
+
+
+class MacroStressSnapshotModel(BaseModel):
+    version: str = macro_stress.MACRO_STRESS_VERSION
+    as_of: str | None = None
+    state: macro_stress.MacroStressState = "unknown"
+    raw_state: macro_stress.MacroStressState = "unknown"
+    state_label: str = "数据不足"
+    stressed_pillar_count: int = 0
+    available_pillar_count: int = 0
+    calm_streak: int = 0
+    exit_required_days: int = macro_stress.EXIT_HYSTERESIS_DAYS
+    hysteresis_active: bool = False
+    summary_zh: str = ""
+    pillars: list[MacroStressPillarModel] = Field(default_factory=list)
+    transitions: list[MacroStressTransitionModel] = Field(default_factory=list)
+
+
+class CrossAssetMatrixRowModel(BaseModel):
+    symbol: str
+    label_zh: str
+    ret_1m: float | None = None
+    ret_3m: float | None = None
+    ret_12m_ex1m: float | None = None
+    above_200dma: bool | None = None
+    corr_spy_63d: float | None = None
+    as_of: str | None = None
+
+
+class CrossAssetMatrixModel(BaseModel):
+    as_of: str | None = None
+    summary_zh: str = ""
+    rows: list[CrossAssetMatrixRowModel] = Field(default_factory=list)
+
+
 class MacroChartsResponse(BaseModel):
     range: market.MacroChartRange
     as_of: str | None
@@ -573,6 +638,7 @@ class MacroChartsResponse(BaseModel):
     credit_spreads: CreditSpreadsChartModel
     fed_balance_sheet: FedBalanceSheetChartModel
     cross_asset_36: list[CrossAssetRowModel]
+    cross_asset_matrix: CrossAssetMatrixModel | None = None
     yield_curve_regime: YieldCurveRegimeModel | None = None
     rmp_vs_qe_test: RmpVsQeModel | None = None
     fed_pivots_and_carry: FedPivotsAndCarryModel | None = None
@@ -751,6 +817,8 @@ class MarketScreen(BaseModel):
     today: Today
     summary: Summary
     four_pillars: FourPillarsRadarModel | None = None
+    macro_stress: MacroStressSnapshotModel | None = None
+    cross_asset_matrix: CrossAssetMatrixModel | None = None
     slow_cycle_footnote: SlowCycleFootnoteModel | None = None
     trend_benchmarks: list[TrendBenchmark] = Field(default_factory=list)
     spy_qqq_structure: SpyQqqStructureModel | None = None
@@ -2384,6 +2452,266 @@ def _denoise_milestone_pins(
     return kept
 
 
+CROSS_ASSET_MATRIX_SPEC: tuple[tuple[str, str], ...] = (
+    ("SPY", "标普500"),
+    ("QQQ", "纳指100"),
+    ("IWM", "罗素2000"),
+    ("EFA", "发达市场"),
+    ("TLT", "长债20Y+"),
+    ("GLD", "黄金"),
+    ("DBC", "大宗商品"),
+    ("UUP", "美元ETF"),
+)
+
+
+def _macro_stress_to_model(snap: macro_stress.MacroStressSnapshot) -> MacroStressSnapshotModel:
+    return MacroStressSnapshotModel(
+        version=snap.version,
+        as_of=snap.as_of,
+        state=snap.state,
+        raw_state=snap.raw_state,
+        state_label=snap.state_label,
+        stressed_pillar_count=snap.stressed_pillar_count,
+        available_pillar_count=snap.available_pillar_count,
+        calm_streak=snap.calm_streak,
+        exit_required_days=snap.exit_required_days,
+        hysteresis_active=snap.hysteresis_active,
+        summary_zh=snap.summary_zh,
+        pillars=[
+            MacroStressPillarModel(
+                key=p.key,
+                title=p.title,
+                score=p.score,
+                stressed=p.stressed,
+                state=p.state,
+                state_label=p.state_label,
+                available_metrics=p.available_metrics,
+                metrics=[
+                    MacroStressMetricModel(
+                        key=m.key,
+                        label=m.label,
+                        raw_value=m.raw_value,
+                        unit=m.unit,
+                        percentile=m.percentile,
+                        inverted=m.inverted,
+                        source_key=m.source_key,
+                        obs_date=m.obs_date,
+                        n_obs=m.n_obs,
+                        stale=m.stale,
+                    )
+                    for m in p.metrics
+                ],
+            )
+            for p in snap.pillars
+        ],
+        transitions=[
+            MacroStressTransitionModel(
+                date=t.date,
+                from_state=t.from_state,
+                to_state=t.to_state,
+                stressed_pillar_count=t.stressed_pillar_count,
+            )
+            for t in snap.transitions
+        ],
+    )
+
+
+def _build_macro_stress_model(
+    x: Loader,
+    *,
+    as_of: str | None,
+    breadth_ma50_by_date: Mapping[str, float] | None = None,
+    sofr_5d_avail: Sequence[tuple[str, float]] | None = None,
+    transition_start_date: str | None = None,
+) -> MacroStressSnapshotModel:
+    vix_series = x.bars("VIX") if x.bars("VIX") else x.fred("CBOE_VIX")
+    vix3m_series = _vix3m(x)
+    hy_avail = [
+        (available_on(d, "t1"), v) for d, v in market.filter_causal(x.fred("HY_OAS"), "t1", as_of)
+    ]
+    baa_avail = [
+        (available_on(d, "t1"), v) for d, v in market.filter_causal(x.fred("BAA10Y"), "t1", as_of)
+    ]
+    real_avail = [
+        (available_on(d, "t1"), v) for d, v in market.filter_causal(x.fred("REAL10Y"), "t1", as_of)
+    ]
+    us2y_avail = [
+        (available_on(d, "t1"), v) for d, v in market.filter_causal(x.fred("US2Y"), "t1", as_of)
+    ]
+    if sofr_5d_avail is not None:
+        sofr_list = list(sofr_5d_avail)
+    else:
+        spread_rows = plumbing.compute_sofr_iorb_spread(
+            x.fred("SOFR"), x.fred("IOER"), x.fred("IORB"), as_of=as_of
+        )
+        med_rows = plumbing.compute_rolling_median([(d, bp) for d, bp, _ in spread_rows])
+        sofr_list = [(available_on(d, "t1"), val) for d, val in med_rows]
+
+    breadth_pts = sorted(breadth_ma50_by_date.items()) if breadth_ma50_by_date else []
+    snap = macro_stress.evaluate_macro_stress(
+        spx=x.bars("SPX"),
+        breadth_above_50ma_pct=breadth_pts,
+        vix=vix_series,
+        vix3m=vix3m_series,
+        hy_oas=hy_avail,
+        baa10y=baa_avail,
+        sofr_iorb_5d_bp=sofr_list,
+        real10y=real_avail,
+        us10y=x.bars("US10Y"),
+        us2y=us2y_avail,
+        as_of=as_of,
+        transition_start_date=transition_start_date,
+    )
+    return _macro_stress_to_model(snap)
+
+
+def build_cross_asset_matrix(
+    conn: sqlite3.Connection,
+    as_of: str | None = None,
+) -> CrossAssetMatrixModel:
+    """Canonical 8-row causal cross-asset matrix (`SPY,QQQ,IWM,EFA,TLT,GLD,DBC,UUP`)."""
+    symbols = [sym for sym, _ in CROSS_ASSET_MATRIX_SPEC]
+    bars_map = store.recent_bars(conn, symbols, limit=300, as_of=as_of)
+    spy_bars = [b for b in bars_map.get("SPY", ()) if math.isfinite(b.close) and b.close > 0.0]
+    spy_series: Series = [(b.date[:10], float(b.close)) for b in spy_bars]
+
+    rows: list[CrossAssetMatrixRowModel] = []
+    dates_seen: list[str] = []
+    for sym, label_zh in CROSS_ASSET_MATRIX_SPEC:
+        raw_bars = [b for b in bars_map.get(sym, ()) if math.isfinite(b.close) and b.close > 0.0]
+        if not raw_bars:
+            rows.append(CrossAssetMatrixRowModel(symbol=sym, label_zh=label_zh))
+            continue
+        else:
+            pass
+        series: Series = [(b.date[:10], float(b.close)) for b in raw_bars]
+        closes = [v for _, v in series]
+        last_day = series[-1][0]
+        dates_seen.append(last_day)
+
+        ret_1m = (
+            round((closes[-1] / closes[-22] - 1.0) * 100.0, 2)
+            if len(closes) >= 22 and closes[-22] > 0.0
+            else None
+        )
+        ret_3m = (
+            round((closes[-1] / closes[-64] - 1.0) * 100.0, 2)
+            if len(closes) >= 64 and closes[-64] > 0.0
+            else None
+        )
+        ret_12m_ex1m = (
+            round((closes[-22] / closes[-253] - 1.0) * 100.0, 2)
+            if len(closes) >= 253 and closes[-253] > 0.0
+            else None
+        )
+        above_200dma: bool | None = (
+            closes[-1] > (math.fsum(closes[-200:]) / 200.0) if len(closes) >= 200 else None
+        )
+        if sym == "SPY":
+            corr_spy_63d: float | None = 1.0 if len(closes) >= 64 else None
+        else:
+            corr_raw = macro_dimensions.compute_rolling_corr_causal(
+                series, spy_series, window=63, as_of=as_of or last_day
+            )
+            corr_spy_63d = round(corr_raw, 2) if corr_raw is not None else None
+
+        rows.append(
+            CrossAssetMatrixRowModel(
+                symbol=sym,
+                label_zh=label_zh,
+                ret_1m=ret_1m,
+                ret_3m=ret_3m,
+                ret_12m_ex1m=ret_12m_ex1m,
+                above_200dma=above_200dma,
+                corr_spy_63d=corr_spy_63d,
+                as_of=last_day,
+            )
+        )
+
+    eff_as_of = as_of[:10] if as_of is not None else (max(dates_seen) if dates_seen else None)
+    ranked = [r for r in rows if r.ret_1m is not None]
+    if len(ranked) >= 2:
+        best = max(ranked, key=lambda r: float(r.ret_1m or 0.0))
+        worst = min(ranked, key=lambda r: float(r.ret_1m or 0.0))
+        above_cnt = sum(1 for r in rows if r.above_200dma is True)
+        avail_200 = sum(1 for r in rows if r.above_200dma is not None)
+        summary_zh = (
+            f"8 大跨资产中 {above_cnt}/{avail_200} 站上 200DMA；"
+            f"近 1M 领涨 {best.symbol}（{float(best.ret_1m or 0.0):+.1f}%），"
+            f"领跌 {worst.symbol}（{float(worst.ret_1m or 0.0):+.1f}%）。"
+        )
+    else:
+        summary_zh = "跨资产有效历史样本不足，暂无法生成排序摘要。"
+    return CrossAssetMatrixModel(as_of=eff_as_of, summary_zh=summary_zh, rows=rows)
+
+
+def _event_registry_milestone_pins(
+    conn: sqlite3.Connection | None,
+    *,
+    start_date: str | None,
+    eff_as_of: str,
+    spx_close_by_date: Mapping[str, float],
+) -> list[NarrativeMilestonePinModel]:
+    """Read-only overlay of published Event-registry occurrences onto SPX dates."""
+    if conn is None:
+        return []
+    else:
+        pass
+    try:
+        published_rows = store.list_published_events(conn)
+    except sqlite3.OperationalError:
+        return []
+    if not published_rows:
+        return []
+    else:
+        pass
+    from app.screens._events_routes import read_enriched_event_timeline
+
+    pins: list[NarrativeMilestonePinModel] = []
+    for row in published_rows:
+        ev_id = int(row["id"])
+        ev_key = str(row["key"])
+        try:
+            tl = read_enriched_event_timeline(conn, ev_id)
+        except (sqlite3.OperationalError, ValueError, KeyError, HTTPException):
+            continue
+        ev_name = ev_key
+        try:
+            ev_def = json.loads(str(row["definition"]))
+            if isinstance(ev_def, dict) and isinstance(ev_def.get("name"), str):
+                ev_name = ev_def["name"]
+            else:
+                pass
+        except (TypeError, ValueError):
+            pass
+        for pt in tl.price_series:
+            d_str = pt.date[:10]
+            if d_str > eff_as_of or (start_date is not None and d_str < start_date):
+                continue
+            else:
+                pass
+            if d_str not in spx_close_by_date:
+                continue
+            else:
+                pass
+            if pt.episode_start:
+                pins.append(
+                    NarrativeMilestonePinModel(
+                        date=d_str,
+                        kind="regime_switch",
+                        label_zh=ev_name[:12],
+                        detail_zh=(
+                            f"已发布事件 {ev_name} 触发（SPX {spx_close_by_date[d_str]:.0f}）"
+                        ),
+                        tone="warn",
+                        spx_close=spx_close_by_date[d_str],
+                    )
+                )
+            else:
+                pass
+    return pins
+
+
 def _build_narrative_timeline(
     x: Loader,
     *,
@@ -2391,6 +2719,8 @@ def _build_narrative_timeline(
     as_of: str | None = None,
     breadth_history: Sequence[breadth.BreadthHistoryPoint] = (),
     sofr_5d_avail: Sequence[tuple[str, float]] | None = None,
+    conn: sqlite3.Connection | None = None,
+    macro_stress_model: MacroStressSnapshotModel | None = None,
 ) -> NarrativeTimelineModel:
     """Build compact causal 5Y narrative timeline (weekly + exact milestone pin dates)."""
     spx = x.bars("SPX")
@@ -2500,7 +2830,7 @@ def _build_narrative_timeline(
     spx_close_by_date = dict(zip(spx_reg.dates, spx_reg.spx_close, strict=True))
     spx_date_set = set(spx_reg.dates)
 
-    # Daily O(N) causal scan collecting daily metrics + exact milestone pins.
+    # Daily O(N) causal scan collecting daily metrics.
     daily_rows: list[dict[str, object]] = []
     milestone_pins: list[NarrativeMilestonePinModel] = []
     pin_dates: set[str] = set()
@@ -2519,18 +2849,7 @@ def _build_narrative_timeline(
     cur_jpy: float | None = None
     cur_move: float | None = None
 
-    prev_regime: risk.State | None = None
-    prev_vix_high = False
-    prev_hy_high = False
-    prev_s2_active = False
-    last_regime_pin_i: int | None = None
-    last_vix_pin_i: int | None = None
-    last_hy_pin_i: int | None = None
-    last_s2_pin_i: int | None = None
-
-    for idx, (day, spx_c, sma200_c) in enumerate(
-        zip(spx_reg.dates, spx_reg.spx_close, spx_reg.sma200, strict=True)
-    ):
+    for day, spx_c, sma200_c in zip(spx_reg.dates, spx_reg.spx_close, spx_reg.sma200, strict=True):
         while spx_ptr < len(spx_all_vis) and spx_all_vis[spx_ptr][0] <= day:
             spx_ptr += 1
         while vix_ptr < len(vix_vis) and vix_vis[vix_ptr][0] <= day:
@@ -2587,12 +2906,6 @@ def _build_narrative_timeline(
 
         day_dt = date.fromisoformat(day)
         max_lag = macro_dimensions.MAX_INPUT_LAG_CALENDAR_DAYS
-        vix_fresh = (
-            vix_ptr > 0 and (day_dt - date.fromisoformat(vix_vis[vix_ptr - 1][0])).days <= max_lag
-        )
-        hy_fresh = (
-            hy_ptr > 0 and (day_dt - date.fromisoformat(hy_vis[hy_ptr - 1][0])).days <= max_lag
-        )
         dxy_fresh = (
             dxy_ptr > 0 and (day_dt - date.fromisoformat(dxy_vis[dxy_ptr - 1][0])).days <= max_lag
         )
@@ -2605,10 +2918,6 @@ def _build_narrative_timeline(
         gld_fresh = (
             gld_ptr > 0 and (day_dt - date.fromisoformat(gld_vis[gld_ptr - 1][0])).days <= max_lag
         )
-        tlt_fresh = (
-            tlt_ptr > 0 and (day_dt - date.fromisoformat(tlt_vis[tlt_ptr - 1][0])).days <= max_lag
-        )
-        collateral_inputs_fresh = dxy_fresh and u10_fresh and spy_fresh and gld_fresh and tlt_fresh
 
         real_63d: float | None = (
             real_avail[real_ptr - 1][1] - real_avail[real_ptr - 64][1] if real_ptr >= 64 else None
@@ -2639,162 +2948,10 @@ def _build_narrative_timeline(
             else None
         )
 
-        # Causal daily State 2 detection (Path A: 4-asset; Path B: correlation breakdown).
-        # Fail-closed when any core cross-asset series exceeds MAX_INPUT_LAG_CALENDAR_DAYS.
-        state2_quad = (
-            collateral_inputs_fresh
-            and dxy_5d is not None
-            and u10_5d_bp is not None
-            and spy_5d is not None
-            and gld_5d is not None
-            and dxy_5d > 0.0
-            and u10_5d_bp > 0.0
-            and spy_5d < 0.0
-            and gld_5d < 0.0
-        )
-        state2_corr = False
-        if (
-            collateral_inputs_fresh
-            and not state2_quad
-            and spy_5d is not None
-            and spy_5d < 0.0
-            and u10_5d_bp is not None
-            and u10_5d_bp > 10.0
-        ):
-            cg = _trailing_corr_at_ptr(gld_ra, spy_g_rb, gs_ptr, 63)
-            ct = _trailing_corr_at_ptr(tlt_ra, spy_t_rb, ts_ptr, 63)
-            if cg is not None and ct is not None and cg > 0.15 and ct > 0.15:
-                state2_corr = True
-            else:
-                pass
-        else:
-            pass
-
         day_regime = regime_by_date[day]
         trend_spx: float | None = (
             (spx_c / sma200_c - 1.0) * 100.0 if sma200_c is not None and sma200_c > 0.0 else None
         )
-
-        # Pin 1: Regime switch (entering high or recovering high -> normal).
-        if prev_regime is not None and day_regime != prev_regime:
-            entering_high = day_regime == "high"
-            recovering_normal = prev_regime == "high" and day_regime == "normal"
-            if (entering_high or recovering_normal) and (
-                last_regime_pin_i is None
-                or (idx - last_regime_pin_i) >= _MILESTONE_PIN_COOLDOWN_SESSIONS
-            ):
-                last_regime_pin_i = idx
-                if entering_high:
-                    milestone_pins.append(
-                        NarrativeMilestonePinModel(
-                            date=day,
-                            kind="regime_switch",
-                            label_zh="切换高压区",
-                            detail_zh=f"宏观综合状态切换至高压防守区间（SPX {spx_c:.0f}）",
-                            tone="neg",
-                            spx_close=spx_c,
-                        )
-                    )
-                else:
-                    milestone_pins.append(
-                        NarrativeMilestonePinModel(
-                            date=day,
-                            kind="regime_switch",
-                            label_zh="回归常态区",
-                            detail_zh=f"宏观综合状态自高压修复至常态平稳（SPX {spx_c:.0f}）",
-                            tone="pos",
-                            spx_close=spx_c,
-                        )
-                    )
-            else:
-                pass
-        else:
-            pass
-        prev_regime = day_regime
-
-        # Pin 2: VIX >= 30 shock onset (transition <30 -> >=30 + >=21-session cooldown).
-        if vix_fresh and cur_vix is not None:
-            cur_vix_high = cur_vix >= 30.0
-            if cur_vix_high and not prev_vix_high:
-                if (
-                    last_vix_pin_i is None
-                    or (idx - last_vix_pin_i) >= _MILESTONE_PIN_COOLDOWN_SESSIONS
-                ):
-                    last_vix_pin_i = idx
-                    milestone_pins.append(
-                        NarrativeMilestonePinModel(
-                            date=day,
-                            kind="vix_shock",
-                            label_zh="VIX 恐慌脉冲",
-                            detail_zh=f"VIX 触及 {cur_vix:.1f}（≥ 30 高波动阈值）",
-                            tone="neg",
-                            spx_close=spx_c,
-                        )
-                    )
-                else:
-                    pass
-            else:
-                pass
-            prev_vix_high = cur_vix_high
-        else:
-            pass
-
-        # Pin 3: HY OAS >= 5.0% credit onset (transition <5% -> >=5% + >=21-session cooldown).
-        if hy_fresh and cur_hy is not None:
-            cur_hy_high = cur_hy >= 5.0
-            if cur_hy_high and not prev_hy_high:
-                if (
-                    last_hy_pin_i is None
-                    or (idx - last_hy_pin_i) >= _MILESTONE_PIN_COOLDOWN_SESSIONS
-                ):
-                    last_hy_pin_i = idx
-                    milestone_pins.append(
-                        NarrativeMilestonePinModel(
-                            date=day,
-                            kind="hy_oas_stress",
-                            label_zh="信用利差承压",
-                            detail_zh=f"高收益债利差 HY OAS 升至 {cur_hy:.2f}%（≥ 5.0% 承压线）",
-                            tone="neg",
-                            spx_close=spx_c,
-                        )
-                    )
-                else:
-                    pass
-            else:
-                pass
-            prev_hy_high = cur_hy_high
-        else:
-            pass
-
-        # Pin 4: Collateral State 2 episode onset (transition + >=21-session cooldown).
-        if collateral_inputs_fresh:
-            cur_s2_active = state2_quad or state2_corr
-            if cur_s2_active and not prev_s2_active:
-                if (
-                    last_s2_pin_i is None
-                    or (idx - last_s2_pin_i) >= _MILESTONE_PIN_COOLDOWN_SESSIONS
-                ):
-                    last_s2_pin_i = idx
-                    milestone_pins.append(
-                        NarrativeMilestonePinModel(
-                            date=day,
-                            kind="collateral_state_2",
-                            label_zh="状态二 · 跨资产同步抛售（美元现金化）",
-                            detail_zh=(
-                                "美元与美债利率走高叠加股金承压或对冲相关性转正，"
-                                "传统分散对冲阶段失灵"
-                            ),
-                            tone="neg",
-                            spx_close=spx_c,
-                        )
-                    )
-                else:
-                    pass
-            else:
-                pass
-            prev_s2_active = cur_s2_active
-        else:
-            pass
 
         yc_10y2y_bp: float | None = (
             (cur_us10y - cur_us2y) * 100.0
@@ -2844,57 +3001,63 @@ def _build_narrative_timeline(
             }
         )
 
-    # Pin 5 & 6: Breadth capitulation washout & thrust dates (when breadth history available).
-    if breadth_history:
-        rsp_vis = market.filter_causal(x.bars("RSP"), "t0", eff_as_of)
-        spy_map_rsp = {d: v for d, v in spy_vis if v > 0.0}
-        rsp_spy_map = {d: v / spy_map_rsp[d] for d, v in rsp_vis if v > 0.0 and d in spy_map_rsp}
-        b_rows = [
-            {
-                "date": pt.date,
-                "gate_passed": pt.gate_passed,
-                "spx_close": spx_close_by_date.get(pt.date[:10]),
-                "above_ema20_pct": pt.above_ema20_pct,
-                "above_ma50_pct": pt.above_ma50_pct,
-            }
-            for pt in breadth_history
-        ]
-        b_three = macro_dimensions.classify_breadth_three_state(
-            b_rows,
-            rsp_spy_by_date=rsp_spy_map if rsp_spy_map else None,
-            cooldown_days=_MILESTONE_PIN_COOLDOWN_SESSIONS,
-            as_of=eff_as_of,
-        )
-        for w_day in b_three.washout_dates:
-            if w_day in spx_date_set:
-                milestone_pins.append(
-                    NarrativeMilestonePinModel(
-                        date=w_day,
-                        kind="breadth_washout",
-                        label_zh="广度全面出清",
-                        detail_zh="SP500 20EMA < 20% 且 50DMA < 25%，成分股进入出清冰点",
-                        tone="neg",
-                        spx_close=spx_close_by_date.get(w_day),
-                    )
-                )
-            else:
-                pass
-        for t_day in b_three.thrust_dates:
-            if t_day in spx_date_set:
-                milestone_pins.append(
-                    NarrativeMilestonePinModel(
-                        date=t_day,
-                        kind="breadth_thrust",
-                        label_zh="广度推力确认",
-                        detail_zh="SP500 20EMA 广度自低位快速拉升至 ≥ 80%，显现广谱转强推力",
-                        tone="pos",
-                        spx_close=spx_close_by_date.get(t_day),
-                    )
-                )
-            else:
-                pass
+    # Milestones reflect published Event-registry occurrences when present, falling back to
+    # causal 4-pillar `macro_stress` transitions (zero hardcoded `collateral_state_2` spam).
+    registry_pins = _event_registry_milestone_pins(
+        conn,
+        start_date=start_date,
+        eff_as_of=eff_as_of,
+        spx_close_by_date=spx_close_by_date,
+    )
+    if registry_pins:
+        milestone_pins = registry_pins
     else:
-        pass
+        stress_obj = (
+            macro_stress_model
+            if macro_stress_model is not None
+            else _build_macro_stress_model(
+                x,
+                as_of=eff_as_of,
+                breadth_ma50_by_date=breadth_ma50_by_date,
+                sofr_5d_avail=sofr_avail,
+                transition_start_date=start_date,
+            )
+        )
+        milestone_pins = []
+        for tr in stress_obj.transitions:
+            if start_date is not None and tr.date < start_date:
+                continue
+            else:
+                pass
+            if tr.date not in spx_date_set:
+                continue
+            else:
+                pass
+            if tr.to_state == "high":
+                lbl = "切换高压区"
+                tone: macro_dimensions.Tone = "neg"
+            elif tr.to_state == "caution":
+                lbl = "切换谨慎区"
+                tone = "warn"
+            else:
+                lbl = "回归常态区"
+                tone = "pos"
+            spx_pt = spx_close_by_date.get(tr.date)
+            spx_note = f"（SPX {spx_pt:.0f}）" if spx_pt is not None else ""
+            milestone_pins.append(
+                NarrativeMilestonePinModel(
+                    date=tr.date,
+                    kind="regime_switch",
+                    label_zh=lbl,
+                    detail_zh=(
+                        f"宏观压力由 {macro_stress.STATE_LABELS[tr.from_state]} "
+                        f"切换至 {macro_stress.STATE_LABELS[tr.to_state]}"
+                        f"（高压支柱 {tr.stressed_pillar_count}/4）{spx_note}"
+                    ),
+                    tone=tone,
+                    spx_close=spx_pt,
+                )
+            )
 
     date_to_session_idx = {d: i for i, d in enumerate(spx_reg.dates)}
     milestone_pins = _denoise_milestone_pins(
@@ -3083,9 +3246,9 @@ def _build_narrative_timeline(
 
 def _market_timeline_cache_key(chart_range: market.MacroChartRange, as_of: str | None) -> str:
     if as_of is None:
-        return f"market-timeline:v9:r={chart_range}"
+        return f"market-timeline:v10:r={chart_range}"
     else:
-        return f"market-timeline:v9:r={chart_range}:as_of={as_of[:10]}"
+        return f"market-timeline:v10:r={chart_range}:as_of={as_of[:10]}"
 
 
 def _build_market_timeline_uncached(
@@ -3131,11 +3294,12 @@ def _build_market_timeline_uncached(
         chart_range=chart_range,
         as_of=eff_as_of,
         breadth_history=b_hist,
+        conn=conn,
     )
 
 
 def _market_cache_key() -> str:
-    return f"market:{risk.RISK_COPY_VERSION}:4p:v11"
+    return f"market:{risk.RISK_COPY_VERSION}:4p:v12"
 
 
 def _load_market_macro_catalysts(
@@ -3378,12 +3542,21 @@ def _market_screen(conn: sqlite3.Connection, *, now: datetime | None = None) -> 
         breadth_now_ma50=breadth_now_ma50,
         breadth_ma50_by_date=breadth_ma50_by_date,
     )
+    macro_stress_model = _build_macro_stress_model(
+        x,
+        as_of=screen_as_of,
+        breadth_ma50_by_date=breadth_ma50_by_date,
+        sofr_5d_avail=sofr_5d_avail,
+    )
+    cross_asset_matrix = build_cross_asset_matrix(conn, as_of=screen_as_of)
     narrative_timeline = _build_narrative_timeline(
         x,
         chart_range="5Y",
         as_of=screen_as_of,
         breadth_history=b_hist,
         sofr_5d_avail=sofr_5d_avail,
+        conn=conn,
+        macro_stress_model=macro_stress_model,
     )
     return MarketScreen(
         as_of=screen_as_of,
@@ -3391,6 +3564,8 @@ def _market_screen(conn: sqlite3.Connection, *, now: datetime | None = None) -> 
         today=_today(summary.conclusion, by_key, summary.channels),
         summary=summary,
         four_pillars=four_pillars,
+        macro_stress=macro_stress_model,
+        cross_asset_matrix=cross_asset_matrix,
         slow_cycle_footnote=_build_slow_cycle_footnote(x, screen_as_of),
         trend_benchmarks=_trend_benchmarks(x, screen_as_of),
         spy_qqq_structure=spy_qqq_structure,
@@ -3756,6 +3931,7 @@ def _build_macro_charts_uncached(
     cross_asset_36 = remember(
         conn, ca36_key, lambda: _CrossAsset36Cache(rows=_build_cross_asset_36(conn, eff_as_of))
     ).rows
+    cross_asset_matrix = build_cross_asset_matrix(conn, as_of=eff_as_of)
 
     return MacroChartsResponse(
         range=chart_range,
@@ -3795,6 +3971,7 @@ def _build_macro_charts_uncached(
             spx_close=list(fed_bs.spx_close),
         ),
         cross_asset_36=cross_asset_36,
+        cross_asset_matrix=cross_asset_matrix,
         yield_curve_regime=fed_pivots.yield_curve_regime,
         rmp_vs_qe_test=fed_pivots.rmp_vs_qe_test,
         fed_pivots_and_carry=fed_pivots,

@@ -584,10 +584,8 @@ test('v11 sectors renders default RRG, single Capital Flow tab (zero duplicate b
   // Defers /api/screens/volatility on initial load
   expect(fetchedPaths).not.toContain('/api/screens/volatility')
 
-  // Post-Close 4-Column Structure Confirmation Bar renders cleanly
-  const postclose = screen.getByRole('region', { name: '盘后四柱结构确认' })
-  expect(postclose).toHaveAttribute('data-verdict-code', 'institutional_confirmed')
-  expect(postclose).toHaveTextContent('机构盘后共振确认 · 3/4')
+  // Post-Close 4-Column Structure Confirmation Bar removed in v17 /max
+  expect(screen.queryByRole('region', { name: '盘后四柱结构确认' })).toBeNull()
 
   // Unified dual identity in ranking table ("科技 · XLK")
   const xlkRow = within(ranking).getByRole('row', { name: /XLK/ })
@@ -648,8 +646,8 @@ test('v11 sectors renders default RRG, single Capital Flow tab (zero duplicate b
   expect(scatterSvg.querySelector('g[data-scatter-symbol="XLP"]')).toHaveAttribute('opacity', '0.24')
 })
 
-test('v11 2-class sub-filter pills, dual identity, badges & data_incomplete warning dot in 核心赛道', async () => {
-  renderAt('/sectors')
+test('v11 2-class sub-filter pills, dual identity, badges & data_incomplete warning dot in 核心赛道 17', async () => {
+  renderAt('/sectors?group=themes')
   const ranking = await screen.findByRole('region', { name: '强弱排名' })
   expect(order()).toEqual(['AIDC', 'SERV', 'SMH', 'CYBERSEC'])
 
@@ -987,7 +985,7 @@ test('v11 drawer UX: Top-20 + expand-all + search, full-row click QuickFact, hid
 test('URL ?view=flows promotes Capital Flow Panel, and custom baskets show honest flow_coverage_pct% & dual identity', async () => {
   const { unmount } = render(
     <QueryClientProvider client={new QueryClient({ defaultOptions: { queries: { retry: false } } })}>
-      <MemoryRouter initialEntries={['/sectors?view=flows']}>
+      <MemoryRouter initialEntries={['/sectors?group=themes&view=flows']}>
         <App />
       </MemoryRouter>
     </QueryClientProvider>,
@@ -1012,7 +1010,7 @@ test('deep-linking ?group=xl&symbol=SMH auto-corrects to themes and Esc closes s
   renderAt('/sectors?group=xl&symbol=SMH')
   const drawer = await screen.findByRole('complementary', { name: 'SMH 详情' })
   expect(drawer).toBeInTheDocument()
-  expect(screen.getByRole('button', { name: '核心赛道' })).toHaveAttribute('aria-pressed', 'true')
+  expect(screen.getByRole('button', { name: '核心赛道 17' })).toHaveAttribute('aria-pressed', 'true')
 
   const summary = await within(drawer).findByLabelText('成分摘要')
   expect(within(summary).getByLabelText('200D偏离')).toHaveTextContent('200D偏离 +12.60%')
@@ -1031,7 +1029,7 @@ test('switching group tabs while a sector is selected atomically clears selectio
   await userEvent.click(within(ranking).getByRole('row', { name: /XLK/ }))
   expect(await screen.findByRole('complementary', { name: 'XLK 详情' })).toBeInTheDocument()
 
-  const themesBtn = screen.getByRole('button', { name: '核心赛道' })
+  const themesBtn = screen.getByRole('button', { name: '核心赛道 17' })
   themesBtn.focus()
   await userEvent.keyboard('{Enter}')
   expect(themesBtn).toHaveAttribute('aria-pressed', 'true')
@@ -1293,7 +1291,7 @@ test('v6.1+v11 regressions: SectorDrawer aligns Candle + Ratio dates and SectorM
   const coords = texts.map((t) => `${t.getAttribute('x')},${t.getAttribute('y')}`)
   expect(new Set(coords).size).toBe(2)
 
-  await userEvent.click(screen.getByRole('button', { name: '核心赛道' }))
+  await userEvent.click(screen.getByRole('button', { name: '核心赛道 17' }))
   const ranking = screen.getByRole('region', { name: '强弱排名' })
   await userEvent.click(within(ranking).getByRole('row', { name: /SMH/ }))
   const drawer = await screen.findByRole('complementary', { name: 'SMH 详情' })

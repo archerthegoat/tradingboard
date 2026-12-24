@@ -74,6 +74,9 @@ SNAPSHOTS = {
     "rotation-pullbacks": (
         "v3.5 后排复苏 / 持续领涨板块轮动与个股健康小回调扫描（只读、零个人持仓）"
     ),
+    "spx-weekly-priors": (
+        "原生 SPX 未来 H 日波动路径扇形、三分支先验概率与 252D OOS 记分卡（只读、零个人仓位）"
+    ),
 }
 MOMENTUM_SCAN = (
     "v4 中期波段质量动量榜（63/126/252 对数斜率 × R² ÷ √下行波动）+ Stage-2 趋势与回调买点标记"
@@ -269,6 +272,24 @@ def _build_parser(
                     action="store_true",
                     default=False,
                     help="省略过热分流标的列表（overextended_leaders）",
+                )
+            elif name == "spx-weekly-priors":
+                sub_snap.add_argument(
+                    "--horizon-days",
+                    type=int,
+                    default=5,
+                    help="预测交易日数（3–10，默认 5）",
+                )
+                sub_snap.add_argument(
+                    "--scorecard-days",
+                    type=int,
+                    default=252,
+                    help="因果 OOS 记分卡回看起点数（20–504，默认 252）",
+                )
+                sub_snap.add_argument(
+                    "--as-of",
+                    default=None,
+                    help="可选因果截断日期 YYYY-MM-DD（默认最新交易日）",
                 )
             else:
                 pass
@@ -652,6 +673,7 @@ _API_SUPPORTED_COMMANDS: frozenset[str] = frozenset(
         "snapshot sectors",
         "snapshot holdings",
         "snapshot rotation-pullbacks",
+        "snapshot spx-weekly-priors",
         "momentum scan",
         "valuation facts",
         "valuation calc",
@@ -1636,6 +1658,19 @@ def _run(args: argparse.Namespace, runtime: CliRuntime, now: datetime) -> tuple[
                 raise err_mod.validation_error(f"参数无效：{exc}") from exc
             render = snapshots.rotation_pullbacks_markdown
             cmd_name = f"{args.command} {args.kind}"
+        elif args.kind == "spx-weekly-priors":
+            snapshots = _mod("snapshots")
+            try:
+                as_of, data, warnings = snapshots.spx_weekly_priors_api(
+                    runtime,
+                    horizon_days=args.horizon_days,
+                    scorecard_days=args.scorecard_days,
+                    as_of=args.as_of,
+                )
+            except ValueError as exc:
+                raise err_mod.validation_error(f"参数无效：{exc}") from exc
+            render = snapshots.spx_weekly_priors_markdown
+            cmd_name = f"{args.command} {args.kind}"
         else:
             snapshots = _mod("snapshots")
             as_of, data, warnings = snapshots.sectors_api(runtime)
@@ -1736,6 +1771,19 @@ def _run(args: argparse.Namespace, runtime: CliRuntime, now: datetime) -> tuple[
                 except ValueError as exc:
                     raise err_mod.validation_error(f"参数无效：{exc}") from exc
                 render = snapshots.rotation_pullbacks_markdown
+                cmd_name = f"{args.command} {args.kind}"
+            elif args.kind == "spx-weekly-priors":
+                snapshots = _mod("snapshots")
+                try:
+                    as_of, data, warnings = snapshots.spx_weekly_priors(
+                        conn,
+                        horizon_days=args.horizon_days,
+                        scorecard_days=args.scorecard_days,
+                        as_of=args.as_of,
+                    )
+                except ValueError as exc:
+                    raise err_mod.validation_error(f"参数无效：{exc}") from exc
+                render = snapshots.spx_weekly_priors_markdown
                 cmd_name = f"{args.command} {args.kind}"
             else:
                 snapshots = _mod("snapshots")
