@@ -1449,7 +1449,7 @@ export function StrategySignalCard({ strategyId, strategyKey, version }: { strat
             </div>
           )}
 
-          <div className="grid gap-5 border-y border-white/[0.07] py-4 md:grid-cols-[196px_minmax(0,1fr)] md:divide-x md:divide-white/[0.07]">
+          <div className="grid gap-5 border-y border-border py-4 md:grid-cols-[196px_minmax(0,1fr)] md:divide-x md:divide-border">
             <div className="flex items-center justify-center p-1">
               <ExposureArcGauge
                 exposure={sig.sleeve_exposure}
@@ -1543,7 +1543,7 @@ export function StrategySignalCard({ strategyId, strategyKey, version }: { strat
           {sig.legs.length > 0 && (
             <div className="overflow-x-auto rounded-lg border border-border">
               <table className="w-full text-table tabular-nums">
-                <thead className="border-b border-white/[0.08] bg-[#111927]/95 text-xs text-muted">
+                <thead className="border-b border-border bg-elevated text-xs text-muted">
                   <tr>
                     <th className="px-3 py-2 text-left font-medium whitespace-nowrap">标的</th>
                     <th className="px-2 py-2 text-right font-medium whitespace-nowrap">目标权重</th>

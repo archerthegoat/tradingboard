@@ -745,7 +745,7 @@ function MiniVolRegimeHeatmapCard({
                 style={cellStyle}
                 className={cn(
                   'flex flex-col justify-between gap-1.5 rounded-lg border p-3',
-                  isNa ? 'border-dashed border-border-strong text-muted' : 'border-white/10',
+                  isNa ? 'border-dashed border-border-strong text-muted' : 'border-border',
                 )}
               >
                 <div className="flex items-center justify-between gap-1">

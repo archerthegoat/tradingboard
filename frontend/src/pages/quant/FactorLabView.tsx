@@ -293,7 +293,7 @@ export function FactorLabView({
               <button
                 type="button"
                 onClick={focusSandbox}
-                className="inline-flex h-7 items-center gap-1 rounded-md border border-white/[0.12] bg-white/[0.04] px-2.5 text-xs font-medium text-primary hover:bg-white/[0.08]"
+                className="inline-flex h-7 items-center gap-1 rounded-md border border-border-strong bg-elevated px-2.5 text-xs font-medium text-primary hover:bg-hover"
               >
                 <span>前往沙盒试跑</span>
                 <ArrowRight className="h-3.5 w-3.5" aria-hidden="true" />
@@ -302,7 +302,7 @@ export function FactorLabView({
           )}
 
           {/* Daily Cap Gauge Bar */}
-          <div className="flex flex-col gap-2 rounded-xl border border-white/[0.06] bg-surface/70 px-4 py-3.5">
+          <div className="tb-porcelain flex flex-col gap-2 px-4 py-3.5">
             <div className="flex flex-wrap items-center justify-between gap-2 text-xs tabular-nums">
               <span className="font-medium text-primary">今日候选筛选配额</span>
               <span className="font-mono text-secondary">
@@ -315,7 +315,7 @@ export function FactorLabView({
               aria-valuemin={0}
               aria-valuemax={maxDaily}
               aria-valuenow={screenedToday}
-              className="h-2 w-full overflow-hidden rounded-full bg-white/[0.07]"
+              className="h-2 w-full overflow-hidden rounded-full bg-slate-900/[0.08]"
             >
               <div
                 className={cn(
@@ -329,25 +329,25 @@ export function FactorLabView({
 
           {/* 4 Funnel Summary Tiles */}
           <div className="grid grid-cols-2 gap-3 lg:grid-cols-4 tabular-nums">
-            <div className="flex flex-col gap-1 rounded-xl border border-white/[0.06] bg-surface/70 px-4 py-3">
+            <div className="tb-porcelain flex flex-col gap-1 px-4 py-3">
               <span className="text-xs text-muted">累计候选因子</span>
               <span className="font-mono text-kpi font-semibold text-primary">
                 {data ? data.total_factors : '—'}
               </span>
             </div>
-            <div className="flex flex-col gap-1 rounded-xl border border-white/[0.06] bg-surface/70 px-4 py-3">
+            <div className="tb-porcelain flex flex-col gap-1 px-4 py-3">
               <span className="text-xs text-muted">Stage-0 存活</span>
               <span className="font-mono text-kpi font-semibold text-pos">
                 {data ? data.passed_count : '—'}
               </span>
             </div>
-            <div className="flex flex-col gap-1 rounded-xl border border-white/[0.06] bg-surface/70 px-4 py-3">
+            <div className="tb-porcelain flex flex-col gap-1 px-4 py-3">
               <span className="text-xs text-muted">已淘汰</span>
               <span className="font-mono text-kpi font-semibold text-secondary">
                 {data ? data.rejected_count : '—'}
               </span>
             </div>
-            <div className="flex flex-col gap-1 rounded-xl border border-white/[0.06] bg-surface/70 px-4 py-3">
+            <div className="tb-porcelain flex flex-col gap-1 px-4 py-3">
               <span className="text-xs text-muted">已编译策略</span>
               <span className="font-mono text-kpi font-semibold text-info">
                 {data ? data.compiled_strategy_count : '—'}
@@ -371,7 +371,7 @@ export function FactorLabView({
                     'inline-flex items-center gap-2 rounded-full border px-3 py-1 transition-colors',
                     active
                       ? 'border-warn/45 bg-warn/[0.12] text-primary'
-                      : 'border-white/[0.08] bg-surface/60 text-secondary hover:border-warn/30 hover:text-primary',
+                      : 'border-border bg-elevated text-secondary hover:border-warn/40 hover:text-primary',
                   )}
                 >
                   <StatusBadge tone={meta.tone}>{meta.label}</StatusBadge>
@@ -435,7 +435,7 @@ export function FactorLabView({
         }
       >
         {isPending ? (
-          <div className="h-36 animate-pulse rounded-lg bg-white/[0.04]" aria-label="加载因子榜单中" />
+          <div className="h-36 animate-pulse rounded-lg bg-slate-900/[0.06]" aria-label="加载因子榜单中" />
         ) : filteredFactors.length === 0 ? (
           <div className="tb-plate-hairline flex flex-col items-center gap-2.5 border-dashed px-4 py-8 text-center text-xs text-secondary">
             <span>
@@ -450,7 +450,7 @@ export function FactorLabView({
                   setFamilyFilter('all')
                   setStatusFilter('all')
                 }}
-                className="rounded-md border border-white/[0.12] bg-white/[0.04] px-3 py-1 text-xs font-medium text-info hover:bg-white/[0.08]"
+                className="rounded-md border border-border-strong bg-elevated px-3 py-1 text-xs font-medium text-info hover:bg-hover"
               >
                 清除筛选
               </button>
@@ -468,7 +468,7 @@ export function FactorLabView({
         ) : (
           <div className="w-full overflow-x-auto">
             <table className="w-full border-collapse text-table tabular-nums" aria-label="已挖掘因子榜单表格">
-              <thead className="border-b border-white/[0.08] text-xs text-muted">
+              <thead className="border-b border-border text-xs text-muted">
                 <tr>
                   <th scope="col" className="h-9 px-3 text-left font-medium whitespace-nowrap">
                     因子 / 表达式
@@ -512,8 +512,8 @@ export function FactorLabView({
                       <tr
                         onClick={() => setExpandedHash((cur) => (cur === item.expr_hash ? null : item.expr_hash))}
                         className={cn(
-                          'cursor-pointer border-b border-white/[0.06] transition-colors last:border-b-0',
-                          expanded ? 'bg-white/[0.06]' : 'hover:bg-white/[0.03]',
+                          'cursor-pointer border-b border-border transition-colors last:border-b-0',
+                          expanded ? 'bg-hover/80' : 'hover:bg-hover/50',
                         )}
                       >
                         <td className="max-w-[360px] px-3 py-2.5">
@@ -526,7 +526,7 @@ export function FactorLabView({
                                 e.stopPropagation()
                                 setExpandedHash((cur) => (cur === item.expr_hash ? null : item.expr_hash))
                               }}
-                              className="mt-0.5 inline-flex h-5 w-5 shrink-0 items-center justify-center rounded text-muted hover:bg-white/[0.08] hover:text-primary"
+                              className="mt-0.5 inline-flex h-5 w-5 shrink-0 items-center justify-center rounded text-muted hover:bg-hover hover:text-primary"
                             >
                               {expanded ? (
                                 <ChevronDown className="h-4 w-4" aria-hidden="true" />
@@ -586,7 +586,7 @@ export function FactorLabView({
                       </tr>
 
                       {expanded && (
-                        <tr className="border-b border-white/[0.08] bg-white/[0.025]">
+                        <tr className="border-b border-border bg-elevated/70">
                           <td colSpan={8} className="px-4 py-3.5 text-xs">
                             <div className="flex flex-col gap-3">
                               <div className="grid gap-3 lg:grid-cols-2">
@@ -612,7 +612,7 @@ export function FactorLabView({
                                 </div>
                               </div>
 
-                              <div className="flex flex-wrap items-center justify-between gap-2 border-t border-white/[0.06] pt-2.5">
+                              <div className="flex flex-wrap items-center justify-between gap-2 border-t border-border pt-2.5">
                                 <div className="flex flex-wrap items-center gap-3 font-mono text-muted">
                                   <span>哈希 {item.expr_hash.slice(0, 12)}</span>
                                   {item.screened_date && <span>筛选日 {item.screened_date}</span>}
@@ -679,7 +679,7 @@ export function FactorLabView({
                     onChange={(e) => setExpressionInput(e.target.value)}
                     placeholder="例如：cs_rank(roc(63))"
                     aria-label="因子表达式"
-                    className="h-9 rounded-md border border-white/[0.12] bg-canvas px-3 font-mono text-xs text-primary placeholder:text-muted outline-none focus:border-info"
+                    className="h-9 rounded-md border border-border-strong bg-surface px-3 font-mono text-xs text-primary placeholder:text-muted outline-none focus:border-info"
                   />
                 </label>
 
@@ -691,7 +691,7 @@ export function FactorLabView({
                     onChange={(e) => setSymbolsInput(e.target.value)}
                     placeholder="SPY,QQQ,IWM,TLT,GLD"
                     aria-label="标的列表（可选）"
-                    className="h-9 rounded-md border border-white/[0.12] bg-canvas px-3 font-mono text-xs text-primary placeholder:text-muted outline-none focus:border-info"
+                    className="h-9 rounded-md border border-border-strong bg-surface px-3 font-mono text-xs text-primary placeholder:text-muted outline-none focus:border-info"
                   />
                 </label>
 
@@ -701,7 +701,7 @@ export function FactorLabView({
                     aria-label="回看窗口"
                     value={windowInput}
                     onChange={(e) => setWindowInput(Number(e.target.value))}
-                    className="h-9 rounded-md border border-white/[0.12] bg-canvas px-2.5 font-mono text-xs text-primary outline-none focus:border-info"
+                    className="h-9 rounded-md border border-border-strong bg-surface px-2.5 font-mono text-xs text-primary outline-none focus:border-info"
                   >
                     <option value={504}>504 交易日</option>
                     <option value={1008}>1008 交易日</option>
@@ -733,7 +733,7 @@ export function FactorLabView({
                     key={chip}
                     type="button"
                     onClick={() => handleInsertOperator(chip)}
-                    className="rounded-md border border-white/[0.09] bg-white/[0.03] px-2 py-0.5 font-mono text-xs text-secondary transition-colors hover:border-info/40 hover:bg-info/[0.08] hover:text-primary"
+                    className="rounded-md border border-border bg-elevated px-2 py-0.5 font-mono text-xs text-secondary transition-colors hover:border-info/40 hover:bg-info/[0.08] hover:text-primary"
                   >
                     {chip}
                   </button>
@@ -749,7 +749,7 @@ export function FactorLabView({
                       key={preset.id}
                       type="button"
                       onClick={() => runSandboxExpression(preset.expression, preset.window, symbolsInput)}
-                      className="inline-flex items-center gap-1.5 rounded-full border border-white/[0.10] bg-white/[0.03] px-3 py-1 text-xs text-primary transition-colors hover:border-info/45 hover:bg-info/[0.10]"
+                      className="inline-flex items-center gap-1.5 rounded-full border border-border bg-elevated px-3 py-1 text-xs text-primary transition-colors hover:border-info/45 hover:bg-info/[0.10]"
                     >
                       <StatusBadge tone={meta.tone}>{meta.label}</StatusBadge>
                       <span>{preset.label}</span>
@@ -806,7 +806,7 @@ export function FactorLabView({
               return (
                 <div
                   data-testid="factor-sandbox-result"
-                  className="flex flex-col gap-4 border-t border-white/[0.07] pt-4"
+                  className="flex flex-col gap-4 border-t border-border pt-4"
                 >
                   {/* Result Header */}
                   <div className="flex flex-wrap items-center justify-between gap-2.5">
@@ -840,7 +840,7 @@ export function FactorLabView({
 
                   {/* Key Metric Tiles */}
                   <div className="grid grid-cols-2 gap-3 md:grid-cols-3 xl:grid-cols-6 tabular-nums">
-                    <div className="flex flex-col gap-1 rounded-xl border border-white/[0.06] bg-surface/70 px-3 py-2.5">
+                    <div className="tb-porcelain flex flex-col gap-1 px-3 py-2.5">
                       <span className="text-xs text-muted">Rank IC</span>
                       <span
                         className={cn(
@@ -859,7 +859,7 @@ export function FactorLabView({
                       </span>
                     </div>
 
-                    <div className="flex flex-col gap-1 rounded-xl border border-white/[0.06] bg-surface/70 px-3 py-2.5">
+                    <div className="tb-porcelain flex flex-col gap-1 px-3 py-2.5">
                       <span className="text-xs text-muted">IC IR</span>
                       <span className="font-mono text-heading font-semibold text-primary">
                         {fmtFactorNum(res.rank_ic_ir, 2, true)}
@@ -869,7 +869,7 @@ export function FactorLabView({
                       </span>
                     </div>
 
-                    <div className="flex flex-col gap-1 rounded-xl border border-white/[0.06] bg-surface/70 px-3 py-2.5">
+                    <div className="tb-porcelain flex flex-col gap-1 px-3 py-2.5">
                       <span className="text-xs text-muted">HAC 年化 Alpha</span>
                       <span
                         className={cn(
@@ -889,7 +889,7 @@ export function FactorLabView({
                       </span>
                     </div>
 
-                    <div className="flex flex-col gap-1 rounded-xl border border-white/[0.06] bg-surface/70 px-3 py-2.5">
+                    <div className="tb-porcelain flex flex-col gap-1 px-3 py-2.5">
                       <span className="text-xs text-muted">Lag-1 AC</span>
                       <span className="font-mono text-heading font-semibold text-primary">
                         {fmtFactorNum(res.lag1_autocorr, 3)}
@@ -897,7 +897,7 @@ export function FactorLabView({
                       <span className="text-xs text-muted">换手稳定性</span>
                     </div>
 
-                    <div className="flex flex-col gap-1 rounded-xl border border-white/[0.06] bg-surface/70 px-3 py-2.5">
+                    <div className="tb-porcelain flex flex-col gap-1 px-3 py-2.5">
                       <span className="text-xs text-muted">OLS R²</span>
                       <span className="font-mono text-heading font-semibold text-primary">
                         {res.ols_valid ? fmtFactorNum(res.ols_r_squared, 3) : '—'}
@@ -909,7 +909,7 @@ export function FactorLabView({
                       </span>
                     </div>
 
-                    <div className="flex flex-col gap-1 rounded-xl border border-white/[0.06] bg-surface/70 px-3 py-2.5">
+                    <div className="tb-porcelain flex flex-col gap-1 px-3 py-2.5">
                       <span className="text-xs text-muted">样本区间 / 标的数</span>
                       <span className="font-mono text-heading font-semibold text-primary">
                         {res.n_assets} 标的
@@ -927,7 +927,7 @@ export function FactorLabView({
                     {/* Dev-only IC Decay */}
                     <div
                       aria-label="Dev IC 衰减分布"
-                      className="flex flex-col gap-3 rounded-xl border border-white/[0.06] bg-surface/70 p-4"
+                      className="tb-porcelain flex flex-col gap-3 p-4"
                     >
                       <div className="flex flex-wrap items-center justify-between gap-2 text-xs">
                         <span className="font-semibold text-primary">IC 衰减（1d / 5d / 10d / 21d）</span>
@@ -946,10 +946,10 @@ export function FactorLabView({
                             >
                               <span className="font-mono font-semibold text-primary">{row.label}</span>
                               {hasVal ? (
-                                <div className="relative h-5 overflow-hidden rounded bg-white/[0.04]">
+                                <div className="relative h-5 overflow-hidden rounded bg-slate-900/[0.06]">
                                   <div
                                     aria-hidden="true"
-                                    className="pointer-events-none absolute top-0 bottom-0 left-1/2 w-px bg-white/[0.16]"
+                                    className="pointer-events-none absolute top-0 bottom-0 left-1/2 w-px bg-border-strong"
                                   />
                                   <div
                                     className={cn(
@@ -991,7 +991,7 @@ export function FactorLabView({
                     {/* Pass / Fail Checks Checklist */}
                     <div
                       aria-label="Stage-0 检验清单"
-                      className="flex flex-col gap-3 rounded-xl border border-white/[0.06] bg-surface/70 p-4"
+                      className="tb-porcelain flex flex-col gap-3 p-4"
                     >
                       <div className="flex flex-wrap items-center justify-between gap-2 text-xs">
                         <span className="font-semibold text-primary">Stage-0 检验清单</span>
@@ -1027,7 +1027,7 @@ export function FactorLabView({
                       )}
 
                       {res.failed_reasons.length > 0 && (
-                        <div className="flex flex-wrap items-center gap-1.5 border-t border-white/[0.06] pt-2.5 text-xs">
+                        <div className="flex flex-wrap items-center gap-1.5 border-t border-border pt-2.5 text-xs">
                           <span className="text-muted">未通过原因：</span>
                           {res.failed_reasons.map((reason) => (
                             <StatusBadge key={reason} tone="neg" title={reason}>

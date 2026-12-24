@@ -1,5 +1,21 @@
-import { BellRing, CalendarClock, Eye, FileText, Newspaper, SlidersHorizontal } from 'lucide-react'
-import { type CSSProperties, type KeyboardEvent, type PointerEvent, type ReactNode, useCallback, useMemo, useState } from 'react'
+import {
+  BellRing,
+  CalendarClock,
+  Eye,
+  FileText,
+  Newspaper,
+  Pause,
+  Play,
+  SlidersHorizontal,
+  Trash2,
+} from 'lucide-react'
+import { type CSSProperties, type KeyboardEvent, type PointerEvent, type ReactNode, useCallback, useMemo, useRef, useState } from 'react'
+import {
+  proposeSidecarAction,
+  type SidecarActionProposal,
+  SidecarApiError,
+} from '@/api/sidecar'
+import { type AiActionCardResolution, AiActionConfirmCard } from '@/components/AiActionConfirmCard'
 import { useAiWorkspace } from '@/components/AiWorkspaceContext'
 import { SortHeader, StatusBadge } from '@/components/Primitives'
 import { useQuickFact } from '@/components/QuickFactContext'
@@ -11,6 +27,7 @@ import {
   type PortfolioTriggerRow,
   type PortfolioWorkbenchRow,
 } from './portfolioData'
+import { TriggerComposerCard } from './TriggerComposerCard'
 
 type SortKey = 'priority' | 'symbol' | 'ret1d' | 'ret1m' | 'valuation'
 type SortDir = 'asc' | 'desc'
@@ -71,14 +88,14 @@ function FiveYearPercentileBar({ pct }: { pct: number }) {
       <div
         aria-hidden="true"
         data-testid="five-year-pct-bar"
-        className="relative h-1.5 w-20 rounded-full bg-white/[0.08]"
+        className="relative h-1.5 w-20 rounded-full bg-slate-900/[0.08]"
       >
         <div
-          className="h-full rounded-full bg-gradient-to-r from-warn/25 via-warn/65 to-warn"
+          className="h-full rounded-full bg-gradient-to-r from-warn/30 via-warn/65 to-warn"
           style={{ width: `${Math.max(6, clamped)}%` }}
         />
         <span
-          className="absolute top-1/2 h-2.5 w-2.5 -translate-x-1/2 -translate-y-1/2 rounded-full bg-primary ring-2 ring-canvas"
+          className="absolute top-1/2 h-2.5 w-2.5 -translate-x-1/2 -translate-y-1/2 rounded-full bg-primary ring-2 ring-surface"
           style={{ left: `${clamped}%` }}
         />
       </div>
@@ -101,7 +118,7 @@ function Bidirectional200DmaTrack({ pct }: { pct: number }) {
     <div
       aria-hidden="true"
       data-testid="dma-200-mini-track"
-      className="relative h-1.5 w-20 shrink-0 rounded-full bg-white/[0.08]"
+      className="relative h-1.5 w-20 shrink-0 rounded-full bg-slate-900/[0.08]"
     >
       {barWidth > 0 && (
         <span
@@ -130,7 +147,7 @@ function Drawdown52WTrack({ pct }: { pct: number }) {
     <div
       aria-hidden="true"
       data-testid="dd-52w-mini-track"
-      className="relative h-1 w-20 shrink-0 overflow-hidden rounded-full bg-white/[0.06]"
+      className="relative h-1 w-20 shrink-0 overflow-hidden rounded-full bg-slate-900/[0.07]"
     >
       {depth > 0 && (
         <span
@@ -174,10 +191,10 @@ function EditorialCardTable<T>({
   emptyMessage: string
 }) {
   return (
-    <div className="w-full overflow-x-auto">
+    <div className="tb-porcelain w-full overflow-x-auto">
       <table aria-label={ariaLabel} className="w-full border-collapse text-table tabular-nums">
-        <thead className="sticky top-0 z-10 bg-surface/95 text-xs text-muted">
-          <tr className="border-b border-white/[0.08]">
+        <thead className="sticky top-0 z-10 bg-elevated text-xs text-muted">
+          <tr className="border-b border-border">
             {columns.map((col, idx) => {
               const isRight = col.align === 'right' || (col.align === undefined && col.numeric)
               return (
@@ -218,7 +235,7 @@ function EditorialCardTable<T>({
                   onKeyDown={(e) => handleRowKeyDown(e, activate)}
                   onPointerMove={handleRowPointerMove}
                   style={{ '--row-accent': getRowAccent(row) } as CSSProperties}
-                  className="tb-editorial-row group cursor-pointer border-b border-white/[0.06] last:border-b-0 transition-colors hover:bg-white/[0.025] focus-visible:bg-white/[0.04] focus-visible:outline-none"
+                  className="tb-editorial-row group cursor-pointer border-b border-border last:border-b-0 transition-colors hover:bg-hover/70 focus-visible:bg-hover focus-visible:outline-none"
                 >
                   {columns.map((col, idx) => {
                     const isRight = col.align === 'right' || (col.align === undefined && col.numeric)
@@ -520,8 +537,28 @@ export function PortfolioInstrumentTable({
           </div>
         ),
       },
+      {
+        id: 'actions',
+        header: '操作',
+        align: 'right',
+        render: (row) => (
+          <button
+            type="button"
+            data-testid={`portfolio-row-quickfact-${row.symbol}`}
+            aria-label={`查看 ${row.symbol} 档案/速览`}
+            onClick={(e) => {
+              e.stopPropagation()
+              openQuickFact(row.symbol)
+            }}
+            className="inline-flex h-7 items-center gap-1 rounded-full border border-border bg-elevated px-2.5 text-xs font-medium text-secondary transition-colors hover:border-border-strong hover:bg-hover hover:text-primary"
+          >
+            <Eye className="h-3.5 w-3.5 text-info" aria-hidden="true" />
+            <span>档案/速览</span>
+          </button>
+        ),
+      },
     ]
-  }, [sortDir, sortKey, toggleSort])
+  }, [openQuickFact, sortDir, sortKey, toggleSort])
 
   return (
     <div className={bare ? 'overflow-hidden' : 'tb-plate overflow-hidden'}>
@@ -540,21 +577,6 @@ export function PortfolioInstrumentTable({
   )
 }
 
-const TRIGGER_PRESET_ACTIONS = [
-  {
-    label: '新增 5Y 低估提醒',
-    prompt: '/alert 请为核心观察与待买计划标的评估并配置「5Y 估值分位 ≤ 20%」低估监控提醒。',
-  },
-  {
-    label: '新增 200DMA 预警',
-    prompt: '/alert 请为核心观察与待买计划标的评估并配置「价格跌破 200DMA」趋势预警条件。',
-  },
-  {
-    label: '新增财报前提醒',
-    prompt: '/alert 请检查核心标的财报日历，并配置「财报前 5 天」提醒条件。',
-  },
-] as const
-
 function triggerTier(row: PortfolioTriggerRow): PortfolioRowTier {
   if (row.fired) return 'red'
   if (row.active) return 'green'
@@ -562,19 +584,89 @@ function triggerTier(row: PortfolioTriggerRow): PortfolioRowTier {
 }
 
 /**
- * Clean Trigger Management Table for `/portfolio` (`触发器管理 (K)`):
- * - Airy brushed-graphite card-row aesthetic keeping semantic `<table>` & accessible names.
+ * Condition Alert Management Workbench for `/portfolio` (`条件提醒 (K)`):
+ * - Plain-Chinese observation-only explainer strip atop the tab.
+ * - 0-LLM `TriggerComposerCard` for creating new threshold alerts with inline `<AiActionConfirmCard />`.
+ * - 0-LLM row `暂停/启用` (`patch`) and `删除` (`delete`) proposals alongside `AI 编辑`.
  * - Full row click / Enter opens QuickFact; inner action pills stop propagation cleanly.
  */
 export function PortfolioTriggersTable({
   triggers,
   isPending,
+  availableSymbols = [],
 }: {
   triggers: readonly PortfolioTriggerRow[]
   isPending: boolean
+  availableSymbols?: readonly string[]
 }) {
   const { openQuickFact } = useQuickFact()
   const { openCopilot } = useAiWorkspace()
+
+  const [rowProposal, setRowProposal] = useState<SidecarActionProposal | null>(null)
+  const [rowProposalError, setRowProposalError] = useState<string | null>(null)
+  const [pendingRowActionKey, setPendingRowActionKey] = useState<string | null>(null)
+  const rowReqSeqRef = useRef(0)
+
+  const handleRowProposal = useCallback(
+    async (
+      row: PortfolioTriggerRow,
+      kind: 'patch' | 'delete',
+    ) => {
+      const actionKey = `${kind}-${row.id}`
+      const seq = rowReqSeqRef.current + 1
+      rowReqSeqRef.current = seq
+      setPendingRowActionKey(actionKey)
+      setRowProposalError(null)
+      setRowProposal(null)
+
+      const args: Record<string, unknown> =
+        kind === 'patch'
+          ? {
+              action: 'patch',
+              trigger_id: row.id,
+              symbol: row.symbol,
+              active: !row.active,
+            }
+          : {
+              action: 'delete',
+              trigger_id: row.id,
+              symbol: row.symbol,
+            }
+
+      try {
+        const proposal = await proposeSidecarAction('propose_watchlist_trigger', args)
+        if (rowReqSeqRef.current !== seq) return
+        setRowProposal(proposal)
+      } catch (err) {
+        if (rowReqSeqRef.current !== seq) return
+        const detail =
+          err instanceof SidecarApiError
+            ? err.detail
+            : err instanceof Error
+              ? err.message
+              : '生成条件提醒操作提案失败'
+        setRowProposalError(detail)
+      } finally {
+        if (rowReqSeqRef.current === seq) {
+          setPendingRowActionKey(null)
+        }
+      }
+    },
+    [],
+  )
+
+  const handleRowProposalResolved = useCallback((update: AiActionCardResolution) => {
+    setRowProposal((prev) => {
+      if (!prev || prev.proposal_id !== update.proposalId) return prev
+      if (update.status === 'cancelled' || update.status === 'expired') {
+        return { ...prev, status: update.status as SidecarActionProposal['status'] }
+      }
+      if (update.status === 'confirmed' || update.status === 'job_succeeded') {
+        return { ...prev, status: 'confirmed' }
+      }
+      return prev
+    })
+  }, [])
 
   const columns = useMemo<readonly EditorialTableColumn<PortfolioTriggerRow>[]>(
     () => [
@@ -591,7 +683,7 @@ export function PortfolioTriggersTable({
                   openQuickFact(row.symbol)
                 }}
                 aria-label={`打开 ${row.symbol} 标的速览`}
-                className="font-mono text-table font-semibold tracking-tight text-primary transition-colors hover:text-warn"
+                className="font-mono text-table font-semibold tracking-tight text-primary transition-colors hover:text-info"
               >
                 {row.symbol}
               </button>
@@ -630,7 +722,7 @@ export function PortfolioTriggersTable({
         id: 'note',
         header: '备注说明',
         render: (row) => (
-          <span className="block max-w-[260px] truncate text-xs text-secondary" title={row.note}>
+          <span className="block max-w-[240px] truncate text-xs text-secondary" title={row.note}>
             {row.note || '—'}
           </span>
         ),
@@ -639,84 +731,117 @@ export function PortfolioTriggersTable({
         id: 'actions',
         header: '操作',
         align: 'right',
-        render: (row) => (
-          <div className="inline-flex items-center justify-end gap-2">
-            <button
-              type="button"
-              onClick={(e) => {
-                e.stopPropagation()
-                openQuickFact(row.symbol)
-              }}
-              className="inline-flex h-7 items-center gap-1 rounded-full border border-white/[0.10] bg-white/[0.03] px-2.5 text-xs font-medium text-secondary transition-colors hover:border-white/[0.20] hover:text-primary"
-            >
-              <Eye className="h-3.5 w-3.5 text-warn" aria-hidden="true" />
-              <span>标的速览</span>
-            </button>
-            <button
-              type="button"
-              onClick={(e) => {
-                e.stopPropagation()
-                openCopilot({
-                  focusSymbol: row.symbol,
-                  prompt: `/alert 请帮我调整或更新 ${row.symbol} 的监控条件 #${row.id}（当前：${formatTriggerRule(row.metric, row.op, row.value)}）。`,
-                })
-              }}
-              className="inline-flex h-7 items-center gap-1 rounded-full border border-warn/25 bg-warn/[0.08] px-2.5 text-xs font-medium text-primary transition-colors hover:border-warn/45 hover:bg-warn/[0.14]"
-            >
-              <SlidersHorizontal className="h-3.5 w-3.5 text-warn" aria-hidden="true" />
-              <span>AI 编辑</span>
-            </button>
-          </div>
-        ),
+        render: (row) => {
+          const patchBusy = pendingRowActionKey === `patch-${row.id}`
+          const deleteBusy = pendingRowActionKey === `delete-${row.id}`
+          return (
+            <div className="inline-flex flex-wrap items-center justify-end gap-1.5">
+              <button
+                type="button"
+                disabled={patchBusy}
+                data-testid={`trigger-toggle-btn-${row.id}`}
+                onClick={(e) => {
+                  e.stopPropagation()
+                  void handleRowProposal(row, 'patch')
+                }}
+                className="inline-flex h-7 items-center gap-1 rounded-full border border-border bg-elevated px-2.5 text-xs font-medium text-secondary transition-colors hover:border-border-strong hover:bg-hover hover:text-primary disabled:opacity-50"
+              >
+                {row.active ? (
+                  <Pause className="h-3 w-3 text-warn" aria-hidden="true" />
+                ) : (
+                  <Play className="h-3 w-3 text-pos" aria-hidden="true" />
+                )}
+                <span>{patchBusy ? '生成中…' : row.active ? '暂停' : '启用'}</span>
+              </button>
+              <button
+                type="button"
+                disabled={deleteBusy}
+                data-testid={`trigger-delete-btn-${row.id}`}
+                onClick={(e) => {
+                  e.stopPropagation()
+                  void handleRowProposal(row, 'delete')
+                }}
+                className="inline-flex h-7 items-center gap-1 rounded-full border border-neg/25 bg-neg/[0.06] px-2.5 text-xs font-medium text-neg transition-colors hover:border-neg/45 hover:bg-neg/[0.12] disabled:opacity-50"
+              >
+                <Trash2 className="h-3 w-3" aria-hidden="true" />
+                <span>{deleteBusy ? '生成中…' : '删除'}</span>
+              </button>
+              <button
+                type="button"
+                onClick={(e) => {
+                  e.stopPropagation()
+                  openCopilot({
+                    focusSymbol: row.symbol,
+                    prompt: `/alert 请帮我调整或更新 ${row.symbol} 的条件提醒 #${row.id}（当前：${formatTriggerRule(row.metric, row.op, row.value)}）。`,
+                  })
+                }}
+                className="inline-flex h-7 items-center gap-1 rounded-full border border-warn/30 bg-warn/[0.08] px-2.5 text-xs font-medium text-primary transition-colors hover:border-warn/50 hover:bg-warn/[0.14]"
+              >
+                <SlidersHorizontal className="h-3.5 w-3.5 text-warn" aria-hidden="true" />
+                <span>AI 编辑</span>
+              </button>
+            </div>
+          )
+        },
       },
     ],
-    [openCopilot, openQuickFact],
+    [handleRowProposal, openCopilot, openQuickFact, pendingRowActionKey],
   )
 
   return (
     <div className="flex flex-col gap-4">
-      <div className="tb-plate flex flex-wrap items-center justify-between gap-3 px-5 py-3.5 text-xs">
-        <div className="flex flex-wrap items-center gap-2">
-          <span className="font-medium text-secondary">快捷新增提醒：</span>
-          {TRIGGER_PRESET_ACTIONS.map((preset) => (
-            <button
-              key={preset.label}
-              type="button"
-              onClick={() => openCopilot({ prompt: preset.prompt })}
-              className="rounded-full border border-white/[0.09] bg-white/[0.035] px-3 py-1 text-xs font-medium text-primary transition-colors hover:border-warn/40 hover:bg-warn/[0.08] hover:text-warn"
-            >
-              {preset.label}
-            </button>
-          ))}
+      <div
+        data-testid="triggers-explainer-strip"
+        className="tb-porcelain flex flex-wrap items-center justify-between gap-3 px-4 py-3 text-xs text-secondary"
+      >
+        <div className="flex items-center gap-2">
+          <BellRing className="h-4 w-4 shrink-0 text-warn" aria-hidden="true" />
+          <span>
+            设定价格、估值分位、均线或财报倒计时阈值；系统随行情自动核对并在触发后推送至今日决策，仅作观察提醒，不执行下单。
+          </span>
         </div>
         <button
           type="button"
           onClick={() =>
             openCopilot({
-              prompt: '/alert 请基于我的核心观察与待买计划，为我新增或批量管理监控条件提醒。',
+              prompt: '/alert 请基于我的核心观察与待买计划，为我新增或批量管理条件提醒。',
             })
           }
-          className="inline-flex h-7 items-center gap-1.5 rounded-full border border-warn/30 bg-warn/[0.09] px-3 text-xs font-medium text-warn transition-colors hover:border-warn/50 hover:bg-warn/[0.16]"
+          className="inline-flex h-7 shrink-0 items-center gap-1.5 rounded-full border border-warn/30 bg-warn/[0.08] px-3 text-xs font-medium text-warn transition-colors hover:border-warn/50 hover:bg-warn/[0.14]"
         >
           <SlidersHorizontal className="h-3.5 w-3.5 text-current" aria-hidden="true" />
-          <span>AI 配置条件提醒</span>
+          <span>AI 批量配置</span>
         </button>
       </div>
+
+      <TriggerComposerCard availableSymbols={availableSymbols} />
+
+      {rowProposalError && (
+        <div role="alert" className="tb-plate border-l-2 border-l-neg px-4 py-3 text-xs text-neg">
+          条件提醒操作提案失败：{rowProposalError}
+        </div>
+      )}
+
+      {rowProposal && (
+        <div data-testid="trigger-row-confirm-slot" className="tb-plate p-3">
+          <AiActionConfirmCard proposal={rowProposal} onResolved={handleRowProposalResolved} />
+        </div>
+      )}
 
       {isPending && triggers.length === 0 ? (
         <div className="tb-plate h-28 animate-pulse" />
       ) : (
-        <div className="tb-plate overflow-hidden">
+        <div className="tb-plate overflow-hidden p-1.5">
           <EditorialCardTable
-            ariaLabel="核心标的触发器管理表"
+            ariaLabel="核心标的条件提醒管理表"
             columns={columns}
             rows={triggers}
             getRowKey={(row) => `${row.id}-${row.symbol}`}
-            getRowTierRail={(row) => (row.fired ? 'border-l-neg/85' : row.active ? 'border-l-pos/60' : 'border-l-white/[0.14]')}
+            getRowTierRail={(row) => (row.fired ? 'border-l-neg/85' : row.active ? 'border-l-pos/60' : 'border-l-border-strong')}
             getRowAccent={(row) => (row.fired ? 'var(--tb-neg)' : row.active ? 'var(--tb-pos)' : 'var(--tb-warn)')}
             getRowTierLabel={(row) => triggerTier(row)}
             onRowClick={(row) => openQuickFact(row.symbol)}
-            emptyMessage="当前核心标的暂无已配置条件提醒 · 点击上方快捷按钮通过 AI 助手配置"
+            emptyMessage="当前核心标的暂无已配置条件提醒 · 可在上方「新建条件提醒」表单中添加"
           />
         </div>
       )}

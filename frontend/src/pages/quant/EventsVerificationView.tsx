@@ -32,6 +32,7 @@ import { TelemetryPlate } from '@/components/TelemetryPlate'
 import { useSearchFocusTarget } from '@/lib/hotkeysStore'
 import { useRowCursor } from '@/lib/useRowCursor'
 import { cn } from '@/lib/utils'
+import { EventTemplateCards } from './EventTemplateCards'
 import { EventTimelineChart } from './EventTimelineChart'
 import type { EnrichedEventRecordModel, EnrichedEventTimelineResponse } from './quantContracts'
 import {
@@ -298,7 +299,16 @@ export function EventsVerificationView({
     )
   }
 
+  const hasPublishedEvent = useMemo(
+    () => groups.some((g) => g.publishedVersion != null),
+    [groups],
+  )
+  const showTemplatesProminently = groups.length === 0 || !hasPublishedEvent
+
   return (
+    <div className="flex flex-col gap-4">
+      {showTemplatesProminently && <EventTemplateCards catalog={catalog} />}
+
     <div className="grid gap-5 lg:grid-cols-[296px_minmax(0,1fr)]">
       {/* Sticky Obsidian Glass Event Directory Sidebar */}
       <aside
@@ -528,7 +538,7 @@ export function EventsVerificationView({
                     aria-label="事件四维白话体检"
                     className="grid grid-cols-2 gap-2.5 border-t border-border/80 pt-3 lg:grid-cols-4 tabular-nums"
                   >
-                    <div className="flex flex-col gap-0.5 rounded-xl border border-white/[0.06] bg-surface/70 px-3 py-2.5">
+                    <div className="tb-porcelain flex flex-col gap-0.5 px-3 py-2.5">
                       <span className="text-xs text-secondary">
                         {def.gate.direction === 'worse' ? '预警有效度 / 避险幅度' : '赚不赚钱 / 有效度'}
                       </span>
@@ -541,7 +551,7 @@ export function EventsVerificationView({
                           : `63日主窗口 · ${basisLabel}`}
                       </span>
                     </div>
-                    <div className="flex flex-col gap-0.5 rounded-xl border border-white/[0.06] bg-surface/70 px-3 py-2.5">
+                    <div className="tb-porcelain flex flex-col gap-0.5 px-3 py-2.5">
                       <span className="text-xs text-secondary">抗不抗跌 / 风险特征</span>
                       <span className="font-mono text-table font-semibold text-neg">
                         {devMae != null ? fmtSignedPct(devMae) : '—'}
@@ -550,7 +560,7 @@ export function EventsVerificationView({
                         {def.gate.direction === 'worse' ? '触发后风险回撤幅度' : '触发后最大不利回撤 MAE'}
                       </span>
                     </div>
-                    <div className="flex flex-col gap-0.5 rounded-xl border border-white/[0.06] bg-surface/70 px-3 py-2.5">
+                    <div className="tb-porcelain flex flex-col gap-0.5 px-3 py-2.5">
                       <span className="text-xs text-secondary">换年代灵不灵</span>
                       <span className="font-mono text-table font-semibold text-primary">{wfText}</span>
                       <span className="text-xs text-muted">
@@ -559,7 +569,7 @@ export function EventsVerificationView({
                           : `OOS 额度 ${selectedEvent.oos_peek_count}/${PROTOCOL_V2_MAX_OOS_PEEKS}`}
                       </span>
                     </div>
-                    <div className="flex flex-col gap-0.5 rounded-xl border border-white/[0.06] bg-surface/70 px-3 py-2.5">
+                    <div className="tb-porcelain flex flex-col gap-0.5 px-3 py-2.5">
                       <span className="text-xs text-secondary">当前卡点</span>
                       <span
                         className={cn(
@@ -864,6 +874,20 @@ export function EventsVerificationView({
         )}
       </section>
     </div>
+
+      {!showTemplatesProminently && (
+        <Disclosure
+          ariaLabel="合成风险预警 Pattern 模板折叠区"
+          label="风险预警 Pattern 模板试验（3 个合成开源模板）"
+          summary="Dev-only · 非交易执行 · 写入不可篡改账本"
+          defaultOpen={false}
+        >
+          <div className="p-3">
+            <EventTemplateCards catalog={catalog} />
+          </div>
+        </Disclosure>
+      )}
+    </div>
   )
 }
 
@@ -923,7 +947,7 @@ function EventEpisodeScatterCard({
         </div>
       </div>
 
-      <div className="rounded-lg border border-border bg-canvas/85 p-2.5">
+      <div className="tb-porcelain p-2.5">
         <ResponsiveSvgChart height={206} defaultWidth={640} ariaLabel="事件轮次 63 日 MFE 对 MAE 散点图" tooltip={tip}>
           {({ width, height }) => {
             const padL = 50
@@ -1169,7 +1193,7 @@ function DevVsOosCard({
     >
       <div className="grid gap-3 text-xs lg:grid-cols-2">
         {/* Dev Column */}
-        <div aria-label="回测阶段 Dev 表现" className="flex flex-col gap-2.5 rounded-xl border border-white/[0.06] bg-surface/70 p-3.5">
+        <div aria-label="回测阶段 Dev 表现" className="tb-porcelain flex flex-col gap-2.5 p-3.5">
           <div className="flex items-center justify-between gap-2">
             <span className="font-semibold text-primary">阶段 1 · 样本内 Dev（&lt; {oosStart}）</span>
             {latestVerdict && latestVerdict in TRIAL_VERDICT_META && (
@@ -1214,7 +1238,7 @@ function DevVsOosCard({
         </div>
 
         {/* OOS Column */}
-        <div aria-label="验证阶段 OOS 表现" className="flex flex-col gap-2.5 rounded-xl border border-white/[0.06] bg-surface/70 p-3.5">
+        <div aria-label="验证阶段 OOS 表现" className="tb-porcelain flex flex-col gap-2.5 p-3.5">
           <div className="flex items-center justify-between gap-2">
             <span className="font-semibold text-primary">阶段 2 · 封存 OOS（≥ {oosStart}）</span>
             {isUnsealed ? (
