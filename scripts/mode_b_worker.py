@@ -2636,6 +2636,33 @@ def run_cycle(
                     detail = (miner_res.stderr or miner_res.stdout).strip()[:240]
                     miner_error = f"miner exited {miner_res.returncode}: {detail}"
                     miner_report = {"status": "ERROR", "error": miner_error}
+                    if "mutated repository working tree" in detail:
+                        if health_file is not None:
+                            write_unit_health(
+                                health_file,
+                                {
+                                    "unit": "tb-mode-b",
+                                    "status": "failed",
+                                    "exit_code": 1,
+                                    "last_run_at": ts_iso,
+                                    "summary": f"miner=ERROR worker=ABORTED sha={repo_sha}",
+                                    "error": miner_error,
+                                    "action_needed_count": 1,
+                                    "repo_sha": repo_sha,
+                                    "telemetry_stale": False,
+                                },
+                            )
+                        else:
+                            pass
+                        return {
+                            "status": "FAILED",
+                            "timestamp": ts_iso,
+                            "repo_sha": repo_sha,
+                            "reason": "miner_mutated_repo",
+                            "miner": miner_report,
+                        }
+                    else:
+                        pass
                 else:
                     parsed_miner = json.loads(miner_res.stdout) if miner_res.stdout.strip() else {}
                     miner_report = (
@@ -2679,7 +2706,7 @@ def run_cycle(
             overall_status = worker_status
             err_text = None
 
-        action_needed = pending_proposals + (1 if health_status == "failed" else 0)
+        action_needed = pending_proposals + (1 if health_status in {"failed", "degraded"} else 0)
         if health_file is not None:
             write_unit_health(
                 health_file,
@@ -2907,6 +2934,21 @@ def main(argv: list[str] | None = None) -> int:
             else:
                 report = run_once(cfg, github)
     except WorkerError as exc:
+        if args.cycle and health_file is not None:
+            write_unit_health(
+                health_file,
+                {
+                    "unit": "tb-mode-b",
+                    "status": "failed",
+                    "exit_code": 1,
+                    "last_run_at": _utc_now().isoformat(),
+                    "summary": "cycle aborted with WorkerError",
+                    "error": str(exc)[:240],
+                    "action_needed_count": 1,
+                },
+            )
+        else:
+            pass
         print(f"mode-b-worker: ERROR: {exc}", file=sys.stderr)
         return 1
 

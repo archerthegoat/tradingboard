@@ -1718,3 +1718,54 @@ def test_p1_sync_repo_autofix_state_save_and_unified_cycle_health(tmp_path, monk
     assert hb["status"] == "ok"
     assert hb["last_ok_at"] == "2026-12-24T01:00:00+00:00"
     assert hb["action_needed_count"] == 1
+
+    # 4. --cycle failing in main() (e.g. WorkerError during token minting) writes status=failed.
+    cycle_health = tmp_path / "health" / "cycle_err.json"
+    monkeypatch.setattr(
+        worker,
+        "resolve_github_token",
+        lambda **_kw: (_ for _ in ()).throw(worker.WorkerError("token mint boom")),
+    )
+    rc_err = worker.main(
+        [
+            "--cycle",
+            "--repo-dir",
+            str(repo),
+            "--state-dir",
+            str(state_dir),
+            "--repo-slug",
+            REPO_SLUG,
+            "--health-file",
+            str(cycle_health),
+        ]
+    )
+    assert rc_err == 1
+    err_hb = json.loads(cycle_health.read_text(encoding="utf-8"))
+    assert err_hb["status"] == "failed"
+    assert err_hb["exit_code"] == 1
+    assert "token mint boom" in (err_hb["error"] or "")
+
+    # 5. run_cycle aborts fail-closed when miner reports repository mutation.
+    mut_miner_script = repo / "scripts" / "mine_demand_issues.py"
+    mut_miner_script.parent.mkdir(parents=True, exist_ok=True)
+    mut_miner_script.write_text(
+        "import sys\n"
+        "print('mine-demand-issues: ERROR: demand miner CLI mutated repository working tree', "
+        "file=sys.stderr)\n"
+        "sys.exit(1)\n",
+        encoding="utf-8",
+    )
+    mut_hb_file = tmp_path / "health" / "mut.json"
+    mut_res = worker.run_cycle(
+        cfg,
+        gh_pending,
+        miner_cli_cmd="dummy",
+        health_file=mut_hb_file,
+        now_utc=datetime(2026, 12, 24, 2, 0, tzinfo=UTC),
+    )
+    mut_miner_script.unlink()
+    assert mut_res["status"] == "FAILED"
+    assert mut_res["reason"] == "miner_mutated_repo"
+    mut_hb = json.loads(mut_hb_file.read_text(encoding="utf-8"))
+    assert mut_hb["status"] == "failed"
+    assert mut_hb["exit_code"] == 1

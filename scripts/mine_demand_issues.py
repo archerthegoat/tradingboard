@@ -78,9 +78,15 @@ HARD_FORBIDDEN_ENV_KEYS: frozenset[str] = frozenset(
         "TB_GIT_ASKPASS_TOKEN",
         "GIT_ASKPASS",
         "SSH_ASKPASS",
+        "GIT_CONFIG_PARAMETERS",
+        "GIT_CONFIG_COUNT",
     }
 )
-STRIPPED_ENV_PREFIXES: tuple[str, ...] = ("TB_GITHUB_APP_",)
+STRIPPED_ENV_PREFIXES: tuple[str, ...] = (
+    "TB_GITHUB_APP_",
+    "GIT_CONFIG_KEY_",
+    "GIT_CONFIG_VALUE_",
+)
 STRIPPED_ENV_SUFFIXES: tuple[str, ...] = (
     "_API_KEY",
     "_TOKEN",
@@ -799,8 +805,8 @@ def deduplicate_against_issues(
         labels = _issue_label_names(issue)
         is_stale_closed = issue.get("state") == "closed" and STALE_SUPERSEDED_LABEL in labels
         ids, fps = _extract_issue_fingerprints(issue)
-        known_ids.update(ids)
         if not is_stale_closed:
+            known_ids.update(ids)
             known_fps.update(fps)
         else:
             pass

@@ -787,6 +787,42 @@ def test_p1_telemetry_warm_json_chmod_0644_and_miner_gc_timezone_tripwire(tmp_pa
     assert len(uniq) == 1
     assert opened_today == 0
 
+    # Stale-closed issue carrying the exact SAME demand_hash/fingerprint must NOT block re-proposal.
+    stale_same_hash = [
+        {
+            "number": 12,
+            "state": "closed",
+            "created_at": "2026-12-10T00:00:00Z",
+            "labels": [{"name": "agent-demand-proposal"}, {"name": "stale-superseded"}],
+            "body": (
+                f"<!-- mode-b-demand-id: {cand['demand_hash']} -->\n"
+                f"<!-- mode-b-demand-fingerprint: {cand['fingerprint']} -->"
+            ),
+        }
+    ]
+    reproposed, reproposed_skipped, reproposed_today = miner.deduplicate_against_issues(
+        [cand], stale_same_hash, today_utc="2026-12-23", today_local="2026-12-23"
+    )
+    assert [p["demand_id"] for p in reproposed] == [cand["demand_id"]]
+    assert reproposed_skipped == []
+    assert reproposed_today == 0
+
+    # _sanitized_cli_env strips GIT_CONFIG_* injection keys matching mode_b_worker.
+    sanitized_env = miner._sanitized_cli_env(
+        {
+            "PATH": "/usr/bin",
+            "GIT_CONFIG_PARAMETERS": "'core.hooksPath=/evil'",
+            "GIT_CONFIG_COUNT": "1",
+            "GIT_CONFIG_KEY_0": "core.sshCommand",
+            "GIT_CONFIG_VALUE_0": "evil",
+        }
+    )
+    assert sanitized_env["PATH"] == "/usr/bin"
+    assert "GIT_CONFIG_PARAMETERS" not in sanitized_env
+    assert "GIT_CONFIG_COUNT" not in sanitized_env
+    assert "GIT_CONFIG_KEY_0" not in sanitized_env
+    assert "GIT_CONFIG_VALUE_0" not in sanitized_env
+
     # 4. Fail-closed pagination truncation error.
     def _always_next(_req, timeout=20.0):
         next_link = f'<https://api.github.com/repos/{REPO_SLUG}/issues?page=2>; rel="next"'

@@ -6,7 +6,7 @@ set -euo pipefail
 
 BASE_REF="${TB_BASE_REF:-origin/main}"
 VITEST_TIMEOUT_MS="${TB_VITEST_TIMEOUT_MS:-30000}"
-CHANGED="$(git diff --name-only "${BASE_REF}..HEAD")"
+CHANGED="$(git diff --name-only "${BASE_REF}...HEAD")"
 if [[ -z "${CHANGED}" ]]; then
   echo "mode_b_preflight.sh: ERROR: empty diff vs ${BASE_REF}" >&2
   exit 1
