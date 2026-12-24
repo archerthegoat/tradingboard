@@ -2184,6 +2184,13 @@ test('v14 4th view tab 轮动回调 lazy-loads rotation-pullbacks, filters leade
   const panel = await screen.findByTestId('rotation-pullbacks-panel')
   expect(pullbackFetches).toBe(1)
 
+  // Wave 5 daylight polish: sticky table header inside .tb-plate uses opaque bg-surface with zero backdrop-blur
+  const pullbackThead = panel.querySelector('table thead')
+  expect(pullbackThead).not.toBeNull()
+  expect(pullbackThead!.className).toContain('bg-surface')
+  expect(pullbackThead!.className).not.toMatch(/backdrop-blur/)
+  expect(pullbackThead!.className).not.toContain('bg-surface/95')
+
   // Target sector chips with bucket tags; clicking opens SectorDrawer
   const chips = within(panel).getByTestId('pullback-target-sectors')
   expect(chips).toHaveTextContent('持续领涨')

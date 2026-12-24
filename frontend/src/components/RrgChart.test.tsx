@@ -366,6 +366,15 @@ test('v8.0 Obsidian Orbital RRG renders #0A0D16 canvas, clockwise watermark, pla
   const watermark = svg.querySelector('g[data-role="clockwise-watermark"]')
   expect(watermark).not.toBeNull()
   expect(watermark).toHaveTextContent('改善 ↻ 领先 ↻ 转弱 ↻ 落后')
+  const watermarkText = watermark!.querySelector('text')
+  expect(watermarkText).not.toBeNull()
+  expect(watermarkText).toHaveTextContent('改善 ↻ 领先 ↻ 转弱 ↻ 落后')
+  expect(Number(watermarkText!.getAttribute('x'))).toBe(220)
+  // Default 440x440 viewBox: plotTop = PAD (38), so top-center watermark sits at plotTop + 16 = 54,
+  // well clear of lower-quadrant dot clusters (y > 220).
+  expect(Number(watermarkText!.getAttribute('y'))).toBe(54)
+  expect(Number(watermarkText!.getAttribute('y'))).toBeLessThan(220)
+  expect(watermarkText).toHaveAttribute('fill', 'rgba(71, 85, 105, 0.56)')
 
   // Plain-Chinese quadrant reading strip directly below chart
   const guide = screen.getByTestId('rrg-quadrant-guide')
