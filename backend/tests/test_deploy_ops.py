@@ -569,3 +569,135 @@ def test_refresh_templates_readwrite_paths_and_health_heartbeat(tmp_path):
     assert hb["status"] == "ok"
     assert hb["exit_code"] == 0
     assert (repo / "data" / "logs" / "last-warm.json").is_file()
+
+
+def test_status_reads_automation_health_with_nofollow_stale_and_size_caps(tmp_path, monkeypatch):
+    from datetime import UTC, datetime
+
+    from app.screens import status as status_screen
+
+    server_tmpl = (REPO_ROOT / "ops" / "systemd" / "tradingboard-server.service.tmpl").read_text(
+        encoding="utf-8"
+    )
+    assert "Environment=TB_HEALTH_DIR=/var/lib/tb-health" in server_tmpl
+    assert "ReadOnlyPaths=-/var/lib/tb-health -/var/lib/tradingboard-research" in server_tmpl
+
+    hdir = tmp_path / "tb-health"
+    sub = hdir / "mode-b"
+    sub.mkdir(parents=True)
+    # Valid daily ok within 36h, valid refresh ok aged 50h (<84h weekend gap),
+    # daily ok aged 40h (>36h -> stale), failed unit, symlink file, oversized file.
+    (hdir / "refresh-eod.json").write_text(
+        json.dumps(
+            {
+                "schema_version": "tb.unit_health/1",
+                "unit": "tradingboard-refresh",
+                "status": "ok",
+                "exit_code": 0,
+                "last_run_at": "2026-12-22T06:00:00+00:00",
+                "summary": "mode=eod rc=0",
+                "action_needed_count": 0,
+            }
+        ),
+        encoding="utf-8",
+    )
+    (sub / "mode_b.json").write_text(
+        json.dumps(
+            {
+                "schema_version": "tb.unit_health/1",
+                "unit": "tb-mode-b",
+                "status": "failed",
+                "exit_code": 1,
+                "last_run_at": "2026-12-24T04:00:00+00:00",
+                "error": "check_failed_rc_1",
+                "action_needed_count": 2,
+            }
+        ),
+        encoding="utf-8",
+    )
+    (hdir / "loop-b.json").write_text(
+        json.dumps(
+            {
+                "schema_version": "tb.unit_health/1",
+                "unit": "tb-research-loop",
+                "status": "ok",
+                "exit_code": 0,
+                "last_run_at": "2026-12-22T10:00:00+00:00",
+                "summary": "ok",
+                "action_needed_count": 0,
+            }
+        ),
+        encoding="utf-8",
+    )
+    # Weekly refresh ok aged 120h (<192h weekly cadence) must stay ok (NOT falsely stale).
+    (hdir / "refresh-weekly.json").write_text(
+        json.dumps(
+            {
+                "schema_version": "tb.unit_health/1",
+                "unit": "tradingboard-refresh-weekly",
+                "status": "ok",
+                "exit_code": 0,
+                "last_run_at": "2026-12-19T08:00:00+00:00",
+                "summary": "mode=weekly rc=0",
+                "action_needed_count": 0,
+            }
+        ),
+        encoding="utf-8",
+    )
+    outside = tmp_path / "outside.json"
+    outside.write_text(
+        json.dumps(
+            {
+                "schema_version": "tb.unit_health/1",
+                "unit": "evil-symlink",
+                "status": "failed",
+                "last_run_at": "2026-12-24T07:00:00+00:00",
+            }
+        ),
+        encoding="utf-8",
+    )
+    (hdir / "link.json").symlink_to(outside)
+    (hdir / "huge.json").write_text("{" + (" " * 70000) + "}", encoding="utf-8")
+
+    monkeypatch.setenv("TB_HEALTH_DIR", str(hdir))
+    now = datetime(2026, 12, 24, 8, 0, tzinfo=UTC)
+    items = status_screen._read_automation_health(now)
+    by_unit = {it.unit: it for it in items}
+    assert set(by_unit) == {
+        "tb-mode-b",
+        "tb-research-loop",
+        "tradingboard-refresh",
+        "tradingboard-refresh-weekly",
+    }
+    assert [it.unit for it in items] == [
+        "tb-mode-b",
+        "tb-research-loop",
+        "tradingboard-refresh",
+        "tradingboard-refresh-weekly",
+    ]
+    assert by_unit["tb-mode-b"].status == "failed"
+    assert by_unit["tb-mode-b"].action_needed_count == 2
+    assert by_unit["tb-research-loop"].status == "stale"
+    assert by_unit["tb-research-loop"].action_needed_count == 1
+    assert by_unit["tradingboard-refresh"].status == "ok"
+    assert by_unit["tradingboard-refresh-weekly"].status == "ok"
+
+    # Weekly refresh aged 200h (>192h) must promote to stale.
+    (hdir / "refresh-weekly.json").write_text(
+        json.dumps(
+            {
+                "schema_version": "tb.unit_health/1",
+                "unit": "tradingboard-refresh-weekly",
+                "status": "ok",
+                "exit_code": 0,
+                "last_run_at": "2026-12-16T00:00:00+00:00",
+                "summary": "mode=weekly rc=0",
+                "action_needed_count": 0,
+            }
+        ),
+        encoding="utf-8",
+    )
+    items_stale_wk = status_screen._read_automation_health(now)
+    wk_item = next(it for it in items_stale_wk if it.unit == "tradingboard-refresh-weekly")
+    assert wk_item.status == "stale"
+    assert wk_item.action_needed_count == 1

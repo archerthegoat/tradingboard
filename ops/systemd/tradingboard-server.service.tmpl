@@ -14,6 +14,7 @@ Environment=LONGBRIDGE_REGION=global
 Environment=OPENBLAS_NUM_THREADS=1
 Environment=OMP_NUM_THREADS=1
 Environment=MKL_NUM_THREADS=1
+Environment=TB_HEALTH_DIR=/var/lib/tb-health
 EnvironmentFile=-__REPO__/.env
 ExecStart=/usr/bin/env uv run uvicorn app.main:app --host 127.0.0.1 --port 4200 --timeout-keep-alive 75
 Restart=always
@@ -26,6 +27,7 @@ NoNewPrivileges=true
 ProtectSystem=strict
 PrivateTmp=true
 UMask=0077
+ReadOnlyPaths=-/var/lib/tb-health -/var/lib/tradingboard-research
 ReadWritePaths=__REPO__/data
 StandardOutput=append:__REPO__/data/logs/server.log
 StandardError=append:__REPO__/data/logs/server.log

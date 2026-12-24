@@ -341,46 +341,6 @@ def test_sidecar_server_health_sse_and_research_inbox(tmp_path: Path, monkeypatc
             pass
     assert actual_ai_paths == expected_ai_paths
 
-    # 3. Wire mocked TB + DeepSeek + holdings + research inbox into SidecarRuntime.
-    current_gen = {"val": 100}
-    ds_calls: list[dict[str, Any]] = []
-
-    def _tb_opener(req: Any, timeout: float = 15.0) -> _FakeHTTPResponse:
-        if req.full_url.endswith("/api/status"):
-            return _FakeHTTPResponse({"generation": current_gen["val"], "as_of": "2026-12-16"})
-        elif "/api/news/briefs" in req.full_url:
-            return _FakeHTTPResponse({"items": []})
-        else:
-            return _FakeHTTPResponse({"ok": True, "url": req.full_url})
-
-    def _ds_opener(req: Any, timeout: float = 90.0) -> _FakeHTTPResponse:
-        body = json.loads(req.data.decode("utf-8"))
-        ds_calls.append(body)
-        if body.get("stream"):
-            sse_lines = (
-                'data: {"choices":[{"delta":{"reasoning_content":"先检查宏观四柱。"}}]}\n\n'
-                'data: {"choices":[{"delta":{"content":"市场处于常态均衡。"}}]}\n\n'
-                'data: {"choices":[{"delta":{"content":" [tb_data_hash:cited]"},'
-                '"finish_reason":"stop"}]}\n\n'
-                "data: [DONE]\n\n"
-            )
-            return _FakeHTTPResponse(sse_lines)
-        else:
-            return _FakeHTTPResponse(
-                {
-                    "model": body["model"],
-                    "choices": [
-                        {
-                            "message": {
-                                "content": f"晨报（gen={current_gen['val']}）：宏观中性偏稳。"
-                            },
-                            "finish_reason": "stop",
-                        }
-                    ],
-                    "usage": {"total_tokens": 320},
-                }
-            )
-
     inbox_dir = tmp_path / "inbox"
     inbox_dir.mkdir()
     (inbox_dir / "2026-12-16.json").write_text(
@@ -421,10 +381,58 @@ def test_sidecar_server_health_sse_and_research_inbox(tmp_path: Path, monkeypatc
         ),
         encoding="utf-8",
     )
-    # Symlink escaping inbox_dir must be ignored silently!
+    # Symlink escaping inbox_dir must be ignored silently by Core reader!
     outside_json = tmp_path / "outside.json"
     outside_json.write_text(json.dumps({"utc_date": "2026-12-17", "survivors": []}))
     (inbox_dir / "2026-12-17.json").symlink_to(outside_json)
+
+    # 3. Wire mocked TB + DeepSeek + holdings + Core research-inbox proxy into SidecarRuntime.
+    current_gen = {"val": 100}
+    ds_calls: list[dict[str, Any]] = []
+    proxy_inbox_calls: list[str] = []
+
+    def _tb_opener(req: Any, timeout: float = 15.0) -> _FakeHTTPResponse:
+        if req.full_url.endswith("/api/status"):
+            return _FakeHTTPResponse({"generation": current_gen["val"], "as_of": "2026-12-16"})
+        elif "/api/screens/research-inbox" in req.full_url:
+            proxy_inbox_calls.append(req.full_url)
+            from app.screens.radar import read_research_inbox
+
+            monkeypatch.setenv("TB_RESEARCH_INBOX_DIR", str(inbox_dir))
+            resp_obj = read_research_inbox(days=7)
+            return _FakeHTTPResponse(resp_obj.model_dump())
+        elif "/api/news/briefs" in req.full_url:
+            return _FakeHTTPResponse({"items": []})
+        else:
+            return _FakeHTTPResponse({"ok": True, "url": req.full_url})
+
+    def _ds_opener(req: Any, timeout: float = 90.0) -> _FakeHTTPResponse:
+        body = json.loads(req.data.decode("utf-8"))
+        ds_calls.append(body)
+        if body.get("stream"):
+            sse_lines = (
+                'data: {"choices":[{"delta":{"reasoning_content":"先检查宏观四柱。"}}]}\n\n'
+                'data: {"choices":[{"delta":{"content":"市场处于常态均衡。"}}]}\n\n'
+                'data: {"choices":[{"delta":{"content":" [tb_data_hash:cited]"},'
+                '"finish_reason":"stop"}]}\n\n'
+                "data: [DONE]\n\n"
+            )
+            return _FakeHTTPResponse(sse_lines)
+        else:
+            return _FakeHTTPResponse(
+                {
+                    "model": body["model"],
+                    "choices": [
+                        {
+                            "message": {
+                                "content": f"晨报（gen={current_gen['val']}）：宏观中性偏稳。"
+                            },
+                            "finish_reason": "stop",
+                        }
+                    ],
+                    "usage": {"total_tokens": 320},
+                }
+            )
 
     rt = server.SidecarRuntime(
         tb_client=context_pack.TradingBoardReadClient(
@@ -484,9 +492,11 @@ def test_sidecar_server_health_sse_and_research_inbox(tmp_path: Path, monkeypatc
         assert '"oos_accessed":false' in sse_text
         assert ds_calls[-1]["model"] == "deepseek-reasoner"
 
-        # Research inbox -> reads 2026-12-16, skips symlink escape 2026-12-17.
+        # Sidecar delegates /ai/research-inbox to Core (duplicate scanner removed).
+        assert not hasattr(server, "_read_research_inbox_files")
         ri = tc.get("/ai/research-inbox?days=7")
         assert ri.status_code == 200
+        assert any("/api/screens/research-inbox?days=7" in u for u in proxy_inbox_calls)
         rid = ri.json()
         assert rid["configured"] is True
         assert rid["oos_accessed"] is False
@@ -1078,7 +1088,8 @@ def test_systemd_units_runner_privacy_and_bare_if_zero(tmp_path: Path):
         "mode_b_worker.py --cycle",
     ):
         assert tok in worker_svc, f"Missing {tok} in tb-mode-b.service.tmpl"
-    assert "OnCalendar=*-*-* 02:45,04:30:00 Asia/Shanghai" in worker_tmr
+    assert "OnCalendar=*-*-* 02:45:00 Asia/Shanghai" in worker_tmr
+    assert "OnCalendar=*-*-* 04:30:00 Asia/Shanghai" in worker_tmr
 
     # Execute mode_b_runner.sh with a stub CLI to verify clean prompt rendering & single-core env!
     issue_spec = tmp_path / "issue.json"

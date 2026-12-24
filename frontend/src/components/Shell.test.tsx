@@ -690,6 +690,67 @@ test('FreshnessIndicator renders 状态未知 without checkmark when /api/status
   expect(trigger).not.toHaveTextContent('✓')
 })
 
+test('FreshnessIndicator surfaces failed automation heartbeat badge and table in popover', async () => {
+  vi.stubGlobal(
+    'fetch',
+    vi.fn(async (request: Request) => {
+      const url = new URL(request.url)
+      if (url.pathname === '/api/screens/sectors') return json(sectorsPayload)
+      if (url.pathname === '/api/status') {
+        return json({
+          generation: 18,
+          as_of: '2026-12-23',
+          generated_at: '2026-12-24T08:00:00+08:00',
+          cache_entries: 6,
+          cache_bytes: 120_000,
+          freshness: {
+            expected_session: '2026-12-23',
+            groups: [
+              { key: 'bars', label: '日线', fresh: 40, total: 40, state: 'ok' },
+            ],
+            stale: [],
+          },
+          automation: [
+            {
+              unit: 'tb-mode-b',
+              status: 'failed',
+              last_run_at: '2026-12-24T04:30:00+00:00',
+              exit_code: 1,
+              summary: 'worker=FAILED',
+              error: 'check_failed_rc_1',
+              action_needed_count: 1,
+            },
+            {
+              unit: 'tradingboard-refresh',
+              status: 'ok',
+              last_run_at: '2026-12-23T23:00:00+00:00',
+              exit_code: 0,
+              summary: 'mode=eod rc=0',
+              error: null,
+              action_needed_count: 0,
+            },
+          ],
+        })
+      }
+      return new Response('{}', { status: 404 })
+    }),
+  )
+
+  renderShell('/sectors')
+  const trigger = await screen.findByRole('button', { name: '数据新鲜度账本' })
+  await waitFor(() => {
+    expect(trigger).toHaveTextContent('后台异常 1')
+  })
+  await userEvent.click(trigger)
+  const hbSection = await screen.findByRole('region', { name: '后台自动化心跳' })
+  const hbTable = within(hbSection).getByRole('table', { name: '后台任务状态表' })
+  expect(hbTable).toHaveTextContent('tb-mode-b')
+  expect(hbTable).toHaveTextContent('失败')
+  expect(hbTable).toHaveTextContent('check_failed_rc_1')
+  expect(hbTable).toHaveTextContent('tradingboard-refresh')
+  expect(hbTable).toHaveTextContent('正常')
+})
+
 test('FreshnessIndicator lazily loads /api/status/stale only when popover opens on truncated status and clears stale rows when generation advances', async () => {
   let staleEndpointCalls = 0
   let recovered = false
