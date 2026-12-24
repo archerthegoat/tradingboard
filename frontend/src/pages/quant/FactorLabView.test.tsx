@@ -293,7 +293,7 @@ describe('FactorLabView & 3-tab /quant integration', () => {
     const tabs = await screen.findByRole('group', { name: '量化验证子视图' })
     expect(within(tabs).getAllByRole('button')).toHaveLength(3)
     await waitFor(() => {
-      expect(within(tabs).getByRole('button', { name: '策略流水线 (1)' })).toBeInTheDocument()
+      expect(within(tabs).getByRole('button', { name: '策略库 (1)' })).toBeInTheDocument()
       expect(within(tabs).getByRole('button', { name: '因子实验室 (3)' })).toHaveAttribute('aria-pressed', 'true')
     })
 

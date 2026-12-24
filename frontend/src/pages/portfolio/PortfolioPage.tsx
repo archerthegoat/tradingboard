@@ -15,6 +15,7 @@ import {
   watchlistTriggersQuery,
 } from '@/api/queries'
 import { useAiWorkspace, useReportAiContext } from '@/components/AiWorkspaceContext'
+import { DraggableContextBlock } from '@/components/ModuleCard'
 import { OpticalOdometer, OpticalPlate, TactileButton } from '@/components/motion'
 import { Segmented, type SegmentedOption, StatusGem, type StatusGemTone } from '@/components/Primitives'
 import { useUrlState } from '@/lib/urlState'
@@ -251,7 +252,7 @@ export function PortfolioPage() {
 
   return (
     <main className="min-h-0 flex-1 overflow-y-auto overscroll-y-contain text-primary">
-      <div className="mx-auto flex max-w-[1320px] flex-col gap-6 px-5 py-6 sm:px-8">
+      <div className="mx-auto flex max-w-[1320px] flex-col gap-6 px-5 pt-6 pb-24 sm:px-8">
         {/* Editorial Heading + Airy 6-Metric Brushed-Graphite KPI Strip */}
         <section
           aria-label="自选与提醒状态总览"
@@ -294,6 +295,21 @@ export function PortfolioPage() {
             </div>
           </header>
 
+          <DraggableContextBlock
+            moduleId="portfolio:kpi-summary"
+            kind="portfolio_summary"
+            title="自选与提醒概览 KPI"
+            route="/portfolio"
+            compact
+            getContext={() => ({
+              holdings: holdingsRows.length,
+              plan: planRows.length,
+              watch: watchRows.length,
+              fired_triggers: firedTriggerCount,
+              earnings_14d: upcomingEarningsCount,
+              pending_dossiers: pendingReviews.length,
+            })}
+          >
           <div
             data-testid="portfolio-kpi-grid"
             className={cn(
@@ -317,6 +333,7 @@ export function PortfolioPage() {
               </div>
             ))}
           </div>
+          </DraggableContextBlock>
         </section>
 
         {/* Collapsible TradingView Paste Sync Panel (pure client parse -> Ring-1 Copilot confirm card) */}

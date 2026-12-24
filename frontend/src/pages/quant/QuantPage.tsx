@@ -238,7 +238,7 @@ export function QuantPage() {
 
   // Top tab bar exposes 3 workbenches: 策略 / 因子 / 事件
   const tabOptions: readonly SegmentedOption<QuantTab>[] = [
-    { value: 'strategies', label: stQ.isSuccess ? `策略流水线 (${strategyGroups.length})` : '策略' },
+    { value: 'strategies', label: stQ.isSuccess ? `策略库 (${strategyGroups.length})` : '策略' },
     { value: 'factors', label: factorLabQ.isSuccess ? `因子实验室 (${factorLabQ.data.total_factors})` : '因子' },
     { value: 'events', label: evQ.isSuccess ? `风险预警 (${groups.length})` : '事件' },
   ]
@@ -309,11 +309,11 @@ export function QuantPage() {
 
   return (
     <main className="min-h-0 flex-1 overflow-y-auto overscroll-y-contain text-primary">
-      <div className="mx-auto max-w-[1320px] space-y-6 px-5 py-6 sm:px-8">
-        {/* Sticky Daylight Frosted 3-Tab Header + Compact 1-Line Verdict Ribbon */}
+      <div className="mx-auto max-w-[1320px] space-y-6 px-5 pt-6 pb-24 sm:px-8">
+        {/* Sticky Opaque 3-Tab Header + Compact 1-Line Verdict Ribbon (zero bleed-through) */}
         <section
           aria-label="量化验证概览"
-          className="tb-plate sticky top-0 z-30 flex flex-col gap-2.5 px-5 py-3 text-xs"
+          className="sticky top-0 z-30 flex flex-col gap-2.5 rounded-[18px] border border-border-strong bg-surface px-5 py-3 text-xs shadow-sm"
         >
           <div className="flex flex-wrap items-center justify-between gap-3">
             <div className="flex flex-wrap items-center gap-3">
@@ -342,17 +342,17 @@ export function QuantPage() {
                 {anyChainInvalid ? (
                   <>
                     <ShieldAlert className="h-3.5 w-3.5 shrink-0" aria-hidden="true" />
-                    <span>防过拟合链异常</span>
+                    <span>审计账本异常</span>
                   </>
                 ) : (
                   <>
                     <ShieldCheck className="h-3.5 w-3.5 shrink-0" aria-hidden="true" />
-                    <span>防过拟合链 ✓</span>
+                    <span>审计账本</span>
                   </>
                 )}
                 {activeTabTrialsCount != null && activeTabTrialsCount > 0 && (
-                  <span data-testid="ledger-header-count" className="rounded bg-elevated/80 px-1.5 py-0 font-mono text-xs text-secondary">
-                    {activeTabTrialsScopeLabel} {activeTabTrialsCount}
+                  <span data-testid="ledger-header-count" className="rounded bg-elevated px-1.5 py-0 font-mono text-xs text-secondary">
+                    {' '}· {activeTabTrialsCount} 条试验 ({activeTabTrialsScopeLabel})
                   </span>
                 )}
               </button>

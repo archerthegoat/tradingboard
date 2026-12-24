@@ -183,6 +183,26 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/calendar/macro": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Get Macro Calendar
+         * @description Return deterministic US Tier-1 macro releases (FOMC/CPI/PCE/NFP) and 3rd-Friday OpEx.
+         */
+        get: operations["getMacroCalendar"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/screens/rotation-pullbacks": {
         parameters: {
             query?: never;
@@ -973,7 +993,7 @@ export interface paths {
         };
         /**
          * Get Instruments Snapshot
-         * @description Fast read-only batch snapshot of stocks & ETFs for enriching `holdings_overlay` rows.
+         * @description Fast read-only batch snapshot of stocks & ETFs for enriching ticker lists.
          */
         get: operations["getInstrumentsSnapshot"];
         put?: never;
@@ -5391,6 +5411,63 @@ export interface components {
             /** Observed As Of */
             observed_as_of: string | null;
         };
+        /**
+         * MacroCalendarItemModel
+         * @description Single deterministic US macro release or monthly equity OpEx calendar entry.
+         */
+        MacroCalendarItemModel: {
+            /** Date */
+            date: string;
+            /**
+             * Event Code
+             * @enum {string}
+             */
+            event_code: "FOMC" | "CPI" | "PCE" | "NFP" | "OPEX";
+            /** Title */
+            title: string;
+            /** Release Time Et */
+            release_time_et: string;
+            /** Published At */
+            published_at: string;
+            /**
+             * Pillar
+             * @enum {string}
+             */
+            pillar: "rates" | "cross" | "vol";
+            /**
+             * Is Quarterly Opex
+             * @default false
+             */
+            is_quarterly_opex: boolean;
+            /** Days From Ref */
+            days_from_ref: number;
+        };
+        /**
+         * MacroCalendarResponse
+         * @description Public deterministic macro & OpEx calendar response (zero personal data).
+         */
+        MacroCalendarResponse: {
+            /**
+             * Schema Version
+             * @default tb.calendar_macro/1
+             * @constant
+             */
+            schema_version: "tb.calendar_macro/1";
+            /** As Of */
+            as_of: string;
+            /**
+             * Contains Personal Positions
+             * @default false
+             * @constant
+             */
+            contains_personal_positions: false;
+            /** Window Days Back */
+            window_days_back: number;
+            /** Window Days Ahead */
+            window_days_ahead: number;
+            /** Events */
+            events?: components["schemas"]["MacroCalendarItemModel"][];
+        };
         /** MacroChartsResponse */
         MacroChartsResponse: {
             /**
@@ -8241,6 +8318,7 @@ export interface components {
             /** Chain Errors */
             chain_errors?: string[];
             daily_verdict?: components["schemas"]["RadarDailyVerdictModel"] | null;
+            verdict_slot: components["schemas"]["RadarVerdictSlotModel"];
             market_summary: components["schemas"]["RadarMarketSummaryModel"];
             collateral_state?: components["schemas"]["RadarCollateralStateModel"] | null;
             vol_term_hysteresis?: components["schemas"]["RadarVolTermHysteresisModel"] | null;
@@ -8284,6 +8362,35 @@ export interface components {
             backlog_counts: components["schemas"]["RadarBacklogCountsModel"];
             feed_freshness?: components["schemas"]["RadarFeedFreshnessModel"];
             events_radar: components["schemas"]["EnrichedEventsRadarResponse"];
+        };
+        /** RadarVerdictChipModel */
+        RadarVerdictChipModel: {
+            /** Key */
+            key: string;
+            /** Label */
+            label: string;
+            /** Value */
+            value: string;
+            /**
+             * Tone
+             * @default neutral
+             * @enum {string}
+             */
+            tone: "neutral" | "pos" | "warn" | "neg" | "info";
+        };
+        /** RadarVerdictSlotModel */
+        RadarVerdictSlotModel: {
+            /**
+             * State
+             * @enum {string}
+             */
+            state: "normal" | "caution" | "high" | "unknown";
+            /** State Label */
+            state_label: string;
+            /** Line */
+            line: string;
+            /** Chips */
+            chips?: components["schemas"]["RadarVerdictChipModel"][];
         };
         /**
          * RadarVolTermHysteresisModel
@@ -12281,6 +12388,42 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["SectorDetail"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    getMacroCalendar: {
+        parameters: {
+            query?: {
+                /** @description 向前回溯自然日数 */
+                days_back?: number;
+                /** @description 向后前瞻自然日数 */
+                days_ahead?: number;
+                /** @description 可选参考日期 YYYY-MM-DD */
+                as_of?: string | null;
+            };
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["MacroCalendarResponse"];
                 };
             };
             /** @description Validation Error */

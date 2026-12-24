@@ -229,7 +229,7 @@ def test_w3_screens_honest_empty_and_refresh_macro_intel_roundtrip(
                 [
                     {
                         "id": "101",
-                        "title": "US Equities Hold Steady Ahead of Year End",
+                        "title": "Fed Holds Rates Steady Ahead of Year End",
                         "url": "https://longbridge.com/news/101",
                         "published_at": "2026-12-22T18:00:00Z",
                     }
@@ -382,7 +382,7 @@ def test_w3_screens_honest_empty_and_refresh_macro_intel_roundtrip(
     rad = client.get("/api/screens/radar")
     assert rad.status_code == 200
     cat_sources = {c["source_name"] for c in rad.json()["macro_catalysts"]}
-    assert "Longbridge Calendar" in cat_sources
+    assert "长桥宏观日程" in cat_sources
     assert "Longbridge News" in cat_sources
 
     # Verify GET /api/options/summary does NOT hide fresh OPT_VOL_* behind lagging SM_SPX_GEX.

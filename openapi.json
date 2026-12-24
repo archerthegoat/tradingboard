@@ -344,6 +344,83 @@
         }
       }
     },
+    "/api/calendar/macro": {
+      "get": {
+        "summary": "Get Macro Calendar",
+        "description": "Return deterministic US Tier-1 macro releases (FOMC/CPI/PCE/NFP) and 3rd-Friday OpEx.",
+        "operationId": "getMacroCalendar",
+        "parameters": [
+          {
+            "name": "days_back",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "integer",
+              "maximum": 90,
+              "minimum": 0,
+              "description": "向前回溯自然日数",
+              "default": 14,
+              "title": "Days Back"
+            },
+            "description": "向前回溯自然日数"
+          },
+          {
+            "name": "days_ahead",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "integer",
+              "maximum": 365,
+              "minimum": 1,
+              "description": "向后前瞻自然日数",
+              "default": 90,
+              "title": "Days Ahead"
+            },
+            "description": "向后前瞻自然日数"
+          },
+          {
+            "name": "as_of",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "description": "可选参考日期 YYYY-MM-DD",
+              "title": "As Of"
+            },
+            "description": "可选参考日期 YYYY-MM-DD"
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/MacroCalendarResponse"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
     "/api/screens/rotation-pullbacks": {
       "get": {
         "summary": "Rotation Pullbacks Screen",
@@ -3544,7 +3621,7 @@
     "/api/screens/instruments/snapshot": {
       "get": {
         "summary": "Get Instruments Snapshot",
-        "description": "Fast read-only batch snapshot of stocks & ETFs for enriching `holdings_overlay` rows.",
+        "description": "Fast read-only batch snapshot of stocks & ETFs for enriching ticker lists.",
         "operationId": "getInstrumentsSnapshot",
         "parameters": [
           {
@@ -17598,6 +17675,110 @@
         ],
         "title": "LiveTriggerEvalModel"
       },
+      "MacroCalendarItemModel": {
+        "properties": {
+          "date": {
+            "type": "string",
+            "title": "Date"
+          },
+          "event_code": {
+            "type": "string",
+            "enum": [
+              "FOMC",
+              "CPI",
+              "PCE",
+              "NFP",
+              "OPEX"
+            ],
+            "title": "Event Code"
+          },
+          "title": {
+            "type": "string",
+            "title": "Title"
+          },
+          "release_time_et": {
+            "type": "string",
+            "title": "Release Time Et"
+          },
+          "published_at": {
+            "type": "string",
+            "title": "Published At"
+          },
+          "pillar": {
+            "type": "string",
+            "enum": [
+              "rates",
+              "cross",
+              "vol"
+            ],
+            "title": "Pillar"
+          },
+          "is_quarterly_opex": {
+            "type": "boolean",
+            "title": "Is Quarterly Opex",
+            "default": false
+          },
+          "days_from_ref": {
+            "type": "integer",
+            "title": "Days From Ref"
+          }
+        },
+        "type": "object",
+        "required": [
+          "date",
+          "event_code",
+          "title",
+          "release_time_et",
+          "published_at",
+          "pillar",
+          "days_from_ref"
+        ],
+        "title": "MacroCalendarItemModel",
+        "description": "Single deterministic US macro release or monthly equity OpEx calendar entry."
+      },
+      "MacroCalendarResponse": {
+        "properties": {
+          "schema_version": {
+            "type": "string",
+            "const": "tb.calendar_macro/1",
+            "title": "Schema Version",
+            "default": "tb.calendar_macro/1"
+          },
+          "as_of": {
+            "type": "string",
+            "title": "As Of"
+          },
+          "contains_personal_positions": {
+            "type": "boolean",
+            "const": false,
+            "title": "Contains Personal Positions",
+            "default": false
+          },
+          "window_days_back": {
+            "type": "integer",
+            "title": "Window Days Back"
+          },
+          "window_days_ahead": {
+            "type": "integer",
+            "title": "Window Days Ahead"
+          },
+          "events": {
+            "items": {
+              "$ref": "#/components/schemas/MacroCalendarItemModel"
+            },
+            "type": "array",
+            "title": "Events"
+          }
+        },
+        "type": "object",
+        "required": [
+          "as_of",
+          "window_days_back",
+          "window_days_ahead"
+        ],
+        "title": "MacroCalendarResponse",
+        "description": "Public deterministic macro & OpEx calendar response (zero personal data)."
+      },
       "MacroChartsResponse": {
         "properties": {
           "range": {
@@ -27131,6 +27312,9 @@
               }
             ]
           },
+          "verdict_slot": {
+            "$ref": "#/components/schemas/RadarVerdictSlotModel"
+          },
           "market_summary": {
             "$ref": "#/components/schemas/RadarMarketSummaryModel"
           },
@@ -27278,11 +27462,83 @@
         },
         "type": "object",
         "required": [
+          "verdict_slot",
           "market_summary",
           "backlog_counts",
           "events_radar"
         ],
         "title": "RadarScreenResponse"
+      },
+      "RadarVerdictChipModel": {
+        "properties": {
+          "key": {
+            "type": "string",
+            "title": "Key"
+          },
+          "label": {
+            "type": "string",
+            "title": "Label"
+          },
+          "value": {
+            "type": "string",
+            "title": "Value"
+          },
+          "tone": {
+            "type": "string",
+            "enum": [
+              "neutral",
+              "pos",
+              "warn",
+              "neg",
+              "info"
+            ],
+            "title": "Tone",
+            "default": "neutral"
+          }
+        },
+        "type": "object",
+        "required": [
+          "key",
+          "label",
+          "value"
+        ],
+        "title": "RadarVerdictChipModel"
+      },
+      "RadarVerdictSlotModel": {
+        "properties": {
+          "state": {
+            "type": "string",
+            "enum": [
+              "normal",
+              "caution",
+              "high",
+              "unknown"
+            ],
+            "title": "State"
+          },
+          "state_label": {
+            "type": "string",
+            "title": "State Label"
+          },
+          "line": {
+            "type": "string",
+            "title": "Line"
+          },
+          "chips": {
+            "items": {
+              "$ref": "#/components/schemas/RadarVerdictChipModel"
+            },
+            "type": "array",
+            "title": "Chips"
+          }
+        },
+        "type": "object",
+        "required": [
+          "state",
+          "state_label",
+          "line"
+        ],
+        "title": "RadarVerdictSlotModel"
       },
       "RadarVolTermHysteresisModel": {
         "properties": {

@@ -655,17 +655,17 @@ test('keeps 4 top-level read-only workbenches, shows unified Quant sub-tab count
 
   // Unified Quant sub-tabs expose 3 top tabs (策略 / 因子 / 事件); Ledger is demoted to header audit pill!
   await waitFor(() => {
-    expect(within(viewSwitch).getByRole('button', { name: '策略流水线 (2)' })).toBeInTheDocument()
+    expect(within(viewSwitch).getByRole('button', { name: '策略库 (2)' })).toBeInTheDocument()
     expect(within(viewSwitch).getByRole('button', { name: /因子/ })).toBeInTheDocument()
     expect(within(viewSwitch).getByRole('button', { name: '风险预警 (1)' })).toBeInTheDocument()
     expect(within(viewSwitch).getAllByRole('button')).toHaveLength(3)
   })
-  expect(screen.getByRole('button', { name: '打开不可篡改账本审计抽屉' })).toHaveTextContent('防过拟合链 ✓')
+  expect(screen.getByRole('button', { name: '打开不可篡改账本审计抽屉' })).toHaveTextContent('审计账本')
   // Heavy strategy detail endpoints stay lazy until /quant?tab=strategies is opened
   expect(heavyStrategyRequests.filter((p) => p.includes('/signal') || p.includes('/simulations'))).toHaveLength(0)
 
-  // Switch to the Strategies tab: 策略流水线 (2)
-  await user.click(within(viewSwitch).getByRole('button', { name: '策略流水线 (2)' }))
+  // Switch to the Strategies tab: 策略库 (2)
+  await user.click(within(viewSwitch).getByRole('button', { name: '策略库 (2)' }))
   await waitFor(() => expect(screen.getByTestId('location')).toHaveTextContent('/quant?tab=strategies'))
 
   // Workbench header keeps compact single header bar with MethodologyPopover (no redundant second engine banner)
@@ -1495,8 +1495,8 @@ test('UI polish: sorts tested/promoted strategies ahead of untested draft, rende
   expect(rail).toHaveTextContent('待解封 OOS (1)')
   expect(screen.queryByRole('region', { name: '已晋升策略实时暴露监控' })).not.toBeInTheDocument()
   expect(rail.textContent ?? '').not.toMatch(/PRAGMA query_only = ON|Fail-Closed/)
-  const link = within(rail).getByRole('link', { name: /量化验证/ })
-  expect(link).toHaveAttribute('href', '/quant')
+  const link = within(rail).getByRole('link', { name: /已上线策略/ })
+  expect(link).toHaveAttribute('href', '/quant?tab=strategies')
 })
 
 test('B3 + B4: landing on /quant?tab=strategies skips unrelated events queries and omits premature 不可篡改账本 (0)', async () => {
@@ -1545,12 +1545,12 @@ test('B3 + B4: landing on /quant?tab=strategies skips unrelated events queries a
 
   renderApp('/quant?tab=strategies')
   const viewSwitch = await screen.findByRole('group', { name: '量化验证子视图' }, { timeout: 5000 })
-  await waitFor(() => expect(within(viewSwitch).getByRole('button', { name: '策略流水线 (1)' })).toBeInTheDocument())
+  await waitFor(() => expect(within(viewSwitch).getByRole('button', { name: '策略库 (1)' })).toBeInTheDocument())
 
   // Top tab bar exposes 3 workbenches (策略 / 因子 / 事件); Ledger demoted to compact header status pill!
   expect(within(viewSwitch).getAllByRole('button')).toHaveLength(3)
   expect(within(viewSwitch).queryByRole('button', { name: /不可篡改账本/ })).toBeNull()
-  expect(screen.getByRole('button', { name: '打开不可篡改账本审计抽屉' })).toHaveTextContent('防过拟合链 ✓')
+  expect(screen.getByRole('button', { name: '打开不可篡改账本审计抽屉' })).toHaveTextContent('审计账本 · 1 条试验 (策略)')
 
   // B4: Unrelated /api/events and /api/events/trials must NOT starve HTTP/1.1 sockets on /quant?tab=strategies
   expect(requestedPaths).not.toContain('/api/events')

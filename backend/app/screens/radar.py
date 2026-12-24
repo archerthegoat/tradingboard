@@ -351,6 +351,20 @@ class RadarFeedFreshnessModel(BaseModel):
     news_count_72h: int = 0
 
 
+class RadarVerdictChipModel(BaseModel):
+    key: str
+    label: str
+    value: str
+    tone: Literal["neutral", "pos", "warn", "neg", "info"] = "neutral"
+
+
+class RadarVerdictSlotModel(BaseModel):
+    state: Literal["normal", "caution", "high", "unknown"]
+    state_label: str
+    line: str
+    chips: list[RadarVerdictChipModel] = Field(default_factory=list)
+
+
 class RadarScreenResponse(BaseModel):
     schema_version: Literal["tb.radar/1"] = "tb.radar/1"
     as_of: str | None = None
@@ -358,6 +372,7 @@ class RadarScreenResponse(BaseModel):
     chain_valid: bool = True
     chain_errors: list[str] = Field(default_factory=list)
     daily_verdict: RadarDailyVerdictModel | None = None
+    verdict_slot: RadarVerdictSlotModel
     market_summary: RadarMarketSummaryModel
     collateral_state: RadarCollateralStateModel | None = None
     vol_term_hysteresis: RadarVolTermHysteresisModel | None = None
@@ -600,6 +615,44 @@ def _load_bar_or_series_pts(
     return []
 
 
+def _load_freshest_bar_or_series_pts(
+    conn: sqlite3.Connection,
+    *,
+    bar_symbols: tuple[str, ...] = (),
+    series_keys: tuple[str, ...] = (),
+) -> list[tuple[str, float]]:
+    """Load the candidate with the freshest valid date; prefer `series_keys` on date ties."""
+    best: tuple[str, int, list[tuple[str, float]]] | None = None
+    rank = 0
+    for key in series_keys:
+        raw_pts = store.get_series(conn, key)
+        pts = [(d, float(v)) for d, v in raw_pts if math.isfinite(v)]
+        if pts:
+            last_day = max(d[:10] for d, _ in pts)
+            cand = (last_day, -rank, pts)
+            if best is None or (cand[0], cand[1]) > (best[0], best[1]):
+                best = cand
+            else:
+                pass
+        else:
+            pass
+        rank += 1
+    for sym in bar_symbols:
+        bars = store.get_bars(conn, sym)
+        pts = [(b.date, float(b.close)) for b in bars if math.isfinite(b.close)]
+        if pts:
+            last_day = max(d[:10] for d, _ in pts)
+            cand = (last_day, -rank, pts)
+            if best is None or (cand[0], cand[1]) > (best[0], best[1]):
+                best = cand
+            else:
+                pass
+        else:
+            pass
+        rank += 1
+    return best[2] if best is not None else []
+
+
 def _build_collateral_state(conn: sqlite3.Connection) -> RadarCollateralStateModel:
     """Compute Collateral 3-State Machine badge strictly from DB series."""
     dxy = _load_bar_or_series_pts(conn, bar_symbols=("DXY", "UUP"), series_keys=("DXY",))
@@ -610,7 +663,9 @@ def _build_collateral_state(conn: sqlite3.Connection) -> RadarCollateralStateMod
     us30y = _load_bar_or_series_pts(conn, bar_symbols=("US30Y",), series_keys=("US30Y", "DGS30"))
     slv = _load_bar_or_series_pts(conn, bar_symbols=("SLV",))
     wti = _load_bar_or_series_pts(conn, bar_symbols=("WTI", "USO"), series_keys=("WTI",))
-    vix = _load_bar_or_series_pts(conn, bar_symbols=("VIX",), series_keys=("CBOE_VIX", "VIXCLS"))
+    vix = _load_freshest_bar_or_series_pts(
+        conn, bar_symbols=("VIX",), series_keys=("CBOE_VIX", "VIXCLS")
+    )
     hy_oas = _load_bar_or_series_pts(conn, series_keys=("HY_OAS",), bar_symbols=("HY_OAS",))
     res = md.classify_collateral_state_from_series(
         dxy=dxy,
@@ -629,10 +684,10 @@ def _build_collateral_state(conn: sqlite3.Connection) -> RadarCollateralStateMod
 
 def _build_vol_term_hysteresis(conn: sqlite3.Connection) -> RadarVolTermHysteresisModel:
     """Compute VIX/VIX3M 2-day contango (`< 0.95`) hysteresis state strictly causally."""
-    vix_pts = _load_bar_or_series_pts(
+    vix_pts = _load_freshest_bar_or_series_pts(
         conn, bar_symbols=("VIX",), series_keys=("CBOE_VIX", "VIXCLS")
     )
-    vix3m_pts = _load_bar_or_series_pts(
+    vix3m_pts = _load_freshest_bar_or_series_pts(
         conn, series_keys=("CBOE_VIX3M", "VIX3M"), bar_symbols=("VIX3M",)
     )
     if not vix_pts or not vix3m_pts:
@@ -1781,7 +1836,7 @@ def _merge_macro_catalysts_with_calendar(
                 title=title,
                 summary=str(ev["summary"]),
                 tags=["calendar", code.lower(), window_tag],
-                source_name="Macro Calendar",
+                source_name="美东宏观日程",
                 source_url=None,
                 published_at=published_at,
                 ingested_at=ingested_iso,
@@ -1878,6 +1933,75 @@ def _build_daily_verdict(
     )
 
 
+def _build_verdict_slot(
+    *,
+    market_summary: RadarMarketSummaryModel,
+    daily_verdict: RadarDailyVerdictModel,
+    combined_exposure_pct: float | None,
+    warning_event_count: int,
+    unreviewed_dev_ready: int,
+    macro_catalyst_count: int,
+) -> RadarVerdictSlotModel:
+    """Build neutral header verdict slot with tone strictly restricted to the state chip."""
+    overall = market_summary.overall_state
+    if overall == "normal":
+        slot_state: Literal["normal", "caution", "high", "unknown"] = "normal"
+        state_label = "常态均衡"
+        state_tone: Literal["neutral", "pos", "warn", "neg", "info"] = "pos"
+    elif overall == "alert":
+        slot_state = "caution"
+        state_label = "谨慎观察"
+        state_tone = "warn"
+    elif overall == "high":
+        slot_state = "high"
+        state_label = "高压防御"
+        state_tone = "neg"
+    else:
+        slot_state = "unknown"
+        state_label = "数据暂缺"
+        state_tone = "neutral"
+
+    exp_val = f"{combined_exposure_pct:.0f}%" if combined_exposure_pct is not None else "—"
+    chips = [
+        RadarVerdictChipModel(
+            key="state",
+            label="宏观状态",
+            value=state_label,
+            tone=state_tone,
+        ),
+        RadarVerdictChipModel(
+            key="exposure",
+            label="策略暴露",
+            value=exp_val,
+            tone="neutral",
+        ),
+        RadarVerdictChipModel(
+            key="warnings",
+            label="活跃预警",
+            value=str(warning_event_count),
+            tone="neutral",
+        ),
+        RadarVerdictChipModel(
+            key="pending_oos",
+            label="待解封 OOS",
+            value=str(unreviewed_dev_ready),
+            tone="neutral",
+        ),
+        RadarVerdictChipModel(
+            key="catalysts",
+            label="宏观催化",
+            value=str(macro_catalyst_count),
+            tone="neutral",
+        ),
+    ]
+    return RadarVerdictSlotModel(
+        state=slot_state,
+        state_label=state_label,
+        line=daily_verdict.headline,
+        chips=chips,
+    )
+
+
 def _build_radar_screen_uncached(conn: sqlite3.Connection, now: datetime) -> RadarScreenResponse:
     market_summary = _build_market_summary(conn)
     collateral_state = _build_collateral_state(conn)
@@ -1936,8 +2060,11 @@ def _build_radar_screen_uncached(conn: sqlite3.Connection, now: datetime) -> Rad
             promoted_candidates.append(item)
         elif item.status != "unpublished":
             dev_strategies_count += 1
-            if item.latest_trial is not None and item.latest_trial.verdict == "pass_dev":
+            if item.promote_eligible or item.promotable_trial_id is not None:
                 unreviewed_strat_ready += 1
+            else:
+                pass
+            if item.latest_trial is not None and item.latest_trial.verdict == "pass_dev":
                 pass_dev_candidates.append(item)
             else:
                 pass
@@ -2032,7 +2159,7 @@ def _build_radar_screen_uncached(conn: sqlite3.Connection, now: datetime) -> Rad
     macro_rows = store.list_news_briefs(
         conn,
         scope="macro",
-        min_importance=2,
+        min_importance=3,
         since_iso=since_macro_iso,
         limit=12,
     )
@@ -2096,11 +2223,31 @@ def _build_radar_screen_uncached(conn: sqlite3.Connection, now: datetime) -> Rad
     eff_as_of = max(as_of_candidates) if as_of_candidates else None
     overall_chain_valid = bool(strat_chain_ok and events_radar.chain_valid)
 
+    unreviewed_event_ready = sum(
+        1
+        for ev_item in events_radar.watch_pool
+        if ev_item.status != "published"
+        and ev_item.dev_passed
+        and ev_item.live_fdr_passed is True
+        and ev_item.promotable_trial_id is None
+        and ev_item.latest_verdict == "pass_dev"
+        and ev_item.oos_snapshot is None
+    )
+    unreviewed_dev_ready = unreviewed_strat_ready + unreviewed_event_ready
+
     backlog_counts = RadarBacklogCountsModel(
         dev_strategies=dev_strategies_count,
         published_events=len(events_radar.published_all),
         promoted_strategies=len(promoted_items),
-        unreviewed_dev_ready=unreviewed_strat_ready + len(events_radar.waiting_oos_pool),
+        unreviewed_dev_ready=unreviewed_dev_ready,
+    )
+    verdict_slot = _build_verdict_slot(
+        market_summary=market_summary,
+        daily_verdict=daily_verdict,
+        combined_exposure_pct=combined_exposure_pct,
+        warning_event_count=len(warning_events),
+        unreviewed_dev_ready=unreviewed_dev_ready,
+        macro_catalyst_count=len(macro_catalysts),
     )
     feed_freshness = _build_feed_freshness(conn, since_72h_iso=since_macro_iso)
 
@@ -2110,6 +2257,7 @@ def _build_radar_screen_uncached(conn: sqlite3.Connection, now: datetime) -> Rad
         chain_valid=overall_chain_valid,
         chain_errors=chain_errors,
         daily_verdict=daily_verdict,
+        verdict_slot=verdict_slot,
         market_summary=market_summary,
         collateral_state=collateral_state,
         vol_term_hysteresis=vol_term_hysteresis,
@@ -2482,7 +2630,7 @@ def _build_instruments_snapshot_uncached(
     conn: sqlite3.Connection,
     symbols: list[str],
 ) -> InstrumentSnapshotResponse:
-    """Batch-enrich arbitrary stocks/ETFs (e.g. `holdings_overlay` rows) with live bar metrics."""
+    """Batch-enrich arbitrary stocks/ETFs with live bar metrics."""
     if not symbols:
         return InstrumentSnapshotResponse(as_of=None, items=[])
     else:
@@ -2564,7 +2712,7 @@ def get_instruments_snapshot(
     now: Now,
     symbols: Annotated[str, Query(min_length=1, description="Comma-separated ticker list (<=60)")],
 ) -> Response:
-    """Fast read-only batch snapshot of stocks & ETFs for enriching `holdings_overlay` rows."""
+    """Fast read-only batch snapshot of stocks & ETFs for enriching ticker lists."""
     parsed: list[str] = []
     seen: set[str] = set()
     for raw in symbols.split(","):

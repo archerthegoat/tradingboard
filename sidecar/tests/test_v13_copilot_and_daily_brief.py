@@ -543,7 +543,7 @@ def test_daily_brief_unconfigured_single_flight_cache_hit_and_warm(tmp_path: Pat
                                 f"**盘面定调**（#{n}）：{state_box['posture_label']}，"
                                 "目标暴露 62.5%。\n"
                                 "**板块与波动异动**：SMH 领涨，XLU 走弱，SPX 周度 ±1σ 1.72%。\n"
-                                "**今日关键证伪点**：若 VIX/VIX3M 突破 1.0 则转防守。"
+                                "[tb_data_hash:deadbeef1234] · as_of 2026-12-19"
                             )
                         },
                         "finish_reason": "stop",
@@ -630,7 +630,8 @@ def test_daily_brief_unconfigured_single_flight_cache_hit_and_warm(tmp_path: Pat
         assert ready_data["cached"] is True
         assert ready_data["oos_accessed"] is False
         assert ready_data["citation"] == f"[tb_data_hash:{ready_data['tb_data_hash']}]"
-        assert ready_data["citation"] in ready_data["summary_md"]
+        assert "[tb_data_hash:" not in ready_data["summary_md"]
+        assert "as_of 2026-12-19" not in ready_data["summary_md"]
         assert "盘面定调" in ready_data["summary_md"]
 
         # Single-flight guarantee: exactly ONE DeepSeek call, 1-shot `max_tokens=450`, NO tools!

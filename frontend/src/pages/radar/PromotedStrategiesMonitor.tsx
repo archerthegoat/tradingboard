@@ -1,5 +1,5 @@
 import { useQueries } from '@tanstack/react-query'
-import { ArrowRight, Lock, Pin, Radio, ShieldAlert } from 'lucide-react'
+import { ArrowRight, Pin, Radio, ShieldAlert } from 'lucide-react'
 import { useMemo } from 'react'
 import { Link } from 'react-router'
 import {
@@ -15,8 +15,8 @@ import { isNum } from '@/pages/market/marketFormat'
 import {
   normalizeAllocationWeights,
   type PinnedCombinerPresetModel,
+  type RecentSignalTrace,
 } from './radarContracts'
-import type { RecentSignalTrace } from './SignalPulseChart'
 
 function clampPct(v: number): number {
   return Math.max(0, Math.min(100, v * 100))
@@ -34,8 +34,6 @@ function fmtFracPct(v: number | null | undefined, digits = 0): string {
  */
 export function PortfolioExposureAndPulse({
   promotedStrategies,
-  candidateCount = 0,
-  unreviewedDevReadyCount = 0,
   pinnedCombinerPreset = null,
   signalsById,
   combinedExposurePct,
@@ -155,65 +153,6 @@ export function PortfolioExposureAndPulse({
       errorEntries,
     }
   }, [cashWeight, combinedExposurePct, combinedSymbolWeights, exposureDeltaPp, promotedStrategies, signalQueries, signalsById])
-
-  if (!isPending && !isError && promotedCount === 0) {
-    return (
-      <section aria-label="已晋升策略实时暴露监控" className="flex flex-col gap-2">
-        {chainValid === false && (
-          <div
-            role="alert"
-            className="flex flex-col gap-1 border-l-2 border-l-neg px-3.5 py-2 text-xs text-neg"
-          >
-            <div className="flex items-center gap-1.5 font-semibold">
-              <ShieldAlert className="h-4 w-4 shrink-0" aria-hidden="true" />
-              <span>策略审计链校验异常，信号可信度已受限</span>
-            </div>
-            {chainErrors && chainErrors.length > 0 && (
-              <ul className="list-disc pl-4">
-                {chainErrors.map((e) => (
-                  <li key={e}>{e}</li>
-                ))}
-              </ul>
-            )}
-          </div>
-        )}
-
-        <div
-          aria-label="实盘策略空态提示"
-          data-testid="zero-promoted-pipeline-bar"
-          className="flex flex-wrap items-center justify-between gap-3 border-t border-border pt-3 text-xs tabular-nums"
-        >
-          <div className="flex flex-wrap items-center gap-2.5">
-            <Lock className="h-3.5 w-3.5 shrink-0 text-muted" aria-hidden="true" />
-            <span className="font-medium text-primary">暂无已上线策略</span>
-            {pinnedCombinerPreset && (
-              <StatusBadge tone="info" className="text-xs">
-                <Pin className="h-3 w-3" aria-hidden="true" />
-                <span>已钉选配方 ({pinnedCombinerPreset.weighting})</span>
-              </StatusBadge>
-            )}
-            {(unreviewedDevReadyCount > 0 || candidateCount > 0) && (
-              <>
-                <span className="text-muted">·</span>
-                <span className="text-secondary">
-                  待解封样本外 <strong className="font-mono text-info">{unreviewedDevReadyCount}</strong> · 研究中{' '}
-                  <strong className="font-mono text-primary">{candidateCount}</strong>
-                </span>
-              </>
-            )}
-          </div>
-
-          <Link
-            to="/quant?tab=strategies"
-            className="inline-flex shrink-0 items-center gap-1 font-medium text-info hover:underline"
-          >
-            <span>前往量化验证查看候选</span>
-            <ArrowRight className="h-3.5 w-3.5" aria-hidden="true" />
-          </Link>
-        </div>
-      </section>
-    )
-  }
 
   return (
     <section

@@ -35,6 +35,7 @@ import {
   type SidecarChatMeta,
   type SidecarChatMode,
   type SidecarHealthResponse,
+  type SidecarModuleContextWire,
   type SidecarRichCard,
   type SidecarToolTraceEvent,
   streamSidecarChat,
@@ -44,11 +45,15 @@ import { CopilotMarkdown } from '@/components/CopilotMarkdown'
 import {
   type AiChartFocus,
   type AiEventFocus,
+  type AiModuleContext,
   type AiStrategyFocus,
   type AiWorkspaceUiContext,
-  MAX_ATTACHED_CHARTS,
-  parseChartFocusTransfer,
+  chartFocusToModule,
+  MAX_ATTACHED_MODULES,
+  parseDragContextTransfer,
+  sanitizeModuleContext,
   TB_CHART_FOCUS_MIME,
+  TB_MODULE_MIME,
   useAiWorkspace,
 } from '@/components/AiWorkspaceContext'
 import { Segmented, StatusBadge, type ObsidianBadgeTone } from '@/components/Primitives'
@@ -300,16 +305,37 @@ function deriveRouteFallbackContext(
   }
 }
 
+function toModuleContextWire(mod: AiModuleContext): SidecarModuleContextWire | null {
+  const clean = sanitizeModuleContext(mod)
+  if (!clean) return null
+  return {
+    module_id: clean.moduleId,
+    kind: clean.kind,
+    title: clean.title,
+    as_of: clean.asOf ?? null,
+    route: clean.route ?? null,
+    symbols: clean.symbols,
+    data: clean.data,
+  }
+}
+
 function mergeAiContext(
   ws: AiWorkspaceUiContext,
   route: AiWorkspaceUiContext,
   quickFactSymbol: string | null,
   hasFocusSymbolOverride: boolean,
   attachedCharts: readonly AiChartFocus[],
+  attachedModules: readonly AiModuleContext[],
 ): AiWorkspaceUiContext {
+  const effectiveModules =
+    attachedModules.length > 0
+      ? attachedModules.slice(0, MAX_ATTACHED_MODULES)
+      : (ws.chartFocus ?? route.chartFocus)
+        ? [chartFocusToModule((ws.chartFocus ?? route.chartFocus)!)]
+        : []
   const effectiveAttached =
     attachedCharts.length > 0
-      ? attachedCharts.slice(0, MAX_ATTACHED_CHARTS)
+      ? attachedCharts.slice(0, MAX_ATTACHED_MODULES)
       : (ws.chartFocus ?? route.chartFocus)
         ? [(ws.chartFocus ?? route.chartFocus)!]
         : []
@@ -325,6 +351,7 @@ function mergeAiContext(
     combinerState: ws.combinerState ?? route.combinerState,
     chartFocus: effectiveAttached[0] ?? null,
     attachedCharts: effectiveAttached,
+    attachedModules: effectiveModules,
   }
 }
 
@@ -706,10 +733,19 @@ function AiCopilotDrawerPanel({
         quickFactSymbol,
         ws.hasFocusSymbolOverride,
         ws.attachedCharts,
+        ws.attachedModules,
       ),
-    [quickFactSymbol, routeFallback, ws.attachedCharts, ws.context, ws.hasFocusSymbolOverride],
+    [
+      quickFactSymbol,
+      routeFallback,
+      ws.attachedCharts,
+      ws.attachedModules,
+      ws.context,
+      ws.hasFocusSymbolOverride,
+    ],
   )
   const attachedCharts = uiContext.attachedCharts ?? []
+  const attachedModules = uiContext.attachedModules ?? []
   const pageLabel = PAGE_LABELS[uiContext.page ?? 'market'] ?? uiContext.page ?? '市场归因'
   const quickChips = useMemo(() => buildQuickChips(uiContext), [uiContext])
 
@@ -863,12 +899,21 @@ function AiCopilotDrawerPanel({
         setTurns((prev) => prev.map((t) => (t.id === asstTurnId ? updater(t) : t)))
       }
 
+      const wireModules = attachedModules
+        .map((mod) => toModuleContextWire(mod))
+        .filter((item): item is SidecarModuleContextWire => item !== null)
+      const { attachedModules: _ignoreModules, ...restUiContext } = uiContext
+
       void streamSidecarChat(
         {
           message: cleaned,
           mode,
           history,
-          context: uiContext,
+          context: {
+            ...restUiContext,
+            attachedCharts: uiContext.attachedCharts,
+            ...(wireModules.length > 0 ? { attachedModules: wireModules } : {}),
+          },
           conversation_id: conversationId,
         },
         {
@@ -949,7 +994,7 @@ function AiCopilotDrawerPanel({
           updateAssistant((cur) => (cur.streaming ? { ...cur, streaming: false } : cur))
         })
     },
-    [conversationId, healthState, mode, stopStream, uiContext],
+    [attachedModules, conversationId, healthState, mode, stopStream, uiContext],
   )
 
   const handleSubmit = (e: FormEvent) => {
@@ -1001,16 +1046,18 @@ function AiCopilotDrawerPanel({
   }
 
   const hasChartDropPayload = (dt: DataTransfer | null | undefined) => {
-    if (ws.draggingChart !== null) return true
+    if (ws.draggingChart !== null || ws.draggingModule !== null) return true
     if (!dt?.types) return false
-    return Array.from(dt.types).includes(TB_CHART_FOCUS_MIME)
+    const types = Array.from(dt.types)
+    return types.includes(TB_MODULE_MIME) || types.includes(TB_CHART_FOCUS_MIME)
   }
 
   const showContextTray =
     Boolean(uiContext.focusSymbol) ||
     attachedCharts.length > 0 ||
     dragOver ||
-    ws.draggingChart !== null
+    ws.draggingChart !== null ||
+    ws.draggingModule !== null
 
   return (
     <aside
@@ -1035,28 +1082,19 @@ function AiCopilotDrawerPanel({
         if (!hasChartDropPayload(e.dataTransfer)) return
         e.preventDefault()
         setDragOver(false)
-        const raw = e.dataTransfer?.getData(TB_CHART_FOCUS_MIME) ?? ''
-        const parsed = parseChartFocusTransfer(raw) ?? ws.draggingChart
+        const parsed = parseDragContextTransfer(e.dataTransfer, ws.draggingChart, ws.draggingModule)
         if (parsed) {
-          ws.attachChart(parsed)
+          ws.attachModule(parsed.module)
         }
-        ws.setDraggingChart(null)
+        ws.setDraggingModule(null)
       }}
       className={cn(
-        'flex flex-col text-primary transition-[box-shadow,background-color]',
-        docked
-          ? 'min-h-0 flex-1 bg-transparent'
-          : 'fixed inset-y-0 right-0 z-[55] w-[500px] max-w-[95vw] border-l border-border-strong bg-surface shadow-xl',
+        'flex min-h-0 flex-1 flex-col bg-transparent text-primary transition-[box-shadow,background-color]',
         dragOver && 'bg-info/[0.04] ring-2 ring-inset ring-info/60',
         !visible && 'hidden',
       )}
     >
-      <header
-        className={cn(
-          'flex flex-col gap-2 px-4 py-3',
-          docked ? 'border-b border-border bg-transparent' : 'border-b border-border bg-surface',
-        )}
-      >
+      <header className="flex flex-col gap-2 border-b border-border bg-transparent px-4 py-3">
         <div className="flex items-start justify-between gap-2">
           <div className="min-w-0 space-y-1">
             <div className="flex flex-wrap items-center gap-2">
@@ -1332,9 +1370,9 @@ function AiCopilotDrawerPanel({
                   清空
                 </button>
               )}
-              {(dragOver || ws.draggingChart !== null) && (
+              {(dragOver || ws.draggingChart !== null || ws.draggingModule !== null) && (
                 <span className="inline-flex items-center rounded-full border border-dashed border-info/50 bg-info/[0.08] px-2.5 py-0.5 text-xs text-info">
-                  松手挂载图表至上下文（最多 {MAX_ATTACHED_CHARTS} 项）
+                  松手加入 DSH 上下文（最多 {MAX_ATTACHED_MODULES} 项）
                 </span>
               )}
             </div>

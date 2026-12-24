@@ -178,6 +178,9 @@ def test_ust_curve_fallback_and_pit_truncation() -> None:
     assert no_zq_horizon.pricing_source == "ust_curve_fallback"
     assert [h.horizon_key for h in no_zq_horizon.horizon_distributions] == ["12m"]
     assert no_zq_horizon.horizon_distributions[0].modal_step_bp == -25
+    assert no_zq_horizon.priced_cuts_12m_bp == 25.0
+    assert no_zq_horizon.priced_cuts_12m_steps == 1.0
+    assert "美债短端估算" in no_zq_horizon.stance_label_zh
 
     # When both ZQ and UST are missing (or future-only), report unavailable cleanly.
     unavailable = fed_rate_path.build_fed_rate_path(

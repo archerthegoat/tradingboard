@@ -17,6 +17,7 @@ import {
 } from '@/api/sidecar'
 import { type AiActionCardResolution, AiActionConfirmCard } from '@/components/AiActionConfirmCard'
 import { useAiWorkspace } from '@/components/AiWorkspaceContext'
+import { DraggableContextBlock } from '@/components/ModuleCard'
 import { SortHeader, StatusBadge } from '@/components/Primitives'
 import { useQuickFact } from '@/components/QuickFactContext'
 import { cn } from '@/lib/utils'
@@ -561,6 +562,23 @@ export function PortfolioInstrumentTable({
   }, [openQuickFact, sortDir, sortKey, toggleSort])
 
   return (
+    <DraggableContextBlock
+      moduleId={`portfolio:table:${mode}`}
+      kind="portfolio_table"
+      title={mode === 'holdings' ? '核心观察清单' : mode === 'plan' ? '本周待买计划列表' : '观察列表'}
+      route="/portfolio"
+      symbols={sortedRows.slice(0, 12).map((r) => r.symbol)}
+      compact
+      getContext={() => ({
+        mode,
+        count: sortedRows.length,
+        red_count: sortedRows.filter((r) => r.tier === 'red').length,
+        symbols: sortedRows
+          .slice(0, 8)
+          .map((r) => r.symbol)
+          .join(','),
+      })}
+    >
     <div className={bare ? 'overflow-hidden' : 'tb-plate overflow-hidden'}>
       <EditorialCardTable
         ariaLabel={mode === 'holdings' ? '核心观察清单' : mode === 'plan' ? '本周待买计划列表' : '观察列表'}
@@ -574,6 +592,7 @@ export function PortfolioInstrumentTable({
         emptyMessage={emptyMessage}
       />
     </div>
+    </DraggableContextBlock>
   )
 }
 
@@ -831,6 +850,19 @@ export function PortfolioTriggersTable({
       {isPending && triggers.length === 0 ? (
         <div className="tb-plate h-28 animate-pulse" />
       ) : (
+        <DraggableContextBlock
+          moduleId="portfolio:triggers-table"
+          kind="watchlist_triggers"
+          title="核心标的条件提醒"
+          route="/portfolio?tab=triggers"
+          symbols={triggers.slice(0, 12).map((t) => t.symbol)}
+          compact
+          getContext={() => ({
+            total: triggers.length,
+            fired: triggers.filter((t) => t.fired).length,
+            active: triggers.filter((t) => t.active).length,
+          })}
+        >
         <div className="tb-plate overflow-hidden p-1.5">
           <EditorialCardTable
             ariaLabel="核心标的条件提醒管理表"
@@ -844,6 +876,7 @@ export function PortfolioTriggersTable({
             emptyMessage="当前核心标的暂无已配置条件提醒 · 可在上方「新建条件提醒」表单中添加"
           />
         </div>
+        </DraggableContextBlock>
       )}
     </div>
   )

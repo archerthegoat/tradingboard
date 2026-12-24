@@ -7,6 +7,7 @@ import type {
   SymbolExpectedRangeModel,
 } from '@/api/queries'
 import type { components } from '@/api/schema'
+import { DraggableContextBlock } from '@/components/ModuleCard'
 import { GraduatedRangeRuler, OpticalOdometer } from '@/components/motion'
 import { Segmented, StatusBadge, type StatusBadgeTone } from '@/components/Primitives'
 import { cn } from '@/lib/utils'
@@ -263,6 +264,20 @@ export function RadarExpectedRangesSection({
       </div>
 
       {/* Tier 2 Porcelain Well: Aligned 1D/5D Range Ladder */}
+      <DraggableContextBlock
+        moduleId={`radar:expected-range:${rangeHorizon}d`}
+        kind="expected_ranges"
+        title={`SPX/SPY/QQQ ${rangeHorizon}D 预期波动区间`}
+        route="/radar"
+        symbols={rangeRows.map((r) => r.symbol.trim().toUpperCase())}
+        compact
+        getContext={() => ({
+          horizon_days: rangeHorizon,
+          gex_bn: gexValueBn != null ? Number(gexValueBn.toFixed(2)) : null,
+          gex_regime: gexRegime,
+          symbols_count: rangeRows.length,
+        })}
+      >
       <div className="tb-porcelain flex flex-col px-3.5 py-2">
         {rangeRows.length > 0 ? (
           <div className="divide-y divide-border">
@@ -328,8 +343,26 @@ export function RadarExpectedRangesSection({
           <div className="py-4 text-center text-xs text-muted">预期波动区间暂缺</div>
         )}
       </div>
+      </DraggableContextBlock>
 
       {/* Independent Hairline-Divided SPY/QQQ/IWM Volume PCR Bar Table */}
+      <DraggableContextBlock
+        moduleId="radar:volume-pcr"
+        kind="options_pcr"
+        title="SPY/QQQ/IWM 成交 PCR"
+        route="/radar"
+        symbols={pcrRows.map((r) => r.symbol.trim().toUpperCase())}
+        compact
+        getContext={() => {
+          const rec: Record<string, string | number | null> = {}
+          for (const row of pcrRows) {
+            rec[row.symbol.trim().toUpperCase()] = isNum(row.volume_pcr)
+              ? Number(row.volume_pcr.toFixed(2))
+              : null
+          }
+          return rec
+        }}
+      >
       <div
         data-testid="radar-options-pcr-table"
         className="tb-porcelain flex flex-col gap-1.5 px-3.5 py-2.5 text-xs tabular-nums"
@@ -394,6 +427,7 @@ export function RadarExpectedRangesSection({
           <div className="border-t border-border py-2 text-xs text-muted">期权成交 PCR 暂缺</div>
         )}
       </div>
+      </DraggableContextBlock>
     </div>
   )
 }

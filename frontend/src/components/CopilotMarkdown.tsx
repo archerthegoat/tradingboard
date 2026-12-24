@@ -205,7 +205,7 @@ export function CopilotMarkdown({ content, onSelectSymbol, className }: CopilotM
         return <span className="text-secondary">{children}</span>
       },
       table: ({ children }) => (
-        <div className="my-2.5 w-full max-w-full overflow-x-auto rounded-xl border border-border bg-surface/95">
+        <div className="my-2.5 w-full max-w-full overflow-x-auto rounded-xl border border-border bg-surface">
           <table className="w-full min-w-[340px] border-collapse text-table tabular-nums">{children}</table>
         </div>
       ),

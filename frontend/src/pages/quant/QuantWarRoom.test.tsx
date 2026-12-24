@@ -1164,7 +1164,7 @@ describe('v6.1 /quant Obsidian War-Room Showcase', () => {
     const subTabs = await screen.findByRole('group', { name: '量化验证子视图' })
     expect(within(subTabs).getAllByRole('button')).toHaveLength(3)
     await waitFor(() => {
-      expect(within(subTabs).getByRole('button', { name: /策略流水线 \(3\)/ })).toHaveAttribute('aria-pressed', 'true')
+      expect(within(subTabs).getByRole('button', { name: /策略库 \(3\)/ })).toHaveAttribute('aria-pressed', 'true')
     })
     expect(within(subTabs).getByRole('button', { name: /因子/ })).toBeInTheDocument()
     expect(within(subTabs).getByRole('button', { name: /事件|风险预警/ })).toBeInTheDocument()
@@ -1203,7 +1203,7 @@ describe('v6.1 /quant Obsidian War-Room Showcase', () => {
 
     // Header Audit Pill opens sleek slide-over Ledger Drawer, Esc closes it cleanly
     const auditPill = screen.getByRole('button', { name: '打开不可篡改账本审计抽屉' })
-    expect(auditPill).toHaveTextContent('防过拟合链 ✓')
+    expect(auditPill).toHaveTextContent('审计账本')
     await user.click(auditPill)
     const drawer = await screen.findByRole('dialog', { name: '不可篡改账本审计抽屉' })
     expect(within(drawer).getByRole('region', { name: '不可篡改账本' })).toBeInTheDocument()

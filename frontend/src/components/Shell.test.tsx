@@ -493,11 +493,13 @@ test('v21 5-tab Daylight Layered dock exposes 1-5 hotkeys, removes READ-ONLY & /
   expect(quantLink).toHaveAttribute('aria-keyshortcuts', '5')
   expect(quantLink).toHaveAttribute('title', '量化验证 · 5')
 
-  // Restrained precision AI Copilot trigger button + floating bottom capsule; right rail is collapsed by default.
-  const copilotBtn = screen.getByRole('button', { name: '打开 AI Copilot' })
-  expect(copilotBtn).toHaveTextContent('AI Copilot')
-  expect(within(copilotBtn).getByTestId('sidecar-health-dot')).toBeInTheDocument()
-  expect(screen.getByTestId('floating-ai-capsule')).toHaveTextContent('问 DSH · ⌘K')
+  // Single bottom-right DSH FAB trigger (top-right duplicate AI button removed; ⌘K strictly search); right rail collapsed by default.
+  expect(screen.queryByRole('button', { name: '打开 AI Copilot' })).toBeNull()
+  const searchBtn = screen.getByRole('button', { name: '打开命令面板' })
+  expect(searchBtn).toHaveAttribute('title', '搜索 (⌘K)')
+  const fab = screen.getByTestId('floating-ai-capsule')
+  expect(fab).toHaveTextContent('问 DSH · ⌘I')
+  expect(within(fab).getByTestId('sidecar-health-dot')).toBeInTheDocument()
   expect(screen.queryByTestId('docked-right-rail')).toBeNull()
 
   // Press '1' -> switches to /radar
@@ -1290,15 +1292,15 @@ test('v8.0: hovering 实战雷达 prefetches radarScreenQuery, lean idle bootstr
   await waitFor(() => expect(fetchedUrls).toContain('/api/screens/radar'))
   expect(fetchedUrls).not.toContain('/api/events/radar')
 
-  // Header AI Copilot button & Ctrl+I open docked right split-pane cleanly with zero blur scrim; Esc collapses it.
+  // Ctrl+I opens floating translucent Copilot overlay cleanly with zero blur scrim; Esc collapses it.
   await userEvent.keyboard('{Control>}i{/Control}')
   expect(await screen.findByRole('dialog', { name: 'DeepSeek AI Copilot 抽屉' })).toBeInTheDocument()
   expect(screen.getByTestId('docked-right-rail')).toBeInTheDocument()
   expect(screen.queryByTestId('ai-drawer-scrim')).toBeNull()
-  await waitFor(() => expect(screen.getByTestId('sidecar-health-dot')).toHaveAttribute('data-status', 'offline'))
   await userEvent.keyboard('{Escape}')
   expect(screen.queryByRole('dialog', { name: 'DeepSeek AI Copilot 抽屉' })).toBeNull()
   expect(screen.queryByTestId('docked-right-rail')).toBeNull()
+  await waitFor(() => expect(screen.getByTestId('sidecar-health-dot')).toHaveAttribute('data-status', 'offline'))
 
   // ShortcutSheet includes ⌘I entry.
   await userEvent.keyboard('?')
@@ -1612,11 +1614,15 @@ test('v11.0: keep-alive Copilot preserves turns across $NVDA tab switch & ⌘I c
   renderShell('/radar')
   await screen.findByRole('button', { name: '数据新鲜度账本' })
 
-  // Open Copilot rail -> check translucent docked rail & mobile top-[56px] positioning
+  // Open Copilot rail -> check floating translucent overlay positioning at ALL breakpoints
   await userEvent.keyboard('{Control>}i{/Control}')
   const rail = await screen.findByTestId('docked-right-rail')
-  expect(rail.className).toContain('top-[56px]')
-  expect(rail.className).toContain('bottom-0')
+  expect(rail.className).toContain('fixed')
+  expect(rail.className).toContain('top-[64px]')
+  expect(rail.className).toContain('right-4')
+  expect(rail.className).toContain('bottom-4')
+  expect(rail.className).toContain('tb-floating-copilot')
+  expect(rail.className).not.toContain('lg:relative')
   expect(screen.getByTestId('right-rail-mobile-backdrop')).toBeInTheDocument()
 
   const copilotDialog = await within(rail).findByRole('dialog', { name: 'DeepSeek AI Copilot 抽屉' })
@@ -1693,7 +1699,7 @@ test('Wave 4: Optical dock nav, ambientOnly persistence hides AI Copilot button 
   // Open Copilot rail first so we verify enabling Ambient mode also closes it.
   await userEvent.keyboard('{Control>}i{/Control}')
   expect(await screen.findByTestId('docked-right-rail')).toBeInTheDocument()
-  expect(screen.getByRole('button', { name: '打开 AI Copilot' })).toBeInTheDocument()
+  expect(screen.queryByTestId('floating-ai-capsule')).toBeNull()
 
   // Toggle Ambient mode via CommandPalette.
   await userEvent.click(screen.getByRole('button', { name: '打开命令面板' }))
@@ -1702,7 +1708,7 @@ test('Wave 4: Optical dock nav, ambientOnly persistence hides AI Copilot button 
 
   await waitFor(() => {
     expect(window.localStorage.getItem('tb:ambient-only')).toBe('true')
-    expect(screen.queryByRole('button', { name: '打开 AI Copilot' })).toBeNull()
+    expect(screen.queryByTestId('floating-ai-capsule')).toBeNull()
     expect(screen.queryByTestId('docked-right-rail')).toBeNull()
   })
   expect(screen.getByRole('button', { name: '打开命令面板' })).toBeInTheDocument()
@@ -1730,7 +1736,7 @@ test('Wave 4: Optical dock nav, ambientOnly persistence hides AI Copilot button 
 
   await waitFor(() => {
     expect(window.localStorage.getItem('tb:ambient-only')).toBe('false')
-    expect(screen.getByRole('button', { name: '打开 AI Copilot' })).toBeInTheDocument()
+    expect(screen.getByTestId('floating-ai-capsule')).toHaveTextContent('问 DSH · ⌘I')
   })
 })
 
@@ -1770,7 +1776,7 @@ test('v21 Daylight Layered shell removes dark data-theme, mounts frosted top bar
   expect(root).toHaveAttribute('data-regime', 'calm')
   expect(root.querySelector('header .tb-quartz-bar')).not.toBeNull()
   expect(root.querySelector('nav[aria-label="主导航"]')).not.toBeNull()
-  expect(screen.getByTestId('floating-ai-capsule')).toHaveTextContent('问 DSH · ⌘K')
+  expect(screen.getByTestId('floating-ai-capsule')).toHaveTextContent('问 DSH · ⌘I')
 
   // Clicking floating AI capsule opens docked Copilot rail cleanly
   await userEvent.click(screen.getByTestId('floating-ai-capsule'))
@@ -1788,6 +1794,12 @@ test('v21 Daylight Layered shell removes dark data-theme, mounts frosted top bar
     schema_version: 'tb.radar/1',
     oos_start: '2022-12-01',
     chain_valid: true,
+    verdict_slot: {
+      state: 'high',
+      state_label: '承压',
+      line: '宏观风险升高',
+      chips: [],
+    },
     daily_verdict: {
       version: 'radar-synthesis-v1.0',
       posture_code: 'defensive',

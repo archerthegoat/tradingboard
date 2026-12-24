@@ -1,5 +1,5 @@
 import { keepPreviousData, useQuery } from '@tanstack/react-query'
-import { Check, Copy, Dices, Loader2, Play, Radio, ShieldAlert, X } from 'lucide-react'
+import { Check, Copy, Dices, Loader2, Play, ShieldAlert, X } from 'lucide-react'
 import { useId, useMemo, useState } from 'react'
 import { api } from '@/api/client'
 import {
@@ -15,6 +15,7 @@ import {
   type TearsheetSeries,
 } from '@/api/queries'
 import { useAiWorkspace } from '@/components/AiWorkspaceContext'
+import { ModuleCard } from '@/components/ModuleCard'
 import { CATEGORICAL_8, CHART_COLORS } from '@/components/charts/chartTheme'
 import { ExposureArcGauge } from '@/components/charts/ExposureArcGauge'
 import { ResponsiveSvgChart, type SvgTooltipState } from '@/components/charts/ResponsiveSvgChart'
@@ -1371,17 +1372,29 @@ export function StrategySignalCard({ strategyId, strategyKey, version }: { strat
   const cashWeight = sig && sig.complete ? Math.max(0, 1 - sig.legs.reduce((acc, l) => acc + Math.max(0, l.weight), 0)) : 0
 
   return (
-    <section aria-label="实时只读信号契约预览" className="tb-plate flex flex-col gap-3.5 p-5 text-xs">
-      <div className="flex flex-wrap items-center justify-between gap-2 border-b border-border pb-2.5">
-        <div className="flex flex-wrap items-center gap-2">
-          <Radio className="h-4 w-4 text-info" aria-hidden="true" />
-          <h3 className="text-sm font-semibold text-primary">实时目标仓位信号</h3>
-          {sig && (
-            <StatusBadge tone={sig.complete ? 'pos' : 'neg'}>
-              {sig.complete ? '数据齐备' : '数据缺失 · 暂停'}
-            </StatusBadge>
-          )}
-        </div>
+    <ModuleCard
+      moduleId={`quant:strategy-signal:${strategyKey}:v${version}`}
+      kind="strategy_signal"
+      title={`实时目标仓位信号 · ${strategyKey} v${version}`}
+      subtitle={
+        sig ? (
+          <StatusBadge tone={sig.complete ? 'pos' : 'neg'}>
+            {sig.complete ? '数据齐备' : '数据缺失 · 暂停'}
+          </StatusBadge>
+        ) : undefined
+      }
+      asOf={sig?.data_as_of ?? null}
+      route={`/quant?tab=strategies&skey=${encodeURIComponent(strategyKey)}&sv=${version}`}
+      symbols={sig?.legs?.map((l) => l.symbol) ?? []}
+      getContext={() => ({
+        strategy_key: strategyKey,
+        version,
+        complete: sig?.complete ?? null,
+        sleeve_exposure: sig?.sleeve_exposure ?? null,
+        cash_weight: sig?.complete ? Number(cashWeight.toFixed(4)) : null,
+      })}
+      ariaLabel="实时只读信号契约预览"
+      actions={
         <div className="flex flex-wrap items-center gap-2">
           <label className="inline-flex items-center gap-1.5 text-xs text-secondary">
             <span>历史回放</span>
@@ -1414,7 +1427,9 @@ export function StrategySignalCard({ strategyId, strategyKey, version }: { strat
             </button>
           )}
         </div>
-      </div>
+      }
+      bodyClassName="flex flex-col gap-3.5 p-5 text-xs"
+    >
 
       {signalQuery.isPending && (
         <p className="py-4 text-center text-secondary">
@@ -1606,7 +1621,7 @@ export function StrategySignalCard({ strategyId, strategyKey, version }: { strat
           </Disclosure>
         </>
       )}
-    </section>
+    </ModuleCard>
   )
 }
 

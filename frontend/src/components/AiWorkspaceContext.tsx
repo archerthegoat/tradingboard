@@ -37,9 +37,196 @@ export type AiChartFocus = {
   summaryMetrics?: Record<string, string | number | null>
 }
 
-export const MAX_ATTACHED_CHARTS = 3
+export type AiModulePrimitive = string | number | boolean | null
+
+export type AiModuleContext = {
+  moduleId: string
+  kind: string
+  title: string
+  asOf?: string | null
+  route?: string | null
+  symbols?: string[]
+  data?: Record<string, AiModulePrimitive>
+}
+
+export const MAX_ATTACHED_CHARTS = 5
+export const MAX_ATTACHED_MODULES = 5
+export const MAX_MODULE_CONTEXT_BYTES = 2048
 export const TB_CHART_FOCUS_MIME = 'application/x-tb-chart-focus'
+export const TB_MODULE_MIME = 'application/x-tb-module'
 export const AMBIENT_ONLY_STORAGE_KEY = 'tb:ambient-only'
+
+const UTF8_ENCODER = new TextEncoder()
+
+function utf8ByteLength(value: string): number {
+  return UTF8_ENCODER.encode(value).length
+}
+
+function truncateToMaxBytes(value: string, maxBytes: number): string {
+  if (utf8ByteLength(value) <= maxBytes) return value
+  let lo = 0
+  let hi = value.length
+  while (lo < hi) {
+    const mid = Math.ceil((lo + hi) / 2)
+    if (utf8ByteLength(value.slice(0, mid)) <= maxBytes) lo = mid
+    else hi = mid - 1
+  }
+  return value.slice(0, lo)
+}
+
+export function sanitizeModuleContext(input: AiModuleContext): AiModuleContext | null {
+  const moduleId = typeof input.moduleId === 'string' ? input.moduleId.trim().slice(0, 128) : ''
+  const kind = typeof input.kind === 'string' ? input.kind.trim().slice(0, 64) : ''
+  const title = typeof input.title === 'string' ? input.title.trim().slice(0, 120) : ''
+  if (!moduleId || !kind || !title) return null
+
+  const out: AiModuleContext = { moduleId, kind, title }
+  if (typeof input.asOf === 'string' && input.asOf.trim()) {
+    out.asOf = input.asOf.trim().slice(0, 64)
+  }
+  if (typeof input.route === 'string' && input.route.trim()) {
+    out.route = input.route.trim().slice(0, 160)
+  }
+  if (Array.isArray(input.symbols) && input.symbols.length > 0) {
+    const seen = new Set<string>()
+    const cleanedSymbols: string[] = []
+    for (const rawSym of input.symbols) {
+      if (typeof rawSym !== 'string') continue
+      const sym = rawSym.trim().toUpperCase().slice(0, 16)
+      if (!sym || seen.has(sym)) continue
+      seen.add(sym)
+      cleanedSymbols.push(sym)
+      if (cleanedSymbols.length >= 20) break
+    }
+    if (cleanedSymbols.length > 0) out.symbols = cleanedSymbols
+  }
+
+  if (input.data && typeof input.data === 'object' && !Array.isArray(input.data)) {
+    const cleanedData: Record<string, AiModulePrimitive> = {}
+    for (const [rawKey, rawVal] of Object.entries(input.data)) {
+      const k = rawKey.trim().slice(0, 64)
+      if (!k) continue
+      if (rawVal === null || typeof rawVal === 'boolean') {
+        cleanedData[k] = rawVal
+      } else if (typeof rawVal === 'number' && Number.isFinite(rawVal)) {
+        cleanedData[k] = rawVal
+      } else if (typeof rawVal === 'string') {
+        cleanedData[k] = truncateToMaxBytes(rawVal.trim(), 240)
+      }
+      if (Object.keys(cleanedData).length >= 32) break
+    }
+    if (Object.keys(cleanedData).length > 0) out.data = cleanedData
+  }
+
+  // Enforce strict 2,048-byte UTF-8 serialized cap by trimming data entries, then symbols.
+  if (utf8ByteLength(JSON.stringify(out)) > MAX_MODULE_CONTEXT_BYTES && out.data) {
+    const keys = Object.keys(out.data)
+    while (keys.length > 0 && utf8ByteLength(JSON.stringify(out)) > MAX_MODULE_CONTEXT_BYTES) {
+      const dropKey = keys.pop()!
+      delete out.data[dropKey]
+    }
+    if (Object.keys(out.data).length === 0) delete out.data
+  }
+  if (utf8ByteLength(JSON.stringify(out)) > MAX_MODULE_CONTEXT_BYTES && out.symbols) {
+    while (out.symbols.length > 0 && utf8ByteLength(JSON.stringify(out)) > MAX_MODULE_CONTEXT_BYTES) {
+      out.symbols.pop()
+    }
+    if (out.symbols.length === 0) delete out.symbols
+  }
+  if (utf8ByteLength(JSON.stringify(out)) > MAX_MODULE_CONTEXT_BYTES) {
+    out.title = truncateToMaxBytes(out.title, 80)
+  }
+  return out
+}
+
+export function moduleToChartFocus(mod: AiModuleContext): AiChartFocus {
+  let summaryMetrics: Record<string, string | number | null> | undefined
+  if (mod.data && Object.keys(mod.data).length > 0) {
+    const cleaned: Record<string, string | number | null> = {}
+    for (const [k, v] of Object.entries(mod.data)) {
+      if (v === null || typeof v === 'string' || (typeof v === 'number' && Number.isFinite(v))) {
+        cleaned[k] = v
+      } else if (typeof v === 'boolean') {
+        cleaned[k] = v ? 'true' : 'false'
+      }
+    }
+    if (Object.keys(cleaned).length > 0) summaryMetrics = cleaned
+  }
+  return summaryMetrics
+    ? { chartId: mod.moduleId, title: mod.title, summaryMetrics }
+    : { chartId: mod.moduleId, title: mod.title }
+}
+
+export function chartFocusToModule(
+  chart: AiChartFocus,
+  meta?: { kind?: string; asOf?: string | null; route?: string | null; symbols?: string[] },
+): AiModuleContext {
+  const raw: AiModuleContext = {
+    moduleId: chart.chartId,
+    kind: meta?.kind ?? 'chart',
+    title: chart.title,
+    asOf: meta?.asOf ?? null,
+    route: meta?.route ?? null,
+    symbols: meta?.symbols,
+    data: chart.summaryMetrics ? { ...chart.summaryMetrics } : undefined,
+  }
+  return sanitizeModuleContext(raw) ?? { moduleId: chart.chartId, kind: meta?.kind ?? 'chart', title: chart.title }
+}
+
+export function parseModuleTransfer(raw: string | null | undefined): AiModuleContext | null {
+  if (!raw || !raw.trim()) return null
+  try {
+    const parsed: unknown = JSON.parse(raw)
+    if (!parsed || typeof parsed !== 'object' || Array.isArray(parsed)) return null
+    const rec = parsed as Record<string, unknown>
+    const moduleId =
+      typeof rec.moduleId === 'string'
+        ? rec.moduleId
+        : typeof rec.module_id === 'string'
+          ? rec.module_id
+          : ''
+    const kind = typeof rec.kind === 'string' && rec.kind.trim() ? rec.kind : 'module'
+    const title = typeof rec.title === 'string' ? rec.title : ''
+    const asOf =
+      typeof rec.asOf === 'string' ? rec.asOf : typeof rec.as_of === 'string' ? rec.as_of : null
+    const route = typeof rec.route === 'string' ? rec.route : null
+    const symbols = Array.isArray(rec.symbols)
+      ? rec.symbols.filter((s): s is string => typeof s === 'string')
+      : undefined
+    const rawData =
+      rec.data && typeof rec.data === 'object' && !Array.isArray(rec.data)
+        ? (rec.data as Record<string, AiModulePrimitive>)
+        : undefined
+    return sanitizeModuleContext({ moduleId, kind, title, asOf, route, symbols, data: rawData })
+  } catch {
+    return null
+  }
+}
+
+export function parseDragContextTransfer(
+  dataTransfer: DataTransfer | null | undefined,
+  fallbackChart?: AiChartFocus | null,
+  fallbackModule?: AiModuleContext | null,
+): { chart: AiChartFocus; module: AiModuleContext } | null {
+  const modRaw = dataTransfer?.getData(TB_MODULE_MIME) ?? ''
+  const parsedMod = parseModuleTransfer(modRaw)
+  if (parsedMod) {
+    return { chart: moduleToChartFocus(parsedMod), module: parsedMod }
+  }
+  const chartRaw = dataTransfer?.getData(TB_CHART_FOCUS_MIME) ?? ''
+  const parsedChart = parseChartFocusTransfer(chartRaw)
+  if (parsedChart) {
+    return { chart: parsedChart, module: chartFocusToModule(parsedChart) }
+  }
+  if (fallbackModule) {
+    const clean = sanitizeModuleContext(fallbackModule)
+    if (clean) return { chart: moduleToChartFocus(clean), module: clean }
+  }
+  if (fallbackChart) {
+    return { chart: fallbackChart, module: chartFocusToModule(fallbackChart) }
+  }
+  return null
+}
 
 function readStoredAmbientOnly(): boolean {
   try {
@@ -92,18 +279,22 @@ export type AiWorkspaceUiContext = {
   combinerState: AiCombinerState | null
   chartFocus: AiChartFocus | null
   attachedCharts?: AiChartFocus[]
+  attachedModules?: AiModuleContext[]
 }
 
 export type OpenCopilotOptions = {
   prompt?: string
   chartFocus?: AiChartFocus | null
+  moduleContext?: AiModuleContext | null
   focusSymbol?: string | null
 }
 
 export type AiWorkspaceContextValue = {
   context: AiWorkspaceUiContext
   attachedCharts: AiChartFocus[]
+  attachedModules: AiModuleContext[]
   draggingChart: AiChartFocus | null
+  draggingModule: AiModuleContext | null
   drawerOpen: boolean
   setDrawerOpen: (next: boolean | ((prev: boolean) => boolean)) => void
   ambientOnly: boolean
@@ -112,13 +303,16 @@ export type AiWorkspaceContextValue = {
   hasFocusSymbolOverride: boolean
   pendingPrompt: string | null
   attachChart: (chart: AiChartFocus) => void
+  attachModule: (mod: AiModuleContext) => void
   removeAttachedChart: (chartId: string) => void
   clearAttachedCharts: () => void
   setDraggingChart: (chart: AiChartFocus | null) => void
+  setDraggingModule: (mod: AiModuleContext | null) => void
   setChartFocus: (chart: AiChartFocus | null) => void
   clearChartFocus: () => void
   openCopilot: (opts?: OpenCopilotOptions) => void
   openWithChartFocus: (chartFocus: AiChartFocus, prompt?: string) => void
+  openWithModule: (mod: AiModuleContext, prompt?: string) => void
   clearPendingPrompt: () => void
   setContextPatch: (patch: Partial<AiWorkspaceUiContext>) => void
   clearContextOverrides: (keys?: readonly (keyof AiWorkspaceUiContext)[]) => void
@@ -143,27 +337,28 @@ export const EMPTY_AI_WORKSPACE_CONTEXT: AiWorkspaceUiContext = {
   combinerState: null,
   chartFocus: null,
   attachedCharts: [],
+  attachedModules: [],
 }
 
-function normalizeAttachedCharts(charts: readonly AiChartFocus[] | null | undefined): AiChartFocus[] {
-  if (!charts || charts.length === 0) return []
+function normalizeAttachedModules(mods: readonly AiModuleContext[] | null | undefined): AiModuleContext[] {
+  if (!mods || mods.length === 0) return []
   const seen = new Set<string>()
-  const out: AiChartFocus[] = []
-  for (const item of charts) {
-    const id = item.chartId.trim()
-    if (!id || seen.has(id)) continue
-    seen.add(id)
-    out.push(item)
-    if (out.length >= MAX_ATTACHED_CHARTS) break
+  const out: AiModuleContext[] = []
+  for (const item of mods) {
+    const clean = sanitizeModuleContext(item)
+    if (!clean || seen.has(clean.moduleId)) continue
+    seen.add(clean.moduleId)
+    out.push(clean)
+    if (out.length >= MAX_ATTACHED_MODULES) break
   }
   return out
 }
 
-function upsertAttachedChart(prev: readonly AiChartFocus[], chart: AiChartFocus): AiChartFocus[] {
-  const id = chart.chartId.trim()
-  if (!id) return prev.slice()
-  const filtered = prev.filter((item) => item.chartId !== id)
-  return [chart, ...filtered].slice(0, MAX_ATTACHED_CHARTS)
+function upsertAttachedModule(prev: readonly AiModuleContext[], mod: AiModuleContext): AiModuleContext[] {
+  const clean = sanitizeModuleContext(mod)
+  if (!clean) return prev.slice()
+  const filtered = prev.filter((item) => item.moduleId !== clean.moduleId)
+  return [clean, ...filtered].slice(0, MAX_ATTACHED_MODULES)
 }
 
 type ContextLayerEntry = {
@@ -206,14 +401,19 @@ function applyPatch(base: AiWorkspaceUiContext, patch: Partial<AiWorkspaceUiCont
   if (patch.focusEvent !== undefined) next.focusEvent = patch.focusEvent
   if (patch.combinerState !== undefined) next.combinerState = patch.combinerState
   if (patch.chartFocus !== undefined) next.chartFocus = patch.chartFocus
-  if (patch.attachedCharts !== undefined) next.attachedCharts = normalizeAttachedCharts(patch.attachedCharts)
+  if (patch.attachedCharts !== undefined) {
+    next.attachedCharts = patch.attachedCharts.slice(0, MAX_ATTACHED_CHARTS)
+  }
+  if (patch.attachedModules !== undefined) next.attachedModules = normalizeAttachedModules(patch.attachedModules)
   return next
 }
 
 const NOOP_AI_WORKSPACE_VALUE: AiWorkspaceContextValue = {
   context: EMPTY_AI_WORKSPACE_CONTEXT,
   attachedCharts: [],
+  attachedModules: [],
   draggingChart: null,
+  draggingModule: null,
   drawerOpen: false,
   setDrawerOpen: () => {},
   ambientOnly: false,
@@ -222,13 +422,16 @@ const NOOP_AI_WORKSPACE_VALUE: AiWorkspaceContextValue = {
   hasFocusSymbolOverride: false,
   pendingPrompt: null,
   attachChart: () => {},
+  attachModule: () => {},
   removeAttachedChart: () => {},
   clearAttachedCharts: () => {},
   setDraggingChart: () => {},
+  setDraggingModule: () => {},
   setChartFocus: () => {},
   clearChartFocus: () => {},
   openCopilot: () => {},
   openWithChartFocus: () => {},
+  openWithModule: () => {},
   clearPendingPrompt: () => {},
   setContextPatch: () => {},
   clearContextOverrides: () => {},
@@ -268,16 +471,33 @@ function AiWorkspaceProviderInner({
   const [pendingPrompt, setPendingPrompt] = useState<string | null>(null)
   const [layers, setLayers] = useState<ContextLayerEntry[]>([])
   const [overrides, setOverrides] = useState<Partial<AiWorkspaceUiContext>>({})
-  const [attachedCharts, setAttachedCharts] = useState<AiChartFocus[]>(() => {
+  const [attachedModules, setAttachedModules] = useState<AiModuleContext[]>(() => {
+    if (initialContext?.attachedModules && initialContext.attachedModules.length > 0) {
+      return normalizeAttachedModules(initialContext.attachedModules)
+    }
     if (initialContext?.attachedCharts && initialContext.attachedCharts.length > 0) {
-      return normalizeAttachedCharts(initialContext.attachedCharts)
+      return normalizeAttachedModules(initialContext.attachedCharts.map((c) => chartFocusToModule(c)))
     }
     if (initialContext?.chartFocus) {
-      return normalizeAttachedCharts([initialContext.chartFocus])
+      return normalizeAttachedModules([chartFocusToModule(initialContext.chartFocus)])
     }
     return []
   })
-  const [draggingChart, setDraggingChart] = useState<AiChartFocus | null>(null)
+  const [draggingModule, setDraggingModuleState] = useState<AiModuleContext | null>(null)
+  const attachedCharts = useMemo<AiChartFocus[]>(
+    () => attachedModules.map((m) => moduleToChartFocus(m)),
+    [attachedModules],
+  )
+  const draggingChart = useMemo<AiChartFocus | null>(
+    () => (draggingModule ? moduleToChartFocus(draggingModule) : null),
+    [draggingModule],
+  )
+  const setDraggingChart = useCallback((chart: AiChartFocus | null) => {
+    setDraggingModuleState(chart ? chartFocusToModule(chart) : null)
+  }, [])
+  const setDraggingModule = useCallback((mod: AiModuleContext | null) => {
+    setDraggingModuleState(mod ? sanitizeModuleContext(mod) : null)
+  }, [])
 
   const isControlled = controlledDrawerOpen !== undefined
   const drawerOpen = isControlled ? controlledDrawerOpen : uncontrolledOpen
@@ -333,19 +553,23 @@ function AiWorkspaceProviderInner({
     })
   }, [])
 
+  const attachModule = useCallback((mod: AiModuleContext) => {
+    setAttachedModules((prev) => upsertAttachedModule(prev, mod))
+  }, [])
+
   const attachChart = useCallback((chart: AiChartFocus) => {
-    setAttachedCharts((prev) => upsertAttachedChart(prev, chart))
+    setAttachedModules((prev) => upsertAttachedModule(prev, chartFocusToModule(chart)))
   }, [])
 
   const removeAttachedChart = useCallback((chartId: string) => {
-    setAttachedCharts((prev) => {
-      const next = prev.filter((item) => item.chartId !== chartId)
+    setAttachedModules((prev) => {
+      const next = prev.filter((item) => item.moduleId !== chartId)
       return next.length === prev.length ? prev : next
     })
   }, [])
 
   const clearAttachedCharts = useCallback(() => {
-    setAttachedCharts((prev) => (prev.length === 0 ? prev : []))
+    setAttachedModules((prev) => (prev.length === 0 ? prev : []))
   }, [])
 
   const setChartFocus = useCallback(
@@ -365,17 +589,19 @@ function AiWorkspaceProviderInner({
 
   const setContextPatch = useCallback(
     (patch: Partial<AiWorkspaceUiContext>) => {
-      if (patch.attachedCharts !== undefined) {
-        setAttachedCharts(normalizeAttachedCharts(patch.attachedCharts))
+      if (patch.attachedModules !== undefined) {
+        setAttachedModules(normalizeAttachedModules(patch.attachedModules))
+      } else if (patch.attachedCharts !== undefined) {
+        setAttachedModules(normalizeAttachedModules(patch.attachedCharts.map((c) => chartFocusToModule(c))))
       } else if (patch.chartFocus !== undefined) {
         if (patch.chartFocus === null) {
-          setAttachedCharts((prev) => (prev.length === 0 ? prev : []))
+          setAttachedModules((prev) => (prev.length === 0 ? prev : []))
         } else {
-          setAttachedCharts((prev) => upsertAttachedChart(prev, patch.chartFocus!))
+          setAttachedModules((prev) => upsertAttachedModule(prev, chartFocusToModule(patch.chartFocus!)))
         }
       }
 
-      const { chartFocus: _cf, attachedCharts: _ac, ...restPatch } = patch
+      const { chartFocus: _cf, attachedCharts: _ac, attachedModules: _am, ...restPatch } = patch
       if (Object.keys(restPatch).length === 0) return
 
       setOverrides((prev) => {
@@ -390,8 +616,14 @@ function AiWorkspaceProviderInner({
   )
 
   const clearContextOverrides = useCallback((keys?: readonly (keyof AiWorkspaceUiContext)[]) => {
-    if (!keys || keys.length === 0 || keys.includes('chartFocus') || keys.includes('attachedCharts')) {
-      setAttachedCharts((prev) => (prev.length === 0 ? prev : []))
+    if (
+      !keys ||
+      keys.length === 0 ||
+      keys.includes('chartFocus') ||
+      keys.includes('attachedCharts') ||
+      keys.includes('attachedModules')
+    ) {
+      setAttachedModules((prev) => (prev.length === 0 ? prev : []))
     }
     setOverrides((prev) => {
       if (!keys || keys.length === 0) {
@@ -420,7 +652,7 @@ function AiWorkspaceProviderInner({
   const prevPageRef = useRef<string | null>(passiveContext.page)
   useEffect(() => {
     if (prevPageRef.current !== null && passiveContext.page !== prevPageRef.current) {
-      setAttachedCharts((prev) => (prev.length === 0 ? prev : []))
+      setAttachedModules((prev) => (prev.length === 0 ? prev : []))
       setOverrides((prev) => {
         if (prev.chartFocus === undefined && prev.focusSymbol === undefined) return prev
         const { chartFocus: _staleChartFocus, focusSymbol: _staleFocusSymbol, ...rest } = prev
@@ -436,17 +668,24 @@ function AiWorkspaceProviderInner({
       ...merged,
       chartFocus: attachedCharts[0] ?? null,
       attachedCharts,
+      attachedModules,
     }
-  }, [attachedCharts, overrides, passiveContext])
+  }, [attachedCharts, attachedModules, overrides, passiveContext])
   const hasFocusSymbolOverride = overrides.focusSymbol !== undefined
 
   const openCopilot = useCallback(
     (opts?: OpenCopilotOptions) => {
-      if (opts?.chartFocus !== undefined) {
-        if (opts.chartFocus === null) {
-          setAttachedCharts((prev) => (prev.length === 0 ? prev : []))
+      if (opts?.moduleContext !== undefined) {
+        if (opts.moduleContext === null) {
+          setAttachedModules((prev) => (prev.length === 0 ? prev : []))
         } else {
-          setAttachedCharts((prev) => upsertAttachedChart(prev, opts.chartFocus!))
+          setAttachedModules((prev) => upsertAttachedModule(prev, opts.moduleContext!))
+        }
+      } else if (opts?.chartFocus !== undefined) {
+        if (opts.chartFocus === null) {
+          setAttachedModules((prev) => (prev.length === 0 ? prev : []))
+        } else {
+          setAttachedModules((prev) => upsertAttachedModule(prev, chartFocusToModule(opts.chartFocus!)))
         }
       }
       if (opts?.focusSymbol !== undefined) {
@@ -467,7 +706,20 @@ function AiWorkspaceProviderInner({
 
   const openWithChartFocus = useCallback(
     (chartFocus: AiChartFocus, prompt?: string) => {
-      setAttachedCharts((prev) => upsertAttachedChart(prev, chartFocus))
+      setAttachedModules((prev) => upsertAttachedModule(prev, chartFocusToModule(chartFocus)))
+      const trimmedPrompt = prompt?.trim()
+      if (trimmedPrompt) {
+        setPendingPrompt(trimmedPrompt)
+      }
+      setCopilotOpenSeq((seq) => seq + 1)
+      setDrawerOpen(true)
+    },
+    [setDrawerOpen],
+  )
+
+  const openWithModule = useCallback(
+    (mod: AiModuleContext, prompt?: string) => {
+      setAttachedModules((prev) => upsertAttachedModule(prev, mod))
       const trimmedPrompt = prompt?.trim()
       if (trimmedPrompt) {
         setPendingPrompt(trimmedPrompt)
@@ -486,7 +738,9 @@ function AiWorkspaceProviderInner({
     () => ({
       context,
       attachedCharts,
+      attachedModules,
       draggingChart,
+      draggingModule,
       drawerOpen,
       setDrawerOpen,
       ambientOnly,
@@ -495,13 +749,16 @@ function AiWorkspaceProviderInner({
       hasFocusSymbolOverride,
       pendingPrompt,
       attachChart,
+      attachModule,
       removeAttachedChart,
       clearAttachedCharts,
       setDraggingChart,
+      setDraggingModule,
       setChartFocus,
       clearChartFocus,
       openCopilot,
       openWithChartFocus,
+      openWithModule,
       clearPendingPrompt,
       setContextPatch,
       clearContextOverrides,
@@ -511,7 +768,9 @@ function AiWorkspaceProviderInner({
     [
       ambientOnly,
       attachChart,
+      attachModule,
       attachedCharts,
+      attachedModules,
       clearAttachedCharts,
       clearChartFocus,
       clearContextOverrides,
@@ -519,16 +778,20 @@ function AiWorkspaceProviderInner({
       context,
       copilotOpenSeq,
       draggingChart,
+      draggingModule,
       drawerOpen,
       hasFocusSymbolOverride,
       openCopilot,
       openWithChartFocus,
+      openWithModule,
       pendingPrompt,
       registerContextLayer,
       removeAttachedChart,
       setAmbientOnly,
       setChartFocus,
       setContextPatch,
+      setDraggingChart,
+      setDraggingModule,
       setDrawerOpen,
       unregisterContextLayer,
     ],

@@ -128,24 +128,15 @@ describe('v13 PR2 Tab 1 (/radar): 1-Line Event Banner, 1W|1M XL Top3, Polarity S
       </MemoryRouter>,
     )
 
-    // Borderless Swiss-light header (no .tb-plate wrapper)
+    // Neutral single-row verdict + core telemetry header (no .tb-plate wrapper on outer section)
     const hud = screen.getByTestId('radar-macro-hud-ribbon')
     expect(hud.className).not.toContain('tb-plate')
-    expect(within(hud).getByTestId('daily-posture-badge').className).toContain('text-hero')
-    expect(within(hud).getByTestId('octant-stress-pillar')).toHaveTextContent('62.5')
-    expect(within(hud).getByTestId('octant-breach-pill')).toHaveTextContent('波动期限 82 +1')
-    expect(within(hud).getByTestId('postclose-verdict-pillar')).toHaveTextContent(/2\/4\s*·\s*分歧修复/)
+    expect(within(hud).getByTestId('daily-posture-badge').className).toContain('text-primary')
+    expect(within(hud).getByTestId('radar-state-pill')).toBeInTheDocument()
+    expect(within(hud).getByTestId('octant-stress-pillar')).toHaveTextContent('62.5/100')
 
-    // Crisp 1-line bottom_fishing alert banner linking to /quant?tab=events (no giant expandable table/analogs accordion)
-    const banner = screen.getByTestId('radar-event-alert-banner')
-    expect(banner).toHaveAttribute('data-banner-kind', 'bottom_fishing')
-    expect(banner.className).toContain('border-l-pos')
-    expect(banner).toHaveTextContent('历史低位特征触发')
-    expect(banner).toHaveTextContent('HY OAS 冲高回落')
-    expect(banner).toHaveTextContent('1 项 · 仅统计参考')
-    expect(within(banner).getByRole('link', { name: /查看统计与图谱/ })).toHaveAttribute('href', '/quant?tab=events')
-    expect(screen.queryByTestId('radar-event-banner-details')).toBeNull()
-    expect(within(banner).queryByRole('button', { name: /展开历史统计/ })).toBeNull()
+    // v17 /max: green bottom_fishing banner removed from /radar (belongs in /quant P2)
+    expect(screen.queryByTestId('radar-event-alert-banner')).toBeNull()
   })
 
   test('2. WarRoomIntelligencePlate filters strictly to xl group (excludes SPY, themes & baskets), defaults to 1W with pp suffix, enforces zero cross-horizon fallback, and toggles cleanly to 1M', async () => {

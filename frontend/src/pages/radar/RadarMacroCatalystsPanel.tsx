@@ -1,16 +1,15 @@
-import { ArrowRight, ChevronDown, ExternalLink, MessageSquare, Newspaper } from 'lucide-react'
+import { ArrowRight, ChevronDown, ExternalLink, Newspaper } from 'lucide-react'
 import { useMemo, useState } from 'react'
 import { Link } from 'react-router'
 import type { BreadthScreen, MarketCard, MarketScreen, RotationPullbacksScreen } from '@/api/queries'
-import { useAiWorkspace } from '@/components/AiWorkspaceContext'
-import { OpticalOdometer, SmoothDisclosure, TactileButton } from '@/components/motion'
+import { ModuleCard } from '@/components/ModuleCard'
+import { OpticalOdometer, SmoothDisclosure } from '@/components/motion'
 import { StatusBadge, type StatusBadgeTone, StatusGem, type StatusGemTone } from '@/components/Primitives'
 import { useQuickFact } from '@/components/QuickFactContext'
 import { cn } from '@/lib/utils'
 import { fmtFixed, fmtSignedPct, isNum } from '@/pages/market/marketFormat'
 import {
   formatPillarLabel,
-  formatPublishedTimeShort,
   type RadarMacroCatalyst,
   type RadarResolvedMarketVerdict,
   safeExternalUrl,
@@ -23,14 +22,80 @@ function provenanceBadge(raw: string | null | undefined): { label: string; tone:
   return { label: '事实', tone: 'neutral' }
 }
 
+const WEEKDAY_ZH = ['周日', '周一', '周二', '周三', '周四', '周五', '周六'] as const
+
+const SOURCE_NAME_MAP: Record<string, string> = {
+  'macro calendar': '美东日程',
+  'longbridge calendar': '长桥日程',
+  '美东宏观日程': '美东日程',
+  '长桥宏观日程': '长桥日程',
+}
+
+function localizeSourceName(raw: string | null | undefined): string {
+  const cleaned = (raw ?? '').trim()
+  if (!cleaned) return '宏观电报'
+  const mapped = SOURCE_NAME_MAP[cleaned.toLowerCase()]
+  if (mapped) return mapped
+  return cleaned.replace(/\bcalendar\b/gi, '日程').trim()
+}
+
 function resolveCalendarBadge(cat: RadarMacroCatalyst): { tone: StatusBadgeTone } | null {
   const tagsLower = (cat.tags ?? []).map((t) => t.trim().toLowerCase())
+  const srcLower = (cat.source_name ?? '').trim().toLowerCase()
   const isCalendar =
-    cat.source_name?.trim().toLowerCase() === 'macro calendar' || tagsLower.includes('calendar')
+    srcLower === 'macro calendar' ||
+    srcLower === 'longbridge calendar' ||
+    srcLower === '美东日程' ||
+    srcLower === '长桥日程' ||
+    srcLower === '美东宏观日程' ||
+    srcLower === '长桥宏观日程' ||
+    tagsLower.includes('calendar')
   if (!isCalendar) return null
   if (tagsLower.includes('within_72h')) return { tone: 'info' }
   if (tagsLower.includes('upcoming')) return { tone: 'neutral' }
   return { tone: 'info' }
+}
+
+/**
+ * Formats an event/wire timestamp into prominent `MM/DD 周X · HH:mm` (Asia/Shanghai) or `MM/DD 周X` for date-only values.
+ */
+function formatLocalizedEventSchedule(raw: string | null | undefined): string {
+  if (!raw || !raw.trim()) return ''
+  const clean = raw.trim()
+  const dateOnly = /^(\d{4})-(\d{2})-(\d{2})$/.exec(clean)
+  if (dateOnly) {
+    const dt = new Date(Date.UTC(Number(dateOnly[1]), Number(dateOnly[2]) - 1, Number(dateOnly[3])))
+    const wk = WEEKDAY_ZH[dt.getUTCDay()] ?? ''
+    return `${dateOnly[2]}/${dateOnly[3]} ${wk}`
+  }
+  const dt = new Date(clean)
+  if (Number.isNaN(dt.getTime())) {
+    return clean.slice(5, 16).replace('T', ' ')
+  }
+  try {
+    const parts = new Intl.DateTimeFormat('zh-CN', {
+      timeZone: 'Asia/Shanghai',
+      month: '2-digit',
+      day: '2-digit',
+      weekday: 'short',
+      hour: '2-digit',
+      minute: '2-digit',
+      hour12: false,
+    }).formatToParts(dt)
+    const get = (t: string) => parts.find((p) => p.type === t)?.value ?? ''
+    const month = get('month')
+    const day = get('day')
+    const weekday = get('weekday').replace('星期', '周')
+    const hour = get('hour')
+    const minute = get('minute')
+    if (month && day && hour && minute) {
+      return `${month}/${day}${weekday ? ` ${weekday}` : ''} · ${hour}:${minute}`
+    }
+  } catch {
+    // Fallback to UTC/ISO slice in environments lacking timezone data.
+  }
+  const wk = WEEKDAY_ZH[dt.getUTCDay()] ?? ''
+  return `${String(dt.getUTCMonth() + 1).padStart(2, '0')}/${String(dt.getUTCDate()).padStart(2, '0')} ${wk} · ${String(dt.getUTCHours()).padStart(2, '0')}:${String(dt.getUTCMinutes()).padStart(2, '0')}`
 }
 
 function fmtLevel(v: number | null): string {
@@ -90,8 +155,8 @@ function cleanText(raw: string | null | undefined): string | null {
 }
 
 /**
- * Row 2 Left (7/12): 72h 全中文宏观电报流 + SmoothDisclosure English original +
- * inline monospace `前值 / 预期 / 公布值` + compact `宏观四柱 · 广度` daylight porcelain footer.
+ * Row 2 Left (7/12): 宏观重要日程与电报 (prominent localized date/weekday/time + localized source labels) +
+ * SmoothDisclosure English original + inline monospace `前值 / 预期 / 公布值` + compact `宏观四柱 · 广度` footer.
  */
 export function RadarMacroCatalystsPanel({
   marketVerdict = null,
@@ -107,7 +172,6 @@ export function RadarMacroCatalystsPanel({
   macroCatalysts?: readonly RadarMacroCatalyst[]
 }) {
   const { openQuickFact } = useQuickFact()
-  const { openCopilot } = useAiWorkspace()
   const [expandedId, setExpandedId] = useState<number | null>(null)
 
   const pillars = useMemo(() => (marketVerdict?.pillars ?? []).slice(0, 4), [marketVerdict?.pillars])
@@ -153,37 +217,31 @@ export function RadarMacroCatalystsPanel({
     return (macroOnly.length > 0 ? macroOnly : macroCatalysts).slice(0, 6)
   }, [macroCatalysts])
 
-  const handleDeepExplain = () => {
-    openCopilot({
-      prompt: '请深度拆解今日盘面：宏观四柱变化、SPX GEX 与预期波动区间、标普广度、板块与细分主题领涨与走弱 Top 3，以及核心证伪观测点。',
-    })
-  }
-
   return (
-    <article className="tb-plate flex min-w-0 flex-col gap-4 p-5 sm:p-6">
-      <header className="flex flex-wrap items-center justify-between gap-2">
-        <div className="flex min-w-0 items-center gap-2">
-          <Newspaper className="h-4 w-4 shrink-0 text-info" aria-hidden="true" />
-          <h2 className="text-sm font-semibold tracking-tight text-primary">72h 全中文宏观电报流</h2>
-          {topCatalysts.length > 0 && (
-            <span className="font-mono text-xs text-muted tabular-nums">({macroCatalysts.length})</span>
-          )}
-        </div>
-        <TactileButton
-          variant="ghost"
-          size="xs"
-          data-testid="radar-deep-explain-btn"
-          onClick={handleDeepExplain}
-          className="text-info hover:text-primary"
-        >
-          <MessageSquare className="h-3.5 w-3.5" aria-hidden="true" />
-          <span>深度解读</span>
-        </TactileButton>
-      </header>
-
-      {/* Tier 2 Porcelain Reading Well: News Wire Rows */}
+    <ModuleCard
+      moduleId="radar:macro-catalysts"
+      kind="macro_catalysts"
+      title="宏观重要日程与电报"
+      subtitle={
+        <span className="inline-flex items-center gap-1.5 font-mono text-xs text-muted tabular-nums">
+          <Newspaper className="h-3.5 w-3.5 shrink-0 text-info" aria-hidden="true" />
+          <span>{topCatalysts.length > 0 ? `(${macroCatalysts.length})` : ''}</span>
+        </span>
+      }
+      route="/radar"
+      getContext={() => ({
+        count: macroCatalysts.length,
+        top_titles: topCatalysts
+          .slice(0, 3)
+          .map((c) => c.title)
+          .join(' | '),
+      })}
+      testId="radar-macro-catalysts-card"
+      bodyClassName="flex flex-col gap-4 p-4 sm:p-5"
+    >
+      {/* Tier 2 Porcelain Reading Well: Schedule & News Wire Rows */}
       <div
-        aria-label="72h 全中文宏观电报流"
+        aria-label="宏观重要日程与电报"
         data-testid="radar-macro-catalysts"
         className="tb-porcelain overflow-hidden"
       >
@@ -209,6 +267,8 @@ export function RadarMacroCatalystsPanel({
               const hasDisclosureBody =
                 showTitleEn || showSummaryEn || (summaryZh != null && !calendarBadge) || extUrl != null
               const isOpen = expandedId === cat.id
+              const sourceLabel = localizeSourceName(cat.source_name)
+              const scheduleChip = formatLocalizedEventSchedule(cat.published_at)
 
               return (
                 <li
@@ -217,8 +277,16 @@ export function RadarMacroCatalystsPanel({
                   className="tb-editorial-row px-4 py-3 text-xs transition-colors hover:bg-hover/65"
                 >
                   <div className="flex flex-col gap-1.5">
-                    <div className="flex items-start justify-between gap-2">
+                    <div className="flex flex-wrap items-center justify-between gap-2">
                       <div className="flex min-w-0 flex-1 flex-wrap items-center gap-2">
+                        {scheduleChip && (
+                          <span
+                            data-testid={`macro-wire-time-${cat.id}`}
+                            className="inline-flex shrink-0 items-center rounded border border-border-strong bg-elevated px-2 py-0.5 font-mono text-xs font-medium text-primary tabular-nums"
+                          >
+                            {scheduleChip}
+                          </span>
+                        )}
                         <StatusBadge tone={calendarBadge ? calendarBadge.tone : prov.tone}>
                           {calendarBadge ? '宏观日历' : prov.label}
                         </StatusBadge>
@@ -235,10 +303,7 @@ export function RadarMacroCatalystsPanel({
                         )}
                       </div>
                       <div className="flex shrink-0 items-center gap-2">
-                        <span className="font-mono text-xs text-muted tabular-nums">
-                          {cat.source_name}
-                          {cat.published_at ? ` · ${formatPublishedTimeShort(cat.published_at)}` : ''}
-                        </span>
+                        <span className="text-xs text-muted">{sourceLabel}</span>
                         {extUrl && (
                           <a
                             href={extUrl}
@@ -446,6 +511,6 @@ export function RadarMacroCatalystsPanel({
           </Link>
         </div>
       </div>
-    </article>
+    </ModuleCard>
   )
 }

@@ -2507,7 +2507,8 @@ def _build_narrative_timeline(
 
     spx_ptr = vix_ptr = vix3m_ptr = ratio_ptr = skew_ptr = hy_ptr = baa_ptr = 0
     real_ptr = us2y_ptr = sofr_ptr = jpy_ptr = move_ptr = 0
-    dxy_ptr = u10_ptr = spy_ptr = qqq_ptr = rsp_ptr = hyg_ptr = gld_ptr = gs_ptr = ts_ptr = 0
+    dxy_ptr = u10_ptr = spy_ptr = qqq_ptr = rsp_ptr = hyg_ptr = gld_ptr = tlt_ptr = 0
+    gs_ptr = ts_ptr = 0
     cur_vix: float | None = None
     cur_ratio: float | None = None
     cur_hy: float | None = None
@@ -2577,10 +2578,37 @@ def _build_narrative_timeline(
             hyg_ptr += 1
         while gld_ptr < len(gld_vis) and gld_vis[gld_ptr][0] <= day:
             gld_ptr += 1
+        while tlt_ptr < len(tlt_vis) and tlt_vis[tlt_ptr][0] <= day:
+            tlt_ptr += 1
         while gs_ptr < len(gld_spy_dates) and gld_spy_dates[gs_ptr] <= day:
             gs_ptr += 1
         while ts_ptr < len(tlt_spy_dates) and tlt_spy_dates[ts_ptr] <= day:
             ts_ptr += 1
+
+        day_dt = date.fromisoformat(day)
+        max_lag = macro_dimensions.MAX_INPUT_LAG_CALENDAR_DAYS
+        vix_fresh = (
+            vix_ptr > 0 and (day_dt - date.fromisoformat(vix_vis[vix_ptr - 1][0])).days <= max_lag
+        )
+        hy_fresh = (
+            hy_ptr > 0 and (day_dt - date.fromisoformat(hy_vis[hy_ptr - 1][0])).days <= max_lag
+        )
+        dxy_fresh = (
+            dxy_ptr > 0 and (day_dt - date.fromisoformat(dxy_vis[dxy_ptr - 1][0])).days <= max_lag
+        )
+        u10_fresh = (
+            u10_ptr > 0 and (day_dt - date.fromisoformat(us10y_vis[u10_ptr - 1][0])).days <= max_lag
+        )
+        spy_fresh = (
+            spy_ptr > 0 and (day_dt - date.fromisoformat(spy_vis[spy_ptr - 1][0])).days <= max_lag
+        )
+        gld_fresh = (
+            gld_ptr > 0 and (day_dt - date.fromisoformat(gld_vis[gld_ptr - 1][0])).days <= max_lag
+        )
+        tlt_fresh = (
+            tlt_ptr > 0 and (day_dt - date.fromisoformat(tlt_vis[tlt_ptr - 1][0])).days <= max_lag
+        )
+        collateral_inputs_fresh = dxy_fresh and u10_fresh and spy_fresh and gld_fresh and tlt_fresh
 
         real_63d: float | None = (
             real_avail[real_ptr - 1][1] - real_avail[real_ptr - 64][1] if real_ptr >= 64 else None
@@ -2592,28 +2620,30 @@ def _build_narrative_timeline(
         )
         dxy_5d: float | None = (
             (dxy_vis[dxy_ptr - 1][1] / dxy_vis[dxy_ptr - 6][1] - 1.0) * 100.0
-            if dxy_ptr >= 6 and dxy_vis[dxy_ptr - 6][1] > 0.0
+            if dxy_fresh and dxy_ptr >= 6 and dxy_vis[dxy_ptr - 6][1] > 0.0
             else None
         )
         u10_5d_bp: float | None = (
             (us10y_vis[u10_ptr - 1][1] - us10y_vis[u10_ptr - 6][1]) * 100.0
-            if u10_ptr >= 6
+            if u10_fresh and u10_ptr >= 6
             else None
         )
         spy_5d: float | None = (
             (spy_vis[spy_ptr - 1][1] / spy_vis[spy_ptr - 6][1] - 1.0) * 100.0
-            if spy_ptr >= 6 and spy_vis[spy_ptr - 6][1] > 0.0
+            if spy_fresh and spy_ptr >= 6 and spy_vis[spy_ptr - 6][1] > 0.0
             else None
         )
         gld_5d: float | None = (
             (gld_vis[gld_ptr - 1][1] / gld_vis[gld_ptr - 6][1] - 1.0) * 100.0
-            if gld_ptr >= 6 and gld_vis[gld_ptr - 6][1] > 0.0
+            if gld_fresh and gld_ptr >= 6 and gld_vis[gld_ptr - 6][1] > 0.0
             else None
         )
 
         # Causal daily State 2 detection (Path A: 4-asset; Path B: correlation breakdown).
+        # Fail-closed when any core cross-asset series exceeds MAX_INPUT_LAG_CALENDAR_DAYS.
         state2_quad = (
-            dxy_5d is not None
+            collateral_inputs_fresh
+            and dxy_5d is not None
             and u10_5d_bp is not None
             and spy_5d is not None
             and gld_5d is not None
@@ -2624,7 +2654,8 @@ def _build_narrative_timeline(
         )
         state2_corr = False
         if (
-            not state2_quad
+            collateral_inputs_fresh
+            and not state2_quad
             and spy_5d is not None
             and spy_5d < 0.0
             and u10_5d_bp is not None
@@ -2682,67 +2713,88 @@ def _build_narrative_timeline(
         prev_regime = day_regime
 
         # Pin 2: VIX >= 30 shock onset (transition <30 -> >=30 + >=21-session cooldown).
-        cur_vix_high = cur_vix is not None and cur_vix >= 30.0
-        if cur_vix_high and not prev_vix_high and cur_vix is not None:
-            if last_vix_pin_i is None or (idx - last_vix_pin_i) >= _MILESTONE_PIN_COOLDOWN_SESSIONS:
-                last_vix_pin_i = idx
-                milestone_pins.append(
-                    NarrativeMilestonePinModel(
-                        date=day,
-                        kind="vix_shock",
-                        label_zh="VIX 恐慌脉冲",
-                        detail_zh=f"VIX 触及 {cur_vix:.1f}（≥ 30 高波动阈值）",
-                        tone="neg",
-                        spx_close=spx_c,
+        if vix_fresh and cur_vix is not None:
+            cur_vix_high = cur_vix >= 30.0
+            if cur_vix_high and not prev_vix_high:
+                if (
+                    last_vix_pin_i is None
+                    or (idx - last_vix_pin_i) >= _MILESTONE_PIN_COOLDOWN_SESSIONS
+                ):
+                    last_vix_pin_i = idx
+                    milestone_pins.append(
+                        NarrativeMilestonePinModel(
+                            date=day,
+                            kind="vix_shock",
+                            label_zh="VIX 恐慌脉冲",
+                            detail_zh=f"VIX 触及 {cur_vix:.1f}（≥ 30 高波动阈值）",
+                            tone="neg",
+                            spx_close=spx_c,
+                        )
                     )
-                )
+                else:
+                    pass
             else:
                 pass
+            prev_vix_high = cur_vix_high
         else:
             pass
-        prev_vix_high = cur_vix_high
 
         # Pin 3: HY OAS >= 5.0% credit onset (transition <5% -> >=5% + >=21-session cooldown).
-        cur_hy_high = cur_hy is not None and cur_hy >= 5.0
-        if cur_hy_high and not prev_hy_high and cur_hy is not None:
-            if last_hy_pin_i is None or (idx - last_hy_pin_i) >= _MILESTONE_PIN_COOLDOWN_SESSIONS:
-                last_hy_pin_i = idx
-                milestone_pins.append(
-                    NarrativeMilestonePinModel(
-                        date=day,
-                        kind="hy_oas_stress",
-                        label_zh="信用利差承压",
-                        detail_zh=f"高收益债利差 HY OAS 升至 {cur_hy:.2f}%（≥ 5.0% 承压线）",
-                        tone="neg",
-                        spx_close=spx_c,
+        if hy_fresh and cur_hy is not None:
+            cur_hy_high = cur_hy >= 5.0
+            if cur_hy_high and not prev_hy_high:
+                if (
+                    last_hy_pin_i is None
+                    or (idx - last_hy_pin_i) >= _MILESTONE_PIN_COOLDOWN_SESSIONS
+                ):
+                    last_hy_pin_i = idx
+                    milestone_pins.append(
+                        NarrativeMilestonePinModel(
+                            date=day,
+                            kind="hy_oas_stress",
+                            label_zh="信用利差承压",
+                            detail_zh=f"高收益债利差 HY OAS 升至 {cur_hy:.2f}%（≥ 5.0% 承压线）",
+                            tone="neg",
+                            spx_close=spx_c,
+                        )
                     )
-                )
+                else:
+                    pass
             else:
                 pass
+            prev_hy_high = cur_hy_high
         else:
             pass
-        prev_hy_high = cur_hy_high
 
         # Pin 4: Collateral State 2 episode onset (transition + >=21-session cooldown).
-        cur_s2_active = state2_quad or state2_corr
-        if cur_s2_active and not prev_s2_active:
-            if last_s2_pin_i is None or (idx - last_s2_pin_i) >= _MILESTONE_PIN_COOLDOWN_SESSIONS:
-                last_s2_pin_i = idx
-                milestone_pins.append(
-                    NarrativeMilestonePinModel(
-                        date=day,
-                        kind="collateral_state_2",
-                        label_zh="状态二 · 跨资产同步抛售（美元现金化）",
-                        detail_zh="美元与美债利率走高叠加股金承压或对冲相关性转正，传统分散对冲阶段失灵",
-                        tone="neg",
-                        spx_close=spx_c,
+        if collateral_inputs_fresh:
+            cur_s2_active = state2_quad or state2_corr
+            if cur_s2_active and not prev_s2_active:
+                if (
+                    last_s2_pin_i is None
+                    or (idx - last_s2_pin_i) >= _MILESTONE_PIN_COOLDOWN_SESSIONS
+                ):
+                    last_s2_pin_i = idx
+                    milestone_pins.append(
+                        NarrativeMilestonePinModel(
+                            date=day,
+                            kind="collateral_state_2",
+                            label_zh="状态二 · 跨资产同步抛售（美元现金化）",
+                            detail_zh=(
+                                "美元与美债利率走高叠加股金承压或对冲相关性转正，"
+                                "传统分散对冲阶段失灵"
+                            ),
+                            tone="neg",
+                            spx_close=spx_c,
+                        )
                     )
-                )
+                else:
+                    pass
             else:
                 pass
+            prev_s2_active = cur_s2_active
         else:
             pass
-        prev_s2_active = cur_s2_active
 
         yc_10y2y_bp: float | None = (
             (cur_us10y - cur_us2y) * 100.0

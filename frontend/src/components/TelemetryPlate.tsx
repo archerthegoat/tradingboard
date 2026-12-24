@@ -3,7 +3,9 @@ import { HelpCircle, GripVertical, X } from 'lucide-react'
 import { type ReactNode, useState } from 'react'
 import {
   type AiChartFocus,
+  chartFocusToModule,
   TB_CHART_FOCUS_MIME,
+  TB_MODULE_MIME,
   useAiWorkspace,
 } from '@/components/AiWorkspaceContext'
 import type { ObsidianBadgeTone } from '@/components/Primitives'
@@ -61,7 +63,7 @@ export function TelemetryPlate({
   children,
   className,
 }: TelemetryPlateProps) {
-  const { openWithChartFocus, setDraggingChart } = useAiWorkspace()
+  const { openWithChartFocus, setDraggingModule } = useAiWorkspace()
   const hotkeysCtx = useHotkeysContext()
   const [guideOpen, setGuideOpen] = useState(false)
 
@@ -74,13 +76,34 @@ export function TelemetryPlate({
   const ribbonStyle = VERDICT_RIBBON_STYLE[verdictTone]
   const glowTone = stressed ? STRESS_GLOW_TONE[verdictTone] : undefined
 
+  const startChartDrag = (e: React.DragEvent<HTMLElement>) => {
+    if (!chartFocus) return
+    const mod = chartFocusToModule(chartFocus)
+    e.dataTransfer?.setData(TB_MODULE_MIME, JSON.stringify(mod))
+    e.dataTransfer?.setData(TB_CHART_FOCUS_MIME, JSON.stringify(chartFocus))
+    e.dataTransfer?.setData('text/plain', chartFocus.title)
+    if (e.dataTransfer) {
+      e.dataTransfer.effectAllowed = 'copy'
+    }
+    setDraggingModule(mod)
+  }
+
   return (
     <section
       aria-label={resolvedAriaLabel}
       data-tone={glowTone}
       className={cn('tb-plate overflow-hidden', stressed && 'tb-glow-stress', className)}
     >
-      <header className="flex flex-wrap items-center justify-between gap-3 border-b border-border px-5 py-3">
+      <header
+        draggable={Boolean(chartFocus)}
+        title={chartFocus ? '拖入右下角 DSH 浮窗作为上下文' : undefined}
+        onDragStart={chartFocus ? startChartDrag : undefined}
+        onDragEnd={chartFocus ? () => setDraggingModule(null) : undefined}
+        className={cn(
+          'flex flex-wrap items-center justify-between gap-3 border-b border-border px-5 py-3',
+          chartFocus && 'cursor-grab select-none active:cursor-grabbing',
+        )}
+      >
         <div className="flex min-w-0 flex-wrap items-baseline gap-2.5">
           <h2 className="text-heading font-medium tracking-tight text-primary">{title}</h2>
           {subtitle && <span className="text-xs text-muted">{subtitle}</span>}
@@ -142,16 +165,15 @@ export function TelemetryPlate({
               data-testid="plate-ai-drag-handle"
               onClick={() => openWithChartFocus(chartFocus)}
               onDragStart={(e) => {
-                e.dataTransfer?.setData(TB_CHART_FOCUS_MIME, JSON.stringify(chartFocus))
-                e.dataTransfer?.setData('text/plain', chartFocus.title)
-                if (e.dataTransfer) {
-                  e.dataTransfer.effectAllowed = 'copy'
-                }
-                setDraggingChart(chartFocus)
+                e.stopPropagation()
+                startChartDrag(e)
               }}
-              onDragEnd={() => setDraggingChart(null)}
+              onDragEnd={(e) => {
+                e.stopPropagation()
+                setDraggingModule(null)
+              }}
               aria-label={`拖拽或点击挂载至 Copilot：${chartFocus.title}`}
-              title={`拖拽或点击挂载至 Copilot：${chartFocus.title}`}
+              title="拖入右下角 DSH 浮窗作为上下文"
               className="inline-flex h-7 cursor-grab items-center gap-0.5 rounded-md border border-transparent px-1.5 text-xs font-medium text-muted transition-colors hover:border-info/25 hover:bg-info/[0.08] hover:text-info active:cursor-grabbing"
             >
               <GripVertical className="h-3.5 w-3.5" aria-hidden="true" />

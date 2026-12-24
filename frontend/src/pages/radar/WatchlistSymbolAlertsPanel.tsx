@@ -1,6 +1,7 @@
 import { ArrowRight, BellRing, CheckCircle2 } from 'lucide-react'
 import { useMemo } from 'react'
 import { Link } from 'react-router'
+import { DraggableContextBlock } from '@/components/ModuleCard'
 import { StatusGem, type StatusGemTone } from '@/components/Primitives'
 import { useQuickFact } from '@/components/QuickFactContext'
 import { cn } from '@/lib/utils'
@@ -192,6 +193,23 @@ export function WatchlistSymbolAlertsPanel({
   const headerToneClass = hasRed ? 'text-neg' : hasWarn ? 'text-warn' : 'text-pos'
 
   return (
+    <DraggableContextBlock
+      moduleId="radar:watchlist-alerts"
+      kind="watchlist_alerts"
+      title="今日自选与行动"
+      route="/radar"
+      symbols={urgentItems.map((i) => i.symbol).filter((s): s is string => Boolean(s)).slice(0, 10)}
+      compact
+      getContext={() => ({
+        count: urgentItems.length,
+        has_red: hasRed,
+        has_warn: hasWarn,
+        top_items: urgentItems
+          .slice(0, 3)
+          .map((i) => `${i.symbol ?? ''} ${i.badge}`.trim())
+          .join(' | '),
+      })}
+    >
     <div
       aria-label="今日自选与行动"
       data-testid="today-exception-action-strip"
@@ -297,5 +315,6 @@ export function WatchlistSymbolAlertsPanel({
         </ul>
       )}
     </div>
+    </DraggableContextBlock>
   )
 }

@@ -478,6 +478,7 @@ export function FedRatePathCard({ fedRatePath }: { fedRatePath?: FedRatePathMode
       : '暂未同步'
 
   const priced = fmtPricedChange(fedRatePath?.priced_cuts_12m_bp, fedRatePath?.priced_cuts_12m_steps)
+  const has12mPricedBp = isNum(fedRatePath?.priced_cuts_12m_bp)
   const invBp = fedRatePath?.front_curve_inversion_bp
   const badgeTone: StatusBadgeTone = !isNum(fedRatePath?.priced_cuts_12m_bp)
     ? 'neutral'
@@ -643,7 +644,7 @@ export function FedRatePathCard({ fedRatePath }: { fedRatePath?: FedRatePathMode
                   >
                     {h12m ? fmtRate(computeWeightedRate(h12m)) : fmtRate(fedRatePath?.terminal_12m_rate)}
                   </span>
-                  {h12m ? (
+                  {has12mPricedBp && h12m ? (
                     <span
                       className={cn(
                         'font-mono text-xs font-medium',

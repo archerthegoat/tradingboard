@@ -27,7 +27,8 @@ Environment=MKL_NUM_THREADS=1
 Environment=TB_ACTOR=agent
 EnvironmentFile=-__STATE_DIR__/research.env
 ExecStartPre=/usr/bin/env mkdir -p __STATE_DIR__/uv-cache __STATE_DIR__/queue/strategies __STATE_DIR__/inbox
-ExecStart=/usr/bin/env python3 __WORKSPACE__/ops/research/loop_b_runner.py --once --queue-dir __STATE_DIR__/queue --state-dir __STATE_DIR__ --api __TB_API_URL__ --tb-cmd __TB_CMD__ --max-daily-trials 5 --factor-mining --factor-propose-cmd "/usr/bin/env python3 __WORKSPACE__/ops/research/deepseek_research_agent.py --mode factor-propose"
+# v17 /max D3: factor mining (--factor-mining / --factor-propose-cmd) retired from scheduled loop.
+ExecStart=/usr/bin/env python3 __WORKSPACE__/ops/research/loop_b_runner.py --once --queue-dir __STATE_DIR__/queue --state-dir __STATE_DIR__ --api __TB_API_URL__ --tb-cmd __TB_CMD__ --max-daily-trials 5
 Nice=15
 IOSchedulingClass=idle
 CPUQuota=75%

@@ -462,7 +462,7 @@ export function VolatilityPage({ embedded = false }: { embedded?: boolean } = {}
           }
 
   const content = (
-    <div className={cn('flex flex-col gap-4', !embedded && 'mx-auto max-w-[1320px] px-5 py-5 sm:px-8')}>
+    <div className={cn('flex flex-col gap-4', !embedded && 'mx-auto max-w-[1320px] px-5 pt-5 pb-24 sm:px-8')}>
       <section
         aria-label="波动顶部"
         className={cn(

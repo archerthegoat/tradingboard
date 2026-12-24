@@ -300,3 +300,92 @@ def upcoming_macro_calendar_events(
             }
         )
     return out
+
+
+def third_friday_of_month(year: int, month: int) -> date:
+    """Return the monthly US equity options expiration date (3rd Friday of `year`-`month`)."""
+    first = date(year, month, 1)
+    days_until_friday = (4 - first.weekday()) % 7
+    return first + timedelta(days=days_until_friday + 14)
+
+
+def list_macro_calendar_with_opex(
+    ref_date: date,
+    *,
+    days_back: int = 14,
+    days_ahead: int = 90,
+) -> list[dict[str, Any]]:
+    """Return sorted US Tier-1 macro dates (FOMC/CPI/PCE/NFP) plus 3rd-Friday monthly OpEx.
+
+    Pure zero-I/O function bounded to `[ref_date - days_back, ref_date + days_ahead]`.
+    """
+    eff_back = max(0, int(days_back))
+    eff_ahead = max(0, int(days_ahead))
+    start_day = ref_date - timedelta(days=eff_back)
+    end_day = ref_date + timedelta(days=eff_ahead)
+
+    items: list[tuple[date, str, dict[str, Any]]] = []
+    for release_utc, ev_date, code in US_MACRO_SCHEDULE:
+        if start_day <= ev_date <= end_day:
+            title, et_time, pillar, _verb = _EVENT_META[code]
+            items.append(
+                (
+                    ev_date,
+                    code,
+                    {
+                        "date": ev_date.isoformat(),
+                        "event_code": code,
+                        "title": title,
+                        "release_time_et": et_time.strftime("%H:%M"),
+                        "published_at": release_utc.isoformat(timespec="seconds").replace(
+                            "+00:00", "Z"
+                        ),
+                        "pillar": pillar,
+                        "is_quarterly_opex": False,
+                        "days_from_ref": (ev_date - ref_date).days,
+                    },
+                )
+            )
+        else:
+            pass
+
+    cur_year, cur_month = start_day.year, start_day.month
+    end_ym = (end_day.year, end_day.month)
+    while (cur_year, cur_month) <= end_ym:
+        opex_day = third_friday_of_month(cur_year, cur_month)
+        if start_day <= opex_day <= end_day:
+            is_quarterly = cur_month in (3, 6, 9, 12)
+            release_ny = datetime.combine(opex_day, time(16, 0), tzinfo=NEW_YORK)
+            release_utc = release_ny.astimezone(UTC)
+            items.append(
+                (
+                    opex_day,
+                    "OPEX",
+                    {
+                        "date": opex_day.isoformat(),
+                        "event_code": "OPEX",
+                        "title": (
+                            "美股季度期权到期日（三巫日 OpEx）"
+                            if is_quarterly
+                            else "美股月度期权到期日（OpEx）"
+                        ),
+                        "release_time_et": "16:00",
+                        "published_at": release_utc.isoformat(timespec="seconds").replace(
+                            "+00:00", "Z"
+                        ),
+                        "pillar": "vol",
+                        "is_quarterly_opex": is_quarterly,
+                        "days_from_ref": (opex_day - ref_date).days,
+                    },
+                )
+            )
+        else:
+            pass
+        if cur_month == 12:
+            cur_year += 1
+            cur_month = 1
+        else:
+            cur_month += 1
+
+    items.sort(key=lambda row: (row[0], row[1]))
+    return [row[2] for row in items]
