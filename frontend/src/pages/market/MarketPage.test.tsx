@@ -674,7 +674,7 @@ test('grouped core table expands from disclosure, colors deltas by risk meaning,
   await userEvent.keyboard('{Escape}')
 
   const vixRow = within(tableRegion).getByRole('row', { name: /VIX/ })
-  expect(within(vixRow).getByText('+5.00%')).toHaveClass('dark:text-neg')
+  expect(within(vixRow).getByText('+5.00%')).toHaveClass('text-neg')
   expect(within(tableRegion).queryByText('上升：股市波动加大')).toBeNull()
   await userEvent.click(vixRow)
   expect(within(tableRegion).getByText('上升：股市波动加大')).toBeInTheDocument()
