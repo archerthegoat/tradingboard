@@ -148,7 +148,7 @@ export function QuarterlyQualityBars({ quarters }: { quarters: readonly QuarterQ
                 )
               })}
               {gmPoints.length >= 2 && <path d={gmPath} fill="none" stroke={CHART_COLORS.warn} strokeWidth="2.25" strokeLinecap="round" strokeLinejoin="round" filter={`url(#${uid}-glow-amber)`} />}
-              {gmPoints.map((pt) => <circle key={`gm-pt-${pt.idx}`} cx={pt.x} cy={pt.y} r={hoverIdx === pt.idx ? 4.5 : 3.5} fill={CHART_COLORS.warn} stroke="#0B0E14" strokeWidth="1.5" />)}
+              {gmPoints.map((pt) => <circle key={`gm-pt-${pt.idx}`} cx={pt.x} cy={pt.y} r={hoverIdx === pt.idx ? 4.5 : 3.5} fill={CHART_COLORS.warn} stroke="#FFFFFF" strokeWidth="1.5" />)}
             </>
           )
         }}

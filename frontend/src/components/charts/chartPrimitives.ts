@@ -440,7 +440,7 @@ class BeaconMarkersRenderer implements IPrimitivePaneRenderer {
                   ? basePillY - (pillH + 4)
                   : Math.min(mediaSize.height - pillH - 4, basePillY + pillH + 4)
 
-            context.fillStyle = 'rgba(18, 23, 38, 0.94)'
+            context.fillStyle = 'rgba(255, 255, 255, 0.94)'
             context.strokeStyle = hexWithAlpha(b.color, 0.85)
             context.lineWidth = 1
             context.beginPath()
@@ -591,7 +591,7 @@ class HorizontalThresholdRenderer implements IPrimitivePaneRenderer {
           const pillX = 8
           const pillY = py - pillH - 4 >= 4 ? py - pillH - 4 : Math.min(mediaSize.height - pillH - 4, py + 4)
 
-          context.fillStyle = 'rgba(13, 17, 23, 0.88)'
+          context.fillStyle = 'rgba(255, 255, 255, 0.94)'
           context.strokeStyle = hexWithAlpha(th.color, 0.85)
           context.lineWidth = 1
           context.beginPath()

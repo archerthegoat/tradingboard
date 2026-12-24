@@ -360,8 +360,8 @@ test('v8.0 Obsidian Orbital RRG renders #0A0D16 canvas, clockwise watermark, pla
   )
   const svg = screen.getByRole('img', { name: 'RRG 轮动图' })
 
-  // Deep Obsidian #0A0D16 plot backdrop and clockwise rotation watermark
-  const plotRect = svg.querySelector('rect[fill="#0A0D16"]')
+  // Daylight porcelain #FFFFFF plot backdrop and clockwise rotation watermark
+  const plotRect = svg.querySelector('rect[fill="#FFFFFF"]')
   expect(plotRect).not.toBeNull()
   const watermark = svg.querySelector('g[data-role="clockwise-watermark"]')
   expect(watermark).not.toBeNull()

@@ -480,7 +480,7 @@ function LedoitWolfHeatmapCard({ ledoitWolf, assetClasses }: { ledoitWolf: Cross
         </div>
         <div className="flex items-center gap-2 text-muted tabular-nums">
           <span>-1.0</span>
-          <span aria-hidden="true" className="inline-block h-2.5 w-20 rounded-xs border border-border" style={{ background: 'linear-gradient(90deg, #0284C7 0%, #161B22 50%, #E11D48 100%)' }} />
+          <span aria-hidden="true" className="inline-block h-2.5 w-20 rounded-xs border border-border" style={{ background: 'linear-gradient(90deg, #0284C7 0%, #F8FAFC 50%, #E11D48 100%)' }} />
           <span>+1.0</span>
         </div>
       </div>

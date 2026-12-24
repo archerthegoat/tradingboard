@@ -975,7 +975,7 @@ function RankingTable(p: {
           className="w-full border-collapse text-table tabular-nums"
           aria-activedescendant={p.cursorKey ? `sector-row-${p.cursorKey}` : undefined}
         >
-          <thead className="sticky top-0 z-10 bg-surface/95 backdrop-blur-md text-xs text-muted">
+          <thead className="sticky top-0 z-10 bg-surface text-xs text-muted">
             <tr className="border-b border-border">
               <th className="h-9 px-3 text-left font-medium">板块</th>
               <th className="h-9 px-2 text-right font-semibold text-primary">

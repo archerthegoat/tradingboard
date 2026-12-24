@@ -253,7 +253,7 @@ export function EventTimelineChart({
       if (canLabel) lastLabeledIdx = barIdx
 
       const color = isFocused
-        ? '#F8FAFC'
+        ? CHART_COLORS.primaryText
         : isOos
           ? isRisk
             ? CHART_COLORS.neg

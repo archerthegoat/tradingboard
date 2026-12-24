@@ -666,7 +666,7 @@ test('grouped core table expands from disclosure, colors deltas by risk meaning,
   await userEvent.click(within(disclosure).getByRole('button', { name: /核心风险与利率锚明细/ }))
   const tableRegion = await screen.findByRole('region', { name: '核心风险与利率锚' })
   const spxRow = within(tableRegion).getByRole('row', { name: /标普500/ })
-  expect(within(spxRow).getByText('-4.36%')).toHaveClass('dark:text-neg')
+  expect(within(spxRow).getByText('-4.36%')).toHaveClass('text-neg')
 
   // Ticker badge opens QuickFactDrawer without toggling row expansion
   await userEvent.click(within(spxRow).getByRole('button', { name: 'SPY' }))

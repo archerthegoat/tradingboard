@@ -648,7 +648,7 @@ export function SectorDrawer({
         aria-hidden="true"
         data-testid="sector-drawer-backdrop"
         onClick={onClose}
-        className="fixed inset-x-0 top-[52px] bottom-0 z-29 bg-black/45 backdrop-blur-[2px] xl:hidden"
+        className="fixed inset-x-0 top-[56px] bottom-0 z-29 bg-slate-900/25 backdrop-blur-[2px] xl:hidden"
       />
       <m.aside
         ref={asideRef}
@@ -662,7 +662,7 @@ export function SectorDrawer({
         onFocusCapture={handleFocusCapture}
         onBlurCapture={handleBlurCapture}
         className={cn(
-          'tb-quartz-rail fixed top-[52px] bottom-0 z-30 flex flex-col text-primary transition-[right] duration-200',
+          'tb-quartz-rail fixed top-[56px] bottom-0 z-30 flex flex-col text-primary transition-[right] duration-200',
           rightRailOpen
             ? 'right-0 w-full max-w-[calc(100vw-16px)] sm:w-[640px] lg:right-[var(--tb-right-rail-w,480px)] lg:max-w-[calc(100vw-var(--tb-right-rail-w,480px)-16px)] xl:w-[680px]'
             : 'right-0 w-full max-w-[calc(100vw-16px)] sm:w-[640px] xl:w-[700px]',
@@ -795,7 +795,7 @@ export function SectorDrawer({
                 data-testid="sector-drawer-stale-overlay"
                 aria-busy="true"
                 role="status"
-                className="sticky top-2 z-20 mb-3 flex items-center justify-center gap-2 rounded-md border border-warn/35 bg-surface/95 px-3 py-2 text-xs font-medium text-warn shadow-lg backdrop-blur-md"
+                className="sticky top-2 z-20 mb-3 flex items-center justify-center gap-2 rounded-md border border-warn/35 bg-surface px-3 py-2 text-xs font-medium text-warn shadow-lg"
               >
                 <span className="h-2 w-2 animate-ping rounded-full bg-warn" aria-hidden="true" />
                 <span>正在切换至 {identity.dual}…</span>
@@ -811,7 +811,7 @@ export function SectorDrawer({
                   <div
                     role="status"
                     aria-live="polite"
-                    className="absolute inset-0 z-10 flex items-center justify-center rounded-md bg-canvas/70 backdrop-blur-[2px]"
+                    className="absolute inset-0 z-10 flex items-center justify-center rounded-md bg-surface/85"
                   >
                     <span className="rounded-full border border-warn/35 bg-surface/95 px-3 py-1 text-xs font-medium text-warn">
                       正在切换至{period === 'week' ? '周线' : '日线'}…
@@ -1156,7 +1156,7 @@ function Holdings({
           )}
           <div className="overflow-x-auto rounded-md border border-border">
             <table className="w-full border-collapse text-xs tabular-nums">
-              <thead className="sticky top-0 z-10 bg-surface/95 backdrop-blur-md text-xs text-muted">
+              <thead className="sticky top-0 z-10 bg-surface text-xs text-muted">
                 <tr className="border-b border-border">
                   <th className="h-8 px-2.5 text-left font-medium whitespace-nowrap">
                     <SortHeader label="代码" align="left" active={sort.key === 'symbol'} direction={sort.dir} onClick={() => toggleSort('symbol')} />
