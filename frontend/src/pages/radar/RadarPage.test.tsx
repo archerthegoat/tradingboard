@@ -211,6 +211,25 @@ test('v12.0 /radar renders pure deterministic WarRoomIntelligencePlate with ZERO
             dix_pct: 44.2,
             dix_pct_1y: 55,
           },
+          options_structure: {
+            symbol: 'SPY',
+            chain_available: false,
+            volume_pcr: [
+              { symbol: 'SPY', label: 'SPY', volume_pcr: 1.08, volume_pcr_1y_pct: 62 },
+              { symbol: 'QQQ', label: 'QQQ', volume_pcr: 0.92, volume_pcr_1y_pct: 45 },
+              { symbol: 'IWM', label: 'IWM', volume_pcr: 1.24, volume_pcr_1y_pct: 78 },
+            ],
+            opex: {
+              as_of: '2026-12-10',
+              next_monthly_opex: '2026-12-18',
+              days_to_opex: 8,
+              prev_monthly_opex: '2026-11-20',
+              days_since_prev_opex: 20,
+              opex_window: 'mid_cycle',
+              gex_regime: 'positive_dampening',
+              regime_explainer_zh: '周期中段',
+            },
+          },
           expected_ranges: {
             basis: 'gex_calibrated_statistical_dispersion_not_sr_wall',
             min_regime_obs: 60,
@@ -240,6 +259,13 @@ test('v12.0 /radar renders pure deterministic WarRoomIntelligencePlate with ZERO
       if (url.pathname === '/api/screens/market') {
         return json({
           ...marketPayload,
+          fed_rate_path: {
+            priced_cuts_12m_bp: 50,
+            priced_cuts_12m_steps: 2.0,
+            stance_label_zh: '市场定价偏宽松（未来12M隐含降息 50bp / 2.00 次）',
+            pricing_source: 'fed_futures',
+            pricing_source_note_zh: '',
+          },
           octant_telemetry: {
             axes: [],
             composite_stress_score: 38.4,
@@ -405,6 +431,11 @@ test('v12.0 /radar renders pure deterministic WarRoomIntelligencePlate with ZERO
               ingested_at: '2026-12-10T10:05:00Z',
               expires_at: '2026-12-13T10:00:00Z',
               provenance: 'fact',
+              lang: 'zh',
+              title_en: 'Strong Treasury Auction Lifts Bonds',
+              previous: '4.35%',
+              estimate: '4.30%',
+              actual: '4.26%',
             },
           ],
           // Legacy watch alert MUST be strictly excluded from Tab 1 red-light strip!
@@ -461,10 +492,14 @@ test('v12.0 /radar renders pure deterministic WarRoomIntelligencePlate with ZERO
   expect(within(hud).getByTestId('hud-exposure-comparison')).toHaveTextContent('策略目标暴露 60%')
   expect(within(hud).getByTestId('hud-exposure-comparison')).not.toHaveTextContent('我的已投')
   expect(within(hud).getByRole('link', { name: /市场归因/ })).toHaveAttribute('href', '/market')
+  expect(within(hud).getByTestId('hero-options-link')).toHaveAttribute('href', '/options')
+  expect(await within(hud).findByTestId('ribbon-fed-12m')).toHaveTextContent('降50bp/2.0次')
+  expect(await within(hud).findByTestId('ribbon-pcr')).toHaveTextContent('1.08 / 0.92 / 1.24')
+  expect(within(hud).getByTestId('ribbon-opex')).toHaveTextContent('D-8')
 
-  // 2. Single unified 12-col Cockpit Plate (zero engineering jargon, zero nested tb-plate-hairline boxes)
+  // 2. Daylight layered cockpit plates (zero engineering jargon, zero nested tb-plate-hairline boxes)
   const intelPlate = screen.getByTestId('war-room-intelligence-plate')
-  await within(intelPlate).findByText('XLK')
+  await within(intelPlate).findByTestId('treemap-tile-XLK')
   expect(intelPlate).not.toHaveTextContent('零 LLM 首屏直出')
   expect(intelPlate).not.toHaveTextContent('让 DSH 深度拆解今日盘面')
   expect(intelPlate.querySelector('.tb-plate-hairline')).toBeNull()
@@ -473,24 +508,31 @@ test('v12.0 /radar renders pure deterministic WarRoomIntelligencePlate with ZERO
   expect(within(intelPlate).getByTestId('war-room-fx-gold-pulse')).toHaveTextContent('152.30')
   expect(within(intelPlate).getByTestId('war-room-gex-expected-ranges')).toHaveTextContent('SPX GEX +3.45B')
   expect(within(intelPlate).getByTestId('war-room-gex-expected-ranges')).toHaveTextContent('DIX 44.2%')
+  expect(within(intelPlate).getByTestId('ranges-options-link')).toHaveAttribute('href', '/options')
+  expect(within(intelPlate).getByTestId('radar-options-pcr-table')).toHaveTextContent('1.08')
   expect(within(intelPlate).getByTestId('expected-range-row-SPX')).toHaveTextContent('✓')
   expect(within(intelPlate).getByTestId('war-room-breadth-summary')).toHaveTextContent('50MA 64.5%')
   expect(within(intelPlate).getByTestId('war-room-breadth-summary')).toHaveTextContent('200MA 71.2%')
   expect(within(intelPlate).getByTestId('war-room-breadth-summary')).toHaveTextContent('健康扩散')
+  // Default 1D Treemap mode
+  expect(within(intelPlate).getByTestId('sector-treemap-grid')).toBeInTheDocument()
   expect(within(intelPlate).getByTestId('war-room-sector-rotation')).toHaveTextContent('XLU')
-  expect(within(intelPlate).getByTestId('war-room-sector-rotation')).toHaveTextContent('+2.8pp')
+  expect(within(intelPlate).getByTestId('war-room-sector-rotation')).toHaveTextContent('+1.5pp')
   const pbLine = await within(intelPlate).findByTestId('war-room-rotation-pullbacks-line')
   expect(pbLine).toHaveTextContent('轮动回调：目标板块 2 · 健康回调 2（龙头缩量 1）· 过热 1')
   expect(within(pbLine).getByRole('link', { name: /查看扫描/ })).toHaveAttribute('href', '/market?tab=sectors&view=pullbacks')
   expect(intelPlate).not.toHaveTextContent('SPEC_HIDDEN_TICKER')
   expect(intelPlate).not.toHaveTextContent('SECRET_CANDIDATE')
   expect(within(intelPlate).getByTestId('radar-macro-catalysts')).toHaveTextContent('美债拍卖需求强劲')
+  expect(within(intelPlate).getByTestId('macro-wire-metrics-701')).toHaveTextContent('前值 4.35%')
   expect(within(intelPlate).getByTestId('radar-deep-explain-btn')).toHaveTextContent('深度解读')
 
-  // Always-visible Watchlist KPI count strip + strict watch exclusion & clean all-clear strip
+  // Watchlist KPI count strip auto-hides 待审研报 / 估值档案复核 chip when pendingCount === 0
   expect(within(intelPlate).getByTestId('war-room-watchlist-kpis')).toHaveTextContent(
-    /核心 0\s*·\s*计划 0\s*·\s*触发 0\s*·\s*14D财报 0\s*·\s*待审研报 0/,
+    /核心 0\s*·\s*计划 0\s*·\s*触发 0\s*·\s*14D财报 0/,
   )
+  expect(within(intelPlate).queryByTestId('pending-dossier-review-chip')).toBeNull()
+  expect(within(intelPlate).queryByTestId('kpi-pending-dossier-count')).toBeNull()
   const exStrip = within(intelPlate).getByTestId('today-exception-action-strip')
   expect(exStrip).toHaveAttribute('aria-label', '今日自选与行动')
   expect(exStrip).not.toHaveTextContent('LEGACY_WATCH_SYM')
@@ -498,7 +540,7 @@ test('v12.0 /radar renders pure deterministic WarRoomIntelligencePlate with ZERO
   expect(within(exStrip).getAllByRole('link', { name: /自选与提醒/ })).toHaveLength(1)
   expect(within(exStrip).getByRole('link', { name: /进入自选与提醒/ })).toHaveAttribute('href', '/portfolio')
 
-  // 3. Bottom Compact 1-Line Quant Verification Rail (with factor lab & unreviewed OOS!)
+  // 3. Bottom Compact 1-Line Quant Verification Rail (with factor lab, /options, & unreviewed OOS!)
   const rail = screen.getByTestId('radar-quant-event-rail')
   expect(rail).toHaveTextContent('已上线策略 (0)')
   expect(rail).toHaveTextContent('历史特征触发 (0)')
@@ -507,6 +549,7 @@ test('v12.0 /radar renders pure deterministic WarRoomIntelligencePlate with ZERO
   expect(rail).toHaveTextContent('待解封 OOS (1)')
   expect(within(rail).getByRole('link', { name: /自选与提醒/ })).toHaveAttribute('href', '/portfolio')
   expect(within(rail).getByRole('link', { name: /市场归因/ })).toHaveAttribute('href', '/market')
+  expect(within(rail).getByRole('link', { name: /期权专舱/ })).toHaveAttribute('href', '/options')
   expect(within(rail).getByRole('link', { name: /量化验证/ })).toHaveAttribute('href', '/quant')
   expect(screen.queryByTestId('zero-promoted-pipeline-bar')).toBeNull()
   expect(screen.queryByLabelText('宏观事件观察池雷达')).toBeNull()
@@ -815,10 +858,10 @@ test('v11.0 Tab 1 static hygiene guard: ZERO Sparkles/✦, backdrop-blur, tb-gla
   expect(violations).toEqual([])
 
   const extractedSources = import.meta.glob<string>(
-    ['./RadarExpectedRangesSection.tsx', './RadarSectorMomentumSection.tsx'],
+    ['./RadarExpectedRangesSection.tsx', './RadarSectorMomentumSection.tsx', './RadarMacroCatalystsPanel.tsx'],
     { query: '?raw', import: 'default', eager: true },
   )
-  expect(Object.keys(extractedSources)).toHaveLength(2)
+  expect(Object.keys(extractedSources)).toHaveLength(3)
   const extractedViolations: string[] = []
   for (const [path, code] of Object.entries(extractedSources)) {
     if (/\bSparkles\b/.test(code)) extractedViolations.push(`${path}: Sparkles`)

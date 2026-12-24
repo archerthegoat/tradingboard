@@ -436,7 +436,7 @@ export function QuantileFanChart({
           )}
           {realized.length >= 2 && (
             <span className="inline-flex items-center gap-1 text-primary">
-              <span className="h-0.5 w-3.5 bg-slate-100" />
+              <span className="h-0.5 w-3.5 bg-slate-900" />
               {realizedLabel}
             </span>
           )}
@@ -517,17 +517,17 @@ export function QuantileFanChart({
           const pins =
             mode === 'equity' && lastEq
               ? [
-                  { k: 'P95', v: lastEq.p95, c: '#6AE5BC' },
-                  { k: 'P50', v: lastEq.p50, c: '#93C5FD' },
-                  { k: 'P05', v: lastEq.p05, c: '#F0C67B' },
-                  ...(es95Num != null ? [{ k: 'ES95', v: es95Num, c: '#F28295' }] : []),
+                  { k: 'P95', v: lastEq.p95, c: CHART_COLORS.pos },
+                  { k: 'P50', v: lastEq.p50, c: CHART_COLORS.info },
+                  { k: 'P05', v: lastEq.p05, c: CHART_COLORS.warn },
+                  ...(es95Num != null ? [{ k: 'ES95', v: es95Num, c: CHART_COLORS.neg }] : []),
                 ]
               : lastDd
                 ? [
-                    { k: 'P50', v: lastDd.p50, c: '#F0C67B' },
-                    { k: 'P95', v: lastDd.p95, c: '#F28295' },
-                    ...(es95Num != null ? [{ k: 'ES95', v: es95Num, c: '#F28295' }] : []),
-                    { k: 'P99', v: lastDd.p99, c: '#E8A4B0' },
+                    { k: 'P50', v: lastDd.p50, c: CHART_COLORS.warn },
+                    { k: 'P95', v: lastDd.p95, c: CHART_COLORS.neg },
+                    ...(es95Num != null ? [{ k: 'ES95', v: es95Num, c: CHART_COLORS.neg }] : []),
+                    { k: 'P99', v: lastDd.p99, c: '#9F1239' },
                   ]
                 : []
 
@@ -548,17 +548,17 @@ export function QuantileFanChart({
                 )
               })}
 
-              {/* 1. Mineral Quantile Gradient Cones */}
+              {/* 1. Daylight Mineral Quantile Gradient Cones */}
               {mode === 'equity' ? (
                 <>
-                  <polygon data-band="p05-p95" points={poly(eqValid, (p) => p.p95, (p) => p.p05)} fill={`url(#${uid}-grad-cyan)`} fillOpacity="0.78" />
-                  <polygon data-band="p25-p75" points={poly(eqValid, (p) => p.p75, (p) => p.p25)} fill="#93C5FD" fillOpacity="0.14" />
+                  <polygon data-band="p05-p95" points={poly(eqValid, (p) => p.p95, (p) => p.p05)} fill={`url(#${uid}-grad-cyan)`} fillOpacity="0.82" />
+                  <polygon data-band="p25-p75" points={poly(eqValid, (p) => p.p75, (p) => p.p25)} fill={CHART_COLORS.info} fillOpacity="0.14" />
                 </>
               ) : (
                 <>
-                  <polygon data-band="dd-p50-p75" points={poly(ddValid, (p) => p.p50, (p) => p.p75)} fill="#F0C67B" fillOpacity="0.11" />
-                  <polygon data-band="dd-p75-p95" points={poly(ddValid, (p) => p.p75, (p) => p.p95)} fill="#E5B88B" fillOpacity="0.14" />
-                  <polygon data-band="dd-p95-p99" points={poly(ddValid, (p) => p.p95, (p) => p.p99)} fill="#F28295" fillOpacity="0.18" />
+                  <polygon data-band="dd-p50-p75" points={poly(ddValid, (p) => p.p50, (p) => p.p75)} fill={CHART_COLORS.warn} fillOpacity="0.11" />
+                  <polygon data-band="dd-p75-p95" points={poly(ddValid, (p) => p.p75, (p) => p.p95)} fill="#C2410C" fillOpacity="0.12" />
+                  <polygon data-band="dd-p95-p99" points={poly(ddValid, (p) => p.p95, (p) => p.p99)} fill={CHART_COLORS.neg} fillOpacity="0.16" />
                 </>
               )}
 
@@ -608,18 +608,18 @@ export function QuantileFanChart({
                 </>
               ) : (
                 <>
-                  <polyline data-line="dd-p50" points={line(ddValid, (p) => p.p50)} fill="none" stroke="#F0C67B" strokeWidth="1.8" pointerEvents="none" />
-                  <polyline data-line="dd-p75" points={line(ddValid, (p) => p.p75)} fill="none" stroke="#E5B88B" strokeWidth="1.6" pointerEvents="none" />
+                  <polyline data-line="dd-p50" points={line(ddValid, (p) => p.p50)} fill="none" stroke={CHART_COLORS.warn} strokeWidth="1.8" pointerEvents="none" />
+                  <polyline data-line="dd-p75" points={line(ddValid, (p) => p.p75)} fill="none" stroke="#C2410C" strokeWidth="1.6" pointerEvents="none" />
                   <polyline
                     data-line="dd-p95"
                     points={line(ddValid, (p) => p.p95)}
                     fill="none"
-                    stroke="#F28295"
+                    stroke={CHART_COLORS.neg}
                     strokeWidth="2.1"
                     filter={`url(#${uid}-glow-rose)`}
                     pointerEvents="none"
                   />
-                  <polyline data-line="dd-p99" points={line(ddValid, (p) => p.p99)} fill="none" stroke="#F28295" strokeOpacity="0.78" strokeWidth="1.5" strokeDasharray="4 3" pointerEvents="none" />
+                  <polyline data-line="dd-p99" points={line(ddValid, (p) => p.p99)} fill="none" stroke={CHART_COLORS.neg} strokeOpacity="0.72" strokeWidth="1.5" strokeDasharray="4 3" pointerEvents="none" />
                 </>
               )}
 
@@ -633,16 +633,16 @@ export function QuantileFanChart({
                     const isTopTail = mode === 'equity' && tag === 'p95'
                     const isTuwExtreme = tag === 'longest_tuw'
                     const stroke = isSelected
-                      ? '#B794F6'
+                      ? '#6D28D9'
                       : isBottomTail
-                        ? '#F28295'
+                        ? CHART_COLORS.neg
                         : isTuwExtreme
-                          ? '#F0C67B'
+                          ? CHART_COLORS.warn
                           : isTopTail
-                            ? '#6AE5BC'
+                            ? CHART_COLORS.pos
                             : mode === 'equity'
-                              ? '#93C5FD'
-                              : '#E8A4B0'
+                              ? CHART_COLORS.info
+                              : '#9F1239'
                     const opacity =
                       isSelected
                         ? 0.96
@@ -678,21 +678,20 @@ export function QuantileFanChart({
                 </g>
               )}
 
-              {/* 5. Crisp Glowing White Observed Historical Path (Trailing Recent Window) */}
+              {/* 5. Crisp High-Contrast Observed Historical Path (Trailing Recent Window) */}
               {realized.length >= 2 && (
                 <polyline
                   data-line={mode === 'equity' ? 'realized-path' : 'dd-realized'}
                   data-min-y={Math.min(...realized.map((r) => toY(r.val))).toFixed(1)}
                   points={realized.map((r) => `${toX(r.step).toFixed(1)},${toY(r.val).toFixed(1)}`).join(' ')}
                   fill="none"
-                  stroke="#F8FAFC"
+                  stroke={CHART_COLORS.actualPath}
                   strokeWidth="2.1"
-                  filter={`url(#${uid}-glow-white)`}
                   pointerEvents="none"
                 />
               )}
 
-              {/* 6. Pulsing Glowing Max Tolerable Drawdown Redline */}
+              {/* 6. Pulsing Max Tolerable Drawdown Redline */}
               {redlineDd != null && toY(redlineDd) >= padT && toY(redlineDd) <= padT + plotH && (() => {
                 const redY = toY(redlineDd)
                 const redlineLabel = `容忍红线 -${redlineDd.toFixed(0)}%`
@@ -708,14 +707,14 @@ export function QuantileFanChart({
                       y={redY}
                       width={plotW}
                       height={Math.max(0, padT + plotH - redY)}
-                      fill="rgba(242, 130, 149, 0.07)"
+                      fill="rgba(190, 18, 60, 0.06)"
                     />
                     <line
                       x1={padL}
                       x2={showHist ? histLeft + histBarMaxW : padL + plotW}
                       y1={redY}
                       y2={redY}
-                      stroke="#F28295"
+                      stroke={CHART_COLORS.neg}
                       strokeWidth="1.8"
                       strokeDasharray="6 4"
                       filter={`url(#${uid}-glow-rose)`}
@@ -727,9 +726,9 @@ export function QuantileFanChart({
                         width={pillW}
                         height={pillH}
                         rx={5}
-                        fill="#111927"
-                        fillOpacity="0.92"
-                        stroke="rgba(242, 130, 149, 0.44)"
+                        fill="#FFFFFF"
+                        fillOpacity="0.94"
+                        stroke="rgba(190, 18, 60, 0.44)"
                         strokeWidth="1"
                       />
                       <text
@@ -739,7 +738,7 @@ export function QuantileFanChart({
                         fontSize="12"
                         fontWeight="600"
                         fontFamily="ui-monospace, monospace"
-                        fill="#F28295"
+                        fill={CHART_COLORS.neg}
                       >
                         {redlineLabel}
                       </text>
@@ -803,10 +802,10 @@ export function QuantileFanChart({
                         rx="1"
                         fill={
                           isTail
-                            ? 'rgba(242, 130, 149, 0.50)'
+                            ? 'rgba(190, 18, 60, 0.46)'
                             : mode === 'equity'
-                              ? 'rgba(147, 197, 253, 0.40)'
-                              : 'rgba(229, 184, 139, 0.34)'
+                              ? 'rgba(37, 99, 235, 0.34)'
+                              : 'rgba(180, 83, 9, 0.32)'
                         }
                       >
                         {b.tooltip && <title>{b.tooltip}</title>}

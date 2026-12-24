@@ -372,9 +372,9 @@ describe('v13 PR3 Track B: Market Compass, FX/Gold Anchor Bar, Plumbing Pipeline
     expect(outerRing).toHaveTextContent('2,685')
     expect(screen.queryByTestId('ribbon-fx-gold-anchors')).toBeNull()
     expect(screen.queryByTestId('macro-fx-gold-anchor-strip')).toBeNull()
-    expect(screen.getByTestId('market-expected-ranges-link')).toHaveAttribute(
+    expect(screen.getByTestId('market-options-link')).toHaveAttribute(
       'href',
-      '/market?tab=volatility',
+      '/options',
     )
     unmount()
 
@@ -447,7 +447,7 @@ describe('v13 PR3 Track B: Market Compass, FX/Gold Anchor Bar, Plumbing Pipeline
         </AiWorkspaceProvider>
       </QueryClientProvider>,
     )
-    await screen.findByTestId('macro-yield-spread-chart')
+    await screen.findByTestId('macro-spx-regime-chart')
     expect(screen.queryByTestId('macro-plumbing-flow')).toBeNull()
   })
 
@@ -573,31 +573,27 @@ describe('v13 PR3 Track B: Market Compass, FX/Gold Anchor Bar, Plumbing Pipeline
       </QueryClientProvider>,
     )
 
+    const stage = await screen.findByTestId('macro-chart-stage')
+    expect(await screen.findByTestId('macro-spx-regime-chart')).toBeInTheDocument()
+
+    // Switch across all 4 tabs inside the single 8/4 stage and confirm independent zoom (no timeRange sync subscriptions)
+    await userEvent.click(within(stage).getByRole('button', { name: '收益率曲线' }))
     expect(await screen.findByTestId('macro-yield-spread-chart')).toBeInTheDocument()
-    expect(screen.getByTestId('macro-credit-spreads-chart')).toBeInTheDocument()
-    expect(screen.queryByTestId('macro-fed-bs-chart')).toBeNull()
-    await userEvent.click(screen.getByRole('button', { name: /联储 H\.4\.1 资产负债表独立分项/ }))
-    expect(await screen.findByTestId('macro-fed-bs-chart')).toBeInTheDocument()
-
     const yieldChart = mockCharts.find((c) => c.el.getAttribute('data-testid') === 'macro-yield-spread-chart')!
+    expect(yieldChart.timeRangeCallbacks).toHaveLength(0)
+
+    await userEvent.click(within(stage).getByRole('button', { name: '信用利差' }))
+    expect(await screen.findByTestId('macro-credit-spreads-chart')).toBeInTheDocument()
     const creditChart = mockCharts.find((c) => c.el.getAttribute('data-testid') === 'macro-credit-spreads-chart')!
-    const fedChart = mockCharts.find((c) => c.el.getAttribute('data-testid') === 'macro-fed-bs-chart')!
-
-    expect(yieldChart).toBeDefined()
-    expect(creditChart).toBeDefined()
-    expect(fedChart).toBeDefined()
-
-    // MacroChartsTab must NEVER register cross-chart time-range zoom sync subscriptions
     expect(creditChart.timeRangeCallbacks).toHaveLength(0)
+
+    await userEvent.click(within(stage).getByRole('button', { name: '联储流动性' }))
+    expect(await screen.findByTestId('macro-fed-bs-chart')).toBeInTheDocument()
+    const fedChart = mockCharts.find((c) => c.el.getAttribute('data-testid') === 'macro-fed-bs-chart')!
+    expect(fedChart.timeRangeCallbacks).toHaveLength(0)
+
     expect(yieldChart.setVisibleRange).not.toHaveBeenCalled()
     expect(fedChart.setVisibleRange).not.toHaveBeenCalled()
-
-    // Crosshair hover on Credit still syncs cleanly to Yield and Fed
-    act(() => {
-      creditChart.crosshairCallbacks[0]?.({ time: '2026-12-20' })
-    })
-    expect(yieldChart.setCrosshairPosition).toHaveBeenCalledWith(0.3, '2026-12-20', expect.anything())
-    expect(fedChart.setCrosshairPosition).toHaveBeenCalledWith(6.85, '2026-12-20', expect.anything())
   })
 
   test('6. SectorDrawer hides weight column on custom baskets, separates ecosystem giants into collapsible disclosure without 0.0% or 龙头 pill, filters core roles, and hands off 调整成分 to Ring 1 Copilot', async () => {

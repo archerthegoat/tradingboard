@@ -459,7 +459,7 @@ test('A7: ⌘K navigates to sectors and valuation directly and Esc closes only t
   })
 })
 
-test('v11 4-tab Frosted Quartz nav exposes 1-4 hotkeys, removes READ-ONLY & /valuation, shows AI Copilot trigger, and opens ShortcutSheet', async () => {
+test('v21 5-tab Daylight Layered dock exposes 1-5 hotkeys, removes READ-ONLY & /valuation, shows AI Copilot trigger, and opens ShortcutSheet', async () => {
   renderShell('/sectors?group=themes&symbol=SMH')
   await screen.findByRole('region', { name: '强弱排名' })
   // Legacy /sectors deep-link redirects to canonical /market?tab=sectors preserving group & symbol.
@@ -467,11 +467,11 @@ test('v11 4-tab Frosted Quartz nav exposes 1-4 hotkeys, removes READ-ONLY & /val
   expect(await screen.findByRole('button', { name: '数据新鲜度账本' })).toHaveTextContent('收盘 11-06')
   expect(screen.queryByText('READ-ONLY')).toBeNull()
 
-  // Top nav renders strictly 4 Decision-Funnel-First workbenches with zero visible leading digits, preserving aria-keyshortcuts & title.
+  // Single-DOM dock nav renders strictly 5 workbenches with zero visible leading digits, preserving aria-keyshortcuts & title.
   const nav = screen.getByRole('navigation', { name: '主导航' })
   const navLinks = within(nav).getAllByRole('link')
-  expect(navLinks).toHaveLength(4)
-  expect(navLinks.map((l) => l.textContent)).toEqual(['今日决策', '自选与提醒', '市场归因', '量化验证'])
+  expect(navLinks).toHaveLength(5)
+  expect(navLinks.map((l) => l.textContent)).toEqual(['今日决策', '期权专舱', '自选与提醒', '市场归因', '量化验证'])
   for (const link of navLinks) {
     expect(link.textContent ?? '').not.toMatch(/^[1-7]\b/)
   }
@@ -480,55 +480,63 @@ test('v11 4-tab Frosted Quartz nav exposes 1-4 hotkeys, removes READ-ONLY & /val
   const radarLink = within(nav).getByRole('link', { name: '今日决策' })
   expect(radarLink).toHaveAttribute('aria-keyshortcuts', '1')
   expect(radarLink).toHaveAttribute('title', '今日决策 · 1')
+  const optionsLink = within(nav).getByRole('link', { name: '期权专舱' })
+  expect(optionsLink).toHaveAttribute('aria-keyshortcuts', '2')
+  expect(optionsLink).toHaveAttribute('title', '期权专舱 · 2')
   const portfolioLink = within(nav).getByRole('link', { name: '自选与提醒' })
-  expect(portfolioLink).toHaveAttribute('aria-keyshortcuts', '2')
-  expect(portfolioLink).toHaveAttribute('title', '自选与提醒 · 2')
+  expect(portfolioLink).toHaveAttribute('aria-keyshortcuts', '3')
+  expect(portfolioLink).toHaveAttribute('title', '自选与提醒 · 3')
   const marketLink = within(nav).getByRole('link', { name: '市场归因' })
-  expect(marketLink).toHaveAttribute('aria-keyshortcuts', '3')
-  expect(marketLink).toHaveAttribute('title', '市场归因 · 3')
+  expect(marketLink).toHaveAttribute('aria-keyshortcuts', '4')
+  expect(marketLink).toHaveAttribute('title', '市场归因 · 4')
   const quantLink = within(nav).getByRole('link', { name: '量化验证' })
-  expect(quantLink).toHaveAttribute('aria-keyshortcuts', '4')
-  expect(quantLink).toHaveAttribute('title', '量化验证 · 4')
+  expect(quantLink).toHaveAttribute('aria-keyshortcuts', '5')
+  expect(quantLink).toHaveAttribute('title', '量化验证 · 5')
 
-  // Restrained precision AI Copilot trigger button replaces old neon chrome; right rail is collapsed by default.
+  // Restrained precision AI Copilot trigger button + floating bottom capsule; right rail is collapsed by default.
   const copilotBtn = screen.getByRole('button', { name: '打开 AI Copilot' })
   expect(copilotBtn).toHaveTextContent('AI Copilot')
   expect(within(copilotBtn).getByTestId('sidecar-health-dot')).toBeInTheDocument()
+  expect(screen.getByTestId('floating-ai-capsule')).toHaveTextContent('问 DSH · ⌘K')
   expect(screen.queryByTestId('docked-right-rail')).toBeNull()
 
   // Press '1' -> switches to /radar
   await userEvent.keyboard('1')
   await waitFor(() => expect(screen.getByTestId('location')).toHaveTextContent('/radar'))
 
-  // Press '2' -> switches to /portfolio
+  // Press '2' -> switches to /options
   await userEvent.keyboard('2')
+  await waitFor(() => expect(screen.getByTestId('location')).toHaveTextContent('/options'))
+
+  // Press '3' -> switches to /portfolio
+  await userEvent.keyboard('3')
   await waitFor(() => expect(screen.getByTestId('location')).toHaveTextContent('/portfolio'))
 
-  // Press '4' -> switches to /quant
-  await userEvent.keyboard('4')
+  // Press '5' -> switches to /quant
+  await userEvent.keyboard('5')
   await waitFor(() => expect(screen.getByTestId('location')).toHaveTextContent('/quant'))
 
-  // Press '3' -> switches back to /market
-  await userEvent.keyboard('3')
+  // Press '4' -> switches back to /market
+  await userEvent.keyboard('4')
   await waitFor(() => expect(screen.getByTestId('location')).toHaveTextContent('/market'))
 
-  // Focus inside command palette search input and type '波动' -> must NOT navigate away, surfaces Market sub-view & zero /valuation entry!
+  // Focus inside command palette search input and type '轮动' -> must NOT navigate away, surfaces Market sub-views & zero /valuation entry!
   await userEvent.keyboard('{Control>}k{/Control}')
   const input = await screen.findByLabelText('命令搜索')
-  await userEvent.type(input, '波动')
-  expect(input).toHaveValue('波动')
+  await userEvent.type(input, '轮动')
+  expect(input).toHaveValue('轮动')
   expect(screen.getByTestId('location')).toHaveTextContent('/market')
   const list = within(screen.getByRole('dialog', { name: '命令面板' })).getByRole('listbox')
-  expect(list).toHaveTextContent('市场 · 波动与跨资产')
+  expect(list).toHaveTextContent('市场 · 跨资产轮动')
   expect(list).not.toHaveTextContent('估值事实')
   expect(list).not.toHaveTextContent('选股器')
 
-  // Close palette with Esc, then verify `?` key & header `?` button toggle ShortcutSheet with 1-4 workbench mappings.
+  // Close palette with Esc, then verify `?` key & header `?` button toggle ShortcutSheet with 1-5 workbench mappings.
   await userEvent.keyboard('{Escape}')
   await userEvent.keyboard('?')
   const shortcutDialog = await screen.findByRole('dialog', { name: '键盘快捷键' })
   expect(shortcutDialog).toBeInTheDocument()
-  expect(shortcutDialog).toHaveTextContent('1 今日决策 · 2 自选与提醒 · 3 市场归因 · 4 量化验证')
+  expect(shortcutDialog).toHaveTextContent('1 今日决策 · 2 期权专舱 · 3 自选与提醒 · 4 市场归因 · 5 量化验证')
   await userEvent.keyboard('?')
   expect(screen.queryByRole('dialog', { name: '键盘快捷键' })).toBeNull()
 
@@ -545,11 +553,13 @@ test('v11 4-tab Frosted Quartz nav exposes 1-4 hotkeys, removes READ-ONLY & /val
   expect(screen.queryByRole('dialog', { name: '键盘快捷键' })).toBeNull()
 })
 
-test('legacy routes (/volatility#plumbing, /events*) redirect preserving query/hash while retired /screener and /momentum land cleanly on /market', async () => {
+test('legacy routes (/volatility, /volatility#cross-asset, /events*) redirect preserving query/hash while retired /screener and /momentum land cleanly on /market', async () => {
   const cases: ReadonlyArray<[string, RegExp]> = [
     ['/overview', /^\/market$/],
     ['/breadth', /^\/market\?tab=breadth$/],
-    ['/volatility#plumbing', /^\/market\?tab=volatility$/],
+    ['/volatility', /^\/options$/],
+    ['/volatility#plumbing', /^\/options$/],
+    ['/volatility#cross-asset', /^\/market\?tab=cross_asset$/],
     ['/momentum?sector=XLI', /^\/market$/],
     ['/screener?preset=garp&sector=XLK', /^\/market$/],
     ['/valuation', /^\/radar$/],
@@ -1111,9 +1121,9 @@ test('Cache hygiene + B4 + B8: no boot prefetch storm, generation sync invalidat
   )
   await screen.findByRole('region', { name: '强弱排名' })
 
-  // B8: Header layout protects nav from shrinking/overlapping and bounds freshness trigger width
-  const navContainer = screen.getByRole('navigation', { name: '主导航' }).parentElement
-  expect(navContainer?.className).toContain('shrink-0')
+  // B8: Dock nav protects itself from shrinking/overlapping and bounds freshness trigger width
+  const nav = screen.getByRole('navigation', { name: '主导航' })
+  expect(nav.className).toContain('lg:shrink-0')
   const freshnessBtn = screen.getByRole('button', { name: '数据新鲜度账本' })
   expect(freshnessBtn.className).toContain('min-w-0')
   expect(freshnessBtn.className).toMatch(/max-w-\[300px\]/)
@@ -1602,10 +1612,10 @@ test('v11.0: keep-alive Copilot preserves turns across $NVDA tab switch & ⌘I c
   renderShell('/radar')
   await screen.findByRole('button', { name: '数据新鲜度账本' })
 
-  // Open Copilot rail -> check translucent docked rail & mobile top-[52px] positioning
+  // Open Copilot rail -> check translucent docked rail & mobile top-[56px] positioning
   await userEvent.keyboard('{Control>}i{/Control}')
   const rail = await screen.findByTestId('docked-right-rail')
-  expect(rail.className).toContain('top-[52px]')
+  expect(rail.className).toContain('top-[56px]')
   expect(rail.className).toContain('bottom-0')
   expect(screen.getByTestId('right-rail-mobile-backdrop')).toBeInTheDocument()
 
@@ -1642,8 +1652,8 @@ test('v11.0: keep-alive Copilot preserves turns across $NVDA tab switch & ⌘I c
     expect(within(tablist).getByRole('tab', { name: 'NVDA 速览' })).toHaveAttribute('aria-selected', 'true')
   })
 
-  // While right rail is docked, global 1-4 hotkeys MUST stay alive (Esc priority 60 < 80)!
-  await userEvent.keyboard('2')
+  // While right rail is docked, global 1-5 hotkeys MUST stay alive (Esc priority 60 < 80)!
+  await userEvent.keyboard('3')
   await waitFor(() => expect(screen.getByTestId('location')).toHaveTextContent('/portfolio'))
 
   // Open FreshnessIndicator popover (priority 80) while rail (priority 60) is open -> Esc closes popover FIRST!
@@ -1677,7 +1687,7 @@ test('Wave 4: Optical dock nav, ambientOnly persistence hides AI Copilot button 
   await waitFor(() => expect(screen.getByTestId('location')).toHaveTextContent('/radar'))
 
   const nav = screen.getByRole('navigation', { name: '主导航' })
-  expect(nav.className).toContain('tb-dock-trough')
+  expect(nav.className).toContain('tb-quartz-bar')
   expect(nav.querySelector('.tb-dock-pill')).not.toBeNull()
 
   // Open Copilot rail first so we verify enabling Ambient mode also closes it.
@@ -1724,7 +1734,7 @@ test('Wave 4: Optical dock nav, ambientOnly persistence hides AI Copilot button 
   })
 })
 
-test('Style 4 Pro shell applies champagne theme, Dynamic Island capsule, horizon glow, micro-grain, and passive cache-only regime switching', async () => {
+test('v21 Daylight Layered shell removes dark data-theme, mounts frosted top bar & 5-page dock, and switches data-regime passively from cache', async () => {
   const fetchedPaths: string[] = []
   vi.stubGlobal(
     'fetch',
@@ -1756,13 +1766,18 @@ test('Style 4 Pro shell applies champagne theme, Dynamic Island capsule, horizon
   )
 
   const root = screen.getByTestId('app-shell-root')
-  expect(root).toHaveAttribute('data-theme', 'champagne')
+  expect(root).not.toHaveAttribute('data-theme')
   expect(root).toHaveAttribute('data-regime', 'calm')
-  expect(root.querySelector('.tb-horizon-glow')).toHaveAttribute('data-regime', 'calm')
-  expect(root.querySelector('.tb-micro-grain-fixed')).not.toBeNull()
-  const header = root.querySelector('header')
-  expect(header?.querySelector('.tb-dynamic-island')).not.toBeNull()
-  expect(header?.querySelector('nav[aria-label="主导航"]')).not.toBeNull()
+  expect(root.querySelector('header .tb-quartz-bar')).not.toBeNull()
+  expect(root.querySelector('nav[aria-label="主导航"]')).not.toBeNull()
+  expect(screen.getByTestId('floating-ai-capsule')).toHaveTextContent('问 DSH · ⌘K')
+
+  // Clicking floating AI capsule opens docked Copilot rail cleanly
+  await userEvent.click(screen.getByTestId('floating-ai-capsule'))
+  await waitFor(() => expect(screen.getByTestId('docked-right-rail')).toBeInTheDocument())
+  expect(screen.queryByTestId('floating-ai-capsule')).toBeNull()
+  await userEvent.keyboard('{Escape}')
+  await waitFor(() => expect(screen.queryByTestId('docked-right-rail')).toBeNull())
 
   // Passive regime observer must NOT fire unsolicited /api/screens/radar or /api/screens/market requests
   expect(fetchedPaths).not.toContain('/api/screens/radar')
@@ -1830,7 +1845,6 @@ test('Style 4 Pro shell applies champagne theme, Dynamic Island capsule, horizon
   })
   await waitFor(() => {
     expect(root).toHaveAttribute('data-regime', 'stress')
-    expect(root.querySelector('.tb-horizon-glow')).toHaveAttribute('data-regime', 'stress')
   })
   expect(fetchedPaths).not.toContain('/api/screens/radar')
 })

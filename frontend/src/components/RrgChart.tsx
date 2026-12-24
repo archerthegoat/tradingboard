@@ -14,19 +14,19 @@ const TICK_STEPS = [0.2, 0.5, 1, 2, 3, 5, 8, 10, 15, 20, 30, 50, 100] as const
 const PLAYBACK_SPEEDS = [0.5, 1, 2] as const
 type PlaybackSpeed = (typeof PLAYBACK_SPEEDS)[number]
 
-const OBSIDIAN_PLOT_BG = '#0A0D16'
-const OBSIDIAN_FRAME_BORDER = 'rgba(255, 255, 255, 0.09)'
-const OBSIDIAN_AXIS_STROKE = 'rgba(238, 242, 255, 0.24)'
+const DAYLIGHT_PLOT_BG = '#FFFFFF'
+const DAYLIGHT_FRAME_BORDER = 'rgba(15, 23, 42, 0.12)'
+const DAYLIGHT_AXIS_STROKE = 'rgba(15, 23, 42, 0.22)'
 
-const OBSIDIAN_RRG_QUADRANTS = [
+const DAYLIGHT_RRG_QUADRANTS = [
   {
     key: 'improving',
     label: '改善',
     subtitle: '改善：仍弱于 SPY 但动量转强，留意左侧启动',
     x: 0,
     y: 0,
-    fill: 'rgba(56, 189, 248, 0.06)',
-    text: '#38BDF8',
+    fill: 'rgba(2, 132, 199, 0.055)',
+    text: '#0369A1',
   },
   {
     key: 'leading',
@@ -34,8 +34,8 @@ const OBSIDIAN_RRG_QUADRANTS = [
     subtitle: '领先：跑赢 SPY 且动量加速，主线强势',
     x: 1,
     y: 0,
-    fill: 'rgba(52, 211, 153, 0.065)',
-    text: '#34D399',
+    fill: 'rgba(4, 120, 87, 0.06)',
+    text: '#047857',
   },
   {
     key: 'lagging',
@@ -43,8 +43,8 @@ const OBSIDIAN_RRG_QUADRANTS = [
     subtitle: '落后：跑输 SPY 且动量走弱，资金流出区间',
     x: 0,
     y: 1,
-    fill: 'rgba(251, 113, 133, 0.06)',
-    text: '#FB7185',
+    fill: 'rgba(190, 18, 60, 0.05)',
+    text: '#BE123C',
   },
   {
     key: 'weakening',
@@ -52,8 +52,8 @@ const OBSIDIAN_RRG_QUADRANTS = [
     subtitle: '转弱：仍跑赢 SPY 但动量减速，留意派发',
     x: 1,
     y: 1,
-    fill: 'rgba(251, 191, 36, 0.065)',
-    text: '#FBBF24',
+    fill: 'rgba(180, 83, 9, 0.06)',
+    text: '#B45309',
   },
 ] as const
 
@@ -681,11 +681,11 @@ export const RrgChart = memo(function RrgChart({
                 y={plotTop}
                 width={half * 2}
                 height={half * 2}
-                fill={OBSIDIAN_PLOT_BG}
-                stroke={OBSIDIAN_FRAME_BORDER}
+                fill={DAYLIGHT_PLOT_BG}
+                stroke={DAYLIGHT_FRAME_BORDER}
                 strokeWidth="1"
               />
-              {OBSIDIAN_RRG_QUADRANTS.map((q) => (
+              {DAYLIGHT_RRG_QUADRANTS.map((q) => (
                 <g key={q.key}>
                   <rect x={plotLeft + q.x * half} y={plotTop + q.y * half} width={half} height={half} fill={q.fill} />
                   <text
@@ -701,40 +701,40 @@ export const RrgChart = memo(function RrgChart({
                 </g>
               ))}
 
-              {/* Subtle Obsidian clockwise orbital rotation watermark around (100, 100) */}
+              {/* Subtle daylight clockwise orbital rotation watermark around (100, 100) */}
               <g data-role="clockwise-watermark" className="pointer-events-none select-none" aria-hidden="true">
                 <circle
                   cx={centerX}
                   cy={centerY}
                   r={orbitRadius}
                   fill="none"
-                  stroke="rgba(156, 169, 190, 0.14)"
+                  stroke="rgba(71, 85, 105, 0.18)"
                   strokeWidth="1"
                   strokeDasharray="3 4"
                 />
                 {/* Clockwise directional chevrons at N, E, S, W on the orbital ring */}
                 <polygon
                   points={`${(centerX + 4).toFixed(1)},${(centerY - orbitRadius).toFixed(1)} ${(centerX - 2.5).toFixed(1)},${(centerY - orbitRadius - 3).toFixed(1)} ${(centerX - 2.5).toFixed(1)},${(centerY - orbitRadius + 3).toFixed(1)}`}
-                  fill="rgba(156, 169, 190, 0.28)"
+                  fill="rgba(71, 85, 105, 0.34)"
                 />
                 <polygon
                   points={`${(centerX + orbitRadius).toFixed(1)},${(centerY + 4).toFixed(1)} ${(centerX + orbitRadius - 3).toFixed(1)},${(centerY - 2.5).toFixed(1)} ${(centerX + orbitRadius + 3).toFixed(1)},${(centerY - 2.5).toFixed(1)}`}
-                  fill="rgba(156, 169, 190, 0.28)"
+                  fill="rgba(71, 85, 105, 0.34)"
                 />
                 <polygon
                   points={`${(centerX - 4).toFixed(1)},${(centerY + orbitRadius).toFixed(1)} ${(centerX + 2.5).toFixed(1)},${(centerY + orbitRadius - 3).toFixed(1)} ${(centerX + 2.5).toFixed(1)},${(centerY + orbitRadius + 3).toFixed(1)}`}
-                  fill="rgba(156, 169, 190, 0.28)"
+                  fill="rgba(71, 85, 105, 0.34)"
                 />
                 <polygon
                   points={`${(centerX - orbitRadius).toFixed(1)},${(centerY - 4).toFixed(1)} ${(centerX - orbitRadius - 3).toFixed(1)},${(centerY + 2.5).toFixed(1)} ${(centerX - orbitRadius + 3).toFixed(1)},${(centerY + 2.5).toFixed(1)}`}
-                  fill="rgba(156, 169, 190, 0.28)"
+                  fill="rgba(71, 85, 105, 0.34)"
                 />
                 <text
                   x={centerX}
                   y={centerY + orbitRadius + 15}
                   textAnchor="middle"
                   fontSize="12"
-                  fill="rgba(156, 169, 190, 0.42)"
+                  fill="rgba(71, 85, 105, 0.56)"
                 >
                   改善 ↻ 领先 ↻ 转弱 ↻ 落后
                 </text>
@@ -746,7 +746,7 @@ export const RrgChart = memo(function RrgChart({
                 x2={centerX}
                 y1={plotTop}
                 y2={plotBottom}
-                stroke={OBSIDIAN_AXIS_STROKE}
+                stroke={DAYLIGHT_AXIS_STROKE}
                 strokeWidth="1"
                 strokeDasharray="3 3"
               />
@@ -755,14 +755,14 @@ export const RrgChart = memo(function RrgChart({
                 x2={plotRight}
                 y1={centerY}
                 y2={centerY}
-                stroke={OBSIDIAN_AXIS_STROKE}
+                stroke={DAYLIGHT_AXIS_STROKE}
                 strokeWidth="1"
                 strokeDasharray="3 3"
               />
 
               {/* Outer plot-frame axis ticks (bottom for RS-Ratio, left for RS-Momentum) */}
               <g data-role="outer-axis-ticks" className="pointer-events-none select-none" aria-hidden="true">
-                <line x1={centerX} x2={centerX} y1={plotBottom} y2={plotBottom + 4} stroke={OBSIDIAN_AXIS_STROKE} strokeWidth="1" />
+                <line x1={centerX} x2={centerX} y1={plotBottom} y2={plotBottom + 4} stroke={DAYLIGHT_AXIS_STROKE} strokeWidth="1" />
                 <text x={centerX} y={plotBottom + 16} textAnchor="middle" fontSize="12" fill={CHART_COLORS.axisText}>
                   100
                 </text>
@@ -783,7 +783,7 @@ export const RrgChart = memo(function RrgChart({
                   )
                 })}
 
-                <line x1={plotLeft - 4} x2={plotLeft} y1={centerY} y2={centerY} stroke={OBSIDIAN_AXIS_STROKE} strokeWidth="1" />
+                <line x1={plotLeft - 4} x2={plotLeft} y1={centerY} y2={centerY} stroke={DAYLIGHT_AXIS_STROKE} strokeWidth="1" />
                 <text x={plotLeft - 6} y={centerY + 4} textAnchor="end" fontSize="12" fill={CHART_COLORS.axisText}>
                   100
                 </text>
@@ -1003,7 +1003,7 @@ export const RrgChart = memo(function RrgChart({
                       cy={layout.cy}
                       r={isActive ? '5.5' : '4.35'}
                       fill={color}
-                      stroke={OBSIDIAN_PLOT_BG}
+                      stroke={DAYLIGHT_PLOT_BG}
                       strokeWidth="1.35"
                       filter={isActive || playing ? `url(#${uid}-glow-white)` : undefined}
                     />
@@ -1164,7 +1164,7 @@ export const RrgChart = memo(function RrgChart({
         data-testid="rrg-quadrant-guide"
         className="grid grid-cols-1 gap-1.5 rounded-md border border-border bg-canvas/70 px-3 py-2 text-xs sm:grid-cols-2"
       >
-        {OBSIDIAN_RRG_QUADRANTS.map((q) => (
+        {DAYLIGHT_RRG_QUADRANTS.map((q) => (
           <div key={q.key} className="flex items-start gap-1.5 leading-snug">
             <span
               aria-hidden="true"

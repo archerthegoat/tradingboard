@@ -1722,7 +1722,7 @@ def _external_briefs_cover_calendar_event(
             continue
         else:
             pass
-        haystack = f"{brief.title} {brief.summary} {' '.join(brief.tags)}"
+        haystack = f"{brief.title} {brief.title_en or ''} {brief.summary} {' '.join(brief.tags)}"
         if any(pat.search(haystack) is not None for pat in patterns):
             return True
         else:

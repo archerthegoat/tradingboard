@@ -582,7 +582,7 @@ export function BreadthPage({ embedded = false }: { embedded?: boolean } = {}) {
       : Math.max(0, rangedHistory.length - 1)
 
   const content = (
-    <div className={cn('flex flex-col gap-5', !embedded && 'mx-auto max-w-[1320px] px-5 py-6 sm:px-8')}>
+    <div className={cn('flex flex-col gap-4', !embedded && 'mx-auto max-w-[1320px] px-5 py-5 sm:px-8')}>
       <section aria-label="广度顶部" className="tb-plate flex flex-wrap items-center justify-between gap-2 px-5 py-3 text-xs">
         <div className="flex flex-wrap items-center gap-2.5">
           <Heading className="tb-hero-metallic text-heading font-semibold tracking-tight">市场广度与结构</Heading>
@@ -759,9 +759,9 @@ export function BreadthPage({ embedded = false }: { embedded?: boolean } = {}) {
                 scaleMargins={{ top: 0.06, bottom: 0.06 }}
                 verticalLines={chartModel.pane1VerticalLines}
                 priceLines={[
-                  { price: 80, color: 'rgba(94, 234, 212, 0.50)', title: '80%', lineStyle: 'dashed' },
-                  { price: 50, color: 'rgba(255, 245, 224, 0.30)', title: '50%', lineStyle: 'dotted' },
-                  { price: 20, color: 'rgba(222, 192, 138, 0.52)', title: '20%', lineStyle: 'dashed' },
+                  { price: 80, color: 'rgba(4, 120, 87, 0.50)', title: '80%', lineStyle: 'dashed' },
+                  { price: 50, color: 'rgba(15, 23, 42, 0.24)', title: '50%', lineStyle: 'dotted' },
+                  { price: 20, color: 'rgba(180, 83, 9, 0.50)', title: '20%', lineStyle: 'dashed' },
                 ]}
                 paneTitle={`SP500 成分股站上均线占比 (%)（近 ${range}）`}
                 headerRight={
@@ -898,7 +898,7 @@ export function BreadthPage({ embedded = false }: { embedded?: boolean } = {}) {
     </div>
   )
 
-  return embedded ? content : <main className="tb-warroom-bg min-h-0 flex-1 overflow-y-auto overscroll-y-contain bg-canvas">{content}</main>
+  return embedded ? content : <main className="min-h-0 flex-1 overflow-y-auto overscroll-y-contain">{content}</main>
 }
 
 function ConcentricBreadthGaugePanel({
@@ -1016,7 +1016,7 @@ function ConcentricBreadthGaugePanel({
                       cy={92}
                       r={ring.radius}
                       fill="none"
-                      stroke="#1E1E24"
+                      stroke="#E2E8F0"
                       strokeWidth="10"
                     />
                     <circle

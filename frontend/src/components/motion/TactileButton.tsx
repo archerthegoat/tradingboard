@@ -47,7 +47,7 @@ export type TactileButtonProps = ButtonHTMLAttributes<HTMLButtonElement> & {
 
 const VARIANT_CLASS: Record<TactileButtonVariant, string> = {
   glass: 'tb-btn-champagne-glass',
-  ghost: 'border border-transparent bg-transparent text-secondary hover:border-white/[0.10] hover:bg-white/[0.05] hover:text-primary',
+  ghost: 'border border-transparent bg-transparent text-secondary hover:border-border hover:bg-hover hover:text-primary',
   primary: 'tb-btn-ivory',
 }
 

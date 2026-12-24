@@ -4461,6 +4461,23 @@ export interface components {
             /** Implied Cuts 25Bp */
             implied_cuts_25bp?: number | null;
         };
+        /** FedHorizonDistributionModel */
+        FedHorizonDistributionModel: {
+            /** Horizon Key */
+            horizon_key: string;
+            /** Label Zh */
+            label_zh: string;
+            /** Target Date */
+            target_date?: string | null;
+            /** Implied Rate */
+            implied_rate: number;
+            /** Delta Vs Current Bp */
+            delta_vs_current_bp: number;
+            /** Modal Step Bp */
+            modal_step_bp: number;
+            /** Buckets */
+            buckets?: components["schemas"]["RateStepProbabilityModel"][];
+        };
         /** FedPivotTriggersModel */
         FedPivotTriggersModel: {
             /** Claims Gt 240K */
@@ -4525,6 +4542,18 @@ export interface components {
             curve_nodes?: components["schemas"]["RateCurveNodeModel"][];
             /** Futures Strip */
             futures_strip?: components["schemas"]["FedFuturesNodeModel"][];
+            /**
+             * Pricing Source
+             * @default unavailable
+             */
+            pricing_source: string;
+            /**
+             * Pricing Source Note Zh
+             * @default
+             */
+            pricing_source_note_zh: string;
+            /** Horizon Distributions */
+            horizon_distributions?: components["schemas"]["FedHorizonDistributionModel"][];
         };
         /** FinancialQualitySummaryModel */
         FinancialQualitySummaryModel: {
@@ -6522,6 +6551,24 @@ export interface components {
              * @enum {string}
              */
             provenance: "fact" | "attribution_hypothesis" | "mixed";
+            /** Title En */
+            title_en?: string | null;
+            /** Summary En */
+            summary_en?: string | null;
+            /**
+             * Lang
+             * @default en
+             * @enum {string}
+             */
+            lang: "en" | "zh";
+            /** Translated At */
+            translated_at?: string | null;
+            /** Previous */
+            previous?: string | null;
+            /** Estimate */
+            estimate?: string | null;
+            /** Actual */
+            actual?: string | null;
         };
         /** NewsBriefListResponse */
         NewsBriefListResponse: {
@@ -8435,6 +8482,21 @@ export interface components {
             rate?: number | null;
             /** As Of */
             as_of?: string | null;
+        };
+        /** RateStepProbabilityModel */
+        RateStepProbabilityModel: {
+            /** Delta Bp */
+            delta_bp: number;
+            /** Label Zh */
+            label_zh: string;
+            /** Target Lower */
+            target_lower: number;
+            /** Target Upper */
+            target_upper: number;
+            /** Midpoint */
+            midpoint: number;
+            /** Probability Pct */
+            probability_pct: number;
         };
         /**
          * RealizedComparisonCurveModel

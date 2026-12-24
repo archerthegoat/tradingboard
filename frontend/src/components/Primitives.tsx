@@ -42,13 +42,13 @@ export type StatusBadgeTone = 'neutral' | 'pos' | 'neg' | 'warn' | 'info' | 'sta
 export type ObsidianBadgeTone = StatusBadgeTone | 'violet'
 
 const STATUS_BADGE_TONE: Record<ObsidianBadgeTone, string> = {
-  neutral: 'border-white/[0.09] bg-white/[0.04] text-secondary',
-  pos: 'border-pos/[0.18] bg-pos/[0.08] text-pos',
-  neg: 'border-neg/[0.20] bg-neg/[0.09] text-neg',
-  warn: 'border-warn/[0.22] bg-warn/[0.09] text-warn',
-  info: 'border-info/[0.22] bg-info/[0.09] text-info',
-  violet: 'border-accent-violet/[0.20] bg-accent-violet/[0.08] text-accent-violet',
-  stale: 'border-dashed border-white/[0.14] bg-transparent text-muted',
+  neutral: 'border-border bg-elevated text-secondary',
+  pos: 'border-pos/25 bg-pos/[0.09] text-pos',
+  neg: 'border-neg/25 bg-neg/[0.09] text-neg',
+  warn: 'border-warn/25 bg-warn/[0.09] text-warn',
+  info: 'border-info/25 bg-info/[0.09] text-info',
+  violet: 'border-accent-violet/25 bg-accent-violet/[0.09] text-accent-violet',
+  stale: 'border-dashed border-border-strong bg-transparent text-muted',
 }
 
 export type StatusGemTone = 'pos' | 'neg' | 'warn' | 'info' | 'violet' | 'neutral'
@@ -344,7 +344,7 @@ export function ChartCard({
           {actions && <div className="flex shrink-0 items-center gap-2">{actions}</div>}
         </figcaption>
       )}
-      <div className={glass ? 'bg-canvas/75' : 'bg-canvas'}>{children}</div>
+      <div className={glass ? 'bg-surface/85' : 'bg-surface'}>{children}</div>
       {footnote && <p className="border-t border-border px-3.5 py-2 text-xs text-muted">{footnote}</p>}
     </figure>
   )
@@ -385,8 +385,8 @@ export function DataTable<T>({
   return (
     <div className={cn('w-full overflow-x-auto', className)}>
       <table aria-label={ariaLabel} className="w-full border-collapse text-table tabular-nums">
-        <thead className={cn(stickyHeader && 'sticky top-0 z-10', 'bg-[#111114]/95 backdrop-blur-md text-xs text-muted')}>
-          <tr className="border-b border-white/[0.08]">
+        <thead className={cn(stickyHeader && 'sticky top-0 z-10', 'bg-elevated text-xs text-muted')}>
+          <tr className="border-b border-border">
             {columns.map((col) => {
               const isRight = col.align === 'right' || (col.align === undefined && col.numeric)
               return (
@@ -421,9 +421,9 @@ export function DataTable<T>({
                   key={key}
                   onClick={onRowClick ? () => onRowClick(row, idx) : undefined}
                   className={cn(
-                    'h-10 border-b border-white/[0.06] last:border-b-0 transition-colors',
+                    'h-10 border-b border-border last:border-b-0 transition-colors',
                     onRowClick && 'cursor-pointer',
-                    active ? 'bg-white/[0.07] text-primary' : 'hover:bg-white/[0.03]',
+                    active ? 'bg-info/[0.08] text-primary' : 'hover:bg-hover/75',
                   )}
                 >
                   {columns.map((col) => {
@@ -627,7 +627,7 @@ export function Disclosure({
         type="button"
         aria-expanded={open}
         onClick={() => setOpen((v) => !v)}
-        className="flex w-full items-center justify-between gap-3 px-4 py-2.5 text-left text-table transition-colors hover:bg-white/[0.04]"
+        className="flex w-full items-center justify-between gap-3 px-4 py-2.5 text-left text-table transition-colors hover:bg-hover/70"
       >
         <div className="flex min-w-0 flex-1 items-center gap-2">
           {open ? (
@@ -732,7 +732,7 @@ export function MethodologyPopover({
         type="button"
         aria-label={title}
         className={cn(
-          'inline-flex h-7 items-center gap-1.5 rounded-full border border-white/[0.085] bg-white/[0.025] px-2.5 text-xs text-secondary transition-colors hover:border-warn/[0.26] hover:bg-warn/[0.07] hover:text-primary',
+          'inline-flex h-7 items-center gap-1.5 rounded-full border border-border bg-surface/85 px-2.5 text-xs text-secondary transition-colors hover:border-border-strong hover:bg-hover hover:text-primary',
           className,
         )}
       >

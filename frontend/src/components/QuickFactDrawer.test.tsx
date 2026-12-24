@@ -112,6 +112,7 @@ const NVDA_QUICK_FACT: QuickFactResponse = {
       provenance: 'fact',
       source_name: 'GrokBot/Reuters',
       source_url: 'https://example.com/nvda-brief',
+      lang: 'zh',
       published_at: '2026-12-09T09:00:00Z',
       ingested_at: '2026-12-09T09:05:00Z',
       expires_at: '2027-03-09T09:00:00Z',
@@ -131,6 +132,7 @@ const NVDA_QUICK_FACT: QuickFactResponse = {
       provenance: 'attribution_hypothesis',
       source_name: 'GrokBot/X',
       source_url: 'javascript:alert(1)',
+      lang: 'zh',
       published_at: '2026-12-08T10:00:00Z',
       ingested_at: '2026-12-08T10:05:00Z',
       expires_at: '2027-03-08T10:00:00Z',
@@ -641,9 +643,9 @@ test('QuickFactDrawer renders luminous current-price dot, uppercases lowercase v
   await waitFor(() => expect(drawer).toHaveTextContent('5Y 历史估值分位带（PS）'))
 
   const dot = within(drawer).getByTestId('quick-fact-current-dot')
-  expect(dot.className).toContain('bg-primary')
-  expect(dot.className).toContain('border-sky-300')
-  expect(dot.className).toContain('ring-sky-400/25')
+  expect(dot.className).toContain('bg-surface')
+  expect(dot.className).toContain('border-info')
+  expect(dot.className).toContain('ring-info/25')
 
   const scrollBody = drawer.querySelector('.overflow-y-auto')
   expect(scrollBody?.className).toContain('pb-8')

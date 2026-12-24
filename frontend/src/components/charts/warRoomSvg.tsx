@@ -1,11 +1,11 @@
 const GLOW_KEYS = ['cyan', 'emerald', 'rose', 'amber', 'white'] as const
 
 const AREA_GRADIENTS = [
-  { key: 'cyan', color: '#93C5FD', topOpacity: 0.22, bottomOpacity: 0.01 },
-  { key: 'emerald', color: '#6AE5BC', topOpacity: 0.20, bottomOpacity: 0.01 },
-  { key: 'rose', color: '#F28295', topOpacity: 0.22, bottomOpacity: 0.02 },
-  { key: 'amber', color: '#F0C67B', topOpacity: 0.18, bottomOpacity: 0.01 },
-  { key: 'teal', color: '#5EEAD4', topOpacity: 0.22, bottomOpacity: 0.02 },
+  { key: 'cyan', color: '#2563EB', topOpacity: 0.16, bottomOpacity: 0.01 },
+  { key: 'emerald', color: '#047857', topOpacity: 0.16, bottomOpacity: 0.01 },
+  { key: 'rose', color: '#BE123C', topOpacity: 0.16, bottomOpacity: 0.02 },
+  { key: 'amber', color: '#B45309', topOpacity: 0.15, bottomOpacity: 0.01 },
+  { key: 'teal', color: '#0F766E', topOpacity: 0.16, bottomOpacity: 0.02 },
 ] as const
 
 export type WarRoomGlowKey = (typeof GLOW_KEYS)[number]
@@ -46,9 +46,9 @@ export function WarRoomSvgDefs({ prefix }: { prefix: string }) {
         </linearGradient>
       ))}
       <linearGradient id={`${prefix}-arc-exposure`} x1="0%" y1="0%" x2="100%" y2="0%">
-        <stop offset="0%" stopColor="#93C5FD" />
-        <stop offset="52%" stopColor="#5EEAD4" />
-        <stop offset="100%" stopColor="#6AE5BC" />
+        <stop offset="0%" stopColor="#2563EB" />
+        <stop offset="52%" stopColor="#0284C7" />
+        <stop offset="100%" stopColor="#047857" />
       </linearGradient>
       <pattern
         id={`${prefix}-hatch-incomplete`}

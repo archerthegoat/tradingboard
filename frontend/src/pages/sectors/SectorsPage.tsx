@@ -508,7 +508,7 @@ export function SectorsPage({ embedded = false }: { embedded?: boolean } = {}) {
   const scatterVerdictHeadline = `${groupLabel} 纯价格象限：强势延续 ${scatterQuadCounts.leading} · 反转改善 ${scatterQuadCounts.rebounding} · 强势回撤 ${scatterQuadCounts.weakening} · 持续弱势 ${scatterQuadCounts.lagging}`
 
   const content = (
-    <div className={cn('flex flex-col gap-5', !embedded && 'mx-auto max-w-[1320px] px-5 py-6 sm:px-8')}>
+    <div className={cn('flex flex-col gap-4', !embedded && 'mx-auto max-w-[1320px] px-5 py-5 sm:px-8')}>
       <section aria-label="顶部" className="tb-plate flex flex-wrap items-center justify-between gap-2 px-5 py-3">
         <div className="flex flex-wrap items-center gap-3">
           <Heading className="tb-hero-metallic text-heading font-semibold tracking-tight">板块轮动</Heading>
@@ -769,7 +769,7 @@ export function SectorsPage({ embedded = false }: { embedded?: boolean } = {}) {
       {drawer}
     </>
   ) : (
-    <main className="tb-warroom-bg min-h-0 flex-1 overflow-y-auto overscroll-y-contain bg-canvas">
+    <main className="min-h-0 flex-1 overflow-y-auto overscroll-y-contain">
       {content}
       {drawer}
     </main>
@@ -975,7 +975,7 @@ function RankingTable(p: {
           className="w-full border-collapse text-table tabular-nums"
           aria-activedescendant={p.cursorKey ? `sector-row-${p.cursorKey}` : undefined}
         >
-          <thead className="sticky top-0 z-10 bg-surface/95 backdrop-blur-md text-xs text-muted">
+          <thead className="sticky top-0 z-10 bg-surface text-xs text-muted">
             <tr className="border-b border-border">
               <th className="h-9 px-3 text-left font-medium">板块</th>
               <th className="h-9 px-2 text-right font-semibold text-primary">

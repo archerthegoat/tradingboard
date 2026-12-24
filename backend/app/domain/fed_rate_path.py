@@ -13,6 +13,18 @@ from datetime import date
 FUTURES_PREFIX = "FF_FUT_"
 STEP_BP = 25.0
 HOLD_BAND_BP = 12.5
+CANONICAL_STEP_BPS: tuple[int, ...] = (-50, -25, 0, 25, 50)
+ZQ_HORIZONS: tuple[tuple[str, str, int], ...] = (
+    ("1m", "1个月 / 下次", 1),
+    ("3m", "3个月", 3),
+    ("6m", "6个月", 6),
+    ("12m", "12个月", 12),
+)
+PRICING_NOTE_ZQ = "基于联邦基金期货 (ZQ) 隐含利率按相邻 25bp 档位线性拆解。"
+PRICING_NOTE_UST = (
+    "ZQ 期货曲线暂缺，当前基于美债短端收益率曲线 (3M/6M/1Y) 估算隐含概率；仅作方向参考。"
+)
+PRICING_NOTE_UNAVAILABLE = "缺乏可用的远期期货与短端收益率数据，无法计算加息/降息概率分布。"
 
 
 @dataclass(frozen=True)
@@ -34,6 +46,27 @@ class FedFuturesNode:
 
 
 @dataclass(frozen=True)
+class RateStepProbability:
+    delta_bp: int
+    label_zh: str
+    target_lower: float
+    target_upper: float
+    midpoint: float
+    probability_pct: float
+
+
+@dataclass(frozen=True)
+class FedHorizonDistribution:
+    horizon_key: str
+    label_zh: str
+    target_date: str | None
+    implied_rate: float
+    delta_vs_current_bp: float
+    modal_step_bp: int
+    buckets: tuple[RateStepProbability, ...]
+
+
+@dataclass(frozen=True)
 class FedRatePathSummary:
     as_of: str | None
     target_lower: float | None
@@ -52,6 +85,9 @@ class FedRatePathSummary:
     stance_label_zh: str
     curve_nodes: tuple[RateCurveNode, ...]
     futures_strip: tuple[FedFuturesNode, ...]
+    pricing_source: str = "unavailable"
+    pricing_source_note_zh: str = ""
+    horizon_distributions: tuple[FedHorizonDistribution, ...] = ()
 
 
 def _norm_zero(val: float) -> float:
@@ -160,12 +196,12 @@ def _latest_observation(
         return best_day, best_val
 
 
-def _pick_terminal_rate(
+def _pick_terminal_node(
     by_month_idx: dict[int, FedFuturesNode],
     target_idx: int,
-) -> float | None:
+) -> FedFuturesNode | None:
     if target_idx in by_month_idx:
-        return by_month_idx[target_idx].implied_rate
+        return by_month_idx[target_idx]
     else:
         pass
     candidates = [idx for idx in by_month_idx if abs(idx - target_idx) <= 1]
@@ -174,7 +210,90 @@ def _pick_terminal_rate(
     else:
         pass
     chosen = min(candidates, key=lambda idx: (abs(idx - target_idx), idx - target_idx))
-    return by_month_idx[chosen].implied_rate
+    return by_month_idx[chosen]
+
+
+def _pick_terminal_rate(
+    by_month_idx: dict[int, FedFuturesNode],
+    target_idx: int,
+) -> float | None:
+    node = _pick_terminal_node(by_month_idx, target_idx)
+    if node is None:
+        return None
+    else:
+        return node.implied_rate
+
+
+def _bucket_label_zh(delta_bp: int) -> str:
+    if delta_bp == 0:
+        return "维持 0bp"
+    elif delta_bp < 0:
+        return f"降息 {delta_bp}bp"
+    else:
+        return f"加息 +{delta_bp}bp"
+
+
+def _build_step_buckets(
+    current_mid: float,
+    implied_rate: float,
+) -> tuple[tuple[RateStepProbability, ...], int]:
+    """Interpolate implied rate across adjacent 25bp steps with exact 100.0% sum."""
+    delta_steps = (implied_rate - current_mid) / (STEP_BP / 100.0)
+    lo = math.floor(delta_steps)
+    frac = delta_steps - lo
+    p_hi = _norm_zero(round(100.0 * frac, 1))
+    p_lo = _norm_zero(round(100.0 - p_hi, 1))
+
+    step_probs: dict[int, float] = {}
+    lo_bp = lo * int(STEP_BP)
+    hi_bp = (lo + 1) * int(STEP_BP)
+    if p_lo > 0.0:
+        step_probs[lo_bp] = p_lo
+    else:
+        pass
+    if p_hi > 0.0:
+        step_probs[hi_bp] = p_hi
+    else:
+        pass
+
+    display_steps = sorted(set(CANONICAL_STEP_BPS) | set(step_probs))
+    buckets = tuple(
+        RateStepProbability(
+            delta_bp=delta_bp,
+            label_zh=_bucket_label_zh(delta_bp),
+            target_lower=_norm_zero(round(current_mid + delta_bp / 100.0 - 0.125, 4)),
+            target_upper=_norm_zero(round(current_mid + delta_bp / 100.0 + 0.125, 4)),
+            midpoint=_norm_zero(round(current_mid + delta_bp / 100.0, 4)),
+            probability_pct=step_probs.get(delta_bp, 0.0),
+        )
+        for delta_bp in display_steps
+    )
+    modal_bucket = min(
+        buckets,
+        key=lambda b: (-b.probability_pct, abs(b.delta_bp), b.delta_bp),
+    )
+    return buckets, modal_bucket.delta_bp
+
+
+def _make_horizon_distribution(
+    *,
+    horizon_key: str,
+    label_zh: str,
+    target_date: str | None,
+    anchor_rate: float,
+    implied_rate: float,
+) -> FedHorizonDistribution:
+    clean_implied = _norm_zero(round(implied_rate, 4))
+    buckets, modal_step_bp = _build_step_buckets(anchor_rate, clean_implied)
+    return FedHorizonDistribution(
+        horizon_key=horizon_key,
+        label_zh=label_zh,
+        target_date=target_date,
+        implied_rate=clean_implied,
+        delta_vs_current_bp=_norm_zero(round((clean_implied - anchor_rate) * 100.0, 1)),
+        modal_step_bp=modal_step_bp,
+        buckets=buckets,
+    )
 
 
 def _stance_label(
@@ -343,6 +462,61 @@ def build_fed_rate_path(
         RateCurveNode("UST_2Y", "2年期美债收益率", ust_2y_val, ust_2y_dt),
     )
 
+    anchor_rate = target_mid if target_mid is not None else baseline_rate
+    zq_distributions: list[FedHorizonDistribution] = []
+    if strip_nodes and anchor_rate is not None and ref_idx is not None:
+        for horizon_key, label_zh, offset_months in ZQ_HORIZONS:
+            node = _pick_terminal_node(by_month_idx, ref_idx + offset_months)
+            if node is None:
+                continue
+            else:
+                pass
+            zq_distributions.append(
+                _make_horizon_distribution(
+                    horizon_key=horizon_key,
+                    label_zh=label_zh,
+                    target_date=node.contract_month,
+                    anchor_rate=anchor_rate,
+                    implied_rate=node.implied_rate,
+                )
+            )
+    else:
+        pass
+
+    if zq_distributions:
+        pricing_source = "zq_futures"
+        pricing_source_note_zh = PRICING_NOTE_ZQ
+        horizon_distributions: tuple[FedHorizonDistribution, ...] = tuple(zq_distributions)
+    elif anchor_rate is not None and (
+        ust_3m_val is not None or ust_6m_val is not None or ust_1y_val is not None
+    ):
+        ust_distributions: list[FedHorizonDistribution] = []
+        for horizon_key, label_zh, ust_val in (
+            ("3m", "3个月", ust_3m_val),
+            ("6m", "6个月", ust_6m_val),
+            ("12m", "12个月", ust_1y_val),
+        ):
+            if ust_val is None:
+                continue
+            else:
+                pass
+            ust_distributions.append(
+                _make_horizon_distribution(
+                    horizon_key=horizon_key,
+                    label_zh=label_zh,
+                    target_date=None,
+                    anchor_rate=anchor_rate,
+                    implied_rate=ust_val,
+                )
+            )
+        pricing_source = "ust_curve_fallback"
+        pricing_source_note_zh = PRICING_NOTE_UST
+        horizon_distributions = tuple(ust_distributions)
+    else:
+        pricing_source = "unavailable"
+        pricing_source_note_zh = PRICING_NOTE_UNAVAILABLE
+        horizon_distributions = ()
+
     return FedRatePathSummary(
         as_of=as_of_iso,
         target_lower=clean_lower,
@@ -361,4 +535,7 @@ def build_fed_rate_path(
         stance_label_zh=_stance_label(priced_cuts_12m_bp, priced_cuts_12m_steps),
         curve_nodes=curve_nodes,
         futures_strip=tuple(strip_nodes),
+        pricing_source=pricing_source,
+        pricing_source_note_zh=pricing_source_note_zh,
+        horizon_distributions=horizon_distributions,
     )

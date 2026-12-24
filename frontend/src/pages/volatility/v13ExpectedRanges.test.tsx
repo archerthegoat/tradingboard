@@ -1,5 +1,6 @@
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query'
 import { render, screen } from '@testing-library/react'
+import userEvent from '@testing-library/user-event'
 import { MemoryRouter } from 'react-router'
 import { afterEach, describe, expect, test, vi } from 'vitest'
 import type { ExpectedRangesPanelModel, StatusResponse, VolatilityScreen } from '@/api/queries'
@@ -337,6 +338,7 @@ afterEach(() => {
 
 describe('expected range single-home moved off VolatilityPage', () => {
   test('does not render ExpectedRangesPanel on /volatility even when expected_ranges is populated', async () => {
+    const user = userEvent.setup()
     renderWithVol({ ...baseVol, expected_ranges: sampleRanges })
 
     await screen.findByText('波动、信用与期权 IV 曲线')
@@ -345,7 +347,8 @@ describe('expected range single-home moved off VolatilityPage', () => {
     expect(screen.queryByTestId('expected-range-horizon-toggle')).toBeNull()
     expect(document.getElementById('expected-ranges')).toBeNull()
     expect(screen.getByTestId('vrp-hero-chart')).toBeInTheDocument()
-    expect(screen.getByTestId('spx-gex-chart')).toBeInTheDocument()
+    await user.click(screen.getByRole('button', { name: 'SPX 历史 GEX' }))
+    expect(await screen.findByTestId('spx-gex-chart')).toBeInTheDocument()
   })
 
   test('does not render ExpectedRangesPanel when expected_ranges is null', async () => {

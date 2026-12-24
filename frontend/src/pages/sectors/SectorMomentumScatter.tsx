@@ -16,25 +16,25 @@ import {
   resolveAssetClass,
 } from './sectorDisplay'
 
-const OBSIDIAN_PLOT_BG = '#0A0D16'
-const OBSIDIAN_FRAME_BORDER = 'rgba(255, 255, 255, 0.09)'
-const OBSIDIAN_AXIS_STROKE = 'rgba(238, 242, 255, 0.24)'
+const PLOT_BG = '#FFFFFF'
+const PLOT_FRAME_BORDER = 'rgba(15, 23, 42, 0.09)'
+const PLOT_AXIS_STROKE = 'rgba(15, 23, 42, 0.24)'
 
 const QUADRANTS = [
-  { key: 'leading', label: '强势延续 (+3M / +1M)', xSide: 1, ySide: 0, fill: 'rgba(52, 211, 153, 0.065)', text: '#34D399' },
-  { key: 'weakening', label: '中期强势回撤 (+3M / −1M)', xSide: 1, ySide: 1, fill: 'rgba(251, 191, 36, 0.065)', text: '#FBBF24' },
-  { key: 'lagging', label: '持续弱势 (−3M / −1M)', xSide: 0, ySide: 1, fill: 'rgba(251, 113, 133, 0.065)', text: '#FB7185' },
-  { key: 'rebounding', label: '短期反转改善 (−3M / +1M)', xSide: 0, ySide: 0, fill: 'rgba(56, 189, 248, 0.065)', text: '#38BDF8' },
+  { key: 'leading', label: '强势延续 (+3M / +1M)', xSide: 1, ySide: 0, fill: 'rgba(4, 120, 87, 0.06)', text: '#047857' },
+  { key: 'weakening', label: '中期强势回撤 (+3M / −1M)', xSide: 1, ySide: 1, fill: 'rgba(180, 83, 9, 0.06)', text: '#B45309' },
+  { key: 'lagging', label: '持续弱势 (−3M / −1M)', xSide: 0, ySide: 1, fill: 'rgba(190, 18, 60, 0.06)', text: '#BE123C' },
+  { key: 'rebounding', label: '短期反转改善 (−3M / +1M)', xSide: 0, ySide: 0, fill: 'rgba(37, 99, 235, 0.06)', text: '#2563EB' },
 ] as const
 
 const radiusOf = (rvol: number | null | undefined) =>
   isNum(rvol) ? 5 + ((Math.max(0.6, Math.min(2.5, rvol)) - 0.6) / 1.9) * 8 : 6
 
 function ownQuadrantColor(rel3m: number, rel1m: number): string {
-  if (rel3m >= 0 && rel1m >= 0) return '#34D399'
-  if (rel3m >= 0 && rel1m < 0) return '#FBBF24'
-  if (rel3m < 0 && rel1m < 0) return '#FB7185'
-  return '#38BDF8'
+  if (rel3m >= 0 && rel1m >= 0) return '#047857'
+  if (rel3m >= 0 && rel1m < 0) return '#B45309'
+  if (rel3m < 0 && rel1m < 0) return '#BE123C'
+  return '#2563EB'
 }
 
 function ownQuadrantLabel(rel3m: number, rel1m: number): string {
@@ -335,8 +335,8 @@ export const SectorMomentumScatter = memo(function SectorMomentumScatter({
                   y={padT}
                   width={plotW}
                   height={plotH}
-                  fill={OBSIDIAN_PLOT_BG}
-                  stroke={OBSIDIAN_FRAME_BORDER}
+                  fill={PLOT_BG}
+                  stroke={PLOT_FRAME_BORDER}
                   strokeWidth="1"
                 />
                 {QUADRANTS.map((q) => (
@@ -354,8 +354,8 @@ export const SectorMomentumScatter = memo(function SectorMomentumScatter({
                     </text>
                   </g>
                 ))}
-                <line x1={cx0} x2={cx0} y1={padT} y2={padT + plotH} stroke={OBSIDIAN_AXIS_STROKE} strokeWidth="1" />
-                <line x1={padL} x2={padL + plotW} y1={cy0} y2={cy0} stroke={OBSIDIAN_AXIS_STROKE} strokeWidth="1" />
+                <line x1={cx0} x2={cx0} y1={padT} y2={padT + plotH} stroke={PLOT_AXIS_STROKE} strokeWidth="1" />
+                <line x1={padL} x2={padL + plotW} y1={cy0} y2={cy0} stroke={PLOT_AXIS_STROKE} strokeWidth="1" />
                 {[-maxX * 0.6, 0, maxX * 0.6].map((t) => (
                   <text key={`x-${t.toFixed(1)}`} x={toX(t)} y={padT + plotH + 16} textAnchor="middle" fontSize="12" fill={CHART_COLORS.axisText}>
                     {t === 0 ? '0%' : `${t > 0 ? '+' : ''}${t.toFixed(0)}%`}

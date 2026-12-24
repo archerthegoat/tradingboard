@@ -640,8 +640,8 @@ test('v11 sectors renders default RRG, single Capital Flow tab (zero duplicate b
 
   const xlkDot = scatterSvg.querySelector('g[data-scatter-symbol="XLK"]')!
   const xlpDot = scatterSvg.querySelector('g[data-scatter-symbol="XLP"]')!
-  expect(xlkDot).toHaveAttribute('data-bubble-color', '#FBBF24')
-  expect(xlpDot).toHaveAttribute('data-bubble-color', '#38BDF8')
+  expect(xlkDot).toHaveAttribute('data-bubble-color', '#B45309')
+  expect(xlpDot).toHaveAttribute('data-bubble-color', '#2563EB')
 
   await userEvent.hover(xlkRow)
   expect(scatterSvg.querySelector('g[data-scatter-symbol="XLK"]')).toHaveAttribute('opacity', '1')
@@ -693,7 +693,7 @@ test('v11 2-class sub-filter pills, dual identity, badges & data_incomplete warn
   expect(order()).toEqual(['AIDC', 'SERV', 'SMH', 'CYBERSEC'])
 })
 
-test('v11 zero stage hijack: clicking row highlights RRG AND opens frosted top-[52px] z-30 slide-over drawer without destroying RRG', async () => {
+test('v11 zero stage hijack: clicking row highlights RRG AND opens frosted top-[56px] z-30 slide-over drawer without destroying RRG', async () => {
   renderAt('/sectors?group=xl')
   const ranking = await screen.findByRole('region', { name: '强弱排名' })
   const rrgSvg = screen.getByRole('img', { name: 'RRG 轮动图' })
@@ -701,7 +701,7 @@ test('v11 zero stage hijack: clicking row highlights RRG AND opens frosted top-[
   await userEvent.click(within(ranking).getByRole('row', { name: /XLK/ }))
   const drawer = await screen.findByRole('complementary', { name: 'XLK 详情' })
   expect(drawer).toBeInTheDocument()
-  expect(drawer.className).toContain('top-[52px]')
+  expect(drawer.className).toContain('top-[56px]')
   expect(drawer.className).toContain('z-30')
   expect(drawer).toHaveTextContent('科技')
   expect(drawer).toHaveTextContent('XLK')
@@ -2251,6 +2251,7 @@ test('v14 Wave 4 optical polish: ranking rows use tb-editorial-row + --rx + Stat
 
   await userEvent.click(firstRow!)
   const drawer = await screen.findByTestId('sector-drawer')
-  expect(drawer.querySelector('header')?.className).toContain('bg-[#0B1019]/95')
+  expect(drawer.querySelector('header')?.className).toContain('tb-drawer-header')
+  expect(drawer.querySelector('header')?.className).not.toContain('bg-[#0B1019]/95')
   expect(drawer.querySelectorAll('.tb-hairline').length).toBeGreaterThanOrEqual(1)
 })

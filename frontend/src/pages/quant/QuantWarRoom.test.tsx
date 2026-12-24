@@ -1889,7 +1889,7 @@ describe('v6.1 /quant Obsidian War-Room Showcase', () => {
     expect(screen.getByTestId('quant-ai-context-probe')).toHaveTextContent('"drawerOpen":true')
     expect(screen.getByTestId('quant-ai-context-probe')).toHaveTextContent('spx_drawdown_guard')
 
-    // Check 2 strategies to open StrategyCombinerCard, verify -37.6% renders cleanly & ✦ 钉选为 /radar 组合配方 triggers Ring-1 proposal + combinerState context
+    // Check 2 strategies to open StrategyCombinerCard, verify -37.6% renders cleanly, pin button calls 0-LLM proposeSidecarAction -> inline confirm card, and disables when rebalance === 'daily'
     const rail = screen.getByRole('complementary', { name: '策略排行榜矩阵' })
     await user.click(within(rail).getByRole('checkbox', { name: '叠加对比 spx_drawdown_guard' }))
     await user.click(within(rail).getByRole('checkbox', { name: '叠加对比 gold_hedge' }))
@@ -1899,8 +1899,252 @@ describe('v6.1 /quant Obsidian War-Room Showcase', () => {
     await waitFor(() => {
       expect(screen.getByTestId('quant-ai-context-probe')).toHaveTextContent('"weighting":"equal_weight"')
     })
-    await user.click(within(combiner).getByRole('button', { name: /钉选为 \/radar 组合配方/ }))
-    expect(screen.getByTestId('quant-ai-context-probe')).toHaveTextContent('propose_pin_combiner_preset')
+    const pinBtn = within(combiner).getByTestId('pin-combiner-preset-btn')
+    expect(pinBtn).not.toBeDisabled()
+
+    const prevFetch = globalThis.fetch
+    const proposedPayloads: Array<Record<string, unknown>> = []
+    vi.stubGlobal(
+      'fetch',
+      vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
+        const req = input instanceof Request ? input : new Request(input, init)
+        const url = new URL(req.url)
+        if (url.pathname === '/ai/health') {
+          return jsonResponse({ status: 'ok', tb_reachable: true, deepseek_configured: true, fast_model: 'f', deep_model: 'd' })
+        }
+        if (url.pathname === '/ai/actions/propose' && req.method === 'POST') {
+          const body = (await req.json()) as Record<string, unknown>
+          proposedPayloads.push(body)
+          return jsonResponse({
+            proposal_id: 'prop-pin-1',
+            confirm_nonce: 'nonce-pin-1',
+            tool_name: String(body.tool_name),
+            title: '钉选多策略组合预设（radar_default）',
+            summary: '等权重 / 月频再平衡',
+            diff_lines: ['~ 预设键: radar_default'],
+            ledger_warning: null,
+            expires_at: '2099-01-01T00:00:00Z',
+            status: 'pending',
+          })
+        }
+        return prevFetch(input, init)
+      }),
+    )
+
+    await user.click(pinBtn)
+    await waitFor(() => {
+      expect(within(combiner).getByTestId('combiner-pin-confirm-slot')).toBeInTheDocument()
+    })
+    expect(proposedPayloads[0]).toEqual({
+      tool_name: 'propose_pin_combiner_preset',
+      args: {
+        strategy_ids: [1, 2],
+        weighting: 'equal_weight',
+        rebalance: 'monthly',
+        cov_window: 126,
+        preset_key: 'radar_default',
+      },
+    })
+
+    // Switching to daily rebalance clears stale pending proposal and disables pin button
+    const rebalanceGroup = within(combiner).getByRole('group', { name: '再平衡频率' })
+    await user.click(within(rebalanceGroup).getByRole('button', { name: '日频' }))
+    expect(within(combiner).getByTestId('pin-combiner-preset-btn')).toBeDisabled()
+    expect(within(combiner).getByTestId('pin-daily-disabled-hint')).toBeInTheDocument()
+    expect(within(combiner).queryByTestId('combiner-pin-confirm-slot')).toBeNull()
+  })
+
+  test('Wave 5 QuantActivationHeader & EventTemplateCards render 3-step live bar, validate catalog keys, and show rose ledger_warning on explore proposal', async () => {
+    const user = userEvent.setup()
+    const proposedBodies: Array<Record<string, unknown>> = []
+    vi.stubGlobal(
+      'fetch',
+      vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
+        const req = input instanceof Request ? input : new Request(input, init)
+        const url = new URL(req.url)
+        if (url.pathname === '/api/events') {
+          return jsonResponse({
+            events_version: 'v2.1',
+            allowed_targets: ['SPX', 'SPY'],
+            catalog: [
+              { key: 'VIX_RATIO', label: 'VIX ÷ VIX3M', kind: 'series', group: 'volatility', cadence: 'daily' },
+              { key: 'HY_OAS', label: '高收益债利差', kind: 'series', group: 'credit', cadence: 'daily' },
+              // Deliberately omit SPX to verify catalog key validation disables 趋势破位风险!
+            ],
+            events: [],
+          })
+        }
+        if (url.pathname === '/api/events/trials') {
+          return jsonResponse({ chain_valid: true, chain_errors: [], trials: [], families: [] })
+        }
+        if (url.pathname === '/api/strategies') {
+          return jsonResponse({ protocol_version: 'strategy-proto-v1.3', chain_valid: true, chain_errors: [], items: [] })
+        }
+        if (url.pathname === '/api/strategies/trials') {
+          return jsonResponse({ chain_valid: true, chain_errors: [], trials: [], families: [] })
+        }
+        if (url.pathname === '/api/strategies/combine/preset') {
+          return jsonResponse(null, 404)
+        }
+        if (url.pathname === '/api/screens/market') {
+          return jsonResponse({ event_prompts: [] })
+        }
+        if (url.pathname === '/ai/health') {
+          return jsonResponse({ status: 'ok', tb_reachable: true, deepseek_configured: true, fast_model: 'f', deep_model: 'd' })
+        }
+        if (url.pathname === '/ai/actions/propose' && req.method === 'POST') {
+          const body = (await req.json()) as Record<string, unknown>
+          proposedBodies.push(body)
+          return jsonResponse({
+            proposal_id: 'prop-ev-1',
+            confirm_nonce: 'nonce-ev-1',
+            tool_name: String(body.tool_name),
+            title: '运行事件 Dev Explore 试验',
+            summary: 'Dev-only SHA-256 ledger write',
+            diff_lines: ['+ POST /api/events/trials (mode=explore)'],
+            ledger_warning: '不可逆账本提醒：运行 explore 试验将写入不可篡改哈希链账本并计入 FDR 分母。',
+            expires_at: '2099-01-01T00:00:00Z',
+            status: 'pending',
+          })
+        }
+        return jsonResponse({}, 404)
+      }),
+    )
+
+    render(
+      <QueryClientProvider client={new QueryClient({ defaultOptions: { queries: { retry: false } } })}>
+        <MemoryRouter initialEntries={['/quant?tab=events']}>
+          <AiWorkspaceProvider>
+            <QuickFactProvider>
+              <QuantPage />
+            </QuickFactProvider>
+          </AiWorkspaceProvider>
+        </MemoryRouter>
+      </QueryClientProvider>,
+    )
+
+    const actHeader = await screen.findByTestId('quant-activation-header')
+    expect(actHeader).toHaveTextContent('0/3')
+    await waitFor(() => {
+      expect(actHeader).toHaveTextContent('未钉选')
+    })
+
+    const tplSection = await screen.findByTestId('event-template-cards')
+    expect(tplSection).toHaveTextContent('Dev-only · 非交易执行 · 写入不可篡改账本')
+    expect(within(tplSection).getByTestId('event-template-card-vix-term-backwardation')).toHaveAttribute('data-catalog-valid', 'true')
+    expect(within(tplSection).getByTestId('event-template-card-hy-oas-widening')).toHaveAttribute('data-catalog-valid', 'true')
+    expect(within(tplSection).getByTestId('event-template-card-spx-drawdown-break')).toHaveAttribute('data-catalog-valid', 'false')
+    expect(within(tplSection).getByTestId('event-template-explore-spx-drawdown-break')).toBeDisabled()
+
+    await user.click(within(tplSection).getByTestId('event-template-explore-vix-term-backwardation'))
+    await waitFor(() => {
+      expect(within(tplSection).getByTestId('event-template-confirm-slot')).toBeInTheDocument()
+    })
+    expect(within(tplSection).getByTestId('proposal-ledger-warning')).toHaveTextContent('不可逆账本提醒')
+    expect(proposedBodies[0]).toMatchObject({
+      tool_name: 'propose_strategy_or_event_explore',
+      args: {
+        kind: 'event',
+        action: 'explore',
+        hypothesis_family: 'tpl_volatility_tail',
+      },
+    })
+  })
+
+  test('Wave 5 QuantActivationHeader marks step 2 complete from preset envelope and collapses at 3/3', async () => {
+    vi.stubGlobal(
+      'fetch',
+      vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
+        const req = input instanceof Request ? input : new Request(input, init)
+        const url = new URL(req.url)
+        if (url.pathname === '/api/strategies') {
+          return jsonResponse({
+            protocol_version: 'strategy-proto-v1.3',
+            chain_valid: true,
+            chain_errors: [],
+            items: [makeSampleStrategy(1, 'alpha_one', '策略一', { status: 'promoted' })],
+          })
+        }
+        if (url.pathname === '/api/strategies/trials') {
+          return jsonResponse({ chain_valid: true, chain_errors: [], trials: [], families: [] })
+        }
+        if (url.pathname === '/api/strategies/combine/preset') {
+          return jsonResponse({
+            preset_key: 'radar_default',
+            configured: true,
+            preset: {
+              preset_key: 'radar_default',
+              strategy_ids: [1, 2],
+              weighting: 'equal_weight',
+              rebalance: 'monthly',
+              cov_window: 126,
+              actor: 'human',
+              updated_at: '2026-12-23T00:00:00Z',
+            },
+          })
+        }
+        if (url.pathname === '/api/events') {
+          return jsonResponse({
+            events_version: 'v2.1',
+            allowed_targets: ['SPX'],
+            catalog: [{ key: 'VIX_RATIO', label: 'VIX ÷ VIX3M', kind: 'series', group: 'volatility', cadence: 'daily' }],
+            events: [
+              {
+                id: 99,
+                key: 'ev_live',
+                version: 1,
+                status: 'published',
+                target_symbol: 'SPX',
+                category: 'volatility_tail',
+                oos_peek_count: 1,
+                promote_eligible: false,
+                definition: {
+                  key: 'ev_live',
+                  name: '已上线预警',
+                  rationale: 'test',
+                  target_symbol: 'SPX',
+                  conditions: [{ kind: 'value', reading: 'VIX_RATIO', op: 'ge', threshold: 1 }],
+                  gate: { metric: 'drawdown', direction: 'worse', primary_horizon: 63, min_samples: 100, min_spread_pp: 1.5, min_independent_episodes: 4 },
+                  prompt_active: 'active',
+                  prompt_inactive: 'inactive',
+                  control_mode: 'non_triggered',
+                },
+                report: null,
+                latest_trial: null,
+                created_at: '2026-12-01T00:00:00Z',
+                updated_at: '2026-12-01T00:00:00Z',
+              },
+            ],
+          })
+        }
+        if (url.pathname === '/api/events/trials') {
+          return jsonResponse({ chain_valid: true, chain_errors: [], trials: [], families: [] })
+        }
+        if (url.pathname === '/api/screens/market') {
+          return jsonResponse({ event_prompts: [] })
+        }
+        return jsonResponse({}, 404)
+      }),
+    )
+
+    render(
+      <QueryClientProvider client={new QueryClient({ defaultOptions: { queries: { retry: false } } })}>
+        <MemoryRouter initialEntries={['/quant?tab=events']}>
+          <AiWorkspaceProvider>
+            <QuickFactProvider>
+              <QuantPage />
+            </QuickFactProvider>
+          </AiWorkspaceProvider>
+        </MemoryRouter>
+      </QueryClientProvider>,
+    )
+
+    const actHeader = await screen.findByTestId('quant-activation-header')
+    await waitFor(() => {
+      expect(actHeader).toHaveTextContent('3/3')
+      expect(actHeader).toHaveTextContent('全部就绪')
+    })
+    expect(within(actHeader).getByTestId('quant-activation-toggle')).toHaveAttribute('aria-expanded', 'false')
   })
 
   test('v11.0 Strategy MaxDD + Total Sharpe/IR, pinned ?strategy=<id> across sub-tabs, single StrategyDirectory mount, locked Stage B toggle, and MC disabled save + diverged params banner', async () => {

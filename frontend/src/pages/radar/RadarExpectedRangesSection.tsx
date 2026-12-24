@@ -14,31 +14,33 @@ import { fmtSignedPct, isNum } from '@/pages/market/marketFormat'
 
 type VolatilityScreenModel = components['schemas']['VolatilityScreen']
 type GexRegime = components['schemas']['GexSlot']['regime']
+type OptionsVolumePcrRowModel = components['schemas']['OptionsVolumePcrRowModel']
 
 const GEX_REGIME_STYLE: Record<GexRegime, { short: string; tone: StatusBadgeTone; bandCls: string }> = {
   positive_dampening: {
     short: '正Gamma压波',
     tone: 'pos',
-    bandCls: 'bg-pos/35 border-pos/65',
+    bandCls: 'bg-pos/25 border-pos/60',
   },
   negative_amplifying: {
     short: '负Gamma放波',
     tone: 'neg',
-    bandCls: 'bg-neg/35 border-neg/65',
+    bandCls: 'bg-neg/25 border-neg/60',
   },
   neutral: {
     short: 'Gamma Flip 临界',
     tone: 'warn',
-    bandCls: 'bg-warn/35 border-warn/65',
+    bandCls: 'bg-warn/25 border-warn/60',
   },
   unavailable: {
     short: '暂不可用',
     tone: 'neutral',
-    bandCls: 'bg-info/25 border-info/50',
+    bandCls: 'bg-info/20 border-info/50',
   },
 }
 
 const RANGE_SYMBOLS = ['SPX', 'SPY', 'QQQ'] as const
+const PCR_SYMBOLS = ['SPY', 'QQQ', 'IWM'] as const
 
 const RANGE_HORIZON_OPTIONS = [
   { value: '1', label: '1D' },
@@ -112,7 +114,7 @@ function RangeMiniBar({
   const calibrationTitle = buildRangeCalibrationTooltip(symbol, horizon)
 
   return (
-    <div className="flex flex-col gap-1.5 tabular-nums">
+    <div className="flex flex-col gap-1 tabular-nums">
       <GraduatedRangeRuler
         low={lo}
         high={hi}
@@ -129,7 +131,7 @@ function RangeMiniBar({
         rightLabel={<OpticalOdometer value={`±${(activeBand.width_pct / 2).toFixed(2)}%`} />}
       />
       {(ema20 != null || ma200 != null) && (
-        <div className="flex flex-wrap items-center gap-x-3 gap-y-0.5 font-mono text-xs text-muted/85">
+        <div className="flex flex-wrap items-center gap-x-3 gap-y-0.5 font-mono text-xs text-muted">
           {ema20 != null && <span>EMA20 {fmtRangePrice(ema20, symbol)}</span>}
           {ma200 != null && <span>200MA {fmtRangePrice(ma200, symbol)}</span>}
         </div>
@@ -139,8 +141,8 @@ function RangeMiniBar({
 }
 
 /**
- * SPX GEX/DIX regime header plus 1D/5D expected dispersion rulers for SPX, SPY, and QQQ.
- * Calibration statistics live strictly in hover tooltips to keep the cockpit quiet and legible.
+ * SPX GEX/DIX regime header + aligned `1D/5D` range ladder (`SPX / SPY / QQQ`) +
+ * hairline-divided independent `SPY / QQQ / IWM` Volume PCR bar table + `/options` link.
  */
 export function RadarExpectedRangesSection({
   volatility = null,
@@ -189,19 +191,29 @@ export function RadarExpectedRangesSection({
       .filter((it): it is SymbolExpectedRangeModel => Boolean(it))
   }, [volatility?.expected_ranges?.symbols])
 
+  const pcrRows = useMemo<OptionsVolumePcrRowModel[]>(() => {
+    const bySym = new Map<string, OptionsVolumePcrRowModel>()
+    for (const item of volatility?.options_structure?.volume_pcr ?? []) {
+      bySym.set(item.symbol.trim().toUpperCase(), item)
+    }
+    return PCR_SYMBOLS.map((sym) => bySym.get(sym)).filter((it): it is OptionsVolumePcrRowModel => Boolean(it))
+  }, [volatility?.options_structure?.volume_pcr])
+
+  const maxPcr = useMemo(() => {
+    const vals = pcrRows.map((r) => (isNum(r.volume_pcr) ? r.volume_pcr : 0))
+    return Math.max(1.5, ...vals)
+  }, [pcrRows])
+
   return (
-    <div
-      data-testid="war-room-gex-expected-ranges"
-      className="flex flex-col gap-3"
-    >
+    <div data-testid="war-room-gex-expected-ranges" className="flex h-full flex-col gap-3">
       <div className="flex flex-wrap items-center justify-between gap-2">
-        <div className="flex flex-wrap items-center gap-2.5">
+        <div className="flex flex-wrap items-center gap-2">
           <h3 className="text-xs font-medium uppercase tracking-[0.08em] text-muted">
             Gamma 与预期波动区间
           </h3>
           <StatusBadge tone={gexStyle.tone}>{gexStyle.short}</StatusBadge>
         </div>
-        <div className="flex items-center gap-3">
+        <div className="flex flex-wrap items-center gap-2.5">
           <div data-testid="war-room-range-horizon-toggle">
             <Segmented<'1' | '5'>
               ariaLabel="预期波动区间周期切换"
@@ -213,8 +225,15 @@ export function RadarExpectedRangesSection({
             />
           </div>
           <Link
+            to="/options"
+            data-testid="ranges-options-link"
+            className="inline-flex items-center gap-1 whitespace-nowrap text-xs font-medium text-info transition-colors hover:text-primary"
+          >
+            <span>期权专舱 →</span>
+          </Link>
+          <Link
             to="/market?tab=volatility"
-            className="inline-flex items-center gap-1 text-xs font-medium text-info transition-colors hover:text-primary"
+            className="inline-flex items-center gap-1 whitespace-nowrap text-xs text-muted transition-colors hover:text-primary"
           >
             <span>波动详情</span>
             <ArrowRight className="h-3.5 w-3.5" aria-hidden="true" />
@@ -229,7 +248,7 @@ export function RadarExpectedRangesSection({
             <OpticalOdometer value={fmtSignedBn(gexValueBn)} />
           </strong>
           {gexPct1y != null && (
-            <span className="ml-1.5 text-muted/85">1Y P{Math.round(gexPct1y)}</span>
+            <span className="ml-1.5 text-muted">1Y P{Math.round(gexPct1y)}</span>
           )}
         </span>
         <span className="text-secondary">
@@ -238,76 +257,143 @@ export function RadarExpectedRangesSection({
             <OpticalOdometer value={dixPct != null ? `${dixPct.toFixed(1)}%` : '—'} />
           </strong>
           {dixPct1y != null && (
-            <span className="ml-1.5 text-muted/85">1Y P{Math.round(dixPct1y)}</span>
+            <span className="ml-1.5 text-muted">1Y P{Math.round(dixPct1y)}</span>
           )}
         </span>
       </div>
 
-      {rangeRows.length > 0 ? (
-        <div className="divide-y divide-white/[0.06] border-t border-white/[0.06]">
-          <div className="grid grid-cols-[56px_1fr_36px] gap-3 py-1.5 text-xs text-muted">
-            <span>标的</span>
-            <span>{rangeHorizon}D 预期区间</span>
-            <span className="text-right">昨日</span>
-          </div>
-          {rangeRows.map((item) => {
-            const sym = item.symbol.trim().toUpperCase()
-            const activeHorizon = item.horizons.find((h) => h.horizon_days === rangeHorizon)
-            const prior = item.prior_1d_check
-            const priorTitle = prior
-              ? `${prior.prior_as_of} 实际 ${fmtSignedPct(prior.realized_return_pct, 2)} · 区间 ${fmtRangePrice(prior.band_low, sym)}–${fmtRangePrice(prior.band_high, sym)}`
-              : undefined
-            return (
-              <div
-                key={sym}
-                data-testid={`expected-range-row-${sym}`}
-                className="grid grid-cols-[56px_1fr_36px] items-center gap-3 py-2.5 tabular-nums"
-              >
-                <button
-                  type="button"
-                  onClick={() => onSelectSymbol(sym === 'SPX' ? 'SPY' : sym)}
-                  className="text-left font-mono font-semibold text-primary transition-colors hover:text-info"
+      {/* Tier 2 Porcelain Well: Aligned 1D/5D Range Ladder */}
+      <div className="tb-porcelain flex flex-col px-3.5 py-2">
+        {rangeRows.length > 0 ? (
+          <div className="divide-y divide-border">
+            <div className="grid grid-cols-[56px_1fr_36px] gap-3 py-1.5 text-xs text-muted">
+              <span>标的</span>
+              <span>{rangeHorizon}D 预期区间</span>
+              <span className="text-right">昨日</span>
+            </div>
+            {rangeRows.map((item) => {
+              const sym = item.symbol.trim().toUpperCase()
+              const activeHorizon = item.horizons.find((h) => h.horizon_days === rangeHorizon)
+              const prior = item.prior_1d_check
+              const priorTitle = prior
+                ? `${prior.prior_as_of} 实际 ${fmtSignedPct(prior.realized_return_pct, 2)} · 区间 ${fmtRangePrice(prior.band_low, sym)}–${fmtRangePrice(prior.band_high, sym)}`
+                : undefined
+              return (
+                <div
+                  key={sym}
+                  data-testid={`expected-range-row-${sym}`}
+                  className="grid grid-cols-[56px_1fr_36px] items-center gap-3 py-2.5 tabular-nums"
                 >
-                  {sym}
-                </button>
-                <RangeMiniBar
-                  symbol={sym}
-                  close={item.close}
-                  horizon={activeHorizon}
-                  gexRegime={item.gex_regime}
-                  anchors={item.anchors}
-                />
-                <div className="flex justify-end" title={priorTitle}>
-                  {!prior ? (
-                    <span className="font-mono text-muted">—</span>
-                  ) : prior.status === 'in_band' ? (
-                    <span
-                      aria-label={`${sym} 昨日落在校准带内`}
-                      className="font-mono font-semibold text-pos"
-                    >
-                      ✓
-                    </span>
-                  ) : (
-                    <span
-                      aria-label={`${sym} 昨日${prior.status === 'upper_exceed' ? '向上' : '向下'}越界`}
-                      className={cn(
-                        'font-mono font-semibold',
-                        prior.status === 'upper_exceed' ? 'text-warn' : 'text-neg',
-                      )}
-                    >
-                      ✗
-                    </span>
-                  )}
+                  <button
+                    type="button"
+                    onClick={() => onSelectSymbol(sym === 'SPX' ? 'SPY' : sym)}
+                    className="text-left font-mono font-semibold text-primary transition-colors hover:text-info"
+                  >
+                    {sym}
+                  </button>
+                  <RangeMiniBar
+                    symbol={sym}
+                    close={item.close}
+                    horizon={activeHorizon}
+                    gexRegime={item.gex_regime}
+                    anchors={item.anchors}
+                  />
+                  <div className="flex justify-end" title={priorTitle}>
+                    {!prior ? (
+                      <span className="font-mono text-muted">—</span>
+                    ) : prior.status === 'in_band' ? (
+                      <span
+                        aria-label={`${sym} 昨日落在校准带内`}
+                        className="font-mono font-semibold text-pos"
+                      >
+                        ✓
+                      </span>
+                    ) : (
+                      <span
+                        aria-label={`${sym} 昨日${prior.status === 'upper_exceed' ? '向上' : '向下'}越界`}
+                        className={cn(
+                          'font-mono font-semibold',
+                          prior.status === 'upper_exceed' ? 'text-warn' : 'text-neg',
+                        )}
+                      >
+                        ✗
+                      </span>
+                    )}
+                  </div>
                 </div>
-              </div>
-            )
-          })}
+              )
+            })}
+          </div>
+        ) : (
+          <div className="py-4 text-center text-xs text-muted">预期波动区间暂缺</div>
+        )}
+      </div>
+
+      {/* Independent Hairline-Divided SPY/QQQ/IWM Volume PCR Bar Table */}
+      <div
+        data-testid="radar-options-pcr-table"
+        className="tb-porcelain flex flex-col gap-1.5 px-3.5 py-2.5 text-xs tabular-nums"
+      >
+        <div className="flex items-center justify-between gap-2">
+          <span className="font-medium text-muted">成交 Put/Call 比 (Volume PCR)</span>
+          <span className="font-mono text-muted">1.0 中性线</span>
         </div>
-      ) : (
-        <div className="border-t border-white/[0.06] pt-2 text-xs text-muted">
-          预期波动区间暂缺
-        </div>
-      )}
+        {pcrRows.length > 0 ? (
+          <div className="divide-y divide-border border-t border-border">
+            {pcrRows.map((row) => {
+              const sym = row.symbol.trim().toUpperCase()
+              const pcr = isNum(row.volume_pcr) ? row.volume_pcr : null
+              const pct1y = isNum(row.volume_pcr_1y_pct) ? row.volume_pcr_1y_pct : null
+              const scale = pcr != null ? Math.max(0.03, Math.min(1, pcr / maxPcr)) : 0
+              const markerLeftPct = (1.0 / maxPcr) * 100
+              const barToneCls =
+                pcr == null ? 'bg-border' : pcr >= 1.15 ? 'bg-neg/80' : pcr <= 0.78 ? 'bg-pos/80' : 'bg-info/75'
+              return (
+                <div
+                  key={sym}
+                  data-testid={`pcr-row-${sym}`}
+                  className="grid grid-cols-[44px_1fr_52px_62px] items-center gap-2.5 py-1.5"
+                >
+                  <button
+                    type="button"
+                    onClick={() => onSelectSymbol(sym)}
+                    className="text-left font-mono font-semibold text-primary hover:text-info"
+                  >
+                    {sym}
+                  </button>
+                  <div className="relative h-2 w-full overflow-hidden rounded-full bg-elevated ring-1 ring-border">
+                    <span
+                      aria-hidden="true"
+                      style={{ left: `${markerLeftPct.toFixed(1)}%` }}
+                      className="absolute inset-y-0 z-10 w-px bg-slate-400/70"
+                    />
+                    {pcr != null && (
+                      <span
+                        style={{
+                          transform: `scaleX(${scale.toFixed(4)})`,
+                          transformOrigin: 'left center',
+                        }}
+                        className={cn(
+                          'block h-full w-full rounded-r-full transition-transform duration-300 ease-out will-change-transform',
+                          barToneCls,
+                        )}
+                      />
+                    )}
+                  </div>
+                  <span className="text-right font-mono font-semibold text-primary">
+                    {pcr != null ? pcr.toFixed(2) : '—'}
+                  </span>
+                  <span className="text-right font-mono text-muted">
+                    {pct1y != null ? `P${Math.round(pct1y)}` : '—'}
+                  </span>
+                </div>
+              )
+            })}
+          </div>
+        ) : (
+          <div className="border-t border-border py-2 text-xs text-muted">期权成交 PCR 暂缺</div>
+        )}
+      </div>
     </div>
   )
 }

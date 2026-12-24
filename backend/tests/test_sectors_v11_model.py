@@ -552,7 +552,7 @@ def test_migration_29_live_upgrade_separates_baskets_and_purges_retired_etfs() -
 
         db._ensure_schema(c_up, memory=True)
         db._ensure_schema(c_up, memory=True)
-        assert c_up.execute("PRAGMA user_version").fetchone()[0] == 31
+        assert c_up.execute("PRAGMA user_version").fetchone()[0] == 32
         assert c_up.execute("PRAGMA foreign_key_check").fetchall() == []
 
         assert (

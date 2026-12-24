@@ -306,14 +306,14 @@ export function AiActionConfirmCard({
         'flex flex-col gap-3 rounded-lg border bg-surface/95 p-3.5 text-xs transition-colors',
         phase === 'pending' && 'tb-glow-stress',
         phase === 'confirmed' || phase === 'job_succeeded'
-          ? 'border-emerald-400/35 bg-emerald-500/[0.06]'
+          ? 'border-pos/35 bg-pos/[0.07]'
           : phase === 'cancelled' || phase === 'expired'
-            ? 'border-border bg-surface/65 opacity-85'
+            ? 'border-border bg-elevated/70 opacity-85'
             : phase === 'failed' || phase === 'job_failed'
-              ? 'border-rose-400/35 bg-rose-500/[0.06]'
+              ? 'border-neg/35 bg-neg/[0.07]'
               : hasLedgerWarning
-                ? 'border-rose-400/40'
-                : 'border-accent-violet/40',
+                ? 'border-neg/40'
+                : 'border-accent-violet/35',
       )}
     >
       <div className="flex flex-wrap items-start justify-between gap-2">
@@ -363,8 +363,8 @@ export function AiActionConfirmCard({
             className={cn(
               'inline-flex shrink-0 items-center gap-1 rounded border px-2 py-0.5 font-mono text-xs tabular-nums',
               remainingSec <= 60
-                ? 'border-amber-400/35 bg-amber-500/12 text-warn'
-                : 'border-border bg-canvas text-secondary',
+                ? 'border-warn/35 bg-warn/10 text-warn'
+                : 'border-border bg-elevated text-secondary',
             )}
           >
             <Clock className="h-3 w-3" aria-hidden="true" />
@@ -379,12 +379,12 @@ export function AiActionConfirmCard({
         <div
           role="alert"
           data-testid="proposal-ledger-warning"
-          className="flex items-start gap-2 rounded-md border border-rose-500/40 bg-rose-500/12 px-3 py-2 text-xs text-neg"
+          className="flex items-start gap-2 rounded-md border border-neg/35 bg-neg/10 px-3 py-2 text-xs text-neg"
         >
           <ShieldAlert className="mt-0.5 h-4 w-4 shrink-0" aria-hidden="true" />
           <div className="min-w-0 space-y-0.5">
-            <div className="font-semibold text-rose-200">不可篡改账本 / FDR 写入警示</div>
-            <p className="leading-relaxed text-rose-100/95">{proposal.ledger_warning}</p>
+            <div className="font-semibold text-neg">不可篡改账本 / FDR 写入警示</div>
+            <p className="leading-relaxed text-primary">{proposal.ledger_warning}</p>
           </div>
         </div>
       )}
@@ -407,7 +407,7 @@ export function AiActionConfirmCard({
           role="status"
           aria-live="polite"
           data-testid="proposal-job-progress"
-          className="space-y-2 rounded-md border border-sky-400/30 bg-sky-500/[0.07] p-2.5"
+          className="space-y-2 rounded-md border border-info/30 bg-info/[0.07] p-2.5"
         >
           <div className="flex items-center justify-between gap-2 text-xs tabular-nums">
             <span className="inline-flex items-center gap-1.5 font-medium text-info">
@@ -432,12 +432,12 @@ export function AiActionConfirmCard({
       )}
 
       {(phase === 'confirmed' || phase === 'job_succeeded') && (
-        <div className="flex flex-wrap items-center justify-between gap-2 rounded-md border border-emerald-500/30 bg-emerald-500/10 px-3 py-2 text-xs text-pos tabular-nums">
+        <div className="flex flex-wrap items-center justify-between gap-2 rounded-md border border-pos/30 bg-pos/10 px-3 py-2 text-xs text-pos tabular-nums">
           <span className="inline-flex items-center gap-1.5 font-medium">
             <Check className="h-3.5 w-3.5 shrink-0" aria-hidden="true" />
             <span>{jobStatus?.summary ?? '已确认执行并自动刷新受影响视图'}</span>
           </span>
-          <div className="flex flex-wrap items-center gap-1.5 font-mono text-xs text-emerald-200">
+          <div className="flex flex-wrap items-center gap-1.5 font-mono text-xs text-pos">
             {newGeneration != null && <span>快照 #{newGeneration}</span>}
             {invalidatedScopes.length > 0 && <span>刷新 {invalidatedScopes.length} 作用域</span>}
           </div>
@@ -445,7 +445,7 @@ export function AiActionConfirmCard({
       )}
 
       {errorMessage && (
-        <div role="alert" className="rounded-md border border-rose-500/35 bg-rose-500/10 px-3 py-2 text-xs text-neg">
+        <div role="alert" className="rounded-md border border-neg/35 bg-neg/10 px-3 py-2 text-xs text-neg">
           {errorMessage}
         </div>
       )}
@@ -468,8 +468,8 @@ export function AiActionConfirmCard({
             className={cn(
               'inline-flex h-8 items-center gap-1.5 rounded-md px-3.5 text-xs font-medium transition-colors disabled:opacity-50',
               hasLedgerWarning
-                ? 'bg-rose-500 text-canvas hover:bg-rose-400'
-                : 'bg-accent-violet text-canvas hover:opacity-90',
+                ? 'bg-neg text-surface hover:opacity-90'
+                : 'bg-accent-violet text-surface hover:opacity-90',
             )}
           >
             {phase === 'submitting' ? (

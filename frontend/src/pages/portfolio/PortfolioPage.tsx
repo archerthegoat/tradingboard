@@ -8,7 +8,7 @@ import {
   SlidersHorizontal,
   X,
 } from 'lucide-react'
-import { useMemo, useState } from 'react'
+import { useEffect, useMemo, useState } from 'react'
 import {
   pendingDossiersQuery,
   radarScreenQuery,
@@ -52,7 +52,7 @@ function formatFilteredSummary(res: TradingViewParseResult): string | null {
  * 1. Top Status Strip: 6 deterministic watchlist / alert metrics + TradingView Paste Sync toggle (zero Sidecar fetch)
  * 2. Inline Collapsible TradingView Paste Sync Panel (pure client parse -> Ring-1 Copilot `/watch` confirm card)
  * 3. Clean Setup Card when `core_pool_empty`
- * 4. 4 Sub-Tabs: `核心观察 (N)` | `待买与观察 (M / W)` | `触发器管理 (K)` | `待审研报 (P)`
+ * 4. 3–4 Sub-Tabs: `核心观察 (N)` | `待买与观察 (M / W)` | `条件提醒 (K)` | `估值档案复核 (P)` (auto-hidden when P === 0)
  */
 export function PortfolioPage() {
   const [subTab, setSubTab] = useUrlState<PortfolioSubTab>('tab', 'holdings', {
@@ -174,7 +174,7 @@ export function PortfolioPage() {
       `- plan (${dedupedPlanSymbols.length}): ${planStr}`,
       `- watch (${dedupedWatchSymbols.length}): ${watchStr}`,
       `- prune_watch=${pruneWatch ? 'true' : 'false'}`,
-      '请直接生成确认卡交由人工一键授权，不修改现有监控触发器。',
+      '请直接生成确认卡交由人工一键授权，不修改现有条件提醒。',
     ].join('\n')
     openCopilot({ prompt })
   }
@@ -184,15 +184,35 @@ export function PortfolioPage() {
   const legacyWatchCount = radar?.legacy_watch_count ?? 0
   const showSyncSetupCard = !radarQuery.isPending && corePoolEmpty
 
-  const subTabOptions = useMemo<SegmentedOption<PortfolioSubTab>[]>(
-    () => [
+  const showDossiersTab = pendingDossiersApiQuery.isPending || pendingReviews.length > 0
+  const effectiveSubTab: PortfolioSubTab =
+    subTab === 'dossiers' && !showDossiersTab ? 'holdings' : subTab
+
+  useEffect(() => {
+    if (!pendingDossiersApiQuery.isPending && pendingReviews.length === 0 && subTab === 'dossiers') {
+      setSubTab('holdings')
+    }
+  }, [pendingDossiersApiQuery.isPending, pendingReviews.length, setSubTab, subTab])
+
+  const availableComposerSymbols = useMemo(
+    () =>
+      Array.from(
+        new Set([...coreSymbolBuckets.keys(), ...watchSymbols]),
+      ).sort(),
+    [coreSymbolBuckets, watchSymbols],
+  )
+
+  const subTabOptions = useMemo<SegmentedOption<PortfolioSubTab>[]>(() => {
+    const base: SegmentedOption<PortfolioSubTab>[] = [
       { value: 'holdings', label: `核心观察 (${holdingsRows.length})` },
       { value: 'plan', label: `待买与观察 (${planRows.length} / ${watchRows.length})` },
-      { value: 'triggers', label: `触发器管理 (${coreTriggerRows.length})` },
-      { value: 'dossiers', label: `待审研报 (${pendingReviews.length})` },
-    ],
-    [coreTriggerRows.length, holdingsRows.length, pendingReviews.length, planRows.length, watchRows.length],
-  )
+      { value: 'triggers', label: `条件提醒 (${coreTriggerRows.length})` },
+    ]
+    if (showDossiersTab) {
+      base.push({ value: 'dossiers', label: `估值档案复核 (${pendingReviews.length})` })
+    }
+    return base
+  }, [coreTriggerRows.length, holdingsRows.length, pendingReviews.length, planRows.length, showDossiersTab, watchRows.length])
 
   const metrics: readonly {
     label: string
@@ -224,11 +244,13 @@ export function PortfolioPage() {
       rail: firedTriggerCount > 0 ? 'border-l-2 border-l-neg/85' : undefined,
     },
     { label: '14D 财报窗口', value: upcomingEarningsCount, tone: upcomingEarningsCount > 0 ? 'text-warn' : 'text-primary' },
-    { label: '待审研报', value: pendingReviews.length, tone: pendingReviews.length > 0 ? 'text-warn' : 'text-primary' },
+    ...(showDossiersTab
+      ? [{ label: '估值档案复核', value: pendingReviews.length, tone: pendingReviews.length > 0 ? 'text-warn' : 'text-primary' }]
+      : []),
   ]
 
   return (
-    <main className="tb-warroom-bg min-h-0 flex-1 overflow-y-auto overscroll-y-contain bg-canvas text-primary">
+    <main className="min-h-0 flex-1 overflow-y-auto overscroll-y-contain text-primary">
       <div className="mx-auto flex max-w-[1320px] flex-col gap-6 px-5 py-6 sm:px-8">
         {/* Editorial Heading + Airy 6-Metric Brushed-Graphite KPI Strip */}
         <section
@@ -272,7 +294,13 @@ export function PortfolioPage() {
             </div>
           </header>
 
-          <div className="grid grid-cols-2 gap-3 sm:grid-cols-3 lg:grid-cols-6 tabular-nums">
+          <div
+            data-testid="portfolio-kpi-grid"
+            className={cn(
+              'grid grid-cols-2 gap-3 sm:grid-cols-3 tabular-nums',
+              showDossiersTab ? 'lg:grid-cols-6' : 'lg:grid-cols-5',
+            )}
+          >
             {metrics.map((m) => (
               <div
                 key={m.label}
@@ -335,7 +363,7 @@ export function PortfolioPage() {
                   value={tvPortfolioText}
                   onChange={(e) => setTvPortfolioText(e.target.value)}
                   placeholder="粘贴 TradingView .txt / .csv 导出或代码，如：###Tech,NASDAQ:SYNA,AMEX:SPY"
-                  className="w-full rounded-xl border border-white/[0.10] bg-canvas/85 px-3.5 py-2.5 font-mono text-xs leading-relaxed text-primary placeholder:text-muted focus:border-warn/55 focus:outline-none"
+                  className="tb-porcelain w-full px-3.5 py-2.5 font-mono text-xs leading-relaxed text-primary placeholder:text-muted focus:border-warn/55 focus:outline-none"
                 />
                 <div data-testid="tv-portfolio-preview" className="flex flex-col gap-1 text-xs tabular-nums">
                   {parsedPortfolio.symbols.length > 0 ? (
@@ -360,7 +388,7 @@ export function PortfolioPage() {
                   value={tvPlanText}
                   onChange={(e) => setTvPlanText(e.target.value)}
                   placeholder="粘贴本周待买计划代码，如：NASDAQ:SYNB,AMEX:SMH"
-                  className="w-full rounded-xl border border-white/[0.10] bg-canvas/85 px-3.5 py-2.5 font-mono text-xs leading-relaxed text-primary placeholder:text-muted focus:border-warn/55 focus:outline-none"
+                  className="tb-porcelain w-full px-3.5 py-2.5 font-mono text-xs leading-relaxed text-primary placeholder:text-muted focus:border-warn/55 focus:outline-none"
                 />
                 <div data-testid="tv-plan-preview" className="flex flex-col gap-1 text-xs tabular-nums">
                   {dedupedPlanSymbols.length > 0 ? (
@@ -391,7 +419,7 @@ export function PortfolioPage() {
                   value={tvWatchText}
                   onChange={(e) => setTvWatchText(e.target.value)}
                   placeholder="粘贴持续跟踪观察池代码，如：NYSE:SYNC,AMEX:XLK"
-                  className="w-full rounded-xl border border-white/[0.10] bg-canvas/85 px-3.5 py-2.5 font-mono text-xs leading-relaxed text-primary placeholder:text-muted focus:border-warn/55 focus:outline-none"
+                  className="tb-porcelain w-full px-3.5 py-2.5 font-mono text-xs leading-relaxed text-primary placeholder:text-muted focus:border-warn/55 focus:outline-none"
                 />
                 <div data-testid="tv-watch-preview" className="flex flex-col gap-1 text-xs tabular-nums">
                   {dedupedWatchSymbols.length > 0 ? (
@@ -420,7 +448,7 @@ export function PortfolioPage() {
                   type="checkbox"
                   checked={pruneWatch}
                   onChange={(e) => setPruneWatch(e.target.checked)}
-                  className="h-3.5 w-3.5 rounded border-white/20 bg-canvas accent-warn"
+                  className="h-3.5 w-3.5 rounded border-border-strong bg-surface accent-warn"
                 />
                 <span>清理旧观察池残留</span>
               </label>
@@ -497,7 +525,7 @@ export function PortfolioPage() {
               </div>
             </div>
 
-            <div className="tb-plate-hairline flex flex-col gap-1.5 px-5 py-4 text-xs">
+            <div className="tb-porcelain flex flex-col gap-1.5 px-5 py-4 text-xs">
               <div className="text-table font-medium text-primary">同步自选分组以启用完整提醒</div>
               <p className="leading-relaxed text-secondary">
                 点击上方「粘贴 TradingView 同步」直接粘贴导出清单，或在右侧 Copilot 中输入 <span className="font-mono font-medium text-warn">/watch</span> 发起同步提案，一键确认后即可导入核心观察与待买计划列表（支持美股个股与 ETF 实时行情快照）。
@@ -507,7 +535,7 @@ export function PortfolioPage() {
             {legacyWatchCount > 0 && (
               <div
                 data-testid="legacy-watch-count-notice"
-                className="border-t border-white/[0.06] pt-3.5 text-xs text-secondary"
+                className="border-t border-border pt-3.5 text-xs text-secondary"
               >
                 检测到库中存在 <strong className="font-mono text-primary">{legacyWatchCount}</strong> 只历史观察池标的；为避免旧列表干扰核心提醒，系统默认不将其混入核心观察或待买计划。
               </div>
@@ -515,11 +543,11 @@ export function PortfolioPage() {
           </section>
         )}
 
-        {/* 4 Clean Sub-Tabs Navigation Bar */}
+        {/* Sub-Tabs Navigation Bar */}
         <div className="flex flex-wrap items-center justify-between gap-3">
           <Segmented
             ariaLabel="自选与提醒子视图"
-            value={subTab}
+            value={effectiveSubTab}
             options={subTabOptions}
             onChange={setSubTab}
           />
@@ -529,7 +557,7 @@ export function PortfolioPage() {
         </div>
 
         {/* Sub-Tab 1: 核心观察 (N) */}
-        {subTab === 'holdings' && (
+        {effectiveSubTab === 'holdings' && (
           <section aria-label="核心观察工作区" data-testid="portfolio-tab-holdings" className="flex flex-col gap-3">
             <PortfolioInstrumentTable
               rows={holdingsRows}
@@ -540,7 +568,7 @@ export function PortfolioPage() {
         )}
 
         {/* Sub-Tab 2: 待买与观察 (M / W) */}
-        {subTab === 'plan' && (
+        {effectiveSubTab === 'plan' && (
           <section aria-label="待买与观察工作区" data-testid="portfolio-tab-plan" className="flex flex-col gap-6">
             <OpticalPlate
               as="div"
@@ -594,16 +622,20 @@ export function PortfolioPage() {
           </section>
         )}
 
-        {/* Sub-Tab 3: 触发器管理 (K) */}
-        {subTab === 'triggers' && (
-          <section aria-label="触发器管理工作区" data-testid="portfolio-tab-triggers" className="flex flex-col gap-3">
-            <PortfolioTriggersTable triggers={coreTriggerRows} isPending={triggersQuery.isPending} />
+        {/* Sub-Tab 3: 条件提醒 (K) */}
+        {effectiveSubTab === 'triggers' && (
+          <section aria-label="条件提醒工作区" data-testid="portfolio-tab-triggers" className="flex flex-col gap-3">
+            <PortfolioTriggersTable
+              triggers={coreTriggerRows}
+              isPending={triggersQuery.isPending}
+              availableSymbols={availableComposerSymbols}
+            />
           </section>
         )}
 
-        {/* Sub-Tab 4: 待审研报 (P) */}
-        {subTab === 'dossiers' && (
-          <section aria-label="待审研报工作区" data-testid="portfolio-tab-dossiers" className="flex flex-col gap-3">
+        {/* Sub-Tab 4: 估值档案复核 (P) — auto-hidden when P === 0 */}
+        {showDossiersTab && effectiveSubTab === 'dossiers' && (
+          <section aria-label="估值档案复核工作区" data-testid="portfolio-tab-dossiers" className="flex flex-col gap-3">
             {pendingReviews.length > 0 ? (
               <PendingDossierReviewStrip reviews={pendingReviews} />
             ) : (
@@ -614,15 +646,15 @@ export function PortfolioPage() {
                 <div className="flex items-center gap-2.5">
                   <CheckCircle2 className="h-4 w-4 text-pos" aria-hidden="true" />
                   <div className="space-y-0.5">
-                    <div className="text-table font-medium text-primary">当前暂无待审估值档案</div>
+                    <div className="text-table font-medium text-primary">当前暂无待复核估值档案</div>
                     <p className="text-muted">
-                      当待审阅队列出现新版本估值档案时，将在此展示旧锚 → 新锚对比与复核入口。
+                      当待复核队列出现新版本估值档案时，将在此展示旧锚 → 新锚对比与复核入口。
                     </p>
                   </div>
                 </div>
                 <span className="inline-flex items-center gap-1.5 font-mono text-xs text-muted">
                   <FileCheck2 className="h-3.5 w-3.5" aria-hidden="true" />
-                  <span>0 待审</span>
+                  <span>0 待复核</span>
                 </span>
               </div>
             )}

@@ -39,10 +39,10 @@ export function ratio(value: number | null | undefined): string {
 /** Rose for a move toward risk-off, emerald toward risk-on, muted slate when the reading has no direction. */
 export function riskColor(value: number | null | undefined, riskOff: 'up' | 'down' | null): string {
   if (value == null || value === 0 || riskOff == null) return 'text-muted-foreground'
-  return value > 0 === (riskOff === 'up') ? 'text-red-600 dark:text-neg' : 'text-emerald-600 dark:text-pos'
+  return value > 0 === (riskOff === 'up') ? 'text-neg' : 'text-pos'
 }
 
 export function changeColor(value: number | null | undefined): string {
   if (value == null || value === 0) return 'text-muted-foreground'
-  return value > 0 ? 'text-emerald-600 dark:text-pos' : 'text-red-600 dark:text-neg'
+  return value > 0 ? 'text-pos' : 'text-neg'
 }

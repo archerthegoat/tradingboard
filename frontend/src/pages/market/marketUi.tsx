@@ -388,7 +388,7 @@ export function TermCurveSvg({
                       setTooltip(null)
                     }}
                   >
-                    <rect x={cx - colW / 2} y={padT} width={colW} height={plotH} fill={active ? 'rgba(222, 192, 138, 0.08)' : 'transparent'} />
+                    <rect x={cx - colW / 2} y={padT} width={colW} height={plotH} fill={active ? 'rgba(37, 99, 235, 0.06)' : 'transparent'} />
                     {cy != null && (
                       <>
                         <circle cx={cx} cy={cy} r={active ? 5 : 4} fill={primary?.color ?? CHART_COLORS.info} stroke={CHART_COLORS.canvas} strokeWidth="1.5" />

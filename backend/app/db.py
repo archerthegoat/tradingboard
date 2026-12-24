@@ -2425,6 +2425,15 @@ MIGRATIONS = [
     CREATE INDEX IF NOT EXISTS idx_options_chain_snapshots_sym_kind_date
         ON options_chain_snapshots (symbol, snapshot_kind, as_of DESC);
     """,
+    # Migration #32 (v16.0): Add bilingual & translation cache columns to `news_briefs`
+    # so Layer 1/2 Chinese macro localization persists atomically with 90d TTL pruning.
+    """
+    ALTER TABLE news_briefs ADD COLUMN title_en TEXT;
+    ALTER TABLE news_briefs ADD COLUMN summary_en TEXT;
+    ALTER TABLE news_briefs
+        ADD COLUMN lang TEXT NOT NULL DEFAULT 'en' CHECK (lang IN ('en', 'zh'));
+    ALTER TABLE news_briefs ADD COLUMN translated_at TEXT;
+    """,
 ]
 
 _INIT_LOCK = threading.Lock()

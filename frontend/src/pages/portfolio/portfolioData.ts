@@ -251,6 +251,7 @@ function alertToTickerCatalyst(
     ingested_at: publishedAt,
     expires_at: '',
     provenance: alert.provenance ?? 'fact',
+    lang: 'zh',
   }
 }
 
@@ -417,7 +418,21 @@ export function buildPortfolioRows(params: {
   return { holdingsRows, planRows, watchRows, coreSymbolBuckets, watchSymbols }
 }
 
-const TRIGGER_METRIC_LABELS: Record<WatchlistTriggerMetric, { label: string; suffix: string; prefix?: string }> = {
+export const TRIGGER_METRICS: readonly WatchlistTriggerMetric[] = [
+  'price',
+  'pe_pct_5y',
+  'ev_sales',
+  'pb_now',
+  'eps_rev_90d',
+  'days_to_earnings',
+  'ma200_pct',
+  'dd_52w_pct',
+  'ret_1d_pct',
+]
+
+export const TRIGGER_OPS: readonly WatchlistTriggerOp[] = ['lt', 'le', 'gt', 'ge']
+
+export const TRIGGER_METRIC_LABELS: Record<WatchlistTriggerMetric, { label: string; suffix: string; prefix?: string }> = {
   price: { label: '价格', prefix: '$', suffix: '' },
   pe_pct_5y: { label: 'PE 5Y 分位', suffix: '%' },
   ev_sales: { label: 'EV/Sales', suffix: 'x' },
@@ -429,7 +444,7 @@ const TRIGGER_METRIC_LABELS: Record<WatchlistTriggerMetric, { label: string; suf
   ret_1d_pct: { label: '单日涨跌', suffix: '%' },
 }
 
-const TRIGGER_OP_SYMBOLS: Record<WatchlistTriggerOp, string> = {
+export const TRIGGER_OP_SYMBOLS: Record<WatchlistTriggerOp, string> = {
   lt: '<',
   le: '≤',
   gt: '>',

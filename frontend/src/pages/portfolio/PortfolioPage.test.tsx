@@ -309,8 +309,9 @@ test('PortfolioPage renders deterministic 6-metric watchlist status strip, enric
   expect(strip).toHaveTextContent('待买计划 1')
   expect(strip).toHaveTextContent('已触发提醒 1')
   expect(strip).toHaveTextContent('14D 财报窗口 1')
-  expect(strip).toHaveTextContent('待审研报 1')
+  expect(strip).toHaveTextContent('估值档案复核 1')
   expect(strip).not.toHaveTextContent('零 Sidecar 依赖')
+  expect(screen.getByTestId('portfolio-kpi-grid').className).toContain('lg:grid-cols-6')
 
   // 2. Sub-Tab 1: 核心观察 (3) — NVDA (Red pinned first), SPY (ETF enriched via snapshot!), MSFT (calm green visible!)
   const holdingsTable = await screen.findByRole('table', { name: '核心观察清单' })
@@ -334,6 +335,10 @@ test('PortfolioPage renders deterministic 6-metric watchlist status strip, enric
   await user.click(bodyRows[0]!)
   expect(screen.getByTestId('portfolio-probe')).toHaveTextContent('quickFact=NVDA')
 
+  // Subtle per-row 档案/速览 button also opens QuickFact cleanly
+  await user.click(within(holdingsTable).getByTestId('portfolio-row-quickfact-SPY'))
+  expect(screen.getByTestId('portfolio-probe')).toHaveTextContent('quickFact=SPY')
+
   // 3. Sub-Tab 2: 待买与观察 (1 / 1) — clean split between 本周待买计划 & 观察列表
   await user.click(screen.getByRole('button', { name: '待买与观察 (1 / 1)' }))
   const planSection = await screen.findByTestId('portfolio-plan-section')
@@ -356,9 +361,10 @@ test('PortfolioPage renders deterministic 6-metric watchlist status strip, enric
   expect(watchTable).not.toHaveTextContent('SMH')
   expect(watchTable).not.toHaveTextContent('NVDA')
 
-  // 4. Sub-Tab 3: 触发器管理 (1) — strictly excludes legacy watch & watch_overview triggers
-  await user.click(screen.getByRole('button', { name: '触发器管理 (1)' }))
-  const trigTable = await screen.findByRole('table', { name: '核心标的触发器管理表' })
+  // 4. Sub-Tab 3: 条件提醒 (1) — strictly excludes legacy watch & watch_overview triggers
+  await user.click(screen.getByRole('button', { name: '条件提醒 (1)' }))
+  expect(screen.getByTestId('triggers-explainer-strip')).toHaveTextContent('仅作观察提醒，不执行下单')
+  const trigTable = await screen.findByRole('table', { name: '核心标的条件提醒管理表' })
   expect(trigTable).toHaveTextContent('NVDA')
   expect(trigTable).toHaveTextContent('PE 5Y 分位 ≤ 20%')
   expect(trigTable).toHaveTextContent('已触发')
@@ -367,8 +373,8 @@ test('PortfolioPage renders deterministic 6-metric watchlist status strip, enric
   await user.click(within(trigTable).getByRole('button', { name: 'AI 编辑' }))
   expect(screen.getByTestId('portfolio-probe')).toHaveTextContent('copilotOpen=true')
 
-  // 5. Sub-Tab 4: 待审研报 (1)
-  await user.click(screen.getByRole('button', { name: '待审研报 (1)' }))
+  // 5. Sub-Tab 4: 估值档案复核 (1)
+  await user.click(screen.getByRole('button', { name: '估值档案复核 (1)' }))
   const reviewStrip = await screen.findByTestId('pending-dossier-review-strip')
   expect(reviewStrip).toHaveTextContent('Blackwell 毛利率重估')
   expect(reviewStrip).toHaveTextContent('$145.0')
@@ -471,16 +477,190 @@ test('PortfolioPage displays sleek Sync Setup Card with honest legacy_watch_coun
   expect(setupCard).not.toHaveTextContent('IBKR')
   expect(within(setupCard).getByTestId('legacy-watch-count-notice')).toHaveTextContent('17')
 
-  // Pending dossiers tab renders clean empty state when P === 0
-  expect(await screen.findByTestId('portfolio-dossiers-empty')).toHaveTextContent('当前暂无待审估值档案')
+  // Auto-hide 估值档案复核 KPI tile & sub-tab when P === 0; ?tab=dossiers falls back to holdings
+  await waitFor(() => {
+    expect(screen.getByTestId('portfolio-kpi-grid').className).toContain('lg:grid-cols-5')
+  })
+  expect(screen.queryByRole('button', { name: /估值档案复核/ })).toBeNull()
+  expect(screen.getByTestId('watchlist-status-strip')).not.toHaveTextContent('估值档案复核')
+  expect(await screen.findByTestId('portfolio-tab-holdings')).toBeInTheDocument()
+  expect(screen.queryByTestId('portfolio-dossiers-empty')).toBeNull()
+})
+
+test('TriggerComposerCard & row actions execute 0-LLM Ring-1 proposals, reject blank/NaN thresholds, and clear stale proposals on edit', async () => {
+  const user = userEvent.setup()
+  const proposedBodies: Array<Record<string, unknown>> = []
+
+  vi.stubGlobal(
+    'fetch',
+    vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
+      const req = input instanceof Request ? input : new Request(input, init)
+      const url = new URL(req.url)
+
+      if (url.pathname === '/api/screens/radar') {
+        return json({
+          schema_version: 'tb.radar/1',
+          as_of: '2026-12-10',
+          oos_start: '2022-12-01',
+          chain_valid: true,
+          chain_errors: [],
+          core_pool_empty: false,
+          legacy_watch_count: 0,
+          market_summary: { as_of: '2026-12-10', overall_state: 'normal', regime_label: '常态扩张', funding_state: 'ample', pillars: [], anchors: [] },
+          macro_catalysts: [],
+          watchlist_alerts: [],
+          watchlist_overview: [
+            {
+              symbol: 'NVDA',
+              name: 'NVIDIA Corp.',
+              kind: 'stock',
+              list_bucket: 'portfolio',
+              as_of: '2026-12-10',
+              price: 142.5,
+              close: 142.5,
+              ret_1d_pct: 1.0,
+              ret_1m_pct: 3.0,
+              active_trigger_count: 1,
+              fired_trigger_count: 0,
+              has_active_dossier: false,
+              has_pending_dossier: false,
+            },
+          ],
+          watch_overview: [],
+          pending_dossier_reviews: [],
+          active_events: [],
+          promoted_strategies: [],
+          backlog_counts: { dev_strategies: 0, published_events: 0, promoted_strategies: 0, unreviewed_dev_ready: 0 },
+          events_radar: { events_version: 'v2.1', as_of: '2026-12-10', oos_start: '2022-12-01', recent_window_days: 30, published_active: [], published_all: [], waiting_oos_pool: [], watch_pool: [] },
+        })
+      }
+      if (url.pathname === '/api/watchlist/triggers') {
+        return json({
+          items: [
+            {
+              id: 7,
+              symbol: 'NVDA',
+              metric: 'price',
+              op: 'lt',
+              value: 120,
+              note: '支撑位提醒',
+              active: true,
+              created_at: '2026-12-01T00:00:00Z',
+              updated_at: '2026-12-10T00:00:00Z',
+            },
+          ],
+        })
+      }
+      if (url.pathname === '/api/valuation/dossiers/pending') {
+        return json({ as_of: '2026-12-10', items: [] })
+      }
+      if (url.pathname === '/ai/health') {
+        return json({ status: 'ok', tb_reachable: true, deepseek_configured: true, fast_model: 'f', deep_model: 'd' })
+      }
+      if (url.pathname === '/ai/actions/propose' && req.method === 'POST') {
+        const body = (await req.json()) as Record<string, unknown>
+        proposedBodies.push(body)
+        return json({
+          proposal_id: `prop-${proposedBodies.length}`,
+          confirm_nonce: 'nonce-123',
+          tool_name: String(body.tool_name),
+          title: '条件提醒操作确认',
+          summary: '测试提案摘要',
+          diff_lines: ['+ NVDA pe_pct_5y <= 20'],
+          ledger_warning: null,
+          expires_at: '2099-01-01T00:00:00Z',
+          status: 'pending',
+        })
+      }
+      return json({}, 404)
+    }),
+  )
+
+  render(
+    <QueryClientProvider client={new QueryClient({ defaultOptions: { queries: { retry: false } } })}>
+      <MemoryRouter initialEntries={['/portfolio?tab=triggers']}>
+        <AiWorkspaceProvider>
+          <QuickFactProvider>
+            <PortfolioPage />
+          </QuickFactProvider>
+        </AiWorkspaceProvider>
+      </MemoryRouter>
+    </QueryClientProvider>,
+  )
+
+  const composer = await screen.findByTestId('trigger-composer-card')
+  const symbolInput = within(composer).getByLabelText('标的')
+  const valueInput = within(composer).getByLabelText(/^阈值/)
+  const submitBtn = within(composer).getByTestId('trigger-composer-submit-btn')
+
+  // Reject blank threshold
+  await user.type(symbolInput, 'NVDA')
+  await user.click(submitBtn)
+  expect(await within(composer).findByTestId('trigger-composer-validation-error')).toHaveTextContent('有限数字')
+  expect(proposedBodies).toHaveLength(0)
+
+  // Reject whitespace & NaN threshold (never coerce "" to 0)
+  await user.type(valueInput, '   ')
+  await user.click(submitBtn)
+  expect(within(composer).getByTestId('trigger-composer-validation-error')).toHaveTextContent('有限数字')
+  await user.clear(valueInput)
+  await user.type(valueInput, 'NaN')
+  await user.click(submitBtn)
+  expect(within(composer).getByTestId('trigger-composer-validation-error')).toHaveTextContent('有限数字')
+  expect(proposedBodies).toHaveLength(0)
+
+  // 1-click preset fills metric/op/value/note
+  await user.click(within(composer).getByTestId('trigger-preset-pe-5y-low'))
+  expect(valueInput).toHaveValue('20')
+  await user.click(submitBtn)
+
+  await waitFor(() => {
+    expect(within(composer).getByTestId('trigger-composer-confirm-slot')).toBeInTheDocument()
+  })
+  expect(proposedBodies[0]).toEqual({
+    tool_name: 'propose_watchlist_trigger',
+    args: {
+      action: 'create',
+      symbol: 'NVDA',
+      metric: 'pe_pct_5y',
+      op: 'le',
+      value: 20,
+      note: '5Y 低估分位提醒',
+    },
+  })
+
+  // Editing any input clears stale pending proposal without losing focus
+  valueInput.focus()
+  await user.type(valueInput, '5')
+  expect(within(composer).queryByTestId('trigger-composer-confirm-slot')).toBeNull()
+  expect(valueInput).toHaveFocus()
+
+  // Row 0-LLM 暂停 & 删除 proposals
+  await user.click(screen.getByTestId('trigger-toggle-btn-7'))
+  await waitFor(() => {
+    expect(screen.getByTestId('trigger-row-confirm-slot')).toBeInTheDocument()
+  })
+  expect(proposedBodies[1]).toEqual({
+    tool_name: 'propose_watchlist_trigger',
+    args: { action: 'patch', trigger_id: 7, symbol: 'NVDA', active: false },
+  })
+
+  await user.click(screen.getByTestId('trigger-delete-btn-7'))
+  await waitFor(() => {
+    expect(proposedBodies).toHaveLength(3)
+  })
+  expect(proposedBodies[2]).toEqual({
+    tool_name: 'propose_watchlist_trigger',
+    args: { action: 'delete', trigger_id: 7, symbol: 'NVDA' },
+  })
 })
 
 test('v11.0 Tab 2 static hygiene guard: ZERO Sparkles/✦, backdrop-blur, tb-glass, shadow-[0_0_*], or sidecar-* query keys in owned portfolio files', () => {
   const ownedSources = import.meta.glob<string>(
-    ['./PortfolioPage.tsx', './PortfolioTables.tsx', './portfolioData.ts'],
+    ['./PortfolioPage.tsx', './PortfolioTables.tsx', './TriggerComposerCard.tsx', './portfolioData.ts'],
     { query: '?raw', import: 'default', eager: true },
   )
-  expect(Object.keys(ownedSources)).toHaveLength(3)
+  expect(Object.keys(ownedSources)).toHaveLength(4)
 
   const violations: string[] = []
   for (const [path, code] of Object.entries(ownedSources)) {
@@ -696,9 +876,8 @@ test('v15 Style 4 Pro editorial polish: metallic heading, champagne kicker, brus
   expect(heading.className).toContain('tb-hero-metallic')
   expect(strip).toHaveTextContent('三桶隔离 · portfolio > plan > watch')
 
-  const kpiCards = strip.querySelectorAll('.tb-plate')
-  expect(kpiCards).toHaveLength(6)
   await waitFor(() => {
+    expect(strip.querySelectorAll('.tb-plate')).toHaveLength(5)
     expect(strip).toHaveTextContent('核心观察 2')
     expect(strip).toHaveTextContent('待买计划 1')
   })

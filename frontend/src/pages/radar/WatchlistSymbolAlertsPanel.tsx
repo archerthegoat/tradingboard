@@ -226,25 +226,28 @@ export function WatchlistSymbolAlertsPanel({
       {urgentItems.length === 0 ? (
         <div
           data-testid="today-exceptions-all-clear"
-          className="flex items-center gap-2.5 border-t border-white/[0.07] py-3.5 text-xs text-secondary"
+          className="tb-porcelain flex items-center gap-2.5 px-3.5 py-3 text-xs text-pos"
         >
-          <CheckCircle2 className="h-3.5 w-3.5 shrink-0 text-pos" aria-hidden="true" />
-          <span>今日核心自选、触发条件与待审队列均无异常</span>
+          <CheckCircle2 className="h-4 w-4 shrink-0 text-pos" aria-hidden="true" />
+          <span className="font-medium">今日核心自选、触发条件与待审队列均无异常</span>
         </div>
       ) : (
-        <ul className="divide-y divide-white/[0.06] border-t border-white/[0.07]" data-testid="today-exceptions-list">
+        <ul
+          className="tb-porcelain divide-y divide-border overflow-hidden"
+          data-testid="today-exceptions-list"
+        >
           {urgentItems.slice(0, 6).map((item) => (
             <li
               key={item.id}
               data-severity={item.severity}
               data-category={item.category}
               className={cn(
-                'flex items-center justify-between gap-3 border-l-2 py-2.5 pl-3 pr-1.5 text-xs transition-colors hover:bg-white/[0.025]',
+                'flex items-center justify-between gap-3 border-l-2 py-2.5 pl-3 pr-3 text-xs transition-colors hover:bg-hover/65',
                 item.severity === 'red'
-                  ? 'border-l-neg/75'
+                  ? 'border-l-neg'
                   : item.severity === 'pos'
-                    ? 'border-l-pos/75'
-                    : 'border-l-warn/75',
+                    ? 'border-l-pos'
+                    : 'border-l-warn',
               )}
             >
               <div className="flex min-w-0 flex-1 items-center gap-2.5">

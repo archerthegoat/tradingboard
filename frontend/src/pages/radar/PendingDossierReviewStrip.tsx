@@ -125,7 +125,7 @@ function FairValueDumbbell({
         {bearPct != null && bullPct != null && (
           <div
             aria-hidden="true"
-            className="absolute top-1/2 h-1.5 -translate-y-1/2 rounded-full bg-sky-400/25"
+            className="absolute top-1/2 h-1.5 -translate-y-1/2 rounded-full bg-info/20"
             style={{
               left: `${Math.min(bearPct, bullPct)}%`,
               width: `${Math.max(4, Math.abs(bullPct - bearPct))}%`,
@@ -137,7 +137,7 @@ function FairValueDumbbell({
             aria-hidden="true"
             className={cn(
               'absolute top-1/2 h-0.5 -translate-y-1/2',
-              (newBase ?? 0) >= (oldBase ?? 0) ? 'bg-emerald-400' : 'bg-rose-400',
+              (newBase ?? 0) >= (oldBase ?? 0) ? 'bg-pos' : 'bg-neg',
             )}
             style={{
               left: `${Math.min(oldPct, newPct)}%`,
@@ -155,14 +155,14 @@ function FairValueDumbbell({
         {newPct != null && (
           <span
             title={`新 Base ${fmtPrice(newBase)}`}
-            className="absolute top-1/2 h-3 w-3 -translate-x-1/2 -translate-y-1/2 rounded-full border border-canvas bg-sky-400"
+            className="absolute top-1/2 h-3 w-3 -translate-x-1/2 -translate-y-1/2 rounded-full border border-surface bg-info"
             style={{ left: `${newPct}%` }}
           />
         )}
         {spotPct != null && (
           <span
             title={`现价 ${fmtPrice(currentPrice)}`}
-            className="absolute top-1/2 h-3.5 w-0.5 -translate-x-1/2 -translate-y-1/2 bg-amber-300"
+            className="absolute top-1/2 h-3.5 w-0.5 -translate-x-1/2 -translate-y-1/2 bg-warn"
             style={{ left: `${spotPct}%` }}
           />
         )}
@@ -294,7 +294,7 @@ export function PendingDossierReviewStrip({
                     type="button"
                     onClick={() => openCopilot({ focusSymbol: sym, prompt: acceptPrompt })}
                     aria-label={`采纳 ${sym} 待审研报`}
-                    className="inline-flex h-8 items-center gap-1 rounded-md border border-emerald-500/35 bg-emerald-500/12 px-2.5 text-xs font-medium text-pos transition-colors hover:bg-emerald-500/20"
+                    className="inline-flex h-8 items-center gap-1 rounded-md border border-pos/35 bg-pos/[0.10] px-2.5 text-xs font-medium text-pos transition-colors hover:bg-pos/[0.18]"
                   >
                     <Check className="h-3.5 w-3.5" aria-hidden="true" />
                     <span>采纳</span>
@@ -303,7 +303,7 @@ export function PendingDossierReviewStrip({
                     type="button"
                     onClick={() => openCopilot({ focusSymbol: sym, prompt: rejectPrompt })}
                     aria-label={`打回 ${sym} 待审研报`}
-                    className="inline-flex h-8 items-center gap-1 rounded-md border border-rose-500/35 bg-rose-500/12 px-2.5 text-xs font-medium text-neg transition-colors hover:bg-rose-500/20"
+                    className="inline-flex h-8 items-center gap-1 rounded-md border border-neg/35 bg-neg/[0.10] px-2.5 text-xs font-medium text-neg transition-colors hover:bg-neg/[0.18]"
                   >
                     <RotateCcw className="h-3.5 w-3.5" aria-hidden="true" />
                     <span>打回</span>

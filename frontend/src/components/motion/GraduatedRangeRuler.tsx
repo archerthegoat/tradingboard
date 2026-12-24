@@ -101,7 +101,7 @@ export function GraduatedRangeRuler({
         </div>
       )}
       <div
-        className="relative h-6 w-full rounded-lg border border-[#FFF5E0]/[0.06] bg-[#08080A]/55"
+        className="relative h-6 w-full rounded-lg border border-border bg-elevated/90"
         aria-hidden="true"
       >
         <svg
@@ -117,7 +117,7 @@ export function GraduatedRangeRuler({
               y1={tick.isMajor ? 15 : 19}
               x2={tick.x}
               y2={24}
-              stroke={tick.isMajor ? 'rgba(222, 192, 138, 0.42)' : 'rgba(255, 245, 224, 0.16)'}
+              stroke={tick.isMajor ? 'rgba(15, 23, 42, 0.34)' : 'rgba(15, 23, 42, 0.14)'}
               strokeWidth={tick.isMajor ? 1.5 : 1}
             />
           ))}
@@ -128,7 +128,7 @@ export function GraduatedRangeRuler({
             initial={false}
             animate={{ left: `${clampedTailLeftPct}%`, width: `${tailWidthPct}%` }}
             transition={{ duration: 0.34, ease: [0.22, 1, 0.36, 1] }}
-            style={{ border: '1px dashed rgba(222, 192, 138, 0.34)' }}
+            style={{ border: '1px dashed rgba(180, 83, 9, 0.42)' }}
             className="pointer-events-none absolute top-1 bottom-1 rounded bg-transparent"
           />
         )}
@@ -151,7 +151,7 @@ export function GraduatedRangeRuler({
           <span
             data-role="ma200-pin"
             style={{ left: `${ma200Pct}%` }}
-            className="pointer-events-none absolute top-0 bottom-0 w-px -translate-x-1/2 bg-[#FFF5E0]/35"
+            className="pointer-events-none absolute top-0 bottom-0 w-px -translate-x-1/2 bg-slate-500/55"
           />
         )}
         <m.span
@@ -159,7 +159,7 @@ export function GraduatedRangeRuler({
           initial={false}
           animate={{ left: `${spotLeftPct}%` }}
           transition={{ type: 'spring', stiffness: 360, damping: 30 }}
-          className="pointer-events-none absolute top-1/2 h-3.5 w-3.5 -translate-x-1/2 -translate-y-1/2 rounded-full border-2 border-[#09090B] bg-[#FAF8F3] shadow-[0_0_10px_rgba(250,248,243,0.45)]"
+          className="pointer-events-none absolute top-1/2 h-3.5 w-3.5 -translate-x-1/2 -translate-y-1/2 rounded-full border-2 border-white bg-slate-900 shadow-[0_2px_6px_rgba(15,23,42,0.32)]"
         />
       </div>
     </div>

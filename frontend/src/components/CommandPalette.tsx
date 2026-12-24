@@ -53,12 +53,13 @@ type PaletteEntry = {
 
 const PAGES: readonly PaletteEntry[] = [
   { id: 'page:/radar', kind: 'page', code: '1', label: '今日决策', subtitle: '今日决策概览、待审买方研报、生效事件与组合暴露', badges: ['工作台'], defaultTo: '/radar' },
-  { id: 'page:/portfolio', kind: 'page', code: '2', label: '自选与提醒', subtitle: '自选观察清单、条件触发提醒与待审研报队列', badges: ['工作台'], defaultTo: '/portfolio' },
-  { id: 'page:/market', kind: 'page', code: '3', label: '市场归因 · 概览与双平面雷达', subtitle: '市场裁决 · 四支柱雷达 · 宏观叙事时间轴', badges: ['工作台'], defaultTo: '/market' },
-  { id: 'page:/market?tab=macro', kind: 'page', code: 'M2', label: '市场 · 宏观与流动性', subtitle: '资金管道拓扑、SPX 周期、国债曲线与信用利差', badges: ['市场视角'], defaultTo: '/market?tab=macro' },
-  { id: 'page:/market?tab=cross_asset', kind: 'page', code: 'M3', label: '市场 · 波动与跨资产', subtitle: '36 ETF 跨资产记分板、CBOE IV 期限结构与 PCA', badges: ['市场视角'], defaultTo: '/market?tab=cross_asset' },
-  { id: 'page:/market?tab=breadth_sectors', kind: 'page', code: 'M4', label: '市场 · 广度与板块轮动', subtitle: '标普 500 252 日广度门禁 · RRG 轮动 · 伸展分位', badges: ['市场视角'], defaultTo: '/market?tab=breadth_sectors' },
-  { id: 'page:/quant', kind: 'page', code: '4', label: '量化验证 · 事件验证', subtitle: '事件标点图、Dev/OOS 记分卡与晋升档案', badges: ['工作台'], defaultTo: '/quant?tab=events' },
+  { id: 'page:/options', kind: 'page', code: '2', label: '期权专舱', subtitle: 'CBOE IV 期限结构、VRP 恐慌溢价、偏度与预期波动标尺', badges: ['工作台'], defaultTo: '/options' },
+  { id: 'page:/portfolio', kind: 'page', code: '3', label: '自选与提醒', subtitle: '自选观察清单、条件触发提醒与待审研报队列', badges: ['工作台'], defaultTo: '/portfolio' },
+  { id: 'page:/market', kind: 'page', code: '4', label: '市场归因 · 概览与双平面雷达', subtitle: '市场裁决 · 四支柱雷达 · 宏观叙事时间轴', badges: ['工作台'], defaultTo: '/market' },
+  { id: 'page:/market?tab=macro', kind: 'page', code: 'M2', label: '市场 · 宏观与利率', subtitle: '资金管道拓扑、SPX 周期、国债曲线与信用利差', badges: ['市场视角'], defaultTo: '/market?tab=macro' },
+  { id: 'page:/market?tab=breadth_sectors', kind: 'page', code: 'M3', label: '市场 · 板块与广度', subtitle: '标普 500 252 日广度门禁 · RRG 轮动 · 伸展分位', badges: ['市场视角'], defaultTo: '/market?tab=breadth_sectors' },
+  { id: 'page:/market?tab=cross_asset', kind: 'page', code: 'M4', label: '市场 · 跨资产轮动', subtitle: '36 ETF 跨资产记分板、PCA 因子与相关性矩阵', badges: ['市场视角'], defaultTo: '/market?tab=cross_asset' },
+  { id: 'page:/quant', kind: 'page', code: '5', label: '量化验证 · 事件验证', subtitle: '事件标点图、Dev/OOS 记分卡与晋升档案', badges: ['工作台'], defaultTo: '/quant?tab=events' },
   { id: 'page:/quant?tab=strategies', kind: 'page', code: 'Q2', label: '量化验证 · 策略验证', subtitle: '声明式策略双基准、Tearsheet、实时蒙特卡洛与危机解剖', badges: ['量化视角'], defaultTo: '/quant?tab=strategies' },
   { id: 'page:/quant?tab=ledger', kind: 'page', code: 'Q3', label: '量化验证 · 不可篡改账本', subtitle: '事件与策略双哈希链审计与两级 FDR', badges: ['量化视角'], defaultTo: '/quant?tab=ledger' },
 ]
@@ -574,7 +575,7 @@ function CommandPaletteDialog({ onClose }: { onClose: () => void }) {
         <span aria-hidden="true" data-beam="on" className="tb-beam-ring" />
         <Dialog.Title className="sr-only">命令面板</Dialog.Title>
         <div className="relative z-10 flex flex-col overflow-hidden rounded-[inherit]">
-          <div className="flex items-center gap-2.5 bg-white/[0.02] px-3.5 py-3">
+          <div className="flex items-center gap-2.5 bg-surface/65 px-3.5 py-3">
             <LivingAiOrb size={18} busy={loadingSources || proposing} />
             <input
               ref={inputRef}
@@ -618,7 +619,7 @@ function CommandPaletteDialog({ onClose }: { onClose: () => void }) {
           <hr aria-hidden="true" className="tb-hairline" />
           {loadingSources && (
             <>
-              <p className="bg-white/[0.015] px-3.5 py-1.5 text-xs text-muted">
+              <p className="bg-surface/55 px-3.5 py-1.5 text-xs text-muted">
                 全局搜索索引加载中…
               </p>
               <hr aria-hidden="true" className="tb-hairline" />
@@ -629,7 +630,7 @@ function CommandPaletteDialog({ onClose }: { onClose: () => void }) {
               <div
                 role="status"
                 aria-live="polite"
-                className="flex items-center gap-2 bg-white/[0.02] px-3.5 py-2 text-xs text-info"
+                className="flex items-center gap-2 bg-surface/65 px-3.5 py-2 text-xs text-info"
               >
                 <Loader2 className="h-3.5 w-3.5 animate-spin" aria-hidden="true" />
                 <span>正在生成 0-LLM 操作确认卡片…</span>
@@ -656,7 +657,7 @@ function CommandPaletteDialog({ onClose }: { onClose: () => void }) {
                     setProposalError(null)
                     window.setTimeout(() => inputRef.current?.focus(), 0)
                   }}
-                  className="inline-flex items-center gap-1 rounded-full border border-white/[0.10] bg-white/[0.04] px-2.5 py-0.5 text-xs text-secondary transition-colors hover:bg-white/[0.08] hover:text-primary"
+                  className="inline-flex items-center gap-1 rounded-full border border-border bg-surface px-2.5 py-0.5 text-xs text-secondary transition-colors hover:bg-hover hover:text-primary"
                 >
                   <ArrowLeft className="h-3 w-3" aria-hidden="true" />
                   <span>返回搜索</span>
@@ -665,7 +666,7 @@ function CommandPaletteDialog({ onClose }: { onClose: () => void }) {
               <AiActionConfirmCard proposal={proposal} />
             </div>
           ) : (
-            <ul role="listbox" aria-label="搜索结果" className="max-h-80 overflow-y-auto py-1 text-table">
+            <ul role="listbox" aria-label="搜索结果" className="tb-porcelain mx-2 my-1.5 max-h-80 overflow-y-auto py-1 text-table">
               {filtered.length === 0 ? (
                 <li className="px-4 py-6 text-center text-xs text-muted">无匹配项</li>
               ) : (
@@ -680,7 +681,7 @@ function CommandPaletteDialog({ onClose }: { onClose: () => void }) {
                     onMouseEnter={() => setActiveIndex(idx)}
                     className={cn(
                       'tb-editorial-row flex items-center justify-between gap-2 px-3.5 py-2 transition-colors',
-                      idx === clampedActiveIndex ? 'bg-warn/[0.08] text-primary' : 'text-primary hover:bg-white/[0.04]',
+                      idx === clampedActiveIndex ? 'bg-info/[0.08] text-primary' : 'text-primary hover:bg-hover/70',
                     )}
                   >
                     <button
@@ -697,7 +698,7 @@ function CommandPaletteDialog({ onClose }: { onClose: () => void }) {
                       {item.badges.map((b) => (
                         <span
                           key={b}
-                          className="rounded-md border border-white/[0.09] bg-white/[0.04] px-1.5 py-0.5 text-xs text-secondary"
+                          className="rounded-md border border-border bg-elevated px-1.5 py-0.5 text-xs text-secondary"
                         >
                           {b}
                         </span>
@@ -711,7 +712,7 @@ function CommandPaletteDialog({ onClose }: { onClose: () => void }) {
                             e.stopPropagation()
                             commitQuickFact(item)
                           }}
-                          className="inline-flex items-center rounded-md border border-warn/[0.24] bg-warn/[0.08] px-2 py-0.5 text-xs font-medium text-info transition-colors hover:bg-warn/[0.16] hover:text-primary"
+                          className="inline-flex items-center rounded-md border border-info/25 bg-info/[0.08] px-2 py-0.5 text-xs font-medium text-info transition-colors hover:bg-info/15 hover:text-primary"
                         >
                           <span>速览</span>
                         </button>
@@ -723,7 +724,7 @@ function CommandPaletteDialog({ onClose }: { onClose: () => void }) {
             </ul>
           )}
           <hr aria-hidden="true" className="tb-hairline" />
-          <footer className="flex flex-wrap items-center justify-between gap-2 bg-white/[0.015] px-3.5 py-2 text-xs text-muted">
+          <footer className="flex flex-wrap items-center justify-between gap-2 bg-surface/55 px-3.5 py-2 text-xs text-muted">
             <span className="truncate">
               个股/ETF Enter 速览 · 提醒 SPY &gt; 600 生成提案
               {stockCount > 0 ? ` · 已索引 ${stockCount} 股` : ''}
@@ -732,13 +733,13 @@ function CommandPaletteDialog({ onClose }: { onClose: () => void }) {
               {eventCount > 0 ? ` · ${eventCount} 事件` : ''}
             </span>
             <span className="inline-flex shrink-0 items-center gap-1.5">
-              <kbd className="rounded border border-white/[0.12] bg-white/[0.04] px-1.5 py-0.5 font-mono text-xs text-secondary">
+              <kbd className="rounded border border-border bg-surface px-1.5 py-0.5 font-mono text-xs text-secondary">
                 ↑↓
               </kbd>
-              <kbd className="rounded border border-white/[0.12] bg-white/[0.04] px-1.5 py-0.5 font-mono text-xs text-secondary">
+              <kbd className="rounded border border-border bg-surface px-1.5 py-0.5 font-mono text-xs text-secondary">
                 ↵
               </kbd>
-              <kbd className="rounded border border-white/[0.12] bg-white/[0.04] px-1.5 py-0.5 font-mono text-xs text-secondary">
+              <kbd className="rounded border border-border bg-surface px-1.5 py-0.5 font-mono text-xs text-secondary">
                 Esc
               </kbd>
             </span>
@@ -753,7 +754,7 @@ const SHORTCUTS = [
   ['⌘K / Ctrl+K', '打开或关闭命令面板'],
   ['⌘I / Ctrl+I', '打开或关闭 DeepSeek AI Copilot 面板'],
   ['Shift+Enter', '在命令面板中直接打开标的速览'],
-  ['1 – 4', '直达工作台：1 今日决策 · 2 自选与提醒 · 3 市场归因 · 4 量化验证'],
+  ['1 – 5', '直达工作台：1 今日决策 · 2 期权专舱 · 3 自选与提醒 · 4 市场归因 · 5 量化验证'],
   ['/', '聚焦页内搜索（其他页打开命令面板）'],
   ['↑ / ↓ 或 j / k', '在主表中移动行光标（详情抽屉打开时联动切换）'],
   ['Enter', '打开当前光标行详情'],
@@ -793,18 +794,18 @@ export function ShortcutSheet({ open, onOpenChange }: { open: boolean; onOpenCha
               type="button"
               onClick={() => onOpenChange(false)}
               aria-label="关闭快捷键速查表"
-              className="rounded p-1 text-secondary transition-colors hover:bg-white/[0.08] hover:text-primary"
+              className="rounded p-1 text-secondary transition-colors hover:bg-hover hover:text-primary"
             >
               <X className="h-4 w-4" aria-hidden="true" />
             </button>
           </div>
-          <dl className="space-y-2">
+          <dl className="tb-porcelain space-y-2 p-3.5">
             {SHORTCUTS.map(([keys, desc]) => (
               <div
                 key={keys}
-                className="flex items-baseline justify-between gap-4 border-b border-white/[0.07] pb-2 last:border-0 last:pb-0"
+                className="flex items-baseline justify-between gap-4 border-b border-border pb-2 last:border-0 last:pb-0"
               >
-                <dt className="shrink-0 rounded border border-white/[0.12] bg-white/[0.05] px-2 py-0.5 font-mono text-xs text-primary">
+                <dt className="shrink-0 rounded border border-border bg-elevated px-2 py-0.5 font-mono text-xs text-primary">
                   {keys}
                 </dt>
                 <dd className="text-right text-xs text-secondary">{desc}</dd>

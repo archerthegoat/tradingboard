@@ -14491,6 +14491,57 @@
         ],
         "title": "FedFuturesNodeModel"
       },
+      "FedHorizonDistributionModel": {
+        "properties": {
+          "horizon_key": {
+            "type": "string",
+            "title": "Horizon Key"
+          },
+          "label_zh": {
+            "type": "string",
+            "title": "Label Zh"
+          },
+          "target_date": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Target Date"
+          },
+          "implied_rate": {
+            "type": "number",
+            "title": "Implied Rate"
+          },
+          "delta_vs_current_bp": {
+            "type": "number",
+            "title": "Delta Vs Current Bp"
+          },
+          "modal_step_bp": {
+            "type": "integer",
+            "title": "Modal Step Bp"
+          },
+          "buckets": {
+            "items": {
+              "$ref": "#/components/schemas/RateStepProbabilityModel"
+            },
+            "type": "array",
+            "title": "Buckets"
+          }
+        },
+        "type": "object",
+        "required": [
+          "horizon_key",
+          "label_zh",
+          "implied_rate",
+          "delta_vs_current_bp",
+          "modal_step_bp"
+        ],
+        "title": "FedHorizonDistributionModel"
+      },
       "FedPivotTriggersModel": {
         "properties": {
           "claims_gt_240k": {
@@ -14760,6 +14811,23 @@
             },
             "type": "array",
             "title": "Futures Strip"
+          },
+          "pricing_source": {
+            "type": "string",
+            "title": "Pricing Source",
+            "default": "unavailable"
+          },
+          "pricing_source_note_zh": {
+            "type": "string",
+            "title": "Pricing Source Note Zh",
+            "default": ""
+          },
+          "horizon_distributions": {
+            "items": {
+              "$ref": "#/components/schemas/FedHorizonDistributionModel"
+            },
+            "type": "array",
+            "title": "Horizon Distributions"
           }
         },
         "type": "object",
@@ -21400,6 +21468,81 @@
             ],
             "title": "Provenance",
             "default": "fact"
+          },
+          "title_en": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Title En"
+          },
+          "summary_en": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Summary En"
+          },
+          "lang": {
+            "type": "string",
+            "enum": [
+              "en",
+              "zh"
+            ],
+            "title": "Lang",
+            "default": "en"
+          },
+          "translated_at": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Translated At"
+          },
+          "previous": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Previous"
+          },
+          "estimate": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Estimate"
+          },
+          "actual": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Actual"
           }
         },
         "type": "object",
@@ -27684,6 +27827,44 @@
           "label"
         ],
         "title": "RateCurveNodeModel"
+      },
+      "RateStepProbabilityModel": {
+        "properties": {
+          "delta_bp": {
+            "type": "integer",
+            "title": "Delta Bp"
+          },
+          "label_zh": {
+            "type": "string",
+            "title": "Label Zh"
+          },
+          "target_lower": {
+            "type": "number",
+            "title": "Target Lower"
+          },
+          "target_upper": {
+            "type": "number",
+            "title": "Target Upper"
+          },
+          "midpoint": {
+            "type": "number",
+            "title": "Midpoint"
+          },
+          "probability_pct": {
+            "type": "number",
+            "title": "Probability Pct"
+          }
+        },
+        "type": "object",
+        "required": [
+          "delta_bp",
+          "label_zh",
+          "target_lower",
+          "target_upper",
+          "midpoint",
+          "probability_pct"
+        ],
+        "title": "RateStepProbabilityModel"
       },
       "RealizedComparisonCurveModel": {
         "properties": {

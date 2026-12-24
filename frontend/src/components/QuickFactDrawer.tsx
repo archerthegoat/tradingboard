@@ -572,7 +572,7 @@ function PendingReviewSection({
       aria-label="待审增量重估卡片"
       data-testid="pending-dossier-review-card"
       data-tone="violet"
-      className="tb-plate tb-glow-stress flex flex-col gap-3 p-4 text-xs"
+      className="tb-porcelain tb-glow-stress flex flex-col gap-3 p-4 text-xs"
     >
       <div className="flex flex-wrap items-start justify-between gap-2">
         <div className="min-w-0 space-y-1">
@@ -633,7 +633,7 @@ function PendingReviewSection({
       )}
 
       {(review.critic_summary || criticChallenges.length > 0) && (
-        <div className="space-y-1.5 rounded-md border border-amber-500/30 bg-amber-500/[0.07] p-3">
+        <div className="space-y-1.5 rounded-md border border-warn/30 bg-warn/[0.07] p-3">
           <div className="inline-flex items-center gap-1.5 font-medium text-warn">
             <ShieldAlert className="h-3.5 w-3.5" aria-hidden="true" />
             <span>独立 Critic 质疑与证伪点</span>
@@ -659,7 +659,7 @@ function PendingReviewSection({
               `请调用 propose_decide_pending_dossier 发起确认提案，采纳 ${symbol} v${review.version} 待审研报作为最新 active 基准档案（action=approve）。`,
             )
           }
-          className="inline-flex h-8 items-center gap-1 rounded-md border border-emerald-400/40 bg-emerald-500/14 px-3 text-xs font-medium text-pos transition-colors hover:bg-emerald-500/24"
+          className="inline-flex h-8 items-center gap-1 rounded-md border border-pos/35 bg-pos/10 px-3 text-xs font-medium text-pos transition-colors hover:bg-pos/18"
         >
           <span>✅ 采纳为新基准</span>
         </button>
@@ -670,7 +670,7 @@ function PendingReviewSection({
               `请调用 propose_decide_pending_dossier 将 ${symbol} v${review.version} 待审草案标记为 rejected（附修改意见），并用 tb_calc_valuation_scenarios 重新测算 Bear/Base/Bull 估值区间：`,
             )
           }
-          className="inline-flex h-8 items-center gap-1 rounded-md border border-amber-400/40 bg-amber-500/12 px-3 text-xs font-medium text-warn transition-colors hover:bg-amber-500/22"
+          className="inline-flex h-8 items-center gap-1 rounded-md border border-warn/35 bg-warn/10 px-3 text-xs font-medium text-warn transition-colors hover:bg-warn/18"
         >
           <span>↩️ 附意见打回重算</span>
         </button>
@@ -699,7 +699,7 @@ function ActiveDossierSection({
 }) {
   const hash = dossier.tb_data_hash?.trim() || null
   return (
-    <section aria-label="当前基准买方研报" className="tb-plate flex flex-col gap-3 p-4 text-xs">
+    <section aria-label="当前基准买方研报" className="tb-porcelain flex flex-col gap-3 p-4 text-xs">
       <div className="flex flex-wrap items-start justify-between gap-2">
         <div className="min-w-0 space-y-1">
           <div className="flex flex-wrap items-center gap-1.5">
@@ -760,7 +760,7 @@ function SectorPlaybookSection({
   const peers = playbook.peer_symbols ?? []
 
   return (
-    <section aria-label="所属行业研究手册" className="tb-plate flex flex-col gap-3 p-4 text-xs">
+    <section aria-label="所属行业研究手册" className="tb-porcelain flex flex-col gap-3 p-4 text-xs">
       <div className="flex flex-wrap items-start justify-between gap-2">
         <div className="min-w-0 space-y-1">
           <div className="flex flex-wrap items-center gap-1.5">
@@ -1030,7 +1030,7 @@ export function QuickFactDrawer({
       <header
         className={cn(
           'flex flex-col gap-2.5 px-4 pt-3.5 pb-3',
-          docked ? 'border-b border-white/10 bg-transparent' : 'border-b border-border bg-surface',
+          docked ? 'border-b border-border bg-transparent' : 'border-b border-border bg-surface',
         )}
       >
         <div className="flex items-start justify-between gap-2">
@@ -1076,7 +1076,7 @@ export function QuickFactDrawer({
           <div
             role="tablist"
             aria-label="标的速览标签"
-            className="grid w-full grid-cols-2 gap-1 rounded-full border border-white/12 bg-white/[0.04] p-0.5"
+            className="tb-dock-trough grid w-full grid-cols-2 gap-1"
           >
             {(
               [
@@ -1111,13 +1111,13 @@ export function QuickFactDrawer({
                   className={cn(
                     'inline-flex min-w-0 items-center justify-center gap-1 rounded-full px-2 py-1.5 text-xs font-medium transition-colors',
                     selected
-                      ? 'bg-white/[0.14] text-primary shadow-[inset_0_1px_0_rgba(255,255,255,0.22)]'
+                      ? 'tb-dock-pill text-primary'
                       : 'text-secondary hover:text-primary',
                   )}
                 >
                   <span className="truncate">{tab.label}</span>
                   {tab.badge && (
-                    <span className="shrink-0 rounded-full border border-white/15 bg-white/[0.08] px-1.5 py-0.5 font-mono text-xs text-info">
+                    <span className="shrink-0 rounded-full border border-info/25 bg-info/10 px-1.5 py-0.5 font-mono text-xs text-info">
                       {tab.badge}
                     </span>
                   )}
@@ -1136,24 +1136,24 @@ export function QuickFactDrawer({
               data-testid="quick-fact-loading-skeleton"
               className="space-y-3 py-4"
             >
-              <div className="h-16 animate-pulse rounded-xl bg-white/[0.06]" />
-              <div className="h-24 animate-pulse rounded-xl bg-white/[0.05]" />
-              <div className="h-20 animate-pulse rounded-xl bg-white/[0.05]" />
+              <div className="h-16 animate-pulse rounded-xl bg-hover" />
+              <div className="h-24 animate-pulse rounded-xl bg-elevated" />
+              <div className="h-20 animate-pulse rounded-xl bg-elevated" />
             </div>
           ) : q.isError && !fact ? (
-            <div role="alert" className="my-4 space-y-2 rounded-md border border-rose-500/30 bg-rose-500/10 p-4 text-rose-200">
+            <div role="alert" className="my-4 space-y-2 rounded-md border border-neg/30 bg-neg/10 p-4 text-neg">
               <div className="flex items-center justify-between gap-2">
-                <span className="font-medium text-rose-100">{symbol} 实时速览读取失败</span>
+                <span className="font-medium text-neg">{symbol} 实时速览读取失败</span>
                 <button
                   type="button"
                   onClick={() => void q.refetch()}
-                  className="inline-flex items-center gap-1 rounded border border-rose-400/40 bg-rose-500/18 px-2.5 py-1 text-xs font-medium text-rose-100 hover:bg-rose-500/28"
+                  className="inline-flex items-center gap-1 rounded border border-neg/35 bg-surface px-2.5 py-1 text-xs font-medium text-neg hover:bg-hover"
                 >
                   <RotateCcw className="h-3.5 w-3.5" aria-hidden="true" />
                   <span>重试</span>
                 </button>
               </div>
-              <p className="text-xs text-rose-200/90">{liveErr}</p>
+              <p className="text-xs text-secondary">{liveErr}</p>
             </div>
           ) : !fact || fact.symbol.toUpperCase() !== activeSymbol ? (
             <div className="py-5 leading-relaxed text-secondary">
@@ -1248,8 +1248,8 @@ export function QuickFactDrawer({
                         className={cn(
                           'flex flex-col gap-1 rounded-md border px-3 py-2 text-xs tabular-nums',
                           t.triggered
-                            ? 'border-amber-400/40 bg-amber-500/12'
-                            : 'border-border bg-surface/75',
+                            ? 'border-warn/35 bg-warn/10'
+                            : 'border-border bg-surface/85',
                         )}
                       >
                         <div className="flex flex-wrap items-center justify-between gap-2">
@@ -1339,19 +1339,19 @@ export function QuickFactDrawer({
                   </ul>
                 ) : isLiveLoading ? (
                   <div role="status" aria-busy="true" className="space-y-2">
-                    <div className="h-9 animate-pulse rounded bg-white/[0.06]" />
+                    <div className="h-9 animate-pulse rounded bg-hover" />
                     <p className="text-xs text-muted">正在拉取实时 SEC 财报排雷与同业对比…</p>
                   </div>
                 ) : q.isError ? (
                   <div
                     role="alert"
-                    className="flex items-center justify-between gap-3 rounded-md border border-rose-500/30 bg-rose-500/10 px-3 py-2.5 text-xs text-rose-200"
+                    className="flex items-center justify-between gap-3 rounded-md border border-neg/30 bg-neg/10 px-3 py-2.5 text-xs text-neg"
                   >
                     <span className="min-w-0">实时排雷读取失败（{liveErr}），下方仅展示缓存预览。</span>
                     <button
                       type="button"
                       onClick={() => void q.refetch()}
-                      className="inline-flex shrink-0 items-center gap-1 rounded border border-rose-400/40 bg-rose-500/18 px-2.5 py-1 text-xs font-medium text-rose-100 hover:bg-rose-500/28"
+                      className="inline-flex shrink-0 items-center gap-1 rounded border border-neg/35 bg-surface px-2.5 py-1 text-xs font-medium text-neg hover:bg-hover"
                     >
                       <RotateCcw className="h-3 w-3" aria-hidden="true" />
                       <span>重试</span>
@@ -1407,20 +1407,20 @@ export function QuickFactDrawer({
                       <div className="relative mt-2.5 flex h-5 items-center">
                         <div className="h-1.5 w-full rounded-full bg-surface" />
                         <div
-                          className="absolute h-2 rounded-full bg-sky-500/25 ring-1 ring-sky-400/30"
+                          className="absolute h-2 rounded-full bg-info/20 ring-1 ring-info/30"
                           style={{
                             left: `${bandGeom.p20Pct}%`,
                             width: `${Math.max(2, bandGeom.p80Pct - bandGeom.p20Pct)}%`,
                           }}
                         />
                         <div
-                          className="absolute h-3.5 w-[2px] -translate-x-1/2 bg-sky-400"
+                          className="absolute h-3.5 w-[2px] -translate-x-1/2 bg-info"
                           style={{ left: `${bandGeom.p50Pct}%` }}
                         />
                         {bandGeom.currPct != null && (
                           <div
                             data-testid="quick-fact-current-dot"
-                            className="absolute h-3.5 w-3.5 -translate-x-1/2 rounded-full border-2 border-sky-300 bg-primary ring-2 ring-sky-400/25"
+                            className="absolute h-3.5 w-3.5 -translate-x-1/2 rounded-full border-2 border-info bg-surface ring-2 ring-info/25"
                             style={{ left: `${bandGeom.currPct}%` }}
                           />
                         )}
@@ -1499,7 +1499,7 @@ export function QuickFactDrawer({
                               <span
                                 className={cn(
                                   'h-2 w-2 shrink-0 rounded-full',
-                                  b.sentiment > 0 ? 'bg-emerald-400' : b.sentiment < 0 ? 'bg-rose-400' : 'bg-slate-400',
+                                  b.sentiment > 0 ? 'bg-pos' : b.sentiment < 0 ? 'bg-neg' : 'bg-slate-400',
                                 )}
                                 aria-label={sLabel}
                                 title={sLabel}
@@ -1668,7 +1668,7 @@ export function QuickFactDrawer({
         <footer
           className={cn(
             'flex flex-wrap items-center justify-between gap-3 px-4 py-3',
-            docked ? 'border-t border-white/10 bg-transparent' : 'border-t border-border bg-surface',
+            docked ? 'border-t border-border bg-transparent' : 'border-t border-border bg-surface',
           )}
         >
           <div className="flex flex-wrap items-center gap-2">

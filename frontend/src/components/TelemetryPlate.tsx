@@ -26,13 +26,13 @@ export type TelemetryPlateProps = {
 }
 
 const VERDICT_RIBBON_STYLE: Record<ObsidianBadgeTone, { bar: string; dot: string }> = {
-  neutral: { bar: 'bg-white/[0.015]', dot: 'bg-zinc-400' },
-  pos: { bar: 'bg-white/[0.015]', dot: 'bg-pos' },
-  neg: { bar: 'bg-white/[0.015]', dot: 'bg-neg' },
-  warn: { bar: 'bg-white/[0.015]', dot: 'bg-warn' },
-  info: { bar: 'bg-white/[0.015]', dot: 'bg-info' },
-  violet: { bar: 'bg-white/[0.015]', dot: 'bg-accent-violet' },
-  stale: { bar: 'bg-transparent', dot: 'bg-zinc-500' },
+  neutral: { bar: 'bg-elevated/60', dot: 'bg-slate-400' },
+  pos: { bar: 'bg-pos/[0.04]', dot: 'bg-pos' },
+  neg: { bar: 'bg-neg/[0.04]', dot: 'bg-neg' },
+  warn: { bar: 'bg-warn/[0.04]', dot: 'bg-warn' },
+  info: { bar: 'bg-info/[0.04]', dot: 'bg-info' },
+  violet: { bar: 'bg-accent-violet/[0.04]', dot: 'bg-accent-violet' },
+  stale: { bar: 'bg-transparent', dot: 'bg-slate-400' },
 }
 
 const STRESS_GLOW_TONE: Partial<Record<ObsidianBadgeTone, 'warn' | 'info' | 'violet'>> = {
@@ -80,7 +80,7 @@ export function TelemetryPlate({
       data-tone={glowTone}
       className={cn('tb-plate overflow-hidden', stressed && 'tb-glow-stress', className)}
     >
-      <header className="flex flex-wrap items-center justify-between gap-3 border-b border-white/[0.07] px-5 py-3">
+      <header className="flex flex-wrap items-center justify-between gap-3 border-b border-border px-5 py-3">
         <div className="flex min-w-0 flex-wrap items-baseline gap-2.5">
           <h2 className="text-heading font-medium tracking-tight text-primary">{title}</h2>
           {subtitle && <span className="text-xs text-muted">{subtitle}</span>}
@@ -99,7 +99,7 @@ export function TelemetryPlate({
                 type="button"
                 aria-label={`${resolvedExplainerTitle}（怎么看）`}
                 title="怎么看"
-                className="inline-flex h-7 w-7 items-center justify-center rounded-md border border-transparent text-muted transition-colors hover:border-white/[0.11] hover:bg-white/[0.05] hover:text-primary"
+                className="inline-flex h-7 w-7 items-center justify-center rounded-md border border-transparent text-muted transition-colors hover:border-border hover:bg-hover hover:text-primary"
               >
                 <HelpCircle className="h-3.5 w-3.5" aria-hidden="true" />
               </Popover.Trigger>
@@ -109,13 +109,13 @@ export function TelemetryPlate({
                     aria-label={resolvedExplainerTitle}
                     className="tb-glass w-[360px] max-w-[90vw] rounded-2xl p-4 text-xs leading-relaxed text-secondary"
                   >
-                    <div className="mb-2.5 flex items-center justify-between gap-2 border-b border-white/[0.07] pb-2">
+                    <div className="mb-2.5 flex items-center justify-between gap-2 border-b border-border pb-2">
                       <p className="text-table font-semibold text-primary">{resolvedExplainerTitle}</p>
                       <button
                         type="button"
                         onClick={() => setGuideOpen(false)}
                         aria-label="关闭阅读指南"
-                        className="inline-flex h-6 w-6 items-center justify-center rounded-full text-muted transition-colors hover:bg-white/[0.08] hover:text-primary"
+                        className="inline-flex h-6 w-6 items-center justify-center rounded-full text-muted transition-colors hover:bg-hover hover:text-primary"
                       >
                         <X className="h-3.5 w-3.5" aria-hidden="true" />
                       </button>
@@ -123,7 +123,7 @@ export function TelemetryPlate({
                     <ol className="space-y-2">
                       {explainerSteps!.map((step, idx) => (
                         <li key={`${idx}-${step.slice(0, 16)}`} className="flex items-start gap-2">
-                          <span className="mt-0.5 inline-flex h-4 w-4 shrink-0 items-center justify-center rounded-full border border-warn/[0.24] bg-warn/[0.08] font-mono text-xs text-info">
+                          <span className="mt-0.5 inline-flex h-4 w-4 shrink-0 items-center justify-center rounded-full border border-info/25 bg-info/[0.08] font-mono text-xs text-info">
                             {idx + 1}
                           </span>
                           <span className="min-w-0 flex-1 text-xs leading-relaxed text-secondary">{step}</span>
@@ -152,7 +152,7 @@ export function TelemetryPlate({
               onDragEnd={() => setDraggingChart(null)}
               aria-label={`拖拽或点击挂载至 Copilot：${chartFocus.title}`}
               title={`拖拽或点击挂载至 Copilot：${chartFocus.title}`}
-              className="inline-flex h-7 cursor-grab items-center gap-0.5 rounded-md border border-transparent px-1.5 text-xs font-medium text-muted transition-colors hover:border-warn/[0.22] hover:bg-warn/[0.09] hover:text-info active:cursor-grabbing"
+              className="inline-flex h-7 cursor-grab items-center gap-0.5 rounded-md border border-transparent px-1.5 text-xs font-medium text-muted transition-colors hover:border-info/25 hover:bg-info/[0.08] hover:text-info active:cursor-grabbing"
             >
               <GripVertical className="h-3.5 w-3.5" aria-hidden="true" />
               <span className="sr-only">AI</span>
@@ -165,7 +165,7 @@ export function TelemetryPlate({
         <div
           data-role="verdict-ribbon"
           data-tone={verdictTone}
-          className={cn('flex items-center gap-2.5 border-b border-white/[0.06] px-5 py-2', ribbonStyle.bar)}
+          className={cn('flex items-center gap-2.5 border-b border-border px-5 py-2', ribbonStyle.bar)}
         >
           <span aria-hidden="true" className={cn('h-1.5 w-1.5 shrink-0 rounded-full', ribbonStyle.dot)} />
           <p className="min-w-0 flex-1 text-table font-medium leading-snug text-primary">{verdictHeadline}</p>

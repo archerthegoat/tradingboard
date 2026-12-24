@@ -179,9 +179,11 @@ const TOOL_LABEL_MAP: Record<string, string> = {
 
 const PAGE_LABELS: Record<string, string> = {
   market: '市场归因',
-  macro: '宏观与流动性',
-  volatility: '波动与跨资产',
-  sectors: '广度与板块轮动',
+  macro: '宏观与利率',
+  options: '期权专舱',
+  cross_asset: '跨资产轮动',
+  volatility: '期权专舱',
+  sectors: '板块与广度',
   radar: '今日决策',
   portfolio: '自选与提醒',
   quant: '量化验证',
@@ -228,6 +230,19 @@ function deriveRouteFallbackContext(
   const focusEvent: AiEventFocus | null =
     evId !== null || evKey !== null ? { id: evId, key: evKey, version: evVer } : null
 
+  if (pathname.startsWith('/options') || pathname.startsWith('/volatility')) {
+    return {
+      page: 'options',
+      subTab: rawTab,
+      timeRange: rawRange,
+      focusSymbol,
+      focusStrategy,
+      focusEvent,
+      combinerState: null,
+      chartFocus: null,
+    }
+  }
+
   if (pathname.startsWith('/portfolio')) {
     return {
       page: 'portfolio',
@@ -268,10 +283,10 @@ function deriveRouteFallbackContext(
     }
   }
 
-  const isVol = rawTab === 'cross_asset' || rawTab === 'volatility'
+  const isCrossAsset = rawTab === 'cross_asset' || rawTab === 'volatility'
   const isSectors = rawTab === 'breadth_sectors' || rawTab === 'sectors' || rawTab === 'breadth'
   const isMacro = rawTab === 'macro'
-  const page = isVol ? 'volatility' : isSectors ? 'sectors' : isMacro ? 'macro' : 'market'
+  const page = isCrossAsset ? 'cross_asset' : isSectors ? 'sectors' : isMacro ? 'macro' : 'market'
 
   return {
     page,
@@ -439,14 +454,14 @@ function ToolTraceList({
           {runningTraces.map((t, idx) => (
             <span
               key={t.call_id ?? `${t.tool_name}-${idx}`}
-              className="inline-flex max-w-full items-center gap-1.5 rounded-md border border-sky-400/35 bg-sky-500/12 px-2 py-0.5 text-xs text-info tabular-nums"
+              className="inline-flex max-w-full items-center gap-1.5 rounded-md border border-info/30 bg-info/10 px-2 py-0.5 text-xs text-info tabular-nums"
             >
               <Loader2 className="h-3 w-3 shrink-0 animate-spin" aria-hidden="true" />
               <span className="truncate">{formatTraceLabel(t)}</span>
             </span>
           ))}
           {okTraces.length > 0 && (
-            <span className="inline-flex items-center gap-1 rounded-md border border-emerald-400/25 bg-emerald-500/[0.08] px-2 py-0.5 text-xs text-pos tabular-nums">
+            <span className="inline-flex items-center gap-1 rounded-md border border-pos/25 bg-pos/[0.08] px-2 py-0.5 text-xs text-pos tabular-nums">
               <CheckCircle2 className="h-3 w-3 shrink-0" aria-hidden="true" />
               <span>已读取 {okTraces.length} 项数据</span>
             </span>
@@ -462,8 +477,8 @@ function ToolTraceList({
             className={cn(
               'inline-flex max-w-full items-center gap-1.5 rounded-md border px-2.5 py-0.5 text-xs tabular-nums transition-colors',
               hasUnrecoveredError
-                ? 'border-rose-400/35 bg-rose-500/10 text-neg hover:bg-rose-500/16'
-                : 'border-emerald-400/30 bg-emerald-500/10 text-pos hover:bg-emerald-500/16',
+                ? 'border-neg/30 bg-neg/10 text-neg hover:bg-neg/15'
+                : 'border-pos/30 bg-pos/10 text-pos hover:bg-pos/15',
             )}
           >
             {hasUnrecoveredError ? (
@@ -484,7 +499,7 @@ function ToolTraceList({
       {!hasRunning && expanded && (
         <div
           data-testid="copilot-tool-trace-details"
-          className="space-y-1.5 rounded-md border border-border bg-canvas/85 p-2.5 text-xs"
+          className="space-y-1.5 rounded-md border border-border bg-elevated p-2.5 text-xs"
         >
           {traces.map((t, idx) => (
             <div
@@ -555,7 +570,7 @@ function RichCardView({
               <button
                 type="button"
                 onClick={() => onInspectSymbol(card.symbol!)}
-                className="inline-flex items-center gap-0.5 rounded border border-sky-400/30 bg-sky-500/12 px-1.5 py-0.5 font-mono text-xs text-info transition-colors hover:bg-sky-500/20"
+                className="inline-flex items-center gap-0.5 rounded border border-info/25 bg-info/10 px-1.5 py-0.5 font-mono text-xs text-info transition-colors hover:bg-info/15"
               >
                 <span>{card.symbol}</span>
                 <ArrowUpRight className="h-3 w-3" aria-hidden="true" />
@@ -576,7 +591,7 @@ function RichCardView({
       {metrics.length > 0 && (
         <dl className="grid grid-cols-2 gap-2">
           {metrics.map((m, idx) => (
-            <div key={`${card.card_id ?? card.title}-m-${idx}`} className="rounded border border-border bg-canvas/80 px-2.5 py-2">
+            <div key={`${card.card_id ?? card.title}-m-${idx}`} className="rounded border border-border bg-elevated/80 px-2.5 py-2">
               <dt className="text-xs text-secondary">{m.label}</dt>
               <dd className="mt-0.5 flex flex-wrap items-baseline gap-1.5">
                 <span className="font-mono text-body font-semibold text-primary">{m.value}</span>
@@ -598,7 +613,7 @@ function RichCardView({
       {dataEntries.length > 0 && (
         <dl className="grid grid-cols-2 gap-2">
           {dataEntries.slice(0, 8).map(([k, v]) => (
-            <div key={k} className="flex items-baseline justify-between gap-2 rounded border border-border bg-canvas/70 px-2 py-1">
+            <div key={k} className="flex items-baseline justify-between gap-2 rounded border border-border bg-elevated/70 px-2 py-1">
               <dt className="truncate text-muted">{k}</dt>
               <dd className="font-mono text-primary">{String(v)}</dd>
             </div>
@@ -1039,7 +1054,7 @@ function AiCopilotDrawerPanel({
       <header
         className={cn(
           'flex flex-col gap-2 px-4 py-3',
-          docked ? 'border-b border-white/10 bg-transparent' : 'border-b border-border bg-surface',
+          docked ? 'border-b border-border bg-transparent' : 'border-b border-border bg-surface',
         )}
       >
         <div className="flex items-start justify-between gap-2">
@@ -1136,13 +1151,13 @@ function AiCopilotDrawerPanel({
           )}
 
           {sidecarDegradedNoKey && (
-            <div className="rounded-lg border border-amber-500/30 bg-amber-500/10 px-3.5 py-2.5 text-xs text-warn">
+            <div className="rounded-lg border border-warn/30 bg-warn/10 px-3.5 py-2.5 text-xs text-warn">
               侧车服务已连通，但尚未配置 DeepSeek API Key，实时推理暂不可用。
             </div>
           )}
 
           {healthState === 'online' && (
-              <section aria-label="交互式命令对话" className="tb-plate space-y-3 p-4">
+              <section aria-label="交互式命令对话" className="tb-porcelain space-y-3 p-4">
                 <div className="flex flex-wrap items-center justify-between gap-2">
                   <div className="flex items-center gap-1.5 text-table font-semibold text-primary">
                     {mode === 'deep' ? (
@@ -1198,7 +1213,7 @@ function AiCopilotDrawerPanel({
                         <div
                           key={turn.id}
                           data-testid="copilot-assistant-turn"
-                          className="space-y-2.5 rounded-lg border border-border bg-canvas/90 p-3.5"
+                          className="space-y-2.5 rounded-xl border border-border bg-elevated/75 p-3.5"
                         >
                           {(turnCitation || turn.streaming) && (
                             <div className="flex flex-wrap items-center justify-between gap-2 border-b border-border pb-2 text-xs">
@@ -1207,7 +1222,7 @@ function AiCopilotDrawerPanel({
                               </span>
                               <div className="flex flex-wrap items-center gap-1.5">
                                 {turnCitation && (
-                                  <span className="rounded border border-sky-500/30 bg-sky-500/12 px-1.5 py-0.5 font-mono text-xs text-info">
+                                  <span className="rounded border border-info/25 bg-info/10 px-1.5 py-0.5 font-mono text-xs text-info">
                                     {turnCitation}
                                   </span>
                                 )}
@@ -1243,7 +1258,7 @@ function AiCopilotDrawerPanel({
                           {turn.error && (
                             <div
                               role="alert"
-                              className="rounded-md border border-rose-500/30 bg-rose-500/10 px-3 py-2 text-xs text-neg"
+                              className="rounded-md border border-neg/30 bg-neg/10 px-3 py-2 text-xs text-neg"
                             >
                               {turn.error}
                             </div>
@@ -1260,7 +1275,7 @@ function AiCopilotDrawerPanel({
         <footer
           className={cn(
             'flex flex-col gap-2.5 px-5 py-3.5',
-            docked ? 'border-t border-white/10 bg-transparent' : 'border-t border-border bg-surface/95',
+            docked ? 'border-t border-border bg-transparent' : 'border-t border-border bg-surface/95',
           )}
         >
           {showContextTray && (
@@ -1272,7 +1287,7 @@ function AiCopilotDrawerPanel({
               {uiContext.focusSymbol && (
                 <span
                   data-testid="copilot-focus-symbol-chip"
-                  className="inline-flex items-center gap-1 rounded-full border border-sky-400/30 bg-sky-500/12 px-2 py-0.5 font-mono text-xs text-info"
+                  className="inline-flex items-center gap-1 rounded-full border border-info/25 bg-info/10 px-2 py-0.5 font-mono text-xs text-info"
                 >
                   <span>标的：{uiContext.focusSymbol}</span>
                   <button
@@ -1284,7 +1299,7 @@ function AiCopilotDrawerPanel({
                         closeQuickFact()
                       }
                     }}
-                    className="rounded-full p-0.5 text-secondary transition-colors hover:bg-white/[0.12] hover:text-primary"
+                    className="rounded-full p-0.5 text-secondary transition-colors hover:bg-hover hover:text-primary"
                   >
                     <X className="h-3 w-3" aria-hidden="true" />
                   </button>
@@ -1294,14 +1309,14 @@ function AiCopilotDrawerPanel({
                 <span
                   key={chart.chartId}
                   data-testid={`copilot-attached-chart-${chart.chartId}`}
-                  className="inline-flex max-w-full items-center gap-1 rounded-full border border-white/[0.14] bg-white/[0.06] px-2.5 py-0.5 text-xs text-info"
+                  className="inline-flex max-w-full items-center gap-1 rounded-full border border-border-strong bg-surface px-2.5 py-0.5 text-xs text-info"
                 >
                   <span className="truncate">图表：{chart.title}</span>
                   <button
                     type="button"
                     aria-label={`移除挂载图表：${chart.title}`}
                     onClick={() => ws.removeAttachedChart(chart.chartId)}
-                    className="shrink-0 rounded-full p-0.5 text-secondary transition-colors hover:bg-white/[0.12] hover:text-primary"
+                    className="shrink-0 rounded-full p-0.5 text-secondary transition-colors hover:bg-hover hover:text-primary"
                   >
                     <X className="h-3 w-3" aria-hidden="true" />
                   </button>
@@ -1312,7 +1327,7 @@ function AiCopilotDrawerPanel({
                   type="button"
                   onClick={() => ws.clearAttachedCharts()}
                   aria-label="清空全部挂载图表"
-                  className="rounded-full px-2 py-0.5 text-xs text-muted transition-colors hover:bg-white/[0.06] hover:text-primary"
+                  className="rounded-full px-2 py-0.5 text-xs text-muted transition-colors hover:bg-hover hover:text-primary"
                 >
                   清空
                 </button>
@@ -1368,7 +1383,7 @@ function AiCopilotDrawerPanel({
                   disabled={sidecarDegradedNoKey}
                   aria-label="向 DeepSeek Copilot 发送指令或提问"
                   placeholder={`输入问题或 /alert /watch /combine /mc /math /inbox /explain（Enter 发送，Shift+Enter 换行）…`}
-                  className="w-full resize-none rounded-lg border border-border-strong bg-canvas px-3 py-2 text-table text-primary outline-none placeholder:text-muted focus:border-info/60"
+                  className="w-full resize-none rounded-lg border border-border-strong bg-surface px-3 py-2 text-table text-primary outline-none placeholder:text-muted focus:border-info/60"
                 />
                 <div className="flex items-center justify-between gap-2">
                   <span className="text-xs text-muted">
@@ -1378,7 +1393,7 @@ function AiCopilotDrawerPanel({
                     <button
                       type="button"
                       onClick={stopStream}
-                      className="inline-flex h-8 shrink-0 items-center gap-1.5 rounded-md border border-rose-500/40 bg-rose-500/15 px-3 text-xs font-medium text-neg transition-colors hover:bg-rose-500/25"
+                      className="inline-flex h-8 shrink-0 items-center gap-1.5 rounded-md border border-neg/35 bg-neg/10 px-3 text-xs font-medium text-neg transition-colors hover:bg-neg/15"
                     >
                       <Square className="h-3 w-3" aria-hidden="true" />
                       <span>停止生成</span>

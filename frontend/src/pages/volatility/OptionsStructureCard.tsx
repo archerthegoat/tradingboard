@@ -61,54 +61,86 @@ const PER_EXPIRY_COLS: readonly DataTableColumn<ExpiryChainSummaryModel>[] = [
 
 function VolumePcrCard({ row }: { row: OptionsVolumePcrRowModel }) {
   const hasPcr = isNum(row.volume_pcr)
+  const callVol = isNum(row.call_volume) && row.call_volume >= 0 ? row.call_volume : null
+  const putVol = isNum(row.put_volume) && row.put_volume >= 0 ? row.put_volume : null
+  const totalVol = callVol != null && putVol != null ? callVol + putVol : null
+  const callShare = totalVol != null && totalVol > 0 && callVol != null ? (callVol / totalVol) * 100 : null
+  const putShare = callShare != null ? 100 - callShare : null
+
   return (
     <article
       data-testid={`options-pcr-${row.symbol}`}
-      className="flex flex-col gap-2 rounded-lg border border-white/[0.07] bg-[#08080A]/50 px-3.5 py-3 tabular-nums"
+      className="tb-porcelain flex flex-col gap-2.5 px-3.5 py-3 tabular-nums"
     >
       <header className="flex flex-wrap items-baseline justify-between gap-2">
         <div className="flex items-baseline gap-2">
           <span className="font-mono text-table font-semibold text-primary">{row.symbol}</span>
           <span className="text-xs text-secondary">{row.label}</span>
         </div>
-        <span className="font-mono text-xs text-muted">{row.as_of ?? '—'}</span>
+        <div className="flex items-baseline gap-2">
+          <span className={cn('font-mono text-table font-semibold', hasPcr ? 'text-primary' : 'text-muted')}>
+            {fmtNum(row.volume_pcr, 2)}
+          </span>
+          {isNum(row.volume_pcr_1y_pct) && (
+            <span className="rounded-full border border-border bg-elevated px-1.5 py-0.5 font-mono text-xs text-secondary">
+              1Y P{Math.round(row.volume_pcr_1y_pct)}
+            </span>
+          )}
+        </div>
       </header>
 
-      <div className="grid grid-cols-3 gap-2 text-xs">
-        <div className="flex flex-col gap-0.5">
-          <span className="text-muted">Call Vol</span>
-          <span className={cn('font-mono font-medium', isNum(row.call_volume) ? 'text-primary' : 'text-muted')}>
-            {fmtInt(row.call_volume)}
-          </span>
+      {/* Translucent Call vs Put Volume Split Bar */}
+      <div className="flex flex-col gap-1.5">
+        <div
+          role="img"
+          aria-label={
+            callShare != null && putShare != null
+              ? `${row.symbol} 看涨占比 ${callShare.toFixed(1)}%，看跌占比 ${putShare.toFixed(1)}%`
+              : `${row.symbol} 成交量分布暂缺`
+          }
+          className="flex h-2.5 w-full overflow-hidden rounded-full border border-border bg-elevated"
+        >
+          {callShare != null && putShare != null ? (
+            <>
+              <span
+                className="h-full bg-emerald-600/35 transition-[width] duration-300"
+                style={{ width: `${callShare.toFixed(1)}%` }}
+              />
+              <span className="h-full w-px shrink-0 bg-white/90" />
+              <span
+                className="h-full bg-rose-600/35 transition-[width] duration-300"
+                style={{ width: `${putShare.toFixed(1)}%` }}
+              />
+            </>
+          ) : null}
         </div>
-        <div className="flex flex-col gap-0.5">
-          <span className="text-muted">Put Vol</span>
-          <span className={cn('font-mono font-medium', isNum(row.put_volume) ? 'text-primary' : 'text-muted')}>
-            {fmtInt(row.put_volume)}
+
+        <div className="flex flex-wrap items-center justify-between gap-2 text-xs">
+          <span className="font-mono text-pos">
+            Call {fmtInt(row.call_volume)}
+            {callShare != null && <span className="ml-1 text-muted">({callShare.toFixed(0)}%)</span>}
           </span>
-        </div>
-        <div className="flex flex-col gap-0.5">
-          <span className="text-muted">Volume PCR</span>
-          <div className="flex flex-wrap items-baseline gap-1.5">
-            <span className={cn('font-mono text-table font-semibold', hasPcr ? 'text-primary' : 'text-muted')}>
-              {fmtNum(row.volume_pcr, 2)}
-            </span>
-            {isNum(row.volume_pcr_1y_pct) && (
-              <span className="font-mono text-xs text-secondary">
-                1Y P{Math.round(row.volume_pcr_1y_pct)}
-              </span>
-            )}
-          </div>
+          <span className="font-mono text-neg">
+            Put {fmtInt(row.put_volume)}
+            {putShare != null && <span className="ml-1 text-muted">({putShare.toFixed(0)}%)</span>}
+          </span>
         </div>
       </div>
+
+      <footer className="flex items-center justify-between gap-2 border-t border-border pt-1.5 text-xs text-muted">
+        <span>Volume PCR (Put ÷ Call)</span>
+        <span className="font-mono">{row.as_of ?? '—'}</span>
+      </footer>
     </article>
   )
 }
 
 export function OptionsStructureCard({
   optionsStructure,
+  compact = false,
 }: {
   optionsStructure?: OptionsStructurePanelModel | null
+  compact?: boolean
 }) {
   const symbol = optionsStructure?.symbol || 'SPY'
   const subtitle = optionsStructure?.as_of
@@ -130,40 +162,44 @@ export function OptionsStructureCard({
   return (
     <div data-testid="options-structure-card">
       <TelemetryPlate
-        title="期权成交结构、OPEX 与链上 Greeks"
+        title={compact ? 'OPEX 与期权结构' : '期权成交结构、OPEX 与链上 Greeks'}
         ariaLabel="期权成交结构、OPEX 与链上 Greeks"
         subtitle={subtitle}
         explainerTitle="期权成交结构、OPEX 与链上 Greeks · 怎么看"
         explainerSteps={EXPLAINER_STEPS}
       >
-        <div className="flex flex-col gap-4">
-          {/* OPEX Context Strip */}
+        <div className="flex flex-col gap-3.5">
+          {/* OPEX Context Well */}
           <div
             data-testid="options-opex-context"
-            className="flex flex-col gap-2 rounded-lg border border-white/[0.07] bg-[#08080A]/50 px-4 py-3 text-xs tabular-nums"
+            className="tb-porcelain flex flex-col gap-2 px-3.5 py-3 text-xs tabular-nums"
           >
             {opex && opexMeta ? (
               <>
                 <div className="flex flex-wrap items-center justify-between gap-2">
-                  <div className="flex flex-wrap items-center gap-2.5">
+                  <div className="flex flex-wrap items-center gap-2">
                     <StatusBadge tone={opexMeta.tone}>{opexMeta.label}</StatusBadge>
-                    <span className="text-secondary">
-                      下次月度 OPEX：
-                      <span className="ml-1 font-mono font-semibold text-primary">{opex.next_monthly_opex}</span>
-                      <span className="ml-1.5 font-mono text-warn">
-                        D-{opex.days_to_opex}（{opex.days_to_opex} 天）
-                      </span>
-                    </span>
-                    <span className="text-muted">
-                      前次结算：
-                      <span className="ml-1 font-mono text-secondary">{opex.prev_monthly_opex}</span>
-                      <span className="ml-1 font-mono">（{opex.days_since_prev_opex} 天前结算）</span>
+                    <span className="font-mono text-warn font-semibold">
+                      D-{opex.days_to_opex}
                     </span>
                   </div>
                   <span className="font-mono text-muted">截至 {opex.as_of}</span>
                 </div>
+                <div className="flex flex-wrap items-center gap-x-3 gap-y-1 text-secondary">
+                  <span>
+                    下次月度 OPEX：
+                    <span className="ml-1 font-mono font-semibold text-primary">{opex.next_monthly_opex}</span>
+                  </span>
+                  <span className="text-muted">
+                    前次结算：
+                    <span className="ml-1 font-mono text-secondary">{opex.prev_monthly_opex}</span>
+                    <span className="ml-1 font-mono">（{opex.days_since_prev_opex} 天前结算）</span>
+                  </span>
+                </div>
                 {opex.regime_explainer_zh && (
-                  <p className="leading-relaxed text-secondary">{opex.regime_explainer_zh}</p>
+                  <p className="border-t border-border pt-2 leading-relaxed text-secondary">
+                    {opex.regime_explainer_zh}
+                  </p>
                 )}
               </>
             ) : (
@@ -171,58 +207,62 @@ export function OptionsStructureCard({
             )}
           </div>
 
-          {/* Independent ETF Volume PCR Cards */}
+          {/* Independent ETF Volume PCR Split-Bar Cards */}
           <div className="flex flex-col gap-2">
-            <span className="text-xs font-medium uppercase tracking-[0.06em] text-muted">
+            <span className="text-xs font-medium tracking-[0.04em] text-muted">
               独立 ETF 期权成交量 PCR
             </span>
             {volumePcr.length > 0 ? (
-              <div className="grid grid-cols-1 gap-3 md:grid-cols-3">
+              <div className={cn('grid grid-cols-1 gap-2.5', !compact && 'md:grid-cols-3')}>
                 {volumePcr.map((row) => (
                   <VolumePcrCard key={row.symbol} row={row} />
                 ))}
               </div>
             ) : (
-              <div className="rounded-lg border border-white/[0.07] bg-[#08080A]/50 px-4 py-4 text-xs text-muted">
+              <div className="tb-porcelain px-4 py-4 text-xs text-muted">
                 暂无独立 SPY / QQQ / IWM 期权成交量 PCR 数据。
               </div>
             )}
           </div>
 
-          {/* Upcoming Expiries Pills */}
+          {/* Upcoming Expiries Pills (6 visible + +N) */}
           {visibleExpiries.length > 0 && (
-            <div className="flex flex-wrap items-center gap-2 text-xs tabular-nums">
-              <span className="text-muted">近期到期日：</span>
-              {visibleExpiries.map((exp) => (
-                <span
-                  key={exp}
-                  className="rounded border border-white/[0.08] bg-canvas/70 px-2 py-0.5 font-mono text-xs text-secondary"
-                >
-                  {exp}
-                </span>
-              ))}
-              {extraExpiries > 0 && (
-                <span className="rounded border border-white/[0.08] bg-white/[0.03] px-2 py-0.5 font-mono text-xs text-muted">
-                  +{extraExpiries}
-                </span>
-              )}
-              {optionsStructure?.expiries_as_of && (
-                <span className="ml-auto font-mono text-xs text-muted">
-                  到期表截至 {optionsStructure.expiries_as_of}
-                </span>
-              )}
+            <div className="tb-porcelain flex flex-col gap-2 px-3.5 py-2.5 text-xs tabular-nums">
+              <div className="flex items-center justify-between gap-2">
+                <span className="text-muted">近期到期日</span>
+                {optionsStructure?.expiries_as_of && (
+                  <span className="font-mono text-xs text-muted">
+                    截至 {optionsStructure.expiries_as_of}
+                  </span>
+                )}
+              </div>
+              <div className="flex flex-wrap items-center gap-1.5">
+                {visibleExpiries.map((exp) => (
+                  <span
+                    key={exp}
+                    className="rounded-md border border-border bg-elevated px-2 py-0.5 font-mono text-xs text-secondary"
+                  >
+                    {exp}
+                  </span>
+                ))}
+                {extraExpiries > 0 && (
+                  <span className="rounded-md border border-border-strong bg-surface px-2 py-0.5 font-mono text-xs font-medium text-muted">
+                    +{extraExpiries}
+                  </span>
+                )}
+              </div>
             </div>
           )}
 
           {/* Full-Chain Greeks Section */}
-          <div data-testid="options-chain-section" className="flex flex-col gap-3 border-t border-white/[0.07] pt-3">
+          <div data-testid="options-chain-section" className="flex flex-col gap-2.5 border-t border-border pt-3">
             {chainAvailable && optionsStructure ? (
               <>
                 <div className="flex flex-wrap items-center justify-between gap-2 text-xs text-secondary tabular-nums">
-                  <div className="flex flex-wrap items-center gap-x-3 gap-y-1">
+                  <div className="flex flex-wrap items-center gap-x-2.5 gap-y-1">
                     <span className="font-medium text-primary">全量期权链 Greeks 快照</span>
                     {optionsStructure.chain_source && (
-                      <span className="rounded border border-white/[0.08] bg-white/[0.03] px-1.5 py-0.5 font-mono text-xs text-secondary">
+                      <span className="rounded border border-border bg-elevated px-1.5 py-0.5 font-mono text-xs text-secondary">
                         {optionsStructure.chain_source}
                       </span>
                     )}
@@ -238,8 +278,8 @@ export function OptionsStructureCard({
                   <span className="font-mono text-muted">截至 {optionsStructure.chain_as_of ?? '—'}</span>
                 </div>
 
-                <div className="grid grid-cols-2 gap-3 sm:grid-cols-3 lg:grid-cols-6 tabular-nums">
-                  <div className="flex flex-col gap-1 rounded-lg border border-white/[0.07] bg-[#08080A]/50 px-3 py-2.5">
+                <div className={cn('grid grid-cols-2 gap-2.5 tabular-nums', !compact && 'sm:grid-cols-3 lg:grid-cols-6')}>
+                  <div className="tb-porcelain flex flex-col gap-0.5 px-3 py-2">
                     <span className="text-xs text-muted">Net GEX</span>
                     <span
                       className={cn(
@@ -256,31 +296,31 @@ export function OptionsStructureCard({
                       {fmtSignedBn(optionsStructure.total_net_gex_bn)}
                     </span>
                   </div>
-                  <div className="flex flex-col gap-1 rounded-lg border border-white/[0.07] bg-[#08080A]/50 px-3 py-2.5">
+                  <div className="tb-porcelain flex flex-col gap-0.5 px-3 py-2">
                     <span className="text-xs text-muted">Gamma Flip</span>
                     <span className={cn('font-mono text-table font-semibold', isNum(optionsStructure.gamma_flip) ? 'text-warn' : 'text-muted')}>
                       {fmtNum(optionsStructure.gamma_flip, 1)}
                     </span>
                   </div>
-                  <div className="flex flex-col gap-1 rounded-lg border border-white/[0.07] bg-[#08080A]/50 px-3 py-2.5">
+                  <div className="tb-porcelain flex flex-col gap-0.5 px-3 py-2">
                     <span className="text-xs text-muted">Call Wall</span>
                     <span className={cn('font-mono text-table font-semibold', isNum(optionsStructure.call_wall) ? 'text-primary' : 'text-muted')}>
                       {fmtNum(optionsStructure.call_wall, 1)}
                     </span>
                   </div>
-                  <div className="flex flex-col gap-1 rounded-lg border border-white/[0.07] bg-[#08080A]/50 px-3 py-2.5">
+                  <div className="tb-porcelain flex flex-col gap-0.5 px-3 py-2">
                     <span className="text-xs text-muted">Put Wall</span>
                     <span className={cn('font-mono text-table font-semibold', isNum(optionsStructure.put_wall) ? 'text-primary' : 'text-muted')}>
                       {fmtNum(optionsStructure.put_wall, 1)}
                     </span>
                   </div>
-                  <div className="flex flex-col gap-1 rounded-lg border border-white/[0.07] bg-[#08080A]/50 px-3 py-2.5">
+                  <div className="tb-porcelain flex flex-col gap-0.5 px-3 py-2">
                     <span className="text-xs text-muted">Max Pain</span>
                     <span className={cn('font-mono text-table font-semibold', isNum(optionsStructure.max_pain) ? 'text-primary' : 'text-muted')}>
                       {fmtNum(optionsStructure.max_pain, 1)}
                     </span>
                   </div>
-                  <div className="flex flex-col gap-1 rounded-lg border border-white/[0.07] bg-[#08080A]/50 px-3 py-2.5">
+                  <div className="tb-porcelain flex flex-col gap-0.5 px-3 py-2">
                     <span className="text-xs text-muted">OI PCR</span>
                     <span className={cn('font-mono text-table font-semibold', isNum(optionsStructure.oi_pcr) ? 'text-primary' : 'text-muted')}>
                       {fmtNum(optionsStructure.oi_pcr, 2)}
@@ -289,7 +329,7 @@ export function OptionsStructureCard({
                 </div>
 
                 {perExpiry.length > 0 && (
-                  <div className="overflow-x-auto rounded-lg border border-white/[0.07] bg-[#08080A]/50">
+                  <div className="tb-porcelain overflow-x-auto">
                     <DataTable
                       columns={PER_EXPIRY_COLS}
                       rows={perExpiry}
@@ -300,8 +340,9 @@ export function OptionsStructureCard({
                 )}
               </>
             ) : (
-              <div className="rounded-lg border border-white/[0.07] bg-[#08080A]/50 px-4 py-4 text-xs leading-relaxed text-secondary">
-                {chainNote}
+              <div className="tb-porcelain flex flex-col gap-2 px-3.5 py-3 text-xs leading-relaxed text-secondary">
+                <span className="font-medium text-primary">full_chain Greeks</span>
+                <p>{chainNote}</p>
               </div>
             )}
           </div>

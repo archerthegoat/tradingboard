@@ -138,9 +138,9 @@ def test_migration_30_schema_parity_live_upgrade_and_constraints() -> None:
             c_mig.executescript(f"BEGIN; {stmt} PRAGMA user_version = {i}; COMMIT;")
         c_snap.executescript(db.SCHEMA_LATEST.read_text(encoding="utf-8"))
 
-        assert len(db.MIGRATIONS) == 31
-        assert c_mig.execute("PRAGMA user_version").fetchone()[0] == 31
-        assert c_snap.execute("PRAGMA user_version").fetchone()[0] == 31
+        assert len(db.MIGRATIONS) == 32
+        assert c_mig.execute("PRAGMA user_version").fetchone()[0] == 32
+        assert c_snap.execute("PRAGMA user_version").fetchone()[0] == 32
 
         q = (
             "SELECT type, name, tbl_name, sql FROM sqlite_master "
@@ -168,7 +168,7 @@ def test_migration_30_schema_parity_live_upgrade_and_constraints() -> None:
 
         db._ensure_schema(c_up, memory=True)
         db._ensure_schema(c_up, memory=True)
-        assert c_up.execute("PRAGMA user_version").fetchone()[0] == 31
+        assert c_up.execute("PRAGMA user_version").fetchone()[0] == 32
         assert c_up.execute("PRAGMA foreign_key_check").fetchall() == []
 
         bc_row = c_up.execute(

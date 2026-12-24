@@ -31,6 +31,7 @@ import { fmtSignedPp } from '@/pages/market/marketFormat'
 import { EventsVerificationView } from './EventsVerificationView'
 import { factorLabQuery } from './factorLabContracts'
 import { FactorLabView } from './FactorLabView'
+import { QuantActivationHeader } from './QuantActivationHeader'
 import type { EnrichedEventRecordModel, EnrichedEventsListResponse } from './quantContracts'
 import {
   buildLatestVersionMap,
@@ -101,6 +102,8 @@ export function QuantPage() {
   const [ledgerOpenLocal, setLedgerOpenLocal] = useState(false)
   const [ledgerScopeLocal, setLedgerScopeLocal] = useState<LedgerScope | null>(null)
   const [backlogCoOccOpen, setBacklogCoOccOpen] = useState(false)
+  const [autoOpenFullTableNonce, setAutoOpenFullTableNonce] = useState(0)
+  const [autoCombineNonce, setAutoCombineNonce] = useState(0)
   const lastNonLedgerTabRef = useRef<QuantTab>(
     rawTab === 'factors'
       ? 'factors'
@@ -305,12 +308,12 @@ export function QuantPage() {
     factorLabQ.isSuccess && factorLabQ.data.passed_count > 0 ? 'pos' : 'neutral'
 
   return (
-    <main className="min-h-0 flex-1 overflow-y-auto overscroll-y-contain tb-warroom-bg text-primary">
+    <main className="min-h-0 flex-1 overflow-y-auto overscroll-y-contain text-primary">
       <div className="mx-auto max-w-[1320px] space-y-6 px-5 py-6 sm:px-8">
-        {/* Sticky War-Room Glass 3-Tab Header + Compact 1-Line Verdict Ribbon */}
+        {/* Sticky Daylight Frosted 3-Tab Header + Compact 1-Line Verdict Ribbon */}
         <section
           aria-label="量化验证概览"
-          className="tb-plate sticky top-0 z-30 flex flex-col gap-2.5 bg-surface/88 px-5 py-3 text-xs backdrop-blur-xl"
+          className="tb-plate sticky top-0 z-30 flex flex-col gap-2.5 px-5 py-3 text-xs"
         >
           <div className="flex flex-wrap items-center justify-between gap-3">
             <div className="flex flex-wrap items-center gap-3">
@@ -400,6 +403,25 @@ export function QuantPage() {
           </div>
         </section>
 
+        <QuantActivationHeader
+          strategyGroupsCount={strategyGroups.length}
+          strategiesLoaded={stQ.isSuccess}
+          eventsCount={groups.length}
+          activeEventsCount={activeEventsCount}
+          eventsLoaded={evQ.isSuccess}
+          onJumpToStrategiesLibrary={() => {
+            setTab('strategies')
+            setAutoOpenFullTableNonce((n) => n + 1)
+          }}
+          onAutoCombine={() => {
+            setTab('strategies')
+            setAutoCombineNonce((n) => n + 1)
+          }}
+          onJumpToEventTemplates={() => {
+            setTab('events')
+          }}
+        />
+
         {activeTab === 'strategies' && (
           <Suspense fallback={<PageSkeleton />}>
             <StrategiesWorkbenchPanel
@@ -407,6 +429,8 @@ export function QuantPage() {
               onOpenLedgerDrawer={openLedgerDrawer}
               onSelectEventById={selectEventById}
               onSelectEventByKey={(key, version) => selectEvent(key, version)}
+              autoOpenFullTableNonce={autoOpenFullTableNonce}
+              autoCombineNonce={autoCombineNonce}
             />
           </Suspense>
         )}
@@ -492,7 +516,7 @@ export function QuantPage() {
       {/* Demoted Slide-Over Audit Drawer for Immutable Hash-Chain Ledger */}
       {ledgerOpen && (
         <div
-          className="fixed inset-0 z-40 flex justify-end bg-black/70 backdrop-blur-[2px]"
+          className="fixed inset-0 z-40 flex justify-end bg-slate-900/25 backdrop-blur-[2px]"
           onClick={closeLedgerDrawer}
         >
           <div
@@ -614,7 +638,7 @@ function QuantResearchBacklog({
                   </button>
                 </div>
                 {item.oos_snapshot && (
-                  <div className="flex flex-wrap items-center gap-2 rounded border border-warn/25 bg-surface/80 px-2.5 py-1.5 font-mono text-secondary">
+                  <div className="tb-porcelain flex flex-wrap items-center gap-2 border-warn/25 px-2.5 py-1.5 font-mono text-secondary">
                     <Lock className="h-3.5 w-3.5 text-warn" aria-hidden="true" />
                     <span>
                       冻结快照 #{item.oos_snapshot.trial_id}：{item.oos_snapshot.n_episodes}/2 轮 ·{' '}
