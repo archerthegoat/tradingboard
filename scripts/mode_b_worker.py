@@ -23,6 +23,7 @@ import base64
 import contextlib
 import errno
 import fcntl
+import hashlib
 import json
 import os
 import re
@@ -56,11 +57,14 @@ DEFAULT_RUNNER_TIMEOUT_SEC = 1200
 DEFAULT_AUDITOR_TIMEOUT_SEC = 300
 DEFAULT_API_BASE = "https://api.github.com"
 DEFAULT_MAX_API_PAGES = 10
+UNIT_HEALTH_SCHEMA_VERSION = "tb.unit_health/1"
 
 REPO_SLUG_RE = re.compile(r"^[A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+$")
 REMOTE_SLUG_RE = re.compile(r"github\.com[:/](?P<slug>[A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+?)(?:\.git)?$")
 AGENT_ISSUE_BRANCH_RE = re.compile(r"^agent/issue-(\d+)(?:[-/].*)?$", re.IGNORECASE)
-PR_ISSUE_REF_RE = re.compile(r"\b(?:close[sd]?|fix(?:e[sd])?|resolve[sd]?)\s+#(\d+)\b", re.I)
+PR_ISSUE_REF_RE = re.compile(
+    r"\b(?:close[sd]?|fix(?:e[sd])?|resolve[sd]?)\s+#(\d+)\b", re.IGNORECASE
+)
 NEXT_LINK_RE = re.compile(r'<([^>]+)>\s*;\s*rel="next"')
 CONTROL_CHAR_RE = re.compile(r"[\x00-\x08\x0b\x0c\x0e-\x1f\x7f]")
 
@@ -1348,7 +1352,7 @@ def _run_preflight_guard(
     env: dict[str, str],
     log_path: Path,
 ) -> tuple[bool, dict[str, Any] | None]:
-    guard_script = cfg.guard_script or (Path(__file__).resolve().parent / "check_bot_pr_guard.py")
+    guard_script = cfg.guard_script or (cfg.repo_dir / "scripts" / "check_bot_pr_guard.py")
     guard_argv = [
         cfg.python_bin,
         str(guard_script),
@@ -1856,6 +1860,13 @@ def _run_once_unlocked(cfg: WorkerConfig, github: Any, *, now: datetime) -> dict
         if cfg.auto_fix_open_prs:
             fix_report = _fix_open_prs_unlocked(cfg, github, now=now, open_pulls=open_pulls)
             if fix_report["status"] != "FIX_IDLE":
+                if not cfg.dry_run:
+                    latest_state = load_state(cfg.state_dir, today_utc)
+                    latest_state["last_run_at"] = ts_iso
+                    latest_state["last_status"] = str(fix_report["status"])
+                    save_state(cfg.state_dir, latest_state)
+                else:
+                    pass
                 return {**fix_report, "skipped": skipped}
             else:
                 pass
@@ -2110,17 +2121,110 @@ def run_once(cfg: WorkerConfig, github: Any, *, now_utc: datetime | None = None)
             return _run_once_unlocked(cfg, github, now=now)
 
 
-def sync_open_prs(
-    cfg: WorkerConfig, github: Any, *, now_utc: datetime | None = None
-) -> dict[str, Any]:
-    """Merge latest `origin/<base>` into stale open `agent/issue-*` Draft PRs when clean."""
-    if not REPO_SLUG_RE.match(cfg.repo_slug.strip()):
-        raise WorkerError(f"invalid repo slug: {cfg.repo_slug!r}")
+def write_unit_health(health_file: Path, payload: dict[str, Any]) -> None:
+    """Atomically write `tb.unit_health/1` JSON (`0644`), preserving prior `last_ok_at`."""
+    health_file.parent.mkdir(parents=True, exist_ok=True)
+    merged = dict(payload)
+    merged["schema_version"] = UNIT_HEALTH_SCHEMA_VERSION
+    if merged.get("status") == "ok":
+        merged["last_ok_at"] = merged.get("last_run_at")
+    elif not merged.get("last_ok_at") and health_file.is_file():
+        try:
+            prev = json.loads(health_file.read_text(encoding="utf-8"))
+            if isinstance(prev, dict) and prev.get("last_ok_at"):
+                merged["last_ok_at"] = str(prev["last_ok_at"])
+            else:
+                pass
+        except (OSError, UnicodeDecodeError, json.JSONDecodeError):
+            pass
     else:
         pass
+    tmp = health_file.with_suffix(health_file.suffix + ".tmp")
+    tmp.write_text(json.dumps(merged, indent=2, ensure_ascii=False) + "\n", encoding="utf-8")
+    os.chmod(tmp, 0o644)
+    os.replace(tmp, health_file)
+
+
+def _hash_file_sha256(path: Path) -> str:
+    if not path.is_file():
+        return ""
+    else:
+        return hashlib.sha256(path.read_bytes()).hexdigest()
+
+
+def _lockfile_hashes(repo_dir: Path) -> dict[str, str]:
+    return {
+        "uv.lock": _hash_file_sha256(repo_dir / "backend" / "uv.lock"),
+        "package-lock.json": _hash_file_sha256(repo_dir / "frontend" / "package-lock.json"),
+    }
+
+
+def _load_lockfile_hashes(state_dir: Path) -> dict[str, str]:
+    lock_meta = state_dir / "locks.sha256"
+    if not lock_meta.is_file():
+        return {}
+    else:
+        pass
+    try:
+        parsed = json.loads(lock_meta.read_text(encoding="utf-8"))
+    except (OSError, UnicodeDecodeError, json.JSONDecodeError):
+        return {}
+    if not isinstance(parsed, dict):
+        return {}
+    else:
+        return {str(k): str(v) for k, v in parsed.items()}
+
+
+def _save_lockfile_hashes(state_dir: Path, hashes: dict[str, str]) -> None:
+    state_dir.mkdir(parents=True, exist_ok=True)
+    tmp = state_dir / "locks.sha256.tmp"
+    tmp.write_text(json.dumps(hashes, indent=2, sort_keys=True) + "\n", encoding="utf-8")
+    os.replace(tmp, state_dir / "locks.sha256")
+
+
+def _stripped_subprocess_env(
+    source_env: Mapping[str, str] | None = None,
+) -> dict[str, str]:
+    raw_env = source_env if source_env is not None else os.environ
+    env: dict[str, str] = {}
+    for key, val in raw_env.items():
+        if _is_forbidden_runner_env_key(key, pass_allowlist=set()):
+            continue
+        else:
+            env[key] = val
+    env["GIT_TERMINAL_PROMPT"] = "0"
+    env["OPENBLAS_NUM_THREADS"] = "1"
+    env["OMP_NUM_THREADS"] = "1"
+    env["MKL_NUM_THREADS"] = "1"
+    return env
+
+
+def sync_repo(
+    cfg: WorkerConfig,
+    github: Any | None = None,
+    *,
+    now_utc: datetime | None = None,
+    health_file: Path | None = None,
+) -> dict[str, Any]:
+    """Fast-forward `cfg.repo_dir` to `origin/<base>` and hash-sync uv/npm lockfiles."""
     now = _utc_now(now_utc)
-    today_utc, ts_iso = now.strftime("%Y-%m-%d"), now.isoformat()
+    ts_iso = now.isoformat()
     if is_paused(cfg.state_dir):
+        if health_file is not None:
+            write_unit_health(
+                health_file,
+                {
+                    "unit": "tb-mode-b",
+                    "status": "paused",
+                    "exit_code": 0,
+                    "last_run_at": ts_iso,
+                    "summary": "paused via PAUSE file",
+                    "error": None,
+                    "action_needed_count": 0,
+                },
+            )
+        else:
+            pass
         return {
             "status": "PAUSED",
             "timestamp": ts_iso,
@@ -2138,126 +2242,502 @@ def sync_open_prs(
             }
         else:
             pass
-        token = _github_token_of(github)
-        state = load_state(cfg.state_dir, today_utc)
-        notified: dict[str, str] = state["sync_conflict_notified"]
-        state_dirty = False
-
-        _git_remote(cfg.repo_dir, token, "fetch", "--prune", "origin")
-        base_remote = f"origin/{cfg.base_branch}"
-        base_sha = _git(cfg.repo_dir, "rev-parse", base_remote).stdout.strip()
-        results: list[dict[str, Any]] = []
-        for pr in github.list_open_pulls(cfg.repo_slug):
-            base = pr.get("base") if isinstance(pr.get("base"), dict) else {}
-            head = pr.get("head") if isinstance(pr.get("head"), dict) else {}
-            head_repo = head.get("repo") if isinstance(head.get("repo"), dict) else {}
-            head_ref = str(head.get("ref") or "")
-            head_slug = str(head_repo.get("full_name") or "").lower()
-            pr_num = pr.get("number")
-            if (
-                pr.get("draft") is not True
-                or str(base.get("ref") or "") != cfg.base_branch
-                or AGENT_ISSUE_BRANCH_RE.match(head_ref) is None
-                or head_slug != cfg.repo_slug.lower()
-            ):
-                continue
+        try:
+            branch = _git(cfg.repo_dir, "rev-parse", "--abbrev-ref", "HEAD").stdout.strip()
+            if branch != cfg.base_branch:
+                raise WorkerError(
+                    f"refusing repo sync on branch {branch!r} (expected {cfg.base_branch!r})"
+                )
             else:
                 pass
-
-            remote_head = f"origin/{head_ref}"
-            head_rev = _git(cfg.repo_dir, "rev-parse", "--verify", remote_head, check=False)
-            if head_rev.returncode != 0:
-                results.append(
-                    {
-                        "pr_number": pr_num,
-                        "branch": head_ref,
-                        "result": "missing_remote_ref",
-                    }
-                )
-            elif (
-                _git(
-                    cfg.repo_dir,
-                    "merge-base",
-                    "--is-ancestor",
-                    base_remote,
-                    remote_head,
-                    check=False,
-                ).returncode
-                == 0
-            ):
-                results.append({"pr_number": pr_num, "branch": head_ref, "result": "up_to_date"})
-            elif cfg.dry_run:
-                results.append({"pr_number": pr_num, "branch": head_ref, "result": "needs_sync"})
+            dirty = _git(cfg.repo_dir, "status", "--porcelain").stdout.strip()
+            if dirty:
+                raise WorkerError("refusing repo sync on dirty working tree")
             else:
-                wt_dir = cfg.state_dir / "worktrees" / f"sync-pr-{pr_num}"
-                wt_dir.parent.mkdir(parents=True, exist_ok=True)
-                try:
-                    _remove_worktree(cfg.repo_dir, wt_dir)
-                    _git(
-                        cfg.repo_dir,
-                        "worktree",
-                        "add",
-                        "--detach",
-                        str(wt_dir),
-                        remote_head,
-                    )
-                    merge_res = _git(
-                        wt_dir,
-                        *_git_identity_args(wt_dir),
-                        "merge",
-                        "--no-edit",
-                        base_remote,
+                pass
+            token = _github_token_of(github) if github is not None else ""
+            before_sha = _git(cfg.repo_dir, "rev-parse", "HEAD").stdout.strip()
+            if token:
+                _git_remote(cfg.repo_dir, token, "fetch", "--prune", "origin", cfg.base_branch)
+            else:
+                _git(cfg.repo_dir, "fetch", "--prune", "origin", cfg.base_branch)
+            _git(cfg.repo_dir, "merge", "--ff-only", f"origin/{cfg.base_branch}")
+            after_sha = _git(cfg.repo_dir, "rev-parse", "HEAD").stdout.strip()
+
+            prev_hashes = _load_lockfile_hashes(cfg.state_dir)
+            cur_hashes = _lockfile_hashes(cfg.repo_dir)
+            synced_deps: list[str] = []
+            env = _stripped_subprocess_env()
+            if not cfg.dry_run:
+                uv_lock = cfg.repo_dir / "backend" / "uv.lock"
+                venv_dir = cfg.repo_dir / "backend" / ".venv"
+                if uv_lock.is_file() and (
+                    cur_hashes["uv.lock"] != prev_hashes.get("uv.lock", "") or not venv_dir.is_dir()
+                ):
+                    res = subprocess.run(
+                        [
+                            "uv",
+                            "sync",
+                            "--project",
+                            str(cfg.repo_dir / "backend"),
+                            "--frozen",
+                        ],
+                        cwd=str(cfg.repo_dir),
+                        env=env,
+                        capture_output=True,
+                        text=True,
+                        timeout=600,
                         check=False,
                     )
-                    if merge_res.returncode != 0:
-                        _git(wt_dir, "merge", "--abort", check=False)
-                        conflict_key = f"{base_sha}:{head_rev.stdout.strip()}"
-                        if (
-                            isinstance(pr_num, int)
-                            and not isinstance(pr_num, bool)
-                            and notified.get(str(pr_num)) != conflict_key
-                        ):
-                            _post_comment_best_effort(
-                                github,
-                                cfg.repo_slug,
-                                pr_num,
-                                f"Mode B sync aborted due to merge conflict with "
-                                f"`{cfg.base_branch}` (`{base_sha[:10]}`). Please resolve manually "
-                                "or close/re-dispatch.",
-                            )
-                            notified[str(pr_num)] = conflict_key
-                            state_dirty = True
-                        else:
-                            pass
-                        results.append(
-                            {
-                                "pr_number": pr_num,
-                                "branch": head_ref,
-                                "result": "merge_conflict",
-                            }
-                        )
+                    if res.returncode != 0:
+                        detail = (res.stderr or res.stdout).strip()[:240]
+                        raise WorkerError(f"uv sync failed (rc={res.returncode}): {detail}")
                     else:
-                        _git_remote(
-                            wt_dir,
-                            token,
-                            "push",
-                            "origin",
-                            f"HEAD:refs/heads/{head_ref}",
-                        )
-                        results.append(
-                            {
-                                "pr_number": pr_num,
-                                "branch": head_ref,
-                                "result": "synced",
-                            }
-                        )
-                finally:
-                    _remove_worktree(cfg.repo_dir, wt_dir)
-        if state_dirty:
-            save_state(cfg.state_dir, state)
+                        synced_deps.append("uv")
+                else:
+                    pass
+                npm_lock = cfg.repo_dir / "frontend" / "package-lock.json"
+                nm_dir = cfg.repo_dir / "frontend" / "node_modules"
+                if npm_lock.is_file() and (
+                    cur_hashes["package-lock.json"] != prev_hashes.get("package-lock.json", "")
+                    or not nm_dir.is_dir()
+                ):
+                    res = subprocess.run(
+                        [
+                            "npm",
+                            "--prefix",
+                            str(cfg.repo_dir / "frontend"),
+                            "ci",
+                            "--no-audit",
+                            "--no-fund",
+                        ],
+                        cwd=str(cfg.repo_dir),
+                        env=env,
+                        capture_output=True,
+                        text=True,
+                        timeout=600,
+                        check=False,
+                    )
+                    if res.returncode != 0:
+                        detail = (res.stderr or res.stdout).strip()[:240]
+                        raise WorkerError(f"npm ci failed (rc={res.returncode}): {detail}")
+                    else:
+                        synced_deps.append("npm")
+                else:
+                    pass
+                _save_lockfile_hashes(cfg.state_dir, cur_hashes)
+            else:
+                pass
+        except (WorkerError, subprocess.TimeoutExpired, OSError) as exc:
+            err_msg = str(exc)
+            if health_file is not None:
+                write_unit_health(
+                    health_file,
+                    {
+                        "unit": "tb-mode-b",
+                        "status": "failed",
+                        "exit_code": 1,
+                        "last_run_at": ts_iso,
+                        "summary": "repo sync failed",
+                        "error": err_msg[:240],
+                        "action_needed_count": 1,
+                    },
+                )
+            else:
+                pass
+            if isinstance(exc, WorkerError):
+                raise
+            else:
+                raise WorkerError(f"repo sync failed: {err_msg}") from exc
+
+        return {
+            "status": "SYNC_REPO_DONE",
+            "timestamp": ts_iso,
+            "before_sha": before_sha,
+            "after_sha": after_sha,
+            "updated": before_sha != after_sha,
+            "synced_deps": synced_deps,
+        }
+
+
+def _sync_open_prs_unlocked(cfg: WorkerConfig, github: Any, *, now: datetime) -> dict[str, Any]:
+    today_utc, ts_iso = now.strftime("%Y-%m-%d"), now.isoformat()
+    token = _github_token_of(github)
+    state = load_state(cfg.state_dir, today_utc)
+    notified: dict[str, str] = state["sync_conflict_notified"]
+    state_dirty = False
+
+    _git_remote(cfg.repo_dir, token, "fetch", "--prune", "origin")
+    base_remote = f"origin/{cfg.base_branch}"
+    base_sha = _git(cfg.repo_dir, "rev-parse", base_remote).stdout.strip()
+    results: list[dict[str, Any]] = []
+    for pr in github.list_open_pulls(cfg.repo_slug):
+        base = pr.get("base") if isinstance(pr.get("base"), dict) else {}
+        head = pr.get("head") if isinstance(pr.get("head"), dict) else {}
+        head_repo = head.get("repo") if isinstance(head.get("repo"), dict) else {}
+        head_ref = str(head.get("ref") or "")
+        head_slug = str(head_repo.get("full_name") or "").lower()
+        pr_num = pr.get("number")
+        if (
+            pr.get("draft") is not True
+            or str(base.get("ref") or "") != cfg.base_branch
+            or AGENT_ISSUE_BRANCH_RE.match(head_ref) is None
+            or head_slug != cfg.repo_slug.lower()
+        ):
+            continue
         else:
             pass
-        return {"status": "SYNC_DONE", "timestamp": ts_iso, "results": results}
+
+        remote_head = f"origin/{head_ref}"
+        head_rev = _git(cfg.repo_dir, "rev-parse", "--verify", remote_head, check=False)
+        if head_rev.returncode != 0:
+            results.append(
+                {
+                    "pr_number": pr_num,
+                    "branch": head_ref,
+                    "result": "missing_remote_ref",
+                }
+            )
+        elif (
+            _git(
+                cfg.repo_dir,
+                "merge-base",
+                "--is-ancestor",
+                base_remote,
+                remote_head,
+                check=False,
+            ).returncode
+            == 0
+        ):
+            results.append({"pr_number": pr_num, "branch": head_ref, "result": "up_to_date"})
+        elif cfg.dry_run:
+            results.append({"pr_number": pr_num, "branch": head_ref, "result": "needs_sync"})
+        else:
+            wt_dir = cfg.state_dir / "worktrees" / f"sync-pr-{pr_num}"
+            wt_dir.parent.mkdir(parents=True, exist_ok=True)
+            try:
+                _remove_worktree(cfg.repo_dir, wt_dir)
+                _git(
+                    cfg.repo_dir,
+                    "worktree",
+                    "add",
+                    "--detach",
+                    str(wt_dir),
+                    remote_head,
+                )
+                merge_res = _git(
+                    wt_dir,
+                    *_git_identity_args(wt_dir),
+                    "merge",
+                    "--no-edit",
+                    base_remote,
+                    check=False,
+                )
+                if merge_res.returncode != 0:
+                    _git(wt_dir, "merge", "--abort", check=False)
+                    conflict_key = f"{base_sha}:{head_rev.stdout.strip()}"
+                    if (
+                        isinstance(pr_num, int)
+                        and not isinstance(pr_num, bool)
+                        and notified.get(str(pr_num)) != conflict_key
+                    ):
+                        _post_comment_best_effort(
+                            github,
+                            cfg.repo_slug,
+                            pr_num,
+                            f"Mode B sync aborted due to merge conflict with "
+                            f"`{cfg.base_branch}` (`{base_sha[:10]}`). Please resolve manually "
+                            "or close/re-dispatch.",
+                        )
+                        notified[str(pr_num)] = conflict_key
+                        state_dirty = True
+                    else:
+                        pass
+                    results.append(
+                        {
+                            "pr_number": pr_num,
+                            "branch": head_ref,
+                            "result": "merge_conflict",
+                        }
+                    )
+                else:
+                    _git_remote(
+                        wt_dir,
+                        token,
+                        "push",
+                        "origin",
+                        f"HEAD:refs/heads/{head_ref}",
+                    )
+                    results.append(
+                        {
+                            "pr_number": pr_num,
+                            "branch": head_ref,
+                            "result": "synced",
+                        }
+                    )
+            finally:
+                _remove_worktree(cfg.repo_dir, wt_dir)
+    if state_dirty:
+        save_state(cfg.state_dir, state)
+    else:
+        pass
+    return {"status": "SYNC_DONE", "timestamp": ts_iso, "results": results}
+
+
+def sync_open_prs(
+    cfg: WorkerConfig, github: Any, *, now_utc: datetime | None = None
+) -> dict[str, Any]:
+    """Merge latest `origin/<base>` into stale open `agent/issue-*` Draft PRs when clean."""
+    if not REPO_SLUG_RE.match(cfg.repo_slug.strip()):
+        raise WorkerError(f"invalid repo slug: {cfg.repo_slug!r}")
+    else:
+        pass
+    now = _utc_now(now_utc)
+    ts_iso = now.isoformat()
+    if is_paused(cfg.state_dir):
+        return {
+            "status": "PAUSED",
+            "timestamp": ts_iso,
+            "reason": str(cfg.state_dir / "PAUSE"),
+        }
+    else:
+        pass
+
+    with _acquire_state_lock(cfg.state_dir) as acquired:
+        if not acquired:
+            return {
+                "status": "LOCKED",
+                "timestamp": ts_iso,
+                "lock_file": str(cfg.state_dir / "worker.lock"),
+            }
+        else:
+            return _sync_open_prs_unlocked(cfg, github, now=now)
+
+
+def _count_pending_proposals(cfg: WorkerConfig, github: Any) -> int:
+    try:
+        proposals = github.list_open_issues(cfg.repo_slug, PROPOSAL_LABEL)
+    except (WorkerError, urllib.error.URLError, TimeoutError, OSError, ValueError):
+        return 0
+    pending = 0
+    for item in proposals:
+        if not isinstance(item, dict) or "pull_request" in item:
+            continue
+        else:
+            pass
+        labels = _issue_label_names(item)
+        if cfg.required_label not in labels:
+            pending += 1
+        else:
+            pass
+    return pending
+
+
+def run_cycle(
+    cfg: WorkerConfig,
+    github: Any,
+    *,
+    telemetry_file: Path | None = None,
+    miner_cli_cmd: str = "",
+    exclude_prefixes: tuple[str, ...] = (),
+    health_file: Path | None = None,
+    now_utc: datetime | None = None,
+) -> dict[str, Any]:
+    """Unified Mode B cycle: demand miner + stale GC -> PR sync -> dispatch/fix -> health."""
+    if not REPO_SLUG_RE.match(cfg.repo_slug.strip()):
+        raise WorkerError(f"invalid repo slug: {cfg.repo_slug!r}")
+    else:
+        pass
+    now = _utc_now(now_utc)
+    ts_iso = now.isoformat()
+    if is_paused(cfg.state_dir):
+        if health_file is not None:
+            write_unit_health(
+                health_file,
+                {
+                    "unit": "tb-mode-b",
+                    "status": "paused",
+                    "exit_code": 0,
+                    "last_run_at": ts_iso,
+                    "summary": "paused via PAUSE file",
+                    "error": None,
+                    "action_needed_count": 0,
+                },
+            )
+        else:
+            pass
+        return {
+            "status": "PAUSED",
+            "timestamp": ts_iso,
+            "reason": str(cfg.state_dir / "PAUSE"),
+        }
+    else:
+        pass
+
+    with _acquire_state_lock(cfg.state_dir) as acquired:
+        if not acquired:
+            return {
+                "status": "LOCKED",
+                "timestamp": ts_iso,
+                "lock_file": str(cfg.state_dir / "worker.lock"),
+            }
+        else:
+            pass
+
+        repo_sha = ""
+        rev = _git(cfg.repo_dir, "rev-parse", "--short", "HEAD", check=False)
+        if rev.returncode == 0:
+            repo_sha = rev.stdout.strip()
+        else:
+            pass
+
+        miner_report: dict[str, Any] = {"status": "SKIPPED"}
+        miner_error: str | None = None
+        telemetry_stale = False
+        miner_script = cfg.repo_dir / "scripts" / "mine_demand_issues.py"
+        if miner_cli_cmd.strip() and miner_script.is_file():
+            miner_cmd = [
+                cfg.python_bin,
+                str(miner_script),
+                "--repo",
+                str(cfg.repo_dir),
+                "--repo-slug",
+                cfg.repo_slug,
+                "--gc-stale",
+                "--post",
+            ]
+            if telemetry_file is not None:
+                miner_cmd.extend(["--telemetry-file", str(telemetry_file)])
+            else:
+                pass
+            if cfg.dry_run:
+                miner_cmd.append("--dry-run")
+            else:
+                pass
+            for excl in exclude_prefixes:
+                miner_cmd.extend(["--exclude-prefix", excl])
+            miner_env = dict(os.environ)
+            miner_env["TB_DEMAND_MINER_CLI_CMD"] = miner_cli_cmd
+            if exclude_prefixes:
+                miner_env["TB_DEMAND_EXCLUDE_PREFIXES"] = ",".join(exclude_prefixes)
+            else:
+                pass
+            try:
+                miner_res = subprocess.run(
+                    miner_cmd,
+                    cwd=str(cfg.repo_dir),
+                    env=miner_env,
+                    capture_output=True,
+                    text=True,
+                    timeout=600,
+                    check=False,
+                )
+                if miner_res.returncode != 0:
+                    detail = (miner_res.stderr or miner_res.stdout).strip()[:240]
+                    miner_error = f"miner exited {miner_res.returncode}: {detail}"
+                    miner_report = {"status": "ERROR", "error": miner_error}
+                    if "mutated repository working tree" in detail:
+                        if health_file is not None:
+                            write_unit_health(
+                                health_file,
+                                {
+                                    "unit": "tb-mode-b",
+                                    "status": "failed",
+                                    "exit_code": 1,
+                                    "last_run_at": ts_iso,
+                                    "summary": f"miner=ERROR worker=ABORTED sha={repo_sha}",
+                                    "error": miner_error,
+                                    "action_needed_count": 1,
+                                    "repo_sha": repo_sha,
+                                    "telemetry_stale": False,
+                                },
+                            )
+                        else:
+                            pass
+                        return {
+                            "status": "FAILED",
+                            "timestamp": ts_iso,
+                            "repo_sha": repo_sha,
+                            "reason": "miner_mutated_repo",
+                            "miner": miner_report,
+                        }
+                    else:
+                        pass
+                else:
+                    parsed_miner = json.loads(miner_res.stdout) if miner_res.stdout.strip() else {}
+                    miner_report = (
+                        parsed_miner if isinstance(parsed_miner, dict) else {"status": "OK"}
+                    )
+                    tf = miner_report.get("telemetry_freshness")
+                    if isinstance(tf, dict) and tf.get("stale") is True:
+                        telemetry_stale = True
+                    else:
+                        pass
+            except (subprocess.TimeoutExpired, OSError, json.JSONDecodeError) as exc:
+                miner_error = str(exc)[:240]
+                miner_report = {"status": "ERROR", "error": miner_error}
+        else:
+            pass
+
+        sync_report: dict[str, Any] = _sync_open_prs_unlocked(cfg, github, now=now)
+        cycle_cfg = WorkerConfig(
+            **{
+                **cfg.__dict__,
+                "auto_fix_open_prs": True,
+            }
+        )
+        worker_report = _run_once_unlocked(cycle_cfg, github, now=now)
+        worker_status = str(worker_report.get("status") or "IDLE")
+        pending_proposals = _count_pending_proposals(cfg, github)
+
+        if worker_status == "FAILED":
+            health_status = "failed"
+            exit_code = 1
+            overall_status = "FAILED"
+            err_text = str(worker_report.get("reason") or "worker_failed")
+        elif miner_error is not None or telemetry_stale:
+            health_status = "degraded"
+            exit_code = 0
+            overall_status = "DEGRADED"
+            err_text = miner_error if miner_error is not None else "telemetry_stale"
+        else:
+            health_status = "ok"
+            exit_code = 0
+            overall_status = worker_status
+            err_text = None
+
+        action_needed = pending_proposals + (1 if health_status in {"failed", "degraded"} else 0)
+        if health_file is not None:
+            write_unit_health(
+                health_file,
+                {
+                    "unit": "tb-mode-b",
+                    "status": health_status,
+                    "exit_code": exit_code,
+                    "last_run_at": ts_iso,
+                    "summary": (
+                        f"miner={miner_report.get('status')} "
+                        f"sync={len(sync_report.get('results') or [])} "
+                        f"worker={worker_status} sha={repo_sha}"
+                    ),
+                    "error": err_text,
+                    "action_needed_count": action_needed,
+                    "repo_sha": repo_sha,
+                    "telemetry_stale": telemetry_stale,
+                },
+            )
+        else:
+            pass
+
+        return {
+            "status": overall_status,
+            "timestamp": ts_iso,
+            "repo_sha": repo_sha,
+            "miner": miner_report,
+            "sync_prs": sync_report,
+            "worker": worker_report,
+            "pending_proposals": pending_proposals,
+        }
 
 
 def build_parser() -> argparse.ArgumentParser:
@@ -2322,6 +2802,41 @@ def build_parser() -> argparse.ArgumentParser:
     p.add_argument("--base-branch", default=DEFAULT_BASE_BRANCH)
     p.add_argument("--runner-cmd", default=os.environ.get("TB_MODE_B_RUNNER_CMD", ""))
     p.add_argument("--check-cmd", default=os.environ.get("TB_MODE_B_CHECK_CMD", DEFAULT_CHECK_CMD))
+    p.add_argument(
+        "--sync-repo",
+        action="store_true",
+        help="Fast-forward repo_dir to origin/<base> and hash-sync uv/npm lockfiles",
+    )
+    p.add_argument(
+        "--cycle",
+        action="store_true",
+        help="Run unified Mode B cycle (miner+GC -> PR sync -> dispatch/fix -> health)",
+    )
+    p.add_argument(
+        "--telemetry-file",
+        type=Path,
+        default=None,
+        help="Sanitized tb.telemetry.signals/1 JSON path for --cycle demand mining",
+    )
+    p.add_argument(
+        "--miner-cli-cmd",
+        default=os.environ.get("TB_DEMAND_MINER_CLI_CMD", ""),
+        help="Read-only demand miner CLI command used by --cycle",
+    )
+    p.add_argument(
+        "--exclude-prefix",
+        action="append",
+        default=None,
+        help="Repo-relative active-dev prefix forwarded to demand miner during --cycle",
+    )
+    p.add_argument(
+        "--health-file",
+        type=Path,
+        default=Path(os.environ["TB_MODE_B_HEALTH_FILE"])
+        if os.environ.get("TB_MODE_B_HEALTH_FILE", "").strip()
+        else None,
+        help="Optional atomic 0644 tb.unit_health/1 JSON output path",
+    )
     p.add_argument("--runner-timeout", type=int, default=DEFAULT_RUNNER_TIMEOUT_SEC)
     p.add_argument("--api-base", default=DEFAULT_API_BASE)
     return p
@@ -2339,6 +2854,7 @@ def main(argv: list[str] | None = None) -> int:
         else:
             state_dir = (repo_dir / ".mode-b-state").resolve()
 
+        health_file = args.health_file.resolve() if args.health_file is not None else None
         cfg = WorkerConfig(
             repo_dir=repo_dir,
             state_dir=state_dir,
@@ -2364,16 +2880,75 @@ def main(argv: list[str] | None = None) -> int:
                 "timestamp": _utc_now().isoformat(),
                 "reason": str(state_dir / "PAUSE"),
             }
+            if health_file is not None:
+                write_unit_health(
+                    health_file,
+                    {
+                        "unit": "tb-mode-b",
+                        "status": "paused",
+                        "exit_code": 0,
+                        "last_run_at": report["timestamp"],
+                        "summary": "paused via PAUSE file",
+                        "error": None,
+                        "action_needed_count": 0,
+                    },
+                )
+            else:
+                pass
+        elif args.sync_repo:
+            token = ""
+            try:
+                token = resolve_github_token(api_base=args.api_base)
+            except WorkerError:
+                token = ""
+            github_opt = GitHubClient(token, api_base=args.api_base) if token else None
+            report = sync_repo(cfg, github_opt, health_file=health_file)
         else:
             token = resolve_github_token(api_base=args.api_base)
             github = GitHubClient(token, api_base=args.api_base)
-            if args.sync_open_prs:
+            if args.cycle:
+                excl_tokens: list[str] = []
+                env_excl = os.environ.get("TB_DEMAND_EXCLUDE_PREFIXES", "")
+                if env_excl:
+                    excl_tokens.extend(re.split(r"[,\n]", env_excl))
+                else:
+                    pass
+                if args.exclude_prefix:
+                    for item in args.exclude_prefix:
+                        excl_tokens.extend(str(item).split(","))
+                else:
+                    pass
+                clean_excl = tuple(sorted({t.strip() for t in excl_tokens if t.strip()}))
+                report = run_cycle(
+                    cfg,
+                    github,
+                    telemetry_file=args.telemetry_file,
+                    miner_cli_cmd=args.miner_cli_cmd,
+                    exclude_prefixes=clean_excl,
+                    health_file=health_file,
+                )
+            elif args.sync_open_prs:
                 report = sync_open_prs(cfg, github)
             elif args.fix_open_prs:
                 report = fix_open_prs(cfg, github)
             else:
                 report = run_once(cfg, github)
     except WorkerError as exc:
+        if args.cycle and health_file is not None:
+            write_unit_health(
+                health_file,
+                {
+                    "unit": "tb-mode-b",
+                    "status": "failed",
+                    "exit_code": 1,
+                    "last_run_at": _utc_now().isoformat(),
+                    "summary": "cycle aborted with WorkerError",
+                    "error": str(exc)[:240],
+                    "action_needed_count": 1,
+                },
+            )
+        else:
+            pass
         print(f"mode-b-worker: ERROR: {exc}", file=sys.stderr)
         return 1
 

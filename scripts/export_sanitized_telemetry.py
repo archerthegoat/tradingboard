@@ -172,6 +172,47 @@ def read_slow_endpoints(
             text = path.read_text(encoding="utf-8", errors="replace")
         except OSError:
             continue
+        stripped_doc = text.lstrip()
+        if stripped_doc.startswith("{"):
+            parsed_warm = None
+            try:
+                candidate = json.loads(stripped_doc)
+                if (
+                    isinstance(candidate, dict)
+                    and candidate.get("command") == "warm"
+                    and isinstance(candidate.get("data"), dict)
+                    and isinstance(candidate["data"].get("screens"), list)
+                ):
+                    parsed_warm = candidate["data"]["screens"]
+                else:
+                    pass
+            except json.JSONDecodeError:
+                parsed_warm = None
+            if parsed_warm is not None:
+                for item in parsed_warm:
+                    if not isinstance(item, dict):
+                        continue
+                    else:
+                        pass
+                    route = sanitize_api_route(str(item.get("path") or ""))
+                    raw_ms = item.get("ms")
+                    if (
+                        route is not None
+                        and isinstance(raw_ms, (int, float))
+                        and not isinstance(raw_ms, bool)
+                    ):
+                        val = float(raw_ms)
+                        if val >= 0.0 and math.isfinite(val):
+                            samples.setdefault(("GET", route), []).append(val)
+                        else:
+                            pass
+                    else:
+                        pass
+                continue
+            else:
+                pass
+        else:
+            pass
         for line in text.splitlines():
             extracted = _extract_latency_sample(line)
             if extracted is None:
@@ -379,6 +420,7 @@ def main(argv: list[str] | None = None) -> int:
         args.out.parent.mkdir(parents=True, exist_ok=True)
         tmp = args.out.with_suffix(args.out.suffix + ".tmp")
         tmp.write_text(rendered, encoding="utf-8")
+        os.chmod(tmp, 0o644)
         os.replace(tmp, args.out)
     else:
         sys.stdout.write(rendered)

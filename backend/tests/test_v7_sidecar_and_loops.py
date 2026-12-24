@@ -1044,12 +1044,10 @@ def test_systemd_units_runner_privacy_and_bare_if_zero(tmp_path: Path):
     loop_b_tmr = (REPO_ROOT / "ops" / "systemd" / "tb-research-loop.timer").read_text(
         encoding="utf-8"
     )
-    worker_svc = (REPO_ROOT / "ops" / "systemd" / "tb-agent-pr-worker.service.tmpl").read_text(
+    worker_svc = (REPO_ROOT / "ops" / "systemd" / "tb-mode-b.service.tmpl").read_text(
         encoding="utf-8"
     )
-    worker_tmr = (REPO_ROOT / "ops" / "systemd" / "tb-agent-pr-worker.timer").read_text(
-        encoding="utf-8"
-    )
+    worker_tmr = (REPO_ROOT / "ops" / "systemd" / "tb-mode-b.timer").read_text(encoding="utf-8")
     runner_sh = (REPO_ROOT / "scripts" / "mode_b_runner.sh").read_text(encoding="utf-8")
 
     for tok in (
@@ -1075,9 +1073,12 @@ def test_systemd_units_runner_privacy_and_bare_if_zero(tmp_path: Path):
         "MemoryMax=2G",
         'Environment="PYTEST_ADDOPTS=-n 1"',
         "Environment=TB_MODE_B_DAILY_CAP=2",
+        "TB_MODE_B_CHECK_CMD=__REPO__/scripts/mode_b_preflight.sh",
+        "mode_b_worker.py --sync-repo",
+        "mode_b_worker.py --cycle",
     ):
-        assert tok in worker_svc, f"Missing {tok} in tb-agent-pr-worker.service.tmpl"
-    assert "OnCalendar=*-*-* 03,04:30:00 Asia/Shanghai" in worker_tmr
+        assert tok in worker_svc, f"Missing {tok} in tb-mode-b.service.tmpl"
+    assert "OnCalendar=*-*-* 02:45,04:30:00 Asia/Shanghai" in worker_tmr
 
     # Execute mode_b_runner.sh with a stub CLI to verify clean prompt rendering & single-core env!
     issue_spec = tmp_path / "issue.json"
@@ -1130,8 +1131,8 @@ def test_systemd_units_runner_privacy_and_bare_if_zero(tmp_path: Path):
         REPO_ROOT / "ops" / "systemd" / "tb-ai-sidecar.service.tmpl",
         REPO_ROOT / "ops" / "systemd" / "tb-research-loop.service.tmpl",
         REPO_ROOT / "ops" / "systemd" / "tb-research-loop.timer",
-        REPO_ROOT / "ops" / "systemd" / "tb-agent-pr-worker.service.tmpl",
-        REPO_ROOT / "ops" / "systemd" / "tb-agent-pr-worker.timer",
+        REPO_ROOT / "ops" / "systemd" / "tb-mode-b.service.tmpl",
+        REPO_ROOT / "ops" / "systemd" / "tb-mode-b.timer",
         REPO_ROOT / "scripts" / "mode_b_runner.sh",
     )
     for txt_path in text_files:

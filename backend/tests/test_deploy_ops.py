@@ -1,6 +1,7 @@
 """Offline tests for Linux systemd templates, Makefile targets, refresh-job, and deploy script."""
 
 import importlib.util
+import json
 import os
 import stat
 import subprocess
@@ -503,8 +504,68 @@ def test_tier_map_and_ci_workflow_protect_linux_ops_and_managed_python():
     )
     assert land.classify_paths(["ops/systemd/refresh-job.sh"], tmap) == ("T1", False)
     assert land.classify_paths(["scripts/deploy-linux.sh"], tmap) == ("T1", False)
+    assert land.classify_paths(["scripts/mode_b_preflight.sh"], tmap) == ("T1", True)
     assert land.classify_paths(["Makefile"], tmap) == ("T1", True)
 
     ci_text = (REPO_ROOT / ".github" / "workflows" / "ci.yml").read_text(encoding="utf-8")
     assert "UV_PYTHON_PREFERENCE: managed" in ci_text
     assert "/home/[A-Za-z0-9._-]+/" in ci_text
+
+
+def test_refresh_templates_readwrite_paths_and_health_heartbeat(tmp_path):
+    import stat
+
+    for tmpl_name in (
+        "tradingboard-refresh.service.tmpl",
+        "tradingboard-refresh-catchup.service.tmpl",
+        "tradingboard-refresh-weekly.service.tmpl",
+    ):
+        text = (REPO_ROOT / "ops" / "systemd" / tmpl_name).read_text(encoding="utf-8")
+        assert "Environment=TB_HEALTH_DIR=/var/lib/tb-health" in text
+        assert "-/var/lib/tb-telemetry" in text
+        assert "-/var/lib/tb-health" in text
+
+    repo = tmp_path / "repo"
+    (repo / "data" / "backups").mkdir(parents=True)
+    health_dir = tmp_path / "health"
+    health_dir.mkdir()
+    tel_out = tmp_path / "signals.json"
+    stubs = tmp_path / "bin"
+    stubs.mkdir()
+    _write_exec(stubs / "make", "#!/usr/bin/env bash\nexit 0\n")
+    _write_exec(
+        stubs / "uv",
+        "#!/usr/bin/env bash\n"
+        'if [[ "$*" == *"tb warm"* ]]; then\n'
+        '  echo \'{"command":"warm","data":{"generation":7,"total_ms":123.4,'
+        '"screens":[{"screen":"radar","path":"/api/screens/radar","ms":1234.5}]}}\'\n'
+        "  exit 0\n"
+        "fi\n"
+        "exit 0\n",
+    )
+    res = subprocess.run(
+        ["/bin/bash", str(REFRESH_SCRIPT)],
+        env={
+            "PATH": f"{stubs}:/usr/bin:/bin",
+            "HOME": str(tmp_path),
+            "TB_REPO_ROOT": str(repo),
+            "TB_REFRESH_LOG": str(repo / "data" / "logs" / "refresh.log"),
+            "TB_MAKE_BIN": str(stubs / "make"),
+            "TB_UV_BIN": str(stubs / "uv"),
+            "TB_HEALTH_DIR": str(health_dir),
+            "TB_TELEMETRY_EXPORT_PATH": str(tel_out),
+            "TB_DB_PATH": str(tmp_path / "missing.sqlite"),
+        },
+        capture_output=True,
+        text=True,
+    )
+    assert res.returncode == 0
+    health_file = health_dir / "refresh-eod.json"
+    assert health_file.is_file()
+    assert stat.S_IMODE(health_file.stat().st_mode) == 0o644
+    hb = json.loads(health_file.read_text(encoding="utf-8"))
+    assert hb["schema_version"] == "tb.unit_health/1"
+    assert hb["unit"] == "tradingboard-refresh"
+    assert hb["status"] == "ok"
+    assert hb["exit_code"] == 0
+    assert (repo / "data" / "logs" / "last-warm.json").is_file()
