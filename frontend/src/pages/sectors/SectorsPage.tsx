@@ -508,7 +508,7 @@ export function SectorsPage({ embedded = false }: { embedded?: boolean } = {}) {
   const scatterVerdictHeadline = `${groupLabel} 纯价格象限：强势延续 ${scatterQuadCounts.leading} · 反转改善 ${scatterQuadCounts.rebounding} · 强势回撤 ${scatterQuadCounts.weakening} · 持续弱势 ${scatterQuadCounts.lagging}`
 
   const content = (
-    <div className={cn('flex flex-col gap-5', !embedded && 'mx-auto max-w-[1320px] px-5 py-6 sm:px-8')}>
+    <div className={cn('flex flex-col gap-4', !embedded && 'mx-auto max-w-[1320px] px-5 py-5 sm:px-8')}>
       <section aria-label="顶部" className="tb-plate flex flex-wrap items-center justify-between gap-2 px-5 py-3">
         <div className="flex flex-wrap items-center gap-3">
           <Heading className="tb-hero-metallic text-heading font-semibold tracking-tight">板块轮动</Heading>

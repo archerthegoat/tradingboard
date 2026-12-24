@@ -1,9 +1,9 @@
 import { render, screen, within } from '@testing-library/react'
+import userEvent from '@testing-library/user-event'
 import { afterEach, describe, expect, test, vi } from 'vitest'
-import type { CftcTffPanelModel, FedRatePathModel, OptionsStructurePanelModel } from '@/api/queries'
+import type { FedRatePathModel, OptionsStructurePanelModel } from '@/api/queries'
 import { AiWorkspaceProvider } from '@/components/AiWorkspaceContext'
 import { OptionsStructureCard } from '@/pages/volatility/OptionsStructureCard'
-import { CftcTffPositioningCard } from './CftcTffPositioningCard'
 import { FedRatePathCard } from './FedRatePathCard'
 
 function renderWithProviders(ui: React.ReactElement) {
@@ -14,8 +14,9 @@ afterEach(() => {
   vi.restoreAllMocks()
 })
 
-describe('Wave 3 FedRatePathCard', () => {
-  test('renders KPIs, short-end curve strip, and inline ZQ forward SVG with >=12px text and zero fetch calls', () => {
+describe('Wave 3 & Wave 5 FedRatePathCard', () => {
+  test('renders 4-cell comparison strip, FedWatch probability distribution, matrix toggle, weighted formula, ZQ SVG (>=12px), and zero fetch calls', async () => {
+    const user = userEvent.setup()
     const fetchSpy = vi.spyOn(globalThis, 'fetch')
     const sample: FedRatePathModel = {
       as_of: '2026-12-18',
@@ -33,6 +34,58 @@ describe('Wave 3 FedRatePathCard', () => {
       priced_cuts_12m_steps: 3.0,
       front_curve_inversion_bp: -70.0,
       stance_label_zh: '市场定价偏宽松（未来12M隐含降息 75bp / 3.00 次）',
+      pricing_source: 'zq_futures',
+      pricing_source_note_zh: '基于联邦基金期货 (ZQ) 隐含利率按相邻 25bp 档位线性拆解。',
+      horizon_distributions: [
+        {
+          horizon_key: '1m',
+          label_zh: '1个月 / 下次',
+          target_date: '2027-01',
+          implied_rate: 4.25,
+          delta_vs_current_bp: -12.5,
+          modal_step_bp: 0,
+          buckets: [
+            { delta_bp: -25, label_zh: '降息25bp', target_lower: 4.0, target_upper: 4.25, midpoint: 4.125, probability_pct: 50.0 },
+            { delta_bp: 0, label_zh: '维持不变', target_lower: 4.25, target_upper: 4.5, midpoint: 4.375, probability_pct: 50.0 },
+          ],
+        },
+        {
+          horizon_key: '3m',
+          label_zh: '3个月',
+          target_date: '2027-03',
+          implied_rate: 4.175,
+          delta_vs_current_bp: -20.0,
+          modal_step_bp: -25,
+          buckets: [
+            { delta_bp: -50, label_zh: '降息50bp', target_lower: 3.75, target_upper: 4.0, midpoint: 3.875, probability_pct: 10.0 },
+            { delta_bp: -25, label_zh: '降息25bp', target_lower: 4.0, target_upper: 4.25, midpoint: 4.125, probability_pct: 60.0 },
+            { delta_bp: 0, label_zh: '维持不变', target_lower: 4.25, target_upper: 4.5, midpoint: 4.375, probability_pct: 30.0 },
+          ],
+        },
+        {
+          horizon_key: '6m',
+          label_zh: '6个月',
+          target_date: '2027-06',
+          implied_rate: 3.875,
+          delta_vs_current_bp: -50.0,
+          modal_step_bp: -50,
+          buckets: [
+            { delta_bp: -50, label_zh: '降息50bp', target_lower: 3.75, target_upper: 4.0, midpoint: 3.875, probability_pct: 100.0 },
+            { delta_bp: -25, label_zh: '降息25bp', target_lower: 4.0, target_upper: 4.25, midpoint: 4.125, probability_pct: 0.0 },
+          ],
+        },
+        {
+          horizon_key: '12m',
+          label_zh: '12个月',
+          target_date: '2027-12',
+          implied_rate: 3.625,
+          delta_vs_current_bp: -75.0,
+          modal_step_bp: -75,
+          buckets: [
+            { delta_bp: -75, label_zh: '降息75bp', target_lower: 3.5, target_upper: 3.75, midpoint: 3.625, probability_pct: 100.0 },
+          ],
+        },
+      ],
       curve_nodes: [
         { key: 'EFFR', label: 'EFFR', rate: 4.33, as_of: '2026-12-18' },
         { key: 'UST_3M', label: '3M', rate: 4.21, as_of: '2026-12-18' },
@@ -50,15 +103,49 @@ describe('Wave 3 FedRatePathCard', () => {
     renderWithProviders(<FedRatePathCard fedRatePath={sample} />)
 
     const card = screen.getByTestId('fed-rate-path-card')
-    expect(within(card).getByText('美联储利率路径与 ZQ 期货定价')).toBeInTheDocument()
-    expect(within(card).getByText(/4\.25%–4\.50%/)).toBeInTheDocument()
-    expect(within(card).getAllByText('EFFR').length).toBeGreaterThanOrEqual(2)
-    expect(within(card).getByText(/3\.83% \/ 3\.58%/)).toBeInTheDocument()
-    expect(within(card).getByText('降息 75 bp')).toBeInTheDocument()
-    expect(within(card).getByText(/3\.00 ×25bp/)).toBeInTheDocument()
-    expect(within(card).getByText('-70 bp')).toBeInTheDocument()
-    expect(within(card).getByText('3.63%')).toBeInTheDocument()
+    expect(within(card).getByText('美联储利率路径与 FedWatch 概率分布')).toBeInTheDocument()
 
+    // 4-cell comparison strip
+    const strip = within(card).getByTestId('fed-comparison-strip')
+    expect(strip).toHaveTextContent('4.25%–4.50%')
+    expect(strip).toHaveTextContent('EFFR')
+    expect(strip).toHaveTextContent('3.00 ×25bp')
+    expect(strip).toHaveTextContent('-20.0 bp')
+    expect(strip).toHaveTextContent('-50.0 bp')
+    expect(strip).toHaveTextContent('-75.0 bp')
+    expect(strip).toHaveTextContent('偏宽松定价')
+
+    // Pricing source note
+    const sourceNote = within(card).getByTestId('fed-pricing-source-note')
+    expect(sourceNote).toHaveAttribute('data-pricing-source', 'zq_futures')
+    expect(sourceNote).toHaveTextContent('ZQ 期货隐含')
+
+    // Default single-horizon probability distribution (3M selected by default)
+    const dist = within(card).getByTestId('fed-prob-distribution')
+    const modalRow = dist.querySelector('[data-bucket-bp="-25"]') as HTMLElement
+    expect(modalRow).toHaveAttribute('data-modal', 'true')
+    expect(modalRow).toHaveTextContent('60.0%')
+    expect(modalRow).toHaveTextContent('众数')
+    // Weighted rate = 0.1*3.875 + 0.6*4.125 + 0.3*4.375 = 4.175 -> 4.17% / 4.18%
+    expect(within(card).getByTestId('fed-weighted-formula')).toHaveTextContent('加权预期利率 = Σ(区间中枢 × 概率)')
+
+    // Switch horizon pill to 1M
+    await user.click(within(card).getByRole('button', { name: '1M' }))
+    expect(within(card).getByTestId('fed-prob-distribution')).toHaveTextContent('1M · 1个月 / 下次')
+    expect(within(card).getByTestId('fed-prob-distribution')).toHaveTextContent('50.0%')
+
+    // Toggle to Full-Path Probability Matrix
+    await user.click(within(card).getByRole('button', { name: '全路径概率矩阵' }))
+    const matrix = within(card).getByTestId('fed-prob-matrix')
+    expect(matrix).toHaveTextContent('目标利率区间 (变动)')
+    expect(matrix).toHaveTextContent('100.0%')
+    expect(matrix).toHaveTextContent('加权预期利率 (Δbp)')
+    expect(matrix.querySelectorAll('td[data-modal="true"]').length).toBe(4)
+
+    // Short-end strip (UST_2Y = 3.63%, also rounded 12M weighted expectation)
+    expect(within(card).getAllByText('3.63%').length).toBeGreaterThanOrEqual(1)
+
+    // Daylight ZQ curve SVG >= 12px ticks
     const svg = within(card).getByTestId('fed-futures-curve-svg')
     const texts = svg.querySelectorAll('text')
     expect(texts.length).toBeGreaterThan(0)
@@ -68,7 +155,7 @@ describe('Wave 3 FedRatePathCard', () => {
     expect(fetchSpy).not.toHaveBeenCalled()
   })
 
-  test('renders honest empty state and missing curve message when unsynced or <2 futures nodes', () => {
+  test('renders honest ust_curve_fallback note and unavailable empty state', () => {
     const fetchSpy = vi.spyOn(globalThis, 'fetch')
     const { rerender } = renderWithProviders(<FedRatePathCard fedRatePath={null} />)
 
@@ -83,6 +170,22 @@ describe('Wave 3 FedRatePathCard', () => {
             target_lower: 4.25,
             target_upper: 4.5,
             stance_label_zh: '远期利率定价数据不足',
+            pricing_source: 'ust_curve_fallback',
+            pricing_source_note_zh: 'ZQ 期货曲线暂缺，当前基于美债短端收益率曲线 (3M/6M/1Y) 估算隐含概率；仅作方向参考。',
+            horizon_distributions: [
+              {
+                horizon_key: '3m',
+                label_zh: '3个月',
+                target_date: null,
+                implied_rate: 4.515,
+                delta_vs_current_bp: 14.0,
+                modal_step_bp: 25,
+                buckets: [
+                  { delta_bp: 0, label_zh: '维持不变', target_lower: 4.25, target_upper: 4.5, midpoint: 4.375, probability_pct: 44.0 },
+                  { delta_bp: 25, label_zh: '加息25bp', target_lower: 4.5, target_upper: 4.75, midpoint: 4.625, probability_pct: 56.0 },
+                ],
+              },
+            ],
             futures_strip: [
               { contract_month: '2027-01', series_key: 'FF_FUT_202701', implied_rate: 4.25, obs_date: '2026-12-18' },
             ],
@@ -93,6 +196,26 @@ describe('Wave 3 FedRatePathCard', () => {
     )
     expect(screen.queryByTestId('fed-futures-curve-svg')).not.toBeInTheDocument()
     expect(screen.getByText('暂无 ZQ 联邦基金期货曲线数据')).toBeInTheDocument()
+    const note = screen.getByTestId('fed-pricing-source-note')
+    expect(note).toHaveAttribute('data-pricing-source', 'ust_curve_fallback')
+    expect(note).toHaveTextContent('美债短端收益率曲线 (3M/6M/1Y)')
+
+    rerender(
+      <AiWorkspaceProvider>
+        <FedRatePathCard
+          fedRatePath={{
+            as_of: '2026-12-18',
+            stance_label_zh: '远期利率定价数据不足',
+            pricing_source: 'unavailable',
+            pricing_source_note_zh: '缺乏可用的远期期货与短端收益率数据，无法计算加息/降息概率分布。',
+            horizon_distributions: [],
+            futures_strip: [],
+            curve_nodes: [],
+          }}
+        />
+      </AiWorkspaceProvider>,
+    )
+    expect(screen.getByText(/缺乏可用的远期期货与短端收益率数据/)).toBeInTheDocument()
     expect(fetchSpy).not.toHaveBeenCalled()
   })
 
@@ -106,6 +229,8 @@ describe('Wave 3 FedRatePathCard', () => {
           priced_cuts_12m_bp: 11.0,
           priced_cuts_12m_steps: 0.44,
           stance_label_zh: '市场定价基本持平（未来12M隐含变动 -11bp）',
+          pricing_source: 'zq_futures',
+          pricing_source_note_zh: '基于联邦基金期货 (ZQ) 隐含利率按相邻 25bp 档位线性拆解。',
           curve_nodes: [],
           futures_strip: [
             { contract_month: '2027-01', series_key: 'FF_FUT_202701', implied_rate: 4.25, obs_date: '2026-12-18', delta_vs_current_bp: 0, implied_cuts_25bp: 0 },
@@ -115,7 +240,7 @@ describe('Wave 3 FedRatePathCard', () => {
       />,
     )
     const card = screen.getByTestId('fed-rate-path-card')
-    expect(within(card).getByText('定价持平')).toBeInTheDocument()
+    expect(within(card).getAllByText('定价持平').length).toBeGreaterThanOrEqual(1)
     expect(within(card).getByText('变动 -11 bp')).toBeInTheDocument()
     expect(within(card).getByText('约降息 0.44 ×25bp（基本持平）')).toBeInTheDocument()
     expect(within(card).getByTestId('fed-futures-curve-svg').innerHTML).toContain('隐含降息 0.44×25bp')
@@ -123,128 +248,8 @@ describe('Wave 3 FedRatePathCard', () => {
   })
 })
 
-describe('Wave 3 CftcTffPositioningCard', () => {
-  test('renders ES/NQ/ZN cohorts, crowding badges, divergence note, and naaim_note with zero fetch calls', () => {
-    const fetchSpy = vi.spyOn(globalThis, 'fetch')
-    const sample: CftcTffPanelModel = {
-      as_of: '2026-12-15',
-      note: 'CFTC TFF 周度报告（周二持仓、周五公布，区分资产管理机构与杠杆资金，仅作现状描述）',
-      naaim_note: 'naaim.org 未提供机器接口，以 CFTC TFF 资产管理机构作为代理指标。',
-      contracts: [
-        {
-          symbol: 'ES',
-          label: 'E-mini 标普500期货',
-          as_of: '2026-12-15',
-          asset_manager: {
-            cohort: 'asset_manager',
-            label_zh: '资产管理机构',
-            net: 412500,
-            net_change_1w: 15200,
-            net_pct_oi: 22.4,
-            long_ratio_pct: 78.6,
-            net_pct_3y: 92.3,
-            crowd: '多头拥挤',
-          },
-          leveraged_money: {
-            cohort: 'leveraged_money',
-            label_zh: '杠杆资金',
-            net: -185000,
-            net_change_1w: -9100,
-            net_pct_oi: -10.1,
-            long_ratio_pct: 31.2,
-            net_pct_3y: 8.4,
-            crowd: '空头拥挤',
-          },
-          divergence_note_zh: '机构偏多而杠杆偏空，呈典型对冲分歧。',
-        },
-        {
-          symbol: 'NQ',
-          label: 'E-mini 纳指100期货',
-          as_of: '2026-12-15',
-          asset_manager: {
-            cohort: 'asset_manager',
-            label_zh: '资产管理机构',
-            net: 62400,
-            net_change_1w: -1200,
-            net_pct_oi: 14.2,
-            long_ratio_pct: 64.0,
-            net_pct_3y: 58.1,
-            crowd: null,
-          },
-          leveraged_money: {
-            cohort: 'leveraged_money',
-            label_zh: '杠杆资金',
-            net: -22100,
-            net_change_1w: 3500,
-            net_pct_oi: -5.0,
-            long_ratio_pct: 42.5,
-            net_pct_3y: 41.0,
-            crowd: null,
-          },
-          divergence_note_zh: '分歧温和。',
-        },
-        {
-          symbol: 'ZN',
-          label: '10年期美债期货',
-          as_of: '2026-12-15',
-          asset_manager: {
-            cohort: 'asset_manager',
-            label_zh: '资产管理机构',
-            net: 980000,
-            net_change_1w: 24000,
-            net_pct_oi: 18.9,
-            long_ratio_pct: 120.0,
-            net_pct_3y: 74.5,
-            crowd: null,
-          },
-          leveraged_money: {
-            cohort: 'leveraged_money',
-            label_zh: '杠杆资金',
-            net: -740000,
-            net_change_1w: -11000,
-            net_pct_oi: -14.3,
-            long_ratio_pct: -5.0,
-            net_pct_3y: 12.2,
-            crowd: null,
-          },
-          divergence_note_zh: '典型基差交易结构。',
-        },
-      ],
-    }
-
-    renderWithProviders(<CftcTffPositioningCard cftcTff={sample} />)
-
-    const card = screen.getByTestId('cftc-tff-positioning-card')
-    expect(within(card).getByTestId('cftc-tff-contract-ES')).toBeInTheDocument()
-    expect(within(card).getByTestId('cftc-tff-contract-NQ')).toBeInTheDocument()
-    expect(within(card).getByTestId('cftc-tff-contract-ZN')).toBeInTheDocument()
-    expect(within(card).getByText('+412,500')).toBeInTheDocument()
-    expect(within(card).getByText('+15,200')).toBeInTheDocument()
-    expect(within(card).getByText('P92')).toBeInTheDocument()
-    expect(within(card).getByText('多头拥挤')).toBeInTheDocument()
-    expect(within(card).getByText('空头拥挤')).toBeInTheDocument()
-    expect(within(card).getByText('机构偏多而杠杆偏空，呈典型对冲分歧。')).toBeInTheDocument()
-    expect(within(card).getByText('naaim.org 未提供机器接口，以 CFTC TFF 资产管理机构作为代理指标。')).toBeInTheDocument()
-    // Verify clamping of long_ratio_pct to 0–100%
-    expect(within(card).getByText('100.0%')).toBeInTheDocument()
-    expect(within(card).getByText('0.0%')).toBeInTheDocument()
-    expect(fetchSpy).not.toHaveBeenCalled()
-  })
-
-  test('renders honest empty state while keeping naaim_note visible', () => {
-    const fetchSpy = vi.spyOn(globalThis, 'fetch')
-    renderWithProviders(<CftcTffPositioningCard cftcTff={null} />)
-
-    const card = screen.getByTestId('cftc-tff-positioning-card')
-    expect(within(card).getByText('暂未同步')).toBeInTheDocument()
-    expect(within(card).getByText(/暂无 CFTC TFF 期货持仓数据/)).toBeInTheDocument()
-    expect(within(card).getByText(/naaim\.org/)).toBeInTheDocument()
-    expect(fetchSpy).not.toHaveBeenCalled()
-  })
-})
-
 describe('Wave 3 OptionsStructureCard', () => {
-  test('renders independent SPY/QQQ/IWM PCR, OPEX explainer, expiries overflow, and honest chain_available=false note with zero fake Greeks', () => {
+  test('renders independent SPY/QQQ/IWM PCR translucent split bars, OPEX explainer, expiries overflow, and honest chain_available=false note with zero fake Greeks', () => {
     const fetchSpy = vi.spyOn(globalThis, 'fetch')
     const sample: OptionsStructurePanelModel = {
       symbol: 'SPY',

@@ -1,5 +1,6 @@
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query'
 import { render, screen, within } from '@testing-library/react'
+import userEvent from '@testing-library/user-event'
 import { MemoryRouter } from 'react-router'
 import { afterEach, describe, expect, test, vi } from 'vitest'
 import type { MarketScreenWithPillars, StatusResponse, VolatilityScreen } from '@/api/queries'
@@ -241,7 +242,8 @@ describe('v1.3 PR B: SPX GEX (+ DIX) UI', () => {
     expect(gexPill).toHaveTextContent('SPX GEX +5.07B · 正Gamma压波 (P72)')
     expect(screen.getByTestId('volatility-spx-dix-pill')).toHaveTextContent('DIX 43.1%')
 
-    const plate = screen.getByRole('region', { name: 'SPX 日频做市商 Gamma 敞口（GEX）与 0 轴分界' })
+    await userEvent.click(screen.getByRole('button', { name: 'SPX 历史 GEX' }))
+    const plate = await screen.findByRole('region', { name: 'SPX 日频做市商 Gamma 敞口（GEX）与 0 轴分界' })
     expect(plate).toHaveTextContent('正 Gamma 区间：做市商高抛低吸倾向压制波动')
     expect(plate).toHaveTextContent('EOD OI 假设口径 · 仅作波动体制参考，非支撑阻力')
     expect(within(plate).getByText('1D +1.42B')).toBeInTheDocument()
@@ -290,7 +292,8 @@ describe('v1.3 PR B: SPX GEX (+ DIX) UI', () => {
 
     expect(await screen.findByTestId('volatility-spx-gex-pill')).toHaveTextContent('SPX GEX -2.35B · 负Gamma放波 (P9)')
     expect(screen.queryByTestId('volatility-spx-dix-pill')).toBeNull()
-    expect(screen.getByRole('region', { name: 'SPX 日频做市商 Gamma 敞口（GEX）与 0 轴分界' })).toHaveTextContent(
+    await userEvent.click(screen.getByRole('button', { name: 'SPX 历史 GEX' }))
+    expect(await screen.findByRole('region', { name: 'SPX 日频做市商 Gamma 敞口（GEX）与 0 轴分界' })).toHaveTextContent(
       '负 Gamma 区间：做市商顺势对冲放大双向波动',
     )
     unmount()
@@ -341,14 +344,14 @@ describe('v1.3 PR B: SPX GEX (+ DIX) UI', () => {
     )
 
     const chip = await screen.findByTestId('market-spx-gex-chip')
-    expect(chip).toHaveAttribute('href', '/market?tab=volatility')
+    expect(chip).toHaveAttribute('href', '/options')
     expect(chip).toHaveTextContent('SPX GEX +5.07B · 正Gamma压波')
     expect(screen.queryByTestId('ribbon-fx-gold-anchors')).toBeNull()
-    expect(screen.getByTestId('market-expected-ranges-link')).toHaveAttribute(
+    expect(screen.getByTestId('market-options-link')).toHaveAttribute(
       'href',
-      '/market?tab=volatility',
+      '/options',
     )
-    expect(screen.getByTestId('market-expected-ranges-link')).toHaveTextContent('波动率结构 →')
+    expect(screen.getByTestId('market-options-link')).toHaveTextContent('期权专舱 →')
     expect(screen.queryByTestId('macro-fx-gold-anchor-strip')).toBeNull()
     unmount()
 
@@ -365,7 +368,7 @@ describe('v1.3 PR B: SPX GEX (+ DIX) UI', () => {
       </QueryClientProvider>,
     )
 
-    await screen.findByTestId('market-expected-ranges-link')
+    await screen.findByTestId('market-options-link')
     expect(screen.queryByTestId('market-spx-gex-chip')).toBeNull()
   })
 })

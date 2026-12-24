@@ -640,8 +640,8 @@ test('v11 sectors renders default RRG, single Capital Flow tab (zero duplicate b
 
   const xlkDot = scatterSvg.querySelector('g[data-scatter-symbol="XLK"]')!
   const xlpDot = scatterSvg.querySelector('g[data-scatter-symbol="XLP"]')!
-  expect(xlkDot).toHaveAttribute('data-bubble-color', '#FBBF24')
-  expect(xlpDot).toHaveAttribute('data-bubble-color', '#38BDF8')
+  expect(xlkDot).toHaveAttribute('data-bubble-color', '#B45309')
+  expect(xlpDot).toHaveAttribute('data-bubble-color', '#2563EB')
 
   await userEvent.hover(xlkRow)
   expect(scatterSvg.querySelector('g[data-scatter-symbol="XLK"]')).toHaveAttribute('opacity', '1')
@@ -2251,6 +2251,7 @@ test('v14 Wave 4 optical polish: ranking rows use tb-editorial-row + --rx + Stat
 
   await userEvent.click(firstRow!)
   const drawer = await screen.findByTestId('sector-drawer')
-  expect(drawer.querySelector('header')?.className).toContain('bg-[#0B1019]/95')
+  expect(drawer.querySelector('header')?.className).toContain('tb-drawer-header')
+  expect(drawer.querySelector('header')?.className).not.toContain('bg-[#0B1019]/95')
   expect(drawer.querySelectorAll('.tb-hairline').length).toBeGreaterThanOrEqual(1)
 })

@@ -380,8 +380,9 @@ test('v7.0 volatility page renders VRP hero chart, Rule-of-16 implied daily move
   expect(screen.queryByRole('region', { name: 'SPX GEX 扩展槽' })).toBeNull()
   expect(screen.queryByText(/暂未接入 · 预留扩展槽/)).toBeNull()
 
-  // Term-structure SVG renders today (solid), 1W-ago (dashed), and 1M-ago (dotted).
-  const curveSvg = screen.getByRole('img', { name: 'CBOE IV 期限结构图' })
+  // Switch to VIX 期限结构 tab inside 8/4 stage to inspect 3-curve SVG, VXN & ratios.
+  await userEvent.click(screen.getByRole('button', { name: 'VIX 期限结构' }))
+  const curveSvg = await screen.findByRole('img', { name: 'CBOE IV 期限结构图' })
   expect(curveSvg).toHaveTextContent('24.10')
   expect(curveSvg).toHaveTextContent('VIX9D')
   expect(curveSvg).toHaveTextContent('VIX6M')
@@ -491,8 +492,9 @@ test('volatility page handles empty VRP and CBOE history gracefully without cras
       history: [],
     },
   })
+  expect(await screen.findByText('暂无 VRP / CBOE 历史序列')).toBeInTheDocument()
+  await userEvent.click(screen.getByRole('button', { name: 'VIX 期限结构' }))
   expect(await screen.findByText('CBOE 期限节点数据不足')).toBeInTheDocument()
-  expect(screen.getByText('暂无 VRP / CBOE 历史序列')).toBeInTheDocument()
 })
 
 test('v7.0 cross_asset tab renders 11-anchor 4-class heatmap, 0ms inline RV20 clicks (zero vol drilldown GETs), and collapsed 36-ETF table without EWMA/GARCH/TSMOM', async () => {
@@ -879,11 +881,11 @@ test('v8.0 Volatility, 11-Anchor Heat Strip & PCA panels wrap in TelemetryPlate 
     return null
   }
 
-  render(
+  const { unmount } = render(
     <QueryClientProvider client={new QueryClient({ defaultOptions: { queries: { retry: false } } })}>
       <AiWorkspaceProvider>
         <ContextProbe />
-        <MemoryRouter initialEntries={['/market?tab=cross_asset&sub=iv']}>
+        <MemoryRouter initialEntries={['/options']}>
           <App />
         </MemoryRouter>
       </AiWorkspaceProvider>
@@ -891,13 +893,13 @@ test('v8.0 Volatility, 11-Anchor Heat Strip & PCA panels wrap in TelemetryPlate 
   )
 
   const volHeader = await screen.findByRole('region', { name: '波动顶部' })
-  // Embedded inside MarketPage: duplicate collateral & hysteresis badges are suppressed in VolatilityPage & CrossAssetScoreboard (shown once in MarketPage header).
-  expect(within(volHeader).queryByTestId('vol-term-hysteresis-gauge')).toBeNull()
-  expect(within(volHeader).queryByTestId('collateral-state-badge')).toBeNull()
+  // Standalone /options surfaces both vol_term_hysteresis & collateral_state in the header strip.
+  expect(within(volHeader).getByTestId('vol-term-hysteresis-gauge')).toBeInTheDocument()
+  expect(within(volHeader).getByTestId('collateral-state-badge')).toBeInTheDocument()
 
-  // Live context reported for Volatility subtab
-  expect(ctxSnap.page).toBe('market')
-  expect(ctxSnap.subTab).toBe('volatility')
+  // Live context reported for dedicated /options terminal
+  expect(ctxSnap.page).toBe('volatility')
+  expect(ctxSnap.subTab).toBe('vrp')
   expect(ctxSnap.timeRange).toBe('6M')
 
   // VRP TelemetryPlate `? 怎么看` + draggable AI grip chip
@@ -908,9 +910,22 @@ test('v8.0 Volatility, 11-Anchor Heat Strip & PCA panels wrap in TelemetryPlate 
   await user.click(within(vrpPlate).getByRole('button', { name: /拖拽或点击挂载至 Copilot/ }))
   expect(ctxSnap.drawerOpen).toBe(true)
   expect(ctxSnap.chartId).toBe('volatility-vrp-hero')
+  unmount()
 
-  // 11-Anchor Scoreboard is rendered directly on unified 跨资产与波动 tab without duplicate collateral badge
-  const board = await screen.findByRole('region', { name: '跨资产 ETF 记分牌' })
+  // 11-Anchor Scoreboard & PCA live on unified /market?tab=cross_asset
+  render(
+    <QueryClientProvider client={new QueryClient({ defaultOptions: { queries: { retry: false } } })}>
+      <AiWorkspaceProvider>
+        <ContextProbe />
+        <MemoryRouter initialEntries={['/market?tab=cross_asset']}>
+          <App />
+        </MemoryRouter>
+      </AiWorkspaceProvider>
+    </QueryClientProvider>,
+  )
+
+  await screen.findByRole('region', { name: '11 核心锚跨资产热力条' })
+  const board = screen.getByRole('region', { name: '跨资产 ETF 记分牌' })
   expect(within(board).queryByTestId('collateral-state-badge')).toBeNull()
   await user.click(within(board).getByRole('button', { name: /拖拽或点击挂载至 Copilot/ }))
   expect(ctxSnap.chartId).toBe('cross-asset-11-anchors')
@@ -1012,10 +1027,10 @@ test('v11.0 CrossAssetScoreboard binds canonical rv20_pct in 36-ETF table and Vo
     }),
   )
 
-  render(
+  const { unmount } = render(
     <QueryClientProvider client={new QueryClient({ defaultOptions: { queries: { retry: false } } })}>
       <AiWorkspaceProvider>
-        <MemoryRouter initialEntries={['/market?tab=volatility']}>
+        <MemoryRouter initialEntries={['/market?tab=cross_asset']}>
           <App />
         </MemoryRouter>
       </AiWorkspaceProvider>
@@ -1033,9 +1048,19 @@ test('v11.0 CrossAssetScoreboard binds canonical rv20_pct in 36-ETF table and Vo
   // Fallback to ann_vol when rv20_pct is null; non-anchor row clearly marked
   expect(xleRow).toHaveTextContent('24.5%')
   expect(xleRow).toHaveAttribute('data-is-anchor', 'false')
+  unmount()
 
-  // Credit table: 4-decimal Copper/Gold, NFCI weekly lag badge, keyboard Enter expand
-  const creditDisclosure = screen.getByRole('region', { name: '信用与跨资产流动性折叠栏' })
+  // Credit table on /options (also accessible via /market?tab=volatility): 4-decimal Copper/Gold, NFCI weekly lag badge, keyboard Enter expand
+  render(
+    <QueryClientProvider client={new QueryClient({ defaultOptions: { queries: { retry: false } } })}>
+      <AiWorkspaceProvider>
+        <MemoryRouter initialEntries={['/market?tab=volatility']}>
+          <App />
+        </MemoryRouter>
+      </AiWorkspaceProvider>
+    </QueryClientProvider>,
+  )
+  const creditDisclosure = await screen.findByRole('region', { name: '信用与跨资产流动性折叠栏' })
   await user.click(within(creditDisclosure).getByRole('button', { name: /信用、利率与跨资产流动性明细/ }))
   const credit = screen.getByRole('region', { name: '信用与跨资产流动性' })
   const copperRow = within(credit).getByRole('row', { name: '铜金比（Copper ÷ Gold）' })

@@ -33,17 +33,17 @@ const SPAN_DAYS: Record<TimelineSpan, number> = {
 }
 
 const REGIME_STROKE: Record<NarrativeTimelinePointModel['regime'], string> = {
-  normal: '#6AE5BC',
-  alert: '#F0C67B',
-  high: '#F28295',
-  unknown: '#8CA0B8',
+  normal: '#047857',
+  alert: '#B45309',
+  high: '#BE123C',
+  unknown: '#64748B',
 }
 
 const PIN_COLOR: Record<NarrativeMilestonePinModel['tone'], string> = {
-  pos: '#6AE5BC',
-  warn: '#F0C67B',
-  neg: '#F28295',
-  neutral: '#93C5FD',
+  pos: '#047857',
+  warn: '#B45309',
+  neg: '#BE123C',
+  neutral: '#2563EB',
 }
 
 const PIN_KIND_SHORT: Record<NarrativeMilestonePinModel['kind'], string> = {
@@ -535,7 +535,7 @@ export function MacroNarrativeTimeline({
       ) : (
         <div data-testid="macro-narrative-timeline" className="flex flex-col gap-3.5">
           {/* Interactive Regime-Colored SPX Narrative SVG */}
-          <div className="relative rounded-lg border border-white/[0.07] bg-[#070B12]/50 p-2">
+          <div className="tb-porcelain relative p-2">
             {hoverPreview && (
               <div
                 role="tooltip"
@@ -693,8 +693,8 @@ export function MacroNarrativeTimeline({
                         cx={curX}
                         cy={curY}
                         r={4.2}
-                        fill={isScrubbed ? '#B794F6' : REGIME_STROKE[activePoint?.regime ?? 'normal']}
-                        stroke="#0B1019"
+                        fill={isScrubbed ? '#6D28D9' : REGIME_STROKE[activePoint?.regime ?? 'normal']}
+                        stroke="#FFFFFF"
                         strokeWidth="1.5"
                       />
                     </g>
@@ -753,7 +753,7 @@ export function MacroNarrativeTimeline({
                             cy={badgeY}
                             r={isSelected ? 5.5 : 4.2}
                             fill={color}
-                            stroke="#0B1019"
+                            stroke="#FFFFFF"
                             strokeWidth="1.5"
                           />
                         </g>

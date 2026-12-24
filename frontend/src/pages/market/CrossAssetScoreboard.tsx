@@ -454,12 +454,12 @@ export function CrossAssetScoreboard() {
         </div>
 
         <div ref={rv20ChartRef} role="region" aria-label="核心锚 1Y 波动率走势" className="scroll-mt-16">
-          <section className="overflow-hidden rounded-lg border border-white/[0.07]">
+          <section className="tb-porcelain overflow-hidden">
             <button
               type="button"
               aria-expanded={rv20Open}
               onClick={() => setRv20Open((v) => !v)}
-              className="flex w-full items-center justify-between gap-3 px-4 py-2.5 text-left text-table transition-colors hover:bg-white/[0.04]"
+              className="flex w-full items-center justify-between gap-3 px-4 py-2.5 text-left text-table transition-colors hover:bg-hover/70"
             >
               <div className="flex min-w-0 flex-1 items-center gap-2">
                 <span className="shrink-0 font-medium text-primary">
@@ -474,7 +474,7 @@ export function CrossAssetScoreboard() {
               <span className="shrink-0 text-xs text-muted">{rv20Open ? '收起' : '展开'}</span>
             </button>
             {rv20Open && (
-              <div className="border-t border-white/[0.07] p-3">
+              <div className="border-t border-border p-3">
                 <ChartCard
                   title={
                     <div className="flex flex-wrap items-center gap-2">
@@ -539,8 +539,8 @@ export function CrossAssetScoreboard() {
                       className={cn(
                         'inline-flex items-center gap-1.5 rounded-full border px-2.5 py-1 text-xs whitespace-nowrap transition-colors',
                         active
-                          ? 'border-sky-400/50 bg-sky-500/15 font-medium text-sky-200'
-                          : 'border-border bg-canvas text-secondary hover:border-border-strong hover:text-primary',
+                          ? 'border-info/45 bg-info/10 font-medium text-info'
+                          : 'border-border bg-elevated text-secondary hover:border-border-strong hover:text-primary',
                       )}
                     >
                       <span>{key === 'all' ? '全部' : CLASS_LABELS[key]}</span>

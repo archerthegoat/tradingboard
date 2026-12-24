@@ -288,7 +288,7 @@ test('the market page leads with Obsidian pure-fact header, four-pillar radar, f
 
   const volCard = within(radar).getByRole('article', { name: '波动 & 尾部雷达卡' })
   expect(volCard).toHaveTextContent('高')
-  expect(within(volCard).getByRole('link')).toHaveAttribute('href', '/market?tab=volatility')
+  expect(within(volCard).getByRole('link')).toHaveAttribute('href', '/options')
 
   const creditCard = within(radar).getByRole('article', { name: '信用 & 资金雷达卡' })
   expect(creditCard).toHaveTextContent('高')
@@ -612,16 +612,9 @@ test('v7.0 MacroChartsTab fetches range=MAX ONCE and slices 3M/6M/1Y/3Y/5Y/MAX l
   renderAt('/market?tab=macro')
   const toolbar = await screen.findByRole('region', { name: '宏观图表控制栏' })
   expect(toolbar).toHaveTextContent('多年度宏观与流动性联动图')
+  const stage = await screen.findByTestId('macro-chart-stage')
+  expect(await screen.findByTestId('macro-spx-regime-chart')).toBeInTheDocument()
   const mainEl = screen.getByRole('main')
-  expect(screen.queryByTestId('macro-spx-regime-chart')).toBeNull()
-  expect(await screen.findByTestId('macro-yield-spread-chart')).toBeInTheDocument()
-  expect(screen.getByTestId('macro-credit-spreads-chart')).toBeInTheDocument()
-  expect(screen.queryByTestId('macro-fed-bs-chart')).toBeNull()
-  await userEvent.click(screen.getByRole('button', { name: /联储 H\.4\.1 资产负债表独立分项/ }))
-  expect(await screen.findByTestId('macro-fed-bs-chart')).toBeInTheDocument()
-  expect(mainEl).toHaveTextContent('美债收益率曲线与期限利差')
-  expect(mainEl).toHaveTextContent('信用利差（HY_OAS & BAA10Y）')
-  expect(mainEl).toHaveTextContent('联储 H.4.1 资产负债表独立分项 ($T)')
   expect(mainEl).not.toHaveTextContent('GET /api/screens/macro-charts')
   expect(mainEl).not.toHaveTextContent(/WALCL\s*[-−]\s*TGA/i)
 
@@ -629,12 +622,23 @@ test('v7.0 MacroChartsTab fetches range=MAX ONCE and slices 3M/6M/1Y/3Y/5Y/MAX l
   expect(macroUrls).toHaveLength(1)
   expect(macroUrls[0]).toContain('/api/screens/macro-charts?range=MAX')
 
-  // Toggle Yield Curve Card from synced 2s10s/3m10s spread mode to 3M-30Y TermCurveSvg customBody mode!
+  // Switch stage tabs: 收益率曲线 (spread -> shape) -> 信用利差 -> 联储流动性
+  await userEvent.click(within(stage).getByRole('button', { name: '收益率曲线' }))
+  expect(await screen.findByTestId('macro-yield-spread-chart')).toBeInTheDocument()
+  expect(mainEl).toHaveTextContent('美债收益率曲线与期限利差')
   await userEvent.click(screen.getByRole('button', { name: '曲线形态 3M–30Y' }))
   const ycSvg = await screen.findByRole('img', { name: '美债收益率曲线对比图' })
   expect(ycSvg.querySelector('[data-curve="yc-today"]')).not.toBeNull()
   expect(ycSvg.querySelector('[data-curve="yc-1m"]')).not.toBeNull()
   expect(ycSvg.querySelector('[data-curve="yc-1y"]')).not.toBeNull()
+
+  await userEvent.click(within(stage).getByRole('button', { name: '信用利差' }))
+  expect(await screen.findByTestId('macro-credit-spreads-chart')).toBeInTheDocument()
+  expect(mainEl).toHaveTextContent('信用利差（HY_OAS & BAA10Y）')
+
+  await userEvent.click(within(stage).getByRole('button', { name: '联储流动性' }))
+  expect(await screen.findByTestId('macro-fed-bs-chart')).toBeInTheDocument()
+  expect(mainEl).toHaveTextContent('联储 H.4.1 资产负债表独立分项 ($T)')
 
   // Switch range locally across MAX -> 3M -> 1Y: 0ms JS slicing emits ZERO additional network fetches!
   await userEvent.click(within(toolbar).getByRole('button', { name: 'MAX' }))
@@ -747,16 +751,16 @@ test('overview links stay strictly on canonical 3 market subtabs and radar', asy
     hrefs.every(
       (h) =>
         h === '/quant?tab=events' ||
+        h === '/options' ||
         h === '/market?tab=macro' ||
         h === '/market?tab=macro#plumbing' ||
         h === '/market?tab=macro#rates' ||
-        h === '/market?tab=sectors' ||
-        h === '/market?tab=volatility',
+        h === '/market?tab=sectors',
     ),
   ).toBe(true)
   expect(hrefs).toContain('/quant?tab=events')
   expect(hrefs).toContain('/market?tab=sectors')
-  expect(hrefs).toContain('/market?tab=volatility')
+  expect(hrefs).toContain('/options')
   expect(hrefs).toContain('/market?tab=macro#rates')
 })
 
@@ -925,9 +929,9 @@ test('Market workbench switches between 4 sub-tabs with persistent Hero and swit
   // Switch Market sub-tab to 板块与广度 -> renders BOTH SectorsPage and BreadthPage cleanly in one focused tab!
   const tablist = screen.getByRole('tablist', { name: '市场工作台视角' })
   expect(within(tablist).getAllByRole('tab').map((t) => t.textContent)).toEqual([
-    '宏观与流动性',
+    '宏观与利率',
     expect.stringContaining('板块与广度'),
-    '跨资产与波动',
+    '跨资产轮动',
   ])
   await userEvent.click(within(tablist).getByRole('tab', { name: /板块与广度/ }))
   expect(await screen.findByRole('region', { name: '强弱排名' })).toBeInTheDocument()
@@ -1604,9 +1608,9 @@ test('v8.0 Macro tab removes MacroPlumbingFlow, renders compact 1-row Fed Pivot 
 
   renderAt('/market?tab=macro')
   // Wait for both macro-charts and market queries to settle
-  expect(await screen.findByTestId('macro-yield-spread-chart')).toBeInTheDocument()
+  const stage = await screen.findByTestId('macro-chart-stage')
+  expect(await screen.findByTestId('macro-spx-regime-chart')).toBeInTheDocument()
   expect(screen.queryByTestId('macro-plumbing-flow')).toBeNull()
-  expect(screen.queryByTestId('macro-fed-bs-chart')).toBeNull()
 
   // Compact 1-row Fed Pivot 3-Trigger + RMP/QE + Oil+UST + USD/JPY 160 strip
   const pivotsPlate = screen.getByRole('region', { name: '联储转向三触发器与日元套息监控' })
@@ -1617,19 +1621,21 @@ test('v8.0 Macro tab removes MacroPlumbingFlow, renders compact 1-row Fed Pivot 
   expect(pivotsPlate).toHaveTextContent('160.45')
   expect(pivotsPlate).toHaveTextContent('日元套息异动')
 
-  // Yield Curve regime label + Credit offscreen pills + 40Y BAA10Y + hy_oas_start_date + collapsible Fed Dual-Axis Δ13W toggle
-  const ycPlate = screen.getByRole('region', { name: '美债收益率曲线与期限利差' })
+  // Switch through Yield Curve, Credit Spreads (offscreen pills + 40Y BAA10Y), and Fed Dual-Axis Δ13W
+  await user.click(within(stage).getByRole('button', { name: '收益率曲线' }))
+  const ycPlate = await screen.findByRole('region', { name: '美债收益率曲线与期限利差' })
   expect(ycPlate).toHaveTextContent('牛陡')
   expect(ycPlate).toHaveTextContent('短端美债收益率下行快于长端')
 
-  const creditPlate = screen.getByRole('region', { name: '信用利差（HY_OAS & BAA10Y）' })
+  await user.click(within(stage).getByRole('button', { name: '信用利差' }))
+  const creditPlate = await screen.findByRole('region', { name: '信用利差（HY_OAS & BAA10Y）' })
   expect(creditPlate).toHaveTextContent('HY_OAS 样本自 1996-12-31')
   expect(creditPlate).toHaveTextContent('BAA10Y 40Y')
   const offscreenPills = within(creditPlate).getAllByTestId('credit-offscreen-pill')
   expect(offscreenPills.map((p) => p.textContent)).toEqual(expect.arrayContaining(['↑ 高压线 5.0%', '↑ 警戒线 3.5%']))
   expect(offscreenPills[0]?.className).toContain('tb-offscreen-pill')
 
-  await user.click(screen.getByRole('button', { name: /联储 H\.4\.1 资产负债表独立分项/ }))
+  await user.click(within(stage).getByRole('button', { name: '联储流动性' }))
   expect(await screen.findByTestId('macro-fed-bs-chart')).toBeInTheDocument()
   const fedPlate = screen.getByRole('region', { name: '联储 H.4.1 资产负债表独立分项 ($T)' })
   expect(fedPlate).toHaveTextContent('左轴 WALCL+WRESBAL ($T) · 右轴 TGA+ON RRP ($T)')
@@ -1827,6 +1833,7 @@ test('v9 Wave 2: MarketPage removes duplicated Macro News Catalyst strip and map
       {
         id: 1,
         dedup_hash: 'cat-fact-1',
+        lang: 'zh',
         scope: 'macro',
         symbol: null,
         pillar: 'rates',
@@ -1846,6 +1853,7 @@ test('v9 Wave 2: MarketPage removes duplicated Macro News Catalyst strip and map
       {
         id: 2,
         dedup_hash: 'cat-hyp-2',
+        lang: 'zh',
         scope: 'macro',
         symbol: null,
         pillar: 'vol',
@@ -2145,11 +2153,10 @@ test('v11.0 full historical 4-pillar replay, 2Y span clamp, compass axis click n
   expect(radar).toHaveTextContent('波段警戒')
   expect(within(radar).getByTestId('pillar-state-badge-vol_tail')).toHaveTextContent('波动警戒')
 
-  // Clicking a Compass axis navigates cleanly to its attribution sub-tab!
+  // Clicking a Compass vol_tail axis navigates cleanly to dedicated /options terminal!
   const compass = screen.getByTestId('macro-octant-compass')
   const vixAxis = compass.querySelector('[data-axis-key="vix_level"]') as Element
   expect(vixAxis).not.toBeNull()
   await user.click(vixAxis)
-  const tablist = screen.getByRole('tablist', { name: '市场工作台视角' })
-  expect(within(tablist).getByRole('tab', { name: /跨资产与波动/ })).toHaveAttribute('aria-selected', 'true')
+  expect(within(screen.getByRole('navigation', { name: '主导航' })).getByRole('link', { name: '期权专舱' })).toHaveAttribute('aria-current', 'page')
 })
