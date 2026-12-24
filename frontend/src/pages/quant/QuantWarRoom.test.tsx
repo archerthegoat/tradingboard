@@ -14,6 +14,7 @@ import type {
 } from '@/api/queries'
 import { AiWorkspaceProvider, useAiWorkspace } from '@/components/AiWorkspaceContext'
 import { ShadedZonesPrimitive } from '@/components/charts/chartPrimitives'
+import { CHART_COLORS } from '@/components/charts/chartTheme'
 import { QuickFactProvider } from '@/components/QuickFactContext'
 import type {
   EnrichedEventRecordModel as EventRecordModel,
@@ -555,6 +556,12 @@ describe('v6.1 /quant Obsidian War-Room Showcase', () => {
     const tuwCard = within(mcPanel).getByRole('img', { name: '水下回撤时长分布直方图' }).closest('article')
     expect(tuwCard).toHaveAttribute('data-hist-source', 'empirical')
     expect(tuwCard).toHaveTextContent('真实经验分布')
+
+    // Wave 5 daylight polish: histogram redline uses daylight CHART_COLORS.neg instead of dark-theme #F28295
+    const redlineLine = mcPanel.querySelector('[data-hist-redline="true"] line')
+    expect(redlineLine).not.toBeNull()
+    expect(redlineLine).toHaveAttribute('stroke', CHART_COLORS.neg)
+    expect(redlineLine?.getAttribute('stroke')).not.toBe('#F28295')
 
     // Crisp Chinese institutional badges present
     expect(sigPanel).toHaveTextContent('数据齐备')

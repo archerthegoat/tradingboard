@@ -731,7 +731,7 @@ export const RrgChart = memo(function RrgChart({
                 />
                 <text
                   x={centerX}
-                  y={centerY + orbitRadius + 15}
+                  y={plotTop + 16}
                   textAnchor="middle"
                   fontSize="12"
                   fill="rgba(71, 85, 105, 0.56)"

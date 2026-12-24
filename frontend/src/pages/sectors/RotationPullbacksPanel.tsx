@@ -110,7 +110,7 @@ function PullbackCandidatesTable({
   return (
     <div className="overflow-x-auto rounded-md border border-border">
       <table className="w-full border-collapse text-xs tabular-nums">
-        <thead className="sticky top-0 z-10 bg-surface/95 text-xs text-muted backdrop-blur-md">
+        <thead className="sticky top-0 z-10 bg-surface text-xs text-muted">
           <tr className="border-b border-border">
             <th className="h-9 px-3 text-left font-medium whitespace-nowrap">标的</th>
             <th className="h-9 px-2 text-left font-medium whitespace-nowrap">所属板块</th>

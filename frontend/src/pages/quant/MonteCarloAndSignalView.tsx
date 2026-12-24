@@ -505,7 +505,7 @@ function DistributionHistogramCard({
                       x2={toX(redlineVal)}
                       y1={padT - 2}
                       y2={padT + plotH}
-                      stroke="#F28295"
+                      stroke={CHART_COLORS.neg}
                       strokeWidth="2"
                       strokeDasharray="4 3"
                       filter={`url(#${uid}-glow-rose)`}
