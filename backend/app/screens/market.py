@@ -672,6 +672,25 @@ class FedFuturesNodeModel(BaseModel):
     implied_cuts_25bp: float | None = None
 
 
+class RateStepProbabilityModel(BaseModel):
+    delta_bp: int
+    label_zh: str
+    target_lower: float
+    target_upper: float
+    midpoint: float
+    probability_pct: float
+
+
+class FedHorizonDistributionModel(BaseModel):
+    horizon_key: str
+    label_zh: str
+    target_date: str | None = None
+    implied_rate: float
+    delta_vs_current_bp: float
+    modal_step_bp: int
+    buckets: list[RateStepProbabilityModel] = Field(default_factory=list)
+
+
 class FedRatePathModel(BaseModel):
     as_of: str | None = None
     target_lower: float | None = None
@@ -690,6 +709,9 @@ class FedRatePathModel(BaseModel):
     stance_label_zh: str = ""
     curve_nodes: list[RateCurveNodeModel] = Field(default_factory=list)
     futures_strip: list[FedFuturesNodeModel] = Field(default_factory=list)
+    pricing_source: str = "unavailable"
+    pricing_source_note_zh: str = ""
+    horizon_distributions: list[FedHorizonDistributionModel] = Field(default_factory=list)
 
 
 class TffCohortStatsModel(BaseModel):
@@ -1207,6 +1229,30 @@ def _build_fed_rate_path_model(
                 implied_cuts_25bp=f.implied_cuts_25bp,
             )
             for f in summary.futures_strip
+        ],
+        pricing_source=summary.pricing_source,
+        pricing_source_note_zh=summary.pricing_source_note_zh,
+        horizon_distributions=[
+            FedHorizonDistributionModel(
+                horizon_key=h.horizon_key,
+                label_zh=h.label_zh,
+                target_date=h.target_date,
+                implied_rate=h.implied_rate,
+                delta_vs_current_bp=h.delta_vs_current_bp,
+                modal_step_bp=h.modal_step_bp,
+                buckets=[
+                    RateStepProbabilityModel(
+                        delta_bp=b.delta_bp,
+                        label_zh=b.label_zh,
+                        target_lower=b.target_lower,
+                        target_upper=b.target_upper,
+                        midpoint=b.midpoint,
+                        probability_pct=b.probability_pct,
+                    )
+                    for b in h.buckets
+                ],
+            )
+            for h in summary.horizon_distributions
         ],
     )
 
