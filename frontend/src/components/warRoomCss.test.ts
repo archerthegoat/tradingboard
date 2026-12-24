@@ -101,27 +101,44 @@ describe('v6.1 War-Room CSS token & Tailwind compilation invariants', () => {
     expect(output).toMatch(/--text-xs\s*:\s*0\.75rem/)
   })
 
-  test('v10.0 Frosted Quartz tokens, --text-hero, --color-surface-elevated, and translucent quartz plate/bar/rail utilities compile cleanly with zero 24px neon glow', async () => {
+  test('v21 Daylight Layered (雾面极昼) tokens, --text-hero, --color-surface-elevated, Tier 1 blur<=14px, and Tier 2 porcelain well compile cleanly with zero dark themes or neon glow', async () => {
     const css = readFileSync(INDEX_CSS_PATH, 'utf8')
-    expect(css).toContain('--tb-canvas: #0B1019')
-    expect(css).toContain('--tb-text-primary: #F8FAFC')
-    expect(css).toContain('--tb-pos: #6AE5BC')
-    expect(css).toContain('--tb-warn: #F0C67B')
-    expect(css).toContain('--tb-neg: #F28295')
-    expect(css).toContain('--tb-info: #CFE3FF')
+    expect(css).toContain('--tb-canvas: #EBF0F7')
+    expect(css).toContain('--tb-surface: #FFFFFF')
+    expect(css).toContain('--tb-elevated: #F8FAFC')
+    expect(css).toContain('--tb-hover: #F1F5F9')
+    expect(css).toContain('--tb-text-primary: #0F172A')
+    expect(css).toContain('--tb-text-secondary: #334155')
+    expect(css).toContain('--tb-text-muted: #64748B')
+    expect(css).toContain('--tb-pos: #047857')
+    expect(css).toContain('--tb-warn: #B45309')
+    expect(css).toContain('--tb-neg: #BE123C')
+    expect(css).toContain('--tb-info: #2563EB')
+    expect(css).toContain('--tb-strat: #0284C7')
+    expect(css).toContain('--tb-violet: #6D28D9')
     expect(css).toContain('--color-surface-elevated: var(--tb-elevated)')
     expect(css).toMatch(/--text-hero\s*:\s*2\.25rem/)
     expect(css).toMatch(/--text-hero--letter-spacing\s*:\s*-0\.025em/)
     expect(css).toContain('.tb-plate')
+    expect(css).toContain('.tb-porcelain')
     expect(css).toContain('.tb-plate-hairline')
     expect(css).toContain('.tb-quartz-bar')
     expect(css).toContain('.tb-quartz-rail')
     expect(css).toContain('.tb-glow-stress')
     expect(css).toContain('.tb-offscreen-pill')
-    expect(css).toContain('backdrop-filter: blur(28px) saturate(180%)')
-    expect(css).toContain('backdrop-filter: blur(36px) saturate(180%)')
-    // Strict anti-neon guard: zero loud 24px colored outer neon glow shadows
+    expect(css).toContain('.tb-dock-pill')
+    expect(css).toContain('.tb-dock-trough')
+    expect(css).toContain('.tb-disclosure-body')
+    expect(css).toContain('.tb-disclosure-inner')
+    expect(css).toContain('.tb-hero-metallic')
+    expect(css).toContain('backdrop-filter: blur(14px) saturate(165%)')
+    // Strict single-theme daylight & performance invariants: zero dark theme selectors, zero nested blur inside .tb-porcelain, zero 24px neon glow
+    expect(css).not.toMatch(/\[data-theme\s*=\s*['"]?(?:dark|champagne)['"]?\]/)
     expect(css).not.toMatch(/0\s+0\s+24px/)
+    expect(css).not.toMatch(/blur\((?:1[5-9]|[2-9]\d)px\)/)
+    const porcelainBlock = css.match(/\.tb-porcelain\s*\{([^}]*)\}/)?.[1] ?? ''
+    expect(porcelainBlock).toContain('rgba(255, 255, 255, 0.92)')
+    expect(porcelainBlock).not.toMatch(/backdrop-filter/i)
 
     const compiled = await compile(css, {
       loadStylesheet: async (id) => {
@@ -139,6 +156,7 @@ describe('v6.1 War-Room CSS token & Tailwind compilation invariants', () => {
       'text-hero',
       'bg-surface-elevated',
       'tb-plate',
+      'tb-porcelain',
       'tb-plate-hairline',
       'tb-quartz-bar',
       'tb-quartz-rail',
@@ -149,6 +167,7 @@ describe('v6.1 War-Room CSS token & Tailwind compilation invariants', () => {
     expect(output).toMatch(/\.text-hero\s*\{[^}]*letter-spacing:\s*(?:var\(--tw-tracking,\s*-0\.025em\)|var\(--text-hero--letter-spacing\)|-0\.025em)/)
     expect(output).toMatch(/\.bg-surface-elevated\s*\{\s*background-color:\s*var\(--tb-elevated\)/)
     expect(output).toContain('.tb-plate')
+    expect(output).toContain('.tb-porcelain')
     expect(output).toContain('.tb-plate-hairline')
     expect(output).toContain('.tb-quartz-bar')
     expect(output).toContain('.tb-quartz-rail')

@@ -4,14 +4,17 @@ import { MotionConfigContext } from 'motion/react'
 import { createRef, useContext } from 'react'
 import { afterEach, describe, expect, test, vi } from 'vitest'
 import {
+  FluidOrbCanvas,
   GraduatedRangeRuler,
   LivingAiOrb,
+  MotionBand,
   OpticalMotionProvider,
   OpticalOdometer,
   OpticalPlate,
   SlidingDock,
   SmoothDisclosure,
   TactileButton,
+  TypewriterText,
 } from './index'
 
 afterEach(() => {
@@ -287,5 +290,54 @@ describe('Optical motion primitives', () => {
     )
     expect(screen.getByRole('button', { name: '市场' })).toHaveAttribute('aria-pressed', 'true')
     expect(group.querySelectorAll('.tb-dock-pill')).toHaveLength(1)
+  })
+
+  test('FluidOrbCanvas renders compact 108×108 canvas with data-busy and never crashes without 2d context', () => {
+    render(<FluidOrbCanvas busy ariaLabel="极昼流体球" />)
+    const canvas = screen.getByRole('img', { name: '极昼流体球' })
+    expect(canvas.tagName).toBe('CANVAS')
+    expect(canvas).toHaveAttribute('width', '108')
+    expect(canvas).toHaveAttribute('height', '108')
+    expect(canvas).toHaveAttribute('data-busy', 'true')
+  })
+
+  test('TypewriterText streams progressively, renders caret until done, and respects prefers-reduced-motion', () => {
+    vi.useFakeTimers()
+    const onComplete = vi.fn()
+    const { container, rerender } = render(
+      <TypewriterText text="极昼" speedMs={15} onComplete={onComplete} />,
+    )
+    expect(container.querySelector('.tb-typewriter-caret')).not.toBeNull()
+    act(() => {
+      vi.advanceTimersByTime(15)
+    })
+    expect(container.textContent).toBe('极')
+    act(() => {
+      vi.advanceTimersByTime(15)
+    })
+    expect(container.textContent).toBe('极昼')
+    expect(container.querySelector('.tb-typewriter-caret')).toBeNull()
+    expect(onComplete).toHaveBeenCalled()
+
+    rerender(<TypewriterText text="完整文本" speedMs={15} />)
+    expect(container.textContent).not.toBe('完整文本')
+    for (let i = 0; i < 4; i += 1) {
+      act(() => {
+        vi.advanceTimersByTime(15)
+      })
+    }
+    expect(container.textContent).toBe('完整文本')
+    expect(container.querySelector('.tb-typewriter-caret')).toBeNull()
+  })
+
+  test('MotionBand renders content inside OpticalMotionProvider cleanly', () => {
+    render(
+      <OpticalMotionProvider>
+        <MotionBand index={2} className="test-band">
+          <span>Band 2</span>
+        </MotionBand>
+      </OpticalMotionProvider>,
+    )
+    expect(screen.getByText('Band 2').closest('.test-band')).not.toBeNull()
   })
 })

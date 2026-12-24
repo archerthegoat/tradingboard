@@ -830,7 +830,7 @@ describe('v8 Active DeepSeek Command Copilot Drawer (AiSynthesisDrawer + AiActio
     expect(ledgerAlert).toHaveAttribute('role', 'alert')
     expect(ledgerAlert).toHaveTextContent('不可篡改账本 / FDR 写入警示')
     expect(ledgerAlert).toHaveTextContent('永久记入不可篡改压测/FDR 审计账本')
-    expect(within(fdrCard).getByRole('button', { name: '确认执行' }).className).toContain('bg-rose-500')
+    expect(within(fdrCard).getByRole('button', { name: '确认执行' }).className).toContain('bg-neg')
 
     // First cancel hits 503 -> returns to pending with error alert; second click cancels cleanly
     await userEvent.click(within(fdrCard).getByRole('button', { name: '取消' }))

@@ -335,11 +335,11 @@ export function LightweightChartWrapper({
         api = chart.addSeries(BaselineSeries, {
           baseValue: { type: 'price', price: s.baseValue ?? 0 },
           topLineColor: CHART_COLORS.pos,
-          topFillColor1: 'rgba(106, 229, 188, 0.22)',
-          topFillColor2: 'rgba(106, 229, 188, 0.02)',
+          topFillColor1: 'rgba(4, 120, 87, 0.18)',
+          topFillColor2: 'rgba(4, 120, 87, 0.02)',
           bottomLineColor: CHART_COLORS.neg,
-          bottomFillColor1: 'rgba(242, 130, 149, 0.02)',
-          bottomFillColor2: 'rgba(242, 130, 149, 0.22)',
+          bottomFillColor1: 'rgba(190, 18, 60, 0.02)',
+          bottomFillColor2: 'rgba(190, 18, 60, 0.18)',
           lineWidth: s.lineWidth ?? (s.glow ? 3 : 2),
           lineType: resolveLineType(s.lineType),
           priceScaleId,
@@ -668,7 +668,7 @@ export function LightweightChartWrapper({
         style={{ height }}
         className={cn(
           'flex w-full items-center justify-center rounded-md text-xs text-muted',
-          frameless ? 'bg-[#070B12]/50' : 'border border-dashed border-border bg-canvas',
+          frameless ? 'bg-surface/65' : 'border border-dashed border-border bg-elevated/80',
           className,
         )}
       >
@@ -681,7 +681,7 @@ export function LightweightChartWrapper({
     <div
       className={cn(
         'w-full overflow-hidden',
-        !frameless && 'rounded-md border border-border bg-surface',
+        !frameless && 'rounded-xl border border-border bg-surface',
         className,
       )}
       onDoubleClick={interactive ? handleResetZoom : undefined}
@@ -691,7 +691,7 @@ export function LightweightChartWrapper({
           data-testid={`${testId}-hud`}
           className={cn(
             'flex flex-wrap items-center justify-between gap-x-3 gap-y-1 border-b text-xs tabular-nums',
-            frameless ? 'border-white/[0.06] px-1 pb-1.5 pt-0' : 'border-border px-3 py-1.5',
+            frameless ? 'border-border px-1 pb-1.5 pt-0' : 'border-border px-3 py-1.5',
           )}
         >
           <div className="flex min-w-0 flex-wrap items-center gap-x-3 gap-y-1">
@@ -737,7 +737,7 @@ export function LightweightChartWrapper({
                   aria-label="价格坐标尺度"
                   className={cn(
                     'inline-flex items-center gap-0.5 rounded-md border p-0.5',
-                    frameless ? 'border-white/[0.08] bg-white/[0.02]' : 'border-border bg-canvas',
+                    frameless ? 'border-border bg-elevated/80' : 'border-border bg-elevated',
                   )}
                 >
                   {(
@@ -756,7 +756,7 @@ export function LightweightChartWrapper({
                         className={cn(
                           'rounded px-2 py-0.5 text-xs transition-colors',
                           active
-                            ? 'bg-hover font-medium text-primary ring-1 ring-border-strong'
+                            ? 'bg-surface font-medium text-primary shadow-sm ring-1 ring-border-strong'
                             : 'text-secondary hover:text-primary',
                         )}
                       >
@@ -789,7 +789,7 @@ export function LightweightChartWrapper({
         ref={containerRef}
         data-testid={testId}
         style={{ height }}
-        className={cn('w-full', frameless ? 'rounded-md bg-[#070B12]/50' : 'bg-canvas')}
+        className={cn('w-full', frameless ? 'rounded-xl bg-surface/65' : 'bg-surface')}
       />
     </div>
   )

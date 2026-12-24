@@ -35,7 +35,7 @@ function decorateTextNode(text: string, onSelectSymbol?: (symbol: string) => voi
         <code
           key={`cit-${keyIdx++}`}
           data-testid="tb-citation-pill"
-          className="mx-0.5 inline-flex items-center rounded border border-sky-500/30 bg-sky-500/10 px-1.5 py-0.5 font-mono text-xs text-info"
+          className="mx-0.5 inline-flex items-center rounded border border-info/25 bg-info/10 px-1.5 py-0.5 font-mono text-xs text-info"
         >
           {token}
         </code>,
@@ -205,15 +205,15 @@ export function CopilotMarkdown({ content, onSelectSymbol, className }: CopilotM
         return <span className="text-secondary">{children}</span>
       },
       table: ({ children }) => (
-        <div className="my-2.5 w-full max-w-full overflow-x-auto rounded-xl border border-white/10 bg-white/[0.025]">
+        <div className="my-2.5 w-full max-w-full overflow-x-auto rounded-xl border border-border bg-surface/95">
           <table className="w-full min-w-[340px] border-collapse text-table tabular-nums">{children}</table>
         </div>
       ),
       thead: ({ children }) => (
-        <thead className="bg-surface-elevated/55 text-xs text-secondary">{children}</thead>
+        <thead className="bg-surface-elevated text-xs text-secondary">{children}</thead>
       ),
-      tbody: ({ children }) => <tbody className="divide-y divide-white/[0.07]">{children}</tbody>,
-      tr: ({ children }) => <tr className="border-b border-white/[0.07] transition-colors last:border-b-0 hover:bg-white/[0.03]">{children}</tr>,
+      tbody: ({ children }) => <tbody className="divide-y divide-border">{children}</tbody>,
+      tr: ({ children }) => <tr className="border-b border-border transition-colors last:border-b-0 hover:bg-hover/70">{children}</tr>,
       th: ({ children }) => (
         <th className="px-2.5 py-2 text-left font-medium whitespace-nowrap">
           {decorateChildren(children, onSelectSymbol)}

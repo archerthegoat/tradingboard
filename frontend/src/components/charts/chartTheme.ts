@@ -2,84 +2,83 @@ import type { ChartOptions, DeepPartial } from 'lightweight-charts'
 
 export const CHART_COLORS = {
   bg: 'transparent',
-  /* Style 4 Pro Warm Obsidian Graphite & Satin Champagne Surfaces */
-  canvas: '#09090B',
-  surface: '#111114',
-  elevated: '#17171B',
-  hover: '#1E1E24',
-  /* Legacy alias mapped onto canvas (no separate 5th mud tier) */
-  inset: '#09090B',
-  grid: 'rgba(247, 244, 236, 0.06)',
-  gridVert: 'rgba(247, 244, 236, 0.04)',
-  gridHorz: 'rgba(247, 244, 236, 0.08)',
-  gridStrong: 'rgba(247, 244, 236, 0.16)',
-  border: 'rgba(255, 245, 224, 0.085)',
-  borderStrong: 'rgba(222, 192, 138, 0.26)',
-  /* 3-Tier High-Legibility Warm Ivory Ink */
-  axisText: '#9C968B',
-  labelText: '#CBC5B8',
-  primaryText: '#F7F4EC',
-  crosshair: 'rgba(222, 192, 138, 0.42)',
-  crosshairHorz: 'rgba(222, 192, 138, 0.30)',
-  crosshairLabelBg: '#17171B',
-  crosshairLabelText: '#F7F4EC',
+  /* 雾面极昼 Daylight Layered Porcelain Surfaces */
+  canvas: '#EBF0F7',
+  surface: '#FFFFFF',
+  elevated: '#F8FAFC',
+  hover: '#F1F5F9',
+  inset: '#F8FAFC',
+  grid: 'rgba(15, 23, 42, 0.07)',
+  gridVert: 'rgba(15, 23, 42, 0.04)',
+  gridHorz: 'rgba(15, 23, 42, 0.08)',
+  gridStrong: 'rgba(15, 23, 42, 0.16)',
+  border: 'rgba(15, 23, 42, 0.085)',
+  borderStrong: 'rgba(15, 23, 42, 0.16)',
+  /* 3-Tier High-Legibility Daylight Slate Ink */
+  axisText: '#475569',
+  labelText: '#334155',
+  primaryText: '#0F172A',
+  crosshair: 'rgba(37, 99, 235, 0.42)',
+  crosshairHorz: 'rgba(37, 99, 235, 0.30)',
+  crosshairLabelBg: '#0F172A',
+  crosshairLabelText: '#F8FAFC',
 
-  /* Satin Champagne, Jade & Muted Rose Semantic Financial Series */
-  stageA: '#DEC08A',
-  stageB: '#5EEAD4',
-  benchA: '#6E6B64',
-  benchB: '#9C968B',
-  drawdownLine: '#FB7185',
-  drawdownTop: 'rgba(251, 113, 133, 0.22)',
-  drawdownBot: 'rgba(251, 113, 133, 0.02)',
-  exposureLine: '#5EEAD4',
-  exposureTop: 'rgba(94, 234, 212, 0.20)',
-  exposureBot: 'rgba(94, 234, 212, 0.02)',
-  crisisBand: 'rgba(251, 113, 133, 0.08)',
-  crisisLabel: 'rgba(251, 113, 133, 0.85)',
-  oosSeal: '#DEC08A',
-  actualPath: '#F7F4EC',
-  pos: '#5EEAD4',
-  neg: '#FB7185',
-  warn: '#DEC08A',
-  info: '#DEC08A',
-  strat: '#DEC08A',
+  /* High-Contrast Daylight Financial Series */
+  stageA: '#2563EB',
+  stageB: '#047857',
+  benchA: '#94A3B8',
+  benchB: '#64748B',
+  drawdownLine: '#BE123C',
+  drawdownTop: 'rgba(190, 18, 60, 0.18)',
+  drawdownBot: 'rgba(190, 18, 60, 0.02)',
+  exposureLine: '#047857',
+  exposureTop: 'rgba(4, 120, 87, 0.18)',
+  exposureBot: 'rgba(4, 120, 87, 0.02)',
+  crisisBand: 'rgba(190, 18, 60, 0.07)',
+  crisisLabel: 'rgba(190, 18, 60, 0.85)',
+  oosSeal: '#B45309',
+  actualPath: '#0F172A',
+  pos: '#047857',
+  neg: '#BE123C',
+  warn: '#B45309',
+  info: '#2563EB',
+  strat: '#0284C7',
 
-  /* Restrained luminous accents (hero curves, beacons, breached redlines only) */
-  glowCyan: 'rgba(222, 192, 138, 0.42)',
-  glowInfo: 'rgba(222, 192, 138, 0.42)',
-  glowPos: 'rgba(94, 234, 212, 0.42)',
-  glowNeg: 'rgba(251, 113, 133, 0.48)',
-  glowWarn: 'rgba(222, 192, 138, 0.42)',
-  glowWhite: 'rgba(247, 244, 236, 0.42)',
+  /* Restrained luminous accents */
+  glowCyan: 'rgba(2, 132, 199, 0.28)',
+  glowInfo: 'rgba(37, 99, 235, 0.28)',
+  glowPos: 'rgba(4, 120, 87, 0.28)',
+  glowNeg: 'rgba(190, 18, 60, 0.32)',
+  glowWarn: 'rgba(180, 83, 9, 0.28)',
+  glowWhite: 'rgba(15, 23, 42, 0.20)',
 } as const
 
-/** Colorblind-safe 8-color warm champagne & mineral chart palette with distinct hues. */
+/** Colorblind-safe 8-color daylight mineral chart palette with distinct hues. */
 export const CATEGORICAL_8 = [
-  '#DEC08A', // Satin Champagne
-  '#5EEAD4', // Jade
-  '#FB7185', // Muted Rose
-  '#EAE3D2', // Warm Ivory
-  '#7DD3A8', // Sage Mint
-  '#B9975B', // Antique Bronze
-  '#D6A2C4', // Dusty Orchid
-  '#9C968B', // Warm Stone
+  '#2563EB', // Sapphire Blue
+  '#047857', // Emerald
+  '#BE123C', // Crimson Rose
+  '#B45309', // Burnished Amber
+  '#0284C7', // Clear Sky
+  '#6D28D9', // Restrained Violet
+  '#0F766E', // Deep Teal
+  '#64748B', // Cool Slate
 ] as const
 
 /** Extended 12-color distinct palette (zero duplicate hues, for multi-trail RRG/scatter plots). */
 export const CATEGORICAL_12 = [
   ...CATEGORICAL_8,
-  '#38BDF8', // Clear Sky
-  '#F59E0B', // Burnished Amber
-  '#A78BFA', // Soft Violet
-  '#94A3B8', // Cool Steel
+  '#0F172A', // Midnight Slate
+  '#C2410C', // Burnt Sienna
+  '#4F46E5', // Indigo
+  '#475569', // Steel Slate
 ] as const
 
 export const DARK_RRG_QUADRANTS = [
-  { label: '领先', x: 1, y: 0, fill: 'rgba(94, 234, 212, 0.06)', text: '#5EEAD4' },
-  { label: '转弱', x: 1, y: 1, fill: 'rgba(222, 192, 138, 0.06)', text: '#DEC08A' },
-  { label: '落后', x: 0, y: 1, fill: 'rgba(251, 113, 133, 0.06)', text: '#FB7185' },
-  { label: '改善', x: 0, y: 0, fill: 'rgba(212, 212, 220, 0.06)', text: '#D4D4DC' },
+  { label: '领先', x: 1, y: 0, fill: 'rgba(4, 120, 87, 0.065)', text: '#047857' },
+  { label: '转弱', x: 1, y: 1, fill: 'rgba(180, 83, 9, 0.07)', text: '#B45309' },
+  { label: '落后', x: 0, y: 1, fill: 'rgba(190, 18, 60, 0.065)', text: '#BE123C' },
+  { label: '改善', x: 0, y: 0, fill: 'rgba(37, 99, 235, 0.06)', text: '#2563EB' },
 ] as const
 
 /** Numeric enum constants matching lightweight-charts@^5.2.1 (safe under partial Vitest mocks). */
@@ -167,51 +166,51 @@ function lerpRgb(a: [number, number, number], b: [number, number, number], t: nu
   return `rgb(${lerpChannel(a[0], b[0], t)}, ${lerpChannel(a[1], b[1], t)}, ${lerpChannel(a[2], b[2], t)})`
 }
 
-const NEUTRAL_CELL_RGB: [number, number, number] = [17, 17, 20] // #111114
-const POS_LOW_RGB: [number, number, number] = [18, 54, 50] // muted jade low
-const POS_HIGH_RGB: [number, number, number] = [30, 112, 98] // muted jade high
-const NEG_LOW_RGB: [number, number, number] = [58, 22, 32] // muted rose low
-const NEG_HIGH_RGB: [number, number, number] = [142, 42, 62] // muted rose high
-const CORR_POS_RGB: [number, number, number] = [172, 54, 78] // muted rose
-const CORR_NEG_RGB: [number, number, number] = [34, 114, 108] // muted jade-teal
-const ES_HIGH_RGB: [number, number, number] = [142, 40, 60]
-const COUNT_HIGH_RGB: [number, number, number] = [92, 76, 48] // warm champagne-bronze
+const NEUTRAL_CELL_RGB: [number, number, number] = [248, 250, 252] // #F8FAFC
+const POS_LOW_RGB: [number, number, number] = [209, 250, 229] // soft emerald
+const POS_HIGH_RGB: [number, number, number] = [5, 150, 105] // crisp emerald
+const NEG_LOW_RGB: [number, number, number] = [255, 228, 230] // soft rose
+const NEG_HIGH_RGB: [number, number, number] = [190, 18, 60] // crisp rose
+const CORR_POS_RGB: [number, number, number] = [190, 18, 60] // crimson rose
+const CORR_NEG_RGB: [number, number, number] = [2, 132, 199] // clear sky-blue
+const ES_HIGH_RGB: [number, number, number] = [190, 18, 60]
+const COUNT_HIGH_RGB: [number, number, number] = [37, 99, 235] // sapphire
 
-const MISSING_CELL = { backgroundColor: '#09090B', color: '#9C968B' } as const
+const MISSING_CELL = { backgroundColor: '#F1F5F9', color: '#64748B' } as const
 
-/** Obsidian Champagne diverging heatmap cell style (jade + / #111114 neutral / muted rose -). */
+/** Daylight diverging heatmap cell style (emerald + / #F8FAFC neutral / rose -). */
 export function darkDivergingCellStyle(
   val: number | null | undefined,
   scaleMax = 10,
 ): { backgroundColor: string; color: string } {
   if (typeof val !== 'number' || !Number.isFinite(val)) return MISSING_CELL
   const mag = Math.min(1, Math.abs(val) / Math.max(1e-6, Math.abs(scaleMax)))
-  if (mag < 0.03) return { backgroundColor: '#111114', color: '#CBC5B8' }
+  if (mag < 0.03) return { backgroundColor: '#F8FAFC', color: '#334155' }
   const isPos = val > 0
   const low = isPos ? POS_LOW_RGB : NEG_LOW_RGB
   const high = isPos ? POS_HIGH_RGB : NEG_HIGH_RGB
   const bg = mag < 0.35 ? lerpRgb(NEUTRAL_CELL_RGB, low, mag / 0.35) : lerpRgb(low, high, (mag - 0.35) / 0.65)
-  const color = isPos ? (mag >= 0.55 ? '#ECFEFF' : '#5EEAD4') : mag >= 0.55 ? '#FFF1F2' : '#FB7185'
+  const color = mag >= 0.72 ? '#FFFFFF' : isPos ? '#065F46' : '#9F1239'
   return { backgroundColor: bg, color }
 }
 
-/** Obsidian Champagne correlation cell style (#111114 -> muted rose for +1, jade-teal for -1). */
+/** Daylight correlation cell style (#F8FAFC -> rose for +1, sky-blue for -1). */
 export function darkCorrCellStyle(
   rho: number | null | undefined,
   isDiagonal = false,
 ): { backgroundColor: string; color: string } {
-  if (isDiagonal) return { backgroundColor: '#17171B', color: '#9C968B' }
+  if (isDiagonal) return { backgroundColor: '#E2E8F0', color: '#475569' }
   if (typeof rho !== 'number' || !Number.isFinite(rho)) return MISSING_CELL
   const v = Math.max(-1, Math.min(1, rho))
   const mag = Math.abs(v)
-  if (mag < 0.04) return { backgroundColor: '#111114', color: '#CBC5B8' }
+  if (mag < 0.04) return { backgroundColor: '#F8FAFC', color: '#334155' }
   return {
-    backgroundColor: lerpRgb(NEUTRAL_CELL_RGB, v > 0 ? CORR_POS_RGB : CORR_NEG_RGB, mag * 0.85),
-    color: mag >= 0.48 ? '#F7F4EC' : '#CBC5B8',
+    backgroundColor: lerpRgb(NEUTRAL_CELL_RGB, v > 0 ? CORR_POS_RGB : CORR_NEG_RGB, mag * 0.72),
+    color: mag >= 0.65 ? '#FFFFFF' : '#0F172A',
   }
 }
 
-/** Obsidian Champagne tail-loss intensity cell style for ES95. */
+/** Daylight tail-loss intensity cell style for ES95. */
 export function darkEs95CellStyle(
   val: number | null | undefined,
   scaleMax = 6,
@@ -219,12 +218,12 @@ export function darkEs95CellStyle(
   if (typeof val !== 'number' || !Number.isFinite(val)) return MISSING_CELL
   const mag = Math.min(1, Math.abs(val) / Math.max(1e-6, scaleMax))
   return {
-    backgroundColor: lerpRgb(NEUTRAL_CELL_RGB, ES_HIGH_RGB, mag * 0.9),
-    color: mag >= 0.5 ? '#FFF1F2' : '#FB7185',
+    backgroundColor: lerpRgb(NEUTRAL_CELL_RGB, ES_HIGH_RGB, mag * 0.78),
+    color: mag >= 0.58 ? '#FFFFFF' : '#9F1239',
   }
 }
 
-/** Obsidian Champagne warm bronze intensity style for session counts. */
+/** Daylight sapphire intensity style for session counts. */
 export function darkSessionCountCellStyle(
   val: number | null | undefined,
   scaleMax = 1000,
@@ -232,12 +231,12 @@ export function darkSessionCountCellStyle(
   if (typeof val !== 'number' || !Number.isFinite(val)) return MISSING_CELL
   const mag = Math.min(1, Math.max(0, val) / Math.max(1, scaleMax))
   return {
-    backgroundColor: lerpRgb(NEUTRAL_CELL_RGB, COUNT_HIGH_RGB, mag),
-    color: '#F7F4EC',
+    backgroundColor: lerpRgb(NEUTRAL_CELL_RGB, COUNT_HIGH_RGB, mag * 0.75),
+    color: mag >= 0.58 ? '#FFFFFF' : '#0F172A',
   }
 }
 
 export const DARK_HATCHED_NA_STYLE = {
   backgroundImage:
-    'repeating-linear-gradient(-45deg, #09090B, #09090B 5px, #111114 5px, #111114 10px)',
+    'repeating-linear-gradient(-45deg, #F8FAFC, #F8FAFC 5px, #E2E8F0 5px, #E2E8F0 10px)',
 } as const

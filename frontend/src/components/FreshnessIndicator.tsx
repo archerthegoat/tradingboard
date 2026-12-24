@@ -60,7 +60,7 @@ export function FreshnessIndicator() {
         type="button"
         aria-label="数据新鲜度账本"
         title={sessionLabel ? `收盘 ${sessionLabel}` : undefined}
-        className="inline-flex h-8 min-w-0 max-w-[300px] shrink-0 items-center gap-1.5 whitespace-nowrap rounded-full border border-transparent px-2.5 text-xs text-secondary tabular-nums transition-colors hover:border-white/[0.07] hover:bg-white/[0.04] hover:text-primary"
+        className="inline-flex h-8 min-w-0 max-w-[300px] shrink-0 items-center gap-1.5 whitespace-nowrap rounded-full border border-transparent px-2.5 text-xs text-secondary tabular-nums transition-colors hover:border-border hover:bg-hover/80 hover:text-primary"
       >
         {status.isError ? (
           <>
@@ -73,7 +73,7 @@ export function FreshnessIndicator() {
               aria-hidden="true"
               className={cn(
                 'h-2 w-2 shrink-0 rounded-full',
-                lateGroups.length === 0 ? 'bg-[#B6B0A4]' : 'border border-dashed border-[#B6B0A4] bg-transparent',
+                lateGroups.length === 0 ? 'bg-slate-400' : 'border border-dashed border-slate-500 bg-transparent',
               )}
             />
             <span className="shrink-0">收盘 {shortSession}</span>
@@ -103,7 +103,7 @@ export function FreshnessIndicator() {
             aria-label="数据新鲜度账本"
             className="tb-glass w-[580px] max-w-[92vw] rounded-xl p-4 text-xs text-primary"
           >
-            <div className="flex items-start justify-between gap-3 border-b border-white/[0.07] pb-3">
+            <div className="flex items-start justify-between gap-3 border-b border-border pb-3">
               <div className="space-y-0.5">
                 <p className="text-table font-semibold text-primary">数据新鲜度账本</p>
                 <p className="text-xs text-secondary tabular-nums">
@@ -152,10 +152,10 @@ export function FreshnessIndicator() {
             )}
 
             {staleItems.length > 0 ? (
-              <div className="mt-3 max-h-60 overflow-auto rounded-md border border-white/[0.07] bg-surface">
+              <div className="mt-3 max-h-60 overflow-auto rounded-md border border-border bg-surface">
                 <table className="w-full border-collapse text-xs tabular-nums" aria-label="异常数据集列表">
-                  <thead className="sticky top-0 bg-[#111114]/95 backdrop-blur-md text-left text-muted">
-                    <tr className="border-b border-white/[0.08]">
+                  <thead className="sticky top-0 bg-elevated text-left text-muted">
+                    <tr className="border-b border-border">
                       <th className="px-2.5 py-2 font-medium">数据集</th>
                       <th className="px-2.5 py-2 font-medium">来源</th>
                       <th className="px-2.5 py-2 font-medium">截至</th>
@@ -213,7 +213,7 @@ export function FreshnessIndicator() {
               )
             )}
 
-            <div className="mt-3 space-y-1 border-t border-white/[0.07] pt-2.5 text-xs text-muted">
+            <div className="mt-3 space-y-1 border-t border-border pt-2.5 text-xs text-muted">
               <p>每 5 分钟只读检查本地 /api/status 快照与账本，后台定时刷新后自动同步缓存。</p>
               <p className="font-mono">CLI: tb data status · 补拉与运维由 Agent / CLI 执行</p>
             </div>
