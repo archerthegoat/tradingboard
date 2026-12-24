@@ -1106,7 +1106,7 @@ describe('v4QuantFormat finite fail-closed helpers', () => {
 })
 
 describe('v4 workbench routing & panel wiring integration', () => {
-  test('Market workbench labels tab as 波动与跨资产 with ?tab=volatility and mounts CrossAssetPcaPanel', async () => {
+  test('Market workbench labels tab as 跨资产轮动 with ?tab=cross_asset and mounts CrossAssetPcaPanel', async () => {
     const user = userEvent.setup()
     vi.stubGlobal(
       'fetch',
@@ -1172,7 +1172,7 @@ describe('v4 workbench routing & panel wiring integration', () => {
     const client = new QueryClient({ defaultOptions: { queries: { retry: false } } })
     render(
       <QueryClientProvider client={client}>
-        <MemoryRouter initialEntries={['/market?tab=volatility']}>
+        <MemoryRouter initialEntries={['/market?tab=cross_asset']}>
           <LocationProbe />
           <App />
         </MemoryRouter>
@@ -1180,9 +1180,9 @@ describe('v4 workbench routing & panel wiring integration', () => {
     )
 
     const tablist = await screen.findByRole('tablist', { name: '市场工作台视角' })
-    const volTab = within(tablist).getByRole('tab', { name: '跨资产与波动' })
-    expect(volTab).toHaveAttribute('aria-selected', 'true')
-    expect(screen.getByTestId('location')).toHaveTextContent('/market?tab=volatility')
+    const crossAssetTab = within(tablist).getByRole('tab', { name: '跨资产轮动' })
+    expect(crossAssetTab).toHaveAttribute('aria-selected', 'true')
+    expect(screen.getByTestId('location')).toHaveTextContent('/market?tab=cross_asset')
 
     const pcaToggle = screen.getByRole('button', { name: /跨资产相关性矩阵与 PCA 宏观主成分/ })
     await user.click(pcaToggle)

@@ -1,5 +1,5 @@
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query'
-import { render, screen, within } from '@testing-library/react'
+import { render, screen, waitFor, within } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
 import { MemoryRouter } from 'react-router'
 import { afterEach, beforeEach, expect, test, vi } from 'vitest'
@@ -2158,5 +2158,7 @@ test('v11.0 full historical 4-pillar replay, 2Y span clamp, compass axis click n
   const vixAxis = compass.querySelector('[data-axis-key="vix_level"]') as Element
   expect(vixAxis).not.toBeNull()
   await user.click(vixAxis)
-  expect(within(screen.getByRole('navigation', { name: '主导航' })).getByRole('link', { name: '期权专舱' })).toHaveAttribute('aria-current', 'page')
+  await waitFor(() => {
+    expect(within(screen.getByRole('navigation', { name: '主导航' })).getByRole('link', { name: '期权专舱' })).toHaveAttribute('aria-current', 'page')
+  })
 })
