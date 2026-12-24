@@ -4,7 +4,7 @@ import { useEffect, useMemo, useRef, useState } from 'react'
 import { type DailyBriefResponse, fetchDailyBrief, warmDailyBrief } from '@/api/sidecar'
 import { useAiWorkspace } from '@/components/AiWorkspaceContext'
 import { CopilotMarkdown } from '@/components/CopilotMarkdown'
-import { LivingAiOrb, OpticalPlate, SmoothDisclosure, TactileButton } from '@/components/motion'
+import { FluidOrbCanvas, OpticalPlate, SmoothDisclosure, TactileButton, TypewriterText } from '@/components/motion'
 import { StatusGem } from '@/components/Primitives'
 import { useQuickFact } from '@/components/QuickFactContext'
 import { cn } from '@/lib/utils'
@@ -164,6 +164,7 @@ export function DailyAiBriefStrip({
   const [collapsed, setCollapsed] = useState(false)
   const [isWarming, setIsWarming] = useState(false)
   const [warmError, setWarmError] = useState<string | null>(null)
+  const [replayNonce, setReplayNonce] = useState(0)
   const mountedRef = useRef(true)
   const warmAbortRef = useRef<AbortController | null>(null)
 
@@ -196,6 +197,7 @@ export function DailyAiBriefStrip({
     warmAbortRef.current?.abort()
     const controller = new AbortController()
     warmAbortRef.current = controller
+    setReplayNonce((n) => n + 1)
     setIsWarming(true)
     setWarmError(null)
     try {
@@ -203,6 +205,7 @@ export function DailyAiBriefStrip({
       if (!mountedRef.current || controller.signal.aborted) return
       if (refreshed && (refreshed.status === 'ready' || refreshed.status === 'generating')) {
         queryClient.setQueryData(queryKey, refreshed)
+        setReplayNonce((n) => n + 1)
       } else {
         setWarmError('刷新暂不可用')
       }
@@ -235,6 +238,7 @@ export function DailyAiBriefStrip({
   const isBusy = isGenerating || isWarming
   const citationTooltip = view.citation ? `数据校验 ${view.citation}` : undefined
   const containerCls = embedded ? 'mx-6 mt-5 mb-0' : ''
+  const streamLeadText = '同时覆盖标准 11 板块与细分自定义主题 · 1W/1M 仅作背景'
 
   if (isGenerating && !view.markdown) {
     return (
@@ -244,11 +248,11 @@ export function DailyAiBriefStrip({
         aria-label="今日 AI 盘面简报"
         data-testid="daily-ai-brief-strip"
         data-brief-status="generating"
-        className={cn(containerCls, 'p-6 sm:p-8 text-xs')}
+        className={cn(containerCls, 'p-5 sm:p-6 text-xs')}
       >
         <div className="relative z-10 flex flex-wrap items-center justify-between gap-4">
           <div className="flex min-w-0 flex-1 items-center gap-3.5">
-            <LivingAiOrb busy={true} size={28} />
+            <FluidOrbCanvas size={60} busy={true} ariaLabel="AI 盘面简报生成中" />
             <div className="flex min-w-0 flex-1 flex-col gap-1">
               <div className="flex items-center gap-2.5">
                 <span className="tb-shimmer-active shrink-0 text-base font-semibold" title={citationTooltip}>
@@ -260,12 +264,10 @@ export function DailyAiBriefStrip({
                   aria-busy="true"
                   aria-label="正在生成今日 AI 盘面简报"
                   data-testid="daily-ai-brief-skeleton"
-                  className="h-3 max-w-xs flex-1 animate-pulse rounded bg-white/[0.08]"
+                  className="h-3 max-w-xs flex-1 animate-pulse rounded bg-elevated"
                 />
               </div>
-              <p className="text-xs text-muted">
-                同时覆盖标准 11 板块与细分自定义主题 · 1W/1M 仅作背景
-              </p>
+              <p className="text-xs text-muted">{streamLeadText}</p>
             </div>
           </div>
           {view.asOf && (
@@ -280,6 +282,8 @@ export function DailyAiBriefStrip({
     return null
   }
 
+  const falsificationWells = split.falsifications.slice(0, 2)
+
   return (
     <OpticalPlate
       as="section"
@@ -287,13 +291,13 @@ export function DailyAiBriefStrip({
       aria-label="今日 AI 盘面简报"
       data-testid="daily-ai-brief-strip"
       data-brief-status={data.status}
-      className={cn(containerCls, 'flex flex-col p-6 sm:p-8')}
+      className={cn(containerCls, 'flex h-full flex-col justify-between p-5 sm:p-6')}
     >
-      <header className="relative z-10 flex flex-wrap items-center justify-between gap-4">
+      <header className="relative z-10 flex flex-wrap items-center justify-between gap-3">
         <div className="flex min-w-0 items-center gap-3.5">
-          <LivingAiOrb busy={isBusy} size={28} />
+          <FluidOrbCanvas size={64} busy={isBusy} ariaLabel="AI 盘面简报流体球" />
           <div className="flex min-w-0 flex-col gap-0.5">
-            <div className="flex flex-wrap items-center gap-2.5">
+            <div className="flex flex-wrap items-center gap-2">
               <h2
                 title={citationTooltip}
                 className={cn(
@@ -312,12 +316,17 @@ export function DailyAiBriefStrip({
               )}
             </div>
             <p className="text-xs text-muted">
-              同时覆盖标准 11 板块与细分自定义主题 · 1W/1M 仅作背景
+              <TypewriterText
+                key={`${replayNonce}-${view.asOf ?? 'latest'}`}
+                text={streamLeadText}
+                speedMs={12}
+                showCursor={true}
+              />
             </p>
           </div>
         </div>
 
-        <div className="flex shrink-0 flex-wrap items-center gap-2.5">
+        <div className="flex shrink-0 flex-wrap items-center gap-2">
           <TactileButton
             variant="glass"
             size="sm"
@@ -326,7 +335,7 @@ export function DailyAiBriefStrip({
             onClick={() => {
               void handleRefreshBrief()
             }}
-            className="px-4 text-xs"
+            className="px-3.5 text-xs"
           >
             <RefreshCw className={cn('h-3.5 w-3.5 text-current', isBusy && 'animate-spin')} aria-hidden="true" />
             <span>刷新简报</span>
@@ -339,7 +348,7 @@ export function DailyAiBriefStrip({
                 prompt: `请结合今日 AI 盘面简报（基准 ${view.asOf ?? '最新'}）继续深聊关键驱动、板块分化与核心证伪观测点。`,
               })
             }
-            className="px-4 text-xs"
+            className="px-3.5 text-xs"
           >
             <MessageSquare className="h-3.5 w-3.5 text-current" aria-hidden="true" />
             <span>继续深聊</span>
@@ -368,21 +377,21 @@ export function DailyAiBriefStrip({
 
       <SmoothDisclosure open={!collapsed} className="relative z-10">
         {!collapsed && (
-          <div className="mt-5 space-y-5">
+          <div className="mt-4 space-y-4">
             {split.mainMd && (
-              <div className="max-w-4xl text-base font-light leading-relaxed">
+              <div className="tb-porcelain max-w-none px-4 py-3.5 text-body leading-relaxed text-secondary">
                 <CopilotMarkdown content={split.mainMd} onSelectSymbol={openQuickFact} />
               </div>
             )}
 
-            {split.falsifications.length > 0 && (
+            {falsificationWells.length > 0 && (
               <>
                 {split.mainMd && <hr className="tb-hairline" />}
                 <div
                   data-testid="daily-ai-brief-falsifications"
                   className="grid grid-cols-1 gap-3 sm:grid-cols-2"
                 >
-                  {split.falsifications.map((line, idx) => {
+                  {falsificationWells.map((line, idx) => {
                     const zhColon = line.indexOf('：')
                     const asciiColon = line.indexOf(':')
                     const colonIdx =
@@ -395,16 +404,22 @@ export function DailyAiBriefStrip({
                     const label = hasLabel ? line.slice(0, colonIdx + 1) : ''
                     const body = hasLabel ? line.slice(colonIdx + 1).trim() : line
                     return (
-                      <div
+                      <button
                         key={`${idx}-${line.slice(0, 16)}`}
-                        className="flex items-start gap-2.5 rounded-2xl border border-[#FFF5E0]/[0.06] bg-[#08080A]/50 px-4 py-3 text-xs leading-relaxed text-secondary"
+                        type="button"
+                        onClick={() =>
+                          openCopilot({
+                            prompt: `请核验以下证伪条件（基准 ${view.asOf ?? '最新'}）并给出当前距离与关键观测指标：${line}`,
+                          })
+                        }
+                        className="tb-porcelain flex items-start gap-2.5 px-4 py-3 text-left text-xs leading-relaxed text-secondary transition-colors hover:border-info/35 hover:bg-hover/70 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
                       >
                         <StatusGem tone={idx === 0 ? 'neg' : 'warn'} className="mt-1.5" />
-                        <span>
-                          {label && <strong className="font-medium text-primary">{label}</strong>}
+                        <span className="min-w-0 flex-1">
+                          {label && <strong className="font-semibold text-primary">{label}</strong>}
                           {body}
                         </span>
-                      </div>
+                      </button>
                     )
                   })}
                 </div>
