@@ -117,6 +117,8 @@ const market: MarketScreenV17 = {
             obs_date: '2026-11-05',
             n_obs: 252,
             stale: false,
+            display_only: false,
+            gated_benign: false,
           },
         ],
       },
@@ -140,6 +142,8 @@ const market: MarketScreenV17 = {
             obs_date: '2026-11-05',
             n_obs: 252,
             stale: false,
+            display_only: false,
+            gated_benign: false,
           },
         ],
       },
@@ -163,6 +167,8 @@ const market: MarketScreenV17 = {
             obs_date: '2026-11-05',
             n_obs: 252,
             stale: false,
+            display_only: false,
+            gated_benign: false,
           },
         ],
       },
@@ -186,6 +192,8 @@ const market: MarketScreenV17 = {
             obs_date: '2026-11-05',
             n_obs: 252,
             stale: false,
+            display_only: false,
+            gated_benign: false,
           },
         ],
       },
@@ -396,9 +404,9 @@ test('CoOccurrenceMatrixCard emits zero 404 requests with empty events', () => {
 
 test('MacroNarrativeTimeline defaults to 1Y span and scales Y-axis cleanly above 7,340', () => {
   const pts = [
-    { date: '2025-12-01', spx_close: 3800, regime: 'high' as const, vix: 31, hy_oas: 5.2, breadth_ma50_pct: 22, sofr_iorb_bp: 2, octant_scores: {} },
-    { date: '2026-06-01', spx_close: 5600, regime: 'alert' as const, vix: 20, hy_oas: 3.4, breadth_ma50_pct: 52, sofr_iorb_bp: -1, octant_scores: {} },
-    { date: '2026-11-05', spx_close: 7340, regime: 'normal' as const, vix: 14, hy_oas: 2.8, breadth_ma50_pct: 68, sofr_iorb_bp: -2, octant_scores: {} },
+    { date: '2025-12-01', spx_close: 3800, regime: 'high' as const, vix: 31, hy_oas: 5.2, breadth_ma50_pct: 22, sofr_iorb_bp: 2 },
+    { date: '2026-06-01', spx_close: 5600, regime: 'alert' as const, vix: 20, hy_oas: 3.4, breadth_ma50_pct: 52, sofr_iorb_bp: -1 },
+    { date: '2026-11-05', spx_close: 7340, regime: 'normal' as const, vix: 14, hy_oas: 2.8, breadth_ma50_pct: 68, sofr_iorb_bp: -2 },
   ]
   render(
     <AiWorkspaceProvider>

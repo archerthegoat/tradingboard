@@ -1861,7 +1861,10 @@ def _merge_macro_catalysts_with_calendar(
     merged: list[NewsBriefItem] = []
     seen_hashes: set[str] = set()
     for brief in external_briefs:
-        if brief.dedup_hash in seen_hashes:
+        if brief.dedup_hash in seen_hashes or (
+            mcal.is_macro_calendar_brief(brief.tags, brief.source_name)
+            and not mcal.is_tier1_or_tier2_macro_catalyst(brief.title, brief.tags)
+        ):
             continue
         else:
             seen_hashes.add(brief.dedup_hash)

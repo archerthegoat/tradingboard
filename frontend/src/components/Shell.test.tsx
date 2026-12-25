@@ -1865,7 +1865,6 @@ test('v21 Daylight Layered shell removes dark data-theme, mounts frosted top bar
       posture_code: 'defensive',
       posture_label: '防守',
       headline: '风险升高',
-      stress_score: 80,
       n_risk_warnings: 3,
       n_bottom_fishing: 0,
       watchlist_alert_count: 0,

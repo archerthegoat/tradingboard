@@ -85,6 +85,8 @@ export type MacroStressMetricModel = {
   obs_date?: string | null
   n_obs?: number | null
   stale?: boolean
+  display_only?: boolean
+  gated_benign?: boolean
 }
 
 export type MacroStressPillarModel = {
@@ -460,12 +462,9 @@ export type PlumbingSeries = S<'PlumbingSeriesModel'>
 export type BalanceSheetComponent = S<'BalanceSheetComponentModel'>
 export type LeverageLegend = S<'LeverageLegendModel'>
 
-export type PillarState = S<'FourPillarsRadarModel'>['overall_state']
+export type PillarState = 'normal' | 'alert' | 'high' | 'unknown'
 export type PillarRiskState = PillarState
-export type FourPillarKey = S<'FourPillarItemModel'>['key']
-export type PillarMetricModel = S<'PillarMetricModel'>
-export type FourPillarItemModel = S<'FourPillarItemModel'>
-export type FourPillarsRadarModel = S<'FourPillarsRadarModel'>
+export type FourPillarKey = MacroStressPillarKey | 'trend' | 'volatility' | 'credit'
 export type SlowCycleFootnoteModel = S<'SlowCycleFootnoteModel'>
 export type IndexStructureKeyLevelsModel = S<'IndexStructureKeyLevelsModel'>
 export type IndexStructureSeriesModel = S<'IndexStructureSeriesModel'>

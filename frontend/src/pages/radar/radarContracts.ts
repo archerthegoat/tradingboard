@@ -3,7 +3,6 @@ import { useMemo } from 'react'
 import {
   type EventTimelinePoint,
   eventsRadarQuery,
-  type FourPillarItemModel,
   type MarketCard,
   marketQuery,
   type MarketScreenWithPillars,
@@ -361,18 +360,30 @@ function extractMarketFromLegacy(market: MarketScreenWithPillars | undefined): R
     })
   }
 
-  const fp = market.four_pillars
-  if (fp?.pillars?.length) {
+  const ms = market.macro_stress
+  if (ms?.pillars?.length) {
+    const overallState: PillarRiskState =
+      ms.state === 'high'
+        ? 'high'
+        : ms.state === 'caution'
+          ? 'alert'
+          : ms.state === 'normal'
+            ? 'normal'
+            : 'unknown'
     return {
-      regimeLabel: sanitizeRegimeLabel(fp.regime_label),
-      overallState: fp.overall_state,
-      pillars: fp.pillars.map((p: FourPillarItemModel) => ({
-        key: p.key,
-        title: p.title,
-        state: p.state,
-        stateLabel: p.state_label || PILLAR_STATE_STYLE[p.state].label,
-        sparkline: sparkFor(p.key),
-      })),
+      regimeLabel: sanitizeRegimeLabel(ms.state_label),
+      overallState,
+      pillars: ms.pillars.map((p) => {
+        const pState: PillarRiskState =
+          p.state === 'stressed' ? 'high' : p.state === 'normal' ? 'normal' : 'unknown'
+        return {
+          key: p.key,
+          title: p.title,
+          state: pState,
+          stateLabel: p.state_label || PILLAR_STATE_STYLE[pState].label,
+          sparkline: sparkFor(p.key),
+        }
+      }),
       anchors,
     }
   }

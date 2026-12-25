@@ -11,12 +11,6 @@ export type CollateralStateModel = Schema<'CollateralStateModel'>
 export type VolTermHysteresisModel = Schema<'VolTermHysteresisModel'>
 export type PostcloseConfirmationModel = Schema<'PostcloseConfirmationModel'>
 export type PostcloseColumnModel = Schema<'PostcloseColumnModel'>
-export type OctantTelemetryModel = Schema<'OctantTelemetryModel'>
-export type OctantAxisModel = Schema<'OctantAxisModel'>
-export type OctantSingleAxisBreachModel = Schema<'OctantSingleAxisBreachModel'>
-export type OctantAxisKey = OctantAxisModel['key']
-export type OctantQuadrant = OctantAxisModel['quadrant']
-export type OctantBand = OctantAxisModel['band']
 export type NewsBriefItem = Schema<'NewsBriefItem'>
 export type NarrativeTimelineModel = Schema<'NarrativeTimelineModel'>
 export type NarrativeTimelinePointModel = Schema<'NarrativeTimelinePointModel'>
@@ -86,68 +80,6 @@ export const VOL_TERM_STATE_META: Record<
   flat: { en: 'flat', zh: '趋平', tone: 'warn', color: CHART_COLORS.warn },
   backwardation: { en: 'backwardation', zh: '倒挂', tone: 'neg', color: CHART_COLORS.neg },
   missing: { en: 'missing', zh: '缺失保护', tone: 'neutral', color: CHART_COLORS.axisText },
-}
-
-export type OctantAxisMeta = {
-  key: OctantAxisKey
-  quadrant: OctantQuadrant
-  shortLabel: string
-  labelZh: string
-  unit: string
-  angleDeg: number
-}
-
-/**
- * 8 canonical octant spokes grouped symmetrically into the 4 orthogonal macro quadrants
- * (top-right trend/breadth, bottom-right vol/tail, bottom-left credit/funding, top-left rates/carry).
- */
-export const OCTANT_AXES_META: readonly OctantAxisMeta[] = [
-  { key: 'trend_spx', quadrant: 'trend_breadth', shortLabel: 'SPX/200MA', labelZh: 'SPX 相对 200DMA', unit: '%', angleDeg: -67.5 },
-  { key: 'breadth_ma50', quadrant: 'trend_breadth', shortLabel: '50MA广度', labelZh: 'SP500 > 50DMA 广度', unit: '%', angleDeg: -22.5 },
-  { key: 'vix_level', quadrant: 'vol_tail', shortLabel: 'VIX水平', labelZh: 'VIX 隐含波动率', unit: '', angleDeg: 22.5 },
-  { key: 'vix_term', quadrant: 'vol_tail', shortLabel: 'VIX期限比', labelZh: 'VIX ÷ VIX3M 期限比', unit: 'x', angleDeg: 67.5 },
-  { key: 'hy_oas', quadrant: 'credit_funding', shortLabel: 'HY利差', labelZh: '高收益债利差 HY OAS', unit: '%', angleDeg: 112.5 },
-  { key: 'sofr_iorb', quadrant: 'credit_funding', shortLabel: 'SOFR利差', labelZh: 'SOFR − IORB 融资利差', unit: 'bp', angleDeg: 157.5 },
-  { key: 'real10y_chg63d', quadrant: 'rates_carry', shortLabel: '实际利率Δ', labelZh: '10Y 实际利率 63D 变动', unit: 'pp', angleDeg: 202.5 },
-  { key: 'usdjpy_carry', quadrant: 'rates_carry', shortLabel: '日元套息', labelZh: 'USDJPY 5D 套息变动', unit: '%', angleDeg: 247.5 },
-]
-
-export const OCTANT_QUADRANT_META: Record<OctantQuadrant, { labelZh: string; startDeg: number; endDeg: number }> = {
-  trend_breadth: { labelZh: '趋势 & 广度', startDeg: -90, endDeg: 0 },
-  vol_tail: { labelZh: '波动 & 尾部', startDeg: 0, endDeg: 90 },
-  credit_funding: { labelZh: '信用 & 资金', startDeg: 90, endDeg: 180 },
-  rates_carry: { labelZh: '利率 & 套息', startDeg: 180, endDeg: 270 },
-}
-
-export function scoreToOctantBand(score: number | null | undefined): OctantBand {
-  if (!isNum(score)) return 'unknown'
-  if (score >= 75) return 'high'
-  if (score >= 45) return 'alert'
-  return 'normal'
-}
-
-export function computeCompositeStressScore(scores: Readonly<Record<string, number | null | undefined>>): number | null {
-  const valid = Object.values(scores).filter(isNum)
-  if (valid.length === 0) return null
-  return Math.round((valid.reduce((sum, v) => sum + v, 0) / valid.length) * 10) / 10
-}
-
-export function formatOctantRawValue(axis: Pick<OctantAxisModel, 'key' | 'raw_value' | 'raw_unit'>): string {
-  if (!isNum(axis.raw_value)) return '—'
-  const v = axis.raw_value
-  if (axis.key === 'trend_spx' || axis.key === 'real10y_chg63d' || axis.key === 'usdjpy_carry') {
-    return `${v > 0 ? '+' : ''}${v.toFixed(2)}${axis.raw_unit}`
-  }
-  if (axis.key === 'sofr_iorb') {
-    return `${v > 0 ? '+' : ''}${v.toFixed(1)} ${axis.raw_unit || 'bp'}`
-  }
-  if (axis.key === 'vix_term') {
-    return `${v.toFixed(3)}×`
-  }
-  if (axis.key === 'breadth_ma50') {
-    return `${v.toFixed(1)}%`
-  }
-  return `${v.toFixed(2)}${axis.raw_unit}`
 }
 
 /** Strips raw backend enum prefixes like `elevated:波动/偏度警戒` -> `波动/偏度警戒`. */
