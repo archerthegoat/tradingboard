@@ -2086,7 +2086,22 @@ def _build_verdict_slot(
     )
 
 
-def _build_radar_screen_uncached(conn: sqlite3.Connection, now: datetime) -> RadarScreenResponse:
+class _RadarWlOverlay(BaseModel):
+    """Watchlist-scoped overlay composed onto memoized `screen_radar:core`."""
+
+    watchlist_alerts: list[RadarWatchlistAlertModel] = Field(default_factory=list)
+    watchlist_overview: list[RadarWatchlistOverviewItemModel] = Field(default_factory=list)
+    watch_overview: list[RadarWatchlistOverviewItemModel] = Field(default_factory=list)
+    core_pool_empty: bool = True
+    legacy_watch_count: int = 0
+    pending_dossier_reviews: list[valuation_screen.QuickFactPendingDossierReviewModel] = Field(
+        default_factory=list
+    )
+    watchlist_updated_at: str | None = None
+
+
+def _build_radar_core_uncached(conn: sqlite3.Connection, now: datetime) -> RadarScreenResponse:
+    """Build market/events/strategies core strictly independent of watchlist state."""
     ms_full = market_screen.market_screen(conn)
     market_summary = _build_market_summary(conn)
     collateral_state = _build_collateral_state(conn)
@@ -2252,6 +2267,93 @@ def _build_radar_screen_uncached(conn: sqlite3.Connection, now: datetime) -> Rad
     external_macro_catalysts = [news_screen._row_to_brief_item(r) for r in macro_rows]
     macro_catalysts = _merge_macro_catalysts_with_calendar(external_macro_catalysts, now)
 
+    daily_verdict = _build_daily_verdict(
+        market_summary=market_summary,
+        warning_events=warning_events,
+        combined_exposure_pct=combined_exposure_pct,
+        prev_exposure_pct=prev_exposure_pct,
+        macro_catalysts=macro_catalysts,
+        watchlist_alert_count=0,
+    )
+
+    as_of_candidates = [
+        d for d in (events_radar.as_of, market_summary.as_of) if isinstance(d, str) and d
+    ]
+    eff_as_of = max(as_of_candidates) if as_of_candidates else None
+    overall_chain_valid = bool(strat_chain_ok and events_radar.chain_valid)
+
+    unreviewed_event_ready = sum(
+        1
+        for ev_item in events_radar.watch_pool
+        if ev_item.status != "published"
+        and ev_item.dev_passed
+        and ev_item.live_fdr_passed is True
+        and ev_item.promotable_trial_id is None
+        and ev_item.latest_verdict == "pass_dev"
+        and ev_item.oos_snapshot is None
+    )
+    unreviewed_dev_ready = unreviewed_strat_ready + unreviewed_event_ready
+
+    backlog_counts = RadarBacklogCountsModel(
+        dev_strategies=dev_strategies_count,
+        published_events=len(events_radar.published_all),
+        promoted_strategies=len(promoted_items),
+        unreviewed_dev_ready=unreviewed_dev_ready,
+    )
+    production_signals = pillars_screen.build_production_signals(conn)
+    verdict_slot = _build_verdict_slot(
+        market_summary=market_summary,
+        daily_verdict=daily_verdict,
+        combined_exposure_pct=combined_exposure_pct,
+        warning_event_count=len(warning_events),
+        unreviewed_dev_ready=unreviewed_dev_ready,
+        macro_catalyst_count=len(macro_catalysts),
+        ms=ms_full,
+        vol_term_hysteresis=vol_term_hysteresis,
+        production_signals=production_signals,
+        now=now,
+    )
+    news_latest_at, news_count_72h = _read_news_freshness(conn, since_72h_iso=since_macro_iso)
+    feed_freshness = RadarFeedFreshnessModel(
+        watchlist_updated_at=None,
+        news_latest_at=news_latest_at,
+        news_count_72h=news_count_72h,
+    )
+
+    return RadarScreenResponse(
+        as_of=eff_as_of,
+        oos_start=verify_core.FINAL_OOS_START,
+        chain_valid=overall_chain_valid,
+        chain_errors=chain_errors,
+        daily_verdict=daily_verdict,
+        verdict_slot=verdict_slot,
+        market_summary=market_summary,
+        collateral_state=collateral_state,
+        vol_term_hysteresis=vol_term_hysteresis,
+        spx_path=spx_path_summary,
+        active_events=active_events,
+        warning_events=warning_events,
+        promoted_strategies=promoted_items,
+        pinned_combiner_preset=pinned_combiner_preset,
+        combined_exposure_pct=combined_exposure_pct,
+        combined_symbol_weights=combined_symbol_weights,
+        cash_weight=cash_weight,
+        top_dev_watchlist=top_dev_watchlist,
+        macro_catalysts=macro_catalysts,
+        watchlist_alerts=[],
+        watchlist_overview=[],
+        watch_overview=[],
+        core_pool_empty=True,
+        legacy_watch_count=0,
+        pending_dossier_reviews=[],
+        backlog_counts=backlog_counts,
+        feed_freshness=feed_freshness,
+        events_radar=events_radar,
+    )
+
+
+def _build_radar_wl_overlay_uncached(conn: sqlite3.Connection, now: datetime) -> _RadarWlOverlay:
+    """Build cheap watchlist/trigger/dossier overlay without touching core screens."""
     try:
         active_dossier_syms = {
             str(r[0]).upper()
@@ -2293,93 +2395,52 @@ def _build_radar_screen_uncached(conn: sqlite3.Connection, now: datetime) -> Rad
         pending_dossier_rows,
         val_rows_by_sym=val_rows_by_sym,
     )
-
-    daily_verdict = _build_daily_verdict(
-        market_summary=market_summary,
-        warning_events=warning_events,
-        combined_exposure_pct=combined_exposure_pct,
-        prev_exposure_pct=prev_exposure_pct,
-        macro_catalysts=macro_catalysts,
-        watchlist_alert_count=len(watchlist_alerts),
-    )
-
-    as_of_candidates = [
-        d for d in (events_radar.as_of, market_summary.as_of) if isinstance(d, str) and d
-    ]
-    eff_as_of = max(as_of_candidates) if as_of_candidates else None
-    overall_chain_valid = bool(strat_chain_ok and events_radar.chain_valid)
-
-    unreviewed_event_ready = sum(
-        1
-        for ev_item in events_radar.watch_pool
-        if ev_item.status != "published"
-        and ev_item.dev_passed
-        and ev_item.live_fdr_passed is True
-        and ev_item.promotable_trial_id is None
-        and ev_item.latest_verdict == "pass_dev"
-        and ev_item.oos_snapshot is None
-    )
-    unreviewed_dev_ready = unreviewed_strat_ready + unreviewed_event_ready
-
-    backlog_counts = RadarBacklogCountsModel(
-        dev_strategies=dev_strategies_count,
-        published_events=len(events_radar.published_all),
-        promoted_strategies=len(promoted_items),
-        unreviewed_dev_ready=unreviewed_dev_ready,
-    )
-    production_signals = pillars_screen.build_production_signals(conn)
-    verdict_slot = _build_verdict_slot(
-        market_summary=market_summary,
-        daily_verdict=daily_verdict,
-        combined_exposure_pct=combined_exposure_pct,
-        warning_event_count=len(warning_events),
-        unreviewed_dev_ready=unreviewed_dev_ready,
-        macro_catalyst_count=len(macro_catalysts),
-        ms=ms_full,
-        vol_term_hysteresis=vol_term_hysteresis,
-        production_signals=production_signals,
-        now=now,
-    )
-    feed_freshness = _build_feed_freshness(conn, since_72h_iso=since_macro_iso)
-
-    return RadarScreenResponse(
-        as_of=eff_as_of,
-        oos_start=verify_core.FINAL_OOS_START,
-        chain_valid=overall_chain_valid,
-        chain_errors=chain_errors,
-        daily_verdict=daily_verdict,
-        verdict_slot=verdict_slot,
-        market_summary=market_summary,
-        collateral_state=collateral_state,
-        vol_term_hysteresis=vol_term_hysteresis,
-        spx_path=spx_path_summary,
-        active_events=active_events,
-        warning_events=warning_events,
-        promoted_strategies=promoted_items,
-        pinned_combiner_preset=pinned_combiner_preset,
-        combined_exposure_pct=combined_exposure_pct,
-        combined_symbol_weights=combined_symbol_weights,
-        cash_weight=cash_weight,
-        top_dev_watchlist=top_dev_watchlist,
-        macro_catalysts=macro_catalysts,
+    return _RadarWlOverlay(
         watchlist_alerts=watchlist_alerts,
         watchlist_overview=watchlist_overview,
         watch_overview=watch_overview,
         core_pool_empty=core_pool_empty,
         legacy_watch_count=legacy_watch_count,
         pending_dossier_reviews=pending_dossier_reviews,
-        backlog_counts=backlog_counts,
-        feed_freshness=feed_freshness,
-        events_radar=events_radar,
+        watchlist_updated_at=_read_watchlist_updated_at(conn),
     )
 
 
-def _build_feed_freshness(
-    conn: sqlite3.Connection,
-    *,
-    since_72h_iso: str,
-) -> RadarFeedFreshnessModel:
-    """Build lightweight read-only freshness metadata for watchlist & news feeds."""
+def _build_radar_screen_uncached(conn: sqlite3.Connection, now: datetime) -> RadarScreenResponse:
+    day_bucket = memo.ny_session_day(now)
+    core = memo.remember(
+        conn,
+        _radar_core_cache_key(conn),
+        lambda: _build_radar_core_uncached(conn, now),
+        session_day=day_bucket,
+    )
+    overlay = memo.remember(
+        conn,
+        _radar_wl_cache_key(conn),
+        lambda: _build_radar_wl_overlay_uncached(conn, now),
+        session_day=day_bucket,
+    )
+    composed_verdict = core.daily_verdict.model_copy(
+        update={"watchlist_alert_count": len(overlay.watchlist_alerts)}
+    )
+    composed_freshness = core.feed_freshness.model_copy(
+        update={"watchlist_updated_at": overlay.watchlist_updated_at}
+    )
+    return core.model_copy(
+        update={
+            "daily_verdict": composed_verdict,
+            "watchlist_alerts": overlay.watchlist_alerts,
+            "watchlist_overview": overlay.watchlist_overview,
+            "watch_overview": overlay.watch_overview,
+            "core_pool_empty": overlay.core_pool_empty,
+            "legacy_watch_count": overlay.legacy_watch_count,
+            "pending_dossier_reviews": overlay.pending_dossier_reviews,
+            "feed_freshness": composed_freshness,
+        }
+    )
+
+
+def _read_watchlist_updated_at(conn: sqlite3.Connection) -> str | None:
     wl_candidates: list[str] = []
     for sql in (
         "SELECT MAX(added_at) FROM watchlist",
@@ -2395,8 +2456,14 @@ def _build_feed_freshness(
                 pass
         except sqlite3.OperationalError:
             pass
-    watchlist_updated_at = max(wl_candidates) if wl_candidates else None
+    return max(wl_candidates) if wl_candidates else None
 
+
+def _read_news_freshness(
+    conn: sqlite3.Connection,
+    *,
+    since_72h_iso: str,
+) -> tuple[str | None, int]:
     news_latest_at: str | None = None
     news_count_72h = 0
     try:
@@ -2417,7 +2484,17 @@ def _build_feed_freshness(
     except sqlite3.OperationalError:
         news_latest_at = None
         news_count_72h = 0
+    return news_latest_at, news_count_72h
 
+
+def _build_feed_freshness(
+    conn: sqlite3.Connection,
+    *,
+    since_72h_iso: str,
+) -> RadarFeedFreshnessModel:
+    """Build lightweight read-only freshness metadata for watchlist & news feeds."""
+    watchlist_updated_at = _read_watchlist_updated_at(conn)
+    news_latest_at, news_count_72h = _read_news_freshness(conn, since_72h_iso=since_72h_iso)
     return RadarFeedFreshnessModel(
         watchlist_updated_at=watchlist_updated_at,
         news_latest_at=news_latest_at,
@@ -2425,17 +2502,8 @@ def _build_feed_freshness(
     )
 
 
-def _radar_extra_watermark(conn: sqlite3.Connection) -> str:
+def _watermark_parts(conn: sqlite3.Connection, queries: tuple[str, ...]) -> str:
     parts: list[str] = []
-    queries = (
-        "SELECT COUNT(*), COALESCE(MAX(updated_at), '') FROM pinned_portfolio_presets",
-        "SELECT COUNT(*), COALESCE(MAX(published_at), ''), COALESCE(MAX(reviewed_at), '') "
-        "FROM valuation_dossiers",
-        "SELECT COUNT(*), COALESCE(MAX(added_at), '') FROM watchlist",
-        "SELECT COUNT(*), COALESCE(MAX(updated_at), '') FROM watchlist_triggers",
-        "SELECT COUNT(*), COALESCE(MAX(published_at), '') FROM news_briefs",
-        "SELECT COALESCE(MAX(value), '') FROM meta WHERE key = 'watchlist_synced_at'",
-    )
     for sql in queries:
         try:
             row = conn.execute(sql).fetchone()
@@ -2448,13 +2516,61 @@ def _radar_extra_watermark(conn: sqlite3.Connection) -> str:
     return "|".join(parts)
 
 
+_RADAR_CORE_EXTRA_QUERIES: tuple[str, ...] = (
+    "SELECT COUNT(*), COALESCE(MAX(updated_at), '') FROM pinned_portfolio_presets",
+    "SELECT COUNT(*), COALESCE(MAX(published_at), '') FROM news_briefs",
+)
+
+_RADAR_WL_QUERIES: tuple[str, ...] = (
+    "SELECT COUNT(*), COALESCE(MAX(published_at), ''), COALESCE(MAX(reviewed_at), '') "
+    "FROM valuation_dossiers",
+    "SELECT COUNT(*), COALESCE(MAX(added_at), '') FROM watchlist",
+    "SELECT COUNT(*), COALESCE(MAX(updated_at), '') FROM watchlist_triggers",
+    "SELECT COUNT(*), COALESCE(MAX(published_at), '') FROM news_briefs",
+    "SELECT COALESCE(MAX(value), '') FROM meta WHERE key = 'watchlist_synced_at'",
+)
+
+
+def _radar_core_extra_watermark(conn: sqlite3.Connection) -> str:
+    return _watermark_parts(conn, _RADAR_CORE_EXTRA_QUERIES)
+
+
+def _radar_wl_watermark(conn: sqlite3.Connection) -> str:
+    return _watermark_parts(conn, _RADAR_WL_QUERIES)
+
+
+def _radar_extra_watermark(conn: sqlite3.Connection) -> str:
+    return _watermark_parts(
+        conn,
+        (
+            "SELECT COUNT(*), COALESCE(MAX(updated_at), '') FROM pinned_portfolio_presets",
+            *_RADAR_WL_QUERIES,
+        ),
+    )
+
+
+def _radar_core_cache_key(conn: sqlite3.Connection) -> str:
+    swm = _strategies_db_watermark(conn)
+    ewm = _events_db_watermark(conn)
+    cwm = _radar_core_extra_watermark(conn)
+    return (
+        f"screen_radar:core:v8:s={swm[0]}:{swm[1]}:{swm[2]}:{swm[3]}:{swm[4]}:{swm[5]}"
+        f":e={ewm[0]}:{ewm[1]}:{ewm[2]}:{ewm[3]}:{ewm[4]}:c={cwm}"
+    )
+
+
+def _radar_wl_cache_key(conn: sqlite3.Connection) -> str:
+    return f"screen_radar:wl:v8:w={_radar_wl_watermark(conn)}"
+
+
 def _radar_cache_key(conn: sqlite3.Connection) -> str:
     swm = _strategies_db_watermark(conn)
     ewm = _events_db_watermark(conn)
-    xwm = _radar_extra_watermark(conn)
+    cwm = _radar_core_extra_watermark(conn)
+    wwm = _radar_wl_watermark(conn)
     return (
-        f"screen_radar:v7:s={swm[0]}:{swm[1]}:{swm[2]}:{swm[3]}:{swm[4]}:{swm[5]}"
-        f":e={ewm[0]}:{ewm[1]}:{ewm[2]}:{ewm[3]}:{ewm[4]}:x={xwm}"
+        f"screen_radar:wl:http:v8:s={swm[0]}:{swm[1]}:{swm[2]}:{swm[3]}:{swm[4]}:{swm[5]}"
+        f":e={ewm[0]}:{ewm[1]}:{ewm[2]}:{ewm[3]}:{ewm[4]}:c={cwm}:w={wwm}"
     )
 
 

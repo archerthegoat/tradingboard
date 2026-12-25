@@ -11732,6 +11732,8 @@ export interface components {
             pruned: string[];
             /** Generation */
             generation: number;
+            /** Watchlist Generation */
+            watchlist_generation: number;
         };
         /** TargetExposureLegModel */
         TargetExposureLegModel: {
@@ -13053,6 +13055,8 @@ export interface components {
             created: number;
             /** Generation */
             generation: number;
+            /** Watchlist Generation */
+            watchlist_generation: number;
         };
         /** WatchlistTriggerItem */
         WatchlistTriggerItem: {

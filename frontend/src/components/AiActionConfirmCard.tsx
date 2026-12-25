@@ -70,6 +70,33 @@ function formatDiffLineClass(line: string): string {
   return 'text-secondary'
 }
 
+function isWatchlistFastScope(scope: string): boolean {
+  const lower = scope.trim().toLowerCase()
+  return (
+    lower === 'watchlist' ||
+    lower === 'watchlist_triggers' ||
+    lower === 'triggers' ||
+    lower === 'radar' ||
+    lower === 'radar_screen' ||
+    lower === 'portfolio' ||
+    lower === 'search' ||
+    lower === 'search_index' ||
+    lower.startsWith('triggers:') ||
+    lower.startsWith('watchlist_triggers:')
+  )
+}
+
+async function invalidateScopesFastOrAwait(
+  queryClient: ReturnType<typeof useQueryClient>,
+  scopes: readonly string[],
+): Promise<void> {
+  if (scopes.every(isWatchlistFastScope)) {
+    void invalidateScopesOnQueryClient(queryClient, scopes)
+    return
+  }
+  await invalidateScopesOnQueryClient(queryClient, scopes)
+}
+
 /**
  * Sleek Obsidian Ring-1 1-Click Human Confirmation Card for Active DeepSeek Command Harness.
  * Confirms or cancels single-use nonce proposals via `src/api/sidecar.ts`, polls async jobs,
@@ -153,7 +180,7 @@ export function AiActionConfirmCard({
           )
           setInvalidatedScopes(mergedScopes)
           if (mergedScopes.length > 0) {
-            await invalidateScopesOnQueryClient(queryClient, mergedScopes)
+            await invalidateScopesFastOrAwait(queryClient, mergedScopes)
           }
           if (!active) return
           setPhase('job_succeeded')
@@ -226,7 +253,7 @@ export function AiActionConfirmCard({
         setNewGeneration(res.new_generation)
       }
       if (scopes.length > 0) {
-        await invalidateScopesOnQueryClient(queryClient, scopes)
+        await invalidateScopesFastOrAwait(queryClient, scopes)
       }
       if (!mountedRef.current) return
       if (res.job_id) {

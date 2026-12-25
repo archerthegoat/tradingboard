@@ -10,7 +10,7 @@ import operator
 import re
 import sqlite3
 from collections.abc import Callable, Mapping, Sequence
-from dataclasses import asdict
+from dataclasses import asdict, dataclass
 from datetime import UTC, date, datetime, time, timedelta
 from functools import lru_cache
 from pathlib import Path
@@ -1526,6 +1526,186 @@ def read_valuation_multiple_history(
     )
 
 
+@dataclass(frozen=True)
+class _ValuationSharedContext:
+    risk_free: float | None
+    val_lite_real10y: float | None
+    val_lite_spx_erp: float | None
+    fx_bars: dict[str, list[Bar]]
+    macro_context: ValuationMacroContextModel
+    spy_bars: list[Bar]
+    spy_closes: list[tuple[str, float]]
+    spy_weekly: list[tuple[str, float]]
+    earn_by_sym: dict[str, list[str]]
+    earn_cov: tuple[str, str] | None
+
+
+@dataclass(frozen=True)
+class _CachedSymbolValuation:
+    row_base: ValuationFactsRow
+    facts: v.SymbolValuationFacts
+    missing_fundamentals: bool
+
+
+def _build_valuation_shared_context(
+    conn: sqlite3.Connection,
+    *,
+    cutoff: str | None,
+    ref_now: datetime,
+) -> _ValuationSharedContext:
+    risk_free = _risk_free_as_of(conn, cutoff)
+    val_lite_real10y, val_lite_spx_erp = _load_val_lite_macro_inputs(conn, cutoff)
+    fx_bars = _fx_map(conn)
+    macro_context = _build_macro_context(conn, cutoff)
+    spy_bars = [
+        b
+        for b in store.get_bars(conn, "SPY")
+        if (cutoff is None or b.date <= cutoff) and math.isfinite(b.close) and b.close > 0.0
+    ]
+    spy_closes = [(b.date, b.close) for b in spy_bars]
+    spy_weekly = [(w.week_start, w.close) for w in to_weekly(spy_bars, ref_now) if w.complete]
+    earn_rows, fetched_at = store.earnings_with_fetched_at(conn)
+    earn_by_sym: dict[str, list[str]] = {}
+    for sym, day in earn_rows:
+        earn_by_sym.setdefault(sym, []).append(day)
+    earn_cov = earnings_coverage(earn_rows, fetched_at)
+    return _ValuationSharedContext(
+        risk_free=risk_free,
+        val_lite_real10y=val_lite_real10y,
+        val_lite_spx_erp=val_lite_spx_erp,
+        fx_bars=fx_bars,
+        macro_context=macro_context,
+        spy_bars=spy_bars,
+        spy_closes=spy_closes,
+        spy_weekly=spy_weekly,
+        earn_by_sym=earn_by_sym,
+        earn_cov=earn_cov,
+    )
+
+
+def _build_symbol_valuation_uncached(
+    conn: sqlite3.Connection,
+    sym: str,
+    *,
+    shared: _ValuationSharedContext,
+    cutoff: str | None,
+    ref_now: datetime,
+    model_override: v.BusinessModel | None,
+    etf_metrics_cache: dict[
+        str,
+        tuple[
+            str | None, rrg.Quadrant | None, float | None, float | None, float | None, float | None
+        ],
+    ],
+) -> _CachedSymbolValuation:
+    (
+        _display_name,
+        bars,
+        f,
+        snaps,
+        facts_source,
+        estimates_source,
+        extra_limitations,
+        basis,
+        missing_f,
+    ) = _load_symbol_valuation_inputs(
+        conn,
+        sym,
+        cutoff=cutoff,
+        names={},
+        include_estimate_limitation=True,
+    )
+    facts = v.analyze_symbol(
+        symbol=sym,
+        name=_display_name,
+        bars=bars,
+        fundamentals=f,
+        estimate_snapshots=snaps,
+        risk_free=shared.risk_free,
+        fx_bars_by_pair=shared.fx_bars,
+        earnings_dates=shared.earn_by_sym.get(sym, ()),
+        earnings_coverage=shared.earn_cov,
+        as_of=cutoff,
+        model_override=model_override,
+        share_basis=basis,
+    )
+    sec_etf, map_src = _resolve_sector_etf(sym, facts.sector)
+    if sec_etf is not None:
+        if sec_etf not in etf_metrics_cache:
+            etf_metrics_cache[sec_etf] = _compute_sector_etf_metrics(
+                conn,
+                sec_etf,
+                shared.spy_bars,
+                shared.spy_closes,
+                shared.spy_weekly,
+                cutoff=cutoff,
+                ref_now=ref_now,
+            )
+        else:
+            pass
+        etf_as_of, quad, rs_ratio, rs_mom, rel_1m, rel_3m = etf_metrics_cache[sec_etf]
+        sector_ctx = ValuationSectorContextModel(
+            sector_etf=sec_etf,
+            sector_etf_label=_XL_LABELS.get(sec_etf, sec_etf),
+            mapping_source=map_src,
+            as_of=etf_as_of,
+            rrg_quadrant=quad,
+            rs_ratio=rs_ratio,
+            rs_momentum=rs_mom,
+            rel_1m_pct=rel_1m,
+            rel_3m_pct=rel_3m,
+        )
+    else:
+        sector_ctx = ValuationSectorContextModel(
+            sector_etf=None,
+            sector_etf_label=None,
+            mapping_source=None,
+            as_of=None,
+            rrg_quadrant=None,
+            rs_ratio=None,
+            rs_momentum=None,
+            rel_1m_pct=None,
+            rel_3m_pct=None,
+        )
+    ret_1d_val, ret_1m_val, ma200_val, dd_52w_val = _compute_bar_technicals(bars, cutoff)
+    inst_row = store.instrument(conn, sym)
+    sub_row = store.get_edgar_submission(conn, sym)
+    inst_kind = _resolve_quick_fact_kind(sym, inst_row)
+    is_ifrs = bool(sub_row["is_ifrs_20f"]) if sub_row is not None else False
+    vl_res = val_lite_domain.compute_val_lite(
+        bars=bars,
+        fundamentals=f,
+        as_of=cutoff,
+        instrument_type=inst_kind,
+        is_ifrs_20f=is_ifrs,
+        us10y_pct=shared.risk_free,
+        real10y_pct=shared.val_lite_real10y,
+        spx_excess_cape_yield_pct=shared.val_lite_spx_erp,
+        share_basis=basis,
+        forward_eps=facts.eps_fy1,
+    )
+    row_base = _facts_row(
+        facts,
+        sector_context=sector_ctx,
+        val_lite=val_lite_to_model(vl_res),
+        list_bucket=None,
+        active_triggers=[],
+        recent_briefs=[],
+        facts_source=facts_source,
+        estimates_source=estimates_source,
+        extra_limitations=extra_limitations,
+        ret_1d_pct=ret_1d_val,
+        ret_1m_pct=ret_1m_val,
+        ma200_pct=ma200_val,
+        dd_52w_pct=dd_52w_val,
+    )
+    return _CachedSymbolValuation(
+        row_base=row_base,
+        facts=facts,
+        missing_fundamentals=missing_f,
+    )
+
+
 def _build_valuation_facts_uncached(
     conn: sqlite3.Connection,
     now: datetime,
@@ -1540,7 +1720,6 @@ def _build_valuation_facts_uncached(
         else store.watchlist_stocks(conn, lists=("plan", "portfolio"), allow_watch_fallback=True)
     )
     wl_rows = store.watchlist_rows(conn)
-    names = {r["symbol"]: r["name"] for r in wl_rows}
     list_bucket_by_sym: dict[str, WatchlistBucket] = {}
     for wr in wl_rows:
         lst = str(wr["list"])
@@ -1548,27 +1727,24 @@ def _build_valuation_facts_uncached(
             list_bucket_by_sym[str(wr["symbol"]).upper()] = lst  # type: ignore[assignment]
         else:
             pass
-    risk_free = _risk_free_as_of(conn, cutoff)
-    val_lite_real10y, val_lite_spx_erp = _load_val_lite_macro_inputs(conn, cutoff)
-    fx_bars = _fx_map(conn)
-    macro_context = _build_macro_context(conn, cutoff)
 
     ref_now = (
         datetime.combine(date.fromisoformat(cutoff), time(16, 0), tzinfo=NEW_YORK)
         if cutoff is not None
         else now
     )
+    day_bucket = memo.ny_session_day(now)
+    # `valuation_row:` is generation-scoped (NOT watchlist-scoped), so unchanged symbols stay warm.
+    shared = memo.remember_obj(
+        conn,
+        f"valuation_row:__shared__:a={cutoff or ''}",
+        lambda: _build_valuation_shared_context(conn, cutoff=cutoff, ref_now=ref_now),
+        session_day=day_bucket,
+    )
     triggers_by_sym: dict[str, list[sqlite3.Row]] = {}
     for tr_row in store.list_watchlist_triggers(conn, active_only=True):
         triggers_by_sym.setdefault(str(tr_row["symbol"]).upper(), []).append(tr_row)
     briefs_by_sym = _recent_ticker_briefs_map(conn, ref_now, cutoff=cutoff)
-    spy_bars = [
-        b
-        for b in store.get_bars(conn, "SPY")
-        if (cutoff is None or b.date <= cutoff) and math.isfinite(b.close) and b.close > 0.0
-    ]
-    spy_closes = [(b.date, b.close) for b in spy_bars]
-    spy_weekly = [(w.week_start, w.close) for w in to_weekly(spy_bars, ref_now) if w.complete]
     etf_metrics_cache: dict[
         str,
         tuple[
@@ -1576,134 +1752,49 @@ def _build_valuation_facts_uncached(
         ],
     ] = {}
 
-    earn_rows, fetched_at = store.earnings_with_fetched_at(conn)
-    earn_by_sym: dict[str, list[str]] = {}
-    for sym, day in earn_rows:
-        earn_by_sym.setdefault(sym, []).append(day)
-    earn_cov = earnings_coverage(earn_rows, fetched_at)
-
     rows: list[ValuationFactsRow] = []
     latest_dates: list[str] = []
     any_missing_fundamentals = False
     for sym in target_symbols:
-        (
-            display_name,
-            bars,
-            f,
-            snaps,
-            facts_source,
-            estimates_source,
-            extra_limitations,
-            basis,
-            missing_f,
-        ) = _load_symbol_valuation_inputs(
+        mod_ov = overrides.get(sym)
+        row_key = f"valuation_row:{sym}:o={mod_ov or ''}:a={cutoff or ''}"
+        cached_sym = memo.remember_obj(
             conn,
-            sym,
-            cutoff=cutoff,
-            names=names,
-            include_estimate_limitation=True,
+            row_key,
+            lambda s=sym, mo=mod_ov: _build_symbol_valuation_uncached(
+                conn,
+                s,
+                shared=shared,
+                cutoff=cutoff,
+                ref_now=ref_now,
+                model_override=mo,
+                etf_metrics_cache=etf_metrics_cache,
+            ),
+            session_day=day_bucket,
         )
-        if missing_f:
+        if cached_sym.missing_fundamentals:
             any_missing_fundamentals = True
         else:
             pass
-
-        facts = v.analyze_symbol(
-            symbol=sym,
-            name=display_name,
-            bars=bars,
-            fundamentals=f,
-            estimate_snapshots=snaps,
-            risk_free=risk_free,
-            fx_bars_by_pair=fx_bars,
-            earnings_dates=earn_by_sym.get(sym, ()),
-            earnings_coverage=earn_cov,
-            as_of=cutoff,
-            model_override=overrides.get(sym),
-            share_basis=basis,
-        )
-        if facts.as_of is not None:
-            latest_dates.append(facts.as_of)
+        if cached_sym.facts.as_of is not None:
+            latest_dates.append(cached_sym.facts.as_of)
         else:
             pass
-        sec_etf, map_src = _resolve_sector_etf(sym, facts.sector)
-        if sec_etf is not None:
-            if sec_etf not in etf_metrics_cache:
-                etf_metrics_cache[sec_etf] = _compute_sector_etf_metrics(
-                    conn,
-                    sec_etf,
-                    spy_bars,
-                    spy_closes,
-                    spy_weekly,
-                    cutoff=cutoff,
-                    ref_now=ref_now,
-                )
-            else:
-                pass
-            etf_as_of, quad, rs_ratio, rs_mom, rel_1m, rel_3m = etf_metrics_cache[sec_etf]
-            sector_ctx = ValuationSectorContextModel(
-                sector_etf=sec_etf,
-                sector_etf_label=_XL_LABELS.get(sec_etf, sec_etf),
-                mapping_source=map_src,
-                as_of=etf_as_of,
-                rrg_quadrant=quad,
-                rs_ratio=rs_ratio,
-                rs_momentum=rs_mom,
-                rel_1m_pct=rel_1m,
-                rel_3m_pct=rel_3m,
-            )
-        else:
-            sector_ctx = ValuationSectorContextModel(
-                sector_etf=None,
-                sector_etf_label=None,
-                mapping_source=None,
-                as_of=None,
-                rrg_quadrant=None,
-                rs_ratio=None,
-                rs_momentum=None,
-                rel_1m_pct=None,
-                rel_3m_pct=None,
-            )
-        ret_1d_val, ret_1m_val, ma200_val, dd_52w_val = _compute_bar_technicals(bars, cutoff)
-        inst_row = store.instrument(conn, sym)
-        sub_row = store.get_edgar_submission(conn, sym)
-        inst_kind = _resolve_quick_fact_kind(sym, inst_row)
-        is_ifrs = bool(sub_row["is_ifrs_20f"]) if sub_row is not None else False
-        vl_res = val_lite_domain.compute_val_lite(
-            bars=bars,
-            fundamentals=f,
-            as_of=cutoff,
-            instrument_type=inst_kind,
-            is_ifrs_20f=is_ifrs,
-            us10y_pct=risk_free,
-            real10y_pct=val_lite_real10y,
-            spx_excess_cape_yield_pct=val_lite_spx_erp,
-            share_basis=basis,
-            forward_eps=facts.eps_fy1,
-        )
         eval_triggers = evaluate_watchlist_triggers(
             triggers_by_sym.get(sym, []),
-            facts,
-            price_fallback=facts.price,
-            ma200_pct=ma200_val,
-            dd_52w_pct=dd_52w_val,
-            ret_1d_pct=ret_1d_val,
+            cached_sym.facts,
+            price_fallback=cached_sym.facts.price,
+            ma200_pct=cached_sym.row_base.ma200_pct,
+            dd_52w_pct=cached_sym.row_base.dd_52w_pct,
+            ret_1d_pct=cached_sym.row_base.ret_1d_pct,
         )
         rows.append(
-            _facts_row(
-                facts,
-                sector_context=sector_ctx,
-                val_lite=val_lite_to_model(vl_res),
-                list_bucket=list_bucket_by_sym.get(sym),
-                active_triggers=eval_triggers,
-                recent_briefs=briefs_by_sym.get(sym, []),
-                facts_source=facts_source,
-                estimates_source=estimates_source,
-                extra_limitations=extra_limitations,
-                ret_1d_pct=ret_1d_val,
-                ret_1m_pct=ret_1m_val,
-                ma200_pct=ma200_val,
-                dd_52w_pct=dd_52w_val,
+            cached_sym.row_base.model_copy(
+                update={
+                    "list_bucket": list_bucket_by_sym.get(sym),
+                    "active_triggers": eval_triggers,
+                    "recent_briefs": briefs_by_sym.get(sym, []),
+                }
             )
         )
 
@@ -1717,7 +1808,7 @@ def _build_valuation_facts_uncached(
         warnings.append("部分标的尚无财报快照，可运行 make refresh-fundamentals 拉取最新财报")
     else:
         pass
-    if earn_cov is None:
+    if shared.earn_cov is None:
         warnings.append("财报日历数据为空，财报倒计时与黑窗状态标为未知")
     else:
         pass
@@ -1733,10 +1824,10 @@ def _build_valuation_facts_uncached(
     return ValuationScreen(
         version=v.VALUATION_VERSION,
         as_of=effective_as_of,
-        risk_free=risk_free,
-        macro_context=macro_context,
-        earnings_coverage=EarningsCoverage(start=earn_cov[0], end=earn_cov[1])
-        if earn_cov
+        risk_free=shared.risk_free,
+        macro_context=shared.macro_context,
+        earnings_coverage=EarningsCoverage(start=shared.earn_cov[0], end=shared.earn_cov[1])
+        if shared.earn_cov
         else None,
         warnings=warnings,
         rows=rows,
