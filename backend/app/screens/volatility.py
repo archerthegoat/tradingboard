@@ -330,6 +330,43 @@ class SpxPathScorecardModel(BaseModel):
     by_gex_regime: dict[str, SpxBucketScoreModel] = Field(default_factory=dict)
 
 
+class SpxHistoryBarModel(BaseModel):
+    date: str
+    o: float
+    h: float
+    l: float  # noqa: E741
+    c: float
+    ema20: float | None = None
+
+
+class SpxAnchorsModel(BaseModel):
+    daily_ema20: float | None = None
+    daily_ma50: float | None = None
+    daily_ma200: float | None = None
+    swing_high_20d: float | None = None
+    swing_low_20d: float | None = None
+
+
+class SpxScenarioPathsModel(BaseModel):
+    bear: list[float] = Field(default_factory=list)
+    range: list[float] = Field(default_factory=list)
+    bull: list[float] = Field(default_factory=list)
+
+
+class SpxMilestoneBranchProbsModel(BaseModel):
+    bear: float
+    range: float
+    bull: float
+
+
+class SpxMilestoneModel(BaseModel):
+    key: str
+    label: str
+    level: float
+    side: spx_path.MilestoneSide
+    p_by_branch: SpxMilestoneBranchProbsModel
+
+
 class SpxWeeklyPriorsResponse(BaseModel):
     schema_version: Literal["tb.spx_weekly_priors/1"] = "tb.spx_weekly_priors/1"
     model_version: str = spx_path.SPX_PATH_MODEL_VERSION
@@ -353,6 +390,11 @@ class SpxWeeklyPriorsResponse(BaseModel):
     fhs_fallback_normal: bool = True
     scorecard: SpxPathScorecardModel
     warnings: list[str] = Field(default_factory=list)
+    history: list[SpxHistoryBarModel] = Field(default_factory=list)
+    anchors: SpxAnchorsModel = Field(default_factory=SpxAnchorsModel)
+    scenario_paths: SpxScenarioPathsModel | None = None
+    milestones: list[SpxMilestoneModel] = Field(default_factory=list)
+    scenario_method: Literal["fhs_conditional_median"] = "fhs_conditional_median"
 
 
 class SpxPathCompactSummaryModel(BaseModel):
@@ -1055,6 +1097,14 @@ _SPX_PRIORS_ALLOWED_PARAMS: frozenset[str] = frozenset({"horizon_days", "scoreca
 
 
 def _forecast_to_response(fc: spx_path.SpxPathForecast) -> SpxWeeklyPriorsResponse:
+    if fc.scenario_paths is not None:
+        scenario_paths_model: SpxScenarioPathsModel | None = SpxScenarioPathsModel(
+            bear=list(fc.scenario_paths.bear),
+            range=list(fc.scenario_paths.range),
+            bull=list(fc.scenario_paths.bull),
+        )
+    else:
+        scenario_paths_model = None
     return SpxWeeklyPriorsResponse(
         model_version=fc.model_version,
         as_of=fc.as_of,
@@ -1125,6 +1175,40 @@ def _forecast_to_response(fc: spx_path.SpxPathForecast) -> SpxWeeklyPriorsRespon
             },
         ),
         warnings=list(fc.warnings),
+        history=[
+            SpxHistoryBarModel(
+                date=b.date,
+                o=b.o,
+                h=b.h,
+                l=b.l,
+                c=b.c,
+                ema20=b.ema20,
+            )
+            for b in fc.history
+        ],
+        anchors=SpxAnchorsModel(
+            daily_ema20=fc.anchors.daily_ema20,
+            daily_ma50=fc.anchors.daily_ma50,
+            daily_ma200=fc.anchors.daily_ma200,
+            swing_high_20d=fc.anchors.swing_high_20d,
+            swing_low_20d=fc.anchors.swing_low_20d,
+        ),
+        scenario_paths=scenario_paths_model,
+        milestones=[
+            SpxMilestoneModel(
+                key=m.key,
+                label=m.label,
+                level=m.level,
+                side=m.side,
+                p_by_branch=SpxMilestoneBranchProbsModel(
+                    bear=m.p_by_branch.bear,
+                    range=m.p_by_branch.range,
+                    bull=m.p_by_branch.bull,
+                ),
+            )
+            for m in fc.milestones
+        ],
+        scenario_method=fc.scenario_method,
     )
 
 
@@ -1181,7 +1265,7 @@ def spx_weekly_priors_screen(
     scorecard_days: int = 252,
     as_of: str | None = None,
 ) -> SpxWeeklyPriorsResponse:
-    key = f"spx-weekly-priors:v1:h={horizon_days}:sc={scorecard_days}:a={as_of or 'live'}"
+    key = f"spx-weekly-priors:v2:h={horizon_days}:sc={scorecard_days}:a={as_of or 'live'}"
     return remember(
         conn,
         key,
@@ -1272,7 +1356,7 @@ def get_spx_weekly_priors(
     else:
         pass
     try:
-        key = f"spx-weekly-priors:v1:h={horizon_days}:sc={scorecard_days}:a={as_of or 'live'}"
+        key = f"spx-weekly-priors:v2:h={horizon_days}:sc={scorecard_days}:a={as_of or 'live'}"
         return memo.cached_response(
             request,
             conn,

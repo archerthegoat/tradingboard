@@ -17,7 +17,6 @@ vi.mock('@/pages/volatility/SpxPathConeCard', () => ({
   SpxPathConeCard: ({ compact }: { compact?: boolean }) => (
     <div data-testid={compact ? 'spx-path-cone-compact' : 'spx-path-cone-card'}>
       <span>SPX 5D 概率路径推演</span>
-      <a href="/market?tab=volatility" data-testid="spx-cone-detail-link">波动与路径 →</a>
     </div>
   ),
 }))

@@ -10575,6 +10575,19 @@ export interface components {
             /** Supporting Periods */
             supporting_periods: number;
         };
+        /** SpxAnchorsModel */
+        SpxAnchorsModel: {
+            /** Daily Ema20 */
+            daily_ema20?: number | null;
+            /** Daily Ma50 */
+            daily_ma50?: number | null;
+            /** Daily Ma200 */
+            daily_ma200?: number | null;
+            /** Swing High 20D */
+            swing_high_20d?: number | null;
+            /** Swing Low 20D */
+            swing_low_20d?: number | null;
+        };
         /** SpxBranchProbsModel */
         SpxBranchProbsModel: {
             /** Bear */
@@ -10624,6 +10637,45 @@ export interface components {
             median: number;
             band_68: components["schemas"]["SpxPriceBandModel"];
             band_90: components["schemas"]["SpxPriceBandModel"];
+        };
+        /** SpxHistoryBarModel */
+        SpxHistoryBarModel: {
+            /** Date */
+            date: string;
+            /** O */
+            o: number;
+            /** H */
+            h: number;
+            /** L */
+            l: number;
+            /** C */
+            c: number;
+            /** Ema20 */
+            ema20?: number | null;
+        };
+        /** SpxMilestoneBranchProbsModel */
+        SpxMilestoneBranchProbsModel: {
+            /** Bear */
+            bear: number;
+            /** Range */
+            range: number;
+            /** Bull */
+            bull: number;
+        };
+        /** SpxMilestoneModel */
+        SpxMilestoneModel: {
+            /** Key */
+            key: string;
+            /** Label */
+            label: string;
+            /** Level */
+            level: number;
+            /**
+             * Side
+             * @enum {string}
+             */
+            side: "above" | "below";
+            p_by_branch: components["schemas"]["SpxMilestoneBranchProbsModel"];
         };
         /** SpxPathCompactSummaryModel */
         SpxPathCompactSummaryModel: {
@@ -10712,6 +10764,15 @@ export interface components {
             /** Above Ma50 */
             above_ma50?: boolean | null;
         };
+        /** SpxScenarioPathsModel */
+        SpxScenarioPathsModel: {
+            /** Bear */
+            bear?: number[];
+            /** Range */
+            range?: number[];
+            /** Bull */
+            bull?: number[];
+        };
         /** SpxWeeklyPriorsResponse */
         SpxWeeklyPriorsResponse: {
             /**
@@ -10782,6 +10843,18 @@ export interface components {
             scorecard: components["schemas"]["SpxPathScorecardModel"];
             /** Warnings */
             warnings?: string[];
+            /** History */
+            history?: components["schemas"]["SpxHistoryBarModel"][];
+            anchors?: components["schemas"]["SpxAnchorsModel"];
+            scenario_paths?: components["schemas"]["SpxScenarioPathsModel"] | null;
+            /** Milestones */
+            milestones?: components["schemas"]["SpxMilestoneModel"][];
+            /**
+             * Scenario Method
+             * @default fhs_conditional_median
+             * @constant
+             */
+            scenario_method: "fhs_conditional_median";
         };
         /** SpyQqqStructureModel */
         SpyQqqStructureModel: {

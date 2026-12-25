@@ -33777,6 +33777,67 @@
         ],
         "title": "SplitBasisEventModel"
       },
+      "SpxAnchorsModel": {
+        "properties": {
+          "daily_ema20": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Daily Ema20"
+          },
+          "daily_ma50": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Daily Ma50"
+          },
+          "daily_ma200": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Daily Ma200"
+          },
+          "swing_high_20d": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Swing High 20D"
+          },
+          "swing_low_20d": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Swing Low 20D"
+          }
+        },
+        "type": "object",
+        "title": "SpxAnchorsModel"
+      },
       "SpxBranchProbsModel": {
         "properties": {
           "bear": {
@@ -33928,6 +33989,109 @@
           "band_90"
         ],
         "title": "SpxForecastDayModel"
+      },
+      "SpxHistoryBarModel": {
+        "properties": {
+          "date": {
+            "type": "string",
+            "title": "Date"
+          },
+          "o": {
+            "type": "number",
+            "title": "O"
+          },
+          "h": {
+            "type": "number",
+            "title": "H"
+          },
+          "l": {
+            "type": "number",
+            "title": "L"
+          },
+          "c": {
+            "type": "number",
+            "title": "C"
+          },
+          "ema20": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Ema20"
+          }
+        },
+        "type": "object",
+        "required": [
+          "date",
+          "o",
+          "h",
+          "l",
+          "c"
+        ],
+        "title": "SpxHistoryBarModel"
+      },
+      "SpxMilestoneBranchProbsModel": {
+        "properties": {
+          "bear": {
+            "type": "number",
+            "title": "Bear"
+          },
+          "range": {
+            "type": "number",
+            "title": "Range"
+          },
+          "bull": {
+            "type": "number",
+            "title": "Bull"
+          }
+        },
+        "type": "object",
+        "required": [
+          "bear",
+          "range",
+          "bull"
+        ],
+        "title": "SpxMilestoneBranchProbsModel"
+      },
+      "SpxMilestoneModel": {
+        "properties": {
+          "key": {
+            "type": "string",
+            "title": "Key"
+          },
+          "label": {
+            "type": "string",
+            "title": "Label"
+          },
+          "level": {
+            "type": "number",
+            "title": "Level"
+          },
+          "side": {
+            "type": "string",
+            "enum": [
+              "above",
+              "below"
+            ],
+            "title": "Side"
+          },
+          "p_by_branch": {
+            "$ref": "#/components/schemas/SpxMilestoneBranchProbsModel"
+          }
+        },
+        "type": "object",
+        "required": [
+          "key",
+          "label",
+          "level",
+          "side",
+          "p_by_branch"
+        ],
+        "title": "SpxMilestoneModel"
       },
       "SpxPathCompactSummaryModel": {
         "properties": {
@@ -34217,6 +34381,33 @@
         "type": "object",
         "title": "SpxRegimeStateModel"
       },
+      "SpxScenarioPathsModel": {
+        "properties": {
+          "bear": {
+            "items": {
+              "type": "number"
+            },
+            "type": "array",
+            "title": "Bear"
+          },
+          "range": {
+            "items": {
+              "type": "number"
+            },
+            "type": "array",
+            "title": "Range"
+          },
+          "bull": {
+            "items": {
+              "type": "number"
+            },
+            "type": "array",
+            "title": "Bull"
+          }
+        },
+        "type": "object",
+        "title": "SpxScenarioPathsModel"
+      },
       "SpxWeeklyPriorsResponse": {
         "properties": {
           "schema_version": {
@@ -34365,6 +34556,39 @@
             },
             "type": "array",
             "title": "Warnings"
+          },
+          "history": {
+            "items": {
+              "$ref": "#/components/schemas/SpxHistoryBarModel"
+            },
+            "type": "array",
+            "title": "History"
+          },
+          "anchors": {
+            "$ref": "#/components/schemas/SpxAnchorsModel"
+          },
+          "scenario_paths": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/SpxScenarioPathsModel"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "milestones": {
+            "items": {
+              "$ref": "#/components/schemas/SpxMilestoneModel"
+            },
+            "type": "array",
+            "title": "Milestones"
+          },
+          "scenario_method": {
+            "type": "string",
+            "const": "fhs_conditional_median",
+            "title": "Scenario Method",
+            "default": "fhs_conditional_median"
           }
         },
         "type": "object",

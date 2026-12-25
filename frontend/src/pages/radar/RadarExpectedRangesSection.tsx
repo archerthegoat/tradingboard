@@ -44,6 +44,7 @@ export function RadarExpectedRangesSection({
         </h3>
         <Link
           to="/market?tab=volatility"
+          data-testid="spx-cone-detail-link"
           className="inline-flex items-center gap-1 whitespace-nowrap text-xs font-medium text-info transition-colors hover:text-primary"
         >
           <span>波动与路径 →</span>
