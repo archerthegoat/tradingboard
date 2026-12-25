@@ -1049,7 +1049,28 @@ test('Wave 4: 0-LLM manual watchlist bar (add/invalid reject/move/remove/paste-d
           active_events: [],
           promoted_strategies: [],
           backlog_counts: { dev_strategies: 0, published_events: 0, promoted_strategies: 0, unreviewed_dev_ready: 0 },
-          events_radar: { events_version: 'v2.1', as_of: '2026-12-20', oos_start: '2022-12-01', recent_window_days: 30, published_active: [], published_all: [], waiting_oos_pool: [], watch_pool: [] },
+          events_radar: {
+      events_version: 'v2.1',
+      as_of: '2026-12-20',
+      oos_start: '2022-12-01',
+      recent_window_days: 30,
+      chain_valid: true,
+      published_active: [],
+      published_all: [],
+      waiting_oos_pool: [],
+      watch_pool: [],
+      confluence: {
+        as_of: '2026-12-20',
+        window_days: 30,
+        benchmark_symbol: 'SPY',
+        oos_start: '2022-12-01',
+        conflicting: false,
+        live_risk_warning: { direction: 'worse', active_event_count: 0, orthogonal_pillar_count: 0, resonance_active: false, hits: [] },
+        live_opportunity: { direction: 'better', active_event_count: 0, orthogonal_pillar_count: 0, resonance_active: false, hits: [] },
+        history_risk_warning: { direction: 'worse', dev: [], oos: [] },
+        history_opportunity: { direction: 'better', dev: [], oos: [] },
+      },
+    },
         })
       }
       if (url.pathname === '/api/watchlist/triggers') return json({ items: [] })
@@ -1195,6 +1216,7 @@ test('applyOptimisticWatchlistSync updates buckets immediately with portfolio > 
     core_pool_empty: false,
     legacy_watch_count: 0,
     market_summary: { as_of: '2026-12-20', overall_state: 'normal', regime_label: '常态', funding_state: 'ample', pillars: [], anchors: [] },
+    verdict_slot: { state: 'normal', state_label: '常态', line: 'ok', chips: [] },
     macro_catalysts: [],
     watchlist_alerts: [
       { symbol: 'SYNA', list_bucket: 'portfolio' as const, kind: 'trigger_hit' as const, severity: 'high' as const, title: 'hit', detail: 'd' },
@@ -1206,7 +1228,28 @@ test('applyOptimisticWatchlistSync updates buckets immediately with portfolio > 
     active_events: [],
     promoted_strategies: [],
     backlog_counts: { dev_strategies: 0, published_events: 0, promoted_strategies: 0, unreviewed_dev_ready: 0 },
-    events_radar: { events_version: 'v2.1', as_of: '2026-12-20', oos_start: '2022-12-01', recent_window_days: 30, published_active: [], published_all: [], waiting_oos_pool: [], watch_pool: [] },
+    events_radar: {
+      events_version: 'v2.1',
+      as_of: '2026-12-20',
+      oos_start: '2022-12-01',
+      recent_window_days: 30,
+      chain_valid: true,
+      published_active: [],
+      published_all: [],
+      waiting_oos_pool: [],
+      watch_pool: [],
+      confluence: {
+        as_of: '2026-12-20',
+        window_days: 30,
+        benchmark_symbol: 'SPY',
+        oos_start: '2022-12-01',
+        conflicting: false,
+        live_risk_warning: { direction: 'worse', active_event_count: 0, orthogonal_pillar_count: 0, resonance_active: false, hits: [] },
+        live_opportunity: { direction: 'better', active_event_count: 0, orthogonal_pillar_count: 0, resonance_active: false, hits: [] },
+        history_risk_warning: { direction: 'worse', dev: [], oos: [] },
+        history_opportunity: { direction: 'better', dev: [], oos: [] },
+      },
+    },
   } as Parameters<typeof applyOptimisticWatchlistSync>[0]
 
   // Move SYNA -> watch, add SYND -> portfolio (precedence over plan), remove SYNB.
