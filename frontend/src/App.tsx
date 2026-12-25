@@ -17,6 +17,7 @@ import {
   breadthQuery,
   eventsQuery,
   marketQuery,
+  productionSignalsQuery,
   radarScreenQuery,
   sectorsQuery,
   strategiesQuery,
@@ -131,8 +132,7 @@ const WORKBENCHES: readonly WorkbenchNavItem[] = [
     icon: FlaskConical,
     preloadChunk: () => void loadQuantPage().catch(() => undefined),
     prefetch: (qc) => {
-      void qc.prefetchQuery(strategiesQuery)
-      void qc.prefetchQuery(eventsQuery)
+      void qc.prefetchQuery(productionSignalsQuery)
     },
   },
 ]
@@ -158,6 +158,36 @@ function LegacyRedirect({ toBase, defaultTab }: { toBase: string; defaultTab?: s
   return <Navigate to={`${toBase}${search ? `?${search}` : ''}${location.hash}`} replace />
 }
 
+const QUANT_LAB_TABS = new Set(['strategies', 'factors', 'events', 'ledger'])
+
+function QuantRoute() {
+  const location = useLocation()
+  const params = new URLSearchParams(location.search)
+  const tab = params.get('tab')
+  const mode = params.get('mode')
+  const drawer = params.get('drawer')
+
+  if (
+    (tab && QUANT_LAB_TABS.has(tab)) ||
+    mode === 'lab' ||
+    drawer === 'ledger' ||
+    params.has('strategy') ||
+    params.has('skey') ||
+    params.has('key') ||
+    params.has('event')
+  ) {
+    if (mode === 'lab') params.delete('mode')
+    const search = params.toString()
+    return <Navigate to={`/quant/lab${search ? `?${search}` : ''}${location.hash}`} replace />
+  }
+
+  return (
+    <Suspense fallback={<PageSkeleton />}>
+      <QuantPage mode="signals" />
+    </Suspense>
+  )
+}
+
 function EventsLegacyRedirect() {
   const location = useLocation()
   const existing = new URLSearchParams(location.search)
@@ -173,21 +203,21 @@ function EventsLegacyRedirect() {
       const v = existing.get(k)
       if (v) params.set(k, v)
     }
-    return <Navigate to={`/quant?${params.toString()}${location.hash}`} replace />
+    return <Navigate to={`/quant/lab?${params.toString()}${location.hash}`} replace />
   }
 
   if (view === 'inbox' || (view === 'review' && sub === 'inbox') || legacyTab === 'trials') {
     const params = new URLSearchParams({ tab: 'ledger' })
     if (key) params.set('key', key)
     if (version) params.set('v', version)
-    return <Navigate to={`/quant?${params.toString()}${location.hash}`} replace />
+    return <Navigate to={`/quant/lab?${params.toString()}${location.hash}`} replace />
   }
 
   if (view === 'review') {
     const params = new URLSearchParams({ tab: 'events', sub: 'review' })
     if (key) params.set('key', key)
     if (version) params.set('v', version)
-    return <Navigate to={`/quant?${params.toString()}${location.hash}`} replace />
+    return <Navigate to={`/quant/lab?${params.toString()}${location.hash}`} replace />
   }
 
   if (view === 'radar') {
@@ -198,7 +228,7 @@ function EventsLegacyRedirect() {
   if (key) params.set('key', key)
   if (version) params.set('v', version)
   if (legacyTab === 'definition' || legacyTab === 'versions') params.set('etab', legacyTab)
-  return <Navigate to={`/quant?${params.toString()}${location.hash}`} replace />
+  return <Navigate to={`/quant/lab?${params.toString()}${location.hash}`} replace />
 }
 
 type SidecarDotState = 'online' | 'degraded' | 'offline' | 'idle'
@@ -699,11 +729,12 @@ function AppShell({ enableIdleBootstrap }: { enableIdleBootstrap: boolean }) {
             <Route path="/momentum" element={<Navigate to="/market" replace />} />
             <Route path="/valuation" element={<ValuationPage />} />
             <Route path="/valuation/:symbol" element={<ValuationPage />} />
+            <Route path="/quant" element={<QuantRoute />} />
             <Route
-              path="/quant"
+              path="/quant/lab"
               element={
                 <Suspense fallback={<PageSkeleton />}>
-                  <QuantPage />
+                  <QuantPage mode="lab" />
                 </Suspense>
               }
             />

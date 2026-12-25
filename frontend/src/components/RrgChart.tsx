@@ -5,7 +5,7 @@ import { CATEGORICAL_12, CHART_COLORS } from '@/components/charts/chartTheme'
 import { ResponsiveSvgChart, type SvgTooltipState } from '@/components/charts/ResponsiveSvgChart'
 import { WarRoomSvgDefs } from '@/components/charts/warRoomSvg'
 import { cn } from '@/lib/utils'
-import { FLOW_REGIME_META, formatRrgLabel } from '@/pages/sectors/sectorDisplay'
+import { FLOW_REGIME_META, formatRrgLabel, P3_STATUS_META, type P3SectorStatus } from '@/pages/sectors/sectorDisplay'
 
 const PAD = 38
 const LABEL_MIN_GAP_Y = 14
@@ -406,6 +406,8 @@ type Props = {
   period?: 'day' | 'week'
   /** Render the interactive 12-week/20-day orbital playback bar (default true). */
   showPlaybackBar?: boolean
+  /** Optional live P3 sector rotation overlay statuses keyed by ticker symbol. */
+  p3StatusBySymbol?: Readonly<Record<string, P3SectorStatus>>
 }
 
 export const RrgChart = memo(function RrgChart({
@@ -419,6 +421,7 @@ export const RrgChart = memo(function RrgChart({
   shortLabelBySymbol,
   period,
   showPlaybackBar = true,
+  p3StatusBySymbol,
 }: Props) {
   const uid = useId().replace(/:/g, '')
   const [tooltip, setTooltip] = useState<SvgTooltipState | null>(null)
@@ -606,6 +609,16 @@ export const RrgChart = memo(function RrgChart({
     })
   }, [cleanedTrails, flowMetaBySymbol])
 
+  const hasAnyP3Overlay = useMemo(() => {
+    if (!p3StatusBySymbol) return false
+    return cleanedTrails.some((t) => Boolean(p3StatusBySymbol[t.symbol.toUpperCase()]))
+  }, [cleanedTrails, p3StatusBySymbol])
+
+  const allP3Cash = useMemo(() => {
+    if (!p3StatusBySymbol || cleanedTrails.length === 0) return false
+    return cleanedTrails.every((t) => p3StatusBySymbol[t.symbol.toUpperCase()] === 'cash')
+  }, [cleanedTrails, p3StatusBySymbol])
+
   const reducedMotion = prefersReducedMotion()
 
   return (
@@ -651,9 +664,14 @@ export const RrgChart = memo(function RrgChart({
           visible.forEach((t, i) => {
             const last = t.points.at(-1)
             if (!last) return
-            const text = formatRrgLabel(t.symbol, {
+            const baseText = formatRrgLabel(t.symbol, {
               short_label: shortLabelBySymbol?.[t.symbol],
             })
+            const p3State = isAtLatest ? p3StatusBySymbol?.[t.symbol.toUpperCase()] : undefined
+            const text =
+              p3State && p3State !== 'cash'
+                ? `${baseText}·${P3_STATUS_META[p3State].shortTag}`
+                : baseText
             rawHeads.push({
               symbol: t.symbol,
               text,
@@ -842,6 +860,8 @@ export const RrgChart = memo(function RrgChart({
                 const isHypeHalo = isAtLatest && Boolean(flowMeta?.is_local_hype)
                 const outflowKind =
                   flowMeta?.flow_regime === 'distribution' ? 'distribution' : 'sustained_outflow'
+                const p3State = isAtLatest ? p3StatusBySymbol?.[t.symbol.toUpperCase()] : undefined
+                const p3Meta = p3State ? P3_STATUS_META[p3State] : null
 
                 const showTip = () =>
                   setTooltip({
@@ -860,6 +880,11 @@ export const RrgChart = memo(function RrgChart({
                         <div className="text-secondary">
                           {last.date} · {quadrantZh}（{QUADRANT_SUBTITLE_BY_ZH[quadrantZh] ?? ''}）
                         </div>
+                        {p3Meta && (
+                          <div className="font-medium" style={{ color: p3Meta.text }}>
+                            P3 轮动：{p3Meta.label}
+                          </div>
+                        )}
                         {isAtLatest && flowMeta && (flowMeta.flow_regime || flowMeta.is_local_hype || hasLargeOutflow) && (
                           <div className="text-muted">
                             {flowMeta.flow_regime && flowMeta.flow_regime !== 'unavailable'
@@ -987,6 +1012,19 @@ export const RrgChart = memo(function RrgChart({
                         strokeWidth="1.4"
                         strokeOpacity={isActive ? '0.92' : '0.76'}
                         strokeDasharray="3 2.5"
+                      />
+                    )}
+                    {p3Meta && p3State !== 'cash' && (
+                      <circle
+                        data-role="p3-overlay-ring"
+                        data-p3-status={p3State}
+                        cx={layout.cx}
+                        cy={layout.cy}
+                        r={isActive ? '9.5' : '8'}
+                        fill="none"
+                        stroke={p3Meta.stroke}
+                        strokeWidth="1.8"
+                        strokeDasharray={p3State === 'enter' ? '3 2' : p3State === 'exit' ? '2 2' : undefined}
                       />
                     )}
                     <circle
@@ -1136,6 +1174,40 @@ export const RrgChart = memo(function RrgChart({
             />
             <span className="shrink-0 font-mono text-xs text-muted">{timelineDates.at(-1)?.slice(5) ?? ''}</span>
           </div>
+        </div>
+      )}
+
+      {hasAnyP3Overlay && isAtLatest && (
+        <div
+          data-testid="rrg-p3-legend"
+          className="flex flex-wrap items-center gap-x-4 gap-y-1 rounded-md border border-border bg-surface px-3 py-1.5 text-xs text-secondary"
+        >
+          <span className="font-medium text-primary">P3 轮动叠加：</span>
+          {allP3Cash ? (
+            <span className="inline-flex items-center gap-1.5 text-muted">
+              <span className="inline-block h-2.5 w-2.5 rounded-full border border-slate-500" aria-hidden="true" />
+              全行业趋势现金（SPY &lt; 200DMA）
+            </span>
+          ) : (
+            <>
+              <span className="inline-flex items-center gap-1.5 text-pos">
+                <span className="inline-block h-2.5 w-2.5 rounded-full border-2 border-pos" aria-hidden="true" />
+                持（持有）
+              </span>
+              <span className="inline-flex items-center gap-1.5 text-info">
+                <span className="inline-block h-2.5 w-2.5 rounded-full border-2 border-dashed border-info" aria-hidden="true" />
+                入（待入）
+              </span>
+              <span className="inline-flex items-center gap-1.5 text-warn">
+                <span className="inline-block h-2.5 w-2.5 rounded-full border-2 border-dashed border-warn" aria-hidden="true" />
+                出（待出）
+              </span>
+              <span className="inline-flex items-center gap-1.5 text-muted">
+                <span className="inline-block h-2.5 w-2.5 rounded-full border border-slate-400" aria-hidden="true" />
+                趋势现金
+              </span>
+            </>
+          )}
         </div>
       )}
 

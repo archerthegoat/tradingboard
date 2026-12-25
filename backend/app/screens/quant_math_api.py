@@ -3650,11 +3650,17 @@ def screen_math_factor_get_endpoint(
 def screen_math_factor_endpoint(
     body: MathFactorScreenRequest,
     request: Request,
-    conn: ReadConn,
+    conn: Conn,
+    now: Now,
 ) -> dict[str, Any]:
-    """Read-only Stage-0 causal factor screener strictly sealed `< FINAL_OOS_START`."""
+    """Read-only Stage-0 causal factor screener strictly sealed `< FINAL_OOS_START`.
+
+    Idempotently appends each distinct valid `(expression, sorted_symbols)` screen into
+    append-only `screening_audit` (`kind='strategy'`, `stage='factor_screen'`) so
+    `strategy-proto-v1.4` honestly deflates DSR by recorded factor screens.
+    """
     _ = _is_agent_token_request(request)
-    return _run_factor_screen(
+    payload = _run_factor_screen(
         conn,
         expression=body.expression,
         name=body.name,
@@ -3669,6 +3675,26 @@ def screen_math_factor_endpoint(
         window=body.window,
         include_mimic_returns=body.include_mimic_returns,
     )
+    audit_key = f"{payload['result']['expression']}|{','.join(sorted(payload['symbols']))}"
+    audit_hash = hashlib.sha256(audit_key.encode("utf-8")).hexdigest()
+    ts = now.astimezone(UTC).isoformat(timespec="seconds").replace("+00:00", "Z")
+    try:
+        inserted = store.record_screening_audit(
+            conn,
+            created_at=ts,
+            kind="strategy",
+            hypothesis_family="factor_screen:stage0",
+            spec_hash=audit_hash,
+            stage="factor_screen",
+            reason=f"expr={str(payload['result']['expression'])[:120]}",
+        )
+        if inserted:
+            conn.commit()
+        else:
+            pass
+    except sqlite3.OperationalError:
+        pass
+    return payload
 
 
 @router.post("/api/math/vol", operation_id="computeMathVol")

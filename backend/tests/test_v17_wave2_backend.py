@@ -382,7 +382,14 @@ def test_tb36_5_api_422_cli_radar_market_volatility_and_cross_asset_matrix(
             assert r_rad.status_code == 200, r_rad.text
             rad_body = r_rad.json()
             chip_keys = [c["key"] for c in rad_body["verdict_slot"]["chips"]]
-            assert chip_keys == ["state", "spx", "macro_stress", "vix_vix3m", "opex", "fed_12m"]
+            assert chip_keys == [
+                "state",
+                "spx",
+                "macro_stress",
+                "p1_haircut",
+                "p2_rung",
+                "p3_top",
+            ]
             for chip in rad_body["verdict_slot"]["chips"][1:]:
                 assert chip["tone"] == "neutral"
             assert rad_body["spx_path"]["model_version"] == "spx-path-v1"

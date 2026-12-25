@@ -91,6 +91,7 @@ const SANDBOX_PRESETS: readonly {
 
 const FUNNEL_EXPLAINER = [
   '每日候选上限防止大规模暴力枚举导致的过拟合，所有因子检验严格封存在 Dev 区间且零访问样本外。',
+  '本模块属离线研究，每次因子筛查均已计入 strategy-proto-v1.4 账本以诚实折减 DSR（多重检验分母）。',
   '点击任意族类胶囊可快速筛选下方榜单；仅通过 Rank IC、IC IR、换手自相关、相关性去重与 HAC Alpha 检验的因子可进入编译。',
 ] as const
 
@@ -278,9 +279,14 @@ export function FactorLabView({
         explainerTitle="Stage-0 因子挖掘漏斗 · 怎么看"
         explainerSteps={FUNNEL_EXPLAINER}
         actions={
-          <StatusBadge tone="pos">
-            <span>Dev 封存 (&lt; {devCutoff}) · OOS 零访问</span>
-          </StatusBadge>
+          <div className="flex flex-wrap items-center gap-2">
+            <StatusBadge tone="warn">
+              <span>离线研究 · 已计入 v1.4 DSR 账本</span>
+            </StatusBadge>
+            <StatusBadge tone="pos">
+              <span>Dev 封存 (&lt; {devCutoff}) · OOS 零访问</span>
+            </StatusBadge>
+          </div>
         }
       >
         <div className="flex flex-col gap-4">

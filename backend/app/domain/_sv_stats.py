@@ -298,6 +298,23 @@ def resolve_strategy_data_tier(symbol_data_tiers: Mapping[str, tr.DataTier]) -> 
         return "tradeable_etf"
 
 
+def is_long_history_dev_tier_allowed(
+    protocol_version: str,
+    data_tier: tr.DataTier,
+    *,
+    mode: verify_core.ValidationMode,
+) -> bool:
+    """Return True when `strategy-proto-v1.4` allows `untradeable_index` bars strictly in Dev.
+
+    `synthetic_tr` stays forbidden for promotion across all protocols, and promotion always
+    requires `tradeable_etf` with `FINAL_OOS_START = 2022-12-01`.
+    """
+    if data_tier != "untradeable_index" or protocol_version != sp.STRATEGY_PROTOCOL_VERSION_V1_4:
+        return False
+    else:
+        return mode in {"descriptive", "explore", "promote_check"}
+
+
 # ---------------------------------------------------------------------------
 # 2. Core statistics: HAC Sharpe, Mertens SE, Strategy DSR, Politis–Romano CI
 # ---------------------------------------------------------------------------

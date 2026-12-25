@@ -4108,6 +4108,25 @@
         }
       }
     },
+    "/api/screens/production-signals": {
+      "get": {
+        "summary": "Get Production Signals Endpoint",
+        "description": "Read-only 3-pillar production decision workbench payload (zero LLM, zero personal data).",
+        "operationId": "getProductionSignals",
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProductionSignalsResponse"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
     "/api/ledger/verify": {
       "get": {
         "summary": "Verify Ledger Endpoint",
@@ -4402,7 +4421,7 @@
       },
       "post": {
         "summary": "Screen Math Factor Endpoint",
-        "description": "Read-only Stage-0 causal factor screener strictly sealed `< FINAL_OOS_START`.",
+        "description": "Read-only Stage-0 causal factor screener strictly sealed `< FINAL_OOS_START`.\n\nIdempotently appends each distinct valid `(expression, sorted_symbols)` screen into\nappend-only `screening_audit` (`kind='strategy'`, `stage='factor_screen'`) so\n`strategy-proto-v1.4` honestly deflates DSR by recorded factor screens.",
         "operationId": "screenMathFactor",
         "requestBody": {
           "required": true,
@@ -15720,6 +15739,91 @@
         "type": "object",
         "title": "HTTPValidationError"
       },
+      "HierarchicalCompositionModel": {
+        "properties": {
+          "primary_symbol": {
+            "type": "string",
+            "const": "SPX",
+            "title": "Primary Symbol",
+            "default": "SPX"
+          },
+          "p1_haircut": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "P1 Haircut"
+          },
+          "p2_target_exposure": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "P2 Target Exposure"
+          },
+          "effective_equity_budget": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Effective Equity Budget"
+          },
+          "p3_allocated_weights": {
+            "additionalProperties": {
+              "type": "number"
+            },
+            "type": "object",
+            "title": "P3 Allocated Weights"
+          },
+          "defensive_asset": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Defensive Asset"
+          },
+          "defensive_weight": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Defensive Weight"
+          },
+          "cash_weight": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Cash Weight"
+          }
+        },
+        "type": "object",
+        "title": "HierarchicalCompositionModel"
+      },
       "HistoryPoint": {
         "properties": {
           "date": {
@@ -23117,6 +23221,1144 @@
         ],
         "title": "OptionsVolumePcrRowModel"
       },
+      "P1EpisodeModel": {
+        "properties": {
+          "start_date": {
+            "type": "string",
+            "title": "Start Date"
+          },
+          "end_date": {
+            "type": "string",
+            "title": "End Date"
+          },
+          "duration_days": {
+            "type": "integer",
+            "title": "Duration Days"
+          },
+          "peak_dd_63d_pct": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Peak Dd 63D Pct"
+          },
+          "lead_days": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Lead Days"
+          },
+          "fwd_63d_ret_pct": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Fwd 63D Ret Pct"
+          },
+          "is_hit_10pct": {
+            "anyOf": [
+              {
+                "type": "boolean"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Is Hit 10Pct"
+          }
+        },
+        "type": "object",
+        "required": [
+          "start_date",
+          "end_date",
+          "duration_days"
+        ],
+        "title": "P1EpisodeModel"
+      },
+      "P1StatsModel": {
+        "properties": {
+          "evaluated_days": {
+            "type": "integer",
+            "title": "Evaluated Days"
+          },
+          "red_days": {
+            "type": "integer",
+            "title": "Red Days"
+          },
+          "major_dd_episodes": {
+            "type": "integer",
+            "title": "Major Dd Episodes"
+          },
+          "recalled_dd_episodes": {
+            "type": "integer",
+            "title": "Recalled Dd Episodes"
+          },
+          "precision_dd10_63d": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Precision Dd10 63D"
+          },
+          "recall_dd15": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Recall Dd15"
+          },
+          "base_rate_dd10_63d": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Base Rate Dd10 63D"
+          },
+          "false_alarms_per_year": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "False Alarms Per Year"
+          },
+          "alert_budget_per_year": {
+            "type": "number",
+            "title": "Alert Budget Per Year",
+            "default": 3.0
+          },
+          "within_alert_budget": {
+            "anyOf": [
+              {
+                "type": "boolean"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Within Alert Budget"
+          },
+          "median_lead_days": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Median Lead Days"
+          }
+        },
+        "type": "object",
+        "required": [
+          "evaluated_days",
+          "red_days",
+          "major_dd_episodes",
+          "recalled_dd_episodes"
+        ],
+        "title": "P1StatsModel"
+      },
+      "P1TailOverlayModel": {
+        "properties": {
+          "version": {
+            "type": "string",
+            "title": "Version",
+            "default": "v1"
+          },
+          "as_of": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "As Of"
+          },
+          "state": {
+            "type": "string",
+            "enum": [
+              "normal",
+              "caution",
+              "red",
+              "unknown"
+            ],
+            "title": "State",
+            "default": "unknown"
+          },
+          "state_label": {
+            "type": "string",
+            "title": "State Label",
+            "default": "数据不足"
+          },
+          "haircut": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Haircut"
+          },
+          "stressed_pillar_count": {
+            "type": "integer",
+            "title": "Stressed Pillar Count",
+            "default": 0
+          },
+          "available_pillar_count": {
+            "type": "integer",
+            "title": "Available Pillar Count",
+            "default": 0
+          },
+          "enter_streak": {
+            "type": "integer",
+            "title": "Enter Streak",
+            "default": 0
+          },
+          "enter_required_days": {
+            "type": "integer",
+            "title": "Enter Required Days",
+            "default": 3
+          },
+          "calm_streak": {
+            "type": "integer",
+            "title": "Calm Streak",
+            "default": 0
+          },
+          "exit_required_days": {
+            "type": "integer",
+            "title": "Exit Required Days",
+            "default": 2
+          },
+          "hysteresis_active": {
+            "type": "boolean",
+            "title": "Hysteresis Active",
+            "default": false
+          },
+          "credit_source_active": {
+            "type": "string",
+            "title": "Credit Source Active",
+            "default": "none"
+          },
+          "long_history_credit_leg": {
+            "type": "string",
+            "title": "Long History Credit Leg",
+            "default": "BAA10Y"
+          },
+          "live_only_modifiers": {
+            "items": {
+              "type": "string"
+            },
+            "type": "array",
+            "title": "Live Only Modifiers"
+          },
+          "summary_zh": {
+            "type": "string",
+            "title": "Summary Zh",
+            "default": ""
+          },
+          "episodes": {
+            "items": {
+              "$ref": "#/components/schemas/P1EpisodeModel"
+            },
+            "type": "array",
+            "title": "Episodes"
+          },
+          "stats": {
+            "$ref": "#/components/schemas/P1StatsModel"
+          },
+          "transitions": {
+            "items": {
+              "$ref": "#/components/schemas/P1TransitionModel"
+            },
+            "type": "array",
+            "title": "Transitions"
+          }
+        },
+        "type": "object",
+        "required": [
+          "stats"
+        ],
+        "title": "P1TailOverlayModel"
+      },
+      "P1TransitionModel": {
+        "properties": {
+          "date": {
+            "type": "string",
+            "title": "Date"
+          },
+          "from_state": {
+            "type": "string",
+            "enum": [
+              "normal",
+              "caution",
+              "red",
+              "unknown"
+            ],
+            "title": "From State"
+          },
+          "to_state": {
+            "type": "string",
+            "enum": [
+              "normal",
+              "caution",
+              "red",
+              "unknown"
+            ],
+            "title": "To State"
+          },
+          "haircut": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Haircut"
+          },
+          "stressed_pillar_count": {
+            "type": "integer",
+            "title": "Stressed Pillar Count"
+          },
+          "available_pillar_count": {
+            "type": "integer",
+            "title": "Available Pillar Count"
+          }
+        },
+        "type": "object",
+        "required": [
+          "date",
+          "from_state",
+          "to_state",
+          "stressed_pillar_count",
+          "available_pillar_count"
+        ],
+        "title": "P1TransitionModel"
+      },
+      "P2AnnotationModel": {
+        "properties": {
+          "key": {
+            "type": "string",
+            "title": "Key"
+          },
+          "kind": {
+            "type": "string",
+            "enum": [
+              "event_washout",
+              "event_context",
+              "stretch_context"
+            ],
+            "title": "Kind"
+          },
+          "title": {
+            "type": "string",
+            "title": "Title"
+          },
+          "detail": {
+            "type": "string",
+            "title": "Detail"
+          },
+          "as_of": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "As Of"
+          },
+          "active": {
+            "type": "boolean",
+            "title": "Active",
+            "default": false
+          },
+          "affects_sizing": {
+            "type": "boolean",
+            "const": false,
+            "title": "Affects Sizing",
+            "default": false
+          }
+        },
+        "type": "object",
+        "required": [
+          "key",
+          "kind",
+          "title",
+          "detail"
+        ],
+        "title": "P2AnnotationModel"
+      },
+      "P2FlipEventModel": {
+        "properties": {
+          "date": {
+            "type": "string",
+            "title": "Date"
+          },
+          "symbol": {
+            "type": "string",
+            "title": "Symbol"
+          },
+          "from_votes_on": {
+            "type": "integer",
+            "title": "From Votes On"
+          },
+          "to_votes_on": {
+            "type": "integer",
+            "title": "To Votes On"
+          },
+          "from_rung": {
+            "type": "number",
+            "title": "From Rung"
+          },
+          "to_rung": {
+            "type": "number",
+            "title": "To Rung"
+          },
+          "close": {
+            "type": "number",
+            "title": "Close"
+          }
+        },
+        "type": "object",
+        "required": [
+          "date",
+          "symbol",
+          "from_votes_on",
+          "to_votes_on",
+          "from_rung",
+          "to_rung",
+          "close"
+        ],
+        "title": "P2FlipEventModel"
+      },
+      "P2IndexCtaItemModel": {
+        "properties": {
+          "symbol": {
+            "type": "string",
+            "title": "Symbol"
+          },
+          "as_of": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "As Of"
+          },
+          "close": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Close"
+          },
+          "votes_on": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Votes On"
+          },
+          "votes_total": {
+            "type": "integer",
+            "title": "Votes Total",
+            "default": 3
+          },
+          "rung": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Rung"
+          },
+          "rung_label": {
+            "type": "string",
+            "title": "Rung Label",
+            "default": "数据不足"
+          },
+          "ewma_vol_pct": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Ewma Vol Pct"
+          },
+          "vol_target_mult": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Vol Target Mult"
+          },
+          "target_exposure": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Target Exposure"
+          },
+          "p1_haircut": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "P1 Haircut"
+          },
+          "effective_exposure": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Effective Exposure"
+          },
+          "votes": {
+            "items": {
+              "$ref": "#/components/schemas/P2VoteDetailModel"
+            },
+            "type": "array",
+            "title": "Votes"
+          },
+          "next_down_price": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Next Down Price"
+          },
+          "next_up_price": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Next Up Price"
+          },
+          "recent_flips": {
+            "items": {
+              "$ref": "#/components/schemas/P2FlipEventModel"
+            },
+            "type": "array",
+            "title": "Recent Flips"
+          },
+          "status": {
+            "type": "string",
+            "enum": [
+              "ok",
+              "insufficient_data"
+            ],
+            "title": "Status",
+            "default": "insufficient_data"
+          }
+        },
+        "type": "object",
+        "required": [
+          "symbol"
+        ],
+        "title": "P2IndexCtaItemModel"
+      },
+      "P2IndexCtaModel": {
+        "properties": {
+          "version": {
+            "type": "string",
+            "title": "Version",
+            "default": "v1"
+          },
+          "lookbacks": {
+            "items": {
+              "type": "integer"
+            },
+            "type": "array",
+            "title": "Lookbacks"
+          },
+          "vol_target": {
+            "type": "number",
+            "title": "Vol Target",
+            "default": 0.15
+          },
+          "items": {
+            "items": {
+              "$ref": "#/components/schemas/P2IndexCtaItemModel"
+            },
+            "type": "array",
+            "title": "Items"
+          },
+          "annotations": {
+            "items": {
+              "$ref": "#/components/schemas/P2AnnotationModel"
+            },
+            "type": "array",
+            "title": "Annotations"
+          }
+        },
+        "type": "object",
+        "title": "P2IndexCtaModel"
+      },
+      "P2VoteDetailModel": {
+        "properties": {
+          "lookback_days": {
+            "type": "integer",
+            "title": "Lookback Days"
+          },
+          "active": {
+            "anyOf": [
+              {
+                "type": "boolean"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Active"
+          },
+          "flip_price": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Flip Price"
+          },
+          "distance_pct": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Distance Pct"
+          },
+          "action_hint_zh": {
+            "type": "string",
+            "title": "Action Hint Zh",
+            "default": ""
+          }
+        },
+        "type": "object",
+        "required": [
+          "lookback_days"
+        ],
+        "title": "P2VoteDetailModel"
+      },
+      "P3OverlayEntryModel": {
+        "properties": {
+          "symbol": {
+            "type": "string",
+            "title": "Symbol"
+          },
+          "status": {
+            "type": "string",
+            "enum": [
+              "held",
+              "entering",
+              "exiting",
+              "blocked_by_trend",
+              "idle"
+            ],
+            "title": "Status"
+          },
+          "rank": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Rank"
+          },
+          "composite_rs_pct": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Composite Rs Pct"
+          },
+          "sleeve_weight": {
+            "type": "number",
+            "title": "Sleeve Weight",
+            "default": 0.0
+          },
+          "allocated_weight": {
+            "type": "number",
+            "title": "Allocated Weight",
+            "default": 0.0
+          },
+          "delta_weight_1w": {
+            "type": "number",
+            "title": "Delta Weight 1W",
+            "default": 0.0
+          },
+          "atr20_stop_ref": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Atr20 Stop Ref"
+          },
+          "as_of": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "As Of"
+          }
+        },
+        "type": "object",
+        "required": [
+          "symbol",
+          "status"
+        ],
+        "title": "P3OverlayEntryModel",
+        "description": "Compact per-SPDR P3 status overlay attached to `/api/screens/sectors`."
+      },
+      "P3RebalanceEventModel": {
+        "properties": {
+          "date": {
+            "type": "string",
+            "title": "Date"
+          },
+          "spy_above_200dma": {
+            "type": "boolean",
+            "title": "Spy Above 200Dma"
+          },
+          "selected": {
+            "items": {
+              "type": "string"
+            },
+            "type": "array",
+            "title": "Selected"
+          },
+          "defensive_asset": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Defensive Asset"
+          },
+          "entered": {
+            "items": {
+              "type": "string"
+            },
+            "type": "array",
+            "title": "Entered"
+          },
+          "exited": {
+            "items": {
+              "type": "string"
+            },
+            "type": "array",
+            "title": "Exited"
+          }
+        },
+        "type": "object",
+        "required": [
+          "date",
+          "spy_above_200dma"
+        ],
+        "title": "P3RebalanceEventModel"
+      },
+      "P3SectorItemModel": {
+        "properties": {
+          "symbol": {
+            "type": "string",
+            "title": "Symbol"
+          },
+          "as_of": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "As Of"
+          },
+          "close": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Close"
+          },
+          "status": {
+            "type": "string",
+            "enum": [
+              "held",
+              "entering",
+              "exiting",
+              "blocked_by_trend",
+              "idle"
+            ],
+            "title": "Status",
+            "default": "idle"
+          },
+          "rank": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Rank"
+          },
+          "ret_126d_pct": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Ret 126D Pct"
+          },
+          "ret_252_ex21d_pct": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Ret 252 Ex21D Pct"
+          },
+          "composite_rs_pct": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Composite Rs Pct"
+          },
+          "vol_63d_pct": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Vol 63D Pct"
+          },
+          "sleeve_weight": {
+            "type": "number",
+            "title": "Sleeve Weight",
+            "default": 0.0
+          },
+          "allocated_weight": {
+            "type": "number",
+            "title": "Allocated Weight",
+            "default": 0.0
+          },
+          "delta_sleeve_weight_1w": {
+            "type": "number",
+            "title": "Delta Sleeve Weight 1W",
+            "default": 0.0
+          },
+          "delta_allocated_weight_1w": {
+            "type": "number",
+            "title": "Delta Allocated Weight 1W",
+            "default": 0.0
+          },
+          "atr20": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Atr20"
+          },
+          "atr20_stop_ref": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Atr20 Stop Ref"
+          }
+        },
+        "type": "object",
+        "required": [
+          "symbol"
+        ],
+        "title": "P3SectorItemModel"
+      },
+      "P3SectorRotationModel": {
+        "properties": {
+          "version": {
+            "type": "string",
+            "title": "Version",
+            "default": "v1"
+          },
+          "status": {
+            "type": "string",
+            "enum": [
+              "ok",
+              "insufficient_data"
+            ],
+            "title": "Status",
+            "default": "insufficient_data"
+          },
+          "as_of": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "As Of"
+          },
+          "universe": {
+            "items": {
+              "type": "string"
+            },
+            "type": "array",
+            "title": "Universe"
+          },
+          "top_k": {
+            "type": "integer",
+            "title": "Top K",
+            "default": 3
+          },
+          "exit_rank_buffer": {
+            "type": "integer",
+            "title": "Exit Rank Buffer",
+            "default": 5
+          },
+          "spy_close": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Spy Close"
+          },
+          "spy_sma200": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Spy Sma200"
+          },
+          "spy_above_200dma": {
+            "anyOf": [
+              {
+                "type": "boolean"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Spy Above 200Dma"
+          },
+          "defensive_asset": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Defensive Asset"
+          },
+          "effective_equity_budget": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Effective Equity Budget"
+          },
+          "allocated_weights": {
+            "additionalProperties": {
+              "type": "number"
+            },
+            "type": "object",
+            "title": "Allocated Weights"
+          },
+          "defensive_weight": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Defensive Weight"
+          },
+          "cash_weight": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Cash Weight"
+          },
+          "top_symbols": {
+            "items": {
+              "type": "string"
+            },
+            "type": "array",
+            "title": "Top Symbols"
+          },
+          "items": {
+            "items": {
+              "$ref": "#/components/schemas/P3SectorItemModel"
+            },
+            "type": "array",
+            "title": "Items"
+          },
+          "recent_rebalances": {
+            "items": {
+              "$ref": "#/components/schemas/P3RebalanceEventModel"
+            },
+            "type": "array",
+            "title": "Recent Rebalances"
+          },
+          "summary_zh": {
+            "type": "string",
+            "title": "Summary Zh",
+            "default": ""
+          }
+        },
+        "type": "object",
+        "title": "P3SectorRotationModel"
+      },
       "PcaVerdictModel": {
         "properties": {
           "verdict_level": {
@@ -25059,6 +26301,120 @@
           "intraday_breach"
         ],
         "title": "Prior1dCheckModel"
+      },
+      "ProductionAlertLogItemModel": {
+        "properties": {
+          "date": {
+            "type": "string",
+            "title": "Date"
+          },
+          "source": {
+            "type": "string",
+            "enum": [
+              "p1_macro",
+              "p2_cta",
+              "p3_sector",
+              "event_washout"
+            ],
+            "title": "Source"
+          },
+          "severity": {
+            "type": "string",
+            "enum": [
+              "info",
+              "caution",
+              "red"
+            ],
+            "title": "Severity"
+          },
+          "title": {
+            "type": "string",
+            "title": "Title"
+          },
+          "detail": {
+            "type": "string",
+            "title": "Detail"
+          },
+          "symbol": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Symbol"
+          }
+        },
+        "type": "object",
+        "required": [
+          "date",
+          "source",
+          "severity",
+          "title",
+          "detail"
+        ],
+        "title": "ProductionAlertLogItemModel"
+      },
+      "ProductionSignalsResponse": {
+        "properties": {
+          "schema_version": {
+            "type": "string",
+            "const": "tb.production_signals/1",
+            "title": "Schema Version",
+            "default": "tb.production_signals/1"
+          },
+          "pillars_version": {
+            "type": "string",
+            "title": "Pillars Version",
+            "default": "v1"
+          },
+          "as_of": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "As Of"
+          },
+          "contains_personal_positions": {
+            "type": "boolean",
+            "const": false,
+            "title": "Contains Personal Positions",
+            "default": false
+          },
+          "p1_tail_overlay": {
+            "$ref": "#/components/schemas/P1TailOverlayModel"
+          },
+          "p2_index_cta": {
+            "$ref": "#/components/schemas/P2IndexCtaModel"
+          },
+          "p3_sector_rotation": {
+            "$ref": "#/components/schemas/P3SectorRotationModel"
+          },
+          "composition": {
+            "$ref": "#/components/schemas/HierarchicalCompositionModel"
+          },
+          "alert_log": {
+            "items": {
+              "$ref": "#/components/schemas/ProductionAlertLogItemModel"
+            },
+            "type": "array",
+            "title": "Alert Log"
+          }
+        },
+        "type": "object",
+        "required": [
+          "p1_tail_overlay",
+          "p2_index_cta",
+          "p3_sector_rotation",
+          "composition"
+        ],
+        "title": "ProductionSignalsResponse"
       },
       "PullbackCandidateModel": {
         "properties": {
@@ -31597,6 +32953,20 @@
                 "type": "null"
               }
             ]
+          },
+          "p3_overlay": {
+            "anyOf": [
+              {
+                "additionalProperties": {
+                  "$ref": "#/components/schemas/P3OverlayEntryModel"
+                },
+                "type": "object"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "P3 Overlay"
           },
           "flows_connected": {
             "type": "boolean",

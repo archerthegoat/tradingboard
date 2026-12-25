@@ -33,6 +33,7 @@ from app.domain import strategy_spec as sp
 from app.screens import market as market_screen
 from app.screens import memo
 from app.screens import news as news_screen
+from app.screens import pillars as pillars_screen
 from app.screens import valuation as valuation_screen
 from app.screens import volatility as volatility_screen
 from app.screens._events_eval import _events_db_watermark
@@ -1945,12 +1946,35 @@ def _build_verdict_slot(
     macro_catalyst_count: int,
     ms: market_screen.MarketScreen | None = None,
     vol_term_hysteresis: RadarVolTermHysteresisModel | None = None,
+    production_signals: pillars_screen.ProductionSignalsResponse | None = None,
     now: datetime | None = None,
 ) -> RadarVerdictSlotModel:
-    """Build neutral header verdict slot consuming `macro_stress` with tone on state chip only."""
+    """Build neutral header verdict slot derived from `f(P1, P2, P3)` with tone on state only."""
     stress = ms.macro_stress if ms is not None else None
-    if stress is not None and stress.state != "unknown":
-        slot_state: Literal["normal", "caution", "high", "unknown"] = stress.state
+    p1 = production_signals.p1_tail_overlay if production_signals is not None else None
+    p2_spx = (
+        next(
+            (it for it in production_signals.p2_index_cta.items if it.symbol == "SPX"),
+            None,
+        )
+        if production_signals is not None
+        else None
+    )
+    p3 = production_signals.p3_sector_rotation if production_signals is not None else None
+
+    if p1 is not None and p1.state != "unknown":
+        if p1.state == "red":
+            slot_state: Literal["normal", "caution", "high", "unknown"] = "high"
+            state_label = p1.state_label
+        elif p1.state == "caution":
+            slot_state = "caution"
+            state_label = p1.state_label
+        else:
+            slot_state = "normal"
+            state_label = p1.state_label
+        line_text = p1.summary_zh
+    elif stress is not None and stress.state != "unknown":
+        slot_state = stress.state
         state_label = stress.state_label
         line_text = stress.summary_zh or daily_verdict.headline
     else:
@@ -1992,33 +2016,29 @@ def _build_verdict_slot(
     else:
         stress_txt = "—"
 
-    vratio = vol_term_hysteresis.ratio if vol_term_hysteresis is not None else None
-    vratio_txt = f"{vratio:.2f}" if vratio is not None else "—"
+    p1_txt = f"{p1.haircut:.1f}×" if p1 is not None and p1.haircut is not None else "—"
 
-    ref_day = (
-        now.astimezone(mcal.NEW_YORK).date()
-        if now is not None
-        else (date.fromisoformat(ms.as_of[:10]) if ms is not None and ms.as_of else None)
-    )
-    if ref_day is not None:
-        cal_rows = mcal.list_macro_calendar_with_opex(ref_day, days_back=0, days_ahead=45)
-        next_opex = next((r for r in cal_rows if r["event_code"] == "OPEX"), None)
-        if next_opex is not None:
-            d_from = int(next_opex["days_from_ref"])
-            opex_txt = f"{str(next_opex['date'])[5:]} (T+{d_from})"
+    if p2_spx is not None and p2_spx.votes_on is not None:
+        p2_txt = f"{p2_spx.votes_on}/{p2_spx.votes_total}"
+    else:
+        p2_txt = "—"
+
+    if p3 is not None and p3.status == "ok":
+        if p3.spy_above_200dma and p3.top_symbols:
+            p3_txt = "/".join(p3.top_symbols)
         else:
-            opex_txt = "—"
+            p3_txt = p3.defensive_asset or "CASH"
     else:
-        opex_txt = "—"
+        p3_txt = "—"
 
-    fed_rp = ms.fed_rate_path if ms is not None else None
-    if fed_rp is not None and fed_rp.priced_cuts_12m_bp is not None:
-        bp_val = float(fed_rp.priced_cuts_12m_bp)
-        fed_txt = f"{bp_val:+.0f}bp"
-    else:
-        fed_txt = "—"
-
-    _ = (combined_exposure_pct, warning_event_count, unreviewed_dev_ready, macro_catalyst_count)
+    _ = (
+        combined_exposure_pct,
+        warning_event_count,
+        unreviewed_dev_ready,
+        macro_catalyst_count,
+        vol_term_hysteresis,
+        now,
+    )
     chips = [
         RadarVerdictChipModel(
             key="state",
@@ -2039,21 +2059,21 @@ def _build_verdict_slot(
             tone="neutral",
         ),
         RadarVerdictChipModel(
-            key="vix_vix3m",
-            label="VIX/VIX3M",
-            value=vratio_txt,
+            key="p1_haircut",
+            label="P1 系数",
+            value=p1_txt,
             tone="neutral",
         ),
         RadarVerdictChipModel(
-            key="opex",
-            label="OPEX",
-            value=opex_txt,
+            key="p2_rung",
+            label="P2 票档",
+            value=p2_txt,
             tone="neutral",
         ),
         RadarVerdictChipModel(
-            key="fed_12m",
-            label="FED 12M",
-            value=fed_txt,
+            key="p3_top",
+            label="P3 领涨",
+            value=p3_txt,
             tone="neutral",
         ),
     ]
@@ -2306,6 +2326,7 @@ def _build_radar_screen_uncached(conn: sqlite3.Connection, now: datetime) -> Rad
         promoted_strategies=len(promoted_items),
         unreviewed_dev_ready=unreviewed_dev_ready,
     )
+    production_signals = pillars_screen.build_production_signals(conn)
     verdict_slot = _build_verdict_slot(
         market_summary=market_summary,
         daily_verdict=daily_verdict,
@@ -2315,6 +2336,7 @@ def _build_radar_screen_uncached(conn: sqlite3.Connection, now: datetime) -> Rad
         macro_catalyst_count=len(macro_catalysts),
         ms=ms_full,
         vol_term_hysteresis=vol_term_hysteresis,
+        production_signals=production_signals,
         now=now,
     )
     feed_freshness = _build_feed_freshness(conn, since_72h_iso=since_macro_iso)

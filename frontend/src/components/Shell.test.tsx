@@ -560,15 +560,15 @@ test('legacy routes (/volatility, /volatility#cross-asset, /events*) redirect pr
     ['/momentum?sector=XLI', /^\/market$/],
     ['/screener?preset=garp&sector=XLK', /^\/market$/],
     ['/valuation', /^\/radar$/],
-    ['/events', /^\/quant\?tab=events$/],
+    ['/events', /^\/quant\/lab\?tab=events$/],
     ['/events?view=radar', /^\/radar$/],
-    ['/events?view=strategies&skey=foo&sv=2&stab=signal', /^\/quant\?tab=strategies&skey=foo&sv=2&stab=signal$/],
-    ['/events?view=lab&key=VIX_HIGH', /^\/quant\?tab=events&key=VIX_HIGH$/],
-    ['/events?view=review&key=VIX_HIGH', /^\/quant\?tab=events&sub=review&key=VIX_HIGH$/],
-    ['/events?view=inbox', /^\/quant\?tab=ledger$/],
-    ['/events?view=review&sub=inbox', /^\/quant\?tab=ledger$/],
-    ['/events?tab=trials', /^\/quant\?tab=ledger$/],
-    ['/events?key=VIX_HIGH&v=1&tab=definition', /^\/quant\?tab=events&key=VIX_HIGH&v=1&etab=definition$/],
+    ['/events?view=strategies&skey=foo&sv=2&stab=signal', /^\/quant\/lab\?tab=strategies&skey=foo&sv=2&stab=signal$/],
+    ['/events?view=lab&key=VIX_HIGH', /^\/quant\/lab\?tab=events&key=VIX_HIGH$/],
+    ['/events?view=review&key=VIX_HIGH', /^\/quant\/lab\?tab=events&sub=review&key=VIX_HIGH$/],
+    ['/events?view=inbox', /^\/quant\/lab\?tab=ledger$/],
+    ['/events?view=review&sub=inbox', /^\/quant\/lab\?tab=ledger$/],
+    ['/events?tab=trials', /^\/quant\/lab\?tab=ledger$/],
+    ['/events?key=VIX_HIGH&v=1&tab=definition', /^\/quant\/lab\?tab=events&key=VIX_HIGH&v=1&etab=definition$/],
   ]
 
   for (const [from, expected] of cases) {

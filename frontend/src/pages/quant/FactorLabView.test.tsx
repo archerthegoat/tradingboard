@@ -305,6 +305,7 @@ describe('FactorLabView & 3-tab /quant integration', () => {
     // Plate 1 funnel
     const funnel = screen.getByRole('region', { name: 'Stage-0 因子挖掘漏斗' })
     expect(within(funnel).getByRole('progressbar', { name: '今日候选筛选配额' })).toHaveAttribute('aria-valuenow', '18')
+    expect(funnel).toHaveTextContent('离线研究 · 已计入 v1.4 DSR 账本')
     expect(funnel).toHaveTextContent('Dev 封存 (< 2022-12-01) · OOS 零访问')
 
     // Plate 2 filters by family & status

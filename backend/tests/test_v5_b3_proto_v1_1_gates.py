@@ -171,6 +171,7 @@ def test_protocol_version_constants_and_active_v1_1():
         "strategy-proto-v1.1",
         "strategy-proto-v1.2",
         "strategy-proto-v1.3",
+        "strategy-proto-v1.4",
     }
 
 

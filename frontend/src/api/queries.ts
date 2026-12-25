@@ -223,6 +223,227 @@ export type SpxPathCompactSummaryModel = {
   is_sr_wall?: boolean
 }
 
+// ---------------------------------------------------------------------------
+// Wave 3 Additive Contracts: 3-Pillar Production Signals & Sectors p3_overlay
+// (aligned verbatim with w3-backend contract; local types until `make api`)
+// ---------------------------------------------------------------------------
+
+export type P1TailState = 'normal' | 'caution' | 'red' | 'unknown'
+
+export type P1EpisodeModel = {
+  start_date: string
+  end_date: string | null
+  duration_days: number
+  peak_dd_63d_pct: number | null
+  lead_days: number | null
+  fwd_63d_ret_pct: number | null
+  is_hit_10pct: boolean | null
+}
+
+export type P1StatsModel = {
+  evaluated_days: number
+  red_days: number
+  major_dd_episodes: number
+  recalled_dd_episodes: number
+  precision_dd10_63d: number | null
+  recall_dd15: number | null
+  base_rate_dd10_63d: number | null
+  false_alarms_per_year: number | null
+  alert_budget_per_year: number
+  within_alert_budget: boolean | null
+  median_lead_days: number | null
+}
+
+export type P1TransitionModel = {
+  date: string
+  from_state: P1TailState | string
+  to_state: P1TailState | string
+  haircut: number | null
+  stressed_pillar_count: number
+  available_pillar_count: number
+}
+
+export type P1TailOverlayModel = {
+  version: string
+  as_of: string | null
+  state: P1TailState | string
+  state_label: string
+  haircut: number | null
+  stressed_pillar_count: number
+  available_pillar_count: number
+  enter_streak: number
+  enter_required_days: number
+  calm_streak: number
+  exit_required_days: number
+  hysteresis_active: boolean
+  credit_source_active?: string | null
+  long_history_credit_leg?: string | null
+  live_only_modifiers?: string[]
+  summary_zh?: string | null
+  episodes?: P1EpisodeModel[]
+  stats?: P1StatsModel | null
+  transitions?: P1TransitionModel[]
+}
+
+export type P2VoteDetailModel = {
+  lookback_days: number
+  active: boolean
+  flip_price: number
+  distance_pct: number | null
+  action_hint_zh: string
+}
+
+export type P2FlipRecordModel = {
+  date: string
+  symbol: string
+  from_votes_on: number
+  to_votes_on: number
+  from_rung: number
+  to_rung: number
+  close: number
+}
+
+export type P2IndexCtaItemModel = {
+  symbol: string
+  as_of: string | null
+  close: number | null
+  votes_on: number | null
+  votes_total: number
+  rung: number | null
+  rung_label: string
+  ewma_vol_pct: number | null
+  vol_target_mult: number | null
+  target_exposure: number | null
+  p1_haircut: number | null
+  effective_exposure: number | null
+  votes?: P2VoteDetailModel[]
+  next_down_price?: number | null
+  next_up_price?: number | null
+  recent_flips?: P2FlipRecordModel[]
+  status: 'ok' | 'insufficient_data' | string
+}
+
+export type P2AnnotationModel = {
+  key: string
+  kind: 'event_washout' | 'event_context' | 'stretch_context' | string
+  title: string
+  detail?: string | null
+  as_of?: string | null
+  active?: boolean
+  affects_sizing?: boolean
+}
+
+export type P2IndexCtaModel = {
+  version: string
+  lookbacks: number[]
+  vol_target: number
+  items: P2IndexCtaItemModel[]
+  annotations?: P2AnnotationModel[]
+}
+
+export type P3OverlayStateRaw =
+  | 'held'
+  | 'entering'
+  | 'exiting'
+  | 'blocked_by_trend'
+  | 'idle'
+
+export type P3SectorItemModel = {
+  symbol: string
+  as_of: string | null
+  close: number | null
+  status: P3OverlayStateRaw | string
+  rank: number | null
+  ret_126d_pct?: number | null
+  ret_252_ex21d_pct?: number | null
+  composite_rs_pct?: number | null
+  vol_63d_pct?: number | null
+  sleeve_weight: number
+  allocated_weight: number
+  delta_sleeve_weight_1w: number
+  delta_allocated_weight_1w: number
+  atr20?: number | null
+  atr20_stop_ref?: number | null
+}
+
+export type P3RebalanceRecordModel = {
+  date: string
+  spy_above_200dma: boolean
+  selected: string[]
+  defensive_asset?: string | null
+  entered: string[]
+  exited: string[]
+}
+
+export type P3SectorRotationModel = {
+  version: string
+  status: 'ok' | 'insufficient_data' | string
+  as_of: string | null
+  universe?: string[]
+  top_k: number
+  exit_rank_buffer: number
+  spy_close?: number | null
+  spy_sma200?: number | null
+  spy_above_200dma: boolean | null
+  defensive_asset?: string | null
+  effective_equity_budget?: number | null
+  allocated_weights?: Record<string, number>
+  defensive_weight?: number | null
+  cash_weight?: number | null
+  top_symbols?: string[]
+  items?: P3SectorItemModel[]
+  recent_rebalances?: P3RebalanceRecordModel[]
+  summary_zh?: string | null
+}
+
+export type ProductionCompositionModel = {
+  primary_symbol: string
+  p1_haircut: number | null
+  p2_target_exposure: number | null
+  effective_equity_budget: number | null
+  p3_allocated_weights?: Record<string, number>
+  defensive_asset?: string | null
+  defensive_weight?: number | null
+  cash_weight?: number | null
+}
+
+export type ProductionAlertLogItemModel = {
+  date: string
+  source: 'p1_macro' | 'p2_cta' | 'p3_sector' | 'event_washout' | string
+  severity: 'info' | 'caution' | 'red' | string
+  title: string
+  detail?: string | null
+  symbol?: string | null
+}
+
+export type ProductionSignalsResponse = {
+  schema_version?: string
+  pillars_version?: string
+  as_of?: string | null
+  contains_personal_positions?: boolean
+  p1_tail_overlay?: P1TailOverlayModel | null
+  p2_index_cta?: P2IndexCtaModel | null
+  p3_sector_rotation?: P3SectorRotationModel | null
+  composition?: ProductionCompositionModel | null
+  alert_log?: ProductionAlertLogItemModel[]
+}
+
+export type P3OverlayEntryModel = {
+  symbol: string
+  status: P3OverlayStateRaw | string
+  rank?: number | null
+  composite_rs_pct?: number | null
+  sleeve_weight?: number | null
+  allocated_weight?: number | null
+  delta_weight_1w?: number | null
+  atr20_stop_ref?: number | null
+  as_of?: string | null
+}
+
+export type SectorsScreenWithP3 = SectorsScreen & {
+  p3_overlay?: Record<string, P3OverlayEntryModel> | null
+}
+
 export type MarketScreenV17 = MarketScreen
 
 export type VolatilityScreenV17 = VolatilityScreen
@@ -659,6 +880,30 @@ export const spxWeeklyPriorsQuery = (horizonDays = 5, scorecardDays = 252) => {
     },
   })
 }
+
+export const productionSignalsQuery = queryOptions({
+  queryKey: ['production-signals'],
+  staleTime: Infinity,
+  gcTime: Infinity,
+  retry: false,
+  queryFn: async ({ signal }): Promise<ProductionSignalsResponse | null> => {
+    const origin = globalThis.location?.origin ?? ''
+    const url = `${origin}/api/screens/production-signals`
+    const res = await globalThis.fetch(url, { signal })
+    if (res.status === 404 || res.status === 405 || res.status === 501) return null
+    if (!res.ok) {
+      let msg = '实盘信号台读取失败'
+      try {
+        const body = (await res.json()) as { detail?: unknown }
+        msg = detail(body, msg)
+      } catch {
+        // Use fallback error message.
+      }
+      throw new ApiError(msg)
+    }
+    return (await res.json()) as ProductionSignalsResponse
+  },
+})
 
 export const sectorsQuery = queryOptions({
   queryKey: ['sectors'],

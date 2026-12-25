@@ -1168,6 +1168,26 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/screens/production-signals": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Get Production Signals Endpoint
+         * @description Read-only 3-pillar production decision workbench payload (zero LLM, zero personal data).
+         */
+        get: operations["getProductionSignals"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/ledger/verify": {
         parameters: {
             query?: never;
@@ -1264,6 +1284,10 @@ export interface paths {
         /**
          * Screen Math Factor Endpoint
          * @description Read-only Stage-0 causal factor screener strictly sealed `< FINAL_OOS_START`.
+         *
+         *     Idempotently appends each distinct valid `(expression, sorted_symbols)` screen into
+         *     append-only `screening_audit` (`kind='strategy'`, `stage='factor_screen'`) so
+         *     `strategy-proto-v1.4` honestly deflates DSR by recorded factor screens.
          */
         post: operations["screenMathFactor"];
         delete?: never;
@@ -4874,6 +4898,31 @@ export interface components {
             /** Detail */
             detail?: components["schemas"]["ValidationError"][];
         };
+        /** HierarchicalCompositionModel */
+        HierarchicalCompositionModel: {
+            /**
+             * Primary Symbol
+             * @default SPX
+             * @constant
+             */
+            primary_symbol: "SPX";
+            /** P1 Haircut */
+            p1_haircut?: number | null;
+            /** P2 Target Exposure */
+            p2_target_exposure?: number | null;
+            /** Effective Equity Budget */
+            effective_equity_budget?: number | null;
+            /** P3 Allocated Weights */
+            p3_allocated_weights?: {
+                [key: string]: number;
+            };
+            /** Defensive Asset */
+            defensive_asset?: string | null;
+            /** Defensive Weight */
+            defensive_weight?: number | null;
+            /** Cash Weight */
+            cash_weight?: number | null;
+        };
         /** HistoryPoint */
         HistoryPoint: {
             /** Date */
@@ -7115,6 +7164,435 @@ export interface components {
             /** Volume Pcr 1Y Pct */
             volume_pcr_1y_pct?: number | null;
         };
+        /** P1EpisodeModel */
+        P1EpisodeModel: {
+            /** Start Date */
+            start_date: string;
+            /** End Date */
+            end_date: string;
+            /** Duration Days */
+            duration_days: number;
+            /** Peak Dd 63D Pct */
+            peak_dd_63d_pct?: number | null;
+            /** Lead Days */
+            lead_days?: number | null;
+            /** Fwd 63D Ret Pct */
+            fwd_63d_ret_pct?: number | null;
+            /** Is Hit 10Pct */
+            is_hit_10pct?: boolean | null;
+        };
+        /** P1StatsModel */
+        P1StatsModel: {
+            /** Evaluated Days */
+            evaluated_days: number;
+            /** Red Days */
+            red_days: number;
+            /** Major Dd Episodes */
+            major_dd_episodes: number;
+            /** Recalled Dd Episodes */
+            recalled_dd_episodes: number;
+            /** Precision Dd10 63D */
+            precision_dd10_63d?: number | null;
+            /** Recall Dd15 */
+            recall_dd15?: number | null;
+            /** Base Rate Dd10 63D */
+            base_rate_dd10_63d?: number | null;
+            /** False Alarms Per Year */
+            false_alarms_per_year?: number | null;
+            /**
+             * Alert Budget Per Year
+             * @default 3
+             */
+            alert_budget_per_year: number;
+            /** Within Alert Budget */
+            within_alert_budget?: boolean | null;
+            /** Median Lead Days */
+            median_lead_days?: number | null;
+        };
+        /** P1TailOverlayModel */
+        P1TailOverlayModel: {
+            /**
+             * Version
+             * @default v1
+             */
+            version: string;
+            /** As Of */
+            as_of?: string | null;
+            /**
+             * State
+             * @default unknown
+             * @enum {string}
+             */
+            state: "normal" | "caution" | "red" | "unknown";
+            /**
+             * State Label
+             * @default 数据不足
+             */
+            state_label: string;
+            /** Haircut */
+            haircut?: number | null;
+            /**
+             * Stressed Pillar Count
+             * @default 0
+             */
+            stressed_pillar_count: number;
+            /**
+             * Available Pillar Count
+             * @default 0
+             */
+            available_pillar_count: number;
+            /**
+             * Enter Streak
+             * @default 0
+             */
+            enter_streak: number;
+            /**
+             * Enter Required Days
+             * @default 3
+             */
+            enter_required_days: number;
+            /**
+             * Calm Streak
+             * @default 0
+             */
+            calm_streak: number;
+            /**
+             * Exit Required Days
+             * @default 2
+             */
+            exit_required_days: number;
+            /**
+             * Hysteresis Active
+             * @default false
+             */
+            hysteresis_active: boolean;
+            /**
+             * Credit Source Active
+             * @default none
+             */
+            credit_source_active: string;
+            /**
+             * Long History Credit Leg
+             * @default BAA10Y
+             */
+            long_history_credit_leg: string;
+            /** Live Only Modifiers */
+            live_only_modifiers?: string[];
+            /**
+             * Summary Zh
+             * @default
+             */
+            summary_zh: string;
+            /** Episodes */
+            episodes?: components["schemas"]["P1EpisodeModel"][];
+            stats: components["schemas"]["P1StatsModel"];
+            /** Transitions */
+            transitions?: components["schemas"]["P1TransitionModel"][];
+        };
+        /** P1TransitionModel */
+        P1TransitionModel: {
+            /** Date */
+            date: string;
+            /**
+             * From State
+             * @enum {string}
+             */
+            from_state: "normal" | "caution" | "red" | "unknown";
+            /**
+             * To State
+             * @enum {string}
+             */
+            to_state: "normal" | "caution" | "red" | "unknown";
+            /** Haircut */
+            haircut?: number | null;
+            /** Stressed Pillar Count */
+            stressed_pillar_count: number;
+            /** Available Pillar Count */
+            available_pillar_count: number;
+        };
+        /** P2AnnotationModel */
+        P2AnnotationModel: {
+            /** Key */
+            key: string;
+            /**
+             * Kind
+             * @enum {string}
+             */
+            kind: "event_washout" | "event_context" | "stretch_context";
+            /** Title */
+            title: string;
+            /** Detail */
+            detail: string;
+            /** As Of */
+            as_of?: string | null;
+            /**
+             * Active
+             * @default false
+             */
+            active: boolean;
+            /**
+             * Affects Sizing
+             * @default false
+             * @constant
+             */
+            affects_sizing: false;
+        };
+        /** P2FlipEventModel */
+        P2FlipEventModel: {
+            /** Date */
+            date: string;
+            /** Symbol */
+            symbol: string;
+            /** From Votes On */
+            from_votes_on: number;
+            /** To Votes On */
+            to_votes_on: number;
+            /** From Rung */
+            from_rung: number;
+            /** To Rung */
+            to_rung: number;
+            /** Close */
+            close: number;
+        };
+        /** P2IndexCtaItemModel */
+        P2IndexCtaItemModel: {
+            /** Symbol */
+            symbol: string;
+            /** As Of */
+            as_of?: string | null;
+            /** Close */
+            close?: number | null;
+            /** Votes On */
+            votes_on?: number | null;
+            /**
+             * Votes Total
+             * @default 3
+             */
+            votes_total: number;
+            /** Rung */
+            rung?: number | null;
+            /**
+             * Rung Label
+             * @default 数据不足
+             */
+            rung_label: string;
+            /** Ewma Vol Pct */
+            ewma_vol_pct?: number | null;
+            /** Vol Target Mult */
+            vol_target_mult?: number | null;
+            /** Target Exposure */
+            target_exposure?: number | null;
+            /** P1 Haircut */
+            p1_haircut?: number | null;
+            /** Effective Exposure */
+            effective_exposure?: number | null;
+            /** Votes */
+            votes?: components["schemas"]["P2VoteDetailModel"][];
+            /** Next Down Price */
+            next_down_price?: number | null;
+            /** Next Up Price */
+            next_up_price?: number | null;
+            /** Recent Flips */
+            recent_flips?: components["schemas"]["P2FlipEventModel"][];
+            /**
+             * Status
+             * @default insufficient_data
+             * @enum {string}
+             */
+            status: "ok" | "insufficient_data";
+        };
+        /** P2IndexCtaModel */
+        P2IndexCtaModel: {
+            /**
+             * Version
+             * @default v1
+             */
+            version: string;
+            /** Lookbacks */
+            lookbacks?: number[];
+            /**
+             * Vol Target
+             * @default 0.15
+             */
+            vol_target: number;
+            /** Items */
+            items?: components["schemas"]["P2IndexCtaItemModel"][];
+            /** Annotations */
+            annotations?: components["schemas"]["P2AnnotationModel"][];
+        };
+        /** P2VoteDetailModel */
+        P2VoteDetailModel: {
+            /** Lookback Days */
+            lookback_days: number;
+            /** Active */
+            active?: boolean | null;
+            /** Flip Price */
+            flip_price?: number | null;
+            /** Distance Pct */
+            distance_pct?: number | null;
+            /**
+             * Action Hint Zh
+             * @default
+             */
+            action_hint_zh: string;
+        };
+        /**
+         * P3OverlayEntryModel
+         * @description Compact per-SPDR P3 status overlay attached to `/api/screens/sectors`.
+         */
+        P3OverlayEntryModel: {
+            /** Symbol */
+            symbol: string;
+            /**
+             * Status
+             * @enum {string}
+             */
+            status: "held" | "entering" | "exiting" | "blocked_by_trend" | "idle";
+            /** Rank */
+            rank?: number | null;
+            /** Composite Rs Pct */
+            composite_rs_pct?: number | null;
+            /**
+             * Sleeve Weight
+             * @default 0
+             */
+            sleeve_weight: number;
+            /**
+             * Allocated Weight
+             * @default 0
+             */
+            allocated_weight: number;
+            /**
+             * Delta Weight 1W
+             * @default 0
+             */
+            delta_weight_1w: number;
+            /** Atr20 Stop Ref */
+            atr20_stop_ref?: number | null;
+            /** As Of */
+            as_of?: string | null;
+        };
+        /** P3RebalanceEventModel */
+        P3RebalanceEventModel: {
+            /** Date */
+            date: string;
+            /** Spy Above 200Dma */
+            spy_above_200dma: boolean;
+            /** Selected */
+            selected?: string[];
+            /** Defensive Asset */
+            defensive_asset?: string | null;
+            /** Entered */
+            entered?: string[];
+            /** Exited */
+            exited?: string[];
+        };
+        /** P3SectorItemModel */
+        P3SectorItemModel: {
+            /** Symbol */
+            symbol: string;
+            /** As Of */
+            as_of?: string | null;
+            /** Close */
+            close?: number | null;
+            /**
+             * Status
+             * @default idle
+             * @enum {string}
+             */
+            status: "held" | "entering" | "exiting" | "blocked_by_trend" | "idle";
+            /** Rank */
+            rank?: number | null;
+            /** Ret 126D Pct */
+            ret_126d_pct?: number | null;
+            /** Ret 252 Ex21D Pct */
+            ret_252_ex21d_pct?: number | null;
+            /** Composite Rs Pct */
+            composite_rs_pct?: number | null;
+            /** Vol 63D Pct */
+            vol_63d_pct?: number | null;
+            /**
+             * Sleeve Weight
+             * @default 0
+             */
+            sleeve_weight: number;
+            /**
+             * Allocated Weight
+             * @default 0
+             */
+            allocated_weight: number;
+            /**
+             * Delta Sleeve Weight 1W
+             * @default 0
+             */
+            delta_sleeve_weight_1w: number;
+            /**
+             * Delta Allocated Weight 1W
+             * @default 0
+             */
+            delta_allocated_weight_1w: number;
+            /** Atr20 */
+            atr20?: number | null;
+            /** Atr20 Stop Ref */
+            atr20_stop_ref?: number | null;
+        };
+        /** P3SectorRotationModel */
+        P3SectorRotationModel: {
+            /**
+             * Version
+             * @default v1
+             */
+            version: string;
+            /**
+             * Status
+             * @default insufficient_data
+             * @enum {string}
+             */
+            status: "ok" | "insufficient_data";
+            /** As Of */
+            as_of?: string | null;
+            /** Universe */
+            universe?: string[];
+            /**
+             * Top K
+             * @default 3
+             */
+            top_k: number;
+            /**
+             * Exit Rank Buffer
+             * @default 5
+             */
+            exit_rank_buffer: number;
+            /** Spy Close */
+            spy_close?: number | null;
+            /** Spy Sma200 */
+            spy_sma200?: number | null;
+            /** Spy Above 200Dma */
+            spy_above_200dma?: boolean | null;
+            /** Defensive Asset */
+            defensive_asset?: string | null;
+            /** Effective Equity Budget */
+            effective_equity_budget?: number | null;
+            /** Allocated Weights */
+            allocated_weights?: {
+                [key: string]: number;
+            };
+            /** Defensive Weight */
+            defensive_weight?: number | null;
+            /** Cash Weight */
+            cash_weight?: number | null;
+            /** Top Symbols */
+            top_symbols?: string[];
+            /** Items */
+            items?: components["schemas"]["P3SectorItemModel"][];
+            /** Recent Rebalances */
+            recent_rebalances?: components["schemas"]["P3RebalanceEventModel"][];
+            /**
+             * Summary Zh
+             * @default
+             */
+            summary_zh: string;
+        };
         /** PcaVerdictModel */
         PcaVerdictModel: {
             /**
@@ -7670,6 +8148,55 @@ export interface components {
              * @enum {string}
              */
             intraday_breach: "none" | "upper" | "lower" | "both" | "unknown";
+        };
+        /** ProductionAlertLogItemModel */
+        ProductionAlertLogItemModel: {
+            /** Date */
+            date: string;
+            /**
+             * Source
+             * @enum {string}
+             */
+            source: "p1_macro" | "p2_cta" | "p3_sector" | "event_washout";
+            /**
+             * Severity
+             * @enum {string}
+             */
+            severity: "info" | "caution" | "red";
+            /** Title */
+            title: string;
+            /** Detail */
+            detail: string;
+            /** Symbol */
+            symbol?: string | null;
+        };
+        /** ProductionSignalsResponse */
+        ProductionSignalsResponse: {
+            /**
+             * Schema Version
+             * @default tb.production_signals/1
+             * @constant
+             */
+            schema_version: "tb.production_signals/1";
+            /**
+             * Pillars Version
+             * @default v1
+             */
+            pillars_version: string;
+            /** As Of */
+            as_of?: string | null;
+            /**
+             * Contains Personal Positions
+             * @default false
+             * @constant
+             */
+            contains_personal_positions: false;
+            p1_tail_overlay: components["schemas"]["P1TailOverlayModel"];
+            p2_index_cta: components["schemas"]["P2IndexCtaModel"];
+            p3_sector_rotation: components["schemas"]["P3SectorRotationModel"];
+            composition: components["schemas"]["HierarchicalCompositionModel"];
+            /** Alert Log */
+            alert_log?: components["schemas"]["ProductionAlertLogItemModel"][];
         };
         /** PullbackCandidateModel */
         PullbackCandidateModel: {
@@ -9759,6 +10286,10 @@ export interface components {
             tier_benchmark_warning?: string | null;
             pullback_window?: components["schemas"]["PullbackWindowModel"];
             postclose_confirmation?: components["schemas"]["PostcloseConfirmationModel"] | null;
+            /** P3 Overlay */
+            p3_overlay?: {
+                [key: string]: components["schemas"]["P3OverlayEntryModel"];
+            } | null;
             /** Flows Connected */
             flows_connected: boolean;
             /** Summary */
@@ -14769,6 +15300,26 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    getProductionSignals: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ProductionSignalsResponse"];
                 };
             };
         };

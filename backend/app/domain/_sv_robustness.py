@@ -35,6 +35,8 @@ from app.domain._sv_stats import (
     compute_schmitt_switches,
 )
 from app.domain._sv_types import (
+    CRISIS_CONSISTENCY_MIN_COVERED,
+    CRISIS_CONSISTENCY_MIN_FRAC,
     LOCO_DRAWDOWN_MAX_CAGR_GIVEUP_PP,
     LOCO_DRAWDOWN_MIN_CRISES_REDUCED,
     LOCO_DRAWDOWN_ULCER_RATIO_CAP,
@@ -49,8 +51,10 @@ from app.domain._sv_types import (
     WHIPSAW_MAX_ROUND_TRIP_SESSIONS,
     ZIGZAG_BEAR_THRESHOLD,
     CrisisAnatomyRow,
+    CrisisConsistencyWindowResult,
     LocoCrisisResult,
     PlateauVariantResult,
+    StrategyCrisisConsistencyResult,
     StrategyLocoResult,
     StrategyPlateauResult,
     StrategyWalkForwardResult,
@@ -470,6 +474,168 @@ def evaluate_strategy_loco(
             reason=None,
             crises_with_mdd_reduction=crises_mdd_reduced,
         )
+
+
+def evaluate_crisis_consistency(
+    spec: sp.StrategySpec,
+    backtest: eng.StrategyBacktestResult,
+    mats: _PrecomputedMarketMatrices,
+    *,
+    dev_start_idx: int,
+    dev_end_idx: int,
+) -> StrategyCrisisConsistencyResult:
+    """`strategy-proto-v1.4` `drawdown` robustness gate replacing LOCO.
+
+    Requires:
+    1. Strictly lower Stage A Ulcer Index than Benchmark B in >= 60% of covered crisis windows.
+    2. Calm-window (outside all 6 fixed crisis windows) gap-safe CAGR give-up <=
+       `MAX_CAGR_GIVEUP_PP`.
+    """
+    _ = spec
+    all_dev_indices = list(range(dev_start_idx, dev_end_idx + 1))
+    w_all, _, _, _, _ = _applied_window_weights(mats, dev_start_idx, dev_end_idx)
+    n_syms = len(mats.symbols)
+    n_dev = len(w_all)
+    if n_dev == 0:
+        return StrategyCrisisConsistencyResult(
+            windows=(),
+            covered_crises=0,
+            crises_lower_ulcer=0,
+            win_fraction=None,
+            calm_sessions=0,
+            calm_cagr_giveup_pp=None,
+            passed=False,
+            reason="Dev 区间无有效交易日",
+        )
+    else:
+        pass
+
+    w_bar_dev = tuple(math.fsum(w_all[p][i] for p in range(n_dev)) / n_dev for i in range(n_syms))
+    windows: list[CrisisConsistencyWindowResult] = []
+    covered_count = 0
+    lower_count = 0
+
+    for c_key, c_start, c_end in STRATEGY_CRISIS_ANATOMY_WINDOWS:
+        c_idx = [g for g in all_dev_indices if c_start <= mats.dates[g] <= c_end]
+        if len(c_idx) < 2:
+            windows.append(
+                CrisisConsistencyWindowResult(
+                    crisis_key=c_key,
+                    start_date=c_start,
+                    end_date=c_end,
+                    covered=False,
+                    n_sessions=len(c_idx),
+                    ulcer_strat_pct=None,
+                    ulcer_b_pct=None,
+                    ulcer_lower=None,
+                    status="na",
+                )
+            )
+            continue
+        else:
+            pass
+        covered_count += 1
+        r_a_s_c = [backtest.days[g].r_stage_a for g in c_idx]
+        r_a_b_c = _eval_constant_row_stage_a_for_indices(w_bar_dev, c_idx, mats)
+        _, ulcer_s_c, _, _ = _curve_drawdown_ulcer_cagr(r_a_s_c)
+        if r_a_b_c is not None:
+            _, ulcer_b_c, _, _ = _curve_drawdown_ulcer_cagr(r_a_b_c)
+        else:
+            ulcer_b_c = None
+        if ulcer_s_c is not None and ulcer_b_c is not None:
+            is_lower = ulcer_s_c < ulcer_b_c - 1e-12
+            if is_lower:
+                lower_count += 1
+                w_status: verify_core.CrisisStatus = "pass"
+            else:
+                w_status = "fail"
+        else:
+            is_lower = None
+            w_status = "fail"
+        windows.append(
+            CrisisConsistencyWindowResult(
+                crisis_key=c_key,
+                start_date=c_start,
+                end_date=c_end,
+                covered=True,
+                n_sessions=len(c_idx),
+                ulcer_strat_pct=ulcer_s_c,
+                ulcer_b_pct=ulcer_b_c,
+                ulcer_lower=is_lower,
+                status=w_status,
+            )
+        )
+
+    calm_pos: list[int] = []
+    calm_global: list[int] = []
+    for pos, g_idx in enumerate(all_dev_indices):
+        d_str = mats.dates[g_idx]
+        in_crisis = any(
+            c_start <= d_str <= c_end for _, c_start, c_end in STRATEGY_CRISIS_ANATOMY_WINDOWS
+        )
+        if not in_crisis:
+            calm_pos.append(pos)
+            calm_global.append(g_idx)
+        else:
+            pass
+
+    calm_sessions = len(calm_global)
+    calm_cagr_giveup_pp: float | None = None
+    if calm_sessions >= 2:
+        w_bar_calm = tuple(
+            math.fsum(w_all[pos][i] for pos in calm_pos) / calm_sessions for i in range(n_syms)
+        )
+        r_a_b_calm = _eval_constant_row_stage_a_for_indices(w_bar_calm, calm_global, mats)
+        r_a_s_calm = [backtest.days[g_idx].r_stage_a for g_idx in calm_global]
+        seg_spans = _split_contiguous_runs(calm_global)
+        s_segs = [r_a_s_calm[s_p:e_p] for s_p, e_p in seg_spans]
+        cagr_s_calm, _, _ = _segmented_ulcer_cagr(s_segs)
+        if r_a_b_calm is not None:
+            b_segs = [r_a_b_calm[s_p:e_p] for s_p, e_p in seg_spans]
+            cagr_b_calm, _, _ = _segmented_ulcer_cagr(b_segs)
+        else:
+            cagr_b_calm = None
+        if cagr_b_calm is not None and cagr_s_calm is not None:
+            calm_cagr_giveup_pp = cagr_b_calm - cagr_s_calm
+        else:
+            pass
+    else:
+        pass
+
+    win_frac: float | None = (
+        float(lower_count) / float(covered_count) if covered_count > 0 else None
+    )
+    reasons: list[str] = []
+    if covered_count < CRISIS_CONSISTENCY_MIN_COVERED:
+        reasons.append("Dev 区间未覆盖任何固定危机窗口，无法评估危机一致性")
+    elif win_frac is None or win_frac < CRISIS_CONSISTENCY_MIN_FRAC - 1e-12:
+        pct_txt = f"{(win_frac or 0.0) * 100.0:.1f}%"
+        reasons.append(
+            f"仅 {lower_count}/{covered_count}（{pct_txt}）个危机窗口 Ulcer 低于 Benchmark B"
+            f"（需 >= {CRISIS_CONSISTENCY_MIN_FRAC * 100.0:.0f}%）"
+        )
+    else:
+        pass
+
+    if calm_sessions < 2 or calm_cagr_giveup_pp is None:
+        reasons.append("非危机窗口交易日不足，无法评估常态收益放弃")
+    elif calm_cagr_giveup_pp > MAX_CAGR_GIVEUP_PP + 1e-12:
+        reasons.append(
+            f"非危机窗口 CAGR 放弃 {calm_cagr_giveup_pp:.2f}pp > {MAX_CAGR_GIVEUP_PP:.2f}pp"
+        )
+    else:
+        pass
+
+    return StrategyCrisisConsistencyResult(
+        windows=tuple(windows),
+        covered_crises=covered_count,
+        crises_lower_ulcer=lower_count,
+        win_fraction=win_frac,
+        calm_sessions=calm_sessions,
+        calm_cagr_giveup_pp=calm_cagr_giveup_pp,
+        passed=(len(reasons) == 0),
+        reason="；".join(reasons) if reasons else None,
+    )
 
 
 def _update_signal_node_by_tokens(

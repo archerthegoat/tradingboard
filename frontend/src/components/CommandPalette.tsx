@@ -58,9 +58,11 @@ const PAGES: readonly PaletteEntry[] = [
   { id: 'page:/market?tab=sectors', kind: 'page', code: 'M2', label: '市场 · 板块轮动', subtitle: '11 GICS SPDR 周线 RRG v2 · 8 行跨资产矩阵 · 风格攻守', badges: ['市场视角'], defaultTo: '/market?tab=sectors' },
   { id: 'page:/market?tab=volatility', kind: 'page', code: 'M3', label: '市场 · 波动与路径', subtitle: 'SPX 每日概率路径推演锥 · VRP 恐慌溢价 · Volume PCR 与 OPEX', badges: ['市场视角'], defaultTo: '/market?tab=volatility' },
   { id: 'page:/market?tab=liquidity', kind: 'page', code: 'M4', label: '市场 · 流动性详情', subtitle: 'SOFR-IORB · SRF · ON RRP · 联储准备金与金融状况指数', badges: ['市场视角'], defaultTo: '/market?tab=liquidity' },
-  { id: 'page:/quant', kind: 'page', code: '4', label: '量化信号 · 事件验证', subtitle: '事件标点图、Dev/OOS 记分卡与晋升档案', badges: ['工作台'], defaultTo: '/quant?tab=events' },
-  { id: 'page:/quant?tab=strategies', kind: 'page', code: 'Q2', label: '量化信号 · 策略验证', subtitle: '声明式策略双基准、Tearsheet、实时蒙特卡洛与危机解剖', badges: ['量化视角'], defaultTo: '/quant?tab=strategies' },
-  { id: 'page:/quant?tab=ledger', kind: 'page', code: 'Q3', label: '量化信号 · 不可篡改账本', subtitle: '事件与策略双哈希链审计与两级 FDR', badges: ['量化视角'], defaultTo: '/quant?tab=ledger' },
+  { id: 'page:/quant', kind: 'page', code: '4', label: '量化信号 · 实盘信号台', subtitle: 'P1 宏观尾部预警 · P2 指数 CTA 换档位 · P3 行业轮动 Top-3', badges: ['工作台'], defaultTo: '/quant' },
+  { id: 'page:/quant/lab?tab=strategies', kind: 'page', code: 'Q2', label: '研究实验室 · 策略库', subtitle: '声明式策略双基准、Tearsheet、实时蒙特卡洛与危机解剖', badges: ['研究实验室'], defaultTo: '/quant/lab?tab=strategies' },
+  { id: 'page:/quant/lab?tab=factors', kind: 'page', code: 'Q3', label: '研究实验室 · 因子实验室', subtitle: '离线研究 · 已计入 v1.4 DSR 账本', badges: ['研究实验室'], defaultTo: '/quant/lab?tab=factors' },
+  { id: 'page:/quant/lab?tab=events', kind: 'page', code: 'Q4', label: '研究实验室 · 风险预警', subtitle: '事件标点图、Dev/OOS 记分卡与晋升档案', badges: ['研究实验室'], defaultTo: '/quant/lab?tab=events' },
+  { id: 'page:/quant/lab?tab=ledger', kind: 'page', code: 'Q5', label: '研究实验室 · 不可篡改账本', subtitle: '事件与策略双哈希链审计与两级 FDR', badges: ['研究实验室'], defaultTo: '/quant/lab?tab=ledger' },
 ]
 
 const GROUP_LABELS: Record<string, string> = { xl: '标准 11', themes: '科技细分', styles: '风格' }

@@ -27,9 +27,14 @@ STRATEGY_VERSION_V2 = "strategy-v2.0"
 STRATEGY_VERSION_V3 = "strategy-v3.0"
 STRATEGY_PROTOCOL_VERSION = "strategy-proto-v1.2"
 STRATEGY_PROTOCOL_VERSION_V1_3 = "strategy-proto-v1.3"
+STRATEGY_PROTOCOL_VERSION_V1_4 = "strategy-proto-v1.4"
 LEGACY_STRATEGY_PROTOCOL_VERSIONS = frozenset({"strategy-proto-v1.0", "strategy-proto-v1.1"})
 ACTIVE_WRITE_PROTOCOL_VERSIONS = frozenset(
-    {STRATEGY_PROTOCOL_VERSION, STRATEGY_PROTOCOL_VERSION_V1_3}
+    {
+        STRATEGY_PROTOCOL_VERSION,
+        STRATEGY_PROTOCOL_VERSION_V1_3,
+        STRATEGY_PROTOCOL_VERSION_V1_4,
+    }
 )
 SUPPORTED_STRATEGY_PROTOCOL_VERSIONS = frozenset(
     {
@@ -37,6 +42,7 @@ SUPPORTED_STRATEGY_PROTOCOL_VERSIONS = frozenset(
         "strategy-proto-v1.1",
         "strategy-proto-v1.2",
         "strategy-proto-v1.3",
+        "strategy-proto-v1.4",
     }
 )
 STRATEGY_SCHEMA_VERSION = "strategy/1"
@@ -2201,6 +2207,7 @@ def effective_embargo_sessions_for_protocol(
         "strategy-proto-v1.1",
         "strategy-proto-v1.2",
         STRATEGY_PROTOCOL_VERSION_V1_3,
+        STRATEGY_PROTOCOL_VERSION_V1_4,
     ):
         return effective_embargo_sessions(spec)
     else:
@@ -2789,6 +2796,7 @@ __all__ = [
     "REBALANCE_BAND_STEPS",
     "STRATEGY_PROTOCOL_VERSION",
     "STRATEGY_PROTOCOL_VERSION_V1_3",
+    "STRATEGY_PROTOCOL_VERSION_V1_4",
     "STRATEGY_SCHEMA_VERSION",
     "STRATEGY_SCHEMA_VERSION_V2",
     "STRATEGY_SCHEMA_VERSION_V3",

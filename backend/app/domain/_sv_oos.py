@@ -27,6 +27,7 @@ from app.domain._sv_nulls import run_matched_nulls
 from app.domain._sv_risk import compute_dev_min_trl, evaluate_dev_vol_regime_summary
 from app.domain._sv_robustness import (
     evaluate_crisis_anatomy,
+    evaluate_crisis_consistency,
     evaluate_purged_walk_forward,
     evaluate_strategy_loco,
     evaluate_strategy_plateau,
@@ -44,6 +45,7 @@ from app.domain._sv_stats import (
     compute_weight_vector_activity,
     derive_strategy_hypothesis_family,
     evaluate_dev_activity_gate,
+    is_long_history_dev_tier_allowed,
     resolve_dev_scored_cutoff,
     resolve_strategy_data_tier,
 )
@@ -65,6 +67,8 @@ from app.domain._sv_types import (
     OOS_NET_ACTIVE_FLOOR,
     OOS_SHARPE_Z_FLOOR,
     OOS_TURNOVER_RATIO_CAP,
+    StrategyCrisisConsistencyResult,
+    StrategyLocoResult,
     StrategyOosResult,
     StrategyPlateauResult,
     StrategyValidationReport,
@@ -468,6 +472,8 @@ def validate_strategy(
     null_max_draws: int = NULL_MAX_DRAWS,
     bootstrap_resamples: int = BOOTSTRAP_RESAMPLES,
     vix_series: Sequence[tuple[str, float]] | None = None,
+    protocol_version: str | None = None,
+    factor_screen_trials: int = 0,
     _hooks: _ValidationAccelerationHooks | None = None,
 ) -> StrategyValidationReport:
     """Execute Strategy Verification Protocol v1 in `descriptive`, `explore`, or `promote_check`.
@@ -484,6 +490,17 @@ def validate_strategy(
         _validate_domain_iso_date(upstream_last_peek_oos_end, "upstream_last_peek_oos_end")
     else:
         pass
+    if protocol_version is not None:
+        eff_protocol_version = protocol_version
+    elif _hooks is not None:
+        eff_protocol_version = _hooks.protocol_version
+    else:
+        eff_protocol_version = sp.STRATEGY_PROTOCOL_VERSION
+    if eff_protocol_version not in sp.SUPPORTED_STRATEGY_PROTOCOL_VERSIONS:
+        raise ValueError(f"unsupported protocol_version: {eff_protocol_version!r}")
+    else:
+        pass
+    is_v1_4 = eff_protocol_version == sp.STRATEGY_PROTOCOL_VERSION_V1_4
     if mode != "descriptive":
         if run_nulls is False or run_plateau is False:
             raise ValueError(
@@ -521,6 +538,11 @@ def validate_strategy(
     bt_fn = _hooks.run_backtest if _hooks is not None else eng.run_strategy_backtest
     dev_backtest = bt_fn(spec, dev_bundle, prep_cache=dev_prep_cache)
     data_tier = resolve_strategy_data_tier(dev_backtest.symbol_data_tiers)
+    dev_long_history_index = is_long_history_dev_tier_allowed(
+        eff_protocol_version,
+        data_tier,
+        mode=mode,
+    )
     if mode == "promote_check" and data_tier == "synthetic_tr":
         raise ValueError("synthetic_tr_forbidden_for_oos_and_promotion")
     else:
@@ -718,14 +740,19 @@ def validate_strategy(
         window_id="dev",
         n_boot=bootstrap_resamples,
     )
+    eff_n_trials_lineage = (
+        max(1, int(n_trials_lineage) + max(0, int(factor_screen_trials)))
+        if is_v1_4
+        else n_trials_lineage
+    )
     dsr_res = compute_strategy_dsr(
         dev_hac_a,
-        n_trials_lineage=n_trials_lineage,
+        n_trials_lineage=eff_n_trials_lineage,
         empirical_sr_var=empirical_sr_var,
         same_family_strategy_rows=same_family_strategy_rows,
     )
 
-    # 3-fold Purged WF, 6-window Crisis Anatomy, 4-window gap-safe LOCO, ±20% Parameter Plateau.
+    # 3-fold Purged WF, 6-window Crisis Anatomy, LOCO (or v1.4 crisis_consistency), ±20% Plateau.
     wf_res = evaluate_purged_walk_forward(
         spec,
         dev_bundle,
@@ -744,14 +771,31 @@ def validate_strategy(
         dev_e_bar=dev_bench.e_bar,
         data_tier=data_tier,
     )
-    loco_res = evaluate_strategy_loco(
-        spec,
-        dev_backtest,
-        dev_mats,
-        dev_start_idx=dev_start_idx,
-        dev_end_idx=dev_end_idx,
-        crisis_anatomy=crisis_rows,
-    )
+    crisis_consistency_res: StrategyCrisisConsistencyResult | None = None
+    if is_v1_4 and spec.objective_enum == "drawdown":
+        crisis_consistency_res = evaluate_crisis_consistency(
+            spec,
+            dev_backtest,
+            dev_mats,
+            dev_start_idx=dev_start_idx,
+            dev_end_idx=dev_end_idx,
+        )
+        loco_res = StrategyLocoResult(
+            crises=(),
+            covered_crises=crisis_consistency_res.covered_crises,
+            passed=crisis_consistency_res.passed,
+            reason=crisis_consistency_res.reason,
+            crises_with_mdd_reduction=crisis_consistency_res.crises_lower_ulcer,
+        )
+    else:
+        loco_res = evaluate_strategy_loco(
+            spec,
+            dev_backtest,
+            dev_mats,
+            dev_start_idx=dev_start_idx,
+            dev_end_idx=dev_end_idx,
+            crisis_anatomy=crisis_rows,
+        )
     do_plateau = (mode != "descriptive") if run_plateau is None else bool(run_plateau)
     if do_plateau:
         plateau_fn = _hooks.evaluate_plateau if _hooks is not None else evaluate_strategy_plateau
@@ -788,7 +832,9 @@ def validate_strategy(
     else:
         pass
     if not loco_res.passed:
-        fail_reasons.append("loco_failed")
+        fail_reasons.append(
+            "crisis_consistency_failed" if crisis_consistency_res is not None else "loco_failed"
+        )
     else:
         pass
     if plateau_res.status not in {"pass", "not_applicable"}:
@@ -817,9 +863,22 @@ def validate_strategy(
     ev_grade: Literal["dev_significant_oos_consistent"] | None = None
     prom_blocked: str | None = None
 
+    v14_underpowered = (
+        is_v1_4
+        and mode != "descriptive"
+        and dev_min_trl.reason == "track_record_shorter_than_min_trl"
+        and dev_min_trl.min_trl_sessions is not None
+        and dev_min_trl.min_trl_sessions > float(n_dev)
+        and all(r in {"p_family_above_threshold", "walk_forward_failed"} for r in fail_reasons)
+    )
+
     if mode == "descriptive":
         dev_pass_out: bool | None = None
         verdict: verify_core.ValidationVerdict = "descriptive"
+    elif v14_underpowered:
+        dev_pass_out = None
+        verdict = "inconclusive_underpowered"
+        prom_blocked = "min_trl_exceeds_dev_sample"
     elif mode == "explore":
         dev_pass_out = dev_passed_bool
         verdict = "pass_dev" if dev_passed_bool else "fail_dev"
@@ -925,9 +984,7 @@ def validate_strategy(
 
     return StrategyValidationReport(
         engine_version=sp.engine_version_for_spec(spec),
-        protocol_version=(
-            _hooks.protocol_version if _hooks is not None else sp.STRATEGY_PROTOCOL_VERSION
-        ),
+        protocol_version=eff_protocol_version,
         spec_hash=spec_hash,
         hypothesis_family=hypothesis_family,
         objective_enum=spec.objective_enum,
@@ -985,4 +1042,6 @@ def validate_strategy(
         worst_vol_regime_active_cagr_pp=dev_vol_regime.worst_vol_regime_active_cagr_pp,
         dev_vol_regime_summary=dev_vol_regime.to_dict(),
         max_tolerable_dd_pct=resolved_max_dd_frac,
+        crisis_consistency=crisis_consistency_res,
+        dev_long_history_index_tier=dev_long_history_index,
     )

@@ -666,7 +666,7 @@ test('keeps 4 top-level read-only workbenches, shows unified Quant sub-tab count
 
   // Switch to the Strategies tab: 策略库 (2)
   await user.click(within(viewSwitch).getByRole('button', { name: '策略库 (2)' }))
-  await waitFor(() => expect(screen.getByTestId('location')).toHaveTextContent('/quant?tab=strategies'))
+  await waitFor(() => expect(screen.getByTestId('location')).toHaveTextContent('/quant/lab?tab=strategies'))
 
   // Workbench header keeps compact single header bar with MethodologyPopover (no redundant second engine banner)
   const quantHeader = screen.getByRole('region', { name: '量化验证概览' })
@@ -1289,7 +1289,7 @@ test('v4 unified /radar displays Promoted Active Strategies live target_exposure
   const traceLink = within(monitor).getByTestId('view-strategy-traces-link')
   expect(traceLink).toHaveAttribute('href', '/quant?tab=strategies')
   await user.click(traceLink)
-  await waitFor(() => expect(screen.getByTestId('location')).toHaveTextContent('/quant?tab=strategies'))
+  await waitFor(() => expect(screen.getByTestId('location')).toHaveTextContent('/quant/lab?tab=strategies'))
   const stratCard = await screen.findByRole('region', { name: '策略规格定义卡' }, { timeout: 5000 })
   expect(stratCard).toBeInTheDocument()
 })
@@ -1363,7 +1363,7 @@ test('v4 unified /quant?tab=ledger combines event_trials and strategy_trials wit
   // Clicking matched strategy key jumps to /quant?tab=strategies&skey=spx_trend_vol_guard&sv=1
   await user.click(within(stream).getAllByRole('button', { name: /spx_trend_vol_guard/ })[0]!)
   await waitFor(() =>
-    expect(screen.getByTestId('location')).toHaveTextContent('/quant?tab=strategies&skey=spx_trend_vol_guard&sv=1'),
+    expect(screen.getByTestId('location')).toHaveTextContent('/quant/lab?tab=strategies&skey=spx_trend_vol_guard&sv=1'),
   )
 })
 

@@ -488,7 +488,7 @@ test('renders scorecard with prominent independent_episodes warning, 3-group hor
   expect(versionRegion).toHaveTextContent('v2')
   expect(versionRegion).toHaveTextContent('v1')
   await userEvent.click(within(versionRegion).getByRole('button', { name: '查看' }))
-  await waitFor(() => expect(screen.getByTestId('location')).toHaveTextContent('/quant?tab=events&key=VIX_HIGH&v=1'))
+  await waitFor(() => expect(screen.getByTestId('location')).toHaveTextContent('/quant/lab?tab=events&key=VIX_HIGH&v=1'))
   expect(screen.getByText(/历史版本（最新 v2）/)).toBeInTheDocument()
 })
 
@@ -973,7 +973,7 @@ test('Agent Discovery Inbox groups orthogonal families, exposes rejection reason
   await userEvent.click(within(famSummary).getByText('semi_pe_cycle'))
   expect(famSummary).toHaveTextContent('可上线')
   await userEvent.click(within(famSummary).getByRole('button', { name: /SMH_DEEP_VALUE/ }))
-  await waitFor(() => expect(screen.getByTestId('location')).toHaveTextContent('/quant?tab=events&key=SMH_DEEP_VALUE&v=1'))
+  await waitFor(() => expect(screen.getByTestId('location')).toHaveTextContent('/quant/lab?tab=events&key=SMH_DEEP_VALUE&v=1'))
 })
 
 test('spec-only trials workspace renders cleanly on /quant?tab=ledger and navigates smoothly to /radar', async () => {
@@ -1345,8 +1345,9 @@ test('renders v3.1 Dual-Layer Active Radar, orthogonal confluence, 6-category fi
   await waitFor(() => expect(screen.getByTestId('radar-quant-event-rail')).toHaveTextContent('历史特征触发 (1)'))
   expect(screen.queryByRole('region', { name: '生效事件雷达' })).toBeNull()
 
-  // Switch to Quant Lab workbench -> default tab is 策略流水线, then click 风险预警 to inspect Research Backlog & Event Definition Card
+  // Switch to Quant workbench -> default is 实盘信号台, then jump to 研究实验室 and click 风险预警
   await userEvent.click(within(screen.getByRole('navigation', { name: '主导航' })).getByRole('link', { name: '量化信号' }))
+  await userEvent.click(await screen.findByTestId('jump-research-lab-link'))
   const quantTabs = await screen.findByRole('group', { name: '量化验证子视图' })
   await userEvent.click(within(quantTabs).getByRole('button', { name: /风险预警|事件/ }))
 
@@ -1643,8 +1644,9 @@ test('v3.2 Slice A1 read-only: separates Clean Radar (waiting_oos_pool), Promoti
   expect(screen.queryByRole('region', { name: '生效事件雷达' })).not.toBeInTheDocument()
   await waitFor(() => expect(rail).toHaveTextContent('历史特征触发 (0)'))
 
-  // 2. Navigate to /quant?tab=events where collapsed OOS-safe Research Backlog lives (via top nav after removing bottom nav rail)
+  // 2. Navigate to /quant (实盘信号台) -> 研究实验室 -> 风险预警 where collapsed OOS-safe Research Backlog lives
   await userEvent.click(within(screen.getByRole('navigation', { name: '主导航' })).getByRole('link', { name: '量化信号' }))
+  await userEvent.click(await screen.findByTestId('jump-research-lab-link'))
   const quantSwitch = await screen.findByRole('group', { name: '量化验证子视图' })
   await userEvent.click(within(quantSwitch).getByRole('button', { name: /风险预警|事件/ }))
   const backlogSection = await screen.findByRole('region', { name: '研究候补池与历史四柱共现对照' })

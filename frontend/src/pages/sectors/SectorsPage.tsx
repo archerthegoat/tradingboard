@@ -10,6 +10,7 @@ import {
   sectorQuery,
   type SectorRow,
   sectorsQuery,
+  type SectorsScreenWithP3,
 } from '@/api/queries'
 import { useReportAiContext } from '@/components/AiWorkspaceContext'
 import { DraggableContextBlock } from '@/components/ModuleCard'
@@ -44,20 +45,16 @@ import {
   formatSectorIdentity,
   isCoverageIncomplete,
   isSignificantOutflow,
+  normalizeP3OverlayStatus,
+  P3_STATUS_META,
+  type P3SectorStatus,
   resolveAssetClass,
   resolveFlowRegime,
   type SectorAssetClass,
 } from './sectorDisplay'
 import { strength } from './sectorStyles'
 
-export type P3SectorStatus = 'hold' | 'enter' | 'exit' | 'cash'
-
-const P3_STATUS_META: Record<P3SectorStatus, { label: string; tone: ObsidianBadgeTone }> = {
-  hold: { label: '持有', tone: 'pos' },
-  enter: { label: '待入', tone: 'info' },
-  exit: { label: '待出', tone: 'warn' },
-  cash: { label: '趋势现金', tone: 'neutral' },
-}
+export type { P3SectorStatus }
 
 const SORT_KEYS = ['rel_1d', 'rel_1w', 'rel_1m', 'large_net', 'large_net_5d'] as const
 type SortKey = (typeof SORT_KEYS)[number]
@@ -158,7 +155,25 @@ export function SectorsPage({
     enabled: activeView === 'pullbacks',
   })
 
-  const data = query.data
+  const data = query.data as SectorsScreenWithP3 | undefined
+  const resolvedP3StatusBySymbol = useMemo<Readonly<Record<string, P3SectorStatus>>>(() => {
+    const merged: Record<string, P3SectorStatus> = {}
+    const overlay = data?.p3_overlay
+    if (overlay && typeof overlay === 'object') {
+      for (const [sym, entry] of Object.entries(overlay)) {
+        const normalized = normalizeP3OverlayStatus(entry?.status)
+        if (normalized) {
+          merged[sym.toUpperCase()] = normalized
+        }
+      }
+    }
+    if (p3StatusBySymbol) {
+      for (const [sym, status] of Object.entries(p3StatusBySymbol)) {
+        merged[sym.toUpperCase()] = status
+      }
+    }
+    return merged
+  }, [data?.p3_overlay, p3StatusBySymbol])
   const symbolOwnerGroup = useMemo<GroupKey | null>(() => {
     if (!data || !parsedSymbol) return null
     const req = data.groups.find((g) => g.key === group)
@@ -615,7 +630,7 @@ export function SectorsPage({
               rowRef={rowRef}
               onHover={setHovered}
               onSelect={selectSymbol}
-              p3StatusBySymbol={p3StatusBySymbol}
+              p3StatusBySymbol={resolvedP3StatusBySymbol}
             />
           </DraggableContextBlock>
 
@@ -709,6 +724,7 @@ export function SectorsPage({
                     onSelect={selectSymbol}
                     flowMetaBySymbol={flowMetaBySymbol}
                     shortLabelBySymbol={shortLabelBySymbol}
+                    p3StatusBySymbol={effectiveGroup === 'xl' ? resolvedP3StatusBySymbol : undefined}
                   />
                 </div>
               </TelemetryPlate>
@@ -1007,9 +1023,16 @@ function RankingTable(p: {
                           {classBadge.label}
                         </StatusBadge>
                       )}
-                      {p.p3StatusBySymbol?.[row.symbol] && (() => {
-                        const p3 = P3_STATUS_META[p.p3StatusBySymbol[row.symbol]!]
-                        return <StatusBadge tone={p3.tone}>{p3.label}</StatusBadge>
+                      {p.p3StatusBySymbol?.[row.symbol.toUpperCase()] && (() => {
+                        const p3 = P3_STATUS_META[p.p3StatusBySymbol[row.symbol.toUpperCase()]!]
+                        return (
+                          <StatusBadge
+                            tone={p3.tone}
+                            title={`P3 周度行业轮动：${p3.label}`}
+                          >
+                            {p3.label}
+                          </StatusBadge>
+                        )
                       })()}
                       {showIncomplete && (
                         <span

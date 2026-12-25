@@ -4412,18 +4412,34 @@ def compute_strategy_lineage_snapshot(
     strat_trials_incl = len(strat_fam_hashes) + (
         1 if is_new_first_for_hash and spec_hash not in strat_fam_hashes else 0
     )
-    return {
-        "refs": refs_sorted,
-        "event_trials_watermark_id": watermark_id,
-        "event_trials_head_hash": head_hash,
-        "event_families": ev_fams,
-        "strategy_family_trials_incl": strat_trials_incl,
-        "strategy_family_peeks_before": strat_fam_peeks_before,
-        "n_trials_lineage": strat_trials_incl + total_ev_trials,
-        "lineage_peeks_before": strat_fam_peeks_before + total_ev_peeks,
-        "oos_scored_start": eff_oos_scored_start,
-        "embargo_sessions": embargo_sessions,
-    }
+    if protocol_version == sp.STRATEGY_PROTOCOL_VERSION_V1_4:
+        factor_screen_trials = count_screening_audit(conn, kind="strategy", stage="factor_screen")
+        return {
+            "refs": refs_sorted,
+            "event_trials_watermark_id": watermark_id,
+            "event_trials_head_hash": head_hash,
+            "event_families": ev_fams,
+            "strategy_family_trials_incl": strat_trials_incl,
+            "strategy_family_peeks_before": strat_fam_peeks_before,
+            "factor_screen_trials": factor_screen_trials,
+            "n_trials_lineage": strat_trials_incl + total_ev_trials + factor_screen_trials,
+            "lineage_peeks_before": strat_fam_peeks_before + total_ev_peeks,
+            "oos_scored_start": eff_oos_scored_start,
+            "embargo_sessions": embargo_sessions,
+        }
+    else:
+        return {
+            "refs": refs_sorted,
+            "event_trials_watermark_id": watermark_id,
+            "event_trials_head_hash": head_hash,
+            "event_families": ev_fams,
+            "strategy_family_trials_incl": strat_trials_incl,
+            "strategy_family_peeks_before": strat_fam_peeks_before,
+            "n_trials_lineage": strat_trials_incl + total_ev_trials,
+            "lineage_peeks_before": strat_fam_peeks_before + total_ev_peeks,
+            "oos_scored_start": eff_oos_scored_start,
+            "embargo_sessions": embargo_sessions,
+        }
 
 
 def insert_strategy_trial(
@@ -5475,7 +5491,18 @@ def verify_strategy_trial_chain(conn: sqlite3.Connection) -> tuple[bool, list[st
 
             exp_strat_trials_incl = len(strat_fam_first_by_proto.get((proto_ver, fam), set()))
             exp_strat_peeks_before = strat_family_peeks.get(fam, 0)
-            exp_n_trials_lineage = exp_strat_trials_incl + tot_ev_t
+            if proto_ver == sp.STRATEGY_PROTOCOL_VERSION_V1_4:
+                raw_fs_trials = lin_obj.get("factor_screen_trials", 0)
+                fs_trials_int = (
+                    raw_fs_trials
+                    if isinstance(raw_fs_trials, int)
+                    and not isinstance(raw_fs_trials, bool)
+                    and raw_fs_trials >= 0
+                    else 0
+                )
+                exp_n_trials_lineage = exp_strat_trials_incl + tot_ev_t + fs_trials_int
+            else:
+                exp_n_trials_lineage = exp_strat_trials_incl + tot_ev_t
             exp_lineage_peeks_before = exp_strat_peeks_before + tot_ev_p
             if lin_obj.get("strategy_family_trials_incl") != exp_strat_trials_incl:
                 errors.append(
