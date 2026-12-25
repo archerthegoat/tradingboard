@@ -2577,7 +2577,7 @@ export interface components {
              * Op
              * @enum {string}
              */
-            op: "lt" | "le" | "gt" | "ge";
+            op: "gt" | "ge" | "lt" | "le";
             /** Value */
             value: number;
             /**
@@ -3593,7 +3593,7 @@ export interface components {
              * Op
              * @enum {string}
              */
-            op: "lt" | "le" | "gt" | "ge";
+            op: "gt" | "ge" | "lt" | "le";
             /** Value */
             value: number;
             /** Current Value */
@@ -12267,7 +12267,7 @@ export interface components {
          */
         UpdateTriggerRequest: {
             /** Op */
-            op?: ("lt" | "le" | "gt" | "ge") | null;
+            op?: ("gt" | "ge" | "lt" | "le") | null;
             /** Value */
             value?: number | null;
             /** Note */
@@ -13069,7 +13069,7 @@ export interface components {
              * Op
              * @enum {string}
              */
-            op: "lt" | "le" | "gt" | "ge";
+            op: "gt" | "ge" | "lt" | "le";
             /** Value */
             value: number;
             /** Note */

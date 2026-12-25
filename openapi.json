@@ -8285,10 +8285,10 @@
           "op": {
             "type": "string",
             "enum": [
-              "lt",
-              "le",
               "gt",
-              "ge"
+              "ge",
+              "lt",
+              "le"
             ],
             "title": "Op"
           },
@@ -11530,10 +11530,10 @@
           "op": {
             "type": "string",
             "enum": [
-              "lt",
-              "le",
               "gt",
-              "ge"
+              "ge",
+              "lt",
+              "le"
             ],
             "title": "Op"
           },
@@ -39164,10 +39164,10 @@
               {
                 "type": "string",
                 "enum": [
-                  "lt",
-                  "le",
                   "gt",
-                  "ge"
+                  "ge",
+                  "lt",
+                  "le"
                 ]
               },
               {
@@ -42511,10 +42511,10 @@
           "op": {
             "type": "string",
             "enum": [
-              "lt",
-              "le",
               "gt",
-              "ge"
+              "ge",
+              "lt",
+              "le"
             ],
             "title": "Op"
           },
