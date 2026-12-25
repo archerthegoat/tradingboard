@@ -1,10 +1,11 @@
 """Pure zero-I/O Production 3-Pillar Signal Engine (`pillars-production-v1`).
 
 Implements the three orthogonal, low-DOF production decision pillars:
-- **P1 (`compute_p1_tail_overlay`)**: Ultra-low-frequency macro tail-risk overlay built on the
-  causal 4-pillar `macro_stress` engine (`BAA10Y` long-history credit leg; `VIX/VIX3M` and
-  `SOFR-IORB` explicitly tagged as `live_only_modifiers`). `RED` activates after `>=2/4` pillars
-  are stressed for 3 consecutive trading days (exit with 2-day hysteresis to `<=1` stressed).
+- **P1 (`compute_p1_tail_overlay`)**: Ultra-low-frequency macro tail-risk overlay built directly
+  on `macro_stress.evaluate_macro_stress_series` (`BAA10Y` long-history credit leg; `VIX/VIX3M` and
+  `SOFR-IORB` explicitly tagged as `live_only_modifiers`). `RED` activates after `macro_stress`
+  reaches `high` (`>=3/4` stressed) for 3 consecutive trading days (exit with 2-day hysteresis to
+  `<=1` stressed); `CAUTION` activates on `caution` (`2/4` stressed) or unconfirmed `high`.
   Haircut multiplier: `1.0` (normal), `0.5` (caution), `0.0` (confirmed `RED`), `None` (unknown).
 - **P2 (`compute_p2_index_cta`)**: Fixed low-DOF index CTA timing model on `SPX` and `QQQ`
   (`TSMOM` 21/63/252 trading-day votes -> `0 / 1/3 / 2/3 / 1` discrete rung * `min(1, 0.15/EWMA)`
@@ -35,7 +36,6 @@ from app.domain.bars import Bar
 PILLARS_VERSION = "v1"
 ALERT_BUDGET_PER_YEAR = 3.0
 
-P1_MIN_STRESSED_PILLARS = 2
 P1_ENTER_DAYS = 3
 P1_EXIT_DAYS = 2
 P1_FWD_HORIZON = 63
@@ -442,31 +442,48 @@ def _step_p1_state(
     prev_state: P1State,
     prev_enter_streak: int,
     prev_calm_streak: int,
-    stressed_count: int,
+    macro_state: ms.MacroStressState,
+    macro_raw_state: ms.MacroStressState,
     available_pillars: int,
 ) -> tuple[P1State, float | None, int, int, bool]:
-    """Advance P1 tail-risk state with 3-day entry confirmation and 2-day exit hysteresis."""
-    if available_pillars < P1_MIN_STRESSED_PILLARS:
+    """Advance P1 tail-risk state directly from unified `macro_stress` series.
+
+    - `RED (0.0×)`: `macro_raw_state == "high"` (`>=3/4` stressed) confirmed for
+      `P1_ENTER_DAYS = 3` consecutive trading days (2-day exit hysteresis to `<=1` stressed).
+    - `CAUTION (0.5×)`: `macro_raw_state == "caution"` (`2/4` stressed), unconfirmed `high`,
+      or `macro_state` held elevated by 2-day exit hysteresis.
+    - `NORMAL (1.0×)`: otherwise.
+    """
+    if available_pillars < 2 or macro_state == "unknown":
         return "unknown", None, 0, 0, False
     else:
         pass
 
-    is_stressed = stressed_count >= P1_MIN_STRESSED_PILLARS
     if prev_state == "red":
-        if is_stressed:
+        if macro_raw_state == "high":
             return "red", 0.0, prev_enter_streak + 1, 0, False
+        elif macro_raw_state == "caution":
+            return "caution", 0.5, 0, 0, False
         else:
             nxt_calm = prev_calm_streak + 1
             if nxt_calm >= P1_EXIT_DAYS:
                 return "normal", 1.0, 0, nxt_calm, False
             else:
                 return "red", 0.0, 0, nxt_calm, True
-    elif is_stressed:
+    elif macro_raw_state == "high":
         nxt_enter = prev_enter_streak + 1
         if nxt_enter >= P1_ENTER_DAYS:
             return "red", 0.0, nxt_enter, 0, False
         else:
             return "caution", 0.5, nxt_enter, 0, False
+    elif macro_raw_state == "caution":
+        return "caution", 0.5, 0, 0, False
+    elif macro_state in ("high", "caution"):
+        nxt_calm = prev_calm_streak + 1
+        if nxt_calm >= P1_EXIT_DAYS:
+            return "normal", 1.0, 0, nxt_calm, False
+        else:
+            return "caution", 0.5, 0, nxt_calm, True
     else:
         return "normal", 1.0, 0, prev_calm_streak + 1, False
 
@@ -666,8 +683,22 @@ def compute_p1_tail_overlay(
     max_lag_days: int = ms.MAX_INPUT_LAG_CALENDAR_DAYS,
 ) -> P1TailOverlayResult:
     """Compute P1 ultra-low-frequency macro tail-risk overlay causally from `macro_stress`."""
-    spx_clean = ms._clean_series(spx, as_of=as_of, positive_only=True)
-    if not spx_clean:
+    stress_series = ms.evaluate_macro_stress_series(
+        spx=spx,
+        breadth_above_50ma_pct=breadth_above_50ma_pct,
+        vix=vix,
+        vix3m=vix3m,
+        hy_oas=hy_oas,
+        baa10y=baa10y,
+        sofr_iorb_5d_bp=sofr_iorb_5d_bp,
+        real10y=real10y,
+        us10y=us10y,
+        us2y=us2y,
+        as_of=as_of,
+        min_obs=min_obs,
+        max_lag_days=max_lag_days,
+    )
+    if not stress_series:
         empty_stats = P1Stats(
             evaluated_days=0,
             red_days=0,
@@ -705,54 +736,7 @@ def compute_p1_tail_overlay(
     else:
         pass
 
-    eff_as_of = as_of[:10] if as_of is not None else spx_clean[-1][0]
-    vix_clean = ms._clean_series(vix, as_of=eff_as_of, positive_only=True)
-    vix3m_clean = ms._clean_series(vix3m, as_of=eff_as_of, positive_only=True)
-    hy_clean = ms._clean_series(hy_oas, as_of=eff_as_of)
-    baa_clean = ms._clean_series(baa10y, as_of=eff_as_of)
-    sofr_clean = ms._clean_series(sofr_iorb_5d_bp, as_of=eff_as_of)
-    real_clean = ms._clean_series(real10y, as_of=eff_as_of)
-    us10y_clean = ms._clean_series(us10y, as_of=eff_as_of)
-    us2y_clean = ms._clean_series(us2y, as_of=eff_as_of)
-    breadth_clean = ms._clean_series(breadth_above_50ma_pct, as_of=eff_as_of)
-
-    t_spx200 = ms._CausalMetricTracker(
-        ms._derive_spx_vs_200dma(spx_clean),
-        invert=True,
-        min_obs=min_obs,
-        max_lag_days=max_lag_days,
-    )
-    t_breadth = ms._CausalMetricTracker(
-        breadth_clean, invert=True, min_obs=min_obs, max_lag_days=max_lag_days
-    )
-    t_vix = ms._CausalMetricTracker(
-        vix_clean, invert=False, min_obs=min_obs, max_lag_days=max_lag_days
-    )
-    t_vix_ratio = ms._CausalMetricTracker(
-        ms._derive_ratio(vix_clean, vix3m_clean),
-        invert=False,
-        min_obs=min_obs,
-        max_lag_days=max_lag_days,
-    )
-    t_hy = ms._CausalMetricTracker(
-        hy_clean, invert=False, min_obs=min_obs, max_lag_days=max_lag_days
-    )
-    t_baa = ms._CausalMetricTracker(
-        baa_clean, invert=False, min_obs=min_obs, max_lag_days=max_lag_days
-    )
-    t_sofr = ms._CausalMetricTracker(
-        sofr_clean, invert=False, min_obs=min_obs, max_lag_days=max_lag_days
-    )
-    t_real63 = ms._CausalMetricTracker(
-        ms._derive_chg_63d(real_clean), invert=False, min_obs=min_obs, max_lag_days=max_lag_days
-    )
-    t_curve = ms._CausalMetricTracker(
-        ms._derive_curve_2s10s_bp(us10y_clean, us2y_clean),
-        invert=True,
-        min_obs=min_obs,
-        max_lag_days=max_lag_days,
-    )
-
+    eff_as_of = as_of[:10] if as_of is not None else stress_series[-1].date
     dates: list[str] = []
     closes: list[float] = []
     states: list[P1State] = []
@@ -767,101 +751,24 @@ def compute_p1_tail_overlay(
     hysteresis_active = False
     stressed_count = 0
     available_pillars = 0
-    credit_src_active = "none"
 
-    for idx, (day, close) in enumerate(spx_clean):
-        dates.append(day)
-        closes.append(close)
-        r_spx200 = t_spx200.advance(day)
-        r_breadth = t_breadth.advance(day)
-        r_vix = t_vix.advance(day)
-        r_vix_ratio = t_vix_ratio.advance(day)
-        r_hy = t_hy.advance(day)
-        r_baa = t_baa.advance(day)
-        r_sofr = t_sofr.advance(day)
-        r_real63 = t_real63.advance(day)
-        r_curve = t_curve.advance(day)
-
-        if r_hy[2] is not None and not r_hy[4]:
-            credit_src = "HY_OAS"
-            credit_label = "信用利差 (HY OAS)"
-            r_credit = r_hy
-        elif r_baa[2] is not None and not r_baa[4]:
-            credit_src = "BAA10Y"
-            credit_label = "信用利差 (BAA10Y)"
-            r_credit = r_baa
-        elif not r_hy[4]:
-            credit_src = "HY_OAS"
-            credit_label = "信用利差 (HY OAS)"
-            r_credit = r_hy
-        elif not r_baa[4]:
-            credit_src = "BAA10Y"
-            credit_label = "信用利差 (BAA10Y)"
-            r_credit = r_baa
-        else:
-            credit_src = "none"
-            credit_label = "信用利差"
-            r_credit = r_hy if r_hy[0] is not None else r_baa
-        credit_src_active = credit_src
-
-        pillars = (
-            ms._build_pillar(
-                "trend_breadth",
-                (
-                    ms._build_metric(
-                        "spx_vs_200dma", "SPX 相对 200 日线", "%", True, "SPX", r_spx200
-                    ),
-                    ms._build_metric(
-                        "sp500_above_50ma_pct",
-                        "SP500 站上 50MA 占比",
-                        "%",
-                        True,
-                        "SP500_BREADTH",
-                        r_breadth,
-                    ),
-                ),
-            ),
-            ms._build_pillar(
-                "vol_tail",
-                (
-                    ms._build_metric("vix_level", "VIX 水平", "", False, "VIX", r_vix),
-                    ms._build_metric(
-                        "vix_vix3m_ratio", "VIX ÷ VIX3M", "×", False, "VIX_VIX3M", r_vix_ratio
-                    ),
-                ),
-            ),
-            ms._build_pillar(
-                "credit_funding",
-                (
-                    ms._build_metric(
-                        "credit_spread", credit_label, "%", False, credit_src, r_credit
-                    ),
-                    ms._build_metric(
-                        "sofr_iorb_5d_bp", "SOFR-IORB 5日中位", "bp", False, "SOFR_IORB_5D", r_sofr
-                    ),
-                ),
-            ),
-            ms._build_pillar(
-                "rates_carry",
-                (
-                    ms._build_metric(
-                        "real10y_63d_chg", "10Y 实际利率 63日变动", "pp", False, "REAL10Y", r_real63
-                    ),
-                    ms._build_metric(
-                        "curve_2s10s", "美债曲线 10Y-2Y", "bp", True, "CURVE_2S10S", r_curve
-                    ),
-                ),
-            ),
-        )
-        available_pillars = sum(1 for p in pillars if p.state != "unknown")
-        stressed_count = sum(1 for p in pillars if p.stressed)
+    for idx, pt in enumerate(stress_series):
+        dates.append(pt.date)
+        closes.append(pt.spx_close)
+        available_pillars = pt.available_pillar_count
+        stressed_count = pt.stressed_pillar_count
         nxt_state, nxt_hc, nxt_enter, nxt_calm, nxt_hyst = _step_p1_state(
-            state, enter_streak, calm_streak, stressed_count, available_pillars
+            state,
+            enter_streak,
+            calm_streak,
+            pt.state,
+            pt.raw_state,
+            available_pillars,
         )
         if state != "unknown" and nxt_state != "unknown" and nxt_state != state:
             transitions.append(
                 P1Transition(
-                    date=day,
+                    date=pt.date,
                     from_state=state,
                     to_state=nxt_state,
                     haircut=nxt_hc,
@@ -892,6 +799,19 @@ def compute_p1_tail_overlay(
     else:
         pass
 
+    credit_src_active = "none"
+    for pil in stress_series[-1].pillars:
+        if pil.key == "credit_funding":
+            for met in pil.metrics:
+                if met.key == "credit_spread" and met.raw_value is not None and not met.stale:
+                    credit_src_active = met.source_key
+                    break
+                else:
+                    pass
+            break
+        else:
+            pass
+
     episodes, stats = _compute_p1_forward_metrics(dates, closes, states, episode_spans)
     if state == "unknown":
         summary_zh = "可用宏观支柱不足 2 项，P1 尾部风险系数暂置 unknown。"
@@ -902,10 +822,16 @@ def compute_p1_tail_overlay(
             f"{available_pillars} 支柱中 {stressed_count} 项连续承压 ≥{P1_ENTER_DAYS} 日，"
             "确认尾部红灯（系数 0.0×）。"
         )
-    elif state == "caution":
+    elif state == "caution" and hysteresis_active:
+        summary_zh = f"P1 预警防抖退出中（{calm_streak}/{P1_EXIT_DAYS}），暂维持风险系数 0.5×。"
+    elif state == "caution" and enter_streak > 0:
         summary_zh = (
             f"{available_pillars} 支柱中 {stressed_count} 项承压"
             f"（确认计数 {enter_streak}/{P1_ENTER_DAYS}），系数降至 0.5×。"
+        )
+    elif state == "caution":
+        summary_zh = (
+            f"{available_pillars} 支柱中 {stressed_count} 项承压（警戒区），系数降至 0.5×。"
         )
     else:
         summary_zh = (

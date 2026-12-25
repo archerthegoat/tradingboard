@@ -218,55 +218,46 @@ def test_four_pillars_surfaces_real10y_move_usdjpy_skew_and_slow_cycle_footnote(
     assert resp.status_code == 200
     body = resp.json()
 
-    fp = body["four_pillars"]
-    assert fp is not None
-    assert fp["provenance"] == "descriptive_telemetry"
-    assert fp["as_of"] == days[-1]
-    assert [p["key"] for p in fp["pillars"]] == [
+    assert "four_pillars" not in body
+    assert "octant_telemetry" not in body
+    ms_snap = body["macro_stress"]
+    assert ms_snap is not None
+    assert ms_snap["as_of"] == days[-1]
+    assert [p["key"] for p in ms_snap["pillars"]] == [
         "trend_breadth",
         "vol_tail",
         "credit_funding",
         "rates_carry",
     ]
 
-    # Verify ZERO prescriptive/advisory dead wording inside active radar & slow-cycle footnote
-    radar_json = json.dumps({"fp": fp, "sc": body["slow_cycle_footnote"]}, ensure_ascii=False)
+    # Verify ZERO prescriptive/advisory dead wording inside macro_stress & slow-cycle footnote
+    radar_json = json.dumps({"ms": ms_snap, "sc": body["slow_cycle_footnote"]}, ensure_ascii=False)
     for forbidden in ("可以主动做", "保持保守"):
         assert forbidden not in radar_json
 
-    # Pillar 1: trend_breadth
-    tb_metrics = {m["key"]: m for m in fp["trend_breadth"]["metrics"]}
-    assert tb_metrics["SPY_VS_MA200"]["value"] is not None
-    assert tb_metrics["QQQ_VS_MA200"]["value"] is not None
-    assert tb_metrics["SPX_ABOVE_50DMA"]["value"] == pytest.approx(80.0)
-    assert tb_metrics["SPX_ABOVE_200DMA"]["value"] == pytest.approx(80.0)
-    assert tb_metrics["RSP_SPY_1M"]["value"] is not None
+    by_pillar = {p["key"]: {m["key"]: m for m in p["metrics"]} for p in ms_snap["pillars"]}
+    assert by_pillar["trend_breadth"]["sp500_above_50ma_pct"]["raw_value"] == pytest.approx(80.0)
+    assert by_pillar["vol_tail"]["vix_level"]["raw_value"] == pytest.approx(28.0)
+    assert by_pillar["vol_tail"]["vix_vix3m_ratio"]["raw_value"] == pytest.approx(
+        28.0 / 22.0, abs=1e-3
+    )
+    assert by_pillar["credit_funding"]["hy_oas"]["raw_value"] == pytest.approx(3.2)
+    assert by_pillar["credit_funding"]["hy_oas"]["display_only"] is True
+    assert by_pillar["credit_funding"]["sofr_iorb_5d_bp"]["raw_value"] == pytest.approx(-2.0)
+    assert by_pillar["credit_funding"]["sofr_iorb_5d_bp"]["gated_benign"] is True
+    assert by_pillar["rates_carry"]["real10y_63d_chg"]["raw_value"] == pytest.approx(0.60)
 
-    # Pillar 2: vol_tail
-    vt_metrics = {m["key"]: m for m in fp["vol_tail"]["metrics"]}
-    assert fp["vol_tail"]["state"] == "high"
-    assert vt_metrics["VIX"]["value"] == pytest.approx(28.0)
-    assert vt_metrics["VIX_RATIO"]["value"] == pytest.approx(28.0 / 22.0, abs=1e-3)
-    assert vt_metrics["SKEW"]["value"] == pytest.approx(146.5)
-    assert "inverted_tail" in (vt_metrics["TAIL_RISK_STATE"]["detail"] or "")
-
-    # Pillar 3: credit_funding
-    cf_metrics = {m["key"]: m for m in fp["credit_funding"]["metrics"]}
-    assert cf_metrics["HY_OAS"]["value"] == pytest.approx(3.2)
-    assert cf_metrics["HYG_IEF"]["value"] == pytest.approx(80.0 / 95.0, abs=1e-3)
-    assert cf_metrics["SOFR_IORB_5D_MEDIAN"]["value"] == pytest.approx(-2.0)
-    assert cf_metrics["FUNDING_STATE"]["detail"] == "ample"
-
-    # Pillar 4: rates_carry (previously missing/filtered!)
-    rc = fp["rates_carry"]
-    rc_metrics = {m["key"]: m for m in rc["metrics"]}
-    assert rc["state"] == "high"
-    assert rc_metrics["US10Y"]["value"] == pytest.approx(4.25)
-    assert rc_metrics["REAL10Y"]["value"] == pytest.approx(2.40)
-    assert rc_metrics["DELTA_REAL10Y_63D"]["value"] == pytest.approx(0.60)
-    assert rc_metrics["MOVE"]["value"] == pytest.approx(135.0)
-    assert rc_metrics["USDJPY"]["value"] == pytest.approx(145.0)
-    assert rc_metrics["USDJPY"]["state"] == "high"
+    # Core cards in `groups` surface US10Y, REAL10Y, MOVE, USDJPY, VIX, HY_OAS, HYG_IEF
+    cards = {c["key"]: c for g in body["groups"] for c in g["cards"]}
+    assert cards["US10Y"]["value"] == pytest.approx(4.25)
+    assert cards["REAL10Y"]["value"] == pytest.approx(2.40)
+    assert cards["MOVE"]["value"] == pytest.approx(135.0)
+    assert cards["USDJPY"]["value"] == pytest.approx(145.0)
+    assert cards["USDJPY"]["state"] == "high"
+    assert cards["VIX"]["value"] == pytest.approx(28.0)
+    assert cards["HY_OAS"]["value"] == pytest.approx(3.2)
+    assert cards["HYG_IEF"]["value"] == pytest.approx(80.0 / 95.0, abs=1e-3)
+    assert body["plumbing"]["funding_state"] == "ample"
 
     # Slow-cycle footnote: CAPE + SPX ERP tagged non-timing
     sc = body["slow_cycle_footnote"]

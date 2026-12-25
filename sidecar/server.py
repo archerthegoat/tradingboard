@@ -232,7 +232,7 @@ def _sse_stream_headers() -> dict[str, str]:
     return {"Cache-Control": "no-cache", "X-Accel-Buffering": "no"}
 
 
-_DAILY_BRIEF_PROMPT_VERSION = "w17_clean_v3"
+_DAILY_BRIEF_PROMPT_VERSION = "v18_unified_macro_v4"
 
 _STANDARD_XL_SYMBOLS: frozenset[str] = frozenset(
     {"XLK", "XLC", "XLY", "XLP", "XLE", "XLF", "XLV", "XLI", "XLB", "XLU", "XLRE"}
@@ -287,7 +287,10 @@ _DAILY_BRIEF_SYSTEM_PROMPT = (
     + "\n6. 请输出精炼中文「每日盘面简报」，严格采用以下 2 段 Markdown 结构"
     + "（总字数不超过 220 字；本简报无需在正文中输出 `[tb_data_hash:...]` "
     + "或末尾 `as_of YYYY-MM-DD` 调试行，溯源信息由 JSON 元数据承载）：\n"
-    + "   - **盘面定调**：1-2 句概括宏观姿态、四柱状态与目标暴露。\n"
+    + "   - **盘面定调**：1-2 句概括统一宏观压力状态（`macro_stress.state`、"
+    + "`stressed_pillar_count`/`available_pillar_count` 与各柱 `pillars`）、"
+    + "P1 尾部风险系数（`p1.state` / `p1.haircut`）以及 P2 指数票档与 P3 领涨板块信号；"
+    + "直接依据上述统一口径与信号表述，严禁因缺少额外组合策略而写「目标暴露缺失」。\n"
     + "   - **板块与波动异动**：必须分别覆盖标准 11 板块"
     + "（优先参考 `xl_leaders`/`xl_laggards` 与 `xl_rel_1d_available`）"
     + "与细分自定义主题（`themes`，参考 `theme_leaders`/`theme_laggards` 与 "
@@ -298,9 +301,8 @@ _DAILY_BRIEF_SYSTEM_PROMPT = (
     + "（严禁将 `1W`/`1M` 表述为当日涨跌；仅当对应 `xl_rel_1d_available=false` "
     + "或 `theme_rel_1d_available=false` 时才说明缺失，严禁补零）；"
     + "同时点出 VIX1D/VVIX/SPX 周度 ±1σ 关键数字。\n"
-    + "7. 严禁虚构数值或输出买卖下单指令，注意区分量纲："
-    + "`daily_verdict.stress_score` 为四柱压力计数（`0-8` 分制，见 `stress_score_scale`），"
-    + "与八象限综合压力分（`octant_composite_score_0_100`，`0-100` 分制）完全不同，切勿混用；"
+    + "7. 严禁虚构数值或输出买卖下单指令，统一以 `macro_stress`（`X/4` 承压支柱）与 "
+    + "`p1.haircut`（`1.0×/0.5×/0.0×`）作为唯一宏观压力口径；"
     + "严禁在正文末尾输出 `[tb_data_hash:...]` 或单独的 `as_of YYYY-MM-DD` 行。"
 )
 
@@ -501,36 +503,96 @@ def _compact_daily_brief_sectors(sectors_raw: Any) -> dict[str, Any]:
     return out
 
 
-def _extract_octant_score_0_100(
+def _compact_macro_stress(raw: Any) -> dict[str, Any] | None:
+    if not isinstance(raw, Mapping):
+        return None
+    else:
+        pass
+    pillars_out: list[dict[str, Any]] = []
+    for pil in raw.get("pillars") if isinstance(raw.get("pillars"), list) else ():
+        if isinstance(pil, Mapping):
+            pillars_out.append(
+                {
+                    "key": pil.get("key"),
+                    "title": pil.get("title"),
+                    "state": pil.get("state"),
+                    "state_label": pil.get("state_label"),
+                    "score": context_pack._finite_float(pil.get("score")),
+                }
+            )
+        else:
+            pass
+    return {
+        "state": raw.get("state"),
+        "state_label": raw.get("state_label"),
+        "stressed_pillar_count": raw.get("stressed_pillar_count"),
+        "available_pillar_count": raw.get("available_pillar_count"),
+        "pillars": pillars_out,
+    }
+
+
+def _compact_production_signals(
     rd: Mapping[str, Any],
-    ms_raw: Mapping[str, Any],
-    dv_raw: Mapping[str, Any],
-) -> float | None:
-    """Extract 0-100 Octant Compass composite score if present on radar/market_summary."""
-    containers: list[Mapping[str, Any]] = [dv_raw, ms_raw, rd]
-    for parent in (ms_raw, rd):
-        for sub_key in ("octant_compass", "octant_telemetry"):
-            sub = parent.get(sub_key)
-            if isinstance(sub, Mapping):
-                containers.append(sub)
+) -> tuple[
+    dict[str, Any] | None,
+    list[dict[str, Any]] | None,
+    dict[str, Any] | None,
+]:
+    prod = rd.get("production_summary") if isinstance(rd.get("production_summary"), Mapping) else {}
+    p1_src = prod.get("p1") if isinstance(prod.get("p1"), Mapping) else rd.get("p1")
+    p2_src = prod.get("p2") if isinstance(prod.get("p2"), list) else rd.get("p2")
+    p3_src = prod.get("p3") if isinstance(prod.get("p3"), Mapping) else rd.get("p3")
+
+    if isinstance(p1_src, Mapping):
+        p1_out: dict[str, Any] | None = {
+            "state": p1_src.get("state"),
+            "state_label": p1_src.get("state_label"),
+            "haircut": context_pack._finite_float(p1_src.get("haircut")),
+        }
+    else:
+        p1_out = None
+
+    if isinstance(p2_src, list):
+        p2_items: list[dict[str, Any]] = []
+        for item in p2_src:
+            if isinstance(item, Mapping):
+                p2_items.append(
+                    {
+                        "symbol": item.get("symbol"),
+                        "votes_on": item.get("votes_on"),
+                        "votes_total": item.get("votes_total"),
+                        "rung": context_pack._finite_float(item.get("rung")),
+                        "target_exposure": context_pack._finite_float(item.get("target_exposure")),
+                        "effective_exposure": context_pack._finite_float(
+                            item.get("effective_exposure")
+                        ),
+                    }
+                )
             else:
                 pass
-    for box in containers:
-        for fld in (
-            "octant_composite_score_0_100",
-            "composite_stress_score",
-            "composite_score",
-        ):
-            val = context_pack._finite_float(box.get(fld))
-            if val is not None:
-                return round(val, 2)
-            else:
-                pass
-    return None
+        p2_out: list[dict[str, Any]] | None = p2_items
+    else:
+        p2_out = None
+
+    if isinstance(p3_src, Mapping):
+        raw_tops = p3_src.get("top_symbols")
+        p3_out: dict[str, Any] | None = {
+            "status": p3_src.get("status"),
+            "spy_above_200dma": p3_src.get("spy_above_200dma"),
+            "top_symbols": list(raw_tops) if isinstance(raw_tops, list) else [],
+            "defensive_asset": p3_src.get("defensive_asset"),
+            "effective_equity_budget": context_pack._finite_float(
+                p3_src.get("effective_equity_budget")
+            ),
+        }
+    else:
+        p3_out = None
+
+    return p1_out, p2_out, p3_out
 
 
 def _compact_daily_brief_radar(radar_raw: Any) -> dict[str, Any]:
-    """Extract deterministic radar facts EXCLUDING mutable watchlist triggers/overview."""
+    """Extract deterministic unified macro_stress + P1/P2/P3 radar facts (zero watchlist)."""
     rd = radar_raw if isinstance(radar_raw, Mapping) else {}
     dv_raw = rd.get("daily_verdict") if isinstance(rd.get("daily_verdict"), Mapping) else {}
     verdict: dict[str, Any] = {}
@@ -539,38 +601,18 @@ def _compact_daily_brief_radar(radar_raw: Any) -> dict[str, Any]:
         "posture_label",
         "headline",
         "drivers",
-        "stress_score",
         "n_risk_warnings",
         "n_bottom_fishing",
-        "combined_exposure_pct",
-        "exposure_delta_pp",
         "warning_banner",
     ):
         if k in dv_raw and dv_raw[k] is not None:
             verdict[k] = context_pack._compact_value(dv_raw[k], key_name=k)
         else:
             pass
-    verdict["stress_score_scale"] = "0-8"
     ms_raw = rd.get("market_summary") if isinstance(rd.get("market_summary"), Mapping) else {}
-    octant_score = _extract_octant_score_0_100(rd, ms_raw, dv_raw)
-    if octant_score is not None:
-        verdict["octant_composite_score_0_100"] = octant_score
-    else:
-        pass
-    pillars_out: list[dict[str, Any]] = []
-    for pil in ms_raw.get("pillars") if isinstance(ms_raw.get("pillars"), list) else ():
-        if isinstance(pil, Mapping):
-            pillars_out.append(
-                {
-                    "key": pil.get("key"),
-                    "title": pil.get("title"),
-                    "state": pil.get("state"),
-                    "state_label": pil.get("state_label"),
-                    "summary": context_pack._clean_text(pil.get("summary"), max_len=160),
-                }
-            )
-        else:
-            pass
+    macro_stress_out = _compact_macro_stress(rd.get("macro_stress"))
+    p1_out, p2_out, p3_out = _compact_production_signals(rd)
+
     anchors_out: list[dict[str, Any]] = []
     for anc in ms_raw.get("anchors") if isinstance(ms_raw.get("anchors"), list) else ():
         if isinstance(anc, Mapping):
@@ -611,23 +653,14 @@ def _compact_daily_brief_radar(radar_raw: Any) -> dict[str, Any]:
         rd.get("vol_term_hysteresis") if isinstance(rd.get("vol_term_hysteresis"), Mapping) else {}
     )
     catalysts = context_pack._normalize_news_items(rd.get("macro_catalysts"))[:8]
-    market_summary_out: dict[str, Any] = {
-        "overall_state": ms_raw.get("overall_state"),
-        "regime_label": ms_raw.get("regime_label"),
-        "funding_state": ms_raw.get("funding_state"),
-        "pillars": pillars_out,
-        "anchors": anchors_out,
-    }
-    if octant_score is not None:
-        market_summary_out["octant_composite_score_0_100"] = octant_score
-    else:
-        pass
-    return {
-        "posture": rd.get("posture"),
-        "combined_exposure_pct": rd.get("combined_exposure_pct"),
-        "cash_weight": rd.get("cash_weight"),
+    out: dict[str, Any] = {
         "daily_verdict": verdict,
-        "market_summary": market_summary_out,
+        "macro_stress": macro_stress_out,
+        "p1": p1_out,
+        "p2": p2_out,
+        "p3": p3_out,
+        "anchors": anchors_out,
+        "funding_state": ms_raw.get("funding_state"),
         "collateral_state": (
             {
                 "state_code": coll_raw.get("state_code"),
@@ -642,7 +675,6 @@ def _compact_daily_brief_radar(radar_raw: Any) -> dict[str, Any]:
                 "ratio": vol_hyst.get("ratio"),
                 "term_state": vol_hyst.get("term_state"),
                 "throttle_active": vol_hyst.get("throttle_active"),
-                "streak_label": vol_hyst.get("streak_label"),
             }
             if vol_hyst
             else None
@@ -650,6 +682,17 @@ def _compact_daily_brief_radar(radar_raw: Any) -> dict[str, Any]:
         "warning_events": warnings_out,
         "macro_catalysts": catalysts,
     }
+    comb_exp = context_pack._finite_float(rd.get("combined_exposure_pct"))
+    if comb_exp is not None:
+        out["combined_exposure_pct"] = comb_exp
+    else:
+        pass
+    cash_w = context_pack._finite_float(rd.get("cash_weight"))
+    if cash_w is not None:
+        out["cash_weight"] = cash_w
+    else:
+        pass
+    return out
 
 
 def _build_daily_brief_facts(

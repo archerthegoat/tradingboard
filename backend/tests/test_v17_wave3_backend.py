@@ -17,7 +17,7 @@
 3. HTTP API wiring:
    - `GET /api/screens/production-signals` (`tb.production_signals/1`, zero personal data).
    - `/api/screens/radar` `verdict_slot.chips` =
-     `[state, spx, macro_stress, p1_haircut, p2_rung, p3_top]`.
+     `[state, spx, macro_stress, p1_haircut, vol_term, opex, fed_12m]`.
    - `/api/screens/sectors` additive `p3_overlay` (while `tb.sectors/1` CLI remains untouched).
 """
 
@@ -673,8 +673,9 @@ def test_http_production_signals_radar_and_sectors_overlay(
                 "spx",
                 "macro_stress",
                 "p1_haircut",
-                "p2_rung",
-                "p3_top",
+                "vol_term",
+                "opex",
+                "fed_12m",
             ]
             assert all(c["tone"] == "neutral" for c in chips[1:])
 

@@ -36,7 +36,6 @@ from app.domain import breadth as breadth_domain
 from app.domain import calendar as cal
 from app.domain import dossier as dossier_domain
 from app.domain import events as events_domain
-from app.domain import macro_dimensions as md
 from app.domain import quant_math as qm
 from app.domain.bars import Bar
 from app.main import app
@@ -136,8 +135,10 @@ def test_empty_db_all_v8_endpoints_degrade_cleanly(isolated_env) -> None:
     assert mb["fed_pivots_and_carry"]["yield_curve_regime"]["regime"] == "unknown"
     assert mb["fed_pivots_and_carry"]["fed_pivot_triggers"]["available_count"] == 0
     assert mb["postclose_confirmation"]["verdict_code"] == "insufficient_data"
-    assert mb["octant_telemetry"]["available_axes"] == 0
-    assert mb["octant_telemetry"]["composite_band"] == "unknown"
+    assert "octant_telemetry" not in mb
+    assert "four_pillars" not in mb
+    assert mb["macro_stress"]["state"] == "unknown"
+    assert mb["macro_stress"]["available_pillar_count"] == 0
     assert mb["narrative_timeline"]["points"] == []
 
     tl = client.get("/api/screens/market-timeline")
@@ -336,16 +337,12 @@ def test_market_screen_all_five_v8_dimensions_and_octant_telemetry(
     assert col_map["sector_breadth"]["passed"] is True
     assert col_map["ema20_reclaim"]["passed"] is False
 
-    # 5. Octant 8-axis unified stress ring (Today vs 1M ago)
-    octant = body["octant_telemetry"]
-    assert octant["available_axes"] == 8
-    assert [ax["key"] for ax in octant["axes"]] == list(md.OCTANT_AXIS_ORDER)
-    assert octant["composite_stress_score"] is not None
-    assert 0.0 <= octant["composite_stress_score"] <= 100.0
-    hy_ax = next(ax for ax in octant["axes"] if ax["key"] == "hy_oas")
-    assert hy_ax["prev_stress_score"] is not None
-    assert hy_ax["delta_score"] is not None and hy_ax["delta_score"] > 0.0
-    assert octant["most_worsened_axis"] is not None
+    # 5. Unified 4-pillar macro_stress replaces legacy octant_telemetry
+    assert "octant_telemetry" not in body
+    assert "four_pillars" not in body
+    ms_body = body["macro_stress"]
+    assert ms_body["available_pillar_count"] >= 3
+    assert len(ms_body["pillars"]) == 4
 
     # Verify fail-closed missing day behavior when CBOE_VIX3M lags VIX by 1 session
     conn2 = connect(db_path)
@@ -483,9 +480,15 @@ def test_market_narrative_timeline_5y_compact_gzip_pins_and_endpoint(
     gz_bytes = gzip.compress(json.dumps(tl_standalone, separators=(",", ":")).encode("utf-8"))
     assert len(gz_bytes) <= 120 * 1024
 
-    # Every point carries all 8 Octant axis scores
+    # Every point carries unified 4-pillar states (legacy octant_scores deleted)
     for pt in pts:
-        assert set(pt["octant_scores"]) == set(md.OCTANT_AXIS_ORDER)
+        assert "octant_scores" not in pt
+        assert set(pt["pillar_states"]) == {
+            "trend_breadth",
+            "vol_tail",
+            "credit_funding",
+            "rates_carry",
+        }
 
     # Milestones reflect Event-registry / macro_stress transitions (zero collateral_state_2 spam)
     # and every pin snaps to points[].
@@ -1081,7 +1084,7 @@ def test_v8_all_endpoints_forbidden_words_privacy_and_strict_json_compliance(
             "vol_term_hysteresis": mkt["vol_term_hysteresis"],
             "fed_pivots_and_carry": mkt["fed_pivots_and_carry"],
             "postclose_confirmation": mkt["postclose_confirmation"],
-            "octant_telemetry": mkt["octant_telemetry"],
+            "macro_stress": mkt["macro_stress"],
             "narrative_timeline": mkt["narrative_timeline"],
         },
         "market_timeline": tl,
@@ -1176,10 +1179,10 @@ def test_v9_market_screen_macro_catalysts_and_timeline_pin_denoising(
     assert cats[0]["title"] == "Macro Catalyst #0"
     assert cats[0]["provenance"] == "fact"
 
-    # Octant telemetry includes single_axis_breaches & has_single_axis_breach.
-    octant = body["octant_telemetry"]
-    assert "single_axis_breaches" in octant
-    assert isinstance(octant["has_single_axis_breach"], bool)
+    # Unified macro_stress replaces legacy octant_telemetry.
+    assert "octant_telemetry" not in body
+    assert "four_pillars" not in body
+    assert body["macro_stress"]["version"] == "v1"
 
     # _denoise_milestone_pins enforces >= 21-session cooldown per kind while preserving onset.
     sample_dates = _nyse_days(80, date(2026, 11, 20))
