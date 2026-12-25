@@ -30,6 +30,7 @@ REGISTRY_SCHEMA_VERSION = "tb.loop_b.factor_registry/1"
 MAX_DAILY_FACTOR_CANDIDATES = 64
 MAX_REGISTRY_FACTORS = 500
 MAX_STORED_MIMIC_RETURNS = 1500
+DEFAULT_SCREEN_WINDOW = 5000
 DEFAULT_HTTP_TIMEOUT = 60.0
 MAX_ORTH_CORR = 0.70
 
@@ -49,7 +50,33 @@ DEFAULT_SECTOR_UNIVERSE: tuple[str, ...] = (
     "XLV",
     "XLY",
 )
+PRE_REGISTERED_PANELS: dict[str, tuple[str, ...]] = {
+    "cross_asset_19": (
+        "SPY",
+        "QQQ",
+        "IWM",
+        "RSP",
+        "TLT",
+        "IEF",
+        "HYG",
+        "GLD",
+        "SLV",
+        "XLK",
+        "XLF",
+        "XLE",
+        "XLV",
+        "XLI",
+        "XLP",
+        "XLU",
+        "SMH",
+        "EFA",
+        "EEM",
+    ),
+    "sectors_9": DEFAULT_SECTOR_UNIVERSE,
+}
 VALID_TOP_K_SET: tuple[int, ...] = (1, 2, 3, 4, 5, 8, 10)
+VALID_COMPARE_OPS: frozenset[str] = frozenset({"lt", "le", "gt", "ge"})
+VALID_OBJECTIVES: frozenset[str] = frozenset({"risk_adjusted", "drawdown"})
 
 _OP_WINDOW_RE = re.compile(r"\b(roc|ema|sma|vol|dd|ts_zscore)\s*\(\s*(\d+)\b")
 _RS_RE = re.compile(r"\brs\s*\(\s*(\d+)\s*,\s*['\"]?([A-Za-z0-9._\-]{1,24})['\"]?\s*\)")
@@ -384,6 +411,8 @@ def screen_factor_via_api(
     expression: str,
     name: str,
     symbols: Sequence[str] | None = None,
+    panel: str | None = None,
+    window: int = DEFAULT_SCREEN_WINDOW,
     registry_returns: Mapping[str, Sequence[float | None]] | None = None,
     embargo_sessions: int = 21,
     timeout: float = DEFAULT_HTTP_TIMEOUT,
@@ -398,11 +427,14 @@ def screen_factor_via_api(
     body: dict[str, Any] = {
         "expression": normalize_expression(expression),
         "name": _sanitize_label(name, fallback="candidate"),
+        "window": max(80, min(5000, int(window))),
         "embargo_sessions": max(21, int(embargo_sessions)),
         "include_mimic_returns": True,
     }
     if symbols:
         body["symbols"] = [s.strip().upper() for s in symbols if s.strip()]
+    elif panel and str(panel).strip().lower() in PRE_REGISTERED_PANELS:
+        body["symbols"] = list(PRE_REGISTERED_PANELS[str(panel).strip().lower()])
     else:
         pass
     if registry_returns:
@@ -506,25 +538,57 @@ def _build_vol_regime_node(factor: Mapping[str, Any]) -> dict[str, Any]:
     expr_low = str(factor.get("expression") or "").lower()
     params = extract_factor_params(str(factor.get("expression") or ""))
     w_op = params["windows_by_op"]
+    mapping = factor.get("strategy3_mapping")
+    hint = mapping if isinstance(mapping, Mapping) else {}
+    raw_op = str(hint.get("op") or "").strip().lower()
+    raw_thresh = hint.get("threshold_pct")
     if "dd(" in expr_low and "vol(" not in expr_low:
         w = _clamp_int(w_op.get("dd", [63])[0], 20, 252)
+        op = raw_op if raw_op in VALID_COMPARE_OPS else "gt"
+        thresh = -15
+        if isinstance(raw_thresh, (int, float)) and not isinstance(raw_thresh, bool):
+            val = float(raw_thresh)
+            if math.isfinite(val):
+                cand = int(round(val))
+                if -40 <= cand <= -3:
+                    thresh = cand
+                else:
+                    pass
+            else:
+                pass
+        else:
+            pass
         return {
             "type": "primitive",
             "kind": "drawdown_from_high",
             "symbol": "SPY",
             "window": w,
-            "op": "gt",
-            "threshold_pct": -15,
+            "op": op,
+            "threshold_pct": thresh,
         }
     else:
         w = _clamp_int(w_op.get("vol", [20])[0], 10, 126)
+        op = raw_op if raw_op in VALID_COMPARE_OPS else "lt"
+        thresh = 25
+        if isinstance(raw_thresh, (int, float)) and not isinstance(raw_thresh, bool):
+            val = float(raw_thresh)
+            if math.isfinite(val):
+                cand = int(round(val))
+                if 10 <= cand <= 60:
+                    thresh = cand
+                else:
+                    pass
+            else:
+                pass
+        else:
+            pass
         return {
             "type": "primitive",
             "kind": "realized_vol",
             "symbol": "SPY",
             "window": w,
-            "op": "lt",
-            "threshold_pct": 25,
+            "op": op,
+            "threshold_pct": thresh,
         }
 
 
@@ -699,6 +763,18 @@ def compile_factors_to_strategy3(
             }
 
         cadence = VALID_CADENCES[idx % len(VALID_CADENCES)]
+        objective_enum = "risk_adjusted"
+        for f_item in combo:
+            f_map = f_item.get("strategy3_mapping")
+            if isinstance(f_map, Mapping):
+                raw_obj = str(f_map.get("objective_enum") or "").strip().lower()
+                if raw_obj in VALID_OBJECTIVES:
+                    objective_enum = raw_obj
+                    break
+                else:
+                    pass
+            else:
+                pass
         expr_tags = " + ".join(f"{f['family']}:{f['expression']}" for f in combo)
         combo_sig = _canonical_hash([f["expression"] for f in combo])[:8]
         spec: dict[str, Any] = {
@@ -714,7 +790,7 @@ def compile_factors_to_strategy3(
                 max_len=240,
             ),
             "category": category,
-            "objective_enum": "risk_adjusted",
+            "objective_enum": objective_enum,
             "return_basis": "total_return",
             "universe": {"symbols": final_u},
             "regime": {

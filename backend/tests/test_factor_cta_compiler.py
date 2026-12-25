@@ -367,8 +367,11 @@ def test_loop_b_factor_mining_offline_round_trip(tmp_path: Path, monkeypatch: py
     assert cycle_summary["budget"]["max_daily_trials"] == 5
 
     # Cross-day dedup: identical surviving factors on next UTC date must emit identical spec hashes
-    # (no utc_date baked into spec['name']) and skip re-queuing duplicates.
-    spec_day1 = json.loads(compiled_files[0].read_text(encoding="utf-8"))
+    # (no utc_date baked into spec['name']) and skip re-queuing duplicates even after archiving.
+    archived_files = [state_dir / "archive" / "2026-12-20" / p.name for p in compiled_files]
+    assert all(p.is_file() for p in archived_files)
+    assert list((queue_dir / "strategies").glob("fm_2026-12-20_*.json")) == []
+    spec_day1 = json.loads(archived_files[0].read_text(encoding="utf-8"))
     assert "2026-12-20" not in spec_day1["name"]
     next_day_specs = compiler_mod.compile_factors_to_strategy3(
         [
@@ -384,7 +387,7 @@ def test_loop_b_factor_mining_offline_round_trip(tmp_path: Path, monkeypatch: py
     assert len(next_day_specs) == 3
     assert {compiler_mod._canonical_hash(s) for s in next_day_specs} == {
         compiler_mod._canonical_hash(json.loads(p.read_text(encoding="utf-8")))
-        for p in compiled_files
+        for p in archived_files
     }
     fm_day2 = runner_mod._run_factor_mining_stage(
         queue_dir=queue_dir,
@@ -629,6 +632,8 @@ def test_research_loop_service_template_synced():
     assert "UV_CACHE_DIR=__STATE_DIR__/uv-cache" in svc
     assert "--factor-mining" in svc
     assert "--factor-propose-cmd" in svc
+    assert "Environment=TB_RESEARCH_HEALTH_FILE=/var/lib/tb-health/loop_b.json" in svc
+    assert "ReadWritePaths=__STATE_DIR__ -/var/lib/tb-health" in svc
     assert "ExecStartPre=/usr/bin/env mkdir -p __STATE_DIR__/uv-cache" in svc
 
 
@@ -797,3 +802,241 @@ def test_loop_b_merge_and_render_factor_mining_across_cycles(tmp_path: Path):
         _base_summary(None, ts="2026-12-22T04:00:00+00:00")
     )
     assert "## Stage-0 Factor Mining Summary" not in md_without_fm
+
+
+def test_p3_window_5000_panels_hints_feedback_and_repair_retry(tmp_path: Path):
+    import io
+
+    agent_mod = _load_module(
+        "tb_ds_agent_p3", REPO_ROOT / "ops" / "research" / "deepseek_research_agent.py"
+    )
+    compiler_mod = _load_module(
+        "tb_compiler_p3", REPO_ROOT / "ops" / "research" / "factor_cta_compiler.py"
+    )
+
+    # 1. Operator unit & sign table present in factor-propose prompt.
+    prompt_txt = agent_mod._FACTOR_PROPOSE_SYSTEM_PROMPT
+    assert "vol(w)" in prompt_txt and "PERCENTAGE" in prompt_txt
+    assert "dd(w)" in prompt_txt and "NON-POSITIVE" in prompt_txt
+    assert "cross_asset_19" in prompt_txt and "sectors_9" in prompt_txt
+
+    # 2. screen_factor_via_api explicitly sends window=5000 and pre-registered panel symbols.
+    captured_bodies: list[dict[str, Any]] = []
+
+    class _Resp:
+        def __init__(self, payload: dict[str, Any]) -> None:
+            self._buf = io.BytesIO(json.dumps(payload).encode("utf-8"))
+
+        def read(self) -> bytes:
+            return self._buf.read()
+
+        def __enter__(self):
+            return self
+
+        def __exit__(self, *_a):
+            return False
+
+    def _opener(req, timeout=30.0):
+        captured_bodies.append(json.loads(req.data.decode("utf-8")))
+        return _Resp({"oos_accessed": False, "result": {"valid": True, "passed": False}})
+
+    compiler_mod.screen_factor_via_api(
+        api_url="http://127.0.0.1:4200",
+        expression="cs_rank(dd(126))",
+        name="Shallow DD",
+        panel="sectors_9",
+        opener=_opener,
+    )
+    assert captured_bodies[0]["window"] == 5000
+    assert captured_bodies[0]["symbols"] == list(compiler_mod.PRE_REGISTERED_PANELS["sectors_9"])
+
+    compiler_mod.screen_factor_via_api(
+        api_url="http://127.0.0.1:4200",
+        expression="cs_rank(ema(21) / ema(126) - 1)",
+        name="EMA Ratio",
+        panel="cross_asset_19",
+        opener=_opener,
+    )
+    assert len(captured_bodies[1]["symbols"]) == 19
+
+    # 3. compile_factors_to_strategy3 respects bounded strategy3_mapping hints.
+    compiled = compiler_mod.compile_factors_to_strategy3(
+        [
+            {
+                "expression": "-(vol(21) / vol(126))",
+                "family": "vol_regime",
+                "status": "passed",
+                "strategy3_mapping": {
+                    "op": "le",
+                    "threshold_pct": 18,
+                    "objective_enum": "drawdown",
+                },
+            },
+            {
+                "expression": "ema(21) / ema(126) - 1",
+                "family": "trend",
+                "status": "passed",
+            },
+        ],
+        max_combos=1,
+    )
+    assert len(compiled) == 1
+    assert compiled[0]["objective_enum"] == "drawdown"
+    assert compiled[0]["regime"]["signal"]["op"] == "le"
+    assert compiled[0]["regime"]["signal"]["threshold_pct"] == 18
+    assert type(compiled[0]["regime"]["signal"]["threshold_pct"]) is int
+    from app.domain import strategy_spec as sp
+
+    sp.parse_strategy_spec(compiled[0])
+
+    # 4. load_factor_registry_summary returns numeric metrics & failed_reasons.
+    state_dir = tmp_path / "state"
+    state_dir.mkdir()
+    (state_dir / "factor_registry.json").write_text(
+        json.dumps(
+            {
+                "daily_screened_count": 2,
+                "max_daily_candidates": 64,
+                "factors": [
+                    {
+                        "expression": "-cs_rank(dd(126))",
+                        "family": "cross_sectional",
+                        "status": "rejected",
+                        "metrics": {
+                            "rank_ic_mean": -0.02,
+                            "rank_ic_ir": -0.35,
+                            "hac_alpha_t_stat": -1.1,
+                            "failed_reasons": ["hac_alpha_ok", "rank_ic_ir_low"],
+                        },
+                    }
+                ],
+            }
+        ),
+        encoding="utf-8",
+    )
+    reg_sum = agent_mod.load_factor_registry_summary(state_dir)
+    assert len(reg_sum["recent_results"]) == 1
+    assert reg_sum["recent_results"][0]["hac_alpha_t_stat"] == -1.1
+    assert reg_sum["recent_results"][0]["failed_reasons"] == ["hac_alpha_ok", "rank_ic_ir_low"]
+
+    # 5. load_prior_inbox_deltas returns observed, validation_errors, family_counts,
+    #    and untruncated stage2 fail_reasons.
+    inbox_dir = state_dir / "inbox"
+    inbox_dir.mkdir()
+    (inbox_dir / "2026-12-23.json").write_text(
+        json.dumps(
+            {
+                "utc_date": "2026-12-23",
+                "stage1_rejected": [
+                    {
+                        "name": "S1 Bad",
+                        "spec_hash": "h1",
+                        "qualify_data": {
+                            "hypothesis_family": "EQUITY_SPX",
+                            "prefilter": {
+                                "observed": {
+                                    "dev_sharpe_b": 0.1,
+                                    "dev_max_dd_pct": 32.0,
+                                    "dev_active_ratio": 0.5,
+                                    "delta_mdd_pp": -2.0,
+                                },
+                                "failed_reasons": ["r1", "r2", "r3", "r4", "r5"],
+                            },
+                        },
+                    }
+                ],
+                "stage2_failed": [
+                    {
+                        "name": "S2 Bad",
+                        "spec_hash": "h2",
+                        "qualify_data": {
+                            "hypothesis_family": "EQUITY_SPX",
+                            "stage2": {"fail_reasons": ["f1", "f2", "f3", "plateau_failed"]},
+                            "failing_gates": [{"code": "dev_trial_failed", "reason": "failed"}],
+                        },
+                    }
+                ],
+                "errors": [
+                    {
+                        "stage": "stage1",
+                        "file": "bad.json",
+                        "returncode": 10,
+                        "error": "unknown primitive",
+                    }
+                ],
+            }
+        ),
+        encoding="utf-8",
+    )
+    deltas = agent_mod.load_prior_inbox_deltas(state_dir, days=7)
+    assert deltas["family_counts"] == {"EQUITY_SPX": 2}
+    assert deltas["stage1_rejections"][0]["observed"]["dev_max_dd_pct"] == 32.0
+    assert len(deltas["stage1_rejections"][0]["reasons"]) == 5
+    assert "plateau_failed" in deltas["stage2_failures"][0]["fail_reasons"]
+    assert deltas["validation_errors"][0]["returncode"] == 10
+
+    # 6. Authoritative parse_strategy_spec blocks invalid primitive kind + 1-round repair recovers.
+    bad_spec = {
+        "schema_version": "strategy/3",
+        "name": "Bad Primitive",
+        "description": "Invalid primitive test",
+        "category": "trend_following",
+        "objective_enum": "risk_adjusted",
+        "return_basis": "total_return",
+        "universe": {"symbols": ["SPY"]},
+        "regime": {
+            "mode": "signal",
+            "signal": {"type": "primitive", "kind": "macd_fake", "symbol": "SPY"},
+            "exposure_ladder": [0.0, 1.0],
+        },
+        "sizing": {"mode": "single_asset"},
+        "stops": {"mode": "none"},
+        "execution": {
+            "fill_convention": "next_open",
+            "commission_bps": 1.0,
+            "spread_bps": 2.0,
+            "slippage_bps": 2.0,
+        },
+        "risk_limits": {"max_tolerable_dd_pct": 0.25},
+    }
+    ok_bad, reason_bad = agent_mod.validate_generated_strategy_spec(bad_spec)
+    assert ok_bad is False
+    assert "strategy_spec:" in reason_bad
+
+    good_spec = json.loads(json.dumps(bad_spec))
+    good_spec["name"] = "Repaired Trend"
+    good_spec["regime"]["signal"] = {
+        "type": "primitive",
+        "kind": "close_above_sma",
+        "symbol": "SPY",
+        "window": 200,
+    }
+    good_spec["execution"]["cash_yield"] = "US3M"
+    good_spec["execution"]["rebalance_cadence"] = "monthly"
+    good_spec["execution"]["rebalance_band"] = 0.05
+    assert agent_mod.validate_generated_strategy_spec(good_spec) == (True, "ok")
+
+    call_idx = [0]
+
+    def _repair_opener(_req, timeout=30.0):
+        call_idx[0] += 1
+        if call_idx[0] == 1:
+            payload = {"strategies": [bad_spec, good_spec, dict(good_spec, name="Good Two")]}
+        else:
+            payload = {"strategies": [dict(good_spec, name="Good Repaired")]}
+        return _Resp({"choices": [{"message": {"content": json.dumps(payload)}}], "usage": {}})
+
+    queue_dir = tmp_path / "queue"
+    gen_res = agent_mod.run_generate_mode(
+        queue_dir=queue_dir,
+        state_dir=state_dir,
+        examples_dir=REPO_ROOT / "examples" / "strategies",
+        utc_date="2026-12-24",
+        target_count=3,
+        max_repair_rounds=1,
+        environ={"DEEPSEEK_API_KEY": "sk-test-synthetic"},
+        opener=_repair_opener,
+    )
+    assert gen_res["repair_attempted"] is True
+    assert call_idx[0] == 2
+    assert gen_res["written_count"] == 3

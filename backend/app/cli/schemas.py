@@ -1364,17 +1364,20 @@ _NODES: dict[str, Any] = {
     ),
     "qualify_failing_gate": _o("code:s reason:s"),
     "strategies_qualify_prefilter_thr": _o(
-        "min_sharpe:n max_dd_pct:n min_active_ratio:n objective_enum:s? max_cagr_giveup_pp:n?",
-        opt="objective_enum max_cagr_giveup_pp",
+        "min_sharpe:n max_dd_pct:n min_active_ratio:n objective_enum:s? "
+        "max_cagr_giveup_pp:n? effective_max_dd_pct:n?",
+        opt="objective_enum max_cagr_giveup_pp effective_max_dd_pct",
     ),
     "strategies_qualify_prefilter_obs": _o(
         "dev_sharpe_b:n? dev_max_dd_pct:n? dev_active_ratio:n? "
         "dev_cagr_b_pct:n? dev_annualized_turnover:n? breakeven_pass:b? "
         "bench_b_max_dd_pct:n? delta_mdd_pp:n? dev_ulcer_pct:n? "
-        "bench_b_ulcer_pct:n? delta_ulcer_pp:n? bench_b_cagr_pct:n? cagr_giveup_pp:n?",
+        "bench_b_ulcer_pct:n? delta_ulcer_pp:n? bench_b_cagr_pct:n? "
+        "cagr_giveup_pp:n? dev_round_trips:i?",
         opt=(
             "bench_b_max_dd_pct delta_mdd_pp dev_ulcer_pct "
-            "bench_b_ulcer_pct delta_ulcer_pp bench_b_cagr_pct cagr_giveup_pp"
+            "bench_b_ulcer_pct delta_ulcer_pp bench_b_cagr_pct "
+            "cagr_giveup_pp dev_round_trips"
         ),
     ),
     "strategies_qualify_prefilter": _o(
@@ -1395,10 +1398,10 @@ _NODES: dict[str, Any] = {
         "worst_vol_regime_active_cagr_pp:n? math_metrics:o? regime_matrix:o? "
         "max_tolerable_dd_pct:n mc_runs:m:^strategies_qualify_mc_item "
         "worst_mc_engine:s? worst_mc_mdd_p95_pct:n? worst_mc_es_95_pct:n? "
-        "worst_mc_tuw_p95_sessions:n? mc_dd_limit_passed:b?",
+        "worst_mc_tuw_p95_sessions:n? mc_dd_limit_passed:b? fail_reasons:[s]",
         opt=(
             "dsr fdr_m plateau_pass_fraction breakeven_multiplier "
-            "worst_mc_es_95_pct worst_mc_tuw_p95_sessions"
+            "worst_mc_es_95_pct worst_mc_tuw_p95_sessions fail_reasons"
         ),
         nullable=True,
     ),

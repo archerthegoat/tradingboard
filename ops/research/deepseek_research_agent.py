@@ -90,9 +90,22 @@ _FACTOR_PROPOSE_SYSTEM_PROMPT = (
     "`-cs_rank(vol(21))` (depth 3).\n"
     "- Sign orientation rule: Stage-0 screening checks positive `rank_ic_ir >= 0.40` and "
     "positive `hac_alpha_t_stat > 1.5`. Whenever an economic hypothesis expects a negative "
-    "relationship (e.g., lower volatility or shallower drawdown outperforms), wrap the "
-    "expression with unary `-` (e.g., `-(vol(21) / vol(126))`, `-dd(63)`) so higher factor "
-    "score predicts higher forward returns.\n"
+    "relationship (e.g., lower volatility or shallower drawdown outperforms), orient the sign "
+    "so higher factor score predicts higher forward returns.\n"
+    "- Operator Unit & Sign Table (CRITICAL — do NOT mis-scale or invert):\n"
+    "  * `roc(w)`: decimal fractional return (e.g., `0.10` = +10%).\n"
+    "  * `ema(w)` / `sma(w)`: raw price level "
+    "(use dimensionless ratio like `ema(21) / ema(126) - 1`).\n"
+    "  * `vol(w)`: positive annualized PERCENTAGE (median ~16.2; NEVER write `/(vol(w) + 1)` — "
+    "use `/ vol(w)` or `-(vol(21) / vol(126))`).\n"
+    "  * `dd(w)`: NON-POSITIVE drawdown percentage in `[-100, 0]` "
+    "(`0` = at high, `-20` = 20% off high; "
+    "shallower drawdown = HIGHER `dd(w)`, so `+cs_rank(dd(126))` favors shallowest drawdowns and "
+    "`-cs_rank(dd(126))` favors deepest crashes!).\n"
+    "  * `rs(w, bench)`: relative strength ratio (`symbol / bench`).\n"
+    '- Pre-registered full-history panels: optionally set `"panel"` to `"cross_asset_19"` '
+    '(19 liquid ETFs) or `"sectors_9"` '
+    "(9 full-history 2003-2022 SPDR sectors; no `XLC`, no single stocks).\n"
     "Each factor object MUST contain:\n"
     '- `"name"`: concise descriptive label (no trade-order verbs)\n'
     '- `"expression"`: valid expression in the closed grammar (<= 256 chars)\n'
@@ -129,11 +142,22 @@ _GENERATOR_SYSTEM_PROMPT = (
     '1. Every strategy MUST use `schema_version: "strategy/3"`, `execution.fill_convention: '
     '"next_open"`, realistic transaction costs (`commission_bps >= 1.0`, `spread_bps >= 1.0`, '
     "`slippage_bps >= 1.0`), and `risk_limits.max_tolerable_dd_pct` in `[0.12, 0.30]`.\n"
-    "2. Keep degrees of freedom LOW (1-3 orthogonal primitives, clean liquid ETF universe like "
+    "2. Allowed exact enums (any other value fails `rc=10` validation):\n"
+    "   - `primitive.kind`: `close_above_sma`, `ema_cross`, `tsmom`, `donchian_breakout`, "
+    "`realized_vol`, `atr`, `drawdown_from_high`, `rel_strength`, `event_ref`, "
+    "`series_level`, `series_percentile`.\n"
+    "   - `op`: `gt`, `ge`, `lt`, `le`.\n"
+    "   - `combine`: `and`, `or`, `not`, `k_of_n`.\n"
+    "   - `sizing.mode`: `single_asset`, `equal_weight`, `inv_vol`, `vol_target`, "
+    "`cov_vol_target`, `atr_risk`.\n"
+    "   - `stops.mode`: `none`, `atr_trail`, `fixed_dd_stop`.\n"
+    "   - `execution.rebalance_cadence`: `daily`, `weekly`, `monthly`.\n"
+    "3. Keep degrees of freedom LOW (1-3 orthogonal primitives, clean liquid ETF universe like "
     "SPY, QQQ, IWM, TLT, IEF, SHY, GLD, XLB..XLY). Avoid over-parameterized curves.\n"
-    "3. Learn from prior 7-day Stage-1/Stage-2 failure deltas: do NOT repeat already-tested "
-    "spec names or failed parameter patterns.\n"
-    "4. Never include trade-order verbs (buy/sell/order/shares/account/broker) or filesystem paths."
+    "4. Learn from prior 7-day Stage-1/Stage-2 failure deltas: do NOT repeat already-tested "
+    "spec names, diversify away from crowded `family_counts`, "
+    "and fix any prior `validation_errors`.\n"
+    "5. Never include trade-order verbs (buy/sell/order/shares/account/broker) or filesystem paths."
 )
 
 _CRITIC_SYSTEM_PROMPT = (
@@ -346,8 +370,10 @@ def load_prior_inbox_deltas(state_dir: Path | None, *, days: int = 7) -> dict[st
         "days_loaded": 0,
         "seen_hashes": [],
         "prior_names": [],
+        "family_counts": {},
         "stage1_rejections": [],
         "stage2_failures": [],
+        "validation_errors": [],
         "recent_survivors": [],
     }
     if state_dir is None:
@@ -379,6 +405,15 @@ def load_prior_inbox_deltas(state_dir: Path | None, *, days: int = 7) -> dict[st
     files.sort(key=lambda p: p.name, reverse=True)
     seen_hashes: set[str] = set()
     prior_names: set[str] = set()
+    family_counts: dict[str, int] = {}
+
+    def _bump_family(qd_obj: dict[str, Any]) -> str:
+        fam = str(qd_obj.get("hypothesis_family") or "").strip()
+        if fam:
+            family_counts[fam] = family_counts.get(fam, 0) + 1
+        else:
+            pass
+        return fam
 
     for path in files[:days]:
         try:
@@ -406,13 +441,23 @@ def load_prior_inbox_deltas(state_dir: Path | None, *, days: int = 7) -> dict[st
             else:
                 pass
             qd = item.get("qualify_data") if isinstance(item.get("qualify_data"), dict) else {}
-            reasons = (qd.get("prefilter") or {}).get("failed_reasons") or []
+            fam = _bump_family(qd)
+            pf = qd.get("prefilter") if isinstance(qd.get("prefilter"), dict) else {}
+            reasons = pf.get("failed_reasons") or []
+            obs = pf.get("observed") if isinstance(pf.get("observed"), dict) else {}
             if len(summary["stage1_rejections"]) < 20:
                 summary["stage1_rejections"].append(
                     {
                         "date": utc_date,
                         "name": str(item.get("name") or item.get("file") or ""),
-                        "reasons": [str(r)[:120] for r in reasons[:4]],
+                        "hypothesis_family": fam,
+                        "observed": {
+                            "dev_sharpe_b": obs.get("dev_sharpe_b"),
+                            "dev_max_dd_pct": obs.get("dev_max_dd_pct"),
+                            "dev_active_ratio": obs.get("dev_active_ratio"),
+                            "delta_mdd_pp": obs.get("delta_mdd_pp"),
+                        },
+                        "reasons": [str(r)[:180] for r in reasons],
                     }
                 )
             else:
@@ -432,13 +477,41 @@ def load_prior_inbox_deltas(state_dir: Path | None, *, days: int = 7) -> dict[st
             else:
                 pass
             qd = item.get("qualify_data") if isinstance(item.get("qualify_data"), dict) else {}
-            gates = [str(g.get("code") or "") for g in (qd.get("failing_gates") or [])]
+            fam = _bump_family(qd)
+            s2 = qd.get("stage2") if isinstance(qd.get("stage2"), dict) else {}
+            raw_gate_objs = [g for g in (qd.get("failing_gates") or []) if isinstance(g, dict)]
+            gates = [str(g.get("code") or "") for g in raw_gate_objs if g.get("code")]
+            raw_fail_reasons = (
+                [str(r)[:200] for r in s2["fail_reasons"]]
+                if isinstance(s2.get("fail_reasons"), list) and s2.get("fail_reasons")
+                else [str(g.get("reason") or "")[:200] for g in raw_gate_objs if g.get("reason")]
+            )
             if len(summary["stage2_failures"]) < 20:
                 summary["stage2_failures"].append(
                     {
                         "date": utc_date,
                         "name": str(item.get("name") or item.get("file") or ""),
-                        "failing_gates": gates[:6],
+                        "hypothesis_family": fam,
+                        "failing_gates": gates,
+                        "fail_reasons": raw_fail_reasons,
+                    }
+                )
+            else:
+                pass
+
+        for err in raw.get("errors") or []:
+            if not isinstance(err, dict):
+                continue
+            else:
+                pass
+            if len(summary["validation_errors"]) < 15:
+                summary["validation_errors"].append(
+                    {
+                        "date": utc_date,
+                        "stage": str(err.get("stage") or ""),
+                        "file": str(err.get("file") or ""),
+                        "returncode": err.get("returncode"),
+                        "error": str(err.get("error") or "")[:240],
                     }
                 )
             else:
@@ -457,6 +530,8 @@ def load_prior_inbox_deltas(state_dir: Path | None, *, days: int = 7) -> dict[st
                 prior_names.add(str(item["name"]))
             else:
                 pass
+            qd = item.get("qualify_data") if isinstance(item.get("qualify_data"), dict) else {}
+            _bump_family(qd)
             if len(summary["recent_survivors"]) < 10:
                 summary["recent_survivors"].append(
                     {"date": utc_date, "name": str(item.get("name") or item.get("file") or "")}
@@ -464,6 +539,7 @@ def load_prior_inbox_deltas(state_dir: Path | None, *, days: int = 7) -> dict[st
             else:
                 pass
 
+    summary["family_counts"] = dict(sorted(family_counts.items()))
     summary["seen_hashes"] = sorted(seen_hashes)
     summary["prior_names"] = sorted(prior_names)
     return summary
@@ -573,7 +649,22 @@ def validate_generated_strategy_spec(spec: Any) -> tuple[bool, str]:
     if not isinstance(spec.get("stops"), dict):
         return False, "stops must be a JSON object"
     else:
+        pass
+
+    backend_dir = Path(__file__).resolve().parents[2] / "backend"
+    if backend_dir.is_dir() and str(backend_dir) not in sys.path:
+        sys.path.insert(0, str(backend_dir))
+    else:
+        pass
+    try:
+        from app.domain import strategy_spec as _sp
+    except ImportError:
         return True, "ok"
+    try:
+        _sp.parse_strategy_spec(spec)
+    except (ValueError, _sp.StrategySpecError) as exc:
+        return False, f"strategy_spec: {exc}"
+    return True, "ok"
 
 
 def run_generate_mode(
@@ -586,6 +677,7 @@ def run_generate_mode(
     model: str | None = None,
     timeout: float = DEFAULT_TIMEOUT,
     dry_run: bool = False,
+    max_repair_rounds: int = 1,
     environ: dict[str, str] | None = None,
     opener: Callable[..., Any] | None = None,
 ) -> dict[str, Any]:
@@ -653,28 +745,74 @@ def run_generate_mode(
 
     written_files: list[str] = []
     rejected: list[dict[str, str]] = []
+    rejected_details: list[dict[str, Any]] = []
     skipped_duplicates = 0
 
-    for idx, candidate in enumerate(raw_specs[:clamped_count], start=1):
-        ok, reason = validate_generated_strategy_spec(candidate)
-        if not ok:
-            rejected.append({"index": str(idx), "reason": reason})
-            continue
-        else:
+    def _process_candidates(items: list[Any], *, prefix: str = "") -> None:
+        nonlocal skipped_duplicates
+        for idx, candidate in enumerate(items, start=1):
+            ok, reason = validate_generated_strategy_spec(candidate)
+            if not ok:
+                rejected.append({"index": f"{prefix}{idx}", "reason": reason})
+                rejected_details.append({"candidate": candidate, "reason": reason})
+                continue
+            else:
+                pass
+            c_hash = _canonical_hash(candidate)
+            if c_hash in seen_hashes:
+                skipped_duplicates += 1
+                continue
+            else:
+                seen_hashes.add(c_hash)
+            safe_date = re.sub(r"[^0-9\-]", "", utc_date) or "unknown"
+            fname = f"ds_{safe_date}_{len(written_files) + 1:02d}_{c_hash[:8]}.json"
+            if not dry_run:
+                _atomic_write_json(strategies_dir / fname, candidate)
+            else:
+                pass
+            written_files.append(fname)
+
+    _process_candidates(raw_specs[:clamped_count])
+
+    repair_attempted = False
+    if rejected_details and len(written_files) < clamped_count and max_repair_rounds > 0:
+        repair_attempted = True
+        need_n = min(len(rejected_details), clamped_count - len(written_files))
+        repair_prompt = (
+            f"Repair the following {need_n} rejected `strategy/3` candidate(s) so they pass "
+            "`parse_strategy_spec` strictly. Fix ONLY the reported validation error(s) without "
+            "changing the economic intent or introducing forbidden words/paths.\n\n"
+            f"{json.dumps(rejected_details[:need_n], ensure_ascii=False)}\n\n"
+            "Return strictly JSON: "
+            f'{{"strategies": [ ...{need_n} repaired strategy/3 objects... ]}}'
+        )
+        try:
+            rep_content, _ = call_deepseek_json(
+                messages=[
+                    {"role": "system", "content": _GENERATOR_SYSTEM_PROMPT},
+                    {"role": "user", "content": repair_prompt},
+                ],
+                model=chosen_model,
+                api_key=api_key,
+                api_base=api_base,
+                use_json_format=True,
+                temperature=0.2,
+                max_tokens=4096,
+                timeout=timeout,
+                opener=opener,
+            )
+            rep_parsed = _extract_json_payload(rep_content)
+            rep_specs: list[Any] = (
+                rep_parsed["strategies"]
+                if isinstance(rep_parsed, dict) and isinstance(rep_parsed.get("strategies"), list)
+                else (rep_parsed if isinstance(rep_parsed, list) else [])
+            )
+            rejected_details.clear()
+            _process_candidates(rep_specs[:need_n], prefix="repair_")
+        except (ResearchAgentError, StopIteration, RuntimeError, ValueError):
             pass
-        c_hash = _canonical_hash(candidate)
-        if c_hash in seen_hashes:
-            skipped_duplicates += 1
-            continue
-        else:
-            seen_hashes.add(c_hash)
-        safe_date = re.sub(r"[^0-9\-]", "", utc_date) or "unknown"
-        fname = f"ds_{safe_date}_{idx:02d}_{c_hash[:8]}.json"
-        if not dry_run:
-            _atomic_write_json(strategies_dir / fname, candidate)
-        else:
-            pass
-        written_files.append(fname)
+    else:
+        pass
 
     return {
         "mode": "generate",
@@ -685,6 +823,7 @@ def run_generate_mode(
         "examples_loaded": len(examples),
         "prior_days_loaded": prior_deltas["days_loaded"],
         "candidates_received": len(raw_specs),
+        "repair_attempted": repair_attempted,
         "written_count": len(written_files),
         "skipped_duplicates": skipped_duplicates,
         "rejected_count": len(rejected),
@@ -819,7 +958,7 @@ def run_critic_mode(
 
 
 def load_factor_registry_summary(state_dir: Path | None) -> dict[str, Any]:
-    """Summarize `<state-dir>/factor_registry.json` so rejected/seen factors aren't repeated."""
+    """Summarize `<state-dir>/factor_registry.json` with numeric metrics & failure deltas."""
     summary: dict[str, Any] = {
         "exists": False,
         "daily_screened_count": 0,
@@ -827,6 +966,7 @@ def load_factor_registry_summary(state_dir: Path | None) -> dict[str, Any]:
         "accepted_expressions": [],
         "rejected_expressions": [],
         "seen_expressions": [],
+        "recent_results": [],
     }
     if state_dir is None:
         return summary
@@ -848,6 +988,7 @@ def load_factor_registry_summary(state_dir: Path | None) -> dict[str, Any]:
     accepted: list[str] = []
     rejected: list[str] = []
     seen: list[str] = []
+    recent_results: list[dict[str, Any]] = []
     for entry in raw.get("factors") or []:
         if not isinstance(entry, dict):
             continue
@@ -859,16 +1000,33 @@ def load_factor_registry_summary(state_dir: Path | None) -> dict[str, Any]:
         else:
             pass
         seen.append(expr)
-        if entry.get("status") == "passed":
+        status = str(entry.get("status") or "rejected")
+        if status == "passed":
             accepted.append(expr)
         else:
             rejected.append(expr)
+        metrics = entry.get("metrics") if isinstance(entry.get("metrics"), dict) else {}
+        recent_results.append(
+            {
+                "expression": expr,
+                "family": str(entry.get("family") or ""),
+                "status": status,
+                "rank_ic_mean": metrics.get("rank_ic_mean"),
+                "rank_ic_ir": metrics.get("rank_ic_ir"),
+                "ts_ic_mean": metrics.get("ts_ic_mean"),
+                "lag1_autocorr": metrics.get("lag1_autocorr"),
+                "max_corr_registry": metrics.get("max_corr_registry"),
+                "hac_alpha_t_stat": metrics.get("hac_alpha_t_stat"),
+                "failed_reasons": [str(r)[:180] for r in (metrics.get("failed_reasons") or [])],
+            }
+        )
     summary["exists"] = True
     summary["daily_screened_count"] = max(0, int(raw.get("daily_screened_count") or 0))
     summary["max_daily_candidates"] = int(raw.get("max_daily_candidates") or 64)
     summary["accepted_expressions"] = accepted[-40:]
     summary["rejected_expressions"] = rejected[-80:]
     summary["seen_expressions"] = sorted(set(seen))
+    summary["recent_results"] = recent_results[-30:]
     return summary
 
 
@@ -1154,15 +1312,20 @@ def run_factor_propose_mode(
             continue
         else:
             seen_exprs.add(expr_key)
-        accepted.append(
-            {
-                "name": str(candidate["name"]).strip(),
-                "expression": norm_expr,
-                "family": str(candidate["family"]).strip().lower(),
-                "economic_hypothesis": str(candidate["economic_hypothesis"]).strip(),
-                "strategy3_mapping": dict(candidate["strategy3_mapping"]),
-            }
-        )
+        raw_panel = str(candidate.get("panel") or "").strip().lower()
+        clean_panel = raw_panel if raw_panel in {"cross_asset_19", "sectors_9"} else None
+        prop_entry: dict[str, Any] = {
+            "name": str(candidate["name"]).strip(),
+            "expression": norm_expr,
+            "family": str(candidate["family"]).strip().lower(),
+            "economic_hypothesis": str(candidate["economic_hypothesis"]).strip(),
+            "strategy3_mapping": dict(candidate["strategy3_mapping"]),
+        }
+        if clean_panel is not None:
+            prop_entry["panel"] = clean_panel
+        else:
+            pass
+        accepted.append(prop_entry)
 
     out_path = proposals_out
     if out_path is None and state_dir is not None:

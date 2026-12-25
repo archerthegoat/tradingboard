@@ -41,6 +41,7 @@ import math
 import os
 import re
 import shlex
+import shutil
 import subprocess
 import sys
 from datetime import datetime, timezone
@@ -605,6 +606,105 @@ def _load_factor_compiler_module() -> Any:
     return mod
 
 
+def _write_unit_health(health_file: Path | None, payload: dict[str, Any]) -> None:
+    """Atomically write `tb.unit_health/1` JSON (`0644`), preserving prior `last_ok_at`."""
+    if health_file is None:
+        return
+    else:
+        pass
+    if health_file.is_symlink():
+        raise OSError(f"refusing to write unit health through symlink: {health_file}")
+    else:
+        pass
+    health_file.parent.mkdir(parents=True, exist_ok=True)
+    merged = dict(payload)
+    merged["schema_version"] = "tb.unit_health/1"
+    if merged.get("status") == "ok":
+        merged["last_ok_at"] = merged.get("last_run_at")
+    elif not merged.get("last_ok_at") and health_file.is_file():
+        try:
+            prev = json.loads(health_file.read_text(encoding="utf-8"))
+            if isinstance(prev, dict) and prev.get("last_ok_at"):
+                merged["last_ok_at"] = str(prev["last_ok_at"])
+            else:
+                pass
+        except (OSError, ValueError):
+            pass
+    else:
+        pass
+    tmp_path = health_file.with_suffix(f"{health_file.suffix}.tmp.{os.getpid()}")
+    tmp_path.write_text(json.dumps(merged, ensure_ascii=False, indent=2) + "\n", encoding="utf-8")
+    os.chmod(tmp_path, 0o644)
+    os.replace(tmp_path, health_file)
+
+
+def _read_budget_used(budget_path: Path, utc_date: str) -> int:
+    if not budget_path.is_file():
+        return 0
+    else:
+        pass
+    try:
+        raw = json.loads(budget_path.read_text(encoding="utf-8"))
+    except (OSError, ValueError):
+        return 0
+    if not isinstance(raw, dict) or raw.get("utc_date") != utc_date:
+        return 0
+    else:
+        raw_used = raw.get("trials_used")
+        if raw_used is None:
+            raw_used = raw.get("used")
+        else:
+            pass
+        if isinstance(raw_used, int) and not isinstance(raw_used, bool):
+            return max(0, raw_used)
+        else:
+            return 0
+
+
+def _sync_budget_file(budget_path: Path, *, utc_date: str, trials_used: int) -> None:
+    payload: dict[str, Any] = {}
+    if budget_path.is_file():
+        try:
+            raw = json.loads(budget_path.read_text(encoding="utf-8"))
+            if isinstance(raw, dict) and raw.get("utc_date") == utc_date:
+                payload = dict(raw)
+            else:
+                pass
+        except (OSError, ValueError):
+            payload = {}
+    else:
+        pass
+    payload["utc_date"] = utc_date
+    payload["trials_used"] = max(0, int(trials_used))
+    _atomic_write_json(budget_path, payload)
+
+
+def _archive_strategy_file(path: Path, *, queue_dir: Path, state_dir: Path, utc_date: str) -> bool:
+    """Move a processed file inside `queue_dir/strategies/` into `state_dir/archive/<date>/`."""
+    if path.is_symlink():
+        return False
+    else:
+        pass
+    strategies_dir = (queue_dir / "strategies").resolve()
+    try:
+        resolved = path.resolve()
+    except OSError:
+        return False
+    if not resolved.is_relative_to(strategies_dir) or not resolved.is_file():
+        return False
+    else:
+        pass
+    safe_date = re.sub(r"[^0-9\-]", "", utc_date) or "unknown"
+    dest_dir = state_dir / "archive" / safe_date
+    dest_dir.mkdir(parents=True, exist_ok=True)
+    dest = dest_dir / path.name
+    try:
+        shutil.move(str(resolved), str(dest))
+    except OSError:
+        return False
+    return True
+
+
 def _run_factor_mining_stage(
     *,
     queue_dir: Path,
@@ -697,11 +797,15 @@ def _run_factor_mining_stage(
         mapping = (
             item.get("strategy3_mapping") if isinstance(item.get("strategy3_mapping"), dict) else {}
         )
+        raw_panel = str(item.get("panel") or "").strip().lower()
+        panel = raw_panel if raw_panel in compiler.PRE_REGISTERED_PANELS else None
         try:
             resp = compiler.screen_factor_via_api(
                 api_url=api_url,
                 expression=expr,
                 name=name,
+                panel=panel,
+                window=compiler.DEFAULT_SCREEN_WINDOW,
                 registry_returns=compiler.surviving_registry_returns(registry),
                 timeout=float(min(timeout, 120)),
                 environ=scrubbed_env,
@@ -1635,6 +1739,10 @@ def run_cycle(args: argparse.Namespace) -> dict[str, Any]:
 
     state = load_state(state_path, utc_date)
     max_daily = int(args.max_daily_trials)
+    raw_health = (
+        getattr(args, "health_file", None) or os.environ.get("TB_RESEARCH_HEALTH_FILE", "").strip()
+    )
+    health_file = Path(raw_health) if raw_health else None
 
     if pause_file.exists():
         summary = {
@@ -1671,6 +1779,21 @@ def run_cycle(args: argparse.Namespace) -> dict[str, Any]:
             "deferred_budget": [],
             "errors": [],
         }
+        if not args.dry_run:
+            _write_unit_health(
+                health_file,
+                {
+                    "unit": "tb-research-loop",
+                    "status": "paused",
+                    "exit_code": 0,
+                    "last_run_at": generated_at,
+                    "summary": "paused via PAUSE file",
+                    "error": None,
+                    "action_needed_count": 0,
+                },
+            )
+        else:
+            pass
         return summary
     else:
         pass
@@ -1736,8 +1859,11 @@ def run_cycle(args: argparse.Namespace) -> dict[str, Any]:
     seen_specs: dict[str, Any] = state["seen_specs"]
     batch_seen_hashes: set[str] = set()
     batch_seen_tb_hashes: set[str] = set()
-    used_before = int(state["daily_trials_used"])
+    budget_used_disk = _read_budget_used(budget_file, utc_date)
+    used_before = max(int(state["daily_trials_used"]), budget_used_disk)
     used_now = used_before
+    archive_enabled = bool(getattr(args, "archive_processed", True))
+    to_archive: list[Path] = []
 
     # Stage 1: Zero-ledger pre-filter across all unseen queued candidates (with in-cycle dedup!).
     for path in queue_files:
@@ -1746,6 +1872,7 @@ def run_cycle(args: argparse.Namespace) -> dict[str, Any]:
         except (OSError, ValueError) as exc:
             invalid_count += 1
             errors.append({"file": path.name, "stage": "parse", "error": str(exc)})
+            to_archive.append(path)
             continue
 
         if not isinstance(payload, dict):
@@ -1753,6 +1880,7 @@ def run_cycle(args: argparse.Namespace) -> dict[str, Any]:
             errors.append(
                 {"file": path.name, "stage": "parse", "error": "top-level JSON must be object"}
             )
+            to_archive.append(path)
             continue
         else:
             pass
@@ -1763,6 +1891,7 @@ def run_cycle(args: argparse.Namespace) -> dict[str, Any]:
             errors.append(
                 {"file": path.name, "stage": "classify", "error": "unrecognized spec kind"}
             )
+            to_archive.append(path)
             continue
         else:
             pass
@@ -1770,6 +1899,7 @@ def run_cycle(args: argparse.Namespace) -> dict[str, Any]:
         c_hash = canonical_spec_hash(payload)
         if c_hash in batch_seen_hashes:
             skipped_seen += 1
+            to_archive.append(path)
             continue
         else:
             batch_seen_hashes.add(c_hash)
@@ -1779,6 +1909,7 @@ def run_cycle(args: argparse.Namespace) -> dict[str, Any]:
             prev_status = seen_entry.get("status") if isinstance(seen_entry, dict) else None
             if prev_status != "deferred_budget":
                 skipped_seen += 1
+                to_archive.append(path)
                 continue
             else:
                 pass
@@ -1818,6 +1949,7 @@ def run_cycle(args: argparse.Namespace) -> dict[str, Any]:
                     "error": err_msg[:300],
                     "ledger_touched": False,
                 }
+                to_archive.append(path)
             else:
                 pass
             continue
@@ -1855,6 +1987,7 @@ def run_cycle(args: argparse.Namespace) -> dict[str, Any]:
                 "utc_date": utc_date,
                 "ledger_touched": False,
             }
+            to_archive.append(path)
 
     # Rank Stage-1 survivors best-first before allocating scarce UTC daily Stage-2 trial budget.
     stage1_passed_items.sort(
@@ -1917,6 +2050,7 @@ def run_cycle(args: argparse.Namespace) -> dict[str, Any]:
                     "error": err_msg2[:300],
                     "ledger_touched": False,
                 }
+                to_archive.append(rec["path"])
             else:
                 pass
             continue
@@ -1975,6 +2109,7 @@ def run_cycle(args: argparse.Namespace) -> dict[str, Any]:
                 "strategy_id": qdata2.get("strategy_id"),
                 "event_id": qdata2.get("event_id"),
             }
+            to_archive.append(rec["path"])
         else:
             stage2_failed.append(rec)
             seen_specs[rec["spec_hash"]] = {
@@ -1984,6 +2119,7 @@ def run_cycle(args: argparse.Namespace) -> dict[str, Any]:
                 "utc_date": utc_date,
                 "ledger_touched": bool(qdata2.get("ledger_touched")),
             }
+            to_archive.append(rec["path"])
 
     if used_now >= max_daily:
         budget_reached = True
@@ -1995,19 +2131,39 @@ def run_cycle(args: argparse.Namespace) -> dict[str, Any]:
         for err in errors
         if err.get("stage") in {"stage1", "stage2"} and err.get("returncode") != 10
     ]
+    rc10_errors = [err for err in errors if err.get("returncode") == 10]
+    fm_errors = (factor_mining_result or {}).get("errors") or []
+    fm_propose = (factor_mining_result or {}).get("propose")
+    propose_failed = isinstance(fm_propose, dict) and fm_propose.get("returncode") not in (None, 0)
+    gen_failed = isinstance(generator_result, dict) and generator_result.get("returncode") not in (
+        None,
+        0,
+    )
     if op_errors and stage1_screened == 0 and stage2_committed == 0:
         status = "error"
     elif budget_reached and deferred_budget:
         status = "DAILY_TRIAL_BUDGET_REACHED"
-    elif op_errors:
+    elif op_errors or rc10_errors or fm_errors or propose_failed or gen_failed:
         status = "degraded"
     else:
         status = "ok"
     state["daily_trials_used"] = used_now
     state["last_run_at"] = generated_at
     state["last_status"] = status
+    archived_count = 0
     if not args.dry_run:
         _atomic_write_json(state_path, state)
+        _sync_budget_file(budget_file, utc_date=utc_date, trials_used=used_now)
+        if archive_enabled:
+            for arc_path in to_archive:
+                if _archive_strategy_file(
+                    arc_path, queue_dir=queue_dir, state_dir=state_dir, utc_date=utc_date
+                ):
+                    archived_count += 1
+                else:
+                    pass
+        else:
+            pass
     else:
         pass
 
@@ -2052,6 +2208,7 @@ def run_cycle(args: argparse.Namespace) -> dict[str, Any]:
             "deferred_budget": len(deferred_budget),
             "promote_ready": len(survivors),
             "errors": len(errors),
+            "archived": archived_count,
         },
         "survivors": [_public_rec(r) for r in survivors],
         "stage2_failed": [_public_rec(r) for r in stage2_failed],
@@ -2065,6 +2222,51 @@ def run_cycle(args: argparse.Namespace) -> dict[str, Any]:
         inbox_md = render_daily_inbox(merged_inbox)
         _atomic_write_json(inbox_json_path, merged_inbox)
         _atomic_write_text(inbox_path, inbox_md)
+        health_status = (
+            "failed" if status == "error" else ("degraded" if status == "degraded" else "ok")
+        )
+        health_err: str | None = None
+        if health_status in {"failed", "degraded"}:
+            err_parts: list[str] = []
+            if rc10_errors:
+                err_parts.append(f"rc10={len(rc10_errors)}")
+            else:
+                pass
+            if fm_errors:
+                err_parts.append(f"fm_errors={len(fm_errors)}")
+            else:
+                pass
+            if op_errors:
+                err_parts.append(f"op_errors={len(op_errors)}")
+            else:
+                pass
+            if propose_failed:
+                err_parts.append("propose_failed")
+            else:
+                pass
+            if gen_failed:
+                err_parts.append("generator_failed")
+            else:
+                pass
+            health_err = ", ".join(err_parts) if err_parts else status
+        else:
+            pass
+        _write_unit_health(
+            health_file,
+            {
+                "unit": "tb-research-loop",
+                "status": health_status,
+                "exit_code": 1 if health_status == "failed" else 0,
+                "last_run_at": generated_at,
+                "summary": (
+                    f"status={status} s1={stage1_screened} s2={stage2_committed} "
+                    f"survivors={len(survivors)} errors={len(errors)}"
+                ),
+                "error": health_err,
+                "action_needed_count": len(survivors)
+                + (1 if health_status in {"failed", "degraded"} else 0),
+            },
+        )
     else:
         pass
     return summary
@@ -2183,6 +2385,18 @@ def build_parser() -> argparse.ArgumentParser:
         "--reprocess",
         action="store_true",
         help="Re-screen specs already recorded in state.json",
+    )
+    parser.add_argument(
+        "--archive-processed",
+        action=argparse.BooleanOptionalAction,
+        default=True,
+        help="Archive processed queue/strategies/*.json into state_dir/archive/<date>/",
+    )
+    parser.add_argument(
+        "--health-file",
+        type=Path,
+        default=None,
+        help="Optional atomic 0644 tb.unit_health/1 output path (env TB_RESEARCH_HEALTH_FILE)",
     )
     parser.add_argument(
         "--once",
