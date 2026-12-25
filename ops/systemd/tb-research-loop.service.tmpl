@@ -25,6 +25,7 @@ Environment=OPENBLAS_NUM_THREADS=1
 Environment=OMP_NUM_THREADS=1
 Environment=MKL_NUM_THREADS=1
 Environment=TB_ACTOR=agent
+Environment=TB_RESEARCH_HEALTH_FILE=/var/lib/tb-health/loop_b.json
 EnvironmentFile=-__STATE_DIR__/research.env
 ExecStartPre=/usr/bin/env mkdir -p __STATE_DIR__/uv-cache __STATE_DIR__/queue/strategies __STATE_DIR__/inbox
 # v17 /max D3: factor mining (--factor-mining / --factor-propose-cmd) retired from scheduled loop.
@@ -40,6 +41,6 @@ NoNewPrivileges=true
 ProtectSystem=strict
 ProtectHome=read-only
 PrivateTmp=true
-ReadWritePaths=__STATE_DIR__
+ReadWritePaths=__STATE_DIR__ -/var/lib/tb-health
 StandardOutput=journal
 StandardError=journal

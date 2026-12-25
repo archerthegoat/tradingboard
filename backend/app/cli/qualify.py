@@ -772,6 +772,7 @@ def _eval_strategy_prefilter(
     min_sharpe: float,
     max_dd_pct: float,
     min_active_ratio: float,
+    max_tolerable_dd_pct: float | None = None,
 ) -> dict[str, Any]:
     report = bt_data.get("report")
     rep_map = report if isinstance(report, Mapping) else {}
@@ -779,7 +780,12 @@ def _eval_strategy_prefilter(
     sharpe_b = _finite_float(hac_b.get("sr_ann")) if isinstance(hac_b, Mapping) else None
     mdd_frac = _finite_float(rep_map.get("mdd_strat_dev_stage_b_frac"))
     mdd_pct = round(mdd_frac * 100.0, 4) if mdd_frac is not None else None
+    dev_bench = rep_map.get("dev_benchmark")
     bench_mdd_frac = _finite_float(rep_map.get("mdd_bench_b_dev_stage_b_frac"))
+    if bench_mdd_frac is None and isinstance(dev_bench, Mapping):
+        bench_mdd_frac = _finite_float(dev_bench.get("mdd_b_stage_b_frac"))
+    else:
+        pass
     bench_mdd_pct = round(bench_mdd_frac * 100.0, 4) if bench_mdd_frac is not None else None
     delta_mdd_pp = _finite_float(rep_map.get("delta_mdd_dev_stage_b_pp"))
     if delta_mdd_pp is None and bench_mdd_pct is not None and mdd_pct is not None:
@@ -787,7 +793,6 @@ def _eval_strategy_prefilter(
     else:
         pass
 
-    dev_bench = rep_map.get("dev_benchmark")
     bench_b_cagr_pct = (
         _finite_float(dev_bench.get("cagr_b_stage_b_pct"))
         if isinstance(dev_bench, Mapping)
@@ -807,6 +812,26 @@ def _eval_strategy_prefilter(
 
     act = rep_map.get("dev_activity")
     active_ratio = _finite_float(act.get("e_bar")) if isinstance(act, Mapping) else None
+    dev_round_trips: int | None = None
+    dev_activity_passed: bool | None = None
+    dev_activity_block: str | None = None
+    if isinstance(act, Mapping):
+        raw_rt = act.get("round_trips")
+        if isinstance(raw_rt, int) and not isinstance(raw_rt, bool):
+            dev_round_trips = raw_rt
+        else:
+            pass
+        if isinstance(act.get("passed"), bool):
+            dev_activity_passed = act["passed"]
+        else:
+            pass
+        raw_blk = act.get("block_code")
+        if isinstance(raw_blk, str) and raw_blk.strip():
+            dev_activity_block = raw_blk.strip()
+        else:
+            pass
+    else:
+        pass
     rg = rep_map.get("reality_gap_dev")
     comp = rg.get("compounded") if isinstance(rg, Mapping) else None
     cagr_b = _finite_float(comp.get("cagr_b")) if isinstance(comp, Mapping) else None
@@ -817,7 +842,27 @@ def _eval_strategy_prefilter(
     else:
         pass
     turn_ann = _finite_float(rg.get("annualized_turnover")) if isinstance(rg, Mapping) else None
-    breakeven_pass = bool(rep_map.get("breakeven_pass")) if "breakeven_pass" in rep_map else None
+    breakeven_pass: bool | None = None
+    if "breakeven_pass" in rep_map and isinstance(rep_map["breakeven_pass"], bool):
+        breakeven_pass = rep_map["breakeven_pass"]
+    else:
+        be_lin = rep_map.get("breakeven_linear")
+        if isinstance(be_lin, Mapping) and isinstance(be_lin.get("status"), str):
+            be_status = be_lin["status"].strip().lower()
+            if be_status == "fail":
+                breakeven_pass = False
+            elif be_status == "pass":
+                breakeven_pass = True
+            else:
+                pass
+        else:
+            pass
+
+    effective_max_dd = float(max_dd_pct)
+    if max_tolerable_dd_pct is not None:
+        effective_max_dd = min(effective_max_dd, float(max_tolerable_dd_pct))
+    else:
+        pass
 
     failed: list[str] = []
     if objective_enum == "drawdown":
@@ -854,8 +899,11 @@ def _eval_strategy_prefilter(
 
     if mdd_pct is None:
         failed.append("Dev Stage-B 最大回撤缺失")
-    elif mdd_pct > max_dd_pct:
-        failed.append(f"Dev Stage-B 最大回撤 {mdd_pct:.2f}% > 预筛上限 {max_dd_pct:.2f}%")
+    elif mdd_pct > effective_max_dd:
+        if max_tolerable_dd_pct is not None and float(max_tolerable_dd_pct) < float(max_dd_pct):
+            failed.append(f"Dev Stage-B 最大回撤 {mdd_pct:.2f}% > 策略上限 {effective_max_dd:.2f}%")
+        else:
+            failed.append(f"Dev Stage-B 最大回撤 {mdd_pct:.2f}% > 预筛上限 {effective_max_dd:.2f}%")
     else:
         pass
 
@@ -866,10 +914,23 @@ def _eval_strategy_prefilter(
     else:
         pass
 
+    if dev_activity_passed is False:
+        blk_str = dev_activity_block or "insufficient_dev"
+        rt_str = str(dev_round_trips) if dev_round_trips is not None else "N/A"
+        failed.append(f"Dev 交易活跃度未达标（{blk_str}, round_trips={rt_str}）")
+    else:
+        pass
+
+    if breakeven_pass is False:
+        failed.append("Dev 摩擦盈亏平衡检验未通过（breakeven_pass=false）")
+    else:
+        pass
+
     thresholds: dict[str, Any] = {
         "objective_enum": objective_enum,
         "min_sharpe": float(min_sharpe),
         "max_dd_pct": float(max_dd_pct),
+        "effective_max_dd_pct": effective_max_dd,
         "min_active_ratio": float(min_active_ratio),
     }
     if objective_enum == "drawdown":
@@ -889,6 +950,7 @@ def _eval_strategy_prefilter(
             "bench_b_ulcer_pct": bench_b_ulcer_pct,
             "delta_ulcer_pp": delta_ulcer_pp,
             "dev_active_ratio": active_ratio,
+            "dev_round_trips": dev_round_trips,
             "dev_cagr_b_pct": cagr_b_pct,
             "bench_b_cagr_pct": bench_b_cagr_pct,
             "cagr_giveup_pp": cagr_giveup_pp,
@@ -1054,6 +1116,7 @@ def _qualify_single_strategy_spec(
         min_sharpe=float(args.min_sharpe),
         max_dd_pct=float(args.max_dd_pct),
         min_active_ratio=float(args.min_active_ratio),
+        max_tolerable_dd_pct=max_tol_dd_pct,
     )
 
     dev_start = bt_data.get("dev_start")
@@ -1591,11 +1654,15 @@ def _qualify_single_strategy_spec(
         else:
             pass
 
+    raw_fails_list = (
+        [str(x) for x in trial_rep_map.get("fail_reasons")]
+        if isinstance(trial_rep_map.get("fail_reasons"), list)
+        else []
+    )
     if dev_pass is not True:
-        raw_fails = trial_rep_map.get("fail_reasons")
         detail = (
-            "；".join(str(x) for x in raw_fails[:3])
-            if isinstance(raw_fails, list) and raw_fails
+            "；".join(raw_fails_list)
+            if raw_fails_list
             else f"explore verdict={trial_obj.get('verdict')}"
         )
         _add_gate("dev_trial_failed", f"Dev 探索检验未通过：{detail}")
@@ -1676,6 +1743,7 @@ def _qualify_single_strategy_spec(
         "trial_id": trial_obj.get("id"),
         "trial_verdict": trial_obj.get("verdict"),
         "dev_pass": dev_pass,
+        "fail_reasons": raw_fails_list,
         "fdr_pass": fdr_pass,
         "fdr_q": fdr_q,
         "fdr_m": fdr_m,
