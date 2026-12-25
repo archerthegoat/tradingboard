@@ -692,7 +692,7 @@ function FanConeSvg({
               <text
                 x={cx}
                 y={height - 8}
-                textAnchor={i === days.length - 1 ? 'end' : 'middle'}
+                textAnchor="middle"
                 fontSize={12}
                 fill={hasEvents ? '#B45309' : '#475569'}
                 fontWeight={hasEvents ? 600 : 500}
@@ -764,7 +764,9 @@ function FanConeSvg({
               悬停K线或推演节点查看 OHLC、68% / 90% 区间与期望路径
             </span>
             <span className="font-mono text-muted">
-              浅蓝 90% · 深蓝 68% · 实线期望 · 虚线三分支
+              {hasScenarios
+                ? '浅蓝 90% · 深蓝 68% · 实线期望 · 虚线三分支'
+                : '浅蓝 90% · 深蓝 68% · 实线期望'}
             </span>
           </>
         )}
@@ -1089,7 +1091,7 @@ export function SpxPathConeCard({
           {showControls && (
             <div data-testid="spx-interactive-drawer" className="flex flex-col gap-3">
               {/* 4 scenario preset pills + 3 probability sliders (0ms client-side) */}
-              {hasInteractiveControls && (
+              {hasInteractiveControls ? (
                 <div className="tb-porcelain flex flex-col gap-3 px-3.5 py-3 text-xs">
                   <div
                     data-testid="spx-scenario-presets"
@@ -1179,6 +1181,13 @@ export function SpxPathConeCard({
                       )
                     })}
                   </div>
+                </div>
+              ) : (
+                <div
+                  data-testid="spx-scenarios-insufficient-note"
+                  className="tb-porcelain px-3.5 py-2 text-xs text-muted"
+                >
+                  分支历史样本不足，暂仅展示 68% / 90% 统计锥与逐日明细。
                 </div>
               )}
 

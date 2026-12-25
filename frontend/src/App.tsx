@@ -799,7 +799,7 @@ function AppShell({ enableIdleBootstrap }: { enableIdleBootstrap: boolean }) {
                 ? showEdgeDragOver
                   ? 'scale-105 border-info bg-info/20 text-info ring-2 ring-info/45'
                   : 'scale-[1.03] border-info/70 bg-surface text-info ring-2 ring-info/30'
-                : 'tb-quartz-bar text-primary hover:-translate-y-0.5',
+                : 'border-border-strong bg-surface/95 text-primary shadow-xl backdrop-blur-md hover:-translate-y-0.5 hover:bg-surface',
             )}
           >
             <span

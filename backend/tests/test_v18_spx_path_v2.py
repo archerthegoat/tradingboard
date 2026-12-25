@@ -178,12 +178,23 @@ def test_v18_spx_path_v2_schema_monotonicity_milestones_and_no_private_keys(
             assert r_vol.status_code == 200, r_vol.text
             assert r_vol.json()["spx_path"]["model_version"] == "spx-path-v1"
 
-        # CLI compatibility check: tb snapshot spx-weekly-priors carries v2 fields cleanly.
+        # CLI compatibility check: tb snapshot spx-weekly-priors carries v2 fields cleanly
+        # and passes strict_declared=True validation against tb schema spx-weekly-priors.
         assert cli_main(["snapshot", "spx-weekly-priors", "--horizon-days", "5"], now=NOW) == 0
         cli_doc = json.loads(capsys.readouterr().out)
         assert cli_doc["schema_version"] == "tb.spx_weekly_priors/1"
         assert cli_doc["data"]["scenario_method"] == "fhs_conditional_median"
         assert len(cli_doc["data"]["history"]) == 15
+
+        assert cli_main(["schema", "spx-weekly-priors", "--format", "json"], now=NOW) == 0
+        schema_doc = json.loads(capsys.readouterr().out)
+        from tests.test_downstream_contract import _assert_valid_against_schema
+
+        _assert_valid_against_schema(
+            cli_doc,
+            schema_doc,
+            strict_declared=True,
+        )
     finally:
         main_app.dependency_overrides.clear()
         memo.clear()

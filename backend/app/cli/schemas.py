@@ -1303,8 +1303,9 @@ _NODES: dict[str, Any] = {
     "simulate_compare": _o("schema_version:s run_a:o run_b:o deltas_b_minus_a:m:n?", add={}),
     "watchlist_list": _o("lists:[o]", opt="lists", add={}),
     "watchlist_sync_tv": _o(
-        "plan:[s] portfolio:[s] added:[s] moved:[s] pruned:[s] generation:i? prune:b dry_run:b",
-        opt="generation prune dry_run",
+        "plan:[s] portfolio:[s] watch:[s] added:[s] moved:[s] pruned:[s] "
+        "generation:i? watchlist_generation:i? prune:b dry_run:b",
+        opt="watch generation watchlist_generation prune dry_run",
         add={},
     ),
     "watchlist_trigger_item": _o(
@@ -1506,13 +1507,23 @@ _NODES: dict[str, Any] = {
         "cov_68_pct:n? cov_90_pct:n? by_vol_term:m:^spx_bucket_score "
         "by_gex_regime:m:^spx_bucket_score"
     ),
+    "spx_history_bar": _o("date:s o:n h:n l:n c:n ema20:n?"),
+    "spx_anchors": _o(
+        "daily_ema20:n? daily_ma50:n? daily_ma200:n? swing_high_20d:n? swing_low_20d:n?"
+    ),
+    "spx_scenario_paths": _o("bear:[n] range:[n] bull:[n]", nullable=True),
+    "spx_milestone_branch_probs": _o("bear:n range:n bull:n"),
+    "spx_milestone": _o("key:s label:s level:n side:s p_by_branch:^spx_milestone_branch_probs"),
     "snapshot_spx_weekly_priors": _o(
         "schema_version:s model_version:s as_of:s? spot:n? horizon_days:i scorecard_days:i "
         "contains_personal_positions:b is_sr_wall:b vol_term_state:s iv_source:s "
         "iv_annual_pct:n? rv_annual_pct:n? vrp_shrinkage_factor:n base_sigma_daily_pct:n? "
         "gex_regime:s regime_state:^spx_regime_state branch_probs:^spx_branch_probs "
         "days:[^spx_forecast_day] fhs_sample_count:i fhs_fallback_normal:b "
-        "scorecard:^spx_path_scorecard warnings:[s]"
+        "scorecard:^spx_path_scorecard warnings:[s] "
+        "history:[^spx_history_bar] anchors:^spx_anchors "
+        "scenario_paths:^spx_scenario_paths milestones:[^spx_milestone] "
+        "scenario_method:s"
     ),
 }
 
