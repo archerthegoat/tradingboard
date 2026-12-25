@@ -908,6 +908,16 @@ def _vix3m(loader: Loader) -> Series:
         return fred_pts
 
 
+def _vix_freshest(loader: Loader) -> Series:
+    """Prefer the freshest valid series between CBOE_VIX and VIX bars (CBOE_VIX on ties)."""
+    cboe_pts = loader.fred("CBOE_VIX")
+    bar_pts = loader.bars("VIX")
+    if cboe_pts and (not bar_pts or cboe_pts[-1][0] >= bar_pts[-1][0]):
+        return cboe_pts
+    else:
+        return bar_pts
+
+
 GROUPS: list[tuple[str, str, list[Reading]]] = [
     (
         "equity",
@@ -936,7 +946,7 @@ GROUPS: list[tuple[str, str, list[Reading]]] = [
             Reading(
                 "VIX",
                 "VIX",
-                bars("VIX"),
+                _vix_freshest,
                 "上升：股市波动加大",
                 "up",
                 rule=risk.vix,
@@ -945,7 +955,7 @@ GROUPS: list[tuple[str, str, list[Reading]]] = [
             Reading(
                 "VIX_RATIO",
                 "VIX ÷ VIX3M",
-                lambda x: market.ratio(x.bars("VIX"), _vix3m(x)),
+                lambda x: market.ratio(_vix_freshest(x), _vix3m(x)),
                 risk.VIX_TERM_INVERSION_READING_NOTE,
                 "up",
                 mode="diff",
@@ -1414,7 +1424,7 @@ def _charts(x: Loader, by_key: dict[str, Card], series: dict[str, Series]) -> li
             key="vix",
             title="VIX 与 VIX ÷ VIX3M",
             lines=[
-                Line(name="VIX", scale="left", points=_points(x.bars("VIX"))),
+                Line(name="VIX", scale="left", points=_points(_vix_freshest(x))),
                 Line(name="VIX ÷ VIX3M", scale="right", points=_points(series["VIX_RATIO"])),
             ],
             note=(
@@ -1713,7 +1723,7 @@ def _build_four_pillars(
         spy=x.bars("SPY"),
         qqq=x.bars("QQQ"),
         rsp=x.bars("RSP"),
-        vix=x.bars("VIX"),
+        vix=_vix_freshest(x),
         vix3m=_vix3m(x),
         skew=_skew(x),
         hy_oas=x.fred("HY_OAS"),
@@ -2340,7 +2350,7 @@ def _build_octant_telemetry(
     breadth_ma50_by_date: Mapping[str, float],
 ) -> OctantTelemetryModel:
     spx = x.bars("SPX")
-    vix = x.bars("VIX") if x.bars("VIX") else x.fred("CBOE_VIX")
+    vix = _vix_freshest(x)
     vix3m = _vix3m(x)
     hy_oas = x.fred("HY_OAS")
     real10y = x.fred("REAL10Y")
@@ -2524,7 +2534,7 @@ def _build_macro_stress_model(
     sofr_5d_avail: Sequence[tuple[str, float]] | None = None,
     transition_start_date: str | None = None,
 ) -> MacroStressSnapshotModel:
-    vix_series = x.bars("VIX") if x.bars("VIX") else x.fred("CBOE_VIX")
+    vix_series = _vix_freshest(x)
     vix3m_series = _vix3m(x)
     hy_avail = [
         (available_on(d, "t1"), v) for d, v in market.filter_causal(x.fred("HY_OAS"), "t1", as_of)
@@ -2733,7 +2743,7 @@ def _build_narrative_timeline(
     eff_as_of = as_of[:10] if as_of is not None else spx_all_vis[-1][0]
     start_date = market.range_start_date(eff_as_of, chart_range)
 
-    vix = x.bars("VIX") if x.bars("VIX") else x.fred("CBOE_VIX")
+    vix = _vix_freshest(x)
     vix3m = _vix3m(x)
     vix_ratio = market.ratio(vix, vix3m)
     skew = x.fred("CBOE_SKEW")
@@ -2918,6 +2928,15 @@ def _build_narrative_timeline(
         gld_fresh = (
             gld_ptr > 0 and (day_dt - date.fromisoformat(gld_vis[gld_ptr - 1][0])).days <= max_lag
         )
+        tlt_fresh = (
+            tlt_ptr > 0 and (day_dt - date.fromisoformat(tlt_vis[tlt_ptr - 1][0])).days <= max_lag
+        )
+        vix_fresh = (
+            vix_ptr > 0 and (day_dt - date.fromisoformat(vix_vis[vix_ptr - 1][0])).days <= max_lag
+        )
+        hy_fresh = (
+            hy_ptr > 0 and (day_dt - date.fromisoformat(hy_avail[hy_ptr - 1][0])).days <= max_lag
+        )
 
         real_63d: float | None = (
             real_avail[real_ptr - 1][1] - real_avail[real_ptr - 64][1] if real_ptr >= 64 else None
@@ -2964,9 +2983,10 @@ def _build_narrative_timeline(
                 "spx_close": spx_c,
                 "regime": day_regime,
                 "trend_spx": trend_spx,
-                "vix": cur_vix,
-                "vix_ratio": cur_ratio,
-                "hy_oas": cur_hy,
+                "vix": cur_vix if vix_fresh else None,
+                "vix_ratio": cur_ratio if vix_fresh else None,
+                "hy_oas": cur_hy if hy_fresh else None,
+                "tlt_fresh": tlt_fresh,
                 "sofr_iorb_bp": cur_sofr,
                 "us10y": cur_us10y,
                 "real10y": cur_real10y,
@@ -3475,7 +3495,7 @@ def _market_screen(conn: sqlite3.Connection, *, now: datetime | None = None) -> 
         spx_members=spx_members,
         spx_bars_map=spx_bars_map,
     )
-    vix_series = x.bars("VIX") if x.bars("VIX") else x.fred("CBOE_VIX")
+    vix_series = _vix_freshest(x)
     gld_series = x.bars("GLD") if x.bars("GLD") else x.bars("GOLD")
     slv_series = x.bars("SLV") if x.bars("SLV") else x.bars("SILVER")
     collateral_state = build_collateral_state_model(
@@ -3872,7 +3892,7 @@ def _build_macro_charts_uncached(
         eff_as_of = hy_tmp[-1][0] if hy_tmp else None
 
     start_date = market.range_start_date(eff_as_of, chart_range)
-    vix = x.bars("VIX")
+    vix = _vix_freshest(x)
     vix_ratio = market.ratio(vix, _vix3m(x))
     hy_oas = x.fred("HY_OAS")
     baa10y = x.fred("BAA10Y")

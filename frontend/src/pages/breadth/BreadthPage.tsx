@@ -147,7 +147,7 @@ const BREADTH_CHART_EXPLAINER = [
 ] as const
 
 const RATIO_TUG_EXPLAINER = [
-  '以 50% 中位为拔河中轴：向右侧延伸（翡翠绿）代表分子占优且位于近 1 年偏高分位；向左侧延伸（玫瑰红）代表分母占优或分子走弱。',
+  '以 50% 中位为均衡中轴：向右侧延伸（翡翠绿）代表分子占优且位于近 1 年偏高分位；向左侧延伸（玫瑰红）代表分母占优或分子走弱。',
   '背离类（如 RSP ÷ SPY、IWM ÷ SPY）用于判断市场广度是广谱扩散还是仅靠权重股硬拉；攻防类（如 SOXX ÷ SPY、XLY ÷ XLP）反映风险偏好与周期进攻意愿。',
   '点击卡片标题可直接打开对应标的的全局速览抽屉，查看技术面与 5Y 估值位置。',
 ] as const
@@ -918,7 +918,7 @@ function RatioTugOfWarCard({ row }: { row: UnifiedRatioRow }) {
         )}
       </div>
 
-      <div aria-label={`${row.label} 1Y分位拔河条`} className="flex flex-col gap-1.5 border-t border-border pt-2.5">
+      <div aria-label={`${row.label} 风格攻守 1Y 分位条`} className="flex flex-col gap-1.5 border-t border-border pt-2.5">
         <div className="flex items-center justify-between text-xs">
           <span className="text-muted">{poles.left}</span>
           <span className="font-mono font-semibold text-primary">

@@ -578,7 +578,7 @@ export function PortfolioPage() {
                 ) : (
                   <Plus className="h-3.5 w-3.5 text-current" aria-hidden="true" />
                 )}
-                <span>+ 添加</span>
+                <span>添加</span>
               </TactileButton>
             </div>
           </form>

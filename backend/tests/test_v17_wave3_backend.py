@@ -25,6 +25,7 @@ from __future__ import annotations
 
 import json
 import math
+import sqlite3
 from datetime import UTC, date, datetime, timedelta
 from pathlib import Path
 
@@ -682,6 +683,244 @@ def test_http_production_signals_radar_and_sectors_overlay(
             overlay = r_sec.json()["p3_overlay"]
             assert set(overlay.keys()) == set(pp.SPDR_11)
             assert any(v["status"] in ("held", "entering") for v in overlay.values())
+    finally:
+        main_app.dependency_overrides.clear()
+        memo.clear()
+
+
+def test_migration_33_parity_v32_upgrade_and_v14_persistence(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    # A. Exact structural parity between v0..v33 incremental migrations and fresh schema_latest.sql.
+    c_mig = sqlite3.connect(":memory:")
+    c_snap = sqlite3.connect(":memory:")
+    try:
+        c_mig.executescript(db.SCHEMA.read_text(encoding="utf-8"))
+        for i, stmt in enumerate(db.MIGRATIONS, start=1):
+            c_mig.executescript(f"BEGIN; {stmt} PRAGMA user_version = {i}; COMMIT;")
+        c_snap.executescript(db.SCHEMA_LATEST.read_text(encoding="utf-8"))
+
+        assert len(db.MIGRATIONS) == 33
+        assert c_mig.execute("PRAGMA user_version").fetchone()[0] == 33
+        assert c_snap.execute("PRAGMA user_version").fetchone()[0] == 33
+
+        q = (
+            "SELECT type, name, tbl_name, sql FROM sqlite_master "
+            "WHERE name NOT LIKE 'sqlite_%' ORDER BY type, name"
+        )
+        assert c_mig.execute(q).fetchall() == c_snap.execute(q).fetchall()
+    finally:
+        c_mig.close()
+        c_snap.close()
+
+    # B. Live v32 -> v33 upgrade preserving existing row, sqlite_sequence & hash chain,
+    # then persisting v1.4 trial + inconclusive_underpowered verdict row!
+    c_up = sqlite3.connect(":memory:")
+    c_up.row_factory = sqlite3.Row
+    try:
+        c_up.executescript(db.SCHEMA.read_text(encoding="utf-8"))
+        for i, stmt in enumerate(db.MIGRATIONS[:32], start=1):
+            c_up.executescript(f"BEGIN; {stmt} PRAGMA user_version = {i}; COMMIT;")
+        assert c_up.execute("PRAGMA user_version").fetchone()[0] == 32
+
+        spec = _drawdown_spec("SPY", "Mig33 Spec")
+        spec_json = json.dumps(
+            {**sp.semantic_spec_dict(spec), "name": spec.name, "description": spec.description},
+            sort_keys=True,
+        )
+        sh = spec.spec_hash()
+        fam = "strategy:drawdown:EQUITY_SPX"
+
+        def _fields(
+            proto: str,
+            created_at: str,
+            lin: dict[str, object],
+            *,
+            mode: str = "explore",
+            verdict: str = "pass_dev",
+            fdr_m: int | None = None,
+            fdr_thr: float | None = None,
+            fdr_pass: int | None = None,
+            oos_pass: int | None = None,
+            oos_peek_count: int = 0,
+            is_first: int = 1,
+        ) -> dict[str, object]:
+            eng_ver = sp.engine_version_for_spec(spec)
+            rep_meta = {
+                "engine_version": eng_ver,
+                "protocol_version": proto,
+                "spec_hash": sh,
+                "hypothesis_family": fam,
+                "objective_enum": spec.objective_enum,
+                "mode": mode,
+                "data_fingerprint": "f" * 64,
+                "data_tier": "tradeable_etf",
+                "survivorship_unverified": False,
+                "dev_start": "2010-01-04",
+                "dev_end": "2022-11-30",
+                "oos_start": verify_core.FINAL_OOS_START,
+                "n_sessions_dev": 3000,
+                "embargo_sessions": int(lin["embargo_sessions"]),
+                "stat_obs_stage_a": 1.1,
+                "p_family": 0.01,
+                "verdict": verdict,
+                "dev_pass": True,
+                "fdr_pass": (fdr_pass == 1) if fdr_pass is not None else None,
+                "oos_pass": (oos_pass == 1) if oos_pass is not None else None,
+                "oos_peek_count": oos_peek_count,
+            }
+            return {
+                "created_at": created_at,
+                "engine_version": eng_ver,
+                "protocol_version": proto,
+                "spec_hash": sh,
+                "spec_json": spec_json,
+                "hypothesis_family": fam,
+                "objective_enum": spec.objective_enum,
+                "mode": mode,
+                "actor": "human",
+                "actor_id": "tester",
+                "strategy_id": None,
+                "data_fingerprint": "f" * 64,
+                "data_tier": "tradeable_etf",
+                "survivorship_unverified": 0,
+                "dev_start": "2010-01-04",
+                "dev_end": "2022-11-30",
+                "oos_start": verify_core.FINAL_OOS_START,
+                "oos_end": "2025-12-31" if mode == "promote_check" else None,
+                "n_sessions_dev": 3000,
+                "n_sessions_oos": 500 if mode == "promote_check" else 0,
+                "stat_obs": 1.1,
+                "p_value": 0.01,
+                "n_perm": 1000,
+                "perm_seed": "42",
+                "is_first_for_hash": is_first,
+                "fdr_m": fdr_m,
+                "fdr_threshold": fdr_thr,
+                "fdr_pass": fdr_pass,
+                "dev_pass": 1,
+                "oos_pass": oos_pass,
+                "oos_peek_count": oos_peek_count,
+                "verdict": verdict,
+                "evidence_grade": None,
+                "lineage_json": verify_core.canonical_json(lin),
+                "python_version": "3.12",
+                "report_json": verify_core.canonical_json(rep_meta),
+            }
+
+        lin_v12 = store.compute_strategy_lineage_snapshot(
+            c_up,
+            spec_json=spec_json,
+            hypothesis_family=fam,
+            spec_hash=sh,
+            is_new_first_for_hash=True,
+            protocol_version=sp.STRATEGY_PROTOCOL_VERSION,
+        )
+        store.insert_strategy_trial(
+            c_up,
+            fields=_fields("strategy-proto-v1.2", "2026-12-01T00:00:00+00:00", lin_v12),
+        )
+        c_up.commit()
+        pre_rows = [tuple(r) for r in c_up.execute("SELECT * FROM strategy_trials ORDER BY id ASC")]
+        pre_seq = c_up.execute(
+            "SELECT seq FROM sqlite_sequence WHERE name = 'strategy_trials'"
+        ).fetchone()[0]
+
+        db._ensure_schema(c_up, memory=True)
+        assert c_up.execute("PRAGMA user_version").fetchone()[0] == 33
+        assert c_up.execute("PRAGMA foreign_key_check").fetchall() == []
+        post_rows = [
+            tuple(r) for r in c_up.execute("SELECT * FROM strategy_trials ORDER BY id ASC")
+        ]
+        post_seq = c_up.execute(
+            "SELECT seq FROM sqlite_sequence WHERE name = 'strategy_trials'"
+        ).fetchone()[0]
+        assert post_rows == pre_rows
+        assert post_seq == pre_seq == 1
+
+        lin_v14 = store.compute_strategy_lineage_snapshot(
+            c_up,
+            spec_json=spec_json,
+            hypothesis_family=fam,
+            spec_hash=sh,
+            is_new_first_for_hash=True,
+            protocol_version=sp.STRATEGY_PROTOCOL_VERSION_V1_4,
+        )
+        store.insert_strategy_trial(
+            c_up,
+            fields=_fields("strategy-proto-v1.4", "2026-12-02T00:00:00+00:00", lin_v14),
+        )
+        lin_v14_inc = store.compute_strategy_lineage_snapshot(
+            c_up,
+            spec_json=spec_json,
+            hypothesis_family=fam,
+            spec_hash=sh,
+            is_new_first_for_hash=False,
+            protocol_version=sp.STRATEGY_PROTOCOL_VERSION_V1_4,
+        )
+        store.insert_strategy_trial(
+            c_up,
+            fields=_fields(
+                "strategy-proto-v1.4",
+                "2026-12-03T00:00:00+00:00",
+                lin_v14_inc,
+                mode="promote_check",
+                verdict="inconclusive_underpowered",
+                fdr_m=1,
+                fdr_thr=0.1,
+                fdr_pass=1,
+                oos_pass=0,
+                oos_peek_count=1,
+                is_first=0,
+            ),
+        )
+        c_up.commit()
+        ok_chain, chain_errs = store.verify_strategy_trial_chain(c_up)
+        assert ok_chain is True and chain_errs == []
+    finally:
+        c_up.close()
+
+    # C. POST /api/strategies/trials executes & persists protocol_version="strategy-proto-v1.4".
+    db_file = tmp_path / "v14_trial_api.sqlite"
+    monkeypatch.setenv("TRADINGBOARD_DB", str(db_file))
+    monkeypatch.setenv("TB_AGENT_TOKEN", "test-agent-token")
+    main_app.dependency_overrides[get_now] = lambda: NOW
+    memo.clear()
+
+    days = _trading_days(260, date(2022, 11, 25))
+    conn = db.connect(db_file)
+    try:
+        store.ensure_instrument(conn, "SPY", "etf", "SPY")
+        px = _synthetic_prices(days, start=300.0, drift=0.0005, amp=0.006)
+        store.upsert_bars(conn, "SPY", _make_bars(days, px), "test", "2022-11-26T00:00:00Z")
+        store.bump_generation(conn)
+        conn.commit()
+    finally:
+        conn.close()
+
+    try:
+        with TestClient(main_app) as client:
+            spec = _drawdown_spec("SPY", "API v14 Trial")
+            payload = {
+                "spec": {
+                    **sp.semantic_spec_dict(spec),
+                    "name": spec.name,
+                    "description": spec.description,
+                },
+                "mode": "explore",
+                "protocol_version": "strategy-proto-v1.4",
+            }
+            resp = client.post(
+                "/api/strategies/trials",
+                json=payload,
+                headers={"X-TB-Agent-Token": "test-agent-token"},
+            )
+            assert resp.status_code == 200, resp.text
+            body = resp.json()
+            assert body["trial"]["protocol_version"] == "strategy-proto-v1.4"
+            assert body["trial"]["report"]["protocol_version"] == "strategy-proto-v1.4"
+            assert body["trial"]["lineage"]["factor_screen_trials"] == 0
     finally:
         main_app.dependency_overrides.clear()
         memo.clear()

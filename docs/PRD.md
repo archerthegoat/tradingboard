@@ -10,7 +10,7 @@
   - **`0 LLM`、`0 个人持仓`、浏览器侧 `0 useMutation` / `0 /api/*` 写操作**：永不入库个人持仓/权重/美元净值/现金/成本/股数/券商账号；仅保留公共 ETF 持仓透明度接口 **`GET /api/screens/holdings`（`contains_personal_weights=false`）**。
   - **已移除私有桥组件**：已彻底删除 `scripts/sync_private_bridge.py`、私有桥 `launchd`/`systemd` 定时模板（`com.tradingboard.private-bridge.plist.tmpl`、`tb-private-bridge.{service,timer}.tmpl`）以及个人 `%` 持仓叠加层（`holdings_overlay`）。
   - **保留的被动数据接口与公开日程**：`GET /api/news/briefs`（含 72h 催化与 `<untrusted_news_data>` 隔离）、`POST /api/news/metrics`（write-only Day-0 T+1 PIT `NEWS_*` 防回填序列）、`GET /api/calendar/macro`、`tb schema rotation-pullbacks`（`GET /api/screens/rotation-pullbacks`）及公开 `PUT /api/watchlist/sync`（仅股票/ETF 代码与桶归属，拒收权重/股数/金额）。
-  - **双密钥隔离与单一 SQLite（`data/tradingboard.sqlite`，Migration #28 `user_version = 28`）**：`TB_AGENT_TOKEN` 覆盖只读、数据同步、被动推送、触发器/自选池、Dev 试算与 `pending_review` 研报；`TB_HUMAN_TOKEN` 独占 OOS 揭封、`publish` 与 `promote`（`TB_OOS_PEEK_POLICY=human_only` 默认 fail-closed）。
+  - **双密钥隔离与单一 SQLite（`data/tradingboard.sqlite`，Migration #33 `user_version = 33`）**：`TB_AGENT_TOKEN` 覆盖只读、数据同步、被动推送、触发器/自选池、Dev 试算与 `pending_review` 研报；`TB_HUMAN_TOKEN` 独占 OOS 揭封、`publish` 与 `promote`（`TB_OOS_PEEK_POLICY=human_only` 默认 fail-closed）。
 - **平面 2 · 隔离 DeepSeek Harness（`sidecar/` DSH，`127.0.0.1:4201`）**：
   - 保留独立 ASGI 进程，仅持 `TB_AGENT_TOKEN` + `DEEPSEEK_API_KEY`（或 `DEEPSEEK_KEY_FILE`），硬拒绝 `TB_HUMAN_TOKEN`、`GITHUB_TOKEN` 与 SQLite 直写。
   - **浮层交互与粒度化上下文拖拽**：以半透明悬浮浮层呈现，全站仅保留右下角单个 **`问 DSH · ⌘I`** 入口（顶部 **`搜索 ⌘K`** 保持纯净搜索）；通过 `<ModuleCard>` / `<DraggableContextBlock>` 支持拖拽模块或单行至 DSH，严格限制 **最多 5 块、每块序列化 `≤ 2 KB`、仅基础标量白名单**，并隔离包裹于 `<untrusted_module_context>`。

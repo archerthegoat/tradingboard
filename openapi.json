@@ -36155,6 +36155,16 @@
               }
             ],
             "title": "Expected Peeks Used"
+          },
+          "protocol_version": {
+            "type": "string",
+            "enum": [
+              "strategy-proto-v1.2",
+              "strategy-proto-v1.3",
+              "strategy-proto-v1.4"
+            ],
+            "title": "Protocol Version",
+            "default": "strategy-proto-v1.2"
           }
         },
         "type": "object",

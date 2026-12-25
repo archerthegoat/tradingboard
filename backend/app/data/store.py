@@ -3193,7 +3193,7 @@ STRATEGIES_TRIGGER_SQL: dict[str, str] = {
         "WHEN NEW.status = 'promoted' AND NOT EXISTS (SELECT 1 FROM strategy_trials "
         "WHERE spec_hash = NEW.spec_hash "
         "AND protocol_version IN ('strategy-proto-v1.0', 'strategy-proto-v1.1', "
-        "'strategy-proto-v1.2', 'strategy-proto-v1.3') "
+        "'strategy-proto-v1.2', 'strategy-proto-v1.3', 'strategy-proto-v1.4') "
         "AND oos_start = '2022-12-01' AND verdict = 'promotable' "
         "AND mode = 'promote_check' AND dev_pass = 1 AND fdr_pass = 1 AND oos_pass = 1 "
         "AND data_tier = 'tradeable_etf' AND survivorship_unverified = 0 "
@@ -3212,7 +3212,7 @@ STRATEGIES_TRIGGER_SQL: dict[str, str] = {
         "WHEN NOT EXISTS (SELECT 1 FROM strategy_trials "
         "WHERE spec_hash = NEW.spec_hash "
         "AND protocol_version IN ('strategy-proto-v1.0', 'strategy-proto-v1.1', "
-        "'strategy-proto-v1.2', 'strategy-proto-v1.3') "
+        "'strategy-proto-v1.2', 'strategy-proto-v1.3', 'strategy-proto-v1.4') "
         "AND oos_start = '2022-12-01' AND verdict = 'promotable' "
         "AND mode = 'promote_check' AND dev_pass = 1 AND fdr_pass = 1 AND oos_pass = 1 "
         "AND data_tier = 'tradeable_etf' AND survivorship_unverified = 0 "
@@ -3248,7 +3248,7 @@ STRATEGY_TRIAL_TRIGGER_SQL: dict[str, str] = {
         "WHEN NEW.id != -1 "
         "THEN RAISE(ABORT, 'strategy_trials is append-only: explicit id is forbidden') "
         "WHEN NEW.protocol_version NOT IN ('strategy-proto-v1.0', 'strategy-proto-v1.1', "
-        "'strategy-proto-v1.2', 'strategy-proto-v1.3') "
+        "'strategy-proto-v1.2', 'strategy-proto-v1.3', 'strategy-proto-v1.4') "
         "THEN RAISE(ABORT, 'strategy_trials unsupported protocol_version') "
         "WHEN NEW.is_first_for_hash = 1 AND EXISTS (SELECT 1 FROM strategy_trials "
         "WHERE spec_hash = NEW.spec_hash AND protocol_version = NEW.protocol_version "
@@ -5640,12 +5640,16 @@ def verify_strategy_trial_chain(conn: sqlite3.Connection) -> tuple[bool, list[st
                 or not p_valid
             ):
                 errors.append(f"strategy_trial #{row_id} verdict=fail_fdr 与阶段标记矛盾")
-            elif verdict in ("fail_oos", "insufficient_oos") and (
+            elif verdict in ("fail_oos", "insufficient_oos", "inconclusive_underpowered") and (
                 mode != "promote_check"
                 or dev_pass_raw != 1
                 or fdr_pass_raw != 1
                 or oos_pass_raw != 0
                 or not p_valid
+                or (
+                    verdict == "inconclusive_underpowered"
+                    and proto_ver != sp.STRATEGY_PROTOCOL_VERSION_V1_4
+                )
             ):
                 errors.append(f"strategy_trial #{row_id} verdict={verdict} 与阶段标记矛盾")
             elif verdict == "error" and (
@@ -5659,14 +5663,19 @@ def verify_strategy_trial_chain(conn: sqlite3.Connection) -> tuple[bool, list[st
                 errors.append(f"strategy_trial #{row_id} verdict=error 不得携带 Dev/FDR/OOS 标记")
             else:
                 pass
+            allowed_oos_fail_verdicts = (
+                ("fail_oos", "insufficient_oos", "inconclusive_underpowered")
+                if proto_ver == sp.STRATEGY_PROTOCOL_VERSION_V1_4
+                else ("fail_oos", "insufficient_oos")
+            )
             if (
                 mode == "promote_check"
                 and oos_pass_raw == 0
-                and verdict not in ("fail_oos", "insufficient_oos")
+                and verdict not in allowed_oos_fail_verdicts
             ):
                 errors.append(
                     f"strategy_trial #{row_id} promote_check 且 oos_pass=0 仅允许 "
-                    "fail_oos 或 insufficient_oos"
+                    f"{' / '.join(allowed_oos_fail_verdicts)}"
                 )
             else:
                 pass

@@ -387,12 +387,22 @@ test('v17 VolatilityPage renders SpxPathConeCard, VRP hero chart, IV term struct
 
 test('PlumbingPanel inside /market?tab=liquidity translates FRED IDs to plain Chinese labels and renders 2 synced charts', async () => {
   window.localStorage.clear()
+  const plumbingWithMissing = {
+    ...volScreen,
+    funding_credit_leverage: {
+      ...volScreen.funding_credit_leverage!,
+      summary: {
+        ...volScreen.funding_credit_leverage!.summary,
+        missing_inputs: ['RPONTSYD'],
+      },
+    },
+  }
   vi.stubGlobal(
     'fetch',
     vi.fn(async (request: Request) => {
       const url = new URL(request.url)
       if (url.pathname === '/api/screens/volatility') {
-        return new Response(JSON.stringify(volScreen), { headers: { 'content-type': 'application/json' } })
+        return new Response(JSON.stringify(plumbingWithMissing), { headers: { 'content-type': 'application/json' } })
       }
       if (url.pathname === '/api/status') {
         return new Response(JSON.stringify(statusPayload), { headers: { 'content-type': 'application/json' } })
@@ -413,6 +423,8 @@ test('PlumbingPanel inside /market?tab=liquidity translates FRED IDs to plain Ch
   expect(plumbing).toHaveTextContent('隔夜逆回购 (ON RRP)')
   expect(plumbing).toHaveTextContent('银行准备金余额')
   expect(plumbing).toHaveTextContent('金融状况 / 杠杆分项')
+  expect(plumbing).toHaveTextContent('常备回购便利动用 (SRF)')
+  expect(plumbing.textContent ?? '').not.toMatch(/NFCILEVERAGE|WALCL|WDTGAL|WRESBAL|RPONTSYD|RRPONTSYD|ANFCI/)
   const signLegend = within(plumbing).getByRole('region', { name: '金融状况杠杆符号图例' })
   expect(signLegend).toHaveTextContent('杠杆分项符号说明')
   expect(within(plumbing).getByTestId('synced-pane-plumbing-sofr-iorb')).toBeInTheDocument()

@@ -223,6 +223,9 @@ class StrategyTrialCreateRequest(BaseModel):
     actor: StrategyActor = "agent"
     actor_id: str | None = None
     expected_peeks_used: int | None = None
+    protocol_version: Literal[
+        "strategy-proto-v1.2", "strategy-proto-v1.3", "strategy-proto-v1.4"
+    ] = sp.STRATEGY_PROTOCOL_VERSION
 
 
 class EnumItemModel(_StrictModel):

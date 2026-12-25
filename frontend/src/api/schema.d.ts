@@ -11368,6 +11368,12 @@ export interface components {
             actor_id?: string | null;
             /** Expected Peeks Used */
             expected_peeks_used?: number | null;
+            /**
+             * Protocol Version
+             * @default strategy-proto-v1.2
+             * @enum {string}
+             */
+            protocol_version: "strategy-proto-v1.2" | "strategy-proto-v1.3" | "strategy-proto-v1.4";
         };
         /** StrategyTrialModel */
         StrategyTrialModel: {

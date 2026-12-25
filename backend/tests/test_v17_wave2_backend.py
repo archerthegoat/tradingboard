@@ -25,7 +25,7 @@ from app.actions import watchlist as watchlist_act
 from app.cli import main as cli_main
 from app.data import store
 from app.deps import get_now
-from app.domain import macro_stress, rrg, spx_path
+from app.domain import macro_stress, pillars_production, rrg, spx_path
 from app.domain.bars import Bar
 from app.main import app as main_app
 from app.screens import memo
@@ -488,3 +488,122 @@ def test_backfill_spdr_long_history_offline_mocked(tmp_path: Path) -> None:
         assert stored[-1].date == "2010-01-08"
     finally:
         conn.close()
+
+
+def test_freshest_vix_precedence_across_market_pillars_and_radar(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    db_file = tmp_path / "freshest_vix.sqlite"
+    monkeypatch.setenv("TRADINGBOARD_DB", str(db_file))
+    main_app.dependency_overrides[get_now] = lambda: NOW
+    memo.clear()
+
+    days = _trading_days(280, date(2026, 12, 22))
+    conn = db.connect(db_file)
+    try:
+        _seed_bars(conn, "SPX", _synthetic_spx_bars(days, start_price=5000.0), kind="index")
+        _seed_bars(conn, "SPY", _synthetic_spx_bars(days, start_price=500.0), kind="etf")
+        _seed_bars(conn, "QQQ", _synthetic_spx_bars(days, start_price=420.0), kind="etf")
+        # Stale VIX bar stops 20 trading days early at 42.0; CBOE_VIX is fresh at 15.5.
+        _seed_bars(
+            conn,
+            "VIX",
+            [Bar(d, 42.0, 42.5, 41.5, 42.0, 0.0) for d in days[:-20]],
+            kind="index",
+        )
+        store.upsert_series(conn, "CBOE_VIX", [(d, 15.5) for d in days], "cboe", "t")
+        store.upsert_series(conn, "CBOE_VIX3M", [(d, 19.0) for d in days], "cboe", "t")
+        store.upsert_series(conn, "HY_OAS", [(d, 3.0) for d in days], "fred", "t")
+        store.upsert_series(conn, "BAA10Y", [(d, 1.9) for d in days], "fred", "t")
+        store.upsert_series(conn, "US2Y", [(d, 3.9) for d in days], "fred", "t")
+        store.upsert_series(conn, "REAL10Y", [(d, 1.6) for d in days], "fred", "t")
+        _seed_bars(conn, "US10Y", [Bar(d, 4.1, 4.1, 4.1, 4.1, 0.0) for d in days], kind="rate")
+        store.bump_generation(conn)
+        conn.commit()
+    finally:
+        conn.close()
+
+    try:
+        with TestClient(main_app) as client:
+            r_mkt = client.get("/api/screens/market")
+            assert r_mkt.status_code == 200, r_mkt.text
+            mkt = r_mkt.json()
+            vix_reading = next(
+                card for grp in mkt["groups"] for card in grp["cards"] if card["key"] == "VIX"
+            )
+            assert vix_reading["value"] == pytest.approx(15.5, abs=1e-4)
+            assert vix_reading["as_of"] == days[-1]
+            mkt_vix_metric = next(
+                m
+                for p in mkt["macro_stress"]["pillars"]
+                if p["key"] == "vol_tail"
+                for m in p["metrics"]
+                if m["key"] == "vix_level"
+            )
+            assert mkt_vix_metric["raw_value"] == pytest.approx(15.5, abs=1e-4)
+
+            r_ps = client.get("/api/screens/production-signals")
+            assert r_ps.status_code == 200, r_ps.text
+            p1 = r_ps.json()["p1_tail_overlay"]
+            assert p1["available_pillar_count"] == 4
+            assert p1["state"] == "normal"
+
+            r_rad = client.get("/api/screens/radar")
+            assert r_rad.status_code == 200, r_rad.text
+            rad = r_rad.json()
+            assert rad["collateral_state"]["vix_level"] == pytest.approx(15.5, abs=1e-4)
+            assert rad["vol_term_hysteresis"]["ratio"] == pytest.approx(15.5 / 19.0, abs=1e-3)
+    finally:
+        main_app.dependency_overrides.clear()
+        memo.clear()
+
+
+def test_hy_oas_warmup_falls_back_to_baa10y() -> None:
+    days = _trading_days(220, date(2026, 12, 22))
+    spx = [(d, 5000.0 + i) for i, d in enumerate(days)]
+    vix = [(d, 15.0) for d in days]
+    vix3m = [(d, 18.0) for d in days]
+    # HY_OAS fresh with only 30 observations (<60 warmup); BAA10Y warmed up with 220 observations.
+    hy_warmup = [(d, 3.2 + (i % 3) * 0.05) for i, d in enumerate(days[-30:])]
+    baa_full = [(d, 1.8 + (i % 5) * 0.05) for i, d in enumerate(days)]
+    sofr = [(d, -1.0) for d in days]
+    real10y = [(d, 1.5) for d in days]
+    us10y = [(d, 4.1) for d in days]
+    us2y = [(d, 3.8) for d in days]
+
+    snap = macro_stress.evaluate_macro_stress(
+        spx=spx,
+        vix=vix,
+        vix3m=vix3m,
+        hy_oas=hy_warmup,
+        baa10y=baa_full,
+        sofr_iorb_5d_bp=sofr,
+        real10y=real10y,
+        us10y=us10y,
+        us2y=us2y,
+        as_of=days[-1],
+    )
+    credit_m = next(
+        m
+        for p in snap.pillars
+        if p.key == "credit_funding"
+        for m in p.metrics
+        if m.key == "credit_spread"
+    )
+    assert credit_m.source_key == "BAA10Y"
+    assert credit_m.percentile is not None
+
+    p1 = pillars_production.compute_p1_tail_overlay(
+        spx=spx,
+        vix=vix,
+        vix3m=vix3m,
+        hy_oas=hy_warmup,
+        baa10y=baa_full,
+        sofr_iorb_5d_bp=sofr,
+        real10y=real10y,
+        us10y=us10y,
+        us2y=us2y,
+        as_of=days[-1],
+    )
+    assert p1.credit_source_active == "BAA10Y"

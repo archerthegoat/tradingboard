@@ -392,13 +392,14 @@ def build_production_signals(
         ]
         eff_as_of = as_of[:10] if as_of is not None else (spx_closes[-1][0] if spx_closes else None)
 
-        vix_pts = _load_close_series(conn, "VIX")
-        if not vix_pts:
-            vix_pts = [
-                (d, float(v)) for d, v in store.get_series(conn, "CBOE_VIX") if math.isfinite(v)
-            ]
+        vix_bar_pts = _load_close_series(conn, "VIX")
+        vix_cboe_pts = [
+            (d, float(v)) for d, v in store.get_series(conn, "CBOE_VIX") if math.isfinite(v)
+        ]
+        if vix_cboe_pts and (not vix_bar_pts or vix_cboe_pts[-1][0] >= vix_bar_pts[-1][0]):
+            vix_pts = vix_cboe_pts
         else:
-            pass
+            vix_pts = vix_bar_pts
         vix3m_pts = [
             (d, float(v)) for d, v in store.get_series(conn, "CBOE_VIX3M") if math.isfinite(v)
         ]

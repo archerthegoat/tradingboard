@@ -782,7 +782,15 @@ def compute_p1_tail_overlay(
         r_real63 = t_real63.advance(day)
         r_curve = t_curve.advance(day)
 
-        if not r_hy[4]:
+        if r_hy[2] is not None and not r_hy[4]:
+            credit_src = "HY_OAS"
+            credit_label = "信用利差 (HY OAS)"
+            r_credit = r_hy
+        elif r_baa[2] is not None and not r_baa[4]:
+            credit_src = "BAA10Y"
+            credit_label = "信用利差 (BAA10Y)"
+            r_credit = r_baa
+        elif not r_hy[4]:
             credit_src = "HY_OAS"
             credit_label = "信用利差 (HY OAS)"
             r_credit = r_hy

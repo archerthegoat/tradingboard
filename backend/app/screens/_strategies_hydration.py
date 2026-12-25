@@ -100,11 +100,10 @@ def _try_strategy_trial_row_to_model(
 def _compute_current_strategy_fdr(
     conn: sqlite3.Connection,
     *,
+    protocol_version: str = sp.STRATEGY_PROTOCOL_VERSION,
     include_summaries: bool = True,
 ) -> tuple[verify_core.SimesBHFdrResult, list[StrategyFamilyFdrSummaryModel]]:
-    rows = store.list_strategy_fdr_registered_trials(
-        conn, protocol_version=sp.STRATEGY_PROTOCOL_VERSION
-    )
+    rows = store.list_strategy_fdr_registered_trials(conn, protocol_version=protocol_version)
     fdr_inputs = [
         verify_core.FdrTrialInput(
             spec_hash=str(r["spec_hash"]),
@@ -125,7 +124,7 @@ def _compute_current_strategy_fdr(
     ):
         peeks = store.get_strategy_family_combined_oos_peek_count(conn, fam_res.hypothesis_family)
         promoted_hash = store.get_promoted_strategy_spec_in_family(
-            conn, fam_res.hypothesis_family, protocol_version=sp.STRATEGY_PROTOCOL_VERSION
+            conn, fam_res.hypothesis_family, protocol_version=protocol_version
         )
         summaries.append(
             StrategyFamilyFdrSummaryModel(
@@ -148,6 +147,7 @@ def _safe_current_strategy_fdr(
     conn: sqlite3.Connection,
     *,
     chain_ok: bool,
+    protocol_version: str = sp.STRATEGY_PROTOCOL_VERSION,
     include_summaries: bool = True,
 ) -> tuple[verify_core.SimesBHFdrResult, list[StrategyFamilyFdrSummaryModel]]:
     empty = verify_core.SimesBHFdrResult(
@@ -158,7 +158,11 @@ def _safe_current_strategy_fdr(
     else:
         pass
     try:
-        return _compute_current_strategy_fdr(conn, include_summaries=include_summaries)
+        return _compute_current_strategy_fdr(
+            conn,
+            protocol_version=protocol_version,
+            include_summaries=include_summaries,
+        )
     except ValueError:
         return empty, []
 
@@ -441,10 +445,19 @@ def _strategy_row_to_model(
                 )
                 current_as_of = latest_common or now.date().isoformat()
                 accepted_sim_fps = tuple(fp for fp in (dev_fp, sim_dev_hash) if fp)
+                elig_proto = (
+                    sp.STRATEGY_PROTOCOL_VERSION_V1_4
+                    if (
+                        latest_trial_row is not None
+                        and str(latest_trial_row["protocol_version"])
+                        == sp.STRATEGY_PROTOCOL_VERSION_V1_4
+                    )
+                    else sp.STRATEGY_PROTOCOL_VERSION
+                )
                 elig = store.evaluate_strategy_promote_eligibility(
                     conn,
                     engine_version=sp.engine_version_for_spec(parsed_spec),
-                    protocol_version=sp.STRATEGY_PROTOCOL_VERSION,
+                    protocol_version=elig_proto,
                     spec_hash=spec_hash,
                     spec_json=raw_def_str,
                     hypothesis_family=hypothesis_family,

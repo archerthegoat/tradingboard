@@ -748,11 +748,11 @@ export const RrgChart = memo(function RrgChart({
                   fill="rgba(71, 85, 105, 0.34)"
                 />
                 <text
-                  x={centerX}
-                  y={centerY + orbitRadius + 15}
-                  textAnchor="middle"
+                  x={plotRight}
+                  y={plotTop - 12}
+                  textAnchor="end"
                   fontSize="12"
-                  fill="rgba(71, 85, 105, 0.56)"
+                  fill="rgba(71, 85, 105, 0.72)"
                 >
                   改善 ↻ 领先 ↻ 转弱 ↻ 落后
                 </text>

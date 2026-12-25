@@ -21,20 +21,40 @@ const PERIOD_END_LABELS: Record<string, string> = {
 
 const FRED_LABEL_ZH: Record<string, string> = {
   SOFR_IORB_BP: '隔夜融资利差 (SOFR − 准备金利率)',
+  SOFR: '有担保隔夜融资利率 (SOFR)',
+  IORB: '准备金余额利率 (IORB)',
+  IOER: '超额准备金利率 (IOER)',
   ANFCI: '调整后金融状况指数',
   NFCI: '芝加哥联储金融状况指数',
   NFCILEVERAGE: '芝加哥联储杠杆分项',
   WALCL: '联储总资产',
   WDTGAL: '财政部一般账户 (TGA)',
   WRESBAL: '银行准备金余额',
+  WTREGEN: '财政部一般账户周均',
   RRPONTSYD: '隔夜逆回购余额 (ON RRP)',
+  RPONTSYD: '常备回购便利动用 (SRF)',
   SRF: '常备回购便利借用 (SRF)',
+  DGS10: '10年期美债收益率',
+  DFF: '有效联邦基金利率',
+  EFFR: '有效联邦基金利率',
   BAA10Y: '穆迪 BAA 投资级信用利差',
 }
+
+const RAW_FRED_ID_RE = /\b(NFCILEVERAGE|WALCL|WDTGAL|WRESBAL|RPONTSYD|RRPONTSYD|ANFCI|WTREGEN)\b/g
 
 function translateSeriesName(raw: string): string {
   const key = raw.trim().toUpperCase()
   return FRED_LABEL_ZH[key] ?? raw
+}
+
+function scrubRawFredIds(text: string): string {
+  return text
+    .replace(/（(?:WALCL|WDTGAL|WRESBAL|WTREGEN|RPONTSYD|RRPONTSYD|ANFCI|NFCILEVERAGE)[，,\s]+([^）]+)）/g, '（$1）')
+    .replace(/\((?:WALCL|WDTGAL|WRESBAL|WTREGEN|RPONTSYD|RRPONTSYD|ANFCI|NFCILEVERAGE)[，,\s]+([^)]+)\)/g, '($1)')
+    .replace(/[（(](?:WALCL|WDTGAL|WRESBAL|WTREGEN|RPONTSYD|RRPONTSYD|ANFCI|NFCILEVERAGE)[）)]/g, '')
+    .replace(RAW_FRED_ID_RE, (id) => FRED_LABEL_ZH[id] ?? id)
+    .replace(/（\s+/g, '（')
+    .replace(/\s+）/g, '）')
 }
 
 export function PlumbingPanel({
@@ -225,10 +245,10 @@ export function PlumbingPanel({
       <section aria-label="金融状况杠杆符号图例" className="flex flex-wrap items-center justify-between gap-2 border-b border-border pb-2 text-xs text-secondary">
         <div className="flex flex-wrap items-center gap-3">
           <span className="font-medium text-primary">杠杆分项符号说明：</span>
-          <span className="text-neg">{legend.positive_meaning}</span>
-          <span className="text-pos">{legend.negative_meaning}</span>
+          <span className="text-neg">{scrubRawFredIds(legend.positive_meaning)}</span>
+          <span className="text-pos">{scrubRawFredIds(legend.negative_meaning)}</span>
         </div>
-        <span className="text-muted">{legend.methodology_caveat}</span>
+        <span className="text-muted">{scrubRawFredIds(legend.methodology_caveat)}</span>
       </section>
 
       <div className="grid gap-3 lg:grid-cols-2">
@@ -253,7 +273,7 @@ export function PlumbingPanel({
       </div>
 
       <div className="flex flex-wrap items-center justify-between gap-2 border-t border-border pt-2 text-xs text-muted">
-        <span>{data.balance_sheet_note}</span>
+        <span>{scrubRawFredIds(data.balance_sheet_note)}</span>
         {(missing.length > 0 || stale.length > 0) && (
           <span className="tabular-nums">
             {missing.length > 0 && `缺失：${missing.join('、')}`}

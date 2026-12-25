@@ -24,7 +24,7 @@
 | 平面 | 进程与端口 | 凭据与权限 | 硬边界 |
 | --- | --- | --- | --- |
 | **Caddy 回环代理** | `tb-caddy-proxy.service`（`:4200`） | 零凭据 | `auto_https off`、`/ai/*` 无缓冲 SSE |
-| **平面 1 · Core 量化核** | `uvicorn app.main:app`（`:4202` / 兼容 `:4200`） | 读写 `data/tradingboard.sqlite`（Migration #28）；`TB_AGENT_TOKEN` vs `TB_HUMAN_TOKEN`（`human_only`） | `0 LLM`、`0 个人持仓`（已移除 `scripts/sync_private_bridge.py` 及定时模板；保留公共 ETF `/api/screens/holdings` `contains_personal_weights=false`）、浏览器 `0 useMutation` / `0 /api/*` 写、`0 内置新闻爬虫` |
+| **平面 1 · Core 量化核** | `uvicorn app.main:app`（`:4202` / 兼容 `:4200`） | 读写 `data/tradingboard.sqlite`（Migration #33 `user_version = 33`）；`TB_AGENT_TOKEN` vs `TB_HUMAN_TOKEN`（`human_only`） | `0 LLM`、`0 个人持仓`（已移除 `scripts/sync_private_bridge.py` 及定时模板；保留公共 ETF `/api/screens/holdings` `contains_personal_weights=false`）、浏览器 `0 useMutation` / `0 /api/*` 写、`0 内置新闻爬虫` |
 | **平面 2 · Sidecar DSH** | `uvicorn sidecar.server:app`（`:4201`） | 仅持 `TB_AGENT_TOKEN` + `DEEPSEEK_API_KEY`/`DEEPSEEK_KEY_FILE`（已移除个人 `%` 持仓叠加层） | 硬拒绝 `TB_HUMAN_TOKEN`/`GITHUB_TOKEN`/SQLite 直写；仅接受 `sidecar.ts` CSRF 校验 `POST /ai/{chat,actions/propose,actions/{id}/confirm,actions/{id}/cancel}`；执行 3 Permission Rings |
 
 ## 前端导航、悬浮 DSH 与粒度化拖拽协议
@@ -78,7 +78,7 @@
 
 ```text
 backend/app/domain/      纯计算零 I/O（val_lite.py、macro_stress.py、spx_path.py、pillars_production.py 等）
-backend/app/data/        SQLite store.py（Migration #28）与零 FMP 免费公开源适配器
+backend/app/data/        SQLite store.py（Migration #33）与零 FMP 免费公开源适配器
 backend/app/screens/     只读 BFF（radar/valuation/pillars/volatility/market/sectors/holdings/news/rotation_pullbacks 等）
 backend/app/actions/     token 门控受控写（watchlist.py、pipeline/、backfill.py）
 backend/app/cli/         `tb` 控制面 CLI（--db / --api 双通道、10 语义退出码）

@@ -348,8 +348,8 @@ test('v8.0 breadth renders true 3-state emerald thrust banner, decoupled 3-track
   expect(rspCard).toHaveTextContent('0.2998')
   expect(rspCard).toHaveTextContent('在 50 日线上')
   expect(rspCard).toHaveTextContent('1Y 分位 72%')
-  expect(within(rspCard).getByLabelText(/1Y分位拔河条/)).toHaveTextContent('SPY 占优')
-  expect(within(rspCard).getByLabelText(/1Y分位拔河条/)).toHaveTextContent('RSP 占优')
+  expect(within(rspCard).getByLabelText(/风格攻守 1Y 分位条/)).toHaveTextContent('SPY 占优')
+  expect(within(rspCard).getByLabelText(/风格攻守 1Y 分位条/)).toHaveTextContent('RSP 占优')
   expect(within(rspCard).getByTestId('ratio-sparkline-RSP_SPY')).toBeInTheDocument()
 
   const soxxCard = within(ratioSection).getByRole('article', { name: '半导体 ÷ 标普500（SOXX ÷ SPY）' })
