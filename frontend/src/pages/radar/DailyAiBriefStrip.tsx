@@ -1,8 +1,7 @@
 import { useQuery, useQueryClient } from '@tanstack/react-query'
-import { ChevronDown, ChevronUp, MessageSquare, RefreshCw } from 'lucide-react'
+import { ChevronDown, ChevronUp, RefreshCw } from 'lucide-react'
 import { useEffect, useMemo, useRef, useState } from 'react'
 import { type DailyBriefResponse, fetchDailyBrief, warmDailyBrief } from '@/api/sidecar'
-import { useAiWorkspace } from '@/components/AiWorkspaceContext'
 import { CopilotMarkdown } from '@/components/CopilotMarkdown'
 import { ModuleCard } from '@/components/ModuleCard'
 import { SmoothDisclosure, TactileButton } from '@/components/motion'
@@ -92,7 +91,6 @@ export function DailyAiBriefStrip({
   embedded?: boolean
 }) {
   const queryClient = useQueryClient()
-  const { openCopilot } = useAiWorkspace()
   const { openQuickFact } = useQuickFact()
   const [collapsed, setCollapsed] = useState(false)
   const [isWarming, setIsWarming] = useState(false)
@@ -237,19 +235,6 @@ export function DailyAiBriefStrip({
             >
               <RefreshCw className={cn('h-3.5 w-3.5 text-current', isBusy && 'animate-spin')} aria-hidden="true" />
               <span>刷新</span>
-            </TactileButton>
-            <TactileButton
-              variant="primary"
-              size="xs"
-              onClick={() =>
-                openCopilot({
-                  prompt: `请结合今日 AI 盘面简报（基准 ${view.asOf ?? '最新'}）继续深聊关键驱动、板块分化与风险观测点。`,
-                })
-              }
-              className="px-2.5 text-xs"
-            >
-              <MessageSquare className="h-3.5 w-3.5 text-current" aria-hidden="true" />
-              <span>深聊</span>
             </TactileButton>
             <TactileButton
               variant="ghost"

@@ -1,7 +1,6 @@
 import { fireEvent, render, screen, within } from '@testing-library/react'
-import userEvent from '@testing-library/user-event'
 import { MemoryRouter } from 'react-router'
-import { describe, expect, test } from 'vitest'
+import { describe, expect, test, vi } from 'vitest'
 import {
   AiWorkspaceProvider,
   MAX_MODULE_CONTEXT_BYTES,
@@ -9,8 +8,13 @@ import {
   sanitizeModuleContext,
   TB_CHART_FOCUS_MIME,
   TB_MODULE_MIME,
-  useAiWorkspace,
 } from '@/components/AiWorkspaceContext'
+import {
+  DRAG_TOOLTIP,
+  DSH_DRAG_GHOST_ID,
+  DSH_DRAG_GHOST_TITLE_ID,
+  resolveFocusedDshModule,
+} from '@/components/dshDrag'
 import { DraggableContextBlock, ModuleCard } from '@/components/ModuleCard'
 import { QuickFactProvider } from '@/components/QuickFactContext'
 import { FedRatePathCard } from '@/pages/market/FedRatePathCard'
@@ -22,6 +26,7 @@ function createMockDataTransfer() {
   return {
     effectAllowed: 'none',
     dropEffect: 'none',
+    setDragImage: vi.fn(),
     get types() {
       return Array.from(store.keys())
     },
@@ -34,20 +39,13 @@ function createMockDataTransfer() {
   }
 }
 
-function AttachedProbe() {
-  const ws = useAiWorkspace()
-  return (
-    <div data-testid="attached-probe">
-      {ws.attachedModules.map((m) => m.moduleId).join(',')}
-    </div>
-  )
-}
-
-describe('v17 /max ModuleCard, DraggableContextBlock & sanitizeModuleContext', () => {
-  test('ModuleCard header writes both TB_MODULE_MIME and TB_CHART_FOCUS_MIME and +上下文 button attaches idempotently', async () => {
-    const user = userEvent.setup()
+describe('v18 /max ModuleCard, DraggableContextBlock, useDshDrag & sanitizeModuleContext', () => {
+  test('ModuleCard arms draggable on non-interactive pointerdown, sets #dsh-drag-ghost drag image, blocks interactive/table/canvas targets, and has zero attach buttons', () => {
     render(
       <AiWorkspaceProvider>
+        <div id={DSH_DRAG_GHOST_ID} data-testid={DSH_DRAG_GHOST_ID}>
+          <span id={DSH_DRAG_GHOST_TITLE_ID} />
+        </div>
         <ModuleCard
           moduleId="radar:test-card"
           kind="test_card"
@@ -57,18 +55,65 @@ describe('v17 /max ModuleCard, DraggableContextBlock & sanitizeModuleContext', (
           symbols={['SPX', 'spy']}
           getContext={() => ({ score: 42.5, flag: true, label: '常态' })}
         >
-          <div>内容</div>
+          <p data-testid="card-body-copy">内容</p>
+          <button type="button" data-testid="inner-action-btn">操作</button>
+          <table>
+            <tbody>
+              <tr>
+                <td data-testid="inner-table-cell">单元格</td>
+              </tr>
+            </tbody>
+          </table>
+          <canvas data-testid="inner-canvas" />
+          <div data-no-drag>
+            <span data-testid="inner-no-drag">禁拖区</span>
+          </div>
         </ModuleCard>
-        <AttachedProbe />
       </AiWorkspaceProvider>,
     )
 
+    const card = screen.getByTestId('module-card-radar:test-card')
     const header = screen.getByTestId('module-card-header-radar:test-card')
-    expect(header).toHaveAttribute('draggable', 'true')
-    expect(header).toHaveAttribute('title', '拖入右下角 DSH 浮窗作为上下文')
+    expect(card).toHaveAttribute('data-module-id', 'radar:test-card')
+    expect(card).not.toHaveAttribute('draggable', 'true')
+    expect(header).not.toHaveAttribute('draggable', 'true')
+    expect(header).toHaveAttribute('title', DRAG_TOOLTIP)
+    expect(DRAG_TOOLTIP).toBe('拖入底部 DSH 浮窗作为上下文')
 
+    // Zero "+ 上下文" / "已加入" attach buttons on ModuleCard
+    expect(screen.queryByTestId('module-attach-btn-radar:test-card')).toBeNull()
+    expect(screen.queryByRole('button', { name: /上下文/ })).toBeNull()
+
+    // Interactive / table / canvas / data-no-drag targets must NOT arm dragging
+    for (const tid of ['inner-action-btn', 'inner-table-cell', 'inner-canvas', 'inner-no-drag']) {
+      fireEvent.pointerDown(screen.getByTestId(tid))
+      expect(card).not.toHaveAttribute('draggable', 'true')
+    }
+
+    // Focus-within resolver picks up the focused card context for ⌘I fallback
+    const innerBtn = screen.getByTestId('inner-action-btn')
+    innerBtn.focus()
+    expect(resolveFocusedDshModule(document.activeElement)).toMatchObject({
+      moduleId: 'radar:test-card',
+      title: '测试卡片',
+      data: { score: 42.5, flag: true, label: '常态' },
+    })
+
+    // Non-interactive surface pointerdown arms draggable; pointerup disarms it
+    fireEvent.pointerDown(screen.getByTestId('card-body-copy'))
+    expect(card).toHaveAttribute('draggable', 'true')
+    fireEvent.pointerUp(card)
+    expect(card).not.toHaveAttribute('draggable', 'true')
+
+    // Drag start writes both MIME types and snapshots #dsh-drag-ghost via setDragImage(node, 14, 17)
+    fireEvent.pointerDown(header)
+    expect(card).toHaveAttribute('draggable', 'true')
     const dt = createMockDataTransfer()
-    fireEvent.dragStart(header, { dataTransfer: dt })
+    fireEvent.dragStart(card, { dataTransfer: dt })
+    expect(dt.effectAllowed).toBe('copy')
+    const ghost = screen.getByTestId(DSH_DRAG_GHOST_ID)
+    expect(ghost).toHaveTextContent('测试卡片')
+    expect(dt.setDragImage).toHaveBeenCalledWith(ghost, 14, 17)
     const modRaw = dt.getData(TB_MODULE_MIME)
     const chartRaw = dt.getData(TB_CHART_FOCUS_MIME)
     expect(modRaw).toBeTruthy()
@@ -81,15 +126,11 @@ describe('v17 /max ModuleCard, DraggableContextBlock & sanitizeModuleContext', (
       symbols: ['SPX', 'SPY'],
       data: { score: 42.5, flag: true, label: '常态' },
     })
-    fireEvent.dragEnd(header)
-
-    const attachBtn = screen.getByTestId('module-attach-btn-radar:test-card')
-    await user.click(attachBtn)
-    expect(screen.getByTestId('attached-probe')).toHaveTextContent('radar:test-card')
-    expect(attachBtn).toHaveTextContent('已加入')
+    fireEvent.dragEnd(card)
+    expect(card).not.toHaveAttribute('draggable', 'true')
   })
 
-  test('DraggableContextBlock wraps sub-blocks cleanly and sanitizeModuleContext enforces 2048-byte UTF-8 cap & finite primitives', () => {
+  test('DraggableContextBlock wraps sub-blocks cleanly without attach buttons and sanitizeModuleContext enforces 2048-byte UTF-8 cap & finite primitives', () => {
     const bigData: Record<string, string | number | boolean | null> = {}
     for (let i = 0; i < 30; i += 1) {
       bigData[`k_${i}`] = '中'.repeat(80)
@@ -121,10 +162,17 @@ describe('v17 /max ModuleCard, DraggableContextBlock & sanitizeModuleContext', (
       </AiWorkspaceProvider>,
     )
     const block = screen.getByTestId('draggable-block-sub:pcr')
+    expect(screen.queryByTestId('block-attach-btn-sub:pcr')).toBeNull()
+    expect(block).toHaveAttribute('data-module-id', 'sub:pcr')
+    expect(block).not.toHaveAttribute('draggable', 'true')
+    fireEvent.pointerDown(block)
+    expect(block).toHaveAttribute('draggable', 'true')
     const dt = createMockDataTransfer()
     fireEvent.dragStart(block, { dataTransfer: dt })
     expect(parseModuleTransfer(dt.getData(TB_MODULE_MIME))?.moduleId).toBe('sub:pcr')
     expect(JSON.parse(dt.getData(TB_CHART_FOCUS_MIME)).chartId).toBe('sub:pcr')
+    fireEvent.dragEnd(block)
+    expect(block).not.toHaveAttribute('draggable', 'true')
   })
 })
 

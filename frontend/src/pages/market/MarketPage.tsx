@@ -1,6 +1,6 @@
 import { useQuery, useQueryClient } from '@tanstack/react-query'
 import { ChevronDown, ChevronRight } from 'lucide-react'
-import { Fragment, lazy, Suspense, useEffect, useMemo, useRef, useState } from 'react'
+import { Fragment, lazy, Suspense, useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { useLocation, useNavigate, useSearchParams } from 'react-router'
 import {
   type BreadthScreen,
@@ -18,6 +18,8 @@ import {
   type VolatilityScreenV17,
 } from '@/api/queries'
 import { useReportAiContext } from '@/components/AiWorkspaceContext'
+import { DRAG_TOOLTIP, useDshDrag } from '@/components/dshDrag'
+import { DraggableContextBlock } from '@/components/ModuleCard'
 import {
   Disclosure,
   PageSkeleton,
@@ -326,11 +328,26 @@ export function MarketPage() {
             {volQuery.isPending ? (
               <PageSkeleton />
             ) : plumbing ? (
-              <Suspense fallback={<PageSkeleton />}>
-                <PlumbingPanel data={plumbing} range={liquidityRange} />
-              </Suspense>
+              <DraggableContextBlock
+                moduleId="market:liquidity-plumbing"
+                kind="liquidity_plumbing"
+                title="流动性管道与利率信用详情"
+                asOf={volData?.as_of ?? data?.as_of ?? null}
+                route="/market?tab=liquidity"
+                getContext={() => ({
+                  funding_state: data?.plumbing?.funding_state ?? null,
+                  range: liquidityRange,
+                })}
+              >
+                <Suspense fallback={<PageSkeleton />}>
+                  <PlumbingPanel data={plumbing} range={liquidityRange} />
+                </Suspense>
+              </DraggableContextBlock>
             ) : (
-              <section className="tb-plate p-6 text-center text-xs text-muted">
+              <section
+                data-module-id="market:liquidity-plumbing"
+                className="tb-plate p-6 text-center text-xs text-muted"
+              >
                 暂无联储隔夜资金管道数据，待宏观数据同步后展示。
               </section>
             )}
@@ -387,8 +404,29 @@ function CoreReadingsTable({
     { title: '核心风险、信用与利率锚', cards: anchorCards },
   ].filter((g) => g.cards.length > 0)
 
+  const resolveCorePayload = useCallback(
+    () => ({
+      moduleId: 'market:core-readings',
+      kind: 'market_core_readings',
+      title: '核心风险与利率锚',
+      route: '/market?tab=liquidity',
+      data: {
+        count: equityCards.length + anchorCards.length,
+      },
+    }),
+    [anchorCards.length, equityCards.length],
+  )
+  const coreDragProps = useDshDrag(resolveCorePayload, {
+    moduleId: 'market:core-readings',
+  })
+
   return (
-    <section aria-label="核心风险与利率锚" className="tb-porcelain overflow-x-auto">
+    <section
+      {...coreDragProps}
+      title={DRAG_TOOLTIP}
+      aria-label="核心风险与利率锚"
+      className="tb-porcelain overflow-x-auto"
+    >
       <table className="w-full border-collapse text-table tabular-nums">
         <thead className="sticky top-0 z-10 bg-elevated text-xs text-muted">
           <tr className="border-b border-border">
@@ -489,8 +527,27 @@ function CreditLiquidityTable({
   screenAsOf: string | null
 }) {
   const [expandedKey, setExpandedKey] = useState<string | null>(null)
+  const resolveCreditPayload = useCallback(
+    () => ({
+      moduleId: 'market:credit-liquidity',
+      kind: 'credit_liquidity_table',
+      title: '信用与跨资产流动性',
+      asOf: screenAsOf,
+      route: '/market?tab=liquidity',
+      data: { count: items.length },
+    }),
+    [items.length, screenAsOf],
+  )
+  const creditDragProps = useDshDrag(resolveCreditPayload, {
+    moduleId: 'market:credit-liquidity',
+  })
   return (
-    <section aria-label="信用与跨资产流动性" className="tb-porcelain overflow-x-auto">
+    <section
+      {...creditDragProps}
+      title={DRAG_TOOLTIP}
+      aria-label="信用与跨资产流动性"
+      className="tb-porcelain overflow-x-auto"
+    >
       <table className="w-full border-collapse text-table tabular-nums">
         <thead className="bg-elevated text-xs text-secondary">
           <tr className="border-b border-border">

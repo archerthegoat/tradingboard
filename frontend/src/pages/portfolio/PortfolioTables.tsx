@@ -642,7 +642,7 @@ export function PortfolioInstrumentTable({
           .join(','),
       })}
     >
-    <div className={bare ? 'overflow-hidden' : 'tb-plate overflow-hidden'}>
+    <div className={bare ? 'overflow-hidden' : 'tb-plate overflow-hidden p-1.5'}>
       <EditorialCardTable
         ariaLabel={mode === 'holdings' ? '核心观察清单' : mode === 'plan' ? '本周待买计划列表' : '观察列表'}
         columns={columns}

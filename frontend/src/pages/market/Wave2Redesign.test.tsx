@@ -1,5 +1,5 @@
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query'
-import { render, screen, within } from '@testing-library/react'
+import { fireEvent, render, screen, within } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
 import { MemoryRouter } from 'react-router'
 import { afterEach, describe, expect, test, vi } from 'vitest'
@@ -112,7 +112,12 @@ describe('v17 Wave 2 daylight components', () => {
 
     for (const pillarKey of ['trend_breadth', 'vol_tail', 'credit_funding', 'rates_carry']) {
       const el = screen.getByTestId(`macro-stress-pillar-${pillarKey}`)
+      expect(el).toHaveAttribute('data-module-id')
+      expect(el).not.toHaveAttribute('draggable', 'true')
+      fireEvent.pointerDown(el)
       expect(el).toHaveAttribute('draggable', 'true')
+      fireEvent.pointerUp(el)
+      expect(el).not.toHaveAttribute('draggable', 'true')
     }
     expect(screen.getByTestId('macro-stress-metric-sofr_iorb_5d_bp')).toHaveTextContent('滞后')
     expect(container.innerHTML).not.toMatch(/champagne|accent-violet/)

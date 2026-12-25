@@ -1,13 +1,12 @@
 import { Popover } from '@base-ui/react/popover'
 import { HelpCircle, GripVertical, X } from 'lucide-react'
-import { type ReactNode, useState } from 'react'
+import { type ReactNode, useCallback, useState } from 'react'
 import {
   type AiChartFocus,
   chartFocusToModule,
-  TB_CHART_FOCUS_MIME,
-  TB_MODULE_MIME,
   useAiWorkspace,
 } from '@/components/AiWorkspaceContext'
+import { DRAG_TOOLTIP, useDshDrag, writeDshDragPayload } from '@/components/dshDrag'
 import type { ObsidianBadgeTone } from '@/components/Primitives'
 import { ESC_PRIORITY, useEscHandler, useHotkeysContext } from '@/lib/hotkeysStore'
 import { cn } from '@/lib/utils'
@@ -76,29 +75,36 @@ export function TelemetryPlate({
   const ribbonStyle = VERDICT_RIBBON_STYLE[verdictTone]
   const glowTone = stressed ? STRESS_GLOW_TONE[verdictTone] : undefined
 
+  const resolvePayload = useCallback(
+    () =>
+      chartFocus
+        ? chartFocusToModule(chartFocus)
+        : {
+            moduleId: 'plate',
+            kind: 'chart_focus',
+            title: typeof title === 'string' ? title : '图表',
+          },
+    [chartFocus, title],
+  )
+  const dragProps = useDshDrag(resolvePayload, {
+    moduleId: chartFocus?.chartId,
+    enabled: Boolean(chartFocus),
+  })
+
   const startChartDrag = (e: React.DragEvent<HTMLElement>) => {
     if (!chartFocus) return
-    const mod = chartFocusToModule(chartFocus)
-    e.dataTransfer?.setData(TB_MODULE_MIME, JSON.stringify(mod))
-    e.dataTransfer?.setData(TB_CHART_FOCUS_MIME, JSON.stringify(chartFocus))
-    e.dataTransfer?.setData('text/plain', chartFocus.title)
-    if (e.dataTransfer) {
-      e.dataTransfer.effectAllowed = 'copy'
-    }
-    setDraggingModule(mod)
+    writeDshDragPayload(e, chartFocusToModule(chartFocus), setDraggingModule)
   }
 
   return (
     <section
+      {...dragProps}
       aria-label={resolvedAriaLabel}
       data-tone={glowTone}
       className={cn('tb-plate overflow-hidden', stressed && 'tb-glow-stress', className)}
     >
       <header
-        draggable={Boolean(chartFocus)}
-        title={chartFocus ? '拖入右下角 DSH 浮窗作为上下文' : undefined}
-        onDragStart={chartFocus ? startChartDrag : undefined}
-        onDragEnd={chartFocus ? () => setDraggingModule(null) : undefined}
+        title={chartFocus ? DRAG_TOOLTIP : undefined}
         className={cn(
           'flex flex-wrap items-center justify-between gap-3 border-b border-border px-5 py-3',
           chartFocus && 'cursor-grab select-none active:cursor-grabbing',
@@ -173,7 +179,7 @@ export function TelemetryPlate({
                 setDraggingModule(null)
               }}
               aria-label={`拖拽或点击挂载至 Copilot：${chartFocus.title}`}
-              title="拖入右下角 DSH 浮窗作为上下文"
+              title={DRAG_TOOLTIP}
               className="inline-flex h-7 cursor-grab items-center gap-0.5 rounded-md border border-transparent px-1.5 text-xs font-medium text-muted transition-colors hover:border-info/25 hover:bg-info/[0.08] hover:text-info active:cursor-grabbing"
             >
               <GripVertical className="h-3.5 w-3.5" aria-hidden="true" />

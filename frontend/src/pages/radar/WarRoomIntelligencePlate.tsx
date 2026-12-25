@@ -1,8 +1,9 @@
-import { ArrowRight, Pin, Radio } from 'lucide-react'
-import { type ReactNode, useMemo } from 'react'
+import { ArrowRight, GripVertical, Pin, Radio } from 'lucide-react'
+import { type ReactNode, useCallback, useMemo } from 'react'
 import { Link } from 'react-router'
 import type { BreadthScreen, MarketScreen, RotationPullbacksScreen } from '@/api/queries'
 import type { components } from '@/api/schema'
+import { DRAG_TOOLTIP, useDshDrag } from '@/components/dshDrag'
 import { StatusBadge } from '@/components/Primitives'
 import { useQuickFact } from '@/components/QuickFactContext'
 import { cn } from '@/lib/utils'
@@ -108,6 +109,62 @@ export function WarRoomIntelligencePlate({
     [pendingDossierReviews.length, watchlistAlerts, watchlistOverview],
   )
 
+  const watchlistSymbols = useMemo(
+    () =>
+      Array.from(
+        new Set(
+          watchlistOverview
+            .map((ov) => ov.symbol.trim().toUpperCase())
+            .filter((s) => s.length > 0),
+        ),
+      ).slice(0, 10),
+    [watchlistOverview],
+  )
+
+  const resolveWatchlistPayload = useCallback(
+    () => ({
+      moduleId: 'radar:watchlist-and-quant',
+      kind: 'watchlist_summary',
+      title: '自选提醒 & 量化信号',
+      route: '/radar',
+      symbols: watchlistSymbols,
+      data: {
+        core_count: kpis.coreCount,
+        plan_count: kpis.planCount,
+        fired_count: kpis.firedCount,
+        earnings_14d_count: kpis.earnings14dCount,
+        pending_dossier_count: kpis.pendingCount,
+        promoted_count: promotedCount,
+        active_event_count: activeEventCount,
+      },
+    }),
+    [activeEventCount, kpis, promotedCount, watchlistSymbols],
+  )
+
+  const resolveQuantSnapshotPayload = useCallback(
+    () => ({
+      moduleId: 'radar:quant-signals',
+      kind: 'quant_signals_snapshot',
+      title: '量化信号快照',
+      route: '/quant?tab=strategies',
+      data: {
+        promoted_count: promotedCount,
+        active_event_count: activeEventCount,
+        unreviewed_dev_ready_count: unreviewedDevReadyCount,
+        pinned_weighting: pinnedCombinerPreset?.weighting ?? null,
+        pinned_strategy_count: pinnedCombinerPreset?.strategy_ids?.length ?? 0,
+      },
+    }),
+    [activeEventCount, pinnedCombinerPreset, promotedCount, unreviewedDevReadyCount],
+  )
+
+  const watchlistDragProps = useDshDrag(resolveWatchlistPayload, {
+    moduleId: 'radar:watchlist-and-quant',
+  })
+  const quantSnapshotDragProps = useDshDrag(resolveQuantSnapshotPayload, {
+    moduleId: 'radar:quant-signals',
+  })
+
   return (
     <section
       aria-label="盘面总览与催化"
@@ -145,10 +202,18 @@ export function WarRoomIntelligencePlate({
         </div>
 
         {/* Right 5/12: 自选提醒 & 量化信号 */}
-        <article className="tb-plate flex min-w-0 flex-col justify-between gap-4 p-5 sm:p-6 lg:col-span-5">
+        <article
+          {...watchlistDragProps}
+          title={DRAG_TOOLTIP}
+          data-testid="war-room-watchlist-quant-card"
+          className="tb-plate flex min-w-0 flex-col justify-between gap-4 p-5 sm:p-6 lg:col-span-5"
+        >
           <div className="flex flex-col gap-3">
-            <header className="flex flex-wrap items-center justify-between gap-2">
-              <h2 className="text-sm font-semibold tracking-tight text-primary">自选提醒 & 量化信号</h2>
+            <header className="flex cursor-grab flex-wrap items-center justify-between gap-2 select-none active:cursor-grabbing">
+              <div className="flex min-w-0 items-center gap-1.5">
+                <GripVertical className="h-3.5 w-3.5 shrink-0 text-muted" aria-hidden="true" />
+                <h2 className="text-sm font-semibold tracking-tight text-primary">自选提醒 & 量化信号</h2>
+              </div>
               {kpis.pendingCount > 0 && (
                 <Link
                   to="/portfolio?tab=dossiers"
@@ -192,11 +257,14 @@ export function WarRoomIntelligencePlate({
 
           {/* Quant Signal Summary Well — always surfaces pinnedCombinerPreset even when promotedCount === 0 */}
           <div
+            {...quantSnapshotDragProps}
+            title={DRAG_TOOLTIP}
             data-testid="radar-quant-signals-well"
-            className="tb-porcelain flex flex-col gap-2.5 px-3.5 py-3 text-xs tabular-nums"
+            className="tb-porcelain flex cursor-grab flex-col gap-2.5 px-3.5 py-3 text-xs tabular-nums active:cursor-grabbing"
           >
             <div className="flex flex-wrap items-center justify-between gap-2">
               <span className="inline-flex items-center gap-1.5 font-medium text-secondary">
+                <GripVertical className="h-3.5 w-3.5 shrink-0 text-muted" aria-hidden="true" />
                 <Radio className={cn('h-3.5 w-3.5', promotedCount > 0 || activeEventCount > 0 ? 'text-pos' : 'text-muted')} aria-hidden="true" />
                 <span>量化信号快照</span>
               </span>
