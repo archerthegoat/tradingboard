@@ -323,7 +323,7 @@ test('PortfolioPage renders deterministic 6-metric watchlist status strip, enric
   expect(bodyRows).toHaveLength(3)
   expect(bodyRows[0]).toHaveTextContent('NVDA')
   expect(bodyRows[0]).toHaveTextContent('核心观察')
-  expect(bodyRows[0]).not.toHaveTextContent('计划')
+  expect(within(bodyRows[0]!).queryByText('计划')).toBeNull()
   expect(holdingsTable).toHaveTextContent('SPDR S&P 500 ETF')
   expect(holdingsTable).toHaveTextContent('ETF')
   expect(holdingsTable).toHaveTextContent('200DMA +11.4%')
@@ -380,7 +380,8 @@ test('PortfolioPage renders deterministic 6-metric watchlist status strip, enric
   expect(reviewStrip).toHaveTextContent('$145.0')
   expect(reviewStrip).toHaveTextContent('$168.0')
 
-  // 6. TradingView 3-bucket paste dedup (portfolio > plan > watch) using valid synthetic US tickers
+  // 6. TradingView 3-bucket paste dedup (portfolio > plan > watch) + explicit Diff Preview + 0-LLM propose_watchlist_sync
+  // (Remember: existing mock has portfolio=[NVDA, SPY, MSFT], plan=[SMH], watch=[STOCK_C])
   await user.click(screen.getByTestId('toggle-tv-paste-sync-btn'))
   await user.type(screen.getByLabelText('持仓 Portfolio（TradingView 导出）'), 'NASDAQ:SYNA,AMEX:SPY')
   await user.type(screen.getByLabelText('待买计划 Plan（TradingView 导出）'), 'NASDAQ:SYNA,NASDAQ:SYNB')
@@ -391,11 +392,17 @@ test('PortfolioPage renders deterministic 6-metric watchlist status strip, enric
   expect(screen.getByTestId('tv-watch-preview')).toHaveTextContent('解析到 1 个美股代码')
   expect(screen.getByTestId('tv-watch-preview')).toHaveTextContent('SYND')
   expect(screen.getByTestId('tv-watch-dedup-preview')).toHaveTextContent('SYNA, SYNB')
-  await user.click(screen.getByTestId('tv-sync-handoff-copilot-btn'))
-  expect(screen.getByTestId('portfolio-probe')).toHaveTextContent('portfolio > plan > watch')
-  expect(screen.getByTestId('portfolio-probe')).toHaveTextContent('watch (1): SYND')
+  const diffPreview = screen.getByTestId('tv-sync-diff-preview')
+  expect(diffPreview).toHaveTextContent('SYNA')
+  expect(diffPreview).toHaveTextContent('SYNB')
+  expect(diffPreview).toHaveTextContent('SYND')
+  expect(diffPreview).toHaveTextContent('NVDA')
+  expect(diffPreview).toHaveTextContent('新增')
+  expect(diffPreview).toHaveTextContent('移除')
+  expect(screen.getByTestId('tv-sync-handoff-copilot-btn')).toHaveTextContent('生成确认卡（0-LLM）')
+  expect(screen.getByTestId('portfolio-probe')).toHaveTextContent('copilotOpen=true') // from earlier AI 编辑 click
 
-  // ZERO /ai/* fetches and ZERO sidecar-* query keys!
+  // ZERO /ai/* fetches on initial render & paste preview (before clicking 0-LLM propose)!
   const queryKeys = qc.getQueryCache().getAll().map((q) => String(q.queryKey[0]))
   expect(fetchedUrls.some((u) => u.startsWith('/ai/'))).toBe(false)
   expect(queryKeys.some((k) => k.startsWith('sidecar-'))).toBe(false)
@@ -598,6 +605,14 @@ test('TriggerComposerCard & row actions execute 0-LLM Ring-1 proposals, reject b
   await user.click(submitBtn)
   expect(await within(composer).findByTestId('trigger-composer-validation-error')).toHaveTextContent('有限数字')
   expect(proposedBodies).toHaveLength(0)
+
+  // Operator select displays pure Chinese labels (zero raw lt/le/gt/ge leaks)
+  const opSelect = within(composer).getByLabelText('比较符')
+  expect(within(opSelect).getByRole('option', { name: '低于 (<)' })).toHaveValue('lt')
+  expect(within(opSelect).getByRole('option', { name: '不高于 (≤)' })).toHaveValue('le')
+  expect(within(opSelect).getByRole('option', { name: '高于 (>)' })).toHaveValue('gt')
+  expect(within(opSelect).getByRole('option', { name: '不低于 (≥)' })).toHaveValue('ge')
+  expect(opSelect.textContent ?? '').not.toMatch(/\((lt|le|gt|ge)\)/)
 
   // Reject whitespace & NaN threshold (never coerce "" to 0)
   await user.type(valueInput, '   ')
@@ -910,4 +925,249 @@ test('v15 Style 4 Pro editorial polish: metallic heading, champagne kicker, brus
   await user.type(screen.getByLabelText('持仓 Portfolio（TradingView 导出）'), 'NASDAQ:SYNA')
   const handoffBtn = screen.getByTestId('tv-sync-handoff-copilot-btn')
   expect(handoffBtn.querySelector('svg')?.getAttribute('class')).toContain('text-current')
+})
+
+test('Wave 4: 0-LLM manual watchlist bar (add/invalid reject/move/remove/paste-diff) & val-lite 7-metric table with honest N/A + red flags + draggable rows', async () => {
+  const user = userEvent.setup()
+  const proposedBodies: Array<Record<string, unknown>> = []
+
+  vi.stubGlobal(
+    'fetch',
+    vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
+      const req = input instanceof Request ? input : new Request(input, init)
+      const url = new URL(req.url)
+      if (url.pathname === '/api/screens/radar') {
+        return json({
+          schema_version: 'tb.radar/1',
+          as_of: '2026-12-20',
+          oos_start: '2022-12-01',
+          chain_valid: true,
+          chain_errors: [],
+          core_pool_empty: false,
+          legacy_watch_count: 0,
+          market_summary: { as_of: '2026-12-20', overall_state: 'normal', regime_label: '常态扩张', funding_state: 'ample', pillars: [], anchors: [] },
+          macro_catalysts: [],
+          watchlist_alerts: [],
+          watchlist_overview: [
+            {
+              symbol: 'SYNA',
+              name: 'Synth Alpha Inc.',
+              kind: 'stock',
+              list_bucket: 'portfolio',
+              as_of: '2026-12-20',
+              price: 120.0,
+              close: 120.0,
+              ret_1d_pct: 1.2,
+              ret_1m_pct: 4.5,
+              earnings_countdown_days: 7,
+              active_trigger_count: 0,
+              fired_trigger_count: 0,
+              has_active_dossier: false,
+              has_pending_dossier: false,
+              val_lite: {
+                version: 'v1',
+                status: 'ok',
+                na_reason: null,
+                as_of: '2026-12-20',
+                latest_filing_date: '2026-11-01',
+                filing_age_days: 49,
+                primary_multiple_key: 'pe',
+                primary_multiple: 18.4,
+                primary_multiple_pct_5y: 22,
+                normalized_ep_pct: 5.4,
+                margin_cycle_pct_5y: 92,
+                op_margin_pct_5y: 28,
+                owner_fcf_yield_pct: 4.8,
+                macro_rel_excess_yield_pct: 1.6,
+                real10y_pct: 1.9,
+                spx_excess_cape_yield_pct: 1.5,
+                priced_in_gap_pct: -2.4,
+                implied_growth_pct: 9.2,
+                rev_cagr_3y_pct: 11.6,
+                discount_rate_pct: 9.5,
+                rev_yoy_pct: 14.2,
+                gm_delta_4q_pp: 1.8,
+                net_debt_ebitda: 0.4,
+                cash_runway_quarters: null,
+                forward_eps: 6.9,
+                forward_pe: 17.4,
+                verdict: 'cheap',
+                verdict_label_zh: '便宜',
+                red_flags: [{ code: 'margin_peak', label_zh: '利润率高位', detail: '5Y P92' }],
+              },
+            },
+            {
+              symbol: 'SYNB',
+              name: 'Synth ETF',
+              kind: 'etf',
+              list_bucket: 'plan',
+              as_of: '2026-12-20',
+              price: 200.0,
+              close: 200.0,
+              ret_1d_pct: 0.3,
+              ret_1m_pct: 1.0,
+              earnings_countdown_days: 10,
+              active_trigger_count: 0,
+              fired_trigger_count: 0,
+              has_active_dossier: false,
+              has_pending_dossier: false,
+              val_lite: {
+                version: 'v1',
+                status: 'na',
+                na_reason: 'ETF 不适用个股估值',
+                as_of: '2026-12-20',
+                latest_filing_date: null,
+                filing_age_days: null,
+                primary_multiple_key: null,
+                primary_multiple: null,
+                primary_multiple_pct_5y: null,
+                normalized_ep_pct: null,
+                margin_cycle_pct_5y: null,
+                op_margin_pct_5y: null,
+                owner_fcf_yield_pct: null,
+                macro_rel_excess_yield_pct: null,
+                real10y_pct: null,
+                spx_excess_cape_yield_pct: null,
+                priced_in_gap_pct: null,
+                implied_growth_pct: null,
+                rev_cagr_3y_pct: null,
+                discount_rate_pct: null,
+                rev_yoy_pct: null,
+                gm_delta_4q_pp: null,
+                net_debt_ebitda: null,
+                cash_runway_quarters: null,
+                forward_eps: null,
+                forward_pe: null,
+                verdict: 'na',
+                verdict_label_zh: 'N/A',
+                red_flags: [],
+              },
+            },
+          ],
+          watch_overview: [],
+          pending_dossier_reviews: [],
+          active_events: [],
+          promoted_strategies: [],
+          backlog_counts: { dev_strategies: 0, published_events: 0, promoted_strategies: 0, unreviewed_dev_ready: 0 },
+          events_radar: { events_version: 'v2.1', as_of: '2026-12-20', oos_start: '2022-12-01', recent_window_days: 30, published_active: [], published_all: [], waiting_oos_pool: [], watch_pool: [] },
+        })
+      }
+      if (url.pathname === '/api/watchlist/triggers') return json({ items: [] })
+      if (url.pathname === '/api/valuation/dossiers/pending') return json({ as_of: '2026-12-20', items: [] })
+      if (url.pathname === '/ai/health') {
+        return json({ status: 'ok', tb_reachable: true, deepseek_configured: true, fast_model: 'f', deep_model: 'd' })
+      }
+      if (url.pathname === '/ai/actions/propose' && req.method === 'POST') {
+        const body = (await req.json()) as Record<string, unknown>
+        proposedBodies.push(body)
+        return json({
+          proposal_id: `sync-prop-${proposedBodies.length}`,
+          confirm_nonce: 'nonce-sync',
+          tool_name: String(body.tool_name),
+          title: '自选三桶同步确认',
+          summary: '测试同步提案',
+          diff_lines: ['+ SYNC'],
+          ledger_warning: null,
+          expires_at: '2099-01-01T00:00:00Z',
+          status: 'pending',
+        })
+      }
+      return json({}, 404)
+    }),
+  )
+
+  render(
+    <QueryClientProvider client={new QueryClient({ defaultOptions: { queries: { retry: false } } })}>
+      <MemoryRouter initialEntries={['/portfolio']}>
+        <AiWorkspaceProvider>
+          <QuickFactProvider>
+            <PortfolioPage />
+          </QuickFactProvider>
+        </AiWorkspaceProvider>
+      </MemoryRouter>
+    </QueryClientProvider>,
+  )
+
+  // Reject weights/invalid chars in manual add input
+  const tickerInput = await screen.findByTestId('manual-ticker-input')
+  await user.type(tickerInput, 'NVDA 10%')
+  await user.click(screen.getByTestId('manual-add-submit-btn'))
+  expect(await screen.findByTestId('manual-watchlist-error')).toHaveTextContent('禁止包含权重')
+  expect(proposedBodies).toHaveLength(0)
+
+  // Valid manual add into 观察列表 (`watch`) calls 0-LLM propose_watchlist_sync
+  await user.clear(tickerInput)
+  await user.type(tickerInput, 'SYNC')
+  await user.selectOptions(screen.getByTestId('manual-bucket-select'), 'watch')
+  await user.click(screen.getByTestId('manual-add-submit-btn'))
+  await waitFor(() => expect(screen.getByTestId('watchlist-sync-confirm-slot')).toBeInTheDocument())
+  expect(proposedBodies[0]).toEqual({
+    tool_name: 'propose_watchlist_sync',
+    args: {
+      portfolio: ['SYNA'],
+      plan: ['SYNB'],
+      watch: ['SYNC'],
+      prune: true,
+      prune_watch: true,
+      prune_buckets: ['portfolio', 'plan', 'watch'],
+    },
+  })
+
+  // Per-row 换桶 & 移除
+  await user.selectOptions(screen.getByTestId('portfolio-row-move-SYNA'), 'plan')
+  await waitFor(() => expect(proposedBodies).toHaveLength(2))
+  expect(proposedBodies[1]).toEqual({
+    tool_name: 'propose_watchlist_sync',
+    args: {
+      portfolio: [],
+      plan: ['SYNB', 'SYNA'],
+      prune: true,
+      prune_buckets: ['portfolio', 'plan'],
+    },
+  })
+
+  await user.click(screen.getByTestId('portfolio-row-remove-SYNA'))
+  await waitFor(() => expect(proposedBodies).toHaveLength(3))
+  expect(proposedBodies[2]).toEqual({
+    tool_name: 'propose_watchlist_sync',
+    args: {
+      portfolio: [],
+      plan: ['SYNB'],
+      prune: true,
+      prune_buckets: ['portfolio'],
+    },
+  })
+
+  // Paste-sync button fires 0-LLM propose_watchlist_sync directly with diff preview
+  await user.click(screen.getByTestId('toggle-tv-paste-sync-btn'))
+  await user.type(screen.getByLabelText('持仓 Portfolio（TradingView 导出）'), 'NASDAQ:SYND')
+  expect(screen.getByTestId('tv-sync-diff-preview')).toHaveTextContent('SYND')
+  await user.click(screen.getByTestId('tv-sync-handoff-copilot-btn'))
+  await waitFor(() => expect(proposedBodies).toHaveLength(4))
+  expect(proposedBodies[3]).toEqual({
+    tool_name: 'propose_watchlist_sync',
+    args: {
+      portfolio: ['SYND'],
+      plan: [],
+      watch: [],
+      prune: true,
+      prune_watch: true,
+      prune_buckets: ['portfolio', 'plan', 'watch'],
+    },
+  })
+
+  // Earnings alert threshold check on 核心观察 table (SYNA=7d -> warn)
+  const holdingsTable = screen.getByRole('table', { name: '核心观察清单' })
+  expect(holdingsTable).toHaveTextContent('财报 7天')
+
+  // Switch to val-lite 估值总表 tab -> 7 metrics, red flags, honest N/A, draggable rows
+  await user.click(screen.getByRole('button', { name: '估值总表 (2)' }))
+  const vlCard = await screen.findByTestId('val-lite-table-card')
+  expect(vlCard).toHaveTextContent('val-lite 轻量估值总表')
+  expect(vlCard).toHaveTextContent('P/E 18.4x')
+  expect(vlCard).toHaveTextContent('5Y P22')
+  expect(vlCard).toHaveTextContent('E/P 5.40%')
+  expect(vlCard).toHaveTextContent('利润率高位')
+  expect(screen.getByTestId('val-lite-row-SYNA')).toHaveAttribute('draggable', 'true')
+  expect(screen.getByTestId('val-lite-na-SYNB')).toHaveTextContent('ETF 不适用个股估值')
 })

@@ -1428,10 +1428,10 @@ def test_three_layer_radar_verdict_combiner_dev_watchlist_zero_peek_and_alerts(t
             assert d_item["dev_exposure_pct"] is not None
             assert isinstance(d_item["block_badge"], str) and d_item["block_badge"]
 
-            # Macro catalysts: external importance >= 2 within 72h FIRST, then Macro Calendar
+            # Macro catalysts: external importance >= 3 within 72h FIRST, then 美东宏观日程
             cats = body["macro_catalysts"]
-            ext_cats = [c for c in cats if c["source_name"] != "Macro Calendar"]
-            cal_cats = [c for c in cats if c["source_name"] == "Macro Calendar"]
+            ext_cats = [c for c in cats if c["source_name"] != "美东宏观日程"]
+            cal_cats = [c for c in cats if c["source_name"] == "美东宏观日程"]
             assert len(ext_cats) == 1
             assert cats[0]["title"].startswith("高收益债")
             assert len(cal_cats) >= 2 and all(c["id"] < 0 for c in cal_cats)

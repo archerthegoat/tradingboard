@@ -2,21 +2,16 @@
 1. Pure zero-I/O US Macro Calendar (`app.domain.macro_calendar`) + `/api/screens/radar` merge/dedup
 2. Unified TradingView SSOT parser (`app.domain.tv_parser`) & `tb watchlist sync-tv` CLI hardening
 3. `PUT /api/watchlist/sync` `prune_buckets` partial-sync safety + `watchlist_synced_at` freshness
-4. Hardened `scripts/sync_private_bridge.py` (chunking <=50, `source_url <= 500`, hash parity,
-   HTTP 422 quarantine, partial `--prune` `prune_buckets`, post-add refresh) & ops templates
+4. Ops template & style hygiene checks (`refresh-job.sh` + `BARE_IF_LIMIT = 0`)
 """
 
 from __future__ import annotations
 
 import ast
-import importlib.util
-import io
 import json
 import re
-import urllib.error
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
-from typing import Any
 
 import pytest
 from fastapi.testclient import TestClient
@@ -35,44 +30,6 @@ from app.screens import news as news_screen
 from app.screens import radar as radar_screen
 
 REPO_ROOT = Path(__file__).resolve().parents[2]
-
-
-def _load_bridge_module() -> Any:
-    path = REPO_ROOT / "scripts" / "sync_private_bridge.py"
-    spec = importlib.util.spec_from_file_location("tb_v13_pr2_sync_private_bridge", path)
-    assert spec is not None and spec.loader is not None
-    mod = importlib.util.module_from_spec(spec)
-    spec.loader.exec_module(mod)
-    return mod
-
-
-class _FakeHTTPResponse:
-    def __init__(self, payload: Any, status: int = 200) -> None:
-        self.status = status
-        if isinstance(payload, (bytes, bytearray)):
-            self._raw = bytes(payload)
-        else:
-            self._raw = json.dumps(payload, ensure_ascii=False).encode("utf-8")
-
-    def read(self) -> bytes:
-        return self._raw
-
-    def __enter__(self) -> _FakeHTTPResponse:
-        return self
-
-    def __exit__(self, *args: object) -> None:
-        return None
-
-
-def _make_http_error(url: str, code: int, body: dict[str, Any]) -> urllib.error.HTTPError:
-    raw = json.dumps(body, ensure_ascii=False).encode("utf-8")
-    return urllib.error.HTTPError(
-        url=url,
-        code=code,
-        msg=f"HTTP {code}",
-        hdrs=None,  # type: ignore[arg-type]
-        fp=io.BytesIO(raw),
-    )
 
 
 @pytest.fixture
@@ -231,12 +188,12 @@ def test_radar_merges_external_briefs_first_and_deduplicates_calendar(
     assert resp.status_code == 200, resp.text
     cats = resp.json()["macro_catalysts"]
 
-    # External news briefs MUST come FIRST.
+    # External importance=3 news briefs MUST come FIRST (importance=2 excluded from /radar).
     assert cats[0]["source_name"] == "GrokBot"
-    assert cats[1]["source_name"] == "MacroWire"
+    assert all(c["source_name"] != "MacroWire" for c in cats)
 
     # Calendar CPI on 2026-06-10 is deduplicated by the external CPI brief on 2026-06-10!
-    cal_items = [c for c in cats if c["source_name"] == "Macro Calendar"]
+    cal_items = [c for c in cats if c["source_name"] == "美东宏观日程"]
     assert len(cal_items) >= 1
     assert all(
         not ("cpi" in c["tags"] and c["published_at"][:10] == "2026-06-10") for c in cal_items
@@ -251,7 +208,7 @@ def test_radar_merges_external_briefs_first_and_deduplicates_calendar(
     assert fomc_cal["sentiment"] == 0
     assert fomc_cal["importance"] == 3
     assert fomc_cal["provenance"] == "fact"
-    assert fomc_cal["source_name"] == "Macro Calendar"
+    assert fomc_cal["source_name"] == "美东宏观日程"
     assert fomc_cal["source_url"] is None
     assert fomc_cal["tags"] == ["calendar", "fomc", "upcoming"]
     assert fomc_cal["published_at"] == "2026-06-17T18:00:00Z"
@@ -449,233 +406,13 @@ def test_watchlist_prune_buckets_and_idempotent_synced_at_freshness(
 
 
 # ---------------------------------------------------------------------------
-# 4. Hardened `scripts/sync_private_bridge.py` + Templates & `refresh-job.sh`
+# 4. Ops Templates & Style Hygiene
 # ---------------------------------------------------------------------------
 
 
-def test_sync_private_bridge_contract_fixes_chunking_url_hash_422_prune_and_refresh(
-    tmp_path: Path,
-    monkeypatch: pytest.MonkeyPatch,
-) -> None:
-    bridge = _load_bridge_module()
-    monkeypatch.setenv("TB_AGENT_TOKEN", "agent-pr2-bridge")
-
-    # (a) Parser parity with backend SSOT tv_parser.
-    tv_sample = (
-        "\ufeffSymbol,Description\n"
-        '"NASDAQ:NVDA","Nvidia, Inc."\n'
-        "HKEX:0700,Tencent\n"
-        "NYSEARCA:QQQ,Nasdaq ETF\n"
-        "CBOE:VIX,Volatility\n"
-    )
-    assert bridge.parse_tradingview_symbols(tv_sample) == tv_parser.parse_tradingview_symbols(
-        tv_sample
-    )
-
-    # (b) `source_url <= 500` & `dedup_hash` parity with `news.compute_brief_dedup_hash`.
-    long_url = "https://example.org/news/" + ("a" * 600)
-    norm_macro = bridge.normalize_news_brief(
-        {
-            "scope": "macro",
-            "pillar": "rates",
-            "catalyst_type": "policy",
-            "sentiment": -1,
-            "importance": 3,
-            "title": "FOMC Minutes Show Sticky Inflation",
-            "summary": "Rates repriced modestly higher.",
-            "source_name": "GrokBot",
-            "source_url": long_url,
-            "published_at": "2026-06-10T18:00:00Z",
-        },
-        fallback_ts="2026-06-10T18:00:00Z",
-    )
-    assert norm_macro is not None
-    assert norm_macro["source_url"] is not None
-    assert len(norm_macro["source_url"]) == news_screen.MAX_SOURCE_URL_LEN == 500
-    assert norm_macro["dedup_hash"] == news_screen.compute_brief_dedup_hash(
-        "macro",
-        None,
-        "2026-06-10T18:00:00Z",
-        "FOMC Minutes Show Sticky Inflation",
-    )
-
-    norm_ticker = bridge.normalize_news_brief(
-        {
-            "scope": "ticker",
-            "symbol": "nvda",
-            "catalyst_type": "earnings",
-            "sentiment": 1,
-            "importance": 2,
-            "title": "NVDA Quarterly Revenue Beat",
-            "summary": "Strong datacenter momentum.",
-            "source_name": "GrokBot",
-            "source_url": "https://example.org/has space",
-            "published_at": "2026-06-10T21:00:00Z",
-        },
-        fallback_ts="2026-06-10T21:00:00Z",
-    )
-    assert norm_ticker is not None
-    assert norm_ticker["source_url"] is None  # whitespace URL rejected
-    assert norm_ticker["dedup_hash"] == news_screen.compute_brief_dedup_hash(
-        "ticker",
-        "NVDA",
-        "2026-06-10T21:00:00Z",
-        "NVDA Quarterly Revenue Beat",
-    )
-
-    # (c) Chunking (>50 -> 50 + 50 + 25 = 125) + HTTP 422 per-item quarantine!
-    news_dir = tmp_path / "news_many"
-    news_dir.mkdir()
-    briefs_batch: list[dict[str, Any]] = []
-    for idx in range(125):
-        title = f"Macro Catalyst #{idx:03d}" if idx != 60 else "BAD_422_ITEM #060"
-        briefs_batch.append(
-            {
-                "scope": "macro",
-                "pillar": "rates",
-                "catalyst_type": "macro",
-                "sentiment": 0,
-                "importance": 2,
-                "title": title,
-                "summary": f"Deterministic summary for item {idx}.",
-                "source_name": "GrokBot",
-                "published_at": "2026-06-10T10:00:00Z",
-            }
-        )
-    (news_dir / "batch.json").write_text(json.dumps({"briefs": briefs_batch}), encoding="utf-8")
-    state_file = tmp_path / "state.json"
-
-    news_post_sizes: list[int] = []
-
-    def _news_opener(req: Any, timeout: float = 20.0) -> _FakeHTTPResponse:
-        body = json.loads(req.data.decode("utf-8"))
-        items = body["briefs"]
-        assert len(items) <= 50
-        news_post_sizes.append(len(items))
-        if any("BAD_422_ITEM" in str(it.get("title") or "") for it in items):
-            raise _make_http_error(
-                req.full_url,
-                422,
-                {"detail": "Validation error on BAD_422_ITEM"},
-            )
-        else:
-            return _FakeHTTPResponse({"inserted": len(items), "updated": 0}, status=200)
-
-    parser = bridge.build_parser()
-    args_news = parser.parse_args(
-        [
-            "--api",
-            "http://127.0.0.1:4200",
-            "--grok-news-dir",
-            str(news_dir),
-            "--state-file",
-            str(state_file),
-        ]
-    )
-    rep_news = bridge.run_bridge(args_news, opener=_news_opener, now_iso="2026-06-10T12:00:00Z")
-    gn = rep_news["lanes"]["grok_news"]
-    assert gn["discovered"] == 125
-    assert gn["pushed"] == 124
-    assert gn["batches"] == 3
-    assert gn["quarantined_count"] == 1
-    assert len(gn["quarantined_reasons"]) == 1
-    assert "BAD_422_ITEM" in gn["quarantined_reasons"][0]["title"]
-    # Batch 1 (50 ok), Batch 2 (50 -> 422 -> 50 x 1-by-1 retries), Batch 3 (25 ok).
-    assert news_post_sizes[0] == 50
-    assert news_post_sizes[1] == 50
-    assert news_post_sizes[-1] == 25
-    assert max(news_post_sizes) == 50
-
-    # State persisted ONLY the 124 accepted hashes (NOT the quarantined item!).
-    saved_state = json.loads(state_file.read_text(encoding="utf-8"))
-    assert len(saved_state["sent_news_hashes"]) == 124
-    bad_hash = news_screen.compute_brief_dedup_hash(
-        "macro", None, "2026-06-10T10:00:00Z", "BAD_422_ITEM #060"
-    )
-    assert bad_hash not in saved_state["sent_news_hashes"]
-
-    # (d) Partial `--prune` sends `prune_buckets=[supplied_bucket]` (+ "watch" if `--prune-watch`)
-    # AND post-add non-fatal `POST /api/data/refresh/symbols` chunks added > 5 cleanly!
-    port_only = tmp_path / "port_only.txt"
-    port_only.write_text(
-        "NASDAQ:NVDA,NASDAQ:MSFT,NASDAQ:AVGO,NASDAQ:META,NASDAQ:AMZN,NASDAQ:GOOGL,NYSEARCA:SMH\n",
-        encoding="utf-8",
-    )
-    wl_calls: list[tuple[str, str, dict[str, Any]]] = []
-
-    def _wl_opener(req: Any, timeout: float = 20.0) -> _FakeHTTPResponse:
-        body = json.loads(req.data.decode("utf-8"))
-        wl_calls.append((req.get_method(), req.full_url, body))
-        if req.full_url.endswith("/api/watchlist/sync"):
-            return _FakeHTTPResponse(
-                {
-                    "plan": [],
-                    "portfolio": body["portfolio"],
-                    "added": ["NVDA", "MSFT", "AVGO", "META", "AMZN", "GOOGL", "SMH"],
-                    "moved": [],
-                    "pruned": ["OLDPORT"],
-                    "generation": 12,
-                },
-                status=200,
-            )
-        elif req.full_url.endswith("/api/data/refresh/symbols"):
-            # Simulate non-fatal failure on second chunk (2 symbols) to verify resilience!
-            if len(body["symbols"]) == 2:
-                raise _make_http_error(req.full_url, 503, {"detail": "Upstream busy"})
-            else:
-                return _FakeHTTPResponse({"results": []}, status=200)
-        else:
-            return _FakeHTTPResponse({"ok": True}, status=200)
-
-    args_partial = parser.parse_args(
-        [
-            "--api",
-            "http://127.0.0.1:4200",
-            "--tv-portfolio",
-            str(port_only),
-            "--prune",
-            "--prune-watch",
-        ]
-    )
-    rep_partial = bridge.run_bridge(args_partial, opener=_wl_opener, now_iso="2026-06-10T12:00:00Z")
-    wl_rep = rep_partial["lanes"]["watchlist_sync"]
-    assert wl_rep["prune"] is True
-    assert wl_rep["prune_watch"] is True
-    assert wl_rep["prune_buckets"] == ["portfolio", "watch"]
-    assert wl_rep["added_count"] == 7
-    assert wl_rep["refresh_triggered"] == ["NVDA", "MSFT", "AVGO", "META", "AMZN"]
-    assert len(wl_rep["refresh_errors"]) == 1
-
-    # Verify HTTP call sequence: PUT /api/watchlist/sync + 2 chunked POST /api/data/refresh/symbols.
-    assert len(wl_calls) == 3
-    assert wl_calls[0][0] == "PUT"
-    assert wl_calls[0][1].endswith("/api/watchlist/sync")
-    assert wl_calls[0][2]["prune_buckets"] == ["portfolio", "watch"]
-    assert wl_calls[1] == (
-        "POST",
-        "http://127.0.0.1:4200/api/data/refresh/symbols",
-        {"symbols": ["NVDA", "MSFT", "AVGO", "META", "AMZN"]},
-    )
-    assert wl_calls[2] == (
-        "POST",
-        "http://127.0.0.1:4200/api/data/refresh/symbols",
-        {"symbols": ["GOOGL", "SMH"]},
-    )
-
-
 def test_ops_templates_and_style_hygiene_pr2() -> None:
-    plist = (
-        REPO_ROOT / "ops" / "launchd" / "com.tradingboard.private-bridge.plist.tmpl"
-    ).read_text(encoding="utf-8")
-    svc = (REPO_ROOT / "ops" / "systemd" / "tb-private-bridge.service.tmpl").read_text(
-        encoding="utf-8"
-    )
     refresh_sh = (REPO_ROOT / "ops" / "systemd" / "refresh-job.sh").read_text(encoding="utf-8")
 
-    assert "--prune-watch" in plist
-    assert "TB_TV_PLAN_FILE" in plist and "TB_TV_PORTFOLIO_FILE" in plist
-    assert "--prune-watch" in svc
-    assert "TB_TV_PLAN_FILE" in svc and "TB_TV_PORTFOLIO_FILE" in svc
     assert "--max-time 30" in refresh_sh
     assert "/ai/daily-brief/warm" in refresh_sh
 
@@ -687,7 +424,6 @@ def test_ops_templates_and_style_hygiene_pr2() -> None:
         REPO_ROOT / "backend" / "app" / "actions" / "watchlist.py",
         REPO_ROOT / "backend" / "app" / "cli" / "watchlist.py",
         REPO_ROOT / "backend" / "app" / "screens" / "radar.py",
-        REPO_ROOT / "scripts" / "sync_private_bridge.py",
         Path(__file__).resolve(),
     )
     for py_file in py_targets:
@@ -738,11 +474,15 @@ def test_audit_regressions_cjk_dedup_csv_headerless_and_alert_sentiment(tmp_path
             release_date="2026-06-10",
         ), f"Expected unspaced CJK headline {headline!r} to dedup {code}"
 
-    # Verify headerless multi-column `.csv` keeps ALL row cells matching tv_parser.py.
-    bridge = _load_bridge_module()
+    # Verify headerless multi-column `.csv` keeps ALL row cells in tv_parser.py.
     headerless_csv = tmp_path / "headerless.csv"
     headerless_csv.write_text("NASDAQ:NVDA,NYSE:MSFT\nAMEX:SPY,NASDAQ:QQQ\n", encoding="utf-8")
-    assert bridge.load_tv_file(headerless_csv) == ["NVDA", "MSFT", "SPY", "QQQ"]
+    assert tv_parser.parse_tradingview_symbols(headerless_csv.read_text(encoding="utf-8")) == [
+        "NVDA",
+        "MSFT",
+        "SPY",
+        "QQQ",
+    ]
 
     # Verify RadarWatchlistAlertModel retains sentiment & provenance metadata.
     alert = radar_screen.RadarWatchlistAlertModel(

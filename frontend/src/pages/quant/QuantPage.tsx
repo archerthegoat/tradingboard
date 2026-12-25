@@ -1,7 +1,7 @@
 import { useQuery } from '@tanstack/react-query'
-import { ArrowRight, ChevronDown, ChevronRight, Clock, Lock, ShieldAlert, ShieldCheck, X } from 'lucide-react'
+import { ArrowLeft, ArrowRight, ChevronDown, ChevronRight, Clock, Lock, ShieldAlert, ShieldCheck, X } from 'lucide-react'
 import { lazy, Suspense, useCallback, useEffect, useMemo, useRef, useState } from 'react'
-import { useSearchParams } from 'react-router'
+import { Link, useSearchParams } from 'react-router'
 import {
   type CatalogItem,
   type EventPrompt,
@@ -31,7 +31,7 @@ import { fmtSignedPp } from '@/pages/market/marketFormat'
 import { EventsVerificationView } from './EventsVerificationView'
 import { factorLabQuery } from './factorLabContracts'
 import { FactorLabView } from './FactorLabView'
-import { QuantActivationHeader } from './QuantActivationHeader'
+import { ProductionSignalsView } from './ProductionSignalsView'
 import type { EnrichedEventRecordModel, EnrichedEventsListResponse } from './quantContracts'
 import {
   buildLatestVersionMap,
@@ -85,7 +85,38 @@ const METHODOLOGY_ITEMS: readonly MethodologyItem[] = [
   },
 ]
 
-export function QuantPage() {
+export type QuantPageMode = 'signals' | 'lab'
+
+export function QuantPage({ mode }: { mode?: QuantPageMode } = {}) {
+  const [searchParams] = useSearchParams()
+  const rawTab = searchParams.get('tab')
+  const rawMode = searchParams.get('mode')
+  const hasLabQuery =
+    rawMode === 'lab' ||
+    rawTab === 'strategies' ||
+    rawTab === 'factors' ||
+    rawTab === 'events' ||
+    rawTab === 'ledger' ||
+    searchParams.get('drawer') === 'ledger' ||
+    searchParams.has('strategy') ||
+    searchParams.has('skey') ||
+    searchParams.has('key') ||
+    searchParams.has('event')
+  const resolvedMode: QuantPageMode =
+    mode === 'lab' ? 'lab' : mode === 'signals' ? 'signals' : hasLabQuery ? 'lab' : 'signals'
+
+  if (resolvedMode === 'signals') {
+    return <QuantSignalsShell />
+  }
+  return <QuantLabView />
+}
+
+function QuantSignalsShell() {
+  useReportAiContext({ page: 'quant', subTab: 'signals' })
+  return <ProductionSignalsView />
+}
+
+function QuantLabView() {
   const [searchParams, setSearchParams] = useSearchParams()
   const rawTab = searchParams.get('tab')
   const activeTab = parseTab(rawTab)
@@ -102,8 +133,6 @@ export function QuantPage() {
   const [ledgerOpenLocal, setLedgerOpenLocal] = useState(false)
   const [ledgerScopeLocal, setLedgerScopeLocal] = useState<LedgerScope | null>(null)
   const [backlogCoOccOpen, setBacklogCoOccOpen] = useState(false)
-  const [autoOpenFullTableNonce, setAutoOpenFullTableNonce] = useState(0)
-  const [autoCombineNonce, setAutoCombineNonce] = useState(0)
   const lastNonLedgerTabRef = useRef<QuantTab>(
     rawTab === 'factors'
       ? 'factors'
@@ -238,7 +267,7 @@ export function QuantPage() {
 
   // Top tab bar exposes 3 workbenches: 策略 / 因子 / 事件
   const tabOptions: readonly SegmentedOption<QuantTab>[] = [
-    { value: 'strategies', label: stQ.isSuccess ? `策略流水线 (${strategyGroups.length})` : '策略' },
+    { value: 'strategies', label: stQ.isSuccess ? `策略库 (${strategyGroups.length})` : '策略' },
     { value: 'factors', label: factorLabQ.isSuccess ? `因子实验室 (${factorLabQ.data.total_factors})` : '因子' },
     { value: 'events', label: evQ.isSuccess ? `风险预警 (${groups.length})` : '事件' },
   ]
@@ -309,15 +338,23 @@ export function QuantPage() {
 
   return (
     <main className="min-h-0 flex-1 overflow-y-auto overscroll-y-contain text-primary">
-      <div className="mx-auto max-w-[1320px] space-y-6 px-5 py-6 sm:px-8">
-        {/* Sticky Daylight Frosted 3-Tab Header + Compact 1-Line Verdict Ribbon */}
+      <div className="mx-auto max-w-[1320px] space-y-6 px-5 pt-6 pb-24 sm:px-8">
+        {/* Sticky Opaque 3-Tab Header + Compact 1-Line Verdict Ribbon (zero bleed-through) */}
         <section
           aria-label="量化验证概览"
-          className="tb-plate sticky top-0 z-30 flex flex-col gap-2.5 px-5 py-3 text-xs"
+          className="sticky top-0 z-30 flex flex-col gap-2.5 rounded-[18px] border border-border-strong bg-surface px-5 py-3 text-xs shadow-sm"
         >
           <div className="flex flex-wrap items-center justify-between gap-3">
             <div className="flex flex-wrap items-center gap-3">
-              <h1 className="tb-hero-metallic text-heading font-semibold tracking-tight">量化验证</h1>
+              <Link
+                to="/quant"
+                data-testid="back-to-production-signals-link"
+                className="inline-flex h-7 items-center gap-1 rounded-full border border-border bg-elevated px-2.5 text-xs font-medium text-secondary transition-colors hover:border-border-strong hover:bg-hover hover:text-primary whitespace-nowrap"
+              >
+                <ArrowLeft className="h-3.5 w-3.5" aria-hidden="true" />
+                <span>返回实盘信号台</span>
+              </Link>
+              <h1 className="tb-hero-metallic text-heading font-semibold tracking-tight">研究实验室</h1>
               <Segmented ariaLabel="量化验证子视图" value={activeTab} options={tabOptions} onChange={setTab} />
             </div>
             <div className="flex flex-wrap items-center gap-2.5">
@@ -342,17 +379,17 @@ export function QuantPage() {
                 {anyChainInvalid ? (
                   <>
                     <ShieldAlert className="h-3.5 w-3.5 shrink-0" aria-hidden="true" />
-                    <span>防过拟合链异常</span>
+                    <span>审计账本异常</span>
                   </>
                 ) : (
                   <>
                     <ShieldCheck className="h-3.5 w-3.5 shrink-0" aria-hidden="true" />
-                    <span>防过拟合链 ✓</span>
+                    <span>审计账本</span>
                   </>
                 )}
                 {activeTabTrialsCount != null && activeTabTrialsCount > 0 && (
-                  <span data-testid="ledger-header-count" className="rounded bg-elevated/80 px-1.5 py-0 font-mono text-xs text-secondary">
-                    {activeTabTrialsScopeLabel} {activeTabTrialsCount}
+                  <span data-testid="ledger-header-count" className="rounded bg-elevated px-1.5 py-0 font-mono text-xs text-secondary">
+                    {' '}· {activeTabTrialsCount} 条试验 ({activeTabTrialsScopeLabel})
                   </span>
                 )}
               </button>
@@ -415,25 +452,6 @@ export function QuantPage() {
           </div>
         </section>
 
-        <QuantActivationHeader
-          strategyGroupsCount={strategyGroups.length}
-          strategiesLoaded={stQ.isSuccess}
-          eventsCount={groups.length}
-          activeEventsCount={activeEventsCount}
-          eventsLoaded={evQ.isSuccess}
-          onJumpToStrategiesLibrary={() => {
-            setTab('strategies')
-            setAutoOpenFullTableNonce((n) => n + 1)
-          }}
-          onAutoCombine={() => {
-            setTab('strategies')
-            setAutoCombineNonce((n) => n + 1)
-          }}
-          onJumpToEventTemplates={() => {
-            setTab('events')
-          }}
-        />
-
         {activeTab === 'strategies' && (
           <Suspense fallback={<PageSkeleton />}>
             <StrategiesWorkbenchPanel
@@ -441,8 +459,6 @@ export function QuantPage() {
               onOpenLedgerDrawer={openLedgerDrawer}
               onSelectEventById={selectEventById}
               onSelectEventByKey={(key, version) => selectEvent(key, version)}
-              autoOpenFullTableNonce={autoOpenFullTableNonce}
-              autoCombineNonce={autoCombineNonce}
             />
           </Suspense>
         )}

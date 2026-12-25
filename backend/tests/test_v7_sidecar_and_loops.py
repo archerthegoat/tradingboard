@@ -1,4 +1,4 @@
-"""Comprehensive offline tests for TradingBoard v9.0 Sidecar, Private Sync Bridge, Loop (b)
+"""Comprehensive offline tests for TradingBoard v9.0 Sidecar, Loop (b)
 DeepSeek R&D Agent, and Resource-Isolated GCP Systemd Units.
 
 Covers (`BARE_IF_LIMIT = 0`, 100% offline mocked HTTP):
@@ -10,14 +10,11 @@ Covers (`BARE_IF_LIMIT = 0`, 100% offline mocked HTTP):
 3. `sidecar/server.py`: exact 7-route DSH v9.0 surface, GET-only read routes, lifespan isolation
    refusal, `/ai/health`, `/ai/synthesize` SSE streaming with `tb_data_hash` citations, and
    `/ai/research-inbox` read-only funnel + symlink protection.
-4. `scripts/sync_private_bridge.py`: IBKR percentage-only stripping, TradingView TXT/CSV
-   parsing & `PUT /api/watchlist/sync`, GrokBot JSON/Markdown dedup push to `/api/news/briefs`
-   & `/api/news/metrics`.
-5. `ops/research/deepseek_research_agent.py` & `ops/research/loop_b_runner.py`:
+4. `ops/research/deepseek_research_agent.py` & `ops/research/loop_b_runner.py`:
    `_scrubbed_agent_env` preserving `DEEPSEEK_KEY_FILE` while scrubbing `DEEPSEEK_API_KEY` &
    `TB_HUMAN_TOKEN` (and stripping `TB_AGENT_TOKEN` for critic), plus `--mode generate` &
    `--mode critic` end-to-end offline tests.
-6. Systemd unit hardening (`MemoryMax`, `Nice`, `CPUQuota`, `Asia/Shanghai`), `mode_b_runner.sh`
+5. Systemd unit hardening (`MemoryMax`, `Nice`, `CPUQuota`, `Asia/Shanghai`), `mode_b_runner.sh`
    prompt/env execution, zero personal path/secret leaks, and `BARE_IF_LIMIT = 0` AST gate.
 """
 
@@ -65,7 +62,6 @@ def _load_module(mod_name: str, rel_path: str) -> Any:
     return mod
 
 
-bridge_mod = _load_module("tb_v7_sync_private_bridge", "scripts/sync_private_bridge.py")
 ds_agent_mod = _load_module(
     "tb_v7_deepseek_research_agent", "ops/research/deepseek_research_agent.py"
 )
@@ -674,199 +670,6 @@ def test_sidecar_http_errors_never_leak_local_filesystem_paths(tmp_path: Path, m
 
 
 # ---------------------------------------------------------------------------
-# 4. `scripts/sync_private_bridge.py` — IBKR, TradingView & GrokBot Push
-# ---------------------------------------------------------------------------
-
-
-def test_sync_private_bridge_ibkr_tv_and_grokbot_dedup(tmp_path: Path, monkeypatch):
-    # Executable 0755 check.
-    script_mode = (REPO_ROOT / "scripts" / "sync_private_bridge.py").stat().st_mode
-    assert bool(script_mode & stat.S_IXUSR)
-
-    # 1. IBKR snapshot stripping: strips EVERY dollar/account/cost/share/PnL field!
-    ibkr_raw = {
-        "as_of": "2026-12-16",
-        "account_id": "U9999999",
-        "nlv": 200000.0,
-        "free_cash_usd": 40000.0,
-        "unrealized_pnl": 12345.0,
-        "positions": [
-            {
-                "symbol": "NASDAQ:NVDA",
-                "secType": "STK",
-                "shares": 500,
-                "cost_basis": 45000.0,
-                "market_value_usd": 100000.0,
-                "pnl": 55000.0,
-            },
-            {
-                "symbol": "MSFT",
-                "secType": "STK",
-                "position": 150,
-                "market_value_usd": 60000.0,
-            },
-        ],
-    }
-    ibkr_file = tmp_path / "ibkr.json"
-    ibkr_file.write_text(json.dumps(ibkr_raw), encoding="utf-8")
-    out_weights = tmp_path / "holdings_weights.json"
-
-    # 2. TradingView plan TXT + portfolio CSV (with ### headers, exchange prefixes & overlaps).
-    tv_plan = tmp_path / "plan.txt"
-    tv_plan.write_text(
-        "###SEMIS,NASDAQ:NVDA,NASDAQ:AVGO,NYSE:BRK.B\n###NONUS,HKEX:0700,TSE:7203,CRYPTO:BTCUSD\n",
-        encoding="utf-8",
-    )
-    tv_port = tmp_path / "portfolio.csv"
-    tv_port.write_text(
-        "Symbol,Description\nNASDAQ:NVDA,Nvidia\nNYSE:JPM,JPMorgan\n",
-        encoding="utf-8",
-    )
-
-    # 3. GrokBot news inbox (1 JSON + 1 Markdown with HTML) + metrics file.
-    news_dir = tmp_path / "grok_news"
-    news_dir.mkdir()
-    (news_dir / "01_macro.json").write_text(
-        json.dumps(
-            {
-                "scope": "macro",
-                "pillar": "rates",
-                "catalyst_type": "policy",
-                "sentiment": -1,
-                "importance": 3,
-                "title": "<b>FOMC</b> signals higher-for-longer\x07",
-                "summary": "Rates repriced +12bps on sticky core CPI.",
-                "tags": ["fomc", "rates"],
-                "source_name": "grokbot",
-                "source_url": "https://example.com/fomc",
-                "published_at": "2026-12-16T10:00:00Z",
-            }
-        ),
-        encoding="utf-8",
-    )
-    (news_dir / "02_nvda.md").write_text(
-        "---\n"
-        "scope: ticker\n"
-        "symbol: NVDA\n"
-        "catalyst_type: earnings\n"
-        "sentiment: 1\n"
-        "importance: 2\n"
-        "source_url: http://insecure.example.com/drop-me\n"
-        "published_at: 2026-12-16T11:00:00Z\n"
-        "---\n"
-        "# NVDA Datacenter Demand Beat\n"
-        "Hyperscaler capex guidance revised upward for next quarter.\n",
-        encoding="utf-8",
-    )
-    metrics_file = tmp_path / "metrics.json"
-    metrics_file.write_text(
-        json.dumps([{"series": "NEWS_MACRO_STRESS", "obs_date": "2026-12-16", "value": 1.75}]),
-        encoding="utf-8",
-    )
-    state_file = tmp_path / "bridge_state.json"
-
-    sent_requests: list[tuple[str, str, dict[str, str], dict[str, Any]]] = []
-
-    def _fake_api_opener(req: Any, timeout: float = 20.0) -> _FakeHTTPResponse:
-        hdrs = {k.lower(): v for k, v in req.header_items()}
-        body = json.loads(req.data.decode("utf-8"))
-        sent_requests.append((req.get_method(), req.full_url, hdrs, body))
-        return _FakeHTTPResponse({"ok": True}, status=200)
-
-    monkeypatch.setenv("TB_AGENT_TOKEN", "agent-bridge-tok")
-    parser = bridge_mod.build_parser()
-    args = parser.parse_args(
-        [
-            "--api",
-            "http://127.0.0.1:4200",
-            "--ibkr-snapshot",
-            str(ibkr_file),
-            "--out",
-            str(out_weights),
-            "--tv-plan",
-            str(tv_plan),
-            "--tv-portfolio",
-            str(tv_port),
-            "--prune",
-            "--grok-news-dir",
-            str(news_dir),
-            "--grok-metrics-file",
-            str(metrics_file),
-            "--state-file",
-            str(state_file),
-        ]
-    )
-
-    rep1 = bridge_mod.run_bridge(args, opener=_fake_api_opener, now_iso="2026-12-16T12:00:00Z")
-    assert rep1["lanes"]["ibkr_holdings"]["percentage_only_verified"] is True
-    assert rep1["lanes"]["ibkr_holdings"]["cash_weight_pct"] == 20.0
-    assert rep1["lanes"]["ibkr_holdings"]["positions_count"] == 2
-
-    # Verify sanitized holdings output is percentage-only with zero dollar/account keys!
-    sanitized_doc = json.loads(out_weights.read_text(encoding="utf-8"))
-    assert set(sanitized_doc.keys()) == {"as_of", "cash_weight_pct", "positions"}
-    assert sanitized_doc["cash_weight_pct"] == 20.0
-    assert sanitized_doc["positions"] == [
-        {"ticker": "NVDA", "asset_class": "equity", "weight_pct": 50.0},
-        {"ticker": "MSFT", "asset_class": "equity", "weight_pct": 30.0},
-    ]
-    out_raw_text = out_weights.read_text(encoding="utf-8")
-    for leaked in ("U9999999", "200000", "40000", "cost_basis", "shares", "pnl"):
-        assert leaked not in out_raw_text
-
-    # Verify HTTP calls: PUT /api/watchlist/sync, POST /api/news/briefs, POST /api/news/metrics.
-    assert len(sent_requests) == 3
-    m_wl, u_wl, h_wl, b_wl = sent_requests[0]
-    assert (m_wl, u_wl) == ("PUT", "http://127.0.0.1:4200/api/watchlist/sync")
-    assert h_wl["x-tb-agent-token"] == "agent-bridge-tok"
-    # NVDA moved to portfolio (portfolio > plan precedence), non-US exchanges dropped!
-    assert b_wl == {"plan": ["AVGO", "BRK.B"], "portfolio": ["NVDA", "JPM"], "prune": True}
-
-    m_nb, u_nb, _h_nb, b_nb = sent_requests[1]
-    assert (m_nb, u_nb) == ("POST", "http://127.0.0.1:4200/api/news/briefs")
-    assert len(b_nb["briefs"]) == 2
-    assert b_nb["briefs"][0]["title"] == "FOMC signals higher-for-longer"
-    assert re.match(r"^[0-9a-f]{64}$", b_nb["briefs"][0]["dedup_hash"])
-    assert b_nb["briefs"][1]["source_url"] is None  # non-https dropped
-
-    m_nm, u_nm, _h_nm, b_nm = sent_requests[2]
-    assert (m_nm, u_nm) == ("POST", "http://127.0.0.1:4200/api/news/metrics")
-    assert b_nm == {
-        "metrics": [{"series": "NEWS_MACRO_STRESS", "obs_date": "2026-12-16", "value": 1.75}]
-    }
-
-    # Re-run GrokBot lane -> 100% deduplicated (0 new HTTP pushes for news/metrics!).
-    sent_requests.clear()
-    args_news_only = parser.parse_args(
-        [
-            "--api",
-            "http://127.0.0.1:4200",
-            "--grok-news-dir",
-            str(news_dir),
-            "--grok-metrics-file",
-            str(metrics_file),
-            "--state-file",
-            str(state_file),
-        ]
-    )
-    rep2 = bridge_mod.run_bridge(
-        args_news_only, opener=_fake_api_opener, now_iso="2026-12-16T13:00:00Z"
-    )
-    assert rep2["lanes"]["grok_news"]["skipped_dedup"] == 2
-    assert rep2["lanes"]["grok_news"]["pushed"] == 0
-    assert rep2["lanes"]["grok_metrics"]["skipped_dedup"] == 1
-    assert rep2["lanes"]["grok_metrics"]["pushed"] == 0
-    assert sent_requests == []
-
-    # Fail-closed rejection if caller tries --token-env TB_HUMAN_TOKEN.
-    args_bad_tok = parser.parse_args(
-        ["--token-env", "TB_HUMAN_TOKEN", "--tv-plan", str(tv_plan), "--dry-run"]
-    )
-    with pytest.raises(bridge_mod.BridgeError, match="forbidden"):
-        bridge_mod.run_bridge(args_bad_tok)
-
-
-# ---------------------------------------------------------------------------
 # 5. `ops/research/loop_b_runner.py` Env Fix + `deepseek_research_agent.py`
 # ---------------------------------------------------------------------------
 
@@ -1121,7 +924,6 @@ def test_systemd_units_runner_privacy_and_bare_if_zero(tmp_path: Path):
         REPO_ROOT / "sidecar" / "deepseek_client.py",
         REPO_ROOT / "sidecar" / "context_pack.py",
         REPO_ROOT / "sidecar" / "server.py",
-        REPO_ROOT / "scripts" / "sync_private_bridge.py",
         REPO_ROOT / "ops" / "research" / "deepseek_research_agent.py",
         REPO_ROOT / "ops" / "research" / "loop_b_runner.py",
         REPO_ROOT / "backend" / "tests" / "test_v7_sidecar_and_loops.py",

@@ -1,5 +1,5 @@
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query'
-import { fireEvent, render, screen, within } from '@testing-library/react'
+import { render, screen, within } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
 import { MemoryRouter } from 'react-router'
 import { expect, test, vi } from 'vitest'
@@ -11,6 +11,15 @@ import { QuickFactProvider } from '@/components/QuickFactContext'
 import { DailyAiBriefStrip } from './DailyAiBriefStrip'
 import { DailyWarRoomVerdictCard } from './DailyWarRoomVerdictCard'
 import { WarRoomIntelligencePlate } from './WarRoomIntelligencePlate'
+
+vi.mock('@/pages/volatility/SpxPathConeCard', () => ({
+  SpxPathConeCard: ({ compact }: { compact?: boolean }) => (
+    <div data-testid={compact ? 'spx-path-cone-compact' : 'spx-path-cone-card'}>
+      <span>SPX 5D 概率路径推演</span>
+      <a href="/market?tab=volatility" data-testid="spx-cone-detail-link">波动与路径 →</a>
+    </div>
+  ),
+}))
 
 type SectorsScreenModel = components['schemas']['SectorsScreen']
 type VolatilityScreenModel = components['schemas']['VolatilityScreen']
@@ -342,44 +351,11 @@ test('WarRoomIntelligencePlate renders unified L0 cockpit with FX/Gold pulse, GE
   expect(fxPulse).toHaveTextContent('2,650.2')
   expect(fxPulse).toHaveTextContent('156.80')
 
-  const gexPanel = within(plate).getByTestId('war-room-gex-expected-ranges')
-  expect(gexPanel).toHaveTextContent('负Gamma放波')
-  expect(gexPanel).toHaveTextContent('SPX GEX -1.85B')
-  expect(gexPanel).toHaveTextContent('DIX 46.8%')
-  const spxRow = within(gexPanel).getByTestId('expected-range-row-SPX')
-  const spyRow = within(gexPanel).getByTestId('expected-range-row-SPY')
-  expect(spxRow).toHaveTextContent('5,810–5,990')
-  expect(spxRow).toHaveTextContent('EMA20 5,860')
-  expect(spxRow).toHaveTextContent('200MA 5,400')
-  // Calibration plumbing MUST stay strictly inside hover title tooltip, never rendered inline.
-  expect(gexPanel.textContent ?? '').not.toMatch(/n=\d+|z_p68|z_p90|1σ 落带率/)
-  const spxTooltipEl = spxRow.querySelector('[title*="n=90"]')
-  expect(spxTooltipEl).not.toBeNull()
-  expect(spxTooltipEl?.getAttribute('title')).toContain('1σ 落带率 74.3%')
-  expect(spxTooltipEl?.getAttribute('title')).toContain('z_p68 0.88')
-  expect(spxTooltipEl?.getAttribute('title')).toContain('z_p90 1.45')
-  const spxPrior = within(spxRow).getByLabelText('SPX 昨日向下越界')
-  expect(spxPrior).toHaveTextContent(/^✗$/)
-  expect(spxPrior.querySelector('svg')).toBeNull()
-  expect(spxRow.querySelectorAll('svg [data-role="ruler-tick"]')).toHaveLength(24)
-  expect(spxRow.querySelector('[data-role="range-band"]')).not.toBeNull()
-  expect(spxRow.querySelector('[data-role="ema20-pin"]')).not.toBeNull()
-  expect(spxRow.querySelector('[data-role="ma200-pin"]')).not.toBeNull()
-  expect(spxRow.querySelector('[data-role="spot-pin"]')).not.toBeNull()
-  const spyPrior = within(spyRow).getByLabelText('SPY 昨日落在校准带内')
-  expect(spyPrior).toHaveTextContent(/^✓$/)
-  expect(spyPrior.querySelector('svg')).toBeNull()
-  expect(spyRow.querySelectorAll('svg [data-role="ruler-tick"]')).toHaveLength(24)
-  expect(within(gexPanel).getByTestId('expected-range-row-QQQ')).toHaveTextContent('—')
-  expect(within(gexPanel).getByTestId('ranges-options-link')).toHaveAttribute('href', '/options')
-  expect(within(gexPanel).getByRole('link', { name: /波动详情/ })).toHaveAttribute('href', '/market?tab=volatility')
-
-  const rangeToggle = within(gexPanel).getByTestId('war-room-range-horizon-toggle')
-  await user.click(within(rangeToggle).getByRole('button', { name: '5D' }))
-  expect(gexPanel).toHaveTextContent('5D 预期区间')
-  expect(within(gexPanel).getByTestId('expected-range-row-SPX')).toHaveTextContent('5,710–6,090')
-  await user.click(within(rangeToggle).getByRole('button', { name: '1D' }))
-  expect(within(gexPanel).getByTestId('expected-range-row-SPX')).toHaveTextContent('5,810–5,990')
+  const gexPanel = within(plate).getByTestId('war-room-spx-path-pcr')
+  expect(gexPanel).toHaveTextContent('SPX 5D 概率路径推演')
+  expect(within(gexPanel).getByTestId('spx-cone-detail-link')).toHaveAttribute('href', '/market?tab=volatility')
+  expect(within(gexPanel).queryByTestId('war-room-gex-expected-ranges')).toBeNull()
+  expect(within(gexPanel).queryByTestId('ranges-options-link')).toBeNull()
 
   const breadthRow = within(plate).getByTestId('war-room-breadth-summary')
   expect(breadthRow).toHaveTextContent('50MA 42.3%')
@@ -450,10 +426,9 @@ test('WarRoomIntelligencePlate renders unified L0 cockpit with FX/Gold pulse, GE
   const alerts = within(plate).getByTestId('today-exception-action-strip')
   expect(alerts).toHaveTextContent('NVDA')
   expect(within(alerts).getByRole('link', { name: /进入自选与提醒/ })).toHaveAttribute('href', '/portfolio')
-
-  await user.click(within(plate).getByTestId('radar-deep-explain-btn'))
-  expect(screen.getByTestId('copilot-probe')).toHaveTextContent('open=true')
-  expect(screen.getByTestId('copilot-probe')).toHaveTextContent('SPX GEX')
+  // Redundant 深度解读 button removed from macro panel (single 深聊 lives on DailyAiBriefStrip).
+  expect(within(plate).queryByTestId('radar-deep-explain-btn')).toBeNull()
+  expect(plate).toHaveTextContent('宏观重要日程与电报')
 
   vi.unstubAllGlobals()
 })
@@ -524,31 +499,22 @@ test('Wave 4 optical cockpit: sole rotating beam belongs to DailyAiBriefStrip wi
   const plate = screen.getByTestId('war-room-intelligence-plate')
   const brief = await screen.findByTestId('daily-ai-brief-strip')
 
-  // Sole persistent beam ring on /radar belongs to DailyAiBriefStrip at the TOP above-the-fold slot
-  expect(brief).toHaveAttribute('data-beam', 'on')
-  expect(brief.className).toContain('tb-optical-plate')
-  expect(plate.querySelectorAll('[data-beam="on"].tb-optical-plate')).toHaveLength(1)
+  // Neutral ModuleCard brief (zero rotating conic beam ring, zero 64px orb, zero typewriter caret)
+  expect(brief).toHaveAttribute('data-brief-status', 'ready')
+  expect(brief.className).toContain('tb-plate')
+  expect(plate.querySelectorAll('[data-beam="on"].tb-optical-plate')).toHaveLength(0)
+  expect(brief.querySelector('canvas[data-busy]')).toBeNull()
   const pillarsEl = within(plate).getByTestId('war-room-four-pillars')
   expect(brief.compareDocumentPosition(pillarsEl) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy()
-  expect(
-    await within(brief).findByText('同时覆盖标准 11 板块与细分自定义主题 · 1W/1M 仅作背景'),
-  ).toBeInTheDocument()
   expect(plate.querySelectorAll('.tb-hairline').length).toBeGreaterThanOrEqual(1)
   expect(plate.querySelectorAll('.tb-porcelain').length).toBeGreaterThanOrEqual(4)
   expect(plate.querySelectorAll('[data-testid="war-room-four-pillars"] .tb-gem-dot')).toHaveLength(2)
 
-  // Segmented optical dock troughs on both horizon toggles
-  expect(
-    within(plate).getByTestId('war-room-range-horizon-toggle').querySelector('.tb-dock-trough'),
-  ).not.toBeNull()
+  // Segmented optical dock trough on sector horizon toggle + compact SPX path cone
+  expect(within(plate).getByTestId('spx-path-cone-compact')).toBeInTheDocument()
   expect(
     within(plate).getByTestId('sector-top3-horizon-toggle').querySelector('.tb-dock-trough'),
   ).not.toBeNull()
-
-  // FluidOrbCanvas idle -> busy with shimmer while refreshing via warmDailyBrief
-  const orb = brief.querySelector('canvas[data-busy]')
-  expect(orb).not.toBeNull()
-  expect(orb).toHaveAttribute('data-busy', 'false')
 
   // SmoothDisclosure toggles data-open cleanly
   const disclosure = brief.querySelector('.tb-disclosure-body')
@@ -565,10 +531,7 @@ test('Wave 4 optical cockpit: sole rotating beam belongs to DailyAiBriefStrip wi
   expect(refreshBtn.className).toContain('tb-fused-btn')
   await user.click(refreshBtn)
   expect(warmCalls).toBe(1)
-  expect(orb).toHaveAttribute('data-busy', 'true')
-  expect(within(brief).getByRole('heading', { name: '今日 AI 盘面简报' }).className).toContain(
-    'tb-shimmer-active',
-  )
+  expect(brief).toHaveTextContent('更新中')
 
   resolveWarm(
     new Response(
@@ -586,15 +549,10 @@ test('Wave 4 optical cockpit: sole rotating beam belongs to DailyAiBriefStrip wi
   )
 
   expect(await within(brief).findByText('刷新后的 1D 板块简报。')).toBeInTheDocument()
-  expect(orb).toHaveAttribute('data-busy', 'false')
+  expect(brief).not.toHaveTextContent('更新中')
 
-  // Verify GraduatedRangeRuler pointer calibration tooltip & OpticalOdometer clean text
-  const gexPanel = within(plate).getByTestId('war-room-gex-expected-ranges')
-  expect(gexPanel).toHaveTextContent('SPX GEX -1.85B')
-  const spxRow = within(gexPanel).getByTestId('expected-range-row-SPX')
-  fireEvent.pointerMove(brief, { clientX: 80, clientY: 20 })
-  expect(brief.style.getPropertyValue('--mx')).not.toBe('')
-  expect(spxRow.querySelector('[title*="n=90"]')).not.toBeNull()
+  const gexPanel = within(plate).getByTestId('war-room-spx-path-pcr')
+  expect(gexPanel).toHaveTextContent('SPX 5D 概率路径推演')
 
   vi.unstubAllGlobals()
   resetSidecarBaseCache()
@@ -881,69 +839,32 @@ test('blueprint layout fidelity: DailyAiBriefStrip extracts 2 recessed falsifica
     </QueryClientProvider>,
   )
 
-  expect(screen.getByTestId('hero-spx-sparkline')).toBeInTheDocument()
   expect(screen.getByTestId('hero-spx-value')).toHaveTextContent('6,112.40')
-  expect(screen.getByTestId('octant-stress-pillar')).toHaveTextContent('24.0')
-  expect(screen.getByTestId('hero-net-gex')).toHaveTextContent('+$4.51B')
+  expect(screen.getByTestId('octant-stress-pillar')).toHaveTextContent('24.0/100')
+  expect(screen.queryByTestId('hero-spx-sparkline')).toBeNull()
+  expect(screen.queryByTestId('hero-kpi-matrix')).toBeNull()
 
-  const wells = await screen.findByTestId('daily-ai-brief-falsifications')
-  expect(wells).toHaveTextContent('证伪条件 1')
-  expect(wells).toHaveTextContent('证伪条件 2')
-  const wellBtns = within(wells).getAllByRole('button')
-  expect(wellBtns).toHaveLength(2)
-  expect(screen.getByTestId('daily-ai-brief-strip')).toHaveTextContent('当日半导体与科技基建主题获资金回流')
-  // Clicking a falsification well opens Copilot pre-filled
-  fireEvent.click(wellBtns[0]!)
-  expect(screen.getByTestId('copilot-probe')).toHaveTextContent('open=true')
-  expect(screen.getByTestId('copilot-probe')).toHaveTextContent('证伪条件 1')
+  // DailyAiBriefStrip strips falsification pill extraction & renders full clean markdown inside ModuleCard
+  const briefStrip = await screen.findByTestId('daily-ai-brief-strip')
+  expect(within(briefStrip).queryByTestId('daily-ai-brief-falsifications')).toBeNull()
+  expect(briefStrip).toHaveTextContent('当日半导体与科技基建主题获资金回流')
+  expect(briefStrip.textContent ?? '').not.toContain('[tb_data_hash:')
 
   vi.unstubAllGlobals()
   resetSidecarBaseCache()
 })
 
-test('DailyAiBriefStrip handles Sidecar 今日关键证伪点, numbered lists, CJK 若 clauses, heading retention, and timestamp colons; Hero handles missing SPX/GEX and constant sparkline', async () => {
-  const cases: Array<{ id: string; md: string; expectWells: string[] | null; expectBody: string }> = [
+test('DailyAiBriefStrip deterministically strips [tb_data_hash:...] and trailing as_of suffixes; never renders falsification pill strip', async () => {
+  const cases: Array<{ id: string; md: string; expectBody: string }> = [
     {
-      id: 'sidecar-prompt',
-      md: '当日科技领先。\n\n- **今日关键证伪点**：若 SPX 跌破支撑且 VIX 倒挂，则撤回偏稳判断。\n1. **证伪条件 2**：10:30 前若广度低于 40%，暂停上修。',
-      expectWells: ['今日关键证伪点：', '若 SPX 跌破支撑且 VIX 倒挂', '证伪条件 2：', '10:30 前若广度低于 40%'],
-      expectBody: '当日科技领先。',
-    },
-    {
-      id: 'cjk-section',
-      md: '宏观维持均衡。\n\n### 证伪条件\n若广度跌破 42%，则暂停上修。\n1. 若 SMH 放量跌破 20 日线，则降温。',
-      expectWells: ['若广度跌破 42%', '若 SMH 放量跌破 20 日线'],
-      expectBody: '宏观维持均衡。',
+      id: 'hash-in-prose',
+      md: '盘面维持均衡 [tb_data_hash:abcdef123456] as_of 2026-12-23\n\n半导体领涨。',
+      expectBody: '盘面维持均衡',
     },
     {
       id: 'plain-md',
       md: '当日盘面无证伪区块，仅作客观汇总。',
-      expectWells: null,
       expectBody: '当日盘面无证伪区块，仅作客观汇总。',
-    },
-    {
-      id: 'unbulleted-bold',
-      md: '当日科技领先。\n\n**今日关键证伪点**：若 VIX/VIX3M 突破 1.0 则转防守。',
-      expectWells: ['今日关键证伪点：', '若 VIX/VIX3M 突破 1.0 则转防守。'],
-      expectBody: '当日科技领先。',
-    },
-    {
-      id: 'bold-non-falsification-in-section',
-      md: '主正文。\n\n### 证伪条件\n\n**说明**：仅作参考。',
-      expectWells: null,
-      expectBody: '说明',
-    },
-    {
-      id: 'unlabeled-timestamp',
-      md: '宏观维持均衡。\n\n### 证伪条件\n1. 若 10:30 前广度跌破 40%，暂停上修。',
-      expectWells: ['若 10:30 前广度跌破 40%，暂停上修。'],
-      expectBody: '宏观维持均衡。',
-    },
-    {
-      id: 'orphan-heading',
-      md: '主正文。\n\n### 证伪条件\n\n普通说明段落非条件句。',
-      expectWells: null,
-      expectBody: '证伪条件',
     },
   ]
 
@@ -975,36 +896,15 @@ test('DailyAiBriefStrip handles Sidecar 今日关键证伪点, numbered lists, C
     )
     const strip = await screen.findByTestId('daily-ai-brief-strip')
     expect(strip, tc.id).toHaveTextContent(tc.expectBody)
-    if (tc.expectWells) {
-      const wells = within(strip).getByTestId('daily-ai-brief-falsifications')
-      for (const piece of tc.expectWells) {
-        expect(wells, `${tc.id}: ${piece}`).toHaveTextContent(piece)
-      }
-      if (tc.id === 'sidecar-prompt') {
-        expect(wells.querySelector('strong')).toHaveTextContent('今日关键证伪点：')
-        // Verify 10:30 timestamp does not trigger label splitting
-        expect(wells.querySelectorAll('strong')[1]).toHaveTextContent('证伪条件 2：')
-      }
-      if (tc.id === 'unbulleted-bold') {
-        expect(wells.textContent ?? '').not.toContain('*')
-        expect(wells.querySelector('strong')).toHaveTextContent('今日关键证伪点：')
-      }
-      if (tc.id === 'unlabeled-timestamp') {
-        expect(wells.querySelectorAll('strong')).toHaveLength(0)
-      }
-    } else {
-      expect(within(strip).queryByTestId('daily-ai-brief-falsifications'), tc.id).toBeNull()
-      if (tc.id === 'bold-non-falsification-in-section') {
-        expect(strip).toHaveTextContent('仅作参考。')
-        expect(strip.textContent ?? '').not.toContain('*')
-      }
-    }
+    expect(strip.textContent ?? '', tc.id).not.toContain('[tb_data_hash:')
+    expect(strip.textContent ?? '', tc.id).not.toContain('as_of 2026-12-23')
+    expect(within(strip).queryByTestId('daily-ai-brief-falsifications'), tc.id).toBeNull()
     unmount()
     vi.unstubAllGlobals()
     resetSidecarBaseCache()
   }
 
-  // Constant-point sparkline & missing SPX/GEX fall back cleanly to — (never NaN/0)
+  // Missing SPX/GEX fall back cleanly to — (never NaN/0)
   const { unmount: unmountMissing } = render(
     <MemoryRouter initialEntries={['/radar']}>
       <AiWorkspaceProvider>
@@ -1023,7 +923,7 @@ test('DailyAiBriefStrip handles Sidecar 今日关键证伪点, numbered lists, C
     </MemoryRouter>,
   )
   expect(screen.getByTestId('hero-spx-value')).toHaveTextContent('—')
-  expect(screen.getByTestId('hero-net-gex')).toHaveTextContent('—')
+  expect(screen.getByTestId('octant-stress-pillar')).toHaveTextContent('—')
   expect(screen.queryByTestId('hero-spx-sparkline')).toBeNull()
   unmountMissing()
 
@@ -1044,6 +944,6 @@ test('DailyAiBriefStrip handles Sidecar 今日关键证伪点, numbered lists, C
       </AiWorkspaceProvider>
     </MemoryRouter>,
   )
-  const spark = screen.getByTestId('hero-spx-sparkline')
-  expect(spark.innerHTML).not.toContain('NaN')
+  expect(screen.getByTestId('hero-spx-value')).toHaveTextContent('6,000.00')
+  expect(screen.queryByTestId('hero-spx-sparkline')).toBeNull()
 })

@@ -17,6 +17,7 @@ from app.data import themes as themes_data
 from app.db import close_read_pool, connect, init_db, optimize_db
 from app.screens import (
     breadth,
+    calendar,
     dossier,
     events,
     factor_lab,
@@ -26,6 +27,7 @@ from app.screens import (
     momentum,
     news,
     options,
+    pillars,
     quant_math_api,
     radar,
     rotation_pullbacks,
@@ -141,6 +143,7 @@ modules = (
     breadth,
     volatility,
     sectors,
+    calendar,
     rotation_pullbacks,
     holdings,
     momentum,
@@ -152,6 +155,7 @@ modules = (
     radar,
     news,
     options,
+    pillars,
     quant_math_api,
     watchlist_screen,
     watchlist,

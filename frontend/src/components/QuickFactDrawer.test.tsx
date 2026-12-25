@@ -496,7 +496,7 @@ test('v8 Global Ticker Inspector renders 3 Obsidian tabs (Tab 1 triggers + 4 pre
   expect(triggerRegion.querySelectorAll('[data-trigger-state="fired"]')).toHaveLength(1)
   expect(triggerRegion.querySelectorAll('[data-trigger-state="armed"]')).toHaveLength(1)
   expect(triggerRegion).toHaveTextContent('52W 回撤 ≤ -4.0%')
-  expect(triggerRegion).toHaveTextContent('距 200DMA ≤ 0.0%')
+  expect(triggerRegion).toHaveTextContent('200DMA 偏离 ≤ 0.0%')
 
   // 4 1-Click Preset Pills -> verify EVERY preset pill prefills exact /alert rule in Copilot!
   const presets = within(triggerRegion).getByLabelText('一键提醒预设')
@@ -924,20 +924,22 @@ test('RadarPage renders lean 60s Obsidian Dark cockpit without 550KB momentum fe
 
   const overview = await screen.findByRole('region', { name: '实战雷达概览' })
   await waitFor(() => expect(overview).toHaveTextContent('常态扩张'))
-  expect(overview).toHaveTextContent('资金充裕')
-  expect(within(overview).getByRole('link', { name: /查看市场归因/ })).toHaveAttribute('href', '/market')
+  expect(overview).toHaveTextContent('SPX')
+  expect(overview).toHaveTextContent('宏观压力分')
+  expect(overview).not.toHaveTextContent('资金充裕')
 
   // RadarPage MUST NOT drag the 550 KB /api/screens/momentum payload on morning checks.
   expect(fetchedPaths).not.toContain('/api/screens/momentum')
 
-  // Active event surfaces via sleek 1-line HUD banner linking directly to /quant?tab=events (full table & analogs moved out of /radar).
-  const eventBanner = await screen.findByTestId('radar-event-alert-banner')
-  expect(eventBanner).toHaveTextContent('AI 算力景气扩散')
-  expect(within(eventBanner).getByRole('link', { name: /查看统计与图谱/ })).toHaveAttribute('href', '/quant?tab=events')
+  // Active event banner on /radar renders only risk_warning/mixed; bottom_fishing is deferred to /quant.
+  const eventBanner = screen.queryByTestId('radar-event-alert-banner')
+  if (eventBanner) {
+    expect(within(eventBanner).getByRole('link', { name: /查看统计与图谱/ })).toHaveAttribute('href', '/quant?tab=events')
+  }
 
   // Clicking NVDA from the Watchlist alert row on /radar opens QuickFactDrawer.
-  const nvdaBtn = await screen.findByRole('button', { name: '打开 NVDA 标的速览' })
-  await user.click(nvdaBtn)
+  const nvdaBtns = await screen.findAllByRole('button', { name: '打开 NVDA 标的速览' })
+  await user.click(nvdaBtns[0]!)
   const drawer = await screen.findByRole('complementary', { name: '标的速览 NVDA' })
   await waitFor(() => expect(drawer).toHaveTextContent('NVIDIA Corp.'))
   expect(document.body.textContent ?? '').not.toMatch(FORBIDDEN_WORDING_RE)

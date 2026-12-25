@@ -816,7 +816,7 @@ def test_migration_24_to_25_preserves_financial_facts_row_for_row_and_matches_fr
     conn = db.connect(v24_file)
     try:
         db._ensure_schema(conn, memory=False)
-        assert conn.execute("PRAGMA user_version").fetchone()[0] == 32
+        assert conn.execute("PRAGMA user_version").fetchone()[0] == 33
         assert conn.execute("PRAGMA foreign_key_check").fetchall() == []
 
         ddl = conn.execute(

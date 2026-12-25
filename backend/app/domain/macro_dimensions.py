@@ -20,6 +20,7 @@ from typing import Any, Literal
 from app.domain.dossier import FORBIDDEN_POSITION_WORDS_ZH, FORBIDDEN_TEXT_WORDS_ZH
 
 MACRO_DIMENSIONS_VERSION = "macro-dimensions-v1.0"
+MAX_INPUT_LAG_CALENDAR_DAYS = 10
 
 Tone = Literal["pos", "neutral", "warn", "neg"]
 CollateralStateCode = Literal[
@@ -119,6 +120,38 @@ def _norm_day(raw: str | None) -> str | None:
     else:
         cleaned = str(raw).strip()
         return cleaned[:10] if len(cleaned) >= 10 else None
+
+
+def _iso_day_to_ordinal(day_str: str) -> int | None:
+    """Convert strict `YYYY-MM-DD` to exact proleptic Gregorian day count without `datetime`."""
+    if len(day_str) != 10 or day_str[4] != "-" or day_str[7] != "-":
+        return None
+    else:
+        pass
+    try:
+        year = int(day_str[0:4])
+        month = int(day_str[5:7])
+        day = int(day_str[8:10])
+    except ValueError:
+        return None
+    if month < 1 or month > 12 or day < 1 or day > 31:
+        return None
+    else:
+        pass
+    # Validate exact days in month (including Gregorian leap years).
+    is_leap = (year % 4 == 0 and year % 100 != 0) or (year % 400 == 0)
+    max_days = (31, 29 if is_leap else 28, 31, 30, 31, 30, 31, 31, 30, 31, 30, 31)
+    if day > max_days[month - 1]:
+        return None
+    else:
+        pass
+    # Howard Hinnant's exact `days_from_civil` formula (zero external imports).
+    y = year - 1 if month <= 2 else year
+    era = y // 400
+    yoe = y - era * 400
+    doy = (153 * (month + (-3 if month > 2 else 9)) + 2) // 5 + day - 1
+    doe = yoe * 365 + yoe // 4 - yoe // 100 + doy
+    return era * 146097 + doe - 719468
 
 
 def find_forbidden_words_zh(text: str) -> tuple[str, ...]:
@@ -529,7 +562,72 @@ def classify_collateral_state_from_series(
         for s in (dxy_s, us10y_s, spy_s, gld_s, tlt_s, us30y_s, slv_s, wti_s, vix_s, hy_s)
         if s
     ]
-    resolved_as_of = _norm_day(as_of) or (max(latest_days) if latest_days else None)
+    explicit_as_of = _norm_day(as_of)
+    if explicit_as_of is not None:
+        resolved_as_of: str | None = explicit_as_of
+    elif spy_s:
+        resolved_as_of = spy_s[-1][0]
+    elif latest_days:
+        resolved_as_of = max(latest_days)
+    else:
+        resolved_as_of = None
+
+    ref_ord: int | None = (
+        _iso_day_to_ordinal(resolved_as_of) if resolved_as_of is not None else None
+    )
+
+    core_series: tuple[tuple[str, list[tuple[str, float]]], ...] = (
+        ("DXY", dxy_s),
+        ("US10Y", us10y_s),
+        ("SPY", spy_s),
+        ("GLD", gld_s),
+        ("TLT", tlt_s),
+    )
+    stale_reasons: list[str] = []
+    if ref_ord is None:
+        stale_reasons.append("缺少参考日期")
+    else:
+        for label, seq in core_series:
+            if not seq:
+                stale_reasons.append(f"{label} 缺失")
+            else:
+                last_ord = _iso_day_to_ordinal(seq[-1][0])
+                if last_ord is None:
+                    stale_reasons.append(f"{label} 日期无效")
+                else:
+                    lag_days = ref_ord - last_ord
+                    if lag_days > MAX_INPUT_LAG_CALENDAR_DAYS:
+                        stale_reasons.append(f"{label} 滞后 {lag_days} 日")
+                    else:
+                        pass
+
+    if stale_reasons:
+        return CollateralStateResult(
+            as_of=resolved_as_of,
+            state_code="unknown",
+            label_zh="抵押品状态暂缺（输入滞后）",
+            summary_zh=(
+                f"核心跨资产序列未满足新鲜度门禁（≤{MAX_INPUT_LAG_CALENDAR_DAYS} 自然日）："
+                f"{'、'.join(stale_reasons)}，按 fail-closed 返回未知状态。"
+            ),
+            tone="neutral",
+            cashification_signals=(),
+            cashification_signal_codes=(),
+            gold_silver_decoupling=None,
+            dxy_5d_pct=_round_or_none(_pct_change_n(dxy_s, 5), 2),
+            us10y_5d_bp=_round_or_none(_bp_change_n(us10y_s, 5), 1),
+            spy_5d_pct=_round_or_none(_pct_change_n(spy_s, 5), 2),
+            gld_5d_pct=_round_or_none(_pct_change_n(gld_s, 5), 2),
+            corr_gld_spy_63d=None,
+            corr_tlt_spy_63d=None,
+            us30y_5d_bp=_round_or_none(_bp_change_n(us30y_s, 5), 1),
+            slv_5d_pct=_round_or_none(_pct_change_n(slv_s, 5), 2),
+            wti_5d_pct=_round_or_none(_pct_change_n(wti_s, 5), 2),
+            vix_level=_round_or_none(vix_s[-1][1] if vix_s else None, 2),
+            hy_oas_pct=_round_or_none(hy_s[-1][1] if hy_s else None, 2),
+        )
+    else:
+        pass
 
     return classify_collateral_state(
         dxy_5d_pct=_pct_change_n(dxy_s, 5),

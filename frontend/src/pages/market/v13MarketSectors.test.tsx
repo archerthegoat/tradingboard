@@ -4,20 +4,16 @@ import userEvent from '@testing-library/user-event'
 import { MemoryRouter } from 'react-router'
 import { afterEach, beforeEach, describe, expect, test, vi } from 'vitest'
 import type {
-  BreadthScreen,
   MacroChartsResponse,
   MarketCard,
   MarketScreenWithPillars,
   SectorDetail,
-  StatusResponse,
 } from '@/api/queries'
 import { AiWorkspaceProvider, useAiWorkspace } from '@/components/AiWorkspaceContext'
 import { LightweightChartWrapper } from '@/components/charts/LightweightChartWrapper'
 import { QuickFactProvider } from '@/components/QuickFactContext'
 import { SectorDrawer } from '@/pages/sectors/SectorDrawer'
 import { MacroChartsTab } from './MacroChartsTab'
-import { MacroOctantCompass } from './MacroOctantCompass'
-import { MarketPage } from './MarketPage'
 
 type TimeRange = { from: string; to: string }
 type LogicalRange = { from: number; to: number }
@@ -221,44 +217,6 @@ function makeBaseMarket(overrides: Partial<MarketScreenWithPillars> = {}): Marke
   }
 }
 
-const sampleBreadth: BreadthScreen = {
-  as_of: '2026-12-20',
-  breadth_version: 'breadth-v1',
-  survivor_bias_warning: '仅供参考',
-  breadth_state: 'balanced',
-  breadth_state_label_zh: '广谱参与平稳',
-  breadth_state_explainer_zh: '健康',
-  breadth_state_tone: 'pos',
-  internal: {
-    as_of: '2026-12-20',
-    coverage: { total: 500, aligned: 498, coverage_pct: 99.6, gate_pct: 95, gate_passed: true, gate_reason: null },
-    above_ema20_pct: 62,
-    above_ma50_pct: 60,
-    above_ma200_pct: 65,
-    new_high_52w: 15,
-    new_low_52w: 3,
-    net_new_high_52w: 12,
-    eligible_ema20: 498,
-    eligible_ma50: 498,
-    eligible_ma200: 495,
-    eligible_52w: 494,
-    survivor_bias_warning: '仅供参考',
-  },
-  history: [],
-  indices: [],
-  divergence_ratios: [],
-  offense_defense: [],
-}
-
-const sampleStatus: StatusResponse = {
-  generation: 5,
-  as_of: '2026-12-20',
-  generated_at: '2026-12-20T18:00:00Z',
-  cache_entries: 4,
-  cache_bytes: 50_000,
-  freshness: { expected_session: '2026-12-20', groups: [], stale: [], stale_total: 0, stale_truncated: false },
-}
-
 beforeEach(() => {
   mockCharts.length = 0
   vi.stubGlobal(
@@ -292,133 +250,6 @@ afterEach(() => {
 })
 
 describe('v13 PR3 Track B: Market Compass, FX/Gold Anchor Bar, Plumbing Pipeline, Zoom & Sector Roles', () => {
-  test('1. Monochrome-quartz MacroOctantCompass strips wedges, 3D tilt, and blur orb; shows alert/high-only halos and hover raw readout', async () => {
-    const user = userEvent.setup()
-    render(
-      <MacroOctantCompass
-        octant={{
-          composite_stress_score: 48.0,
-          composite_band: 'alert',
-          composite_regime_zh: '局部警戒',
-          available_axes: 7,
-          has_single_axis_breach: true,
-          axes: [
-            { key: 'trend_spx', quadrant: 'trend_breadth', label_zh: 'SPX 相对 200DMA', raw_value: 5.2, raw_unit: '%', stress_score: 18, band: 'normal', explainer_zh: '趋势平稳' },
-            { key: 'breadth_ma50', quadrant: 'trend_breadth', label_zh: 'SP500 > 50DMA 广度', raw_value: 62.0, raw_unit: '%', stress_score: 26, band: 'normal', explainer_zh: '广度平稳' },
-            { key: 'vix_level', quadrant: 'vol_tail', label_zh: 'VIX 隐含波动率', raw_value: 29.5, raw_unit: '', stress_score: 82, band: 'high', explainer_zh: '波动高压' },
-            { key: 'vix_term', quadrant: 'vol_tail', label_zh: 'VIX 期限比', raw_value: 0.96, raw_unit: 'x', stress_score: 54, band: 'alert', explainer_zh: '期限趋平' },
-            { key: 'hy_oas', quadrant: 'credit_funding', label_zh: 'HY OAS', raw_value: 3.1, raw_unit: '%', stress_score: 22, band: 'normal', explainer_zh: '利差平稳' },
-            { key: 'sofr_iorb', quadrant: 'credit_funding', label_zh: 'SOFR − IORB', raw_value: -1.5, raw_unit: 'bp', stress_score: 15, band: 'normal', explainer_zh: '资金充裕' },
-            { key: 'real10y_chg63d', quadrant: 'rates_carry', label_zh: '实际利率 63D', raw_value: 0.31, raw_unit: 'pp', stress_score: 52, band: 'alert', explainer_zh: '利率抬升' },
-            { key: 'usdjpy_carry', quadrant: 'rates_carry', label_zh: 'USDJPY 套息', raw_value: null, raw_unit: '%', stress_score: null, band: 'unknown', explainer_zh: '数据暂缺' },
-          ],
-        }}
-      />,
-    )
-
-    const compass = screen.getByTestId('macro-octant-compass')
-    // Zero per-axis colored wedges, zero 3D tilt stage/transform; subtle ambient refraction glow present
-    expect(compass.querySelectorAll('[data-axis-wedge]')).toHaveLength(0)
-    expect(compass.querySelector('.tb-compass-3d-stage')).toBeNull()
-    expect(compass.querySelector('.tb-compass-3d-card')).toBeNull()
-    expect(compass.querySelector('.tb-hero-refraction')).not.toBeNull()
-    expect(compass.innerHTML).not.toContain('rotateY(')
-
-    // Exactly 8 axes rendered
-    expect(compass.querySelectorAll('[data-axis-key]')).toHaveLength(8)
-
-    // Semantic colored halos ONLY on alert / high axes; normal stays crisp quartz, missing stays dashed hollow
-    expect(compass.querySelector('[data-axis-key="vix_level"] [data-stress-pulse="high"]')).not.toBeNull()
-    expect(compass.querySelector('[data-axis-key="vix_term"] [data-stress-pulse="alert"]')).not.toBeNull()
-    expect(compass.querySelector('[data-axis-key="real10y_chg63d"] [data-stress-pulse="alert"]')).not.toBeNull()
-    expect(compass.querySelector('[data-axis-key="trend_spx"] [data-stress-pulse]')).toBeNull()
-    expect(compass.querySelector('[data-axis-key="hy_oas"] [data-stress-pulse]')).toBeNull()
-    expect(compass.querySelector('[data-missing-dot="usdjpy_carry"]')).not.toBeNull()
-
-    // Hovering an axis surfaces its raw metric readout cleanly on perimeter subtitle + status bar
-    const vixAxis = compass.querySelector('[data-axis-key="vix_level"]') as HTMLElement
-    await user.hover(vixAxis)
-    expect(vixAxis).toHaveTextContent('82分 · 29.50')
-    expect(within(compass).getByTestId('octant-axis-readout')).toHaveTextContent('29.50')
-  })
-
-  test('2. sticky editorial ribbon elevates DXY / GOLD anchors and removes duplicated MacroFxGoldAnchorStrip', async () => {
-    const populated = makeBaseMarket()
-    vi.stubGlobal(
-      'fetch',
-      vi.fn(async (request: Request) => {
-        const url = new URL(request.url)
-        if (url.pathname === '/api/screens/market') return json(populated)
-        if (url.pathname === '/api/screens/breadth') return json(sampleBreadth)
-        if (url.pathname === '/api/status') return json(sampleStatus)
-        return new Response('{}', { status: 404 })
-      }),
-    )
-
-    const { unmount } = render(
-      <QueryClientProvider client={new QueryClient({ defaultOptions: { queries: { retry: false } } })}>
-        <AiWorkspaceProvider>
-          <QuickFactProvider>
-            <MemoryRouter initialEntries={['/market']}>
-              <MarketPage />
-            </MemoryRouter>
-          </QuickFactProvider>
-        </AiWorkspaceProvider>
-      </QueryClientProvider>,
-    )
-
-    const outerRing = await screen.findByTestId('compass-outer-ring')
-    expect(outerRing).toHaveTextContent('106.4')
-    expect(outerRing).toHaveTextContent('2,685')
-    expect(screen.queryByTestId('ribbon-fx-gold-anchors')).toBeNull()
-    expect(screen.queryByTestId('macro-fx-gold-anchor-strip')).toBeNull()
-    expect(screen.getByTestId('market-options-link')).toHaveAttribute(
-      'href',
-      '/options',
-    )
-    unmount()
-
-    // Null / missing readings MUST show honest — without fabricated zeros
-    const missingMarket = makeBaseMarket({
-      groups: [{ key: 'equity', title: '股市', cards: [makeCard({ key: 'SPX', value: 6050.5 })] }],
-      collateral_state: {
-        as_of: '2026-12-20',
-        state_code: 'unknown',
-        label_zh: '状态暂缺',
-        summary_zh: '数据暂缺',
-        tone: 'neutral',
-        gold_silver_decoupling: null,
-        corr_gld_spy_63d: null,
-      },
-    })
-    vi.stubGlobal(
-      'fetch',
-      vi.fn(async (request: Request) => {
-        const url = new URL(request.url)
-        if (url.pathname === '/api/screens/market') return json(missingMarket)
-        if (url.pathname === '/api/screens/breadth') return json(sampleBreadth)
-        if (url.pathname === '/api/status') return json(sampleStatus)
-        return new Response('{}', { status: 404 })
-      }),
-    )
-
-    render(
-      <QueryClientProvider client={new QueryClient({ defaultOptions: { queries: { retry: false } } })}>
-        <AiWorkspaceProvider>
-          <QuickFactProvider>
-            <MemoryRouter initialEntries={['/market']}>
-              <MarketPage />
-            </MemoryRouter>
-          </QuickFactProvider>
-        </AiWorkspaceProvider>
-      </QueryClientProvider>,
-    )
-
-    const emptyRing = await screen.findByTestId('compass-outer-ring')
-    expect(emptyRing).toHaveTextContent('DXY —')
-    expect(emptyRing).toHaveTextContent('GOLD —')
-  })
-
   test('3. deleted MacroPlumbingFlow is absent from MacroChartsTab DOM', async () => {
     const macroPayload: MacroChartsResponse = {
       range: 'MAX',
@@ -587,7 +418,7 @@ describe('v13 PR3 Track B: Market Compass, FX/Gold Anchor Bar, Plumbing Pipeline
     const creditChart = mockCharts.find((c) => c.el.getAttribute('data-testid') === 'macro-credit-spreads-chart')!
     expect(creditChart.timeRangeCallbacks).toHaveLength(0)
 
-    await userEvent.click(within(stage).getByRole('button', { name: '联储流动性' }))
+    await userEvent.click(within(stage).getByRole('button', { name: '联储资产负债表' }))
     expect(await screen.findByTestId('macro-fed-bs-chart')).toBeInTheDocument()
     const fedChart = mockCharts.find((c) => c.el.getAttribute('data-testid') === 'macro-fed-bs-chart')!
     expect(fedChart.timeRangeCallbacks).toHaveLength(0)

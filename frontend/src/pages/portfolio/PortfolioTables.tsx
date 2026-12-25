@@ -17,9 +17,15 @@ import {
 } from '@/api/sidecar'
 import { type AiActionCardResolution, AiActionConfirmCard } from '@/components/AiActionConfirmCard'
 import { useAiWorkspace } from '@/components/AiWorkspaceContext'
+import { DraggableContextBlock } from '@/components/ModuleCard'
 import { SortHeader, StatusBadge } from '@/components/Primitives'
 import { useQuickFact } from '@/components/QuickFactContext'
 import { cn } from '@/lib/utils'
+import {
+  classifyEarningsWindow,
+  WATCHLIST_BUCKET_LABELS,
+  type WatchlistBucket,
+} from '@/lib/watchlistLabels'
 import { isNum } from '@/pages/market/marketFormat'
 import {
   formatTriggerRule,
@@ -287,11 +293,17 @@ export function PortfolioInstrumentTable({
   mode,
   emptyMessage,
   bare = false,
+  onMoveRow,
+  onRemoveRow,
+  rowActionBusyKey = null,
 }: {
   rows: readonly PortfolioWorkbenchRow[]
   mode: 'holdings' | 'plan' | 'watch'
   emptyMessage: string
   bare?: boolean
+  onMoveRow?: (row: PortfolioWorkbenchRow, targetBucket: WatchlistBucket) => void
+  onRemoveRow?: (row: PortfolioWorkbenchRow) => void
+  rowActionBusyKey?: string | null
 }) {
   const { openQuickFact } = useQuickFact()
   const [sortKey, setSortKey] = useState<SortKey>('priority')
@@ -505,12 +517,16 @@ export function PortfolioInstrumentTable({
             {row.fired_trigger_count === 0 && row.active_trigger_count > 0 && (
               <StatusBadge tone="neutral">监控中 {row.active_trigger_count}</StatusBadge>
             )}
-            {row.earnings_countdown_days != null && row.earnings_countdown_days <= 14 && (
-              <StatusBadge tone={row.earnings_countdown_days <= 5 ? 'neg' : 'warn'}>
-                <CalendarClock className="h-3 w-3" aria-hidden="true" />
-                <span>财报 {row.earnings_countdown_days === 0 ? '今日' : `${row.earnings_countdown_days}天`}</span>
-              </StatusBadge>
-            )}
+            {(() => {
+              const earningsMeta = classifyEarningsWindow(row.earnings_countdown_days)
+              if (!earningsMeta) return null
+              return (
+                <StatusBadge tone={earningsMeta.tone}>
+                  <CalendarClock className="h-3 w-3" aria-hidden="true" />
+                  <span>{earningsMeta.label}</span>
+                </StatusBadge>
+              )
+            })()}
             {row.has_pending_dossier ? (
               <StatusBadge tone="warn">研报待审</StatusBadge>
             ) : row.has_active_dossier ? (
@@ -530,7 +546,7 @@ export function PortfolioInstrumentTable({
             )}
             {row.fired_trigger_count === 0 &&
               row.active_trigger_count === 0 &&
-              (row.earnings_countdown_days == null || row.earnings_countdown_days > 14) &&
+              !classifyEarningsWindow(row.earnings_countdown_days) &&
               !row.has_pending_dossier &&
               !row.has_active_dossier &&
               row.catalysts.length === 0 && <span className="text-muted">平稳</span>}
@@ -541,26 +557,91 @@ export function PortfolioInstrumentTable({
         id: 'actions',
         header: '操作',
         align: 'right',
-        render: (row) => (
-          <button
-            type="button"
-            data-testid={`portfolio-row-quickfact-${row.symbol}`}
-            aria-label={`查看 ${row.symbol} 档案/速览`}
-            onClick={(e) => {
-              e.stopPropagation()
-              openQuickFact(row.symbol)
-            }}
-            className="inline-flex h-7 items-center gap-1 rounded-full border border-border bg-elevated px-2.5 text-xs font-medium text-secondary transition-colors hover:border-border-strong hover:bg-hover hover:text-primary"
-          >
-            <Eye className="h-3.5 w-3.5 text-info" aria-hidden="true" />
-            <span>档案/速览</span>
-          </button>
-        ),
+        render: (row) => {
+          const busyMove = rowActionBusyKey === `move-${row.symbol}`
+          const busyRemove = rowActionBusyKey === `remove-${row.symbol}`
+          const bucketTargets: WatchlistBucket[] = (['portfolio', 'plan', 'watch'] as const).filter(
+            (b) => b !== row.bucket,
+          )
+          return (
+            <div className="inline-flex flex-wrap items-center justify-end gap-1.5">
+              {onMoveRow && (
+                <select
+                  aria-label={`换桶 ${row.symbol}`}
+                  data-testid={`portfolio-row-move-${row.symbol}`}
+                  value=""
+                  disabled={busyMove || busyRemove}
+                  onClick={(e) => e.stopPropagation()}
+                  onKeyDown={(e) => e.stopPropagation()}
+                  onChange={(e) => {
+                    e.stopPropagation()
+                    const next = e.target.value as WatchlistBucket | ''
+                    if (next) onMoveRow(row, next)
+                  }}
+                  className="h-7 rounded-full border border-border bg-elevated px-2.5 text-xs font-medium text-secondary transition-colors hover:border-border-strong hover:bg-hover hover:text-primary focus:border-info focus:outline-none disabled:opacity-50"
+                >
+                  <option value="">{busyMove ? '换桶中…' : '换桶'}</option>
+                  {bucketTargets.map((b) => (
+                    <option key={b} value={b}>
+                      → {WATCHLIST_BUCKET_LABELS[b]}
+                    </option>
+                  ))}
+                </select>
+              )}
+              {onRemoveRow && (
+                <button
+                  type="button"
+                  disabled={busyMove || busyRemove}
+                  data-testid={`portfolio-row-remove-${row.symbol}`}
+                  aria-label={`移除 ${row.symbol}`}
+                  onClick={(e) => {
+                    e.stopPropagation()
+                    onRemoveRow(row)
+                  }}
+                  className="inline-flex h-7 items-center gap-1 rounded-full border border-neg/25 bg-neg/[0.06] px-2.5 text-xs font-medium text-neg transition-colors hover:border-neg/45 hover:bg-neg/[0.12] disabled:opacity-50"
+                >
+                  <Trash2 className="h-3 w-3" aria-hidden="true" />
+                  <span>{busyRemove ? '生成中…' : '移除'}</span>
+                </button>
+              )}
+              <button
+                type="button"
+                data-testid={`portfolio-row-quickfact-${row.symbol}`}
+                aria-label={`查看 ${row.symbol} 档案/速览`}
+                onClick={(e) => {
+                  e.stopPropagation()
+                  openQuickFact(row.symbol)
+                }}
+                className="inline-flex h-7 items-center gap-1 rounded-full border border-border bg-elevated px-2.5 text-xs font-medium text-secondary transition-colors hover:border-border-strong hover:bg-hover hover:text-primary"
+              >
+                <Eye className="h-3.5 w-3.5 text-info" aria-hidden="true" />
+                <span>档案/速览</span>
+              </button>
+            </div>
+          )
+        },
       },
     ]
-  }, [openQuickFact, sortDir, sortKey, toggleSort])
+  }, [onMoveRow, onRemoveRow, openQuickFact, rowActionBusyKey, sortDir, sortKey, toggleSort])
 
   return (
+    <DraggableContextBlock
+      moduleId={`portfolio:table:${mode}`}
+      kind="portfolio_table"
+      title={mode === 'holdings' ? '核心观察清单' : mode === 'plan' ? '本周待买计划列表' : '观察列表'}
+      route="/portfolio"
+      symbols={sortedRows.slice(0, 12).map((r) => r.symbol)}
+      compact
+      getContext={() => ({
+        mode,
+        count: sortedRows.length,
+        red_count: sortedRows.filter((r) => r.tier === 'red').length,
+        symbols: sortedRows
+          .slice(0, 8)
+          .map((r) => r.symbol)
+          .join(','),
+      })}
+    >
     <div className={bare ? 'overflow-hidden' : 'tb-plate overflow-hidden'}>
       <EditorialCardTable
         ariaLabel={mode === 'holdings' ? '核心观察清单' : mode === 'plan' ? '本周待买计划列表' : '观察列表'}
@@ -574,6 +655,7 @@ export function PortfolioInstrumentTable({
         emptyMessage={emptyMessage}
       />
     </div>
+    </DraggableContextBlock>
   )
 }
 
@@ -831,6 +913,19 @@ export function PortfolioTriggersTable({
       {isPending && triggers.length === 0 ? (
         <div className="tb-plate h-28 animate-pulse" />
       ) : (
+        <DraggableContextBlock
+          moduleId="portfolio:triggers-table"
+          kind="watchlist_triggers"
+          title="核心标的条件提醒"
+          route="/portfolio?tab=triggers"
+          symbols={triggers.slice(0, 12).map((t) => t.symbol)}
+          compact
+          getContext={() => ({
+            total: triggers.length,
+            fired: triggers.filter((t) => t.fired).length,
+            active: triggers.filter((t) => t.active).length,
+          })}
+        >
         <div className="tb-plate overflow-hidden p-1.5">
           <EditorialCardTable
             ariaLabel="核心标的条件提醒管理表"
@@ -844,6 +939,7 @@ export function PortfolioTriggersTable({
             emptyMessage="当前核心标的暂无已配置条件提醒 · 可在上方「新建条件提醒」表单中添加"
           />
         </div>
+        </DraggableContextBlock>
       )}
     </div>
   )

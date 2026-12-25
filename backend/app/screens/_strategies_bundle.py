@@ -281,18 +281,20 @@ class _StrategyReadContext:
             ).fetchall()
             for tr_row in all_rows:
                 sh = str(tr_row["spec_hash"])
-                is_current_proto = str(tr_row["protocol_version"]) == sp.STRATEGY_PROTOCOL_VERSION
+                is_active_proto = (
+                    str(tr_row["protocol_version"]) in sp.ACTIVE_WRITE_PROTOCOL_VERSIONS
+                )
                 if latest_any.get(sh) is None:
                     latest_any[sh] = tr_row
                 else:
                     pass
-                if is_current_proto and latest_current.get(sh) is None:
+                if is_active_proto and latest_current.get(sh) is None:
                     latest_current[sh] = tr_row
                 else:
                     pass
                 if (
                     chain_ok
-                    and is_current_proto
+                    and is_active_proto
                     and prom_map.get(sh) is None
                     and str(tr_row["oos_start"]) == verify_core.FINAL_OOS_START
                     and str(tr_row["verdict"]) == "promotable"

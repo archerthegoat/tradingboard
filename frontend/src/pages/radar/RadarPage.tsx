@@ -1,5 +1,5 @@
 import { useQuery } from '@tanstack/react-query'
-import { ArrowRight, Pin, Radio, ShieldAlert } from 'lucide-react'
+import { Pin, Radio, ShieldAlert } from 'lucide-react'
 import { Link } from 'react-router'
 import {
   breadthQuery,
@@ -52,11 +52,12 @@ export function RadarPage() {
 
   return (
     <main className="min-h-0 flex-1 overflow-y-auto overscroll-y-contain text-primary">
-      <div className="mx-auto flex max-w-[1320px] flex-col gap-5 px-4 py-5 sm:gap-6 sm:px-7 sm:py-6">
-        {/* Band 0: Telemetry Ribbon + 8/4 Terminal Hero (Left: Posture + AI Brief | Right: 2×2 KPI Matrix) */}
+      <div className="mx-auto flex max-w-[1320px] flex-col gap-5 px-4 pt-5 pb-24 sm:gap-6 sm:px-7 sm:pt-6">
+        {/* Band 0: Neutral Verdict + Single-Row Core Telemetry Header + Full-Width Daily AI Brief */}
         <MotionBand index={0}>
           <DailyWarRoomVerdictCard
             dailyVerdict={desk.dailyVerdict}
+            verdictSlot={desk.verdictSlot}
             marketVerdict={desk.marketVerdict}
             market={marketQ.data ?? null}
             volatility={volatilityQ.data ?? null}
@@ -198,28 +199,6 @@ export function RadarPage() {
                 </span>
               )}
             </div>
-
-            <nav aria-label="核心工作台快捷入口" className="flex flex-wrap items-center gap-3.5">
-              <Link to="/portfolio" className="text-secondary transition-colors hover:text-primary">
-                自选与提醒
-              </Link>
-              <span aria-hidden="true" className="h-3 w-px bg-border" />
-              <Link to="/market" className="text-secondary transition-colors hover:text-primary">
-                市场归因
-              </Link>
-              <span aria-hidden="true" className="h-3 w-px bg-border" />
-              <Link to="/options" className="text-secondary transition-colors hover:text-primary">
-                期权专舱
-              </Link>
-              <span aria-hidden="true" className="h-3 w-px bg-border" />
-              <Link
-                to="/quant"
-                className="inline-flex items-center gap-1 font-medium text-info transition-colors hover:text-primary"
-              >
-                <span>量化验证</span>
-                <ArrowRight className="h-3.5 w-3.5" aria-hidden="true" />
-              </Link>
-            </nav>
           </section>
         </MotionBand>
       </div>

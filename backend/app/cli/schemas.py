@@ -1491,6 +1491,29 @@ _NODES: dict[str, Any] = {
         "speculative_watchlist:[^rotation_candidate] "
         "excluded_candidates:[^rotation_excluded_candidate]"
     ),
+    "spx_price_band": _o("low:n high:n"),
+    "spx_branch_probs": _o("bear:n range:n bull:n sample_count:i dirichlet_prior:n"),
+    "spx_regime_state": _o("above_ema20:b? above_ma50:b?"),
+    "spx_forecast_day": _o(
+        "step:i date:s session_type:s events:[s] variance_mult:n "
+        "mult_source:s cum_sigma_pct:n median:n band_68:^spx_price_band band_90:^spx_price_band"
+    ),
+    "spx_bucket_score": _o(
+        "n_origins:i brier_score:n? brier_skill_vs_uniform:n? cov_68_pct:n? cov_90_pct:n?"
+    ),
+    "spx_path_scorecard": _o(
+        "n_origins:i brier_score:n? brier_uniform:n brier_skill_vs_uniform:n? "
+        "cov_68_pct:n? cov_90_pct:n? by_vol_term:m:^spx_bucket_score "
+        "by_gex_regime:m:^spx_bucket_score"
+    ),
+    "snapshot_spx_weekly_priors": _o(
+        "schema_version:s model_version:s as_of:s? spot:n? horizon_days:i scorecard_days:i "
+        "contains_personal_positions:b is_sr_wall:b vol_term_state:s iv_source:s "
+        "iv_annual_pct:n? rv_annual_pct:n? vrp_shrinkage_factor:n base_sigma_daily_pct:n? "
+        "gex_regime:s regime_state:^spx_regime_state branch_probs:^spx_branch_probs "
+        "days:[^spx_forecast_day] fhs_sample_count:i fhs_fallback_normal:b "
+        "scorecard:^spx_path_scorecard warnings:[s]"
+    ),
 }
 
 _COMMAND_NODE: dict[str, str] = {
@@ -1500,6 +1523,7 @@ _COMMAND_NODE: dict[str, str] = {
     "snapshot sectors": "snapshot_sectors",
     "snapshot holdings": "snapshot_holdings",
     "snapshot rotation-pullbacks": "snapshot_rotation_pullbacks",
+    "snapshot spx-weekly-priors": "snapshot_spx_weekly_priors",
     "valuation facts": "valuation_facts",
     "valuation calc": "valuation_calc",
     "valuation dossier list": "valuation_dossier_list",

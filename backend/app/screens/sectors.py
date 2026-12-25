@@ -35,6 +35,7 @@ from app.domain import edgar_facts as ef
 from app.domain.bars import MARKET_CLOSE, NEW_YORK, Bar, ema, to_weekly
 from app.domain.market import Series
 from app.screens import memo
+from app.screens import pillars as pillars_screen
 from app.universe import (
     BASKET_LABELS,
     BASKET_MEMBERS,
@@ -280,6 +281,7 @@ class SectorsScreen(BaseModel):
     tier_benchmark_warning: str | None = None
     pullback_window: PullbackWindowModel = Field(default_factory=PullbackWindowModel)
     postclose_confirmation: PostcloseConfirmationModel | None = None
+    p3_overlay: dict[str, pillars_screen.P3OverlayEntryModel] | None = None
     flows_connected: bool
     summary: list[SummaryCard]
     groups: list[SectorGroup]
@@ -2901,6 +2903,7 @@ def _sectors_screen(
         as_of=as_of if as_of is not None else eff_as_of,
         allow_flow_lag_fallback=(as_of is None),
     )
+    p3_overlay = pillars_screen.build_p3_overlay_map(conn, as_of=as_of)
     return SectorsScreen(
         as_of=eff_as_of,
         rrg_version=rrg.RRG_VERSION,
@@ -2914,6 +2917,7 @@ def _sectors_screen(
         tier_benchmark_warning=_tier_benchmark_warning(tier_snapshot.benchmarks),
         pullback_window=pullback_window,
         postclose_confirmation=postclose,
+        p3_overlay=p3_overlay,
         flows_connected=connected,
         summary=_summary(closes),
         groups=groups,

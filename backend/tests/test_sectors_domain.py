@@ -34,8 +34,12 @@ def weekly(values: list[float]) -> list[tuple[str, float]]:
 
 def test_rrg_needs_thirty_weeks():
     bench = weekly([100.0] * 40)
+    assert rrg.RRG_VERSION == "v2"
     assert rrg.rrg(weekly([100.0] * 29), bench) == []
-    assert len(rrg.rrg(weekly([100.0] * 30), bench)) == 30 - rrg.WINDOW
+    # v2 uses 4-week smoothed RS-Momentum (`ratio[i] / mean(ratio[i-4:i]) * 100`).
+    assert len(rrg.rrg(weekly([100.0] * 30), bench)) == 30 - (
+        rrg.WINDOW + rrg.MOMENTUM_LOOKBACK - 1
+    )
 
 
 BASE = [100.0 + (0.5 if i % 2 else -0.5) for i in range(26)]

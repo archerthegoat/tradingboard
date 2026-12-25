@@ -299,22 +299,28 @@ def _make_horizon_distribution(
 def _stance_label(
     priced_cuts_12m_bp: float | None,
     priced_cuts_12m_steps: float | None,
+    *,
+    pricing_source: str = "zq_futures",
 ) -> str:
     if priced_cuts_12m_bp is None or priced_cuts_12m_steps is None:
         return "远期利率定价数据不足"
     elif priced_cuts_12m_bp >= HOLD_BAND_BP:
-        return (
+        base = (
             f"市场定价偏宽松（未来12M隐含降息 "
             f"{priced_cuts_12m_bp:.0f}bp / {priced_cuts_12m_steps:.2f} 次）"
         )
     elif priced_cuts_12m_bp <= -HOLD_BAND_BP:
-        return (
+        base = (
             f"市场定价偏紧缩（未来12M隐含加息 "
             f"{abs(priced_cuts_12m_bp):.0f}bp / {abs(priced_cuts_12m_steps):.2f} 次）"
         )
     else:
         delta_bp = _norm_zero(-priced_cuts_12m_bp)
-        return f"市场定价基本持平（未来12M隐含变动 {delta_bp:+.0f}bp）"
+        base = f"市场定价基本持平（未来12M隐含变动 {delta_bp:+.0f}bp）"
+    if pricing_source == "ust_curve_fallback":
+        return f"{base} · 美债短端估算"
+    else:
+        return base
 
 
 def build_fed_rate_path(
@@ -512,6 +518,13 @@ def build_fed_rate_path(
         pricing_source = "ust_curve_fallback"
         pricing_source_note_zh = PRICING_NOTE_UST
         horizon_distributions = tuple(ust_distributions)
+        if ust_1y_val is not None:
+            priced_cuts_12m_bp = _norm_zero(round((anchor_rate - ust_1y_val) * 100.0, 1))
+            priced_cuts_12m_steps = _norm_zero(
+                round((anchor_rate - ust_1y_val) / (STEP_BP / 100.0), 2)
+            )
+        else:
+            pass
     else:
         pricing_source = "unavailable"
         pricing_source_note_zh = PRICING_NOTE_UNAVAILABLE
@@ -532,7 +545,11 @@ def build_fed_rate_path(
         priced_cuts_12m_bp=priced_cuts_12m_bp,
         priced_cuts_12m_steps=priced_cuts_12m_steps,
         front_curve_inversion_bp=front_curve_inversion_bp,
-        stance_label_zh=_stance_label(priced_cuts_12m_bp, priced_cuts_12m_steps),
+        stance_label_zh=_stance_label(
+            priced_cuts_12m_bp,
+            priced_cuts_12m_steps,
+            pricing_source=pricing_source,
+        ),
         curve_nodes=curve_nodes,
         futures_strip=tuple(strip_nodes),
         pricing_source=pricing_source,

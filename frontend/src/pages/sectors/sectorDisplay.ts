@@ -374,3 +374,25 @@ export function describeFlowSource(
     title: '自建篮子成分暂无可用长桥盘中大单快照（不补零）',
   }
 }
+
+export type P3SectorStatus = 'hold' | 'enter' | 'exit' | 'cash'
+
+export const P3_STATUS_META: Record<
+  P3SectorStatus,
+  { label: string; shortTag: string; tone: ObsidianBadgeTone; stroke: string; text: string }
+> = {
+  hold: { label: '持有', shortTag: '持', tone: 'pos', stroke: '#047857', text: '#047857' },
+  enter: { label: '待入', shortTag: '入', tone: 'info', stroke: '#0369A1', text: '#0369A1' },
+  exit: { label: '待出', shortTag: '出', tone: 'warn', stroke: '#B45309', text: '#B45309' },
+  cash: { label: '趋势现金', shortTag: '现', tone: 'neutral', stroke: '#64748B', text: '#475569' },
+}
+
+export function normalizeP3OverlayStatus(raw: string | null | undefined): P3SectorStatus | null {
+  if (!raw) return null
+  const key = raw.trim().toLowerCase()
+  if (key === 'held' || key === 'hold') return 'hold'
+  if (key === 'entering' || key === 'enter') return 'enter'
+  if (key === 'exiting' || key === 'exit') return 'exit'
+  if (key === 'blocked_by_trend' || key === 'cash' || key === 'defensive') return 'cash'
+  return null
+}

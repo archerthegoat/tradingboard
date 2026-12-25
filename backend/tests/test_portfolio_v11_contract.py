@@ -1,6 +1,6 @@
 """v11.0 Portfolio / Watchlist / Radar / Freshness / Quick-Fact / Sidecar Backend Contract Tests.
 
-Covers all 6 deliverables with 100% synthetic data (zero real user paths, tokens, or holdings):
+Covers all 5 deliverables with 100% synthetic data (zero real user paths, tokens, or holdings):
 1. Strict core-pool scoping (`portfolio`/`plan` only on `/radar`, ZERO legacy `watch` dump,
    `core_pool_empty` & `legacy_watch_count` metadata, `allow_watch_fallback=False` default).
 2. `GET /api/screens/watchlist` 4-bucket support (`portfolio`, `plan`, `watch`, `index`) without
@@ -12,12 +12,10 @@ Covers all 6 deliverables with 100% synthetic data (zero real user paths, tokens
    `sidecar/context_pack.py` (plus `page="portfolio"` support).
 5. `GET /api/screens/quick-fact/{symbol}` latency (`<1s` cold, `<500ms` cached), accurate `kind`
    (`stock` / `etf` / `basket` / `index`), and contradiction-free `system_alerts` matching Radar.
-6. Hardened `scripts/sync_private_bridge.py` (`--prune-watch`, safe guidance, ETF sync).
 """
 
 from __future__ import annotations
 
-import importlib.util
 import json
 import sys
 import time
@@ -49,16 +47,6 @@ from sidecar import context_pack, tool_harness  # noqa: E402
 NOW = datetime(2026, 12, 16, 21, 0, tzinfo=UTC)
 AGENT_TOKEN = "agent-v11-test-token"
 AGENT_HEADERS = {"X-TB-Agent-Token": AGENT_TOKEN}
-
-
-def _load_bridge_module():
-    path = REPO_ROOT / "scripts" / "sync_private_bridge.py"
-    spec = importlib.util.spec_from_file_location("tb_v11_sync_bridge", path)
-    assert spec is not None and spec.loader is not None
-    mod = importlib.util.module_from_spec(spec)
-    sys.modules["tb_v11_sync_bridge"] = mod
-    spec.loader.exec_module(mod)
-    return mod
 
 
 def _trading_days(count: int, end_day: date = date(2026, 12, 16)) -> list[str]:
@@ -274,8 +262,8 @@ def test_v11_radar_eliminates_legacy_watch_pollution_and_exposes_metadata(
     assert rad["watchlist_alerts"] == []
     assert rad["core_pool_empty"] is True
     assert rad["legacy_watch_count"] == 65
-    ext_cats = [c for c in rad["macro_catalysts"] if c["source_name"] != "Macro Calendar"]
-    cal_cats = [c for c in rad["macro_catalysts"] if c["source_name"] == "Macro Calendar"]
+    ext_cats = [c for c in rad["macro_catalysts"] if c["source_name"] != "美东宏观日程"]
+    cal_cats = [c for c in rad["macro_catalysts"] if c["source_name"] == "美东宏观日程"]
     assert len(ext_cats) == 1
     assert rad["macro_catalysts"][0]["title"] == "FOMC 维持利率不变并重申数据依赖"
     assert len(cal_cats) >= 2 and all(c["id"] < 0 for c in cal_cats)
@@ -645,84 +633,3 @@ def test_v11_quick_fact_latency_kind_and_contradiction_free_system_alerts(
     assert client.get("/api/screens/quick-fact/SPY").json()["kind"] == "etf"
     assert client.get("/api/screens/quick-fact/SPX").json()["kind"] == "index"
     assert client.get(f"/api/screens/quick-fact/{sample_basket}").json()["kind"] == "basket"
-
-
-# ---------------------------------------------------------------------------
-# 6. Hardened `scripts/sync_private_bridge.py` (`--prune-watch` & ETF Sync)
-# ---------------------------------------------------------------------------
-
-
-def test_v11_sync_private_bridge_prune_watch_guidance_and_etf_sync(
-    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
-) -> None:
-    bridge = _load_bridge_module()
-    monkeypatch.setenv("TB_AGENT_TOKEN", AGENT_TOKEN)
-
-    tv_port = tmp_path / "portfolio.txt"
-    tv_port.write_text(
-        "###CORE\nAMEX:SPY,NYSEARCA:GLD,NASDAQ:NVDA,BATS:VOO\n###DROP\nCBOE:VIX,HKEX:0700\n",
-        encoding="utf-8",
-    )
-    tv_plan = tmp_path / "plan.csv"
-    tv_plan.write_text(
-        "Symbol,Note\n"
-        "NASDAQ:QQQ,Nasdaq ETF\n"
-        "NASDAQ:SMH,Semis ETF\n"
-        "NASDAQ:TLT,Bonds ETF\n"
-        "NASDAQ:NVDA,Overlap\n",
-        encoding="utf-8",
-    )
-
-    sent_payloads: list[dict[str, Any]] = []
-
-    class _FakeResp:
-        status = 200
-
-        def __init__(self, body: dict[str, Any]) -> None:
-            self._raw = json.dumps(body).encode("utf-8")
-
-        def read(self) -> bytes:
-            return self._raw
-
-        def __enter__(self) -> _FakeResp:
-            return self
-
-        def __exit__(self, *args: object) -> None:
-            return None
-
-    def _opener(req: Any, timeout: float = 20.0) -> _FakeResp:
-        sent_payloads.append(json.loads(req.data.decode("utf-8")))
-        return _FakeResp({"ok": True, "pruned": ["LEGACY1", "LEGACY2"]})
-
-    parser = bridge.build_parser()
-
-    # Without --prune / --prune-watch: emits safe guidance recommending --prune-watch.
-    args_default = parser.parse_args(
-        ["--tv-portfolio", str(tv_port), "--tv-plan", str(tv_plan), "--dry-run"]
-    )
-    rep_default = bridge.run_bridge(args_default, now_iso="2026-12-16T12:00:00Z")
-    wl_def = rep_default["lanes"]["watchlist_sync"]
-    assert wl_def["portfolio_count"] == 4
-    assert wl_def["plan_count"] == 3  # NVDA deduplicated via portfolio > plan
-    assert wl_def["prune"] is False
-    assert wl_def["prune_watch"] is False
-    assert wl_def["guidance"] is not None and "--prune-watch" in wl_def["guidance"]
-
-    # With --prune-watch: sends `prune_watch: True`, ETFs intact, clears guidance!
-    args_pw = parser.parse_args(
-        ["--tv-portfolio", str(tv_port), "--tv-plan", str(tv_plan), "--prune-watch"]
-    )
-    rep_pw = bridge.run_bridge(args_pw, opener=_opener, now_iso="2026-12-16T12:00:00Z")
-    wl_pw = rep_pw["lanes"]["watchlist_sync"]
-    assert wl_pw["prune"] is False
-    assert wl_pw["prune_watch"] is True
-    assert wl_pw["pruned_count"] == 2
-    assert wl_pw["guidance"] is None
-    assert sent_payloads == [
-        {
-            "plan": ["QQQ", "SMH", "TLT"],
-            "portfolio": ["SPY", "GLD", "NVDA", "VOO"],
-            "prune": False,
-            "prune_watch": True,
-        }
-    ]

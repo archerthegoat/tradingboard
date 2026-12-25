@@ -66,6 +66,17 @@ export OPENBLAS_NUM_THREADS="${OPENBLAS_NUM_THREADS:-1}"
 export OMP_NUM_THREADS="${OMP_NUM_THREADS:-1}"
 export MKL_NUM_THREADS="${MKL_NUM_THREADS:-1}"
 
+if [ -f "$REPO_ROOT/.env" ]; then
+  for ds_key_name in DEEPSEEK_API_KEY DEEPSEEK_KEY_FILE DEEPSEEK_API_BASE; do
+    if [ -z "${!ds_key_name:-}" ]; then
+      ds_env_val="$(grep -E "^[[:space:]]*${ds_key_name}[[:space:]]*=" "$REPO_ROOT/.env" | tail -n 1 | cut -d= -f2- | sed -E 's/#.*$//; s/^[[:space:]]+//; s/[[:space:]]+$//; s/^["'\''](.*)["'\'']$/\1/' | sed -E 's/^[[:space:]]+//; s/[[:space:]]+$//')"
+      if [ -n "$ds_env_val" ]; then
+        export "${ds_key_name}=${ds_env_val}"
+      fi
+    fi
+  done
+fi
+
 cd "$REPO_ROOT" || exit 1
 mkdir -p "$(dirname "$LOG_FILE")" "$(dirname "$LOCK_FILE")" data/logs data/backups || exit 1
 

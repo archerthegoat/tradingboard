@@ -1,5 +1,5 @@
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query'
-import { fireEvent, render, screen, within } from '@testing-library/react'
+import { render, screen, within } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
 import { MemoryRouter } from 'react-router'
 import { afterEach, expect, test, vi } from 'vitest'
@@ -324,70 +324,32 @@ test('v8.0 breadth renders true 3-state emerald thrust banner, decoupled 3-track
   expect(maPane).toHaveTextContent('● 200MA%')
   expect(maPane.getAttribute('data-price-lines')).toBe('80:80%,50:50%,20:20%')
 
-  // Heatwave strip permanently removed to reduce visual clutter
+  // Heatwave strip & redundant 3-ring gauge permanently removed; real-time MA% shown in header pills.
   expect(screen.queryByTestId('breadth-heatwave-strip')).toBeNull()
-
-  // Right-side 3-Ring Concentric Gauge: starts at 当前最新 with smooth stroke-dashoffset attributes
-  const internal = screen.getByRole('region', { name: 'SP500 内部广度' })
-  expect(internal).toHaveAttribute('data-snapshot-mode', 'latest')
-  expect(internal).toHaveTextContent('当前最新')
-  const gaugeSvg = within(internal).getByRole('img', { name: 'SP500 均线三环同心仪表盘' })
-  const emaRingProg = gaugeSvg.querySelector('[data-ring="ema20"] circle[data-role="ring-progress"]')!
-  const ma50RingProg = gaugeSvg.querySelector('[data-ring="ma50"] circle[data-role="ring-progress"]')!
-  const ma200RingProg = gaugeSvg.querySelector('[data-ring="ma200"] circle[data-role="ring-progress"]')!
-  expect(emaRingProg.getAttribute('stroke-dashoffset')).not.toBeNull()
-  const latestEmaOffset = Number(emaRingProg.getAttribute('stroke-dashoffset'))
-  expect(gaugeSvg).toHaveTextContent('62%')
-  expect(within(internal).getByRole('article', { name: '站上 20 日均线（EMA20）' })).toHaveTextContent('82.4%')
-  expect(within(internal).getByRole('article', { name: '站上 20 日均线（EMA20）' })).toHaveTextContent('强势/推力区')
-  expect(within(internal).getByRole('article', { name: '站上 50 日均线（MA50）' })).toHaveTextContent('61.9%')
-  expect(within(internal).getByRole('article', { name: '站上 200 日均线（MA200）' })).toHaveTextContent('59.9%')
-  const netRow = within(internal).getByRole('article', { name: '52 周净新高' })
-  expect(netRow).toHaveTextContent('+9')
-  expect(netRow).toHaveTextContent('新高 11 · 新低 2')
-
-  // Hovering historical date on chart smoothly animates 3-ring stroke-dashoffset to 2026-11-24 snapshot!
-  await userEvent.click(screen.getByTestId('mock-hover-breadth-spx-chart'))
-  expect(internal).toHaveAttribute('data-snapshot-mode', 'historical')
-  expect(internal).toHaveAttribute('data-snapshot-date', '2026-11-24')
-  expect(internal).toHaveTextContent('历史 · 2026-11-24')
-  expect(gaugeSvg).toHaveTextContent('42%')
-  expect(within(internal).getByRole('article', { name: '站上 20 日均线（EMA20）' })).toHaveTextContent('16.5%')
-  expect(within(internal).getByRole('article', { name: '站上 20 日均线（EMA20）' })).toHaveTextContent('冰点观察')
-  expect(within(internal).getByRole('article', { name: '站上 50 日均线（MA50）' })).toHaveTextContent('42.0%')
-  expect(within(internal).getByRole('article', { name: '站上 200 日均线（MA200）' })).toHaveTextContent('55.0%')
-  expect(within(internal).getByRole('article', { name: '52 周净新高' })).toHaveTextContent('-5')
-  const histEmaOffset = Number(emaRingProg.getAttribute('stroke-dashoffset'))
-  expect(histEmaOffset).toBeGreaterThan(latestEmaOffset)
-  expect(Number(ma50RingProg.getAttribute('stroke-dashoffset'))).toBeGreaterThan(0)
-  expect(Number(ma200RingProg.getAttribute('stroke-dashoffset'))).toBeGreaterThan(0)
-
-  // Leaving mouse restores 当前最新 snapshot and original ring offset!
-  await userEvent.click(screen.getByTestId('mock-leave-breadth-spx-chart'))
-  expect(internal).toHaveAttribute('data-snapshot-mode', 'latest')
-  expect(internal).toHaveTextContent('当前最新')
-  expect(Number(emaRingProg.getAttribute('stroke-dashoffset'))).toBeCloseTo(latestEmaOffset, 1)
-
-  // Dragging Time Scrubber pins historical date & Reset button returns to 当前最新
-  const scrubber = screen.getByRole('slider', { name: '广度历史日期滑块' })
-  fireEvent.change(scrubber, { target: { value: '0' } })
-  expect(internal).toHaveAttribute('data-snapshot-date', '2026-11-24')
-  await userEvent.click(within(internal).getByRole('button', { name: '恢复最新广度快照' }))
-  expect(internal).toHaveAttribute('data-snapshot-mode', 'latest')
+  expect(screen.queryByRole('img', { name: 'SP500 均线三环同心仪表盘' })).toBeNull()
+  const maPills = screen.getByTestId('breadth-header-ma-pills')
+  expect(maPills).toHaveTextContent('82.4%')
+  expect(maPills).toHaveTextContent('61.9%')
+  expect(maPills).toHaveTextContent('59.9%')
+  expect(maPills).toHaveTextContent('+9')
 
   // Range switcher persists to shared tb.chart.range localStorage.
   await userEvent.click(within(header).getByRole('button', { name: '1Y' }))
   expect(screen.getByTestId('breadth-synced-tracks')).toHaveAttribute('data-range', '1Y')
   expect(window.localStorage.getItem('tb.chart.range')).toBe('"1Y"')
 
-  // Visual 1Y percentile tug-of-war cards for divergence & offense/defense ratios.
+  // Renamed `风格攻守 · 1Y 分位` deduplicates RSP÷SPY when plotted on top line chart!
   const ratioSection = screen.getByRole('region', { name: '市场结构比值' })
+  expect(ratioSection).toHaveTextContent('风格攻守 · 1Y 分位')
+  expect(within(ratioSection).queryByRole('article', { name: '标普等权 ÷ 标普市值（RSP ÷ SPY）' })).toBeNull()
+  // Toggling RSP ÷ SPY off restores its card cleanly so it always renders strictly once.
+  await userEvent.click(screen.getByRole('button', { name: /RSP ÷ SPY/ }))
   const rspCard = within(ratioSection).getByRole('article', { name: '标普等权 ÷ 标普市值（RSP ÷ SPY）' })
   expect(rspCard).toHaveTextContent('0.2998')
   expect(rspCard).toHaveTextContent('在 50 日线上')
   expect(rspCard).toHaveTextContent('1Y 分位 72%')
-  expect(within(rspCard).getByLabelText(/1Y分位拔河条/)).toHaveTextContent('SPY 占优')
-  expect(within(rspCard).getByLabelText(/1Y分位拔河条/)).toHaveTextContent('RSP 占优')
+  expect(within(rspCard).getByLabelText(/风格攻守 1Y 分位条/)).toHaveTextContent('SPY 占优')
+  expect(within(rspCard).getByLabelText(/风格攻守 1Y 分位条/)).toHaveTextContent('RSP 占优')
   expect(within(rspCard).getByTestId('ratio-sparkline-RSP_SPY')).toBeInTheDocument()
 
   const soxxCard = within(ratioSection).getByRole('article', { name: '半导体 ÷ 标普500（SOXX ÷ SPY）' })
@@ -451,10 +413,9 @@ test('breadth page honestly blocks internal figures and charts when coverage fal
   const blocked = await screen.findByRole('region', { name: '覆盖率门禁阻断' })
   expect(blocked).toHaveTextContent('低于 95.0% 门禁')
   expect(screen.getByRole('region', { name: '广度顶部' })).toHaveTextContent('门禁阻断 · 420/500（84.0%）')
-  const internal = screen.getByRole('region', { name: 'SP500 内部广度' })
-  expect(within(internal).getByRole('img', { name: 'SP500 均线三环同心仪表盘' })).toHaveTextContent('门禁阻断')
-  expect(within(internal).getByRole('article', { name: '站上 50 日均线（MA50）' })).toHaveTextContent('—')
-  expect(within(internal).getByRole('article', { name: '52 周净新高' })).toHaveTextContent('—')
+  const maPills = screen.getByTestId('breadth-header-ma-pills')
+  expect(maPills).toHaveTextContent('50MA —')
+  expect(maPills).toHaveTextContent('净新高 —')
   expect(screen.queryAllByTestId('line-chart')).toHaveLength(0)
   expect(screen.getAllByText('门禁通过历史点不足，暂不绘图')).toHaveLength(2)
   await userEvent.click(screen.getByRole('button', { name: /展开 SP500 52 周净新高/ }))
@@ -474,8 +435,6 @@ test('breadth page honestly labels prior internal as_of during morning alignment
   renderBreadth(fallbackBreadth)
   const header = await screen.findByRole('region', { name: '广度顶部' })
   expect(header).toHaveTextContent('门禁通过 · 499/500（99.8%） · 内部截至 2026-11-26')
-  const internal = screen.getByRole('region', { name: 'SP500 内部广度' })
-  expect(internal).toHaveTextContent('截至 2026-11-26（等待最新成分日线）')
 })
 
 test('B1: breadth charts emit shared-calendar whitespace points for missing net52 days and update titles with selected range', async () => {

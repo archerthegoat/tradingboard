@@ -5,13 +5,11 @@ import type { ReactNode } from 'react'
 import { MemoryRouter, useLocation } from 'react-router'
 import { afterEach, describe, expect, test, vi } from 'vitest'
 import type {
-  CrossAssetProfileResponse,
   RegimeMatrixResponse,
   SimulationsListResponse,
 } from '@/api/queries'
-import { crossAssetProfileQuery, regimeMatrixQuery, simulationsQuery, useGenerationSync } from '@/api/queries'
+import { regimeMatrixQuery, simulationsQuery, useGenerationSync } from '@/api/queries'
 import App from '@/App'
-import { CrossAssetPcaPanel } from '@/pages/volatility/CrossAssetPcaPanel'
 
 vi.mock('@/components/charts/SyncedPaneGroup', () => ({
   SyncedPaneGroup: () => <div data-testid="synced-charts" />,
@@ -56,97 +54,6 @@ function renderWithQuery(ui: ReactNode, seedCache?: (client: QueryClient) => voi
 afterEach(() => {
   vi.unstubAllGlobals()
 })
-
-const sampleCrossAssetProfile: CrossAssetProfileResponse = {
-  schema_version: 'tb.math.cross_asset/1',
-  as_of: '2026-11-27',
-  window: 252,
-  return_basis: 'total_return',
-  symbols: ['SPY', 'QQQ', 'TLT', 'GLD'],
-  asset_classes: {
-    SPY: 'us_equities',
-    QQQ: 'us_equities',
-    TLT: 'treasuries',
-    GLD: 'gold_metals',
-  },
-  pca: {
-    n_assets: 4,
-    explained_variance_ratios: [0.542, 0.248, 0.145, 0.065],
-    pc1_explained_pct: 54.2,
-    top3_explained_pct: 93.5,
-    n_eff_pr: 2.63,
-    n_eff_shannon: 3.12,
-    absorption_ratio: 0.79,
-    n_signal_components: 2,
-    top_loadings: [
-      { component: 1, loadings: { SPY: 0.62, QQQ: 0.61, TLT: -0.39, GLD: 0.29 } },
-      { component: 2, loadings: { TLT: 0.74, GLD: 0.58, SPY: -0.25, QQQ: -0.24 } },
-    ],
-  },
-  ledoit_wolf: {
-    shrinkage_delta: 0.184,
-    cond_sample: 38.4,
-    cond_shrunk: 7.2,
-    symbols: ['SPY', 'QQQ', 'TLT', 'GLD'],
-    corr_matrix: [
-      [1.0, 0.912, -0.342, 0.118],
-      [0.912, 1.0, -0.285, 0.095],
-      [-0.342, -0.285, 1.0, 0.244],
-      [0.118, 0.095, 0.244, 1.0],
-    ],
-  },
-  vol_series: [
-    {
-      symbol: 'SPY',
-      ann_vol_pct: 15.6,
-      ewma_vol_pct: 16.4,
-      garch_vol_pct: 17.1,
-      vol_drag_pct: 1.22,
-      regime_label: 'normal_vol',
-      recent_points: [
-        { date: '2026-11-24', ewma_vol_pct: 15.8, realized_21d_pct: 14.9 },
-        { date: '2026-11-25', ewma_vol_pct: 16.1, realized_21d_pct: 15.2 },
-        { date: '2026-11-27', ewma_vol_pct: 16.4, realized_21d_pct: 15.6 },
-      ],
-    },
-    {
-      symbol: 'QQQ',
-      ann_vol_pct: 22.8,
-      ewma_vol_pct: 24.5,
-      garch_vol_pct: 25.2,
-      vol_drag_pct: 2.6,
-      regime_label: 'high_vol',
-      recent_points: [
-        { date: '2026-11-24', ewma_vol_pct: 23.1, realized_21d_pct: 22.0 },
-        { date: '2026-11-27', ewma_vol_pct: 24.5, realized_21d_pct: 22.8 },
-      ],
-    },
-    {
-      symbol: 'TLT',
-      ann_vol_pct: 14.2,
-      ewma_vol_pct: 13.5,
-      garch_vol_pct: 14.0,
-      vol_drag_pct: 1.01,
-      regime_label: 'low_vol',
-      recent_points: [
-        { date: '2026-11-24', ewma_vol_pct: 13.8, realized_21d_pct: 14.4 },
-        { date: '2026-11-27', ewma_vol_pct: 13.5, realized_21d_pct: 14.2 },
-      ],
-    },
-    {
-      symbol: 'GLD',
-      ann_vol_pct: 28.4,
-      ewma_vol_pct: 31.2,
-      garch_vol_pct: 30.8,
-      vol_drag_pct: 4.03,
-      regime_label: 'crisis',
-      recent_points: [
-        { date: '2026-11-24', ewma_vol_pct: 29.0, realized_21d_pct: 27.5 },
-        { date: '2026-11-27', ewma_vol_pct: 31.2, realized_21d_pct: 28.4 },
-      ],
-    },
-  ],
-}
 
 const sampleRegimeMatrix: RegimeMatrixResponse = {
   schema_version: 'tb.math.regime_matrix/1',
@@ -445,171 +352,6 @@ const sampleSimulations: SimulationsListResponse = {
     },
   ],
 }
-
-describe('CrossAssetPcaPanel', () => {
-  test('renders KPIs, interactive PCA scree tooltip, Ledoit-Wolf correlation heatmap, causal vol cards & window GET switcher with zero forbidden wording', async () => {
-    const user = userEvent.setup()
-    const fetchedUrls: string[] = []
-    vi.stubGlobal(
-      'fetch',
-      vi.fn(async (request: Request) => {
-        expect(request.method).toBe('GET')
-        fetchedUrls.push(request.url)
-        const url = new URL(request.url)
-        if (url.pathname === '/api/math/cross-asset-profile') {
-          const win = Number(url.searchParams.get('window') ?? '252')
-          return jsonResponse({ ...sampleCrossAssetProfile, window: win })
-        }
-        return new Response('{}', { status: 404 })
-      }),
-    )
-
-    renderWithQuery(<CrossAssetPcaPanel />)
-    const panel = await screen.findByRole('region', { name: '跨资产 PCA 与因果波动率' })
-    expect(panel.textContent ?? '').not.toMatch(FORBIDDEN_WORDING_RE)
-
-    // 3 Core Headline KPIs (v7.0 parity: Ledoit-Wolf δ/κ moved to MethodologyPopover, VolBenchmarkCards retired)
-    expect(within(panel).getByRole('article', { name: '有效独立赌注' })).toHaveTextContent('3.12')
-    expect(within(panel).getByRole('article', { name: '有效独立赌注' })).toHaveTextContent('参与率 PR = 2.63')
-    expect(within(panel).getByRole('article', { name: '有效独立赌注' })).toHaveTextContent('MP 信号 2')
-    expect(within(panel).getByRole('article', { name: 'PC1 方差占比' })).toHaveTextContent('54.2%')
-    expect(within(panel).getByRole('article', { name: 'PC1 方差占比' })).toHaveTextContent('93.5%')
-    expect(within(panel).getByRole('article', { name: 'Kritzman 吸收率' })).toHaveTextContent('79.0%')
-
-    // PCA Scree interactive tooltip + paired PC1/PC2/PC3 Top Loadings breakdown
-    const screeSvg = within(panel).getByRole('img', { name: 'PCA 碎石图与累计解释方差' })
-    expect(screeSvg.querySelector('[data-series="cumulative"]')).not.toBeNull()
-    const loadingsPanel = within(panel).getByRole('region', { name: '主成分载荷拆解' })
-    expect(loadingsPanel).toHaveTextContent('PC1')
-    expect(loadingsPanel).toHaveTextContent('SPY')
-    expect(loadingsPanel).toHaveTextContent('PC2')
-    expect(loadingsPanel).toHaveTextContent('TLT')
-    const pc2Group = screeSvg.querySelector('[data-pc="2"]') as Element
-    await user.click(pc2Group)
-    expect(screen.getByTestId('pca-scree-tooltip')).toHaveTextContent('PC2：单项 24.8% · 累计 79.0%')
-    expect(screen.getByTestId('pca-scree-tooltip')).toHaveTextContent('TLT +0.74')
-
-    // Ledoit-Wolf heatmap hover/click shows pair & exact rho, with deterministic table minWidth guard
-    const corrRegion = within(panel).getByRole('region', { name: 'Ledoit-Wolf 收缩相关系数矩阵' })
-    expect(within(corrRegion).getByRole('table')).toHaveStyle({ minWidth: '200px' })
-    const spyTltBtn = within(corrRegion).getByRole('button', { name: /SPY 与 TLT 相关系数/ })
-    await user.click(spyTltBtn)
-    expect(screen.getByTestId('lw-corr-tooltip')).toHaveTextContent('SPY × TLT：ρ = -0.342')
-
-    // Pure read-only window switch
-    await user.click(within(panel).getByRole('button', { name: '126日' }))
-    expect(await screen.findByText(/窗口 126日/)).toBeInTheDocument()
-    expect(fetchedUrls.some((u) => u.includes('window=126'))).toBe(true)
-  })
-
-  test('renders clean graceful CLI hint on 404 without crashing', async () => {
-    vi.stubGlobal('fetch', vi.fn(async () => new Response('{}', { status: 404 })))
-
-    renderWithQuery(<CrossAssetPcaPanel />)
-    const panel = await screen.findByRole('region', { name: '跨资产 PCA 与因果波动率' })
-    expect(panel).toHaveTextContent('暂无跨资产量化画像数据')
-    expect(panel).toHaveTextContent('tb math cross-asset --window 252')
-  })
-
-  test('handles NaN, Infinity, and null metrics fail-closed with em-dash and zero NaN text', async () => {
-    const brokenProfile: CrossAssetProfileResponse = {
-      schema_version: 'tb.math.cross_asset/1',
-      as_of: null,
-      window: 252,
-      symbols: ['SPY', 'TLT'],
-      asset_classes: {},
-      pca: {
-        n_assets: 2,
-        explained_variance_ratios: [Number.NaN, Number.POSITIVE_INFINITY],
-        pc1_explained_pct: Number.NaN,
-        top3_explained_pct: null,
-        n_eff_pr: Number.POSITIVE_INFINITY,
-        n_eff_shannon: null,
-        absorption_ratio: Number.NaN,
-        n_signal_components: null,
-        top_loadings: [],
-      },
-      ledoit_wolf: {
-        shrinkage_delta: Number.NaN,
-        cond_sample: Number.POSITIVE_INFINITY,
-        cond_shrunk: null,
-        symbols: ['SPY', 'TLT'],
-        corr_matrix: [
-          [1, Number.NaN],
-          [Number.NEGATIVE_INFINITY, 1],
-        ],
-      },
-      vol_series: [
-        {
-          symbol: 'SPY',
-          ann_vol_pct: Number.NaN,
-          ewma_vol_pct: null,
-          garch_vol_pct: Number.POSITIVE_INFINITY,
-          vol_drag_pct: null,
-          regime_label: 'unknown',
-          recent_points: [{ date: '2026-11-27', ewma_vol_pct: Number.NaN, realized_21d_pct: null }],
-        },
-      ],
-    }
-
-    vi.stubGlobal('fetch', vi.fn(async () => jsonResponse(brokenProfile)))
-    renderWithQuery(<CrossAssetPcaPanel />, (qc) => {
-      qc.setQueryData(crossAssetProfileQuery(252).queryKey, brokenProfile)
-    })
-    const panel = await screen.findByRole('region', { name: '跨资产 PCA 与因果波动率' })
-    expect(panel.textContent ?? '').not.toContain('NaN')
-    expect(panel.textContent ?? '').not.toContain('Infinity')
-    expect(panel.textContent ?? '').not.toContain('-—')
-  })
-
-  test('guards stale hoveredCell bounds when switching to a smaller symbol matrix without rendering undefined', async () => {
-    const user = userEvent.setup()
-    const twoSymProfile: CrossAssetProfileResponse = {
-      ...sampleCrossAssetProfile,
-      window: 504,
-      symbols: ['SPY', 'TLT'],
-      ledoit_wolf: {
-        shrinkage_delta: 0.12,
-        cond_sample: 10.2,
-        cond_shrunk: 3.1,
-        symbols: ['SPY', 'TLT'],
-        corr_matrix: [
-          [1.0, -0.41],
-          [-0.41, 1.0],
-        ],
-      },
-    }
-
-    vi.stubGlobal(
-      'fetch',
-      vi.fn(async (request: Request) => {
-        const url = new URL(request.url)
-        if (url.pathname === '/api/math/cross-asset-profile') {
-          const win = Number(url.searchParams.get('window') ?? '252')
-          return jsonResponse(win === 504 ? twoSymProfile : sampleCrossAssetProfile)
-        }
-        return new Response('{}', { status: 404 })
-      }),
-    )
-
-    renderWithQuery(<CrossAssetPcaPanel />, (qc) => {
-      qc.setQueryData(crossAssetProfileQuery(252).queryKey, sampleCrossAssetProfile)
-      qc.setQueryData(crossAssetProfileQuery(504).queryKey, twoSymProfile)
-    })
-
-    const panel = await screen.findByRole('region', { name: '跨资产 PCA 与因果波动率' })
-    const corrRegion = within(panel).getByRole('region', { name: 'Ledoit-Wolf 收缩相关系数矩阵' })
-    // Hover/click index (3, 3) GLD x GLD on 4-symbol matrix
-    await user.click(within(corrRegion).getByRole('button', { name: /GLD 与 GLD 相关系数/ }))
-    expect(screen.getByTestId('lw-corr-tooltip')).toHaveTextContent('GLD × GLD')
-
-    // Switch to cached 504d 2-symbol matrix -> hoveredCell (3,3) is out of bounds and must fall back cleanly
-    await user.click(within(panel).getByRole('button', { name: '504日' }))
-    const tooltip = screen.getByTestId('lw-corr-tooltip')
-    expect(tooltip.textContent ?? '').not.toContain('undefined')
-    expect(tooltip).toHaveTextContent('SPY × TLT：ρ = -0.410')
-  })
-})
 
 describe('VolRegimeHeatmapCard', () => {
   test('renders 4-state regimes, 7x4 heatmap, warning pills, honest N/A cells, and switches across all 4 metrics', async () => {
@@ -1106,8 +848,7 @@ describe('v4QuantFormat finite fail-closed helpers', () => {
 })
 
 describe('v4 workbench routing & panel wiring integration', () => {
-  test('Market workbench labels tab as 跨资产轮动 with ?tab=cross_asset and mounts CrossAssetPcaPanel', async () => {
-    const user = userEvent.setup()
+  test('Market workbench labels tab as 板块轮动 with ?tab=sectors and renders CrossAssetMatrixCard (zero CrossAssetPcaPanel)', async () => {
     vi.stubGlobal(
       'fetch',
       vi.fn(async (request: Request) => {
@@ -1139,21 +880,12 @@ describe('v4 workbench routing & panel wiring integration', () => {
             sectors: [],
             charts: [],
             positioning: { note: '', rows: [] },
+            cross_asset_matrix: {
+              as_of: '2026-11-27',
+              summary_zh: '权益稳健。',
+              rows: [{ symbol: 'SPY', label_zh: '标普 500', ret_1m: 2.1, ret_3m: 5.0, ret_12m_ex1m: 15.0, above_200dma: true, corr_spy_63d: 1.0 }],
+            },
           })
-        }
-        if (url.pathname === '/api/screens/volatility') {
-          return jsonResponse({
-            as_of: '2026-11-27',
-            volatility_version: 'volatility-v1',
-            iv_curve: { regime: 'contango', regime_note: '正向', points: [], ratios: [], history: [] },
-            gex: { available: false, value: null, as_of: null, note: '暂未接入' },
-            credit_liquidity: [],
-            funding_credit_leverage: null,
-            etf_flow_proxy: null,
-          })
-        }
-        if (url.pathname === '/api/math/cross-asset-profile') {
-          return jsonResponse(sampleCrossAssetProfile)
         }
         if (url.pathname === '/api/status') {
           return jsonResponse({
@@ -1172,7 +904,7 @@ describe('v4 workbench routing & panel wiring integration', () => {
     const client = new QueryClient({ defaultOptions: { queries: { retry: false } } })
     render(
       <QueryClientProvider client={client}>
-        <MemoryRouter initialEntries={['/market?tab=cross_asset']}>
+        <MemoryRouter initialEntries={['/market?tab=sectors']}>
           <LocationProbe />
           <App />
         </MemoryRouter>
@@ -1180,16 +912,10 @@ describe('v4 workbench routing & panel wiring integration', () => {
     )
 
     const tablist = await screen.findByRole('tablist', { name: '市场工作台视角' })
-    const crossAssetTab = within(tablist).getByRole('tab', { name: '跨资产轮动' })
-    expect(crossAssetTab).toHaveAttribute('aria-selected', 'true')
-    expect(screen.getByTestId('location')).toHaveTextContent('/market?tab=cross_asset')
-
-    const pcaToggle = screen.getByRole('button', { name: /跨资产相关性矩阵与 PCA 宏观主成分/ })
-    await user.click(pcaToggle)
-
-    const pcaPanel = await screen.findByRole('region', { name: '跨资产 PCA 与因果波动率' })
-    expect(pcaPanel).toHaveTextContent('3.12')
-    expect(pcaPanel).toHaveTextContent('79.0%')
+    const sectorsTab = within(tablist).getByRole('tab', { name: '板块轮动' })
+    expect(sectorsTab).toHaveAttribute('aria-selected', 'true')
+    expect(await screen.findByTestId('cross-asset-matrix-card')).toHaveTextContent('SPY')
+    expect(screen.queryByRole('region', { name: '跨资产 PCA 与因果波动率' })).toBeNull()
   })
 
   test('Quant strategy workbench wires VolRegimeHeatmapCard in 摩擦、危机与分期, MonteCarloPanel in 蒙特卡洛与实盘信号, and preserves legacy ?stab= aliases', async () => {

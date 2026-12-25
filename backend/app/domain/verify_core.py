@@ -80,6 +80,7 @@ ValidationVerdict = Literal[
     "descriptive",
     "fail_dev",
     "pass_dev",
+    "inconclusive_underpowered",
     "fail_fdr",
     "fail_oos",
     "insufficient_oos",

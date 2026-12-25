@@ -113,7 +113,7 @@ describe('v13 Resizable Copilot Right Rail & SectorDrawer sync', () => {
     // Open Copilot right rail via ⌘I
     await userEvent.keyboard('{Control>}i{/Control}')
     const rail = await screen.findByTestId('docked-right-rail')
-    expect(rail.className).toContain('lg:w-[var(--tb-right-rail-w,480px)]')
+    expect(rail.className).toContain('w-[min(var(--tb-right-rail-w,480px),calc(100vw-2rem))]')
     expect(rail.className).toContain('fixed')
 
     const handle = within(rail).getByTestId('right-rail-resize-handle')
@@ -314,28 +314,41 @@ describe('v13 TelemetryPlate native DnD, closed-rail magnetic dropzone, and Copi
     const tray = within(copilot).getByTestId('copilot-context-tray')
     expect(tray.querySelectorAll('[data-testid^="copilot-attached-chart-"]')).toHaveLength(3)
 
-    // Dropping chart4 enforces max 3 cap (evicting oldest)
+    // Dropping chart4..chart6 enforces max 5 cap (evicting oldest)
     const dt4 = createMockDataTransfer()
     dt4.setData(TB_CHART_FOCUS_MIME, JSON.stringify(chart4))
     fireEvent.drop(copilot, { dataTransfer: dt4 })
-    expect(tray.querySelectorAll('[data-testid^="copilot-attached-chart-"]')).toHaveLength(3)
-    expect(within(tray).getByTestId('copilot-attached-chart-breadth-ma')).toBeInTheDocument()
+    expect(tray.querySelectorAll('[data-testid^="copilot-attached-chart-"]')).toHaveLength(4)
+    const dt5 = createMockDataTransfer()
+    dt5.setData(TB_CHART_FOCUS_MIME, JSON.stringify({ chartId: 'mod-5', title: '模块五' }))
+    fireEvent.drop(copilot, { dataTransfer: dt5 })
+    const dt6 = createMockDataTransfer()
+    dt6.setData(TB_CHART_FOCUS_MIME, JSON.stringify({ chartId: 'mod-6', title: '模块六' }))
+    fireEvent.drop(copilot, { dataTransfer: dt6 })
+    expect(tray.querySelectorAll('[data-testid^="copilot-attached-chart-"]')).toHaveLength(5)
+    expect(within(tray).getByTestId('copilot-attached-chart-mod-6')).toBeInTheDocument()
+    expect(within(tray).queryByTestId('copilot-attached-chart-yield-curve')).toBeNull()
 
-    // Removing one chart works cleanly -> 2 charts remain
+    // Removing one chart works cleanly -> 4 charts remain
     await userEvent.click(within(tray).getByRole('button', { name: '移除挂载图表：HY OAS 信用利差' }))
     expect(within(tray).queryByTestId('copilot-attached-chart-credit-oas')).toBeNull()
-    expect(tray.querySelectorAll('[data-testid^="copilot-attached-chart-"]')).toHaveLength(2)
+    expect(tray.querySelectorAll('[data-testid^="copilot-attached-chart-"]')).toHaveLength(4)
 
-    // Submit message -> POST /ai/chat carries attachedCharts alongside chartFocus
+    // Submit message -> POST /ai/chat carries attachedCharts AND attachedModules
     await userEvent.click(within(copilot).getByRole('button', { name: '发送' }))
     expect(await within(copilot).findByText('已结合多张挂载图表完成对比分析。')).toBeInTheDocument()
     expect(sentPayloads).toHaveLength(1)
-    const ctx = sentPayloads[0]?.context as { chartFocus?: { chartId: string }; attachedCharts?: Array<{ chartId: string }> }
-    expect(ctx.chartFocus?.chartId).toBe('breadth-ma')
-    expect(ctx.attachedCharts?.map((c) => c.chartId)).toEqual(['breadth-ma', 'vrp-hero'])
+    const ctx = sentPayloads[0]?.context as {
+      chartFocus?: { chartId: string }
+      attachedCharts?: Array<{ chartId: string }>
+      attachedModules?: Array<{ module_id: string }>
+    }
+    expect(ctx.chartFocus?.chartId).toBe('mod-6')
+    expect(ctx.attachedCharts?.map((c) => c.chartId)).toEqual(['mod-6', 'mod-5', 'breadth-ma', 'vrp-hero'])
+    expect(ctx.attachedModules?.map((m) => m.module_id)).toEqual(['mod-6', 'mod-5', 'breadth-ma', 'vrp-hero'])
   })
 
-  test('App renders fixed magnetic right-edge dropzone (copilot-edge-dropzone) when rail is closed during TelemetryPlate drag', async () => {
+  test('App turns bottom-right FAB into drop target (松手加入 DSH 上下文) when rail is closed during TelemetryPlate drag', async () => {
     vi.stubGlobal(
       'fetch',
       vi.fn(async (input: RequestInfo | URL) => {
@@ -367,20 +380,22 @@ describe('v13 TelemetryPlate native DnD, closed-rail magnetic dropzone, and Copi
     )
 
     expect(screen.queryByTestId('docked-right-rail')).toBeNull()
-    expect(screen.queryByTestId('copilot-edge-dropzone')).toBeNull()
+    const fab = screen.getByTestId('floating-ai-capsule')
+    expect(fab).toHaveTextContent('问 DSH · ⌘I')
+    expect(fab).toHaveAttribute('data-drag-target', 'false')
 
     const handle = screen.getByTestId('plate-ai-drag-handle')
     const dt = createMockDataTransfer()
     fireEvent.dragStart(handle, { dataTransfer: dt })
 
-    const dropzone = await screen.findByTestId('copilot-edge-dropzone')
-    expect(dropzone).toHaveTextContent('拖放至 Copilot')
-    fireEvent.dragOver(dropzone, { dataTransfer: dt })
-    expect(dropzone).toHaveAttribute('data-drag-over', 'true')
-    fireEvent.drop(dropzone, { dataTransfer: dt })
+    await waitFor(() => expect(fab).toHaveAttribute('data-drag-target', 'true'))
+    expect(fab).toHaveTextContent('松手加入 DSH 上下文')
+    fireEvent.dragOver(fab, { dataTransfer: dt })
+    expect(fab).toHaveAttribute('data-drag-over', 'true')
+    fireEvent.drop(fab, { dataTransfer: dt })
 
     const rail = await screen.findByTestId('docked-right-rail')
-    expect(screen.queryByTestId('copilot-edge-dropzone')).toBeNull()
+    expect(screen.queryByTestId('floating-ai-capsule')).toBeNull()
     const copilot = await within(rail).findByRole('dialog', { name: 'DeepSeek AI Copilot 抽屉' })
     expect(within(copilot).getByTestId('copilot-attached-chart-spx-regime')).toHaveTextContent('SPX 周期与状态')
   })
@@ -680,10 +695,7 @@ describe('v13 今日 AI 盘面简报 (DailyAiBriefStrip + fetchDailyBrief)', () 
     renderBriefStrip('2026-12-21')
     const strip = await screen.findByTestId('daily-ai-brief-strip')
     expect(strip).toHaveAttribute('data-brief-status', 'ready')
-    expect(within(strip).getByRole('heading', { name: '今日 AI 盘面简报' })).toHaveAttribute(
-      'title',
-      '数据校验 [tb_data_hash:aabbccddeeff]',
-    )
+    expect(strip.textContent ?? '').not.toContain('[tb_data_hash:')
     expect(strip).toHaveTextContent('基准 2026-12-21')
     expect(strip).toHaveTextContent('顺势扩张')
 
@@ -694,8 +706,8 @@ describe('v13 今日 AI 盘面简报 (DailyAiBriefStrip + fetchDailyBrief)', () 
     await userEvent.click(within(strip).getByRole('button', { name: '展开今日 AI 盘面简报' }))
     expect(strip).toHaveTextContent('顺势扩张')
 
-    // "继续深聊" opens Copilot with contextual prompt
-    await userEvent.click(within(strip).getByRole('button', { name: '继续深聊' }))
+    // "深聊" opens Copilot with contextual prompt
+    await userEvent.click(within(strip).getByRole('button', { name: '深聊' }))
     expect(screen.getByTestId('brief-copilot-probe')).toHaveTextContent('open=true')
     expect(screen.getByTestId('brief-copilot-probe')).toHaveTextContent('2026-12-21')
   })
@@ -752,10 +764,7 @@ describe('v13 今日 AI 盘面简报 (DailyAiBriefStrip + fetchDailyBrief)', () 
     const staleStrip = await screen.findByTestId('daily-ai-brief-strip')
     expect(staleStrip).toHaveTextContent('更新中')
     expect(staleStrip).toHaveTextContent('上期缓存简报：信用利差保持平稳。')
-    expect(within(staleStrip).getByRole('heading', { name: '今日 AI 盘面简报' })).toHaveAttribute(
-      'title',
-      '数据校验 [tb_data_hash:001122334455]',
-    )
+    expect(staleStrip.textContent ?? '').not.toContain('[tb_data_hash:')
   })
 
   test('polls GET /ai/daily-brief every 3s while generating and stops after transitioning to ready', async () => {

@@ -115,6 +115,7 @@ _VALUATION_CLI_ROW_EXCLUDE = {
     "ret_1d_pct",
     "ma200_pct",
     "dd_52w_pct",
+    "val_lite",
 }
 
 

@@ -108,9 +108,20 @@ export type SidecarChatMessage = {
   content: string
 }
 
-export type AiChatContext = Partial<AiWorkspaceUiContext> & {
+export type SidecarModuleContextWire = {
+  module_id: string
+  kind: string
+  title: string
+  as_of?: string | null
+  route?: string | null
+  symbols?: string[]
+  data?: Record<string, string | number | boolean | null>
+}
+
+export type AiChatContext = Omit<Partial<AiWorkspaceUiContext>, 'attachedModules'> & {
   chartFocus?: AiChartFocus | null
   attachedCharts?: AiChartFocus[]
+  attachedModules?: SidecarModuleContextWire[]
 }
 
 export type SidecarChatPayload = {

@@ -1,5 +1,5 @@
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query'
-import { render, screen, within } from '@testing-library/react'
+import { render, screen, waitFor, within } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
 import { MemoryRouter, useLocation } from 'react-router'
 import { afterEach, expect, test, vi } from 'vitest'
@@ -476,25 +476,17 @@ test('v12.0 /radar renders pure deterministic WarRoomIntelligencePlate with ZERO
     </QueryClientProvider>,
   )
 
-  // 1. Borderless Editorial Posture Header + 4-Pillar Telemetry Row
+  // 1. Neutral Single-Row Verdict + Core Telemetry Header (semantic accent ONLY on state pill)
   const hud = await screen.findByTestId('radar-macro-hud-ribbon')
-  await within(hud).findByText('常态均衡')
-  expect(within(hud).getByTestId('daily-posture-badge')).toHaveTextContent('常态均衡')
-  expect(within(hud).getByTestId('daily-posture-badge').className).toContain('text-hero')
-  expect(within(hud).getByTestId('daily-posture-badge').className).toContain('font-light')
-  expect(within(hud).getByTestId('daily-posture-badge').className).toContain('tb-hero-metallic')
+  await waitFor(() => expect(within(hud).getByTestId('daily-posture-badge')).toHaveTextContent('常态均衡'))
+  expect(within(hud).getByTestId('daily-posture-badge').className).toContain('text-primary')
   expect(hud.className).not.toContain('tb-plate')
-  expect(within(hud).getByTestId('collateral-state-badge')).toHaveTextContent('State 1 · 正常对冲')
-  expect(within(hud).getByTestId('vol-term-hysteresis-gauge')).toHaveTextContent('VIX/VIX3M 2/2')
   expect(await within(hud).findByTestId('octant-stress-pillar')).toHaveTextContent('38.4')
-  expect(within(hud).getByTestId('octant-breach-pill')).toHaveTextContent('HY 利差 78')
-  expect(within(hud).getByTestId('postclose-verdict-pillar')).toHaveTextContent(/3\/4\s*·\s*机构共振确认/)
-  expect(within(hud).getByTestId('hud-exposure-comparison')).toHaveTextContent('策略目标暴露 60%')
-  expect(within(hud).getByTestId('hud-exposure-comparison')).not.toHaveTextContent('我的已投')
-  expect(within(hud).getByRole('link', { name: /市场归因/ })).toHaveAttribute('href', '/market')
-  expect(within(hud).getByTestId('hero-options-link')).toHaveAttribute('href', '/options')
+  expect(within(hud).getByTestId('hero-vol-term')).toHaveTextContent('2/2')
+  expect(within(hud).getByTestId('ribbon-opex')).toBeInTheDocument()
+  expect(within(hud).getByTestId('ribbon-fed-12m')).toBeInTheDocument()
   expect(await within(hud).findByTestId('ribbon-fed-12m')).toHaveTextContent('降50bp/2.0次')
-  expect(await within(hud).findByTestId('ribbon-pcr')).toHaveTextContent('1.08 / 0.92 / 1.24')
+  expect(within(hud).queryByTestId('ribbon-pcr')).toBeNull()
   expect(within(hud).getByTestId('ribbon-opex')).toHaveTextContent('D-8')
 
   // 2. Daylight layered cockpit plates (zero engineering jargon, zero nested tb-plate-hairline boxes)
@@ -506,11 +498,11 @@ test('v12.0 /radar renders pure deterministic WarRoomIntelligencePlate with ZERO
   expect(within(intelPlate).getByTestId('war-room-fx-gold-pulse')).toHaveTextContent('104.20')
   expect(within(intelPlate).getByTestId('war-room-fx-gold-pulse')).toHaveTextContent('2,680.5')
   expect(within(intelPlate).getByTestId('war-room-fx-gold-pulse')).toHaveTextContent('152.30')
-  expect(within(intelPlate).getByTestId('war-room-gex-expected-ranges')).toHaveTextContent('SPX GEX +3.45B')
-  expect(within(intelPlate).getByTestId('war-room-gex-expected-ranges')).toHaveTextContent('DIX 44.2%')
-  expect(within(intelPlate).getByTestId('ranges-options-link')).toHaveAttribute('href', '/options')
+  expect(within(intelPlate).getByTestId('war-room-spx-path-pcr')).toHaveTextContent('SPX 5D 概率路径推演')
+  expect(within(intelPlate).getByTestId('spx-cone-detail-link')).toHaveAttribute('href', '/market?tab=volatility')
   expect(within(intelPlate).getByTestId('radar-options-pcr-table')).toHaveTextContent('1.08')
-  expect(within(intelPlate).getByTestId('expected-range-row-SPX')).toHaveTextContent('✓')
+  expect(within(intelPlate).queryByTestId('war-room-gex-expected-ranges')).toBeNull()
+  expect(within(intelPlate).queryByTestId('ranges-options-link')).toBeNull()
   expect(within(intelPlate).getByTestId('war-room-breadth-summary')).toHaveTextContent('50MA 64.5%')
   expect(within(intelPlate).getByTestId('war-room-breadth-summary')).toHaveTextContent('200MA 71.2%')
   expect(within(intelPlate).getByTestId('war-room-breadth-summary')).toHaveTextContent('健康扩散')
@@ -525,7 +517,8 @@ test('v12.0 /radar renders pure deterministic WarRoomIntelligencePlate with ZERO
   expect(intelPlate).not.toHaveTextContent('SECRET_CANDIDATE')
   expect(within(intelPlate).getByTestId('radar-macro-catalysts')).toHaveTextContent('美债拍卖需求强劲')
   expect(within(intelPlate).getByTestId('macro-wire-metrics-701')).toHaveTextContent('前值 4.35%')
-  expect(within(intelPlate).getByTestId('radar-deep-explain-btn')).toHaveTextContent('深度解读')
+  expect(within(intelPlate).queryByTestId('radar-deep-explain-btn')).toBeNull()
+  expect(intelPlate).toHaveTextContent('宏观重要日程与电报')
 
   // Watchlist KPI count strip auto-hides 待审研报 / 估值档案复核 chip when pendingCount === 0
   expect(within(intelPlate).getByTestId('war-room-watchlist-kpis')).toHaveTextContent(
@@ -547,10 +540,8 @@ test('v12.0 /radar renders pure deterministic WarRoomIntelligencePlate with ZERO
   expect(await within(rail).findByText(/存活因子/)).toBeInTheDocument()
   expect(rail).toHaveTextContent('存活因子 (3/20)')
   expect(rail).toHaveTextContent('待解封 OOS (1)')
-  expect(within(rail).getByRole('link', { name: /自选与提醒/ })).toHaveAttribute('href', '/portfolio')
-  expect(within(rail).getByRole('link', { name: /市场归因/ })).toHaveAttribute('href', '/market')
-  expect(within(rail).getByRole('link', { name: /期权专舱/ })).toHaveAttribute('href', '/options')
-  expect(within(rail).getByRole('link', { name: /量化验证/ })).toHaveAttribute('href', '/quant')
+  // Redundant bottom 核心工作台快捷入口 nav rail removed per v17 /max redesign.
+  expect(within(rail).queryByRole('navigation', { name: '核心工作台快捷入口' })).toBeNull()
   expect(screen.queryByTestId('zero-promoted-pipeline-bar')).toBeNull()
   expect(screen.queryByLabelText('宏观事件观察池雷达')).toBeNull()
 
@@ -792,7 +783,7 @@ test('Legacy 404 fallback on /api/screens/radar degrades cleanly without crashin
   )
 
   const hud = await screen.findByTestId('radar-macro-hud-ribbon')
-  expect(await within(hud).findByText('常态扩张')).toBeInTheDocument()
+  await waitFor(() => expect(within(hud).getByTestId('daily-posture-badge')).toHaveTextContent('常态扩张'))
   expect(screen.getByTestId('radar-quant-event-rail')).toHaveTextContent('已上线策略 (0)')
 })
 

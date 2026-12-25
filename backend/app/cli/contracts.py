@@ -388,6 +388,13 @@ EXTENDED_COMMAND_LIST: tuple[CommandContract, ...] = (
         aliases=("rotation-pullbacks", "snapshot rotation-pullbacks"),
         env=ENVELOPE_VERSION_V1_1,
     ),
+    _c(
+        "snapshot spx-weekly-priors",
+        "原生 SPX 未来 H 日波动路径扇形、三分支先验概率与 252D OOS 记分卡（实验契约）",
+        sv="tb.spx_weekly_priors/1",
+        aliases=("spx-weekly-priors", "snapshot spx-weekly-priors"),
+        env=ENVELOPE_VERSION_V1_1,
+    ),
 )
 EXTENDED_COMMANDS: dict[str, CommandContract] = {c.command: c for c in EXTENDED_COMMAND_LIST}
 

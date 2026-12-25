@@ -264,7 +264,14 @@ def list_strategy_trials_endpoint(
 
     def _build() -> StrategyTrialsListResponse:
         chain_valid, chain_errors = store.verify_strategy_trial_chain(conn)
-        fdr_table, families = _safe_current_strategy_fdr(conn, chain_ok=chain_valid)
+        fdr_proto = (
+            ver_filter
+            if ver_filter in sp.ACTIVE_WRITE_PROTOCOL_VERSIONS
+            else sp.STRATEGY_PROTOCOL_VERSION
+        )
+        fdr_table, families = _safe_current_strategy_fdr(
+            conn, chain_ok=chain_valid, protocol_version=fdr_proto
+        )
         rows = store.list_strategy_trials(
             conn,
             spec_hash=clean_sh,
@@ -281,7 +288,7 @@ def list_strategy_trials_endpoint(
                 pass
         return StrategyTrialsListResponse(
             engine_version=sp.STRATEGY_VERSION,
-            protocol_version=sp.STRATEGY_PROTOCOL_VERSION,
+            protocol_version=fdr_proto,
             oos_start=verify_core.FINAL_OOS_START,
             chain_valid=chain_valid,
             chain_errors=chain_errors,
@@ -310,6 +317,12 @@ def run_strategy_trial_endpoint(
 ) -> StrategyTrialResponse:
     if body.spec is None and body.strategy_id is None:
         raise HTTPException(status_code=422, detail="必须提供 spec 或 strategy_id 之一")
+    else:
+        pass
+
+    req_proto = body.protocol_version
+    if req_proto not in sp.ACTIVE_WRITE_PROTOCOL_VERSIONS:
+        raise HTTPException(status_code=422, detail=f"不支持的策略协议版本: {req_proto!r}")
     else:
         pass
 
@@ -453,10 +466,10 @@ def run_strategy_trial_endpoint(
         dev_vix = _load_dev_vix_series(conn, max_date_inclusive=dev_scored_end)
 
         already_has_first = store.has_first_strategy_trial_for_hash(
-            conn, spec_hash, protocol_version=sp.STRATEGY_PROTOCOL_VERSION
+            conn, spec_hash, protocol_version=req_proto
         )
         emp_sr_var, fam_strat_rows = store.get_strategy_family_empirical_sr_stats(
-            conn, hypothesis_family, protocol_version=sp.STRATEGY_PROTOCOL_VERSION
+            conn, hypothesis_family, protocol_version=req_proto
         )
 
         fdr_m_col: int | None = None
@@ -471,7 +484,7 @@ def run_strategy_trial_endpoint(
                 conn,
                 spec_json=spec_json_str,
                 hypothesis_family=hypothesis_family,
-                protocol_version=sp.STRATEGY_PROTOCOL_VERSION,
+                protocol_version=req_proto,
                 spec_hash=spec_hash,
                 is_new_first_for_hash=False,
                 oos_start=verify_core.FINAL_OOS_START,
@@ -494,7 +507,7 @@ def run_strategy_trial_endpoint(
             elig = store.evaluate_strategy_promote_eligibility(
                 conn,
                 engine_version=sp.engine_version_for_spec(validated_spec),
-                protocol_version=sp.STRATEGY_PROTOCOL_VERSION,
+                protocol_version=req_proto,
                 spec_hash=spec_hash,
                 spec_json=spec_json_str,
                 hypothesis_family=hypothesis_family,
@@ -514,7 +527,9 @@ def run_strategy_trial_endpoint(
             else:
                 pass
 
-            fdr_table, _ = _compute_current_strategy_fdr(conn, include_summaries=False)
+            fdr_table, _ = _compute_current_strategy_fdr(
+                conn, protocol_version=req_proto, include_summaries=False
+            )
             spec_fdr = fdr_table.specs.get(spec_hash)
             if spec_fdr is None:
                 raise HTTPException(
@@ -532,7 +547,7 @@ def run_strategy_trial_endpoint(
                 conn,
                 spec_json=spec_json_str,
                 hypothesis_family=hypothesis_family,
-                protocol_version=sp.STRATEGY_PROTOCOL_VERSION,
+                protocol_version=req_proto,
                 spec_hash=spec_hash,
                 is_new_first_for_hash=False,
                 oos_start=verify_core.FINAL_OOS_START,
@@ -565,6 +580,7 @@ def run_strategy_trial_endpoint(
                 upstream_peek_end_unknown=False,
                 survivorship_unverified=survivorship_unverified,
                 vix_series=dev_vix,
+                protocol_version=req_proto,
             )
             if report.dev_pass is not True:
                 fdr_m_col = None
@@ -577,7 +593,7 @@ def run_strategy_trial_endpoint(
                 conn,
                 spec_json=spec_json_str,
                 hypothesis_family=hypothesis_family,
-                protocol_version=sp.STRATEGY_PROTOCOL_VERSION,
+                protocol_version=req_proto,
                 spec_hash=spec_hash,
                 is_new_first_for_hash=(not already_has_first),
                 oos_start=verify_core.FINAL_OOS_START,
@@ -595,6 +611,7 @@ def run_strategy_trial_endpoint(
                 same_family_strategy_rows=fam_strat_rows,
                 survivorship_unverified=survivorship_unverified,
                 vix_series=dev_vix,
+                protocol_version=req_proto,
             )
 
         is_first_flag = 1 if (not already_has_first and report.p_family is not None) else 0
@@ -607,7 +624,7 @@ def run_strategy_trial_endpoint(
             conn,
             spec_json=spec_json_str,
             hypothesis_family=hypothesis_family,
-            protocol_version=sp.STRATEGY_PROTOCOL_VERSION,
+            protocol_version=req_proto,
             spec_hash=spec_hash,
             is_new_first_for_hash=(is_first_flag == 1),
             oos_start=verify_core.FINAL_OOS_START,
@@ -704,7 +721,9 @@ def run_strategy_trial_endpoint(
         raise
 
     _invalidate_strategy_caches(conn)
-    fdr_table_after, families_after = _safe_current_strategy_fdr(conn, chain_ok=True)
+    fdr_table_after, families_after = _safe_current_strategy_fdr(
+        conn, chain_ok=True, protocol_version=req_proto
+    )
     fam_summary = next(
         (f for f in families_after if f.hypothesis_family == hypothesis_family), None
     )
@@ -815,11 +834,12 @@ def promote_strategy_endpoint(
             pass
 
         fam = str(prom_trial["hypothesis_family"])
+        prom_proto = str(prom_trial["protocol_version"])
         other_prom = conn.execute(
             "SELECT spec_hash FROM strategy_trials "
             "WHERE hypothesis_family = ? AND protocol_version = ? AND verdict = 'promotable' "
             "AND spec_hash != ? LIMIT 1",
-            (fam, sp.STRATEGY_PROTOCOL_VERSION, spec_hash),
+            (fam, prom_proto, spec_hash),
         ).fetchone()
         if other_prom is not None:
             raise HTTPException(

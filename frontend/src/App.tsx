@@ -1,5 +1,5 @@
 import { type QueryClient, useQuery, useQueryClient } from '@tanstack/react-query'
-import { Activity, BarChart3, Bookmark, Compass, FlaskConical, type LucideIcon, Search, X } from 'lucide-react'
+import { BarChart3, Bookmark, Compass, FlaskConical, type LucideIcon, Search, X } from 'lucide-react'
 import { m } from 'motion/react'
 import {
   type CSSProperties,
@@ -17,6 +17,7 @@ import {
   breadthQuery,
   eventsQuery,
   marketQuery,
+  productionSignalsQuery,
   radarScreenQuery,
   sectorsQuery,
   strategiesQuery,
@@ -26,8 +27,7 @@ import {
 import { aiHealthQueryOptions } from '@/api/sidecar'
 import {
   AiWorkspaceProvider,
-  parseChartFocusTransfer,
-  TB_CHART_FOCUS_MIME,
+  parseDragContextTransfer,
   useAiWorkspace,
 } from '@/components/AiWorkspaceContext'
 import { FreshnessIndicator } from '@/components/FreshnessIndicator'
@@ -42,7 +42,6 @@ import { ValuationPage } from '@/pages/valuation/ValuationPage'
 const loadMarketPage = () => import('@/pages/market/MarketPage')
 const loadPortfolioPage = () => import('@/pages/portfolio/PortfolioPage')
 const loadRadarPage = () => import('@/pages/radar/RadarPage')
-const loadVolatilityPage = () => import('@/pages/volatility/VolatilityPage')
 const loadQuantPage = () => import('@/pages/quant/QuantPage')
 const loadCommandPalette = () => import('@/components/CommandPalette')
 const loadAiSynthesisDrawer = () => import('@/components/AiSynthesisDrawer')
@@ -51,7 +50,6 @@ const loadQuickFactDrawer = () => import('@/components/QuickFactDrawer')
 const MarketPage = lazy(() => loadMarketPage().then((m) => ({ default: m.MarketPage })))
 const PortfolioPage = lazy(() => loadPortfolioPage().then((m) => ({ default: m.PortfolioPage })))
 const RadarPage = lazy(() => loadRadarPage().then((m) => ({ default: m.RadarPage })))
-const VolatilityPage = lazy(() => loadVolatilityPage().then((m) => ({ default: m.VolatilityPage })))
 const QuantPage = lazy(() => loadQuantPage().then((m) => ({ default: m.QuantPage })))
 const CommandPalette = lazy(() => loadCommandPalette().then((m) => ({ default: m.CommandPalette })))
 const ShortcutSheet = lazy(() => loadCommandPalette().then((m) => ({ default: m.ShortcutSheet })))
@@ -64,7 +62,6 @@ function runIdleBootstrap(qc: QueryClient) {
   void loadMarketPage().catch(() => undefined)
   void loadPortfolioPage().catch(() => undefined)
   void loadRadarPage().catch(() => undefined)
-  void loadVolatilityPage().catch(() => undefined)
   void loadQuantPage().catch(() => undefined)
   void loadCommandPalette().catch(() => undefined)
   void loadAiSynthesisDrawer().catch(() => undefined)
@@ -108,17 +105,9 @@ const WORKBENCHES: readonly WorkbenchNavItem[] = [
     prefetch: (qc) => void qc.prefetchQuery(radarScreenQuery),
   },
   {
-    to: '/options',
-    label: '期权专舱',
-    hotkey: '2',
-    icon: Activity,
-    preloadChunk: () => void loadVolatilityPage().catch(() => undefined),
-    prefetch: (qc) => void qc.prefetchQuery(volatilityQuery),
-  },
-  {
     to: '/portfolio',
-    label: '自选与提醒',
-    hotkey: '3',
+    label: '自选与估值',
+    hotkey: '2',
     icon: Bookmark,
     preloadChunk: () => void loadPortfolioPage().catch(() => undefined),
     prefetch: (qc) => void qc.prefetchQuery(radarScreenQuery),
@@ -126,7 +115,7 @@ const WORKBENCHES: readonly WorkbenchNavItem[] = [
   {
     to: '/market',
     label: '市场归因',
-    hotkey: '4',
+    hotkey: '3',
     icon: BarChart3,
     preloadChunk: () => void loadMarketPage().catch(() => undefined),
     prefetch: (qc) => {
@@ -138,13 +127,12 @@ const WORKBENCHES: readonly WorkbenchNavItem[] = [
   },
   {
     to: '/quant',
-    label: '量化验证',
-    hotkey: '5',
+    label: '量化信号',
+    hotkey: '4',
     icon: FlaskConical,
     preloadChunk: () => void loadQuantPage().catch(() => undefined),
     prefetch: (qc) => {
-      void qc.prefetchQuery(strategiesQuery)
-      void qc.prefetchQuery(eventsQuery)
+      void qc.prefetchQuery(productionSignalsQuery)
     },
   },
 ]
@@ -152,9 +140,12 @@ const WORKBENCHES: readonly WorkbenchNavItem[] = [
 function VolatilityLegacyRedirect() {
   const location = useLocation()
   if (location.hash === '#cross-asset') {
-    return <Navigate to="/market?tab=cross_asset#cross-asset" replace />
+    return <Navigate to="/market?tab=sectors#cross-asset" replace />
   }
-  return <Navigate to="/options" replace />
+  if (location.hash === '#plumbing') {
+    return <Navigate to="/market?tab=liquidity" replace />
+  }
+  return <Navigate to="/market?tab=volatility" replace />
 }
 
 function LegacyRedirect({ toBase, defaultTab }: { toBase: string; defaultTab?: string }) {
@@ -165,6 +156,36 @@ function LegacyRedirect({ toBase, defaultTab }: { toBase: string; defaultTab?: s
   existing.forEach((v, k) => params.append(k, v))
   const search = params.toString()
   return <Navigate to={`${toBase}${search ? `?${search}` : ''}${location.hash}`} replace />
+}
+
+const QUANT_LAB_TABS = new Set(['strategies', 'factors', 'events', 'ledger'])
+
+function QuantRoute() {
+  const location = useLocation()
+  const params = new URLSearchParams(location.search)
+  const tab = params.get('tab')
+  const mode = params.get('mode')
+  const drawer = params.get('drawer')
+
+  if (
+    (tab && QUANT_LAB_TABS.has(tab)) ||
+    mode === 'lab' ||
+    drawer === 'ledger' ||
+    params.has('strategy') ||
+    params.has('skey') ||
+    params.has('key') ||
+    params.has('event')
+  ) {
+    if (mode === 'lab') params.delete('mode')
+    const search = params.toString()
+    return <Navigate to={`/quant/lab${search ? `?${search}` : ''}${location.hash}`} replace />
+  }
+
+  return (
+    <Suspense fallback={<PageSkeleton />}>
+      <QuantPage mode="signals" />
+    </Suspense>
+  )
 }
 
 function EventsLegacyRedirect() {
@@ -182,21 +203,21 @@ function EventsLegacyRedirect() {
       const v = existing.get(k)
       if (v) params.set(k, v)
     }
-    return <Navigate to={`/quant?${params.toString()}${location.hash}`} replace />
+    return <Navigate to={`/quant/lab?${params.toString()}${location.hash}`} replace />
   }
 
   if (view === 'inbox' || (view === 'review' && sub === 'inbox') || legacyTab === 'trials') {
     const params = new URLSearchParams({ tab: 'ledger' })
     if (key) params.set('key', key)
     if (version) params.set('v', version)
-    return <Navigate to={`/quant?${params.toString()}${location.hash}`} replace />
+    return <Navigate to={`/quant/lab?${params.toString()}${location.hash}`} replace />
   }
 
   if (view === 'review') {
     const params = new URLSearchParams({ tab: 'events', sub: 'review' })
     if (key) params.set('key', key)
     if (version) params.set('v', version)
-    return <Navigate to={`/quant?${params.toString()}${location.hash}`} replace />
+    return <Navigate to={`/quant/lab?${params.toString()}${location.hash}`} replace />
   }
 
   if (view === 'radar') {
@@ -207,7 +228,7 @@ function EventsLegacyRedirect() {
   if (key) params.set('key', key)
   if (version) params.set('v', version)
   if (legacyTab === 'definition' || legacyTab === 'versions') params.set('etab', legacyTab)
-  return <Navigate to={`/quant?${params.toString()}${location.hash}`} replace />
+  return <Navigate to={`/quant/lab?${params.toString()}${location.hash}`} replace />
 }
 
 type SidecarDotState = 'online' | 'degraded' | 'offline' | 'idle'
@@ -313,8 +334,9 @@ function AppShell({ enableIdleBootstrap }: { enableIdleBootstrap: boolean }) {
     pendingPrompt,
     clearContextOverrides,
     draggingChart,
-    attachChart,
-    setDraggingChart,
+    draggingModule,
+    attachModule,
+    setDraggingModule,
   } = useAiWorkspace()
   const { symbol: quickFactSymbol, selectionSeq, openQuickFact, closeQuickFact } = useQuickFact()
   const [railTab, setRailTab] = useState<'copilot' | 'inspector'>('copilot')
@@ -589,43 +611,6 @@ function AppShell({ enableIdleBootstrap }: { enableIdleBootstrap: boolean }) {
 
           <div className="flex min-w-0 shrink-0 items-center gap-1 sm:gap-1.5 lg:gap-2">
             <FreshnessIndicator />
-            {!ambientOnly && (
-              <button
-                type="button"
-                onClick={() => {
-                  setPaletteOpen(false)
-                  setShortcutsOpen(false)
-                  if (railOpen && effectiveTab === 'copilot') {
-                    closeRightRail()
-                  } else {
-                    setAiOpen(true)
-                    setRailTab('copilot')
-                  }
-                }}
-                onMouseEnter={() => void loadAiSynthesisDrawer().catch(() => undefined)}
-                aria-label="打开 AI Copilot"
-                aria-expanded={railOpen && effectiveTab === 'copilot'}
-                aria-keyshortcuts="Meta+I Control+I"
-                title={`${dotMeta.title} (⌘I)`}
-                data-sidecar-health={sidecarDotState}
-                className={cn(
-                  'inline-flex h-8 shrink-0 items-center gap-1.5 rounded-full border px-2 text-xs font-medium transition-all sm:px-2.5 lg:gap-2 lg:px-3.5',
-                  railOpen && effectiveTab === 'copilot'
-                    ? 'border-info/35 bg-info/10 text-info'
-                    : 'border-border bg-surface/85 text-secondary hover:border-border-strong hover:bg-hover hover:text-primary',
-                )}
-              >
-                <span
-                  data-testid="sidecar-health-dot"
-                  data-status={sidecarDotState}
-                  aria-hidden="true"
-                  className={cn('h-1.5 w-1.5 shrink-0 rounded-full transition-colors', dotMeta.cls)}
-                />
-                <span className="hidden whitespace-nowrap sm:inline">AI Copilot</span>
-                <span className="whitespace-nowrap sm:hidden">DSH</span>
-                <kbd className="hidden font-mono text-xs text-muted xl:inline">⌘I</kbd>
-              </button>
-            )}
             <TactileButton
               variant="glass"
               size="sm"
@@ -634,11 +619,11 @@ function AppShell({ enableIdleBootstrap }: { enableIdleBootstrap: boolean }) {
                 setPaletteOpen((v) => !v)
               }}
               aria-label="打开命令面板"
-              title="搜索标的 / 问 DSH / 跳转 (⌘K)"
+              title="搜索 (⌘K)"
               className="h-8 shrink-0 px-2.5 text-xs text-secondary hover:text-primary lg:px-3"
             >
               <Search className="h-3.5 w-3.5 shrink-0" aria-hidden="true" />
-              <span className="hidden xl:inline">搜索 / 问 DSH</span>
+              <span className="hidden xl:inline">搜索</span>
               <kbd className="hidden font-mono text-xs text-muted sm:inline">⌘K</kbd>
             </TactileButton>
             <button
@@ -657,7 +642,7 @@ function AppShell({ enableIdleBootstrap }: { enableIdleBootstrap: boolean }) {
         </div>
       </header>
       <div className="relative z-10 flex min-h-0 flex-1 overflow-hidden">
-        {/* Unified single-DOM 5-page dock: floating iOS bottom pill bar on <lg, vertical left frosted dock on lg+ */}
+        {/* Unified single-DOM 4-page dock: floating iOS bottom pill bar on <lg, vertical left frosted dock on lg+ */}
         <nav
           aria-label="主导航"
           className="tb-quartz-bar fixed right-3 bottom-3 left-3 z-30 flex flex-row items-center justify-around gap-1 rounded-2xl p-1.5 lg:static lg:my-2.5 lg:ml-4 lg:w-[84px] lg:shrink-0 lg:flex-col lg:justify-start lg:gap-1.5 lg:self-start lg:rounded-[18px] lg:px-1.5 lg:py-2"
@@ -719,14 +704,7 @@ function AppShell({ enableIdleBootstrap }: { enableIdleBootstrap: boolean }) {
                 </Suspense>
               }
             />
-            <Route
-              path="/options"
-              element={
-                <Suspense fallback={<PageSkeleton />}>
-                  <VolatilityPage />
-                </Suspense>
-              }
-            />
+            <Route path="/options" element={<Navigate to="/market?tab=volatility" replace />} />
             <Route
               path="/portfolio"
               element={
@@ -751,11 +729,12 @@ function AppShell({ enableIdleBootstrap }: { enableIdleBootstrap: boolean }) {
             <Route path="/momentum" element={<Navigate to="/market" replace />} />
             <Route path="/valuation" element={<ValuationPage />} />
             <Route path="/valuation/:symbol" element={<ValuationPage />} />
+            <Route path="/quant" element={<QuantRoute />} />
             <Route
-              path="/quant"
+              path="/quant/lab"
               element={
                 <Suspense fallback={<PageSkeleton />}>
-                  <QuantPage />
+                  <QuantPage mode="lab" />
                 </Suspense>
               }
             />
@@ -763,11 +742,20 @@ function AppShell({ enableIdleBootstrap }: { enableIdleBootstrap: boolean }) {
             <Route path="*" element={<Navigate to="/radar" replace />} />
           </Routes>
         </div>
-        {!railOpen && !ambientOnly && (
+        {!railOpen && (!ambientOnly || draggingChart !== null || draggingModule !== null) && (
           <button
             type="button"
             data-testid="floating-ai-capsule"
-            aria-label="打开 AI 指挥舱"
+            data-drag-target={draggingChart !== null || draggingModule !== null ? 'true' : 'false'}
+            data-drag-over={showEdgeDragOver ? 'true' : 'false'}
+            data-sidecar-health={sidecarDotState}
+            aria-label={
+              draggingChart !== null || draggingModule !== null
+                ? '松手加入 DSH 上下文'
+                : '打开 AI 指挥舱'
+            }
+            aria-keyshortcuts="Meta+I Control+I"
+            title={`${dotMeta.title} (⌘I)`}
             onClick={() => {
               setPaletteOpen(false)
               setShortcutsOpen(false)
@@ -775,17 +763,6 @@ function AppShell({ enableIdleBootstrap }: { enableIdleBootstrap: boolean }) {
               setRailTab('copilot')
             }}
             onMouseEnter={() => void loadAiSynthesisDrawer().catch(() => undefined)}
-            className="tb-quartz-bar fixed bottom-4 left-1/2 z-30 hidden -translate-x-1/2 items-center gap-2.5 rounded-full px-4 py-2 text-xs font-medium text-primary transition-transform hover:-translate-y-0.5 lg:inline-flex"
-          >
-            <LivingAiOrb size={18} />
-            <span className="whitespace-nowrap">问 DSH · ⌘K</span>
-          </button>
-        )}
-        {!railOpen && draggingChart !== null && (
-          <div
-            data-testid="copilot-edge-dropzone"
-            data-drag-over={showEdgeDragOver ? 'true' : 'false'}
-            aria-label="拖放至 Copilot"
             onDragOver={(e) => {
               e.preventDefault()
               if (e.dataTransfer) e.dataTransfer.dropEffect = 'copy'
@@ -799,26 +776,34 @@ function AppShell({ enableIdleBootstrap }: { enableIdleBootstrap: boolean }) {
             onDrop={(e) => {
               e.preventDefault()
               setEdgeDragOver(false)
-              const raw = e.dataTransfer?.getData(TB_CHART_FOCUS_MIME) ?? ''
-              const parsed = parseChartFocusTransfer(raw) ?? draggingChart
+              const parsed = parseDragContextTransfer(e.dataTransfer, draggingChart, draggingModule)
               if (parsed) {
-                attachChart(parsed)
+                attachModule(parsed.module)
               }
-              setDraggingChart(null)
+              setDraggingModule(null)
               setAiOpen(true)
               setRailTab('copilot')
             }}
             className={cn(
-              'fixed top-[56px] right-0 bottom-0 z-40 flex w-16 flex-col items-center justify-center gap-2 border-l transition-colors',
-              showEdgeDragOver
-                ? 'border-info/70 bg-info/15 text-primary'
-                : 'border-info/35 bg-surface/92 text-info',
+              'fixed right-4 bottom-20 z-40 inline-flex items-center gap-2 rounded-full border px-4 py-2.5 text-xs font-medium shadow-lg transition-all lg:right-5 lg:bottom-5',
+              draggingChart !== null || draggingModule !== null
+                ? showEdgeDragOver
+                  ? 'scale-105 border-info bg-info/20 text-info ring-2 ring-info/45'
+                  : 'scale-[1.03] border-info/70 bg-surface text-info ring-2 ring-info/30'
+                : 'tb-quartz-bar text-primary hover:-translate-y-0.5',
             )}
           >
-            <span className="[writing-mode:vertical-rl] text-xs font-medium tracking-wider">
-              拖放至 Copilot
+            <span
+              data-testid="sidecar-health-dot"
+              data-status={sidecarDotState}
+              aria-hidden="true"
+              className={cn('h-1.5 w-1.5 shrink-0 rounded-full transition-colors', dotMeta.cls)}
+            />
+            <LivingAiOrb size={18} />
+            <span className="whitespace-nowrap">
+              {draggingChart !== null || draggingModule !== null ? '松手加入 DSH 上下文' : '问 DSH · ⌘I'}
             </span>
-          </div>
+          </button>
         )}
         {railOpen && (
           <div
@@ -834,8 +819,20 @@ function AppShell({ enableIdleBootstrap }: { enableIdleBootstrap: boolean }) {
             aria-label="右侧协同面板"
             hidden={!railOpen}
             aria-hidden={!railOpen}
+            onDragOver={(e) => {
+              if (draggingChart === null && draggingModule === null) return
+              e.preventDefault()
+              if (e.dataTransfer) e.dataTransfer.dropEffect = 'copy'
+            }}
+            onDrop={(e) => {
+              const parsed = parseDragContextTransfer(e.dataTransfer, draggingChart, draggingModule)
+              if (!parsed) return
+              e.preventDefault()
+              attachModule(parsed.module)
+              setDraggingModule(null)
+            }}
             className={cn(
-              'tb-quartz-rail max-lg:bg-surface/95 fixed top-[56px] right-0 bottom-0 z-40 flex w-full max-w-[95vw] flex-col lg:relative lg:top-auto lg:right-auto lg:bottom-auto lg:z-auto lg:w-[var(--tb-right-rail-w,480px)] lg:max-w-none lg:shrink-0 lg:rounded-tl-[18px]',
+              'tb-floating-copilot fixed top-[64px] right-4 bottom-4 z-40 flex w-[min(var(--tb-right-rail-w,480px),calc(100vw-2rem))] flex-col overflow-hidden rounded-2xl border border-border-strong shadow-2xl',
               !railOpen && 'hidden',
             )}
           >

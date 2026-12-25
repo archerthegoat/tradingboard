@@ -48,7 +48,107 @@ const CSV_SYMBOL_HEADER_NAMES: ReadonlySet<string> = new Set([
 ])
 
 /** US stock/ETF ticker: 1-5 uppercase letters, optional single-letter share class (e.g. BRK.B / BRK-B). */
-const US_TICKER_RE = /^[A-Z]{1,5}(?:[.-][A-Z])?$/
+export const US_TICKER_RE = /^[A-Z]{1,5}(?:[.-][A-Z])?$/
+
+export type WatchlistBucketKey = 'portfolio' | 'plan' | 'watch'
+
+export type WatchlistDiffMovedEntry = {
+  symbol: string
+  from: WatchlistBucketKey
+  to: WatchlistBucketKey
+}
+
+export type WatchlistSyncDiff = {
+  added: Array<{ symbol: string; bucket: WatchlistBucketKey }>
+  removed: Array<{ symbol: string; bucket: WatchlistBucketKey }>
+  moved: WatchlistDiffMovedEntry[]
+  hasChanges: boolean
+}
+
+/**
+ * Validates a single manually typed ticker symbol (strictly symbol string only; rejects weights/shares/amounts).
+ */
+export function validateManualTickerInput(raw: string): { symbol: string | null; error: string | null } {
+  const trimmed = raw.trim()
+  if (!trimmed) {
+    return { symbol: null, error: '请输入标的代码（如 NVDA、SPY）' }
+  }
+  const stripped = trimmed.includes(':') ? trimmed.split(':').pop()!.trim() : trimmed
+  const upper = stripped.toUpperCase()
+  if (/[%$€£¥=,]/.test(trimmed) || /\s/.test(trimmed) || /\d/.test(stripped)) {
+    return { symbol: null, error: '仅支持输入单一美股代码，禁止包含权重、股数、金额或多余符号' }
+  }
+  if (!US_TICKER_RE.test(upper)) {
+    return { symbol: null, error: '代码格式无效（仅支持 1-5 位字母及可选类别后缀，如 BRK.B）' }
+  }
+  return { symbol: upper, error: null }
+}
+
+/**
+ * Computes explicit added / removed / bucket-moved diff between current buckets and target buckets.
+ */
+export function computeWatchlistSyncDiff(
+  current: { portfolio: readonly string[]; plan: readonly string[]; watch?: readonly string[] },
+  next: { portfolio: readonly string[]; plan: readonly string[]; watch?: readonly string[]; pruneWatch?: boolean },
+): WatchlistSyncDiff {
+  const curMap = new Map<string, WatchlistBucketKey>()
+  for (const s of current.watch ?? []) {
+    const up = s.trim().toUpperCase()
+    if (up) curMap.set(up, 'watch')
+  }
+  for (const s of current.plan) {
+    const up = s.trim().toUpperCase()
+    if (up) curMap.set(up, 'plan')
+  }
+  for (const s of current.portfolio) {
+    const up = s.trim().toUpperCase()
+    if (up) curMap.set(up, 'portfolio')
+  }
+
+  const nextMap = new Map<string, WatchlistBucketKey>()
+  for (const s of next.watch ?? []) {
+    const up = s.trim().toUpperCase()
+    if (up) nextMap.set(up, 'watch')
+  }
+  for (const s of next.plan) {
+    const up = s.trim().toUpperCase()
+    if (up) nextMap.set(up, 'plan')
+  }
+  for (const s of next.portfolio) {
+    const up = s.trim().toUpperCase()
+    if (up) nextMap.set(up, 'portfolio')
+  }
+
+  const added: Array<{ symbol: string; bucket: WatchlistBucketKey }> = []
+  const removed: Array<{ symbol: string; bucket: WatchlistBucketKey }> = []
+  const moved: WatchlistDiffMovedEntry[] = []
+
+  for (const [sym, toBucket] of nextMap.entries()) {
+    const fromBucket = curMap.get(sym)
+    if (!fromBucket) {
+      added.push({ symbol: sym, bucket: toBucket })
+    } else if (fromBucket !== toBucket) {
+      moved.push({ symbol: sym, from: fromBucket, to: toBucket })
+    }
+  }
+
+  for (const [sym, fromBucket] of curMap.entries()) {
+    if (nextMap.has(sym)) continue
+    if (fromBucket === 'watch' && !next.pruneWatch) continue
+    removed.push({ symbol: sym, bucket: fromBucket })
+  }
+
+  added.sort((a, b) => a.bucket.localeCompare(b.bucket) || a.symbol.localeCompare(b.symbol))
+  removed.sort((a, b) => a.bucket.localeCompare(b.bucket) || a.symbol.localeCompare(b.symbol))
+  moved.sort((a, b) => a.symbol.localeCompare(b.symbol))
+
+  return {
+    added,
+    removed,
+    moved,
+    hasChanges: added.length > 0 || removed.length > 0 || moved.length > 0,
+  }
+}
 
 export type TradingViewParseResult = {
   symbols: string[]

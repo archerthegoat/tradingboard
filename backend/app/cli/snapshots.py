@@ -26,7 +26,12 @@ from app.screens.rotation_pullbacks import (
     validate_limit,
 )
 from app.screens.sectors import SectorsScreen, read_screen
-from app.screens.volatility import VolatilityScreen, volatility_screen
+from app.screens.volatility import (
+    SpxWeeklyPriorsResponse,
+    VolatilityScreen,
+    spx_weekly_priors_screen,
+    volatility_screen,
+)
 
 Snapshot = tuple[str | None, dict[str, Any], list[str]]
 
@@ -1214,6 +1219,96 @@ def rotation_pullbacks_markdown(payload: dict[str, Any]) -> str:
                     c["stabilization_hint"],
                 ]
                 for c in d["candidates"]
+            ],
+        ),
+    ]
+    return "\n".join(lines + markdown_warnings(payload["warnings"])) + "\n"
+
+
+def _spx_priors_from_screen(resp: SpxWeeklyPriorsResponse) -> Snapshot:
+    return resp.as_of, resp.model_dump(), list(resp.warnings)
+
+
+def spx_weekly_priors(
+    conn: sqlite3.Connection,
+    *,
+    horizon_days: int = 5,
+    scorecard_days: int = 252,
+    as_of: str | None = None,
+) -> Snapshot:
+    return _spx_priors_from_screen(
+        spx_weekly_priors_screen(
+            conn,
+            horizon_days=horizon_days,
+            scorecard_days=scorecard_days,
+            as_of=as_of,
+        )
+    )
+
+
+def spx_weekly_priors_api(
+    runtime: CliRuntime,
+    *,
+    horizon_days: int = 5,
+    scorecard_days: int = 252,
+    as_of: str | None = None,
+    api_client: ApiClient | None = None,
+) -> Snapshot:
+    if horizon_days < 3 or horizon_days > 10:
+        raise ValueError("horizon_days 必须在 3..10 之间")
+    else:
+        pass
+    if scorecard_days < 20 or scorecard_days > 504:
+        raise ValueError("scorecard_days 必须在 20..504 之间")
+    else:
+        pass
+    params: dict[str, Any] = {
+        "horizon_days": horizon_days,
+        "scorecard_days": scorecard_days,
+    }
+    if as_of is not None:
+        params["as_of"] = validate_as_of(as_of)
+    else:
+        pass
+    raw = build_read_api_client(runtime, api_client).get_json(
+        "/api/screens/spx-weekly-priors",
+        params=params,
+    )
+    return _spx_priors_from_screen(SpxWeeklyPriorsResponse.model_validate(raw))
+
+
+def spx_weekly_priors_markdown(payload: dict[str, Any]) -> str:
+    d = payload["data"]
+    bp = d["branch_probs"]
+    sc = d["scorecard"]
+    lines = markdown_header("SPX 每日场景路径与因果 OOS 记分卡", payload)
+    lines += [
+        f"- 模型版本：`{d['model_version']}` · 现价：`{num(d.get('spot'))}` · "
+        f"波动期限：`{d['vol_term_state']}` · VRP 折减：`{d['vrp_shrinkage_factor']}`",
+        f"- 非支撑/阻力声明：`is_sr_wall={d['is_sr_wall']}` · "
+        f"包含个人仓位：`{d['contains_personal_positions']}`",
+        f"- 3 分支先验概率：Bear {bp['bear'] * 100:.1f}% / "
+        f"Range {bp['range'] * 100:.1f}% / Bull {bp['bull'] * 100:.1f}%"
+        f"（样本 {bp['sample_count']}）",
+        f"- OOS 记分卡（{sc['n_origins']} 起点）：Brier {num(sc.get('brier_score'), 4)} "
+        f"(Skill {num(sc.get('brier_skill_vs_uniform'), 3)}) · "
+        f"68% 覆盖 {num(sc.get('cov_68_pct'), 1, suffix='%')} · "
+        f"90% 覆盖 {num(sc.get('cov_90_pct'), 1, suffix='%')}",
+        "",
+        *table(
+            ["步", "交易日", "盘型", "事件", "方差乘数", "累计σ%", "68% 区间", "90% 区间"],
+            [
+                [
+                    str(row["step"]),
+                    row["date"],
+                    row["session_type"],
+                    ",".join(row["events"]) or "—",
+                    f"{row['variance_mult']:.2f}×",
+                    num(row["cum_sigma_pct"], 2, suffix="%"),
+                    f"{row['band_68']['low']:.0f}–{row['band_68']['high']:.0f}",
+                    f"{row['band_90']['low']:.0f}–{row['band_90']['high']:.0f}",
+                ]
+                for row in d["days"]
             ],
         ),
     ]

@@ -67,6 +67,8 @@ PLATEAU_SMALL_N_MIN_RETENTION = 0.50
 LOCO_DRAWDOWN_MAX_CAGR_GIVEUP_PP = 1.50
 LOCO_DRAWDOWN_ULCER_RATIO_CAP = 1.05
 LOCO_DRAWDOWN_MIN_CRISES_REDUCED = 2
+CRISIS_CONSISTENCY_MIN_FRAC = 0.60
+CRISIS_CONSISTENCY_MIN_COVERED = 1
 BREAKEVEN_MIN_MULTIPLIER = 2.0
 DEV_P_VALUE_THRESHOLD = verify_core.FDR_ALPHA
 OOS_SHARPE_Z_FLOOR = -1.645
@@ -393,6 +395,60 @@ class StrategyLocoResult:
 
 
 @dataclass(frozen=True)
+class CrisisConsistencyWindowResult:
+    """Single historical crisis Ulcer comparison for `strategy-proto-v1.4` `drawdown` specs."""
+
+    crisis_key: str
+    start_date: str
+    end_date: str
+    covered: bool
+    n_sessions: int
+    ulcer_strat_pct: float | None
+    ulcer_b_pct: float | None
+    ulcer_lower: bool | None
+    status: verify_core.CrisisStatus
+
+    def to_dict(self) -> dict[str, Any]:
+        return {
+            "crisis_key": self.crisis_key,
+            "start_date": self.start_date,
+            "end_date": self.end_date,
+            "covered": self.covered,
+            "n_sessions": self.n_sessions,
+            "ulcer_strat_pct": self.ulcer_strat_pct,
+            "ulcer_b_pct": self.ulcer_b_pct,
+            "ulcer_lower": self.ulcer_lower,
+            "status": self.status,
+        }
+
+
+@dataclass(frozen=True)
+class StrategyCrisisConsistencyResult:
+    """`strategy-proto-v1.4` drawdown robustness gate replacing LOCO."""
+
+    windows: tuple[CrisisConsistencyWindowResult, ...]
+    covered_crises: int
+    crises_lower_ulcer: int
+    win_fraction: float | None
+    calm_sessions: int
+    calm_cagr_giveup_pp: float | None
+    passed: bool
+    reason: str | None = None
+
+    def to_dict(self) -> dict[str, Any]:
+        return {
+            "windows": [w.to_dict() for w in self.windows],
+            "covered_crises": self.covered_crises,
+            "crises_lower_ulcer": self.crises_lower_ulcer,
+            "win_fraction": self.win_fraction,
+            "calm_sessions": self.calm_sessions,
+            "calm_cagr_giveup_pp": self.calm_cagr_giveup_pp,
+            "passed": self.passed,
+            "reason": self.reason,
+        }
+
+
+@dataclass(frozen=True)
 class PlateauVariantResult:
     """One `±20%` perturbed parameter point-metric evaluation."""
 
@@ -631,6 +687,8 @@ class StrategyValidationReport:
     worst_vol_regime_active_cagr_pp: float | None = None
     dev_vol_regime_summary: Mapping[str, Any] | None = None
     max_tolerable_dd_pct: float = DEFAULT_MAX_TOLERABLE_DD_FRAC
+    crisis_consistency: StrategyCrisisConsistencyResult | None = None
+    dev_long_history_index_tier: bool = False
 
     def to_dict(self) -> dict[str, Any]:
         """Serialize into a canonical-JSON-safe dictionary suitable for `report_json`."""
@@ -656,7 +714,7 @@ class StrategyValidationReport:
             pass
 
         rg = self.reality_gap_dev
-        return {
+        payload: dict[str, Any] = {
             "engine_version": self.engine_version,
             "protocol_version": self.protocol_version,
             "spec_hash": self.spec_hash,
@@ -744,6 +802,15 @@ class StrategyValidationReport:
             ),
             "max_tolerable_dd_pct": self.max_tolerable_dd_pct,
         }
+        if self.crisis_consistency is not None:
+            payload["crisis_consistency"] = self.crisis_consistency.to_dict()
+        else:
+            pass
+        if self.dev_long_history_index_tier:
+            payload["dev_long_history_index_tier"] = True
+        else:
+            pass
+        return payload
 
 
 @dataclass(frozen=True)

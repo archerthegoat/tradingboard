@@ -1,9 +1,11 @@
 import { ArrowRight, BellRing, CheckCircle2 } from 'lucide-react'
 import { useMemo } from 'react'
 import { Link } from 'react-router'
+import { DraggableContextBlock } from '@/components/ModuleCard'
 import { StatusGem, type StatusGemTone } from '@/components/Primitives'
 import { useQuickFact } from '@/components/QuickFactContext'
 import { cn } from '@/lib/utils'
+import { classifyEarningsWindow } from '@/lib/watchlistLabels'
 import { isNum } from '@/pages/market/marketFormat'
 import {
   formatAlertKindLabel,
@@ -12,12 +14,12 @@ import {
   type RadarWatchlistOverviewItemModel,
 } from './radarContracts'
 
-type AlertSeverity = 'red' | 'warn' | 'pos'
+type AlertSeverity = 'red' | 'warn' | 'info' | 'pos'
 
 type UrgentExceptionItem = {
   id: string
   severity: AlertSeverity
-  category: 'dossier' | 'trigger' | 'move' | 'ticker_catalyst'
+  category: 'dossier' | 'trigger' | 'move' | 'earnings' | 'ticker_catalyst'
   symbol?: string
   badge: string
   title: string
@@ -26,7 +28,7 @@ type UrgentExceptionItem = {
 }
 
 const BIG_MOVE_THRESHOLD_PCT = 4.0
-const SEVERITY_RANK: Record<AlertSeverity, number> = { red: 0, warn: 1, pos: 2 }
+const SEVERITY_RANK: Record<AlertSeverity, number> = { red: 0, warn: 1, info: 2, pos: 3 }
 
 function isCoreBucket(raw: string | null | undefined): boolean {
   const b = (raw ?? '').trim().toLowerCase()
@@ -44,6 +46,7 @@ function stripLeadingSymbol(title: string, symbol: string): string {
 function severityToGemTone(severity: AlertSeverity): StatusGemTone {
   if (severity === 'red') return 'neg'
   if (severity === 'pos') return 'pos'
+  if (severity === 'info') return 'neutral'
   return 'warn'
 }
 
@@ -109,12 +112,30 @@ export function WatchlistSymbolAlertsPanel({
       })
     }
 
-    // 2. Fired Triggers / High-Severity Alerts & Core Ticker Catalysts (strictly core tickers; zero `watch` pollution)
+    // 2. Fired Triggers / High-Severity Alerts, Earnings Windows & Core Ticker Catalysts (strictly core tickers; zero `watch` pollution)
     const triggeredSyms = new Set<string>()
+    const earningsSeen = new Set<string>()
     alerts.forEach((alert, idx) => {
       const sym = alert.symbol.trim().toUpperCase()
       if (!sym) return
       if (!isCoreBucket(alert.list_bucket)) return
+
+      if (alert.kind === 'earnings_soon') {
+        const meta = classifyEarningsWindow(alert.metric_value)
+        if (!meta || earningsSeen.has(sym)) return
+        earningsSeen.add(sym)
+        items.push({
+          id: `earnings-${sym}-${idx}`,
+          severity: meta.alertSeverity,
+          category: 'earnings',
+          symbol: sym,
+          badge: meta.label,
+          title: alert.title,
+          detail: alert.detail || undefined,
+          to: alert.list_bucket === 'plan' ? '/portfolio?tab=plan' : '/portfolio',
+        })
+        return
+      }
 
       if (alert.kind === 'ticker_catalyst') {
         items.push({
@@ -144,6 +165,24 @@ export function WatchlistSymbolAlertsPanel({
         to: '/portfolio?tab=triggers',
       })
     })
+
+    // Also include core earnings countdowns aligned with backend (<=7d warn, 8..14d info)
+    for (const [sym, ov] of coreOverviewBySym.entries()) {
+      if (earningsSeen.has(sym)) continue
+      const meta = classifyEarningsWindow(ov.earnings_countdown_days)
+      if (!meta) continue
+      earningsSeen.add(sym)
+      items.push({
+        id: `ov-earnings-${sym}`,
+        severity: meta.alertSeverity,
+        category: 'earnings',
+        symbol: sym,
+        badge: meta.label,
+        title: `${sym} 距财报窗口`,
+        detail: ov.list_bucket === 'portfolio' ? '核心观察' : '待买计划',
+        to: ov.list_bucket === 'plan' ? '/portfolio?tab=plan' : '/portfolio',
+      })
+    }
 
     // Also include fired_trigger_count > 0 from overview/holdings if not already represented by a trigger_hit alert
     for (const [sym, ov] of coreOverviewBySym.entries()) {
@@ -189,9 +228,27 @@ export function WatchlistSymbolAlertsPanel({
 
   const hasRed = urgentItems.some((i) => i.severity === 'red')
   const hasWarn = urgentItems.some((i) => i.severity === 'warn')
-  const headerToneClass = hasRed ? 'text-neg' : hasWarn ? 'text-warn' : 'text-pos'
+  const hasInfo = urgentItems.some((i) => i.severity === 'info')
+  const headerToneClass = hasRed ? 'text-neg' : hasWarn ? 'text-warn' : hasInfo ? 'text-info' : 'text-pos'
 
   return (
+    <DraggableContextBlock
+      moduleId="radar:watchlist-alerts"
+      kind="watchlist_alerts"
+      title="今日自选与行动"
+      route="/radar"
+      symbols={urgentItems.map((i) => i.symbol).filter((s): s is string => Boolean(s)).slice(0, 10)}
+      compact
+      getContext={() => ({
+        count: urgentItems.length,
+        has_red: hasRed,
+        has_warn: hasWarn,
+        top_items: urgentItems
+          .slice(0, 3)
+          .map((i) => `${i.symbol ?? ''} ${i.badge}`.trim())
+          .join(' | '),
+      })}
+    >
     <div
       aria-label="今日自选与行动"
       data-testid="today-exception-action-strip"
@@ -247,7 +304,9 @@ export function WatchlistSymbolAlertsPanel({
                   ? 'border-l-neg'
                   : item.severity === 'pos'
                     ? 'border-l-pos'
-                    : 'border-l-warn',
+                    : item.severity === 'info'
+                      ? 'border-l-info'
+                      : 'border-l-warn',
               )}
             >
               <div className="flex min-w-0 flex-1 items-center gap-2.5">
@@ -271,7 +330,9 @@ export function WatchlistSymbolAlertsPanel({
                           ? 'text-neg'
                           : item.severity === 'pos'
                             ? 'text-pos'
-                            : 'text-warn',
+                            : item.severity === 'info'
+                              ? 'text-info'
+                              : 'text-warn',
                       )}
                     >
                       {item.badge}
@@ -297,5 +358,6 @@ export function WatchlistSymbolAlertsPanel({
         </ul>
       )}
     </div>
+    </DraggableContextBlock>
   )
 }

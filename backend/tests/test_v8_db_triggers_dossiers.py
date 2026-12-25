@@ -401,9 +401,9 @@ def test_migration_28_exact_parity_live_upgrade_and_frozen_trigger_preservation(
             c_mig.executescript(f"BEGIN; {stmt} PRAGMA user_version = {i}; COMMIT;")
         c_snap.executescript(db.SCHEMA_LATEST.read_text(encoding="utf-8"))
 
-        assert c_mig.execute("PRAGMA user_version").fetchone()[0] == 32
-        assert c_snap.execute("PRAGMA user_version").fetchone()[0] == 32
-        assert len(db.MIGRATIONS) == 32
+        assert c_mig.execute("PRAGMA user_version").fetchone()[0] == 33
+        assert c_snap.execute("PRAGMA user_version").fetchone()[0] == 33
+        assert len(db.MIGRATIONS) == 33
 
         q = (
             "SELECT type, name, tbl_name, sql FROM sqlite_master "
@@ -448,15 +448,40 @@ def test_migration_28_exact_parity_live_upgrade_and_frozen_trigger_preservation(
         )
         frozen_before = [tuple(r) for r in c_up.execute(frozen_q).fetchall()]
 
-        # Apply Migration #28..#30 and confirm idempotent re-run.
-        db._ensure_schema(c_up, memory=True)
-        db._ensure_schema(c_up, memory=True)
+        # Apply Migration #28..#32 first and verify all 5 ledgers/triggers stayed byte-identical.
+        for i, stmt in enumerate(db.MIGRATIONS[27:32], start=28):
+            c_up.executescript(f"BEGIN; {stmt} PRAGMA user_version = {i}; COMMIT;")
         assert c_up.execute("PRAGMA user_version").fetchone()[0] == 32
+        assert [tuple(r) for r in c_up.execute(frozen_q).fetchall()] == frozen_before
+
+        # Apply Migration #33 (proto-v1.4 & inconclusive_underpowered) and confirm idempotency.
+        db._ensure_schema(c_up, memory=True)
+        db._ensure_schema(c_up, memory=True)
+        assert c_up.execute("PRAGMA user_version").fetchone()[0] == 33
         assert c_up.execute("PRAGMA foreign_key_check").fetchall() == []
 
-        # Frozen ledger chain & NEWS_* triggers are byte-identical.
+        # Non-strategy ledgers & NEWS_* triggers remain byte-identical to v27.
         frozen_after = [tuple(r) for r in c_up.execute(frozen_q).fetchall()]
-        assert frozen_after == frozen_before
+        unchanged_tables = {"event_trials", "screening_audit", "series_points"}
+        assert [r for r in frozen_after if r[2] in unchanged_tables] == [
+            r for r in frozen_before if r[2] in unchanged_tables
+        ]
+        # strategy_trials & strategies retain every object name/type and add proto-v1.4 cleanly.
+        assert [(r[0], r[1], r[2]) for r in frozen_after] == [
+            (r[0], r[1], r[2]) for r in frozen_before
+        ]
+        after_sql_by_name = {r[1]: r[3] for r in frozen_after}
+        assert "strategy-proto-v1.4" in after_sql_by_name["strategy_trials"]
+        assert "inconclusive_underpowered" in after_sql_by_name["strategy_trials"]
+        assert "strategy-proto-v1.4" in after_sql_by_name["trg_strategy_trials_append_only_insert"]
+        assert (
+            "strategy-proto-v1.4"
+            in after_sql_by_name["trg_strategies_promote_requires_trial_insert"]
+        )
+        assert (
+            "strategy-proto-v1.4"
+            in after_sql_by_name["trg_strategies_promote_requires_trial_update"]
+        )
 
         # Preserved watchlist_triggers row + widened CHECK accepts new metrics & rejects bad ones.
         tr_rows = c_up.execute(

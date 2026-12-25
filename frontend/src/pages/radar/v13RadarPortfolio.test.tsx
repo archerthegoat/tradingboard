@@ -21,6 +21,12 @@ import type {
 import { WarRoomIntelligencePlate } from './WarRoomIntelligencePlate'
 import { WatchlistSymbolAlertsPanel } from './WatchlistSymbolAlertsPanel'
 
+vi.mock('@/pages/volatility/SpxPathConeCard', () => ({
+  SpxPathConeCard: ({ compact }: { compact?: boolean }) => (
+    <div data-testid={compact ? 'spx-path-cone-compact' : 'spx-path-cone-card'} />
+  ),
+}))
+
 type SectorsScreenModel = components['schemas']['SectorsScreen']
 
 const json = (body: unknown, status = 200) =>
@@ -128,24 +134,15 @@ describe('v13 PR2 Tab 1 (/radar): 1-Line Event Banner, 1W|1M XL Top3, Polarity S
       </MemoryRouter>,
     )
 
-    // Borderless Swiss-light header (no .tb-plate wrapper)
+    // Neutral single-row verdict + core telemetry header (no .tb-plate wrapper on outer section)
     const hud = screen.getByTestId('radar-macro-hud-ribbon')
     expect(hud.className).not.toContain('tb-plate')
-    expect(within(hud).getByTestId('daily-posture-badge').className).toContain('text-hero')
-    expect(within(hud).getByTestId('octant-stress-pillar')).toHaveTextContent('62.5')
-    expect(within(hud).getByTestId('octant-breach-pill')).toHaveTextContent('波动期限 82 +1')
-    expect(within(hud).getByTestId('postclose-verdict-pillar')).toHaveTextContent(/2\/4\s*·\s*分歧修复/)
+    expect(within(hud).getByTestId('daily-posture-badge').className).toContain('text-primary')
+    expect(within(hud).getByTestId('radar-state-pill')).toBeInTheDocument()
+    expect(within(hud).getByTestId('octant-stress-pillar')).toHaveTextContent('62.5/100')
 
-    // Crisp 1-line bottom_fishing alert banner linking to /quant?tab=events (no giant expandable table/analogs accordion)
-    const banner = screen.getByTestId('radar-event-alert-banner')
-    expect(banner).toHaveAttribute('data-banner-kind', 'bottom_fishing')
-    expect(banner.className).toContain('border-l-pos')
-    expect(banner).toHaveTextContent('历史低位特征触发')
-    expect(banner).toHaveTextContent('HY OAS 冲高回落')
-    expect(banner).toHaveTextContent('1 项 · 仅统计参考')
-    expect(within(banner).getByRole('link', { name: /查看统计与图谱/ })).toHaveAttribute('href', '/quant?tab=events')
-    expect(screen.queryByTestId('radar-event-banner-details')).toBeNull()
-    expect(within(banner).queryByRole('button', { name: /展开历史统计/ })).toBeNull()
+    // v17 /max: green bottom_fishing banner removed from /radar (belongs in /quant P2)
+    expect(screen.queryByTestId('radar-event-alert-banner')).toBeNull()
   })
 
   test('2. WarRoomIntelligencePlate filters strictly to xl group (excludes SPY, themes & baskets), defaults to 1W with pp suffix, enforces zero cross-horizon fallback, and toggles cleanly to 1M', async () => {
@@ -671,13 +668,34 @@ describe('v13 PR2 Tab 2 (/portfolio): tvParser, ticker_catalyst surfacing, and T
   test('5c. PortfolioPage renders ticker_catalyst in holdings table and runs TV Paste Sync live preview + portfolio>plan dedup + Ring-1 Copilot handoff without DB write', async () => {
     const user = userEvent.setup()
     const writeMethods: string[] = []
+    const proposedBodies: Array<Record<string, unknown>> = []
 
     vi.stubGlobal(
       'fetch',
       vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
         const req = input instanceof Request ? input : new Request(input, init)
-        if (req.method !== 'GET') writeMethods.push(`${req.method} ${req.url}`)
         const url = new URL(req.url)
+        if (req.method !== 'GET' && !url.pathname.startsWith('/ai/')) {
+          writeMethods.push(`${req.method} ${req.url}`)
+        }
+        if (url.pathname === '/ai/health') {
+          return json({ status: 'ok', tb_reachable: true, deepseek_configured: true, fast_model: 'f', deep_model: 'd' })
+        }
+        if (url.pathname === '/ai/actions/propose' && req.method === 'POST') {
+          const body = (await req.json()) as Record<string, unknown>
+          proposedBodies.push(body)
+          return json({
+            proposal_id: 'tv-sync-1',
+            confirm_nonce: 'nonce-tv-1',
+            tool_name: String(body.tool_name),
+            title: '自选三桶同步确认',
+            summary: 'TradingView 粘贴同步确认卡',
+            diff_lines: ['+ MSFT', '+ SMH'],
+            ledger_warning: null,
+            expires_at: '2099-01-01T00:00:00Z',
+            status: 'pending',
+          })
+        }
         if (url.pathname === '/api/screens/radar') {
           return json({
             schema_version: 'tb.radar/1',
@@ -774,14 +792,27 @@ describe('v13 PR2 Tab 2 (/portfolio): tvParser, ticker_catalyst surfacing, and T
     expect(planPreview).toHaveTextContent('解析到 1 个美股代码：SMH')
     expect(within(panel).getByTestId('tv-dedup-preview')).toHaveTextContent('NVDA')
 
-    // 3. Click handoff button -> opens Copilot with structured `/watch` prompt & ZERO direct write calls
-    await user.click(within(panel).getByRole('button', { name: /生成同步确认卡/ }))
+    // 3. Click 0-LLM button -> renders inline AiActionConfirmCard directly (NO Copilot /watch LLM bounce, ZERO Core DB write)
+    const diffPreview = within(panel).getByTestId('tv-sync-diff-preview')
+    expect(diffPreview).toHaveTextContent('MSFT')
+    expect(diffPreview).toHaveTextContent('SMH')
+    await user.click(within(panel).getByRole('button', { name: /生成确认卡（0-LLM）/ }))
+    expect(await screen.findByTestId('watchlist-sync-confirm-slot')).toBeInTheDocument()
+    expect(proposedBodies).toEqual([
+      {
+        tool_name: 'propose_watchlist_sync',
+        args: {
+          portfolio: ['NVDA', 'MSFT'],
+          plan: ['SMH'],
+          watch: [],
+          prune: true,
+          prune_watch: true,
+          prune_buckets: ['portfolio', 'plan', 'watch'],
+        },
+      },
+    ])
     const probe = screen.getByTestId('v13-copilot-probe')
-    expect(probe).toHaveTextContent('open=true')
-    expect(probe).toHaveTextContent('/watch')
-    expect(probe).toHaveTextContent('NVDA, MSFT')
-    expect(probe).toHaveTextContent('SMH')
-    expect(probe).toHaveTextContent('prune_watch=true')
+    expect(probe).toHaveTextContent('open=false')
     expect(writeMethods).toEqual([])
   })
 

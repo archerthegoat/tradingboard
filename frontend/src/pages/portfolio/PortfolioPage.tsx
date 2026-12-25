@@ -5,20 +5,34 @@ import {
   ClipboardPaste,
   FileCheck2,
   FolderSync,
+  Loader2,
+  Plus,
   SlidersHorizontal,
   X,
 } from 'lucide-react'
-import { useEffect, useMemo, useState } from 'react'
+import { type FormEvent, useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import {
   pendingDossiersQuery,
   radarScreenQuery,
   watchlistTriggersQuery,
 } from '@/api/queries'
+import {
+  proposeSidecarAction,
+  type SidecarActionProposal,
+  SidecarApiError,
+} from '@/api/sidecar'
+import { type AiActionCardResolution, AiActionConfirmCard } from '@/components/AiActionConfirmCard'
 import { useAiWorkspace, useReportAiContext } from '@/components/AiWorkspaceContext'
+import { DraggableContextBlock } from '@/components/ModuleCard'
 import { OpticalOdometer, OpticalPlate, TactileButton } from '@/components/motion'
-import { Segmented, type SegmentedOption, StatusGem, type StatusGemTone } from '@/components/Primitives'
+import { Segmented, type SegmentedOption, StatusBadge, StatusGem, type StatusGemTone } from '@/components/Primitives'
 import { useUrlState } from '@/lib/urlState'
 import { cn } from '@/lib/utils'
+import {
+  classifyEarningsWindow,
+  WATCHLIST_BUCKET_LABELS,
+  type WatchlistBucket,
+} from '@/lib/watchlistLabels'
 import { PendingDossierReviewStrip } from '@/pages/radar/PendingDossierReviewStrip'
 import { formatPublishedTimeShort } from '@/pages/radar/radarContracts'
 import {
@@ -27,12 +41,19 @@ import {
   extractMissingSnapshotSymbols,
   instrumentsSnapshotQuery,
   normalizePendingDossierItems,
+  type PortfolioWorkbenchRow,
 } from './portfolioData'
 import { PortfolioInstrumentTable, PortfolioTriggersTable } from './PortfolioTables'
-import { parseTradingViewDetails, type TradingViewParseResult } from './tvParser'
+import {
+  computeWatchlistSyncDiff,
+  parseTradingViewDetails,
+  type TradingViewParseResult,
+  validateManualTickerInput,
+} from './tvParser'
+import { ValLiteTable } from './ValLiteTable'
 
-type PortfolioSubTab = 'holdings' | 'plan' | 'triggers' | 'dossiers'
-const PORTFOLIO_SUB_TABS: readonly PortfolioSubTab[] = ['holdings', 'plan', 'triggers', 'dossiers']
+type PortfolioSubTab = 'holdings' | 'plan' | 'val_lite' | 'triggers' | 'dossiers'
+const PORTFOLIO_SUB_TABS: readonly PortfolioSubTab[] = ['holdings', 'plan', 'val_lite', 'triggers', 'dossiers']
 
 function formatSymbolPreview(symbols: readonly string[], maxShow = 12): string {
   if (symbols.length <= maxShow) return symbols.join(', ')
@@ -65,6 +86,15 @@ export function PortfolioPage() {
   const [tvPlanText, setTvPlanText] = useState('')
   const [tvWatchText, setTvWatchText] = useState('')
   const [pruneWatch, setPruneWatch] = useState(true)
+
+  // 0-LLM Manual Watchlist Add / Move / Remove / Paste-Diff confirmation state
+  const [manualTicker, setManualTicker] = useState('')
+  const [manualBucket, setManualBucket] = useState<WatchlistBucket>('portfolio')
+  const [manualError, setManualError] = useState<string | null>(null)
+  const [syncProposal, setSyncProposal] = useState<SidecarActionProposal | null>(null)
+  const [syncProposalError, setSyncProposalError] = useState<string | null>(null)
+  const [syncBusyKey, setSyncBusyKey] = useState<string | null>(null)
+  const syncReqSeqRef = useRef(0)
 
   useReportAiContext({ page: 'portfolio', subTab })
 
@@ -127,9 +157,139 @@ export function PortfolioPage() {
   const upcomingEarningsCount = useMemo(
     () =>
       [...holdingsRows, ...planRows].filter(
-        (r) => r.earnings_countdown_days != null && r.earnings_countdown_days <= 14,
+        (r) => classifyEarningsWindow(r.earnings_countdown_days) !== null,
       ).length,
     [holdingsRows, planRows],
+  )
+
+  const currentPortfolioSyms = useMemo(() => holdingsRows.map((r) => r.symbol), [holdingsRows])
+  const currentPlanSyms = useMemo(() => planRows.map((r) => r.symbol), [planRows])
+  const currentWatchSyms = useMemo(() => watchRows.map((r) => r.symbol), [watchRows])
+
+  const submitWatchlistSyncProposal = useCallback(
+    async (busyKey: string, args: Record<string, unknown>, onSuccess?: () => void) => {
+      const seq = syncReqSeqRef.current + 1
+      syncReqSeqRef.current = seq
+      setSyncBusyKey(busyKey)
+      setSyncProposalError(null)
+      setSyncProposal(null)
+      try {
+        const proposal = await proposeSidecarAction('propose_watchlist_sync', args)
+        if (syncReqSeqRef.current !== seq) return
+        setSyncProposal(proposal)
+        onSuccess?.()
+      } catch (err) {
+        if (syncReqSeqRef.current !== seq) return
+        const detail =
+          err instanceof SidecarApiError
+            ? err.detail
+            : err instanceof Error
+              ? err.message
+              : '生成自选同步确认卡失败'
+        setSyncProposalError(detail)
+      } finally {
+        if (syncReqSeqRef.current === seq) {
+          setSyncBusyKey(null)
+        }
+      }
+    },
+    [],
+  )
+
+  const handleSyncProposalResolved = useCallback((update: AiActionCardResolution) => {
+    setSyncProposal((prev) => {
+      if (!prev || prev.proposal_id !== update.proposalId) return prev
+      if (update.status === 'cancelled' || update.status === 'expired') {
+        return { ...prev, status: update.status as SidecarActionProposal['status'] }
+      }
+      if (update.status === 'confirmed' || update.status === 'job_succeeded') {
+        return { ...prev, status: 'confirmed' }
+      }
+      return prev
+    })
+  }, [])
+
+  const handleManualAdd = useCallback(
+    (event: FormEvent<HTMLFormElement>) => {
+      event.preventDefault()
+      const { symbol, error } = validateManualTickerInput(manualTicker)
+      if (!symbol) {
+        setManualError(error ?? '代码无效')
+        return
+      }
+      setManualError(null)
+      const nextPort = currentPortfolioSyms.filter((s) => s !== symbol)
+      const nextPlan = currentPlanSyms.filter((s) => s !== symbol)
+      const nextWatch = currentWatchSyms.filter((s) => s !== symbol)
+      if (manualBucket === 'portfolio') nextPort.push(symbol)
+      else if (manualBucket === 'plan') nextPlan.push(symbol)
+      else nextWatch.push(symbol)
+
+      const args: Record<string, unknown> = {
+        portfolio: nextPort,
+        plan: nextPlan,
+        watch: nextWatch,
+        prune: true,
+        prune_watch: manualBucket === 'watch' || currentWatchSyms.includes(symbol),
+        prune_buckets: ['portfolio', 'plan', 'watch'],
+      }
+      void submitWatchlistSyncProposal('manual-add', args, () => setManualTicker(''))
+    },
+    [currentPlanSyms, currentPortfolioSyms, currentWatchSyms, manualBucket, manualTicker, submitWatchlistSyncProposal],
+  )
+
+  const handleMoveRow = useCallback(
+    (row: PortfolioWorkbenchRow, targetBucket: WatchlistBucket) => {
+      const sym = row.symbol.trim().toUpperCase()
+      if (!sym || targetBucket === row.bucket) return
+      const nextPort = currentPortfolioSyms.filter((s) => s !== sym)
+      const nextPlan = currentPlanSyms.filter((s) => s !== sym)
+      const nextWatch = currentWatchSyms.filter((s) => s !== sym)
+      if (targetBucket === 'portfolio') nextPort.push(sym)
+      else if (targetBucket === 'plan') nextPlan.push(sym)
+      else nextWatch.push(sym)
+
+      const touchesWatch = row.bucket === 'watch' || targetBucket === 'watch'
+      const args: Record<string, unknown> = {
+        portfolio: nextPort,
+        plan: nextPlan,
+        ...(touchesWatch ? { watch: nextWatch } : {}),
+        prune: true,
+        ...(touchesWatch
+          ? { prune_watch: true, prune_buckets: ['portfolio', 'plan', 'watch'] }
+          : { prune_buckets: ['portfolio', 'plan'] }),
+      }
+      void submitWatchlistSyncProposal(`move-${sym}`, args)
+    },
+    [currentPlanSyms, currentPortfolioSyms, currentWatchSyms, submitWatchlistSyncProposal],
+  )
+
+  const handleRemoveRow = useCallback(
+    (row: PortfolioWorkbenchRow) => {
+      const sym = row.symbol.trim().toUpperCase()
+      if (!sym) return
+      const nextPort = currentPortfolioSyms.filter((s) => s !== sym)
+      const nextPlan = currentPlanSyms.filter((s) => s !== sym)
+      const nextWatch = currentWatchSyms.filter((s) => s !== sym)
+      const args: Record<string, unknown> =
+        row.bucket === 'watch'
+          ? {
+              portfolio: nextPort,
+              plan: nextPlan,
+              watch: nextWatch,
+              prune: true,
+              prune_watch: true,
+              prune_buckets: ['watch'],
+            }
+          : {
+              portfolio: nextPort,
+              plan: nextPlan,
+              prune: true,
+              prune_buckets: [row.bucket],
+            }
+      void submitWatchlistSyncProposal(`remove-${sym}`, args)
+    },
+    [currentPlanSyms, currentPortfolioSyms, currentWatchSyms, submitWatchlistSyncProposal],
   )
 
   const parsedPortfolio = useMemo(() => parseTradingViewDetails(tvPortfolioText), [tvPortfolioText])
@@ -162,21 +322,43 @@ export function PortfolioPage() {
   const planFilterNote = formatFilteredSummary(parsedPlanRaw)
   const watchFilterNote = formatFilteredSummary(parsedWatchRaw)
 
-  const handleSubmitTvSyncToCopilot = () => {
+  const pasteDiff = useMemo(
+    () =>
+      computeWatchlistSyncDiff(
+        {
+          portfolio: currentPortfolioSyms,
+          plan: currentPlanSyms,
+          watch: currentWatchSyms,
+        },
+        {
+          portfolio: parsedPortfolio.symbols,
+          plan: dedupedPlanSymbols,
+          watch: dedupedWatchSymbols,
+          pruneWatch,
+        },
+      ),
+    [
+      currentPlanSyms,
+      currentPortfolioSyms,
+      currentWatchSyms,
+      dedupedPlanSymbols,
+      dedupedWatchSymbols,
+      parsedPortfolio.symbols,
+      pruneWatch,
+    ],
+  )
+
+  const handleSubmitTvSyncProposal = () => {
     if (totalParsedSymbols === 0) return
-    const portfolioStr =
-      parsedPortfolio.symbols.length > 0 ? parsedPortfolio.symbols.join(', ') : '（空）'
-    const planStr = dedupedPlanSymbols.length > 0 ? dedupedPlanSymbols.join(', ') : '（空）'
-    const watchStr = dedupedWatchSymbols.length > 0 ? dedupedWatchSymbols.join(', ') : '（空）'
-    const prompt = [
-      '/watch 请基于以下 TradingView 解析结果生成 1-Click 自选同步确认卡（遵循 portfolio > plan > watch 优先级）：',
-      `- portfolio (${parsedPortfolio.symbols.length}): ${portfolioStr}`,
-      `- plan (${dedupedPlanSymbols.length}): ${planStr}`,
-      `- watch (${dedupedWatchSymbols.length}): ${watchStr}`,
-      `- prune_watch=${pruneWatch ? 'true' : 'false'}`,
-      '请直接生成确认卡交由人工一键授权，不修改现有条件提醒。',
-    ].join('\n')
-    openCopilot({ prompt })
+    const args: Record<string, unknown> = {
+      portfolio: parsedPortfolio.symbols,
+      plan: dedupedPlanSymbols,
+      watch: dedupedWatchSymbols,
+      prune: true,
+      prune_watch: pruneWatch,
+      prune_buckets: pruneWatch ? ['portfolio', 'plan', 'watch'] : ['portfolio', 'plan'],
+    }
+    void submitWatchlistSyncProposal('paste-sync', args)
   }
 
   const corePoolEmpty =
@@ -202,17 +384,23 @@ export function PortfolioPage() {
     [coreSymbolBuckets, watchSymbols],
   )
 
+  const allWatchlistRows = useMemo(
+    () => [...holdingsRows, ...planRows, ...watchRows],
+    [holdingsRows, planRows, watchRows],
+  )
+
   const subTabOptions = useMemo<SegmentedOption<PortfolioSubTab>[]>(() => {
     const base: SegmentedOption<PortfolioSubTab>[] = [
       { value: 'holdings', label: `核心观察 (${holdingsRows.length})` },
       { value: 'plan', label: `待买与观察 (${planRows.length} / ${watchRows.length})` },
+      { value: 'val_lite', label: `估值总表 (${allWatchlistRows.length})` },
       { value: 'triggers', label: `条件提醒 (${coreTriggerRows.length})` },
     ]
     if (showDossiersTab) {
       base.push({ value: 'dossiers', label: `估值档案复核 (${pendingReviews.length})` })
     }
     return base
-  }, [coreTriggerRows.length, holdingsRows.length, pendingReviews.length, planRows.length, showDossiersTab, watchRows.length])
+  }, [allWatchlistRows.length, coreTriggerRows.length, holdingsRows.length, pendingReviews.length, planRows.length, showDossiersTab, watchRows.length])
 
   const metrics: readonly {
     label: string
@@ -251,7 +439,7 @@ export function PortfolioPage() {
 
   return (
     <main className="min-h-0 flex-1 overflow-y-auto overscroll-y-contain text-primary">
-      <div className="mx-auto flex max-w-[1320px] flex-col gap-6 px-5 py-6 sm:px-8">
+      <div className="mx-auto flex max-w-[1320px] flex-col gap-6 px-5 pt-6 pb-24 sm:px-8">
         {/* Editorial Heading + Airy 6-Metric Brushed-Graphite KPI Strip */}
         <section
           aria-label="自选与提醒状态总览"
@@ -294,6 +482,21 @@ export function PortfolioPage() {
             </div>
           </header>
 
+          <DraggableContextBlock
+            moduleId="portfolio:kpi-summary"
+            kind="portfolio_summary"
+            title="自选与提醒概览 KPI"
+            route="/portfolio"
+            compact
+            getContext={() => ({
+              holdings: holdingsRows.length,
+              plan: planRows.length,
+              watch: watchRows.length,
+              fired_triggers: firedTriggerCount,
+              earnings_14d: upcomingEarningsCount,
+              pending_dossiers: pendingReviews.length,
+            })}
+          >
           <div
             data-testid="portfolio-kpi-grid"
             className={cn(
@@ -317,9 +520,89 @@ export function PortfolioPage() {
               </div>
             ))}
           </div>
+          </DraggableContextBlock>
         </section>
 
-        {/* Collapsible TradingView Paste Sync Panel (pure client parse -> Ring-1 Copilot confirm card) */}
+        {/* Inline 0-LLM Manual Watchlist Add Bar + Shared Confirm Card Slot */}
+        <section
+          aria-label="手动管理自选"
+          data-testid="manual-watchlist-bar"
+          className="tb-plate flex flex-col gap-3 px-5 py-4 text-xs"
+        >
+          <form
+            noValidate
+            onSubmit={handleManualAdd}
+            className="flex flex-wrap items-center justify-between gap-3"
+          >
+            <div className="flex flex-wrap items-center gap-2">
+              <span className="text-table font-semibold text-primary">手动管理自选</span>
+              <StatusBadge tone="info">0-LLM 直连确认卡</StatusBadge>
+              <span className="text-xs text-muted">仅同步股票代码（不含权重 / 股数 / 金额）</span>
+            </div>
+
+            <div className="flex flex-wrap items-center gap-2">
+              <input
+                type="text"
+                aria-label="新增标的代码"
+                data-testid="manual-ticker-input"
+                autoComplete="off"
+                spellCheck={false}
+                value={manualTicker}
+                onChange={(e) => {
+                  setManualError(null)
+                  setManualTicker(e.target.value.toUpperCase())
+                }}
+                placeholder="如 NVDA"
+                className="h-8 w-28 rounded-lg border border-border-strong bg-surface px-3 font-mono text-xs uppercase text-primary placeholder:normal-case placeholder:text-muted focus:border-info focus:outline-none"
+              />
+              <select
+                aria-label="目标分组"
+                data-testid="manual-bucket-select"
+                value={manualBucket}
+                onChange={(e) => setManualBucket(e.target.value as WatchlistBucket)}
+                className="h-8 rounded-lg border border-border-strong bg-surface px-2.5 text-xs text-primary focus:border-info focus:outline-none"
+              >
+                <option value="portfolio">{WATCHLIST_BUCKET_LABELS.portfolio}</option>
+                <option value="plan">{WATCHLIST_BUCKET_LABELS.plan}</option>
+                <option value="watch">{WATCHLIST_BUCKET_LABELS.watch}</option>
+              </select>
+              <TactileButton
+                type="submit"
+                variant="primary"
+                size="sm"
+                data-testid="manual-add-submit-btn"
+                disabled={syncBusyKey !== null}
+              >
+                {syncBusyKey === 'manual-add' ? (
+                  <Loader2 className="h-3.5 w-3.5 animate-spin text-current" aria-hidden="true" />
+                ) : (
+                  <Plus className="h-3.5 w-3.5 text-current" aria-hidden="true" />
+                )}
+                <span>添加</span>
+              </TactileButton>
+            </div>
+          </form>
+
+          {manualError && (
+            <div role="alert" data-testid="manual-watchlist-error" className="text-xs text-neg">
+              {manualError}
+            </div>
+          )}
+
+          {syncProposalError && (
+            <div role="alert" data-testid="watchlist-sync-error" className="text-xs text-neg">
+              自选同步确认卡生成失败：{syncProposalError}
+            </div>
+          )}
+
+          {syncProposal && (
+            <div data-testid="watchlist-sync-confirm-slot" className="tb-porcelain p-2">
+              <AiActionConfirmCard proposal={syncProposal} onResolved={handleSyncProposalResolved} />
+            </div>
+          )}
+        </section>
+
+        {/* Collapsible TradingView Paste Sync Panel (pure client parse + diff preview -> 0-LLM confirm card) */}
         {tvSyncOpen && (
           <section
             aria-label="粘贴 TradingView 同步工作区"
@@ -441,6 +724,60 @@ export function PortfolioPage() {
               </div>
             </div>
 
+            {totalParsedSymbols > 0 && (
+              <div
+                data-testid="tv-sync-diff-preview"
+                className="tb-porcelain overflow-x-auto px-4 py-3 text-xs"
+              >
+                <div className="mb-2 flex flex-wrap items-center justify-between gap-2">
+                  <span className="font-medium text-primary">增 / 删 / 移动 Diff 预览</span>
+                  <div className="flex flex-wrap items-center gap-2 font-mono tabular-nums">
+                    <span className="text-pos">+{pasteDiff.added.length} 新增</span>
+                    <span className="text-neg">-{pasteDiff.removed.length} 移除</span>
+                    <span className="text-warn">⇄{pasteDiff.moved.length} 换桶</span>
+                  </div>
+                </div>
+                {pasteDiff.hasChanges ? (
+                  <table aria-label="自选同步差异预览表" className="w-full border-collapse text-xs tabular-nums">
+                    <thead>
+                      <tr className="border-b border-border text-left text-muted">
+                        <th className="py-1.5 pr-3 font-medium">变更类型</th>
+                        <th className="py-1.5 pr-3 font-medium">标的</th>
+                        <th className="py-1.5 font-medium">分组路径</th>
+                      </tr>
+                    </thead>
+                    <tbody className="divide-y divide-border font-mono">
+                      {pasteDiff.added.map((item) => (
+                        <tr key={`add-${item.bucket}-${item.symbol}`}>
+                          <td className="py-1.5 pr-3 text-pos">新增</td>
+                          <td className="py-1.5 pr-3 font-semibold text-primary">{item.symbol}</td>
+                          <td className="py-1.5 font-sans text-secondary">→ {WATCHLIST_BUCKET_LABELS[item.bucket]}</td>
+                        </tr>
+                      ))}
+                      {pasteDiff.moved.map((item) => (
+                        <tr key={`move-${item.symbol}`}>
+                          <td className="py-1.5 pr-3 text-warn">换桶</td>
+                          <td className="py-1.5 pr-3 font-semibold text-primary">{item.symbol}</td>
+                          <td className="py-1.5 font-sans text-secondary">
+                            {WATCHLIST_BUCKET_LABELS[item.from]} → {WATCHLIST_BUCKET_LABELS[item.to]}
+                          </td>
+                        </tr>
+                      ))}
+                      {pasteDiff.removed.map((item) => (
+                        <tr key={`rm-${item.bucket}-${item.symbol}`}>
+                          <td className="py-1.5 pr-3 text-neg">移除</td>
+                          <td className="py-1.5 pr-3 font-semibold text-primary">{item.symbol}</td>
+                          <td className="py-1.5 font-sans text-secondary">自 {WATCHLIST_BUCKET_LABELS[item.bucket]} 移除</td>
+                        </tr>
+                      ))}
+                    </tbody>
+                  </table>
+                ) : (
+                  <span className="text-muted">解析结果与当前三桶完全一致，无新增/移除/换桶差异。</span>
+                )}
+              </div>
+            )}
+
             <hr className="tb-hairline" />
             <div className="flex flex-wrap items-center justify-between gap-3">
               <label className="inline-flex cursor-pointer items-center gap-2 text-xs text-secondary">
@@ -463,14 +800,18 @@ export function PortfolioPage() {
                   variant={totalParsedSymbols > 0 ? 'primary' : 'glass'}
                   size="sm"
                   data-testid="tv-sync-handoff-copilot-btn"
-                  disabled={totalParsedSymbols === 0}
-                  onClick={handleSubmitTvSyncToCopilot}
+                  disabled={totalParsedSymbols === 0 || syncBusyKey !== null}
+                  onClick={handleSubmitTvSyncProposal}
                 >
-                  <SlidersHorizontal
-                    className={cn('h-3.5 w-3.5', totalParsedSymbols > 0 ? 'text-current' : 'text-warn')}
-                    aria-hidden="true"
-                  />
-                  <span>生成同步确认卡</span>
+                  {syncBusyKey === 'paste-sync' ? (
+                    <Loader2 className="h-3.5 w-3.5 animate-spin text-current" aria-hidden="true" />
+                  ) : (
+                    <SlidersHorizontal
+                      className={cn('h-3.5 w-3.5', totalParsedSymbols > 0 ? 'text-current' : 'text-warn')}
+                      aria-hidden="true"
+                    />
+                  )}
+                  <span>生成确认卡（0-LLM）</span>
                 </TactileButton>
               </div>
             </div>
@@ -563,6 +904,9 @@ export function PortfolioPage() {
               rows={holdingsRows}
               mode="holdings"
               emptyMessage="当前暂无已同步的核心观察标的"
+              onMoveRow={handleMoveRow}
+              onRemoveRow={handleRemoveRow}
+              rowActionBusyKey={syncBusyKey}
             />
           </section>
         )}
@@ -590,6 +934,9 @@ export function PortfolioPage() {
                   mode="plan"
                   bare
                   emptyMessage="本周暂无高概率待买计划标的"
+                  onMoveRow={handleMoveRow}
+                  onRemoveRow={handleRemoveRow}
+                  rowActionBusyKey={syncBusyKey}
                 />
               </div>
             </OpticalPlate>
@@ -616,13 +963,23 @@ export function PortfolioPage() {
                   mode="watch"
                   bare
                   emptyMessage="当前暂无持续观察标的"
+                  onMoveRow={handleMoveRow}
+                  onRemoveRow={handleRemoveRow}
+                  rowActionBusyKey={syncBusyKey}
                 />
               </div>
             </OpticalPlate>
           </section>
         )}
 
-        {/* Sub-Tab 3: 条件提醒 (K) */}
+        {/* Sub-Tab 3: val-lite 轻量估值总表 */}
+        {effectiveSubTab === 'val_lite' && (
+          <section aria-label="val-lite 轻量估值总表工作区" data-testid="portfolio-tab-val-lite" className="flex flex-col gap-3">
+            <ValLiteTable rows={allWatchlistRows} />
+          </section>
+        )}
+
+        {/* Sub-Tab 4: 条件提醒 (K) */}
         {effectiveSubTab === 'triggers' && (
           <section aria-label="条件提醒工作区" data-testid="portfolio-tab-triggers" className="flex flex-col gap-3">
             <PortfolioTriggersTable

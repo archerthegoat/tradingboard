@@ -2,6 +2,7 @@ import { ArrowRight, TrendingDown, TrendingUp } from 'lucide-react'
 import { useMemo, useState } from 'react'
 import { Link } from 'react-router'
 import type { components } from '@/api/schema'
+import { DraggableContextBlock } from '@/components/ModuleCard'
 import { Segmented } from '@/components/Primitives'
 import { cn } from '@/lib/utils'
 import { fmtSignedPp, isNum } from '@/pages/market/marketFormat'
@@ -264,6 +265,21 @@ export function RadarSectorMomentumSection({
   }, [focusedSymbol, treemapItems])
 
   return (
+    <DraggableContextBlock
+      moduleId={`radar:sector-momentum:${sectorScope}:${sectorHorizon}`}
+      kind="sector_momentum"
+      title={`板块动量 (${horizonLabel})`}
+      route="/radar"
+      symbols={[...leaders.map((l) => l.symbol), ...laggards.map((l) => l.symbol)]}
+      compact
+      className="h-full"
+      getContext={() => ({
+        scope: sectorScope,
+        horizon: sectorHorizon,
+        leaders: leaders.map((l) => `${l.symbol}:${fmtSignedPp(l.score, 1)}`).join(', '),
+        laggards: laggards.map((l) => `${l.symbol}:${fmtSignedPp(l.score, 1)}`).join(', '),
+      })}
+    >
     <div className="flex h-full flex-col gap-3" data-testid="war-room-sector-rotation">
       <div className="flex flex-wrap items-center justify-between gap-2">
         <span className="text-xs font-medium uppercase tracking-[0.08em] text-muted">
@@ -486,5 +502,6 @@ export function RadarSectorMomentumSection({
         </div>
       )}
     </div>
+    </DraggableContextBlock>
   )
 }

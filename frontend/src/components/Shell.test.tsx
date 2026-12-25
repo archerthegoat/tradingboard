@@ -467,57 +467,53 @@ test('v21 5-tab Daylight Layered dock exposes 1-5 hotkeys, removes READ-ONLY & /
   expect(await screen.findByRole('button', { name: '数据新鲜度账本' })).toHaveTextContent('收盘 11-06')
   expect(screen.queryByText('READ-ONLY')).toBeNull()
 
-  // Single-DOM dock nav renders strictly 5 workbenches with zero visible leading digits, preserving aria-keyshortcuts & title.
+  // Single-DOM dock nav renders strictly 4 workbenches with zero visible leading digits, preserving aria-keyshortcuts & title.
   const nav = screen.getByRole('navigation', { name: '主导航' })
   const navLinks = within(nav).getAllByRole('link')
-  expect(navLinks).toHaveLength(5)
-  expect(navLinks.map((l) => l.textContent)).toEqual(['今日决策', '期权专舱', '自选与提醒', '市场归因', '量化验证'])
+  expect(navLinks).toHaveLength(4)
+  expect(navLinks.map((l) => l.textContent)).toEqual(['今日决策', '自选与估值', '市场归因', '量化信号'])
   for (const link of navLinks) {
     expect(link.textContent ?? '').not.toMatch(/^[1-7]\b/)
   }
   expect(within(nav).queryByRole('link', { name: '估值事实' })).toBeNull()
   expect(within(nav).queryByRole('link', { name: '选股器' })).toBeNull()
+  expect(within(nav).queryByRole('link', { name: '期权专舱' })).toBeNull()
   const radarLink = within(nav).getByRole('link', { name: '今日决策' })
   expect(radarLink).toHaveAttribute('aria-keyshortcuts', '1')
   expect(radarLink).toHaveAttribute('title', '今日决策 · 1')
-  const optionsLink = within(nav).getByRole('link', { name: '期权专舱' })
-  expect(optionsLink).toHaveAttribute('aria-keyshortcuts', '2')
-  expect(optionsLink).toHaveAttribute('title', '期权专舱 · 2')
-  const portfolioLink = within(nav).getByRole('link', { name: '自选与提醒' })
-  expect(portfolioLink).toHaveAttribute('aria-keyshortcuts', '3')
-  expect(portfolioLink).toHaveAttribute('title', '自选与提醒 · 3')
+  const portfolioLink = within(nav).getByRole('link', { name: '自选与估值' })
+  expect(portfolioLink).toHaveAttribute('aria-keyshortcuts', '2')
+  expect(portfolioLink).toHaveAttribute('title', '自选与估值 · 2')
   const marketLink = within(nav).getByRole('link', { name: '市场归因' })
-  expect(marketLink).toHaveAttribute('aria-keyshortcuts', '4')
-  expect(marketLink).toHaveAttribute('title', '市场归因 · 4')
-  const quantLink = within(nav).getByRole('link', { name: '量化验证' })
-  expect(quantLink).toHaveAttribute('aria-keyshortcuts', '5')
-  expect(quantLink).toHaveAttribute('title', '量化验证 · 5')
+  expect(marketLink).toHaveAttribute('aria-keyshortcuts', '3')
+  expect(marketLink).toHaveAttribute('title', '市场归因 · 3')
+  const quantLink = within(nav).getByRole('link', { name: '量化信号' })
+  expect(quantLink).toHaveAttribute('aria-keyshortcuts', '4')
+  expect(quantLink).toHaveAttribute('title', '量化信号 · 4')
 
-  // Restrained precision AI Copilot trigger button + floating bottom capsule; right rail is collapsed by default.
-  const copilotBtn = screen.getByRole('button', { name: '打开 AI Copilot' })
-  expect(copilotBtn).toHaveTextContent('AI Copilot')
-  expect(within(copilotBtn).getByTestId('sidecar-health-dot')).toBeInTheDocument()
-  expect(screen.getByTestId('floating-ai-capsule')).toHaveTextContent('问 DSH · ⌘K')
+  // Single bottom-right DSH FAB trigger (top-right duplicate AI button removed; ⌘K strictly search); right rail collapsed by default.
+  expect(screen.queryByRole('button', { name: '打开 AI Copilot' })).toBeNull()
+  const searchBtn = screen.getByRole('button', { name: '打开命令面板' })
+  expect(searchBtn).toHaveAttribute('title', '搜索 (⌘K)')
+  const fab = screen.getByTestId('floating-ai-capsule')
+  expect(fab).toHaveTextContent('问 DSH · ⌘I')
+  expect(within(fab).getByTestId('sidecar-health-dot')).toBeInTheDocument()
   expect(screen.queryByTestId('docked-right-rail')).toBeNull()
 
   // Press '1' -> switches to /radar
   await userEvent.keyboard('1')
   await waitFor(() => expect(screen.getByTestId('location')).toHaveTextContent('/radar'))
 
-  // Press '2' -> switches to /options
+  // Press '2' -> switches to /portfolio
   await userEvent.keyboard('2')
-  await waitFor(() => expect(screen.getByTestId('location')).toHaveTextContent('/options'))
-
-  // Press '3' -> switches to /portfolio
-  await userEvent.keyboard('3')
   await waitFor(() => expect(screen.getByTestId('location')).toHaveTextContent('/portfolio'))
 
-  // Press '5' -> switches to /quant
-  await userEvent.keyboard('5')
+  // Press '4' -> switches to /quant
+  await userEvent.keyboard('4')
   await waitFor(() => expect(screen.getByTestId('location')).toHaveTextContent('/quant'))
 
-  // Press '4' -> switches back to /market
-  await userEvent.keyboard('4')
+  // Press '3' -> switches back to /market
+  await userEvent.keyboard('3')
   await waitFor(() => expect(screen.getByTestId('location')).toHaveTextContent('/market'))
 
   // Focus inside command palette search input and type '轮动' -> must NOT navigate away, surfaces Market sub-views & zero /valuation entry!
@@ -527,16 +523,16 @@ test('v21 5-tab Daylight Layered dock exposes 1-5 hotkeys, removes READ-ONLY & /
   expect(input).toHaveValue('轮动')
   expect(screen.getByTestId('location')).toHaveTextContent('/market')
   const list = within(screen.getByRole('dialog', { name: '命令面板' })).getByRole('listbox')
-  expect(list).toHaveTextContent('市场 · 跨资产轮动')
+  expect(list).toHaveTextContent('市场 · 板块轮动')
   expect(list).not.toHaveTextContent('估值事实')
   expect(list).not.toHaveTextContent('选股器')
 
-  // Close palette with Esc, then verify `?` key & header `?` button toggle ShortcutSheet with 1-5 workbench mappings.
+  // Close palette with Esc, then verify `?` key & header `?` button toggle ShortcutSheet with 1-4 workbench mappings.
   await userEvent.keyboard('{Escape}')
   await userEvent.keyboard('?')
   const shortcutDialog = await screen.findByRole('dialog', { name: '键盘快捷键' })
   expect(shortcutDialog).toBeInTheDocument()
-  expect(shortcutDialog).toHaveTextContent('1 今日决策 · 2 期权专舱 · 3 自选与提醒 · 4 市场归因 · 5 量化验证')
+  expect(shortcutDialog).toHaveTextContent('1 今日决策 · 2 自选与估值 · 3 市场归因 · 4 量化信号')
   await userEvent.keyboard('?')
   expect(screen.queryByRole('dialog', { name: '键盘快捷键' })).toBeNull()
 
@@ -557,21 +553,22 @@ test('legacy routes (/volatility, /volatility#cross-asset, /events*) redirect pr
   const cases: ReadonlyArray<[string, RegExp]> = [
     ['/overview', /^\/market$/],
     ['/breadth', /^\/market\?tab=breadth$/],
-    ['/volatility', /^\/options$/],
-    ['/volatility#plumbing', /^\/options$/],
-    ['/volatility#cross-asset', /^\/market\?tab=cross_asset$/],
+    ['/options', /^\/market\?tab=volatility$/],
+    ['/volatility', /^\/market\?tab=volatility$/],
+    ['/volatility#plumbing', /^\/market\?tab=liquidity$/],
+    ['/volatility#cross-asset', /^\/market\?tab=sectors$/],
     ['/momentum?sector=XLI', /^\/market$/],
     ['/screener?preset=garp&sector=XLK', /^\/market$/],
     ['/valuation', /^\/radar$/],
-    ['/events', /^\/quant\?tab=events$/],
+    ['/events', /^\/quant\/lab\?tab=events$/],
     ['/events?view=radar', /^\/radar$/],
-    ['/events?view=strategies&skey=foo&sv=2&stab=signal', /^\/quant\?tab=strategies&skey=foo&sv=2&stab=signal$/],
-    ['/events?view=lab&key=VIX_HIGH', /^\/quant\?tab=events&key=VIX_HIGH$/],
-    ['/events?view=review&key=VIX_HIGH', /^\/quant\?tab=events&sub=review&key=VIX_HIGH$/],
-    ['/events?view=inbox', /^\/quant\?tab=ledger$/],
-    ['/events?view=review&sub=inbox', /^\/quant\?tab=ledger$/],
-    ['/events?tab=trials', /^\/quant\?tab=ledger$/],
-    ['/events?key=VIX_HIGH&v=1&tab=definition', /^\/quant\?tab=events&key=VIX_HIGH&v=1&etab=definition$/],
+    ['/events?view=strategies&skey=foo&sv=2&stab=signal', /^\/quant\/lab\?tab=strategies&skey=foo&sv=2&stab=signal$/],
+    ['/events?view=lab&key=VIX_HIGH', /^\/quant\/lab\?tab=events&key=VIX_HIGH$/],
+    ['/events?view=review&key=VIX_HIGH', /^\/quant\/lab\?tab=events&sub=review&key=VIX_HIGH$/],
+    ['/events?view=inbox', /^\/quant\/lab\?tab=ledger$/],
+    ['/events?view=review&sub=inbox', /^\/quant\/lab\?tab=ledger$/],
+    ['/events?tab=trials', /^\/quant\/lab\?tab=ledger$/],
+    ['/events?key=VIX_HIGH&v=1&tab=definition', /^\/quant\/lab\?tab=events&key=VIX_HIGH&v=1&etab=definition$/],
   ]
 
   for (const [from, expected] of cases) {
@@ -1351,15 +1348,15 @@ test('v8.0: hovering 实战雷达 prefetches radarScreenQuery, lean idle bootstr
   await waitFor(() => expect(fetchedUrls).toContain('/api/screens/radar'))
   expect(fetchedUrls).not.toContain('/api/events/radar')
 
-  // Header AI Copilot button & Ctrl+I open docked right split-pane cleanly with zero blur scrim; Esc collapses it.
+  // Ctrl+I opens floating translucent Copilot overlay cleanly with zero blur scrim; Esc collapses it.
   await userEvent.keyboard('{Control>}i{/Control}')
   expect(await screen.findByRole('dialog', { name: 'DeepSeek AI Copilot 抽屉' })).toBeInTheDocument()
   expect(screen.getByTestId('docked-right-rail')).toBeInTheDocument()
   expect(screen.queryByTestId('ai-drawer-scrim')).toBeNull()
-  await waitFor(() => expect(screen.getByTestId('sidecar-health-dot')).toHaveAttribute('data-status', 'offline'))
   await userEvent.keyboard('{Escape}')
   expect(screen.queryByRole('dialog', { name: 'DeepSeek AI Copilot 抽屉' })).toBeNull()
   expect(screen.queryByTestId('docked-right-rail')).toBeNull()
+  await waitFor(() => expect(screen.getByTestId('sidecar-health-dot')).toHaveAttribute('data-status', 'offline'))
 
   // ShortcutSheet includes ⌘I entry.
   await userEvent.keyboard('?')
@@ -1673,11 +1670,15 @@ test('v11.0: keep-alive Copilot preserves turns across $NVDA tab switch & ⌘I c
   renderShell('/radar')
   await screen.findByRole('button', { name: '数据新鲜度账本' })
 
-  // Open Copilot rail -> check translucent docked rail & mobile top-[56px] positioning
+  // Open Copilot rail -> check floating translucent overlay positioning at ALL breakpoints
   await userEvent.keyboard('{Control>}i{/Control}')
   const rail = await screen.findByTestId('docked-right-rail')
-  expect(rail.className).toContain('top-[56px]')
-  expect(rail.className).toContain('bottom-0')
+  expect(rail.className).toContain('fixed')
+  expect(rail.className).toContain('top-[64px]')
+  expect(rail.className).toContain('right-4')
+  expect(rail.className).toContain('bottom-4')
+  expect(rail.className).toContain('tb-floating-copilot')
+  expect(rail.className).not.toContain('lg:relative')
   expect(screen.getByTestId('right-rail-mobile-backdrop')).toBeInTheDocument()
 
   const copilotDialog = await within(rail).findByRole('dialog', { name: 'DeepSeek AI Copilot 抽屉' })
@@ -1713,8 +1714,8 @@ test('v11.0: keep-alive Copilot preserves turns across $NVDA tab switch & ⌘I c
     expect(within(tablist).getByRole('tab', { name: 'NVDA 速览' })).toHaveAttribute('aria-selected', 'true')
   })
 
-  // While right rail is docked, global 1-5 hotkeys MUST stay alive (Esc priority 60 < 80)!
-  await userEvent.keyboard('3')
+  // While right rail is docked, global 1-4 hotkeys MUST stay alive (Esc priority 60 < 80)!
+  await userEvent.keyboard('2')
   await waitFor(() => expect(screen.getByTestId('location')).toHaveTextContent('/portfolio'))
 
   // Open FreshnessIndicator popover (priority 80) while rail (priority 60) is open -> Esc closes popover FIRST!
@@ -1738,8 +1739,8 @@ test('v11.0: keep-alive Copilot preserves turns across $NVDA tab switch & ⌘I c
   const reopenedRail = await screen.findByTestId('docked-right-rail')
   const reopenedCopilot = await within(reopenedRail).findByRole('dialog', { name: 'DeepSeek AI Copilot 抽屉' })
   expect(reopenedCopilot).toHaveTextContent('建议跟踪 200DMA 支撑')
-  // Context page reflects /portfolio ('自选与提醒') and stale NVDA focusSymbol was cleared on close!
-  expect(within(reopenedCopilot).getByLabelText('当前上下文')).toHaveTextContent('自选与提醒')
+  // Context page reflects /portfolio ('自选与估值') and stale NVDA focusSymbol was cleared on close!
+  expect(within(reopenedCopilot).getByLabelText('当前上下文')).toHaveTextContent('自选与估值')
   expect(within(reopenedCopilot).queryByTestId('copilot-focus-symbol-chip')).toBeNull()
 })
 
@@ -1754,7 +1755,7 @@ test('Wave 4: Optical dock nav, ambientOnly persistence hides AI Copilot button 
   // Open Copilot rail first so we verify enabling Ambient mode also closes it.
   await userEvent.keyboard('{Control>}i{/Control}')
   expect(await screen.findByTestId('docked-right-rail')).toBeInTheDocument()
-  expect(screen.getByRole('button', { name: '打开 AI Copilot' })).toBeInTheDocument()
+  expect(screen.queryByTestId('floating-ai-capsule')).toBeNull()
 
   // Toggle Ambient mode via CommandPalette.
   await userEvent.click(screen.getByRole('button', { name: '打开命令面板' }))
@@ -1763,7 +1764,7 @@ test('Wave 4: Optical dock nav, ambientOnly persistence hides AI Copilot button 
 
   await waitFor(() => {
     expect(window.localStorage.getItem('tb:ambient-only')).toBe('true')
-    expect(screen.queryByRole('button', { name: '打开 AI Copilot' })).toBeNull()
+    expect(screen.queryByTestId('floating-ai-capsule')).toBeNull()
     expect(screen.queryByTestId('docked-right-rail')).toBeNull()
   })
   expect(screen.getByRole('button', { name: '打开命令面板' })).toBeInTheDocument()
@@ -1791,7 +1792,7 @@ test('Wave 4: Optical dock nav, ambientOnly persistence hides AI Copilot button 
 
   await waitFor(() => {
     expect(window.localStorage.getItem('tb:ambient-only')).toBe('false')
-    expect(screen.getByRole('button', { name: '打开 AI Copilot' })).toBeInTheDocument()
+    expect(screen.getByTestId('floating-ai-capsule')).toHaveTextContent('问 DSH · ⌘I')
   })
 })
 
@@ -1831,7 +1832,7 @@ test('v21 Daylight Layered shell removes dark data-theme, mounts frosted top bar
   expect(root).toHaveAttribute('data-regime', 'calm')
   expect(root.querySelector('header .tb-quartz-bar')).not.toBeNull()
   expect(root.querySelector('nav[aria-label="主导航"]')).not.toBeNull()
-  expect(screen.getByTestId('floating-ai-capsule')).toHaveTextContent('问 DSH · ⌘K')
+  expect(screen.getByTestId('floating-ai-capsule')).toHaveTextContent('问 DSH · ⌘I')
 
   // Clicking floating AI capsule opens docked Copilot rail cleanly
   await userEvent.click(screen.getByTestId('floating-ai-capsule'))
@@ -1849,6 +1850,12 @@ test('v21 Daylight Layered shell removes dark data-theme, mounts frosted top bar
     schema_version: 'tb.radar/1',
     oos_start: '2022-12-01',
     chain_valid: true,
+    verdict_slot: {
+      state: 'high',
+      state_label: '承压',
+      line: '宏观风险升高',
+      chips: [],
+    },
     daily_verdict: {
       version: 'radar-synthesis-v1.0',
       posture_code: 'defensive',

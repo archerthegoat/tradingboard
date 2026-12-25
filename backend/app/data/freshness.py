@@ -73,6 +73,8 @@ SLA_FRED_WEEKLY = 7
 # past the 15th of M+1; 65 sessions provides ~12 trading-day grace before marking stale.
 SLA_SHILLER_MONTHLY = 65
 SLA_SQUEEZEMETRICS = 2
+SLA_FF_FUT_STRIP = 2
+SLA_NEWS_BRIEFS = 1
 SLA_CBOE_IV = 1
 SLA_CFTC_WEEKLY = 8
 SLA_HOLDINGS_WEEKLY = 10
@@ -596,6 +598,58 @@ def evaluate_freshness(
         else:
             pass
 
+    ff_row = conn.execute(
+        "SELECT MAX(date), MAX(source) FROM series_points WHERE series LIKE 'FF_FUT_%'"
+    ).fetchone()
+    ff_as_of = str(ff_row[0])[:10] if ff_row is not None and ff_row[0] else None
+    ff_src = str(ff_row[1]) if ff_row is not None and ff_row[1] else "yahoo_zq"
+    if ff_as_of is not None or "FF_FUT_STRIP" in recorded:
+        items.append(
+            _classify_item(
+                key="FF_FUT_STRIP",
+                group="macro",
+                as_of=ff_as_of,
+                source=ff_src,
+                sla_sessions=SLA_FF_FUT_STRIP,
+                expected=expected,
+                spy_sessions=spy_sessions,
+                recorded=recorded,
+            )
+        )
+    else:
+        pass
+
+    news_as_of: str | None = None
+    try:
+        news_row = conn.execute("SELECT MAX(published_at) FROM news_briefs").fetchone()
+        if news_row is not None and news_row[0]:
+            news_as_of = str(news_row[0]).strip()[:10] or None
+        else:
+            pass
+    except sqlite3.OperationalError:
+        news_as_of = None
+    rec_news = recorded.get("NEWS_BRIEFS")
+    if news_as_of is None and rec_news is not None and rec_news.get("as_of"):
+        news_as_of = str(rec_news["as_of"]).strip()[:10] or None
+    else:
+        pass
+    if news_as_of is not None or rec_news is not None:
+        news_src = str(rec_news["source"]) if rec_news and rec_news.get("source") else "rss_lb"
+        items.append(
+            _classify_item(
+                key="NEWS_BRIEFS",
+                group="macro",
+                as_of=news_as_of,
+                source=news_src,
+                sla_sessions=SLA_NEWS_BRIEFS,
+                expected=expected,
+                spy_sessions=spy_sessions,
+                recorded=recorded,
+            )
+        )
+    else:
+        pass
+
     for key in cboe.SERIES:
         as_of, src = cboe_meta.get(key, (None, None))
         items.append(
@@ -798,6 +852,7 @@ def _group_for_key(key: str) -> GroupKey:
         or key in fred.SERIES
         or key == shiller.SERIES_KEY
         or key in squeezemetrics.SERIES
+        or key in ("FF_FUT_STRIP", "NEWS_BRIEFS")
     ):
         return "macro"
     elif key in cboe.SERIES:
@@ -815,6 +870,10 @@ def _default_source_for_key(key: str) -> str:
         return shiller.SOURCE
     elif key in squeezemetrics.SERIES:
         return squeezemetrics.SOURCE
+    elif key == "FF_FUT_STRIP":
+        return "yahoo_zq"
+    elif key == "NEWS_BRIEFS":
+        return "rss_lb"
     elif key in fred.SERIES:
         return "fred"
     elif key in cboe.SERIES:
@@ -835,6 +894,10 @@ def _default_sla_for_key(key: str) -> int:
         return SLA_SHILLER_MONTHLY
     elif key in squeezemetrics.SERIES:
         return SLA_SQUEEZEMETRICS
+    elif key == "FF_FUT_STRIP":
+        return SLA_FF_FUT_STRIP
+    elif key == "NEWS_BRIEFS":
+        return SLA_NEWS_BRIEFS
     elif key.startswith("DIV_"):
         return SLA_DIVIDENDS_WEEKLY
     elif key in fred.SERIES:

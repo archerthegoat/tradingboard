@@ -2,11 +2,21 @@ import { queryOptions } from '@tanstack/react-query'
 import { api } from '@/api/client'
 import type {
   PendingDossierItem,
+  ValLiteModel,
   WatchlistTriggerItem,
   WatchlistTriggerMetric,
   WatchlistTriggerOp,
 } from '@/api/queries'
 import type { components } from '@/api/schema'
+import {
+  classifyEarningsWindow,
+  formatTriggerRuleText,
+  TRIGGER_METRIC_LABELS,
+  TRIGGER_METRICS,
+  TRIGGER_OP_LABELS,
+  TRIGGER_OP_SYMBOLS,
+  TRIGGER_OPS,
+} from '@/lib/watchlistLabels'
 import { isNum } from '@/pages/market/marketFormat'
 import type {
   QuickFactPendingDossierReviewModel,
@@ -43,6 +53,7 @@ export type PortfolioWorkbenchRow = {
   has_pending_dossier: boolean
   alerts: RadarWatchlistAlert[]
   catalysts: RadarMacroCatalyst[]
+  val_lite?: ValLiteModel | null
 }
 
 export type PortfolioTriggerRow = WatchlistTriggerItem & {
@@ -114,19 +125,20 @@ function classifyRowTier(params: {
     const s = (a.severity ?? '').trim().toLowerCase()
     return s === 'high' || s === 'critical' || s === 'error'
   })
+  const earningsMeta = classifyEarningsWindow(params.earningsDays)
   if (
     hasHighAlert ||
     params.hasPendingDossier ||
     params.firedTriggerCount > 0 ||
     (isNum(params.ret1dPct) && Math.abs(params.ret1dPct) >= BIG_MOVE_THRESHOLD_PCT) ||
-    (params.earningsDays != null && params.earningsDays <= 5)
+    earningsMeta?.level === 'high'
   ) {
     return 'red'
   }
   if (
     params.alerts.length > 0 ||
     params.catalysts.length > 0 ||
-    (params.earningsDays != null && params.earningsDays <= 14) ||
+    earningsMeta?.level === 'info' ||
     (isNum(params.pct5y) && (params.pct5y <= 20 || params.pct5y >= 85))
   ) {
     return 'yellow'
@@ -361,6 +373,7 @@ export function buildPortfolioRows(params: {
     const has_pending_dossier = Boolean(ov?.has_pending_dossier || pendingSymSet.has(sym))
     const has_active_dossier = Boolean(ov?.has_active_dossier)
     const earnings_countdown_days = ov?.earnings_countdown_days ?? null
+    const val_lite = (ov as { val_lite?: ValLiteModel | null } | null)?.val_lite ?? null
 
     const tier = classifyRowTier({
       ret1dPct: ret_1d_pct,
@@ -393,6 +406,7 @@ export function buildPortfolioRows(params: {
       has_pending_dossier,
       alerts: symAlerts,
       catalysts: symCatalysts,
+      val_lite,
     }
   }
 
@@ -418,44 +432,16 @@ export function buildPortfolioRows(params: {
   return { holdingsRows, planRows, watchRows, coreSymbolBuckets, watchSymbols }
 }
 
-export const TRIGGER_METRICS: readonly WatchlistTriggerMetric[] = [
-  'price',
-  'pe_pct_5y',
-  'ev_sales',
-  'pb_now',
-  'eps_rev_90d',
-  'days_to_earnings',
-  'ma200_pct',
-  'dd_52w_pct',
-  'ret_1d_pct',
-]
-
-export const TRIGGER_OPS: readonly WatchlistTriggerOp[] = ['lt', 'le', 'gt', 'ge']
-
-export const TRIGGER_METRIC_LABELS: Record<WatchlistTriggerMetric, { label: string; suffix: string; prefix?: string }> = {
-  price: { label: '价格', prefix: '$', suffix: '' },
-  pe_pct_5y: { label: 'PE 5Y 分位', suffix: '%' },
-  ev_sales: { label: 'EV/Sales', suffix: 'x' },
-  pb_now: { label: 'PB 倍数', suffix: 'x' },
-  eps_rev_90d: { label: '90D EPS 修正', suffix: '%' },
-  days_to_earnings: { label: '财报倒计时', suffix: '天' },
-  ma200_pct: { label: '200DMA 偏离', suffix: '%' },
-  dd_52w_pct: { label: '52W 回撤', suffix: '%' },
-  ret_1d_pct: { label: '单日涨跌', suffix: '%' },
-}
-
-export const TRIGGER_OP_SYMBOLS: Record<WatchlistTriggerOp, string> = {
-  lt: '<',
-  le: '≤',
-  gt: '>',
-  ge: '≥',
+export {
+  TRIGGER_METRIC_LABELS,
+  TRIGGER_METRICS,
+  TRIGGER_OP_LABELS,
+  TRIGGER_OP_SYMBOLS,
+  TRIGGER_OPS,
 }
 
 export function formatTriggerRule(metric: WatchlistTriggerMetric, op: WatchlistTriggerOp, value: number): string {
-  const meta = TRIGGER_METRIC_LABELS[metric] ?? { label: metric, suffix: '' }
-  const opStr = TRIGGER_OP_SYMBOLS[op] ?? op
-  const valStr = Number.isInteger(value) ? String(value) : value.toFixed(2)
-  return `${meta.label} ${opStr} ${meta.prefix ?? ''}${valStr}${meta.suffix}`
+  return formatTriggerRuleText(metric, op, value, { compactInteger: true })
 }
 
 export function buildCoreTriggerRows(params: {

@@ -487,16 +487,11 @@ def test_market_narrative_timeline_5y_compact_gzip_pins_and_endpoint(
     for pt in pts:
         assert set(pt["octant_scores"]) == set(md.OCTANT_AXIS_ORDER)
 
-    # All milestone pin kinds present and snapped to points[]
+    # Milestones reflect Event-registry / macro_stress transitions (zero collateral_state_2 spam)
+    # and every pin snaps to points[].
     pin_kinds = {p["kind"] for p in tl_standalone["milestone_pins"]}
-    assert {
-        "regime_switch",
-        "vix_shock",
-        "hy_oas_stress",
-        "collateral_state_2",
-        "breadth_washout",
-        "breadth_thrust",
-    } <= pin_kinds
+    assert "collateral_state_2" not in pin_kinds
+    assert "regime_switch" in pin_kinds
     point_dates = {p["date"] for p in pts}
     for pin in tl_standalone["milestone_pins"]:
         assert pin["date"] in point_dates

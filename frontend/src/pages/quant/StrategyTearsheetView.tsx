@@ -15,6 +15,7 @@ import { CATEGORICAL_8, CHART_COLORS, darkDivergingCellStyle } from '@/component
 import type { ChartSeriesConfig } from '@/components/charts/LightweightChartWrapper'
 import { ResponsiveSvgChart } from '@/components/charts/ResponsiveSvgChart'
 import { type SyncedGroupPane, SyncedPaneGroup } from '@/components/charts/SyncedPaneGroup'
+import { DraggableContextBlock } from '@/components/ModuleCard'
 import { MethodologyPopover, Segmented, type SegmentedOption, StatusBadge } from '@/components/Primitives'
 import { useQuickFact } from '@/components/QuickFactContext'
 import { type ChartRange, filterPointsByRange, TEARSHEET_RANGE_OPTIONS } from '@/lib/chartRange'
@@ -385,6 +386,22 @@ export function StrategyTearsheetChart({
   const benchALocked = showBenchA && visibleSeriesCount <= 1
 
   return (
+    <DraggableContextBlock
+      moduleId={`quant:tearsheet:${tearsheet.split}:${freq}`}
+      kind="strategy_tearsheet"
+      title={`三联同步净值曲线 (${splitMeta.shortLabel})`}
+      asOf={dates[dates.length - 1] ?? null}
+      route="/quant?tab=strategies"
+      symbols={weightSymbols}
+      compact
+      getContext={() => ({
+        split: tearsheet.split,
+        freq,
+        range,
+        oos_start: tearsheet.oos_start,
+        points: dates.length,
+      })}
+    >
     <section aria-label="三联同步净值 Tearsheet" className={cn('flex flex-col gap-3 text-xs', !embedded && 'tb-plate rounded-xl p-4')}>
       <div className="flex flex-wrap items-center justify-between gap-2 border-b border-border pb-2.5">
         <div className="flex flex-wrap items-center gap-2">
@@ -534,6 +551,7 @@ export function StrategyTearsheetChart({
         }
       />
     </section>
+    </DraggableContextBlock>
   )
 }
 

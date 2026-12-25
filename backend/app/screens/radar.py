@@ -33,7 +33,9 @@ from app.domain import strategy_spec as sp
 from app.screens import market as market_screen
 from app.screens import memo
 from app.screens import news as news_screen
+from app.screens import pillars as pillars_screen
 from app.screens import valuation as valuation_screen
+from app.screens import volatility as volatility_screen
 from app.screens._events_eval import _events_db_watermark
 from app.screens._events_models import (
     EventTimelinePoint,
@@ -221,6 +223,7 @@ class RadarWatchlistOverviewItemModel(BaseModel):
     fired_trigger_count: int = 0
     has_active_dossier: bool = False
     has_pending_dossier: bool = False
+    val_lite: valuation_screen.ValLiteModel | None = None
 
 
 class InstrumentSnapshotItemModel(BaseModel):
@@ -351,6 +354,20 @@ class RadarFeedFreshnessModel(BaseModel):
     news_count_72h: int = 0
 
 
+class RadarVerdictChipModel(BaseModel):
+    key: str
+    label: str
+    value: str
+    tone: Literal["neutral", "pos", "warn", "neg", "info"] = "neutral"
+
+
+class RadarVerdictSlotModel(BaseModel):
+    state: Literal["normal", "caution", "high", "unknown"]
+    state_label: str
+    line: str
+    chips: list[RadarVerdictChipModel] = Field(default_factory=list)
+
+
 class RadarScreenResponse(BaseModel):
     schema_version: Literal["tb.radar/1"] = "tb.radar/1"
     as_of: str | None = None
@@ -358,9 +375,11 @@ class RadarScreenResponse(BaseModel):
     chain_valid: bool = True
     chain_errors: list[str] = Field(default_factory=list)
     daily_verdict: RadarDailyVerdictModel | None = None
+    verdict_slot: RadarVerdictSlotModel
     market_summary: RadarMarketSummaryModel
     collateral_state: RadarCollateralStateModel | None = None
     vol_term_hysteresis: RadarVolTermHysteresisModel | None = None
+    spx_path: volatility_screen.SpxPathCompactSummaryModel | None = None
     active_events: list[RadarActiveEventItemModel] = Field(default_factory=list)
     warning_events: list[RadarActiveEventItemModel] = Field(default_factory=list)
     promoted_strategies: list[RadarPromotedStrategyItemModel] = Field(default_factory=list)
@@ -600,6 +619,44 @@ def _load_bar_or_series_pts(
     return []
 
 
+def _load_freshest_bar_or_series_pts(
+    conn: sqlite3.Connection,
+    *,
+    bar_symbols: tuple[str, ...] = (),
+    series_keys: tuple[str, ...] = (),
+) -> list[tuple[str, float]]:
+    """Load the candidate with the freshest valid date; prefer `series_keys` on date ties."""
+    best: tuple[str, int, list[tuple[str, float]]] | None = None
+    rank = 0
+    for key in series_keys:
+        raw_pts = store.get_series(conn, key)
+        pts = [(d, float(v)) for d, v in raw_pts if math.isfinite(v)]
+        if pts:
+            last_day = max(d[:10] for d, _ in pts)
+            cand = (last_day, -rank, pts)
+            if best is None or (cand[0], cand[1]) > (best[0], best[1]):
+                best = cand
+            else:
+                pass
+        else:
+            pass
+        rank += 1
+    for sym in bar_symbols:
+        bars = store.get_bars(conn, sym)
+        pts = [(b.date, float(b.close)) for b in bars if math.isfinite(b.close)]
+        if pts:
+            last_day = max(d[:10] for d, _ in pts)
+            cand = (last_day, -rank, pts)
+            if best is None or (cand[0], cand[1]) > (best[0], best[1]):
+                best = cand
+            else:
+                pass
+        else:
+            pass
+        rank += 1
+    return best[2] if best is not None else []
+
+
 def _build_collateral_state(conn: sqlite3.Connection) -> RadarCollateralStateModel:
     """Compute Collateral 3-State Machine badge strictly from DB series."""
     dxy = _load_bar_or_series_pts(conn, bar_symbols=("DXY", "UUP"), series_keys=("DXY",))
@@ -610,7 +667,9 @@ def _build_collateral_state(conn: sqlite3.Connection) -> RadarCollateralStateMod
     us30y = _load_bar_or_series_pts(conn, bar_symbols=("US30Y",), series_keys=("US30Y", "DGS30"))
     slv = _load_bar_or_series_pts(conn, bar_symbols=("SLV",))
     wti = _load_bar_or_series_pts(conn, bar_symbols=("WTI", "USO"), series_keys=("WTI",))
-    vix = _load_bar_or_series_pts(conn, bar_symbols=("VIX",), series_keys=("CBOE_VIX", "VIXCLS"))
+    vix = _load_freshest_bar_or_series_pts(
+        conn, bar_symbols=("VIX",), series_keys=("CBOE_VIX", "VIXCLS")
+    )
     hy_oas = _load_bar_or_series_pts(conn, series_keys=("HY_OAS",), bar_symbols=("HY_OAS",))
     res = md.classify_collateral_state_from_series(
         dxy=dxy,
@@ -629,10 +688,10 @@ def _build_collateral_state(conn: sqlite3.Connection) -> RadarCollateralStateMod
 
 def _build_vol_term_hysteresis(conn: sqlite3.Connection) -> RadarVolTermHysteresisModel:
     """Compute VIX/VIX3M 2-day contango (`< 0.95`) hysteresis state strictly causally."""
-    vix_pts = _load_bar_or_series_pts(
+    vix_pts = _load_freshest_bar_or_series_pts(
         conn, bar_symbols=("VIX",), series_keys=("CBOE_VIX", "VIXCLS")
     )
-    vix3m_pts = _load_bar_or_series_pts(
+    vix3m_pts = _load_freshest_bar_or_series_pts(
         conn, series_keys=("CBOE_VIX3M", "VIX3M"), bar_symbols=("VIX3M",)
     )
     if not vix_pts or not vix3m_pts:
@@ -1214,6 +1273,7 @@ def _stock_row_to_overview_item(
         fired_trigger_count=fired_count,
         has_active_dossier=sym_up in active_dossier_syms,
         has_pending_dossier=sym_up in pending_dossier_syms,
+        val_lite=row.val_lite,
     )
 
 
@@ -1294,6 +1354,7 @@ def _enrich_etf_rows_overview(
             fired_trigger_count=fired_count,
             has_active_dossier=sym_up in active_dossier_syms,
             has_pending_dossier=sym_up in pending_dossier_syms,
+            val_lite=valuation_screen.build_etf_val_lite(as_of=etf_as_of),
         )
         enriched.append((item, eval_triggers, etf_as_of))
     return enriched
@@ -1440,8 +1501,7 @@ def _build_layer3_watchlist_alerts_and_overview(
         for trig in row.active_triggers:
             if trig.triggered:
                 fired_count += 1
-                cur_txt = f"{trig.current_value:.2f}" if trig.current_value is not None else "—"
-                detail = trig.note or f"当前读数 {cur_txt} 满足条件 {trig.op} {trig.value}"
+                title, detail = valuation_screen.format_trigger_alert_text(row.symbol, trig)
                 alerts.append(
                     RadarWatchlistAlertModel(
                         symbol=row.symbol,
@@ -1449,7 +1509,7 @@ def _build_layer3_watchlist_alerts_and_overview(
                         list_bucket=bucket,
                         kind="trigger_hit",
                         severity="high",
-                        title=f"{row.symbol} 触发 {trig.metric} {trig.op} {trig.value}",
+                        title=title,
                         detail=detail,
                         metric_value=trig.current_value,
                         as_of=row.as_of,
@@ -1493,15 +1553,15 @@ def _build_layer3_watchlist_alerts_and_overview(
         else:
             pass
 
-        if row.days_to_earnings is not None and 0 <= row.days_to_earnings <= 7:
-            sev: WatchlistAlertSeverity = "high" if row.days_to_earnings <= 2 else "medium"
+        earn_sev = valuation_screen.classify_earnings_soon_severity(row.days_to_earnings)
+        if earn_sev is not None and row.days_to_earnings is not None:
             alerts.append(
                 RadarWatchlistAlertModel(
                     symbol=row.symbol,
                     name=row.name,
                     list_bucket=bucket,
                     kind="earnings_soon",
-                    severity=sev,
+                    severity=earn_sev,
                     title=f"{row.symbol} 距财报窗口 {row.days_to_earnings} 天",
                     detail=f"预计财报日期 {row.next_earnings or '待确认'}",
                     metric_value=float(row.days_to_earnings),
@@ -1567,8 +1627,7 @@ def _build_layer3_watchlist_alerts_and_overview(
             etf_name = item.name
             for trig in eval_triggers:
                 if trig.triggered:
-                    cur_txt = f"{trig.current_value:.2f}" if trig.current_value is not None else "—"
-                    detail = trig.note or f"当前读数 {cur_txt} 满足条件 {trig.op} {trig.value}"
+                    title, detail = valuation_screen.format_trigger_alert_text(sym_up, trig)
                     alerts.append(
                         RadarWatchlistAlertModel(
                             symbol=sym_up,
@@ -1576,7 +1635,7 @@ def _build_layer3_watchlist_alerts_and_overview(
                             list_bucket=etf_bucket,
                             kind="trigger_hit",
                             severity="high",
-                            title=f"{sym_up} 触发 {trig.metric} {trig.op} {trig.value}",
+                            title=title,
                             detail=detail,
                             metric_value=trig.current_value,
                             as_of=etf_as_of,
@@ -1781,7 +1840,7 @@ def _merge_macro_catalysts_with_calendar(
                 title=title,
                 summary=str(ev["summary"]),
                 tags=["calendar", code.lower(), window_tag],
-                source_name="Macro Calendar",
+                source_name="美东宏观日程",
                 source_url=None,
                 published_at=published_at,
                 ingested_at=ingested_iso,
@@ -1878,10 +1937,161 @@ def _build_daily_verdict(
     )
 
 
+def _build_verdict_slot(
+    *,
+    market_summary: RadarMarketSummaryModel,
+    daily_verdict: RadarDailyVerdictModel,
+    combined_exposure_pct: float | None,
+    warning_event_count: int,
+    unreviewed_dev_ready: int,
+    macro_catalyst_count: int,
+    ms: market_screen.MarketScreen | None = None,
+    vol_term_hysteresis: RadarVolTermHysteresisModel | None = None,
+    production_signals: pillars_screen.ProductionSignalsResponse | None = None,
+    now: datetime | None = None,
+) -> RadarVerdictSlotModel:
+    """Build neutral header verdict slot derived from `f(P1, P2, P3)` with tone on state only."""
+    stress = ms.macro_stress if ms is not None else None
+    p1 = production_signals.p1_tail_overlay if production_signals is not None else None
+    p2_spx = (
+        next(
+            (it for it in production_signals.p2_index_cta.items if it.symbol == "SPX"),
+            None,
+        )
+        if production_signals is not None
+        else None
+    )
+    p3 = production_signals.p3_sector_rotation if production_signals is not None else None
+
+    if p1 is not None and p1.state != "unknown":
+        if p1.state == "red":
+            slot_state: Literal["normal", "caution", "high", "unknown"] = "high"
+            state_label = p1.state_label
+        elif p1.state == "caution":
+            slot_state = "caution"
+            state_label = p1.state_label
+        else:
+            slot_state = "normal"
+            state_label = p1.state_label
+        line_text = p1.summary_zh
+    elif stress is not None and stress.state != "unknown":
+        slot_state = stress.state
+        state_label = stress.state_label
+        line_text = stress.summary_zh or daily_verdict.headline
+    else:
+        overall = market_summary.overall_state
+        if overall == "normal":
+            slot_state = "normal"
+            state_label = "常态均衡"
+        elif overall == "alert":
+            slot_state = "caution"
+            state_label = "谨慎观察"
+        elif overall == "high":
+            slot_state = "high"
+            state_label = "高压防御"
+        else:
+            slot_state = "unknown"
+            state_label = "数据暂缺"
+        line_text = daily_verdict.headline
+
+    if slot_state == "normal":
+        state_tone: Literal["neutral", "pos", "warn", "neg", "info"] = "pos"
+    elif slot_state == "caution":
+        state_tone = "warn"
+    elif slot_state == "high":
+        state_tone = "neg"
+    else:
+        state_tone = "neutral"
+
+    spx_val: float | None = None
+    for anchor in market_summary.anchors:
+        if anchor.key == "SPX" and anchor.value is not None:
+            spx_val = anchor.value
+            break
+        else:
+            pass
+    spx_txt = f"{spx_val:,.0f}" if spx_val is not None else "—"
+
+    if stress is not None and stress.available_pillar_count > 0:
+        stress_txt = f"{stress.stressed_pillar_count}/{stress.available_pillar_count}"
+    else:
+        stress_txt = "—"
+
+    p1_txt = f"{p1.haircut:.1f}×" if p1 is not None and p1.haircut is not None else "—"
+
+    if p2_spx is not None and p2_spx.votes_on is not None:
+        p2_txt = f"{p2_spx.votes_on}/{p2_spx.votes_total}"
+    else:
+        p2_txt = "—"
+
+    if p3 is not None and p3.status == "ok":
+        if p3.spy_above_200dma and p3.top_symbols:
+            p3_txt = "/".join(p3.top_symbols)
+        else:
+            p3_txt = p3.defensive_asset or "CASH"
+    else:
+        p3_txt = "—"
+
+    _ = (
+        combined_exposure_pct,
+        warning_event_count,
+        unreviewed_dev_ready,
+        macro_catalyst_count,
+        vol_term_hysteresis,
+        now,
+    )
+    chips = [
+        RadarVerdictChipModel(
+            key="state",
+            label="宏观状态",
+            value=state_label,
+            tone=state_tone,
+        ),
+        RadarVerdictChipModel(
+            key="spx",
+            label="SPX",
+            value=spx_txt,
+            tone="neutral",
+        ),
+        RadarVerdictChipModel(
+            key="macro_stress",
+            label="宏观压力",
+            value=stress_txt,
+            tone="neutral",
+        ),
+        RadarVerdictChipModel(
+            key="p1_haircut",
+            label="P1 系数",
+            value=p1_txt,
+            tone="neutral",
+        ),
+        RadarVerdictChipModel(
+            key="p2_rung",
+            label="P2 票档",
+            value=p2_txt,
+            tone="neutral",
+        ),
+        RadarVerdictChipModel(
+            key="p3_top",
+            label="P3 领涨",
+            value=p3_txt,
+            tone="neutral",
+        ),
+    ]
+    return RadarVerdictSlotModel(
+        state=slot_state,
+        state_label=state_label,
+        line=line_text,
+        chips=chips,
+    )
+
+
 def _build_radar_screen_uncached(conn: sqlite3.Connection, now: datetime) -> RadarScreenResponse:
+    ms_full = market_screen.market_screen(conn)
     market_summary = _build_market_summary(conn)
     collateral_state = _build_collateral_state(conn)
     vol_term_hysteresis = _build_vol_term_hysteresis(conn)
+    spx_path_summary = volatility_screen.build_spx_path_summary(conn, as_of=ms_full.as_of)
     events_radar = _build_enriched_events_radar(conn)
 
     active_events: list[RadarActiveEventItemModel] = []
@@ -1936,8 +2146,11 @@ def _build_radar_screen_uncached(conn: sqlite3.Connection, now: datetime) -> Rad
             promoted_candidates.append(item)
         elif item.status != "unpublished":
             dev_strategies_count += 1
-            if item.latest_trial is not None and item.latest_trial.verdict == "pass_dev":
+            if item.promote_eligible or item.promotable_trial_id is not None:
                 unreviewed_strat_ready += 1
+            else:
+                pass
+            if item.latest_trial is not None and item.latest_trial.verdict == "pass_dev":
                 pass_dev_candidates.append(item)
             else:
                 pass
@@ -2032,7 +2245,7 @@ def _build_radar_screen_uncached(conn: sqlite3.Connection, now: datetime) -> Rad
     macro_rows = store.list_news_briefs(
         conn,
         scope="macro",
-        min_importance=2,
+        min_importance=3,
         since_iso=since_macro_iso,
         limit=12,
     )
@@ -2096,11 +2309,36 @@ def _build_radar_screen_uncached(conn: sqlite3.Connection, now: datetime) -> Rad
     eff_as_of = max(as_of_candidates) if as_of_candidates else None
     overall_chain_valid = bool(strat_chain_ok and events_radar.chain_valid)
 
+    unreviewed_event_ready = sum(
+        1
+        for ev_item in events_radar.watch_pool
+        if ev_item.status != "published"
+        and ev_item.dev_passed
+        and ev_item.live_fdr_passed is True
+        and ev_item.promotable_trial_id is None
+        and ev_item.latest_verdict == "pass_dev"
+        and ev_item.oos_snapshot is None
+    )
+    unreviewed_dev_ready = unreviewed_strat_ready + unreviewed_event_ready
+
     backlog_counts = RadarBacklogCountsModel(
         dev_strategies=dev_strategies_count,
         published_events=len(events_radar.published_all),
         promoted_strategies=len(promoted_items),
-        unreviewed_dev_ready=unreviewed_strat_ready + len(events_radar.waiting_oos_pool),
+        unreviewed_dev_ready=unreviewed_dev_ready,
+    )
+    production_signals = pillars_screen.build_production_signals(conn)
+    verdict_slot = _build_verdict_slot(
+        market_summary=market_summary,
+        daily_verdict=daily_verdict,
+        combined_exposure_pct=combined_exposure_pct,
+        warning_event_count=len(warning_events),
+        unreviewed_dev_ready=unreviewed_dev_ready,
+        macro_catalyst_count=len(macro_catalysts),
+        ms=ms_full,
+        vol_term_hysteresis=vol_term_hysteresis,
+        production_signals=production_signals,
+        now=now,
     )
     feed_freshness = _build_feed_freshness(conn, since_72h_iso=since_macro_iso)
 
@@ -2110,9 +2348,11 @@ def _build_radar_screen_uncached(conn: sqlite3.Connection, now: datetime) -> Rad
         chain_valid=overall_chain_valid,
         chain_errors=chain_errors,
         daily_verdict=daily_verdict,
+        verdict_slot=verdict_slot,
         market_summary=market_summary,
         collateral_state=collateral_state,
         vol_term_hysteresis=vol_term_hysteresis,
+        spx_path=spx_path_summary,
         active_events=active_events,
         warning_events=warning_events,
         promoted_strategies=promoted_items,
@@ -2213,7 +2453,7 @@ def _radar_cache_key(conn: sqlite3.Connection) -> str:
     ewm = _events_db_watermark(conn)
     xwm = _radar_extra_watermark(conn)
     return (
-        f"screen_radar:v5:s={swm[0]}:{swm[1]}:{swm[2]}:{swm[3]}:{swm[4]}:{swm[5]}"
+        f"screen_radar:v7:s={swm[0]}:{swm[1]}:{swm[2]}:{swm[3]}:{swm[4]}:{swm[5]}"
         f":e={ewm[0]}:{ewm[1]}:{ewm[2]}:{ewm[3]}:{ewm[4]}:x={xwm}"
     )
 
@@ -2482,7 +2722,7 @@ def _build_instruments_snapshot_uncached(
     conn: sqlite3.Connection,
     symbols: list[str],
 ) -> InstrumentSnapshotResponse:
-    """Batch-enrich arbitrary stocks/ETFs (e.g. `holdings_overlay` rows) with live bar metrics."""
+    """Batch-enrich arbitrary stocks/ETFs with live bar metrics."""
     if not symbols:
         return InstrumentSnapshotResponse(as_of=None, items=[])
     else:
@@ -2564,7 +2804,7 @@ def get_instruments_snapshot(
     now: Now,
     symbols: Annotated[str, Query(min_length=1, description="Comma-separated ticker list (<=60)")],
 ) -> Response:
-    """Fast read-only batch snapshot of stocks & ETFs for enriching `holdings_overlay` rows."""
+    """Fast read-only batch snapshot of stocks & ETFs for enriching ticker lists."""
     parsed: list[str] = []
     seen: set[str] = set()
     for raw in symbols.split(","):

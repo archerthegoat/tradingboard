@@ -45,7 +45,7 @@ TriggerMetric = Literal[
     "dd_52w_pct",
     "ret_1d_pct",
 ]
-TriggerOp = Literal["lt", "le", "gt", "ge"]
+TriggerOp = Literal["gt", "ge", "lt", "le"]
 VALID_TRIGGER_METRICS: tuple[str, ...] = (
     "price",
     "pe_pct_5y",

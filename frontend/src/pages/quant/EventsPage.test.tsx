@@ -488,7 +488,7 @@ test('renders scorecard with prominent independent_episodes warning, 3-group hor
   expect(versionRegion).toHaveTextContent('v2')
   expect(versionRegion).toHaveTextContent('v1')
   await userEvent.click(within(versionRegion).getByRole('button', { name: '查看' }))
-  await waitFor(() => expect(screen.getByTestId('location')).toHaveTextContent('/quant?tab=events&key=VIX_HIGH&v=1'))
+  await waitFor(() => expect(screen.getByTestId('location')).toHaveTextContent('/quant/lab?tab=events&key=VIX_HIGH&v=1'))
   expect(screen.getByText(/历史版本（最新 v2）/)).toBeInTheDocument()
 })
 
@@ -574,7 +574,7 @@ test('Trial Ledger tab displays hash-chain integrity, family Simes+BH table, tam
 
   // Open demoted Immutable Ledger slide-over audit drawer via header status pill (red alert when tampered!)
   const ledgerTrigger = screen.getByRole('button', { name: '打开不可篡改账本审计抽屉' })
-  expect(ledgerTrigger).toHaveTextContent('防过拟合链异常')
+  expect(ledgerTrigger).toHaveTextContent('审计账本异常')
   await userEvent.click(ledgerTrigger)
   const ledgerRoot = await screen.findByRole('region', { name: '不可篡改账本' })
   expect(ledgerRoot).toHaveTextContent('哈希链异常')
@@ -829,12 +829,10 @@ test('v3.0 Events Hub renders Active Event Radar, target-symbol timeline & 21/63
   )
 
   renderEvents('/events?view=radar')
-  const banner = await screen.findByTestId('radar-event-alert-banner')
-  await waitFor(() => expect(banner).toHaveTextContent('半导体估值压缩均值回归'))
-  expect(banner).toHaveTextContent('1 项 · 仅统计参考')
-
-  // Clicking "查看统计与图谱" routes to canonical /quant?tab=events hub where full timeline & episode ledger live.
-  await userEvent.click(within(banner).getByRole('link', { name: /查看统计与图谱/ }))
+  // v17 /max removes bottom_fishing banner from /radar; navigate via /quant?tab=events link on the rail.
+  const rail0 = await screen.findByTestId('radar-quant-event-rail')
+  expect(screen.queryByTestId('radar-event-alert-banner')).toBeNull()
+  await userEvent.click(within(rail0).getByRole('link', { name: /历史特征触发/ }))
   const list0 = await screen.findByRole('complementary', { name: '事件列表' })
   await userEvent.click(within(list0).getByRole('button', { name: /SMH_PE_COMPRESS/ }))
 
@@ -975,7 +973,7 @@ test('Agent Discovery Inbox groups orthogonal families, exposes rejection reason
   await userEvent.click(within(famSummary).getByText('semi_pe_cycle'))
   expect(famSummary).toHaveTextContent('可上线')
   await userEvent.click(within(famSummary).getByRole('button', { name: /SMH_DEEP_VALUE/ }))
-  await waitFor(() => expect(screen.getByTestId('location')).toHaveTextContent('/quant?tab=events&key=SMH_DEEP_VALUE&v=1'))
+  await waitFor(() => expect(screen.getByTestId('location')).toHaveTextContent('/quant/lab?tab=events&key=SMH_DEEP_VALUE&v=1'))
 })
 
 test('spec-only trials workspace renders cleanly on /quant?tab=ledger and navigates smoothly to /radar', async () => {
@@ -1342,15 +1340,14 @@ test('renders v3.1 Dual-Layer Active Radar, orthogonal confluence, 6-category fi
 
   renderEvents('/events?view=radar')
 
-  // Active event surfaces via sleek 1-line HUD banner + Layer 3 rail (full stats & analogs live on /quant?tab=events)
-  const banner = await screen.findByTestId('radar-event-alert-banner')
-  await waitFor(() => expect(banner).toHaveTextContent('1 项 · 仅统计参考'))
-  expect(within(banner).getByRole('link', { name: /查看统计与图谱/ })).toHaveAttribute('href', '/quant?tab=events')
-  expect(screen.getByTestId('radar-quant-event-rail')).toHaveTextContent('历史特征触发 (1)')
+  // v17 /max removes bottom_fishing banner from /radar; count remains visible on Layer 3 rail linking to /quant?tab=events
+  expect(screen.queryByTestId('radar-event-alert-banner')).toBeNull()
+  await waitFor(() => expect(screen.getByTestId('radar-quant-event-rail')).toHaveTextContent('历史特征触发 (1)'))
   expect(screen.queryByRole('region', { name: '生效事件雷达' })).toBeNull()
 
-  // Switch to Quant Lab workbench -> default tab is 策略流水线, then click 风险预警 to inspect Research Backlog & Event Definition Card
-  await userEvent.click(within(screen.getByRole('navigation', { name: '主导航' })).getByRole('link', { name: '量化验证' }))
+  // Switch to Quant workbench -> default is 实盘信号台, then jump to 研究实验室 and click 风险预警
+  await userEvent.click(within(screen.getByRole('navigation', { name: '主导航' })).getByRole('link', { name: '量化信号' }))
+  await userEvent.click(await screen.findByTestId('jump-research-lab-link'))
   const quantTabs = await screen.findByRole('group', { name: '量化验证子视图' })
   await userEvent.click(within(quantTabs).getByRole('button', { name: /风险预警|事件/ }))
 
@@ -1647,8 +1644,9 @@ test('v3.2 Slice A1 read-only: separates Clean Radar (waiting_oos_pool), Promoti
   expect(screen.queryByRole('region', { name: '生效事件雷达' })).not.toBeInTheDocument()
   await waitFor(() => expect(rail).toHaveTextContent('历史特征触发 (0)'))
 
-  // 2. Navigate to /quant?tab=events where collapsed OOS-safe Research Backlog lives
-  await userEvent.click(within(rail).getByRole('link', { name: /量化验证/ }))
+  // 2. Navigate to /quant (实盘信号台) -> 研究实验室 -> 风险预警 where collapsed OOS-safe Research Backlog lives
+  await userEvent.click(within(screen.getByRole('navigation', { name: '主导航' })).getByRole('link', { name: '量化信号' }))
+  await userEvent.click(await screen.findByTestId('jump-research-lab-link'))
   const quantSwitch = await screen.findByRole('group', { name: '量化验证子视图' })
   await userEvent.click(within(quantSwitch).getByRole('button', { name: /风险预警|事件/ }))
   const backlogSection = await screen.findByRole('region', { name: '研究候补池与历史四柱共现对照' })

@@ -2434,6 +2434,359 @@ MIGRATIONS = [
         ADD COLUMN lang TEXT NOT NULL DEFAULT 'en' CHECK (lang IN ('en', 'zh'));
     ALTER TABLE news_briefs ADD COLUMN translated_at TEXT;
     """,
+    # Migration #33 (v17.0): Enable `strategy-proto-v1.4` and `inconclusive_underpowered` verdict
+    # in `strategy_trials` CHECK constraints & triggers (preserving v1.0..v1.3 rows, ids, & chain).
+    """
+    CREATE TABLE strategy_trials_v33 (
+        id INTEGER PRIMARY KEY AUTOINCREMENT CHECK (typeof(id) = 'integer' AND id >= 1),
+        created_at TEXT NOT NULL CHECK (typeof(created_at) = 'text'),
+        engine_version TEXT NOT NULL CHECK (
+            typeof(engine_version) = 'text' AND length(trim(engine_version)) > 0
+        ),
+        protocol_version TEXT NOT NULL CHECK (
+            typeof(protocol_version) = 'text'
+            AND protocol_version IN (
+                'strategy-proto-v1.0',
+                'strategy-proto-v1.1',
+                'strategy-proto-v1.2',
+                'strategy-proto-v1.3',
+                'strategy-proto-v1.4'
+            )
+        ),
+        spec_hash TEXT NOT NULL CHECK (typeof(spec_hash) = 'text' AND length(spec_hash) = 64),
+        spec_json TEXT NOT NULL CHECK (typeof(spec_json) = 'text'),
+        hypothesis_family TEXT NOT NULL CHECK (
+            typeof(hypothesis_family) = 'text' AND length(trim(hypothesis_family)) > 0
+        ),
+        objective_enum TEXT NOT NULL CHECK (
+            typeof(objective_enum) = 'text'
+            AND objective_enum IN ('risk_adjusted', 'drawdown', 'dip_buy')
+        ),
+        mode TEXT NOT NULL CHECK (typeof(mode) = 'text' AND mode IN ('explore', 'promote_check')),
+        actor TEXT NOT NULL CHECK (typeof(actor) = 'text' AND actor IN ('human', 'agent')),
+        actor_id TEXT CHECK (actor_id IS NULL OR typeof(actor_id) = 'text'),
+        strategy_id INTEGER REFERENCES strategies(id) CHECK (
+            strategy_id IS NULL OR typeof(strategy_id) = 'integer'
+        ),
+        data_fingerprint TEXT NOT NULL CHECK (typeof(data_fingerprint) = 'text'),
+        data_tier TEXT NOT NULL CHECK (
+            typeof(data_tier) = 'text'
+            AND data_tier IN ('tradeable_etf', 'untradeable_index', 'synthetic_tr')
+        ),
+        survivorship_unverified INTEGER NOT NULL DEFAULT 0 CHECK (
+            typeof(survivorship_unverified) = 'integer' AND survivorship_unverified IN (0, 1)
+        ),
+        dev_start TEXT CHECK (dev_start IS NULL OR typeof(dev_start) = 'text'),
+        dev_end TEXT CHECK (dev_end IS NULL OR typeof(dev_end) = 'text'),
+        oos_start TEXT NOT NULL CHECK (
+            typeof(oos_start) = 'text' AND oos_start = '2022-12-01'
+        ),
+        oos_end TEXT CHECK (oos_end IS NULL OR typeof(oos_end) = 'text'),
+        n_sessions_dev INTEGER CHECK (
+            n_sessions_dev IS NULL OR typeof(n_sessions_dev) = 'integer'
+        ),
+        n_sessions_oos INTEGER CHECK (
+            n_sessions_oos IS NULL OR typeof(n_sessions_oos) = 'integer'
+        ),
+        stat_obs REAL CHECK (stat_obs IS NULL OR typeof(stat_obs) IN ('integer', 'real')),
+        p_value REAL CHECK (
+            p_value IS NULL
+            OR (typeof(p_value) IN ('integer', 'real') AND p_value >= 0.0 AND p_value <= 1.0)
+        ),
+        n_perm INTEGER CHECK (n_perm IS NULL OR typeof(n_perm) = 'integer'),
+        perm_seed TEXT CHECK (perm_seed IS NULL OR typeof(perm_seed) = 'text'),
+        is_first_for_hash INTEGER NOT NULL CHECK (
+            typeof(is_first_for_hash) = 'integer' AND is_first_for_hash IN (0, 1)
+        ),
+        fdr_m INTEGER CHECK (fdr_m IS NULL OR typeof(fdr_m) = 'integer'),
+        fdr_threshold REAL CHECK (
+            fdr_threshold IS NULL
+            OR (
+                typeof(fdr_threshold) IN ('integer', 'real')
+                AND fdr_threshold >= 0.0
+                AND fdr_threshold <= 1.0
+            )
+        ),
+        fdr_pass INTEGER CHECK (
+            fdr_pass IS NULL OR (typeof(fdr_pass) = 'integer' AND fdr_pass IN (0, 1))
+        ),
+        dev_pass INTEGER CHECK (
+            dev_pass IS NULL OR (typeof(dev_pass) = 'integer' AND dev_pass IN (0, 1))
+        ),
+        oos_pass INTEGER CHECK (
+            oos_pass IS NULL OR (typeof(oos_pass) = 'integer' AND oos_pass IN (0, 1))
+        ),
+        oos_peek_count INTEGER NOT NULL DEFAULT 0 CHECK (
+            typeof(oos_peek_count) = 'integer' AND oos_peek_count >= 0
+        ),
+        verdict TEXT NOT NULL CHECK (
+            typeof(verdict) = 'text'
+            AND verdict IN (
+                'fail_dev', 'pass_dev', 'fail_fdr', 'fail_oos',
+                'insufficient_oos', 'inconclusive_underpowered', 'promotable', 'error'
+            )
+        ),
+        evidence_grade TEXT CHECK (
+            evidence_grade IS NULL
+            OR (
+                typeof(evidence_grade) = 'text'
+                AND evidence_grade = 'dev_significant_oos_consistent'
+            )
+        ),
+        lineage_json TEXT NOT NULL CHECK (
+            typeof(lineage_json) = 'text'
+            AND json_valid(lineage_json) = 1
+            AND json_type(lineage_json) = 'object'
+        ),
+        python_version TEXT NOT NULL CHECK (
+            typeof(python_version) = 'text' AND length(trim(python_version)) > 0
+        ),
+        report_json TEXT NOT NULL CHECK (
+            typeof(report_json) = 'text'
+            AND json_valid(report_json) = 1
+            AND json_type(report_json) = 'object'
+        ),
+        prev_row_hash TEXT CHECK (prev_row_hash IS NULL OR typeof(prev_row_hash) = 'text'),
+        row_hash TEXT NOT NULL UNIQUE CHECK (
+            typeof(row_hash) = 'text' AND length(row_hash) = 64
+        ),
+        CHECK (
+            verdict != 'promotable' OR (
+                mode IS 'promote_check'
+                AND protocol_version IN (
+                    'strategy-proto-v1.0',
+                    'strategy-proto-v1.1',
+                    'strategy-proto-v1.2',
+                    'strategy-proto-v1.3',
+                    'strategy-proto-v1.4'
+                )
+                AND oos_start IS '2022-12-01'
+                AND dev_pass IS 1
+                AND fdr_pass IS 1
+                AND oos_pass IS 1
+                AND p_value IS NOT NULL
+                AND oos_peek_count BETWEEN 1 AND 3
+                AND data_tier IS 'tradeable_etf'
+                AND survivorship_unverified IS 0
+                AND evidence_grade IS 'dev_significant_oos_consistent'
+            )
+        ),
+        CHECK (
+            verdict != 'pass_dev' OR (dev_pass IS 1 AND p_value IS NOT NULL)
+        ),
+        CHECK (
+            verdict != 'fail_dev' OR (
+                dev_pass IS 0
+                AND fdr_pass IS NULL
+                AND oos_pass IS NULL
+                AND evidence_grade IS NULL
+            )
+        ),
+        CHECK (
+            verdict != 'fail_fdr' OR (
+                mode IS 'promote_check'
+                AND dev_pass IS 1
+                AND fdr_pass IS 0
+                AND oos_pass IS NULL
+                AND p_value IS NOT NULL
+            )
+        ),
+        CHECK (
+            verdict NOT IN ('fail_oos', 'insufficient_oos', 'inconclusive_underpowered') OR (
+                mode IS 'promote_check'
+                AND dev_pass IS 1
+                AND fdr_pass IS 1
+                AND oos_pass IS 0
+                AND p_value IS NOT NULL
+            )
+        ),
+        CHECK (
+            NOT (mode IS 'promote_check' AND oos_pass IS 0)
+            OR verdict IN ('fail_oos', 'insufficient_oos', 'inconclusive_underpowered')
+        ),
+        CHECK (
+            NOT (mode IS 'promote_check' AND verdict IS 'pass_dev')
+            OR (
+                dev_pass IS 1
+                AND (data_tier != 'tradeable_etf' OR survivorship_unverified IS 1)
+                AND (
+                    (fdr_pass IS NULL AND oos_pass IS NULL)
+                    OR (fdr_pass IS 1 AND oos_pass IS 1)
+                )
+            )
+        ),
+        CHECK (
+            verdict != 'error' OR (
+                dev_pass IS NULL
+                AND fdr_pass IS NULL
+                AND fdr_m IS NULL
+                AND fdr_threshold IS NULL
+                AND oos_pass IS NULL
+                AND evidence_grade IS NULL
+            )
+        ),
+        CHECK (
+            mode != 'explore' OR (
+                fdr_pass IS NULL
+                AND oos_pass IS NULL
+                AND evidence_grade IS NULL
+                AND verdict IN ('fail_dev', 'pass_dev', 'error')
+            )
+        ),
+        CHECK (
+            evidence_grade IS NULL OR oos_pass IS 1
+        ),
+        CHECK (
+            mode != 'promote_check' OR dev_pass != 1 OR p_value IS NOT NULL
+        )
+    );
+    INSERT INTO strategy_trials_v33 (
+        id, created_at, engine_version, protocol_version, spec_hash, spec_json,
+        hypothesis_family, objective_enum, mode, actor, actor_id, strategy_id,
+        data_fingerprint, data_tier, survivorship_unverified, dev_start, dev_end,
+        oos_start, oos_end, n_sessions_dev, n_sessions_oos, stat_obs, p_value,
+        n_perm, perm_seed, is_first_for_hash, fdr_m, fdr_threshold, fdr_pass,
+        dev_pass, oos_pass, oos_peek_count, verdict, evidence_grade, lineage_json,
+        python_version, report_json, prev_row_hash, row_hash
+    )
+    SELECT
+        id, created_at, engine_version, protocol_version, spec_hash, spec_json,
+        hypothesis_family, objective_enum, mode, actor, actor_id, strategy_id,
+        data_fingerprint, data_tier, survivorship_unverified, dev_start, dev_end,
+        oos_start, oos_end, n_sessions_dev, n_sessions_oos, stat_obs, p_value,
+        n_perm, perm_seed, is_first_for_hash, fdr_m, fdr_threshold, fdr_pass,
+        dev_pass, oos_pass, oos_peek_count, verdict, evidence_grade, lineage_json,
+        python_version, report_json, prev_row_hash, row_hash
+    FROM strategy_trials
+    ORDER BY id ASC;
+    DROP TRIGGER IF EXISTS trg_strategies_promote_requires_trial_insert;
+    DROP TRIGGER IF EXISTS trg_strategies_promote_requires_trial_update;
+    DROP TABLE strategy_trials;
+    ALTER TABLE strategy_trials_v33 RENAME TO strategy_trials;
+    CREATE INDEX IF NOT EXISTS idx_strategy_trials_spec_hash
+        ON strategy_trials (spec_hash);
+    CREATE INDEX IF NOT EXISTS idx_strategy_trials_family
+        ON strategy_trials (hypothesis_family);
+    CREATE INDEX IF NOT EXISTS idx_strategy_trials_gate_key
+        ON strategy_trials (engine_version, protocol_version, spec_hash, data_fingerprint);
+    CREATE INDEX IF NOT EXISTS idx_strategy_trials_proto_first
+        ON strategy_trials (protocol_version, is_first_for_hash);
+    CREATE INDEX IF NOT EXISTS idx_strategy_trials_fam_proto_verdict
+        ON strategy_trials (hypothesis_family, protocol_version, verdict);
+    CREATE TRIGGER IF NOT EXISTS trg_strategy_trials_no_update
+    BEFORE UPDATE ON strategy_trials
+    BEGIN
+        SELECT RAISE(ABORT, 'strategy_trials is append-only');
+    END;
+    CREATE TRIGGER IF NOT EXISTS trg_strategy_trials_no_delete
+    BEFORE DELETE ON strategy_trials
+    BEGIN
+        SELECT RAISE(ABORT, 'strategy_trials is append-only');
+    END;
+    CREATE TRIGGER IF NOT EXISTS trg_strategy_trials_family_immutable
+    BEFORE INSERT ON strategy_trials
+    WHEN EXISTS (
+        SELECT 1 FROM strategy_trials
+        WHERE spec_hash = NEW.spec_hash
+          AND protocol_version = NEW.protocol_version
+          AND hypothesis_family != NEW.hypothesis_family
+    )
+    BEGIN
+        SELECT RAISE(ABORT, 'strategy spec_hash hypothesis_family is immutable');
+    END;
+    CREATE TRIGGER IF NOT EXISTS trg_strategy_trials_append_only_insert
+    BEFORE INSERT ON strategy_trials
+    BEGIN
+        SELECT CASE
+            WHEN EXISTS (SELECT 1 FROM strategy_trials WHERE id = NEW.id)
+                THEN RAISE(ABORT, 'strategy_trials is append-only: REPLACE is forbidden')
+            WHEN EXISTS (SELECT 1 FROM strategy_trials WHERE row_hash = NEW.row_hash)
+                THEN RAISE(ABORT, 'strategy_trials is append-only: duplicate row_hash is forbidden')
+            WHEN NEW.id != -1
+                THEN RAISE(ABORT, 'strategy_trials is append-only: explicit id is forbidden')
+            WHEN NEW.protocol_version NOT IN (
+                'strategy-proto-v1.0',
+                'strategy-proto-v1.1',
+                'strategy-proto-v1.2',
+                'strategy-proto-v1.3',
+                'strategy-proto-v1.4'
+            )
+                THEN RAISE(ABORT, 'strategy_trials unsupported protocol_version')
+            WHEN NEW.is_first_for_hash = 1 AND EXISTS (
+                SELECT 1 FROM strategy_trials
+                WHERE spec_hash = NEW.spec_hash
+                  AND protocol_version = NEW.protocol_version
+                  AND is_first_for_hash = 1
+            )
+                THEN RAISE(
+                    ABORT, 'strategy_trials duplicate is_first_for_hash for protocol_version'
+                )
+            WHEN NEW.prev_row_hash IS NOT (
+                SELECT row_hash FROM strategy_trials ORDER BY id DESC LIMIT 1
+            )
+                THEN RAISE(ABORT, 'strategy_trials hash chain mismatch on insert')
+        END;
+    END;
+
+    CREATE TRIGGER IF NOT EXISTS trg_strategies_promote_requires_trial_insert
+    BEFORE INSERT ON strategies
+    WHEN NEW.status = 'promoted' AND NOT EXISTS (
+        SELECT 1 FROM strategy_trials
+        WHERE spec_hash = NEW.spec_hash
+          AND protocol_version IN (
+              'strategy-proto-v1.0',
+              'strategy-proto-v1.1',
+              'strategy-proto-v1.2',
+              'strategy-proto-v1.3',
+              'strategy-proto-v1.4'
+          )
+          AND oos_start = '2022-12-01'
+          AND verdict = 'promotable'
+          AND mode = 'promote_check'
+          AND dev_pass = 1
+          AND fdr_pass = 1
+          AND oos_pass = 1
+          AND data_tier = 'tradeable_etf'
+          AND survivorship_unverified = 0
+          AND evidence_grade = 'dev_significant_oos_consistent'
+    )
+    BEGIN
+        SELECT RAISE(ABORT, 'strategies promotion requires a verified promotable trial');
+    END;
+    CREATE TRIGGER IF NOT EXISTS trg_strategies_promote_requires_trial_update
+    BEFORE UPDATE OF status ON strategies
+    WHEN NEW.status = 'promoted'
+    BEGIN
+        SELECT CASE
+            WHEN EXISTS (
+                SELECT 1 FROM strategies
+                WHERE key = NEW.key AND status = 'promoted' AND id != NEW.id
+            )
+                THEN RAISE(ABORT, 'strategies promotion conflict: another version is promoted')
+            WHEN NOT EXISTS (
+                SELECT 1 FROM strategy_trials
+                WHERE spec_hash = NEW.spec_hash
+                  AND protocol_version IN (
+                      'strategy-proto-v1.0',
+                      'strategy-proto-v1.1',
+                      'strategy-proto-v1.2',
+                      'strategy-proto-v1.3',
+                      'strategy-proto-v1.4'
+                  )
+                  AND oos_start = '2022-12-01'
+                  AND verdict = 'promotable'
+                  AND mode = 'promote_check'
+                  AND dev_pass = 1
+                  AND fdr_pass = 1
+                  AND oos_pass = 1
+                  AND data_tier = 'tradeable_etf'
+                  AND survivorship_unverified = 0
+                  AND evidence_grade = 'dev_significant_oos_consistent'
+            )
+                THEN RAISE(ABORT, 'strategies promotion requires a verified promotable trial')
+        END;
+    END;
+    """,
 ]
 
 _INIT_LOCK = threading.Lock()

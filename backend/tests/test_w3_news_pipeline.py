@@ -257,7 +257,7 @@ def test_fetch_longbridge_macro_calendar_filters_us_tier1_window_and_formats_kv(
     by_title = {it.title: it for it in items}
     pce = by_title["核心 PCE 物价指数 环比"]
     assert pce.importance == 3
-    assert pce.source_name == "Longbridge Calendar"
+    assert pce.source_name == "长桥宏观日程"
     assert pce.provenance == "fact"
     assert pce.scope == "macro"
     assert pce.symbol is None
@@ -324,7 +324,7 @@ def test_fetch_longbridge_market_news_synthesizes_summary_and_filters_dirty_and_
     assert first.symbol is None
     assert first.summary.startswith("SPY 关联市场快讯：")
     assert first.source_url == "https://longbridge.com/news/101"
-    assert first.importance == 3  # Treasury auction matches Tier-1 macro
+    assert first.importance == 2  # Generic Treasury auction demoted from Tier-1
 
     assert second.title == "Insecure link item"
     assert second.source_url is None
@@ -423,7 +423,7 @@ def test_ingest_validated_briefs_is_idempotent_and_records_source(tmp_path: Path
                 title="Core PCE Price Index MoM",
                 summary="Previous: 0.3% · Estimate: 0.2%",
                 tags=["calendar", "pce"],
-                source_name="Longbridge Calendar",
+                source_name="长桥宏观日程",
                 published_at="2026-12-23T13:30:00Z",
                 provenance="fact",
             )
@@ -470,7 +470,7 @@ def test_merge_macro_catalysts_with_calendar_dedups_within_plus_minus_one_day() 
             title=title,
             summary=title,
             tags=tags,
-            source_name="Longbridge Calendar",
+            source_name="长桥宏观日程",
             source_url=None,
             published_at=pub,
             ingested_at="2026-12-23T14:00:00Z",
@@ -498,4 +498,4 @@ def test_merge_macro_catalysts_with_calendar_dedups_within_plus_minus_one_day() 
     # Duplicate external hash collapsed; static Macro Calendar PCE row suppressed via -1d match.
     assert [it.id for it in merged].count(1) == 1
     assert [it.id for it in merged].count(4) == 0
-    assert not any(it.source_name == "Macro Calendar" and "pce" in it.tags for it in merged)
+    assert not any(it.source_name == "美东宏观日程" and "pce" in it.tags for it in merged)

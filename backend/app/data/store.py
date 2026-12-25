@@ -3193,7 +3193,7 @@ STRATEGIES_TRIGGER_SQL: dict[str, str] = {
         "WHEN NEW.status = 'promoted' AND NOT EXISTS (SELECT 1 FROM strategy_trials "
         "WHERE spec_hash = NEW.spec_hash "
         "AND protocol_version IN ('strategy-proto-v1.0', 'strategy-proto-v1.1', "
-        "'strategy-proto-v1.2', 'strategy-proto-v1.3') "
+        "'strategy-proto-v1.2', 'strategy-proto-v1.3', 'strategy-proto-v1.4') "
         "AND oos_start = '2022-12-01' AND verdict = 'promotable' "
         "AND mode = 'promote_check' AND dev_pass = 1 AND fdr_pass = 1 AND oos_pass = 1 "
         "AND data_tier = 'tradeable_etf' AND survivorship_unverified = 0 "
@@ -3212,7 +3212,7 @@ STRATEGIES_TRIGGER_SQL: dict[str, str] = {
         "WHEN NOT EXISTS (SELECT 1 FROM strategy_trials "
         "WHERE spec_hash = NEW.spec_hash "
         "AND protocol_version IN ('strategy-proto-v1.0', 'strategy-proto-v1.1', "
-        "'strategy-proto-v1.2', 'strategy-proto-v1.3') "
+        "'strategy-proto-v1.2', 'strategy-proto-v1.3', 'strategy-proto-v1.4') "
         "AND oos_start = '2022-12-01' AND verdict = 'promotable' "
         "AND mode = 'promote_check' AND dev_pass = 1 AND fdr_pass = 1 AND oos_pass = 1 "
         "AND data_tier = 'tradeable_etf' AND survivorship_unverified = 0 "
@@ -3248,7 +3248,7 @@ STRATEGY_TRIAL_TRIGGER_SQL: dict[str, str] = {
         "WHEN NEW.id != -1 "
         "THEN RAISE(ABORT, 'strategy_trials is append-only: explicit id is forbidden') "
         "WHEN NEW.protocol_version NOT IN ('strategy-proto-v1.0', 'strategy-proto-v1.1', "
-        "'strategy-proto-v1.2', 'strategy-proto-v1.3') "
+        "'strategy-proto-v1.2', 'strategy-proto-v1.3', 'strategy-proto-v1.4') "
         "THEN RAISE(ABORT, 'strategy_trials unsupported protocol_version') "
         "WHEN NEW.is_first_for_hash = 1 AND EXISTS (SELECT 1 FROM strategy_trials "
         "WHERE spec_hash = NEW.spec_hash AND protocol_version = NEW.protocol_version "
@@ -3776,6 +3776,21 @@ def get_latest_strategy_trial_for_hash(
             "SELECT * FROM strategy_trials WHERE spec_hash = ? ORDER BY id DESC LIMIT 1",
             (spec_hash,),
         ).fetchone()
+    elif protocol_version == "active":
+        active_protos = sorted(sp.ACTIVE_WRITE_PROTOCOL_VERSIONS)
+        ph = ",".join("?" for _ in active_protos)
+        row = conn.execute(
+            "SELECT * FROM strategy_trials "
+            f"WHERE spec_hash = ? AND protocol_version IN ({ph}) ORDER BY id DESC LIMIT 1",
+            (spec_hash, *active_protos),
+        ).fetchone()
+        if row is not None or not fallback_any_protocol:
+            return row
+        else:
+            return conn.execute(
+                "SELECT * FROM strategy_trials WHERE spec_hash = ? ORDER BY id DESC LIMIT 1",
+                (spec_hash,),
+            ).fetchone()
     else:
         row = conn.execute(
             "SELECT * FROM strategy_trials "
@@ -4412,18 +4427,34 @@ def compute_strategy_lineage_snapshot(
     strat_trials_incl = len(strat_fam_hashes) + (
         1 if is_new_first_for_hash and spec_hash not in strat_fam_hashes else 0
     )
-    return {
-        "refs": refs_sorted,
-        "event_trials_watermark_id": watermark_id,
-        "event_trials_head_hash": head_hash,
-        "event_families": ev_fams,
-        "strategy_family_trials_incl": strat_trials_incl,
-        "strategy_family_peeks_before": strat_fam_peeks_before,
-        "n_trials_lineage": strat_trials_incl + total_ev_trials,
-        "lineage_peeks_before": strat_fam_peeks_before + total_ev_peeks,
-        "oos_scored_start": eff_oos_scored_start,
-        "embargo_sessions": embargo_sessions,
-    }
+    if protocol_version == sp.STRATEGY_PROTOCOL_VERSION_V1_4:
+        factor_screen_trials = count_screening_audit(conn, kind="strategy", stage="factor_screen")
+        return {
+            "refs": refs_sorted,
+            "event_trials_watermark_id": watermark_id,
+            "event_trials_head_hash": head_hash,
+            "event_families": ev_fams,
+            "strategy_family_trials_incl": strat_trials_incl,
+            "strategy_family_peeks_before": strat_fam_peeks_before,
+            "factor_screen_trials": factor_screen_trials,
+            "n_trials_lineage": strat_trials_incl + total_ev_trials + factor_screen_trials,
+            "lineage_peeks_before": strat_fam_peeks_before + total_ev_peeks,
+            "oos_scored_start": eff_oos_scored_start,
+            "embargo_sessions": embargo_sessions,
+        }
+    else:
+        return {
+            "refs": refs_sorted,
+            "event_trials_watermark_id": watermark_id,
+            "event_trials_head_hash": head_hash,
+            "event_families": ev_fams,
+            "strategy_family_trials_incl": strat_trials_incl,
+            "strategy_family_peeks_before": strat_fam_peeks_before,
+            "n_trials_lineage": strat_trials_incl + total_ev_trials,
+            "lineage_peeks_before": strat_fam_peeks_before + total_ev_peeks,
+            "oos_scored_start": eff_oos_scored_start,
+            "embargo_sessions": embargo_sessions,
+        }
 
 
 def insert_strategy_trial(
@@ -5475,7 +5506,18 @@ def verify_strategy_trial_chain(conn: sqlite3.Connection) -> tuple[bool, list[st
 
             exp_strat_trials_incl = len(strat_fam_first_by_proto.get((proto_ver, fam), set()))
             exp_strat_peeks_before = strat_family_peeks.get(fam, 0)
-            exp_n_trials_lineage = exp_strat_trials_incl + tot_ev_t
+            if proto_ver == sp.STRATEGY_PROTOCOL_VERSION_V1_4:
+                raw_fs_trials = lin_obj.get("factor_screen_trials", 0)
+                fs_trials_int = (
+                    raw_fs_trials
+                    if isinstance(raw_fs_trials, int)
+                    and not isinstance(raw_fs_trials, bool)
+                    and raw_fs_trials >= 0
+                    else 0
+                )
+                exp_n_trials_lineage = exp_strat_trials_incl + tot_ev_t + fs_trials_int
+            else:
+                exp_n_trials_lineage = exp_strat_trials_incl + tot_ev_t
             exp_lineage_peeks_before = exp_strat_peeks_before + tot_ev_p
             if lin_obj.get("strategy_family_trials_incl") != exp_strat_trials_incl:
                 errors.append(
@@ -5613,12 +5655,16 @@ def verify_strategy_trial_chain(conn: sqlite3.Connection) -> tuple[bool, list[st
                 or not p_valid
             ):
                 errors.append(f"strategy_trial #{row_id} verdict=fail_fdr 与阶段标记矛盾")
-            elif verdict in ("fail_oos", "insufficient_oos") and (
+            elif verdict in ("fail_oos", "insufficient_oos", "inconclusive_underpowered") and (
                 mode != "promote_check"
                 or dev_pass_raw != 1
                 or fdr_pass_raw != 1
                 or oos_pass_raw != 0
                 or not p_valid
+                or (
+                    verdict == "inconclusive_underpowered"
+                    and proto_ver != sp.STRATEGY_PROTOCOL_VERSION_V1_4
+                )
             ):
                 errors.append(f"strategy_trial #{row_id} verdict={verdict} 与阶段标记矛盾")
             elif verdict == "error" and (
@@ -5632,14 +5678,19 @@ def verify_strategy_trial_chain(conn: sqlite3.Connection) -> tuple[bool, list[st
                 errors.append(f"strategy_trial #{row_id} verdict=error 不得携带 Dev/FDR/OOS 标记")
             else:
                 pass
+            allowed_oos_fail_verdicts = (
+                ("fail_oos", "insufficient_oos", "inconclusive_underpowered")
+                if proto_ver == sp.STRATEGY_PROTOCOL_VERSION_V1_4
+                else ("fail_oos", "insufficient_oos")
+            )
             if (
                 mode == "promote_check"
                 and oos_pass_raw == 0
-                and verdict not in ("fail_oos", "insufficient_oos")
+                and verdict not in allowed_oos_fail_verdicts
             ):
                 errors.append(
                     f"strategy_trial #{row_id} promote_check 且 oos_pass=0 仅允许 "
-                    "fail_oos 或 insufficient_oos"
+                    f"{' / '.join(allowed_oos_fail_verdicts)}"
                 )
             else:
                 pass

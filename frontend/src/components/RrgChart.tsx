@@ -5,7 +5,7 @@ import { CATEGORICAL_12, CHART_COLORS } from '@/components/charts/chartTheme'
 import { ResponsiveSvgChart, type SvgTooltipState } from '@/components/charts/ResponsiveSvgChart'
 import { WarRoomSvgDefs } from '@/components/charts/warRoomSvg'
 import { cn } from '@/lib/utils'
-import { FLOW_REGIME_META, formatRrgLabel } from '@/pages/sectors/sectorDisplay'
+import { FLOW_REGIME_META, formatRrgLabel, P3_STATUS_META, type P3SectorStatus } from '@/pages/sectors/sectorDisplay'
 
 const PAD = 38
 const LABEL_MIN_GAP_Y = 14
@@ -406,6 +406,8 @@ type Props = {
   period?: 'day' | 'week'
   /** Render the interactive 12-week/20-day orbital playback bar (default true). */
   showPlaybackBar?: boolean
+  /** Optional live P3 sector rotation overlay statuses keyed by ticker symbol. */
+  p3StatusBySymbol?: Readonly<Record<string, P3SectorStatus>>
 }
 
 export const RrgChart = memo(function RrgChart({
@@ -419,6 +421,7 @@ export const RrgChart = memo(function RrgChart({
   shortLabelBySymbol,
   period,
   showPlaybackBar = true,
+  p3StatusBySymbol,
 }: Props) {
   const uid = useId().replace(/:/g, '')
   const [tooltip, setTooltip] = useState<SvgTooltipState | null>(null)
@@ -606,6 +609,16 @@ export const RrgChart = memo(function RrgChart({
     })
   }, [cleanedTrails, flowMetaBySymbol])
 
+  const hasAnyP3Overlay = useMemo(() => {
+    if (!p3StatusBySymbol) return false
+    return cleanedTrails.some((t) => Boolean(p3StatusBySymbol[t.symbol.toUpperCase()]))
+  }, [cleanedTrails, p3StatusBySymbol])
+
+  const allP3Cash = useMemo(() => {
+    if (!p3StatusBySymbol || cleanedTrails.length === 0) return false
+    return cleanedTrails.every((t) => p3StatusBySymbol[t.symbol.toUpperCase()] === 'cash')
+  }, [cleanedTrails, p3StatusBySymbol])
+
   const reducedMotion = prefersReducedMotion()
 
   return (
@@ -651,9 +664,14 @@ export const RrgChart = memo(function RrgChart({
           visible.forEach((t, i) => {
             const last = t.points.at(-1)
             if (!last) return
-            const text = formatRrgLabel(t.symbol, {
+            const baseText = formatRrgLabel(t.symbol, {
               short_label: shortLabelBySymbol?.[t.symbol],
             })
+            const p3State = isAtLatest ? p3StatusBySymbol?.[t.symbol.toUpperCase()] : undefined
+            const text =
+              p3State && p3State !== 'cash'
+                ? `${baseText}·${P3_STATUS_META[p3State].shortTag}`
+                : baseText
             rawHeads.push({
               symbol: t.symbol,
               text,
@@ -730,11 +748,11 @@ export const RrgChart = memo(function RrgChart({
                   fill="rgba(71, 85, 105, 0.34)"
                 />
                 <text
-                  x={centerX}
-                  y={centerY + orbitRadius + 15}
-                  textAnchor="middle"
+                  x={plotRight}
+                  y={plotTop - 12}
+                  textAnchor="end"
                   fontSize="12"
-                  fill="rgba(71, 85, 105, 0.56)"
+                  fill="rgba(71, 85, 105, 0.72)"
                 >
                   改善 ↻ 领先 ↻ 转弱 ↻ 落后
                 </text>
@@ -842,6 +860,8 @@ export const RrgChart = memo(function RrgChart({
                 const isHypeHalo = isAtLatest && Boolean(flowMeta?.is_local_hype)
                 const outflowKind =
                   flowMeta?.flow_regime === 'distribution' ? 'distribution' : 'sustained_outflow'
+                const p3State = isAtLatest ? p3StatusBySymbol?.[t.symbol.toUpperCase()] : undefined
+                const p3Meta = p3State ? P3_STATUS_META[p3State] : null
 
                 const showTip = () =>
                   setTooltip({
@@ -860,6 +880,11 @@ export const RrgChart = memo(function RrgChart({
                         <div className="text-secondary">
                           {last.date} · {quadrantZh}（{QUADRANT_SUBTITLE_BY_ZH[quadrantZh] ?? ''}）
                         </div>
+                        {p3Meta && (
+                          <div className="font-medium" style={{ color: p3Meta.text }}>
+                            P3 轮动：{p3Meta.label}
+                          </div>
+                        )}
                         {isAtLatest && flowMeta && (flowMeta.flow_regime || flowMeta.is_local_hype || hasLargeOutflow) && (
                           <div className="text-muted">
                             {flowMeta.flow_regime && flowMeta.flow_regime !== 'unavailable'
@@ -947,9 +972,9 @@ export const RrgChart = memo(function RrgChart({
                         cy={layout.cy}
                         r={isActive ? '13' : '10.5'}
                         fill="none"
-                        stroke="#34D399"
-                        strokeWidth="1.4"
-                        strokeOpacity={isActive ? '0.92' : '0.68'}
+                        stroke="#047857"
+                        strokeWidth="1.5"
+                        strokeOpacity={isActive ? '0.92' : '0.72'}
                         className={reducedMotion ? undefined : 'tb-pulse-redline'}
                       />
                     )}
@@ -961,9 +986,9 @@ export const RrgChart = memo(function RrgChart({
                         cy={layout.cy}
                         r={isActive ? '13' : '10.5'}
                         fill="none"
-                        stroke="#FB7185"
-                        strokeWidth="1.4"
-                        strokeOpacity={isActive ? '0.92' : '0.76'}
+                        stroke="#BE123C"
+                        strokeWidth="1.5"
+                        strokeOpacity={isActive ? '0.92' : '0.78'}
                         strokeDasharray="3 2.5"
                       />
                     )}
@@ -983,10 +1008,23 @@ export const RrgChart = memo(function RrgChart({
                               : '10.5'
                         }
                         fill="none"
-                        stroke="#FBBF24"
-                        strokeWidth="1.35"
-                        strokeOpacity={isActive ? '0.92' : '0.72'}
+                        stroke="#B45309"
+                        strokeWidth="1.4"
+                        strokeOpacity={isActive ? '0.92' : '0.76'}
                         strokeDasharray="3 2.5"
+                      />
+                    )}
+                    {p3Meta && p3State !== 'cash' && (
+                      <circle
+                        data-role="p3-overlay-ring"
+                        data-p3-status={p3State}
+                        cx={layout.cx}
+                        cy={layout.cy}
+                        r={isActive ? '9.5' : '8'}
+                        fill="none"
+                        stroke={p3Meta.stroke}
+                        strokeWidth="1.8"
+                        strokeDasharray={p3State === 'enter' ? '3 2' : p3State === 'exit' ? '2 2' : undefined}
                       />
                     )}
                     <circle
@@ -1041,7 +1079,7 @@ export const RrgChart = memo(function RrgChart({
                 className={cn(
                   'inline-flex h-7 items-center gap-1.5 rounded-md border px-2.5 text-xs font-medium transition-colors',
                   playing
-                    ? 'border-sky-400/50 bg-sky-500/15 text-sky-200'
+                    ? 'border-info/50 bg-info/12 text-info'
                     : 'border-border-strong bg-surface text-primary hover:bg-hover',
                 )}
               >
@@ -1103,7 +1141,7 @@ export const RrgChart = memo(function RrgChart({
                   className={cn(
                     'inline-flex h-7 items-center gap-1.5 rounded-md border px-2 text-xs transition-colors',
                     showResonance
-                      ? 'border-emerald-400/35 bg-emerald-500/10 text-pos'
+                      ? 'border-pos/40 bg-pos/10 text-pos'
                       : 'border-border bg-canvas text-secondary hover:text-primary',
                   )}
                   title="外圈光环：绿环 = 持续流入，琥珀虚线 = 窄涨失真，玫红虚线 = 高位派发或持续流出"
@@ -1115,7 +1153,7 @@ export const RrgChart = memo(function RrgChart({
                 {activeDate ?? '—'} · 第 {activeFrameIdx + 1}/{timelineDates.length} {unitLabel}
               </span>
               {isAtLatest && (
-                <span className="rounded border border-emerald-400/25 bg-emerald-500/10 px-1.5 py-0.5 text-xs font-medium text-pos">
+                <span className="rounded border border-pos/30 bg-pos/10 px-1.5 py-0.5 text-xs font-medium text-pos">
                   当前最新
                 </span>
               )}
@@ -1127,7 +1165,7 @@ export const RrgChart = memo(function RrgChart({
             <input
               type="range"
               aria-label="轮动时间轴滑块"
-              className="h-1.5 flex-1 cursor-pointer accent-sky-400"
+              className="h-1.5 flex-1 cursor-pointer accent-info"
               min={0}
               max={maxFrame}
               step={1}
@@ -1139,21 +1177,55 @@ export const RrgChart = memo(function RrgChart({
         </div>
       )}
 
+      {hasAnyP3Overlay && isAtLatest && (
+        <div
+          data-testid="rrg-p3-legend"
+          className="flex flex-wrap items-center gap-x-4 gap-y-1 rounded-md border border-border bg-surface px-3 py-1.5 text-xs text-secondary"
+        >
+          <span className="font-medium text-primary">P3 轮动叠加：</span>
+          {allP3Cash ? (
+            <span className="inline-flex items-center gap-1.5 text-muted">
+              <span className="inline-block h-2.5 w-2.5 rounded-full border border-slate-500" aria-hidden="true" />
+              全行业趋势现金（SPY &lt; 200DMA）
+            </span>
+          ) : (
+            <>
+              <span className="inline-flex items-center gap-1.5 text-pos">
+                <span className="inline-block h-2.5 w-2.5 rounded-full border-2 border-pos" aria-hidden="true" />
+                持（持有）
+              </span>
+              <span className="inline-flex items-center gap-1.5 text-info">
+                <span className="inline-block h-2.5 w-2.5 rounded-full border-2 border-dashed border-info" aria-hidden="true" />
+                入（待入）
+              </span>
+              <span className="inline-flex items-center gap-1.5 text-warn">
+                <span className="inline-block h-2.5 w-2.5 rounded-full border-2 border-dashed border-warn" aria-hidden="true" />
+                出（待出）
+              </span>
+              <span className="inline-flex items-center gap-1.5 text-muted">
+                <span className="inline-block h-2.5 w-2.5 rounded-full border border-slate-400" aria-hidden="true" />
+                趋势现金
+              </span>
+            </>
+          )}
+        </div>
+      )}
+
       {hasAnyResonanceMeta && showResonance && (
         <div
           data-testid="rrg-halo-legend"
           className="flex flex-wrap items-center gap-x-4 gap-y-1 rounded-md border border-border bg-canvas/55 px-3 py-1.5 text-xs text-secondary"
         >
           <span className="inline-flex items-center gap-1.5">
-            <span className="inline-block h-2.5 w-2.5 rounded-full border border-emerald-400" aria-hidden="true" />
+            <span className="inline-block h-2.5 w-2.5 rounded-full border border-pos" aria-hidden="true" />
             持续流入
           </span>
           <span className="inline-flex items-center gap-1.5">
-            <span className="inline-block h-2.5 w-2.5 rounded-full border border-dashed border-amber-400" aria-hidden="true" />
+            <span className="inline-block h-2.5 w-2.5 rounded-full border border-dashed border-warn" aria-hidden="true" />
             窄涨失真
           </span>
           <span className="inline-flex items-center gap-1.5">
-            <span className="inline-block h-2.5 w-2.5 rounded-full border border-dashed border-rose-400" aria-hidden="true" />
+            <span className="inline-block h-2.5 w-2.5 rounded-full border border-dashed border-neg" aria-hidden="true" />
             高位派发 / 持续流出
           </span>
         </div>

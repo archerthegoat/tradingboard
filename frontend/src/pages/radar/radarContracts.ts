@@ -25,7 +25,46 @@ import {
 } from '@/api/queries'
 import type { components } from '@/api/schema'
 import type { ObsidianBadgeTone, StatusBadgeTone } from '@/components/Primitives'
-import type { RecentSignalTrace } from './SignalPulseChart'
+
+/** Optional 90-day daily signal trace (price + ATR stop + exposure + beacons). */
+export type RecentSignalTracePoint = {
+  date: string
+  close: number
+  stop_level_raw?: number | null
+  exposure: number
+  equity_rel?: number | null
+  event?: 'entry' | 'exit' | 'stop_atr' | 'stop_dd' | null
+}
+
+export type RecentSignalTrace = {
+  primary_symbol: string
+  points: readonly RecentSignalTracePoint[]
+}
+
+export type RadarVerdictChipModel = {
+  key: string
+  label: string
+  value: string
+  tone?: 'neutral' | 'pos' | 'warn' | 'neg' | 'info'
+}
+
+export type RadarVerdictSlotModel = {
+  state: 'normal' | 'caution' | 'high' | 'unknown'
+  state_label: string
+  line: string
+  chips: readonly RadarVerdictChipModel[]
+}
+
+export function readRadarVerdictSlot(
+  radar: RadarScreenResponse | null | undefined,
+): RadarVerdictSlotModel | null {
+  if (!radar) return null
+  const candidate = (radar as { verdict_slot?: RadarVerdictSlotModel | null }).verdict_slot
+  if (!candidate || typeof candidate !== 'object' || typeof candidate.state_label !== 'string') {
+    return null
+  }
+  return candidate
+}
 
 // ---------------------------------------------------------------------------
 // Generated v8.0 OpenAPI `/api/screens/radar` Contract Aliases
@@ -525,6 +564,7 @@ export function useRadarBattleDeskData() {
     eventForwardPaths,
     warningKindByEventId,
     dailyVerdict: bff?.daily_verdict ?? null,
+    verdictSlot: readRadarVerdictSlot(bff),
     combinedExposurePct: bff?.combined_exposure_pct ?? bff?.daily_verdict?.combined_exposure_pct ?? null,
     exposureDeltaPp: bff?.daily_verdict?.exposure_delta_pp ?? null,
     combinedSymbolWeights: bff?.combined_symbol_weights ?? null,

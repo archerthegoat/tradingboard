@@ -29,11 +29,27 @@ from app.data import fmp, fred, store
 from app.domain.bars import Bar, is_session_complete
 
 LONG_HISTORY_START = "1990-01-01"
+SPDR_HISTORY_START = "1999-01-01"
 FMP_CHUNK_YEARS = 12
 MIN_OVERLAP_POINTS = 5
 
 # Verified zero-overlap FMP pre-2010 symbols (`0.000000` diff on 2010-01-04..2010-01-08).
 FMP_LONG_BAR_SYMBOLS: tuple[str, ...] = ("SPX", "SPY", "DJI", "RUT", "VIX")
+
+# 11 Select Sector SPDR ETFs (`1999+`, XLRE launched 2015-10, XLC launched 2018-06).
+SPDR_LONG_BAR_SYMBOLS: tuple[str, ...] = (
+    "XLK",
+    "XLF",
+    "XLV",
+    "XLI",
+    "XLY",
+    "XLP",
+    "XLE",
+    "XLU",
+    "XLB",
+    "XLRE",
+    "XLC",
+)
 
 # Free official FRED close-only daily indices & yields (`volume=None`, never `0`).
 # `NDX` is kept intentionally OUT of `fred.MACRO_BAR_SERIES` so daily freshness SLAs stay intact.
@@ -412,6 +428,48 @@ def backfill_csv_dir(
     return results
 
 
+def backfill_spdr_long_history(
+    conn: sqlite3.Connection,
+    now: datetime,
+    fmp_http: httpx.Client,
+    *,
+    start: str = SPDR_HISTORY_START,
+    symbols: Iterable[str] | None = None,
+    fmp_limiter: fmp.TokenBucket | None = None,
+) -> list[SymbolResult]:
+    """Idempotently prepend 1999+ history for the 11 SPDR sector ETFs with strict overlap guard."""
+    fetched_at = now.isoformat(timespec="seconds")
+    allow = {s.strip().upper() for s in symbols if s.strip()} if symbols is not None else None
+    results: list[SymbolResult] = []
+    for sym in SPDR_LONG_BAR_SYMBOLS:
+        if allow is not None and sym not in allow:
+            continue
+        else:
+            pass
+        stored = store.get_bars(conn, sym)
+        if stored and stored[0].date <= start:
+            results.append(SymbolResult(sym, "unchanged", 0, f"已覆盖至 {stored[0].date}"))
+            continue
+        else:
+            pass
+        end_window = (
+            (date.fromisoformat(stored[0].date) + timedelta(days=30)).isoformat()
+            if stored
+            else now.date().isoformat()
+        )
+        try:
+            bars = _fetch_fmp_chunked(fmp_http, sym, start, end_window, limiter=fmp_limiter)
+        except (httpx.HTTPError, ValueError) as exc:
+            results.append(SymbolResult(sym, "failed", 0, f"FMP SPDR 回补失败：{_safe_error(exc)}"))
+            continue
+        if not stored:
+            bars = [b for b in bars if is_session_complete(b.date, now)]
+        else:
+            pass
+        results.append(backfill_bars_prepend(conn, sym, bars, "fmp", fetched_at, is_rate=False))
+    return results
+
+
 def backfill_macro_long_history(
     conn: sqlite3.Connection,
     now: datetime,
@@ -422,6 +480,8 @@ def backfill_macro_long_history(
     symbols: Iterable[str] | None = None,
     csv_dir: Path | None = None,
     fmp_limiter: fmp.TokenBucket | None = None,
+    include_spdr: bool = False,
+    spdr_start: str = SPDR_HISTORY_START,
 ) -> BackfillReport:
     """Idempotently prepend verified pre-2010 macro/index history from FMP, FRED, and CSV."""
     fetched_at = now.isoformat(timespec="seconds")
@@ -515,6 +575,20 @@ def backfill_macro_long_history(
                 )
                 continue
             results.append(backfill_series_prepend(conn, key, pts, "fred", fetched_at))
+    else:
+        pass
+
+    if fmp_http is not None and include_spdr:
+        results.extend(
+            backfill_spdr_long_history(
+                conn,
+                now,
+                fmp_http,
+                start=spdr_start,
+                symbols=allow,
+                fmp_limiter=fmp_limiter,
+            )
+        )
     else:
         pass
 

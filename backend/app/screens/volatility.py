@@ -6,12 +6,12 @@ from collections.abc import Callable
 from dataclasses import dataclass
 from typing import Literal
 
-from fastapi import APIRouter, Request, Response
+from fastapi import APIRouter, HTTPException, Request, Response
 from pydantic import BaseModel, Field
 
 from app.data import cboe, squeezemetrics, store
 from app.deps import ReadConn
-from app.domain import market, volatility
+from app.domain import market, spx_path, volatility
 from app.domain.market import ChangeMode, Series
 from app.screens import memo
 from app.screens import options as options_screen
@@ -21,9 +21,11 @@ from app.screens.market import (
     GEX_SOURCE,
     RV20_WINDOW,
     CollateralStateModel,
+    CrossAssetMatrixModel,
     GexRegime,
     VolTermHysteresisModel,
     build_collateral_state_model,
+    build_cross_asset_matrix,
     build_vol_term_hysteresis_model,
     compute_spx_gex_stats,
     rolling_rv20_series,
@@ -278,6 +280,97 @@ class CoreAnchorModel(BaseModel):
     rv20_series: list[CoreAnchorRvPointModel] = Field(default_factory=list)
 
 
+class SpxPriceBandModel(BaseModel):
+    low: float
+    high: float
+
+
+class SpxBranchProbsModel(BaseModel):
+    bear: float
+    range: float
+    bull: float
+    sample_count: int
+    dirichlet_prior: float
+
+
+class SpxRegimeStateModel(BaseModel):
+    above_ema20: bool | None = None
+    above_ma50: bool | None = None
+
+
+class SpxForecastDayModel(BaseModel):
+    step: int
+    date: str
+    session_type: spx_path.SessionType
+    events: list[str] = Field(default_factory=list)
+    variance_mult: float
+    mult_source: str
+    cum_sigma_pct: float
+    median: float
+    band_68: SpxPriceBandModel
+    band_90: SpxPriceBandModel
+
+
+class SpxBucketScoreModel(BaseModel):
+    n_origins: int
+    brier_score: float | None = None
+    brier_skill_vs_uniform: float | None = None
+    cov_68_pct: float | None = None
+    cov_90_pct: float | None = None
+
+
+class SpxPathScorecardModel(BaseModel):
+    n_origins: int
+    brier_score: float | None = None
+    brier_uniform: float
+    brier_skill_vs_uniform: float | None = None
+    cov_68_pct: float | None = None
+    cov_90_pct: float | None = None
+    by_vol_term: dict[str, SpxBucketScoreModel] = Field(default_factory=dict)
+    by_gex_regime: dict[str, SpxBucketScoreModel] = Field(default_factory=dict)
+
+
+class SpxWeeklyPriorsResponse(BaseModel):
+    schema_version: Literal["tb.spx_weekly_priors/1"] = "tb.spx_weekly_priors/1"
+    model_version: str = spx_path.SPX_PATH_MODEL_VERSION
+    as_of: str | None = None
+    spot: float | None = None
+    horizon_days: int
+    scorecard_days: int
+    contains_personal_positions: Literal[False] = False
+    is_sr_wall: Literal[False] = False
+    vol_term_state: spx_path.VolTermState
+    iv_source: str
+    iv_annual_pct: float | None = None
+    rv_annual_pct: float | None = None
+    vrp_shrinkage_factor: float
+    base_sigma_daily_pct: float | None = None
+    gex_regime: spx_path.GexRegimeKey
+    regime_state: SpxRegimeStateModel
+    branch_probs: SpxBranchProbsModel
+    days: list[SpxForecastDayModel] = Field(default_factory=list)
+    fhs_sample_count: int = 0
+    fhs_fallback_normal: bool = True
+    scorecard: SpxPathScorecardModel
+    warnings: list[str] = Field(default_factory=list)
+
+
+class SpxPathCompactSummaryModel(BaseModel):
+    model_version: str = spx_path.SPX_PATH_MODEL_VERSION
+    as_of: str | None = None
+    spot: float | None = None
+    horizon_days: int
+    vol_term_state: spx_path.VolTermState
+    branch_probs: SpxBranchProbsModel
+    day_end_band_68: SpxPriceBandModel | None = None
+    day_end_band_90: SpxPriceBandModel | None = None
+    brier_score: float | None = None
+    cov_68_pct: float | None = None
+    cov_90_pct: float | None = None
+    event_count: int = 0
+    is_sr_wall: Literal[False] = False
+
+
 class VolatilityScreen(BaseModel):
     as_of: str | None
     volatility_version: str
@@ -298,6 +391,8 @@ class VolatilityScreen(BaseModel):
     collateral_state: CollateralStateModel | None = None
     expected_ranges: ExpectedRangesPanelModel | None = None
     options_structure: options_screen.OptionsStructurePanelModel | None = None
+    cross_asset_matrix: CrossAssetMatrixModel | None = None
+    spx_path: SpxPathCompactSummaryModel | None = None
 
 
 class _Loader:
@@ -922,6 +1017,8 @@ def _build_volatility_screen(conn: sqlite3.Connection) -> VolatilityScreen:
         as_of=as_of,
         symbol="SPY",
     )
+    cross_asset_matrix = build_cross_asset_matrix(conn, as_of=as_of)
+    spx_path_summary = build_spx_path_summary(conn, as_of=as_of)
 
     return VolatilityScreen(
         as_of=as_of,
@@ -949,11 +1046,191 @@ def _build_volatility_screen(conn: sqlite3.Connection) -> VolatilityScreen:
         collateral_state=collateral_state,
         expected_ranges=expected_ranges,
         options_structure=options_structure,
+        cross_asset_matrix=cross_asset_matrix,
+        spx_path=spx_path_summary,
     )
 
 
+_SPX_PRIORS_ALLOWED_PARAMS: frozenset[str] = frozenset({"horizon_days", "scorecard_days", "as_of"})
+
+
+def _forecast_to_response(fc: spx_path.SpxPathForecast) -> SpxWeeklyPriorsResponse:
+    return SpxWeeklyPriorsResponse(
+        model_version=fc.model_version,
+        as_of=fc.as_of,
+        spot=fc.spot,
+        horizon_days=fc.horizon_days,
+        scorecard_days=fc.scorecard_days,
+        vol_term_state=fc.vol_term_state,
+        iv_source=fc.iv_source,
+        iv_annual_pct=fc.iv_annual_pct,
+        rv_annual_pct=fc.rv_annual_pct,
+        vrp_shrinkage_factor=fc.vrp_shrinkage_factor,
+        base_sigma_daily_pct=fc.base_sigma_daily_pct,
+        gex_regime=fc.gex_regime,
+        regime_state=SpxRegimeStateModel(
+            above_ema20=fc.regime_state.above_ema20,
+            above_ma50=fc.regime_state.above_ma50,
+        ),
+        branch_probs=SpxBranchProbsModel(
+            bear=fc.branch_probs.bear,
+            range=fc.branch_probs.range,
+            bull=fc.branch_probs.bull,
+            sample_count=fc.branch_probs.sample_count,
+            dirichlet_prior=fc.branch_probs.dirichlet_prior,
+        ),
+        days=[
+            SpxForecastDayModel(
+                step=d.step,
+                date=d.date,
+                session_type=d.session_type,
+                events=list(d.events),
+                variance_mult=d.variance_mult,
+                mult_source=d.mult_source,
+                cum_sigma_pct=d.cum_sigma_pct,
+                median=d.median,
+                band_68=SpxPriceBandModel(low=d.band_68.low, high=d.band_68.high),
+                band_90=SpxPriceBandModel(low=d.band_90.low, high=d.band_90.high),
+            )
+            for d in fc.days
+        ],
+        fhs_sample_count=fc.fhs_sample_count,
+        fhs_fallback_normal=fc.fhs_fallback_normal,
+        scorecard=SpxPathScorecardModel(
+            n_origins=fc.scorecard.n_origins,
+            brier_score=fc.scorecard.brier_score,
+            brier_uniform=fc.scorecard.brier_uniform,
+            brier_skill_vs_uniform=fc.scorecard.brier_skill_vs_uniform,
+            cov_68_pct=fc.scorecard.cov_68_pct,
+            cov_90_pct=fc.scorecard.cov_90_pct,
+            by_vol_term={
+                k: SpxBucketScoreModel(
+                    n_origins=v.n_origins,
+                    brier_score=v.brier_score,
+                    brier_skill_vs_uniform=v.brier_skill_vs_uniform,
+                    cov_68_pct=v.cov_68_pct,
+                    cov_90_pct=v.cov_90_pct,
+                )
+                for k, v in fc.scorecard.by_vol_term.items()
+            },
+            by_gex_regime={
+                k: SpxBucketScoreModel(
+                    n_origins=v.n_origins,
+                    brier_score=v.brier_score,
+                    brier_skill_vs_uniform=v.brier_skill_vs_uniform,
+                    cov_68_pct=v.cov_68_pct,
+                    cov_90_pct=v.cov_90_pct,
+                )
+                for k, v in fc.scorecard.by_gex_regime.items()
+            },
+        ),
+        warnings=list(fc.warnings),
+    )
+
+
+def _load_spx_path_response(
+    conn: sqlite3.Connection,
+    *,
+    horizon_days: int = 5,
+    scorecard_days: int = 252,
+    as_of: str | None = None,
+) -> SpxWeeklyPriorsResponse:
+    if horizon_days < 3 or horizon_days > 10:
+        raise ValueError("horizon_days 必须在 3..10 之间")
+    else:
+        pass
+    if scorecard_days < 20 or scorecard_days > 504:
+        raise ValueError("scorecard_days 必须在 20..504 之间")
+    else:
+        pass
+    eff_as_of: str | None = None
+    if as_of is not None:
+        cleaned = as_of.strip()
+        if len(cleaned) != 10:
+            raise ValueError("as_of 必须为 YYYY-MM-DD 格式")
+        else:
+            from datetime import date as _date
+
+            _date.fromisoformat(cleaned)
+            eff_as_of = cleaned
+    else:
+        pass
+    loader = _Loader(conn)
+    spx_bars = store.get_bars(conn, "SPX", end_date=eff_as_of)
+    vix_pts, _ = loader.iv_series("CBOE_VIX")
+    vix9d_pts, _ = loader.iv_series("CBOE_VIX9D")
+    vix3m_pts, _ = loader.iv_series("CBOE_VIX3M")
+    gex_pts = loader.series(squeezemetrics.GEX_KEY)
+    fc = spx_path.project_spx_path(
+        spx_bars,
+        vix_series=vix_pts,
+        vix9d_series=vix9d_pts,
+        vix3m_series=vix3m_pts,
+        gex_series=gex_pts,
+        horizon_days=horizon_days,
+        scorecard_days=scorecard_days,
+        as_of=eff_as_of,
+    )
+    return _forecast_to_response(fc)
+
+
+def spx_weekly_priors_screen(
+    conn: sqlite3.Connection,
+    *,
+    horizon_days: int = 5,
+    scorecard_days: int = 252,
+    as_of: str | None = None,
+) -> SpxWeeklyPriorsResponse:
+    key = f"spx-weekly-priors:v1:h={horizon_days}:sc={scorecard_days}:a={as_of or 'live'}"
+    return remember(
+        conn,
+        key,
+        lambda: _load_spx_path_response(
+            conn,
+            horizon_days=horizon_days,
+            scorecard_days=scorecard_days,
+            as_of=as_of,
+        ),
+    )
+
+
+def build_spx_path_summary(
+    conn: sqlite3.Connection,
+    *,
+    horizon_days: int = 5,
+    scorecard_days: int = 252,
+    as_of: str | None = None,
+) -> SpxPathCompactSummaryModel | None:
+    resp = spx_weekly_priors_screen(
+        conn,
+        horizon_days=horizon_days,
+        scorecard_days=scorecard_days,
+        as_of=as_of,
+    )
+    if resp.spot is None:
+        return None
+    else:
+        last_day = resp.days[-1] if resp.days else None
+        ev_cnt = sum(len(d.events) for d in resp.days)
+        return SpxPathCompactSummaryModel(
+            model_version=resp.model_version,
+            as_of=resp.as_of,
+            spot=resp.spot,
+            horizon_days=resp.horizon_days,
+            vol_term_state=resp.vol_term_state,
+            branch_probs=resp.branch_probs,
+            day_end_band_68=last_day.band_68 if last_day is not None else None,
+            day_end_band_90=last_day.band_90 if last_day is not None else None,
+            brier_score=resp.scorecard.brier_score,
+            cov_68_pct=resp.scorecard.cov_68_pct,
+            cov_90_pct=resp.scorecard.cov_90_pct,
+            event_count=ev_cnt,
+            is_sr_wall=False,
+        )
+
+
 def volatility_screen(conn: sqlite3.Connection) -> VolatilityScreen:
-    return remember(conn, "volatility:v12", lambda: _build_volatility_screen(conn))
+    return remember(conn, "volatility:v13", lambda: _build_volatility_screen(conn))
 
 
 @router.get(
@@ -961,5 +1238,51 @@ def volatility_screen(conn: sqlite3.Connection) -> VolatilityScreen:
 )
 def get_volatility_screen(request: Request, conn: ReadConn) -> Response:
     return memo.cached_response(
-        request, conn, "volatility:v12", lambda: _build_volatility_screen(conn)
+        request, conn, "volatility:v13", lambda: _build_volatility_screen(conn)
     )
+
+
+@router.get(
+    "/api/screens/spx-weekly-priors",
+    operation_id="getSpxWeeklyPriors",
+    response_model=SpxWeeklyPriorsResponse,
+)
+def get_spx_weekly_priors(
+    request: Request,
+    conn: ReadConn,
+    horizon_days: int = 5,
+    scorecard_days: int = 252,
+    as_of: str | None = None,
+) -> Response:
+    """Native daily SPX scenario cone & trailing causal OOS scorecard (zero personal data)."""
+    unexpected = sorted(set(request.query_params.keys()) - _SPX_PRIORS_ALLOWED_PARAMS)
+    if unexpected:
+        raise HTTPException(
+            status_code=422,
+            detail=f"不支持或禁止传入的查询参数：{', '.join(unexpected)}",
+        )
+    else:
+        pass
+    if horizon_days < 3 or horizon_days > 10:
+        raise HTTPException(status_code=422, detail="horizon_days 必须在 3..10 之间")
+    else:
+        pass
+    if scorecard_days < 20 or scorecard_days > 504:
+        raise HTTPException(status_code=422, detail="scorecard_days 必须在 20..504 之间")
+    else:
+        pass
+    try:
+        key = f"spx-weekly-priors:v1:h={horizon_days}:sc={scorecard_days}:a={as_of or 'live'}"
+        return memo.cached_response(
+            request,
+            conn,
+            key,
+            lambda: _load_spx_path_response(
+                conn,
+                horizon_days=horizon_days,
+                scorecard_days=scorecard_days,
+                as_of=as_of,
+            ),
+        )
+    except ValueError as exc:
+        raise HTTPException(status_code=422, detail=str(exc)) from exc

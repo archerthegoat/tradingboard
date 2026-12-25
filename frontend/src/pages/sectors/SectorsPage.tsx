@@ -1,5 +1,5 @@
 import { useQuery, useQueryClient } from '@tanstack/react-query'
-import { CheckCircle2, ChevronDown, ChevronRight, Info, MinusCircle, XCircle } from 'lucide-react'
+import { ChevronDown, ChevronRight, Info } from 'lucide-react'
 import { type CSSProperties, useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { useSearchParams } from 'react-router'
 import {
@@ -9,10 +9,11 @@ import {
   rotationPullbacksQuery,
   sectorQuery,
   type SectorRow,
-  type SectorsScreen,
   sectorsQuery,
+  type SectorsScreenWithP3,
 } from '@/api/queries'
 import { useReportAiContext } from '@/components/AiWorkspaceContext'
+import { DraggableContextBlock } from '@/components/ModuleCard'
 import {
   DataTable,
   type DataTableColumn,
@@ -44,15 +45,20 @@ import {
   formatSectorIdentity,
   isCoverageIncomplete,
   isSignificantOutflow,
+  normalizeP3OverlayStatus,
+  P3_STATUS_META,
+  type P3SectorStatus,
   resolveAssetClass,
   resolveFlowRegime,
   type SectorAssetClass,
 } from './sectorDisplay'
 import { strength } from './sectorStyles'
 
+export type { P3SectorStatus }
+
 const SORT_KEYS = ['rel_1d', 'rel_1w', 'rel_1m', 'large_net', 'large_net_5d'] as const
 type SortKey = (typeof SORT_KEYS)[number]
-const GROUP_KEYS = ['themes', 'xl', 'styles'] as const
+const GROUP_KEYS = ['xl', 'themes', 'styles'] as const
 type GroupKey = (typeof GROUP_KEYS)[number]
 const ASSET_CLASS_FILTERS = ['all', 'etf', 'basket'] as const
 type AssetClassFilter = (typeof ASSET_CLASS_FILTERS)[number]
@@ -63,8 +69,8 @@ type SectorStageView = (typeof VIEW_KEYS)[number]
 type TrailPrefs = { periodByGroup: Record<GroupKey, 'day' | 'week'>; weeks: number; days: number }
 
 const TABS = [
-  { value: 'themes', label: '核心赛道' },
-  { value: 'xl', label: '标准 11' },
+  { value: 'xl', label: '11 GICS SPDR' },
+  { value: 'themes', label: '核心赛道 17' },
   { value: 'styles', label: '风格' },
 ] as const
 
@@ -101,13 +107,6 @@ const SCATTER_EXPLAINER = [
   '气泡面积映射 5 日量比 (RVOL 5D)，尾箭指向 1 周前 → 今日的动量位移方向；查看当日 vs 5 日大单承接请切至右侧「1D/5D 资金流」视图。',
 ] as const
 
-const POSTCLOSE_SHORT_LABEL: Record<string, string> = {
-  tech_leadership: 'QQQ÷SPY',
-  large_etf_flow: '宽基大单',
-  sector_breadth: 'XL 广度',
-  ema20_reclaim: '20EMA',
-}
-
 const COT_COLS: readonly DataTableColumn<CotRow>[] = [
   { id: 'sym', header: '合约', render: (r) => <><span className="font-mono font-medium text-primary">{r.symbol}</span><span className="ml-2 text-secondary">{r.label}</span></> },
   { id: 'net', header: '非商业净头寸', numeric: true, render: (r) => <span className={changeColor(r.net)}>{r.net == null ? '—' : `${r.net > 0 ? '+' : ''}${Math.round(r.net).toLocaleString('en-US')}`}</span> },
@@ -127,13 +126,19 @@ function sortDescNullLast<T>(items: readonly T[], get: (x: T) => number | null |
   })
 }
 
-export function SectorsPage({ embedded = false }: { embedded?: boolean } = {}) {
+export function SectorsPage({
+  embedded = false,
+  p3StatusBySymbol,
+}: {
+  embedded?: boolean
+  p3StatusBySymbol?: Readonly<Record<string, P3SectorStatus>>
+} = {}) {
   const query = useQuery(sectorsQuery)
   const market = useQuery(marketQuery)
   const [searchParams, setSearchParams] = useSearchParams()
 
   const rawGroup = searchParams.get('group')?.trim() ?? null
-  const group: GroupKey = rawGroup && (GROUP_KEYS as readonly string[]).includes(rawGroup) ? (rawGroup as GroupKey) : 'themes'
+  const group: GroupKey = rawGroup && (GROUP_KEYS as readonly string[]).includes(rawGroup) ? (rawGroup as GroupKey) : 'xl'
   const rawClass = searchParams.get('class')?.trim() ?? null
   const parsedAssetClass: AssetClassFilter =
     rawClass && (ASSET_CLASS_FILTERS as readonly string[]).includes(rawClass) ? (rawClass as AssetClassFilter) : 'all'
@@ -150,7 +155,25 @@ export function SectorsPage({ embedded = false }: { embedded?: boolean } = {}) {
     enabled: activeView === 'pullbacks',
   })
 
-  const data = query.data
+  const data = query.data as SectorsScreenWithP3 | undefined
+  const resolvedP3StatusBySymbol = useMemo<Readonly<Record<string, P3SectorStatus>>>(() => {
+    const merged: Record<string, P3SectorStatus> = {}
+    const overlay = data?.p3_overlay
+    if (overlay && typeof overlay === 'object') {
+      for (const [sym, entry] of Object.entries(overlay)) {
+        const normalized = normalizeP3OverlayStatus(entry?.status)
+        if (normalized) {
+          merged[sym.toUpperCase()] = normalized
+        }
+      }
+    }
+    if (p3StatusBySymbol) {
+      for (const [sym, status] of Object.entries(p3StatusBySymbol)) {
+        merged[sym.toUpperCase()] = status
+      }
+    }
+    return merged
+  }, [data?.p3_overlay, p3StatusBySymbol])
   const symbolOwnerGroup = useMemo<GroupKey | null>(() => {
     if (!data || !parsedSymbol) return null
     const req = data.groups.find((g) => g.key === group)
@@ -206,7 +229,7 @@ export function SectorsPage({ embedded = false }: { embedded?: boolean } = {}) {
           const next = new URLSearchParams(prev)
           next.delete('etf')
           if (patch.group !== undefined) {
-            if (patch.group === 'themes') next.delete('group')
+            if (patch.group === 'xl') next.delete('group')
             else next.set('group', patch.group)
             if (patch.group !== 'themes') {
               next.delete('class')
@@ -244,8 +267,8 @@ export function SectorsPage({ embedded = false }: { embedded?: boolean } = {}) {
   useEffect(() => {
     const d = new URLSearchParams(searchParams)
     d.delete('etf')
-    if (effectiveGroup === 'themes') {
-      if (searchParams.get('group') !== 'themes') d.delete('group')
+    if (effectiveGroup === 'xl') {
+      if (searchParams.get('group') !== 'xl') d.delete('group')
     } else d.set('group', effectiveGroup)
     if (effectiveAssetClass === 'all') d.delete('class')
     else d.set('class', effectiveAssetClass)
@@ -551,10 +574,6 @@ export function SectorsPage({ embedded = false }: { embedded?: boolean } = {}) {
         />
       </section>
 
-      {data.postclose_confirmation && (
-        <PostcloseConfirmationBar confirmation={data.postclose_confirmation} />
-      )}
-
       {activeView === 'pullbacks' ? (
         <div className="flex flex-col gap-3">
           <div className="flex flex-wrap items-center justify-between gap-2">
@@ -584,26 +603,36 @@ export function SectorsPage({ embedded = false }: { embedded?: boolean } = {}) {
         </div>
       ) : (
         <div className="grid items-start gap-4 xl:grid-cols-2">
-          <RankingTable
-            effectiveGroup={effectiveGroup}
-            assetClass={effectiveAssetClass}
-            assetClassCounts={assetClassCounts}
-            onAssetClassChange={handleAssetClassChange}
-            cluster={effectiveCluster}
-            clusterCounts={clusterCounts}
-            onClusterChange={handleClusterChange}
-            rows={activeGroup?.rows ?? []}
-            flowsConnected={Boolean(data.flows_connected)}
-            sort={sort}
-            onSort={(k) => patchParams({ sort: k })}
-            selected={selected}
-            cursorKey={cursorKey}
-            hovered={hovered}
-            detailPeriod={detailPeriod}
-            rowRef={rowRef}
-            onHover={setHovered}
-            onSelect={selectSymbol}
-          />
+          <DraggableContextBlock
+            moduleId={`sectors:ranking:${effectiveGroup}`}
+            kind="sector_ranking"
+            title={`强弱与资金流排名 (${groupLabel})`}
+            asOf={data.as_of ?? null}
+            route="/market?tab=sectors"
+            compact
+          >
+            <RankingTable
+              effectiveGroup={effectiveGroup}
+              assetClass={effectiveAssetClass}
+              assetClassCounts={assetClassCounts}
+              onAssetClassChange={handleAssetClassChange}
+              cluster={effectiveCluster}
+              clusterCounts={clusterCounts}
+              onClusterChange={handleClusterChange}
+              rows={activeGroup?.rows ?? []}
+              flowsConnected={Boolean(data.flows_connected)}
+              sort={sort}
+              onSort={(k) => patchParams({ sort: k })}
+              selected={selected}
+              cursorKey={cursorKey}
+              hovered={hovered}
+              detailPeriod={detailPeriod}
+              rowRef={rowRef}
+              onHover={setHovered}
+              onSelect={selectSymbol}
+              p3StatusBySymbol={resolvedP3StatusBySymbol}
+            />
+          </DraggableContextBlock>
 
           <div className={cn('flex flex-col gap-3', embedded ? 'xl:sticky xl:top-[64px]' : 'xl:sticky xl:top-3')}>
             <div className="flex flex-wrap items-center justify-between gap-2">
@@ -695,6 +724,7 @@ export function SectorsPage({ embedded = false }: { embedded?: boolean } = {}) {
                     onSelect={selectSymbol}
                     flowMetaBySymbol={flowMetaBySymbol}
                     shortLabelBySymbol={shortLabelBySymbol}
+                    p3StatusBySymbol={effectiveGroup === 'xl' ? resolvedP3StatusBySymbol : undefined}
                   />
                 </div>
               </TelemetryPlate>
@@ -776,92 +806,6 @@ export function SectorsPage({ embedded = false }: { embedded?: boolean } = {}) {
   )
 }
 
-function PostcloseConfirmationBar({
-  confirmation,
-}: {
-  confirmation: NonNullable<SectorsScreen['postclose_confirmation']>
-}) {
-  const columns = confirmation.columns ?? []
-  const isStressed = confirmation.tone === 'neg' || confirmation.tone === 'warn'
-
-  return (
-    <section
-      aria-label="盘后四柱结构确认"
-      data-verdict-code={confirmation.verdict_code}
-      data-tone={confirmation.tone}
-      className={cn(
-        'tb-plate flex flex-col gap-3 px-4 py-3 text-xs tabular-nums',
-        isStressed && confirmation.tone === 'neg' && 'border-l-2 border-l-neg/75',
-        isStressed && confirmation.tone === 'warn' && 'border-l-2 border-l-warn/75',
-      )}
-    >
-      <div className="flex flex-wrap items-center justify-between gap-2">
-        <div className="flex min-w-0 flex-wrap items-center gap-2">
-          <span className="font-semibold text-primary">盘后四柱结构确认</span>
-          <StatusBadge tone={confirmation.tone}>
-            {confirmation.verdict_label_zh} · {confirmation.passed_count}/{confirmation.available_count || 4}
-          </StatusBadge>
-          <span className="text-secondary">{confirmation.summary_zh}</span>
-        </div>
-        {confirmation.as_of && (
-          <span className="shrink-0 font-mono text-xs text-muted">截至 {confirmation.as_of}</span>
-        )}
-      </div>
-
-      {columns.length > 0 && (
-        <div className="grid grid-cols-1 gap-2 sm:grid-cols-2 lg:grid-cols-4">
-          {columns.map((col) => {
-            const shortLabel = POSTCLOSE_SHORT_LABEL[col.key] ?? col.label_zh
-            const passed = col.passed
-            return (
-              <div
-                key={col.key}
-                data-postclose-col={col.key}
-                data-passed={passed == null ? 'missing' : String(passed)}
-                title={col.note_zh}
-                className={cn(
-                  'tb-plate-hairline flex flex-col gap-1 px-3 py-2',
-                  passed === true && 'border-l-2 border-l-pos/50',
-                  passed === false && 'border-l-2 border-l-neg/55',
-                )}
-              >
-                <div className="flex items-center justify-between gap-2">
-                  <span className="font-medium text-primary">{shortLabel}</span>
-                  <span
-                    className={cn(
-                      'inline-flex items-center gap-1 font-medium',
-                      passed === true ? 'text-pos' : passed === false ? 'text-neg' : 'text-muted',
-                    )}
-                  >
-                    {passed === true ? (
-                      <>
-                        <CheckCircle2 className="h-3.5 w-3.5" aria-hidden="true" />
-                        <span>通过</span>
-                      </>
-                    ) : passed === false ? (
-                      <>
-                        <XCircle className="h-3.5 w-3.5" aria-hidden="true" />
-                        <span>未通过</span>
-                      </>
-                    ) : (
-                      <>
-                        <MinusCircle className="h-3.5 w-3.5" aria-hidden="true" />
-                        <span>暂缺</span>
-                      </>
-                    )}
-                  </span>
-                </div>
-                <div className="font-mono text-table font-semibold text-primary">{col.reading}</div>
-                <p className="truncate text-xs text-muted">{col.note_zh}</p>
-              </div>
-            )
-          })}
-        </div>
-      )}
-    </section>
-  )
-}
-
 function resolveRankingRowTone(
   row: SectorRow,
   showRoseOutflowPill: boolean,
@@ -892,6 +836,7 @@ function RankingTable(p: {
   rowRef: (k: string) => (el: HTMLElement | null) => void
   onHover: (s: string | null) => void
   onSelect: (s: string) => void
+  p3StatusBySymbol?: Readonly<Record<string, P3SectorStatus>>
 }) {
   const qc = useQueryClient()
   const hoverPrefetchTimerRef = useRef<number | null>(null)
@@ -1078,6 +1023,17 @@ function RankingTable(p: {
                           {classBadge.label}
                         </StatusBadge>
                       )}
+                      {p.p3StatusBySymbol?.[row.symbol.toUpperCase()] && (() => {
+                        const p3 = P3_STATUS_META[p.p3StatusBySymbol[row.symbol.toUpperCase()]!]
+                        return (
+                          <StatusBadge
+                            tone={p3.tone}
+                            title={`P3 周度行业轮动：${p3.label}`}
+                          >
+                            {p3.label}
+                          </StatusBadge>
+                        )
+                      })()}
                       {showIncomplete && (
                         <span
                           data-incomplete="true"

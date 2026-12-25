@@ -70,6 +70,12 @@ RSS_FEEDS: tuple[tuple[str, str, str, NewsCatalystType, NewsProvenance], ...] = 
     ),
 )
 
+_LOW_SIGNAL_AUCTION_RE = re.compile(
+    r"bill\s+auction|4\s*-?\s*w(?:eek)?|8\s*-?\s*w(?:eek)?|13\s*-?\s*w(?:eek)?|"
+    r"26\s*-?\s*w(?:eek)?|52\s*-?\s*w(?:eek)?|accepted\s+bids|total\s+competitive",
+    re.IGNORECASE,
+)
+
 _TIER1_MACRO_PATTERNS: tuple[re.Pattern[str], ...] = (
     re.compile(r"(?<![a-z0-9])(?:fomc|fed|federal reserve)(?![a-z0-9])", re.IGNORECASE),
     re.compile(r"(?<![a-z0-9])cpi(?![a-z0-9])", re.IGNORECASE),
@@ -81,7 +87,7 @@ _TIER1_MACRO_PATTERNS: tuple[re.Pattern[str], ...] = (
     re.compile(r"retail\s+sales", re.IGNORECASE),
     re.compile(r"jobless\s+claims", re.IGNORECASE),
     re.compile(r"(?<![a-z0-9])unemployment(?![a-z0-9])", re.IGNORECASE),
-    re.compile(r"(?<![a-z0-9])(?:treasury|auction)(?![a-z0-9])", re.IGNORECASE),
+    re.compile(r"(?:10-?year\s+note|30-?year\s+bond)", re.IGNORECASE),
 )
 
 _CANONICAL_CODE_PATTERNS: tuple[tuple[str, tuple[re.Pattern[str], ...]], ...] = (
@@ -267,7 +273,24 @@ def _canonical_event_codes(text: str) -> list[str]:
 
 
 def _is_tier1_macro(text: str) -> bool:
-    return any(pat.search(text) is not None for pat in _TIER1_MACRO_PATTERNS)
+    if _LOW_SIGNAL_AUCTION_RE.search(text) is not None:
+        return False
+    else:
+        return any(pat.search(text) is not None for pat in _TIER1_MACRO_PATTERNS)
+
+
+def _classify_macro_importance(
+    text: str,
+    *,
+    is_policy: bool = False,
+    has_codes: bool = False,
+) -> int:
+    if _LOW_SIGNAL_AUCTION_RE.search(text) is not None:
+        return 1
+    elif is_policy or has_codes or _is_tier1_macro(text):
+        return 3
+    else:
+        return 2
 
 
 def _extract_entry_text(entry: ET.Element, names: tuple[str, ...]) -> str:
@@ -356,6 +379,7 @@ def _parse_rss_xml_prepared(
         raise ValueError(f"RSS XML 解析失败：{exc}") from exc
 
     now_utc = now.replace(tzinfo=UTC) if now.tzinfo is None else now.astimezone(UTC)
+    now_iso = _to_utc_iso(now_utc)
     cutoff_utc = now_utc - timedelta(hours=max(0, int(max_age_hours)))
 
     entries = [elem for elem in root.iter() if _local_name(elem.tag) in ("item", "entry")]
@@ -393,7 +417,14 @@ def _parse_rss_xml_prepared(
         combined_text = f"{orig_title} {orig_summary}"
         codes = _canonical_event_codes(combined_text)
         tags = ["rss", *codes]
-        importance = 3 if (catalyst_type == "policy" or _is_tier1_macro(combined_text)) else 2
+        importance = _classify_macro_importance(
+            combined_text,
+            is_policy=(catalyst_type == "policy"),
+        )
+        title_zh, dict_hit = macro_zh.localize_macro_title(orig_title)
+        display_title = _truncate(
+            _clean_untrusted(title_zh if dict_hit else orig_title), MAX_TITLE_LEN
+        )
 
         try:
             brief = NewsBriefInput(
@@ -403,7 +434,7 @@ def _parse_rss_xml_prepared(
                 catalyst_type=catalyst_type,
                 sentiment=0,
                 importance=importance,
-                title=orig_title,
+                title=display_title,
                 summary=orig_summary,
                 tags=tags,
                 source_name=source_name,
@@ -414,18 +445,31 @@ def _parse_rss_xml_prepared(
             )
         except ValidationError:
             continue
-        is_zh = macro_zh.has_cjk(orig_title)
-        out.append(
-            PreparedNewsBrief(
-                brief=brief,
-                dedup_hash=dh,
-                title_en=None if is_zh else orig_title,
-                summary_en=None if is_zh else orig_summary,
-                lang="zh" if is_zh else "en",
-                translated_at=None,
-                dict_covered=False,
+        if dict_hit:
+            out.append(
+                PreparedNewsBrief(
+                    brief=brief,
+                    dedup_hash=dh,
+                    title_en=orig_title,
+                    summary_en=orig_summary,
+                    lang="zh",
+                    translated_at=now_iso,
+                    dict_covered=True,
+                )
             )
-        )
+        else:
+            is_zh = macro_zh.has_cjk(orig_title)
+            out.append(
+                PreparedNewsBrief(
+                    brief=brief,
+                    dedup_hash=dh,
+                    title_en=None if is_zh else orig_title,
+                    summary_en=None if is_zh else orig_summary,
+                    lang="zh" if is_zh else "en",
+                    translated_at=None,
+                    dict_covered=False,
+                )
+            )
     return out
 
 
@@ -606,8 +650,7 @@ def _fetch_longbridge_macro_calendar_prepared(
             display_summary = _truncate(_clean_untrusted(zh_summary_raw), MAX_SUMMARY_LEN)
 
             codes = _canonical_event_codes(orig_title)
-            is_tier1 = _is_tier1_macro(orig_title) or bool(codes)
-            importance = 3 if is_tier1 else 2
+            importance = _classify_macro_importance(orig_title, has_codes=bool(codes))
             tags = ["calendar", *codes]
 
             try:
@@ -621,7 +664,7 @@ def _fetch_longbridge_macro_calendar_prepared(
                     title=display_title,
                     summary=display_summary,
                     tags=tags,
-                    source_name="Longbridge Calendar",
+                    source_name="长桥宏观日程",
                     source_url=None,
                     published_at=pub_iso,
                     dedup_hash=dedup_hash,
@@ -683,6 +726,7 @@ def _fetch_longbridge_market_news_prepared(
         pass
     runner = run_cli if run is None else run
     now_utc = now.replace(tzinfo=UTC) if now.tzinfo is None else now.astimezone(UTC)
+    now_iso = _to_utc_iso(now_utc)
     cutoff_utc = now_utc - timedelta(hours=FEED_WINDOW_HOURS)
     out: list[PreparedNewsBrief] = []
 
@@ -721,13 +765,21 @@ def _fetch_longbridge_market_news_prepared(
             pub_iso = _to_utc_iso(pub_dt)
             dedup_hash = news_screen.compute_brief_dedup_hash("macro", None, pub_iso, orig_title)
             safe_url = _safe_https_url(row.get("url"))
-            summary = _truncate(
+            title_zh, dict_hit = macro_zh.localize_macro_title(orig_title)
+            display_title = _truncate(
+                _clean_untrusted(title_zh if dict_hit else orig_title), MAX_TITLE_LEN
+            )
+            orig_summary = _truncate(
                 _clean_untrusted(f"{sym_clean} 关联市场快讯：{orig_title}"),
+                MAX_SUMMARY_LEN,
+            )
+            summary = _truncate(
+                _clean_untrusted(f"{sym_clean} 关联市场快讯：{display_title}"),
                 MAX_SUMMARY_LEN,
             )
             codes = _canonical_event_codes(orig_title)
             tags = ["longbridge", sym_clean.lower(), *codes]
-            importance = 3 if _is_tier1_macro(orig_title) else 2
+            importance = _classify_macro_importance(orig_title)
             try:
                 brief = NewsBriefInput(
                     scope="macro",
@@ -736,7 +788,7 @@ def _fetch_longbridge_market_news_prepared(
                     catalyst_type="macro",
                     sentiment=0,
                     importance=importance,
-                    title=orig_title,
+                    title=display_title,
                     summary=summary,
                     tags=tags,
                     source_name="Longbridge News",
@@ -747,18 +799,31 @@ def _fetch_longbridge_market_news_prepared(
                 )
             except ValidationError:
                 continue
-            is_zh = macro_zh.has_cjk(orig_title)
-            out.append(
-                PreparedNewsBrief(
-                    brief=brief,
-                    dedup_hash=dedup_hash,
-                    title_en=None if is_zh else orig_title,
-                    summary_en=None if is_zh else summary,
-                    lang="zh" if is_zh else "en",
-                    translated_at=None,
-                    dict_covered=False,
+            if dict_hit:
+                out.append(
+                    PreparedNewsBrief(
+                        brief=brief,
+                        dedup_hash=dedup_hash,
+                        title_en=orig_title,
+                        summary_en=orig_summary,
+                        lang="zh",
+                        translated_at=now_iso,
+                        dict_covered=True,
+                    )
                 )
-            )
+            else:
+                is_zh = macro_zh.has_cjk(orig_title)
+                out.append(
+                    PreparedNewsBrief(
+                        brief=brief,
+                        dedup_hash=dedup_hash,
+                        title_en=None if is_zh else orig_title,
+                        summary_en=None if is_zh else orig_summary,
+                        lang="zh" if is_zh else "en",
+                        translated_at=None,
+                        dict_covered=False,
+                    )
+                )
             kept += 1
     return out
 

@@ -296,8 +296,10 @@ describe('v6.1 /quant Obsidian War-Room Showcase', () => {
     // <main> landmark + <h1> + MethodologyPopover (口径)
     const main = await screen.findByRole('main')
     expect(main).toBeInTheDocument()
-    expect(within(main).getByRole('heading', { level: 1, name: '量化验证' })).toBeInTheDocument()
+    expect(within(main).getByRole('heading', { level: 1, name: '研究实验室' })).toBeInTheDocument()
+    expect(within(main).getByTestId('back-to-production-signals-link')).toHaveAttribute('href', '/quant')
     expect(within(main).getByRole('button', { name: '量化验证防过拟合口径与协议边界' })).toBeInTheDocument()
+    expect(screen.queryByTestId('quant-activation-header')).toBeNull()
 
     // Sleek 4-KPI Hero Strip sits directly above the fold without stacked lock banners / raw dev metadata
     const heroStrip = await screen.findByLabelText('策略核心概览带')
@@ -1164,7 +1166,7 @@ describe('v6.1 /quant Obsidian War-Room Showcase', () => {
     const subTabs = await screen.findByRole('group', { name: '量化验证子视图' })
     expect(within(subTabs).getAllByRole('button')).toHaveLength(3)
     await waitFor(() => {
-      expect(within(subTabs).getByRole('button', { name: /策略流水线 \(3\)/ })).toHaveAttribute('aria-pressed', 'true')
+      expect(within(subTabs).getByRole('button', { name: /策略库 \(3\)/ })).toHaveAttribute('aria-pressed', 'true')
     })
     expect(within(subTabs).getByRole('button', { name: /因子/ })).toBeInTheDocument()
     expect(within(subTabs).getByRole('button', { name: /事件|风险预警/ })).toBeInTheDocument()
@@ -1203,7 +1205,7 @@ describe('v6.1 /quant Obsidian War-Room Showcase', () => {
 
     // Header Audit Pill opens sleek slide-over Ledger Drawer, Esc closes it cleanly
     const auditPill = screen.getByRole('button', { name: '打开不可篡改账本审计抽屉' })
-    expect(auditPill).toHaveTextContent('防过拟合链 ✓')
+    expect(auditPill).toHaveTextContent('审计账本')
     await user.click(auditPill)
     const drawer = await screen.findByRole('dialog', { name: '不可篡改账本审计抽屉' })
     expect(within(drawer).getByRole('region', { name: '不可篡改账本' })).toBeInTheDocument()
@@ -1954,7 +1956,7 @@ describe('v6.1 /quant Obsidian War-Room Showcase', () => {
     expect(within(combiner).queryByTestId('combiner-pin-confirm-slot')).toBeNull()
   })
 
-  test('Wave 5 QuantActivationHeader & EventTemplateCards render 3-step live bar, validate catalog keys, and show rose ledger_warning on explore proposal', async () => {
+  test('v17 /max removes QuantActivationHeader clutter while EventTemplateCards still validate catalog keys and show rose ledger_warning on explore proposal', async () => {
     const user = userEvent.setup()
     const proposedBodies: Array<Record<string, unknown>> = []
     vi.stubGlobal(
@@ -2023,11 +2025,8 @@ describe('v6.1 /quant Obsidian War-Room Showcase', () => {
       </QueryClientProvider>,
     )
 
-    const actHeader = await screen.findByTestId('quant-activation-header')
-    expect(actHeader).toHaveTextContent('0/3')
-    await waitFor(() => {
-      expect(actHeader).toHaveTextContent('未钉选')
-    })
+    expect(screen.queryByTestId('quant-activation-header')).toBeNull()
+    expect(await screen.findByTestId('back-to-production-signals-link')).toHaveAttribute('href', '/quant')
 
     const tplSection = await screen.findByTestId('event-template-cards')
     expect(tplSection).toHaveTextContent('Dev-only · 非交易执行 · 写入不可篡改账本')
@@ -2051,7 +2050,7 @@ describe('v6.1 /quant Obsidian War-Room Showcase', () => {
     })
   })
 
-  test('Wave 5 QuantActivationHeader marks step 2 complete from preset envelope and collapses at 3/3', async () => {
+  test('v17 /max QuantPage lab mode omits QuantActivationHeader even with 3/3 active items and preserves back link to /quant', async () => {
     vi.stubGlobal(
       'fetch',
       vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
@@ -2139,12 +2138,9 @@ describe('v6.1 /quant Obsidian War-Room Showcase', () => {
       </QueryClientProvider>,
     )
 
-    const actHeader = await screen.findByTestId('quant-activation-header')
-    await waitFor(() => {
-      expect(actHeader).toHaveTextContent('3/3')
-      expect(actHeader).toHaveTextContent('全部就绪')
-    })
-    expect(within(actHeader).getByTestId('quant-activation-toggle')).toHaveAttribute('aria-expanded', 'false')
+    const backLink = await screen.findByTestId('back-to-production-signals-link')
+    expect(backLink).toHaveAttribute('href', '/quant')
+    expect(screen.queryByTestId('quant-activation-header')).toBeNull()
   })
 
   test('v11.0 Strategy MaxDD + Total Sharpe/IR, pinned ?strategy=<id> across sub-tabs, single StrategyDirectory mount, locked Stage B toggle, and MC disabled save + diverged params banner', async () => {

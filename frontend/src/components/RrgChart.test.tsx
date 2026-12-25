@@ -377,12 +377,12 @@ test('v8.0 Obsidian Orbital RRG renders #0A0D16 canvas, clockwise watermark, pla
   const xleHalo = svg.querySelector('g[data-symbol="XLE"] circle[data-role="flow-resonance-halo"]')
   const aidcHalo = svg.querySelector('g[data-symbol="AIDC"] circle[data-role="flow-resonance-halo"]')
   expect(xlkHalo).toHaveAttribute('data-resonance', 'sustained_inflow')
-  expect(xlkHalo).toHaveAttribute('stroke', '#34D399')
+  expect(xlkHalo).toHaveAttribute('stroke', '#047857')
   expect(xleHalo).toHaveAttribute('data-resonance', 'distribution')
-  expect(xleHalo).toHaveAttribute('stroke', '#FB7185')
+  expect(xleHalo).toHaveAttribute('stroke', '#BE123C')
   expect(xleHalo).toHaveAttribute('stroke-dasharray', '3 2.5')
   expect(aidcHalo).toHaveAttribute('data-resonance', 'local_hype')
-  expect(aidcHalo).toHaveAttribute('stroke', '#FBBF24')
+  expect(aidcHalo).toHaveAttribute('stroke', '#B45309')
   expect(aidcHalo).toHaveAttribute('stroke-dasharray', '3 2.5')
 
   const haloLegend = screen.getByTestId('rrg-halo-legend')
@@ -463,13 +463,13 @@ test('v14 RrgChart separates coexisting local_hype amber and sustained_outflow r
   const xlkHalos = svg.querySelectorAll('g[data-symbol="XLK"] circle[data-role="flow-resonance-halo"]')
   expect(xlkHalos).toHaveLength(2)
   expect(xlkHalos[0]).toHaveAttribute('data-resonance', 'sustained_outflow')
-  expect(xlkHalos[0]).toHaveAttribute('stroke', '#FB7185')
+  expect(xlkHalos[0]).toHaveAttribute('stroke', '#BE123C')
   expect(xlkHalos[1]).toHaveAttribute('data-resonance', 'local_hype')
-  expect(xlkHalos[1]).toHaveAttribute('stroke', '#FBBF24')
+  expect(xlkHalos[1]).toHaveAttribute('stroke', '#B45309')
 
   const xleHalo = svg.querySelector('g[data-symbol="XLE"] circle[data-role="flow-resonance-halo"]')
   expect(xleHalo).toHaveAttribute('data-resonance', 'sustained_outflow')
-  expect(xleHalo).toHaveAttribute('stroke', '#FB7185')
+  expect(xleHalo).toHaveAttribute('stroke', '#BE123C')
 })
 
 test('v8.0 RrgChart respects prefers-reduced-motion by suppressing pulse animations and stepping discretely', () => {
