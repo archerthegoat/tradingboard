@@ -206,7 +206,7 @@ export function WarRoomIntelligencePlate({
           {...watchlistDragProps}
           title={DRAG_TOOLTIP}
           data-testid="war-room-watchlist-quant-card"
-          className="tb-plate flex min-w-0 flex-col justify-between gap-4 p-5 sm:p-6 lg:col-span-5"
+          className="tb-plate flex h-full min-w-0 flex-col gap-4 p-5 sm:p-6 lg:col-span-5"
         >
           <div className="flex flex-col gap-3">
             <header className="flex cursor-grab flex-wrap items-center justify-between gap-2 select-none active:cursor-grabbing">
@@ -255,12 +255,12 @@ export function WarRoomIntelligencePlate({
             />
           </div>
 
-          {/* Quant Signal Summary Well — always surfaces pinnedCombinerPreset even when promotedCount === 0 */}
+          {/* Quant Signal Summary Well — compact balanced footer (always surfaces pinnedCombinerPreset even when promotedCount === 0) */}
           <div
             {...quantSnapshotDragProps}
             title={DRAG_TOOLTIP}
             data-testid="radar-quant-signals-well"
-            className="tb-porcelain flex cursor-grab flex-col gap-2.5 px-3.5 py-3 text-xs tabular-nums active:cursor-grabbing"
+            className="tb-porcelain flex cursor-grab flex-col gap-3 px-4 py-3.5 text-xs tabular-nums active:cursor-grabbing"
           >
             <div className="flex flex-wrap items-center justify-between gap-2">
               <span className="inline-flex items-center gap-1.5 font-medium text-secondary">
@@ -276,16 +276,21 @@ export function WarRoomIntelligencePlate({
                 <ArrowRight className="h-3.5 w-3.5" aria-hidden="true" />
               </Link>
             </div>
-            <div className="flex flex-wrap items-center gap-x-3 gap-y-1 text-secondary">
-              <span>已上线策略 <strong className="font-mono font-semibold text-primary">{promotedCount}</strong></span>
-              <span className="text-border-strong">·</span>
-              <span>历史触发 <strong className="font-mono font-semibold text-primary">{activeEventCount}</strong></span>
-              {unreviewedDevReadyCount > 0 && (
-                <>
-                  <span className="text-border-strong">·</span>
-                  <span>待解封 OOS <strong className="font-mono font-semibold text-info">{unreviewedDevReadyCount}</strong></span>
-                </>
-              )}
+            <div className="grid grid-cols-3 gap-2">
+              <div className="rounded-lg border border-border bg-elevated/70 px-2.5 py-2">
+                <div className="text-xs text-muted">已上线策略</div>
+                <div className="mt-0.5 font-mono text-base font-semibold text-primary">{promotedCount}</div>
+              </div>
+              <div className="rounded-lg border border-border bg-elevated/70 px-2.5 py-2">
+                <div className="text-xs text-muted">历史触发</div>
+                <div className="mt-0.5 font-mono text-base font-semibold text-primary">{activeEventCount}</div>
+              </div>
+              <div className="rounded-lg border border-border bg-elevated/70 px-2.5 py-2">
+                <div className="text-xs text-muted">待解封 OOS</div>
+                <div className={cn('mt-0.5 font-mono text-base font-semibold', unreviewedDevReadyCount > 0 ? 'text-info' : 'text-primary')}>
+                  {unreviewedDevReadyCount}
+                </div>
+              </div>
             </div>
             {pinnedCombinerPreset && (
               <Link

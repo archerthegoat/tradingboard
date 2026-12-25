@@ -4,7 +4,7 @@ import { Link } from 'react-router'
 import type { BreadthScreen, MarketCard, MarketScreen, RotationPullbacksScreen } from '@/api/queries'
 import { ModuleCard } from '@/components/ModuleCard'
 import { OpticalOdometer, SmoothDisclosure } from '@/components/motion'
-import { StatusBadge, type StatusBadgeTone, StatusGem, type StatusGemTone } from '@/components/Primitives'
+import { StatusBadge, type StatusBadgeTone } from '@/components/Primitives'
 import { useQuickFact } from '@/components/QuickFactContext'
 import { cn } from '@/lib/utils'
 import { fmtFixed, fmtSignedPct, isNum } from '@/pages/market/marketFormat'
@@ -141,12 +141,7 @@ function extractFxGoldPulse(market: MarketScreen | null | undefined) {
   ]
 }
 
-function pillarStateToGemTone(state: string | null | undefined): StatusGemTone {
-  if (state === 'normal') return 'pos'
-  if (state === 'alert') return 'warn'
-  if (state === 'high') return 'neg'
-  return 'neutral'
-}
+const DEFAULT_CATALYST_COUNT = 6
 
 function cleanText(raw: string | null | undefined): string | null {
   if (typeof raw !== 'string') return null
@@ -155,11 +150,11 @@ function cleanText(raw: string | null | undefined): string | null {
 }
 
 /**
- * Row 2 Left (7/12): 宏观重要日程与电报 (prominent localized date/weekday/time + localized source labels) +
- * SmoothDisclosure English original + inline monospace `前值 / 预期 / 公布值` + compact `宏观四柱 · 广度` footer.
+ * Row 2 Left (7/12): 宏观重要日程与电报 (Top 6 by default + expand toggle) +
+ * SmoothDisclosure English original + inline monospace `前值 / 预期 / 公布值` + compact `广度 · 外汇黄金 · 轮动` footer.
+ * Legacy `four_pillars` (`4/4 警戒`) footer removed in v18.
  */
 export function RadarMacroCatalystsPanel({
-  marketVerdict = null,
   market = null,
   breadth = null,
   rotationPullbacks = null,
@@ -173,8 +168,8 @@ export function RadarMacroCatalystsPanel({
 }) {
   const { openQuickFact } = useQuickFact()
   const [expandedId, setExpandedId] = useState<number | null>(null)
+  const [showAllCatalysts, setShowAllCatalysts] = useState(false)
 
-  const pillars = useMemo(() => (marketVerdict?.pillars ?? []).slice(0, 4), [marketVerdict?.pillars])
   const fxGoldItems = useMemo(() => extractFxGoldPulse(market), [market])
   const ma50 = isNum(breadth?.internal?.above_ma50_pct) ? breadth!.internal.above_ma50_pct! : null
   const ma200 = isNum(breadth?.internal?.above_ma200_pct) ? breadth!.internal.above_ma200_pct! : null
@@ -212,10 +207,15 @@ export function RadarMacroCatalystsPanel({
     return items.length > 0 ? `目标板块与主题：${items.join(' · ')}` : undefined
   }, [rotationPullbacks?.target_sectors])
 
-  const topCatalysts = useMemo(() => {
+  const allMacroCatalysts = useMemo(() => {
     const macroOnly = macroCatalysts.filter((c) => c.scope === 'macro')
-    return (macroOnly.length > 0 ? macroOnly : macroCatalysts).slice(0, 6)
+    return macroOnly.length > 0 ? macroOnly : macroCatalysts
   }, [macroCatalysts])
+  const hiddenCatalystCount = Math.max(0, allMacroCatalysts.length - DEFAULT_CATALYST_COUNT)
+  const topCatalysts = useMemo(
+    () => (showAllCatalysts ? allMacroCatalysts : allMacroCatalysts.slice(0, DEFAULT_CATALYST_COUNT)),
+    [allMacroCatalysts, showAllCatalysts],
+  )
 
   return (
     <ModuleCard
@@ -412,36 +412,27 @@ export function RadarMacroCatalystsPanel({
             })}
           </ul>
         )}
+        {hiddenCatalystCount > 0 && (
+          <div className="border-t border-border bg-elevated/40 px-4 py-2 text-center">
+            <button
+              type="button"
+              data-testid="macro-catalysts-expand-toggle"
+              aria-expanded={showAllCatalysts}
+              onClick={() => setShowAllCatalysts((prev) => !prev)}
+              className="inline-flex items-center gap-1 rounded-md px-2.5 py-1 text-xs font-medium text-info transition-colors hover:bg-hover hover:text-primary"
+            >
+              <span>{showAllCatalysts ? '收起' : `展开更多 (${hiddenCatalystCount})`}</span>
+              <ChevronDown
+                className={cn('h-3.5 w-3.5 transition-transform', showAllCatalysts && 'rotate-180')}
+                aria-hidden="true"
+              />
+            </button>
+          </div>
+        )}
       </div>
 
-      {/* Compact 1-Line 宏观四柱 · 广度 Footer */}
+      {/* Compact 标普广度 · 外汇黄金 · 轮动回调 Footer (legacy four_pillars removed in v18) */}
       <div className="tb-porcelain flex flex-col gap-2.5 px-4 py-3 text-xs tabular-nums">
-        <div
-          data-testid="war-room-four-pillars"
-          className="flex flex-wrap items-center justify-between gap-x-4 gap-y-1.5"
-        >
-          <div className="flex flex-wrap items-center gap-x-3 gap-y-1">
-            <span className="font-medium text-muted">宏观四柱</span>
-            {pillars.length > 0 ? (
-              pillars.map((p) => (
-                <span key={p.key} className="inline-flex items-center gap-1.5 text-secondary">
-                  <StatusGem tone={pillarStateToGemTone(p.state)} />
-                  <span>{p.title}</span>
-                  <strong className="font-medium text-primary">{p.stateLabel}</strong>
-                </span>
-              ))
-            ) : (
-              <span className="text-muted">四柱状态暂缺</span>
-            )}
-          </div>
-          <Link to="/market" className="inline-flex shrink-0 items-center gap-1 font-medium text-info hover:text-primary">
-            <span>市场归因</span>
-            <ArrowRight className="h-3.5 w-3.5" aria-hidden="true" />
-          </Link>
-        </div>
-
-        <hr className="tb-hairline" />
-
         <div
           data-testid="war-room-breadth-summary"
           className="flex flex-wrap items-center justify-between gap-x-4 gap-y-1.5"

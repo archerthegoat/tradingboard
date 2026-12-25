@@ -12,6 +12,8 @@ for deterministic EST (UTC-5) / EDT (UTC-4) conversions.
 
 from __future__ import annotations
 
+import re
+from collections.abc import Sequence
 from datetime import UTC, date, datetime, time, timedelta
 from typing import Any, Literal
 from zoneinfo import ZoneInfo
@@ -300,6 +302,122 @@ def upcoming_macro_calendar_events(
             }
         )
     return out
+
+
+_CALENDAR_MARKERS: frozenset[str] = frozenset(
+    {
+        "calendar",
+        "macro calendar",
+        "longbridge calendar",
+        "美东日程",
+        "美东宏观日程",
+        "长桥日程",
+        "长桥宏观日程",
+    }
+)
+
+# Strict positive allowlist ONLY (no denylist regex): Tier-1 & Tier-2 US macro catalysts.
+_TIER1_OR_TIER2_ALLOWLIST_RE: tuple[re.Pattern[str], ...] = (
+    # Tier 1: FOMC / Fed Rate / Powell
+    re.compile(r"(?<![A-Za-z0-9])fomc(?![A-Za-z0-9])", re.IGNORECASE),
+    re.compile(r"联邦公开市场|利率决议|美联储利率|联邦基金利率|美东.*利率"),
+    re.compile(
+        r"\bfed(?:eral)?\s+(?:funds\s+)?(?:rate|interest\s+rate|policy\s+rate|decision)\b",
+        re.IGNORECASE,
+    ),
+    re.compile(r"(?<![A-Za-z0-9])powell(?![A-Za-z0-9])|鲍威尔", re.IGNORECASE),
+    # Tier 1: Inflation (CPI / PCE)
+    re.compile(r"(?<![A-Za-z0-9])cpi(?![A-Za-z0-9])|消费者物价", re.IGNORECASE),
+    re.compile(r"(?<![A-Za-z0-9])pce(?![A-Za-z0-9])|个人消费支出", re.IGNORECASE),
+    # Tier 1: Labor (NFP / Nonfarm / Payrolls / Unemployment / Claims / JOLTS)
+    re.compile(
+        r"(?<![A-Za-z0-9])(?:nfp|non-?farm|payrolls?)(?![A-Za-z0-9])|非农",
+        re.IGNORECASE,
+    ),
+    re.compile(r"(?<![A-Za-z0-9])unemployment(?:\s+rate)?(?![A-Za-z0-9])|失业率", re.IGNORECASE),
+    re.compile(
+        r"(?<![A-Za-z0-9])(?:initial\s+)?jobless\s+claims(?![A-Za-z0-9])|初请失业金|续请失业金",
+        re.IGNORECASE,
+    ),
+    re.compile(r"(?<![A-Za-z0-9])jolts(?![A-Za-z0-9])|职位空缺", re.IGNORECASE),
+    # Tier 1: Growth / Activity (GDP / ISM / Retail Sales)
+    re.compile(r"(?<![A-Za-z0-9])gdp(?![A-Za-z0-9])|国内生产总值", re.IGNORECASE),
+    re.compile(r"(?<![A-Za-z0-9])ism(?![A-Za-z0-9])", re.IGNORECASE),
+    re.compile(r"\bretail\s+sales\b|零售销售", re.IGNORECASE),
+    # Tier 2: PPI / UMich / Housing / Durable Goods
+    re.compile(r"(?<![A-Za-z0-9])ppi(?![A-Za-z0-9])|生产者物价", re.IGNORECASE),
+    re.compile(
+        r"(?<![A-Za-z0-9])umich(?![A-Za-z0-9])|michigan\s+consumer(?:\s+sentiment)?"
+        r"|密歇根.*消费者信心|密歇根大学",
+        re.IGNORECASE,
+    ),
+    re.compile(r"\bhousing\s+starts\b|新屋开工", re.IGNORECASE),
+    re.compile(r"\bbuilding\s+permits\b|营建许可", re.IGNORECASE),
+    re.compile(r"\b(?:existing|new)\s+home\s+sales\b|成屋销售|新屋销售", re.IGNORECASE),
+    re.compile(r"\bdurable\s+goods(?:\s+orders)?\b|耐用品订单", re.IGNORECASE),
+)
+
+
+def is_macro_calendar_brief(
+    tags: Sequence[str] = (),
+    source_name: str | None = None,
+) -> bool:
+    """Return True when tags or source_name identify a scheduled calendar feed item."""
+    if source_name is not None and source_name.strip().lower() in _CALENDAR_MARKERS:
+        return True
+    else:
+        pass
+    for raw_tag in tags:
+        if raw_tag.strip().lower() in _CALENDAR_MARKERS:
+            return True
+        else:
+            pass
+    return False
+
+
+def is_tier1_or_tier2_macro_catalyst(
+    title: str,
+    tags: Sequence[str] = (),
+) -> bool:
+    """Strict Tier-1/2 US macro event allowlist (zero denylist regex).
+
+    Tier 1: FOMC / Fed Rate / Powell / CPI / NFP / Nonfarm / Payrolls / Unemployment /
+            PCE / GDP / ISM / Retail Sales / Initial Jobless Claims / JOLTS.
+    Tier 2: PPI / UMich / Michigan Consumer Sentiment / Housing Starts / Building Permits /
+            Existing/New Home Sales / Durable Goods.
+
+    Non-matching Treasury auction minutiae and other low-signal releases return False.
+    For calendar feeds (`is_macro_calendar_brief(tags, source_name)`), callers filter
+    through this helper while preserving non-calendar macro news briefs.
+    """
+    cleaned = title.strip()
+    if not cleaned:
+        return False
+    else:
+        pass
+    for pat in _TIER1_OR_TIER2_ALLOWLIST_RE:
+        if pat.search(cleaned) is not None:
+            return True
+        else:
+            pass
+    # Keep unused parameter semantic-ready for explicit canonical event-code tags only.
+    canonical_tags = {
+        "fomc",
+        "cpi",
+        "nfp",
+        "pce",
+        "gdp",
+        "ism",
+        "jolts",
+        "ppi",
+        "umich",
+    }
+    for raw_tag in tags:
+        if raw_tag.strip().lower() in canonical_tags:
+            return True
+        else:
+            pass
+    return False
 
 
 def third_friday_of_month(year: int, month: int) -> date:

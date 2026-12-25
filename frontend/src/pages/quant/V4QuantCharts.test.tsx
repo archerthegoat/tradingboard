@@ -848,7 +848,7 @@ describe('v4QuantFormat finite fail-closed helpers', () => {
 })
 
 describe('v4 workbench routing & panel wiring integration', () => {
-  test('Market workbench labels tab as 板块轮动 with ?tab=sectors and renders CrossAssetMatrixCard (zero CrossAssetPcaPanel)', async () => {
+  test('Market workbench labels tab as 板块与广度 with ?tab=sectors and renders CrossAssetMatrixCard (zero CrossAssetPcaPanel)', async () => {
     vi.stubGlobal(
       'fetch',
       vi.fn(async (request: Request) => {
@@ -912,7 +912,7 @@ describe('v4 workbench routing & panel wiring integration', () => {
     )
 
     const tablist = await screen.findByRole('tablist', { name: '市场工作台视角' })
-    const sectorsTab = within(tablist).getByRole('tab', { name: '板块轮动' })
+    const sectorsTab = within(tablist).getByRole('tab', { name: '板块与广度' })
     expect(sectorsTab).toHaveAttribute('aria-selected', 'true')
     expect(await screen.findByTestId('cross-asset-matrix-card')).toHaveTextContent('SPY')
     expect(screen.queryByRole('region', { name: '跨资产 PCA 与因果波动率' })).toBeNull()

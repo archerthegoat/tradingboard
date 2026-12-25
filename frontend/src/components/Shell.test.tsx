@@ -559,7 +559,7 @@ test('legacy routes (/volatility, /volatility#cross-asset, /events*) redirect pr
     ['/breadth', /^\/market\?tab=breadth$/],
     ['/options', /^\/market\?tab=volatility$/],
     ['/volatility', /^\/market\?tab=volatility$/],
-    ['/volatility#plumbing', /^\/market\?tab=liquidity$/],
+    ['/volatility#plumbing', /^\/market$/],
     ['/volatility#cross-asset', /^\/market\?tab=sectors$/],
     ['/momentum?sector=XLI', /^\/market$/],
     ['/screener?preset=garp&sector=XLK', /^\/market$/],

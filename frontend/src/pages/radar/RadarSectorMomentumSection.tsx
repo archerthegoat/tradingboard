@@ -30,6 +30,56 @@ const SECTOR_SCOPE_OPTIONS = [
   { value: 'xl', label: '标准 11' },
 ] as const
 
+const TREEMAP_SHORT_LABELS: Readonly<Record<string, string>> = {
+  XLK: '科技',
+  XLC: '通信',
+  XLY: '可选',
+  XLP: '必选',
+  XLE: '能源',
+  XLF: '金融',
+  XLV: '医疗',
+  XLI: '工业',
+  XLB: '材料',
+  XLU: '公用',
+  XLRE: '地产',
+  SMH: '半导体',
+  SOXX: '半导体',
+  IGV: '软件',
+  SKYY: '云计算',
+  CIBR: '网络',
+  XRT: '零售',
+  XME: '金属',
+  DTCR: '数据',
+  GRID: '电网',
+  ITA: '军工',
+  XBI: '生科',
+  KRE: '区域银行',
+  MEM: '存储',
+  OPTX: '光通信',
+  SERV: '服务器',
+  AIPOWER: 'AI电力',
+  AIDC: 'AI云',
+  QUANTUM: '量子',
+  ORBITAL: '航天',
+  ROBOTICS: '机器人',
+  FINTECH: '金融科技',
+  DEFENSE_TECH: '国防',
+  CYBERSEC: '网安',
+  RETAIL: '零售',
+}
+
+function getTreemapShortLabel(symbol: string, fallback: string): string {
+  const mapped = TREEMAP_SHORT_LABELS[symbol.toUpperCase()]
+  if (mapped) return mapped
+  const trimmed = fallback.trim()
+  if (trimmed.length <= 4) return trimmed
+  return trimmed.slice(0, 4)
+}
+
+function tileFlexWeight(score: number): number {
+  return Math.min(4.2, Math.max(1.0, 0.9 + Math.abs(score) * 0.85))
+}
+
 const SECTOR_HORIZON_OPTIONS = [
   { value: '1d', label: '1D' },
   { value: '1w', label: '1W' },
@@ -325,12 +375,18 @@ export function RadarSectorMomentumSection({
                 role="group"
                 aria-label={`${horizonLabel} 相对 SPY 板块热力树图`}
                 data-testid="sector-treemap-grid"
-                className="flex flex-col gap-1.5"
+                className="flex min-h-[300px] flex-1 flex-col gap-1.5"
               >
-                {treemapRows.map((row, rowIdx) => (
-                  <div key={rowIdx} className="flex gap-1.5">
+                {treemapRows.map((row, rowIdx) => {
+                  const rowWeightSum = row.reduce((acc, item) => acc + tileFlexWeight(item.score), 0)
+                  return (
+                  <div key={rowIdx} className="flex flex-1 gap-1.5">
                     {row.map((sec) => {
-                      const flexWeight = Math.min(4.2, Math.max(1.0, 0.9 + Math.abs(sec.score) * 0.85))
+                      const flexWeight = tileFlexWeight(sec.score)
+                      const areaShare = flexWeight / Math.max(1, rowWeightSum)
+                      const shortLabel = getTreemapShortLabel(sec.symbol, sec.label)
+                      const symSizeCls = areaShare >= 0.34 ? 'text-sm' : 'text-xs'
+                      const labelSizeCls = 'text-xs'
                       const tint = tileTintStyle(sec.score, maxAbsMap)
                       const isSelected = activeFooterItem?.symbol === sec.symbol
                       const badgeLabel =
@@ -345,6 +401,7 @@ export function RadarSectorMomentumSection({
                           type="button"
                           data-testid={`treemap-tile-${sec.symbol}`}
                           data-badge={badgeLabel ?? undefined}
+                          title={`${sec.symbol} · ${sec.label}（${horizonLabel} vs SPY ${fmtSignedPp(sec.score, 2)}）`}
                           aria-pressed={isSelected}
                           onMouseEnter={() => setFocusedSymbol(sec.symbol)}
                           onFocus={() => setFocusedSymbol(sec.symbol)}
@@ -356,19 +413,19 @@ export function RadarSectorMomentumSection({
                             borderColor: isSelected ? 'var(--tb-info)' : tint.borderColor,
                           }}
                           className={cn(
-                            'flex min-h-[62px] min-w-0 flex-col justify-between rounded-lg border px-2.5 py-2 text-left transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring',
+                            'flex min-h-[72px] min-w-0 flex-col justify-between rounded-lg border px-2.5 py-2 text-left transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring',
                             isSelected && 'ring-1 ring-info/40',
                           )}
                         >
-                          <div className="flex items-center justify-between gap-1">
-                            <span className="truncate font-mono text-xs font-semibold text-primary">
+                          <div className="flex flex-wrap items-center justify-between gap-1">
+                            <span className={cn('font-mono font-semibold leading-tight text-primary whitespace-nowrap', symSizeCls)}>
                               {sec.symbol}
                             </span>
                             {badgeLabel && (
                               <span
                                 data-role="leader-badge"
                                 className={cn(
-                                  'shrink-0 rounded px-1.5 py-0.5 text-xs font-medium',
+                                  'shrink-0 rounded px-1.5 py-0.5 text-xs font-medium leading-none',
                                   badgeLabel === '领涨'
                                     ? 'bg-pos/[0.14] text-pos'
                                     : 'bg-neg/[0.14] text-neg',
@@ -378,11 +435,14 @@ export function RadarSectorMomentumSection({
                               </span>
                             )}
                           </div>
-                          <div className="flex items-baseline justify-between gap-1 tabular-nums">
-                            <span className="truncate text-xs text-secondary">{sec.label}</span>
+                          <div className="flex flex-wrap items-baseline justify-between gap-x-1 gap-y-0.5 tabular-nums">
+                            <span className={cn('leading-tight text-secondary whitespace-nowrap', labelSizeCls)}>
+                              {shortLabel}
+                            </span>
                             <span
                               className={cn(
-                                'shrink-0 font-mono text-xs font-semibold',
+                                'shrink-0 font-mono font-semibold leading-tight whitespace-nowrap',
+                                labelSizeCls,
                                 sec.score >= 0 ? 'text-pos' : 'text-neg',
                               )}
                             >
@@ -393,7 +453,8 @@ export function RadarSectorMomentumSection({
                       )
                     })}
                   </div>
-                ))}
+                  )
+                })}
               </div>
 
               {/* Docked bottom telemetry footer updated in-place on hover/click preserving focus */}

@@ -925,7 +925,8 @@ test('RadarPage renders lean 60s Obsidian Dark cockpit without 550KB momentum fe
   const overview = await screen.findByRole('region', { name: '实战雷达概览' })
   await waitFor(() => expect(overview).toHaveTextContent('常态扩张'))
   expect(overview).toHaveTextContent('SPX')
-  expect(overview).toHaveTextContent('宏观压力分')
+  expect(overview).not.toHaveTextContent('宏观压力分')
+  expect(within(overview).getByTestId('radar-kpi-tile-bar')).toBeInTheDocument()
   expect(overview).not.toHaveTextContent('资金充裕')
 
   // RadarPage MUST NOT drag the 550 KB /api/screens/momentum payload on morning checks.
