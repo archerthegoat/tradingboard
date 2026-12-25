@@ -1138,3 +1138,203 @@ def test_systemd_units_benchmarks_bare_if_privacy_and_openapi(capsys):
     # Zero OpenAPI drift invariant (`app.openapi()` == `openapi.json`).
     committed_openapi = json.loads((REPO_ROOT / "openapi.json").read_text(encoding="utf-8"))
     assert app.openapi() == committed_openapi
+
+
+def test_p3_qualify_fdr_shield_api_parity_and_loop_b_degraded_archive_health(tmp_path: Path):
+    import os
+    import stat
+
+    from app.cli import qualify
+
+    # 1. Stage-1 FDR shield: max_tolerable_dd_pct, dev_activity.passed=False,
+    #    breakeven_pass=False, and HTTP --api dev_benchmark.mdd_b_stage_b_frac fallback.
+    bt_http = {
+        "report": {
+            "dev_hac_stage_b": {"sr_ann": 0.65},
+            "mdd_strat_dev_stage_b_frac": 0.28,
+            "dev_benchmark": {"mdd_b_stage_b_frac": 0.32, "cagr_b_stage_b_pct": 9.0},
+            "dev_activity": {
+                "e_bar": 0.55,
+                "round_trips": 6,
+                "passed": False,
+                "block_code": "insufficient_dev",
+            },
+            "breakeven_linear": {"status": "fail", "multiplier": 0.8},
+        }
+    }
+    pf = qualify._eval_strategy_prefilter(
+        bt_http,
+        objective_enum="risk_adjusted",
+        min_sharpe=0.3,
+        max_dd_pct=35.0,
+        min_active_ratio=0.10,
+        max_tolerable_dd_pct=25.0,
+    )
+    assert pf["passed"] is False
+    assert pf["observed"]["bench_b_max_dd_pct"] == 32.0
+    assert pf["observed"]["delta_mdd_pp"] == 4.0
+    assert pf["observed"]["dev_round_trips"] == 6
+    assert pf["observed"]["breakeven_pass"] is False
+    joined_reasons = " | ".join(pf["failed_reasons"])
+    assert "策略上限 25.00%" in joined_reasons
+    assert "insufficient_dev" in joined_reasons
+    assert "breakeven_pass=false" in joined_reasons
+
+    # 2. loop_b_runner: rc=10 yields status=degraded, syncs budget.json, archives
+    #    queue/strategies/*.json (keeping deferred_budget), writes 0644 unit health under 0027.
+    runner = _load_module_from_path(
+        "loop_b_runner_p3", REPO_ROOT / "ops" / "research" / "loop_b_runner.py"
+    )
+    db_path = tmp_path / "p3.sqlite"
+    _seed_rich_dev_db(db_path)
+    queue_dir = tmp_path / "queue"
+    strat_dir = queue_dir / "strategies"
+    strat_dir.mkdir(parents=True)
+    state_dir = tmp_path / "state"
+    state_dir.mkdir()
+    health_file = tmp_path / "health" / "loop_b.json"
+
+    _write_json(strat_dir / "01_bad.json", _bad_strategy_spec())
+    _write_json(
+        strat_dir / "02_bad_prim.json",
+        {
+            "schema_version": "strategy/3",
+            "name": "Bad Prim",
+            "description": "Invalid primitive",
+            "category": "trend_following",
+            "objective_enum": "risk_adjusted",
+            "return_basis": "total_return",
+            "universe": {"symbols": ["SPY"]},
+            "regime": {
+                "mode": "signal",
+                "signal": {"type": "primitive", "kind": "unknown_kind", "symbol": "SPY"},
+                "exposure_ladder": [0.0, 1.0],
+            },
+            "sizing": {"mode": "single_asset"},
+            "stops": {"mode": "none"},
+            "execution": {"fill_convention": "next_open"},
+            "risk_limits": {"max_tolerable_dd_pct": 0.25},
+        },
+    )
+    (state_dir / "budget.json").write_text(
+        json.dumps({"utc_date": "2026-12-24", "trials_used": 2}), encoding="utf-8"
+    )
+    tb_bin = str(Path(sys.executable).with_name("tb"))
+    old_umask = os.umask(0o027)
+    try:
+        rc = runner.main(
+            [
+                "--once",
+                "--queue-dir",
+                str(queue_dir),
+                "--state-dir",
+                str(state_dir),
+                "--db",
+                str(db_path),
+                "--tb-cmd",
+                tb_bin,
+                "--max-daily-trials",
+                "5",
+                "--health-file",
+                str(health_file),
+                "--utc-date",
+                "2026-12-24",
+                "--json",
+            ]
+        )
+    finally:
+        os.umask(old_umask)
+    assert rc == 0
+    # Wait: read stdout from capsys not needed if we call run_cycle directly!
+    # Re-check state.json, budget.json, archive/, and 0644 health_file cleanly.
+    st_out = json.loads((state_dir / "state.json").read_text(encoding="utf-8"))
+    bud_out = json.loads((state_dir / "budget.json").read_text(encoding="utf-8"))
+    assert st_out["last_status"] == "degraded"
+    assert st_out["daily_trials_used"] == 2
+    assert bud_out["trials_used"] == 2
+    assert (state_dir / "archive" / "2026-12-24" / "01_bad.json").is_file()
+    assert (state_dir / "archive" / "2026-12-24" / "02_bad_prim.json").is_file()
+    assert list(strat_dir.glob("*.json")) == []
+    assert health_file.is_file()
+    assert stat.S_IMODE(health_file.stat().st_mode) == 0o644
+    hb = json.loads(health_file.read_text(encoding="utf-8"))
+    assert hb["schema_version"] == "tb.unit_health/1"
+    assert hb["unit"] == "tb-research-loop"
+    assert hb["status"] == "degraded"
+    assert hb["action_needed_count"] == 1
+    assert "rc10=1" in (hb["error"] or "")
+
+    # 3. Verify already-seen non-deferred files are archived, deferred_budget stays,
+    #    and symlinks are rejected by both _archive_strategy_file and _write_unit_health.
+    queue_dir2 = tmp_path / "queue2"
+    strat_dir2 = queue_dir2 / "strategies"
+    strat_dir2.mkdir(parents=True)
+    state_dir2 = tmp_path / "state2"
+    state_dir2.mkdir()
+    seen_spec = _bad_strategy_spec()
+    deferred_spec = _good_strategy_spec(name="Synth Deferred Keep")
+    _write_json(strat_dir2 / "seen_dup.json", seen_spec)
+    _write_json(strat_dir2 / "deferred_keep.json", deferred_spec)
+    seen_hash = runner.canonical_spec_hash(seen_spec)
+    deferred_hash = runner.canonical_spec_hash(deferred_spec)
+    (state_dir2 / "state.json").write_text(
+        json.dumps(
+            {
+                "utc_date": "2026-12-24",
+                "daily_trials_used": 5,
+                "seen_specs": {
+                    seen_hash: {"status": "stage1_rejected", "utc_date": "2026-12-23"},
+                    deferred_hash: {"status": "deferred_budget", "utc_date": "2026-12-23"},
+                },
+            }
+        ),
+        encoding="utf-8",
+    )
+    (state_dir2 / "budget.json").write_text(
+        json.dumps({"utc_date": "2026-12-24", "trials_used": 5}), encoding="utf-8"
+    )
+    ext_target = tmp_path / "outside.json"
+    ext_target.write_text("{}", encoding="utf-8")
+    sym_strat = strat_dir2 / "sym_link.json"
+    sym_strat.symlink_to(ext_target)
+    assert (
+        runner._archive_strategy_file(
+            sym_strat, queue_dir=queue_dir2, state_dir=state_dir2, utc_date="2026-12-24"
+        )
+        is False
+    )
+    sym_health = tmp_path / "sym_health.json"
+    sym_health.symlink_to(ext_target)
+    try:
+        runner._write_unit_health(sym_health, {"unit": "tb-research-loop", "status": "ok"})
+    except OSError as exc:
+        assert "symlink" in str(exc)
+    else:
+        raise AssertionError("Expected OSError when writing unit health through symlink")
+    sym_strat.unlink()
+
+    rc2 = runner.main(
+        [
+            "--once",
+            "--queue-dir",
+            str(queue_dir2),
+            "--state-dir",
+            str(state_dir2),
+            "--db",
+            str(db_path),
+            "--tb-cmd",
+            tb_bin,
+            "--max-daily-trials",
+            "5",
+            "--health-file",
+            str(tmp_path / "health" / "loop_b2.json"),
+            "--utc-date",
+            "2026-12-24",
+            "--json",
+        ]
+    )
+    assert rc2 == 0
+    assert (state_dir2 / "archive" / "2026-12-24" / "seen_dup.json").is_file()
+    assert not (strat_dir2 / "seen_dup.json").exists()
+    assert (strat_dir2 / "deferred_keep.json").is_file()
+    assert not (state_dir2 / "archive" / "2026-12-24" / "deferred_keep.json").exists()

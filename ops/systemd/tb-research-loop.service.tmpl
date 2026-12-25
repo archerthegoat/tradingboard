@@ -25,6 +25,7 @@ Environment=OPENBLAS_NUM_THREADS=1
 Environment=OMP_NUM_THREADS=1
 Environment=MKL_NUM_THREADS=1
 Environment=TB_ACTOR=agent
+Environment=TB_RESEARCH_HEALTH_FILE=/var/lib/tb-health/loop_b.json
 EnvironmentFile=-__STATE_DIR__/research.env
 ExecStartPre=/usr/bin/env mkdir -p __STATE_DIR__/uv-cache __STATE_DIR__/queue/strategies __STATE_DIR__/inbox
 ExecStart=/usr/bin/env python3 __WORKSPACE__/ops/research/loop_b_runner.py --once --queue-dir __STATE_DIR__/queue --state-dir __STATE_DIR__ --api __TB_API_URL__ --tb-cmd __TB_CMD__ --max-daily-trials 5 --factor-mining --factor-propose-cmd "/usr/bin/env python3 __WORKSPACE__/ops/research/deepseek_research_agent.py --mode factor-propose"
@@ -39,6 +40,6 @@ NoNewPrivileges=true
 ProtectSystem=strict
 ProtectHome=read-only
 PrivateTmp=true
-ReadWritePaths=__STATE_DIR__
+ReadWritePaths=__STATE_DIR__ -/var/lib/tb-health
 StandardOutput=journal
 StandardError=journal
