@@ -222,39 +222,6 @@ class TrendBenchmark(BaseModel):
     above_ma200: bool | None
 
 
-class PillarMetricModel(BaseModel):
-    key: str
-    label: str
-    value: float | None
-    unit: str
-    as_of: str | None
-    state: risk.State | None = None
-    detail: str | None = None
-
-
-class FourPillarItemModel(BaseModel):
-    key: market.PillarKey
-    title: str
-    state: risk.State
-    state_label: str
-    summary: str
-    metrics: list[PillarMetricModel]
-
-
-class FourPillarsRadarModel(BaseModel):
-    """2-Plane 4-Pillar orthogonal descriptive telemetry radar (zero prescriptive wording)."""
-
-    provenance: Literal["descriptive_telemetry"] = "descriptive_telemetry"
-    as_of: str | None
-    overall_state: risk.State
-    regime_label: str
-    pillars: list[FourPillarItemModel]
-    trend_breadth: FourPillarItemModel
-    vol_tail: FourPillarItemModel
-    credit_funding: FourPillarItemModel
-    rates_carry: FourPillarItemModel
-
-
 class SlowCycleFootnoteModel(BaseModel):
     """Explicitly non-timing slow-cycle valuation footnote (Shiller CAPE & SPX ERP)."""
 
@@ -437,37 +404,6 @@ class FedPivotsAndCarryModel(BaseModel):
     jpy_carry_alert: JpyCarryAlertModel
 
 
-class OctantAxisModel(BaseModel):
-    key: macro_dimensions.OctantAxisKey
-    quadrant: macro_dimensions.OctantQuadrant
-    label_zh: str
-    raw_value: float | None = None
-    raw_unit: str
-    stress_score: float | None = None
-    prev_stress_score: float | None = None
-    delta_score: float | None = None
-    band: macro_dimensions.OctantBand
-    explainer_zh: str
-
-
-class OctantSingleAxisBreachModel(BaseModel):
-    key: macro_dimensions.OctantAxisKey
-    label_zh: str
-    stress_score: float
-
-
-class OctantTelemetryModel(BaseModel):
-    axes: list[OctantAxisModel] = Field(default_factory=list)
-    composite_stress_score: float | None = None
-    composite_band: macro_dimensions.OctantBand
-    composite_regime_zh: str
-    most_worsened_axis: macro_dimensions.OctantAxisKey | None = None
-    most_improved_axis: macro_dimensions.OctantAxisKey | None = None
-    available_axes: int
-    single_axis_breaches: list[OctantSingleAxisBreachModel] = Field(default_factory=list)
-    has_single_axis_breach: bool = False
-
-
 NarrativePinKind = Literal[
     "regime_switch",
     "vix_shock",
@@ -511,7 +447,6 @@ class NarrativeTimelinePointModel(BaseModel):
     usdjpy: float | None = None
     move: float | None = None
     collateral_state: macro_dimensions.CollateralStateCode | None = None
-    octant_scores: dict[macro_dimensions.OctantAxisKey, float | None] = Field(default_factory=dict)
     pillar_states: dict[market.PillarKey, NarrativePillarSnapshotModel] = Field(
         default_factory=dict
     )
@@ -577,6 +512,8 @@ class MacroStressMetricModel(BaseModel):
     obs_date: str | None = None
     n_obs: int = 0
     stale: bool = False
+    display_only: bool = False
+    gated_benign: bool = False
 
 
 class MacroStressPillarModel(BaseModel):
@@ -816,7 +753,6 @@ class MarketScreen(BaseModel):
     risk_version: str
     today: Today
     summary: Summary
-    four_pillars: FourPillarsRadarModel | None = None
     macro_stress: MacroStressSnapshotModel | None = None
     cross_asset_matrix: CrossAssetMatrixModel | None = None
     slow_cycle_footnote: SlowCycleFootnoteModel | None = None
@@ -829,7 +765,6 @@ class MarketScreen(BaseModel):
     fed_rate_path: FedRatePathModel | None = None
     cftc_tff: CftcTffPanelModel | None = None
     postclose_confirmation: PostcloseConfirmationModel | None = None
-    octant_telemetry: OctantTelemetryModel | None = None
     narrative_timeline: NarrativeTimelineModel | None = None
     plumbing: PlumbingSummaryModel
     event_prompts: list[EventPrompt] = Field(default_factory=list)
@@ -1648,116 +1583,6 @@ def _trend_benchmarks(x: Loader, as_of: str | None) -> list[TrendBenchmark]:
     return out
 
 
-def _skew(loader: Loader) -> Series:
-    """Prefer official CBOE_SKEW (T+0) when populated and at least as fresh as SKEW."""
-    cboe_pts = loader.fred("CBOE_SKEW")
-    fallback_pts = loader.fred("SKEW")
-    if cboe_pts and (not fallback_pts or cboe_pts[-1][0] >= fallback_pts[-1][0]):
-        return cboe_pts
-    else:
-        return fallback_pts
-
-
-def _pillar_to_model(p: market.PillarReading) -> FourPillarItemModel:
-    return FourPillarItemModel(
-        key=p.key,
-        title=p.title,
-        state=p.state,
-        state_label=p.state_label,
-        summary=p.summary,
-        metrics=[
-            PillarMetricModel(
-                key=m.key,
-                label=m.label,
-                value=m.value,
-                unit=m.unit,
-                as_of=m.as_of,
-                state=m.state,
-                detail=m.detail,
-            )
-            for m in p.metrics
-        ],
-    )
-
-
-def _build_four_pillars(
-    conn: sqlite3.Connection,
-    x: Loader,
-    plumbing_summary: PlumbingSummaryModel,
-    as_of: str | None,
-    *,
-    spx_members: list[str] | None = None,
-    preloaded_bars: dict[str, list] | None = None,
-) -> FourPillarsRadarModel:
-    members = spx_members if spx_members is not None else _spx_members()
-    if as_of is not None and members:
-        if preloaded_bars is not None:
-            bars_by_sym: dict[str, list] = {}
-            refetch: list[str] = []
-            for sym in members:
-                bs = preloaded_bars.get(sym, [])
-                if bs and bs[-1].date > as_of:
-                    refetch.append(sym)
-                else:
-                    bars_by_sym[sym] = bs
-            if refetch:
-                bars_by_sym.update(
-                    store.recent_bars(conn, refetch, limit=breadth.MA200_WINDOW, as_of=as_of)
-                )
-            else:
-                pass
-        else:
-            bars_by_sym = store.recent_bars(conn, members, limit=breadth.MA200_WINDOW, as_of=as_of)
-        internal = breadth.compute_internal_breadth(members, bars_by_sym, as_of)
-        above_ma50 = internal.above_ma50_pct
-        above_ma200 = internal.above_ma200_pct
-        breadth_day = internal.as_of if internal.coverage.gate_passed else None
-    else:
-        above_ma50 = None
-        above_ma200 = None
-        breadth_day = None
-
-    snap = market.evaluate_four_pillars(
-        as_of=as_of,
-        spx=x.bars("SPX"),
-        spy=x.bars("SPY"),
-        qqq=x.bars("QQQ"),
-        rsp=x.bars("RSP"),
-        vix=_vix_freshest(x),
-        vix3m=_vix3m(x),
-        skew=_skew(x),
-        hy_oas=x.fred("HY_OAS"),
-        baa10y=x.fred("BAA10Y"),
-        hyg_ief=market.ratio(x.bars("HYG"), x.bars("IEF")),
-        us10y=x.bars("US10Y"),
-        real10y=x.fred("REAL10Y"),
-        move=x.bars("MOVE"),
-        usdjpy=x.bars("USDJPY"),
-        dxy=x.bars("DXY"),
-        above_ma50_pct=above_ma50,
-        above_ma200_pct=above_ma200,
-        breadth_as_of=breadth_day,
-        sofr_iorb_5d_median_bp=plumbing_summary.sofr_iorb_5d_median_bp,
-        sofr_as_of=plumbing_summary.obs_dates.get("SOFR_IORB_BP"),
-        funding_state=plumbing_summary.funding_state,
-    )
-    tb = _pillar_to_model(snap.trend_breadth)
-    vt = _pillar_to_model(snap.vol_tail)
-    cf = _pillar_to_model(snap.credit_funding)
-    rc = _pillar_to_model(snap.rates_carry)
-    return FourPillarsRadarModel(
-        provenance=snap.provenance,
-        as_of=snap.as_of,
-        overall_state=snap.overall_state,
-        regime_label=snap.regime_label,
-        pillars=[tb, vt, cf, rc],
-        trend_breadth=tb,
-        vol_tail=vt,
-        credit_funding=cf,
-        rates_carry=rc,
-    )
-
-
 def _build_slow_cycle_footnote(x: Loader, as_of: str | None) -> SlowCycleFootnoteModel:
     snap = market.build_slow_cycle_footnote(
         x.fred(shiller_data.SERIES_KEY),
@@ -2246,150 +2071,6 @@ def _build_fed_pivots_and_carry(x: Loader, as_of: str | None) -> FedPivotsAndCar
     return fed_pivots_and_carry_to_model(res)
 
 
-def octant_telemetry_to_model(
-    res: macro_dimensions.OctantTelemetryResult,
-) -> OctantTelemetryModel:
-    return OctantTelemetryModel(
-        axes=[
-            OctantAxisModel(
-                key=ax.key,
-                quadrant=ax.quadrant,
-                label_zh=ax.label_zh,
-                raw_value=ax.raw_value,
-                raw_unit=ax.raw_unit,
-                stress_score=ax.stress_score,
-                prev_stress_score=ax.prev_stress_score,
-                delta_score=ax.delta_score,
-                band=ax.band,
-                explainer_zh=ax.explainer_zh,
-            )
-            for ax in res.axes
-        ],
-        composite_stress_score=res.composite_stress_score,
-        composite_band=res.composite_band,
-        composite_regime_zh=res.composite_regime_zh,
-        most_worsened_axis=res.most_worsened_axis,
-        most_improved_axis=res.most_improved_axis,
-        available_axes=res.available_axes,
-        single_axis_breaches=[
-            OctantSingleAxisBreachModel(
-                key=b.key,
-                label_zh=b.label_zh,
-                stress_score=b.stress_score,
-            )
-            for b in res.single_axis_breaches
-        ],
-        has_single_axis_breach=res.has_single_axis_breach,
-    )
-
-
-def _octant_axes_at_date(
-    *,
-    target_date: str | None,
-    spx: Series,
-    vix: Series,
-    vix3m: Series,
-    hy_oas: Series,
-    real10y: Series,
-    usdjpy: Series,
-    sofr_5d_avail: Sequence[tuple[str, float]],
-    breadth_ma50: float | None,
-    sofr_override_bp: float | None = None,
-) -> dict[str, float | None]:
-    spx_vis = market.filter_causal(spx, "t0", target_date)
-    vix_vis = market.filter_causal(vix, "t0", target_date)
-    vix3m_vis = market.filter_causal(vix3m, "t0", target_date)
-    hy_vis = market.filter_causal(hy_oas, "t1", target_date)
-    real_vis = market.filter_causal(real10y, "t1", target_date)
-    jpy_vis = market.filter_causal(usdjpy, "t0", target_date)
-
-    if len(spx_vis) >= 200:
-        ma200 = math.fsum(v for _, v in spx_vis[-200:]) / 200.0
-        trend_spx: float | None = (spx_vis[-1][1] / ma200 - 1.0) * 100.0 if ma200 > 0.0 else None
-    else:
-        trend_spx = None
-
-    vix_val = vix_vis[-1][1] if vix_vis else None
-    vix_ratio_series = market.ratio(vix_vis, vix3m_vis)
-    vix_term = vix_ratio_series[-1][1] if vix_ratio_series else None
-    hy_val = hy_vis[-1][1] if hy_vis else None
-    real_chg_63d = market.change(real_vis, 63, "diff")
-    jpy_5d = market.change(jpy_vis, 5, "pct")
-
-    if sofr_override_bp is not None:
-        sofr_bp: float | None = sofr_override_bp
-    elif target_date is not None:
-        sofr_bp = None
-        for avail_d, val in sofr_5d_avail:
-            if avail_d <= target_date:
-                sofr_bp = val
-            else:
-                break
-    else:
-        sofr_bp = sofr_5d_avail[-1][1] if sofr_5d_avail else None
-
-    return {
-        "trend_spx": trend_spx,
-        "breadth_ma50": breadth_ma50,
-        "vix_level": vix_val,
-        "vix_term": vix_term,
-        "hy_oas": hy_val,
-        "sofr_iorb": sofr_bp,
-        "real10y_chg63d": real_chg_63d,
-        "usdjpy_carry": jpy_5d,
-    }
-
-
-def _build_octant_telemetry(
-    x: Loader,
-    *,
-    as_of: str | None,
-    sofr_5d_avail: Sequence[tuple[str, float]],
-    sofr_now_bp: float | None,
-    breadth_now_ma50: float | None,
-    breadth_ma50_by_date: Mapping[str, float],
-) -> OctantTelemetryModel:
-    spx = x.bars("SPX")
-    vix = _vix_freshest(x)
-    vix3m = _vix3m(x)
-    hy_oas = x.fred("HY_OAS")
-    real10y = x.fred("REAL10Y")
-    usdjpy = x.bars("USDJPY")
-
-    spx_vis = market.filter_causal(spx, "t0", as_of)
-    prev_1m_date = spx_vis[-22][0] if len(spx_vis) > 21 else None
-
-    axes_now = _octant_axes_at_date(
-        target_date=as_of,
-        spx=spx,
-        vix=vix,
-        vix3m=vix3m,
-        hy_oas=hy_oas,
-        real10y=real10y,
-        usdjpy=usdjpy,
-        sofr_5d_avail=sofr_5d_avail,
-        breadth_ma50=breadth_now_ma50,
-        sofr_override_bp=sofr_now_bp,
-    )
-    if prev_1m_date is not None:
-        axes_prev: dict[str, float | None] | None = _octant_axes_at_date(
-            target_date=prev_1m_date,
-            spx=spx,
-            vix=vix,
-            vix3m=vix3m,
-            hy_oas=hy_oas,
-            real10y=real10y,
-            usdjpy=usdjpy,
-            sofr_5d_avail=sofr_5d_avail,
-            breadth_ma50=breadth_ma50_by_date.get(prev_1m_date),
-        )
-    else:
-        axes_prev = None
-
-    res = macro_dimensions.compute_octant_telemetry(axes_now, axes_prev)
-    return octant_telemetry_to_model(res)
-
-
 def _aligned_daily_returns(
     series_a: Series,
     series_b: Series,
@@ -2474,6 +2155,99 @@ CROSS_ASSET_MATRIX_SPEC: tuple[tuple[str, str], ...] = (
 )
 
 
+@dataclass(frozen=True, slots=True)
+class MacroStressInputs:
+    """Shared strictly causal inputs for unified `macro_stress` and P1 tail overlay."""
+
+    as_of: str | None
+    spx: tuple[tuple[str, float], ...]
+    breadth_above_50ma_pct: tuple[tuple[str, float], ...]
+    vix: tuple[tuple[str, float], ...]
+    vix3m: tuple[tuple[str, float], ...]
+    hy_oas: tuple[tuple[str, float], ...]
+    baa10y: tuple[tuple[str, float], ...]
+    sofr_iorb_5d_bp: tuple[tuple[str, float], ...]
+    real10y: tuple[tuple[str, float], ...]
+    us10y: tuple[tuple[str, float], ...]
+    us2y: tuple[tuple[str, float], ...]
+
+
+def load_macro_stress_inputs(
+    conn: sqlite3.Connection,
+    *,
+    as_of: str | None = None,
+    loader: Loader | None = None,
+    breadth_ma50_by_date: Mapping[str, float] | None = None,
+    sofr_5d_avail: Sequence[tuple[str, float]] | None = None,
+) -> MacroStressInputs:
+    """Load identical causal macro_stress inputs for both `/market` and `/production-signals`."""
+    x = loader if loader is not None else Loader(conn)
+    spx_pts = x.bars("SPX")
+    eff_as_of = as_of[:10] if as_of is not None else (spx_pts[-1][0][:10] if spx_pts else None)
+
+    vix_series = _vix_freshest(x)
+    vix3m_series = _vix3m(x)
+    hy_avail = [
+        (available_on(d, "t1"), v)
+        for d, v in market.filter_causal(x.fred("HY_OAS"), "t1", eff_as_of)
+    ]
+    baa_avail = [
+        (available_on(d, "t1"), v)
+        for d, v in market.filter_causal(x.fred("BAA10Y"), "t1", eff_as_of)
+    ]
+    real_avail = [
+        (available_on(d, "t1"), v)
+        for d, v in market.filter_causal(x.fred("REAL10Y"), "t1", eff_as_of)
+    ]
+    us2y_avail = [
+        (available_on(d, "t1"), v) for d, v in market.filter_causal(x.fred("US2Y"), "t1", eff_as_of)
+    ]
+    if sofr_5d_avail is not None:
+        sofr_list = list(sofr_5d_avail)
+    else:
+        spread_rows = plumbing.compute_sofr_iorb_spread(
+            x.fred("SOFR"), x.fred("IOER"), x.fred("IORB"), as_of=eff_as_of
+        )
+        med_rows = plumbing.compute_rolling_median([(d, bp) for d, bp, _ in spread_rows])
+        sofr_list = [(available_on(d, "t1"), val) for d, val in med_rows]
+
+    if breadth_ma50_by_date is not None:
+        breadth_pts = sorted((d[:10], float(v)) for d, v in breadth_ma50_by_date.items())
+    else:
+        spx_members = _spx_members()
+        spy_vis = market.filter_causal(x.bars("SPY"), "t0", eff_as_of)
+        session_dates = [d[:10] for d, _ in spy_vis[-YEAR:]]
+        if session_dates and spx_members:
+            spx_bar_limit = breadth.HISTORY_DAYS + breadth.MA50_WINDOW + 10
+            spx_bars_map = store.recent_bars(
+                conn, spx_members, limit=spx_bar_limit, as_of=eff_as_of
+            )
+            b_hist = breadth.compute_breadth_history(
+                spx_members, spx_bars_map, session_dates, limit=YEAR
+            )
+            breadth_pts = sorted(
+                (pt.date[:10], float(pt.above_ma50_pct))
+                for pt in b_hist
+                if pt.gate_passed and pt.above_ma50_pct is not None
+            )
+        else:
+            breadth_pts = []
+
+    return MacroStressInputs(
+        as_of=eff_as_of,
+        spx=tuple(spx_pts),
+        breadth_above_50ma_pct=tuple(breadth_pts),
+        vix=tuple(vix_series),
+        vix3m=tuple(vix3m_series),
+        hy_oas=tuple(hy_avail),
+        baa10y=tuple(baa_avail),
+        sofr_iorb_5d_bp=tuple(sofr_list),
+        real10y=tuple(real_avail),
+        us10y=tuple(x.bars("US10Y")),
+        us2y=tuple(us2y_avail),
+    )
+
+
 def _macro_stress_to_model(snap: macro_stress.MacroStressSnapshot) -> MacroStressSnapshotModel:
     return MacroStressSnapshotModel(
         version=snap.version,
@@ -2508,6 +2282,8 @@ def _macro_stress_to_model(snap: macro_stress.MacroStressSnapshot) -> MacroStres
                         obs_date=m.obs_date,
                         n_obs=m.n_obs,
                         stale=m.stale,
+                        display_only=m.display_only,
+                        gated_benign=m.gated_benign,
                     )
                     for m in p.metrics
                 ],
@@ -2526,6 +2302,35 @@ def _macro_stress_to_model(snap: macro_stress.MacroStressSnapshot) -> MacroStres
     )
 
 
+def _evaluate_macro_stress_series_for_loader(
+    x: Loader,
+    *,
+    as_of: str | None,
+    breadth_ma50_by_date: Mapping[str, float] | None = None,
+    sofr_5d_avail: Sequence[tuple[str, float]] | None = None,
+) -> tuple[macro_stress.DailyMacroStress, ...]:
+    inputs = load_macro_stress_inputs(
+        x.conn,
+        as_of=as_of,
+        loader=x,
+        breadth_ma50_by_date=breadth_ma50_by_date,
+        sofr_5d_avail=sofr_5d_avail,
+    )
+    return macro_stress.evaluate_macro_stress_series(
+        spx=inputs.spx,
+        breadth_above_50ma_pct=inputs.breadth_above_50ma_pct,
+        vix=inputs.vix,
+        vix3m=inputs.vix3m,
+        hy_oas=inputs.hy_oas,
+        baa10y=inputs.baa10y,
+        sofr_iorb_5d_bp=inputs.sofr_iorb_5d_bp,
+        real10y=inputs.real10y,
+        us10y=inputs.us10y,
+        us2y=inputs.us2y,
+        as_of=inputs.as_of,
+    )
+
+
 def _build_macro_stress_model(
     x: Loader,
     *,
@@ -2534,41 +2339,14 @@ def _build_macro_stress_model(
     sofr_5d_avail: Sequence[tuple[str, float]] | None = None,
     transition_start_date: str | None = None,
 ) -> MacroStressSnapshotModel:
-    vix_series = _vix_freshest(x)
-    vix3m_series = _vix3m(x)
-    hy_avail = [
-        (available_on(d, "t1"), v) for d, v in market.filter_causal(x.fred("HY_OAS"), "t1", as_of)
-    ]
-    baa_avail = [
-        (available_on(d, "t1"), v) for d, v in market.filter_causal(x.fred("BAA10Y"), "t1", as_of)
-    ]
-    real_avail = [
-        (available_on(d, "t1"), v) for d, v in market.filter_causal(x.fred("REAL10Y"), "t1", as_of)
-    ]
-    us2y_avail = [
-        (available_on(d, "t1"), v) for d, v in market.filter_causal(x.fred("US2Y"), "t1", as_of)
-    ]
-    if sofr_5d_avail is not None:
-        sofr_list = list(sofr_5d_avail)
-    else:
-        spread_rows = plumbing.compute_sofr_iorb_spread(
-            x.fred("SOFR"), x.fred("IOER"), x.fred("IORB"), as_of=as_of
-        )
-        med_rows = plumbing.compute_rolling_median([(d, bp) for d, bp, _ in spread_rows])
-        sofr_list = [(available_on(d, "t1"), val) for d, val in med_rows]
-
-    breadth_pts = sorted(breadth_ma50_by_date.items()) if breadth_ma50_by_date else []
-    snap = macro_stress.evaluate_macro_stress(
-        spx=x.bars("SPX"),
-        breadth_above_50ma_pct=breadth_pts,
-        vix=vix_series,
-        vix3m=vix3m_series,
-        hy_oas=hy_avail,
-        baa10y=baa_avail,
-        sofr_iorb_5d_bp=sofr_list,
-        real10y=real_avail,
-        us10y=x.bars("US10Y"),
-        us2y=us2y_avail,
+    series = _evaluate_macro_stress_series_for_loader(
+        x,
+        as_of=as_of,
+        breadth_ma50_by_date=breadth_ma50_by_date,
+        sofr_5d_avail=sofr_5d_avail,
+    )
+    snap = macro_stress.snapshot_from_series(
+        series,
         as_of=as_of,
         transition_start_date=transition_start_date,
     )
@@ -2731,6 +2509,7 @@ def _build_narrative_timeline(
     sofr_5d_avail: Sequence[tuple[str, float]] | None = None,
     conn: sqlite3.Connection | None = None,
     macro_stress_model: MacroStressSnapshotModel | None = None,
+    macro_stress_series: Sequence[macro_stress.DailyMacroStress] | None = None,
 ) -> NarrativeTimelineModel:
     """Build compact causal 5Y narrative timeline (weekly + exact milestone pin dates)."""
     spx = x.bars("SPX")
@@ -2746,7 +2525,6 @@ def _build_narrative_timeline(
     vix = _vix_freshest(x)
     vix3m = _vix3m(x)
     vix_ratio = market.ratio(vix, vix3m)
-    skew = x.fred("CBOE_SKEW")
     hy_oas = x.fred("HY_OAS")
     baa10y = x.fred("BAA10Y")
     real10y = x.fred("REAL10Y")
@@ -2756,11 +2534,6 @@ def _build_narrative_timeline(
     us10y = x.bars("US10Y")
     move = x.bars("MOVE")
     spy = x.bars("SPY")
-    qqq = x.bars("QQQ")
-    rsp = x.bars("RSP")
-    hyg = x.bars("HYG")
-    ief = x.bars("IEF")
-    hyg_ief = market.ratio(hyg, ief)
     gld = x.bars("GLD") if x.bars("GLD") else x.bars("GOLD")
     tlt = x.bars("TLT")
 
@@ -2793,9 +2566,7 @@ def _build_narrative_timeline(
     vix_vis = market.filter_causal(vix, "t0", eff_as_of)
     vix3m_vis = market.filter_causal(vix3m, "t0", eff_as_of)
     vix_ratio_vis = market.filter_causal(vix_ratio, "t0", eff_as_of)
-    skew_vis = market.filter_causal(skew, "t0", eff_as_of)
     hy_vis = market.filter_causal(hy_oas, "t1", eff_as_of)
-    baa_vis = market.filter_causal(baa10y, "t1", eff_as_of)
     real_vis = market.filter_causal(real10y, "t1", eff_as_of)
     us2y_vis = market.filter_causal(us2y, "t1", eff_as_of)
     jpy_vis = market.filter_causal(usdjpy, "t0", eff_as_of)
@@ -2803,14 +2574,10 @@ def _build_narrative_timeline(
     us10y_vis = market.filter_causal(us10y, "t0", eff_as_of)
     move_vis = market.filter_causal(move, "t0", eff_as_of)
     spy_vis = market.filter_causal(spy, "t0", eff_as_of)
-    qqq_vis = market.filter_causal(qqq, "t0", eff_as_of)
-    rsp_vis_all = market.filter_causal(rsp, "t0", eff_as_of)
-    hyg_ief_vis = market.filter_causal(hyg_ief, "t0", eff_as_of)
     gld_vis = market.filter_causal(gld, "t0", eff_as_of)
     tlt_vis = market.filter_causal(tlt, "t0", eff_as_of)
 
     hy_avail = [(available_on(d, "t1"), v) for d, v in hy_vis]
-    baa_avail = [(available_on(d, "t1"), v) for d, v in baa_vis]
     real_avail = [(available_on(d, "t1"), v) for d, v in real_vis]
     us2y_avail = [(available_on(d, "t1"), v) for d, v in us2y_vis]
     if sofr_5d_avail is not None:
@@ -2845,9 +2612,9 @@ def _build_narrative_timeline(
     milestone_pins: list[NarrativeMilestonePinModel] = []
     pin_dates: set[str] = set()
 
-    spx_ptr = vix_ptr = vix3m_ptr = ratio_ptr = skew_ptr = hy_ptr = baa_ptr = 0
+    vix_ptr = vix3m_ptr = ratio_ptr = hy_ptr = 0
     real_ptr = us2y_ptr = sofr_ptr = jpy_ptr = move_ptr = 0
-    dxy_ptr = u10_ptr = spy_ptr = qqq_ptr = rsp_ptr = hyg_ptr = gld_ptr = tlt_ptr = 0
+    dxy_ptr = u10_ptr = spy_ptr = gld_ptr = tlt_ptr = 0
     gs_ptr = ts_ptr = 0
     cur_vix: float | None = None
     cur_ratio: float | None = None
@@ -2860,8 +2627,6 @@ def _build_narrative_timeline(
     cur_move: float | None = None
 
     for day, spx_c, sma200_c in zip(spx_reg.dates, spx_reg.spx_close, spx_reg.sma200, strict=True):
-        while spx_ptr < len(spx_all_vis) and spx_all_vis[spx_ptr][0] <= day:
-            spx_ptr += 1
         while vix_ptr < len(vix_vis) and vix_vis[vix_ptr][0] <= day:
             cur_vix = vix_vis[vix_ptr][1]
             vix_ptr += 1
@@ -2870,13 +2635,9 @@ def _build_narrative_timeline(
         while ratio_ptr < len(vix_ratio_vis) and vix_ratio_vis[ratio_ptr][0] <= day:
             cur_ratio = vix_ratio_vis[ratio_ptr][1]
             ratio_ptr += 1
-        while skew_ptr < len(skew_vis) and skew_vis[skew_ptr][0] <= day:
-            skew_ptr += 1
         while hy_ptr < len(hy_avail) and hy_avail[hy_ptr][0] <= day:
             cur_hy = hy_avail[hy_ptr][1]
             hy_ptr += 1
-        while baa_ptr < len(baa_avail) and baa_avail[baa_ptr][0] <= day:
-            baa_ptr += 1
         while real_ptr < len(real_avail) and real_avail[real_ptr][0] <= day:
             cur_real10y = real_avail[real_ptr][1]
             real_ptr += 1
@@ -2899,12 +2660,6 @@ def _build_narrative_timeline(
             move_ptr += 1
         while spy_ptr < len(spy_vis) and spy_vis[spy_ptr][0] <= day:
             spy_ptr += 1
-        while qqq_ptr < len(qqq_vis) and qqq_vis[qqq_ptr][0] <= day:
-            qqq_ptr += 1
-        while rsp_ptr < len(rsp_vis_all) and rsp_vis_all[rsp_ptr][0] <= day:
-            rsp_ptr += 1
-        while hyg_ptr < len(hyg_ief_vis) and hyg_ief_vis[hyg_ptr][0] <= day:
-            hyg_ptr += 1
         while gld_ptr < len(gld_vis) and gld_vis[gld_ptr][0] <= day:
             gld_ptr += 1
         while tlt_ptr < len(tlt_vis) and tlt_vis[tlt_ptr][0] <= day:
@@ -2944,11 +2699,6 @@ def _build_narrative_timeline(
 
         real_63d: float | None = (
             real_avail[real_ptr - 1][1] - real_avail[real_ptr - 64][1] if real_ptr >= 64 else None
-        )
-        jpy_5d: float | None = (
-            (jpy_vis[jpy_ptr - 1][1] / jpy_vis[jpy_ptr - 6][1] - 1.0) * 100.0
-            if jpy_ptr >= 6 and jpy_vis[jpy_ptr - 6][1] > 0.0
-            else None
         )
         dxy_5d: float | None = (
             (dxy_vis[dxy_ptr - 1][1] / dxy_vis[dxy_ptr - 6][1] - 1.0) * 100.0
@@ -3000,7 +2750,6 @@ def _build_narrative_timeline(
                 "yc_10y2y_bp": yc_10y2y_bp,
                 "usdjpy": cur_jpy,
                 "move": cur_move,
-                "usdjpy_carry": jpy_5d,
                 "breadth_ma50": breadth_ma50_by_date.get(day),
                 "breadth_ma200": breadth_ma200_by_date.get(day),
                 "dxy_5d": dxy_5d,
@@ -3009,23 +2758,21 @@ def _build_narrative_timeline(
                 "gld_5d": gld_5d,
                 "gs_ptr": gs_ptr,
                 "ts_ptr": ts_ptr,
-                "spx_ptr": spx_ptr,
                 "spy_ptr": spy_ptr,
-                "qqq_ptr": qqq_ptr,
-                "rsp_ptr": rsp_ptr,
-                "vix_ptr": vix_ptr,
-                "vix3m_ptr": vix3m_ptr,
-                "skew_ptr": skew_ptr,
-                "hy_ptr": hy_ptr,
-                "baa_ptr": baa_ptr,
-                "hyg_ptr": hyg_ptr,
-                "u10_ptr": u10_ptr,
-                "real_ptr": real_ptr,
-                "move_ptr": move_ptr,
-                "jpy_ptr": jpy_ptr,
-                "dxy_ptr": dxy_ptr,
             }
         )
+
+    eff_stress_series = (
+        tuple(macro_stress_series)
+        if macro_stress_series is not None
+        else _evaluate_macro_stress_series_for_loader(
+            x,
+            as_of=eff_as_of,
+            breadth_ma50_by_date=breadth_ma50_by_date,
+            sofr_5d_avail=sofr_avail,
+        )
+    )
+    stress_by_date = {pt.date: pt for pt in eff_stress_series}
 
     # Milestones reflect published Event-registry occurrences when present, falling back to
     # causal 4-pillar `macro_stress` transitions (zero hardcoded `collateral_state_2` spam).
@@ -3041,12 +2788,12 @@ def _build_narrative_timeline(
         stress_obj = (
             macro_stress_model
             if macro_stress_model is not None
-            else _build_macro_stress_model(
-                x,
-                as_of=eff_as_of,
-                breadth_ma50_by_date=breadth_ma50_by_date,
-                sofr_5d_avail=sofr_avail,
-                transition_start_date=start_date,
+            else _macro_stress_to_model(
+                macro_stress.snapshot_from_series(
+                    eff_stress_series,
+                    as_of=eff_as_of,
+                    transition_start_date=start_date,
+                )
             )
         )
         milestone_pins = []
@@ -3118,25 +2865,16 @@ def _build_narrative_timeline(
         "high": "neg",
         "unknown": "neutral",
     }
-    pillar_window = 210
+    macro_to_risk_state: dict[macro_stress.MacroStressState, risk.State] = {
+        "normal": "normal",
+        "caution": "alert",
+        "high": "high",
+        "unknown": "unknown",
+    }
     points: list[NarrativeTimelinePointModel] = []
     for idx in selected_indices:
         row = daily_rows[idx]
         day_str = str(row["date"])
-        axes_map: dict[str, float | None] = {
-            "trend_spx": row["trend_spx"],  # type: ignore[dict-item]
-            "breadth_ma50": row["breadth_ma50"],  # type: ignore[dict-item]
-            "vix_level": row["vix"],  # type: ignore[dict-item]
-            "vix_term": row["vix_ratio"],  # type: ignore[dict-item]
-            "hy_oas": row["hy_oas"],  # type: ignore[dict-item]
-            "sofr_iorb": row["sofr_iorb_bp"],  # type: ignore[dict-item]
-            "real10y_chg63d": row["real10y_chg63d"],  # type: ignore[dict-item]
-            "usdjpy_carry": row["usdjpy_carry"],  # type: ignore[dict-item]
-        }
-        oct_res = macro_dimensions.compute_octant_telemetry(axes_map)
-        oct_scores: dict[macro_dimensions.OctantAxisKey, float | None] = {
-            ax.key: ax.stress_score for ax in oct_res.axes
-        }
         cg_pt = (
             _trailing_corr_at_ptr(gld_ra, spy_g_rb, int(row["gs_ptr"]), 63)  # type: ignore[arg-type]
             if (row["gld_fresh"] and row["spy_fresh"])
@@ -3159,75 +2897,36 @@ def _build_narrative_timeline(
             as_of=day_str,
         )
 
-        # Strictly causal point-in-time 4-pillar evaluation (trailing 210-obs slices <= day_str).
-        p_spx = int(row["spx_ptr"])  # type: ignore[arg-type]
         p_spy = int(row["spy_ptr"])  # type: ignore[arg-type]
-        p_qqq = int(row["qqq_ptr"])  # type: ignore[arg-type]
-        p_rsp = int(row["rsp_ptr"])  # type: ignore[arg-type]
-        p_vix = int(row["vix_ptr"])  # type: ignore[arg-type]
-        p_vix3m = int(row["vix3m_ptr"])  # type: ignore[arg-type]
-        p_skew = int(row["skew_ptr"])  # type: ignore[arg-type]
-        p_hy = int(row["hy_ptr"])  # type: ignore[arg-type]
-        p_baa = int(row["baa_ptr"])  # type: ignore[arg-type]
-        p_hyg = int(row["hyg_ptr"])  # type: ignore[arg-type]
-        p_u10 = int(row["u10_ptr"])  # type: ignore[arg-type]
-        p_real = int(row["real_ptr"])  # type: ignore[arg-type]
-        p_move = int(row["move_ptr"])  # type: ignore[arg-type]
-        p_jpy = int(row["jpy_ptr"])  # type: ignore[arg-type]
-        p_dxy = int(row["dxy_ptr"])  # type: ignore[arg-type]
-
-        sofr_val_pt = row["sofr_iorb_bp"]
-        if isinstance(sofr_val_pt, (int, float)) and math.isfinite(float(sofr_val_pt)):
-            sofr_num = float(sofr_val_pt)
-            if sofr_num > 5.0:
-                hist_funding_state: str | None = "stressed"
-            elif sofr_num > 0.0:
-                hist_funding_state = "tightening"
-            else:
-                hist_funding_state = "ample"
-        else:
-            hist_funding_state = None
-
-        fp_snap = market.evaluate_four_pillars(
-            as_of=day_str,
-            spx=spx_all_vis[max(0, p_spx - pillar_window) : p_spx],
-            spy=spy_vis[max(0, p_spy - pillar_window) : p_spy],
-            qqq=qqq_vis[max(0, p_qqq - pillar_window) : p_qqq],
-            rsp=rsp_vis_all[max(0, p_rsp - pillar_window) : p_rsp],
-            vix=vix_vis[max(0, p_vix - pillar_window) : p_vix],
-            vix3m=vix3m_vis[max(0, p_vix3m - pillar_window) : p_vix3m],
-            skew=skew_vis[max(0, p_skew - pillar_window) : p_skew],
-            hy_oas=hy_vis[max(0, p_hy - pillar_window) : p_hy],
-            baa10y=baa_vis[max(0, p_baa - pillar_window) : p_baa],
-            hyg_ief=hyg_ief_vis[max(0, p_hyg - pillar_window) : p_hyg],
-            us10y=us10y_vis[max(0, p_u10 - pillar_window) : p_u10],
-            real10y=real_vis[max(0, p_real - pillar_window) : p_real],
-            move=move_vis[max(0, p_move - pillar_window) : p_move],
-            usdjpy=jpy_vis[max(0, p_jpy - pillar_window) : p_jpy],
-            dxy=dxy_vis[max(0, p_dxy - pillar_window) : p_dxy],
-            above_ma50_pct=row["breadth_ma50"],  # type: ignore[arg-type]
-            above_ma200_pct=row["breadth_ma200"],  # type: ignore[arg-type]
-            breadth_as_of=day_str if row["breadth_ma50"] is not None else None,
-            sofr_iorb_5d_median_bp=row["sofr_iorb_bp"],  # type: ignore[arg-type]
-            sofr_as_of=day_str if row["sofr_iorb_bp"] is not None else None,
-            funding_state=hist_funding_state,
-        )
-        pillar_states: dict[market.PillarKey, NarrativePillarSnapshotModel] = {}
-        spy_vs_200_pt: float | None = None
-        for p_item in fp_snap.pillars:
-            lead_m = p_item.metrics[0] if p_item.metrics else None
-            pillar_states[p_item.key] = NarrativePillarSnapshotModel(
-                state=p_item.state,
-                state_label=p_item.state_label,
-                tone=state_to_tone.get(p_item.state, "neutral"),
-                lead_key=lead_m.key if lead_m is not None else p_item.key,
-                lead_value=_opt_round(lead_m.value, 2) if lead_m is not None else None,
-                lead_unit=lead_m.unit if lead_m is not None else "",
+        if p_spy >= 200:
+            spy_ma200 = math.fsum(v for _, v in spy_vis[p_spy - 200 : p_spy]) / 200.0
+            spy_vs_200_pt: float | None = (
+                _opt_round((spy_vis[p_spy - 1][1] / spy_ma200 - 1.0) * 100.0, 2)
+                if spy_ma200 > 0.0
+                else None
             )
-            if p_item.key == "trend_breadth" and lead_m is not None:
-                spy_vs_200_pt = _opt_round(lead_m.value, 2)
-            else:
-                pass
+        else:
+            spy_vs_200_pt = None
+
+        daily_stress = stress_by_date.get(day_str)
+        pillar_states: dict[market.PillarKey, NarrativePillarSnapshotModel] = {}
+        if daily_stress is not None:
+            overall_state_pt: risk.State = macro_to_risk_state[daily_stress.state]
+            regime_label_pt: str | None = macro_stress.STATE_LABELS[daily_stress.state]
+            for p_item in daily_stress.pillars:
+                p_risk_state: risk.State = "high" if p_item.state == "stressed" else p_item.state
+                lead_m = p_item.metrics[0] if p_item.metrics else None
+                pillar_states[p_item.key] = NarrativePillarSnapshotModel(
+                    state=p_risk_state,
+                    state_label=p_item.state_label,
+                    tone=state_to_tone.get(p_risk_state, "neutral"),
+                    lead_key=lead_m.key if lead_m is not None else p_item.key,
+                    lead_value=_opt_round(lead_m.raw_value, 2) if lead_m is not None else None,
+                    lead_unit=lead_m.unit if lead_m is not None else "",
+                )
+        else:
+            overall_state_pt = "unknown"
+            regime_label_pt = macro_stress.STATE_LABELS["unknown"]
 
         hy_val_raw = row["hy_oas"]
         hy_bps_val = (
@@ -3240,8 +2939,8 @@ def _build_narrative_timeline(
                 date=day_str,
                 spx_close=float(row["spx_close"]),  # type: ignore[arg-type]
                 regime=row["regime"],  # type: ignore[arg-type]
-                overall_state=fp_snap.overall_state,
-                regime_label=fp_snap.regime_label,
+                overall_state=overall_state_pt,
+                regime_label=regime_label_pt,
                 vix=_opt_round(row["vix"], 2),  # type: ignore[arg-type]
                 vix_ratio=_opt_round(row["vix_ratio"], 4),  # type: ignore[arg-type]
                 hy_oas=_opt_round(row["hy_oas"], 2),  # type: ignore[arg-type]
@@ -3258,7 +2957,6 @@ def _build_narrative_timeline(
                 usdjpy=_opt_round(row["usdjpy"], 2),  # type: ignore[arg-type]
                 move=_opt_round(row["move"], 1),  # type: ignore[arg-type]
                 collateral_state=col_res.state_code,
-                octant_scores=oct_scores,
                 pillar_states=pillar_states,
             )
         )
@@ -3280,9 +2978,9 @@ def _build_narrative_timeline(
 
 def _market_timeline_cache_key(chart_range: market.MacroChartRange, as_of: str | None) -> str:
     if as_of is None:
-        return f"market-timeline:v10:r={chart_range}"
+        return f"market-timeline:v11:r={chart_range}"
     else:
-        return f"market-timeline:v10:r={chart_range}:as_of={as_of[:10]}"
+        return f"market-timeline:v11:r={chart_range}:as_of={as_of[:10]}"
 
 
 def _build_market_timeline_uncached(
@@ -3333,7 +3031,7 @@ def _build_market_timeline_uncached(
 
 
 def _market_cache_key() -> str:
-    return f"market:{risk.RISK_COPY_VERSION}:4p:v12"
+    return f"market:{risk.RISK_COPY_VERSION}:ms:v13"
 
 
 def _load_market_macro_catalysts(
@@ -3377,7 +3075,7 @@ def get_market_timeline(
     conn: ReadConn,
     chart_range: Annotated[market.MacroChartRange, Query(alias="range")] = "5Y",
 ) -> Response:
-    """Compact causal multi-year narrative timeline with 8-axis Octant scores & milestone pins."""
+    """Compact causal multi-year narrative timeline with unified macro_stress & milestone pins."""
     return memo.cached_response(
         request,
         conn,
@@ -3495,14 +3193,6 @@ def _market_screen(conn: sqlite3.Connection, *, now: datetime | None = None) -> 
     summary = _summary(readings, histories, calendar, x.bars("SPX"))
     screen_as_of = by_key["SPX"].as_of
     plumbing_summary = load_plumbing_summary(conn, screen_as_of)
-    four_pillars = _build_four_pillars(
-        conn,
-        x,
-        plumbing_summary,
-        screen_as_of,
-        spx_members=spx_members,
-        preloaded_bars=spx_bars_map,
-    )
     spy_qqq_structure, b_hist = _build_spy_qqq_structure(
         x,
         screen_as_of,
@@ -3551,36 +3241,14 @@ def _market_screen(conn: sqlite3.Connection, *, now: datetime | None = None) -> 
         for pt in b_hist
         if pt.gate_passed and pt.above_ma50_pct is not None
     }
-    breadth_now_ma50 = next(
-        (m.value for m in four_pillars.trend_breadth.metrics if m.key == "SPX_ABOVE_50DMA"),
-        None,
-    )
-    if breadth_now_ma50 is None and breadth_ma50_by_date:
-        recent_days = (
-            [d[:10] for d in calendar[-6:]] if calendar else [pt.date[:10] for pt in b_hist[-6:]]
-        )
-        for cand_day in reversed(recent_days):
-            cand_val = breadth_ma50_by_date.get(cand_day)
-            if cand_val is not None:
-                breadth_now_ma50 = cand_val
-                break
-            else:
-                pass
-    else:
-        pass
-    octant_telemetry = _build_octant_telemetry(
-        x,
-        as_of=screen_as_of,
-        sofr_5d_avail=sofr_5d_avail,
-        sofr_now_bp=plumbing_summary.sofr_iorb_5d_median_bp,
-        breadth_now_ma50=breadth_now_ma50,
-        breadth_ma50_by_date=breadth_ma50_by_date,
-    )
-    macro_stress_model = _build_macro_stress_model(
+    stress_series = _evaluate_macro_stress_series_for_loader(
         x,
         as_of=screen_as_of,
         breadth_ma50_by_date=breadth_ma50_by_date,
         sofr_5d_avail=sofr_5d_avail,
+    )
+    macro_stress_model = _macro_stress_to_model(
+        macro_stress.snapshot_from_series(stress_series, as_of=screen_as_of)
     )
     cross_asset_matrix = build_cross_asset_matrix(conn, as_of=screen_as_of)
     narrative_timeline = _build_narrative_timeline(
@@ -3591,13 +3259,13 @@ def _market_screen(conn: sqlite3.Connection, *, now: datetime | None = None) -> 
         sofr_5d_avail=sofr_5d_avail,
         conn=conn,
         macro_stress_model=macro_stress_model,
+        macro_stress_series=stress_series,
     )
     return MarketScreen(
         as_of=screen_as_of,
         risk_version=risk.RISK_VERSION,
         today=_today(summary.conclusion, by_key, summary.channels),
         summary=summary,
-        four_pillars=four_pillars,
         macro_stress=macro_stress_model,
         cross_asset_matrix=cross_asset_matrix,
         slow_cycle_footnote=_build_slow_cycle_footnote(x, screen_as_of),
@@ -3614,7 +3282,6 @@ def _market_screen(conn: sqlite3.Connection, *, now: datetime | None = None) -> 
         fed_rate_path=_build_fed_rate_path_model(conn, x, screen_as_of),
         cftc_tff=_build_cftc_tff_panel(conn, screen_as_of),
         postclose_confirmation=postclose_confirmation,
-        octant_telemetry=octant_telemetry,
         narrative_timeline=narrative_timeline,
         plumbing=plumbing_summary,
         event_prompts=evaluate_published_prompts(conn, screen_as_of),

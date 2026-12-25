@@ -1556,11 +1556,11 @@ def test_valuation_ret1m_technical_triggers_quick_fact_and_radar_v8_upgrades(
     assert ov0["has_pending_dossier"] is True
 
 
-def test_market_octant_breadth_ma50_fallback_within_5_sessions(
+def test_market_macro_stress_breadth_ma50_freshness_window(
     v8_env: tuple[TestClient, Path],
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
-    """Octant 50MA breadth falls back to gate-passed history within 5 trading days on 1d lag."""
+    """Unified macro_stress 50MA breadth accepts 1d lag (<=10 cal days) and fails closed beyond."""
     from app.screens import market as market_screen_mod
 
     client, db_file = v8_env
@@ -1582,11 +1582,12 @@ def test_market_octant_breadth_ma50_fallback_within_5_sessions(
         _seed_bars(conn, "TLT", days, [92.0] * 260, kind="etf")
         _seed_series(conn, "CBOE_VIX3M", days, [20.0] * 260, source="cboe")
         _seed_series(conn, "HY_OAS", days, [3.2] * 260, source="fred")
+        _seed_series(conn, "BAA10Y", days, [1.8] * 260, source="fred")
         _seed_series(conn, "REAL10Y", days, [1.8] * 260, source="fred")
         _seed_series(conn, "SOFR", days, [4.42] * 260, source="fred")
         _seed_series(conn, "IORB", days, [4.40] * 260, source="fred")
 
-        # Seed constituents lagging SPX/SPY by 1 trading session (latest day missing!).
+        # Seed constituents lagging SPX/SPY by 1 trading session (within 10 cal-day staleness).
         lag_1d_days = days[:-1]
         for idx_c, sym in enumerate(constituents):
             c_vals = [80.0 + (0.2 if idx_c < 15 else -0.15) * i for i in range(len(lag_1d_days))]
@@ -1599,22 +1600,18 @@ def test_market_octant_breadth_ma50_fallback_within_5_sessions(
     r_lag1 = client.get("/api/screens/market")
     assert r_lag1.status_code == 200, r_lag1.text
     b1 = r_lag1.json()
-    fp_ma50 = next(
-        m["value"]
-        for m in b1["four_pillars"]["trend_breadth"]["metrics"]
-        if m["key"] == "SPX_ABOVE_50DMA"
-    )
-    assert fp_ma50 is None
-    oct1 = b1["octant_telemetry"]
-    assert oct1["available_axes"] == 8
-    br_ax1 = next(ax for ax in oct1["axes"] if ax["key"] == "breadth_ma50")
-    assert br_ax1["raw_value"] == pytest.approx(75.0, abs=0.5)
-    assert br_ax1["stress_score"] is not None
+    assert "four_pillars" not in b1
+    assert "octant_telemetry" not in b1
+    tb1 = next(p for p in b1["macro_stress"]["pillars"] if p["key"] == "trend_breadth")
+    br_m1 = next(m for m in tb1["metrics"] if m["key"] == "sp500_above_50ma_pct")
+    assert br_m1["raw_value"] == pytest.approx(75.0, abs=0.5)
+    assert br_m1["stale"] is False
+    assert br_m1["percentile"] is not None
 
-    # Delete trailing 6 trading days of constituent bars -> outside 5-day fallback -> fail-closed!
+    # Delete trailing 12 trading days (> 10 calendar days) -> stale fail-closed!
     conn2 = db.connect(db_file, readonly=False)
     try:
-        stale_cutoff = days[-6]
+        stale_cutoff = days[-12]
         placeholders = ",".join("?" for _ in constituents)
         conn2.execute(
             f"DELETE FROM daily_bars WHERE symbol IN ({placeholders}) AND date >= ?",
@@ -1625,13 +1622,12 @@ def test_market_octant_breadth_ma50_fallback_within_5_sessions(
     finally:
         conn2.close()
 
-    r_lag6 = client.get("/api/screens/market")
-    assert r_lag6.status_code == 200, r_lag6.text
-    oct6 = r_lag6.json()["octant_telemetry"]
-    assert oct6["available_axes"] == 7
-    br_ax6 = next(ax for ax in oct6["axes"] if ax["key"] == "breadth_ma50")
-    assert br_ax6["raw_value"] is None
-    assert br_ax6["stress_score"] is None
+    r_lag12 = client.get("/api/screens/market")
+    assert r_lag12.status_code == 200, r_lag12.text
+    tb12 = next(p for p in r_lag12.json()["macro_stress"]["pillars"] if p["key"] == "trend_breadth")
+    br_m12 = next(m for m in tb12["metrics"] if m["key"] == "sp500_above_50ma_pct")
+    assert br_m12["stale"] is True
+    assert br_m12["percentile"] is None
 
 
 def test_v9_radar_screen_includes_feed_freshness(

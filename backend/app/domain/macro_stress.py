@@ -1,15 +1,17 @@
 """Unified 4-pillar causal Macro Stress Model (`macro-stress-v1`).
 
 Strictly pure zero-I/O domain module (`BARE_IF_LIMIT = 0`):
-- 4 pillars x 2 metrics each (no OR-of-20 sprawling checklists):
+- 4 pillars (no OR-of-20 sprawling checklists):
   1. `trend_breadth`: `spx_vs_200dma` (inverted) + `sp500_above_50ma_pct` (inverted)
   2. `vol_tail`: `vix_level` + `vix_vix3m_ratio`
-  3. `credit_funding`: `credit_spread` (`HY_OAS` when fresh, else `BAA10Y`) + `sofr_iorb_5d_bp`
+  3. `credit_funding`: `credit_spread` (strictly long-history `BAA10Y`, 1986+) +
+     `hy_oas` (`display_only=True`, raw display row excluded from pillar average) +
+     `sofr_iorb_5d_bp` (gated benign below post-2021 corridor ceiling `+10.0bp`)
   4. `rates_carry`: `real10y_63d_chg` + `curve_2s10s` (inverted)
 - Causal expanding mid-rank percentile (0..100, strictly `<= as_of`, `None` when < 60 obs
   or lag > `MAX_INPUT_LAG_CALENDAR_DAYS = 10` calendar days).
-- Pillar score = mean of available metric percentiles (`stressed` when >= 70.0,
-  `unknown` when all metrics missing/stale).
+- Pillar score = mean of available non-display-only metric percentiles (`stressed` when >= 70.0,
+  `unknown` when all scorable metrics missing/stale/gated).
 - Aggregate strictly as `stressed_pillar_count` (0..4) with 2-day exit hysteresis:
   - >= 3 stressed -> `high`
   - == 2 stressed -> `caution`
@@ -29,6 +31,8 @@ MAX_INPUT_LAG_CALENDAR_DAYS = 10
 MIN_PERCENTILE_OBS = 60
 STRESSED_THRESHOLD = 70.0
 EXIT_HYSTERESIS_DAYS = 2
+# Post-2021 Federal Reserve corridor ceiling: IORB sits 10bp below upper target / SRF min bid.
+SOFR_IORB_CORRIDOR_CEILING_BP = 10.0
 
 MacroPillarKey = Literal["trend_breadth", "vol_tail", "credit_funding", "rates_carry"]
 MacroStressState = Literal["normal", "caution", "high", "unknown"]
@@ -74,6 +78,8 @@ class MacroStressMetric:
     obs_date: str | None
     n_obs: int
     stale: bool
+    display_only: bool = False
+    gated_benign: bool = False
 
 
 @dataclass(frozen=True, slots=True)
@@ -86,6 +92,19 @@ class MacroStressPillar:
     state_label: str
     available_metrics: int
     metrics: tuple[MacroStressMetric, ...]
+
+
+@dataclass(frozen=True, slots=True)
+class DailyMacroStress:
+    date: str
+    spx_close: float
+    state: MacroStressState
+    raw_state: MacroStressState
+    stressed_pillar_count: int
+    available_pillar_count: int
+    calm_streak: int
+    hysteresis_active: bool
+    pillars: tuple[MacroStressPillar, ...]
 
 
 @dataclass(frozen=True, slots=True)
@@ -349,19 +368,45 @@ def _build_metric(
     inverted: bool,
     source_key: str,
     reading: tuple[float | None, str | None, float | None, int, bool],
+    *,
+    display_only: bool = False,
+    gated_benign: bool = False,
 ) -> MacroStressMetric:
     raw_val, obs_date, pct, n_obs, stale = reading
+    if display_only or gated_benign:
+        eff_pct: float | None = None
+    else:
+        eff_pct = round(pct, 1) if pct is not None else None
     return MacroStressMetric(
         key=key,
         label=label,
         raw_value=round(raw_val, 4) if raw_val is not None else None,
         unit=unit,
-        percentile=round(pct, 1) if pct is not None else None,
+        percentile=eff_pct,
         inverted=inverted,
         source_key=source_key,
         obs_date=obs_date,
         n_obs=n_obs,
         stale=stale,
+        display_only=display_only,
+        gated_benign=gated_benign,
+    )
+
+
+def _build_sofr_metric(
+    reading: tuple[float | None, str | None, float | None, int, bool],
+) -> MacroStressMetric:
+    raw_val, _obs_date, _pct, _n_obs, stale = reading
+    gated_benign = raw_val is not None and not stale and raw_val < SOFR_IORB_CORRIDOR_CEILING_BP
+    return _build_metric(
+        "sofr_iorb_5d_bp",
+        "SOFR-IORB 5日中位",
+        "bp",
+        False,
+        "SOFR_IORB_5D",
+        reading,
+        display_only=False,
+        gated_benign=gated_benign,
     )
 
 
@@ -369,7 +414,11 @@ def _build_pillar(
     key: MacroPillarKey,
     metrics: tuple[MacroStressMetric, ...],
 ) -> MacroStressPillar:
-    valid_pcts = [m.percentile for m in metrics if m.percentile is not None]
+    valid_pcts = [
+        m.percentile
+        for m in metrics
+        if m.percentile is not None and not m.display_only and not m.gated_benign
+    ]
     if not valid_pcts:
         score: float | None = None
         state: MacroPillarState = "unknown"
@@ -446,7 +495,59 @@ def _format_summary(
         )
 
 
-def evaluate_macro_stress(
+def _empty_pillars() -> tuple[MacroStressPillar, ...]:
+    empty = (None, None, None, 0, True)
+    return (
+        _build_pillar(
+            "trend_breadth",
+            (
+                _build_metric("spx_vs_200dma", "SPX 相对 200 日线", "%", True, "SPX", empty),
+                _build_metric(
+                    "sp500_above_50ma_pct",
+                    "SP500 站上 50MA 占比",
+                    "%",
+                    True,
+                    "SP500_BREADTH",
+                    empty,
+                ),
+            ),
+        ),
+        _build_pillar(
+            "vol_tail",
+            (
+                _build_metric("vix_level", "VIX 水平", "", False, "VIX", empty),
+                _build_metric("vix_vix3m_ratio", "VIX ÷ VIX3M", "×", False, "VIX_VIX3M", empty),
+            ),
+        ),
+        _build_pillar(
+            "credit_funding",
+            (
+                _build_metric("credit_spread", "信用利差 (BAA10Y)", "%", False, "BAA10Y", empty),
+                _build_metric(
+                    "hy_oas",
+                    "高收益债利差 (HY OAS)",
+                    "%",
+                    False,
+                    "HY_OAS",
+                    empty,
+                    display_only=True,
+                ),
+                _build_sofr_metric(empty),
+            ),
+        ),
+        _build_pillar(
+            "rates_carry",
+            (
+                _build_metric(
+                    "real10y_63d_chg", "10Y 实际利率 63日变动", "pp", False, "REAL10Y", empty
+                ),
+                _build_metric("curve_2s10s", "美债曲线 10Y-2Y", "bp", True, "CURVE_2S10S", empty),
+            ),
+        ),
+    )
+
+
+def evaluate_macro_stress_series(
     *,
     spx: Sequence[tuple[str, float]] | None,
     breadth_above_50ma_pct: Sequence[tuple[str, float]] | None = None,
@@ -461,107 +562,11 @@ def evaluate_macro_stress(
     as_of: str | None = None,
     min_obs: int = MIN_PERCENTILE_OBS,
     max_lag_days: int = MAX_INPUT_LAG_CALENDAR_DAYS,
-    transition_start_date: str | None = None,
-) -> MacroStressSnapshot:
-    """Evaluate causal 4-pillar Macro Stress Model with 2-day exit hysteresis."""
+) -> tuple[DailyMacroStress, ...]:
+    """Evaluate causal daily 4-pillar Macro Stress series (single source for market & P1)."""
     spx_clean = _clean_series(spx, as_of=as_of, positive_only=True)
     if not spx_clean:
-        empty_pillars = (
-            _build_pillar(
-                "trend_breadth",
-                (
-                    _build_metric(
-                        "spx_vs_200dma",
-                        "SPX 相对 200 日线",
-                        "%",
-                        True,
-                        "SPX",
-                        (None, None, None, 0, True),
-                    ),
-                    _build_metric(
-                        "sp500_above_50ma_pct",
-                        "SP500 站上 50MA 占比",
-                        "%",
-                        True,
-                        "SP500_BREADTH",
-                        (None, None, None, 0, True),
-                    ),
-                ),
-            ),
-            _build_pillar(
-                "vol_tail",
-                (
-                    _build_metric(
-                        "vix_level", "VIX 水平", "", False, "VIX", (None, None, None, 0, True)
-                    ),
-                    _build_metric(
-                        "vix_vix3m_ratio",
-                        "VIX ÷ VIX3M",
-                        "×",
-                        False,
-                        "VIX_VIX3M",
-                        (None, None, None, 0, True),
-                    ),
-                ),
-            ),
-            _build_pillar(
-                "credit_funding",
-                (
-                    _build_metric(
-                        "credit_spread",
-                        "信用利差",
-                        "%",
-                        False,
-                        "HY_OAS",
-                        (None, None, None, 0, True),
-                    ),
-                    _build_metric(
-                        "sofr_iorb_5d_bp",
-                        "SOFR-IORB 5日中位",
-                        "bp",
-                        False,
-                        "SOFR_IORB_5D",
-                        (None, None, None, 0, True),
-                    ),
-                ),
-            ),
-            _build_pillar(
-                "rates_carry",
-                (
-                    _build_metric(
-                        "real10y_63d_chg",
-                        "10Y 实际利率 63日变动",
-                        "pp",
-                        False,
-                        "REAL10Y",
-                        (None, None, None, 0, True),
-                    ),
-                    _build_metric(
-                        "curve_2s10s",
-                        "美债曲线 10Y-2Y",
-                        "bp",
-                        True,
-                        "CURVE_2S10S",
-                        (None, None, None, 0, True),
-                    ),
-                ),
-            ),
-        )
-        return MacroStressSnapshot(
-            version=MACRO_STRESS_VERSION,
-            as_of=as_of[:10] if as_of is not None else None,
-            state="unknown",
-            raw_state="unknown",
-            state_label=STATE_LABELS["unknown"],
-            stressed_pillar_count=0,
-            available_pillar_count=0,
-            calm_streak=0,
-            exit_required_days=EXIT_HYSTERESIS_DAYS,
-            hysteresis_active=False,
-            summary_zh=_format_summary("unknown", 0, 0, False, 0),
-            pillars=empty_pillars,
-            transitions=(),
-        )
+        return ()
     else:
         pass
 
@@ -609,15 +614,10 @@ def evaluate_macro_stress(
     )
 
     state: MacroStressState = "unknown"
-    raw_state: MacroStressState = "unknown"
     calm_streak = 0
-    hysteresis_active = False
-    stressed_count = 0
-    available_pillars = 0
-    latest_pillars: tuple[MacroStressPillar, ...] = ()
-    transitions: list[MacroStressTransition] = []
+    out: list[DailyMacroStress] = []
 
-    for day, _ in spx_clean:
+    for day, spx_close in spx_clean:
         r_spx200 = t_spx200.advance(day)
         r_breadth = t_breadth.advance(day)
         r_vix = t_vix.advance(day)
@@ -627,28 +627,6 @@ def evaluate_macro_stress(
         r_sofr = t_sofr.advance(day)
         r_real63 = t_real63.advance(day)
         r_curve = t_curve.advance(day)
-
-        # Prefer HY_OAS when warmed-up & fresh; fall back cleanly to BAA10Y otherwise.
-        if r_hy[2] is not None and not r_hy[4]:
-            credit_src = "HY_OAS"
-            credit_label = "信用利差 (HY OAS)"
-            r_credit = r_hy
-        elif r_baa[2] is not None and not r_baa[4]:
-            credit_src = "BAA10Y"
-            credit_label = "信用利差 (BAA10Y)"
-            r_credit = r_baa
-        elif not r_hy[4]:
-            credit_src = "HY_OAS"
-            credit_label = "信用利差 (HY OAS)"
-            r_credit = r_hy
-        elif not r_baa[4]:
-            credit_src = "BAA10Y"
-            credit_label = "信用利差 (BAA10Y)"
-            r_credit = r_baa
-        else:
-            credit_src = "HY_OAS" if r_hy[0] is not None else "BAA10Y"
-            credit_label = "信用利差 (HY OAS)" if credit_src == "HY_OAS" else "信用利差 (BAA10Y)"
-            r_credit = r_hy if credit_src == "HY_OAS" else r_baa
 
         p_trend = _build_pillar(
             "trend_breadth",
@@ -673,13 +651,23 @@ def evaluate_macro_stress(
                 ),
             ),
         )
+        # Always rank causal credit percentile on long-history BAA10Y (1986+).
+        # Short-history HY_OAS stays strictly display-only (percentile=None).
+        # SOFR-IORB counts only when >= +10.0bp (post-2021 SRF corridor ceiling).
         p_credit = _build_pillar(
             "credit_funding",
             (
-                _build_metric("credit_spread", credit_label, "%", False, credit_src, r_credit),
+                _build_metric("credit_spread", "信用利差 (BAA10Y)", "%", False, "BAA10Y", r_baa),
                 _build_metric(
-                    "sofr_iorb_5d_bp", "SOFR-IORB 5日中位", "bp", False, "SOFR_IORB_5D", r_sofr
+                    "hy_oas",
+                    "高收益债利差 (HY OAS)",
+                    "%",
+                    False,
+                    "HY_OAS",
+                    r_hy,
+                    display_only=True,
                 ),
+                _build_sofr_metric(r_sofr),
             ),
         )
         p_rates = _build_pillar(
@@ -699,41 +687,132 @@ def evaluate_macro_stress(
         nxt_state, nxt_streak, nxt_hyst = _step_hysteresis(
             state, calm_streak, stressed_count, available_pillars
         )
+        out.append(
+            DailyMacroStress(
+                date=day,
+                spx_close=spx_close,
+                state=nxt_state,
+                raw_state=raw_state,
+                stressed_pillar_count=stressed_count,
+                available_pillar_count=available_pillars,
+                calm_streak=nxt_streak,
+                hysteresis_active=nxt_hyst,
+                pillars=pillars,
+            )
+        )
+        state = nxt_state
+        calm_streak = nxt_streak
+
+    return tuple(out)
+
+
+def snapshot_from_series(
+    series: Sequence[DailyMacroStress],
+    *,
+    as_of: str | None = None,
+    transition_start_date: str | None = None,
+) -> MacroStressSnapshot:
+    """Build latest `MacroStressSnapshot` + transition log from a precomputed daily series."""
+    if not series:
+        return MacroStressSnapshot(
+            version=MACRO_STRESS_VERSION,
+            as_of=as_of[:10] if as_of is not None else None,
+            state="unknown",
+            raw_state="unknown",
+            state_label=STATE_LABELS["unknown"],
+            stressed_pillar_count=0,
+            available_pillar_count=0,
+            calm_streak=0,
+            exit_required_days=EXIT_HYSTERESIS_DAYS,
+            hysteresis_active=False,
+            summary_zh=_format_summary("unknown", 0, 0, False, 0),
+            pillars=_empty_pillars(),
+            transitions=(),
+        )
+    else:
+        pass
+
+    eff_as_of = as_of[:10] if as_of is not None else series[-1].date
+    transitions: list[MacroStressTransition] = []
+    prev_state: MacroStressState = "unknown"
+    for item in series:
         if (
-            state != "unknown"
-            and nxt_state != "unknown"
-            and nxt_state != state
-            and (transition_start_date is None or day >= transition_start_date)
+            prev_state != "unknown"
+            and item.state != "unknown"
+            and item.state != prev_state
+            and (transition_start_date is None or item.date >= transition_start_date)
         ):
             transitions.append(
                 MacroStressTransition(
-                    date=day,
-                    from_state=state,
-                    to_state=nxt_state,
-                    stressed_pillar_count=stressed_count,
+                    date=item.date,
+                    from_state=prev_state,
+                    to_state=item.state,
+                    stressed_pillar_count=item.stressed_pillar_count,
                 )
             )
         else:
             pass
-        state = nxt_state
-        calm_streak = nxt_streak
-        hysteresis_active = nxt_hyst
-        latest_pillars = pillars
+        prev_state = item.state
 
+    latest = series[-1]
     return MacroStressSnapshot(
         version=MACRO_STRESS_VERSION,
         as_of=eff_as_of,
-        state=state,
-        raw_state=raw_state,
-        state_label=STATE_LABELS[state],
-        stressed_pillar_count=stressed_count,
-        available_pillar_count=available_pillars,
-        calm_streak=calm_streak,
+        state=latest.state,
+        raw_state=latest.raw_state,
+        state_label=STATE_LABELS[latest.state],
+        stressed_pillar_count=latest.stressed_pillar_count,
+        available_pillar_count=latest.available_pillar_count,
+        calm_streak=latest.calm_streak,
         exit_required_days=EXIT_HYSTERESIS_DAYS,
-        hysteresis_active=hysteresis_active,
+        hysteresis_active=latest.hysteresis_active,
         summary_zh=_format_summary(
-            state, stressed_count, available_pillars, hysteresis_active, calm_streak
+            latest.state,
+            latest.stressed_pillar_count,
+            latest.available_pillar_count,
+            latest.hysteresis_active,
+            latest.calm_streak,
         ),
-        pillars=latest_pillars,
+        pillars=latest.pillars,
         transitions=tuple(transitions),
+    )
+
+
+def evaluate_macro_stress(
+    *,
+    spx: Sequence[tuple[str, float]] | None,
+    breadth_above_50ma_pct: Sequence[tuple[str, float]] | None = None,
+    vix: Sequence[tuple[str, float]] | None = None,
+    vix3m: Sequence[tuple[str, float]] | None = None,
+    hy_oas: Sequence[tuple[str, float]] | None = None,
+    baa10y: Sequence[tuple[str, float]] | None = None,
+    sofr_iorb_5d_bp: Sequence[tuple[str, float]] | None = None,
+    real10y: Sequence[tuple[str, float]] | None = None,
+    us10y: Sequence[tuple[str, float]] | None = None,
+    us2y: Sequence[tuple[str, float]] | None = None,
+    as_of: str | None = None,
+    min_obs: int = MIN_PERCENTILE_OBS,
+    max_lag_days: int = MAX_INPUT_LAG_CALENDAR_DAYS,
+    transition_start_date: str | None = None,
+) -> MacroStressSnapshot:
+    """Evaluate causal 4-pillar Macro Stress Model with 2-day exit hysteresis."""
+    series = evaluate_macro_stress_series(
+        spx=spx,
+        breadth_above_50ma_pct=breadth_above_50ma_pct,
+        vix=vix,
+        vix3m=vix3m,
+        hy_oas=hy_oas,
+        baa10y=baa10y,
+        sofr_iorb_5d_bp=sofr_iorb_5d_bp,
+        real10y=real10y,
+        us10y=us10y,
+        us2y=us2y,
+        as_of=as_of,
+        min_obs=min_obs,
+        max_lag_days=max_lag_days,
+    )
+    return snapshot_from_series(
+        series,
+        as_of=as_of,
+        transition_start_date=transition_start_date,
     )

@@ -1372,11 +1372,8 @@ def _extract_screen_metrics(
             pass
 
     elif screen == "market":
-        subtitle = "八象限压力 · 四柱状态 · 抵押品三态"
-        octant = (
-            sd.get("octant_telemetry") if isinstance(sd.get("octant_telemetry"), Mapping) else {}
-        )
-        four_p = sd.get("four_pillars") if isinstance(sd.get("four_pillars"), Mapping) else {}
+        subtitle = "四柱因果压力 · 抵押品三态 · 核心宏观锚点"
+        ms_stress = sd.get("macro_stress") if isinstance(sd.get("macro_stress"), Mapping) else {}
         summary_d = sd.get("summary") if isinstance(sd.get("summary"), Mapping) else {}
         concl = (
             summary_d.get("conclusion") if isinstance(summary_d.get("conclusion"), Mapping) else {}
@@ -1386,13 +1383,10 @@ def _extract_screen_metrics(
             today_d.get("environment") if isinstance(today_d.get("environment"), Mapping) else {}
         )
         coll = sd.get("collateral_state") if isinstance(sd.get("collateral_state"), Mapping) else {}
-        score = context_pack._finite_float(octant.get("composite_stress_score"))
+        stressed_cnt = ms_stress.get("stressed_pillar_count")
+        avail_cnt = ms_stress.get("available_pillar_count")
         regime_lbl = str(
-            four_p.get("regime_label")
-            or octant.get("composite_regime_zh")
-            or concl.get("name")
-            or env_d.get("conclusion")
-            or ""
+            ms_stress.get("state_label") or concl.get("name") or env_d.get("conclusion") or ""
         ).strip()
         coll_lbl = str(coll.get("label_zh") or coll.get("state_code") or "").strip()
         if coll_lbl.lower() == "unknown":
@@ -1419,8 +1413,14 @@ def _extract_screen_metrics(
                     dxy_val = cv
                 else:
                     pass
-        if score is not None:
-            metrics.append({"label": "综合压力分", "value": _fmt_opt_num(score, "", 1)})
+        if (
+            isinstance(stressed_cnt, int)
+            and not isinstance(stressed_cnt, bool)
+            and isinstance(avail_cnt, int)
+            and not isinstance(avail_cnt, bool)
+            and avail_cnt > 0
+        ):
+            metrics.append({"label": "宏观压力", "value": f"{stressed_cnt}/{avail_cnt}"})
         else:
             pass
         if regime_lbl:
@@ -1759,28 +1759,60 @@ def _execute_tb_explain_screen_or_symbol(
                 )
             else:
                 pass
+            ms_stress = (
+                sd.get("macro_stress") if isinstance(sd.get("macro_stress"), Mapping) else {}
+            )
+            prod = (
+                sd.get("production_summary")
+                if isinstance(sd.get("production_summary"), Mapping)
+                else {}
+            )
+            p1_box = prod.get("p1") if isinstance(prod.get("p1"), Mapping) else {}
+            stressed_c = ms_stress.get("stressed_pillar_count")
+            avail_c = ms_stress.get("available_pillar_count")
+            p1_hc = context_pack._finite_float(p1_box.get("haircut"))
+            comb_exp = context_pack._finite_float(
+                sd.get("combined_exposure_pct", dv.get("combined_exposure_pct"))
+            )
             metrics = [
-                {"label": "宏观姿态", "value": str(dv.get("posture_label") or "缺失")},
                 {
-                    "label": "目标暴露",
-                    "value": _fmt_opt_num(
-                        sd.get("combined_exposure_pct", dv.get("combined_exposure_pct")), "%", 1
-                    ),
-                },
-                {
-                    "label": "VIX1D / VVIX",
-                    "value": (
-                        f"{_fmt_opt_num(vol_s.get('vix1d'), '', 1)} / "
-                        f"{_fmt_opt_num(vol_s.get('vvix'), '', 1)}"
-                    ),
-                },
-                {
-                    "label": "SPX 周度 ±1σ",
-                    "value": _fmt_opt_num(
-                        vol_s["weekly_implied_move_pct"].get("spx_1w_pct"), "%", 2
-                    ),
+                    "label": "宏观状态",
+                    "value": str(ms_stress.get("state_label") or dv.get("posture_label") or "缺失"),
                 },
             ]
+            if (
+                isinstance(stressed_c, int)
+                and not isinstance(stressed_c, bool)
+                and isinstance(avail_c, int)
+                and not isinstance(avail_c, bool)
+                and avail_c > 0
+            ):
+                metrics.append({"label": "宏观压力", "value": f"{stressed_c}/{avail_c}"})
+            else:
+                pass
+            if p1_hc is not None:
+                metrics.append({"label": "P1 系数", "value": f"{p1_hc:.1f}×"})
+            elif comb_exp is not None:
+                metrics.append({"label": "目标暴露", "value": _fmt_opt_num(comb_exp, "%", 1)})
+            else:
+                pass
+            metrics.extend(
+                [
+                    {
+                        "label": "VIX1D / VVIX",
+                        "value": (
+                            f"{_fmt_opt_num(vol_s.get('vix1d'), '', 1)} / "
+                            f"{_fmt_opt_num(vol_s.get('vvix'), '', 1)}"
+                        ),
+                    },
+                    {
+                        "label": "SPX 周度 ±1σ",
+                        "value": _fmt_opt_num(
+                            vol_s["weekly_implied_move_pct"].get("spx_1w_pct"), "%", 2
+                        ),
+                    },
+                ]
+            )
             card_sc: dict[str, Any] | None = _metric_card(
                 f"card_explain_screen_{screen}",
                 f"{screen} 盘面一键拆解",

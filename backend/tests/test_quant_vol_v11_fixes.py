@@ -241,6 +241,7 @@ def _seed_macro_replay_db(
             ("CBOE_VIX", vix_vals),
             ("CBOE_VIX3M", vix3m_vals),
             ("HY_OAS", hy_vals),
+            ("BAA10Y", [round(v * 0.65, 4) for v in hy_vals]),
             ("US2Y", us2y_vals),
             ("REAL10Y", real10y_vals),
             ("SOFR", [4.80 for _ in days]),

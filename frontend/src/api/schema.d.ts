@@ -64,7 +64,7 @@ export interface paths {
         };
         /**
          * Get Market Timeline
-         * @description Compact causal multi-year narrative timeline with 8-axis Octant scores & milestone pins.
+         * @description Compact causal multi-year narrative timeline with unified macro_stress & milestone pins.
          */
         get: operations["getMarketTimeline"];
         put?: never;
@@ -4665,54 +4665,6 @@ export interface components {
             /** Notes */
             notes: string[];
         };
-        /** FourPillarItemModel */
-        FourPillarItemModel: {
-            /**
-             * Key
-             * @enum {string}
-             */
-            key: "trend_breadth" | "vol_tail" | "credit_funding" | "rates_carry";
-            /** Title */
-            title: string;
-            /**
-             * State
-             * @enum {string}
-             */
-            state: "normal" | "alert" | "high" | "unknown";
-            /** State Label */
-            state_label: string;
-            /** Summary */
-            summary: string;
-            /** Metrics */
-            metrics: components["schemas"]["PillarMetricModel"][];
-        };
-        /**
-         * FourPillarsRadarModel
-         * @description 2-Plane 4-Pillar orthogonal descriptive telemetry radar (zero prescriptive wording).
-         */
-        FourPillarsRadarModel: {
-            /**
-             * Provenance
-             * @default descriptive_telemetry
-             * @constant
-             */
-            provenance: "descriptive_telemetry";
-            /** As Of */
-            as_of: string | null;
-            /**
-             * Overall State
-             * @enum {string}
-             */
-            overall_state: "normal" | "alert" | "high" | "unknown";
-            /** Regime Label */
-            regime_label: string;
-            /** Pillars */
-            pillars: components["schemas"]["FourPillarItemModel"][];
-            trend_breadth: components["schemas"]["FourPillarItemModel"];
-            vol_tail: components["schemas"]["FourPillarItemModel"];
-            credit_funding: components["schemas"]["FourPillarItemModel"];
-            rates_carry: components["schemas"]["FourPillarItemModel"];
-        };
         /** FreshnessGroupModel */
         FreshnessGroupModel: {
             /**
@@ -5620,6 +5572,16 @@ export interface components {
              * @default false
              */
             stale: boolean;
+            /**
+             * Display Only
+             * @default false
+             */
+            display_only: boolean;
+            /**
+             * Gated Benign
+             * @default false
+             */
+            gated_benign: boolean;
         };
         /** MacroStressPillarModel */
         MacroStressPillarModel: {
@@ -5801,7 +5763,6 @@ export interface components {
             risk_version: string;
             today: components["schemas"]["Today"];
             summary: components["schemas"]["Summary"];
-            four_pillars?: components["schemas"]["FourPillarsRadarModel"] | null;
             macro_stress?: components["schemas"]["MacroStressSnapshotModel"] | null;
             cross_asset_matrix?: components["schemas"]["CrossAssetMatrixModel"] | null;
             slow_cycle_footnote?: components["schemas"]["SlowCycleFootnoteModel"] | null;
@@ -5815,7 +5776,6 @@ export interface components {
             fed_rate_path?: components["schemas"]["FedRatePathModel"] | null;
             cftc_tff?: components["schemas"]["CftcTffPanelModel"] | null;
             postclose_confirmation?: components["schemas"]["PostcloseConfirmationModel"] | null;
-            octant_telemetry?: components["schemas"]["OctantTelemetryModel"] | null;
             narrative_timeline?: components["schemas"]["NarrativeTimelineModel"] | null;
             plumbing: components["schemas"]["PlumbingSummaryModel"];
             /** Event Prompts */
@@ -6749,10 +6709,6 @@ export interface components {
             move?: number | null;
             /** Collateral State */
             collateral_state?: ("state_1_normal_hedge" | "state_2_centripetal" | "state_3_macro_washout" | "unknown") | null;
-            /** Octant Scores */
-            octant_scores?: {
-                [key: string]: number | null;
-            };
             /** Pillar States */
             pillar_states?: {
                 [key: string]: components["schemas"]["NarrativePillarSnapshotModel"];
@@ -6930,77 +6886,6 @@ export interface components {
             series: string[];
             /** Generation */
             generation: number;
-        };
-        /** OctantAxisModel */
-        OctantAxisModel: {
-            /**
-             * Key
-             * @enum {string}
-             */
-            key: "trend_spx" | "breadth_ma50" | "vix_level" | "vix_term" | "hy_oas" | "sofr_iorb" | "real10y_chg63d" | "usdjpy_carry";
-            /**
-             * Quadrant
-             * @enum {string}
-             */
-            quadrant: "trend_breadth" | "vol_tail" | "credit_funding" | "rates_carry";
-            /** Label Zh */
-            label_zh: string;
-            /** Raw Value */
-            raw_value?: number | null;
-            /** Raw Unit */
-            raw_unit: string;
-            /** Stress Score */
-            stress_score?: number | null;
-            /** Prev Stress Score */
-            prev_stress_score?: number | null;
-            /** Delta Score */
-            delta_score?: number | null;
-            /**
-             * Band
-             * @enum {string}
-             */
-            band: "normal" | "alert" | "high" | "unknown";
-            /** Explainer Zh */
-            explainer_zh: string;
-        };
-        /** OctantSingleAxisBreachModel */
-        OctantSingleAxisBreachModel: {
-            /**
-             * Key
-             * @enum {string}
-             */
-            key: "trend_spx" | "breadth_ma50" | "vix_level" | "vix_term" | "hy_oas" | "sofr_iorb" | "real10y_chg63d" | "usdjpy_carry";
-            /** Label Zh */
-            label_zh: string;
-            /** Stress Score */
-            stress_score: number;
-        };
-        /** OctantTelemetryModel */
-        OctantTelemetryModel: {
-            /** Axes */
-            axes?: components["schemas"]["OctantAxisModel"][];
-            /** Composite Stress Score */
-            composite_stress_score?: number | null;
-            /**
-             * Composite Band
-             * @enum {string}
-             */
-            composite_band: "normal" | "alert" | "high" | "unknown";
-            /** Composite Regime Zh */
-            composite_regime_zh: string;
-            /** Most Worsened Axis */
-            most_worsened_axis?: ("trend_spx" | "breadth_ma50" | "vix_level" | "vix_term" | "hy_oas" | "sofr_iorb" | "real10y_chg63d" | "usdjpy_carry") | null;
-            /** Most Improved Axis */
-            most_improved_axis?: ("trend_spx" | "breadth_ma50" | "vix_level" | "vix_term" | "hy_oas" | "sofr_iorb" | "real10y_chg63d" | "usdjpy_carry") | null;
-            /** Available Axes */
-            available_axes: number;
-            /** Single Axis Breaches */
-            single_axis_breaches?: components["schemas"]["OctantSingleAxisBreachModel"][];
-            /**
-             * Has Single Axis Breach
-             * @default false
-             */
-            has_single_axis_breach: boolean;
         };
         /** OpexContextModel */
         OpexContextModel: {
@@ -7707,23 +7592,6 @@ export interface components {
             bull_target_delta_pct?: number | null;
             /** Prob Weighted Delta Pct */
             prob_weighted_delta_pct?: number | null;
-        };
-        /** PillarMetricModel */
-        PillarMetricModel: {
-            /** Key */
-            key: string;
-            /** Label */
-            label: string;
-            /** Value */
-            value: number | null;
-            /** Unit */
-            unit: string;
-            /** As Of */
-            as_of: string | null;
-            /** State */
-            state?: ("normal" | "alert" | "high" | "unknown") | null;
-            /** Detail */
-            detail?: string | null;
         };
         /** PinnedCapitalModel */
         PinnedCapitalModel: {
@@ -8772,11 +8640,6 @@ export interface components {
             drivers?: string[];
             warning_banner?: components["schemas"]["RadarWarningBannerModel"] | null;
             /**
-             * Stress Score
-             * @default 0
-             */
-            stress_score: number;
-            /**
              * N Risk Warnings
              * @default 0
              */
@@ -8987,6 +8850,78 @@ export interface components {
             /** Anchors */
             anchors?: components["schemas"]["RadarMarketAnchorModel"][];
         };
+        /** RadarP1SummaryModel */
+        RadarP1SummaryModel: {
+            /**
+             * State
+             * @default unknown
+             * @enum {string}
+             */
+            state: "normal" | "caution" | "red" | "unknown";
+            /**
+             * State Label
+             * @default 数据不足
+             */
+            state_label: string;
+            /** Haircut */
+            haircut?: number | null;
+            /**
+             * Stressed Pillar Count
+             * @default 0
+             */
+            stressed_pillar_count: number;
+            /**
+             * Available Pillar Count
+             * @default 0
+             */
+            available_pillar_count: number;
+            /**
+             * Summary Zh
+             * @default
+             */
+            summary_zh: string;
+        };
+        /** RadarP2ItemSummaryModel */
+        RadarP2ItemSummaryModel: {
+            /** Symbol */
+            symbol: string;
+            /** Votes On */
+            votes_on?: number | null;
+            /**
+             * Votes Total
+             * @default 3
+             */
+            votes_total: number;
+            /** Rung */
+            rung?: number | null;
+            /** Target Exposure */
+            target_exposure?: number | null;
+            /** Effective Exposure */
+            effective_exposure?: number | null;
+            /**
+             * Status
+             * @default insufficient_data
+             * @enum {string}
+             */
+            status: "ok" | "insufficient_data";
+        };
+        /** RadarP3SummaryModel */
+        RadarP3SummaryModel: {
+            /**
+             * Status
+             * @default insufficient_data
+             * @enum {string}
+             */
+            status: "ok" | "insufficient_data";
+            /** Spy Above 200Dma */
+            spy_above_200dma?: boolean | null;
+            /** Top Symbols */
+            top_symbols?: string[];
+            /** Defensive Asset */
+            defensive_asset?: string | null;
+            /** Effective Equity Budget */
+            effective_equity_budget?: number | null;
+        };
         /** RadarPillarItemModel */
         RadarPillarItemModel: {
             /** Key */
@@ -9007,6 +8942,13 @@ export interface components {
             summary: string;
             /** Sparkline */
             sparkline?: number[];
+        };
+        /** RadarProductionSummaryModel */
+        RadarProductionSummaryModel: {
+            p1: components["schemas"]["RadarP1SummaryModel"];
+            /** P2 */
+            p2?: components["schemas"]["RadarP2ItemSummaryModel"][];
+            p3: components["schemas"]["RadarP3SummaryModel"];
         };
         /** RadarPromotedStrategyItemModel */
         RadarPromotedStrategyItemModel: {
@@ -9039,6 +8981,8 @@ export interface components {
             daily_verdict?: components["schemas"]["RadarDailyVerdictModel"] | null;
             verdict_slot: components["schemas"]["RadarVerdictSlotModel"];
             market_summary: components["schemas"]["RadarMarketSummaryModel"];
+            macro_stress?: components["schemas"]["MacroStressSnapshotModel"] | null;
+            production_summary?: components["schemas"]["RadarProductionSummaryModel"] | null;
             collateral_state?: components["schemas"]["RadarCollateralStateModel"] | null;
             vol_term_hysteresis?: components["schemas"]["RadarVolTermHysteresisModel"] | null;
             spx_path?: components["schemas"]["SpxPathCompactSummaryModel"] | null;
