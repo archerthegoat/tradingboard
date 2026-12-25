@@ -1,5 +1,5 @@
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query'
-import { render, screen, waitFor, within } from '@testing-library/react'
+import { fireEvent, render, screen, waitFor, within } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
 import { MemoryRouter, useLocation } from 'react-router'
 import { afterEach, describe, expect, test, vi } from 'vitest'
@@ -242,12 +242,21 @@ describe('v17 /max ProductionSignalsView & /quant vs /quant/lab split', () => {
     expect(within(p1).getByText('2020-02-24 → 2020-04-28')).toBeInTheDocument()
     expect(within(p1).getByText('-33.9%')).toBeInTheDocument()
 
-    // P2 card with per-index DraggableContextBlock & read-only advisory label
+    // P2 card with per-index DraggableContextBlock (pointerdown-armed) & read-only advisory label
     const spx = screen.getByTestId('p2-index-block-SPX')
+    expect(spx).toHaveAttribute('data-module-id', 'quant:p2-index:SPX')
+    expect(spx).not.toHaveAttribute('draggable', 'true')
+    fireEvent.pointerDown(spx)
     expect(spx).toHaveAttribute('draggable', 'true')
+    fireEvent.pointerUp(spx)
+    expect(spx).not.toHaveAttribute('draggable', 'true')
     expect(spx).toHaveTextContent('站上 6,020.00 升一档')
     expect(spx).toHaveTextContent('跌破 5,810.00 降一档')
-    expect(screen.getByTestId('p2-index-block-QQQ')).toHaveAttribute('draggable', 'true')
+    const qqq = screen.getByTestId('p2-index-block-QQQ')
+    expect(qqq).toHaveAttribute('data-module-id', 'quant:p2-index:QQQ')
+    fireEvent.pointerDown(qqq)
+    expect(qqq).toHaveAttribute('draggable', 'true')
+    fireEvent.pointerUp(qqq)
     const ann = screen.getByTestId('p2-event-annotations')
     expect(ann).toHaveTextContent('仅作参考 · 不改动仓位')
     expect(ann).toHaveTextContent('高位拉伸观察')
