@@ -37369,6 +37369,10 @@
           "generation": {
             "type": "integer",
             "title": "Generation"
+          },
+          "watchlist_generation": {
+            "type": "integer",
+            "title": "Watchlist Generation"
           }
         },
         "type": "object",
@@ -37378,7 +37382,8 @@
           "added",
           "moved",
           "pruned",
-          "generation"
+          "generation",
+          "watchlist_generation"
         ],
         "title": "SyncWatchlistResponse"
       },
@@ -42473,13 +42478,18 @@
           "generation": {
             "type": "integer",
             "title": "Generation"
+          },
+          "watchlist_generation": {
+            "type": "integer",
+            "title": "Watchlist Generation"
           }
         },
         "type": "object",
         "required": [
           "items",
           "created",
-          "generation"
+          "generation",
+          "watchlist_generation"
         ],
         "title": "WatchlistTriggerBatchResponse"
       },

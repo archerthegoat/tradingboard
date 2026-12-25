@@ -7,7 +7,7 @@ import { resetSidecarBaseCache } from '@/api/sidecar'
 import { AiWorkspaceProvider, useAiWorkspace } from '@/components/AiWorkspaceContext'
 import { useQuickFact } from '@/components/QuickFactContext'
 import { QuickFactProvider } from '@/components/QuickFactProvider'
-import { PortfolioPage } from './PortfolioPage'
+import { applyOptimisticWatchlistSync, PortfolioPage } from './PortfolioPage'
 
 const json = (body: unknown, status = 200) =>
   new Response(JSON.stringify(body), { status, headers: { 'content-type': 'application/json' } })
@@ -1170,4 +1170,66 @@ test('Wave 4: 0-LLM manual watchlist bar (add/invalid reject/move/remove/paste-d
   expect(vlCard).toHaveTextContent('利润率高位')
   expect(screen.getByTestId('val-lite-row-SYNA')).toHaveAttribute('draggable', 'true')
   expect(screen.getByTestId('val-lite-na-SYNB')).toHaveTextContent('ETF 不适用个股估值')
+})
+
+test('applyOptimisticWatchlistSync updates buckets immediately with portfolio > plan > watch precedence and alert filtering', () => {
+  const mkItem = (symbol: string, list_bucket: 'portfolio' | 'plan' | 'watch') => ({
+    symbol,
+    name: `Synth ${symbol}`,
+    kind: 'stock' as const,
+    list_bucket,
+    as_of: '2026-12-20',
+    price: 100,
+    close: 100,
+    active_trigger_count: 0,
+    fired_trigger_count: 0,
+    has_active_dossier: false,
+    has_pending_dossier: false,
+  })
+  const base = {
+    schema_version: 'tb.radar/1',
+    as_of: '2026-12-20',
+    oos_start: '2022-12-01',
+    chain_valid: true,
+    chain_errors: [],
+    core_pool_empty: false,
+    legacy_watch_count: 0,
+    market_summary: { as_of: '2026-12-20', overall_state: 'normal', regime_label: '常态', funding_state: 'ample', pillars: [], anchors: [] },
+    macro_catalysts: [],
+    watchlist_alerts: [
+      { symbol: 'SYNA', list_bucket: 'portfolio' as const, kind: 'trigger_hit' as const, severity: 'high' as const, title: 'hit', detail: 'd' },
+      { symbol: 'SYNB', list_bucket: 'plan' as const, kind: 'earnings_soon' as const, severity: 'medium' as const, title: 'earn', detail: 'd' },
+    ],
+    watchlist_overview: [mkItem('SYNA', 'portfolio'), mkItem('SYNB', 'plan')],
+    watch_overview: [mkItem('SYNC', 'watch')],
+    pending_dossier_reviews: [],
+    active_events: [],
+    promoted_strategies: [],
+    backlog_counts: { dev_strategies: 0, published_events: 0, promoted_strategies: 0, unreviewed_dev_ready: 0 },
+    events_radar: { events_version: 'v2.1', as_of: '2026-12-20', oos_start: '2022-12-01', recent_window_days: 30, published_active: [], published_all: [], waiting_oos_pool: [], watch_pool: [] },
+  } as Parameters<typeof applyOptimisticWatchlistSync>[0]
+
+  // Move SYNA -> watch, add SYND -> portfolio (precedence over plan), remove SYNB.
+  const next = applyOptimisticWatchlistSync(base, {
+    portfolio: ['SYND'],
+    plan: ['SYND'],
+    watch: ['SYNC', 'SYNA'],
+    prune: true,
+    prune_watch: true,
+    prune_buckets: ['portfolio', 'plan', 'watch'],
+  })
+  expect(next?.watchlist_overview?.map((x) => `${x.symbol}:${x.list_bucket}`)).toEqual(['SYND:portfolio'])
+  expect(next?.watch_overview?.map((x) => `${x.symbol}:${x.list_bucket}`)).toEqual(['SYNC:watch', 'SYNA:watch'])
+  expect(next?.watchlist_alerts).toEqual([])
+  expect(next?.core_pool_empty).toBe(false)
+
+  const emptied = applyOptimisticWatchlistSync(next, {
+    portfolio: [],
+    plan: [],
+    prune: true,
+    prune_buckets: ['portfolio', 'plan'],
+  })
+  expect(emptied?.watchlist_overview).toEqual([])
+  expect(emptied?.watch_overview?.map((x) => x.symbol)).toEqual(['SYNC', 'SYNA'])
+  expect(emptied?.core_pool_empty).toBe(true)
 })

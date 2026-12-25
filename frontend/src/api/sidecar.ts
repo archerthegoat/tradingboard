@@ -918,8 +918,16 @@ export async function invalidateScopesOnQueryClient(
     return
   }
 
+  const awaitedKeys: (readonly string[])[] = []
+  for (const queryKey of keyMap.values()) {
+    if (queryKey.length === 1 && queryKey[0] === 'search-index') {
+      void queryClient.invalidateQueries({ queryKey, refetchType: 'active' })
+    } else {
+      awaitedKeys.push(queryKey)
+    }
+  }
   await Promise.all(
-    Array.from(keyMap.values()).map((queryKey) =>
+    awaitedKeys.map((queryKey) =>
       queryClient.invalidateQueries({ queryKey, refetchType: 'active' }),
     ),
   )

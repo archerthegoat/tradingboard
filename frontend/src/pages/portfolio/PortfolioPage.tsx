@@ -1,4 +1,4 @@
-import { useQuery } from '@tanstack/react-query'
+import { useQuery, useQueryClient } from '@tanstack/react-query'
 import {
   BellRing,
   CheckCircle2,
@@ -13,6 +13,7 @@ import {
 import { type FormEvent, useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import {
   pendingDossiersQuery,
+  type RadarScreenResponse,
   radarScreenQuery,
   watchlistTriggersQuery,
 } from '@/api/queries'
@@ -55,6 +56,137 @@ import { ValLiteTable } from './ValLiteTable'
 type PortfolioSubTab = 'holdings' | 'plan' | 'val_lite' | 'triggers' | 'dossiers'
 const PORTFOLIO_SUB_TABS: readonly PortfolioSubTab[] = ['holdings', 'plan', 'val_lite', 'triggers', 'dossiers']
 
+type OptimisticWatchlistSyncArgs = {
+  portfolio?: readonly string[]
+  plan?: readonly string[]
+  watch?: readonly string[]
+  prune?: boolean
+  prune_watch?: boolean
+  prune_buckets?: readonly WatchlistBucket[]
+}
+
+type RadarOverviewItem = NonNullable<RadarScreenResponse['watchlist_overview']>[number]
+
+function dedupeSymbols(items: readonly string[] | undefined): string[] {
+  const out: string[] = []
+  const seen = new Set<string>()
+  for (const raw of items ?? []) {
+    const sym = raw.trim().toUpperCase()
+    if (!sym || seen.has(sym)) continue
+    seen.add(sym)
+    out.push(sym)
+  }
+  return out
+}
+
+function makePlaceholderOverviewItem(symbol: string, bucket: WatchlistBucket): RadarOverviewItem {
+  return {
+    symbol,
+    name: symbol,
+    kind: 'stock',
+    list_bucket: bucket,
+    as_of: null,
+    price: null,
+    close: null,
+    ret_1d_pct: null,
+    ret_1m_pct: null,
+    ma200_pct: null,
+    ma200_dist_pct: null,
+    dd_52w_pct: null,
+    primary_multiple_rule: null,
+    primary_multiple_value: null,
+    pe_pct_5y: null,
+    primary_pct_5y: null,
+    earnings_countdown_days: null,
+    active_trigger_count: 0,
+    fired_trigger_count: 0,
+    has_active_dossier: false,
+    has_pending_dossier: false,
+    val_lite: null,
+  }
+}
+
+export function applyOptimisticWatchlistSync(
+  prev: RadarScreenResponse | null | undefined,
+  args: OptimisticWatchlistSyncArgs,
+): RadarScreenResponse | null | undefined {
+  if (!prev) return prev
+  const existingOverview = prev.watchlist_overview ?? []
+  const existingWatch = prev.watch_overview ?? []
+  const bySym = new Map<string, RadarOverviewItem>()
+  const curPort: string[] = []
+  const curPlan: string[] = []
+  const curWatch: string[] = []
+
+  for (const item of existingOverview) {
+    const sym = item.symbol.trim().toUpperCase()
+    bySym.set(sym, item)
+    if (item.list_bucket === 'portfolio') curPort.push(sym)
+    else if (item.list_bucket === 'plan') curPlan.push(sym)
+  }
+  for (const item of existingWatch) {
+    const sym = item.symbol.trim().toUpperCase()
+    bySym.set(sym, item)
+    curWatch.push(sym)
+  }
+
+  const pruneBuckets = new Set<WatchlistBucket>(
+    args.prune_buckets ??
+      (args.prune
+        ? args.prune_watch
+          ? ['portfolio', 'plan', 'watch']
+          : ['portfolio', 'plan']
+        : []),
+  )
+  const reqPort = dedupeSymbols(args.portfolio)
+  const reqPlan = dedupeSymbols(args.plan)
+  const reqWatch = dedupeSymbols(args.watch)
+
+  const rawPort = pruneBuckets.has('portfolio') ? reqPort : dedupeSymbols([...curPort, ...reqPort])
+  const portSet = new Set(rawPort)
+  const rawPlan = (pruneBuckets.has('plan') ? reqPlan : dedupeSymbols([...curPlan, ...reqPlan])).filter(
+    (s) => !portSet.has(s),
+  )
+  const coreSet = new Set([...rawPort, ...rawPlan])
+  const rawWatch = (
+    pruneBuckets.has('watch') ? reqWatch : dedupeSymbols([...curWatch, ...reqWatch])
+  ).filter((s) => !coreSet.has(s))
+
+  const toItem = (sym: string, bucket: WatchlistBucket): RadarOverviewItem => {
+    const existing = bySym.get(sym)
+    if (existing) return { ...existing, list_bucket: bucket }
+    return makePlaceholderOverviewItem(sym, bucket)
+  }
+
+  const nextCoreOverview: RadarOverviewItem[] = [
+    ...rawPort.map((s) => toItem(s, 'portfolio')),
+    ...rawPlan.map((s) => toItem(s, 'plan')),
+  ]
+  const nextWatchOverview: RadarOverviewItem[] = rawWatch.map((s) => toItem(s, 'watch'))
+  const bucketBySym = new Map<string, WatchlistBucket>()
+  for (const s of rawPort) bucketBySym.set(s, 'portfolio')
+  for (const s of rawPlan) bucketBySym.set(s, 'plan')
+  for (const s of rawWatch) bucketBySym.set(s, 'watch')
+
+  const nextAlerts = (prev.watchlist_alerts ?? [])
+    .filter((a) => {
+      const b = bucketBySym.get(a.symbol.trim().toUpperCase())
+      return b === 'portfolio' || b === 'plan'
+    })
+    .map((a) => ({
+      ...a,
+      list_bucket: bucketBySym.get(a.symbol.trim().toUpperCase()) ?? a.list_bucket,
+    }))
+
+  return {
+    ...prev,
+    watchlist_overview: nextCoreOverview,
+    watch_overview: nextWatchOverview,
+    watchlist_alerts: nextAlerts,
+    core_pool_empty: nextCoreOverview.length === 0,
+  }
+}
+
 function formatSymbolPreview(symbols: readonly string[], maxShow = 12): string {
   if (symbols.length <= maxShow) return symbols.join(', ')
   return `${symbols.slice(0, maxShow).join(', ')} 等 ${symbols.length} 项`
@@ -76,6 +208,7 @@ function formatFilteredSummary(res: TradingViewParseResult): string | null {
  * 4. 3–4 Sub-Tabs: `核心观察 (N)` | `待买与观察 (M / W)` | `条件提醒 (K)` | `估值档案复核 (P)` (auto-hidden when P === 0)
  */
 export function PortfolioPage() {
+  const queryClient = useQueryClient()
   const [subTab, setSubTab] = useUrlState<PortfolioSubTab>('tab', 'holdings', {
     allowed: PORTFOLIO_SUB_TABS,
   })
@@ -95,6 +228,7 @@ export function PortfolioPage() {
   const [syncProposalError, setSyncProposalError] = useState<string | null>(null)
   const [syncBusyKey, setSyncBusyKey] = useState<string | null>(null)
   const syncReqSeqRef = useRef(0)
+  const pendingSyncArgsRef = useRef<Map<string, OptimisticWatchlistSyncArgs>>(new Map())
 
   useReportAiContext({ page: 'portfolio', subTab })
 
@@ -176,6 +310,7 @@ export function PortfolioPage() {
       try {
         const proposal = await proposeSidecarAction('propose_watchlist_sync', args)
         if (syncReqSeqRef.current !== seq) return
+        pendingSyncArgsRef.current.set(proposal.proposal_id, args as OptimisticWatchlistSyncArgs)
         setSyncProposal(proposal)
         onSuccess?.()
       } catch (err) {
@@ -196,18 +331,32 @@ export function PortfolioPage() {
     [],
   )
 
-  const handleSyncProposalResolved = useCallback((update: AiActionCardResolution) => {
-    setSyncProposal((prev) => {
-      if (!prev || prev.proposal_id !== update.proposalId) return prev
-      if (update.status === 'cancelled' || update.status === 'expired') {
-        return { ...prev, status: update.status as SidecarActionProposal['status'] }
-      }
+  const handleSyncProposalResolved = useCallback(
+    (update: AiActionCardResolution) => {
+      const savedArgs = pendingSyncArgsRef.current.get(update.proposalId)
       if (update.status === 'confirmed' || update.status === 'job_succeeded') {
-        return { ...prev, status: 'confirmed' }
+        if (savedArgs) {
+          queryClient.setQueryData<RadarScreenResponse | null>(['radar-screen'], (prev) =>
+            applyOptimisticWatchlistSync(prev, savedArgs),
+          )
+        }
+        pendingSyncArgsRef.current.delete(update.proposalId)
+      } else if (update.status === 'cancelled' || update.status === 'expired') {
+        pendingSyncArgsRef.current.delete(update.proposalId)
       }
-      return prev
-    })
-  }, [])
+      setSyncProposal((prev) => {
+        if (!prev || prev.proposal_id !== update.proposalId) return prev
+        if (update.status === 'cancelled' || update.status === 'expired') {
+          return { ...prev, status: update.status as SidecarActionProposal['status'] }
+        }
+        if (update.status === 'confirmed' || update.status === 'job_succeeded') {
+          return { ...prev, status: 'confirmed' }
+        }
+        return prev
+      })
+    },
+    [queryClient],
+  )
 
   const handleManualAdd = useCallback(
     (event: FormEvent<HTMLFormElement>) => {
