@@ -798,6 +798,52 @@ export type PinnedCombinerPresetResponse = S<'PinnedCombinerPresetResponse'>
 
 export type MonteCarloPreviewResponse = S<'MonteCarloPreviewResponse'>
 export type MonteCarloPreviewMethod = MonteCarloPreviewResponse['method']
+
+// ---------------------------------------------------------------------------
+// Wave 4 Additive Contract: val-lite 7-Metric Valuation (local types until `make api`)
+// ---------------------------------------------------------------------------
+
+export type ValLiteRedFlagCode = 'margin_peak' | 'high_leverage' | 'neg_momentum' | 'sbc_heavy'
+
+export type ValLiteRedFlag = {
+  code: ValLiteRedFlagCode
+  label_zh: string
+  detail: string
+}
+
+export type ValLiteVerdict = 'cheap' | 'fair' | 'rich' | 'mixed' | 'na'
+
+export type ValLiteModel = {
+  version: string
+  status: 'ok' | 'na'
+  na_reason: string | null
+  as_of: string | null
+  latest_filing_date: string | null
+  filing_age_days: number | null
+  primary_multiple_key: 'pe' | 'ev_sales' | null
+  primary_multiple: number | null
+  primary_multiple_pct_5y: number | null
+  normalized_ep_pct: number | null
+  margin_cycle_pct_5y: number | null
+  op_margin_pct_5y: number | null
+  owner_fcf_yield_pct: number | null
+  macro_rel_excess_yield_pct: number | null
+  real10y_pct: number | null
+  spx_excess_cape_yield_pct: number | null
+  priced_in_gap_pct: number | null
+  implied_growth_pct: number | null
+  rev_cagr_3y_pct: number | null
+  discount_rate_pct: number | null
+  rev_yoy_pct: number | null
+  gm_delta_4q_pp: number | null
+  net_debt_ebitda: number | null
+  cash_runway_quarters: number | null
+  forward_eps: number | null
+  forward_pe: number | null
+  verdict: ValLiteVerdict
+  verdict_label_zh: string
+  red_flags: ValLiteRedFlag[]
+}
 export type MonteCarloPreviewQueryParams = {
   strategyId?: number
   strategy_id?: number

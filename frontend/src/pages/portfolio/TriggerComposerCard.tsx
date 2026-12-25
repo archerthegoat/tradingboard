@@ -12,7 +12,7 @@ import { cn } from '@/lib/utils'
 import {
   TRIGGER_METRIC_LABELS,
   TRIGGER_METRICS,
-  TRIGGER_OP_SYMBOLS,
+  TRIGGER_OP_LABELS,
   TRIGGER_OPS,
 } from './portfolioData'
 
@@ -306,11 +306,11 @@ export function TriggerComposerCard({
                 invalidateProposal()
                 setOp(e.target.value as WatchlistTriggerOp)
               }}
-              className="h-9 w-full rounded-lg border border-border-strong bg-surface px-2.5 font-mono text-xs text-primary focus:border-info focus:outline-none"
+              className="h-9 w-full rounded-lg border border-border-strong bg-surface px-2.5 text-xs text-primary focus:border-info focus:outline-none"
             >
               {TRIGGER_OPS.map((item) => (
                 <option key={item} value={item}>
-                  {TRIGGER_OP_SYMBOLS[item]} ({item})
+                  {TRIGGER_OP_LABELS[item]}
                 </option>
               ))}
             </select>

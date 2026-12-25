@@ -223,6 +223,7 @@ class RadarWatchlistOverviewItemModel(BaseModel):
     fired_trigger_count: int = 0
     has_active_dossier: bool = False
     has_pending_dossier: bool = False
+    val_lite: valuation_screen.ValLiteModel | None = None
 
 
 class InstrumentSnapshotItemModel(BaseModel):
@@ -1272,6 +1273,7 @@ def _stock_row_to_overview_item(
         fired_trigger_count=fired_count,
         has_active_dossier=sym_up in active_dossier_syms,
         has_pending_dossier=sym_up in pending_dossier_syms,
+        val_lite=row.val_lite,
     )
 
 
@@ -1352,6 +1354,7 @@ def _enrich_etf_rows_overview(
             fired_trigger_count=fired_count,
             has_active_dossier=sym_up in active_dossier_syms,
             has_pending_dossier=sym_up in pending_dossier_syms,
+            val_lite=valuation_screen.build_etf_val_lite(as_of=etf_as_of),
         )
         enriched.append((item, eval_triggers, etf_as_of))
     return enriched
@@ -1498,8 +1501,7 @@ def _build_layer3_watchlist_alerts_and_overview(
         for trig in row.active_triggers:
             if trig.triggered:
                 fired_count += 1
-                cur_txt = f"{trig.current_value:.2f}" if trig.current_value is not None else "—"
-                detail = trig.note or f"当前读数 {cur_txt} 满足条件 {trig.op} {trig.value}"
+                title, detail = valuation_screen.format_trigger_alert_text(row.symbol, trig)
                 alerts.append(
                     RadarWatchlistAlertModel(
                         symbol=row.symbol,
@@ -1507,7 +1509,7 @@ def _build_layer3_watchlist_alerts_and_overview(
                         list_bucket=bucket,
                         kind="trigger_hit",
                         severity="high",
-                        title=f"{row.symbol} 触发 {trig.metric} {trig.op} {trig.value}",
+                        title=title,
                         detail=detail,
                         metric_value=trig.current_value,
                         as_of=row.as_of,
@@ -1551,15 +1553,15 @@ def _build_layer3_watchlist_alerts_and_overview(
         else:
             pass
 
-        if row.days_to_earnings is not None and 0 <= row.days_to_earnings <= 7:
-            sev: WatchlistAlertSeverity = "high" if row.days_to_earnings <= 2 else "medium"
+        earn_sev = valuation_screen.classify_earnings_soon_severity(row.days_to_earnings)
+        if earn_sev is not None and row.days_to_earnings is not None:
             alerts.append(
                 RadarWatchlistAlertModel(
                     symbol=row.symbol,
                     name=row.name,
                     list_bucket=bucket,
                     kind="earnings_soon",
-                    severity=sev,
+                    severity=earn_sev,
                     title=f"{row.symbol} 距财报窗口 {row.days_to_earnings} 天",
                     detail=f"预计财报日期 {row.next_earnings or '待确认'}",
                     metric_value=float(row.days_to_earnings),
@@ -1625,8 +1627,7 @@ def _build_layer3_watchlist_alerts_and_overview(
             etf_name = item.name
             for trig in eval_triggers:
                 if trig.triggered:
-                    cur_txt = f"{trig.current_value:.2f}" if trig.current_value is not None else "—"
-                    detail = trig.note or f"当前读数 {cur_txt} 满足条件 {trig.op} {trig.value}"
+                    title, detail = valuation_screen.format_trigger_alert_text(sym_up, trig)
                     alerts.append(
                         RadarWatchlistAlertModel(
                             symbol=sym_up,
@@ -1634,7 +1635,7 @@ def _build_layer3_watchlist_alerts_and_overview(
                             list_bucket=etf_bucket,
                             kind="trigger_hit",
                             severity="high",
-                            title=f"{sym_up} 触发 {trig.metric} {trig.op} {trig.value}",
+                            title=title,
                             detail=detail,
                             metric_value=trig.current_value,
                             as_of=etf_as_of,
@@ -2452,7 +2453,7 @@ def _radar_cache_key(conn: sqlite3.Connection) -> str:
     ewm = _events_db_watermark(conn)
     xwm = _radar_extra_watermark(conn)
     return (
-        f"screen_radar:v6:s={swm[0]}:{swm[1]}:{swm[2]}:{swm[3]}:{swm[4]}:{swm[5]}"
+        f"screen_radar:v7:s={swm[0]}:{swm[1]}:{swm[2]}:{swm[3]}:{swm[4]}:{swm[5]}"
         f":e={ewm[0]}:{ewm[1]}:{ewm[2]}:{ewm[3]}:{ewm[4]}:x={xwm}"
     )
 

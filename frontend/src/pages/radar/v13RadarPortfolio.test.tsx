@@ -668,13 +668,34 @@ describe('v13 PR2 Tab 2 (/portfolio): tvParser, ticker_catalyst surfacing, and T
   test('5c. PortfolioPage renders ticker_catalyst in holdings table and runs TV Paste Sync live preview + portfolio>plan dedup + Ring-1 Copilot handoff without DB write', async () => {
     const user = userEvent.setup()
     const writeMethods: string[] = []
+    const proposedBodies: Array<Record<string, unknown>> = []
 
     vi.stubGlobal(
       'fetch',
       vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
         const req = input instanceof Request ? input : new Request(input, init)
-        if (req.method !== 'GET') writeMethods.push(`${req.method} ${req.url}`)
         const url = new URL(req.url)
+        if (req.method !== 'GET' && !url.pathname.startsWith('/ai/')) {
+          writeMethods.push(`${req.method} ${req.url}`)
+        }
+        if (url.pathname === '/ai/health') {
+          return json({ status: 'ok', tb_reachable: true, deepseek_configured: true, fast_model: 'f', deep_model: 'd' })
+        }
+        if (url.pathname === '/ai/actions/propose' && req.method === 'POST') {
+          const body = (await req.json()) as Record<string, unknown>
+          proposedBodies.push(body)
+          return json({
+            proposal_id: 'tv-sync-1',
+            confirm_nonce: 'nonce-tv-1',
+            tool_name: String(body.tool_name),
+            title: '自选三桶同步确认',
+            summary: 'TradingView 粘贴同步确认卡',
+            diff_lines: ['+ MSFT', '+ SMH'],
+            ledger_warning: null,
+            expires_at: '2099-01-01T00:00:00Z',
+            status: 'pending',
+          })
+        }
         if (url.pathname === '/api/screens/radar') {
           return json({
             schema_version: 'tb.radar/1',
@@ -771,14 +792,27 @@ describe('v13 PR2 Tab 2 (/portfolio): tvParser, ticker_catalyst surfacing, and T
     expect(planPreview).toHaveTextContent('解析到 1 个美股代码：SMH')
     expect(within(panel).getByTestId('tv-dedup-preview')).toHaveTextContent('NVDA')
 
-    // 3. Click handoff button -> opens Copilot with structured `/watch` prompt & ZERO direct write calls
-    await user.click(within(panel).getByRole('button', { name: /生成同步确认卡/ }))
+    // 3. Click 0-LLM button -> renders inline AiActionConfirmCard directly (NO Copilot /watch LLM bounce, ZERO Core DB write)
+    const diffPreview = within(panel).getByTestId('tv-sync-diff-preview')
+    expect(diffPreview).toHaveTextContent('MSFT')
+    expect(diffPreview).toHaveTextContent('SMH')
+    await user.click(within(panel).getByRole('button', { name: /生成确认卡（0-LLM）/ }))
+    expect(await screen.findByTestId('watchlist-sync-confirm-slot')).toBeInTheDocument()
+    expect(proposedBodies).toEqual([
+      {
+        tool_name: 'propose_watchlist_sync',
+        args: {
+          portfolio: ['NVDA', 'MSFT'],
+          plan: ['SMH'],
+          watch: [],
+          prune: true,
+          prune_watch: true,
+          prune_buckets: ['portfolio', 'plan', 'watch'],
+        },
+      },
+    ])
     const probe = screen.getByTestId('v13-copilot-probe')
-    expect(probe).toHaveTextContent('open=true')
-    expect(probe).toHaveTextContent('/watch')
-    expect(probe).toHaveTextContent('NVDA, MSFT')
-    expect(probe).toHaveTextContent('SMH')
-    expect(probe).toHaveTextContent('prune_watch=true')
+    expect(probe).toHaveTextContent('open=false')
     expect(writeMethods).toEqual([])
   })
 

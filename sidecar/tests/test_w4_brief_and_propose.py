@@ -758,7 +758,15 @@ def test_propose_watchlist_sync_rejects_weights_shares_and_non_string_symbols(
     _clean_env(monkeypatch)
 
     def _tb_opener(_req: Any, timeout: float = 15.0) -> _FakeHTTPResponse:
-        return _FakeHTTPResponse({"lists": [{"key": "plan", "rows": [{"symbol": "SYN_A"}]}]})
+        return _FakeHTTPResponse(
+            {
+                "lists": [
+                    {"key": "portfolio", "rows": [{"symbol": "SYN_P"}]},
+                    {"key": "plan", "rows": [{"symbol": "SYN_A"}]},
+                    {"key": "watch", "rows": [{"symbol": "SYN_W1"}, {"symbol": "SYN_W2"}]},
+                ]
+            }
+        )
 
     rt = server.SidecarRuntime(
         tb_client=tb_client.TradingBoardClient(base_url="http://127.0.0.1:4200", opener=_tb_opener),
@@ -770,12 +778,40 @@ def test_propose_watchlist_sync_rejects_weights_shares_and_non_string_symbols(
             {"portfolio": ["SYN_A"], "shares": {"SYN_A": 100}},
             {"plan": ["SYN_A"], "amounts": {"SYN_A": 5000}},
             {"plan": [{"symbol": "SYN_A", "weight": 0.2}]},
+            {"watch": [{"symbol": "SYN_W1"}]},
+            {"watch": ["SYN_W1"], "prune_buckets": ["index"]},
+            {"watch": ["SYN_W1"], "prune_buckets": "watch"},
+            {"watch": ["SYN_W1"], "prune_buckets": [123]},
         ):
             r = tc.post(
                 "/ai/actions/propose",
                 json={"tool_name": "propose_watchlist_sync", "args": bad_args},
             )
             assert r.status_code == 422, (bad_args, r.status_code, r.text)
+
+        # Single-bucket `watch` sync preserves `portfolio`/`plan` and scopes `prune_buckets`.
+        r_ok = tc.post(
+            "/ai/actions/propose",
+            json={
+                "tool_name": "propose_watchlist_sync",
+                "args": {
+                    "watch": ["SYN_W1", "SYN_NEW"],
+                    "prune": True,
+                    "prune_buckets": ["watch"],
+                },
+            },
+        )
+        assert r_ok.status_code == 200, r_ok.text
+        prop_id = r_ok.json()["proposal_id"]
+        prop = rt.get_action_store().get_proposal(prop_id)
+        assert prop is not None
+        body = prop.payload["body"]
+        assert body["portfolio"] == ["SYN_P"]
+        assert body["plan"] == ["SYN_A"]
+        assert body["watch"] == ["SYN_W1", "SYN_NEW"]
+        assert body["prune_buckets"] == ["watch"]
+        assert any("SYN_W2" in ln for ln in prop.diff_lines)
+        assert any("SYN_NEW" in ln for ln in prop.diff_lines)
 
 
 # ---------------------------------------------------------------------------

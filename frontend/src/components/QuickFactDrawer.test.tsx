@@ -496,7 +496,7 @@ test('v8 Global Ticker Inspector renders 3 Obsidian tabs (Tab 1 triggers + 4 pre
   expect(triggerRegion.querySelectorAll('[data-trigger-state="fired"]')).toHaveLength(1)
   expect(triggerRegion.querySelectorAll('[data-trigger-state="armed"]')).toHaveLength(1)
   expect(triggerRegion).toHaveTextContent('52W 回撤 ≤ -4.0%')
-  expect(triggerRegion).toHaveTextContent('距 200DMA ≤ 0.0%')
+  expect(triggerRegion).toHaveTextContent('200DMA 偏离 ≤ 0.0%')
 
   // 4 1-Click Preset Pills -> verify EVERY preset pill prefills exact /alert rule in Copilot!
   const presets = within(triggerRegion).getByLabelText('一键提醒预设')
@@ -938,8 +938,8 @@ test('RadarPage renders lean 60s Obsidian Dark cockpit without 550KB momentum fe
   }
 
   // Clicking NVDA from the Watchlist alert row on /radar opens QuickFactDrawer.
-  const nvdaBtn = await screen.findByRole('button', { name: '打开 NVDA 标的速览' })
-  await user.click(nvdaBtn)
+  const nvdaBtns = await screen.findAllByRole('button', { name: '打开 NVDA 标的速览' })
+  await user.click(nvdaBtns[0]!)
   const drawer = await screen.findByRole('complementary', { name: '标的速览 NVDA' })
   await waitFor(() => expect(drawer).toHaveTextContent('NVIDIA Corp.'))
   expect(document.body.textContent ?? '').not.toMatch(FORBIDDEN_WORDING_RE)

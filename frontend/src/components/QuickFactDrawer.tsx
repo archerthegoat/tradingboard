@@ -30,10 +30,14 @@ import {
   type QuickFactSectorPlaybookSummaryModel,
   type QuickFactValuationBandModel,
   quickFactQuery,
+  type RadarScreenResponse,
+  radarScreenQuery,
+  type ValLiteModel,
   type ValuationScreen,
   valuationQuery,
 } from '@/api/queries'
 import { useAiWorkspace, useReportAiContext } from '@/components/AiWorkspaceContext'
+import { FairValueDumbbell } from '@/components/FairValueDumbbell'
 import {
   DataTable,
   type DataTableColumn,
@@ -45,6 +49,11 @@ import { changeColor, percent, price } from '@/lib/format'
 import { ESC_PRIORITY, useEscHandler } from '@/lib/hotkeysStore'
 import { cn } from '@/lib/utils'
 import {
+  classifyEarningsWindow,
+  formatTriggerRuleText,
+  formatTriggerValue,
+} from '@/lib/watchlistLabels'
+import {
   CATALYST_LABELS,
   fmtBillions,
   fmtMult as fmtMultFixed,
@@ -53,6 +62,7 @@ import {
 } from '@/pages/valuation/helpers'
 import { MultipleHistoryChart } from '@/pages/valuation/MultipleHistoryChart'
 import { QuarterlyQualityBars } from '@/pages/valuation/QuarterlyQualityBars'
+import { ValLiteSummaryStrip } from '@/pages/portfolio/ValLiteTable'
 
 type InspectorTab = 'overview' | 'valuation_research'
 
@@ -107,36 +117,8 @@ const CHIP_META: Record<QuickFactCheckupChipModel['status'], { tone: StatusBadge
   na: { tone: 'neutral', label: 'N/A' },
 }
 
-const TRIGGER_METRIC_LABELS: Record<string, string> = {
-  price: '现价',
-  pe_pct_5y: '5Y PE 分位',
-  ev_sales: 'EV/Sales',
-  pb_now: 'PB',
-  eps_rev_90d: '90d EPS 修正',
-  days_to_earnings: '财报倒计时',
-  ma200_pct: '距 200DMA',
-  dd_52w_pct: '52W 回撤',
-  ret_1d_pct: '单日涨跌',
-}
-
-const TRIGGER_OP_SYMBOLS: Record<string, string> = { lt: '<', le: '≤', gt: '>', ge: '≥' }
-
-function formatV8TriggerValue(metric: string, val: number | null | undefined): string {
-  if (!isFin(val)) return 'N/A'
-  if (metric === 'price') return `$${price(val)}`
-  if (metric === 'pe_pct_5y') return `${val.toFixed(0)}%`
-  if (metric === 'eps_rev_90d' || metric === 'ma200_pct' || metric === 'dd_52w_pct' || metric === 'ret_1d_pct') {
-    return fmtPct(val, 1, true)
-  }
-  if (metric === 'ev_sales' || metric === 'pb_now') return `${val.toFixed(2)}x`
-  if (metric === 'days_to_earnings') return `${Math.round(val)}天`
-  return val.toFixed(2)
-}
-
 function formatV8TriggerRule(t: Pick<EvaluatedWatchlistTriggerModel, 'metric' | 'op' | 'value'>): string {
-  const mLabel = TRIGGER_METRIC_LABELS[t.metric] ?? t.metric
-  const opSym = TRIGGER_OP_SYMBOLS[t.op] ?? t.op
-  return `${mLabel} ${opSym} ${formatV8TriggerValue(t.metric, t.value)}`
+  return formatTriggerRuleText(t.metric, t.op, t.value)
 }
 
 type AlertPreset = {
@@ -187,30 +169,6 @@ function buildBandGeometry(band: QuickFactValuationBandModel) {
     p50Pct: pct(p50),
     p80Pct: pct(p80),
     currPct: isFin(current) ? pct(current) : null,
-  }
-}
-
-function buildDumbbellGeometry(params: {
-  bear?: number | null
-  base?: number | null
-  bull?: number | null
-  oldBase?: number | null
-  currentPrice?: number | null
-}) {
-  const pts = [params.bear, params.base, params.bull, params.oldBase, params.currentPrice].filter(isFin)
-  if (pts.length < 2) return null
-  const rawLo = Math.min(...pts)
-  const rawHi = Math.max(...pts)
-  const margin = Math.max((rawHi - rawLo) * 0.14, rawLo * 0.05, 1)
-  const lo = Math.max(0, rawLo - margin)
-  const span = Math.max(1e-6, rawHi + margin - lo)
-  const pct = (v: number | null | undefined) => (isFin(v) ? clamp(((v - lo) / span) * 100, 2, 98) : null)
-  return {
-    bearPct: pct(params.bear),
-    basePct: pct(params.base),
-    bullPct: pct(params.bull),
-    oldBasePct: pct(params.oldBase),
-    currPct: pct(params.currentPrice),
   }
 }
 
@@ -366,89 +324,6 @@ const QUARTER_COLS: readonly DataTableColumn<QuarterQuality>[] = [
   { id: 'ni', header: '净利润', numeric: true, render: (q) => fmtBillions(q.net_income) },
   { id: 'ratio', header: 'CFO/净利', numeric: true, render: (q) => fmtMultFixed(q.cfo_to_net_income, 2) },
 ]
-
-function FairValueDumbbell({
-  bear,
-  base,
-  bull,
-  oldBase,
-  currentPrice,
-  ariaLabel,
-}: {
-  bear?: number | null
-  base?: number | null
-  bull?: number | null
-  oldBase?: number | null
-  currentPrice?: number | null
-  ariaLabel: string
-}) {
-  const geom = buildDumbbellGeometry({ bear, base, bull, oldBase, currentPrice })
-  if (!geom) return null
-  const rangeLeft = geom.bearPct ?? geom.basePct ?? 10
-  const rangeRight = geom.bullPct ?? geom.basePct ?? 90
-  return (
-    <div aria-label={ariaLabel} className="space-y-2 tabular-nums">
-      <div className="grid grid-cols-3 gap-2 font-mono text-xs">
-        <div>
-          <div className="font-sans text-muted">Bear 悲观</div>
-          <div className="font-semibold text-neg">{isFin(bear) ? `$${price(bear)}` : '—'}</div>
-        </div>
-        <div className="text-center">
-          <div className="font-sans text-muted">Base 基准</div>
-          <div className="font-semibold text-primary">{isFin(base) ? `$${price(base)}` : '—'}</div>
-        </div>
-        <div className="text-right">
-          <div className="font-sans text-muted">Bull 乐观</div>
-          <div className="font-semibold text-pos">{isFin(bull) ? `$${price(bull)}` : '—'}</div>
-        </div>
-      </div>
-      <div className="relative flex h-6 items-center">
-        <div className="h-1.5 w-full rounded-full bg-canvas" />
-        <div
-          className="absolute h-2 rounded-full bg-accent-violet/30 ring-1 ring-accent-violet/45"
-          style={{
-            left: `${Math.min(rangeLeft, rangeRight)}%`,
-            width: `${Math.max(4, Math.abs(rangeRight - rangeLeft))}%`,
-          }}
-        />
-        {geom.oldBasePct != null && (
-          <div
-            title={`旧基准 $${price(oldBase)}`}
-            className="absolute h-3 w-3 -translate-x-1/2 rounded-full border border-dashed border-secondary bg-surface"
-            style={{ left: `${geom.oldBasePct}%` }}
-          />
-        )}
-        {geom.basePct != null && (
-          <div
-            title={`Base 目标 $${price(base)}`}
-            className="absolute h-3.5 w-3.5 -translate-x-1/2 rounded-full border-2 border-accent-violet bg-elevated"
-            style={{ left: `${geom.basePct}%` }}
-          />
-        )}
-        {geom.currPct != null && (
-          <div
-            data-testid="dossier-current-price-marker"
-            title={`现价 $${price(currentPrice)}`}
-            className="absolute h-4 w-[2.5px] -translate-x-1/2 rounded bg-info"
-            style={{ left: `${geom.currPct}%` }}
-          />
-        )}
-      </div>
-      <div className="flex flex-wrap items-center justify-between gap-2 text-xs text-muted">
-        <span className="inline-flex items-center gap-1.5">
-          <span className="h-2.5 w-[2.5px] rounded bg-info" aria-hidden="true" />
-          <span>现价 {isFin(currentPrice) ? `$${price(currentPrice)}` : '—'}</span>
-        </span>
-        {isFin(oldBase) && (
-          <span className="inline-flex items-center gap-1.5 font-mono">
-            <span className="h-2.5 w-2.5 rounded-full border border-dashed border-secondary" aria-hidden="true" />
-            <span>旧 Base ${price(oldBase)}</span>
-          </span>
-        )}
-      </div>
-    </div>
-  )
-}
 
 function parseFiniteNumber(raw: unknown): number | null {
   if (typeof raw === 'number' && Number.isFinite(raw)) return raw
@@ -867,6 +742,18 @@ export function QuickFactDrawer({
     upperSymbol && q.isFetching && q.data?.symbol?.toUpperCase() !== upperSymbol,
   )
   const fact = liveFact ?? cachedFallback
+  const cachedRadar = queryClient.getQueryData<RadarScreenResponse | null>(radarScreenQuery.queryKey)
+  const valLiteSummary = useMemo<ValLiteModel | null>(() => {
+    if (!upperSymbol) return null
+    const direct = (fact as { val_lite?: ValLiteModel | null } | null)?.val_lite
+    if (direct) return direct
+    const allOverview = [
+      ...(cachedRadar?.watchlist_overview ?? []),
+      ...(cachedRadar?.watch_overview ?? []),
+    ]
+    const hit = allOverview.find((item) => item.symbol.trim().toUpperCase() === upperSymbol)
+    return (hit as { val_lite?: ValLiteModel | null } | undefined)?.val_lite ?? null
+  }, [cachedRadar, fact, upperSymbol])
   const isStockLike = (fact?.kind ?? 'stock').toLowerCase() === 'stock'
   const hasDossierOrPlaybook = Boolean(
     fact?.has_dossier || fact?.active_dossier_summary || fact?.sector_playbook_summary,
@@ -993,13 +880,14 @@ export function QuickFactDrawer({
     openCopilot({ focusSymbol: activeSymbol, prompt })
   }
 
+  const earningsMeta = classifyEarningsWindow(earningsDays)
   // Cap header StatusBadge pills to <= 2; demote secondary metadata to ·-separated mono text.
   const secondaryHeaderBadge: { label: string; tone: ObsidianBadgeTone } | null = pendingReview
     ? { label: `待复审 v${pendingReview.version}`, tone: 'info' }
     : earningsDays != null
       ? {
-          label: earningsDays === 0 ? '今日财报' : `财报 ${earningsDays}天`,
-          tone: earningsDays <= 7 ? 'neg' : earningsDays <= 14 ? 'warn' : 'neutral',
+          label: earningsMeta?.label ?? (earningsDays === 0 ? '今日财报' : `财报 ${earningsDays}天`),
+          tone: earningsMeta?.tone ?? 'neutral',
         }
       : bucketMeta
         ? { label: bucketMeta.label, tone: bucketMeta.tone }
@@ -1224,6 +1112,8 @@ export function QuickFactDrawer({
                 </dl>
               </section>
 
+              <ValLiteSummaryStrip valLite={valLiteSummary} kind={isStockLike ? 'stock' : 'etf'} />
+
               <section aria-label="观察提醒与预设规则" className="space-y-3 py-4">
                 <div className="flex flex-wrap items-center justify-between gap-2">
                   <h3 className="inline-flex items-center gap-1.5 text-table font-semibold text-primary">
@@ -1260,7 +1150,7 @@ export function QuickFactDrawer({
                             <span className="font-mono font-semibold text-primary">{formatV8TriggerRule(t)}</span>
                           </div>
                           <span className="font-mono text-secondary">
-                            当前 {formatV8TriggerValue(t.metric, t.current_value)}
+                            当前 {formatTriggerValue(t.metric, t.current_value)}
                           </span>
                         </div>
                         {t.note && <p className="text-xs text-secondary">{t.note}</p>}

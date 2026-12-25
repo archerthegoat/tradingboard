@@ -7,6 +7,10 @@ import type {
   ValuationFactsRow,
 } from '@/api/queries'
 import type { StatusBadgeTone } from '@/components/Primitives'
+import {
+  formatTriggerRuleText,
+  formatTriggerValue,
+} from '@/lib/watchlistLabels'
 import { price } from '@/lib/format'
 
 export type WatchlistBucket = NonNullable<ValuationFactsRow['list_bucket']>
@@ -162,26 +166,16 @@ export function compareValuationRows(a: ValuationRowV7, b: ValuationRowV7, key: 
   return av !== bv ? (dir === 'asc' ? av - bv : bv - av) : a.symbol.localeCompare(b.symbol)
 }
 
-const TRIGGER_METRIC_LABEL: Record<string, string> = {
-  price: '现价', pe_pct_5y: '5Y PE 分位', ev_sales: 'EV/Sales', pb_now: 'PB', eps_rev_90d: '90d EPS 修正', days_to_earnings: '财报倒计时',
-}
-const TRIGGER_OP_SYMBOL: Record<string, string> = { lt: '<', le: '≤', gt: '>', ge: '≥' }
 export const CATALYST_LABELS: Record<string, string> = {
   earnings: '财报', guidance: '指引', macro: '宏观', policy: '政策', sector: '板块', geopolitics: '地缘', risk: '风险',
 }
 
 export function formatTriggerMetricValue(metric: string, val: number | null | undefined): string {
-  if (!isFin(val)) return 'N/A'
-  if (metric === 'price') return `$${price(val)}`
-  if (metric === 'pe_pct_5y') return `${val.toFixed(0)}%`
-  if (metric === 'eps_rev_90d') return fmtSignedPct(val, 1)
-  if (metric === 'ev_sales' || metric === 'pb_now') return `${val.toFixed(2)}x`
-  if (metric === 'days_to_earnings') return `${Math.round(val)}天`
-  return val.toFixed(2)
+  return formatTriggerValue(metric, val)
 }
 
 export const formatTriggerRule = (t: Pick<EvaluatedWatchlistTriggerModel, 'metric' | 'op' | 'value'>): string =>
-  `${TRIGGER_METRIC_LABEL[t.metric] ?? t.metric} ${TRIGGER_OP_SYMBOL[t.op] ?? t.op} ${formatTriggerMetricValue(t.metric, t.value)}`
+  formatTriggerRuleText(t.metric, t.op, t.value)
 
 export const isDownsideEntryTrigger = (t: Pick<EvaluatedWatchlistTriggerModel, 'metric' | 'op'>): boolean =>
   (t.op === 'lt' || t.op === 'le') && t.metric !== 'days_to_earnings' && t.metric !== 'eps_rev_90d'

@@ -9289,6 +9289,7 @@ export interface components {
              * @default false
              */
             has_pending_dossier: boolean;
+            val_lite?: components["schemas"]["ValLiteModel"] | null;
         };
         /** RangeBandModel */
         RangeBandModel: {
@@ -12239,6 +12240,91 @@ export interface components {
             /** Active */
             active?: boolean | null;
         };
+        /**
+         * ValLiteModel
+         * @description Pure EDGAR + Macro 7-metric valuation summary (`val-lite` v1).
+         */
+        ValLiteModel: {
+            /**
+             * Version
+             * @default v1
+             */
+            version: string;
+            /**
+             * Status
+             * @enum {string}
+             */
+            status: "ok" | "na";
+            /** Na Reason */
+            na_reason?: string | null;
+            /** As Of */
+            as_of?: string | null;
+            /** Latest Filing Date */
+            latest_filing_date?: string | null;
+            /** Filing Age Days */
+            filing_age_days?: number | null;
+            /** Primary Multiple Key */
+            primary_multiple_key?: ("pe" | "ev_sales") | null;
+            /** Primary Multiple */
+            primary_multiple?: number | null;
+            /** Primary Multiple Pct 5Y */
+            primary_multiple_pct_5y?: number | null;
+            /** Normalized Ep Pct */
+            normalized_ep_pct?: number | null;
+            /** Margin Cycle Pct 5Y */
+            margin_cycle_pct_5y?: number | null;
+            /** Op Margin Pct 5Y */
+            op_margin_pct_5y?: number | null;
+            /** Owner Fcf Yield Pct */
+            owner_fcf_yield_pct?: number | null;
+            /** Macro Rel Excess Yield Pct */
+            macro_rel_excess_yield_pct?: number | null;
+            /** Real10Y Pct */
+            real10y_pct?: number | null;
+            /** Spx Excess Cape Yield Pct */
+            spx_excess_cape_yield_pct?: number | null;
+            /** Priced In Gap Pct */
+            priced_in_gap_pct?: number | null;
+            /** Implied Growth Pct */
+            implied_growth_pct?: number | null;
+            /** Rev Cagr 3Y Pct */
+            rev_cagr_3y_pct?: number | null;
+            /** Discount Rate Pct */
+            discount_rate_pct?: number | null;
+            /** Rev Yoy Pct */
+            rev_yoy_pct?: number | null;
+            /** Gm Delta 4Q Pp */
+            gm_delta_4q_pp?: number | null;
+            /** Net Debt Ebitda */
+            net_debt_ebitda?: number | null;
+            /** Cash Runway Quarters */
+            cash_runway_quarters?: number | null;
+            /** Forward Eps */
+            forward_eps?: number | null;
+            /** Forward Pe */
+            forward_pe?: number | null;
+            /**
+             * Verdict
+             * @enum {string}
+             */
+            verdict: "cheap" | "fair" | "rich" | "mixed" | "na";
+            /** Verdict Label Zh */
+            verdict_label_zh: string;
+            /** Red Flags */
+            red_flags?: components["schemas"]["ValLiteRedFlagModel"][];
+        };
+        /** ValLiteRedFlagModel */
+        ValLiteRedFlagModel: {
+            /**
+             * Code
+             * @enum {string}
+             */
+            code: "margin_peak" | "high_leverage" | "neg_momentum" | "sbc_heavy";
+            /** Label Zh */
+            label_zh: string;
+            /** Detail */
+            detail: string;
+        };
         /** ValidationError */
         ValidationError: {
             /** Location */
@@ -12546,6 +12632,7 @@ export interface components {
             price_bands: components["schemas"]["ValuationPriceBandsModel"];
             reverse_dcf_range: components["schemas"]["ReverseDcfRangeModel"];
             sector_context: components["schemas"]["ValuationSectorContextModel"];
+            val_lite?: components["schemas"]["ValLiteModel"] | null;
             /** Active Triggers */
             active_triggers?: components["schemas"]["EvaluatedWatchlistTriggerModel"][];
             /** Recent Briefs */

@@ -29863,6 +29863,16 @@
             "type": "boolean",
             "title": "Has Pending Dossier",
             "default": false
+          },
+          "val_lite": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/ValLiteModel"
+              },
+              {
+                "type": "null"
+              }
+            ]
           }
         },
         "type": "object",
@@ -39092,6 +39102,350 @@
         "title": "UpdateTriggerRequest",
         "description": "Strict partial-update payload for `PATCH /api/watchlist/triggers/{trigger_id}`."
       },
+      "ValLiteModel": {
+        "properties": {
+          "version": {
+            "type": "string",
+            "title": "Version",
+            "default": "v1"
+          },
+          "status": {
+            "type": "string",
+            "enum": [
+              "ok",
+              "na"
+            ],
+            "title": "Status"
+          },
+          "na_reason": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Na Reason"
+          },
+          "as_of": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "As Of"
+          },
+          "latest_filing_date": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Latest Filing Date"
+          },
+          "filing_age_days": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Filing Age Days"
+          },
+          "primary_multiple_key": {
+            "anyOf": [
+              {
+                "type": "string",
+                "enum": [
+                  "pe",
+                  "ev_sales"
+                ]
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Primary Multiple Key"
+          },
+          "primary_multiple": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Primary Multiple"
+          },
+          "primary_multiple_pct_5y": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Primary Multiple Pct 5Y"
+          },
+          "normalized_ep_pct": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Normalized Ep Pct"
+          },
+          "margin_cycle_pct_5y": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Margin Cycle Pct 5Y"
+          },
+          "op_margin_pct_5y": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Op Margin Pct 5Y"
+          },
+          "owner_fcf_yield_pct": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Owner Fcf Yield Pct"
+          },
+          "macro_rel_excess_yield_pct": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Macro Rel Excess Yield Pct"
+          },
+          "real10y_pct": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Real10Y Pct"
+          },
+          "spx_excess_cape_yield_pct": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Spx Excess Cape Yield Pct"
+          },
+          "priced_in_gap_pct": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Priced In Gap Pct"
+          },
+          "implied_growth_pct": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Implied Growth Pct"
+          },
+          "rev_cagr_3y_pct": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Rev Cagr 3Y Pct"
+          },
+          "discount_rate_pct": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Discount Rate Pct"
+          },
+          "rev_yoy_pct": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Rev Yoy Pct"
+          },
+          "gm_delta_4q_pp": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Gm Delta 4Q Pp"
+          },
+          "net_debt_ebitda": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Net Debt Ebitda"
+          },
+          "cash_runway_quarters": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Cash Runway Quarters"
+          },
+          "forward_eps": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Forward Eps"
+          },
+          "forward_pe": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Forward Pe"
+          },
+          "verdict": {
+            "type": "string",
+            "enum": [
+              "cheap",
+              "fair",
+              "rich",
+              "mixed",
+              "na"
+            ],
+            "title": "Verdict"
+          },
+          "verdict_label_zh": {
+            "type": "string",
+            "title": "Verdict Label Zh"
+          },
+          "red_flags": {
+            "items": {
+              "$ref": "#/components/schemas/ValLiteRedFlagModel"
+            },
+            "type": "array",
+            "title": "Red Flags"
+          }
+        },
+        "type": "object",
+        "required": [
+          "status",
+          "verdict",
+          "verdict_label_zh"
+        ],
+        "title": "ValLiteModel",
+        "description": "Pure EDGAR + Macro 7-metric valuation summary (`val-lite` v1)."
+      },
+      "ValLiteRedFlagModel": {
+        "properties": {
+          "code": {
+            "type": "string",
+            "enum": [
+              "margin_peak",
+              "high_leverage",
+              "neg_momentum",
+              "sbc_heavy"
+            ],
+            "title": "Code"
+          },
+          "label_zh": {
+            "type": "string",
+            "title": "Label Zh"
+          },
+          "detail": {
+            "type": "string",
+            "title": "Detail"
+          }
+        },
+        "type": "object",
+        "required": [
+          "code",
+          "label_zh",
+          "detail"
+        ],
+        "title": "ValLiteRedFlagModel"
+      },
       "ValidationError": {
         "properties": {
           "loc": {
@@ -40432,6 +40786,16 @@
           },
           "sector_context": {
             "$ref": "#/components/schemas/ValuationSectorContextModel"
+          },
+          "val_lite": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/ValLiteModel"
+              },
+              {
+                "type": "null"
+              }
+            ]
           },
           "active_triggers": {
             "items": {

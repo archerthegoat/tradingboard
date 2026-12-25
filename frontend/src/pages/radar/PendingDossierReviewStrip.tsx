@@ -1,16 +1,10 @@
 import { Check, ChevronDown, ChevronUp, Eye, FileCheck2, RotateCcw, ShieldCheck, X } from 'lucide-react'
 import { useState } from 'react'
 import { useAiWorkspace } from '@/components/AiWorkspaceContext'
+import { FairValueDumbbell } from '@/components/FairValueDumbbell'
 import { StatusBadge } from '@/components/Primitives'
 import { useQuickFact } from '@/components/QuickFactContext'
-import { cn } from '@/lib/utils'
-import { isNum } from '@/pages/market/marketFormat'
 import { formatPublishedTimeShort, type QuickFactPendingDossierReviewModel } from './radarContracts'
-
-function fmtPrice(v: number | null | undefined): string {
-  if (!isNum(v)) return '—'
-  return v >= 100 ? `$${v.toFixed(1)}` : `$${v.toFixed(2)}`
-}
 
 function extractDeltaReason(review: QuickFactPendingDossierReviewModel): string {
   if (review.trigger_reason && review.trigger_reason.trim()) return review.trigger_reason.trim()
@@ -70,105 +64,6 @@ function extractGroundingBadge(
     return { label: '事实核验存疑', tone: 'warn' }
   }
   return { label: '事实核验就绪', tone: 'neutral' }
-}
-
-/**
- * Compact horizontal Bear / Base / Bull fair-value range dumbbell comparing
- * old base target vs new base target and current spot price.
- */
-function FairValueDumbbell({
-  oldBase,
-  newBase,
-  bear,
-  bull,
-  currentPrice,
-}: {
-  oldBase: number | null | undefined
-  newBase: number | null | undefined
-  bear: number | null | undefined
-  bull: number | null | undefined
-  currentPrice: number | null | undefined
-}) {
-  const vals = [oldBase, newBase, bear, bull, currentPrice].filter((v): v is number => isNum(v) && v > 0)
-  if (vals.length < 2) return null
-  const lo = Math.min(...vals) * 0.94
-  const hi = Math.max(...vals) * 1.06
-  const span = Math.max(1e-6, hi - lo)
-  const pct = (v: number) => Math.max(3, Math.min(97, ((v - lo) / span) * 100))
-
-  const bearPct = isNum(bear) ? pct(bear) : null
-  const bullPct = isNum(bull) ? pct(bull) : null
-  const oldPct = isNum(oldBase) ? pct(oldBase) : null
-  const newPct = isNum(newBase) ? pct(newBase) : null
-  const spotPct = isNum(currentPrice) ? pct(currentPrice) : null
-  const deltaPct = isNum(oldBase) && isNum(newBase) && oldBase > 0 ? ((newBase - oldBase) / oldBase) * 100 : null
-
-  return (
-    <div className="flex flex-col gap-1.5 tabular-nums">
-      <div className="flex flex-wrap items-center justify-between gap-2 font-mono text-xs">
-        <span className="text-secondary">
-          旧锚 {fmtPrice(oldBase)} → <strong className="text-primary">新锚 {fmtPrice(newBase)}</strong>
-          {deltaPct != null && (
-            <span className={cn('ml-1.5', deltaPct >= 0 ? 'text-pos' : 'text-neg')}>
-              ({deltaPct >= 0 ? '+' : ''}
-              {deltaPct.toFixed(1)}%)
-            </span>
-          )}
-        </span>
-        <span className="text-muted">
-          Bear {fmtPrice(bear)} · Bull {fmtPrice(bull)}
-          {isNum(currentPrice) ? ` · 现价 ${fmtPrice(currentPrice)}` : ''}
-        </span>
-      </div>
-      <div className="relative h-4 w-full">
-        <div className="absolute top-1/2 right-0 left-0 h-0.5 -translate-y-1/2 rounded-full bg-border-strong" />
-        {bearPct != null && bullPct != null && (
-          <div
-            aria-hidden="true"
-            className="absolute top-1/2 h-1.5 -translate-y-1/2 rounded-full bg-info/20"
-            style={{
-              left: `${Math.min(bearPct, bullPct)}%`,
-              width: `${Math.max(4, Math.abs(bullPct - bearPct))}%`,
-            }}
-          />
-        )}
-        {oldPct != null && newPct != null && (
-          <div
-            aria-hidden="true"
-            className={cn(
-              'absolute top-1/2 h-0.5 -translate-y-1/2',
-              (newBase ?? 0) >= (oldBase ?? 0) ? 'bg-pos' : 'bg-neg',
-            )}
-            style={{
-              left: `${Math.min(oldPct, newPct)}%`,
-              width: `${Math.max(2, Math.abs(newPct - oldPct))}%`,
-            }}
-          />
-        )}
-        {oldPct != null && (
-          <span
-            title={`旧 Base ${fmtPrice(oldBase)}`}
-            className="absolute top-1/2 h-2.5 w-2.5 -translate-x-1/2 -translate-y-1/2 rounded-full border border-slate-400 bg-canvas"
-            style={{ left: `${oldPct}%` }}
-          />
-        )}
-        {newPct != null && (
-          <span
-            title={`新 Base ${fmtPrice(newBase)}`}
-            className="absolute top-1/2 h-3 w-3 -translate-x-1/2 -translate-y-1/2 rounded-full border border-surface bg-info"
-            style={{ left: `${newPct}%` }}
-          />
-        )}
-        {spotPct != null && (
-          <span
-            title={`现价 ${fmtPrice(currentPrice)}`}
-            className="absolute top-1/2 h-3.5 w-0.5 -translate-x-1/2 -translate-y-1/2 bg-warn"
-            style={{ left: `${spotPct}%` }}
-          />
-        )}
-      </div>
-    </div>
-  )
 }
 
 /**
@@ -271,8 +166,9 @@ export function PendingDossierReviewStrip({
                 {/* Center: Side-by-Side Old vs New Fair-Value Anchor Dumbbell */}
                 <div className="min-w-0">
                   <FairValueDumbbell
+                    variant="compact"
                     oldBase={item.old_base_target}
-                    newBase={item.new_base_target}
+                    base={item.new_base_target}
                     bear={item.bear_target}
                     bull={item.bull_target}
                     currentPrice={item.current_price}

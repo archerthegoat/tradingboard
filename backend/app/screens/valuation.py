@@ -24,11 +24,13 @@ from app.data import store
 from app.deps import Now, ReadConn
 from app.domain import dossier as dossier_domain
 from app.domain import edgar_facts as ef
+from app.domain import events as events_domain
 from app.domain import market as market_domain
 from app.domain import momentum as momentum_domain
 from app.domain import risk, rrg
 from app.domain import sectors as sectors_domain
 from app.domain import share_basis as sb
+from app.domain import val_lite as val_lite_domain
 from app.domain import valuation as v
 from app.domain.bars import NEW_YORK, Bar, ema, to_weekly
 from app.screens import market as market_screen
@@ -279,6 +281,46 @@ class ValuationSectorContextModel(BaseModel):
     rel_3m_pct: float | None
 
 
+class ValLiteRedFlagModel(BaseModel):
+    code: val_lite_domain.ValLiteRedFlagCode
+    label_zh: str
+    detail: str
+
+
+class ValLiteModel(BaseModel):
+    """Pure EDGAR + Macro 7-metric valuation summary (`val-lite` v1)."""
+
+    version: str = val_lite_domain.VAL_LITE_VERSION
+    status: val_lite_domain.ValLiteStatus
+    na_reason: str | None = None
+    as_of: str | None = None
+    latest_filing_date: str | None = None
+    filing_age_days: int | None = None
+    primary_multiple_key: val_lite_domain.ValLitePrimaryMultipleKey | None = None
+    primary_multiple: float | None = None
+    primary_multiple_pct_5y: float | None = None
+    normalized_ep_pct: float | None = None
+    margin_cycle_pct_5y: float | None = None
+    op_margin_pct_5y: float | None = None
+    owner_fcf_yield_pct: float | None = None
+    macro_rel_excess_yield_pct: float | None = None
+    real10y_pct: float | None = None
+    spx_excess_cape_yield_pct: float | None = None
+    priced_in_gap_pct: float | None = None
+    implied_growth_pct: float | None = None
+    rev_cagr_3y_pct: float | None = None
+    discount_rate_pct: float | None = None
+    rev_yoy_pct: float | None = None
+    gm_delta_4q_pp: float | None = None
+    net_debt_ebitda: float | None = None
+    cash_runway_quarters: float | None = None
+    forward_eps: float | None = None
+    forward_pe: float | None = None
+    verdict: val_lite_domain.ValLiteVerdict
+    verdict_label_zh: str
+    red_flags: list[ValLiteRedFlagModel] = Field(default_factory=list)
+
+
 class EvaluatedWatchlistTriggerModel(BaseModel):
     """Live point-in-time evaluation of a persisted `watchlist_triggers` rule."""
 
@@ -374,6 +416,7 @@ class ValuationFactsRow(BaseModel):
     price_bands: ValuationPriceBandsModel
     reverse_dcf_range: ReverseDcfRangeModel
     sector_context: ValuationSectorContextModel
+    val_lite: ValLiteModel | None = None
     active_triggers: list[EvaluatedWatchlistTriggerModel] = Field(default_factory=list)
     recent_briefs: list[NewsBriefItem] = Field(default_factory=list)
     limitations: list[str]
@@ -872,10 +915,147 @@ def _recent_ticker_briefs_map(
     return grouped
 
 
+EARNINGS_SOON_HIGH_DAYS = 7
+EARNINGS_SOON_INFO_DAYS = 14
+TRIGGER_METRIC_LABELS_ZH: dict[TriggerMetric, str] = {
+    "price": "价格",
+    "pe_pct_5y": "5Y 估值分位",
+    "ev_sales": "EV/Sales",
+    "pb_now": "市净率 PB",
+    "eps_rev_90d": "90D EPS 修正",
+    "days_to_earnings": "距财报天数",
+    "ma200_pct": "MA200 偏离",
+    "dd_52w_pct": "52W 回撤",
+    "ret_1d_pct": "单日涨跌幅",
+}
+TRIGGER_OP_SYMBOLS_ZH: dict[TriggerOp, str] = {
+    "lt": "<",
+    "le": "≤",
+    "gt": ">",
+    "ge": "≥",
+}
+
+
+def format_trigger_value(metric: TriggerMetric, value: float) -> str:
+    if metric in ("pe_pct_5y", "eps_rev_90d", "ma200_pct", "dd_52w_pct", "ret_1d_pct"):
+        return f"{value:g}%"
+    elif metric in ("ev_sales", "pb_now"):
+        return f"{value:g}x"
+    elif metric == "days_to_earnings":
+        if abs(value - round(value)) < 1e-6:
+            return f"{int(round(value))} 天"
+        else:
+            return f"{value:g} 天"
+    else:
+        return f"${value:g}"
+
+
+def format_trigger_alert_text(
+    symbol: str,
+    trig: EvaluatedWatchlistTriggerModel,
+) -> tuple[str, str]:
+    """Format triggered alert title/detail in clean Chinese without raw machine codes."""
+    label = TRIGGER_METRIC_LABELS_ZH[trig.metric]
+    op_sym = TRIGGER_OP_SYMBOLS_ZH[trig.op]
+    val_txt = format_trigger_value(trig.metric, trig.value)
+    cur_txt = (
+        format_trigger_value(trig.metric, trig.current_value)
+        if trig.current_value is not None
+        else "—"
+    )
+    title = f"{symbol} {label} {op_sym} {val_txt}"
+    detail = trig.note or f"当前 {cur_txt}，满足条件 {label} {op_sym} {val_txt}"
+    return title, detail
+
+
+def classify_earnings_soon_severity(
+    days_to_earnings: int | None,
+) -> QuickFactAlertSeverity | None:
+    """Canonical earnings-soon threshold: `<= 7d` high, `8..14d` info, else None."""
+    if days_to_earnings is None or days_to_earnings < 0:
+        return None
+    elif days_to_earnings <= EARNINGS_SOON_HIGH_DAYS:
+        return "high"
+    elif days_to_earnings <= EARNINGS_SOON_INFO_DAYS:
+        return "info"
+    else:
+        return None
+
+
+def val_lite_to_model(res: val_lite_domain.ValLiteResult) -> ValLiteModel:
+    return ValLiteModel(
+        version=res.version,
+        status=res.status,
+        na_reason=res.na_reason,
+        as_of=res.as_of,
+        latest_filing_date=res.latest_filing_date,
+        filing_age_days=res.filing_age_days,
+        primary_multiple_key=res.primary_multiple_key,
+        primary_multiple=res.primary_multiple,
+        primary_multiple_pct_5y=res.primary_multiple_pct_5y,
+        normalized_ep_pct=res.normalized_ep_pct,
+        margin_cycle_pct_5y=res.margin_cycle_pct_5y,
+        op_margin_pct_5y=res.op_margin_pct_5y,
+        owner_fcf_yield_pct=res.owner_fcf_yield_pct,
+        macro_rel_excess_yield_pct=res.macro_rel_excess_yield_pct,
+        real10y_pct=res.real10y_pct,
+        spx_excess_cape_yield_pct=res.spx_excess_cape_yield_pct,
+        priced_in_gap_pct=res.priced_in_gap_pct,
+        implied_growth_pct=res.implied_growth_pct,
+        rev_cagr_3y_pct=res.rev_cagr_3y_pct,
+        discount_rate_pct=res.discount_rate_pct,
+        rev_yoy_pct=res.rev_yoy_pct,
+        gm_delta_4q_pp=res.gm_delta_4q_pp,
+        net_debt_ebitda=res.net_debt_ebitda,
+        cash_runway_quarters=res.cash_runway_quarters,
+        forward_eps=res.forward_eps,
+        forward_pe=res.forward_pe,
+        verdict=res.verdict,
+        verdict_label_zh=res.verdict_label_zh,
+        red_flags=[
+            ValLiteRedFlagModel(code=f.code, label_zh=f.label_zh, detail=f.detail)
+            for f in res.red_flags
+        ],
+    )
+
+
+def build_etf_val_lite(*, as_of: str | None = None) -> ValLiteModel:
+    return val_lite_to_model(
+        val_lite_domain.compute_val_lite(
+            bars=(),
+            fundamentals={},
+            as_of=as_of,
+            instrument_type="etf",
+        )
+    )
+
+
+def _load_val_lite_macro_inputs(
+    conn: sqlite3.Connection,
+    cutoff: str | None,
+) -> tuple[float | None, float | None]:
+    """Return strictly causal `(real10y_pct, spx_excess_cape_yield_pct)` `<= cutoff`."""
+    real_pts = [
+        (day, val)
+        for day, val in store.get_series(conn, "REAL10Y")
+        if (cutoff is None or day <= cutoff) and math.isfinite(val)
+    ]
+    real10y_pct = real_pts[-1][1] if real_pts else None
+    cape_pts = [
+        (day, val)
+        for day, val in store.get_series(conn, "SPX_CAPE")
+        if (cutoff is None or day <= cutoff) and math.isfinite(val) and val > 0.0
+    ]
+    erp_series = events_domain.compute_point_in_time_spx_erp(cape_pts, real_pts)
+    spx_erp_pct = erp_series[-1][1] if erp_series else None
+    return real10y_pct, spx_erp_pct
+
+
 def _facts_row(
     facts: v.SymbolValuationFacts,
     *,
     sector_context: ValuationSectorContextModel,
+    val_lite: ValLiteModel | None = None,
     list_bucket: WatchlistBucket | None = None,
     active_triggers: list[EvaluatedWatchlistTriggerModel] | None = None,
     recent_briefs: list[NewsBriefItem] | None = None,
@@ -901,6 +1081,7 @@ def _facts_row(
     raw["price_bands"]["bands"] = [asdict(b) for b in facts.price_bands.bands]
     raw["reverse_dcf_range"]["grid"] = [asdict(c) for c in facts.reverse_dcf_range.grid]
     raw["sector_context"] = sector_context
+    raw["val_lite"] = val_lite
     raw["list_bucket"] = list_bucket
     raw["primary_multiple_rule"] = resolve_primary_multiple_rule(facts)
     raw["active_triggers"] = list(active_triggers or [])
@@ -1368,6 +1549,7 @@ def _build_valuation_facts_uncached(
         else:
             pass
     risk_free = _risk_free_as_of(conn, cutoff)
+    val_lite_real10y, val_lite_spx_erp = _load_val_lite_macro_inputs(conn, cutoff)
     fx_bars = _fx_map(conn)
     macro_context = _build_macro_context(conn, cutoff)
 
@@ -1483,6 +1665,22 @@ def _build_valuation_facts_uncached(
                 rel_3m_pct=None,
             )
         ret_1d_val, ret_1m_val, ma200_val, dd_52w_val = _compute_bar_technicals(bars, cutoff)
+        inst_row = store.instrument(conn, sym)
+        sub_row = store.get_edgar_submission(conn, sym)
+        inst_kind = _resolve_quick_fact_kind(sym, inst_row)
+        is_ifrs = bool(sub_row["is_ifrs_20f"]) if sub_row is not None else False
+        vl_res = val_lite_domain.compute_val_lite(
+            bars=bars,
+            fundamentals=f,
+            as_of=cutoff,
+            instrument_type=inst_kind,
+            is_ifrs_20f=is_ifrs,
+            us10y_pct=risk_free,
+            real10y_pct=val_lite_real10y,
+            spx_excess_cape_yield_pct=val_lite_spx_erp,
+            share_basis=basis,
+            forward_eps=facts.eps_fy1,
+        )
         eval_triggers = evaluate_watchlist_triggers(
             triggers_by_sym.get(sym, []),
             facts,
@@ -1495,6 +1693,7 @@ def _build_valuation_facts_uncached(
             _facts_row(
                 facts,
                 sector_context=sector_ctx,
+                val_lite=val_lite_to_model(vl_res),
                 list_bucket=list_bucket_by_sym.get(sym),
                 active_triggers=eval_triggers,
                 recent_briefs=briefs_by_sym.get(sym, []),
@@ -2766,13 +2965,12 @@ def _build_quick_fact_system_alerts(
     alerts: list[QuickFactAlertModel] = []
     for trig in sym_triggers:
         if trig.triggered:
-            cur_txt = f"{trig.current_value:.2f}" if trig.current_value is not None else "—"
-            detail = trig.note or f"当前读数 {cur_txt} 满足条件 {trig.op} {trig.value}"
+            title, detail = format_trigger_alert_text(sym, trig)
             alerts.append(
                 QuickFactAlertModel(
                     kind="trigger_hit",
                     severity="high",
-                    title=f"{sym} 触发 {trig.metric} {trig.op} {trig.value}",
+                    title=title,
                     detail=detail,
                     metric_value=trig.current_value,
                     as_of=as_of,
@@ -2820,12 +3018,12 @@ def _build_quick_fact_system_alerts(
         else:
             pass
 
-        if facts.days_to_earnings is not None and 0 <= facts.days_to_earnings <= 7:
-            sev: QuickFactAlertSeverity = "high" if facts.days_to_earnings <= 2 else "medium"
+        earn_sev = classify_earnings_soon_severity(facts.days_to_earnings)
+        if earn_sev is not None and facts.days_to_earnings is not None:
             alerts.append(
                 QuickFactAlertModel(
                     kind="earnings_soon",
-                    severity=sev,
+                    severity=earn_sev,
                     title=f"{sym} 距财报窗口 {facts.days_to_earnings} 天",
                     detail=f"预计财报日期 {facts.next_earnings or '待确认'}",
                     metric_value=float(facts.days_to_earnings),
