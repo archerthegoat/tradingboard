@@ -270,6 +270,7 @@ def _strategy_row_to_model(
     ctx: _StrategyReadContext | None = None,
     db_path: str | None = None,
     db_stamp: memo.Stamp | None = None,
+    fdr_tables_by_proto: dict[str, verify_core.SimesBHFdrResult] | None = None,
 ) -> StrategyRecordModel:
     raw_def_str = str(row["definition_json"])
     definition_obj: dict[str, Any] = json.loads(raw_def_str)
@@ -283,8 +284,16 @@ def _strategy_row_to_model(
         latest_trial_row = ctx.latest_trials_by_hash.get(spec_hash)
     else:
         latest_trial_row = store.get_latest_strategy_trial_for_hash(
-            conn, spec_hash, fallback_any_protocol=True
+            conn, spec_hash, protocol_version="active", fallback_any_protocol=True
         )
+    row_proto = (
+        str(latest_trial_row["protocol_version"])
+        if (
+            latest_trial_row is not None
+            and str(latest_trial_row["protocol_version"]) in sp.ACTIVE_WRITE_PROTOCOL_VERSIONS
+        )
+        else sp.STRATEGY_PROTOCOL_VERSION
+    )
     latest_trial_model = (
         _try_strategy_trial_row_to_model(latest_trial_row, omit_report=summary)
         if latest_trial_row is not None
@@ -445,19 +454,10 @@ def _strategy_row_to_model(
                 )
                 current_as_of = latest_common or now.date().isoformat()
                 accepted_sim_fps = tuple(fp for fp in (dev_fp, sim_dev_hash) if fp)
-                elig_proto = (
-                    sp.STRATEGY_PROTOCOL_VERSION_V1_4
-                    if (
-                        latest_trial_row is not None
-                        and str(latest_trial_row["protocol_version"])
-                        == sp.STRATEGY_PROTOCOL_VERSION_V1_4
-                    )
-                    else sp.STRATEGY_PROTOCOL_VERSION
-                )
                 elig = store.evaluate_strategy_promote_eligibility(
                     conn,
                     engine_version=sp.engine_version_for_spec(parsed_spec),
-                    protocol_version=elig_proto,
+                    protocol_version=row_proto,
                     spec_hash=spec_hash,
                     spec_json=raw_def_str,
                     hypothesis_family=hypothesis_family,
@@ -497,10 +497,25 @@ def _strategy_row_to_model(
     live_fdr_passed: bool | None = None
     live_fdr_q: float | None = None
     if chain_ok:
-        spec_fdr = fdr_table.specs.get(spec_hash)
+        if row_proto == sp.STRATEGY_PROTOCOL_VERSION:
+            eff_fdr_table = fdr_table
+        elif fdr_tables_by_proto is not None and row_proto in fdr_tables_by_proto:
+            eff_fdr_table = fdr_tables_by_proto[row_proto]
+        else:
+            eff_fdr_table, _ = _safe_current_strategy_fdr(
+                conn,
+                chain_ok=True,
+                protocol_version=row_proto,
+                include_summaries=False,
+            )
+            if fdr_tables_by_proto is not None:
+                fdr_tables_by_proto[row_proto] = eff_fdr_table
+            else:
+                pass
+        spec_fdr = eff_fdr_table.specs.get(spec_hash)
         if spec_fdr is not None:
             live_fdr_passed = spec_fdr.passed
-            fam_fdr = fdr_table.families.get(spec_fdr.hypothesis_family)
+            fam_fdr = eff_fdr_table.families.get(spec_fdr.hypothesis_family)
             live_fdr_q = fam_fdr.q_value if fam_fdr is not None else spec_fdr.within_family_q
         else:
             pass
@@ -615,6 +630,9 @@ def _build_list_strategies(
             pass
     else:
         pass
+    fdr_tables_by_proto: dict[str, verify_core.SimesBHFdrResult] = {
+        sp.STRATEGY_PROTOCOL_VERSION: fdr_table
+    }
     items = [
         _strategy_row_to_model(
             conn,
@@ -627,6 +645,7 @@ def _build_list_strategies(
             ctx=ctx,
             db_path=db_path,
             db_stamp=db_stamp,
+            fdr_tables_by_proto=fdr_tables_by_proto,
         )
         for r in rows
     ]
@@ -667,4 +686,5 @@ def _build_get_strategy(
         ctx=ctx,
         db_path=db_path,
         db_stamp=db_stamp,
+        fdr_tables_by_proto={sp.STRATEGY_PROTOCOL_VERSION: fdr_table},
     )

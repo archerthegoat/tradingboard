@@ -2934,6 +2934,10 @@ def _build_narrative_timeline(
         vix_fresh = (
             vix_ptr > 0 and (day_dt - date.fromisoformat(vix_vis[vix_ptr - 1][0])).days <= max_lag
         )
+        vix3m_fresh = (
+            vix3m_ptr > 0
+            and (day_dt - date.fromisoformat(vix3m_vis[vix3m_ptr - 1][0])).days <= max_lag
+        )
         hy_fresh = (
             hy_ptr > 0 and (day_dt - date.fromisoformat(hy_avail[hy_ptr - 1][0])).days <= max_lag
         )
@@ -2984,8 +2988,10 @@ def _build_narrative_timeline(
                 "regime": day_regime,
                 "trend_spx": trend_spx,
                 "vix": cur_vix if vix_fresh else None,
-                "vix_ratio": cur_ratio if vix_fresh else None,
+                "vix_ratio": cur_ratio if (vix_fresh and vix3m_fresh) else None,
                 "hy_oas": cur_hy if hy_fresh else None,
+                "gld_fresh": gld_fresh,
+                "spy_fresh": spy_fresh,
                 "tlt_fresh": tlt_fresh,
                 "sofr_iorb_bp": cur_sofr,
                 "us10y": cur_us10y,
@@ -3131,8 +3137,16 @@ def _build_narrative_timeline(
         oct_scores: dict[macro_dimensions.OctantAxisKey, float | None] = {
             ax.key: ax.stress_score for ax in oct_res.axes
         }
-        cg_pt = _trailing_corr_at_ptr(gld_ra, spy_g_rb, int(row["gs_ptr"]), 63)  # type: ignore[arg-type]
-        ct_pt = _trailing_corr_at_ptr(tlt_ra, spy_t_rb, int(row["ts_ptr"]), 63)  # type: ignore[arg-type]
+        cg_pt = (
+            _trailing_corr_at_ptr(gld_ra, spy_g_rb, int(row["gs_ptr"]), 63)  # type: ignore[arg-type]
+            if (row["gld_fresh"] and row["spy_fresh"])
+            else None
+        )
+        ct_pt = (
+            _trailing_corr_at_ptr(tlt_ra, spy_t_rb, int(row["ts_ptr"]), 63)  # type: ignore[arg-type]
+            if (row["tlt_fresh"] and row["spy_fresh"])
+            else None
+        )
         col_res = macro_dimensions.classify_collateral_state(
             dxy_5d_pct=row["dxy_5d"],  # type: ignore[arg-type]
             us10y_5d_bp=row["u10_5d_bp"],  # type: ignore[arg-type]

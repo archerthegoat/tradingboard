@@ -3776,6 +3776,21 @@ def get_latest_strategy_trial_for_hash(
             "SELECT * FROM strategy_trials WHERE spec_hash = ? ORDER BY id DESC LIMIT 1",
             (spec_hash,),
         ).fetchone()
+    elif protocol_version == "active":
+        active_protos = sorted(sp.ACTIVE_WRITE_PROTOCOL_VERSIONS)
+        ph = ",".join("?" for _ in active_protos)
+        row = conn.execute(
+            "SELECT * FROM strategy_trials "
+            f"WHERE spec_hash = ? AND protocol_version IN ({ph}) ORDER BY id DESC LIMIT 1",
+            (spec_hash, *active_protos),
+        ).fetchone()
+        if row is not None or not fallback_any_protocol:
+            return row
+        else:
+            return conn.execute(
+                "SELECT * FROM strategy_trials WHERE spec_hash = ? ORDER BY id DESC LIMIT 1",
+                (spec_hash,),
+            ).fetchone()
     else:
         row = conn.execute(
             "SELECT * FROM strategy_trials "

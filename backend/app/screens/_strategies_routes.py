@@ -264,7 +264,14 @@ def list_strategy_trials_endpoint(
 
     def _build() -> StrategyTrialsListResponse:
         chain_valid, chain_errors = store.verify_strategy_trial_chain(conn)
-        fdr_table, families = _safe_current_strategy_fdr(conn, chain_ok=chain_valid)
+        fdr_proto = (
+            ver_filter
+            if ver_filter in sp.ACTIVE_WRITE_PROTOCOL_VERSIONS
+            else sp.STRATEGY_PROTOCOL_VERSION
+        )
+        fdr_table, families = _safe_current_strategy_fdr(
+            conn, chain_ok=chain_valid, protocol_version=fdr_proto
+        )
         rows = store.list_strategy_trials(
             conn,
             spec_hash=clean_sh,
@@ -281,7 +288,7 @@ def list_strategy_trials_endpoint(
                 pass
         return StrategyTrialsListResponse(
             engine_version=sp.STRATEGY_VERSION,
-            protocol_version=sp.STRATEGY_PROTOCOL_VERSION,
+            protocol_version=fdr_proto,
             oos_start=verify_core.FINAL_OOS_START,
             chain_valid=chain_valid,
             chain_errors=chain_errors,
@@ -827,11 +834,12 @@ def promote_strategy_endpoint(
             pass
 
         fam = str(prom_trial["hypothesis_family"])
+        prom_proto = str(prom_trial["protocol_version"])
         other_prom = conn.execute(
             "SELECT spec_hash FROM strategy_trials "
             "WHERE hypothesis_family = ? AND protocol_version = ? AND verdict = 'promotable' "
             "AND spec_hash != ? LIMIT 1",
-            (fam, sp.STRATEGY_PROTOCOL_VERSION, spec_hash),
+            (fam, prom_proto, spec_hash),
         ).fetchone()
         if other_prom is not None:
             raise HTTPException(
