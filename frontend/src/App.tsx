@@ -148,7 +148,7 @@ function VolatilityLegacyRedirect() {
     return <Navigate to="/market?tab=sectors#cross-asset" replace />
   }
   if (location.hash === '#plumbing') {
-    return <Navigate to="/market?tab=liquidity" replace />
+    return <Navigate to="/market#plumbing" replace />
   }
   return <Navigate to="/market?tab=volatility" replace />
 }

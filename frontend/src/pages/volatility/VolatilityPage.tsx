@@ -1,5 +1,7 @@
 import { useQuery } from '@tanstack/react-query'
+import { ArrowRight } from 'lucide-react'
 import { useMemo, useState } from 'react'
+import { Link } from 'react-router'
 import {
   type IvPoint,
   type VolatilityScreen,
@@ -29,7 +31,6 @@ import { cn } from '@/lib/utils'
 import { fmtFixed, isNum } from '@/pages/market/marketFormat'
 import { TermCurveSvg } from '@/pages/market/marketUi'
 import { OptionsStructureCard } from './OptionsStructureCard'
-import { SpxPathConeCard } from './SpxPathConeCard'
 
 type VolStageTab = 'vrp' | 'term'
 
@@ -93,12 +94,11 @@ function buildVrpZones(points: readonly (VrpPointModel & { time: string })[]): S
 }
 
 /**
- * `/market?tab=volatility` — `波动与路径` (v17 /max):
- * - Hero: `SpxPathConeCard` (FHS daily 68%/90% fan cone, event badges, 3-branch probs, 252D scorecard)
+ * `/market?tab=volatility` — `波动与期权` (v18):
  * - Card 1: `VIX vs RV20 (VRP)` + `VIX 期限结构`
  * - Card 2: `Volume PCR & OPEX` (`OptionsStructureCard`)
  * - Detail Drawer (1 `<Disclosure>`): `CBOE IV 节点明细`
- * - Strictly ZERO static EOD GEX / DIX / Collateral / hysteresis pills.
+ * - Duplicate `<SpxPathConeCard />` removed (single canonical surface on `/radar`) with link back to `/radar`.
  */
 export function VolatilityPage({ embedded = false }: { embedded?: boolean } = {}) {
   const query = useQuery(volatilityQuery)
@@ -220,7 +220,7 @@ export function VolatilityPage({ embedded = false }: { embedded?: boolean } = {}
     <div className={cn('flex flex-col gap-4', !embedded && 'mx-auto max-w-[1320px] px-5 pt-5 pb-24 sm:px-8')}>
       <section aria-label="波动顶部" className="tb-plate flex flex-wrap items-center justify-between gap-2.5 px-5 py-3 text-xs">
         <div className="flex flex-wrap items-center gap-2.5">
-          <Heading className="tb-hero-metallic text-heading font-semibold tracking-tight">波动与路径</Heading>
+          <Heading className="tb-hero-metallic text-heading font-semibold tracking-tight">波动与期权</Heading>
           <StatusBadge tone={style.tone}>{style.label}</StatusBadge>
           {impliedDailyMove != null && (
             <StatusBadge tone="info">
@@ -235,24 +235,29 @@ export function VolatilityPage({ embedded = false }: { embedded?: boolean } = {}
           <span className="text-secondary">{data.iv_curve.regime_note}</span>
           <MethodologyPopover
             label="口径"
-            title="VRP 恐慌溢价、期限结构与 SPX 路径推演口径"
+            title="VRP 恐慌溢价与期限结构口径"
             items={[
-              { label: 'SPX 路径推演锥', detail: '基于 FHS 因果标准化残差重采样与宏观事件方差倍率，严格非支撑/阻力位。' },
+              { label: 'SPX 路径推演锥', detail: '已收敛至「今日决策」(/radar) 单一展示，避免跨页重复。' },
               { label: 'VRP 恐慌溢价', detail: 'VRP = VIX（30日隐含波动）− RV20（20日年化已实现波动）。' },
               { label: '日均隐含振幅 (±VIX/16%)', detail: '按 √256 = 16 估算标普 500 单日 1σ 隐含波动幅度。' },
             ]}
           />
         </div>
-        <div className="flex items-center gap-2">
+        <div className="flex flex-wrap items-center gap-2">
+          <Link
+            to="/radar"
+            data-testid="volatility-spx-cone-radar-link"
+            className="inline-flex items-center gap-1 rounded-full border border-info/30 bg-info/[0.08] px-3 py-1 font-medium text-info transition-colors hover:bg-info/[0.15]"
+          >
+            <span>前往今日决策查看 SPX 5D 路径推演</span>
+            <ArrowRight className="h-3.5 w-3.5" aria-hidden="true" />
+          </Link>
           <span className="text-secondary">区间</span>
           <Segmented ariaLabel="波动图表区间" value={range} options={CHART_RANGE_OPTIONS} onChange={setRange} size="xs" />
         </div>
       </section>
 
-      {/* Hero: Native Daily SPX Path Cone */}
-      <SpxPathConeCard compactSummary={data.spx_path ?? null} />
-
-      {/* Below Hero: VIX vs RV20 (VRP) / VIX Term Structure + Volume PCR & OPEX */}
+      {/* VIX vs RV20 (VRP) / VIX Term Structure + Volume PCR & OPEX */}
       <div className="grid grid-cols-1 items-start gap-4 lg:grid-cols-12">
         <div data-testid="vol-chart-stage" className="lg:col-span-8">
           <ModuleCard

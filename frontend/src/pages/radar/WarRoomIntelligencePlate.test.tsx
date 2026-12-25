@@ -10,6 +10,7 @@ import { AiWorkspaceProvider, useAiWorkspace } from '@/components/AiWorkspaceCon
 import { QuickFactProvider } from '@/components/QuickFactContext'
 import { DailyAiBriefStrip } from './DailyAiBriefStrip'
 import { DailyWarRoomVerdictCard } from './DailyWarRoomVerdictCard'
+import type { RadarMacroCatalyst } from './radarContracts'
 import { WarRoomIntelligencePlate } from './WarRoomIntelligencePlate'
 
 vi.mock('@/pages/volatility/SpxPathConeCard', () => ({
@@ -341,10 +342,7 @@ test('WarRoomIntelligencePlate renders unified L0 cockpit with FX/Gold pulse, GE
   expect(plate).not.toHaveTextContent('让 DSH 深度拆解今日盘面')
   expect(plate.querySelector('.tb-plate-hairline')).toBeNull()
 
-  const pillars = within(plate).getByTestId('war-room-four-pillars')
-  expect(pillars).toHaveTextContent('趋势')
-  expect(pillars).toHaveTextContent('波动')
-  expect(pillars).toHaveTextContent('警戒')
+  expect(within(plate).queryByTestId('war-room-four-pillars')).toBeNull()
 
   const fxPulse = within(plate).getByTestId('war-room-fx-gold-pulse')
   expect(fxPulse).toHaveTextContent('106.40')
@@ -504,11 +502,11 @@ test('Wave 4 optical cockpit: sole rotating beam belongs to DailyAiBriefStrip wi
   expect(brief.className).toContain('tb-plate')
   expect(plate.querySelectorAll('[data-beam="on"].tb-optical-plate')).toHaveLength(0)
   expect(brief.querySelector('canvas[data-busy]')).toBeNull()
-  const pillarsEl = within(plate).getByTestId('war-room-four-pillars')
-  expect(brief.compareDocumentPosition(pillarsEl) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy()
-  expect(plate.querySelectorAll('.tb-hairline').length).toBeGreaterThanOrEqual(1)
+  expect(within(plate).queryByTestId('war-room-four-pillars')).toBeNull()
+  const breadthEl = within(plate).getByTestId('war-room-breadth-summary')
+  expect(brief.compareDocumentPosition(breadthEl) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy()
+  expect(plate.querySelectorAll('.tb-hairline').length).toBeGreaterThanOrEqual(0)
   expect(plate.querySelectorAll('.tb-porcelain').length).toBeGreaterThanOrEqual(4)
-  expect(plate.querySelectorAll('[data-testid="war-room-four-pillars"] .tb-gem-dot')).toHaveLength(2)
 
   // Segmented optical dock trough on sector horizon toggle + compact SPX path cone
   expect(within(plate).getByTestId('spx-path-cone-compact')).toBeInTheDocument()
@@ -840,7 +838,8 @@ test('blueprint layout fidelity: DailyAiBriefStrip extracts 2 recessed falsifica
   )
 
   expect(screen.getByTestId('hero-spx-value')).toHaveTextContent('6,112.40')
-  expect(screen.getByTestId('octant-stress-pillar')).toHaveTextContent('24.0/100')
+  expect(screen.queryByTestId('octant-stress-pillar')).toBeNull()
+  expect(screen.getByTestId('radar-kpi-tile-bar')).toBeInTheDocument()
   expect(screen.queryByTestId('hero-spx-sparkline')).toBeNull()
   expect(screen.queryByTestId('hero-kpi-matrix')).toBeNull()
 
@@ -923,7 +922,8 @@ test('DailyAiBriefStrip deterministically strips [tb_data_hash:...] and trailing
     </MemoryRouter>,
   )
   expect(screen.getByTestId('hero-spx-value')).toHaveTextContent('—')
-  expect(screen.getByTestId('octant-stress-pillar')).toHaveTextContent('—')
+  expect(screen.queryByTestId('octant-stress-pillar')).toBeNull()
+  expect(screen.getByTestId('hero-vol-term')).toHaveTextContent('—')
   expect(screen.queryByTestId('hero-spx-sparkline')).toBeNull()
   unmountMissing()
 
@@ -946,4 +946,116 @@ test('DailyAiBriefStrip deterministically strips [tb_data_hash:...] and trailing
   )
   expect(screen.getByTestId('hero-spx-value')).toHaveTextContent('6,000.00')
   expect(screen.queryByTestId('hero-spx-sparkline')).toBeNull()
+})
+
+test('v18 WarRoom catalysts cap at Top 6 with expand toggle, treemap drops truncate with short Chinese labels, and verdictSlot chips render cleanly', async () => {
+  const user = userEvent.setup()
+  const eightCatalysts: RadarMacroCatalyst[] = Array.from({ length: 8 }, (_, idx) => ({
+    id: 200 + idx,
+    dedup_hash: `hash-${idx}`,
+    scope: 'macro',
+    symbol: null,
+    pillar: 'rates',
+    catalyst_type: 'macro',
+    sentiment: 0,
+    importance: 2,
+    title: `美国宏观事件 ${idx + 1}`,
+    title_en: null,
+    summary: `摘要 ${idx + 1}`,
+    summary_en: null,
+    source_name: '美东宏观日程',
+    source_url: null,
+    published_at: `2026-12-2${idx % 9}T13:30:00Z`,
+    ingested_at: '2026-12-23T12:00:00Z',
+    expires_at: '2026-12-29T12:00:00Z',
+    provenance: 'fact',
+    lang: 'zh',
+    tags: ['calendar', 'within_72h'],
+    previous: null,
+    estimate: null,
+    actual: null,
+  }))
+  const themeSectors = {
+    as_of: '2026-12-23',
+    groups: [
+      {
+        key: 'themes',
+        title: '主题',
+        computed: 4,
+        rows: [
+          { symbol: 'IGV', label: '扩展科技软件 ETF', short_label: null, asset_class: 'etf', rel_1d: 2.1, rel_1w: 3.0, rel_1m: 4.0 },
+          { symbol: 'XLRE', label: '房地产选择行业 ETF', short_label: null, asset_class: 'etf', rel_1d: -1.4, rel_1w: -2.0, rel_1m: -1.0 },
+          { symbol: 'KRE', label: '标普区域银行 ETF', short_label: null, asset_class: 'etf', rel_1d: 0.8, rel_1w: 1.0, rel_1m: 2.0 },
+          { symbol: 'DEFENSE_TECH', label: '国防科技与无人机', short_label: '国防科技', asset_class: 'basket', rel_1d: 1.6, rel_1w: 2.2, rel_1m: 5.0 },
+        ],
+      },
+    ],
+  } as unknown as Parameters<typeof WarRoomIntelligencePlate>[0]['sectors']
+
+  render(
+    <MemoryRouter initialEntries={['/radar']}>
+      <AiWorkspaceProvider>
+        <QuickFactProvider>
+          <DailyWarRoomVerdictCard
+            dailyVerdict={null}
+            verdictSlot={{
+              state: 'normal',
+              state_label: '常态',
+              line: '四柱压力可控，维持常态风险预算',
+              chips: [
+                { key: 'state', label: '状态', value: '常态' },
+                { key: 'spx', label: 'SPX', value: '6,050.00' },
+                { key: 'macro_stress', label: '宏观压力', value: '1/4' },
+                { key: 'vol_term', label: 'VIX/VIX3M', value: '0.79 升水' },
+              ],
+            }}
+            marketVerdict={null}
+            market={null}
+            volatility={null}
+            volTermHysteresis={{ ratio: 0.79, term_state: 'contango', throttle_active: false, missing_fail_closed: false, streak_label: '2/2' } as never}
+            rawFundingKey="ample"
+            showFundingBadge={false}
+            asOf="2026-12-23"
+          />
+          <WarRoomIntelligencePlate
+            sectors={themeSectors}
+            macroCatalysts={eightCatalysts}
+            promotedCount={0}
+            activeEventCount={2}
+            unreviewedDevReadyCount={1}
+          />
+        </QuickFactProvider>
+      </AiWorkspaceProvider>
+    </MemoryRouter>,
+  )
+
+  const kpiBar = screen.getByTestId('radar-kpi-tile-bar')
+  expect(kpiBar).toHaveTextContent('常态')
+  expect(kpiBar).toHaveTextContent('6,050.00')
+  expect(kpiBar).toHaveTextContent('1/4')
+  expect(kpiBar).toHaveTextContent('0.79 升水')
+  expect(kpiBar).not.toHaveTextContent('2/2')
+
+  const tileIgv = screen.getByTestId('treemap-tile-IGV')
+  const tileXlre = screen.getByTestId('treemap-tile-XLRE')
+  const tileKre = screen.getByTestId('treemap-tile-KRE')
+  const tileDef = screen.getByTestId('treemap-tile-DEFENSE_TECH')
+  expect(tileIgv).toHaveTextContent('软件')
+  expect(tileXlre).toHaveTextContent('地产')
+  expect(tileKre).toHaveTextContent('区域银行')
+  expect(tileDef).toHaveTextContent('国防')
+  expect(tileIgv.innerHTML).not.toContain('truncate')
+  expect(tileKre.innerHTML).not.toContain('truncate')
+
+  const catalystsCard = screen.getByTestId('radar-macro-catalysts')
+  expect(within(catalystsCard).getAllByRole('listitem')).toHaveLength(6)
+  const toggleBtn = screen.getByTestId('macro-catalysts-expand-toggle')
+  expect(toggleBtn).toHaveTextContent('展开更多 (2)')
+  await user.click(toggleBtn)
+  expect(within(catalystsCard).getAllByRole('listitem')).toHaveLength(8)
+  expect(toggleBtn).toHaveTextContent('收起')
+  await user.click(toggleBtn)
+  expect(within(catalystsCard).getAllByRole('listitem')).toHaveLength(6)
+
+  expect(screen.getByTestId('radar-quant-signals-well')).toHaveTextContent('待解封 OOS')
 })

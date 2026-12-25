@@ -326,11 +326,11 @@ function renderAt(path: string) {
   )
 }
 
-test('v17 /market renders 4 focused sub-tabs, MacroStressPanel hero, zero 期权专舱/SPX GEX/FedPivots bloat, and 0ms MAX chart slicing', async () => {
+test('v18 /market renders 3 focused sub-tabs, MacroStressPanel hero, UnifiedRatesUsdPanel, PlumbingPanel, zero bloat, and 0ms MAX chart slicing', async () => {
   renderAt('/market')
   const tablist = await screen.findByRole('tablist', { name: '市场工作台视角' })
   const tabs = within(tablist).getAllByRole('tab')
-  expect(tabs.map((t) => t.textContent?.replace(/\s*50MA.*$/, ''))).toEqual(['宏观压力', '板块轮动', '波动与路径', '流动性详情'])
+  expect(tabs.map((t) => t.textContent?.replace(/\s*50MA.*$/, ''))).toEqual(['宏观与流动性', '板块与广度', '波动与期权'])
 
   expect(screen.queryByTestId('market-options-link')).toBeNull()
   expect(screen.queryByTestId('market-spx-gex-chip')).toBeNull()
@@ -344,25 +344,35 @@ test('v17 /market renders 4 focused sub-tabs, MacroStressPanel hero, zero 期权
   expect(stress).toHaveTextContent('滞回锁定')
   expect(stress.textContent ?? '').not.toMatch(FORBIDDEN_WORDING_RE)
 
-  await screen.findByTestId('macro-charts-card')
+  const ratesPanel = await screen.findByTestId('unified-rates-usd-panel')
+  expect(ratesPanel).toHaveTextContent('2Y 美债')
+  expect(ratesPanel).toHaveTextContent('10Y 美债')
+  expect(ratesPanel).toHaveTextContent('20Y (TLT)')
+  expect(ratesPanel).toHaveTextContent('30Y 美债')
+  expect(ratesPanel).toHaveTextContent('Real 10Y')
+  expect(ratesPanel).toHaveTextContent('10Y−2Y')
+  expect(ratesPanel).toHaveTextContent('DXY')
+  expect(ratesPanel).toHaveTextContent('USD/JPY')
+
+  const macroChartsCard = await screen.findByTestId('macro-charts-card')
   const macroCalls = () => fetchedPaths.filter((p) => p.startsWith('/api/screens/macro-charts'))
   await waitFor(() => expect(macroCalls().length).toBe(1))
   expect(macroCalls()[0]).toContain('range=MAX')
 
-  await userEvent.click(screen.getByRole('button', { name: '1Y' }))
-  await userEvent.click(screen.getByRole('button', { name: '收益率曲线' }))
+  await userEvent.click(within(macroChartsCard).getByRole('button', { name: '1Y' }))
+  await userEvent.click(within(macroChartsCard).getByRole('button', { name: '收益率曲线' }))
   expect(macroCalls().length).toBe(1)
 
   expect(fetchedPaths.some((p) => p.startsWith('/api/screens/sectors'))).toBe(false)
 })
 
-test('v17 /market?tab=sectors mounts 8-row CrossAssetMatrixCard & 流动性详情 hosts collapsible core readings with stale desaturation', async () => {
+test('v18 /market?tab=sectors mounts 8-row CrossAssetMatrixCard & 宏观与流动性 hosts collapsible core readings with stale desaturation', async () => {
   renderAt('/market?tab=sectors')
   const matrix = await screen.findByTestId('cross-asset-matrix-card')
   expect(matrix).toHaveTextContent('SPY')
   expect(matrix).toHaveTextContent('TLT')
 
-  await userEvent.click(screen.getByRole('tab', { name: '流动性详情' }))
+  await userEvent.click(screen.getByRole('tab', { name: '宏观与流动性' }))
   const disclosureBtn = await screen.findByRole('button', { name: /核心利率与信用读数明细/ })
   await userEvent.click(disclosureBtn)
   const us10yRow = document.querySelector('tr[data-key="US10Y"]')!

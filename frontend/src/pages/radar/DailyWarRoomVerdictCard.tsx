@@ -5,7 +5,7 @@ import type { MarketCard, MarketScreen } from '@/api/queries'
 import type { components } from '@/api/schema'
 import { DraggableContextBlock } from '@/components/ModuleCard'
 import { OpticalOdometer } from '@/components/motion'
-import { StatusBadge, type StatusBadgeTone } from '@/components/Primitives'
+import type { StatusBadgeTone } from '@/components/Primitives'
 import { cn } from '@/lib/utils'
 import { fmtSignedPct, isNum } from '@/pages/market/marketFormat'
 import {
@@ -18,10 +18,20 @@ import {
   type RadarVolTermHysteresisModel,
 } from './radarContracts'
 
-type OctantTelemetryModel = components['schemas']['OctantTelemetryModel']
 type PostcloseConfirmationModel = components['schemas']['PostcloseConfirmationModel']
 type VolatilityScreenModel = components['schemas']['VolatilityScreen']
 type FedRatePathModel = components['schemas']['FedRatePathModel']
+
+type KpiTile = {
+  key: string
+  label: string
+  value: string
+  subtext?: string
+  title?: string
+  testId?: string
+  valueTestId?: string
+  odometer?: boolean
+}
 
 function findSpxCard(market: MarketScreen | null | undefined): MarketCard | null {
   for (const grp of market?.groups ?? []) {
@@ -37,13 +47,31 @@ function formatSpxPrice(value: number | null): string | null {
   return value.toLocaleString('en-US', { minimumFractionDigits: 2, maximumFractionDigits: 2 })
 }
 
+function formatVolTermLabel(volTerm: RadarVolTermHysteresisModel | null | undefined): string {
+  if (!volTerm || !isNum(volTerm.ratio)) return '—'
+  const ratioText = volTerm.ratio.toFixed(2)
+  const state = volTerm.term_state
+  const stateLabel =
+    state === 'contango'
+      ? '升水'
+      : state === 'backwardation'
+        ? '倒挂'
+        : state === 'flat'
+          ? '趋平'
+          : volTerm.ratio >= 1.0
+            ? '倒挂'
+            : volTerm.ratio >= 0.95
+              ? '趋平'
+              : '升水'
+  return `${ratioText} ${stateLabel}`
+}
+
 function formatFedExpectation(fed: FedRatePathModel | null | undefined): {
   text: string
-  toneCls: string
   title?: string
 } {
   if (!fed || !isNum(fed.priced_cuts_12m_bp)) {
-    return { text: '—', toneCls: 'text-muted' }
+    return { text: '—' }
   }
   const bp = fed.priced_cuts_12m_bp
   const steps = isNum(fed.priced_cuts_12m_steps) ? fed.priced_cuts_12m_steps : null
@@ -51,21 +79,18 @@ function formatFedExpectation(fed: FedRatePathModel | null | undefined): {
   if (bp >= 12.5) {
     return {
       text: `降${Math.round(bp)}bp${steps != null ? `/${steps.toFixed(1)}次` : ''}`,
-      toneCls: 'text-pos',
       title,
     }
   }
   if (bp <= -12.5) {
     return {
       text: `加${Math.round(Math.abs(bp))}bp${steps != null ? `/${Math.abs(steps).toFixed(1)}次` : ''}`,
-      toneCls: 'text-warn',
       title,
     }
   }
   const delta = -bp === 0 ? 0 : -bp
   return {
     text: `持平 ${delta > 0 ? '+' : ''}${Math.round(delta)}bp`,
-    toneCls: 'text-secondary',
     title,
   }
 }
@@ -77,19 +102,35 @@ function stateToneFromVerdictSlot(state: RadarVerdictSlotModel['state']): Status
   return 'neutral'
 }
 
-function bandTextCls(band: string | undefined): string {
-  if (band === 'high') return 'text-neg'
-  if (band === 'alert') return 'text-warn'
-  if (band === 'normal') return 'text-pos'
-  return 'text-primary'
+const STATE_TILE_TONE_CLS: Record<StatusBadgeTone, string> = {
+  pos: 'border-pos/25 bg-pos/[0.08] text-pos',
+  warn: 'border-warn/25 bg-warn/[0.08] text-warn',
+  neg: 'border-neg/25 bg-neg/[0.08] text-neg',
+  info: 'border-info/25 bg-info/[0.08] text-info',
+  neutral: 'border-border bg-elevated/80 text-primary',
+  stale: 'border-border bg-elevated/80 text-muted',
+}
+
+function chipTestIds(key: string): { testId?: string; valueTestId?: string } {
+  const norm = key.trim().toLowerCase()
+  if (norm === 'spx') return { testId: 'ribbon-spx', valueTestId: 'hero-spx-value' }
+  if (norm === 'vol_term' || norm === 'vix_ratio' || norm === 'vix_vix3m') {
+    return { testId: 'hero-vol-term' }
+  }
+  if (norm === 'opex') return { testId: 'ribbon-opex' }
+  if (norm === 'fed_12m' || norm === 'fed') return { testId: 'ribbon-fed-12m' }
+  if (norm === 'macro_stress') return { testId: 'ribbon-macro-stress' }
+  if (norm === 'p1') return { testId: 'ribbon-p1' }
+  return { testId: `ribbon-chip-${norm}` }
 }
 
 /**
- * Neutral Institutional Single-Row Verdict + Core Telemetry Header for `/radar`:
- * 1. Compact draggable header row: state pill (ONLY semantic accent) + neutral `text-primary` posture title +
- *    each core reading shown ONCE (`SPX`, `宏观压力分`, `VIX/VIX3M`, `OPEX`, `FED 12M`) — container-safe wrapping.
- * 2. Full-width `今日 AI 盘面简报` (`aiBrief` slot) elevated directly underneath.
- * 3. Suppresses `bottom_fishing` green banner (belongs in `/quant`).
+ * Prominent Top Verdict + KPI Tile Bar for `/radar` (v18):
+ * 1. Compact draggable header plate: neutral posture headline + scannable KPI tiles
+ *    (`11px` muted label + `text-lg font-semibold tabular-nums` value; semantic tone ONLY on the state tile!).
+ * 2. Consumes `verdictSlot?.chips` when provided, falling back cleanly to props for
+ *    `SPX`, `VIX/VIX3M` (clean regime label, zero `2/2` hysteresis suffix), `OPEX`, `FED 12M`.
+ * 3. Legacy `octant_telemetry` (`宏观压力分`) removed; `bottom_fishing` banner suppressed.
  */
 export function DailyWarRoomVerdictCard({
   dailyVerdict,
@@ -98,7 +139,6 @@ export function DailyWarRoomVerdictCard({
   market = null,
   volatility = null,
   volTermHysteresis,
-  octantTelemetry = null,
   activeEvents = [],
   asOf,
   aiBrief = null,
@@ -110,7 +150,7 @@ export function DailyWarRoomVerdictCard({
   volatility?: VolatilityScreenModel | null
   collateralState?: RadarCollateralStateModel | null
   volTermHysteresis?: RadarVolTermHysteresisModel | null
-  octantTelemetry?: OctantTelemetryModel | null
+  octantTelemetry?: unknown
   postcloseConfirmation?: PostcloseConfirmationModel | null
   activeEvents?: readonly EnrichedPublishedRadarEventItem[]
   rawFundingKey: string
@@ -174,16 +214,7 @@ export function DailyWarRoomVerdictCard({
   const spxValue = isNum(spxCard?.value) ? spxCard!.value! : spxRangeClose
   const spxFormatted = formatSpxPrice(spxValue)
   const spxChg1d = isNum(spxCard?.change_1d) ? spxCard!.change_1d! : null
-  const spxPositive = spxChg1d != null ? spxChg1d >= 0 : true
-
-  const stressScore = isNum(octantTelemetry?.composite_stress_score)
-    ? octantTelemetry!.composite_stress_score!
-    : null
-  const volTermRatio = isNum(volTermHysteresis?.ratio) ? volTermHysteresis!.ratio!.toFixed(2) : null
-  const volTermStreak = volTermHysteresis
-    ? volTermHysteresis.streak_label ||
-      `${volTermHysteresis.contango_streak ?? 0}/${Math.max(1, volTermHysteresis.unlock_required || 2)}`
-    : null
+  const volTermText = useMemo(() => formatVolTermLabel(volTermHysteresis), [volTermHysteresis])
 
   const opex = volatility?.options_structure?.opex ?? null
   const opexLabel = opex
@@ -193,6 +224,56 @@ export function DailyWarRoomVerdictCard({
     : '—'
 
   const fedExpectation = useMemo(() => formatFedExpectation(market?.fed_rate_path), [market?.fed_rate_path])
+
+  const kpiTiles = useMemo<KpiTile[]>(() => {
+    const backendChips = (verdictSlot?.chips ?? []).filter(
+      (chip) => chip.key.trim().toLowerCase() !== 'state',
+    )
+    if (backendChips.length > 0) {
+      return backendChips.map((chip) => {
+        const ids = chipTestIds(chip.key)
+        const isSpx = chip.key.trim().toLowerCase() === 'spx'
+        return {
+          key: chip.key,
+          label: chip.label,
+          value: chip.value,
+          testId: ids.testId,
+          valueTestId: ids.valueTestId,
+          odometer: isSpx && chip.value !== '—',
+        }
+      })
+    }
+    return [
+      {
+        key: 'spx',
+        label: 'SPX',
+        value: spxFormatted ?? '—',
+        subtext: spxChg1d != null ? fmtSignedPct(spxChg1d, 2) : undefined,
+        testId: 'ribbon-spx',
+        valueTestId: 'hero-spx-value',
+        odometer: spxFormatted != null,
+      },
+      {
+        key: 'vol_term',
+        label: 'VIX/VIX3M',
+        value: volTermText,
+        testId: 'hero-vol-term',
+      },
+      {
+        key: 'opex',
+        label: 'OPEX',
+        value: opexLabel,
+        testId: 'ribbon-opex',
+      },
+      {
+        key: 'fed_12m',
+        label: 'FED 12M',
+        value: fedExpectation.text,
+        title: fedExpectation.title,
+        testId: 'ribbon-fed-12m',
+      },
+    ]
+  }, [fedExpectation.text, fedExpectation.title, opexLabel, spxChg1d, spxFormatted, verdictSlot?.chips, volTermText])
 
   return (
     <section
@@ -213,8 +294,7 @@ export function DailyWarRoomVerdictCard({
           posture: postureText.slice(0, 100),
           spx: spxFormatted,
           spx_1d_pct: spxChg1d != null ? Number(spxChg1d.toFixed(2)) : null,
-          stress_score: stressScore != null ? Number(stressScore.toFixed(1)) : null,
-          vix_vix3m: volTermRatio,
+          vix_vix3m: volTermText,
           opex: opexLabel,
           fed_12m: fedExpectation.text,
         })}
@@ -222,74 +302,68 @@ export function DailyWarRoomVerdictCard({
         <div
           aria-label="终端顶部核心遥测条"
           data-testid="radar-telemetry-ribbon"
-          className="tb-plate flex flex-wrap items-center justify-between gap-x-5 gap-y-3 px-5 py-3.5 tabular-nums"
+          className="tb-plate flex flex-col gap-3 px-5 py-4 tabular-nums"
         >
-          {/* Left: Compact Semantic State Pill + Neutral Verdict Title */}
-          <div className="flex min-w-0 flex-wrap items-center gap-2.5">
-            <h1 className="sr-only">今日决策宏观总览</h1>
-            <span data-testid="radar-state-pill" className="inline-flex shrink-0">
-              <StatusBadge tone={statePillTone}>
-                {statePillLabel}
-              </StatusBadge>
-            </span>
-            <span
-              data-testid="daily-posture-badge"
-              data-posture={postureCode}
-              className="min-w-0 text-heading font-semibold tracking-tight text-primary"
-            >
-              {postureText}
-            </span>
+          {/* Headline Row */}
+          <div className="flex flex-wrap items-baseline justify-between gap-x-4 gap-y-1">
+            <div className="flex min-w-0 flex-wrap items-baseline gap-2.5">
+              <h1 className="sr-only">今日决策宏观总览</h1>
+              <span
+                data-testid="daily-posture-badge"
+                data-posture={postureCode}
+                className="min-w-0 text-heading font-semibold tracking-tight text-primary"
+              >
+                {postureText}
+              </span>
+            </div>
             {asOf && (
-              <span className="font-mono text-xs text-muted whitespace-nowrap">{asOf}</span>
+              <span className="font-mono text-xs text-muted whitespace-nowrap">截至 {asOf}</span>
             )}
           </div>
 
-          {/* Right: Single-Occurrence Core Telemetry Strip */}
-          <div className="flex min-w-0 flex-wrap items-center gap-x-4 gap-y-2 text-xs">
-            <span className="inline-flex items-baseline gap-1.5 whitespace-nowrap">
-              <span className="text-muted">SPX</span>
-              <strong className="font-mono font-semibold text-primary" data-testid="hero-spx-value">
-                {spxFormatted ? <OpticalOdometer value={spxFormatted} /> : '—'}
-              </strong>
-              {spxChg1d != null && (
-                <span className={cn('font-mono', spxPositive ? 'text-pos' : 'text-neg')}>
-                  {fmtSignedPct(spxChg1d, 2)}
-                </span>
+          {/* Prominent Scannable KPI Tile Grid (semantic tone ONLY on the state tile) */}
+          <div
+            data-testid="radar-kpi-tile-bar"
+            className="grid grid-cols-2 gap-2.5 sm:grid-cols-3 lg:flex lg:flex-wrap"
+          >
+            <div
+              data-testid="radar-state-pill"
+              className={cn(
+                'flex min-w-[120px] flex-1 flex-col justify-between gap-1 rounded-xl border px-3.5 py-2.5',
+                STATE_TILE_TONE_CLS[statePillTone],
               )}
-            </span>
-            <span aria-hidden="true" className="hidden h-3 w-px bg-border sm:inline-block" />
-            <span className="inline-flex items-baseline gap-1.5 whitespace-nowrap" data-testid="octant-stress-pillar">
-              <span className="text-muted">宏观压力分</span>
-              <strong className={cn('font-mono font-semibold', bandTextCls(octantTelemetry?.composite_band))}>
-                {stressScore != null ? `${stressScore.toFixed(1)}/100` : '—'}
-              </strong>
-            </span>
-            <span aria-hidden="true" className="hidden h-3 w-px bg-border sm:inline-block" />
-            <span className="inline-flex items-baseline gap-1.5 whitespace-nowrap" data-testid="hero-vol-term">
-              <span className="text-muted">VIX/VIX3M</span>
-              <strong className={cn('font-mono font-semibold', volTermHysteresis?.throttle_active ? 'text-warn' : 'text-primary')}>
-                {volTermRatio ?? '—'}
-              </strong>
-              {volTermStreak && <span className="font-mono text-muted">{volTermStreak}</span>}
-            </span>
-            <span aria-hidden="true" className="hidden h-3 w-px bg-border sm:inline-block" />
-            <span className="inline-flex items-baseline gap-1.5 whitespace-nowrap" data-testid="ribbon-opex">
-              <span className="text-muted">OPEX</span>
-              <strong className={cn('font-mono font-semibold', opex?.opex_window === 'opex_week' || opex?.opex_window === 'opex_day' ? 'text-warn' : 'text-primary')}>
-                {opexLabel}
-              </strong>
-            </span>
-            <span aria-hidden="true" className="hidden h-3 w-px bg-border sm:inline-block" />
-            <span
-              className="inline-flex items-baseline gap-1.5 whitespace-nowrap"
-              data-testid="ribbon-fed-12m"
-              title={fedExpectation.title}
             >
-              <span className="text-muted">FED 12M</span>
-              <strong className={cn('font-mono font-semibold', fedExpectation.toneCls)}>
-                {fedExpectation.text}
-              </strong>
-            </span>
+              <span className="text-xs font-medium leading-none text-muted">市场状态</span>
+              <span className="text-lg font-semibold leading-tight tracking-tight whitespace-nowrap">
+                {statePillLabel}
+              </span>
+            </div>
+
+            {kpiTiles.map((tile) => (
+              <div
+                key={tile.key}
+                data-testid={tile.testId}
+                title={tile.title}
+                className="flex min-w-[128px] flex-1 flex-col justify-between gap-1 rounded-xl border border-border bg-elevated/75 px-3.5 py-2.5"
+              >
+                <span className="text-xs font-medium leading-none text-muted whitespace-nowrap">
+                  {tile.label}
+                </span>
+                <div className="flex items-baseline gap-1.5 whitespace-nowrap">
+                  <strong
+                    data-testid={tile.valueTestId}
+                    className="font-mono text-lg font-semibold leading-tight text-primary tabular-nums"
+                  >
+                    {tile.odometer ? <OpticalOdometer value={tile.value} /> : tile.value}
+                  </strong>
+                  {tile.subtext && (
+                    <span className="font-mono text-xs font-medium text-secondary tabular-nums">
+                      {tile.subtext}
+                    </span>
+                  )}
+                </div>
+              </div>
+            ))}
           </div>
         </div>
       </DraggableContextBlock>
