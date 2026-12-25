@@ -17,6 +17,7 @@ gate_infra:
   - scripts/check_bot_pr_guard.py
   - scripts/mode_b_worker.py
   - scripts/mode_b_runner.sh
+  - scripts/mode_b_preflight.sh
   - scripts/scan_agent_issues.py
   - scripts/mine_demand_issues.py
   - scripts/export_sanitized_telemetry.py

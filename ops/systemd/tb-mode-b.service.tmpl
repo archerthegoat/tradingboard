@@ -1,0 +1,60 @@
+# Template: render placeholders __USER__, __REPO__, __STATE_DIR__, and __PATH__ before installing
+# into /etc/systemd/system/tb-mode-b.service (see docs/deployment.md §7).
+# Unified Mode B (Loop a) nightly factory:
+#   ExecStartPre: self-sync __REPO__ to origin/main + hash-gated uv/npm lockfile sync.
+#   ExecStart:    single locked cycle — read-only demand miner (zero agent-ok) + stale GC ->
+#                 sync open Draft PRs -> dispatch/auto-fix Draft PR -> atomic 0644 unit health.
+# Security contract:
+# - Run under a dedicated non-sudo system user (__USER__) physically/firewall-isolated from :4200.
+# - Provision `agy` CLI auth under __STATE_DIR__/home/.gemini (owned by __USER__, chmod 700).
+# - Keep least-privilege GitHub App credentials (TB_GITHUB_APP_ID / TB_GITHUB_APP_INSTALLATION_ID /
+#   TB_GITHUB_APP_PRIVATE_KEY_FILE), TB_MODE_B_RUNNER_CMD, TB_AGENT_CLI_CMD, and optional
+#   TB_DEMAND_MINER_CLI_CMD / TB_MODE_B_AUDITOR_CMD / TB_TRUSTED_PROPOSAL_BOT_ID /
+#   TB_DEMAND_EXCLUDE_PREFIXES in __STATE_DIR__/mode-b.env (chmod 600), never holding Owner PAT or
+#   TB_HUMAN_TOKEN.
+[Unit]
+Description=TradingBoard Mode B Unified Overnight Factory (Sync + Demand Miner + Draft PR Worker)
+After=network-online.target
+Wants=network-online.target
+
+[Service]
+Type=oneshot
+User=__USER__
+WorkingDirectory=__REPO__
+Environment=PATH=__PATH__
+Environment=HOME=__STATE_DIR__/home
+Environment=XDG_CONFIG_HOME=__STATE_DIR__/home/.config
+Environment=XDG_CACHE_HOME=__STATE_DIR__/home/.cache
+Environment=npm_config_cache=__STATE_DIR__/npm-cache
+Environment=UV_PYTHON_PREFERENCE=managed
+Environment=UV_CACHE_DIR=__STATE_DIR__/uv-cache
+Environment="PYTEST_ADDOPTS=-n 1"
+Environment=OPENBLAS_NUM_THREADS=1
+Environment=OMP_NUM_THREADS=1
+Environment=MKL_NUM_THREADS=1
+Environment=TB_MODE_B_STATE_DIR=__STATE_DIR__
+Environment=TB_MODE_B_DAILY_CAP=2
+Environment=TB_MODE_B_LANE_CAP=1
+Environment=TB_MODE_B_CHECK_CMD=__REPO__/scripts/mode_b_preflight.sh
+Environment=TB_MODE_B_HEALTH_FILE=/var/lib/tb-health/mode-b/mode_b.json
+Environment=TB_TELEMETRY_EXPORT_PATH=/var/lib/tb-telemetry/signals.json
+EnvironmentFile=-__STATE_DIR__/mode-b.env
+ExecStartPre=/usr/bin/env mkdir -p __STATE_DIR__/home/.config __STATE_DIR__/home/.cache __STATE_DIR__/home/.gemini __STATE_DIR__/npm-cache __STATE_DIR__/uv-cache
+ExecStartPre=/usr/bin/env python3 __REPO__/scripts/mode_b_worker.py --sync-repo --repo-dir __REPO__ --state-dir __STATE_DIR__ --health-file /var/lib/tb-health/mode-b/mode_b.json
+ExecStart=/usr/bin/env uv run --project __REPO__/backend --no-sync python __REPO__/scripts/mode_b_worker.py --cycle --repo-dir __REPO__ --state-dir __STATE_DIR__ --telemetry-file /var/lib/tb-telemetry/signals.json --health-file /var/lib/tb-health/mode-b/mode_b.json
+UMask=0077
+Nice=19
+IOSchedulingClass=idle
+CPUQuota=75%
+MemoryMax=2G
+TasksMax=256
+TimeoutStartSec=2400
+NoNewPrivileges=true
+ProtectSystem=strict
+ProtectHome=read-only
+PrivateTmp=true
+RestrictAddressFamilies=AF_UNIX AF_INET AF_INET6
+ReadOnlyPaths=-/var/lib/tb-telemetry
+ReadWritePaths=__STATE_DIR__ __REPO__ -/var/lib/tb-health/mode-b
+StandardOutput=journal
+StandardError=journal

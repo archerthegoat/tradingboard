@@ -13,9 +13,19 @@ const STATE_LABEL: Record<'stale' | 'quarantined' | 'missing', string> = {
   missing: '缺失',
 }
 
+const AUTOMATION_STATUS_LABEL: Record<'ok' | 'degraded' | 'failed' | 'paused' | 'stale', string> = {
+  ok: '正常',
+  degraded: '降级',
+  failed: '失败',
+  paused: '暂停',
+  stale: '超期',
+}
+
 /**
- * Compact header-embedded read-only data freshness ledger + popover.
- * Strictly neutral desaturated slate ink (zero red/green/amber) so staleness never collides with market direction.
+ * Compact header-embedded read-only data freshness ledger + automation heartbeat popover.
+ * Strictly neutral desaturated slate ink for market data freshness (zero red/green/amber)
+ * so staleness never collides with market direction; semantic theme tokens surface only
+ * non-ok background automation failures/degradations/action items.
  */
 export function FreshnessIndicator() {
   const [open, setOpen] = useState(false)
@@ -47,6 +57,14 @@ export function FreshnessIndicator() {
     ...groups.filter((g) => g.has_quarantined).map((g) => g.key),
     ...staleItems.filter((it) => it.state === 'quarantined').map((it) => it.group),
   ])
+  const automationUnits = status.data?.automation ?? []
+  const failedUnits = automationUnits.filter((u) => u.status === 'failed' || u.status === 'stale')
+  const degradedUnits = automationUnits.filter((u) => u.status === 'degraded')
+  const actionNeededTotal = automationUnits.reduce(
+    (sum, u) => sum + (typeof u.action_needed_count === 'number' ? u.action_needed_count : 0),
+    0,
+  )
+  const hasAutoAlert = failedUnits.length > 0 || degradedUnits.length > 0 || actionNeededTotal > 0
 
   return (
     <Popover.Root
@@ -60,7 +78,14 @@ export function FreshnessIndicator() {
         type="button"
         aria-label="数据新鲜度账本"
         title={sessionLabel ? `收盘 ${sessionLabel}` : undefined}
-        className="inline-flex h-8 min-w-0 max-w-[300px] shrink-0 items-center gap-1.5 whitespace-nowrap rounded-full border border-transparent px-1.5 text-xs text-secondary tabular-nums transition-colors hover:border-border hover:bg-hover/80 hover:text-primary sm:px-2.5"
+        className={cn(
+          'inline-flex h-8 min-w-0 max-w-[300px] shrink-0 items-center gap-1.5 whitespace-nowrap rounded-full border px-1.5 text-xs text-secondary tabular-nums transition-colors hover:bg-hover/80 hover:text-primary sm:px-2.5',
+          failedUnits.length > 0
+            ? 'border-neg/40 bg-neg/10'
+            : degradedUnits.length > 0
+              ? 'border-warn/40 bg-warn/10'
+              : 'border-transparent hover:border-border',
+        )}
       >
         {status.isError ? (
           <>
@@ -73,11 +98,19 @@ export function FreshnessIndicator() {
               aria-hidden="true"
               className={cn(
                 'h-2 w-2 shrink-0 rounded-full',
-                lateGroups.length === 0 ? 'bg-slate-400' : 'border border-dashed border-slate-500 bg-transparent',
+                failedUnits.length > 0
+                  ? 'bg-neg'
+                  : degradedUnits.length > 0
+                    ? 'bg-warn'
+                    : lateGroups.length === 0
+                      ? 'bg-slate-400'
+                      : 'border border-dashed border-slate-500 bg-transparent',
               )}
             />
-            <span className="hidden shrink-0 sm:inline">收盘 {shortSession}</span>
-            <span aria-hidden="true" className="hidden text-muted sm:inline">
+            <span className={cn('hidden shrink-0', hasAutoAlert ? 'xl:inline' : 'sm:inline')}>
+              收盘 {shortSession}
+            </span>
+            <span aria-hidden="true" className={cn('hidden text-muted', hasAutoAlert ? 'xl:inline' : 'sm:inline')}>
               {' · '}
             </span>
             {lateGroups.length === 0 ? (
@@ -91,6 +124,20 @@ export function FreshnessIndicator() {
                   <Clock className="h-3 w-3 shrink-0 text-muted" aria-hidden="true" />
                 )}
               </span>
+            )}
+            {hasAutoAlert && (
+              <>
+                <span aria-hidden="true" className="text-muted">
+                  {' · '}
+                </span>
+                {failedUnits.length > 0 ? (
+                  <span className="shrink-0 font-medium text-neg">后台异常 {failedUnits.length}</span>
+                ) : degradedUnits.length > 0 ? (
+                  <span className="shrink-0 font-medium text-warn">后台降级 {degradedUnits.length}</span>
+                ) : (
+                  <span className="shrink-0 font-medium text-info">待处理 {actionNeededTotal}</span>
+                )}
+              </>
             )}
           </>
         ) : (
@@ -211,6 +258,77 @@ export function FreshnessIndicator() {
               groups.length > 0 && (
                 <p className="mt-3 text-xs text-secondary">全部受控数据集均在新鲜度 SLA 内。</p>
               )
+            )}
+
+            {automationUnits.length > 0 && (
+              <section
+                aria-label="后台自动化心跳"
+                className="mt-3 space-y-2 border-t border-border pt-3"
+              >
+                <div className="flex items-center justify-between gap-2">
+                  <p className="text-table font-semibold text-primary">后台自动化心跳</p>
+                  {actionNeededTotal > 0 && (
+                    <span className="rounded border border-info/30 bg-info/10 px-1.5 py-0.5 font-mono text-xs text-info tabular-nums">
+                      待处理 {actionNeededTotal}
+                    </span>
+                  )}
+                </div>
+                <div className="max-h-48 overflow-auto rounded-md border border-border bg-surface">
+                  <table className="w-full border-collapse text-xs tabular-nums" aria-label="后台任务状态表">
+                    <thead className="sticky top-0 bg-elevated text-left text-muted">
+                      <tr className="border-b border-border">
+                        <th className="px-2.5 py-1.5 font-medium">任务</th>
+                        <th className="px-2.5 py-1.5 font-medium">状态</th>
+                        <th className="px-2.5 py-1.5 font-medium">最近运行</th>
+                        <th className="px-2.5 py-1.5 font-medium">摘要 / 错误</th>
+                        <th className="px-2.5 py-1.5 text-right font-medium">待办</th>
+                      </tr>
+                    </thead>
+                    <tbody>
+                      {automationUnits.map((u) => {
+                        const statusTone =
+                          u.status === 'failed' || u.status === 'stale'
+                            ? 'border-neg/30 bg-neg/10 text-neg'
+                            : u.status === 'degraded'
+                              ? 'border-warn/30 bg-warn/10 text-warn'
+                              : u.status === 'paused'
+                                ? 'border-border-strong bg-canvas text-muted'
+                                : 'border-border bg-canvas text-secondary'
+                        const shortRunDate = formatShortDate(u.last_run_at ? u.last_run_at.slice(0, 10) : null)
+                        const runClock = formatGeneratedTime(u.last_run_at)
+                        const runLabel =
+                          u.age_hours != null && shortRunDate
+                            ? `${shortRunDate} (${Math.round(u.age_hours)}h)`
+                            : shortRunDate && runClock
+                              ? `${shortRunDate} ${runClock}`
+                              : runClock ?? u.last_run_at ?? '—'
+                        const detail = u.error || u.summary || '—'
+                        return (
+                          <tr key={u.unit} className="border-b border-border last:border-0 hover:bg-hover/60">
+                            <td className="px-2.5 py-1.5 font-mono font-medium text-primary whitespace-nowrap">
+                              {u.unit}
+                            </td>
+                            <td className="px-2.5 py-1.5 whitespace-nowrap">
+                              <span className={cn('inline-flex rounded border px-1.5 py-0.5 font-medium', statusTone)}>
+                                {AUTOMATION_STATUS_LABEL[u.status]}
+                              </span>
+                            </td>
+                            <td className="px-2.5 py-1.5 font-mono text-secondary whitespace-nowrap">
+                              {runLabel}
+                            </td>
+                            <td className="max-w-[200px] truncate px-2.5 py-1.5 text-muted" title={detail}>
+                              {detail}
+                            </td>
+                            <td className="px-2.5 py-1.5 text-right font-mono text-secondary whitespace-nowrap">
+                              {u.action_needed_count ?? 0}
+                            </td>
+                          </tr>
+                        )
+                      })}
+                    </tbody>
+                  </table>
+                </div>
+              </section>
             )}
 
             <div className="mt-3 space-y-1 border-t border-border pt-2.5 text-xs text-muted">

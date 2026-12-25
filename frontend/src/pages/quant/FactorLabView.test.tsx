@@ -300,7 +300,8 @@ describe('FactorLabView & 3-tab /quant integration', () => {
     const ribbon = screen.getByLabelText('量化验证状态摘要')
     expect(ribbon).toHaveTextContent('实盘策略1')
     expect(ribbon).toHaveTextContent('待解封 OOS1')
-    expect(ribbon).toHaveTextContent('Stage-0 存活2/64')
+    expect(ribbon).toHaveTextContent('Stage-0 存活2/3')
+    expect(ribbon).toHaveTextContent('· 日 18/64')
 
     // Plate 1 funnel
     const funnel = screen.getByRole('region', { name: 'Stage-0 因子挖掘漏斗' })
@@ -476,7 +477,7 @@ describe('FactorLabView & 3-tab /quant integration', () => {
 
     cleanup()
 
-    // ResearchInboxPanel: configured with 0 cards renders compact 1-line pill
+    // ResearchInboxPanel: configured with 0 cards & 0 days renders compact 1-line pill
     vi.stubGlobal(
       'fetch',
       vi.fn(async () =>
@@ -496,6 +497,39 @@ describe('FactorLabView & 3-tab /quant integration', () => {
     )
     expect(await screen.findByText('夜间研发收件箱')).toBeInTheDocument()
     expect(screen.getByText('待人工解封 OOS · 0 项')).toBeInTheDocument()
+
+    cleanup()
+
+    // ResearchInboxPanel: configured with 0 cards & non-empty days renders collapsible 7-day funnel
+    vi.stubGlobal(
+      'fetch',
+      vi.fn(async () =>
+        jsonResponse({
+          configured: true,
+          as_of: '2026-12-24',
+          days: [
+            {
+              utc_date: '2026-12-24',
+              status: 'degraded',
+              run_count: 1,
+              counts: { queued: 6, stage1_passed: 0, promote_ready: 0 },
+            },
+          ],
+          promote_ready_cards: [],
+        }),
+      ),
+    )
+    const qcDays = new QueryClient({ defaultOptions: { queries: { retry: false, gcTime: 0 } } })
+    render(
+      <QueryClientProvider client={qcDays}>
+        <ResearchInboxPanel onSelectStrategyById={() => {}} />
+      </QueryClientProvider>,
+    )
+    const inboxToggle = await screen.findByRole('button', { name: /夜间研发收件箱/ })
+    expect(inboxToggle).toHaveTextContent('近 1 日漏斗 · 最近 2026-12-24')
+    await user.click(inboxToggle)
+    expect(await screen.findByLabelText('近 7 日夜间研发漏斗')).toHaveTextContent('12-24')
+    expect(screen.getByText('近 7 日尚无通过全部 Dev 门槛的待解封候选。')).toBeInTheDocument()
 
     cleanup()
 

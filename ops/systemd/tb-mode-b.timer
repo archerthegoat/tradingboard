@@ -1,0 +1,12 @@
+[Unit]
+Description=Run TradingBoard Mode B Unified Overnight Factory (02:45 and 04:30 Asia/Shanghai)
+
+[Timer]
+OnCalendar=*-*-* 02:45:00 Asia/Shanghai
+OnCalendar=*-*-* 04:30:00 Asia/Shanghai
+RandomizedDelaySec=60
+Persistent=true
+Unit=tb-mode-b.service
+
+[Install]
+WantedBy=timers.target

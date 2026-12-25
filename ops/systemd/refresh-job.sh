@@ -156,10 +156,32 @@ sync_macro_intel() {
 warm_cache() {
   if [ "${TB_SKIP_WARM:-0}" != "1" ]; then
     local warm_base="${TB_WARM_BASE:-http://127.0.0.1:4200}"
+    local warm_json_tmp="$REPO_ROOT/data/logs/last-warm.json.tmp"
+    local warm_json_out="$REPO_ROOT/data/logs/last-warm.json"
     if command -v "$UV_BIN" >/dev/null 2>&1; then
       local warm_rc=0
-      "$UV_BIN" run --project "$REPO_ROOT/backend" tb warm --base "$warm_base" --persist-snapshots --format md || warm_rc=$?
-      if [ "$warm_rc" -ne 0 ]; then
+      "$UV_BIN" run --project "$REPO_ROOT/backend" tb warm --base "$warm_base" --persist-snapshots --format json > "$warm_json_tmp" || warm_rc=$?
+      if [ "$warm_rc" -eq 0 ] && [ -s "$warm_json_tmp" ]; then
+        mv -f "$warm_json_tmp" "$warm_json_out"
+        if command -v "$PYTHON_BIN" >/dev/null 2>&1; then
+          "$PYTHON_BIN" - "$warm_json_out" <<'PYEOF' || echo "INFO: tb warm ok (json saved to last-warm.json)"
+import json, sys
+from pathlib import Path
+try:
+    payload = json.loads(Path(sys.argv[1]).read_text(encoding="utf-8"))
+    data = payload.get("data") if isinstance(payload, dict) else {}
+    screens = data.get("screens") if isinstance(data, dict) else []
+    total_ms = data.get("total_ms") if isinstance(data, dict) else None
+    gen = data.get("generation") if isinstance(data, dict) else None
+    print(f"INFO: tb warm ok gen={gen} screens={len(screens)} total_ms={total_ms}")
+except Exception:
+    print("INFO: tb warm ok (json saved to last-warm.json)")
+PYEOF
+        else
+          echo "INFO: tb warm ok (json saved to last-warm.json)"
+        fi
+      else
+        rm -f "$warm_json_tmp"
         echo "WARN: tb warm exited with $warm_rc (non-fatal)"
       fi
     else
@@ -177,6 +199,9 @@ export_telemetry() {
         --db "${TB_DB_PATH:-$REPO_ROOT/data/tradingboard.sqlite}"
         --out "$TB_TELEMETRY_EXPORT_PATH"
       )
+      if [ -f "$REPO_ROOT/data/logs/last-warm.json" ]; then
+        tel_args+=(--latency-log "$REPO_ROOT/data/logs/last-warm.json")
+      fi
       if [ -n "${TB_LATENCY_LOG_PATH:-}" ]; then
         tel_args+=(--latency-log "$TB_LATENCY_LOG_PATH")
       fi
@@ -189,6 +214,60 @@ export_telemetry() {
       echo "WARN: $PYTHON_BIN is unavailable; skipping sanitized telemetry export"
     fi
   fi
+}
+
+emit_health() {
+  local final_rc="${1:-0}"
+  local health_dir="${TB_HEALTH_DIR:-}"
+  if [ -z "$health_dir" ] || [ ! -d "$health_dir" ] || [ ! -w "$health_dir" ]; then
+    return 0
+  fi
+  if ! command -v "$PYTHON_BIN" >/dev/null 2>&1; then
+    return 0
+  fi
+  local unit_name="tradingboard-refresh"
+  if [ "$REFRESH_MODE" = "catchup" ]; then
+    unit_name="tradingboard-refresh-catchup"
+  elif [ "$REFRESH_MODE" = "weekly" ]; then
+    unit_name="tradingboard-refresh-weekly"
+  fi
+  local out_file="$health_dir/refresh-${REFRESH_MODE}.json"
+  "$PYTHON_BIN" - "$out_file" "$unit_name" "$REFRESH_MODE" "$final_rc" <<'PYEOF' || true
+import json, os, sys
+from datetime import datetime, timezone
+from pathlib import Path
+
+out_path = Path(sys.argv[1])
+unit_name, mode, rc = sys.argv[2], sys.argv[3], int(sys.argv[4])
+now_iso = datetime.now(timezone.utc).isoformat()
+last_ok_at = now_iso if rc == 0 else None
+if rc != 0 and out_path.is_file():
+    try:
+        prev = json.loads(out_path.read_text(encoding="utf-8"))
+        if isinstance(prev, dict) and prev.get("last_ok_at"):
+            last_ok_at = str(prev["last_ok_at"])
+        else:
+            pass
+    except (OSError, UnicodeDecodeError, json.JSONDecodeError):
+        pass
+else:
+    pass
+payload = {
+    "schema_version": "tb.unit_health/1",
+    "unit": unit_name,
+    "status": "ok" if rc == 0 else "failed",
+    "exit_code": rc,
+    "last_run_at": now_iso,
+    "last_ok_at": last_ok_at,
+    "summary": f"mode={mode} rc={rc}",
+    "error": None if rc == 0 else f"refresh mode={mode} exited with rc={rc}",
+    "action_needed_count": 0 if rc == 0 else 1,
+}
+tmp = out_path.with_suffix(out_path.suffix + ".tmp")
+tmp.write_text(json.dumps(payload, indent=2, ensure_ascii=False) + "\n", encoding="utf-8")
+os.chmod(tmp, 0o644)
+os.replace(tmp, out_path)
+PYEOF
 }
 
 run_all() {
@@ -205,6 +284,8 @@ run_all() {
     fi
     sync_macro_intel
     warm_cache
+    export_telemetry
+    emit_health "$rc"
     echo "=== refresh-job end mode=$REFRESH_MODE $(date -u +%Y-%m-%dT%H:%M:%SZ) rc=$rc ==="
     return "$rc"
   fi
@@ -217,6 +298,8 @@ run_all() {
     fi
     sync_macro_intel
     warm_cache
+    export_telemetry
+    emit_health "$rc"
     echo "=== refresh-job end mode=$REFRESH_MODE $(date -u +%Y-%m-%dT%H:%M:%SZ) rc=$rc ==="
     return "$rc"
   fi
@@ -292,6 +375,7 @@ run_all() {
   fi
 
   export_telemetry
+  emit_health "$rc"
 
   echo "=== refresh-job end mode=$REFRESH_MODE $(date -u +%Y-%m-%dT%H:%M:%SZ) rc=$rc ==="
   return "$rc"

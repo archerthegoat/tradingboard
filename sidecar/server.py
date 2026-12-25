@@ -22,13 +22,11 @@ from pydantic import BaseModel, ConfigDict, Field
 
 from sidecar import action_store, context_pack, deepseek_client, tb_client, tool_harness
 
-RESEARCH_INBOX_ENV = "TB_RESEARCH_INBOX_DIR"
 SIDECAR_CACHE_DIR_ENV = "TB_SIDECAR_CACHE_DIR"
 HARNESS_VERSION = "9.0"
 
 logger = logging.getLogger("sidecar.server")
 
-_INBOX_FILE_RE = re.compile(r"^[0-9]{4}-[0-9]{2}-[0-9]{2}\.json$")
 _LOOPBACK_ORIGIN_RE = re.compile(
     r"^https?://(127\.0\.0\.1|localhost|\[::1\])(:\d+)?$", re.IGNORECASE
 )
@@ -210,9 +208,6 @@ class SidecarRuntime:
         )
         return Path(raw) if raw else None
 
-    def get_inbox_dir(self) -> Path | None:
-        return self._env_path(self.inbox_dir, RESEARCH_INBOX_ENV)
-
     def get_cache_dir(self) -> Path | None:
         return self._env_path(self.cache_dir, SIDECAR_CACHE_DIR_ENV)
 
@@ -223,91 +218,14 @@ def _format_sse(event: str, data: dict[str, Any]) -> str:
     )
 
 
-def _read_research_inbox_files(inbox_dir: Path | None, *, days: int) -> dict[str, Any]:
-    """Read-only scanner for Loop (b) `inbox/YYYY-MM-DD.json` files (blocks symlink escapes)."""
+def _proxy_research_inbox(
+    core_client: tb_client.TradingBoardClient, *, days: int
+) -> dict[str, Any]:
+    """Proxy Loop (b) inbox reads to Core single source of truth (`/api/screens/research-inbox`)."""
     clamped = max(1, min(30, int(days)))
-    base = {"days_requested": clamped, "oos_accessed": False, "days": [], "promote_ready_cards": []}
-    if inbox_dir is None:
-        return {"configured": False, **base}
-    elif not inbox_dir.is_dir():
-        return {"configured": True, **base}
-    else:
-        pass
-    root = inbox_dir.resolve()
-    files: list[Path] = []
-    for entry in inbox_dir.iterdir():
-        if _INBOX_FILE_RE.match(entry.name):
-            try:
-                res = entry.resolve()
-            except OSError:
-                continue
-            if res.is_relative_to(root) and res.is_file():
-                files.append(entry)
-            else:
-                pass
-        else:
-            pass
-    files.sort(key=lambda p: p.name, reverse=True)
-    day_summaries: list[dict[str, Any]] = []
-    cards: list[dict[str, Any]] = []
-    for path in files[:clamped]:
-        try:
-            raw = json.loads(path.read_text(encoding="utf-8"))
-        except (OSError, ValueError):
-            continue
-        if not isinstance(raw, dict):
-            continue
-        else:
-            pass
-        utc_date = str(raw.get("utc_date") or path.stem)
-        day_summaries.append(
-            {
-                "utc_date": utc_date,
-                "status": raw.get("status"),
-                "generated_at": raw.get("generated_at"),
-                "run_count": int(raw.get("run_count") or 1),
-                "oos_accessed": False,
-                "budget": raw.get("budget") or {},
-                "counts": raw.get("counts") or {},
-            }
-        )
-        for item in raw.get("survivors") if isinstance(raw.get("survivors"), list) else ():
-            if not isinstance(item, dict):
-                continue
-            else:
-                pass
-            qd = item.get("qualify_data") if isinstance(item.get("qualify_data"), dict) else {}
-            s2 = qd.get("stage2") if isinstance(qd.get("stage2"), dict) else {}
-            pf = qd.get("prefilter") if isinstance(qd.get("prefilter"), dict) else {}
-            obs = pf.get("observed") if isinstance(pf.get("observed"), dict) else {}
-            cards.append(
-                {
-                    "utc_date": utc_date,
-                    "kind": str(item.get("kind") or "strategy"),
-                    "name": str(item.get("name") or item.get("file") or "unnamed"),
-                    "spec_hash": str(item.get("spec_hash") or ""),
-                    "strategy_id": qd.get("strategy_id"),
-                    "event_id": qd.get("event_id"),
-                    "hypothesis_family": qd.get("hypothesis_family"),
-                    "oos_accessed": False,
-                    "metrics": {
-                        "dev_sharpe_b": obs.get("dev_sharpe_b"),
-                        "dev_max_dd_pct": obs.get("dev_max_dd_pct"),
-                        "fdr_q": s2.get("fdr_q"),
-                        "worst_mc_mdd_p95_pct": s2.get("worst_mc_mdd_p95_pct"),
-                        "min_trl_passed": s2.get("min_trl_passed"),
-                    },
-                    "critic": item.get("critic"),
-                    "human_next_command": qd.get("human_next_command"),
-                }
-            )
-    return {
-        "configured": True,
-        "days_requested": clamped,
-        "oos_accessed": False,
-        "days": day_summaries,
-        "promote_ready_cards": cards,
-    }
+    return core_client.request_json(
+        "GET", f"/api/screens/research-inbox?days={clamped}", ring=0, timeout=10.0
+    )
 
 
 def _sse_stream_headers() -> dict[str, str]:
@@ -917,7 +835,6 @@ def create_app(runtime: SidecarRuntime | None = None, *, enforce_isolation: bool
     def _sensitive_paths() -> tuple[str, ...]:
         raw_vals = (
             os.environ.get("DEEPSEEK_KEY_FILE") or "",
-            os.environ.get(RESEARCH_INBOX_ENV) or "",
             os.environ.get(SIDECAR_CACHE_DIR_ENV) or "",
             str(rt.inbox_dir) if rt.inbox_dir is not None else "",
             str(rt.cache_dir) if rt.cache_dir is not None else "",
@@ -1062,7 +979,17 @@ def create_app(runtime: SidecarRuntime | None = None, *, enforce_isolation: bool
 
     @api.get("/ai/research-inbox")
     def ai_research_inbox(days: int = Query(default=7, ge=1, le=30)) -> dict[str, Any]:
-        return _read_research_inbox_files(rt.get_inbox_dir(), days=days)
+        try:
+            return _proxy_research_inbox(rt.get_core_client(), days=days)
+        except tb_client.TradingBoardClientError as exc:
+            raise HTTPException(
+                status_code=502,
+                detail=_safe_http_detail(
+                    "TradingBoard research-inbox proxy failed",
+                    exc,
+                    sensitive_paths=_sensitive_paths(),
+                ),
+            ) from exc
 
     def _try_get_configured_ds() -> deepseek_client.DeepSeekClient | None:
         try:
@@ -1326,7 +1253,7 @@ def create_app(runtime: SidecarRuntime | None = None, *, enforce_isolation: bool
                     client=core_client,
                     ds_client=ds_client,
                     store=rt.get_action_store(),
-                    inbox_reader=lambda d: _read_research_inbox_files(rt.get_inbox_dir(), days=d),
+                    inbox_reader=lambda d: _proxy_research_inbox(core_client, days=d),
                 ):
                     yield _format_sse(ev_name, ev_data)
             except (

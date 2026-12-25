@@ -1,6 +1,6 @@
-# 部署指南（v8.0 Linux `systemd` 单口回环 Caddy、Active Sidecar 与 Gmail 晨报闭环）
+# 部署指南（v9.0 Linux `systemd` 单口回环 Caddy、Active Sidecar 与统一 `tb-mode-b` 闭环）
 
-状态：**现行生效（v8.0）**。当前推荐在常开轻量 Linux 云主机（实测基线：Ubuntu 24.04 LTS `x86_64`、`2 vCPU / 8 GB RAM + 2 GB swap`、50 GB 磁盘）上以**单口回环 Caddy 反代（`127.0.0.1:4200`）+ 四层资源与权限隔离**方式运行：入口层 `tb-caddy-proxy.service`（`127.0.0.1:4200`）按路径将 `/ai/*` 无缓冲 SSE 反代至 Active Sidecar（`127.0.0.1:4201`）、将 `/*` 反代至 Core 量化核心（`127.0.0.1:4202`，未装 Caddy 时仍向后兼容直绑 `:4200`），并辅以开源标准 SMTP / Gmail 盘前摘要（`tb-daily-digest.{timer,service}`）、Loop (b) 量化研究与 Loop (a) `tb-agent` PR 工厂；全部服务**严格仅监听本机回环**，公网零暴露；本机 Mac 仅需单条 `-L 4200` SSH 隧道，移动端直接通过 Tailscale HTTPS 代理 `:4200` 即可零 CORS 全通全站与 `/ai/*` SSE。
+状态：**现行生效（v9.0）**。当前推荐在常开轻量 Linux 云主机（实测基线：Ubuntu 24.04 LTS `x86_64`、`2 vCPU / 8 GB RAM + 2 GB swap`、50 GB 磁盘）上以**单口回环 Caddy 反代（`127.0.0.1:4200`）+ 四层资源与权限隔离**方式运行：入口层 `tb-caddy-proxy.service`（`127.0.0.1:4200`）按路径将 `/ai/*` 无缓冲 SSE 反代至 Active Sidecar（`127.0.0.1:4201`）、将 `/*` 反代至 Core 量化核心（`127.0.0.1:4202`，未装 Caddy 时仍向后兼容直绑 `:4200`），并辅以 `/var/lib/tb-health/`（`tb.unit_health/1`）顶栏 `FreshnessIndicator` 自动化心跳告警、Loop (b) 量化研究与统一 Loop (a) `tb-mode-b` PR 工厂；全部服务**严格仅监听本机回环**，公网零暴露；本机 Mac 仅需单条 `-L 4200` SSH 隧道，移动端直接通过 Tailscale HTTPS 代理 `:4200` 即可零 CORS 全通全站与 `/ai/*` SSE。
 
 > 原 2026-11-06 的 Cloudflare Workers / Containers 调研结论已保留在文末「附录：历史备选方案（Cloudflare 调研）」，代码约束持续有效。
 
@@ -25,21 +25,20 @@
 | --- | --- | --- | --- |
 | **入口层 · 单口回环 Caddy 反代** | `tb-caddy-proxy.service`（[`ops/systemd/tb-caddy-proxy.service.tmpl`](../ops/systemd/tb-caddy-proxy.service.tmpl)、[`ops/caddy/Caddyfile.tmpl`](../ops/caddy/Caddyfile.tmpl)） | 主运维账号，仅监听 `127.0.0.1:4200`（`auto_https off`） | `MemoryMax=128M`、`NoNewPrivileges=true`、`ProtectSystem=strict`、`PrivateTmp=true`；**零任何 Token 或凭据**（严禁在 `Caddyfile` 注入 `X-TB-*` 鉴权头）；`/ai/*` 强制 `flush_interval -1` 无缓冲 SSE |
 | **Layer 1 · Core 量化核心** | `tradingboard-server.service` + `tradingboard-refresh{,-catchup,-weekly}` | 主运维账号，启用 Caddy 时仅监听 `127.0.0.1:4202`（未装 Caddy 时向后兼容 `:4200`） | `MemoryMax=3G`、单线程 BLAS、`0 LLM`、`0 个人持仓`、浏览器侧 `0 useMutation` / `0 /api/*` 写；读写 `data/tradingboard.sqlite`（Migration #28 WAL + `screen_snapshots` 持久化快照） |
-| **Layer 2 · Active Sidecar & Gmail Notifier** | `tb-ai-sidecar.service`（[`ops/systemd/tb-ai-sidecar.service.tmpl`](../ops/systemd/tb-ai-sidecar.service.tmpl)）+ `tb-daily-digest.{service,timer}`（[`ops/systemd/tb-daily-digest.service.tmpl`](../ops/systemd/tb-daily-digest.service.tmpl)、[`ops/systemd/tb-daily-digest.timer`](../ops/systemd/tb-daily-digest.timer)） | 独立隔离服务，仅监听 `127.0.0.1:4201` | `Nice=5`、`MemoryMax=512M`、`ProtectSystem=strict`、`ProtectHome=read-only`、`NoNewPrivileges=true`、`UMask=0077`、`UV_CACHE_DIR=__STATE_DIR__/uv-cache`；`sidecar.env` **仅持** `TB_AGENT_TOKEN` + `DEEPSEEK_API_KEY`/`DEEPSEEK_KEY_FILE` + 可选只读纯百分比 `TB_PRIVATE_HOLDINGS_FILE` + 可选标准库 SMTP/Gmail 凭据（零 `TB_HUMAN_TOKEN`、零 `GITHUB_TOKEN`、零 SQLite 直写） |
+| **Layer 2 · Active Sidecar** | `tb-ai-sidecar.service`（[`ops/systemd/tb-ai-sidecar.service.tmpl`](../ops/systemd/tb-ai-sidecar.service.tmpl)） | 独立隔离服务，仅监听 `127.0.0.1:4201` | `Nice=5`、`MemoryMax=512M`、`ProtectSystem=strict`、`ProtectHome=read-only`、`NoNewPrivileges=true`、`UMask=0077`、`UV_CACHE_DIR=__STATE_DIR__/uv-cache`；`sidecar.env` **仅持** `TB_AGENT_TOKEN` + `DEEPSEEK_API_KEY`/`DEEPSEEK_KEY_FILE` + 可选只读纯百分比 `TB_PRIVATE_HOLDINGS_FILE`（零 `TB_HUMAN_TOKEN`、零 `GITHUB_TOKEN`、零 SQLite 直写） |
 | **Layer 3 · Loop (b) DeepSeek Quant R&D** | `tb-research-loop.{service,timer}`（[`ops/systemd/tb-research-loop.service.tmpl`](../ops/systemd/tb-research-loop.service.tmpl)） | 隔离研究账号，仅访问 Core 回环端口与 DeepSeek API（零 GitHub 写权限） | `Nice=15`、`IOSchedulingClass=idle`、`CPUQuota=75%`、`MemoryMax=1536M`；`research.env` 仅持 `TB_AGENT_TOKEN` + `DEEPSEEK_KEY_FILE`（Role-3 批判子进程额外剥离 `TB_AGENT_TOKEN`，零 `TB_HUMAN_TOKEN`） |
-| **Layer 4 · Loop (a) Mode B PR 工厂** | `tb-agent-pr-worker.{service,timer}`（[`ops/systemd/tb-agent-pr-worker.service.tmpl`](../ops/systemd/tb-agent-pr-worker.service.tmpl)） | 无 `sudo` 专用账号 `tb-agent`，内核防火墙阻断 `:4200`/`:4201`/`:4202` 与云元数据 | `Nice=19`、`IOSchedulingClass=idle`、`CPUQuota=75%`、`MemoryMax=2G`、`PYTEST_ADDOPTS=-n 1`、`TB_MODE_B_DAILY_CAP=2`；仅持最小权限非 Owner GitHub App（关 `workflows`/`administration`） |
+| **Layer 4 · Loop (a) Mode B 统一工厂** | `tb-mode-b.{service,timer}`（[`ops/systemd/tb-mode-b.service.tmpl`](../ops/systemd/tb-mode-b.service.tmpl)、[`ops/systemd/tb-mode-b.timer`](../ops/systemd/tb-mode-b.timer)） | 无 `sudo` 专用账号 `tb-agent`，内核防火墙阻断 `:4200`/`:4201`/`:4202` 与云元数据 | `Nice=19`、`IOSchedulingClass=idle`、`CPUQuota=75%`、`MemoryMax=2G`、`PYTEST_ADDOPTS=-n 1`、`TB_MODE_B_DAILY_CAP=2`、`TB_MODE_B_CHECK_CMD=__REPO__/scripts/mode_b_preflight.sh`；`mode-b.env` 仅持最小权限非 Owner GitHub App（关 `workflows`/`administration`） |
 
 ### 1.2 CST（`Asia/Shanghai`）与美股盘前零碰撞错峰排班表
 
 | 时间窗口 | 周期 | 触发单元 / 动作 | 资源与目标 |
 | --- | --- | --- | --- |
 | **`02:00 CST`** | 每日 | `tb-research-loop.timer`（**Loop b**） | DeepSeek 夜间错峰优惠时段生成 3–5 组低自由度 `strategy/3` 候选、跑两阶段 `qualify` 与 Role-3 零上下文证伪并产出 Daily Human OOS Review Inbox（`Nice=15`, `CPUQuota=75%`, `MemoryMax=1536M`） |
-| **`03:30` / `04:30 CST`** | 每日 | `tb-agent-pr-worker.timer`（**Loop a**，`tb-agent`） | 避开 Loop b 与早间刷新窗口，单核 `PYTEST_ADDOPTS=-n 1`、`TB_MODE_B_DAILY_CAP=2` 处理 Owner `agent-ok` Issue 与 Draft PR 自修（`Nice=19`, `CPUQuota=75%`, `MemoryMax=2G`） |
-| **`07:00 CST`** | 周二–周六 | `tradingboard-refresh.timer`（**Core 日刷 + 快照预热**） | 美股收盘后执行全量数据刷新 → 备份（保留 14 天）→ `tb warm` 持久化预压缩 `screen_snapshots` 至 SQLite |
-| **`07:15 CST`** | 周二–周六 | **Sidecar Morning Brief 预热** | 在 `07:00` 刷新递增 `meta.generation` 后预热 `GET http://127.0.0.1:4201/ai/morning-brief`，使早间打开 `/radar` 命中代际缓存（`<50ms`） |
-| **`08:15` / `13:15 CST`** | 周二–周六 | `tradingboard-refresh-catchup.timer`（**幂等补拉**） | 补齐延迟源与 `13:15`（美东午夜后）Massive 免费档 EOD 全量 SPX/FX 并刷新 `tb warm`；全量新鲜时零外部请求 |
-| **`10:00 CST`** | 每周六 | `tradingboard-refresh-weekly.timer`（**周度维护**） | CFTC COT + SSGA 免费 ETF 持仓 + 全市场 EDGAR + Shiller + 分红同步 + `tb warm` |
-| **`12:30 UTC`（`08:30 ET` / `20:30 CST`）** | 周一–周五 | `tb-daily-digest.timer`（**开源 SMTP/Gmail 盘前晨报**） | 调用 `sidecar/notifier.py --mode morning` 汇总宏观态势、`State 1/2/3`、`vol_term` 门控、触发告警、待审 `pending_review` 研报与 DeepSeek 摘要，经严格脱敏后通过标准 SMTP/Gmail 发送（可按需自定 `OnCalendar` 并增配 `--mode alerts` 24h 去重告警） |
+| **`02:45` / `04:30 CST`** | 每日 | `tb-mode-b.timer`（**Loop a**，`tb-agent`） | `ExecStartPre --sync-repo` 自同步主干并按 lockfile 哈希增量 `uv sync`/`npm ci`；`ExecStart --cycle` 串行执行只读需求挖掘（零 `agent-ok`，`--sandbox`）+ 过期提案 GC → 同步开放 Draft PR → 派单/有界自修 → 写出 `0644` `/var/lib/tb-health/mode-b/mode_b.json` |
+| **`07:00 CST`** | 周二–周六 | `tradingboard-refresh.timer`（**Core 日刷 + 快照预热**） | 美股收盘后执行全量数据刷新 → 备份（保留 14 天）→ `tb warm --format json` 持久化 `screen_snapshots` 并导出 `0644` 脱敏遥测 `/var/lib/tb-telemetry/signals.json` 及 `refresh-eod.json` 心跳 |
+| **`07:15 CST`** | 周二–周六 | **Sidecar Daily Brief 预热** | 在 `07:00` 刷新递增 `meta.generation` 后预热 `POST http://127.0.0.1:4201/ai/daily-brief/warm` |
+| **`08:15` / `13:15 CST`** | 周二–周六 | `tradingboard-refresh-catchup.timer`（**幂等补拉**） | 补齐延迟源与 `13:15`（美东午夜后）Massive 免费档 EOD 全量 SPX/FX、刷新 `tb warm`、导出遥测并写 `refresh-catchup.json` 心跳 |
+| **`10:00 CST`** | 每周六 | `tradingboard-refresh-weekly.timer`（**周度维护**） | CFTC COT + SSGA 免费 ETF 持仓 + 全市场 EDGAR + Shiller + 分红同步 + `tb warm` + 遥测与 `refresh-weekly.json` 心跳 |
 
 - **Web / API 常驻服务**：`tradingboard-server.service`（模板：[`ops/systemd/tradingboard-server.service.tmpl`](../ops/systemd/tradingboard-server.service.tmpl)）
   - 启用单口回环 Caddy（`tb-caddy-proxy.service`）时，Caddy 占用 `127.0.0.1:4200` 并将 `/*` 转发至 Core `127.0.0.1:4202`、`/ai/*` 转发至 Sidecar `127.0.0.1:4201`；未启用 Caddy 时 Core 仍向后兼容直绑 `127.0.0.1:4200`（`--timeout-keep-alive 75` + `/assets` `immutable` 强缓存 + `Cache-Control: private, max-age=60, stale-while-revalidate=3600`）；
@@ -215,7 +214,8 @@ TB_DEPLOY_HOST=<ssh-alias> make deploy
 
 - **工作器脚本**：[`scripts/mode_b_worker.py`](../scripts/mode_b_worker.py)（纯 Python 3.12 标准库，支持 `--once`、`--auto-fix-open-prs`、`--fix-open-prs`、`--dry-run` 与 `--sync-open-prs`；内置 `fcntl.flock` 状态锁、GitHub App 60 分钟 JWT 签发、瞬态 `chmod 700` `GIT_ASKPASS`、worktree 只读依赖复用、CI 失败与 Owner 评审有界自修闭环、孤儿分支 `--force-with-lease` 重试及事件分页，仓库内零厂商 SDK 与密钥）；
 - **统一编码代理适配模板**：[`scripts/mode_b_runner.sh`](../scripts/mode_b_runner.sh)（供应商无关非交互包装器，读取 `TB_ISSUE_SPEC_FILE` 与可选 `TB_REVIEW_FEEDBACK_FILE`，自动内嵌 Mode B 硬边界 `<= 8` 文件 / `<= 200` 生产行 / `<= 400` 测试行 / `BARE_IF_LIMIT = 0`，并在 runner 内仅跑快速定向检查，把权威全量 `make check` 收口至 `mode_b_worker.py` 单次执行以减半 2-vCPU 峰值负载）；
-- **`systemd` 模板**：[`ops/systemd/tb-agent-pr-worker.service.tmpl`](../ops/systemd/tb-agent-pr-worker.service.tmpl) 与 [`ops/systemd/tb-agent-pr-worker.timer`](../ops/systemd/tb-agent-pr-worker.timer)（CST `03:30,04:30` 错峰触发）；
+- **`systemd` 统一模板**：[`ops/systemd/tb-mode-b.service.tmpl`](../ops/systemd/tb-mode-b.service.tmpl) 与 [`ops/systemd/tb-mode-b.timer`](../ops/systemd/tb-mode-b.timer)（CST `02:45,04:30` 单单元串联 `--sync-repo` + `--cycle`，已合并替代原 `tb-demand-miner.*` 与 `tb-agent-pr-worker.*`）；
+- **版本化差分预检门控**：[`scripts/mode_b_preflight.sh`](../scripts/mode_b_preflight.sh)（纳入 `tier-map.yaml` `gate_infra`，三点 diff `${BASE_REF}...HEAD` + `--testTimeout=30000` 单 worker Vitest）；
 - **Issue 表单模板**：[`.github/ISSUE_TEMPLATE/agent_task.yml`](../.github/ISSUE_TEMPLATE/agent_task.yml)（默认仅挂 `agent-candidate`，**绝不自动挂 `agent-ok`**）；
 - **周度高信噪比只读候选扫描器**：[`scripts/scan_agent_issues.py`](../scripts/scan_agent_issues.py)（严格排除 `T1` / `gate_infra` / `backend/app/domain/**` / 锁文件 / `docs/PRD.md` 与治理热点文件锁，优先排序外科手术式 `oxlint_warning` / `todo_shortcut_comment` 与 AST 校验后的真实未测模块，输出含一键 Owner `gh issue create` 命令的 Markdown/JSON 候选清单）。
 
@@ -245,26 +245,29 @@ TB_AGENT_CLI_CMD=<non-interactive-coding-cli-reading-stdin>
 EOF
 sudo chmod 600 <worker-state-dir>/worker.env
 
-# 1) 渲染并安装加固版 systemd 模板（将 __USER__/__REPO__/__STATE_DIR__/__PATH__ 替换为目标隔离环境）
+# 1) 渲染并安装加固版统一 systemd 模板（将 __USER__/__REPO__/__STATE_DIR__/__PATH__ 替换为目标隔离环境）
+# 注意：需提前由管理员创建 /var/lib/tb-telemetry (0755 core-user)、/var/lib/tb-health (0755 core-user)
+# 与 /var/lib/tb-health/mode-b (0755 tb-agent)，并在 mode-b.env 的 TB_DEMAND_MINER_CLI_CMD 中显式启用 --sandbox。
 sed \
   -e "s#__USER__#<agent-user>#g" \
   -e "s#__REPO__#<agent-home>/tradingboard#g" \
   -e "s#__STATE_DIR__#<worker-state-dir>#g" \
   -e "s#__PATH__#<agent-path>#g" \
-  ops/systemd/tb-agent-pr-worker.service.tmpl \
-  | sudo tee /etc/systemd/system/tb-agent-pr-worker.service >/dev/null
-sudo cp ops/systemd/tb-agent-pr-worker.timer /etc/systemd/system/
+  ops/systemd/tb-mode-b.service.tmpl \
+  | sudo tee /etc/systemd/system/tb-mode-b.service >/dev/null
+sudo cp ops/systemd/tb-mode-b.timer /etc/systemd/system/
 sudo systemctl daemon-reload
-sudo systemctl enable --now tb-agent-pr-worker.timer
+sudo systemctl enable --now tb-mode-b.timer
 
 # 2) 查看 7×24 定时器与服务状态
-systemctl status tb-agent-pr-worker.timer tb-agent-pr-worker.service
+systemctl status tb-mode-b.timer tb-mode-b.service
 
-# 3) 手动立即触发一次单轮巡检（含无新单时自动执行有界 CI/评审自修）
-sudo systemctl start tb-agent-pr-worker.service
+# 3) 手动立即触发一次单轮全链路巡检（sync -> miner+GC -> PR sync -> dispatch/fix -> health）
+sudo systemctl start tb-mode-b.service
 
-# 4) 查看最近 100 行 systemd 执行日志、状态锁与逐单运行日志（只读）
-journalctl -u tb-agent-pr-worker.service -n 100 --no-pager
+# 4) 查看最近 100 行 systemd 执行日志、健康心跳、状态锁与逐单运行日志（只读）
+journalctl -u tb-mode-b.service -n 100 --no-pager
+cat /var/lib/tb-health/mode-b/mode_b.json
 cat <worker-state-dir>/state.json
 ls -lt <worker-state-dir>/logs | head -n 20
 
@@ -295,10 +298,10 @@ cd backend && uv run python ../scripts/scan_agent_issues.py --format md --limit 
 - **停用定时器（彻底停止定时唤醒）**：
   ```bash
   # 紧急停止定时器
-  sudo systemctl stop tb-agent-pr-worker.timer
+  sudo systemctl stop tb-mode-b.timer
 
   # 恢复定时唤醒
-  sudo systemctl start tb-agent-pr-worker.timer
+  sudo systemctl start tb-mode-b.timer
   ```
 
 ### 7.4 认领门槛、并发锁、幂等防重与有界自修
@@ -319,16 +322,16 @@ cd backend && uv run python ../scripts/scan_agent_issues.py --format md --limit 
   - `/ai/*` 转发至 `127.0.0.1:4201` 并显式启用 `flush_interval -1` 实现真无缓冲 SSE；
   - `/*` 转发至 `127.0.0.1:__CORE_PORT__`（启用 Caddy 时默认 `4202`）。
 - **幂等安装脚本（`T1` 保护）**：[`scripts/install-sidecar-linux.sh`](../scripts/install-sidecar-linux.sh)（亦可通过 `make sidecar-install` 调用）：
-  - 渲染并安装 `tb-ai-sidecar.service`，按需叠加 `--with-caddy`（渲染 `Caddyfile` + 安装 `tb-caddy-proxy.service`）与 `--with-digest`（安装 `tb-daily-digest.{service,timer}`）；
-  - 创建 `chmod 700` 状态/缓存/收件箱目录（含 `uv-cache`）；若 `<sidecar-state-dir>/sidecar.env` 尚不存在，自动从 Core `.env` **仅安全抽取 `TB_AGENT_TOKEN`** 写入 `chmod 600` 的 `sidecar.env`（**硬拒绝复制 `TB_HUMAN_TOKEN` 或 `TB_WRITE_TOKEN`**），并输出 1 行指引告知操作者放置 `DEEPSEEK_KEY_FILE` 与可选 `smtp.env`。
+  - 渲染并安装 `tb-ai-sidecar.service`，按需叠加 `--with-caddy`（渲染 `Caddyfile` + 安装 `tb-caddy-proxy.service`）；
+  - 创建 `chmod 700` 状态/缓存目录（含 `uv-cache`）；若 `<sidecar-state-dir>/sidecar.env` 尚不存在，自动从 Core `.env` **仅安全抽取 `TB_AGENT_TOKEN`** 写入 `chmod 600` 的 `sidecar.env`（**硬拒绝复制 `TB_HUMAN_TOKEN` 或 `TB_WRITE_TOKEN`**），并输出 1 行指引告知操作者放置 `DEEPSEEK_KEY_FILE`。
 
 ```bash
-# 在云主机安装 Active Sidecar + 单口回环 Caddy (:4200 -> :4201 / :4202) + 盘前 Gmail 晨报定时器
+# 在云主机安装 Active Sidecar + 单口回环 Caddy (:4200 -> :4201 / :4202)
 sudo apt-get install -y caddy   # 仅需单二进制 caddy（若启用 --with-caddy）
-./scripts/install-sidecar-linux.sh --with-caddy --with-digest
+./scripts/install-sidecar-linux.sh --with-caddy
 
 # 验证三服务状态与同源无 CORS 探活
-systemctl status tb-caddy-proxy.service tradingboard-server.service tb-ai-sidecar.service tb-daily-digest.timer
+systemctl status tb-caddy-proxy.service tradingboard-server.service tb-ai-sidecar.service
 curl -sf http://127.0.0.1:4200/api/screens/market >/dev/null && echo "CORE OK"
 curl -sf http://127.0.0.1:4200/ai/health && echo
 ```
@@ -347,32 +350,16 @@ curl -sf http://127.0.0.1:4200/ai/health && echo
   DEEPSEEK_DEEP_MODEL=deepseek-reasoner
   # 可选：只读纯百分比私有权重 JSON（严禁包含美元净值/现金/成本/股数/账号字段）
   TB_PRIVATE_HOLDINGS_FILE=<sidecar-state-dir>/holdings_weights.json
-  # 可选：Loop (b) 每日只读收件箱目录（供 GET /ai/research-inbox 读取）
-  TB_RESEARCH_INBOX_DIR=<research-state-dir>/inbox
   ```
-- **三环权限与安全边界**：Sidecar 硬拒绝/忽略 `TB_HUMAN_TOKEN`、`GITHUB_TOKEN` 与 SQLite 直写；除 GET 只读接口（`/ai/health`、`/ai/morning-brief`、`/ai/synthesize`、`/ai/research-inbox`、`/ai/jobs/{id}`）外，提供受 CSRF/Origin 守卫保护的 `POST /ai/chat`（SSE）与 `POST /ai/actions/{id}/{confirm,cancel}`（Ring 1 须经人类 1-Click 确认卡与 `confirm_nonce` 后方可经 `TB_AGENT_TOKEN` 代调白名单 Core 接口）。每日 `07:15 CST` 在 `07:00` 日刷后预热 `GET http://127.0.0.1:4201/ai/morning-brief` 保持 `<50ms` 代际缓存命中。
+- **三环权限与安全边界**：Sidecar 硬拒绝/忽略 `TB_HUMAN_TOKEN`、`GITHUB_TOKEN` 与 SQLite 直写；`GET /ai/research-inbox` 统一代理 Core `GET /api/screens/research-inbox`（单真源，不再在 Sidecar 重复扫描收件箱目录）。
 
-### 8.3 开源标准 SMTP / Gmail 盘前晨报与实时告警推送（`sidecar/notifier.py` & `tb-daily-digest.{timer,service}`）
+### 8.3 自动化健康心跳与顶栏 UI 告警（`/var/lib/tb-health/` + `FreshnessIndicator`）
 
-- **零闭源推送锁定**：[`sidecar/notifier.py`](../sidecar/notifier.py) 100% 基于 Python 标准库 `smtplib` / `email`，原生兼容 Gmail App Password（`smtp.gmail.com:587` STARTTLS 或 `465` SSL）及任意标准 SMTP 服务。
-- **独立 `smtp.env`（`chmod 600`，绝不入库；亦可在 `sidecar.env` 配置）**：
-  ```bash
-  TB_SMTP_HOST=smtp.gmail.com
-  TB_SMTP_PORT=587
-  TB_SMTP_USER=<your-sender-email>
-  TB_SMTP_PASSWORD_FILE=<sidecar-state-dir>/smtp_app_password.txt
-  TB_NOTIFY_TO=<your-recipient-email>
-  ```
-- **两种运行模式与硬隐私墙**：
-  - **`--mode morning`**（由 [`ops/systemd/tb-daily-digest.timer`](../ops/systemd/tb-daily-digest.timer) + [`ops/systemd/tb-daily-digest.service.tmpl`](../ops/systemd/tb-daily-digest.service.tmpl) 默认在 `Mon..Fri 12:30:00 UTC` = 美东 `08:30 ET` / 北京时间 `20:30 CST` 触发）：拉取 Core `/api/screens/radar`、`/api/screens/market`、`/api/valuation/dossiers/pending`、`/api/watchlist/triggers` 与可选 Sidecar `/ai/morning-brief`，渲染高信噪比 HTML + 纯文本中文作战室晨报（宏观态势 + 抵押品 `State 1/2/3` + `vol_term` 门控 + 活跃风控预警 + 触发器告警 + 待审 AI 增量重估队列 + DeepSeek 摘要）；
-  - **`--mode alerts`**：检测已触发 `watchlist_triggers`、`State 2` 向心清算警报与新增 `pending_review` 研报，通过 `<sidecar-state-dir>/notifier_state.json` 持久化状态哈希实行 **24 小时去重防轰炸**，仅在出现新事件时发送即时告警邮件；
-  - **硬隐私脱敏防线**：发信前校验/拦截任何美元金额、个人账号 ID 与本地绝对路径，且一旦检测到环境变量存在 `TB_HUMAN_TOKEN` 或 `GITHUB_TOKEN` 立即 fail-closed 拒发。
+> 原独立 SMTP/Gmail 摘要组件（`sidecar/notifier.py` / `tb-daily-digest.{service,timer}`）已退役，现改为零外部依赖的站内统一心跳告警（选项 A）。
 
-```bash
-# 本地或云端无发信干跑预览（亦可用 make digest-dry-run）
-uv run --project backend python -m sidecar.notifier --mode morning --dry-run
-uv run --project backend python -m sidecar.notifier --mode alerts --dry-run
-```
+- **标准契约（`tb.unit_health/1`，权限 `0644`）**：`tradingboard-refresh{,-catchup,-weekly}` 写入 `/var/lib/tb-health/refresh-{eod,catchup,weekly}.json`；`tb-mode-b` 写入 `/var/lib/tb-health/mode-b/mode_b.json`。包含 `unit`、`status`（`ok` / `degraded` / `failed` / `paused`）、`last_run_at`、`last_ok_at`、`exit_code`、`summary`、`error`、`action_needed_count`。
+- **安全只读聚合（`GET /api/status`）**：Core 服务配置 `TB_HEALTH_DIR=/var/lib/tb-health` 与 `ReadOnlyPaths=-/var/lib/tb-health -/var/lib/tradingboard-research`，逐次请求实时扫描（最大深度 1、`O_NOFOLLOW` 拒软链、`<= 64KB`），并将超期 `ok` 心跳（日频 `>36h` / 刷新 `>84h`）晋升为 `stale`；
+- **前端可视化**：顶栏 `FreshnessIndicator` 在数据全部新鲜且后台正常时维持中性灰标；出现 `failed`/`stale`/`degraded` 或 `action_needed_count > 0` 时即时亮起语义状态徽标，并在弹窗「后台自动化心跳」表中展示明细。
 
 ### 8.4 Loop (b) DeepSeek Quant R&D（`tb-research-loop`，Layer 3）
 

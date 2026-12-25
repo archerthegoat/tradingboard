@@ -254,7 +254,7 @@ def test_demand_miner_allowlist_dedup_daily_cap_and_secret_scrubbing(tmp_path, m
         _proposal("bad-domain", ["backend/app/domain/math.py"]),
         _proposal("bad-data", ["backend/app/data/store.py"]),
         _proposal("bad-sidecar", ["sidecar/server.py"]),
-        _proposal("bad-ops", ["ops/systemd/tb-demand-miner.timer"]),
+        _proposal("bad-ops", ["ops/systemd/tb-mode-b.timer"]),
         _proposal("bad-agents", ["AGENTS.md"]),
         _proposal("bad-prd", ["docs/PRD.md"]),
         _proposal("bad-hotlock", ["backend/app/db.py"]),
@@ -692,3 +692,230 @@ def test_open_proposal_issue_fails_closed_when_github_strips_labels():
         ),
     )
     assert res["labels"] == ["agent-demand-proposal", "lane:demand"]
+
+
+def test_p1_telemetry_warm_json_chmod_0644_and_miner_gc_timezone_tripwire(tmp_path):
+    import os
+    import stat
+
+    # 1. export_sanitized_telemetry parses `tb warm --format json` & forces 0o644 under umask 0077.
+    db_path = tmp_path / "warm.sqlite"
+    _seed_telemetry_db(db_path)
+    warm_json = tmp_path / "last-warm.json"
+    warm_json.write_text(
+        json.dumps(
+            {
+                "command": "warm",
+                "data": {
+                    "screens": [
+                        {"screen": "radar", "path": "/api/screens/radar?tok=1", "ms": 39138.0},
+                        {"screen": "fast", "path": "/api/status", "ms": 41.3},
+                        {"screen": "priv", "path": "/api/private/holdings", "ms": 9999.0},
+                    ]
+                },
+            }
+        ),
+        encoding="utf-8",
+    )
+    out_file = tmp_path / "signals.json"
+    old_umask = os.umask(0o077)
+    try:
+        rc = telemetry.main(
+            ["--db", str(db_path), "--latency-log", str(warm_json), "--out", str(out_file)]
+        )
+    finally:
+        os.umask(old_umask)
+    assert rc == 0
+    assert stat.S_IMODE(out_file.stat().st_mode) == 0o644
+    parsed = json.loads(out_file.read_text(encoding="utf-8"))
+    assert parsed["slow_endpoints"] == [
+        {"method": "GET", "route": "/api/screens/radar", "p95_ms": 39138.0, "sample_count": 1}
+    ]
+
+    # 2. Telemetry freshness check flags old generated_at explicitly.
+    stale_info = miner.inspect_telemetry_freshness(
+        {"generated_at": "2026-12-10T00:00:00+00:00"},
+        now_utc=datetime(2026, 12, 24, 0, 0, tzinfo=UTC),
+        max_age_hours=84.0,
+        file_requested=True,
+    )
+    assert stale_info["stale"] is True
+    assert stale_info["reason"] == "stale"
+    fresh_info = miner.inspect_telemetry_freshness(
+        {"generated_at": "2026-12-23T18:00:00+00:00"},
+        now_utc=datetime(2026, 12, 24, 0, 0, tzinfo=UTC),
+        max_age_hours=84.0,
+        file_requested=True,
+    )
+    assert fresh_info["stale"] is False
+
+    # 3. Asia/Shanghai day-boundary cap & open-only counting.
+    repo = _init_miner_repo(tmp_path)
+    base_sha = subprocess.check_output(
+        ["git", "-C", str(repo), "rev-parse", "HEAD"], text=True
+    ).strip()
+    tmap = land.parse_tier_map(REPO_ROOT / "tier-map.yaml")
+    land_mod, guard_mod, scanner_mod = miner._load_guard_deps()
+    cand = miner._validate_single_proposal(
+        _proposal("shanghai-cap", ["backend/app/screens/helper_screen.py"]),
+        tmap,
+        land_mod,
+        guard_mod,
+        scanner_mod,
+    )[0]
+    assert cand is not None
+    # 2026-12-22T18:45Z is 2026-12-23 02:45 CST; closed issue must not consume cap.
+    existing = [
+        {
+            "number": 10,
+            "state": "closed",
+            "created_at": "2026-12-22T18:45:00Z",
+            "labels": [{"name": "agent-demand-proposal"}],
+            "body": "<!-- mode-b-demand-id: oldclosedhash1234 -->",
+        },
+        {
+            "number": 11,
+            "state": "open",
+            "created_at": "2026-12-22T15:59:00Z",  # 2026-12-22 23:59 CST (previous local day)
+            "labels": [{"name": "agent-demand-proposal"}],
+            "body": "<!-- mode-b-demand-id: prevdayhash12345 -->",
+        },
+    ]
+    uniq, _skipped, opened_today = miner.deduplicate_against_issues(
+        [cand], existing, today_utc="2026-12-22", today_local="2026-12-23"
+    )
+    assert len(uniq) == 1
+    assert opened_today == 0
+
+    # Stale-closed issue carrying the exact SAME demand_hash/fingerprint must NOT block re-proposal.
+    stale_same_hash = [
+        {
+            "number": 12,
+            "state": "closed",
+            "created_at": "2026-12-10T00:00:00Z",
+            "labels": [{"name": "agent-demand-proposal"}, {"name": "stale-superseded"}],
+            "body": (
+                f"<!-- mode-b-demand-id: {cand['demand_hash']} -->\n"
+                f"<!-- mode-b-demand-fingerprint: {cand['fingerprint']} -->"
+            ),
+        }
+    ]
+    reproposed, reproposed_skipped, reproposed_today = miner.deduplicate_against_issues(
+        [cand], stale_same_hash, today_utc="2026-12-23", today_local="2026-12-23"
+    )
+    assert [p["demand_id"] for p in reproposed] == [cand["demand_id"]]
+    assert reproposed_skipped == []
+    assert reproposed_today == 0
+
+    # _sanitized_cli_env strips GIT_CONFIG_* injection keys matching mode_b_worker.
+    sanitized_env = miner._sanitized_cli_env(
+        {
+            "PATH": "/usr/bin",
+            "GIT_CONFIG_PARAMETERS": "'core.hooksPath=/evil'",
+            "GIT_CONFIG_COUNT": "1",
+            "GIT_CONFIG_KEY_0": "core.sshCommand",
+            "GIT_CONFIG_VALUE_0": "evil",
+        }
+    )
+    assert sanitized_env["PATH"] == "/usr/bin"
+    assert "GIT_CONFIG_PARAMETERS" not in sanitized_env
+    assert "GIT_CONFIG_COUNT" not in sanitized_env
+    assert "GIT_CONFIG_KEY_0" not in sanitized_env
+    assert "GIT_CONFIG_VALUE_0" not in sanitized_env
+
+    # 4. Fail-closed pagination truncation error.
+    def _always_next(_req, timeout=20.0):
+        next_link = f'<https://api.github.com/repos/{REPO_SLUG}/issues?page=2>; rel="next"'
+        return _FakeHTTPResp([{"number": 1}], headers={"Link": next_link})
+
+    with pytest.raises(miner.DemandMinerError, match="pagination truncated"):
+        miner.list_all_github_issues(REPO_SLUG, token="tok", opener=_always_next, max_pages=2)
+
+    # 5. Proposal body embeds tb-proposal-meta & gc_stale_proposals closes modified/TTL issues
+    #    while NEVER touching issues carrying agent-ok.
+    rendered_body = miner.render_proposal_body(cand, base_sha=base_sha, ttl_days=7)
+    assert "<!-- tb-proposal-meta:" in rendered_body
+    (repo / "frontend" / "src" / "components" / "ChartBadge.tsx").write_text(
+        "export const ChartBadge = () => null;\n// modified on main\n",
+        encoding="utf-8",
+    )
+    subprocess.run(["git", "-C", str(repo), "add", "."], check=True, capture_output=True)
+    subprocess.run(
+        ["git", "-C", str(repo), "commit", "-m", "chore: modify ChartBadge"],
+        check=True,
+        capture_output=True,
+    )
+    gc_issues = [
+        {
+            "number": 201,
+            "state": "open",
+            "created_at": "2026-12-23T18:45:00Z",
+            "labels": [{"name": "agent-demand-proposal"}, {"name": "lane:demand"}],
+            "body": (
+                f'<!-- tb-proposal-meta: {{"base_sha":"{base_sha}",'
+                '"target_files":["frontend/src/components/ChartBadge.tsx"],"ttl_days":7} -->'
+            ),
+        },
+        {
+            "number": 202,
+            "state": "open",
+            "created_at": "2026-12-10T00:00:00Z",
+            "labels": [{"name": "agent-demand-proposal"}, {"name": "lane:demand"}],
+            "body": "<!-- mode-b-demand-id: expiredhash123456 -->\n### Target Files\n- `a.ts`\n",
+        },
+        {
+            "number": 203,
+            "state": "open",
+            "created_at": "2026-12-10T00:00:00Z",
+            "labels": [
+                {"name": "agent-demand-proposal"},
+                {"name": "lane:demand"},
+                {"name": "agent-ok"},
+            ],
+            "body": (
+                f'<!-- tb-proposal-meta: {{"base_sha":"{base_sha}",'
+                '"target_files":["frontend/src/components/ChartBadge.tsx"],"ttl_days":7} -->'
+            ),
+        },
+    ]
+    gc_calls: list[tuple[str, str, dict[str, Any]]] = []
+
+    def _gc_opener(req, timeout=20.0):
+        payload = json.loads(req.data.decode("utf-8")) if req.data else {}
+        gc_calls.append((req.get_method(), req.full_url, payload))
+        return _FakeHTTPResp({"number": 201, "state": "closed"})
+
+    closed = miner.gc_stale_proposals(
+        repo,
+        gc_issues,
+        repo_slug=REPO_SLUG,
+        token="tok",
+        now_utc=datetime(2026, 12, 24, 0, 0, tzinfo=UTC),
+        dry_run=False,
+        opener=_gc_opener,
+    )
+    assert [(c["issue_number"], c["reason"]) for c in closed] == [
+        (201, "target_files_modified_on_main"),
+        (202, "ttl_expired"),
+    ]
+    assert gc_issues[0]["state"] == "closed"
+    assert gc_issues[1]["state"] == "closed"
+    assert gc_issues[2]["state"] == "open"
+    patch_calls = [c for c in gc_calls if c[0] == "PATCH"]
+    assert len(patch_calls) == 2
+    assert all("stale-superseded" in c[2]["labels"] for c in patch_calls)
+
+    # 6. Working-tree mutation tripwire inside invoke_demand_miner_cli.
+    mutating_cli = tmp_path / "mutator.py"
+    mutating_cli.write_text(
+        "from pathlib import Path\n"
+        "Path('sneaky.txt').write_text('x', encoding='utf-8')\n"
+        'print(\'{"schema_version":"tb.demand_proposal/1","proposals":[]}\')\n',
+        encoding="utf-8",
+    )
+    with pytest.raises(miner.DemandMinerError, match="mutated repository working tree"):
+        miner.invoke_demand_miner_cli(
+            f"{sys.executable} {mutating_cli}",
+            {"telemetry": {}, "static_signals": {}},
+            cwd=repo,
+        )
