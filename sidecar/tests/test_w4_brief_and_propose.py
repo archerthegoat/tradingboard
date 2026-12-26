@@ -859,12 +859,15 @@ def test_attached_modules_caps_whitelists_and_wraps_untrusted() -> None:
         },
         {"module_id": "mod_4", "kind": "options", "title": "S4"},
         {"module_id": "mod_5", "kind": "portfolio", "title": "S5"},
-        {"module_id": "mod_6_overflow", "kind": "quant", "title": "S6"},
+        {"module_id": "mod_6", "kind": "quant", "title": "S6"},
+        {"module_id": "mod_7", "kind": "breadth", "title": "S7"},
+        {"module_id": "mod_8", "kind": "macro", "title": "S8"},
+        {"module_id": "mod_9_overflow", "kind": "events", "title": "S9"},
     ]
     norm_list = context_pack.normalize_attached_modules(raw_modules)
-    assert len(norm_list) == context_pack.MAX_ATTACHED_MODULES == 5
+    assert len(norm_list) == context_pack.MAX_ATTACHED_MODULES == 8
     ids = [m["module_id"] for m in norm_list]
-    assert ids == ["mod_1", "mod_2", "mod_3", "mod_4", "mod_5"]
+    assert ids == ["mod_1", "mod_2", "mod_3", "mod_4", "mod_5", "mod_6", "mod_7", "mod_8"]
 
     m1 = norm_list[0]
     assert m1["as_of"] == "2026-12-24"
@@ -894,12 +897,12 @@ def test_attached_modules_caps_whitelists_and_wraps_untrusted() -> None:
         }
     )
     assert norm_ctx is not None
-    assert len(norm_ctx["attachedModules"]) == 5
+    assert len(norm_ctx["attachedModules"]) == 8
     assert len(norm_ctx["attachedCharts"]) == 1
     assert "<untrusted_module_context>" in section
     assert "</untrusted_module_context>" in section
     assert "\\u003c/untrusted_module_context\\u003e" in section
-    assert "mod_6_overflow" not in section
+    assert "mod_9_overflow" not in section
 
 
 def test_chat_endpoint_forwards_top_level_attached_modules_isolated(
@@ -958,3 +961,79 @@ def test_chat_endpoint_forwards_top_level_attached_modules_isolated(
         ui_header, _tag_rest = preamble.split("<untrusted_module_context>", 1)
         assert "INJECT_CHECK" not in ui_header
         assert "attachedModules" not in ui_header
+
+
+def test_chat_defaults_to_deep_reasoning_and_raised_limits(
+    tmp_path: Path, monkeypatch: Any
+) -> None:
+    _clean_env(monkeypatch)
+    seen_calls: list[dict[str, Any]] = []
+
+    def _tb_opener(_req: Any, timeout: float = 15.0) -> _FakeHTTPResponse:
+        return _FakeHTTPResponse({"generation": 7, "as_of": "2026-12-24"})
+
+    class _MockDS:
+        config = deepseek_client.DeepSeekConfig(
+            api_base="https://api.deepseek.com",
+            fast_model="deepseek-chat",
+            deep_model="deepseek-reasoner",
+            api_key="sk-synth",
+        )
+
+        def is_configured(self) -> bool:
+            return True
+
+        def chat_complete(
+            self,
+            messages: list[dict[str, Any]],
+            *,
+            model: str | None = None,
+            max_tokens: int = 8192,
+            **_kwargs: Any,
+        ) -> deepseek_client.DeepSeekResponse:
+            seen_calls.append({"stage": "tool", "model": model, "max_tokens": max_tokens})
+            return deepseek_client.DeepSeekResponse(
+                model=model or "deepseek-chat",
+                content="",
+                reasoning_content="",
+                finish_reason="stop",
+                usage={},
+                tool_calls=(),
+            )
+
+        def stream_chat(
+            self,
+            messages: list[dict[str, Any]],
+            *,
+            model: str | None = None,
+            max_tokens: int = 8192,
+            **_kwargs: Any,
+        ) -> Any:
+            seen_calls.append({"stage": "stream", "model": model, "max_tokens": max_tokens})
+            yield {"type": "reasoning", "text": "先分析"}
+            yield {"type": "delta", "text": "结论"}
+            yield {"type": "done", "finish_reason": "stop", "usage": {}}
+
+    rt = server.SidecarRuntime(
+        tb_client=tb_client.TradingBoardClient(base_url="http://127.0.0.1:4200", opener=_tb_opener),
+        ds_client=_MockDS(),  # type: ignore[arg-type]
+        cache_dir=tmp_path / "chat_deep",
+    )
+    with TestClient(server.create_app(rt, enforce_isolation=True)) as tc:
+        resp = tc.post(
+            "/ai/chat",
+            json={"message": "A" * 16000, "context": {"page": "radar"}},
+        )
+        assert resp.status_code == 200
+        assert seen_calls[0] == {
+            "stage": "tool",
+            "model": "deepseek-chat",
+            "max_tokens": tool_harness.TOOL_ROUND_MAX_TOKENS,
+        }
+        assert seen_calls[1] == {
+            "stage": "stream",
+            "model": "deepseek-reasoner",
+            "max_tokens": tool_harness.DEEP_MAX_TOKENS,
+        }
+        assert tool_harness.DEEP_MAX_TOKENS == 16384
+        assert context_pack.MAX_PACK_CHARS == 160_000

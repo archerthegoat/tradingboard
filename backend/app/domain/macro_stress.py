@@ -485,12 +485,12 @@ def _format_summary(
         return "有效历史样本不足或输入滞后，宏观压力暂无法判定。"
     elif hysteresis_active:
         return (
-            f"{available_pillars} 支柱中 {stressed_count} 项处于高压分位（≥70），"
-            f"防抖退出计数 {calm_streak}/{EXIT_HYSTERESIS_DAYS}，暂维持{STATE_LABELS[state]}。"
+            f"{available_pillars} 项宏观支柱中 {stressed_count} 项处于高位（≥70 分位），"
+            f"压力回落观察第 {calm_streak}/{EXIT_HYSTERESIS_DAYS} 日，暂维持{STATE_LABELS[state]}。"
         )
     else:
         return (
-            f"{available_pillars} 支柱中 {stressed_count} 项处于高压分位（≥70），"
+            f"{available_pillars} 项宏观支柱中 {stressed_count} 项处于高位（≥70 分位），"
             f"宏观压力处于{STATE_LABELS[state]}。"
         )
 

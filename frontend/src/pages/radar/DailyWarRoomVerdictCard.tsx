@@ -63,7 +63,7 @@ function formatVolTermLabel(volTerm: RadarVolTermHysteresisModel | null | undefi
             : volTerm.ratio >= 0.95
               ? '趋平'
               : '升水'
-  return `期限比 ${ratioText} ${stateLabel}`
+  return `${ratioText} ${stateLabel}`
 }
 
 function formatFedExpectation(fed: FedRatePathModel | null | undefined): {
@@ -246,7 +246,7 @@ export function DailyWarRoomVerdictCard({
               : chip.value
         return {
           key: chip.key,
-          label: chip.label,
+          label: isVolTerm ? 'VIX/VIX3M 期限' : chip.label,
           value: resolvedValue,
           testId: ids.testId,
           valueTestId: ids.valueTestId,
@@ -340,12 +340,12 @@ export function DailyWarRoomVerdictCard({
             <div
               data-testid="radar-state-pill"
               className={cn(
-                'flex min-w-[120px] flex-1 flex-col justify-between gap-1 rounded-xl border px-3.5 py-2.5',
+                'flex min-w-0 flex-1 flex-col justify-between gap-1 overflow-hidden rounded-xl border px-3.5 py-2.5',
                 STATE_TILE_TONE_CLS[statePillTone],
               )}
             >
-              <span className="text-xs font-medium leading-none text-muted">市场状态</span>
-              <span className="text-lg font-semibold leading-tight tracking-tight whitespace-nowrap">
+              <span className="truncate text-xs font-medium leading-none text-muted">市场状态</span>
+              <span className="truncate text-base font-semibold leading-tight tracking-tight xl:text-lg">
                 {statePillLabel}
               </span>
             </div>
@@ -355,20 +355,20 @@ export function DailyWarRoomVerdictCard({
                 key={tile.key}
                 data-testid={tile.testId}
                 title={tile.title}
-                className="flex min-w-[128px] flex-1 flex-col justify-between gap-1 rounded-xl border border-border bg-elevated/75 px-3.5 py-2.5"
+                className="flex min-w-0 flex-1 flex-col justify-between gap-1 overflow-hidden rounded-xl border border-border bg-elevated/75 px-3.5 py-2.5"
               >
-                <span className="text-xs font-medium leading-none text-muted whitespace-nowrap">
+                <span className="truncate text-xs font-medium leading-none text-muted">
                   {tile.label}
                 </span>
-                <div className="flex items-baseline gap-1.5 whitespace-nowrap">
+                <div className="flex min-w-0 items-baseline gap-1.5">
                   <strong
                     data-testid={tile.valueTestId}
-                    className="font-mono text-lg font-semibold leading-tight text-primary tabular-nums"
+                    className="truncate font-mono text-base font-semibold leading-tight text-primary tabular-nums xl:text-lg"
                   >
                     {tile.odometer ? <OpticalOdometer value={tile.value} /> : tile.value}
                   </strong>
                   {tile.subtext && (
-                    <span className="font-mono text-xs font-medium text-secondary tabular-nums">
+                    <span className="shrink-0 font-mono text-xs font-medium text-secondary tabular-nums">
                       {tile.subtext}
                     </span>
                   )}

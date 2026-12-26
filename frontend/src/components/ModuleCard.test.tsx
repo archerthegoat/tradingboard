@@ -77,7 +77,8 @@ describe('v18 /max ModuleCard, DraggableContextBlock, useDshDrag & sanitizeModul
     expect(card).toHaveAttribute('data-module-id', 'radar:test-card')
     expect(card).not.toHaveAttribute('draggable', 'true')
     expect(header).not.toHaveAttribute('draggable', 'true')
-    expect(header).toHaveAttribute('title', DRAG_TOOLTIP)
+    expect(header).not.toHaveAttribute('title')
+    expect(screen.getByTestId('module-card-grip-radar:test-card')).toHaveAttribute('title', DRAG_TOOLTIP)
     expect(DRAG_TOOLTIP).toBe('拖入底部 DSH 浮窗作为上下文')
 
     // Zero "+ 上下文" / "已加入" attach buttons on ModuleCard

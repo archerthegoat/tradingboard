@@ -17,9 +17,12 @@ from typing import Any, Literal
 
 from sidecar import action_store, context_pack, deepseek_client, tb_client
 
-MAX_TOOL_ROUNDS = 4
-MAX_TOOL_CALLS = 8
-MAX_HISTORY_MESSAGES = 12
+MAX_TOOL_ROUNDS = 6
+MAX_TOOL_CALLS = 12
+MAX_HISTORY_MESSAGES = 24
+FAST_MAX_TOKENS = 4096
+DEEP_MAX_TOKENS = 16384
+TOOL_ROUND_MAX_TOKENS = 4096
 
 VALID_TRIGGER_METRICS: frozenset[str] = frozenset(
     {
@@ -3076,7 +3079,7 @@ def _sanitize_history(history: Sequence[Mapping[str, Any]] | None) -> list[dict[
     for msg in list(history or ())[-MAX_HISTORY_MESSAGES:]:
         if isinstance(msg, Mapping):
             role = str(msg.get("role") or "").strip().lower()
-            content = context_pack._clean_text(msg.get("content"), max_len=2000)
+            content = context_pack._clean_text(msg.get("content"), max_len=6000)
             if role in ("user", "assistant") and content:
                 out.append({"role": role, "content": content})
             else:
@@ -3200,7 +3203,7 @@ def stream_harness_chat(
     *,
     message: str,
     history: Sequence[Mapping[str, Any]] | None = None,
-    mode: Literal["fast", "deep"] = "fast",
+    mode: Literal["fast", "deep"] = "deep",
     ui_context: Mapping[str, Any] | None = None,
     conversation_id: str | None = None,
     client: tb_client.TradingBoardClient,
@@ -3209,7 +3212,7 @@ def stream_harness_chat(
     inbox_reader: Callable[[int], dict[str, Any]] | None = None,
 ) -> Iterator[tuple[str, dict[str, Any]]]:
     """Run the bounded Ring 0/1 tool-calling harness and yield `(sse_event, payload)` pairs."""
-    clean_msg = context_pack._clean_text(message, max_len=4000)
+    clean_msg = context_pack._clean_text(message, max_len=24000)
     if not clean_msg:
         yield ("error", {"error": "message 不能为空"})
         return
@@ -3288,7 +3291,7 @@ def stream_harness_chat(
                 messages,
                 model=ds_client.config.fast_model,
                 temperature=0.2,
-                max_tokens=1600,
+                max_tokens=FAST_MAX_TOKENS,
                 tools=list(OPENAI_TOOLS),
                 tool_choice="auto",
             ):
@@ -3354,7 +3357,7 @@ def stream_harness_chat(
                 messages,
                 model=ds_client.config.fast_model,
                 temperature=0.2,
-                max_tokens=1600,
+                max_tokens=TOOL_ROUND_MAX_TOKENS,
                 tools=list(OPENAI_TOOLS),
                 tool_choice="auto",
             )
@@ -3377,7 +3380,12 @@ def stream_harness_chat(
                         "role": "tool",
                         "tool_call_id": tc.id,
                         "content": json.dumps(
-                            {"error": "Tool call budget reached (max 8 calls per turn)"},
+                            {
+                                "error": (
+                                    "Tool call budget reached "
+                                    f"(max {MAX_TOOL_CALLS} calls per turn)"
+                                )
+                            },
                             ensure_ascii=False,
                         ),
                     }
@@ -3496,7 +3504,7 @@ def stream_harness_chat(
             deep_msgs,
             model=ds_client.config.deep_model,
             temperature=None,
-            max_tokens=2048,
+            max_tokens=DEEP_MAX_TOKENS,
             final_hash=final_hash,
             final_citation=final_citation,
             total_tool_calls=total_tool_calls,
@@ -3540,7 +3548,7 @@ def stream_harness_chat(
             synth_msgs,
             model=ds_client.config.fast_model,
             temperature=0.2,
-            max_tokens=1600,
+            max_tokens=FAST_MAX_TOKENS,
             final_hash=final_hash,
             final_citation=final_citation,
             total_tool_calls=total_tool_calls,

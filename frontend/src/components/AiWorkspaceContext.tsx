@@ -49,9 +49,9 @@ export type AiModuleContext = {
   data?: Record<string, AiModulePrimitive>
 }
 
-export const MAX_ATTACHED_CHARTS = 5
-export const MAX_ATTACHED_MODULES = 5
-export const MAX_MODULE_CONTEXT_BYTES = 2048
+export const MAX_ATTACHED_CHARTS = 8
+export const MAX_ATTACHED_MODULES = 8
+export const MAX_MODULE_CONTEXT_BYTES = 8192
 export const TB_CHART_FOCUS_MIME = 'application/x-tb-chart-focus'
 export const TB_MODULE_MIME = 'application/x-tb-module'
 export const AMBIENT_ONLY_STORAGE_KEY = 'tb:ambient-only'
@@ -111,14 +111,14 @@ export function sanitizeModuleContext(input: AiModuleContext): AiModuleContext |
       } else if (typeof rawVal === 'number' && Number.isFinite(rawVal)) {
         cleanedData[k] = rawVal
       } else if (typeof rawVal === 'string') {
-        cleanedData[k] = truncateToMaxBytes(rawVal.trim(), 240)
+        cleanedData[k] = truncateToMaxBytes(rawVal.trim(), 1000)
       }
       if (Object.keys(cleanedData).length >= 32) break
     }
     if (Object.keys(cleanedData).length > 0) out.data = cleanedData
   }
 
-  // Enforce strict 2,048-byte UTF-8 serialized cap by trimming data entries, then symbols.
+  // Enforce strict 8,192-byte UTF-8 serialized cap by trimming data entries, then symbols.
   if (utf8ByteLength(JSON.stringify(out)) > MAX_MODULE_CONTEXT_BYTES && out.data) {
     const keys = Object.keys(out.data)
     while (keys.length > 0 && utf8ByteLength(JSON.stringify(out)) > MAX_MODULE_CONTEXT_BYTES) {

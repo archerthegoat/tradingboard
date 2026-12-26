@@ -25,7 +25,7 @@ from typing import Any
 DEFAULT_API_BASE = "https://api.deepseek.com"
 DEFAULT_FAST_MODEL = "deepseek-chat"
 DEFAULT_DEEP_MODEL = "deepseek-reasoner"
-DEFAULT_TIMEOUT_SECONDS = 90.0
+DEFAULT_TIMEOUT_SECONDS = 180.0
 
 
 class DeepSeekConfigError(RuntimeError):
@@ -227,7 +227,7 @@ class DeepSeekClient:
         model: str,
         stream: bool,
         temperature: float | None = None,
-        max_tokens: int = 2048,
+        max_tokens: int = 8192,
         response_format: dict[str, Any] | None = None,
         tools: Sequence[Mapping[str, Any]] | None = None,
         tool_choice: str | Mapping[str, Any] | None = None,
@@ -277,7 +277,7 @@ class DeepSeekClient:
         *,
         model: str | None = None,
         temperature: float | None = None,
-        max_tokens: int = 2048,
+        max_tokens: int = 8192,
         response_format: dict[str, Any] | None = None,
         tools: Sequence[Mapping[str, Any]] | None = None,
         tool_choice: str | Mapping[str, Any] | None = None,
@@ -339,10 +339,10 @@ class DeepSeekClient:
         *,
         model: str | None = None,
         temperature: float | None = None,
-        max_tokens: int = 2048,
+        max_tokens: int = 8192,
         tools: Sequence[Mapping[str, Any]] | None = None,
         tool_choice: str | Mapping[str, Any] | None = None,
-        timeout: float = 120.0,
+        timeout: float = DEFAULT_TIMEOUT_SECONDS,
     ) -> Iterator[dict[str, Any]]:
         """Stream OpenAI-compatible SSE chunks as structured events (with tool_calls support)."""
         chosen_model = self.config.fast_model if model is None else model
@@ -492,10 +492,10 @@ class DeepSeekClient:
         *,
         model: str | None = None,
         temperature: float | None = None,
-        max_tokens: int = 2048,
+        max_tokens: int = 8192,
         tools: Sequence[Mapping[str, Any]] | None = None,
         tool_choice: str | Mapping[str, Any] | None = None,
-        timeout: float = 120.0,
+        timeout: float = DEFAULT_TIMEOUT_SECONDS,
     ) -> Iterator[dict[str, Any]]:
         """Alias of `stream_chat` for OpenAI-style tool-calling & dual-stage streaming."""
         return self.stream_chat(

@@ -50,8 +50,8 @@ class ChatMessageModel(_StrictBody):
 class SidecarChatRequest(BaseModel):
     model_config = ConfigDict(extra="ignore", populate_by_name=True)
 
-    message: str = Field(min_length=1, max_length=4000)
-    mode: Literal["fast", "deep"] = "fast"
+    message: str = Field(min_length=1, max_length=24000)
+    mode: Literal["fast", "deep"] = "deep"
     history: list[ChatMessageModel] = Field(default_factory=list)
     context: dict[str, Any] | None = None
     ui_context: dict[str, Any] | None = None
@@ -936,7 +936,7 @@ def create_app(runtime: SidecarRuntime | None = None, *, enforce_isolation: bool
         page: str = Query(default="radar"),
         symbol: str = Query(default=""),
         strategy_id: str = Query(default=""),
-        mode: Literal["fast", "deep"] = Query(default="fast"),
+        mode: Literal["fast", "deep"] = Query(default="deep"),
         q: str = Query(default=""),
     ) -> StreamingResponse:
         ds_client = _require_ds_client()
@@ -985,7 +985,7 @@ def create_app(runtime: SidecarRuntime | None = None, *, enforce_isolation: bool
                     messages,
                     model=chosen_model,
                     temperature=None if mode == "deep" else 0.2,
-                    max_tokens=2048,
+                    max_tokens=16384 if mode == "deep" else 4096,
                 ):
                     ctype = str(chunk.get("type") or "")
                     if ctype == "reasoning":
