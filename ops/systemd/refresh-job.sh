@@ -17,6 +17,8 @@ LOG_FILE="${TB_REFRESH_LOG:-$REPO_ROOT/data/logs/refresh.log}"
 LOCK_FILE="${TB_REFRESH_LOCK:-$REPO_ROOT/data/logs/refresh.lock}"
 LOCK_WAIT_SECONDS="${TB_REFRESH_LOCK_WAIT_SECONDS:-0}"
 RETENTION_DAYS="${TB_BACKUP_RETENTION_DAYS:-14}"
+TB_BACKUP_MAX_KEEP="${TB_BACKUP_MAX_KEEP:-5}"
+TB_BACKUP_MIN_FREE_MB="${TB_BACKUP_MIN_FREE_MB:-3072}"
 REFRESH_MODE="${TB_REFRESH_MODE:-eod}"
 SPX_SOURCE="${TB_SPX_SOURCE:-}"
 MAKE_BIN="${TB_MAKE_BIN:-make}"
@@ -48,6 +50,16 @@ fi
 
 if ! [[ "$RETENTION_DAYS" =~ ^[0-9]+$ ]]; then
   echo "error: TB_BACKUP_RETENTION_DAYS must be a non-negative integer (got '$RETENTION_DAYS')" >&2
+  exit 2
+fi
+
+if ! [[ "$TB_BACKUP_MAX_KEEP" =~ ^[0-9]+$ ]]; then
+  echo "error: TB_BACKUP_MAX_KEEP must be a non-negative integer (got '$TB_BACKUP_MAX_KEEP')" >&2
+  exit 2
+fi
+
+if ! [[ "$TB_BACKUP_MIN_FREE_MB" =~ ^[0-9]+$ ]]; then
+  echo "error: TB_BACKUP_MIN_FREE_MB must be a non-negative integer (got '$TB_BACKUP_MIN_FREE_MB')" >&2
   exit 2
 fi
 
@@ -270,6 +282,30 @@ os.replace(tmp, out_path)
 PYEOF
 }
 
+prune_backups() {
+  local backup_dir="$REPO_ROOT/data/backups"
+  if [ ! -d "$backup_dir" ]; then
+    return 0
+  fi
+  find "$backup_dir" -maxdepth 1 -type f -name '*.sqlite' -mtime +"$RETENTION_DAYS" -delete || true
+  shopt -s nullglob
+  local existing=("$backup_dir"/*.sqlite)
+  shopt -u nullglob
+  if [ "${#existing[@]}" -gt "$TB_BACKUP_MAX_KEEP" ]; then
+    local idx=0
+    local f=""
+    while IFS= read -r f; do
+      if [ -z "$f" ]; then
+        continue
+      fi
+      idx=$((idx + 1))
+      if [ "$idx" -gt "$TB_BACKUP_MAX_KEEP" ]; then
+        rm -f "$f" || true
+      fi
+    done < <(ls -1t "${existing[@]}" 2>/dev/null || true)
+  fi
+}
+
 run_all() {
   local rc=0
   local step_rc=0
@@ -342,14 +378,24 @@ run_all() {
     echo "INFO: SEC_USER_AGENT unset (or TB_SKIP_FUNDAMENTALS=1); skipping daily EDGAR watchlist check"
   fi
 
-  step_rc=0
-  "$MAKE_BIN" backup || step_rc=$?
-  if [ "$step_rc" -ne 0 ]; then
-    echo "WARN: make backup exited with $step_rc"
-    rc=$step_rc
+  if [ "$rc" -ne 0 ]; then
+    echo "WARN: skipping make backup because earlier EOD step failed (rc=$rc)"
+  else
+    local free_mb=""
+    free_mb="$(df -Pm "$REPO_ROOT/data" 2>/dev/null | awk 'NR==2 {print $4}' || true)"
+    if [[ "$free_mb" =~ ^[0-9]+$ ]] && [ "$free_mb" -lt "$TB_BACKUP_MIN_FREE_MB" ]; then
+      echo "WARN: skipping make backup due to low free disk (${free_mb}MB < ${TB_BACKUP_MIN_FREE_MB}MB)"
+    else
+      step_rc=0
+      "$MAKE_BIN" backup || step_rc=$?
+      if [ "$step_rc" -ne 0 ]; then
+        echo "WARN: make backup exited with $step_rc"
+        rc=$step_rc
+      fi
+    fi
   fi
 
-  find "$REPO_ROOT/data/backups" -maxdepth 1 -type f -name '*.sqlite' -mtime +"$RETENTION_DAYS" -delete || true
+  prune_backups
 
   warm_cache
 

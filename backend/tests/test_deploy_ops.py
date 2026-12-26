@@ -389,19 +389,20 @@ exit 0
     res = subprocess.run(
         ["/bin/bash", str(REFRESH_SCRIPT)], env=env, capture_output=True, text=True
     )
-    # Non-zero exit from `make refresh` is preserved even though subsequent steps ran.
+    # Non-zero exit from `make refresh` is preserved; `make backup` is skipped on failed EOD.
     assert res.returncode == 1
     calls = calls_log.read_text(encoding="utf-8").splitlines()
     assert calls == [
         "make refresh",
         "make refresh-spx SOURCE=yahoo",
-        "make backup",
-        f"gcloud storage cp {backups}/20261201-070000.sqlite gs://example-bucket/tradingboard/",
+        f"gcloud storage cp {recent_bk} gs://example-bucket/tradingboard/",
     ]
     assert not old_bk.exists()
     assert recent_bk.exists()
-    assert (backups / "20261201-070000.sqlite").exists()
-    assert "WARN: make refresh exited with 1" in log_file.read_text(encoding="utf-8")
+    assert not (backups / "20261201-070000.sqlite").exists()
+    log_text = log_file.read_text(encoding="utf-8")
+    assert "WARN: make refresh exited with 1" in log_text
+    assert "WARN: skipping make backup" in log_text
 
 
 def test_refresh_job_rejects_bad_retention_and_handles_empty_backups_with_gcs(tmp_path):
