@@ -252,7 +252,6 @@ afterEach(() => {
 
 describe('v6.1 /quant Obsidian War-Room Showcase', () => {
   test('QuantPage renders semantic <main> landmark, <h1>, MethodologyPopover, collapsible rail, and zero top dev-metadata bloat', async () => {
-    const user = userEvent.setup()
     const strat = makeSampleStrategy(1, 'spx_drawdown_guard', '标普回撤护盾')
 
     vi.stubGlobal(
@@ -307,18 +306,15 @@ describe('v6.1 /quant Obsidian War-Room Showcase', () => {
     expect(heroStrip).toHaveTextContent('总夏普')
     expect(heroStrip).toHaveTextContent('超额 IR')
     expect(heroStrip).toHaveTextContent('最大回撤 MaxDD')
-    expect(heroStrip).toHaveTextContent('门控进度')
+    expect(within(heroStrip).getByLabelText(/门控进度/)).toBeInTheDocument()
     expect(heroStrip).not.toHaveTextContent('missing_matching_pass_dev')
     expect(heroStrip).not.toHaveTextContent('32b151b7e4f9')
     expect(heroStrip).not.toHaveTextContent('不可变规格 (strategy/3)')
     expect(heroStrip.textContent ?? '').not.toMatch(FORBIDDEN_WORDING_RE)
 
-    // Collapsible sticky left strategy rail toggles cleanly
+    // Sticky left strategy rail sits cleanly beside detail workspace (dead railCollapsed toggle removed)
     expect(screen.getByRole('complementary', { name: '策略排行榜矩阵' })).toBeInTheDocument()
-    await user.click(screen.getByRole('button', { name: '收起策略侧栏' }))
-    expect(screen.queryByRole('complementary', { name: '策略排行榜矩阵' })).toBeNull()
-    await user.click(screen.getByRole('button', { name: '展开策略侧栏' }))
-    expect(screen.getByRole('complementary', { name: '策略排行榜矩阵' })).toBeInTheDocument()
+    expect(screen.queryByRole('button', { name: '收起策略侧栏' })).toBeNull()
   })
 
   test('BacktestComparisonMatrix renders all 4 multi-backtest visual panels in a 2x2 grid', async () => {
@@ -542,8 +538,12 @@ describe('v6.1 /quant Obsidian War-Room Showcase', () => {
     )
 
     const mcPanel = await screen.findByRole('region', { name: '蒙特卡洛模拟' })
-    const sigPanel = await screen.findByRole('region', { name: '实时只读信号契约预览' })
-    await waitFor(() => expect(sigPanel).toHaveTextContent('数据齐备'))
+    // Non-promoted / stale signal MUST collapse inside closed 历史回放 · 仅研究 disclosure (P0 #1 honest labeling!)
+    const sigDisclosure = await screen.findByRole('region', { name: '历史回放 · 仅研究信号折叠区' })
+    expect(sigDisclosure).toHaveTextContent('非实时')
+    await userEvent.click(within(sigDisclosure).getByRole('button', { name: /历史回放 · 仅研究/ }))
+    const sigPanel = await within(sigDisclosure).findByRole('region', { name: '历史回放研究信号预览' })
+    await waitFor(() => expect(sigPanel).toHaveTextContent('历史回放 · 截至 2026-12-08 · 非实时'))
 
     // Dual fans with spaghetti paths + Track C sample_path_steps / sample_path_tags + backend TUW histogram rendered
     const eqSvg = within(mcPanel).getByRole('img', { name: '蒙特卡洛净值分位扇形图' })
@@ -558,8 +558,8 @@ describe('v6.1 /quant Obsidian War-Room Showcase', () => {
     expect(tuwCard).toHaveAttribute('data-hist-source', 'empirical')
     expect(tuwCard).toHaveTextContent('真实经验分布')
 
-    // Crisp Chinese institutional badges present
-    expect(sigPanel).toHaveTextContent('数据齐备')
+    // Crisp Chinese institutional badges present (honest non-live label!)
+    expect(sigPanel).toHaveTextContent('历史回放 · 截至 2026-12-08 · 非实时')
     expect(sigPanel).toHaveTextContent('仅研究')
     expect(sigPanel).toHaveTextContent('数据滞后')
     expect(within(sigPanel).getByRole('img', { name: '组合目标暴露仪表盘' })).toBeInTheDocument()
@@ -1886,8 +1886,8 @@ describe('v6.1 /quant Obsidian War-Room Showcase', () => {
     expect(auditBtn).toHaveAttribute('aria-expanded', 'true')
     expect(await screen.findByRole('region', { name: '策略门控漏斗与双基准审计' })).toBeInTheDocument()
 
-    // Clicking ✦ 问 DeepSeek：怎么改进？ opens Copilot with strategy improvement prompt
-    await user.click(screen.getByRole('button', { name: /问 DeepSeek：怎么改进/ }))
+    // Clicking ✦ 问 DSH：怎么改进？ opens DSH with strategy improvement prompt
+    await user.click(screen.getByRole('button', { name: /问 DSH：怎么改进/ }))
     expect(screen.getByTestId('quant-ai-context-probe')).toHaveTextContent('"drawerOpen":true')
     expect(screen.getByTestId('quant-ai-context-probe')).toHaveTextContent('spx_drawdown_guard')
 

@@ -527,15 +527,13 @@ test('v12.0 /radar renders pure deterministic WarRoomIntelligencePlate with ZERO
   expect(within(exStrip).getAllByRole('link', { name: /自选与提醒/ })).toHaveLength(1)
   expect(within(exStrip).getByRole('link', { name: /进入自选与提醒/ })).toHaveAttribute('href', '/portfolio')
 
-  // 3. Bottom Compact 1-Line Quant Verification Rail (with factor lab, /options, & unreviewed OOS!)
-  const rail = screen.getByTestId('radar-quant-event-rail')
-  expect(rail).toHaveTextContent('已上线策略 (0)')
-  expect(rail).toHaveTextContent('历史特征触发 (0)')
-  expect(await within(rail).findByText(/存活因子/)).toBeInTheDocument()
-  expect(rail).toHaveTextContent('存活因子 (3/20)')
-  expect(rail).toHaveTextContent('待解封 OOS (1)')
-  // Redundant bottom 核心工作台快捷入口 nav rail removed per v17 /max redesign.
-  expect(within(rail).queryByRole('navigation', { name: '核心工作台快捷入口' })).toBeNull()
+  // 3. Redundant bottom Band 3 rail removed; P1/P2/P3 live snapshot well links directly to /quant
+  expect(screen.queryByTestId('radar-quant-event-rail')).toBeNull()
+  const quantWell = screen.getByTestId('radar-quant-signals-well')
+  expect(within(quantWell).getByRole('link', { name: /进入量化信号/ })).toHaveAttribute('href', '/quant')
+  expect(quantWell).toHaveTextContent('P1')
+  expect(quantWell).toHaveTextContent('P2')
+  expect(quantWell).toHaveTextContent('P3')
   expect(screen.queryByTestId('zero-promoted-pipeline-bar')).toBeNull()
   expect(screen.queryByLabelText('宏观事件观察池雷达')).toBeNull()
 
@@ -700,10 +698,10 @@ test('v11.0 /radar surfaces urgent red-light exceptions (pending dossiers, fired
   await user.click(within(list).getByRole('button', { name: '打开 NVDA 标的速览' }))
   expect(screen.getByTestId('radar-probe')).toHaveTextContent('page=radar')
 
-  // Rail shows counts, L0 exposure bar mounts WITHOUT per-strategy pulse charts, and duplicate RadarActiveEventsPanel is removed!
-  const rail = screen.getByTestId('radar-quant-event-rail')
-  expect(rail).toHaveTextContent('已上线策略 (1)')
-  expect(rail).toHaveTextContent('历史特征触发 (1)')
+  // Redundant Band 3 rail removed; L0 exposure bar mounts WITHOUT per-strategy pulse charts, and duplicate RadarActiveEventsPanel is removed!
+  expect(screen.queryByTestId('radar-quant-event-rail')).toBeNull()
+  const quantWell = screen.getByTestId('radar-quant-signals-well')
+  expect(quantWell).toHaveTextContent('风险事件 1')
   const exposureBar = screen.getByRole('region', { name: '已晋升策略实时暴露监控' })
   expect(exposureBar).toHaveTextContent('85.0%')
   expect(within(exposureBar).getByTestId('view-strategy-traces-link')).toHaveAttribute('href', '/quant?tab=strategies')
@@ -777,7 +775,8 @@ test('Legacy 404 fallback on /api/screens/radar degrades cleanly without crashin
 
   const hud = await screen.findByTestId('radar-macro-hud-ribbon')
   await waitFor(() => expect(within(hud).getByTestId('daily-posture-badge')).toHaveTextContent('常态扩张'))
-  expect(screen.getByTestId('radar-quant-event-rail')).toHaveTextContent('已上线策略 (0)')
+  expect(screen.queryByTestId('radar-quant-event-rail')).toBeNull()
+  expect(screen.getByTestId('radar-quant-signals-well')).toBeInTheDocument()
 })
 
 test('Legacy 404 fallback surfaces per-strategy role=alert when /api/strategies/{id}/signal fails', async () => {

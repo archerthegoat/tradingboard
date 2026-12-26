@@ -7,7 +7,7 @@ import {
   spxWeeklyPriorsQuery,
 } from '@/api/queries'
 import type { components } from '@/api/schema'
-import { DraggableContextBlock, ModuleCard } from '@/components/ModuleCard'
+import { DraggableContextBlock } from '@/components/ModuleCard'
 import { StatusBadge } from '@/components/Primitives'
 import { cn } from '@/lib/utils'
 import { isNum } from '@/pages/market/marketFormat'
@@ -824,7 +824,7 @@ function BranchProbBar({
 }
 
 export function SpxPathConeCard({
-  compact = false,
+  compact = true,
   dataOverride,
   compactSummary,
 }: {
@@ -1247,49 +1247,6 @@ export function SpxPathConeCard({
             </div>
           )}
 
-          {!compact && scorecard && (
-            <div
-              data-testid="spx-path-scorecard"
-              className="grid grid-cols-2 gap-2.5 text-xs tabular-nums sm:grid-cols-4"
-            >
-              <div className="tb-porcelain flex flex-col gap-0.5 px-3 py-2">
-                <span className="text-muted">252D Brier</span>
-                <span className="font-mono text-sm font-semibold text-primary">
-                  {isNum(scorecard.brier_score) ? scorecard.brier_score.toFixed(3) : '—'}
-                </span>
-              </div>
-              <div className="tb-porcelain flex flex-col gap-0.5 px-3 py-2">
-                <span className="text-muted">BSS vs 均匀</span>
-                <span
-                  className={cn(
-                    'font-mono text-sm font-semibold',
-                    isNum(scorecard.brier_skill_vs_uniform)
-                      ? scorecard.brier_skill_vs_uniform > 0
-                        ? 'text-pos'
-                        : 'text-neg'
-                      : 'text-muted',
-                  )}
-                >
-                  {isNum(scorecard.brier_skill_vs_uniform)
-                    ? `${scorecard.brier_skill_vs_uniform > 0 ? '+' : ''}${scorecard.brier_skill_vs_uniform.toFixed(3)}`
-                    : '—'}
-                </span>
-              </div>
-              <div className="tb-porcelain flex flex-col gap-0.5 px-3 py-2">
-                <span className="text-muted">68% 实际覆盖</span>
-                <span className="font-mono text-sm font-semibold text-primary">
-                  {isNum(scorecard.cov_68_pct) ? `${scorecard.cov_68_pct.toFixed(1)}%` : '—'}
-                </span>
-              </div>
-              <div className="tb-porcelain flex flex-col gap-0.5 px-3 py-2">
-                <span className="text-muted">90% 实际覆盖</span>
-                <span className="font-mono text-sm font-semibold text-primary">
-                  {isNum(scorecard.cov_90_pct) ? `${scorecard.cov_90_pct.toFixed(1)}%` : '—'}
-                </span>
-              </div>
-            </div>
-          )}
-
           {compact && fallbackSummary == null && data.days.length > 0 && (
             <div className="flex flex-wrap items-center justify-between gap-2 font-mono text-xs text-muted tabular-nums">
               <span>
@@ -1334,63 +1291,32 @@ export function SpxPathConeCard({
       <footer className="flex flex-wrap items-center justify-between gap-2 border-t border-border pt-2 text-xs text-muted">
         <span>FHS 因果条件中位重采样 · 统计学波动推演，非支撑/阻力位</span>
         <span className="font-mono">
-          {data?.model_version ?? fallbackSummary?.model_version ?? 'spx-path-v1'}
+          {data?.model_version || fallbackSummary?.model_version || 'spx-path-v2'}
         </span>
       </footer>
     </div>
   )
 
-  if (compact) {
-    return (
-      <DraggableContextBlock
-        moduleId="radar:spx-path-cone"
-        kind="spx_path_cone"
-        title="SPX 5D 概率路径推演"
-        asOf={asOfVal}
-        route="/radar"
-        symbols={['SPX']}
-        compact
-        testId="spx-path-cone-compact"
-        getContext={() => ({
-          spot: isNum(spotVal) ? Math.round(spotVal) : null,
-          horizon_days: data?.horizon_days ?? fallbackSummary?.horizon_days ?? 5,
-          bear: branches ? Number(branches.bear.toFixed(2)) : null,
-          range: branches ? Number(branches.range.toFixed(2)) : null,
-          bull: branches ? Number(branches.bull.toFixed(2)) : null,
-          is_sr_wall: false,
-        })}
-      >
-        {body}
-      </DraggableContextBlock>
-    )
-  }
-
   return (
-    <ModuleCard
-      moduleId="volatility:spx-path-cone"
+    <DraggableContextBlock
+      moduleId="radar:spx-path-cone"
       kind="spx_path_cone"
-      title="SPX 概率路径推演锥（FHS 5D）"
-      subtitle={`截至 ${asOfVal ?? '—'} · 15D K线 + 68% / 90% 因果扇形带 · 非支撑/阻力位`}
+      title="SPX 5D 概率路径推演"
       asOf={asOfVal}
-      route="/market?tab=volatility"
+      route="/radar"
       symbols={['SPX']}
-      testId="spx-path-cone-card"
+      compact
+      testId="spx-path-cone-compact"
       getContext={() => ({
         spot: isNum(spotVal) ? Math.round(spotVal) : null,
-        horizon_days: data?.horizon_days ?? 5,
-        brier_score: isNum(scorecard?.brier_score)
-          ? Number(scorecard!.brier_score!.toFixed(3))
-          : null,
-        cov_68_pct: isNum(scorecard?.cov_68_pct)
-          ? Number(scorecard!.cov_68_pct!.toFixed(1))
-          : null,
-        cov_90_pct: isNum(scorecard?.cov_90_pct)
-          ? Number(scorecard!.cov_90_pct!.toFixed(1))
-          : null,
+        horizon_days: data?.horizon_days ?? fallbackSummary?.horizon_days ?? 5,
+        bear: branches ? Number(branches.bear.toFixed(2)) : null,
+        range: branches ? Number(branches.range.toFixed(2)) : null,
+        bull: branches ? Number(branches.bull.toFixed(2)) : null,
         is_sr_wall: false,
       })}
     >
       {body}
-    </ModuleCard>
+    </DraggableContextBlock>
   )
 }

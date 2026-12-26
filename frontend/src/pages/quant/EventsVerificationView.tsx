@@ -23,6 +23,7 @@ import {
   type RadarHorizonImpact,
 } from '@/api/queries'
 import { useAiWorkspace, useReportAiContext } from '@/components/AiWorkspaceContext'
+import { AI_NAME } from '@/components/dshDrag'
 import { CHART_COLORS } from '@/components/charts/chartTheme'
 import { ResponsiveSvgChart, type SvgTooltipState } from '@/components/charts/ResponsiveSvgChart'
 import { WarRoomSvgDefs } from '@/components/charts/warRoomSvg'
@@ -473,7 +474,7 @@ export function EventsVerificationView({
                     }
                     className="inline-flex h-7 items-center gap-1.5 rounded-md border border-warn/35 bg-warn/[0.08] px-2.5 text-xs font-medium text-primary transition-colors hover:border-warn/60 hover:bg-warn/[0.14]"
                   >
-                    <span>问 DeepSeek：怎么改进？</span>
+                    <span>问 {AI_NAME}：怎么改进？</span>
                   </button>
                   {selectedGroup.versions.length > 1 && (
                     <div className="flex shrink-0 items-center gap-1.5">
@@ -669,6 +670,7 @@ export function EventsVerificationView({
                 errorMessage={timelineQuery.error instanceof Error ? timelineQuery.error.message : undefined}
                 focusedEpisode={focusedEp}
                 onClearFocus={() => setFocusedEp(null)}
+                oosEpisodeCount={v2?.oos?.n_episodes ?? timelineData?.oos_snapshot?.n_episodes ?? selectedEvent.oos_snapshot?.n_episodes ?? null}
               />
             </div>
 
@@ -765,9 +767,9 @@ export function EventsVerificationView({
                         <th className="px-3 py-2 text-left font-medium">#</th>
                         <th className="px-2 py-2 text-left font-medium">触发区间</th>
                         <th className="px-2 py-2 text-center font-medium">阶段</th>
-                        <th className="px-2 py-2 text-right font-medium">21日收益</th>
-                        <th className="px-2 py-2 text-right font-medium">63日收益</th>
-                        <th className="px-3 py-2 text-right font-medium">63日回撤</th>
+                        <th className="px-2 py-2 text-right font-medium">21d 原始收益</th>
+                        <th className="px-2 py-2 text-right font-medium">63d 原始收益</th>
+                        <th className="px-3 py-2 text-right font-medium">63d 最大回撤</th>
                       </tr>
                     </thead>
                     <tbody>
@@ -1080,8 +1082,8 @@ function HorizonMiniTable({
             <th className="px-2.5 py-1.5 text-left font-medium">周期</th>
             <th className="px-2 py-1.5 text-right font-medium">轮次</th>
             <th className="px-2 py-1.5 text-right font-medium">胜率</th>
-            <th className="px-2 py-1.5 text-right font-medium">{isDrawdownBasis ? '中位回撤' : '中位'}</th>
-            <th className="px-2 py-1.5 text-right font-medium">{isDrawdownBasis ? '回撤超额' : '超额'}</th>
+            <th className="px-2 py-1.5 text-right font-medium">{isDrawdownBasis ? '原始中位回撤' : '原始中位'}</th>
+            <th className="px-2 py-1.5 text-right font-medium">{isDrawdownBasis ? '回撤超额' : '超额 (vs 基准)'}</th>
             <th className="px-2.5 py-1.5 text-right font-medium">MAE</th>
           </tr>
         </thead>
@@ -1101,7 +1103,7 @@ function HorizonMiniTable({
                 className={cn('border-b border-border last:border-b-0', isPrimary && 'bg-warn/[0.09] font-medium')}
               >
                 <td className="px-2.5 py-1.5 text-primary whitespace-nowrap">
-                  {h.horizon_days}日{isPrimary ? ' ★' : ''}
+                  {h.horizon_days}d{isPrimary ? ' ★' : ''}
                 </td>
                 <td className="px-2 py-1.5 text-right font-mono text-primary">{h.n_episodes}</td>
                 <td className="px-2 py-1.5 text-right font-mono text-primary">{fmtWinRate(h.win_rate_pct)}</td>
@@ -1111,10 +1113,10 @@ function HorizonMiniTable({
                     midVal == null ? 'text-muted' : fav ? (direction === 'worse' ? 'text-warn' : 'text-pos') : 'text-neg',
                   )}
                 >
-                  {fmtSignedPct(midVal)}
+                  {fmtSignedPct(midVal)} <span className="text-muted">({h.horizon_days}d 原始)</span>
                 </td>
                 <td className="px-2 py-1.5 text-right font-mono text-primary" title={h.stat_basis}>
-                  {fmtSignedPp(excessVal)}
+                  {fmtSignedPp(excessVal)} <span className="text-muted">({h.horizon_days}d 超额)</span>
                 </td>
                 <td className="px-2.5 py-1.5 text-right font-mono text-secondary">{fmtSignedPct(h.max_drawdown_pct)}</td>
               </tr>
@@ -1173,6 +1175,17 @@ function DevVsOosCard({
 
   return (
     <TelemetryPlate
+      moduleId={`quant:event-dev-oos:${event.key}:v${event.version}`}
+      moduleKind="event_dev_vs_oos"
+      route={`/quant/lab?tab=events&key=${encodeURIComponent(event.key)}`}
+      getContext={() => ({
+        event_key: event.key,
+        version: event.version,
+        dev_episodes: v2?.n_episodes_dev ?? timeline?.episode_horizons_dev?.[0]?.n_episodes ?? null,
+        oos_episodes: v2?.oos?.n_episodes ?? oosSnap?.n_episodes ?? null,
+        primary_horizon: primaryH,
+        dev_excess_pp: devHeadlineObs,
+      })}
       ariaLabel="双阶段对照（回测 Dev vs 封存验证 OOS）"
       title="双阶段表现对照（样本内 Dev vs 封存 OOS）"
       subtitle={`切分线 ${oosStart}`}

@@ -24,9 +24,9 @@ import {
 } from '@/api/sidecar'
 import { type AiActionCardResolution, AiActionConfirmCard } from '@/components/AiActionConfirmCard'
 import { useAiWorkspace, useReportAiContext } from '@/components/AiWorkspaceContext'
-import { DraggableContextBlock } from '@/components/ModuleCard'
-import { OpticalOdometer, OpticalPlate, TactileButton } from '@/components/motion'
-import { Segmented, type SegmentedOption, StatusBadge, StatusGem, type StatusGemTone } from '@/components/Primitives'
+import { AI_NAME } from '@/components/dshDrag'
+import { OpticalPlate, TactileButton } from '@/components/motion'
+import { Segmented, type SegmentedOption, StatusBadge, StatusGem } from '@/components/Primitives'
 import { useUrlState } from '@/lib/urlState'
 import { cn } from '@/lib/utils'
 import {
@@ -551,67 +551,26 @@ export function PortfolioPage() {
     return base
   }, [allWatchlistRows.length, coreTriggerRows.length, holdingsRows.length, pendingReviews.length, planRows.length, showDossiersTab, watchRows.length])
 
-  const metrics: readonly {
-    label: string
-    value: number
-    tone: string
-    gem?: StatusGemTone
-    rail?: string
-  }[] = [
-    {
-      label: '核心观察',
-      value: holdingsRows.length,
-      tone: holdingsRows.length > 0 ? 'text-primary' : 'text-secondary',
-      gem: holdingsRows.length > 0 ? 'pos' : undefined,
-      rail: holdingsRows.length > 0 ? 'border-l-2 border-l-pos/60' : undefined,
-    },
-    {
-      label: '待买计划',
-      value: planRows.length,
-      tone: 'text-warn',
-      gem: planRows.length > 0 ? 'warn' : undefined,
-      rail: planRows.length > 0 ? 'border-l-2 border-l-warn/75' : undefined,
-    },
-    { label: '观察列表', value: watchRows.length, tone: 'text-secondary' },
-    {
-      label: '已触发提醒',
-      value: firedTriggerCount,
-      tone: firedTriggerCount > 0 ? 'text-neg' : 'text-primary',
-      gem: firedTriggerCount > 0 ? 'neg' : undefined,
-      rail: firedTriggerCount > 0 ? 'border-l-2 border-l-neg/85' : undefined,
-    },
-    { label: '14D 财报窗口', value: upcomingEarningsCount, tone: upcomingEarningsCount > 0 ? 'text-warn' : 'text-primary' },
-    ...(showDossiersTab
-      ? [{ label: '估值档案复核', value: pendingReviews.length, tone: pendingReviews.length > 0 ? 'text-warn' : 'text-primary' }]
-      : []),
-  ]
-
   return (
     <main className="min-h-0 flex-1 overflow-y-auto overscroll-y-contain text-primary">
       <div className="mx-auto flex max-w-[1320px] flex-col gap-6 px-5 pt-6 pb-24 sm:px-8">
-        {/* Editorial Heading + Airy 6-Metric Brushed-Graphite KPI Strip */}
+        {/* Clean Header aligned with sidebar nav label (`自选与估值`) */}
         <section
-          aria-label="自选与提醒状态总览"
+          aria-label="自选与估值状态总览"
           data-testid="watchlist-status-strip"
-          className="flex flex-col gap-5"
+          className="flex flex-col gap-3"
         >
-          <header className="flex flex-wrap items-end justify-between gap-4">
-            <div className="flex min-w-0 flex-col gap-1.5">
-              <div className="inline-flex items-center gap-2 text-xs font-medium tracking-[0.06em] text-warn">
-                <StatusGem tone="warn" />
-                <span>三桶隔离 · portfolio &gt; plan &gt; watch</span>
-              </div>
-              <div className="flex flex-wrap items-center gap-3">
-                <BellRing className="h-5 w-5 shrink-0 text-warn" aria-hidden="true" />
-                <h1 className="tb-hero-metallic text-[28px] font-semibold leading-tight tracking-tight">
-                  自选与提醒
-                </h1>
-                {radar?.feed_freshness?.watchlist_updated_at && (
-                  <span className="font-mono text-xs text-muted tabular-nums">
-                    自选同步 {formatPublishedTimeShort(radar.feed_freshness.watchlist_updated_at)}
-                  </span>
-                )}
-              </div>
+          <header className="flex flex-wrap items-center justify-between gap-4">
+            <div className="flex flex-wrap items-center gap-3">
+              <BellRing className="h-5 w-5 shrink-0 text-warn" aria-hidden="true" />
+              <h1 className="tb-hero-metallic text-[28px] font-semibold leading-tight tracking-tight">
+                自选与估值
+              </h1>
+              {radar?.feed_freshness?.watchlist_updated_at && (
+                <span className="font-mono text-xs text-muted tabular-nums">
+                  自选同步 {formatPublishedTimeShort(radar.feed_freshness.watchlist_updated_at)}
+                </span>
+              )}
             </div>
 
             <div className="flex flex-wrap items-center gap-2.5 text-xs tabular-nums">
@@ -630,46 +589,6 @@ export function PortfolioPage() {
               </TactileButton>
             </div>
           </header>
-
-          <DraggableContextBlock
-            moduleId="portfolio:kpi-summary"
-            kind="portfolio_summary"
-            title="自选与提醒概览 KPI"
-            route="/portfolio"
-            compact
-            getContext={() => ({
-              holdings: holdingsRows.length,
-              plan: planRows.length,
-              watch: watchRows.length,
-              fired_triggers: firedTriggerCount,
-              earnings_14d: upcomingEarningsCount,
-              pending_dossiers: pendingReviews.length,
-            })}
-          >
-          <div
-            data-testid="portfolio-kpi-grid"
-            className={cn(
-              'grid grid-cols-2 gap-3 sm:grid-cols-3 tabular-nums',
-              showDossiersTab ? 'lg:grid-cols-6' : 'lg:grid-cols-5',
-            )}
-          >
-            {metrics.map((m) => (
-              <div
-                key={m.label}
-                className={cn('tb-plate flex min-w-0 flex-col gap-2.5 px-5 py-4', m.rail)}
-              >
-                <div className="flex items-center justify-between gap-2">
-                  <span className="text-xs font-medium tracking-[0.06em] text-muted">{m.label}</span>
-                  {m.gem && <StatusGem tone={m.gem} />}
-                </div>
-                {' '}
-                <strong className={cn('font-mono text-kpi font-light leading-none tracking-[-0.025em] tabular-nums', m.tone)}>
-                  <OpticalOdometer value={m.value} />
-                </strong>
-              </div>
-            ))}
-          </div>
-          </DraggableContextBlock>
         </section>
 
         {/* Inline 0-LLM Manual Watchlist Add Bar + Shared Confirm Card Slot */}
@@ -1010,7 +929,7 @@ export function PortfolioPage() {
                   }
                 >
                   <SlidersHorizontal className="h-3.5 w-3.5 text-warn" aria-hidden="true" />
-                  <span>通过 Copilot 引导同步</span>
+                  <span>问 {AI_NAME} 引导同步</span>
                 </TactileButton>
               </div>
             </div>
@@ -1018,7 +937,7 @@ export function PortfolioPage() {
             <div className="tb-porcelain flex flex-col gap-1.5 px-5 py-4 text-xs">
               <div className="text-table font-medium text-primary">同步自选分组以启用完整提醒</div>
               <p className="leading-relaxed text-secondary">
-                点击上方「粘贴 TradingView 同步」直接粘贴导出清单，或在右侧 Copilot 中输入 <span className="font-mono font-medium text-warn">/watch</span> 发起同步提案，一键确认后即可导入核心观察与待买计划列表（支持美股个股与 ETF 实时行情快照）。
+                点击上方「粘贴 TradingView 同步」直接粘贴导出清单，或在右侧 {AI_NAME} 中输入 <span className="font-mono font-medium text-warn">/watch</span> 发起同步提案，一键确认后即可导入核心观察与待买计划列表（支持美股个股与 ETF 实时行情快照）。
               </p>
             </div>
 
@@ -1033,14 +952,26 @@ export function PortfolioPage() {
           </section>
         )}
 
-        {/* Sub-Tabs Navigation Bar */}
+        {/* Sub-Tabs Navigation Bar + compact alert/earnings badges */}
         <div className="flex flex-wrap items-center justify-between gap-3">
-          <Segmented
-            ariaLabel="自选与提醒子视图"
-            value={effectiveSubTab}
-            options={subTabOptions}
-            onChange={setSubTab}
-          />
+          <div className="flex flex-wrap items-center gap-2.5">
+            <Segmented
+              ariaLabel="自选与估值子视图"
+              value={effectiveSubTab}
+              options={subTabOptions}
+              onChange={setSubTab}
+            />
+            {firedTriggerCount > 0 && (
+              <span data-testid="portfolio-tab-fired-badge">
+                <StatusBadge tone="neg">已触发 {firedTriggerCount}</StatusBadge>
+              </span>
+            )}
+            {upcomingEarningsCount > 0 && (
+              <span data-testid="portfolio-tab-earnings-badge">
+                <StatusBadge tone="warn">14D 财报 {upcomingEarningsCount}</StatusBadge>
+              </span>
+            )}
+          </div>
           <span className="text-xs text-muted">
             点击任意标的整行即可打开右侧「标的速览」抽屉
           </span>

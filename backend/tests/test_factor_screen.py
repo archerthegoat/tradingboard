@@ -226,6 +226,21 @@ def test_screen_factor_panel_registry_orthogonality_dedup():
     base = fs.screen_factor_panel("roc(21)", dates, syms, rets, benchmark_returns=bench)
     assert base.valid is True
 
+    # Empty registry -> max_corr_registry MUST be None (never 0.0), orthogonality_ok is True.
+    assert base.max_corr_registry is None
+    assert base.checks["orthogonality_ok"] is True
+    assert base.selected_horizon in (5, 21)
+    assert base.n_horizons_tested == 2
+    assert base.eval_track == "cross_sectional"
+    base_dict = base.to_dict()
+    assert base_dict["max_corr_registry"] is None
+    assert base_dict["selected_horizon"] == base.selected_horizon
+    assert base_dict["n_horizons_tested"] == 2
+    assert base_dict["eval_track"] == "cross_sectional"
+    assert "ts_ic_hac_t_stat" in base_dict
+    assert "mimic_turnover_ann" in base_dict
+    assert "hac_alpha_net_t_stat" in base_dict
+
     # Identical mimicking returns -> max_corr_registry == 1.0 -> orthogonality_ok is False!
     dup = fs.screen_factor_panel(
         "roc(21)",
@@ -240,6 +255,138 @@ def test_screen_factor_panel_registry_orthogonality_dedup():
     assert dup.checks["orthogonality_ok"] is False
     assert "orthogonality_ok" in dup.failed_reasons
     assert dup.passed is False
+
+
+def test_screen_factor_panel_coherent_horizon_gating_no_cross_stitch(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    dates, syms, rets, bench = _make_synthetic_panel(n_sessions=260, seed=31)
+    dev_mask = [i for i, d in enumerate(dates) if d < verify_core.FINAL_OOS_START]
+    dates = [dates[i] for i in dev_mask]
+    rets = rets[dev_mask]
+    bench = {k: v[dev_mask] for k, v in bench.items()}
+
+    # Horizon 5 passes ic_mag (0.05) but fails rank_ic_ir (0.20).
+    # Horizon 21 fails ic_mag (0.01) but passes rank_ic_ir (0.80).
+    # Coherent per-horizon gating MUST select h=21 (highest IR) and fail ic_mag_ok!
+    # Also ts_ic_mean=0.10 MUST NOT bypass cross_sectional ic_mag_ok.
+    fake_by_h = {
+        5: fs.HorizonStats(
+            horizon=5,
+            rank_ic_mean=0.05,
+            rank_ic_std=0.10,
+            rank_ic_ir=0.20,
+            rank_ic_n_dates=100,
+            ts_ic_mean=0.10,
+            ts_ic_n_assets=4,
+            ts_ic_hac_t_stat=2.5,
+        ),
+        21: fs.HorizonStats(
+            horizon=21,
+            rank_ic_mean=0.01,
+            rank_ic_std=0.05,
+            rank_ic_ir=0.80,
+            rank_ic_n_dates=100,
+            ts_ic_mean=0.10,
+            ts_ic_n_assets=4,
+            ts_ic_hac_t_stat=2.5,
+        ),
+    }
+
+    def _stub_h(_sig: np.ndarray, _rets: np.ndarray, h: int) -> fs.HorizonStats:
+        if h in fake_by_h:
+            return fake_by_h[h]
+        else:
+            return fs.HorizonStats(
+                horizon=h,
+                rank_ic_mean=0.005,
+                rank_ic_std=0.05,
+                rank_ic_ir=0.1,
+                rank_ic_n_dates=100,
+                ts_ic_mean=0.0,
+                ts_ic_n_assets=4,
+                ts_ic_hac_t_stat=0.0,
+            )
+
+    monkeypatch.setattr(fs, "_compute_horizon_stats", _stub_h)
+    res_cs = fs.screen_factor_panel(
+        "roc(21)", dates, syms, rets, benchmark_returns=bench, track="cross_sectional"
+    )
+    assert res_cs.selected_horizon == 21
+    assert res_cs.n_horizons_tested == 2
+    assert res_cs.checks["rank_ic_ir_ok"] is True
+    assert res_cs.checks["ic_mag_ok"] is False
+
+    # When horizon 5 passes BOTH ic_mag and rank_ic_ir, prefer horizon 5 even if h=21 has higher IR.
+    fake_by_h[5] = fs.HorizonStats(
+        horizon=5,
+        rank_ic_mean=0.04,
+        rank_ic_std=0.05,
+        rank_ic_ir=0.55,
+        rank_ic_n_dates=100,
+        ts_ic_mean=0.0,
+        ts_ic_n_assets=4,
+        ts_ic_hac_t_stat=0.0,
+    )
+    res_both = fs.screen_factor_panel(
+        "roc(21)", dates, syms, rets, benchmark_returns=bench, track="cross_sectional"
+    )
+    assert res_both.selected_horizon == 5
+    assert res_both.checks["ic_mag_ok"] is True
+    assert res_both.checks["rank_ic_ir_ok"] is True
+
+
+def test_screen_factor_panel_time_series_track_hac_and_cost_mimic() -> None:
+    rng = np.random.default_rng(123)
+    dates = _make_biz_dates(date(2020, 1, 2), 450)
+    dates = [d for d in dates if d < verify_core.FINAL_OOS_START]
+    syms = ["SPY", "QQQ", "IWM", "TLT"]
+    t_len = len(dates)
+    rets = np.zeros((t_len, len(syms)), dtype=np.float64)
+    # Build strongly autocorrelated trend regimes so time-series ROC(21) predicts forward returns.
+    for j in range(len(syms)):
+        drift = 0.002 if j % 2 == 0 else -0.0005
+        regime = 1.0
+        for t in range(t_len):
+            if t % 90 == 0 and t > 0:
+                regime = -regime
+            else:
+                pass
+            rets[t, j] = regime * drift + float(rng.normal(0.0, 0.006))
+    bench = {s: rets[:, idx].copy() for idx, s in enumerate(syms)}
+
+    res_ts = fs.screen_factor_panel(
+        "roc(21)", dates, syms, rets, benchmark_returns=bench, track="time_series"
+    )
+    assert res_ts.valid is True
+    assert res_ts.eval_track == "time_series"
+    assert res_ts.ts_ic_hac_t_stat is not None and math.isfinite(res_ts.ts_ic_hac_t_stat)
+    assert res_ts.mimic_turnover_ann is not None and res_ts.mimic_turnover_ann > 0.0
+    assert res_ts.hac_alpha_net_t_stat is not None and res_ts.hac_alpha_t_stat is not None
+    assert res_ts.hac_alpha_net_t_stat <= res_ts.hac_alpha_t_stat + 1e-6
+    assert res_ts.checks["rank_ic_ir_ok"] is (res_ts.ts_ic_hac_t_stat > 1.5)
+
+    # Pure positive identical-column signal: CS demeaned mimic is all NaN, TS non-demeaned works!
+    same_rets = np.repeat(np.full((t_len, 1), 0.002), 3, axis=1) + rng.normal(
+        0.0, 0.001, size=(t_len, 3)
+    )
+    sig_const = np.full((t_len, 3), 0.05, dtype=np.float64)
+    m_cs, _, _ = fs._compute_mimic_portfolio(sig_const, same_rets, track="cross_sectional")
+    m_ts, m_ts_net, turn_ts = fs._compute_mimic_portfolio(sig_const, same_rets, track="time_series")
+    assert np.all(np.isnan(m_cs))
+    assert np.sum(np.isfinite(m_ts)) == t_len - 1
+    assert turn_ts is not None and turn_ts > 0.0
+    assert np.all(m_ts_net[1:] <= m_ts[1:])
+
+    # Invalid track fails closed.
+    bad_track = fs.screen_factor_panel(
+        "roc(21)",
+        dates,
+        syms,
+        rets,
+        track="bogus",  # type: ignore[arg-type]
+    )
+    assert bad_track.valid is False and bad_track.missing_reason == "invalid_track"
 
 
 def test_api_factor_screen_agent_oos_seal_and_ast_gate(
@@ -366,6 +513,8 @@ def test_api_factor_screen_agent_oos_seal_and_ast_gate(
         )
         assert np.isnan(idx_arr[0]) and np.isnan(idx_arr[1])
         assert np.isfinite(idx_arr[2]) and np.isfinite(idx_arr[3]) and np.isfinite(idx_arr[4])
+        assert math.isclose(float(idx_arr[2]), 101.0, rel_tol=0.0, abs_tol=1e-12)
+        assert math.isclose(float(idx_arr[3]), 101.0 * 1.02, rel_tol=0.0, abs_tol=1e-12)
         # Mid-series NaN after started=True still latches broken=True fail-closed.
         idx_broken = fs._returns_to_price_index_1d(
             np.asarray([np.nan, 0.01, np.nan, 0.02], dtype=np.float64)

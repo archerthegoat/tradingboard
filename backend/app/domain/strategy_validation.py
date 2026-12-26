@@ -72,6 +72,7 @@ from app.domain._sv_robustness import (
 )
 from app.domain._sv_stats import (
     _ISO_DATE_RE,
+    _V14_ASSET_BUCKET_MAP,
     _collect_all_primitives,
     _curve_drawdown_ulcer_cagr,
     _encode_event_status_float,
@@ -81,6 +82,7 @@ from app.domain._sv_stats import (
     _split_contiguous_runs,
     _validate_domain_iso_date,
     _zigzag_bear_troughs,
+    canonical_v14_asset_bucket,
     compute_hac_sharpe,
     compute_hac_sharpe_segmented,
     compute_mertens_hac_se,
@@ -258,6 +260,7 @@ __all__ = [
     "WalkForwardFoldResult",
     "WindowBenchmarkMetrics",
     "apply_perturbed_param",
+    "canonical_v14_asset_bucket",
     "compute_dev_min_trl",
     "compute_hac_sharpe",
     "compute_hac_sharpe_segmented",

@@ -395,11 +395,12 @@ def test_factor_screen_audit_logging_and_v14_lineage_deflation(
             {**sp.semantic_spec_dict(spec), "name": spec.name, "description": spec.description},
             sort_keys=True,
         )
-        fam = "strategy:drawdown:EQUITY_SPX"
+        fam_v12 = "strategy:drawdown:EQUITY_SPX"
+        fam_v14 = "strategy:v14:drawdown:US_EQUITY_BROAD"
         lin_v12 = store.compute_strategy_lineage_snapshot(
             conn,
             spec_json=spec_json,
-            hypothesis_family=fam,
+            hypothesis_family=fam_v12,
             spec_hash=spec.spec_hash(),
             is_new_first_for_hash=True,
             protocol_version=sp.STRATEGY_PROTOCOL_VERSION,
@@ -407,7 +408,7 @@ def test_factor_screen_audit_logging_and_v14_lineage_deflation(
         lin_v13 = store.compute_strategy_lineage_snapshot(
             conn,
             spec_json=spec_json,
-            hypothesis_family=fam,
+            hypothesis_family=fam_v12,
             spec_hash=spec.spec_hash(),
             is_new_first_for_hash=True,
             protocol_version=sp.STRATEGY_PROTOCOL_VERSION_V1_3,
@@ -415,7 +416,7 @@ def test_factor_screen_audit_logging_and_v14_lineage_deflation(
         lin_v14 = store.compute_strategy_lineage_snapshot(
             conn,
             spec_json=spec_json,
-            hypothesis_family=fam,
+            hypothesis_family=fam_v14,
             spec_hash=spec.spec_hash(),
             is_new_first_for_hash=True,
             protocol_version=sp.STRATEGY_PROTOCOL_VERSION_V1_4,
@@ -659,6 +660,12 @@ def test_http_production_signals_radar_and_sectors_overlay(
             assert ps["pillars_version"] == "v1"
             assert ps["contains_personal_positions"] is False
             assert ps["p1_tail_overlay"]["state"] in ("normal", "caution", "red")
+            assert ps["p1_tail_overlay"]["evidence_status"] == "unvalidated_baseline"
+            assert ps["p1_tail_overlay"]["evidence_label_zh"] == "未过账本验真基线"
+            assert ps["p2_index_cta"]["evidence_status"] == "unvalidated_baseline"
+            assert ps["p2_index_cta"]["evidence_label_zh"] == "未过账本验真基线"
+            assert ps["p3_sector_rotation"]["evidence_status"] == "unvalidated_dev_negative_shadow"
+            assert ps["p3_sector_rotation"]["evidence_label_zh"] == "影子 Dev 负超额 · 未验真基线"
             assert len(ps["p2_index_cta"]["items"]) == 2
             assert ps["p3_sector_rotation"]["status"] == "ok"
             assert len(ps["p3_sector_rotation"]["top_symbols"]) == 3
@@ -731,13 +738,15 @@ def test_migration_33_parity_v32_upgrade_and_v14_persistence(
             sort_keys=True,
         )
         sh = spec.spec_hash()
-        fam = "strategy:drawdown:EQUITY_SPX"
+        fam_v12 = "strategy:drawdown:EQUITY_SPX"
+        fam_v14 = "strategy:v14:drawdown:US_EQUITY_BROAD"
 
         def _fields(
             proto: str,
             created_at: str,
             lin: dict[str, object],
             *,
+            fam: str = fam_v12,
             mode: str = "explore",
             verdict: str = "pass_dev",
             fdr_m: int | None = None,
@@ -813,14 +822,16 @@ def test_migration_33_parity_v32_upgrade_and_v14_persistence(
         lin_v12 = store.compute_strategy_lineage_snapshot(
             c_up,
             spec_json=spec_json,
-            hypothesis_family=fam,
+            hypothesis_family=fam_v12,
             spec_hash=sh,
             is_new_first_for_hash=True,
             protocol_version=sp.STRATEGY_PROTOCOL_VERSION,
         )
         store.insert_strategy_trial(
             c_up,
-            fields=_fields("strategy-proto-v1.2", "2026-12-01T00:00:00+00:00", lin_v12),
+            fields=_fields(
+                "strategy-proto-v1.2", "2026-12-01T00:00:00+00:00", lin_v12, fam=fam_v12
+            ),
         )
         c_up.commit()
         pre_rows = [tuple(r) for r in c_up.execute("SELECT * FROM strategy_trials ORDER BY id ASC")]
@@ -843,19 +854,21 @@ def test_migration_33_parity_v32_upgrade_and_v14_persistence(
         lin_v14 = store.compute_strategy_lineage_snapshot(
             c_up,
             spec_json=spec_json,
-            hypothesis_family=fam,
+            hypothesis_family=fam_v14,
             spec_hash=sh,
             is_new_first_for_hash=True,
             protocol_version=sp.STRATEGY_PROTOCOL_VERSION_V1_4,
         )
         store.insert_strategy_trial(
             c_up,
-            fields=_fields("strategy-proto-v1.4", "2026-12-02T00:00:00+00:00", lin_v14),
+            fields=_fields(
+                "strategy-proto-v1.4", "2026-12-02T00:00:00+00:00", lin_v14, fam=fam_v14
+            ),
         )
         lin_v14_inc = store.compute_strategy_lineage_snapshot(
             c_up,
             spec_json=spec_json,
-            hypothesis_family=fam,
+            hypothesis_family=fam_v14,
             spec_hash=sh,
             is_new_first_for_hash=False,
             protocol_version=sp.STRATEGY_PROTOCOL_VERSION_V1_4,
@@ -866,6 +879,7 @@ def test_migration_33_parity_v32_upgrade_and_v14_persistence(
                 "strategy-proto-v1.4",
                 "2026-12-03T00:00:00+00:00",
                 lin_v14_inc,
+                fam=fam_v14,
                 mode="promote_check",
                 verdict="inconclusive_underpowered",
                 fdr_m=1,
@@ -1127,8 +1141,9 @@ def test_v14_list_hydration_fdr_and_promote_parity(
                 assert r.status_code in (200, 201), r.text
                 ids[key] = int(r.json()["id"])
 
-            fam_spy = "strategy:drawdown:EQUITY_SPX"
-            fam_tlt = "strategy:drawdown:TLT"
+            fam_spy_v12 = "strategy:drawdown:EQUITY_SPX"
+            fam_spy_v14 = "strategy:v14:drawdown:US_EQUITY_BROAD"
+            fam_tlt_v14 = "strategy:v14:drawdown:US_RATES"
             conn = db.connect(db_file)
             try:
                 # spy_v14 has older v1.2 explore + newer v1.4 explore + v1.4 promotable.
@@ -1137,7 +1152,7 @@ def test_v14_list_hydration_fdr_and_promote_parity(
                     s_spy_v14,
                     strategy_id=ids["spy_v14"],
                     proto="strategy-proto-v1.2",
-                    fam=fam_spy,
+                    fam=fam_spy_v12,
                     created_at="2026-12-01T00:00:00+00:00",
                     mode="explore",
                     verdict="pass_dev",
@@ -1148,7 +1163,7 @@ def test_v14_list_hydration_fdr_and_promote_parity(
                     s_spy_v14,
                     strategy_id=ids["spy_v14"],
                     proto="strategy-proto-v1.4",
-                    fam=fam_spy,
+                    fam=fam_spy_v14,
                     created_at="2026-12-02T00:00:00+00:00",
                     mode="explore",
                     verdict="pass_dev",
@@ -1159,7 +1174,7 @@ def test_v14_list_hydration_fdr_and_promote_parity(
                     s_spy_v14,
                     strategy_id=ids["spy_v14"],
                     proto="strategy-proto-v1.4",
-                    fam=fam_spy,
+                    fam=fam_spy_v14,
                     created_at="2026-12-03T00:00:00+00:00",
                     mode="promote_check",
                     verdict="promotable",
@@ -1171,13 +1186,13 @@ def test_v14_list_hydration_fdr_and_promote_parity(
                     oos_peek_count=1,
                     evidence_grade="dev_significant_oos_consistent",
                 )
-                # spy_v12 is an unpromoted v1.2 promotable peer in the same family.
+                # spy_v12 is an unpromoted v1.2 promotable peer in the same asset bucket.
                 _insert_trial(
                     conn,
                     s_spy_v12,
                     strategy_id=ids["spy_v12"],
                     proto="strategy-proto-v1.2",
-                    fam=fam_spy,
+                    fam=fam_spy_v12,
                     created_at="2026-12-04T00:00:00+00:00",
                     mode="explore",
                     verdict="pass_dev",
@@ -1188,7 +1203,7 @@ def test_v14_list_hydration_fdr_and_promote_parity(
                     s_spy_v12,
                     strategy_id=ids["spy_v12"],
                     proto="strategy-proto-v1.2",
-                    fam=fam_spy,
+                    fam=fam_spy_v12,
                     created_at="2026-12-05T00:00:00+00:00",
                     mode="promote_check",
                     verdict="promotable",
@@ -1206,19 +1221,19 @@ def test_v14_list_hydration_fdr_and_promote_parity(
                     s_spy_only,
                     strategy_id=ids["spy_only"],
                     proto="strategy-proto-v1.4",
-                    fam=fam_spy,
+                    fam=fam_spy_v14,
                     created_at="2026-12-06T00:00:00+00:00",
                     mode="explore",
                     verdict="pass_dev",
                     is_first=1,
                 )
-                # tlt_a is the single v1.4 promotable in fam_tlt; tlt_b is v1.4 explore only.
+                # tlt_a is the single v1.4 promotable in fam_tlt_v14; tlt_b is v1.4 explore only.
                 _insert_trial(
                     conn,
                     s_tlt_a,
                     strategy_id=ids["tlt_a"],
                     proto="strategy-proto-v1.4",
-                    fam=fam_tlt,
+                    fam=fam_tlt_v14,
                     created_at="2026-12-07T00:00:00+00:00",
                     mode="explore",
                     verdict="pass_dev",
@@ -1229,7 +1244,7 @@ def test_v14_list_hydration_fdr_and_promote_parity(
                     s_tlt_a,
                     strategy_id=ids["tlt_a"],
                     proto="strategy-proto-v1.4",
-                    fam=fam_tlt,
+                    fam=fam_tlt_v14,
                     created_at="2026-12-08T00:00:00+00:00",
                     mode="promote_check",
                     verdict="promotable",
@@ -1246,7 +1261,7 @@ def test_v14_list_hydration_fdr_and_promote_parity(
                     s_tlt_b,
                     strategy_id=ids["tlt_b"],
                     proto="strategy-proto-v1.4",
-                    fam=fam_tlt,
+                    fam=fam_tlt_v14,
                     created_at="2026-12-09T00:00:00+00:00",
                     mode="explore",
                     verdict="pass_dev",
@@ -1318,3 +1333,185 @@ def test_v14_list_hydration_fdr_and_promote_parity(
     finally:
         main_app.dependency_overrides.clear()
         memo.clear()
+
+
+def test_v19_canonical_family_min_trl_backtest_audit_and_opex_anchor(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    from app.screens import radar as radar_screen
+
+    # 1. v1.4 canonical family collapses ETF swaps while preserving v1.0..v1.3 untouched.
+    s_spy = _drawdown_spec("SPY", "SPY DD")
+    s_qqq = _drawdown_spec("QQQ", "QQQ DD")
+    s_iwm = _drawdown_spec("IWM", "IWM DD")
+    s_tlt = _drawdown_spec("TLT", "TLT DD")
+    s_ief = _drawdown_spec("IEF", "IEF DD")
+    s_xlk = _drawdown_spec("XLK", "XLK DD")
+    s_smh = _drawdown_spec("SMH", "SMH DD")
+    s_gld = _drawdown_spec("GLD", "GLD DD")
+    s_efa = _drawdown_spec("EFA", "EFA DD")
+    s_hyg = _drawdown_spec("HYG", "HYG DD")
+    s_aapl = _drawdown_spec("AAPL", "AAPL DD")
+
+    # Legacy v1.2 keeps distinct roots.
+    assert sv.derive_strategy_hypothesis_family(s_spy, {}) == "strategy:drawdown:EQUITY_SPX"
+    assert sv.derive_strategy_hypothesis_family(s_qqq, {}) == "strategy:drawdown:QQQ"
+    assert (
+        sv.derive_strategy_hypothesis_family(
+            s_spy, {}, protocol_version=sp.STRATEGY_PROTOCOL_VERSION_V1_3
+        )
+        == "strategy:drawdown:EQUITY_SPX"
+    )
+
+    # v1.4 collapses ETF swaps into canonical coarse asset buckets (independent of category).
+    v14 = sp.STRATEGY_PROTOCOL_VERSION_V1_4
+    s_spy_custom = sp.parse_strategy_spec(
+        {
+            **sp.semantic_spec_dict(s_spy),
+            "name": "SPY Custom Label",
+            "description": "Same semantic spec with different free-label category",
+            "category": "custom",
+        }
+    )
+    assert (
+        sv.derive_strategy_hypothesis_family(s_spy, {}, protocol_version=v14)
+        == sv.derive_strategy_hypothesis_family(s_spy_custom, {}, protocol_version=v14)
+        == sv.derive_strategy_hypothesis_family(s_qqq, {}, protocol_version=v14)
+        == sv.derive_strategy_hypothesis_family(s_iwm, {}, protocol_version=v14)
+        == "strategy:v14:drawdown:US_EQUITY_BROAD"
+    )
+    assert (
+        sv.derive_strategy_hypothesis_family(s_tlt, {}, protocol_version=v14)
+        == sv.derive_strategy_hypothesis_family(s_ief, {}, protocol_version=v14)
+        == "strategy:v14:drawdown:US_RATES"
+    )
+    assert (
+        sv.derive_strategy_hypothesis_family(s_xlk, {}, protocol_version=v14)
+        == sv.derive_strategy_hypothesis_family(s_smh, {}, protocol_version=v14)
+        == "strategy:v14:drawdown:US_SECTORS"
+    )
+    assert (
+        sv.derive_strategy_hypothesis_family(s_gld, {}, protocol_version=v14)
+        == "strategy:v14:drawdown:COMMODITIES"
+    )
+    assert (
+        sv.derive_strategy_hypothesis_family(s_efa, {}, protocol_version=v14)
+        == "strategy:v14:drawdown:INTL_EQUITY"
+    )
+    assert (
+        sv.derive_strategy_hypothesis_family(s_hyg, {}, protocol_version=v14)
+        == "strategy:v14:drawdown:CREDIT"
+    )
+    assert (
+        sv.derive_strategy_hypothesis_family(s_aapl, {}, protocol_version=v14)
+        == "strategy:v14:drawdown:AAPL"
+    )
+
+    # 2. v1.4 drawdown dev_min_trl uses active excess d_b_dev, v1.2 keeps r_b_dev - c_on.
+    import app.domain._sv_oos as sv_oos
+
+    captured_series: list[list[float]] = []
+
+    def _spy_min_trl(series, **_kwargs):
+        captured_series.append([float(x) for x in series])
+        from app.domain._sv_types import DevMinTrlResult
+
+        return DevMinTrlResult(
+            min_trl_sessions=500.0,
+            min_trl_years=2.0,
+            min_trl_iid_sessions=400.0,
+            observed_sessions=len(series),
+            passed=True,
+            alpha=0.05,
+            sr_benchmark_ann=0.0,
+            sr_ann_raw=0.5,
+            sr_ann_hac=0.5,
+            eta=1.0,
+            skewness=0.0,
+            kurtosis=3.0,
+            reason=None,
+        )
+
+    orig_min_trl = sv_oos.compute_dev_min_trl
+    monkeypatch.setattr(sv_oos, "compute_dev_min_trl", _spy_min_trl)
+    bundle = _bundle_with_crises("SPY", start_year=2006, end_year=2023)
+    try:
+        rep_v12 = sv.validate_strategy(s_spy, bundle, mode="descriptive")
+        rep_v14 = sv.validate_strategy(s_spy, bundle, mode="descriptive", protocol_version=v14)
+    finally:
+        monkeypatch.setattr(sv_oos, "compute_dev_min_trl", orig_min_trl)
+    assert len(captured_series) == 2
+    assert captured_series[0] != captured_series[1]
+    assert rep_v12.hypothesis_family == "strategy:drawdown:EQUITY_SPX"
+    assert rep_v14.hypothesis_family == "strategy:v14:drawdown:US_EQUITY_BROAD"
+
+    # 3. radar._format_opex_chip anchors to parsed as_of FIRST, falls back to now.date().
+    now_dt = datetime(2026, 12, 20, 15, 0, tzinfo=UTC)
+    assert radar_screen._format_opex_chip(now_dt, "2026-12-18") == "当日"
+    assert radar_screen._format_opex_chip(now_dt, "2026-12-17") == "D-1"
+    # Unparseable or None as_of falls back to now.date() (2026-12-20 -> Jan 15, 2027).
+    fallback_chip = radar_screen._format_opex_chip(now_dt, None)
+    assert fallback_chip == radar_screen._format_opex_chip(now_dt, "not-a-date")
+    assert fallback_chip.startswith("D-")
+    assert radar_screen._format_opex_chip(None, None) == "—"
+
+    # 4. POST /api/strategies/backtest idempotently audits to screening_audit and is RO-safe.
+    db_file = tmp_path / "bt_audit.sqlite"
+    monkeypatch.setenv("TRADINGBOARD_DB", str(db_file))
+    memo.clear()
+    days = _trading_days(260, date(2022, 11, 25))
+    conn = db.connect(db_file)
+    try:
+        store.ensure_instrument(conn, "SPY", "etf", "SPY")
+        px = _synthetic_prices(days, start=300.0, drift=0.0005, amp=0.006)
+        store.upsert_bars(conn, "SPY", _make_bars(days, px), "test", "2022-11-26T00:00:00Z")
+        conn.commit()
+    finally:
+        conn.close()
+
+    with TestClient(main_app) as client:
+        spec_payload = {
+            "spec": {
+                **sp.semantic_spec_dict(s_spy),
+                "name": s_spy.name,
+                "description": s_spy.description,
+            }
+        }
+        r_bt1 = client.post("/api/strategies/backtest", json=spec_payload)
+        r_bt2 = client.post("/api/strategies/backtest", json=spec_payload)
+        assert r_bt1.status_code == 200, r_bt1.text
+        assert r_bt2.status_code == 200, r_bt2.text
+
+        from app.deps import get_conn
+
+        ro_conn = db.connect(db_file, readonly=True)
+        try:
+            assert (
+                store.count_screening_audit(ro_conn, kind="strategy", stage="stateless_backtest")
+                == 1
+            )
+            main_app.dependency_overrides[get_conn] = lambda: ro_conn
+            r_bt_ro = client.post("/api/strategies/backtest", json=spec_payload)
+            assert r_bt_ro.status_code == 200, r_bt_ro.text
+        finally:
+            main_app.dependency_overrides.pop(get_conn, None)
+            ro_conn.close()
+    memo.clear()
+
+    # 5. `tb strategies qualify --help` exposes optional --protocol-version flag cleanly.
+    import argparse
+
+    from app.cli import qualify as qualify_cli
+
+    root_p = argparse.ArgumentParser()
+    sub_p = root_p.add_subparsers()
+    qualify_cli.add_strategies_qualify_subcommand(sub_p, lambda _p: None)
+    parsed_default = root_p.parse_args(["qualify", "--spec", "x.json"])
+    assert parsed_default.protocol_version is None
+    parsed_v14 = root_p.parse_args(
+        ["qualify", "--spec", "x.json", "--protocol-version", "strategy-proto-v1.4"]
+    )
+    assert parsed_v14.protocol_version == "strategy-proto-v1.4"
+    qual_sub = sub_p.choices["qualify"]
+    assert "--protocol-version" in qual_sub.format_help()

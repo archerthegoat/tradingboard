@@ -3281,7 +3281,7 @@
     "/api/strategies/backtest": {
       "post": {
         "summary": "Backtest Strategy Stateless Endpoint",
-        "description": "Stateless Dev-only descriptive backtest preview (query_only=ON, zero FDR pollution).",
+        "description": "Dev-only descriptive backtest preview (zero ledger writes, audited idempotently).",
         "operationId": "backtestStrategyStateless",
         "requestBody": {
           "content": {
@@ -4306,7 +4306,7 @@
     "/api/math/factor-screen": {
       "get": {
         "summary": "Screen Math Factor Get Endpoint",
-        "description": "Read-only GET Stage-0 causal factor screener strictly sealed `< FINAL_OOS_START`.",
+        "description": "GET Stage-0 causal factor screener strictly sealed `< FINAL_OOS_START`.",
         "operationId": "screenMathFactorGet",
         "parameters": [
           {
@@ -4362,7 +4362,7 @@
               "type": "integer",
               "maximum": 5000,
               "minimum": 80,
-              "default": 1500,
+              "default": 5000,
               "title": "Window"
             }
           },
@@ -4376,6 +4376,20 @@
               "minimum": 21,
               "default": 21,
               "title": "Embargo Sessions"
+            }
+          },
+          {
+            "name": "track",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "enum": [
+                "cross_sectional",
+                "time_series"
+              ],
+              "type": "string",
+              "default": "cross_sectional",
+              "title": "Track"
             }
           },
           {
@@ -13945,6 +13959,17 @@
           "ts_ic_n_assets": {
             "type": "integer",
             "title": "Ts Ic N Assets"
+          },
+          "ts_ic_hac_t_stat": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Ts Ic Hac T Stat"
           }
         },
         "type": "object",
@@ -14332,6 +14357,31 @@
             "type": "object",
             "title": "By Horizon"
           },
+          "selected_horizon": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Selected Horizon"
+          },
+          "n_horizons_tested": {
+            "type": "integer",
+            "title": "N Horizons Tested",
+            "default": 0
+          },
+          "eval_track": {
+            "type": "string",
+            "enum": [
+              "cross_sectional",
+              "time_series"
+            ],
+            "title": "Eval Track",
+            "default": "cross_sectional"
+          },
           "rank_ic_mean": {
             "anyOf": [
               {
@@ -14364,6 +14414,17 @@
               }
             ],
             "title": "Ts Ic Mean"
+          },
+          "ts_ic_hac_t_stat": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Ts Ic Hac T Stat"
           },
           "ic_decay": {
             "additionalProperties": {
@@ -14433,6 +14494,28 @@
               }
             ],
             "title": "Hac Alpha P Value"
+          },
+          "hac_alpha_net_t_stat": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Hac Alpha Net T Stat"
+          },
+          "mimic_turnover_ann": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Mimic Turnover Ann"
           },
           "ols_r_squared": {
             "anyOf": [
@@ -18986,7 +19069,16 @@
             "maximum": 5000.0,
             "minimum": 80.0,
             "title": "Window",
-            "default": 1500
+            "default": 5000
+          },
+          "track": {
+            "type": "string",
+            "enum": [
+              "cross_sectional",
+              "time_series"
+            ],
+            "title": "Track",
+            "default": "cross_sectional"
           },
           "include_mimic_returns": {
             "type": "boolean",
@@ -23095,6 +23187,16 @@
             "title": "Summary Zh",
             "default": ""
           },
+          "evidence_status": {
+            "type": "string",
+            "title": "Evidence Status",
+            "default": "unvalidated_baseline"
+          },
+          "evidence_label_zh": {
+            "type": "string",
+            "title": "Evidence Label Zh",
+            "default": "未过账本验真基线"
+          },
           "episodes": {
             "items": {
               "$ref": "#/components/schemas/P1EpisodeModel"
@@ -23458,6 +23560,16 @@
             "type": "number",
             "title": "Vol Target",
             "default": 0.15
+          },
+          "evidence_status": {
+            "type": "string",
+            "title": "Evidence Status",
+            "default": "unvalidated_baseline"
+          },
+          "evidence_label_zh": {
+            "type": "string",
+            "title": "Evidence Label Zh",
+            "default": "未过账本验真基线"
           },
           "items": {
             "items": {
@@ -23960,6 +24072,16 @@
             "type": "string",
             "title": "Summary Zh",
             "default": ""
+          },
+          "evidence_status": {
+            "type": "string",
+            "title": "Evidence Status",
+            "default": "unvalidated_dev_negative_shadow"
+          },
+          "evidence_label_zh": {
+            "type": "string",
+            "title": "Evidence Label Zh",
+            "default": "影子 Dev 负超额 · 未验真基线"
           }
         },
         "type": "object",

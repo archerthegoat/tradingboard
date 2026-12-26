@@ -829,10 +829,13 @@ test('v3.0 Events Hub renders Active Event Radar, target-symbol timeline & 21/63
   )
 
   renderEvents('/events?view=radar')
-  // v17 /max removes bottom_fishing banner from /radar; navigate via /quant?tab=events link on the rail.
-  const rail0 = await screen.findByTestId('radar-quant-event-rail')
+  // v17 /max removes bottom_fishing banner from /radar; navigate via 量化信号 nav link -> 研究实验室 -> 风险预警.
   expect(screen.queryByTestId('radar-event-alert-banner')).toBeNull()
-  await userEvent.click(within(rail0).getByRole('link', { name: /历史特征触发/ }))
+  const quantWell0 = await screen.findByTestId('radar-quant-signals-well')
+  await userEvent.click(within(quantWell0).getByRole('link', { name: /进入量化信号/ }))
+  await userEvent.click(await screen.findByTestId('jump-research-lab-link'))
+  const quantTabs0 = await screen.findByRole('group', { name: '量化验证子视图' })
+  await userEvent.click(within(quantTabs0).getByRole('button', { name: /风险预警|事件/ }))
   const list0 = await screen.findByRole('complementary', { name: '事件列表' })
   await userEvent.click(within(list0).getByRole('button', { name: /SMH_PE_COMPRESS/ }))
 
@@ -1071,10 +1074,10 @@ test('spec-only trials workspace renders cleanly on /quant?tab=ledger and naviga
   await userEvent.click(within(ledgerRoot).getByRole('button', { name: /展开失败归档/ }))
   await waitFor(() => expect(ledgerRoot).toHaveTextContent('spec-only-miner'))
 
-  // Switching to Radar workbench via top nav shows clean v11 Option B compact rail (zero empty apology block)
+  // Switching to Radar workbench via top nav shows clean /radar with quant snapshot well (redundant Band 3 rail deleted)
   await userEvent.click(within(screen.getByRole('navigation', { name: '主导航' })).getByRole('link', { name: '今日决策' }))
-  const rail = await screen.findByRole('region', { name: '量化策略与历史特征简报条' })
-  expect(rail).toHaveTextContent('历史特征触发 (0)')
+  expect(await screen.findByTestId('radar-quant-signals-well')).toBeInTheDocument()
+  expect(screen.queryByTestId('radar-quant-event-rail')).toBeNull()
   expect(screen.queryByRole('region', { name: '生效事件雷达' })).not.toBeInTheDocument()
   expect(screen.getByTestId('location')).toHaveTextContent('/radar')
 })
@@ -1340,9 +1343,9 @@ test('renders v3.1 Dual-Layer Active Radar, orthogonal confluence, 6-category fi
 
   renderEvents('/events?view=radar')
 
-  // v17 /max removes bottom_fishing banner from /radar; count remains visible on Layer 3 rail linking to /quant?tab=events
+  // v17 /max removes bottom_fishing banner from /radar; count remains visible on quant well linking to /quant
   expect(screen.queryByTestId('radar-event-alert-banner')).toBeNull()
-  await waitFor(() => expect(screen.getByTestId('radar-quant-event-rail')).toHaveTextContent('历史特征触发 (1)'))
+  await waitFor(() => expect(screen.getByTestId('radar-quant-signals-well')).toHaveTextContent('风险事件 1'))
   expect(screen.queryByRole('region', { name: '生效事件雷达' })).toBeNull()
 
   // Switch to Quant workbench -> default is 实盘信号台, then jump to 研究实验室 and click 风险预警
@@ -1351,10 +1354,7 @@ test('renders v3.1 Dual-Layer Active Radar, orthogonal confluence, 6-category fi
   const quantTabs = await screen.findByRole('group', { name: '量化验证子视图' })
   await userEvent.click(within(quantTabs).getByRole('button', { name: /风险预警|事件/ }))
 
-  const backlogSection = await screen.findByRole('region', { name: '研究候补池与历史四柱共现对照' })
-  expect(backlogSection).toHaveTextContent('严守 OOS 零泄漏边界')
-  expect(within(backlogSection).queryByText('2026-10-29')).toBeNull()
-  await userEvent.click(within(backlogSection).getByRole('button', { name: /研究候补池与历史四柱共现对照矩阵/ }))
+  await screen.findByRole('region', { name: '研究候补池与历史四柱共现对照' })
   const backlog = await screen.findByRole('region', { name: '研究候补池' })
   expect(backlog).toHaveTextContent('OOS ≥ 2022-12-01')
   expect(backlog).toHaveTextContent('研究观察池（未挂出 · 共 1 项）')
@@ -1637,22 +1637,18 @@ test('v3.2 Slice A1 read-only: separates Clean Radar (waiting_oos_pool), Promoti
     }),
   )
 
-  // 1. Landing on /events?view=radar redirects to clean Active Radar (/radar, Option B 1-line rail when 0 active!)
+  // 1. Landing on /events?view=radar redirects to clean Active Radar (/radar)
   renderEvents('/events?view=radar')
-  const rail = await screen.findByRole('region', { name: '量化策略与历史特征简报条' })
+  expect(await screen.findByTestId('radar-quant-signals-well')).toBeInTheDocument()
+  expect(screen.queryByTestId('radar-quant-event-rail')).toBeNull()
   expect(screen.queryByRole('complementary', { name: '事件列表' })).not.toBeInTheDocument()
   expect(screen.queryByRole('region', { name: '生效事件雷达' })).not.toBeInTheDocument()
-  await waitFor(() => expect(rail).toHaveTextContent('历史特征触发 (0)'))
 
-  // 2. Navigate to /quant (实盘信号台) -> 研究实验室 -> 风险预警 where collapsed OOS-safe Research Backlog lives
+  // 2. Navigate to /quant (实盘信号台) -> 研究实验室 -> 风险预警 where flattened OOS-safe Research Backlog lives
   await userEvent.click(within(screen.getByRole('navigation', { name: '主导航' })).getByRole('link', { name: '量化信号' }))
   await userEvent.click(await screen.findByTestId('jump-research-lab-link'))
   const quantSwitch = await screen.findByRole('group', { name: '量化验证子视图' })
   await userEvent.click(within(quantSwitch).getByRole('button', { name: /风险预警|事件/ }))
-  const backlogSection = await screen.findByRole('region', { name: '研究候补池与历史四柱共现对照' })
-  expect(backlogSection).toHaveTextContent('严守 OOS 零泄漏边界')
-  expect(within(backlogSection).queryByText('VOL_VIX_PANIC_DD63')).toBeNull()
-  await userEvent.click(within(backlogSection).getByRole('button', { name: /研究候补池与历史四柱共现对照矩阵/ }))
   const backlog = await screen.findByRole('region', { name: '研究候补池' })
   expect(backlog).toHaveTextContent('OOS ≥ 2022-12-01')
   expect(backlog).toHaveTextContent('Dev+FDR 已通过 · 待 OOS 样本（1 项）')
@@ -1670,8 +1666,8 @@ test('v3.2 Slice A1 read-only: separates Clean Radar (waiting_oos_pool), Promoti
   expect(within(sidebar).getByRole('button', { name: '按阶段' })).toHaveAttribute('aria-pressed', 'true')
   expect(ws).toHaveTextContent('短期恐慌飙升且 63 日明显回撤后风险溢价补偿显著。')
   await waitFor(() => expect(ws).toHaveTextContent('+22.9%'))
-  expect(ws).toHaveTextContent('5日')
-  expect(ws).toHaveTextContent('252日')
+  expect(ws).toHaveTextContent('5d')
+  expect(ws).toHaveTextContent('252d')
   expect(ws).toHaveTextContent('冻结快照')
   expect(ws).toHaveTextContent('Trial #31')
   expect(ws).toHaveTextContent('2025-04-04')

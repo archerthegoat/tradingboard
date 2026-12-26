@@ -6,7 +6,7 @@ import {
   chartFocusToModule,
   useAiWorkspace,
 } from '@/components/AiWorkspaceContext'
-import { DRAG_TOOLTIP, useDshDrag, writeDshDragPayload } from '@/components/dshDrag'
+import { AI_NAME, DRAG_TOOLTIP, useDshDrag, writeDshDragPayload } from '@/components/dshDrag'
 import type { ObsidianBadgeTone } from '@/components/Primitives'
 import { ESC_PRIORITY, useEscHandler, useHotkeysContext } from '@/lib/hotkeysStore'
 import { cn } from '@/lib/utils'
@@ -20,6 +20,11 @@ export type TelemetryPlateProps = {
   explainerSteps?: readonly string[]
   explainerTitle?: string
   chartFocus?: AiChartFocus
+  moduleId?: string
+  moduleKind?: string
+  route?: string
+  symbols?: readonly string[]
+  getContext?: () => Record<string, string | number | boolean | null>
   actions?: ReactNode
   stressed?: boolean
   children: ReactNode
@@ -57,6 +62,11 @@ export function TelemetryPlate({
   explainerSteps,
   explainerTitle,
   chartFocus,
+  moduleId,
+  moduleKind,
+  route,
+  symbols,
+  getContext,
   actions,
   stressed = false,
   children,
@@ -75,20 +85,28 @@ export function TelemetryPlate({
   const ribbonStyle = VERDICT_RIBBON_STYLE[verdictTone]
   const glowTone = stressed ? STRESS_GLOW_TONE[verdictTone] : undefined
 
-  const resolvePayload = useCallback(
-    () =>
-      chartFocus
-        ? chartFocusToModule(chartFocus)
-        : {
-            moduleId: 'plate',
-            kind: 'chart_focus',
-            title: typeof title === 'string' ? title : '图表',
-          },
-    [chartFocus, title],
-  )
+  const effectiveModuleId =
+    chartFocus?.chartId ??
+    moduleId ??
+    (typeof title === 'string' && title.trim() ? `plate:${title.trim()}` : undefined)
+
+  const resolvePayload = useCallback(() => {
+    if (chartFocus) {
+      const base = chartFocusToModule(chartFocus)
+      return getContext ? { ...base, data: { ...(base.data ?? {}), ...getContext() } } : base
+    }
+    return {
+      moduleId: effectiveModuleId ?? 'plate',
+      kind: moduleKind ?? 'telemetry_plate',
+      title: typeof title === 'string' ? title : (resolvedAriaLabel ?? '图表'),
+      route,
+      symbols: symbols ? [...symbols] : undefined,
+      data: getContext?.(),
+    }
+  }, [chartFocus, effectiveModuleId, getContext, moduleKind, resolvedAriaLabel, route, symbols, title])
   const dragProps = useDshDrag(resolvePayload, {
-    moduleId: chartFocus?.chartId,
-    enabled: Boolean(chartFocus),
+    moduleId: effectiveModuleId,
+    enabled: true,
   })
 
   const startChartDrag = (e: React.DragEvent<HTMLElement>) => {
@@ -101,14 +119,11 @@ export function TelemetryPlate({
       {...dragProps}
       aria-label={resolvedAriaLabel}
       data-tone={glowTone}
-      className={cn('tb-plate overflow-hidden', stressed && 'tb-glow-stress', className)}
+      className={cn('group tb-plate overflow-hidden', stressed && 'tb-glow-stress', className)}
     >
       <header
-        title={chartFocus ? DRAG_TOOLTIP : undefined}
-        className={cn(
-          'flex flex-wrap items-center justify-between gap-3 border-b border-border px-5 py-3',
-          chartFocus && 'cursor-grab select-none active:cursor-grabbing',
-        )}
+        title={DRAG_TOOLTIP}
+        className="flex cursor-grab flex-wrap items-center justify-between gap-3 border-b border-border px-5 py-3 select-none active:cursor-grabbing"
       >
         <div className="flex min-w-0 flex-wrap items-baseline gap-2.5">
           <h2 className="text-heading font-medium tracking-tight text-primary">{title}</h2>
@@ -178,9 +193,9 @@ export function TelemetryPlate({
                 e.stopPropagation()
                 setDraggingModule(null)
               }}
-              aria-label={`拖拽或点击挂载至 Copilot：${chartFocus.title}`}
+              aria-label={`拖入 ${AI_NAME}：${chartFocus.title}`}
               title={DRAG_TOOLTIP}
-              className="inline-flex h-7 cursor-grab items-center gap-0.5 rounded-md border border-transparent px-1.5 text-xs font-medium text-muted transition-colors hover:border-info/25 hover:bg-info/[0.08] hover:text-info active:cursor-grabbing"
+              className="inline-flex h-7 cursor-grab items-center gap-0.5 rounded-md border border-transparent px-1.5 text-xs font-medium text-muted opacity-0 transition-opacity group-hover:opacity-100 focus-visible:opacity-100 hover:border-info/25 hover:bg-info/[0.08] hover:text-info active:cursor-grabbing"
             >
               <GripVertical className="h-3.5 w-3.5" aria-hidden="true" />
               <span className="sr-only">AI</span>

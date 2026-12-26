@@ -12,7 +12,8 @@ import {
 } from 'lucide-react'
 import { type FormEvent, Fragment, useMemo, useRef, useState } from 'react'
 import { useAiWorkspace } from '@/components/AiWorkspaceContext'
-import { Segmented, type SegmentedOption, StatusBadge } from '@/components/Primitives'
+import { AI_NAME } from '@/components/dshDrag'
+import { Segmented, type SegmentedOption, SortHeader, StatusBadge } from '@/components/Primitives'
 import { TelemetryPlate } from '@/components/TelemetryPlate'
 import { cn } from '@/lib/utils'
 import {
@@ -49,15 +50,6 @@ const STATUS_FILTER_OPTIONS: readonly SegmentedOption<'all' | FactorStatus>[] = 
   { value: 'passed', label: '通过' },
   { value: 'rejected', label: '淘汰' },
 ]
-
-const AST_OPERATOR_CHIPS = [
-  'roc(63)',
-  'vol(21)',
-  "rs(63, 'SPY')",
-  'ts_zscore(roc(21), 126)',
-  'cs_rank(roc(63))',
-  'clip(cs_rank(roc(63)), -3, 3)',
-] as const
 
 const SANDBOX_PRESETS: readonly {
   id: string
@@ -135,6 +127,12 @@ function lookupHorizonDates(
   return null
 }
 
+type FactorSortKey = 'closest' | 'rank_ic_mean' | 'rank_ic_ir' | 'hac_alpha_t_stat' | 'lag1_autocorr' | 'max_corr_registry'
+
+function isCorrUnreferenced(val: number | null | undefined, passedCount: number): boolean {
+  return val == null || (val === 0 && passedCount === 0)
+}
+
 export function FactorLabView({
   data,
   isPending,
@@ -149,11 +147,13 @@ export function FactorLabView({
   onInspectStrategy: (key: string, strategyId?: number | null) => void
 }) {
   const { openCopilot } = useAiWorkspace()
-  const sandboxRef = useRef<HTMLDivElement | null>(null)
   const exprInputRef = useRef<HTMLInputElement | null>(null)
 
   const [familyFilter, setFamilyFilter] = useState<'all' | FactorFamily>('all')
   const [statusFilter, setStatusFilter] = useState<'all' | FactorStatus>('all')
+  const [reasonFilter, setReasonFilter] = useState<string | null>(null)
+  const [sortKey, setSortKey] = useState<FactorSortKey>('closest')
+  const [sortDir, setSortDir] = useState<'asc' | 'desc'>('asc')
   const [expandedHash, setExpandedHash] = useState<string | null>(null)
 
   // Plate 3 Sandbox local form & submitted query trigger
@@ -188,17 +188,56 @@ export function FactorLabView({
   }, [data?.by_family])
 
   const allFactors = useMemo(() => data?.factors ?? [], [data?.factors])
+  const passedCount = data?.passed_count ?? 0
+
+  const failReasonHistogram = useMemo(() => {
+    const counts = new Map<string, number>()
+    for (const item of allFactors) {
+      for (const reason of item.metrics.failed_reasons ?? []) {
+        counts.set(reason, (counts.get(reason) ?? 0) + 1)
+      }
+    }
+    return Array.from(counts.entries())
+      .map(([reason, count]) => ({ reason, label: formatFactorFailReason(reason), count }))
+      .sort((a, b) => b.count - a.count || a.reason.localeCompare(b.reason))
+  }, [allFactors])
+
   const filteredFactors = useMemo(() => {
-    return allFactors.filter((item) => {
+    const list = allFactors.filter((item) => {
       if (familyFilter !== 'all' && item.family !== familyFilter) return false
       if (statusFilter !== 'all' && item.status !== statusFilter) return false
+      if (reasonFilter !== null && !(item.metrics.failed_reasons ?? []).includes(reasonFilter)) return false
       return true
     })
-  }, [allFactors, familyFilter, statusFilter])
+    const dir = sortDir === 'desc' ? -1 : 1
+    return [...list].sort((a, b) => {
+      if (sortKey === 'closest') {
+        const fa = a.metrics.failed_reasons?.length ?? 0
+        const fb = b.metrics.failed_reasons?.length ?? 0
+        if (fa !== fb) return (fa - fb) * dir
+        const ira = Math.abs(a.metrics.rank_ic_ir ?? 0)
+        const irb = Math.abs(b.metrics.rank_ic_ir ?? 0)
+        if (ira !== irb) return irb - ira
+        return a.name.localeCompare(b.name)
+      }
+      const va = a.metrics[sortKey]
+      const vb = b.metrics[sortKey]
+      const aOk = typeof va === 'number' && Number.isFinite(va)
+      const bOk = typeof vb === 'number' && Number.isFinite(vb)
+      if (!aOk && !bOk) return a.name.localeCompare(b.name)
+      if (!aOk) return 1
+      if (!bOk) return -1
+      return va === vb ? a.name.localeCompare(b.name) : (va - vb) * dir
+    })
+  }, [allFactors, familyFilter, reasonFilter, sortDir, sortKey, statusFilter])
 
-  const focusSandbox = () => {
-    sandboxRef.current?.scrollIntoView?.({ behavior: 'smooth', block: 'start' })
-    exprInputRef.current?.focus()
+  const toggleSort = (key: FactorSortKey) => {
+    if (sortKey === key) {
+      setSortDir((d) => (d === 'asc' ? 'desc' : 'asc'))
+    } else {
+      setSortKey(key)
+      setSortDir(key === 'closest' ? 'asc' : 'desc')
+    }
   }
 
   const runSandboxExpression = (expr: string, win: number = windowInput, syms: string = symbolsInput) => {
@@ -226,11 +265,6 @@ export function FactorLabView({
 
   const handleLoadIntoSandbox = (item: FactorLabItem) => {
     runSandboxExpression(item.expression, windowInput, symbolsInput)
-    sandboxRef.current?.scrollIntoView?.({ behavior: 'smooth', block: 'start' })
-  }
-
-  const handleInsertOperator = (snippet: string) => {
-    setExpressionInput((prev) => (prev.trim().length === 0 ? snippet : `${prev.trim()} + ${snippet}`))
     exprInputRef.current?.focus()
   }
 
@@ -266,6 +300,17 @@ export function FactorLabView({
     <div className="flex flex-col gap-5">
       {/* Plate 1 — Stage-0 挖掘漏斗条 */}
       <TelemetryPlate
+        moduleId="quant:factor-funnel"
+        moduleKind="factor_lab_funnel"
+        route="/quant/lab?tab=factors"
+        getContext={() => ({
+          total_factors: data?.total_factors ?? 0,
+          passed_count: passedCount,
+          rejected_count: data?.rejected_count ?? 0,
+          daily_screened: screenedToday,
+          max_daily: maxDaily,
+          top_fail_reason: failReasonHistogram[0]?.reason ?? null,
+        })}
         title="Stage-0 因子挖掘漏斗"
         subtitle={data?.utc_date ? `配额日期 ${data.utc_date}` : 'Dev 区间实时统计'}
         verdictHeadline={funnelVerdict}
@@ -298,7 +343,7 @@ export function FactorLabView({
               <span>无法读取因子实验室数据：{errorMessage || '接口暂不可用'}</span>
               <button
                 type="button"
-                onClick={focusSandbox}
+                onClick={() => exprInputRef.current?.focus()}
                 className="inline-flex h-7 items-center gap-1 rounded-md border border-border-strong bg-elevated px-2.5 text-xs font-medium text-primary hover:bg-hover"
               >
                 <span>前往沙盒试跑</span>
@@ -389,6 +434,45 @@ export function FactorLabView({
             })}
           </div>
 
+          {/* Clickable failed_reasons histogram chips */}
+          {failReasonHistogram.length > 0 && (
+            <div
+              data-testid="factor-fail-reason-histogram"
+              className="flex flex-wrap items-center gap-1.5 text-xs tabular-nums"
+            >
+              <span className="text-muted">淘汰原因分布：</span>
+              {failReasonHistogram.map((entry) => {
+                const active = reasonFilter === entry.reason
+                return (
+                  <button
+                    key={entry.reason}
+                    type="button"
+                    aria-pressed={active}
+                    onClick={() => setReasonFilter((cur) => (cur === entry.reason ? null : entry.reason))}
+                    className={cn(
+                      'inline-flex items-center gap-1.5 rounded-full border px-2.5 py-0.5 text-xs transition-colors',
+                      active
+                        ? 'border-neg/45 bg-neg/[0.12] font-medium text-neg'
+                        : 'border-border bg-elevated text-secondary hover:border-neg/35 hover:text-primary',
+                    )}
+                  >
+                    <span>{entry.label}</span>
+                    <span className="font-mono font-semibold">{entry.count}</span>
+                  </button>
+                )
+              })}
+              {reasonFilter && (
+                <button
+                  type="button"
+                  onClick={() => setReasonFilter(null)}
+                  className="ml-1 text-xs font-medium text-info hover:underline"
+                >
+                  清除原因筛选
+                </button>
+              )}
+            </div>
+          )}
+
           {isUnconfiguredOrEmpty && (
             <div
               data-testid="factor-lab-empty-banner"
@@ -404,7 +488,7 @@ export function FactorLabView({
               </div>
               <button
                 type="button"
-                onClick={focusSandbox}
+                onClick={() => exprInputRef.current?.focus()}
                 className="inline-flex h-7 shrink-0 items-center gap-1.5 rounded-md border border-info/35 bg-info/[0.10] px-3 text-xs font-medium text-info transition-colors hover:bg-info/[0.16]"
               >
                 <span>前往交互沙盒试跑</span>
@@ -415,8 +499,391 @@ export function FactorLabView({
         </div>
       </TelemetryPlate>
 
-      {/* Plate 2 — 已挖掘因子榜单 */}
+      {/* Plate 2 — 交互式 Stage-0 因子沙盒 (above factor table!) */}
       <TelemetryPlate
+        moduleId="quant:factor-sandbox"
+        moduleKind="factor_lab_sandbox"
+        route="/quant/lab?tab=factors"
+        getContext={() => ({
+          expression: expressionInput.trim() || null,
+          window: windowInput,
+          passed: screenQ.data?.result.passed ?? null,
+          rank_ic_mean: screenQ.data?.result.rank_ic_mean ?? null,
+        })}
+        title="交互式 Stage-0 因子沙盒"
+        subtitle="纯只读 Dev 截断试跑 · 零写入账本"
+        explainerTitle="交互式 Stage-0 因子沙盒 · 怎么看"
+        explainerSteps={SANDBOX_EXPLAINER}
+        actions={
+          <StatusBadge tone="info">oos_accessed: false</StatusBadge>
+        }
+      >
+        <div className="flex flex-col gap-4">
+          <form onSubmit={handleSandboxSubmit} className="flex flex-col gap-3">
+            <div className="grid gap-3 lg:grid-cols-[minmax(0,1fr)_220px_132px_auto]">
+              <label className="flex flex-col gap-1 text-xs text-secondary">
+                <span>因子表达式</span>
+                <input
+                  ref={exprInputRef}
+                  type="text"
+                  value={expressionInput}
+                  onChange={(e) => setExpressionInput(e.target.value)}
+                  placeholder="例如：cs_rank(roc(63))"
+                  aria-label="因子表达式"
+                  className="h-9 rounded-md border border-border-strong bg-surface px-3 font-mono text-xs text-primary placeholder:text-muted outline-none focus:border-info"
+                />
+              </label>
+
+              <label className="flex flex-col gap-1 text-xs text-secondary">
+                <span>标的列表（可选，逗号分隔）</span>
+                <input
+                  type="text"
+                  value={symbolsInput}
+                  onChange={(e) => setSymbolsInput(e.target.value)}
+                  placeholder="SPY,QQQ,IWM,TLT,GLD"
+                  aria-label="标的列表（可选）"
+                  className="h-9 rounded-md border border-border-strong bg-surface px-3 font-mono text-xs text-primary placeholder:text-muted outline-none focus:border-info"
+                />
+              </label>
+
+              <label className="flex flex-col gap-1 text-xs text-secondary">
+                <span>回看窗口</span>
+                <select
+                  aria-label="回看窗口"
+                  value={windowInput}
+                  onChange={(e) => setWindowInput(Number(e.target.value))}
+                  className="h-9 rounded-md border border-border-strong bg-surface px-2.5 font-mono text-xs text-primary outline-none focus:border-info"
+                >
+                  <option value={504}>504 交易日</option>
+                  <option value={1008}>1008 交易日</option>
+                  <option value={1500}>1500 交易日</option>
+                </select>
+              </label>
+
+              <div className="flex flex-col justify-end">
+                <button
+                  type="submit"
+                  disabled={expressionInput.trim().length === 0 || screenQ.isFetching}
+                  className="inline-flex h-9 items-center justify-center gap-1.5 rounded-md border border-info/45 bg-info/[0.14] px-4 text-xs font-semibold text-info transition-colors hover:bg-info/[0.22] disabled:cursor-not-allowed disabled:opacity-50"
+                >
+                  {screenQ.isFetching ? (
+                    <Loader2 className="h-3.5 w-3.5 animate-spin" aria-hidden="true" />
+                  ) : (
+                    <Play className="h-3.5 w-3.5" aria-hidden="true" />
+                  )}
+                  <span>试跑筛选</span>
+                </button>
+              </div>
+            </div>
+
+            <div className="flex flex-wrap items-center gap-2 text-xs">
+              <span className="text-muted">一键模板：</span>
+              {SANDBOX_PRESETS.map((preset) => {
+                const meta = FACTOR_FAMILY_META[preset.family]
+                return (
+                  <button
+                    key={preset.id}
+                    type="button"
+                    onClick={() => runSandboxExpression(preset.expression, preset.window, symbolsInput)}
+                    className="inline-flex items-center gap-1.5 rounded-full border border-border bg-elevated px-3 py-1 text-xs text-primary transition-colors hover:border-info/45 hover:bg-info/[0.10]"
+                  >
+                    <StatusBadge tone={meta.tone}>{meta.label}</StatusBadge>
+                    <span>{preset.label}</span>
+                  </button>
+                )
+              })}
+            </div>
+          </form>
+
+          {screenQ.isError && (
+            <div
+              role="alert"
+              className="tb-plate-hairline flex items-start gap-2 border-l-2 border-l-neg px-4 py-3 text-xs text-neg"
+            >
+              <XCircle className="mt-0.5 h-4 w-4 shrink-0" aria-hidden="true" />
+              <div className="space-y-0.5">
+                <div className="font-semibold">Stage-0 表达式筛选失败</div>
+                <div className="font-mono text-xs text-secondary">{screenQ.error.message}</div>
+              </div>
+            </div>
+          )}
+
+          {submittedParams === null && !screenQ.isError && (
+            <div className="tb-plate-hairline border-dashed px-4 py-6 text-center text-xs text-secondary">
+              输入 AST 表达式或点击上方模板，立即运行 Dev 封存区间 Stage-0 检验（默认不发起自动请求）。
+            </div>
+          )}
+
+          {submittedParams !== null && screenQ.isFetching && !screenQ.data && (
+            <div className="tb-plate-hairline flex items-center justify-center gap-2 px-4 py-8 text-xs text-secondary">
+              <Loader2 className="h-4 w-4 animate-spin text-info" aria-hidden="true" />
+              <span>正在运行 Stage-0 检验（#{runSeq}）…</span>
+            </div>
+          )}
+
+          {screenQ.data && (() => {
+            const res = screenQ.data.result
+            const decayRows = IC_DECAY_HORIZONS.map((h) => ({
+              horizon: h,
+              label: `${h}d`,
+              ic: lookupDecayValue(res.ic_decay, res.by_horizon, h),
+              nDates: lookupHorizonDates(res.by_horizon, h),
+            }))
+            const maxAbsIc = Math.max(
+              0.01,
+              ...decayRows.map((row) => (row.ic != null ? Math.abs(row.ic) : 0)),
+            )
+            const checkEntries = Object.entries(res.checks)
+            const corrMissing = isCorrUnreferenced(res.max_corr_registry, passedCount)
+
+            return (
+              <div
+                data-testid="factor-sandbox-result"
+                className="flex flex-col gap-4 border-t border-border pt-4"
+              >
+                <div className="flex flex-wrap items-center justify-between gap-2.5">
+                  <div className="flex flex-wrap items-center gap-2">
+                    <StatusBadge tone={res.passed ? 'pos' : 'neg'}>
+                      {res.passed ? (
+                        <CheckCircle2 className="h-3.5 w-3.5" aria-hidden="true" />
+                      ) : (
+                        <XCircle className="h-3.5 w-3.5" aria-hidden="true" />
+                      )}
+                      <span>{res.passed ? '通过 Stage-0' : '未通过 Stage-0'}</span>
+                    </StatusBadge>
+                    <StatusBadge tone="info">
+                      Dev 封存 (&lt; {screenQ.data.dev_cutoff}) · oos_accessed: false
+                    </StatusBadge>
+                    <span className="font-mono text-xs text-muted">
+                      AST 深度 {res.ast_depth ?? '—'} · 节点 {res.ast_nodes ?? '—'} · 隔离期{' '}
+                      {screenQ.data.embargo_sessions}d · {screenQ.data.return_basis}
+                    </span>
+                  </div>
+
+                  <button
+                    type="button"
+                    onClick={handleCopilotExplain}
+                    className="inline-flex h-7 items-center gap-1.5 rounded-md border border-warn/35 bg-warn/[0.08] px-3 text-xs font-medium text-primary transition-colors hover:border-warn/60 hover:bg-warn/[0.14]"
+                  >
+                    <Sparkles className="h-3.5 w-3.5 text-accent-violet" aria-hidden="true" />
+                    <span>问 {AI_NAME}</span>
+                  </button>
+                </div>
+
+                <div className="grid grid-cols-2 gap-3 md:grid-cols-3 xl:grid-cols-6 tabular-nums">
+                  <div className="tb-porcelain flex flex-col gap-1 px-3 py-2.5">
+                    <span className="text-xs text-muted">Rank IC</span>
+                    <span
+                      className={cn(
+                        'font-mono text-heading font-semibold',
+                        res.rank_ic_mean == null
+                          ? 'text-muted'
+                          : res.rank_ic_mean > 0
+                            ? 'text-pos'
+                            : 'text-neg',
+                      )}
+                    >
+                      {fmtFactorNum(res.rank_ic_mean, 4, true)}
+                    </span>
+                    <span className="font-mono text-xs text-muted">
+                      TS IC {fmtFactorNum(res.ts_ic_mean, 4, true)}
+                    </span>
+                  </div>
+
+                  <div className="tb-porcelain flex flex-col gap-1 px-3 py-2.5">
+                    <span className="text-xs text-muted">IC IR</span>
+                    <span className="font-mono text-heading font-semibold text-primary">
+                      {fmtFactorNum(res.rank_ic_ir, 2, true)}
+                    </span>
+                    <span className="font-mono text-xs text-muted">
+                      最大相关 {corrMissing ? '— (无对照)' : fmtFactorNum(res.max_corr_registry, 3)}
+                    </span>
+                  </div>
+
+                  <div className="tb-porcelain flex flex-col gap-1 px-3 py-2.5">
+                    <span className="text-xs text-muted">HAC 年化 Alpha</span>
+                    <span
+                      className={cn(
+                        'font-mono text-heading font-semibold',
+                        res.hac_alpha_ann_pct == null
+                          ? 'text-muted'
+                          : res.hac_alpha_ann_pct > 0
+                            ? 'text-pos'
+                            : 'text-neg',
+                      )}
+                    >
+                      {fmtFactorPct(res.hac_alpha_ann_pct, 2, true)}
+                    </span>
+                    <span className="font-mono text-xs text-muted">
+                      t={fmtFactorNum(res.hac_alpha_t_stat, 2, true)} · p=
+                      {fmtFactorNum(res.hac_alpha_p_value, 4)}
+                    </span>
+                  </div>
+
+                  <div className="tb-porcelain flex flex-col gap-1 px-3 py-2.5">
+                    <span className="text-xs text-muted">Lag-1 AC</span>
+                    <span className="font-mono text-heading font-semibold text-primary">
+                      {fmtFactorNum(res.lag1_autocorr, 3)}
+                    </span>
+                    <span className="text-xs text-muted">换手稳定性</span>
+                  </div>
+
+                  <div className="tb-porcelain flex flex-col gap-1 px-3 py-2.5">
+                    <span className="text-xs text-muted">OLS R²</span>
+                    <span className="font-mono text-heading font-semibold text-primary">
+                      {res.ols_valid ? fmtFactorNum(res.ols_r_squared, 3) : '—'}
+                    </span>
+                    <span className="truncate font-mono text-xs text-muted" title={res.ols_missing_reason ?? undefined}>
+                      {res.ols_valid
+                        ? `条件数 ${fmtFactorNum(res.ols_condition_number, 1)}`
+                        : res.ols_missing_reason || 'OLS 不可用'}
+                    </span>
+                  </div>
+
+                  <div className="tb-porcelain flex flex-col gap-1 px-3 py-2.5">
+                    <span className="text-xs text-muted">样本区间 / 标的数</span>
+                    <span className="font-mono text-heading font-semibold text-primary">
+                      {res.n_assets} 标的
+                    </span>
+                    <span className="font-mono text-xs text-muted">
+                      {res.start_date && res.end_date
+                        ? `${res.start_date} ~ ${res.end_date}`
+                        : `${res.n_sessions_used} 交易日`}
+                    </span>
+                  </div>
+                </div>
+
+                <div className="grid gap-4 lg:grid-cols-[minmax(0,1fr)_minmax(0,1fr)]">
+                  <div
+                    aria-label="Dev IC 衰减分布"
+                    className="tb-porcelain flex flex-col gap-3 p-4"
+                  >
+                    <div className="flex flex-wrap items-center justify-between gap-2 text-xs">
+                      <span className="font-semibold text-primary">IC 衰减（1d / 5d / 10d / 21d）</span>
+                      <span className="font-mono text-muted">仅 Dev 区间</span>
+                    </div>
+                    <div className="flex flex-col gap-2.5">
+                      {decayRows.map((row) => {
+                        const hasVal = row.ic != null
+                        const widthPct = hasVal ? Math.max(4, Math.round((Math.abs(row.ic!) / maxAbsIc) * 100)) : 0
+                        const positive = (row.ic ?? 0) >= 0
+                        return (
+                          <div
+                            key={row.label}
+                            data-testid={`ic-decay-${row.label}`}
+                            className="grid grid-cols-[44px_minmax(0,1fr)_minmax(108px,auto)] items-center gap-3 text-xs tabular-nums"
+                          >
+                            <span className="font-mono font-semibold text-primary">{row.label}</span>
+                            {hasVal ? (
+                              <div className="relative h-5 overflow-hidden rounded bg-slate-900/[0.06]">
+                                <div
+                                  aria-hidden="true"
+                                  className="pointer-events-none absolute top-0 bottom-0 left-1/2 w-px bg-border-strong"
+                                />
+                                <div
+                                  className={cn(
+                                    'absolute top-1 bottom-1 rounded-sm transition-all',
+                                    positive ? 'bg-pos' : 'bg-neg',
+                                  )}
+                                  style={
+                                    positive
+                                      ? { left: '50%', width: `${widthPct / 2}%` }
+                                      : { right: '50%', width: `${widthPct / 2}%` }
+                                  }
+                                />
+                              </div>
+                            ) : (
+                              <span className="text-muted">数据不足</span>
+                            )}
+                            <div className="whitespace-nowrap text-right font-mono">
+                              <span
+                                className={cn(
+                                  !hasVal
+                                    ? 'text-muted'
+                                    : positive
+                                      ? 'text-pos'
+                                      : 'text-neg',
+                                )}
+                              >
+                                {fmtFactorNum(row.ic, 4, true)}
+                              </span>
+                              {row.nDates != null && (
+                                <span className="ml-1 text-muted">({row.nDates})</span>
+                              )}
+                            </div>
+                          </div>
+                        )
+                      })}
+                    </div>
+                  </div>
+
+                  <div
+                    aria-label="Stage-0 检验清单"
+                    className="tb-porcelain flex flex-col gap-3 p-4"
+                  >
+                    <div className="flex flex-wrap items-center justify-between gap-2 text-xs">
+                      <span className="font-semibold text-primary">Stage-0 检验清单</span>
+                      <span className="font-mono text-muted">
+                        {checkEntries.filter(([, ok]) => ok).length}/{checkEntries.length} 通过
+                      </span>
+                    </div>
+                    {checkEntries.length === 0 ? (
+                      <span className="text-xs text-muted">暂无逐项检验字段。</span>
+                    ) : (
+                      <ul className="grid grid-cols-1 gap-2 sm:grid-cols-2 text-xs">
+                        {checkEntries.map(([key, ok]) => (
+                          <li
+                            key={key}
+                            className={cn(
+                              'flex items-center gap-2 rounded-md border px-2.5 py-1.5',
+                              ok
+                                ? 'border-pos/[0.18] bg-pos/[0.06] text-primary'
+                                : 'border-neg/[0.20] bg-neg/[0.07] text-primary',
+                            )}
+                          >
+                            {ok ? (
+                              <CheckCircle2 className="h-3.5 w-3.5 shrink-0 text-pos" aria-hidden="true" />
+                            ) : (
+                              <XCircle className="h-3.5 w-3.5 shrink-0 text-neg" aria-hidden="true" />
+                            )}
+                            <span className="min-w-0 truncate" title={key}>
+                              {formatFactorCheckLabel(key)}
+                            </span>
+                          </li>
+                        ))}
+                      </ul>
+                    )}
+
+                    {res.failed_reasons.length > 0 && (
+                      <div className="flex flex-wrap items-center gap-1.5 border-t border-border pt-2.5 text-xs">
+                        <span className="text-muted">未通过原因：</span>
+                        {res.failed_reasons.map((reason) => (
+                          <StatusBadge key={reason} tone="neg" title={reason}>
+                            {formatFactorFailReason(reason)}
+                          </StatusBadge>
+                        ))}
+                      </div>
+                    )}
+                  </div>
+                </div>
+              </div>
+            )
+          })()}
+        </div>
+      </TelemetryPlate>
+
+      {/* Plate 3 — 已挖掘因子榜单 (sorted closest-to-passing by default) */}
+      <TelemetryPlate
+        moduleId="quant:factor-registry"
+        moduleKind="factor_lab_registry"
+        route="/quant/lab?tab=factors"
+        getContext={() => ({
+          showing: filteredFactors.length,
+          total: allFactors.length,
+          family_filter: familyFilter,
+          status_filter: statusFilter,
+          reason_filter: reasonFilter,
+        })}
         title="已挖掘因子榜单"
         subtitle={`展示 ${filteredFactors.length} / ${allFactors.length} 项`}
         explainerTitle="已挖掘因子榜单 · 怎么看"
@@ -455,6 +922,7 @@ export function FactorLabView({
                 onClick={() => {
                   setFamilyFilter('all')
                   setStatusFilter('all')
+                  setReasonFilter(null)
                 }}
                 className="rounded-md border border-border-strong bg-elevated px-3 py-1 text-xs font-medium text-info hover:bg-hover"
               >
@@ -463,7 +931,7 @@ export function FactorLabView({
             ) : (
               <button
                 type="button"
-                onClick={focusSandbox}
+                onClick={() => exprInputRef.current?.focus()}
                 className="inline-flex items-center gap-1 rounded-md border border-info/35 bg-info/[0.10] px-3 py-1 text-xs font-medium text-info hover:bg-info/[0.16]"
               >
                 <span>前往交互沙盒试跑</span>
@@ -483,22 +951,22 @@ export function FactorLabView({
                     族类
                   </th>
                   <th scope="col" className="h-9 px-2.5 text-right font-medium whitespace-nowrap">
-                    Rank IC
+                    <SortHeader label="Rank IC" active={sortKey === 'rank_ic_mean'} direction={sortDir} onClick={() => toggleSort('rank_ic_mean')} />
                   </th>
                   <th scope="col" className="h-9 px-2.5 text-right font-medium whitespace-nowrap">
-                    IC IR
+                    <SortHeader label="IC IR" active={sortKey === 'rank_ic_ir'} direction={sortDir} onClick={() => toggleSort('rank_ic_ir')} />
                   </th>
                   <th scope="col" className="h-9 px-2.5 text-right font-medium whitespace-nowrap">
-                    HAC t
+                    <SortHeader label="HAC t" active={sortKey === 'hac_alpha_t_stat'} direction={sortDir} onClick={() => toggleSort('hac_alpha_t_stat')} />
                   </th>
                   <th scope="col" className="h-9 px-2.5 text-right font-medium whitespace-nowrap">
-                    Lag-1 AC
+                    <SortHeader label="Lag-1 AC" active={sortKey === 'lag1_autocorr'} direction={sortDir} onClick={() => toggleSort('lag1_autocorr')} />
                   </th>
                   <th scope="col" className="h-9 px-2.5 text-right font-medium whitespace-nowrap">
-                    最大相关 (&lt;0.70)
+                    <SortHeader label="最大相关 (<0.70)" active={sortKey === 'max_corr_registry'} direction={sortDir} onClick={() => toggleSort('max_corr_registry')} />
                   </th>
                   <th scope="col" className="h-9 px-3 text-right font-medium whitespace-nowrap">
-                    状态
+                    <SortHeader label="状态 / 未过项" active={sortKey === 'closest'} direction={sortDir} onClick={() => toggleSort('closest')} />
                   </th>
                 </tr>
               </thead>
@@ -508,6 +976,7 @@ export function FactorLabView({
                   const famMeta = FACTOR_FAMILY_META[item.family]
                   const statusMeta = FACTOR_STATUS_META[item.status]
                   const m = item.metrics
+                  const corrUnref = isCorrUnreferenced(m.max_corr_registry, passedCount)
                   const hasStrategyLink = Boolean(
                     (item.compiled_strategy_key && item.compiled_strategy_key.trim()) ||
                       (item.compiled_strategy_id != null && item.compiled_strategy_id > 0),
@@ -527,7 +996,7 @@ export function FactorLabView({
                             <button
                               type="button"
                               aria-expanded={expanded}
-                              aria-label={`${expanded ? '收起' : '展开'}因子 ${item.name}`}
+                              aria-label={`${expanded ? '收起' : '展开'}因子 ${item.name} · ${item.expr_hash.slice(0, 6)}`}
                               onClick={(e) => {
                                 e.stopPropagation()
                                 setExpandedHash((cur) => (cur === item.expr_hash ? null : item.expr_hash))
@@ -541,7 +1010,9 @@ export function FactorLabView({
                               )}
                             </button>
                             <div className="min-w-0">
-                              <div className="truncate font-semibold text-primary">{item.name}</div>
+                              <div className="truncate font-semibold text-primary">
+                                {item.name} · <span className="font-mono text-xs font-normal text-muted">{item.expr_hash.slice(0, 6)}</span>
+                              </div>
                               <div className="truncate font-mono text-xs text-muted" title={item.expression}>
                                 {item.expression}
                               </div>
@@ -577,17 +1048,24 @@ export function FactorLabView({
                         <td
                           className={cn(
                             'px-2.5 py-2.5 text-right font-mono whitespace-nowrap',
-                            m.max_corr_registry == null
+                            corrUnref
                               ? 'text-muted'
-                              : Math.abs(m.max_corr_registry) < 0.7
+                              : Math.abs(m.max_corr_registry!) < 0.7
                                 ? 'text-pos'
                                 : 'text-neg',
                           )}
                         >
-                          {fmtFactorNum(m.max_corr_registry, 3)}
+                          {corrUnref ? '— (无对照)' : fmtFactorNum(m.max_corr_registry, 3)}
                         </td>
                         <td className="px-3 py-2.5 text-right whitespace-nowrap">
-                          <StatusBadge tone={statusMeta.tone}>{statusMeta.label}</StatusBadge>
+                          <div className="inline-flex items-center justify-end gap-1.5">
+                            <StatusBadge tone={statusMeta.tone}>{statusMeta.label}</StatusBadge>
+                            {(m.failed_reasons?.length ?? 0) > 0 && (
+                              <span className="font-mono text-xs text-muted">
+                                差 {m.failed_reasons!.length} 项
+                              </span>
+                            )}
+                          </div>
                         </td>
                       </tr>
 
@@ -661,395 +1139,6 @@ export function FactorLabView({
           </div>
         )}
       </TelemetryPlate>
-
-      {/* Plate 3 — 交互式 Stage-0 因子沙盒 */}
-      <div ref={sandboxRef} className="scroll-mt-24">
-        <TelemetryPlate
-          title="交互式 Stage-0 因子沙盒"
-          subtitle="纯只读 Dev 截断试跑 · 零写入账本"
-          explainerTitle="交互式 Stage-0 因子沙盒 · 怎么看"
-          explainerSteps={SANDBOX_EXPLAINER}
-          actions={
-            <StatusBadge tone="info">oos_accessed: false</StatusBadge>
-          }
-        >
-          <div className="flex flex-col gap-4">
-            <form onSubmit={handleSandboxSubmit} className="flex flex-col gap-3">
-              <div className="grid gap-3 lg:grid-cols-[minmax(0,1fr)_220px_132px_auto]">
-                <label className="flex flex-col gap-1 text-xs text-secondary">
-                  <span>因子表达式</span>
-                  <input
-                    ref={exprInputRef}
-                    type="text"
-                    value={expressionInput}
-                    onChange={(e) => setExpressionInput(e.target.value)}
-                    placeholder="例如：cs_rank(roc(63))"
-                    aria-label="因子表达式"
-                    className="h-9 rounded-md border border-border-strong bg-surface px-3 font-mono text-xs text-primary placeholder:text-muted outline-none focus:border-info"
-                  />
-                </label>
-
-                <label className="flex flex-col gap-1 text-xs text-secondary">
-                  <span>标的列表（可选，逗号分隔）</span>
-                  <input
-                    type="text"
-                    value={symbolsInput}
-                    onChange={(e) => setSymbolsInput(e.target.value)}
-                    placeholder="SPY,QQQ,IWM,TLT,GLD"
-                    aria-label="标的列表（可选）"
-                    className="h-9 rounded-md border border-border-strong bg-surface px-3 font-mono text-xs text-primary placeholder:text-muted outline-none focus:border-info"
-                  />
-                </label>
-
-                <label className="flex flex-col gap-1 text-xs text-secondary">
-                  <span>回看窗口</span>
-                  <select
-                    aria-label="回看窗口"
-                    value={windowInput}
-                    onChange={(e) => setWindowInput(Number(e.target.value))}
-                    className="h-9 rounded-md border border-border-strong bg-surface px-2.5 font-mono text-xs text-primary outline-none focus:border-info"
-                  >
-                    <option value={504}>504 交易日</option>
-                    <option value={1008}>1008 交易日</option>
-                    <option value={1500}>1500 交易日</option>
-                  </select>
-                </label>
-
-                <div className="flex flex-col justify-end">
-                  <button
-                    type="submit"
-                    disabled={expressionInput.trim().length === 0 || screenQ.isFetching}
-                    className="inline-flex h-9 items-center justify-center gap-1.5 rounded-md border border-info/45 bg-info/[0.14] px-4 text-xs font-semibold text-info transition-colors hover:bg-info/[0.22] disabled:cursor-not-allowed disabled:opacity-50"
-                  >
-                    {screenQ.isFetching ? (
-                      <Loader2 className="h-3.5 w-3.5 animate-spin" aria-hidden="true" />
-                    ) : (
-                      <Play className="h-3.5 w-3.5" aria-hidden="true" />
-                    )}
-                    <span>试跑筛选</span>
-                  </button>
-                </div>
-              </div>
-
-              {/* AST Operator Chips & Preset Templates */}
-              <div className="flex flex-wrap items-center gap-2 text-xs">
-                <span className="text-muted">常用算子：</span>
-                {AST_OPERATOR_CHIPS.map((chip) => (
-                  <button
-                    key={chip}
-                    type="button"
-                    onClick={() => handleInsertOperator(chip)}
-                    className="rounded-md border border-border bg-elevated px-2 py-0.5 font-mono text-xs text-secondary transition-colors hover:border-info/40 hover:bg-info/[0.08] hover:text-primary"
-                  >
-                    {chip}
-                  </button>
-                ))}
-              </div>
-
-              <div className="flex flex-wrap items-center gap-2 text-xs">
-                <span className="text-muted">一键模板：</span>
-                {SANDBOX_PRESETS.map((preset) => {
-                  const meta = FACTOR_FAMILY_META[preset.family]
-                  return (
-                    <button
-                      key={preset.id}
-                      type="button"
-                      onClick={() => runSandboxExpression(preset.expression, preset.window, symbolsInput)}
-                      className="inline-flex items-center gap-1.5 rounded-full border border-border bg-elevated px-3 py-1 text-xs text-primary transition-colors hover:border-info/45 hover:bg-info/[0.10]"
-                    >
-                      <StatusBadge tone={meta.tone}>{meta.label}</StatusBadge>
-                      <span>{preset.label}</span>
-                    </button>
-                  )
-                })}
-              </div>
-            </form>
-
-            {/* Sandbox Error Alert (e.g. 422 Invalid AST) */}
-            {screenQ.isError && (
-              <div
-                role="alert"
-                className="tb-plate-hairline flex items-start gap-2 border-l-2 border-l-neg px-4 py-3 text-xs text-neg"
-              >
-                <XCircle className="mt-0.5 h-4 w-4 shrink-0" aria-hidden="true" />
-                <div className="space-y-0.5">
-                  <div className="font-semibold">Stage-0 表达式筛选失败</div>
-                  <div className="font-mono text-xs text-secondary">{screenQ.error.message}</div>
-                </div>
-              </div>
-            )}
-
-            {/* Idle Prompt */}
-            {submittedParams === null && !screenQ.isError && (
-              <div className="tb-plate-hairline border-dashed px-4 py-6 text-center text-xs text-secondary">
-                输入 AST 表达式或点击上方模板，立即运行 Dev 封存区间 Stage-0 检验（默认不发起自动请求）。
-              </div>
-            )}
-
-            {/* Loading State */}
-            {submittedParams !== null && screenQ.isFetching && !screenQ.data && (
-              <div className="tb-plate-hairline flex items-center justify-center gap-2 px-4 py-8 text-xs text-secondary">
-                <Loader2 className="h-4 w-4 animate-spin text-info" aria-hidden="true" />
-                <span>正在运行 Stage-0 检验（#{runSeq}）…</span>
-              </div>
-            )}
-
-            {/* Live Sandbox Results */}
-            {screenQ.data && (() => {
-              const res = screenQ.data.result
-              const decayRows = IC_DECAY_HORIZONS.map((h) => ({
-                horizon: h,
-                label: `${h}d`,
-                ic: lookupDecayValue(res.ic_decay, res.by_horizon, h),
-                nDates: lookupHorizonDates(res.by_horizon, h),
-              }))
-              const maxAbsIc = Math.max(
-                0.01,
-                ...decayRows.map((row) => (row.ic != null ? Math.abs(row.ic) : 0)),
-              )
-              const checkEntries = Object.entries(res.checks)
-
-              return (
-                <div
-                  data-testid="factor-sandbox-result"
-                  className="flex flex-col gap-4 border-t border-border pt-4"
-                >
-                  {/* Result Header */}
-                  <div className="flex flex-wrap items-center justify-between gap-2.5">
-                    <div className="flex flex-wrap items-center gap-2">
-                      <StatusBadge tone={res.passed ? 'pos' : 'neg'}>
-                        {res.passed ? (
-                          <CheckCircle2 className="h-3.5 w-3.5" aria-hidden="true" />
-                        ) : (
-                          <XCircle className="h-3.5 w-3.5" aria-hidden="true" />
-                        )}
-                        <span>{res.passed ? '通过 Stage-0' : '未通过 Stage-0'}</span>
-                      </StatusBadge>
-                      <StatusBadge tone="info">
-                        Dev 封存 (&lt; {screenQ.data.dev_cutoff}) · oos_accessed: false
-                      </StatusBadge>
-                      <span className="font-mono text-xs text-muted">
-                        AST 深度 {res.ast_depth ?? '—'} · 节点 {res.ast_nodes ?? '—'} · 隔离期{' '}
-                        {screenQ.data.embargo_sessions}d · {screenQ.data.return_basis}
-                      </span>
-                    </div>
-
-                    <button
-                      type="button"
-                      onClick={handleCopilotExplain}
-                      className="inline-flex h-7 items-center gap-1.5 rounded-md border border-warn/35 bg-warn/[0.08] px-3 text-xs font-medium text-primary transition-colors hover:border-warn/60 hover:bg-warn/[0.14]"
-                    >
-                      <Sparkles className="h-3.5 w-3.5 text-accent-violet" aria-hidden="true" />
-                      <span>交给 Copilot 解读</span>
-                    </button>
-                  </div>
-
-                  {/* Key Metric Tiles */}
-                  <div className="grid grid-cols-2 gap-3 md:grid-cols-3 xl:grid-cols-6 tabular-nums">
-                    <div className="tb-porcelain flex flex-col gap-1 px-3 py-2.5">
-                      <span className="text-xs text-muted">Rank IC</span>
-                      <span
-                        className={cn(
-                          'font-mono text-heading font-semibold',
-                          res.rank_ic_mean == null
-                            ? 'text-muted'
-                            : res.rank_ic_mean > 0
-                              ? 'text-pos'
-                              : 'text-neg',
-                        )}
-                      >
-                        {fmtFactorNum(res.rank_ic_mean, 4, true)}
-                      </span>
-                      <span className="font-mono text-xs text-muted">
-                        TS IC {fmtFactorNum(res.ts_ic_mean, 4, true)}
-                      </span>
-                    </div>
-
-                    <div className="tb-porcelain flex flex-col gap-1 px-3 py-2.5">
-                      <span className="text-xs text-muted">IC IR</span>
-                      <span className="font-mono text-heading font-semibold text-primary">
-                        {fmtFactorNum(res.rank_ic_ir, 2, true)}
-                      </span>
-                      <span className="font-mono text-xs text-muted">
-                        最大相关 {fmtFactorNum(res.max_corr_registry, 3)}
-                      </span>
-                    </div>
-
-                    <div className="tb-porcelain flex flex-col gap-1 px-3 py-2.5">
-                      <span className="text-xs text-muted">HAC 年化 Alpha</span>
-                      <span
-                        className={cn(
-                          'font-mono text-heading font-semibold',
-                          res.hac_alpha_ann_pct == null
-                            ? 'text-muted'
-                            : res.hac_alpha_ann_pct > 0
-                              ? 'text-pos'
-                              : 'text-neg',
-                        )}
-                      >
-                        {fmtFactorPct(res.hac_alpha_ann_pct, 2, true)}
-                      </span>
-                      <span className="font-mono text-xs text-muted">
-                        t={fmtFactorNum(res.hac_alpha_t_stat, 2, true)} · p=
-                        {fmtFactorNum(res.hac_alpha_p_value, 4)}
-                      </span>
-                    </div>
-
-                    <div className="tb-porcelain flex flex-col gap-1 px-3 py-2.5">
-                      <span className="text-xs text-muted">Lag-1 AC</span>
-                      <span className="font-mono text-heading font-semibold text-primary">
-                        {fmtFactorNum(res.lag1_autocorr, 3)}
-                      </span>
-                      <span className="text-xs text-muted">换手稳定性</span>
-                    </div>
-
-                    <div className="tb-porcelain flex flex-col gap-1 px-3 py-2.5">
-                      <span className="text-xs text-muted">OLS R²</span>
-                      <span className="font-mono text-heading font-semibold text-primary">
-                        {res.ols_valid ? fmtFactorNum(res.ols_r_squared, 3) : '—'}
-                      </span>
-                      <span className="truncate font-mono text-xs text-muted" title={res.ols_missing_reason ?? undefined}>
-                        {res.ols_valid
-                          ? `条件数 ${fmtFactorNum(res.ols_condition_number, 1)}`
-                          : res.ols_missing_reason || 'OLS 不可用'}
-                      </span>
-                    </div>
-
-                    <div className="tb-porcelain flex flex-col gap-1 px-3 py-2.5">
-                      <span className="text-xs text-muted">样本区间 / 标的数</span>
-                      <span className="font-mono text-heading font-semibold text-primary">
-                        {res.n_assets} 标的
-                      </span>
-                      <span className="font-mono text-xs text-muted">
-                        {res.start_date && res.end_date
-                          ? `${res.start_date} ~ ${res.end_date}`
-                          : `${res.n_sessions_used} 交易日`}
-                      </span>
-                    </div>
-                  </div>
-
-                  {/* IC Decay Visualization + Checks Checklist */}
-                  <div className="grid gap-4 lg:grid-cols-[minmax(0,1fr)_minmax(0,1fr)]">
-                    {/* Dev-only IC Decay */}
-                    <div
-                      aria-label="Dev IC 衰减分布"
-                      className="tb-porcelain flex flex-col gap-3 p-4"
-                    >
-                      <div className="flex flex-wrap items-center justify-between gap-2 text-xs">
-                        <span className="font-semibold text-primary">IC 衰减（1d / 5d / 10d / 21d）</span>
-                        <span className="font-mono text-muted">仅 Dev 区间</span>
-                      </div>
-                      <div className="flex flex-col gap-2.5">
-                        {decayRows.map((row) => {
-                          const hasVal = row.ic != null
-                          const widthPct = hasVal ? Math.max(4, Math.round((Math.abs(row.ic!) / maxAbsIc) * 100)) : 0
-                          const positive = (row.ic ?? 0) >= 0
-                          return (
-                            <div
-                              key={row.label}
-                              data-testid={`ic-decay-${row.label}`}
-                              className="grid grid-cols-[44px_minmax(0,1fr)_minmax(108px,auto)] items-center gap-3 text-xs tabular-nums"
-                            >
-                              <span className="font-mono font-semibold text-primary">{row.label}</span>
-                              {hasVal ? (
-                                <div className="relative h-5 overflow-hidden rounded bg-slate-900/[0.06]">
-                                  <div
-                                    aria-hidden="true"
-                                    className="pointer-events-none absolute top-0 bottom-0 left-1/2 w-px bg-border-strong"
-                                  />
-                                  <div
-                                    className={cn(
-                                      'absolute top-1 bottom-1 rounded-sm transition-all',
-                                      positive ? 'bg-pos' : 'bg-neg',
-                                    )}
-                                    style={
-                                      positive
-                                        ? { left: '50%', width: `${widthPct / 2}%` }
-                                        : { right: '50%', width: `${widthPct / 2}%` }
-                                    }
-                                  />
-                                </div>
-                              ) : (
-                                <span className="text-muted">数据不足</span>
-                              )}
-                              <div className="whitespace-nowrap text-right font-mono">
-                                <span
-                                  className={cn(
-                                    !hasVal
-                                      ? 'text-muted'
-                                      : positive
-                                        ? 'text-pos'
-                                        : 'text-neg',
-                                  )}
-                                >
-                                  {fmtFactorNum(row.ic, 4, true)}
-                                </span>
-                                {row.nDates != null && (
-                                  <span className="ml-1 text-muted">({row.nDates})</span>
-                                )}
-                              </div>
-                            </div>
-                          )
-                        })}
-                      </div>
-                    </div>
-
-                    {/* Pass / Fail Checks Checklist */}
-                    <div
-                      aria-label="Stage-0 检验清单"
-                      className="tb-porcelain flex flex-col gap-3 p-4"
-                    >
-                      <div className="flex flex-wrap items-center justify-between gap-2 text-xs">
-                        <span className="font-semibold text-primary">Stage-0 检验清单</span>
-                        <span className="font-mono text-muted">
-                          {checkEntries.filter(([, ok]) => ok).length}/{checkEntries.length} 通过
-                        </span>
-                      </div>
-                      {checkEntries.length === 0 ? (
-                        <span className="text-xs text-muted">暂无逐项检验字段。</span>
-                      ) : (
-                        <ul className="grid grid-cols-1 gap-2 sm:grid-cols-2 text-xs">
-                          {checkEntries.map(([key, ok]) => (
-                            <li
-                              key={key}
-                              className={cn(
-                                'flex items-center gap-2 rounded-md border px-2.5 py-1.5',
-                                ok
-                                  ? 'border-pos/[0.18] bg-pos/[0.06] text-primary'
-                                  : 'border-neg/[0.20] bg-neg/[0.07] text-primary',
-                              )}
-                            >
-                              {ok ? (
-                                <CheckCircle2 className="h-3.5 w-3.5 shrink-0 text-pos" aria-hidden="true" />
-                              ) : (
-                                <XCircle className="h-3.5 w-3.5 shrink-0 text-neg" aria-hidden="true" />
-                              )}
-                              <span className="min-w-0 truncate" title={key}>
-                                {formatFactorCheckLabel(key)}
-                              </span>
-                            </li>
-                          ))}
-                        </ul>
-                      )}
-
-                      {res.failed_reasons.length > 0 && (
-                        <div className="flex flex-wrap items-center gap-1.5 border-t border-border pt-2.5 text-xs">
-                          <span className="text-muted">未通过原因：</span>
-                          {res.failed_reasons.map((reason) => (
-                            <StatusBadge key={reason} tone="neg" title={reason}>
-                              {formatFactorFailReason(reason)}
-                            </StatusBadge>
-                          ))}
-                        </div>
-                      )}
-                    </div>
-                  </div>
-                </div>
-              )
-            })()}
-          </div>
-        </TelemetryPlate>
-      </div>
     </div>
   )
 }

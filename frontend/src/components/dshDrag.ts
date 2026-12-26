@@ -14,7 +14,8 @@ import {
   useAiWorkspace,
 } from '@/components/AiWorkspaceContext'
 
-export const DRAG_TOOLTIP = '拖入底部 DSH 浮窗作为上下文'
+export const AI_NAME = 'DSH'
+export const DRAG_TOOLTIP = `拖入底部 ${AI_NAME} 浮窗作为上下文`
 export const DSH_DRAG_GHOST_ID = 'dsh-drag-ghost'
 export const DSH_DRAG_GHOST_TITLE_ID = 'dsh-drag-ghost-title'
 

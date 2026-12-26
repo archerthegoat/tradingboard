@@ -299,19 +299,18 @@ test('PortfolioPage renders deterministic 6-metric watchlist status strip, enric
     </QueryClientProvider>,
   )
 
-  // 1. Top Deterministic Watchlist & Alert Metrics Strip (6 metrics, zero Sidecar dependency!)
+  // 1. Clean header aligned with nav label (`自选与估值`), zero redundant 6-tile KPI strip (badges sit next to tabs!)
   const strip = await screen.findByTestId('watchlist-status-strip')
-  await waitFor(() => {
-    expect(strip).toHaveTextContent('核心观察 3')
-    expect(strip).toHaveTextContent('观察列表 1')
-  })
-  expect(strip).toHaveTextContent('自选与提醒')
-  expect(strip).toHaveTextContent('待买计划 1')
-  expect(strip).toHaveTextContent('已触发提醒 1')
-  expect(strip).toHaveTextContent('14D 财报窗口 1')
-  expect(strip).toHaveTextContent('估值档案复核 1')
+  expect(strip).toHaveTextContent('自选与估值')
   expect(strip).not.toHaveTextContent('零 Sidecar 依赖')
-  expect(screen.getByTestId('portfolio-kpi-grid').className).toContain('lg:grid-cols-6')
+  expect(screen.queryByTestId('portfolio-kpi-grid')).toBeNull()
+  await waitFor(() => {
+    expect(screen.getByRole('button', { name: '核心观察 (3)' })).toBeInTheDocument()
+    expect(screen.getByRole('button', { name: '待买与观察 (1 / 1)' })).toBeInTheDocument()
+  })
+  expect(screen.getByTestId('portfolio-tab-fired-badge')).toHaveTextContent('已触发 1')
+  expect(screen.getByTestId('portfolio-tab-earnings-badge')).toHaveTextContent('14D 财报 1')
+  expect(screen.getByRole('button', { name: '估值档案复核 (1)' })).toBeInTheDocument()
 
   // 2. Sub-Tab 1: 核心观察 (3) — NVDA (Red pinned first), SPY (ETF enriched via snapshot!), MSFT (calm green visible!)
   const holdingsTable = await screen.findByRole('table', { name: '核心观察清单' })
@@ -484,10 +483,8 @@ test('PortfolioPage displays sleek Sync Setup Card with honest legacy_watch_coun
   expect(setupCard).not.toHaveTextContent('IBKR')
   expect(within(setupCard).getByTestId('legacy-watch-count-notice')).toHaveTextContent('17')
 
-  // Auto-hide 估值档案复核 KPI tile & sub-tab when P === 0; ?tab=dossiers falls back to holdings
-  await waitFor(() => {
-    expect(screen.getByTestId('portfolio-kpi-grid').className).toContain('lg:grid-cols-5')
-  })
+  // Auto-hide 估值档案复核 sub-tab when P === 0; ?tab=dossiers falls back to holdings (KPI strip deleted)
+  expect(screen.queryByTestId('portfolio-kpi-grid')).toBeNull()
   expect(screen.queryByRole('button', { name: /估值档案复核/ })).toBeNull()
   expect(screen.getByTestId('watchlist-status-strip')).not.toHaveTextContent('估值档案复核')
   expect(await screen.findByTestId('portfolio-tab-holdings')).toBeInTheDocument()
@@ -887,14 +884,13 @@ test('v15 Style 4 Pro editorial polish: metallic heading, champagne kicker, brus
   )
 
   const strip = await screen.findByTestId('watchlist-status-strip')
-  const heading = within(strip).getByRole('heading', { name: '自选与提醒' })
+  const heading = within(strip).getByRole('heading', { name: '自选与估值' })
   expect(heading.className).toContain('tb-hero-metallic')
-  expect(strip).toHaveTextContent('三桶隔离 · portfolio > plan > watch')
+  expect(screen.queryByTestId('portfolio-kpi-grid')).toBeNull()
 
   await waitFor(() => {
-    expect(strip.querySelectorAll('.tb-plate')).toHaveLength(5)
-    expect(strip).toHaveTextContent('核心观察 2')
-    expect(strip).toHaveTextContent('待买计划 1')
+    expect(screen.getByRole('button', { name: '核心观察 (2)' })).toBeInTheDocument()
+    expect(screen.getByRole('button', { name: '待买与观察 (1 / 0)' })).toBeInTheDocument()
   })
 
   const holdingsTable = await screen.findByRole('table', { name: '核心观察清单' })

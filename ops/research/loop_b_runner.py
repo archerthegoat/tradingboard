@@ -42,6 +42,7 @@ import os
 import re
 import shlex
 import shutil
+import sqlite3
 import subprocess
 import sys
 from datetime import datetime, timezone
@@ -49,6 +50,9 @@ from pathlib import Path
 from typing import Any
 
 DEFAULT_MAX_DAILY_TRIALS = 5
+DEFAULT_MAX_PER_FAMILY = 2
+DEFAULT_PROTOCOL_VERSION = "strategy-proto-v1.4"
+MAX_DRAWDOWN_CAGR_GIVEUP_PP = 1.0
 DEFAULT_MIN_SHARPE = 0.3
 DEFAULT_MAX_DD_PCT = 35.0
 DEFAULT_MIN_ACTIVE_RATIO = 0.10
@@ -60,6 +64,7 @@ DEFAULT_MC_PATHS = 2000
 DEFAULT_MC_HORIZON = 252
 DEFAULT_SUBPROCESS_TIMEOUT = 600
 DEFAULT_UI_BASE_URL = "http://127.0.0.1:4200"
+_TB_PROTOCOL_FLAG_SUPPORT: dict[tuple[str, ...], bool] = {}
 
 _CONTROL_CHAR_RE = re.compile(r"[\x00-\x08\x0b\x0c\x0e-\x1f\x7f]")
 _EXPLICIT_SCRUB_ENV_KEYS = frozenset(
@@ -93,9 +98,9 @@ _SCRUB_ENV_SUFFIXES = ("_API_KEY", "_SECRET", "_SECRET_KEY", "_ACCESS_TOKEN")
 
 def canonical_spec_hash(payload: dict[str, Any]) -> str:
     """Deterministic SHA-256 fingerprint of a parsed JSON candidate specification."""
-    encoded = json.dumps(payload, sort_keys=True, ensure_ascii=False, separators=(",", ":")).encode(
-        "utf-8"
-    )
+    encoded = json.dumps(
+        payload, sort_keys=True, ensure_ascii=False, separators=(",", ":")
+    ).encode("utf-8")
     return hashlib.sha256(encoded).hexdigest()
 
 
@@ -165,7 +170,9 @@ def _scrubbed_agent_env(
 
 
 def _sanitize_md_inline(raw: Any, *, max_len: int = 240) -> str:
-    cleaned = _CONTROL_CHAR_RE.sub("", str(raw or "")).replace("\r", " ").replace("\n", " ")
+    cleaned = (
+        _CONTROL_CHAR_RE.sub("", str(raw or "")).replace("\r", " ").replace("\n", " ")
+    )
     cleaned = cleaned.replace("```", "` ` `").strip()
     if len(cleaned) > max_len:
         return cleaned[: max_len - 1] + "…"
@@ -178,7 +185,11 @@ def _sanitize_md_cell(raw: Any, *, max_len: int = 220) -> str:
 
 
 def _sanitize_md_lines(raw: Any, *, max_chars: int = 2400) -> list[str]:
-    text = _CONTROL_CHAR_RE.sub("", str(raw or "")).replace("\r\n", "\n").replace("\r", "\n")
+    text = (
+        _CONTROL_CHAR_RE.sub("", str(raw or ""))
+        .replace("\r\n", "\n")
+        .replace("\r", "\n")
+    )
     text = text.replace("```", "` ` `").strip()
     if len(text) > max_chars:
         text = text[: max_chars - 1] + "…"
@@ -225,7 +236,9 @@ def load_state(state_path: Path, utc_date: str) -> dict[str, Any]:
         pass
     seen = raw.get("seen_specs")
     clean_seen = dict(seen) if isinstance(seen, dict) else {}
-    daily_used = int(raw.get("daily_trials_used") or 0) if raw.get("utc_date") == utc_date else 0
+    daily_used = (
+        int(raw.get("daily_trials_used") or 0) if raw.get("utc_date") == utc_date else 0
+    )
     return {
         "schema_version": "tb.loop_b.state/1",
         "utc_date": utc_date,
@@ -253,7 +266,9 @@ def _discover_queue_files(queue_dir: Path) -> tuple[list[Path], list[dict[str, A
         try:
             resolved_p = p.resolve()
         except OSError as exc:
-            skipped_errors.append({"file": p.name, "stage": "discover", "error": str(exc)})
+            skipped_errors.append(
+                {"file": p.name, "stage": "discover", "error": str(exc)}
+            )
             continue
         if not resolved_p.is_relative_to(resolved_root):
             skipped_errors.append(
@@ -273,6 +288,41 @@ def _discover_queue_files(queue_dir: Path) -> tuple[list[Path], list[dict[str, A
     return files, skipped_errors
 
 
+def _extract_active_excess_metric_obj(metrics: Any) -> float | None:
+    for attr in ("excess_ir_b", "stat_obs_stage_a", "dev_sharpe_b"):
+        val = getattr(metrics, attr, None)
+        if isinstance(val, (int, float)) and not isinstance(val, bool):
+            fval = float(val)
+            if math.isfinite(fval):
+                return fval
+            else:
+                pass
+        else:
+            pass
+    return None
+
+
+def _extract_active_excess_metric_map(
+    obs: dict[str, Any], data: dict[str, Any]
+) -> float | None:
+    for src, key in (
+        (obs, "excess_ir_b"),
+        (obs, "stat_obs_stage_a"),
+        (data, "stat_obs_stage_a"),
+        (obs, "dev_sharpe_b"),
+    ):
+        val = src.get(key)
+        if isinstance(val, (int, float)) and not isinstance(val, bool):
+            fval = float(val)
+            if math.isfinite(fval):
+                return fval
+            else:
+                pass
+        else:
+            pass
+    return None
+
+
 def _stage1_rank_key(kind: str, data: dict[str, Any]) -> tuple[float, float]:
     obs = (data.get("prefilter") or {}).get("observed") or {}
     thr = (data.get("prefilter") or {}).get("thresholds") or {}
@@ -285,9 +335,9 @@ def _stage1_rank_key(kind: str, data: dict[str, Any]) -> tuple[float, float]:
             m_val = float(d_mdd) if isinstance(d_mdd, (int, float)) else -1e9
             return (u_val, m_val)
         else:
-            sharpe = obs.get("dev_sharpe_b")
+            active_metric = _extract_active_excess_metric_map(obs, data)
             mdd = obs.get("dev_max_dd_pct")
-            s_val = float(sharpe) if isinstance(sharpe, (int, float)) else -1e9
+            s_val = active_metric if active_metric is not None else -1e9
             m_val = -float(mdd) if isinstance(mdd, (int, float)) else -1e9
             return (s_val, m_val)
     else:
@@ -296,6 +346,39 @@ def _stage1_rank_key(kind: str, data: dict[str, Any]) -> tuple[float, float]:
         e_val = float(excess) if isinstance(excess, (int, float)) else -1e9
         n_val = float(eps) if isinstance(eps, (int, float)) else -1e9
         return (e_val, n_val)
+
+
+def _candidate_family_bucket(rec: dict[str, Any]) -> str:
+    qd = rec.get("qualify_data") or {}
+    spec = rec.get("spec_payload") if isinstance(rec.get("spec_payload"), dict) else {}
+    spec_sum = (
+        qd.get("spec_summary") if isinstance(qd.get("spec_summary"), dict) else {}
+    )
+    thr = (qd.get("prefilter") or {}).get("thresholds") or {}
+    obj = str(
+        spec_sum.get("objective_enum")
+        or thr.get("objective_enum")
+        or spec.get("objective_enum")
+        or ""
+    ).strip()
+    fam = str(qd.get("hypothesis_family") or "").strip()
+    if fam:
+        if obj and obj not in fam:
+            return f"{obj}:{fam}"
+        else:
+            return fam
+    elif rec.get("kind") == "strategy":
+        cat = str(spec.get("category") or "custom").strip() or "custom"
+        syms = sorted(
+            str(s).strip().upper()
+            for s in ((spec.get("universe") or {}).get("symbols") or [])
+            if str(s).strip()
+        )
+        sym_sig = hashlib.sha256(",".join(syms).encode("utf-8")).hexdigest()[:8]
+        return f"{obj or 'risk_adjusted'}:{cat}:{sym_sig}"
+    else:
+        ev_key = str(spec.get("key") or rec.get("file") or "event").strip()
+        return f"event:{ev_key}"
 
 
 def _fmt_num(val: Any, digits: int = 2, suffix: str = "") -> str:
@@ -353,14 +436,18 @@ def _set_nested_value(obj: Any, dot_path: str, value: Any) -> None:
                 pass
             cur = cur[part]
         else:
-            raise ValueError(f"cannot traverse non-container at {part!r} in path {dot_path!r}")
+            raise ValueError(
+                f"cannot traverse non-container at {part!r} in path {dot_path!r}"
+            )
     last = parts[-1]
     if isinstance(cur, list):
         cur[int(last)] = value
     elif isinstance(cur, dict):
         cur[last] = value
     else:
-        raise ValueError(f"cannot assign into non-container at {last!r} in path {dot_path!r}")
+        raise ValueError(
+            f"cannot assign into non-container at {last!r} in path {dot_path!r}"
+        )
 
 
 def _pearson_corr(xs: list[float], ys: list[float]) -> float | None:
@@ -395,11 +482,15 @@ def _expand_grid_candidates(
     base_spec = grid_cfg.get("base_spec")
     grid = grid_cfg.get("grid")
     if not isinstance(base_spec, dict) or not isinstance(grid, dict) or not grid:
-        raise ValueError("--grid-spec must contain dict fields 'base_spec' and non-empty 'grid'")
+        raise ValueError(
+            "--grid-spec must contain dict fields 'base_spec' and non-empty 'grid'"
+        )
     else:
         pass
     max_candidates = max(1, min(512, int(grid_cfg.get("max_candidates") or 64)))
-    max_corr = float(grid_cfg.get("max_corr") if grid_cfg.get("max_corr") is not None else 0.85)
+    max_corr = float(
+        grid_cfg.get("max_corr") if grid_cfg.get("max_corr") is not None else 0.85
+    )
     top_k = max(1, int(grid_cfg.get("top_k") or 5))
     prefix = str(grid_cfg.get("prefix") or "grid").strip() or "grid"
 
@@ -430,6 +521,51 @@ def _expand_grid_candidates(
     return prefix, candidates, max_corr, top_k
 
 
+def _record_stage0_audit_rows(
+    db_path: Path,
+    rows: list[tuple[str, str, str]],
+) -> int:
+    """Append Stage-0 rejections to `screening_audit` if writable (never strategy_trials)."""
+    if not rows:
+        return 0
+    else:
+        pass
+    logged = 0
+    now_iso = datetime.now(timezone.utc).isoformat(timespec="seconds")  # noqa: UP017
+    audit_conn: sqlite3.Connection | None = None
+    try:
+        from app.data import store as tb_store
+
+        audit_conn = sqlite3.connect(str(db_path))
+        for family, spec_hash, reason in rows:
+            try:
+                inserted = tb_store.record_screening_audit(
+                    audit_conn,
+                    created_at=now_iso,
+                    kind="strategy",
+                    hypothesis_family=family,
+                    spec_hash=spec_hash,
+                    stage="stage0_grid_rejected",
+                    reason=reason[:500],
+                )
+                if inserted:
+                    logged += 1
+                else:
+                    pass
+            except sqlite3.OperationalError:
+                break
+        audit_conn.commit()
+    except (ImportError, sqlite3.OperationalError):
+        pass
+    finally:
+        if audit_conn is not None:
+            with contextlib.suppress(sqlite3.Error):
+                audit_conn.close()
+        else:
+            pass
+    return logged
+
+
 def _run_stage0_grid_sweep(
     grid_spec_path: Path,
     *,
@@ -451,6 +587,8 @@ def _run_stage0_grid_sweep(
     passed_stage0 = 0
     pruned_correlated = 0
     stage0_errors = 0
+    stage0_audit_logged = 0
+    stage0_rejections: list[tuple[str, str, str]] = []
 
     if db_path is not None and db_path.is_file():
         backend_dir = Path(__file__).resolve().parents[2] / "backend"
@@ -463,6 +601,7 @@ def _run_stage0_grid_sweep(
             from app.domain import strategy_engine as eng
             from app.domain import strategy_fast as sf
             from app.domain import strategy_spec as sp
+            from app.domain import strategy_validation as sv
             from app.domain import verify_core
             from app.screens import strategies as strategies_screen
 
@@ -470,7 +609,7 @@ def _run_stage0_grid_sweep(
             conn = tb_connect(db_path, readonly=True)
             try:
                 bundle_cache: dict[Any, tuple[Any, eng.BundlePrepCache]] = {}
-                scored: list[tuple[float, dict[str, Any], list[float]]] = []
+                scored: list[tuple[float, Any, dict[str, Any], list[float]]] = []
                 for cand in candidates:
                     try:
                         parsed = sp.parse_strategy_spec(cand)
@@ -482,14 +621,19 @@ def _run_stage0_grid_sweep(
                             parsed.execution.cash_yield,
                         )
                         if b_key not in bundle_cache:
-                            dev_bundle, _, _ = strategies_screen.load_strategy_market_bundle(
-                                conn,
-                                parsed,
-                                as_of=None,
-                                max_bar_date_exclusive=verify_core.FINAL_OOS_START,
-                                require_event_ledger=False,
+                            dev_bundle, _, _ = (
+                                strategies_screen.load_strategy_market_bundle(
+                                    conn,
+                                    parsed,
+                                    as_of=None,
+                                    max_bar_date_exclusive=verify_core.FINAL_OOS_START,
+                                    require_event_ledger=False,
+                                )
                             )
-                            bundle_cache[b_key] = (dev_bundle, eng.BundlePrepCache(dev_bundle))
+                            bundle_cache[b_key] = (
+                                dev_bundle,
+                                eng.BundlePrepCache(dev_bundle),
+                            )
                         else:
                             pass
                         bundle, pcache = bundle_cache[b_key]
@@ -502,38 +646,79 @@ def _run_stage0_grid_sweep(
                     except (ValueError, KeyError, TypeError):
                         stage0_errors += 1
                         continue
+                    fam = sv.derive_strategy_hypothesis_family(parsed, {})
                     if not m.valid:
+                        stage0_rejections.append(
+                            (
+                                fam,
+                                parsed.spec_hash().lower(),
+                                str(m.missing_reason or "invalid"),
+                            )
+                        )
                         continue
                     else:
                         pass
                     dd_ok = m.dev_max_dd_pct is not None and m.dev_max_dd_pct <= float(
                         args.max_dd_pct
                     )
-                    act_ok = m.dev_active_ratio is not None and m.dev_active_ratio >= float(
-                        args.min_active_ratio
+                    act_ok = (
+                        m.dev_active_ratio is not None
+                        and m.dev_active_ratio >= float(args.min_active_ratio)
                     )
                     if parsed.objective_enum == "drawdown":
                         u_ok = m.delta_ulcer_pp is not None and m.delta_ulcer_pp > 0.0
                         m_ok = m.delta_mdd_pp is not None and m.delta_mdd_pp > 0.0
-                        c_ok = m.cagr_giveup_pp is None or m.cagr_giveup_pp <= 1.5
+                        c_ok = (
+                            m.cagr_giveup_pp is None
+                            or m.cagr_giveup_pp <= MAX_DRAWDOWN_CAGR_GIVEUP_PP
+                        )
                         perf_ok = (u_ok or m_ok) and c_ok
-                        score = float(m.delta_ulcer_pp or m.delta_mdd_pp or -1e9)
+                        if m.delta_ulcer_pp is not None:
+                            score = float(m.delta_ulcer_pp)
+                        elif m.delta_mdd_pp is not None:
+                            score = float(m.delta_mdd_pp)
+                        else:
+                            score = -1e9
                     else:
-                        perf_ok = m.dev_sharpe_b is not None and m.dev_sharpe_b >= float(
+                        active_metric = _extract_active_excess_metric_obj(m)
+                        perf_ok = active_metric is not None and active_metric >= float(
                             args.min_sharpe
                         )
-                        score = float(m.dev_sharpe_b if m.dev_sharpe_b is not None else -1e9)
+                        score = active_metric if active_metric is not None else -1e9
                     if dd_ok and act_ok and perf_ok:
                         passed_stage0 += 1
-                        scored.append((score, cand, list(m.stage_b_returns)))
+                        scored.append((score, parsed, cand, list(m.stage_b_returns)))
                     else:
-                        pass
+                        reasons: list[str] = []
+                        if not dd_ok:
+                            reasons.append("max_dd_pct")
+                        else:
+                            pass
+                        if not act_ok:
+                            reasons.append("min_active_ratio")
+                        else:
+                            pass
+                        if not perf_ok:
+                            reasons.append("perf_threshold")
+                        else:
+                            pass
+                        stage0_rejections.append(
+                            (
+                                fam,
+                                parsed.spec_hash().lower(),
+                                ",".join(reasons) or "rejected",
+                            )
+                        )
 
-                scored.sort(key=lambda item: (-item[0], str(item[1].get("name") or "")))
+                scored.sort(key=lambda item: (-item[0], str(item[2].get("name") or "")))
                 kept_returns: list[list[float]] = []
-                for _, cand, rets in scored:
+                for _, parsed_c, cand, rets in scored:
                     if len(selected) >= top_k:
-                        break
+                        fam = sv.derive_strategy_hypothesis_family(parsed_c, {})
+                        stage0_rejections.append(
+                            (fam, parsed_c.spec_hash().lower(), "stage0_below_top_k")
+                        )
+                        continue
                     else:
                         pass
                     too_corr = False
@@ -549,12 +734,22 @@ def _run_stage0_grid_sweep(
                         pass
                     if too_corr:
                         pruned_correlated += 1
+                        fam = sv.derive_strategy_hypothesis_family(parsed_c, {})
+                        stage0_rejections.append(
+                            (fam, parsed_c.spec_hash().lower(), "stage0_correlated")
+                        )
                         continue
                     else:
                         selected.append(cand)
                         kept_returns.append(rets)
             finally:
                 conn.close()
+            if not args.dry_run and stage0_rejections:
+                stage0_audit_logged = _record_stage0_audit_rows(
+                    db_path, stage0_rejections
+                )
+            else:
+                pass
         except ImportError:
             screened_in_process = False
             selected = candidates[:top_k]
@@ -584,6 +779,7 @@ def _run_stage0_grid_sweep(
         "passed_stage0": passed_stage0,
         "pruned_correlated": pruned_correlated,
         "stage0_errors": stage0_errors,
+        "stage0_audit_logged": stage0_audit_logged,
         "queued_count": len(queued_files),
         "queued_files": queued_files,
     }
@@ -596,7 +792,9 @@ def _run_stage0_grid_sweep(
 
 def _load_factor_compiler_module() -> Any:
     compiler_path = Path(__file__).resolve().parent / "factor_cta_compiler.py"
-    spec = importlib.util.spec_from_file_location("tb_factor_cta_compiler", compiler_path)
+    spec = importlib.util.spec_from_file_location(
+        "tb_factor_cta_compiler", compiler_path
+    )
     if spec is None or spec.loader is None:
         raise RuntimeError(f"Cannot load factor compiler module from {compiler_path}")
     else:
@@ -633,7 +831,9 @@ def _write_unit_health(health_file: Path | None, payload: dict[str, Any]) -> Non
     else:
         pass
     tmp_path = health_file.with_suffix(f"{health_file.suffix}.tmp.{os.getpid()}")
-    tmp_path.write_text(json.dumps(merged, ensure_ascii=False, indent=2) + "\n", encoding="utf-8")
+    tmp_path.write_text(
+        json.dumps(merged, ensure_ascii=False, indent=2) + "\n", encoding="utf-8"
+    )
     os.chmod(tmp_path, 0o644)
     os.replace(tmp_path, health_file)
 
@@ -679,7 +879,9 @@ def _sync_budget_file(budget_path: Path, *, utc_date: str, trials_used: int) -> 
     _atomic_write_json(budget_path, payload)
 
 
-def _archive_strategy_file(path: Path, *, queue_dir: Path, state_dir: Path, utc_date: str) -> bool:
+def _archive_strategy_file(
+    path: Path, *, queue_dir: Path, state_dir: Path, utc_date: str
+) -> bool:
     """Move a processed file inside `queue_dir/strategies/` into `state_dir/archive/<date>/`."""
     if path.is_symlink():
         return False
@@ -749,7 +951,9 @@ def _run_factor_mining_stage(
         pass
 
     source_file = (
-        candidates_file if candidates_file is not None else (state_dir / "factor_proposals.json")
+        candidates_file
+        if candidates_file is not None
+        else (state_dir / "factor_proposals.json")
     )
     raw_candidates: list[dict[str, Any]] = []
     if source_file.is_file():
@@ -795,21 +999,43 @@ def _run_factor_mining_stage(
         family = str(item.get("family") or "")
         hypothesis = str(item.get("economic_hypothesis") or "")
         mapping = (
-            item.get("strategy3_mapping") if isinstance(item.get("strategy3_mapping"), dict) else {}
+            item.get("strategy3_mapping")
+            if isinstance(item.get("strategy3_mapping"), dict)
+            else {}
         )
         raw_panel = str(item.get("panel") or "").strip().lower()
         panel = raw_panel if raw_panel in compiler.PRE_REGISTERED_PANELS else None
+        raw_syms = item.get("symbols")
+        screen_symbols = (
+            [str(s).strip().upper() for s in raw_syms if str(s).strip()]
+            if isinstance(raw_syms, list) and raw_syms
+            else (
+                list(compiler.PRE_REGISTERED_PANELS[panel])
+                if panel is not None
+                else None
+            )
+        )
         try:
             resp = compiler.screen_factor_via_api(
                 api_url=api_url,
                 expression=expr,
                 name=name,
+                symbols=screen_symbols,
                 panel=panel,
                 window=compiler.DEFAULT_SCREEN_WINDOW,
                 registry_returns=compiler.surviving_registry_returns(registry),
                 timeout=float(min(timeout, 120)),
                 environ=scrubbed_env,
                 opener=opener,
+            )
+            resolved_syms = (
+                screen_symbols
+                if screen_symbols
+                else (
+                    resp.get("symbols")
+                    if isinstance(resp.get("symbols"), list)
+                    else None
+                )
             )
             entry = compiler.record_screened_factor(
                 registry,
@@ -820,6 +1046,8 @@ def _run_factor_mining_stage(
                 economic_hypothesis=hypothesis,
                 strategy3_mapping=mapping,
                 screen_result=resp["result"],
+                panel=panel,
+                symbols=resolved_syms,
             )
             seen_hashes.add(e_hash)
             screened += 1
@@ -843,7 +1071,9 @@ def _run_factor_mining_stage(
         max_combos=max_compiled,
         utc_date=utc_date,
     )
-    existing_compiled = set(str(h) for h in (registry.get("compiled_strategy_hashes") or []))
+    existing_compiled = set(
+        str(h) for h in (registry.get("compiled_strategy_hashes") or [])
+    )
     strategies_dir = queue_dir / "strategies"
     safe_date = re.sub(r"[^0-9\-]", "", utc_date) or "unknown"
     queued_files: list[str] = []
@@ -923,6 +1153,29 @@ def _run_generator_hook(
     }
 
 
+def _tb_supports_protocol_flag(tb_prefix: list[str]) -> bool:
+    cache_key = tuple(tb_prefix)
+    if cache_key in _TB_PROTOCOL_FLAG_SUPPORT:
+        return _TB_PROTOCOL_FLAG_SUPPORT[cache_key]
+    else:
+        pass
+    supported = False
+    try:
+        proc = subprocess.run(
+            [*tb_prefix, "strategies", "qualify", "--help"],
+            env=_scrubbed_agent_env(),
+            capture_output=True,
+            text=True,
+            timeout=10,
+            check=False,
+        )
+        supported = proc.returncode == 0 and "--protocol-version" in proc.stdout
+    except (OSError, subprocess.SubprocessError):
+        supported = False
+    _TB_PROTOCOL_FLAG_SUPPORT[cache_key] = supported
+    return supported
+
+
 def _invoke_tb_qualify(
     tb_prefix: list[str],
     *,
@@ -936,7 +1189,13 @@ def _invoke_tb_qualify(
     args: argparse.Namespace,
 ) -> tuple[int, dict[str, Any] | None, str]:
     subcmd = "strategies" if kind == "strategy" else "events"
-    argv: list[str] = [*tb_prefix, subcmd, "qualify", f"--spec={spec_path}", "--compact"]
+    argv: list[str] = [
+        *tb_prefix,
+        subcmd,
+        "qualify",
+        f"--spec={spec_path}",
+        "--compact",
+    ]
     if api_url is not None:
         argv.extend(["--api", api_url])
     elif db_path is not None:
@@ -959,6 +1218,16 @@ def _invoke_tb_qualify(
                 str(args.mc_horizon),
             ]
         )
+        if commit and _tb_supports_protocol_flag(tb_prefix):
+            proto_ver = str(
+                getattr(args, "protocol_version", DEFAULT_PROTOCOL_VERSION)
+            ).strip()
+            if proto_ver:
+                argv.extend(["--protocol-version", proto_ver])
+            else:
+                pass
+        else:
+            pass
     else:
         argv.extend(
             [
@@ -1084,7 +1353,9 @@ def _run_role3_critic(
                 "invoked": True,
                 "ok": True,
                 "verdict": str(parsed.get("verdict") or "reviewed"),
-                "memo": str(parsed.get("memo") or parsed.get("summary") or raw_out[:2400]),
+                "memo": str(
+                    parsed.get("memo") or parsed.get("summary") or raw_out[:2400]
+                ),
                 "details": parsed,
             }
         else:
@@ -1218,7 +1489,11 @@ def _merge_factor_mining(prev_fm: Any, cur_fm: Any) -> dict[str, Any] | None:
     cur_status = str(cur_fm.get("status") or "")
     if prev_status == "daily_cap_reached" or cur_status == "daily_cap_reached":
         status = "daily_cap_reached"
-    elif cur_status == "skipped_no_api" and prev_status and prev_status != "skipped_no_api":
+    elif (
+        cur_status == "skipped_no_api"
+        and prev_status
+        and prev_status != "skipped_no_api"
+    ):
         status = prev_status
     else:
         status = cur_status or prev_status or "ok"
@@ -1236,20 +1511,25 @@ def _merge_factor_mining(prev_fm: Any, cur_fm: Any) -> dict[str, Any] | None:
     return {
         "invoked": bool(prev_fm.get("invoked")) or bool(cur_fm.get("invoked")),
         "status": status,
-        "oos_accessed": bool(prev_fm.get("oos_accessed")) or bool(cur_fm.get("oos_accessed")),
+        "oos_accessed": bool(prev_fm.get("oos_accessed"))
+        or bool(cur_fm.get("oos_accessed")),
         "propose": propose,
         "candidates_loaded": int(prev_fm.get("candidates_loaded") or 0)
         + int(cur_fm.get("candidates_loaded") or 0),
         "skipped_seen": int(prev_fm.get("skipped_seen") or 0)
         + int(cur_fm.get("skipped_seen") or 0),
-        "screened": int(prev_fm.get("screened") or 0) + int(cur_fm.get("screened") or 0),
-        "passed_new": int(prev_fm.get("passed_new") or 0) + int(cur_fm.get("passed_new") or 0),
+        "screened": int(prev_fm.get("screened") or 0)
+        + int(cur_fm.get("screened") or 0),
+        "passed_new": int(prev_fm.get("passed_new") or 0)
+        + int(cur_fm.get("passed_new") or 0),
         "daily_screened_count": max(
             int(prev_fm.get("daily_screened_count") or 0),
             int(cur_fm.get("daily_screened_count") or 0),
         ),
         "max_daily_candidates": int(
-            cur_fm.get("max_daily_candidates") or prev_fm.get("max_daily_candidates") or 64
+            cur_fm.get("max_daily_candidates")
+            or prev_fm.get("max_daily_candidates")
+            or 64
         ),
         "total_survivors": max(
             int(prev_fm.get("total_survivors") or 0),
@@ -1307,7 +1587,16 @@ def merge_daily_inbox_summary(
         list(prev.get("deferred_budget") or []),
         list(current_summary.get("deferred_budget") or []),
     )
-    deferred_budget = [r for r in raw_deferred if _record_identity_key(r) not in resolved_keys]
+    deferred_budget = [
+        r for r in raw_deferred if _record_identity_key(r) not in resolved_keys
+    ]
+    raw_deferred_div = _merge_records_by_key(
+        list(prev.get("deferred_diversity") or []),
+        list(current_summary.get("deferred_diversity") or []),
+    )
+    deferred_diversity = [
+        r for r in raw_deferred_div if _record_identity_key(r) not in resolved_keys
+    ]
     errors = _merge_errors_by_key(
         list(prev.get("errors") or []),
         list(current_summary.get("errors") or []),
@@ -1338,13 +1627,19 @@ def merge_daily_inbox_summary(
                 int(prev_budget.get("used_after") or 0),
                 int(cur_budget.get("used_after") or 0),
             ),
-            "reached": bool(prev_budget.get("reached")) or bool(cur_budget.get("reached")),
+            "reached": bool(prev_budget.get("reached"))
+            or bool(cur_budget.get("reached")),
         },
         "counts": {
-            "queued": max(int(prev_counts.get("queued") or 0), int(cur_counts.get("queued") or 0)),
+            "queued": max(
+                int(prev_counts.get("queued") or 0), int(cur_counts.get("queued") or 0)
+            ),
             "skipped_seen": int(prev_counts.get("skipped_seen") or 0)
             + int(cur_counts.get("skipped_seen") or 0),
-            "invalid": int(prev_counts.get("invalid") or 0) + int(cur_counts.get("invalid") or 0),
+            "invalid": int(prev_counts.get("invalid") or 0)
+            + int(cur_counts.get("invalid") or 0),
+            "stage0_audit_logged": int(prev_counts.get("stage0_audit_logged") or 0)
+            + int(cur_counts.get("stage0_audit_logged") or 0),
             "stage1_screened": int(prev_counts.get("stage1_screened") or 0)
             + int(cur_counts.get("stage1_screened") or 0),
             "stage1_rejected": len(stage1_rejected),
@@ -1353,6 +1648,7 @@ def merge_daily_inbox_summary(
             "stage2_committed": int(prev_counts.get("stage2_committed") or 0)
             + int(cur_counts.get("stage2_committed") or 0),
             "deferred_budget": len(deferred_budget),
+            "deferred_diversity": len(deferred_diversity),
             "promote_ready": len(survivors),
             "errors": len(errors),
         },
@@ -1360,6 +1656,7 @@ def merge_daily_inbox_summary(
         "stage2_failed": stage2_failed,
         "stage1_rejected": stage1_rejected,
         "deferred_budget": deferred_budget,
+        "deferred_diversity": deferred_diversity,
         "errors": errors,
     }
 
@@ -1502,7 +1799,9 @@ def render_daily_inbox(summary: dict[str, Any]) -> str:
         for item in survivors:
             qd = item["qualify_data"]
             kind = item["kind"]
-            title = _sanitize_md_inline(item.get("name") or item.get("file") or "unnamed")
+            title = _sanitize_md_inline(
+                item.get("name") or item.get("file") or "unnamed"
+            )
             lines.append(f"### [{kind.upper()}] {title} (`{item['spec_hash'][:12]}`)")
             lines.append("")
             if kind == "strategy":
@@ -1524,11 +1823,17 @@ def render_daily_inbox(summary: dict[str, Any]) -> str:
                     if isinstance(s2.get("plateau_pass_fraction"), (int, float))
                     else "—"
                 )
-                u_sample = ", ".join(str(x) for x in (spec_sum.get("universe_sample") or []))
+                u_sample = ", ".join(
+                    str(x) for x in (spec_sum.get("universe_sample") or [])
+                )
                 spec_line = (
                     f"objective=`{spec_sum.get('objective_enum') or '—'}` · "
                     f"universe=`{spec_sum.get('universe_size') or '—'}`"
-                    + (f" ({_sanitize_md_inline(u_sample, max_len=64)})" if u_sample else "")
+                    + (
+                        f" ({_sanitize_md_inline(u_sample, max_len=64)})"
+                        if u_sample
+                        else ""
+                    )
                     + f" · cadence=`{spec_sum.get('cadence') or '—'}` · "
                     f"sizing=`{spec_sum.get('sizing_mode') or '—'}` · "
                     f"regime=`{spec_sum.get('regime_mode') or '—'}`"
@@ -1581,7 +1886,9 @@ def render_daily_inbox(summary: dict[str, Any]) -> str:
 
             critic = item.get("critic")
             if isinstance(critic, dict) and critic.get("invoked"):
-                verdict_clean = _sanitize_md_inline(critic.get("verdict") or "reviewed", max_len=40)
+                verdict_clean = _sanitize_md_inline(
+                    critic.get("verdict") or "reviewed", max_len=40
+                )
                 lines.append(f"- Role-3 Counter-Thesis Verdict: **`{verdict_clean}`**")
                 memo_lines = _sanitize_md_lines(critic.get("memo"))
                 for mline in memo_lines:
@@ -1594,7 +1901,9 @@ def render_daily_inbox(summary: dict[str, Any]) -> str:
                 )
 
             human_cmd = qd.get("human_next_command")
-            lines.extend(["", "**Human-Only OOS Unseal & Promotion Commands**:", "", "```bash"])
+            lines.extend(
+                ["", "**Human-Only OOS Unseal & Promotion Commands**:", "", "```bash"]
+            )
             if human_cmd:
                 lines.append(_sanitize_md_inline(human_cmd, max_len=600))
             else:
@@ -1629,7 +1938,10 @@ def render_daily_inbox(summary: dict[str, Any]) -> str:
         )
         for item in stage2_failed:
             qd = item["qualify_data"]
-            gates = ", ".join(g.get("code", "") for g in (qd.get("failing_gates") or [])) or "—"
+            gates = (
+                ", ".join(g.get("code", "") for g in (qd.get("failing_gates") or []))
+                or "—"
+            )
             deltas = _stage2_failure_numeric_delta(item["kind"], qd)
             lines.append(
                 f"| {_sanitize_md_cell(item['kind'])} | `{_sanitize_md_cell(item['file'])}` | "
@@ -1652,7 +1964,10 @@ def render_daily_inbox(summary: dict[str, Any]) -> str:
         )
         for item in stage1_rejected:
             qd = item["qualify_data"]
-            reasons = "; ".join((qd.get("prefilter") or {}).get("failed_reasons") or []) or "—"
+            reasons = (
+                "; ".join((qd.get("prefilter") or {}).get("failed_reasons") or [])
+                or "—"
+            )
             lines.append(
                 f"| {_sanitize_md_cell(item['kind'])} | `{_sanitize_md_cell(item['file'])}` | "
                 f"`{item['spec_hash'][:12]}` | {_sanitize_md_cell(reasons)} |"
@@ -1671,6 +1986,23 @@ def render_daily_inbox(summary: dict[str, Any]) -> str:
                     f"- `{_sanitize_md_inline(item['file'])}` "
                     f"(`{item['kind']}`, `{item['spec_hash'][:12]}`)"
                     for item in deferred
+                ),
+                "",
+            ]
+        )
+    else:
+        pass
+
+    deferred_div: list[dict[str, Any]] = summary.get("deferred_diversity") or []
+    if deferred_div:
+        lines.extend(
+            [
+                "## Deferred by Family Diversity Cap (`max_per_family`)",
+                "",
+                *(
+                    f"- `{_sanitize_md_inline(item['file'])}` "
+                    f"(`{item['kind']}`, `{item['spec_hash'][:12]}`)"
+                    for item in deferred_div
                 ),
                 "",
             ]
@@ -1728,7 +2060,9 @@ def run_cycle(args: argparse.Namespace) -> dict[str, Any]:
     else:
         pass
 
-    transport_label = f"api:{args.api}" if args.api else (f"db:{args.db}" if args.db else "default")
+    transport_label = (
+        f"api:{args.api}" if args.api else (f"db:{args.db}" if args.db else "default")
+    )
     if args.api:
         transport_suffix = f" --api {shlex.quote(str(args.api))}"
     elif args.db:
@@ -1740,7 +2074,8 @@ def run_cycle(args: argparse.Namespace) -> dict[str, Any]:
     state = load_state(state_path, utc_date)
     max_daily = int(args.max_daily_trials)
     raw_health = (
-        getattr(args, "health_file", None) or os.environ.get("TB_RESEARCH_HEALTH_FILE", "").strip()
+        getattr(args, "health_file", None)
+        or os.environ.get("TB_RESEARCH_HEALTH_FILE", "").strip()
     )
     health_file = Path(raw_health) if raw_health else None
 
@@ -1832,7 +2167,9 @@ def run_cycle(args: argparse.Namespace) -> dict[str, Any]:
         pass
 
     # Optional pluggable generator hook.
-    generator_cmd = args.generator_cmd or os.environ.get("TB_RESEARCH_GENERATOR_CMD", "").strip()
+    generator_cmd = (
+        args.generator_cmd or os.environ.get("TB_RESEARCH_GENERATOR_CMD", "").strip()
+    )
     generator_result: dict[str, Any] | None = None
     if generator_cmd:
         generator_result = _run_generator_hook(
@@ -1878,7 +2215,11 @@ def run_cycle(args: argparse.Namespace) -> dict[str, Any]:
         if not isinstance(payload, dict):
             invalid_count += 1
             errors.append(
-                {"file": path.name, "stage": "parse", "error": "top-level JSON must be object"}
+                {
+                    "file": path.name,
+                    "stage": "parse",
+                    "error": "top-level JSON must be object",
+                }
             )
             to_archive.append(path)
             continue
@@ -1889,7 +2230,11 @@ def run_cycle(args: argparse.Namespace) -> dict[str, Any]:
         if kind is None:
             invalid_count += 1
             errors.append(
-                {"file": path.name, "stage": "classify", "error": "unrecognized spec kind"}
+                {
+                    "file": path.name,
+                    "stage": "classify",
+                    "error": "unrecognized spec kind",
+                }
             )
             to_archive.append(path)
             continue
@@ -1906,8 +2251,10 @@ def run_cycle(args: argparse.Namespace) -> dict[str, Any]:
 
         if not args.reprocess and c_hash in seen_specs:
             seen_entry = seen_specs[c_hash]
-            prev_status = seen_entry.get("status") if isinstance(seen_entry, dict) else None
-            if prev_status != "deferred_budget":
+            prev_status = (
+                seen_entry.get("status") if isinstance(seen_entry, dict) else None
+            )
+            if prev_status not in {"deferred_budget", "deferred_diversity"}:
                 skipped_seen += 1
                 to_archive.append(path)
                 continue
@@ -1927,7 +2274,11 @@ def run_cycle(args: argparse.Namespace) -> dict[str, Any]:
             budget_file=budget_file,
             args=args,
         )
-        if rc != 0 or not isinstance(env_obj, dict) or not isinstance(env_obj.get("data"), dict):
+        if (
+            rc != 0
+            or not isinstance(env_obj, dict)
+            or not isinstance(env_obj.get("data"), dict)
+        ):
             err_msg = stderr_txt or "invalid JSON envelope from tb qualify"
             errors.append(
                 {
@@ -1998,11 +2349,31 @@ def run_cycle(args: argparse.Namespace) -> dict[str, Any]:
     survivors: list[dict[str, Any]] = []
     stage2_failed: list[dict[str, Any]] = []
     deferred_budget: list[dict[str, Any]] = []
+    deferred_diversity: list[dict[str, Any]] = []
+    family_committed_counts: dict[str, int] = {}
+    max_per_family = int(getattr(args, "max_per_family", DEFAULT_MAX_PER_FAMILY))
     stage2_committed = 0
     budget_reached = used_now >= max_daily
 
-    # Stage 2: Budget-capped D2 qualification (`--commit`).
+    # Stage 2: Budget-capped D2 qualification (`--commit`) with family diversity cap.
     for rec in stage1_passed_items:
+        fam_bucket = _candidate_family_bucket(rec)
+        if (
+            max_per_family > 0
+            and family_committed_counts.get(fam_bucket, 0) >= max_per_family
+        ):
+            deferred_diversity.append(rec)
+            seen_specs[rec["spec_hash"]] = {
+                "status": "deferred_diversity",
+                "kind": rec["kind"],
+                "file": rec["file"],
+                "family_bucket": fam_bucket,
+                "utc_date": utc_date,
+                "ledger_touched": False,
+            }
+            continue
+        else:
+            pass
         if used_now >= max_daily:
             budget_reached = True
             deferred_budget.append(rec)
@@ -2028,7 +2399,11 @@ def run_cycle(args: argparse.Namespace) -> dict[str, Any]:
             budget_file=budget_file,
             args=args,
         )
-        if rc2 != 0 or not isinstance(env2, dict) or not isinstance(env2.get("data"), dict):
+        if (
+            rc2 != 0
+            or not isinstance(env2, dict)
+            or not isinstance(env2.get("data"), dict)
+        ):
             err_msg2 = err2 or "invalid JSON envelope from tb qualify --commit"
             errors.append(
                 {
@@ -2060,7 +2435,9 @@ def run_cycle(args: argparse.Namespace) -> dict[str, Any]:
         qdata2 = dict(env2["data"])
         rec["qualify_data"] = qdata2
 
-        if qdata2.get("stage") == "budget_exhausted" or (qdata2.get("budget") or {}).get("blocked"):
+        if qdata2.get("stage") == "budget_exhausted" or (
+            qdata2.get("budget") or {}
+        ).get("blocked"):
             budget_reached = True
             used_now = max(used_now, max_daily)
             deferred_budget.append(rec)
@@ -2083,6 +2460,9 @@ def run_cycle(args: argparse.Namespace) -> dict[str, Any]:
             stage2_committed += 1
         else:
             pass
+        family_committed_counts[fam_bucket] = (
+            family_committed_counts.get(fam_bucket, 0) + 1
+        )
 
         if qdata2.get("promote_ready") is True:
             critic_res: dict[str, Any] | None = None
@@ -2134,8 +2514,12 @@ def run_cycle(args: argparse.Namespace) -> dict[str, Any]:
     rc10_errors = [err for err in errors if err.get("returncode") == 10]
     fm_errors = (factor_mining_result or {}).get("errors") or []
     fm_propose = (factor_mining_result or {}).get("propose")
-    propose_failed = isinstance(fm_propose, dict) and fm_propose.get("returncode") not in (None, 0)
-    gen_failed = isinstance(generator_result, dict) and generator_result.get("returncode") not in (
+    propose_failed = isinstance(fm_propose, dict) and fm_propose.get(
+        "returncode"
+    ) not in (None, 0)
+    gen_failed = isinstance(generator_result, dict) and generator_result.get(
+        "returncode"
+    ) not in (
         None,
         0,
     )
@@ -2157,7 +2541,10 @@ def run_cycle(args: argparse.Namespace) -> dict[str, Any]:
         if archive_enabled:
             for arc_path in to_archive:
                 if _archive_strategy_file(
-                    arc_path, queue_dir=queue_dir, state_dir=state_dir, utc_date=utc_date
+                    arc_path,
+                    queue_dir=queue_dir,
+                    state_dir=state_dir,
+                    utc_date=utc_date,
                 ):
                     archived_count += 1
                 else:
@@ -2179,6 +2566,7 @@ def run_cycle(args: argparse.Namespace) -> dict[str, Any]:
             "critic": r.get("critic"),
         }
 
+    stage0_audit_logged = int((grid_result or {}).get("stage0_audit_logged") or 0)
     summary = {
         "schema_version": "tb.loop_b.run/1",
         "status": status,
@@ -2186,8 +2574,12 @@ def run_cycle(args: argparse.Namespace) -> dict[str, Any]:
         "generated_at": generated_at,
         "transport": transport_label,
         "ui_base_url": ui_base_url,
+        "protocol_version": str(
+            getattr(args, "protocol_version", DEFAULT_PROTOCOL_VERSION)
+        ),
         "oos_accessed": False,
         "inbox_path": str(inbox_path),
+        "stage0_audit_logged": stage0_audit_logged,
         "grid_sweep": grid_result,
         "factor_mining": factor_mining_result,
         "generator": generator_result,
@@ -2201,11 +2593,13 @@ def run_cycle(args: argparse.Namespace) -> dict[str, Any]:
             "queued": len(queue_files),
             "skipped_seen": skipped_seen,
             "invalid": invalid_count,
+            "stage0_audit_logged": stage0_audit_logged,
             "stage1_screened": stage1_screened,
             "stage1_rejected": len(stage1_rejected_items),
             "stage1_passed": len(stage1_passed_items),
             "stage2_committed": stage2_committed,
             "deferred_budget": len(deferred_budget),
+            "deferred_diversity": len(deferred_diversity),
             "promote_ready": len(survivors),
             "errors": len(errors),
             "archived": archived_count,
@@ -2214,6 +2608,7 @@ def run_cycle(args: argparse.Namespace) -> dict[str, Any]:
         "stage2_failed": [_public_rec(r) for r in stage2_failed],
         "stage1_rejected": [_public_rec(r) for r in stage1_rejected_items],
         "deferred_budget": [_public_rec(r) for r in deferred_budget],
+        "deferred_diversity": [_public_rec(r) for r in deferred_diversity],
         "errors": errors,
     }
 
@@ -2223,7 +2618,9 @@ def run_cycle(args: argparse.Namespace) -> dict[str, Any]:
         _atomic_write_json(inbox_json_path, merged_inbox)
         _atomic_write_text(inbox_path, inbox_md)
         health_status = (
-            "failed" if status == "error" else ("degraded" if status == "degraded" else "ok")
+            "failed"
+            if status == "error"
+            else ("degraded" if status == "degraded" else "ok")
         )
         health_err: str | None = None
         if health_status in {"failed", "degraded"}:
@@ -2346,13 +2743,36 @@ def build_parser() -> argparse.ArgumentParser:
         default=DEFAULT_MAX_DAILY_TRIALS,
         help=f"UTC daily Stage-2 ledger trial cap (default: {DEFAULT_MAX_DAILY_TRIALS})",
     )
+    parser.add_argument(
+        "--max-per-family",
+        type=int,
+        default=DEFAULT_MAX_PER_FAMILY,
+        help=(
+            f"Max Stage-2 commits per objective/family bucket per cycle "
+            f"(default: {DEFAULT_MAX_PER_FAMILY}; 0 disables)"
+        ),
+    )
+    parser.add_argument(
+        "--protocol-version",
+        default=DEFAULT_PROTOCOL_VERSION,
+        help=(
+            f"Target Stage-2 qualify protocol version when supported by tb CLI "
+            f"(default: {DEFAULT_PROTOCOL_VERSION})"
+        ),
+    )
     parser.add_argument("--min-sharpe", type=float, default=DEFAULT_MIN_SHARPE)
     parser.add_argument("--max-dd-pct", type=float, default=DEFAULT_MAX_DD_PCT)
-    parser.add_argument("--min-active-ratio", type=float, default=DEFAULT_MIN_ACTIVE_RATIO)
+    parser.add_argument(
+        "--min-active-ratio", type=float, default=DEFAULT_MIN_ACTIVE_RATIO
+    )
     parser.add_argument("--min-episodes", type=int, default=DEFAULT_MIN_EPISODES)
     parser.add_argument("--min-excess-pp", type=float, default=DEFAULT_MIN_EXCESS_PP)
-    parser.add_argument("--min-same-sign-pct", type=float, default=DEFAULT_MIN_SAME_SIGN_PCT)
-    parser.add_argument("--min-median-excess-pp", type=float, default=DEFAULT_MIN_MEDIAN_EXCESS_PP)
+    parser.add_argument(
+        "--min-same-sign-pct", type=float, default=DEFAULT_MIN_SAME_SIGN_PCT
+    )
+    parser.add_argument(
+        "--min-median-excess-pp", type=float, default=DEFAULT_MIN_MEDIAN_EXCESS_PP
+    )
     parser.add_argument("--mc-paths", type=int, default=DEFAULT_MC_PATHS)
     parser.add_argument("--mc-horizon", type=int, default=DEFAULT_MC_HORIZON)
     parser.add_argument(

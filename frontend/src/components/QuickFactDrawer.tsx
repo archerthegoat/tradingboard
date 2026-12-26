@@ -16,6 +16,7 @@ import {
 } from 'lucide-react'
 import { useMemo, useState } from 'react'
 import { Link } from 'react-router'
+import { AI_NAME } from '@/components/dshDrag'
 import {
   type EvaluatedWatchlistTriggerModel,
   type MomentumScreen,
@@ -1571,10 +1572,10 @@ export function QuickFactDrawer({
                     : `请结合当前量价均线、52W 回撤与跨资产资金流，全面解读 ${activeSymbol} 的关键观察位与风险点。`,
                 )
               }
-              title={`在 AI Copilot 分析 ${activeSymbol}`}
+              title={`在 ${AI_NAME} 分析 ${activeSymbol}`}
               className="inline-flex h-8 items-center gap-1.5 rounded-md border border-border-strong bg-elevated px-3 text-xs font-medium text-primary transition-colors hover:bg-hover"
             >
-              <span>问 Copilot 此标的</span>
+              <span>问 {AI_NAME} 此标的</span>
             </button>
             {!isStockLike && (
               <Link

@@ -64,6 +64,7 @@ export function EventTimelineChart({
   onClearFocus,
   verdictHeadline,
   verdictTone,
+  oosEpisodeCount = null,
 }: {
   timeline: EnrichedEventTimelineResponse | undefined
   isPending: boolean
@@ -75,6 +76,7 @@ export function EventTimelineChart({
   onClearFocus?: () => void
   verdictHeadline?: string
   verdictTone?: ObsidianBadgeTone
+  oosEpisodeCount?: number | null
 }) {
   const { openQuickFact } = useQuickFact()
   const priceHandleRef = useRef<ChartReadyHandle | null>(null)
@@ -414,7 +416,7 @@ export function EventTimelineChart({
   }
 
   const devCount = episodes.filter((e) => e.split === 'dev').length
-  const oosCount = episodes.filter((e) => e.split === 'oos').length
+  const oosCount = oosEpisodeCount != null ? oosEpisodeCount : episodes.filter((e) => e.split === 'oos').length
   const showLoadingOverlay = Boolean((isFetching || isPlaceholderData) && !isPending)
   const resolvedVerdictHeadline =
     verdictHeadline ??
@@ -432,6 +434,17 @@ export function EventTimelineChart({
       className="relative"
     >
       <TelemetryPlate
+        moduleId={`quant:event-timeline:${timeline.target_symbol}`}
+        moduleKind="event_timeline"
+        route="/quant/lab?tab=events"
+        symbols={[timeline.target_symbol]}
+        getContext={() => ({
+          target_symbol: timeline.target_symbol,
+          dev_episodes: devCount,
+          oos_episodes: oosCount,
+          primary_horizon: timeline.primary_horizon || 63,
+          headline_excess_pp: timeline.headline_stat_obs_pp ?? null,
+        })}
         title={
           <span className="inline-flex items-center gap-2">
             {timeline.direction === 'worse' ? (
