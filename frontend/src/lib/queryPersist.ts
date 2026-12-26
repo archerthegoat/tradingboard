@@ -1,12 +1,26 @@
 import type { QueryClient, QueryKey } from '@tanstack/react-query'
 
-export const PERSIST_DB_NAME = 'tb_rq_cache_v7'
+export const PERSIST_DB_NAME = 'tb_rq_cache_v8'
 const PERSIST_DB_VERSION = 1
 const STORE_META = 'meta'
 const STORE_QUERIES = 'queries'
 const META_KEY = 'state'
 const MAX_PERSISTED_ENTRIES = 80
 const WRITE_DEBOUNCE_MS = 120
+export const FAST_CACHE_MAX_AGE_MS = 30 * 60 * 1000
+export const DEFAULT_CACHE_MAX_AGE_MS = 6 * 60 * 60 * 1000
+
+const FAST_CHANGING_ROOTS = new Set([
+  'radar',
+  'market',
+  'volatility',
+  'production-signals',
+  'quant',
+  'portfolio',
+  'events',
+  'strategies',
+  'factor-lab',
+])
 
 const NON_PERSISTED_ROOTS = new Set([
   'status',
@@ -72,6 +86,11 @@ export function isPersistableQueryKey(queryKey: QueryKey): boolean {
   if (typeof root !== 'string') return false
   if (NON_PERSISTED_ROOTS.has(root) || root.startsWith('ai-') || root.startsWith('sidecar-')) return false
   return true
+}
+
+export function getMaxAgeMsForQueryKey(queryKey: QueryKey): number {
+  const root = Array.isArray(queryKey) && typeof queryKey[0] === 'string' ? queryKey[0] : ''
+  return FAST_CHANGING_ROOTS.has(root) ? FAST_CACHE_MAX_AGE_MS : DEFAULT_CACHE_MAX_AGE_MS
 }
 
 function openCacheDb(idb: IDBFactory, dbName: string): Promise<IDBDatabase | null> {
@@ -247,10 +266,18 @@ export async function hydrateQueryClient(
     }
 
     let restoredCount = 0
+    const now = Date.now()
     for (const rec of records) {
       if (rec.generation !== meta.generation) continue
       if (!isPersistableQueryKey(rec.queryKey)) continue
       if (rec.data === undefined || rec.data === null) continue
+      if (
+        typeof rec.dataUpdatedAt !== 'number' ||
+        !Number.isFinite(rec.dataUpdatedAt) ||
+        now - rec.dataUpdatedAt > getMaxAgeMsForQueryKey(rec.queryKey)
+      ) {
+        continue
+      }
       const existing = queryClient.getQueryState(rec.queryKey)
       if (existing?.status === 'success' && (existing.dataUpdatedAt ?? 0) >= rec.dataUpdatedAt) {
         continue

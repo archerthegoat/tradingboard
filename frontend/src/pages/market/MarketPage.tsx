@@ -283,8 +283,7 @@ export function MarketPage() {
 
             {/* Always-visible Liquidity Plumbing Section (#plumbing) */}
             <div data-section="plumbing" className="flex flex-col gap-3">
-              <div className="flex flex-wrap items-center justify-between gap-2">
-                <h2 className="text-heading font-semibold tracking-tight text-primary">流动性管道与资金水位</h2>
+              <div className="flex flex-wrap items-center justify-end gap-2">
                 <Segmented
                   ariaLabel="流动性图表区间"
                   value={liquidityRange}
@@ -299,21 +298,9 @@ export function MarketPage() {
                   <PageSkeleton />
                 </div>
               ) : plumbing ? (
-                <DraggableContextBlock
-                  moduleId="market:liquidity-plumbing"
-                  kind="liquidity_plumbing"
-                  title="流动性管道与利率信用详情"
-                  asOf={volData?.as_of ?? data?.as_of ?? null}
-                  route="/market#plumbing"
-                  getContext={() => ({
-                    funding_state: data?.plumbing?.funding_state ?? null,
-                    range: liquidityRange,
-                  })}
-                >
-                  <Suspense fallback={<PageSkeleton />}>
-                    <PlumbingPanel data={plumbing} range={liquidityRange} />
-                  </Suspense>
-                </DraggableContextBlock>
+                <Suspense fallback={<PageSkeleton />}>
+                  <PlumbingPanel data={plumbing} range={liquidityRange} />
+                </Suspense>
               ) : (
                 <section
                   id="plumbing"

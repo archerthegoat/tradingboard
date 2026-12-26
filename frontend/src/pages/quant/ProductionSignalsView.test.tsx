@@ -225,16 +225,22 @@ describe('v17 /max ProductionSignalsView & /quant vs /quant/lab split', () => {
     )
 
     expect(await screen.findByRole('heading', { level: 1, name: '实盘信号台' })).toBeInTheDocument()
-    expect(screen.getByTestId('production-budget-formula')).toHaveTextContent('权益预算 = P2 × P1')
+    const combined = screen.getByTestId('production-combined-card')
+    expect(combined).toHaveTextContent('合成仓位')
+    expect(combined).toHaveTextContent('SPX 权益预算')
+    expect(combined).toHaveTextContent('QQQ 有效仓位')
+    expect(combined).toHaveTextContent('P3 行业轮动权重')
+    expect(combined).toHaveTextContent('对应现金 / 防守')
     expect(screen.getByTestId('production-budget-formula')).toHaveTextContent('67% × 1.0× = 67%')
     expect(screen.getByTestId('jump-research-lab-link')).toHaveAttribute('href', '/quant/lab')
 
-    // P1 card
+    // P1 card (honest evidence badge; empty live-only modifier pills removed)
     const p1 = screen.getByTestId('p1-tail-risk-card')
+    expect(p1).toHaveTextContent('未过账本验真基线')
     expect(p1).toHaveTextContent('系数 1.0×')
     expect(p1).toHaveTextContent('1/4')
-    expect(p1).toHaveTextContent('VIX/VIX3M')
-    expect(p1).toHaveTextContent('SOFR-IORB')
+    expect(p1).not.toHaveTextContent('VIX/VIX3M')
+    expect(p1).not.toHaveTextContent('SOFR-IORB')
     expect(p1).toHaveTextContent('58.0%')
     expect(p1).toHaveTextContent('16.0%')
     expect(p1).toHaveTextContent('BAA10Y')
@@ -261,8 +267,10 @@ describe('v17 /max ProductionSignalsView & /quant vs /quant/lab split', () => {
     expect(ann).toHaveTextContent('仅作参考 · 不改动仓位')
     expect(ann).toHaveTextContent('高位拉伸观察')
 
-    // P3 card omits idle XLP row, shows active XLK/XLF + jump link
+    // P3 card omits idle XLP row, derives summary client-side from row statuses, shows amber evidence badge + jump link
     const p3 = screen.getByTestId('p3-sector-rotation-card')
+    expect(p3).toHaveTextContent('影子 Dev 负超额 · 未验真基线')
+    expect(within(p3).getByTestId('p3-derived-summary')).toHaveTextContent('目标 Top-3 · 持有 1 · 待入 1')
     expect(p3).toHaveTextContent('SPY > 200DMA · 行业进攻')
     expect(within(p3).getByTestId('jump-sectors-rrg-link')).toHaveAttribute('href', '/market?tab=sectors')
     expect(within(p3).getByTestId('p3-holding-row-XLK')).toHaveTextContent('持有')

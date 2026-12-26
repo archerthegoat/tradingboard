@@ -130,7 +130,7 @@ describe('v8.0 TelemetryPlate & Obsidian Primitives', () => {
     expect(plate).not.toHaveAttribute('draggable', 'true')
     const dragChip = screen.getByTestId('plate-ai-drag-handle')
     expect(dragChip).toHaveAttribute('draggable', 'true')
-    expect(dragChip).toHaveAttribute('aria-label', '拖拽或点击挂载至 Copilot：VIX vs RV20 恐慌溢价')
+    expect(dragChip).toHaveAttribute('aria-label', '拖入 DSH：VIX vs RV20 恐慌溢价')
 
     // Clicking grip-chip attaches chartFocus to Context Tray & opens Copilot WITHOUT forcing pendingPrompt
     await user.click(dragChip)

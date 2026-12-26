@@ -63,7 +63,7 @@ function formatVolTermLabel(volTerm: RadarVolTermHysteresisModel | null | undefi
             : volTerm.ratio >= 0.95
               ? '趋平'
               : '升水'
-  return `${ratioText} ${stateLabel}`
+  return `期限比 ${ratioText} ${stateLabel}`
 }
 
 function formatFedExpectation(fed: FedRatePathModel | null | undefined): {
@@ -231,15 +231,26 @@ export function DailyWarRoomVerdictCard({
     )
     if (backendChips.length > 0) {
       return backendChips.map((chip) => {
+        const normKey = chip.key.trim().toLowerCase()
         const ids = chipTestIds(chip.key)
-        const isSpx = chip.key.trim().toLowerCase() === 'spx'
+        const isSpx = normKey === 'spx'
+        const isOpex = normKey === 'opex'
+        const isVolTerm = normKey === 'vol_term' || normKey === 'vix_ratio' || normKey === 'vix_vix3m'
+        const resolvedValue =
+          isOpex && opex != null
+            ? opexLabel
+            : isVolTerm
+              ? volTermText !== '—'
+                ? volTermText
+                : chip.value.replace(/×/g, '').trim()
+              : chip.value
         return {
           key: chip.key,
           label: chip.label,
-          value: chip.value,
+          value: resolvedValue,
           testId: ids.testId,
           valueTestId: ids.valueTestId,
-          odometer: isSpx && chip.value !== '—',
+          odometer: isSpx && resolvedValue !== '—',
         }
       })
     }
@@ -273,7 +284,7 @@ export function DailyWarRoomVerdictCard({
         testId: 'ribbon-fed-12m',
       },
     ]
-  }, [fedExpectation.text, fedExpectation.title, opexLabel, spxChg1d, spxFormatted, verdictSlot?.chips, volTermText])
+  }, [fedExpectation.text, fedExpectation.title, opex, opexLabel, spxChg1d, spxFormatted, verdictSlot?.chips, volTermText])
 
   return (
     <section

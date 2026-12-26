@@ -1588,8 +1588,8 @@ test('v9.0: default "/" redirects to /radar, docked split-pane [Copilot | 标的
   expect(within(tablist).getByRole('button', { name: '关闭 NVDA 速览' })).toBeInTheDocument()
   expect(await within(rail).findByRole('complementary', { name: '标的速览 NVDA' })).toBeInTheDocument()
 
-  // Clicking "问 Copilot 此标的" switches right rail tab to [Copilot] with focusSymbol=NVDA in Context Tray
-  const askBtn = await within(rail).findByRole('button', { name: '问 Copilot 此标的' })
+  // Clicking "问 DSH 此标的" switches right rail tab to [Copilot] with focusSymbol=NVDA in Context Tray
+  const askBtn = await within(rail).findByRole('button', { name: '问 DSH 此标的' })
   await userEvent.click(askBtn)
   expect(within(tablist).getByRole('tab', { name: 'Copilot' })).toHaveAttribute('aria-selected', 'true')
   const copilotDialog = await within(rail).findByRole('dialog', { name: 'DeepSeek AI Copilot 抽屉' })

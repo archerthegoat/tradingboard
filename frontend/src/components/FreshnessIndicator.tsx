@@ -148,7 +148,7 @@ export function FreshnessIndicator() {
         <Popover.Positioner side="bottom" align="end" sideOffset={8} className="z-40">
           <Popover.Popup
             aria-label="数据新鲜度账本"
-            className="tb-glass w-[580px] max-w-[92vw] rounded-xl p-4 text-xs text-primary"
+            className="w-[580px] max-w-[92vw] rounded-xl border border-border-strong bg-surface p-4 text-xs text-primary shadow-xl"
           >
             <div className="flex items-start justify-between gap-3 border-b border-border pb-3">
               <div className="space-y-0.5">

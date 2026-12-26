@@ -2,13 +2,13 @@ import { keepPreviousData, useQuery } from '@tanstack/react-query'
 import {
   ArrowRight,
   ArrowUpRight,
-  ChevronRight,
+  Check,
+  Copy,
   Dices,
   Flame,
   GitBranch,
   LineChart,
   Link2,
-  PanelLeftOpen,
   ShieldCheck,
   X,
 } from 'lucide-react'
@@ -24,11 +24,17 @@ import {
   type TearsheetFreq,
 } from '@/api/queries'
 import { useAiWorkspace, useReportAiContext } from '@/components/AiWorkspaceContext'
+import { AI_NAME } from '@/components/dshDrag'
 import { Disclosure, type MethodologyItem, MethodologyPopover, PageSkeleton, StatusBadge } from '@/components/Primitives'
 import { TelemetryPlate } from '@/components/TelemetryPlate'
 import { cn } from '@/lib/utils'
 import { BacktestComparisonMatrix } from './BacktestComparisonMatrix'
 import { MonteCarloPanel, StrategySignalCard } from './MonteCarloAndSignalView'
+import {
+  classifyStrategySwimlane,
+  extractPrimaryBlockCode,
+  formatResearchBlockGroupLabel,
+} from './quantContracts'
 import {
   buildEnrichedStrategyRows,
   computeStrategyGateProgress,
@@ -114,8 +120,9 @@ export function StrategiesWorkbenchPanel({
   const listQuery = useQuery(strategiesQuery)
   const trialsQuery = useQuery(strategyTrialsQuery)
   const [tearsheetFreq, setTearsheetFreq] = useState<TearsheetFreq>('daily')
-  const [railCollapsed, setRailCollapsed] = useState(false)
   const [fullTableOpen, setFullTableOpen] = useState(false)
+  const [blockFilter, setBlockFilter] = useState<string | null>(null)
+  const [copiedCli, setCopiedCli] = useState(false)
   const [overlayIds, setOverlayIds] = useState<number[]>([])
   const [prevFullTableNonce, setPrevFullTableNonce] = useState(autoOpenFullTableNonce)
   const [prevAutoCombineNonce, setPrevAutoCombineNonce] = useState(autoCombineNonce)
@@ -139,16 +146,70 @@ export function StrategiesWorkbenchPanel({
   const urlVer = urlVerRaw != null && /^\d+$/.test(urlVerRaw) ? Number(urlVerRaw) : null
   const activeTab = parseDetailTab(searchParams.get('stab'))
 
+  const enrichedRows = useMemo(
+    () => buildEnrichedStrategyRows(groups, families, listQuery.data?.protocol_version),
+    [families, groups, listQuery.data?.protocol_version],
+  )
+  const enrichedRowMap = useMemo(
+    () => new Map(enrichedRows.map((r) => [r.rec.id, r])),
+    [enrichedRows],
+  )
+
+  // Lifted failure-reason summary across research pool (Swimlane ③)
+  const researchBlockSummary = useMemo(() => {
+    const counts = new Map<string, number>()
+    let totalResearch = 0
+    let liveCount = 0
+    let readyCount = 0
+    for (const row of enrichedRows) {
+      const lane = classifyStrategySwimlane(row)
+      if (lane === 'live') {
+        liveCount += 1
+      } else if (lane === 'ready') {
+        readyCount += 1
+      } else {
+        totalResearch += 1
+        const code = extractPrimaryBlockCode(row)
+        counts.set(code, (counts.get(code) ?? 0) + 1)
+      }
+    }
+    const blocks = Array.from(counts.entries())
+      .map(([code, count]) => ({ code, label: formatResearchBlockGroupLabel(code), count }))
+      .sort((a, b) => b.count - a.count || a.code.localeCompare(b.code))
+    return { total: enrichedRows.length, liveCount, readyCount, totalResearch, blocks }
+  }, [enrichedRows])
+
+  // Default selection: promoted → promote_eligible/ready → fewest failed gates (never arbitrary groups[0])
+  const defaultGroup = useMemo(() => {
+    if (enrichedRows.length === 0) return groups[0] ?? null
+    const ranked = [...enrichedRows].sort((a, b) => {
+      const rank = (r: typeof a) =>
+        r.rec.status === 'promoted'
+          ? 0
+          : r.rec.promote_eligible || r.rec.promotable_trial_id != null
+            ? 1
+            : 2
+      const ra = rank(a)
+      const rb = rank(b)
+      if (ra !== rb) return ra - rb
+      const fa = a.gateProgress.totalCount - a.gateProgress.passedCount
+      const fb = b.gateProgress.totalCount - b.gateProgress.passedCount
+      if (fa !== fb) return fa - fb
+      return a.group.key.localeCompare(b.group.key)
+    })
+    return ranked[0]?.group ?? groups[0] ?? null
+  }, [enrichedRows, groups])
+
   const strategyByUrlId = useMemo(
     () => (urlStrategyId != null ? items.find((it) => it.id === urlStrategyId) ?? null : null),
     [items, urlStrategyId],
   )
   const selectedGroup = useMemo(() => {
     if (strategyByUrlId) {
-      return groups.find((g) => g.key === strategyByUrlId.key) ?? groups[0] ?? null
+      return groups.find((g) => g.key === strategyByUrlId.key) ?? defaultGroup
     }
-    return (urlKey ? groups.find((g) => g.key === urlKey) : null) ?? groups[0] ?? null
-  }, [groups, strategyByUrlId, urlKey])
+    return (urlKey ? groups.find((g) => g.key === urlKey) : null) ?? defaultGroup
+  }, [defaultGroup, groups, strategyByUrlId, urlKey])
   const selectedStrategy = useMemo(() => {
     if (strategyByUrlId) return strategyByUrlId
     if (!selectedGroup) return null
@@ -216,11 +277,6 @@ export function StrategiesWorkbenchPanel({
     ...simulationsQuery(selectedStrategy?.id ?? 0, 20),
     enabled: selectedStrategy != null && selectedStrategy.id > 0,
   })
-
-  const enrichedRowMap = useMemo(() => {
-    const rows = buildEnrichedStrategyRows(groups, families, listQuery.data?.protocol_version)
-    return new Map(rows.map((r) => [r.rec.id, r]))
-  }, [families, groups, listQuery.data?.protocol_version])
 
   if (autoCombineNonce !== prevAutoCombineNonce && enrichedRowMap.size > 0) {
     setPrevAutoCombineNonce(autoCombineNonce)
@@ -469,6 +525,8 @@ export function StrategiesWorkbenchPanel({
             families={families}
             protocolVersion={listQuery.data.protocol_version}
             selectedGroupKey={selectedGroup?.key ?? null}
+            blockFilter={blockFilter}
+            onBlockFilterChange={setBlockFilter}
             onSelectStrategy={(key) => {
               selectTarget(key)
               setFullTableOpen(false)
@@ -479,24 +537,25 @@ export function StrategiesWorkbenchPanel({
         </div>
       )}
 
-      {/* Main Grid: Collapsible Sticky 276px Left Rail (unmounted while fullTableOpen) + 3-Layer Progressive Disclosure Workspace */}
+      {/* Main Grid: Sticky 276px Left Rail (unmounted while fullTableOpen) + 3-Layer Progressive Disclosure Workspace */}
       <div
         className={cn(
           'grid grid-cols-1 gap-5',
-          !railCollapsed && !fullTableOpen && 'xl:grid-cols-[276px_minmax(0,1fr)]',
+          !fullTableOpen && 'xl:grid-cols-[276px_minmax(0,1fr)]',
         )}
       >
-        {!railCollapsed && !fullTableOpen && (
+        {!fullTableOpen && (
           <StrategyDirectory
             variant="rail"
             groups={groups}
             families={families}
             protocolVersion={listQuery.data.protocol_version}
             selectedGroupKey={selectedGroup?.key ?? null}
+            blockFilter={blockFilter}
+            onBlockFilterChange={setBlockFilter}
             onSelectStrategy={(key) => selectTarget(key)}
             overlayIds={validOverlayIds}
             onOverlayIdsChange={setOverlayIds}
-            onCollapseRail={() => setRailCollapsed(true)}
             onOpenFullTable={() => setFullTableOpen(true)}
           />
         )}
@@ -536,25 +595,58 @@ export function StrategiesWorkbenchPanel({
             </div>
           ) : (
             <>
-              {/* LAYER 1 (Default Open): 3-Second Plain-Chinese Strategy Card + 4 Health Tiles + Lineage + DeepSeek */}
+              {/* Lifted Research-Pool Failure-Reason Summary Banner (clickable filter chips) */}
+              {researchBlockSummary.blocks.length > 0 && (
+                <div
+                  data-testid="strategy-block-reason-banner"
+                  className="tb-porcelain flex flex-wrap items-center gap-2 px-4 py-2.5 text-xs tabular-nums"
+                >
+                  <span className="font-semibold text-primary">
+                    {researchBlockSummary.liveCount}/{researchBlockSummary.total} 实盘
+                  </span>
+                  <span className="text-muted">·</span>
+                  <span className="text-secondary">
+                    待解封 {researchBlockSummary.readyCount} · 卡点分布：
+                  </span>
+                  {researchBlockSummary.blocks.map((blk) => {
+                    const active = blockFilter === blk.code
+                    return (
+                      <button
+                        key={blk.code}
+                        type="button"
+                        aria-pressed={active}
+                        onClick={() => setBlockFilter((cur) => (cur === blk.code ? null : blk.code))}
+                        className={cn(
+                          'inline-flex items-center gap-1 rounded-full border px-2.5 py-0.5 text-xs transition-colors',
+                          active
+                            ? 'border-warn/50 bg-warn/[0.14] font-medium text-warn'
+                            : 'border-border bg-elevated text-secondary hover:border-warn/40 hover:text-primary',
+                        )}
+                      >
+                        <span>{blk.label}</span>
+                        <span className="font-mono font-semibold">{blk.count}</span>
+                      </button>
+                    )
+                  })}
+                  {blockFilter && (
+                    <button
+                      type="button"
+                      onClick={() => setBlockFilter(null)}
+                      className="ml-auto text-xs font-medium text-info hover:underline"
+                    >
+                      清除筛选
+                    </button>
+                  )}
+                </div>
+              )}
+
+              {/* LAYER 1 (Default Open): 3-Second Plain-Chinese Strategy Card + 4 Health Tiles + Lineage + DSH */}
               <div
                 aria-label="策略核心概览带"
                 className="tb-plate flex flex-col gap-3 px-4 py-3.5 text-xs"
               >
                 <div className="flex flex-wrap items-center justify-between gap-2">
                   <div className="flex min-w-0 flex-wrap items-center gap-2">
-                    {railCollapsed && (
-                      <button
-                        type="button"
-                        onClick={() => setRailCollapsed(false)}
-                        aria-label="展开策略侧栏"
-                        className="inline-flex h-7 items-center gap-1 rounded-md border border-border-strong bg-canvas px-2 text-xs text-secondary hover:bg-hover hover:text-primary"
-                      >
-                        <PanelLeftOpen className="h-3.5 w-3.5" aria-hidden="true" />
-                        <span>策略列表</span>
-                        <ChevronRight className="h-3.5 w-3.5" aria-hidden="true" />
-                      </button>
-                    )}
                     <h2 className="tb-hero-metallic truncate text-heading font-semibold tracking-tight">
                       {readStrategyName(selectedStrategy)}
                     </h2>
@@ -596,7 +688,7 @@ export function StrategiesWorkbenchPanel({
                       }
                       className="inline-flex h-7 items-center gap-1.5 rounded-md border border-warn/35 bg-warn/[0.08] px-2.5 text-xs font-medium text-primary transition-colors hover:border-warn/60 hover:bg-warn/[0.14]"
                     >
-                      <span>问 DeepSeek：怎么改进？</span>
+                      <span>问 {AI_NAME}：怎么改进？</span>
                     </button>
                     <MethodologyPopover
                       label="规格与门控详情"
@@ -678,13 +770,30 @@ export function StrategiesWorkbenchPanel({
                     <span className="text-xs text-muted">{stabilitySummary.sub}</span>
                   </div>
 
-                  <div className="tb-porcelain flex flex-col gap-0.5 px-3 py-2.5">
+                  <div className="tb-porcelain flex flex-col gap-1.5 px-3 py-2.5">
                     <div className="flex items-center justify-between gap-2">
                       <span className="text-xs text-secondary">当前卡点</span>
-                      <span className="font-mono text-xs text-muted">
-                        门控进度{' '}
+                      <div className="inline-flex items-center gap-1.5">
+                        {gateProgress && (
+                          <span
+                            className="inline-flex items-center gap-0.5"
+                            aria-label={`门控进度 ${gateProgress.passedCount}/${gateProgress.totalCount}`}
+                          >
+                            {gateProgress.gates.map((g) => (
+                              <span
+                                key={g.id}
+                                title={`${g.label}: ${g.observedLabel}`}
+                                className={cn(
+                                  'inline-block h-2 w-1.5 rounded-[1px]',
+                                  g.status === 'pass' ? 'bg-pos' : g.status === 'fail' ? 'bg-neg/75' : 'bg-slate-900/[0.12]',
+                                )}
+                              />
+                            ))}
+                          </span>
+                        )}
                         <strong
                           className={cn(
+                            'font-mono text-xs',
                             gateProgress && gateProgress.passedCount === gateProgress.totalCount
                               ? 'text-pos'
                               : gateProgress && gateProgress.passedCount >= 6
@@ -694,18 +803,17 @@ export function StrategiesWorkbenchPanel({
                         >
                           {gateProgress ? `${gateProgress.passedCount}/${gateProgress.totalCount}` : '—'}
                         </strong>
-                      </span>
+                      </div>
                     </div>
                     <span
                       className={cn(
-                        'line-clamp-2 break-words text-sm leading-snug font-semibold',
+                        'break-words text-xs leading-relaxed font-semibold',
                         selectedStrategy.status === 'promoted'
                           ? 'text-pos'
                           : selectedStrategy.promote_eligible || canPromote
                             ? 'text-info'
                             : 'text-warn',
                       )}
-                      title={blockReason || '门控已通过'}
                     >
                       {selectedStrategy.status === 'promoted'
                         ? '已实盘运行'
@@ -713,11 +821,30 @@ export function StrategiesWorkbenchPanel({
                           ? '待人工 CLI 晋升'
                           : blockReason || '待探索验证'}
                     </span>
-                    <span className="text-xs text-muted">
-                      {selectedStrategy.promote_recheck_after
-                        ? `复检解锁 ${selectedStrategy.promote_recheck_after}`
-                        : `OOS 查看 ${selectedStrategy.lineage_peeks_used}/${STRATEGY_MAX_OOS_PEEKS}`}
-                    </span>
+                    <div className="flex flex-wrap items-center justify-between gap-1.5 text-xs text-muted">
+                      <span>
+                        {selectedStrategy.promote_recheck_after
+                          ? `复检解锁 ${selectedStrategy.promote_recheck_after}`
+                          : `OOS 查看 ${selectedStrategy.lineage_peeks_used}/${STRATEGY_MAX_OOS_PEEKS}`}
+                      </span>
+                      {selectedStrategy.status !== 'promoted' && (
+                        <button
+                          type="button"
+                          onClick={() => {
+                            const cmd = `tb strategies qualify --key ${selectedStrategy.key}`
+                            void navigator.clipboard?.writeText(cmd).then(() => {
+                              setCopiedCli(true)
+                              setTimeout(() => setCopiedCli(false), 1800)
+                            })
+                          }}
+                          className="inline-flex items-center gap-1 rounded border border-border-strong bg-surface px-1.5 py-0.5 font-mono text-xs text-info hover:bg-hover"
+                          title={`复制 tb strategies qualify --key ${selectedStrategy.key}`}
+                        >
+                          {copiedCli ? <Check className="h-3 w-3 text-pos" aria-hidden="true" /> : <Copy className="h-3 w-3" aria-hidden="true" />}
+                          <span>{copiedCli ? '已复制' : '复制 qualify'}</span>
+                        </button>
+                      )}
+                    </div>
                   </div>
                 </div>
               </div>
@@ -792,6 +919,7 @@ export function StrategiesWorkbenchPanel({
                     strategyId={selectedStrategy.id}
                     strategyKey={selectedStrategy.key}
                     version={selectedStrategy.version}
+                    strategyStatus={selectedStrategy.status}
                   />
                   <TelemetryPlate
                     title="策略净值、回撤与仓位暴露"

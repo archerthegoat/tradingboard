@@ -1,17 +1,14 @@
 import { useQuery } from '@tanstack/react-query'
-import { Pin, Radio, ShieldAlert } from 'lucide-react'
-import { Link } from 'react-router'
 import {
   breadthQuery,
-  factorLabQuery,
   marketQuery,
+  productionSignalsQuery,
   rotationPullbacksQuery,
   sectorsQuery,
   volatilityQuery,
 } from '@/api/queries'
 import { useReportAiContext } from '@/components/AiWorkspaceContext'
 import { MotionBand } from '@/components/motion'
-import { cn } from '@/lib/utils'
 import { DailyAiBriefStrip } from './DailyAiBriefStrip'
 import { DailyWarRoomVerdictCard } from './DailyWarRoomVerdictCard'
 import { PortfolioExposureAndPulse } from './PromotedStrategiesMonitor'
@@ -22,15 +19,15 @@ import { WarRoomIntelligencePlate } from './WarRoomIntelligencePlate'
  * Tab 1 — `今日决策` (`/radar`): Daylight Layered Terminal Cockpit
  * 1. Top Telemetry Ribbon + `8/4` Hero (`DailyWarRoomVerdictCard` w/ `DailyAiBriefStrip` + `2×2` KPI Matrix + `/options`)
  * 2. Row 1 (`6/6`): Expected Ranges + Volume PCR | Sector Treemap (`1D` default) & `1D` Bars
- * 3. Row 2 (`7/5`): 72h 全中文宏观电报流 (+ 宏观四柱·广度 footer) | 自选提醒 & 量化信号
- * 4. Optional L0 Exposure Bar when `promoted > 0` + Daylight Hairline Bridge Rail
+ * 3. Row 2 (`7/5`): 72h 全中文宏观电报流 (+ 宏观四柱·广度 footer) | 自选提醒 & 实盘信号 (P1/P2/P3)
+ * 4. Optional L0 Exposure Bar when `promoted > 0`
  */
 export function RadarPage() {
   const desk = useRadarBattleDeskData()
   const sectorsQ = useQuery({ ...sectorsQuery, retry: false })
   const volatilityQ = useQuery({ ...volatilityQuery, retry: false })
   const breadthQ = useQuery({ ...breadthQuery, retry: false })
-  const factorLabQ = useQuery({ ...factorLabQuery, retry: false })
+  const prodSignalsQ = useQuery({ ...productionSignalsQuery, retry: false })
   const rotationPullbacksQ = useQuery({ ...rotationPullbacksQuery, retry: false })
   // Shares `['market']` cache with legacy 404 fallback; skips fetching on `/api/screens/radar` 5xx error.
   const marketQ = useQuery({
@@ -45,10 +42,6 @@ export function RadarPage() {
   const activeCount = activeEvents.length
   const promotedCount = desk.promotedStrategies.length
   const hasPromoted = promotedCount > 0
-  const hasActiveEvents = activeCount > 0
-
-  const factorLab = factorLabQ.data?.configured ? factorLabQ.data : null
-  const showUnreviewedOos = desk.backlogCounts != null || desk.unreviewedDevReadyCount > 0
 
   return (
     <main className="min-h-0 flex-1 overflow-y-auto overscroll-y-contain text-primary">
@@ -96,6 +89,8 @@ export function RadarPage() {
             promotedCount={promotedCount}
             activeEventCount={activeCount}
             unreviewedDevReadyCount={desk.unreviewedDevReadyCount}
+            productionSignals={prodSignalsQ.data ?? null}
+            chainValid={desk.chainValid}
           />
         </MotionBand>
 
@@ -120,86 +115,6 @@ export function RadarPage() {
             />
           </MotionBand>
         )}
-
-        {/* Band 3: Daylight Hairline Executive Bridge Rail */}
-        <MotionBand index={3}>
-          <section
-            aria-label="量化策略与历史特征简报条"
-            data-testid="radar-quant-event-rail"
-            className="flex flex-wrap items-center justify-between gap-x-6 gap-y-2.5 border-t border-border pt-4 text-xs tabular-nums"
-          >
-            <div className="flex flex-wrap items-center gap-x-3 gap-y-1.5">
-              <Radio
-                className={cn('h-3.5 w-3.5 shrink-0', hasPromoted || hasActiveEvents ? 'text-pos' : 'text-muted')}
-                aria-hidden="true"
-              />
-              <Link
-                to="/quant?tab=strategies"
-                className="text-secondary transition-colors hover:text-primary"
-              >
-                已上线策略 <strong className="font-mono font-semibold text-primary">({promotedCount})</strong>
-              </Link>
-              <span aria-hidden="true" className="text-border-strong">·</span>
-              <Link
-                to="/quant?tab=events"
-                className="text-secondary transition-colors hover:text-primary"
-              >
-                历史特征触发 <strong className="font-mono font-semibold text-primary">({activeCount})</strong>
-              </Link>
-              {desk.pinnedCombinerPreset && (
-                <>
-                  <span aria-hidden="true" className="text-border-strong">·</span>
-                  <Link
-                    to="/quant?tab=strategies"
-                    data-testid="rail-pinned-combiner-preset"
-                    className="inline-flex items-center gap-1 font-medium text-info transition-colors hover:text-primary"
-                  >
-                    <Pin className="h-3 w-3" aria-hidden="true" />
-                    <span>已钉选配方 ({desk.pinnedCombinerPreset.weighting})</span>
-                  </Link>
-                </>
-              )}
-              {factorLab && (
-                <>
-                  <span aria-hidden="true" className="text-border-strong">·</span>
-                  <Link
-                    to="/quant?tab=factors"
-                    title={`存活 ${factorLab.passed_count} / 累计候选 ${factorLab.total_factors} · 已编译策略 ${factorLab.compiled_strategy_count} · 今日筛选 ${factorLab.daily_screened_count}/${factorLab.max_daily_candidates}`}
-                    className="text-secondary transition-colors hover:text-primary"
-                  >
-                    存活因子{' '}
-                    <strong className="font-mono font-semibold text-primary">
-                      ({factorLab.passed_count}/{factorLab.total_factors})
-                    </strong>
-                  </Link>
-                </>
-              )}
-              {showUnreviewedOos && (
-                <>
-                  <span aria-hidden="true" className="text-border-strong">·</span>
-                  <Link
-                    to="/quant?tab=strategies"
-                    className="text-secondary transition-colors hover:text-primary"
-                  >
-                    待解封 OOS{' '}
-                    <strong className="font-mono font-semibold text-primary">
-                      ({desk.unreviewedDevReadyCount})
-                    </strong>
-                  </Link>
-                </>
-              )}
-              {desk.chainValid === false && (
-                <span
-                  role="alert"
-                  className="inline-flex items-center gap-1 rounded-md border border-neg/25 bg-neg/[0.08] px-2 py-0.5 font-medium text-neg"
-                >
-                  <ShieldAlert className="h-3 w-3" aria-hidden="true" />
-                  <span>审计链校验异常</span>
-                </span>
-              )}
-            </div>
-          </section>
-        </MotionBand>
       </div>
     </main>
   )

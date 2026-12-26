@@ -11,6 +11,7 @@ import {
   strategiesQuery,
   strategyTrialsQuery,
 } from '@/api/queries'
+import { DraggableContextBlock } from '@/components/ModuleCard'
 import { Segmented, type SegmentedOption, StatusBadge } from '@/components/Primitives'
 import { cn } from '@/lib/utils'
 import {
@@ -249,6 +250,21 @@ export function UnifiedLedgerPanel({
   )
 
   return (
+    <DraggableContextBlock
+      moduleId={`quant:audit-ledger:${scope}`}
+      kind="audit_ledger"
+      title="防过拟合不可篡改审计账本"
+      route="/quant/lab?drawer=ledger"
+      compact
+      getContext={() => ({
+        scope,
+        event_trials: eventTrials.length,
+        strategy_trials: strategyTrials.length,
+        ev_chain_valid: evQ.data?.chain_valid ?? null,
+        st_chain_valid: stQ.data?.chain_valid ?? null,
+        fdr_families: scopedFamilies.length,
+      })}
+    >
     <section aria-label="不可篡改账本" className="flex flex-col gap-3 text-xs">
       {/* Single Dual-Chain Integrity Bar + Scope & View Controls */}
       <div className="tb-plate flex flex-wrap items-center justify-between gap-2.5 rounded-xl p-3.5">
@@ -490,5 +506,6 @@ export function UnifiedLedgerPanel({
         </section>
       )}
     </section>
+    </DraggableContextBlock>
   )
 }
