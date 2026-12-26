@@ -53,12 +53,18 @@ def test_stage1_rank_prefers_active_excess_metric_over_raw_sharpe():
     assert runner._stage1_rank_key("strategy", cand_active) > runner._stage1_rank_key(
         "strategy", cand_raw
     )
-    assert runner._extract_active_excess_metric_obj(
-        SimpleNamespace(excess_ir_b=0.33, stat_obs_stage_a=0.22, dev_sharpe_b=0.99)
-    ) == 0.33
-    assert runner._extract_active_excess_metric_obj(
-        SimpleNamespace(stat_obs_stage_a=0.22, dev_sharpe_b=0.99)
-    ) == 0.22
+    assert (
+        runner._extract_active_excess_metric_obj(
+            SimpleNamespace(excess_ir_b=0.33, stat_obs_stage_a=0.22, dev_sharpe_b=0.99)
+        )
+        == 0.33
+    )
+    assert (
+        runner._extract_active_excess_metric_obj(
+            SimpleNamespace(stat_obs_stage_a=0.22, dev_sharpe_b=0.99)
+        )
+        == 0.22
+    )
     assert runner._extract_active_excess_metric_obj(SimpleNamespace(dev_sharpe_b=0.55)) == 0.55
 
 

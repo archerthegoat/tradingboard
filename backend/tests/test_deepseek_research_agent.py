@@ -75,9 +75,7 @@ def test_factor_propose_accepts_xasset18_2004_panel(tmp_path: Path):
     }
 
     def _opener(_req: Any, timeout: float = 120.0) -> _FakeResp:
-        return _FakeResp(
-            {"choices": [{"message": {"content": json.dumps(payload)}}], "usage": {}}
-        )
+        return _FakeResp({"choices": [{"message": {"content": json.dumps(payload)}}], "usage": {}})
 
     res = agent.run_factor_propose_mode(
         state_dir=state_dir,
