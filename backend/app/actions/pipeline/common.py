@@ -19,7 +19,7 @@ from app.data import fred, freshness, longbridge, massive, store, yahoo
 from app.domain.bars import Bar, is_session_complete
 from app.domain.market import CROSS_ASSET_36_SPEC
 from app.domain.momentum import build_universe
-from app.universe import BASKET_MEMBERS
+from app.universe import BASKET_MEMBERS, INDEX
 
 logger = logging.getLogger(__name__)
 
@@ -44,6 +44,7 @@ CAPPED_HISTORY_SOURCES: frozenset[str] = frozenset({"longbridge", "massive", "cn
 OVERLAP_DAYS = 7
 REVISION_TOLERANCE = 0.001
 PRICE_SPLICE_TOLERANCE = 0.003
+EQUITY_RESTATEMENT_MAX_DIFF = 0.05
 RATE_SPLICE_TOLERANCE = 0.02
 SPLIT_RATIO_TOLERANCE = 0.01
 SCALE_BREAK_THRESHOLD = 0.08
@@ -191,6 +192,23 @@ def _record_freshness_state(
         last_error=last_error,
         updated_at=now.isoformat(timespec="seconds"),
     )
+
+
+_NON_EQUITY_RECONCILE_SYMBOLS: frozenset[str] = frozenset(
+    {sym for sym, _, _ in INDEX}
+    | massive.INDEX_SYMBOLS
+    | yahoo.RATE_SYMBOLS
+    | yahoo.MACRO_BAR_SYMBOLS
+    | yahoo.COMMODITY_FUTURES
+    | massive.FX_ALL_SYMBOLS
+    | massive.NON_US_EXPLICIT_SYMBOLS
+    | _NON_SPLIT_BAR_SYMBOLS
+)
+
+
+def is_auto_reconcilable_equity(symbol: str) -> bool:
+    """True for non-index, non-macro individual equities eligible for <=5% restatement sync."""
+    return symbol.strip().upper() not in _NON_EQUITY_RECONCILE_SYMBOLS
 
 
 def _overlap_mismatch(

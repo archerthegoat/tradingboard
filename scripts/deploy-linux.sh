@@ -39,6 +39,8 @@ REFRESH_WAIT_SECONDS="${TB_REFRESH_WAIT_SECONDS:-60}"
 REFRESH_POLL_SECONDS="${TB_REFRESH_POLL_SECONDS:-2}"
 USE_SUDO="${TB_USE_SUDO:-auto}"
 DB_PATH="${TRADINGBOARD_DB:-$REPO_ROOT/data/tradingboard.sqlite}"
+TB_BACKUP_MAX_KEEP="${TB_BACKUP_MAX_KEEP:-5}"
+TB_BACKUP_MIN_FREE_MB="${TB_BACKUP_MIN_FREE_MB:-3072}"
 
 GIT_BIN="${TB_GIT_BIN:-git}"
 MAKE_BIN="${TB_MAKE_BIN:-make}"
@@ -54,7 +56,9 @@ for pair in \
   "TB_SIDECAR_HEALTH_RETRIES:$SIDECAR_HEALTH_RETRIES" \
   "TB_WARM_TIMEOUT:$WARM_TIMEOUT" \
   "TB_REFRESH_WAIT_SECONDS:$REFRESH_WAIT_SECONDS" \
-  "TB_REFRESH_POLL_SECONDS:$REFRESH_POLL_SECONDS"
+  "TB_REFRESH_POLL_SECONDS:$REFRESH_POLL_SECONDS" \
+  "TB_BACKUP_MAX_KEEP:$TB_BACKUP_MAX_KEEP" \
+  "TB_BACKUP_MIN_FREE_MB:$TB_BACKUP_MIN_FREE_MB"
 do
   key="${pair%%:*}"
   val="${pair#*:}"
@@ -326,9 +330,39 @@ render_and_install_refresh_timers
 # Re-check refresh services in case a timer fired during dependency sync / build.
 wait_for_refresh_idle
 
+prune_backups() {
+  local backup_dir="$REPO_ROOT/data/backups"
+  if [ ! -d "$backup_dir" ]; then
+    return 0
+  fi
+  shopt -s nullglob
+  local existing=("$backup_dir"/*.sqlite)
+  shopt -u nullglob
+  if [ "${#existing[@]}" -gt "$TB_BACKUP_MAX_KEEP" ]; then
+    local idx=0
+    local f=""
+    while IFS= read -r f; do
+      if [ -z "$f" ]; then
+        continue
+      fi
+      idx=$((idx + 1))
+      if [ "$idx" -gt "$TB_BACKUP_MAX_KEEP" ]; then
+        rm -f "$f" || true
+      fi
+    done < <(ls -1t "${existing[@]}" 2>/dev/null || true)
+  fi
+}
+
 # --- Pre-restart backup, offline DB migration & sensitive file permission hardening ---
-echo "[deploy] creating pre-migration SQLite backup..."
-"$MAKE_BIN" backup
+mkdir -p "$REPO_ROOT/data/backups"
+free_mb="$(df -Pm "$REPO_ROOT/data" 2>/dev/null | awk 'NR==2 {print $4}' || true)"
+if [[ "$free_mb" =~ ^[0-9]+$ ]] && [ "$free_mb" -lt "$TB_BACKUP_MIN_FREE_MB" ]; then
+  echo "[deploy] WARN: skipping make backup due to low free disk (${free_mb}MB < ${TB_BACKUP_MIN_FREE_MB}MB)" >&2
+else
+  echo "[deploy] creating pre-migration SQLite backup..."
+  "$MAKE_BIN" backup
+fi
+prune_backups
 
 if [ -d "$REPO_ROOT/backend" ]; then
   if ! command -v "$UV_BIN" >/dev/null 2>&1; then

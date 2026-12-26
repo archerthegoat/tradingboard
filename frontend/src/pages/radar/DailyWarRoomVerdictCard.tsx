@@ -120,7 +120,7 @@ function chipTestIds(key: string): { testId?: string; valueTestId?: string } {
   if (norm === 'opex') return { testId: 'ribbon-opex' }
   if (norm === 'fed_12m' || norm === 'fed') return { testId: 'ribbon-fed-12m' }
   if (norm === 'macro_stress') return { testId: 'ribbon-macro-stress' }
-  if (norm === 'p1') return { testId: 'ribbon-p1' }
+  if (norm === 'p1' || norm === 'p1_haircut') return { testId: 'ribbon-p1' }
   return { testId: `ribbon-chip-${norm}` }
 }
 
@@ -244,10 +244,19 @@ export function DailyWarRoomVerdictCard({
                 ? volTermText
                 : chip.value.replace(/×/g, '').trim()
               : chip.value
+        const extChip = chip as typeof chip & {
+          tooltip?: string | null
+          subtext?: string | null
+        }
+        const chipTooltip = typeof extChip.tooltip === 'string' && extChip.tooltip.trim() ? extChip.tooltip.trim() : undefined
+        const chipSubtext = typeof extChip.subtext === 'string' && extChip.subtext.trim() ? extChip.subtext.trim() : undefined
+        const isFed = normKey === 'fed_12m' || normKey === 'fed'
         return {
           key: chip.key,
           label: isVolTerm ? 'VIX/VIX3M 期限' : chip.label,
           value: resolvedValue,
+          subtext: chipSubtext,
+          title: chipTooltip ?? (isFed ? fedExpectation.title : undefined),
           testId: ids.testId,
           valueTestId: ids.valueTestId,
           odometer: isSpx && resolvedValue !== '—',
@@ -259,7 +268,12 @@ export function DailyWarRoomVerdictCard({
         key: 'spx',
         label: 'SPX',
         value: spxFormatted ?? '—',
-        subtext: spxChg1d != null ? fmtSignedPct(spxChg1d, 2) : undefined,
+        subtext:
+          spxChg1d != null
+            ? Math.abs(spxChg1d) < 0.005
+              ? '0.00%'
+              : fmtSignedPct(spxChg1d, 2)
+            : undefined,
         testId: 'ribbon-spx',
         valueTestId: 'hero-spx-value',
         odometer: spxFormatted != null,
@@ -360,7 +374,7 @@ export function DailyWarRoomVerdictCard({
                 <span className="truncate text-xs font-medium leading-none text-muted">
                   {tile.label}
                 </span>
-                <div className="flex min-w-0 items-baseline gap-1.5">
+                <div className="flex min-w-0 flex-wrap items-baseline gap-x-1.5 gap-y-0.5">
                   <strong
                     data-testid={tile.valueTestId}
                     className="truncate font-mono text-base font-semibold leading-tight text-primary tabular-nums xl:text-lg"
@@ -368,7 +382,7 @@ export function DailyWarRoomVerdictCard({
                     {tile.odometer ? <OpticalOdometer value={tile.value} /> : tile.value}
                   </strong>
                   {tile.subtext && (
-                    <span className="shrink-0 font-mono text-xs font-medium text-secondary tabular-nums">
+                    <span className="min-w-0 truncate font-mono text-xs font-medium text-secondary tabular-nums">
                       {tile.subtext}
                     </span>
                   )}

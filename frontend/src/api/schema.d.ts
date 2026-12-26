@@ -9098,6 +9098,10 @@ export interface components {
              * @enum {string}
              */
             tone: "neutral" | "pos" | "warn" | "neg" | "info";
+            /** Tooltip */
+            tooltip?: string | null;
+            /** Subtext */
+            subtext?: string | null;
         };
         /** RadarVerdictSlotModel */
         RadarVerdictSlotModel: {

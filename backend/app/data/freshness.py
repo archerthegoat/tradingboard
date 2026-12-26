@@ -9,7 +9,7 @@ from __future__ import annotations
 import json
 import sqlite3
 from dataclasses import dataclass
-from datetime import date, datetime, timedelta
+from datetime import UTC, date, datetime, timedelta
 from pathlib import Path
 from typing import Literal
 
@@ -78,6 +78,8 @@ SLA_NEWS_BRIEFS = 1
 SLA_CBOE_IV = 1
 SLA_CFTC_WEEKLY = 8
 SLA_HOLDINGS_WEEKLY = 10
+# Quarterly SEC N-PORT-P: ~90d quarter + 60d filing lag spans ~105-110 NYSE sessions.
+SLA_HOLDINGS_SEC_NPORT = 110
 SLA_FUNDAMENTALS_EDGAR = 1
 # Legacy FMP or pre-EDGAR fundamentals stay informational so unconfigured SEC doesn't fail EOD.
 SLA_FUNDAMENTALS_LEGACY = 100
@@ -620,8 +622,17 @@ def evaluate_freshness(
         pass
 
     news_as_of: str | None = None
+    now_utc_iso = (
+        (now if now.tzinfo is not None else now.replace(tzinfo=UTC))
+        .astimezone(UTC)
+        .isoformat(timespec="seconds")
+        .replace("+00:00", "Z")
+    )
     try:
-        news_row = conn.execute("SELECT MAX(published_at) FROM news_briefs").fetchone()
+        news_row = conn.execute(
+            "SELECT MAX(published_at) FROM news_briefs WHERE published_at <= ?",
+            (now_utc_iso,),
+        ).fetchone()
         if news_row is not None and news_row[0]:
             news_as_of = str(news_row[0]).strip()[:10] or None
         else:
@@ -686,13 +697,16 @@ def evaluate_freshness(
             continue
         else:
             pass
+        h_src = holdings_free.issuer_source(etf) or "issuer"
         items.append(
             _classify_item(
                 key=h_key,
                 group="positioning",
                 as_of=holdings_meta.get(etf),
-                source=holdings_free.issuer_source(etf) or "issuer",
-                sla_sessions=SLA_HOLDINGS_WEEKLY,
+                source=h_src,
+                sla_sessions=(
+                    SLA_HOLDINGS_SEC_NPORT if h_src == "sec_nport" else SLA_HOLDINGS_WEEKLY
+                ),
                 expected=expected,
                 spy_sessions=spy_sessions,
                 recorded=recorded,
@@ -907,7 +921,9 @@ def _default_sla_for_key(key: str) -> int:
     elif key.startswith("COT_"):
         return SLA_CFTC_WEEKLY
     elif key.startswith("HOLDINGS_"):
-        return SLA_HOLDINGS_WEEKLY
+        etf = key.removeprefix("HOLDINGS_")
+        h_src = holdings_free.issuer_source(etf) or "issuer"
+        return SLA_HOLDINGS_SEC_NPORT if h_src == "sec_nport" else SLA_HOLDINGS_WEEKLY
     elif key.startswith("FUND_"):
         return SLA_FUNDAMENTALS_EDGAR
     else:
