@@ -222,6 +222,15 @@ def add_strategies_qualify_subcommand(
         default=DEFAULT_STRATEGY_MC_HORIZON,
         help=f"Stage 2 蒙特卡洛视界交易日数（默认 {DEFAULT_STRATEGY_MC_HORIZON}）",
     )
+    sub.add_argument(
+        "--protocol-version",
+        choices=sorted(sp.ACTIVE_WRITE_PROTOCOL_VERSIONS),
+        default=None,
+        help=(
+            "可选 Stage 2 策略协议版本"
+            "（默认 strategy-proto-v1.3；支持显式传入 strategy-proto-v1.4）"
+        ),
+    )
 
 
 def add_events_qualify_subcommand(
@@ -1249,11 +1258,23 @@ def _qualify_single_strategy_spec(
     existing_trial = (
         existing_strat_obj.get("latest_trial") if isinstance(existing_strat_obj, dict) else None
     )
+    requested_proto = getattr(args, "protocol_version", None)
+    eff_stage2_proto = requested_proto or sp.STRATEGY_PROTOCOL_VERSION_V1_3
+    existing_trial_proto = (
+        str(existing_trial.get("protocol_version") or "")
+        if isinstance(existing_trial, dict)
+        else ""
+    )
+    proto_matches_existing = (
+        existing_trial_proto in sp.ACTIVE_WRITE_PROTOCOL_VERSIONS
+        if requested_proto is None
+        else existing_trial_proto == requested_proto
+    )
     can_reuse_explore = (
         not bool(args.force_explore)
         and isinstance(existing_trial, dict)
         and existing_trial.get("mode") == "explore"
-        and str(existing_trial.get("protocol_version") or "") in sp.ACTIVE_WRITE_PROTOCOL_VERSIONS
+        and proto_matches_existing
         and str(existing_strat_obj.get("promote_block_code") or "") != "stale_data_fingerprint"
     )
 
@@ -1342,6 +1363,7 @@ def _qualify_single_strategy_spec(
                 "mode": "explore",
                 "actor": "agent",
                 "actor_id": runtime.actor.id,
+                "protocol_version": eff_stage2_proto,
             },
         )
         if use_api:

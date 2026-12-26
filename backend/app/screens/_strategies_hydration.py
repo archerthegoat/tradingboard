@@ -440,7 +440,7 @@ def _strategy_row_to_model(
         )
         if not missing_ev:
             hypothesis_family = store._derive_expected_family_from_resolved_refs(
-                parsed_spec, resolved_refs
+                parsed_spec, resolved_refs, protocol_version=row_proto
             )
             try:
                 _, dev_fp, latest_common, sim_dev_hash = _cached_dev_fingerprint(
@@ -482,7 +482,14 @@ def _strategy_row_to_model(
                     conn, resolved_refs, wm_id
                 )
                 lineage_peeks_used = (
-                    store.get_strategy_family_oos_peek_count(conn, hypothesis_family)
+                    store.get_strategy_family_oos_peek_count(
+                        conn,
+                        hypothesis_family,
+                        peer_families=store._equivalent_strategy_families(
+                            parsed_spec, resolved_refs
+                        ),
+                        spec_hash=spec_hash,
+                    )
                     + ev_peeks_fallback
                 )
         else:

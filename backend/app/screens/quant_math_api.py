@@ -271,7 +271,8 @@ class MathFactorScreenRequest(_BaseRequest):
     registry_returns: dict[str, list[float | None]] | None = None
     embargo_sessions: int = Field(default=fs.MIN_EMBARGO_SESSIONS, ge=21, le=252)
     as_of: str | None = None
-    window: int = Field(default=1500, ge=80, le=5000)
+    window: int = Field(default=5000, ge=80, le=5000)
+    track: fs.EvalTrack = "cross_sectional"
     include_mimic_returns: bool = False
 
 
@@ -283,6 +284,7 @@ class FactorHorizonStatsModel(BaseModel):
     rank_ic_n_dates: int
     ts_ic_mean: float | None = None
     ts_ic_n_assets: int
+    ts_ic_hac_t_stat: float | None = None
 
 
 class FactorScreenResultModel(BaseModel):
@@ -301,15 +303,21 @@ class FactorScreenResultModel(BaseModel):
     start_date: str | None = None
     end_date: str | None = None
     by_horizon: dict[str, FactorHorizonStatsModel]
+    selected_horizon: int | None = None
+    n_horizons_tested: int = 0
+    eval_track: fs.EvalTrack = "cross_sectional"
     rank_ic_mean: float | None = None
     rank_ic_ir: float | None = None
     ts_ic_mean: float | None = None
+    ts_ic_hac_t_stat: float | None = None
     ic_decay: dict[str, float | None]
     lag1_autocorr: float | None = None
     max_corr_registry: float | None = None
     hac_alpha_ann_pct: float | None = None
     hac_alpha_t_stat: float | None = None
     hac_alpha_p_value: float | None = None
+    hac_alpha_net_t_stat: float | None = None
+    mimic_turnover_ann: float | None = None
     ols_r_squared: float | None = None
     ols_condition_number: float | None = None
     ols_valid: bool
@@ -819,9 +827,11 @@ def _align_symbol_return_panel(
     as_of: str | None,
     window: int,
     max_date_exclusive: str | None = None,
+    join: Literal["inner", "outer"] = "inner",
+    min_finite_symbols: int = fs.MIN_CS_ASSETS,
     loaded_out: dict[str, tuple[list[str], list[float], tr.ReturnBasis]] | None = None,
 ) -> tuple[list[str], list[str], np.ndarray, ReturnBasisSummary]:
-    """Align `(T, N)` return matrix over common dates strictly `<= as_of`."""
+    """Align `(T, N)` return matrix strictly `<= as_of` (`inner` default; `outer` uses `NaN`)."""
     cleaned_syms = list(dict.fromkeys(s.strip().upper() for s in symbols if s.strip()))
     per_sym_map: dict[str, dict[str, float]] = {}
     kept_syms: list[str] = []
@@ -847,10 +857,33 @@ def _align_symbol_return_panel(
     else:
         pass
 
-    common_dates: set[str] = set(per_sym_map[kept_syms[0]].keys())
-    for sym in kept_syms[1:]:
-        common_dates.intersection_update(per_sym_map[sym].keys())
-    ordered = sorted(common_dates)
+    if join == "outer":
+        union_dates: set[str] = set()
+        for sym in kept_syms:
+            union_dates.update(per_sym_map[sym].keys())
+        ordered = []
+        for d_str in sorted(union_dates):
+            if max_date_exclusive is not None and d_str >= max_date_exclusive:
+                continue
+            else:
+                pass
+            finite_cnt = 0
+            for sym in kept_syms:
+                rv = per_sym_map[sym].get(d_str)
+                if rv is not None and math.isfinite(rv):
+                    finite_cnt += 1
+                else:
+                    pass
+            if finite_cnt >= min_finite_symbols:
+                ordered.append(d_str)
+            else:
+                pass
+    else:
+        common_dates: set[str] = set(per_sym_map[kept_syms[0]].keys())
+        for sym in kept_syms[1:]:
+            common_dates.intersection_update(per_sym_map[sym].keys())
+        ordered = sorted(common_dates)
+
     if len(ordered) > window:
         ordered = ordered[-window:]
     else:
@@ -860,11 +893,15 @@ def _align_symbol_return_panel(
     else:
         pass
 
-    mat = np.empty((len(ordered), len(kept_syms)), dtype=np.float64)
+    mat = np.full((len(ordered), len(kept_syms)), np.nan, dtype=np.float64)
     for col_idx, sym in enumerate(kept_syms):
         dmap = per_sym_map[sym]
         for row_idx, d_str in enumerate(ordered):
-            mat[row_idx, col_idx] = dmap[d_str]
+            val = dmap.get(d_str)
+            if val is not None and math.isfinite(val):
+                mat[row_idx, col_idx] = val
+            else:
+                pass
     return ordered, kept_syms, mat, _combine_return_bases(bases)
 
 
@@ -3469,7 +3506,8 @@ def _run_factor_screen(
     registry_returns: Mapping[str, Sequence[float | None]] | None = None,
     embargo_sessions: int = fs.MIN_EMBARGO_SESSIONS,
     as_of: str | None = None,
-    window: int = 1500,
+    window: int = 5000,
+    track: fs.EvalTrack = "cross_sectional",
     include_mimic_returns: bool = False,
 ) -> dict[str, Any]:
     """Shared read-only Stage-0 factor screener strictly sealed `< FINAL_OOS_START`."""
@@ -3548,6 +3586,8 @@ def _run_factor_screen(
             as_of=eff_as_of,
             window=window,
             max_date_exclusive=sealed_cutoff,
+            join="outer",
+            min_finite_symbols=fs.MIN_CS_ASSETS,
             loaded_out=loaded_map,
         )
         if not ordered_dates or not eff_syms:
@@ -3587,6 +3627,7 @@ def _run_factor_screen(
         registry_returns=registry_returns,
         max_date_exclusive=sealed_cutoff,
         embargo_sessions=embargo_sessions,
+        track=track,
     )
     return {
         "schema_version": "tb.math.factor_screen/1",
@@ -3601,21 +3642,53 @@ def _run_factor_screen(
     }
 
 
+def _record_factor_screen_audit(
+    conn: sqlite3.Connection,
+    now: datetime,
+    payload: Mapping[str, Any],
+    *,
+    track: fs.EvalTrack = "cross_sectional",
+) -> None:
+    expr_str = str(payload["result"]["expression"])
+    base_key = f"{expr_str}|{','.join(sorted(payload['symbols']))}"
+    audit_key = base_key if track == "cross_sectional" else f"{base_key}|track={track}"
+    audit_hash = hashlib.sha256(audit_key.encode("utf-8")).hexdigest()
+    ts = now.astimezone(UTC).isoformat(timespec="seconds").replace("+00:00", "Z")
+    try:
+        inserted = store.record_screening_audit(
+            conn,
+            created_at=ts,
+            kind="strategy",
+            hypothesis_family="factor_screen:stage0",
+            spec_hash=audit_hash,
+            stage="factor_screen",
+            reason=f"expr={expr_str[:120]}",
+        )
+        if inserted:
+            conn.commit()
+        else:
+            pass
+    except sqlite3.OperationalError:
+        pass
+
+
 @router.get(
     "/api/math/factor-screen",
     operation_id="screenMathFactorGet",
     response_model=MathFactorScreenResponse,
 )
 def screen_math_factor_get_endpoint(
-    conn: ReadConn,
+    conn: Conn,
+    now: Now,
     expression: Annotated[str, Query(min_length=1, max_length=fs.MAX_EXPR_CHARS)],
     name: Annotated[str | None, Query(max_length=120)] = None,
     symbols: Annotated[str | None, Query(max_length=512)] = None,
-    window: Annotated[int, Query(ge=80, le=5000)] = 1500,
+    window: Annotated[int, Query(ge=80, le=5000)] = 5000,
     embargo_sessions: Annotated[int, Query(ge=21, le=252)] = fs.MIN_EMBARGO_SESSIONS,
+    track: Annotated[fs.EvalTrack, Query()] = "cross_sectional",
     as_of: Annotated[str | None, Query(max_length=32)] = None,
 ) -> MathFactorScreenResponse:
-    """Read-only GET Stage-0 causal factor screener strictly sealed `< FINAL_OOS_START`."""
+    """GET Stage-0 causal factor screener strictly sealed `< FINAL_OOS_START`."""
     if symbols is None:
         sym_list: list[str] = []
     else:
@@ -3641,8 +3714,10 @@ def screen_math_factor_get_endpoint(
         window=window,
         embargo_sessions=embargo_sessions,
         as_of=as_of,
+        track=track,
         include_mimic_returns=False,
     )
+    _record_factor_screen_audit(conn, now, payload, track=track)
     return MathFactorScreenResponse.model_validate(payload)
 
 
@@ -3673,27 +3748,10 @@ def screen_math_factor_endpoint(
         embargo_sessions=body.embargo_sessions,
         as_of=body.as_of,
         window=body.window,
+        track=body.track,
         include_mimic_returns=body.include_mimic_returns,
     )
-    audit_key = f"{payload['result']['expression']}|{','.join(sorted(payload['symbols']))}"
-    audit_hash = hashlib.sha256(audit_key.encode("utf-8")).hexdigest()
-    ts = now.astimezone(UTC).isoformat(timespec="seconds").replace("+00:00", "Z")
-    try:
-        inserted = store.record_screening_audit(
-            conn,
-            created_at=ts,
-            kind="strategy",
-            hypothesis_family="factor_screen:stage0",
-            spec_hash=audit_hash,
-            stage="factor_screen",
-            reason=f"expr={str(payload['result']['expression'])[:120]}",
-        )
-        if inserted:
-            conn.commit()
-        else:
-            pass
-    except sqlite3.OperationalError:
-        pass
+    _record_factor_screen_audit(conn, now, payload, track=body.track)
     return payload
 
 

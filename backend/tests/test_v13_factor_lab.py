@@ -638,6 +638,83 @@ def test_factor_screen_get_and_post_oos_seal_and_ast_gate(
         assert res_no_oos.status_code == 200
         assert res_no_oos.json() == get_body
 
+    # Verify GET /api/math/factor-screen idempotently records screening_audit & default window=5000.
+    conn = connect(db_path, readonly=True)
+    try:
+        cnt_fs = store.count_screening_audit(conn, kind="strategy", stage="factor_screen")
+        assert cnt_fs == 1
+    finally:
+        conn.close()
+    assert get_body["result"]["eval_track"] == "cross_sectional"
+    assert get_body["result"]["n_horizons_tested"] == 2
+    assert get_body["result"]["selected_horizon"] in (5, 21)
+
+    memo.clear()
+
+
+def test_factor_screen_outer_join_late_launcher_and_ro_audit_safe(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    db_path = tmp_path / "fs-outer.sqlite"
+    monkeypatch.setenv("TRADINGBOARD_DB", str(db_path))
+    memo.clear()
+
+    # Seed 4 symbols starting early + 1 late-launching symbol starting 120 sessions later.
+    early_syms = ["SPY", "QQQ", "IWM", "TLT"]
+    _seed_synthetic_bars(db_path, early_syms)
+    conn = connect(db_path)
+    try:
+        spy_bars = store.get_bars(conn, "SPY")
+        late_bars = spy_bars[120:]
+        store.ensure_instrument(conn, "GLD", "etf", "GLD")
+        store.upsert_bars(conn, "GLD", late_bars, "synthetic", "2026-12-01T00:00:00+00:00")
+        conn.commit()
+    finally:
+        conn.close()
+
+    with TestClient(app) as client:
+        r_outer = client.get(
+            "/api/math/factor-screen",
+            params={
+                "expression": "cs_rank(roc(21))",
+                "symbols": "SPY,QQQ,IWM,TLT,GLD",
+                "track": "cross_sectional",
+            },
+        )
+        assert r_outer.status_code == 200, r_outer.text
+        outer_body = r_outer.json()
+        assert outer_body["result"]["valid"] is True
+        # Outer join keeps early dates where >= 3 symbols are finite (before GLD launches).
+        r_no_gld = client.get(
+            "/api/math/factor-screen",
+            params={"expression": "cs_rank(roc(21))", "symbols": "SPY,QQQ,IWM,TLT"},
+        )
+        assert r_no_gld.status_code == 200, r_no_gld.text
+        assert (
+            outer_body["result"]["n_sessions_input"]
+            == r_no_gld.json()["result"]["n_sessions_input"]
+        )
+        assert outer_body["result"]["start_date"] == r_no_gld.json()["result"]["start_date"]
+
+        # Read-only DB connection must not 500 on GET /api/math/factor-screen audit write.
+        from app.deps import get_conn
+
+        ro_conn = connect(db_path, readonly=True)
+        try:
+            app.dependency_overrides[get_conn] = lambda: ro_conn
+            r_ro = client.get(
+                "/api/math/factor-screen",
+                params={
+                    "expression": "roc(63)",
+                    "symbols": "SPY,QQQ,IWM,TLT",
+                    "track": "time_series",
+                },
+            )
+            assert r_ro.status_code == 200, r_ro.text
+            assert r_ro.json()["result"]["eval_track"] == "time_series"
+        finally:
+            app.dependency_overrides.pop(get_conn, None)
+            ro_conn.close()
     memo.clear()
 
 

@@ -73,6 +73,8 @@ class P1TailOverlayModel(BaseModel):
     long_history_credit_leg: str = pp.P1_LONG_HISTORY_CREDIT_LEG
     live_only_modifiers: list[str] = Field(default_factory=lambda: list(pp.P1_LIVE_ONLY_MODIFIERS))
     summary_zh: str = ""
+    evidence_status: str = pp.P1_EVIDENCE_STATUS
+    evidence_label_zh: str = pp.P1_EVIDENCE_LABEL_ZH
     episodes: list[P1EpisodeModel] = Field(default_factory=list)
     stats: P1StatsModel
     transitions: list[P1TransitionModel] = Field(default_factory=list)
@@ -130,6 +132,8 @@ class P2IndexCtaModel(BaseModel):
     version: str = pp.PILLARS_VERSION
     lookbacks: list[int] = Field(default_factory=lambda: list(pp.P2_LOOKBACKS))
     vol_target: float = pp.P2_VOL_TARGET
+    evidence_status: str = pp.P2_EVIDENCE_STATUS
+    evidence_label_zh: str = pp.P2_EVIDENCE_LABEL_ZH
     items: list[P2IndexCtaItemModel] = Field(default_factory=list)
     annotations: list[P2AnnotationModel] = Field(default_factory=list)
 
@@ -180,6 +184,8 @@ class P3SectorRotationModel(BaseModel):
     items: list[P3SectorItemModel] = Field(default_factory=list)
     recent_rebalances: list[P3RebalanceEventModel] = Field(default_factory=list)
     summary_zh: str = ""
+    evidence_status: str = pp.P3_EVIDENCE_STATUS
+    evidence_label_zh: str = pp.P3_EVIDENCE_LABEL_ZH
 
 
 class P3OverlayEntryModel(BaseModel):

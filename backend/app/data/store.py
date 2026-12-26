@@ -3635,28 +3635,61 @@ def has_first_strategy_trial_for_hash(
 def get_strategy_family_oos_peek_count(
     conn: sqlite3.Connection,
     hypothesis_family: str,
+    *,
+    peer_families: Iterable[str] | None = None,
+    spec_hash: str | None = None,
 ) -> int:
-    row = conn.execute(
-        "SELECT COUNT(*) FROM strategy_trials "
-        "WHERE hypothesis_family = ? AND mode = 'promote_check' "
-        "AND dev_pass = 1 AND fdr_pass = 1",
-        (hypothesis_family,),
-    ).fetchone()
+    fams = sorted({hypothesis_family, *(peer_families or ())})
+    placeholders = ",".join("?" for _ in fams)
+    if spec_hash is not None:
+        row = conn.execute(
+            "SELECT COUNT(*) FROM strategy_trials "
+            "WHERE mode = 'promote_check' AND dev_pass = 1 AND fdr_pass = 1 "
+            f"AND (hypothesis_family IN ({placeholders}) OR spec_hash = ?)",
+            (*fams, spec_hash),
+        ).fetchone()
+    else:
+        row = conn.execute(
+            "SELECT COUNT(*) FROM strategy_trials "
+            "WHERE mode = 'promote_check' AND dev_pass = 1 AND fdr_pass = 1 "
+            f"AND hypothesis_family IN ({placeholders})",
+            tuple(fams),
+        ).fetchone()
     return int(row[0]) if row is not None else 0
 
 
 def get_strategy_family_combined_oos_peek_count(
     conn: sqlite3.Connection,
     hypothesis_family: str,
+    *,
+    peer_families: Iterable[str] | None = None,
+    spec_hash: str | None = None,
 ) -> int:
     """Count strategy family OOS peeks PLUS distinct referenced upstream `event_trials` peeks."""
-    strat_peeks = get_strategy_family_oos_peek_count(conn, hypothesis_family)
-    rows = list(
-        conn.execute(
-            "SELECT lineage_json FROM strategy_trials WHERE hypothesis_family = ?",
-            (hypothesis_family,),
-        )
+    strat_peeks = get_strategy_family_oos_peek_count(
+        conn,
+        hypothesis_family,
+        peer_families=peer_families,
+        spec_hash=spec_hash,
     )
+    fams = sorted({hypothesis_family, *(peer_families or ())})
+    placeholders = ",".join("?" for _ in fams)
+    if spec_hash is not None:
+        rows = list(
+            conn.execute(
+                "SELECT lineage_json FROM strategy_trials "
+                f"WHERE hypothesis_family IN ({placeholders}) OR spec_hash = ?",
+                (*fams, spec_hash),
+            )
+        )
+    else:
+        rows = list(
+            conn.execute(
+                "SELECT lineage_json FROM strategy_trials "
+                f"WHERE hypothesis_family IN ({placeholders})",
+                tuple(fams),
+            )
+        )
     ev_fams: set[str] = set()
     for r in rows:
         raw = r["lineage_json"]
@@ -4185,13 +4218,20 @@ def extract_and_resolve_spec_event_refs(
 def _derive_expected_family_from_resolved_refs(
     parsed: sp.StrategySpec,
     resolved_refs: Sequence[Mapping[str, Any]],
+    *,
+    protocol_version: str = _DEFAULT_STRATEGY_PROTOCOL_VERSION,
 ) -> str:
     """Recompute canonical server-side `hypothesis_family` from parsed spec + resolved refs."""
+    is_v1_4 = protocol_version == sp.STRATEGY_PROTOCOL_VERSION_V1_4
+
+    def _sym_tok(raw_sym: str) -> str:
+        return sv.canonical_v14_asset_bucket(raw_sym) if is_v1_4 else ev.reading_root(raw_sym)
+
     tokens: set[str] = set()
     for sym in parsed.universe.symbols:
-        tokens.add(ev.reading_root(sym))
+        tokens.add(_sym_tok(sym))
     if parsed.selection.rank_by_rel_strength_benchmark is not None:
-        tokens.add(ev.reading_root(parsed.selection.rank_by_rel_strength_benchmark))
+        tokens.add(_sym_tok(parsed.selection.rank_by_rel_strength_benchmark))
     else:
         pass
     for node in _collect_spec_primitives(parsed):
@@ -4202,11 +4242,11 @@ def _derive_expected_family_from_resolved_refs(
                 pass
         elif node.kind != "event_ref":
             if node.symbol and node.symbol != "$leg":
-                tokens.add(ev.reading_root(node.symbol))
+                tokens.add(_sym_tok(node.symbol))
             else:
                 pass
             if node.benchmark is not None:
-                tokens.add(ev.reading_root(node.benchmark))
+                tokens.add(_sym_tok(node.benchmark))
             else:
                 pass
         else:
@@ -4217,7 +4257,31 @@ def _derive_expected_family_from_resolved_refs(
             tokens.add(efam)
         else:
             pass
-    return f"strategy:{parsed.objective_enum}:{'+'.join(sorted(tokens))}"
+    if is_v1_4:
+        return f"strategy:v14:{parsed.objective_enum}:{'+'.join(sorted(tokens))}"
+    else:
+        return f"strategy:{parsed.objective_enum}:{'+'.join(sorted(tokens))}"
+
+
+def _equivalent_strategy_families(
+    parsed_spec: sp.StrategySpec,
+    resolved_refs: Sequence[Mapping[str, Any]],
+) -> frozenset[str]:
+    """Return canonical legacy (v1.0..v1.3) and v1.4 hypothesis families for a spec."""
+    return frozenset(
+        {
+            _derive_expected_family_from_resolved_refs(
+                parsed_spec,
+                resolved_refs,
+                protocol_version=sp.STRATEGY_PROTOCOL_VERSION,
+            ),
+            _derive_expected_family_from_resolved_refs(
+                parsed_spec,
+                resolved_refs,
+                protocol_version=sp.STRATEGY_PROTOCOL_VERSION_V1_4,
+            ),
+        }
+    )
 
 
 def compute_fresh_tail_anchor(lineage: Mapping[str, Any]) -> tuple[str | None, bool]:
@@ -4393,7 +4457,9 @@ def compute_strategy_lineage_snapshot(
         )
     else:
         pass
-    expected_family = _derive_expected_family_from_resolved_refs(parsed_spec, refs_sorted)
+    expected_family = _derive_expected_family_from_resolved_refs(
+        parsed_spec, refs_sorted, protocol_version=protocol_version
+    )
     if hypothesis_family != expected_family:
         raise ValueError(
             f"hypothesis_family mismatch: expected {expected_family!r}, got {hypothesis_family!r}"
@@ -4434,18 +4500,26 @@ def compute_strategy_lineage_snapshot(
             "FROM strategy_trials ORDER BY id ASC"
         )
     )
+    peer_families = _equivalent_strategy_families(parsed_spec, refs_sorted)
     strat_fam_hashes: set[str] = set()
     strat_fam_peeks_before = 0
     for sr in strat_rows:
-        if str(sr["hypothesis_family"]) != hypothesis_family:
-            continue
+        sr_fam = str(sr["hypothesis_family"])
+        sr_hash = str(sr["spec_hash"])
+        if (
+            sr_fam == hypothesis_family
+            and sr["is_first_for_hash"] == 1
+            and str(sr["protocol_version"]) == protocol_version
+        ):
+            strat_fam_hashes.add(sr_hash)
         else:
             pass
-        if sr["is_first_for_hash"] == 1 and str(sr["protocol_version"]) == protocol_version:
-            strat_fam_hashes.add(str(sr["spec_hash"]))
-        else:
-            pass
-        if sr["mode"] == "promote_check" and sr["dev_pass"] == 1 and sr["fdr_pass"] == 1:
+        if (
+            sr["mode"] == "promote_check"
+            and sr["dev_pass"] == 1
+            and sr["fdr_pass"] == 1
+            and (sr_fam in peer_families or sr_hash == spec_hash)
+        ):
             strat_fam_peeks_before += 1
         else:
             pass
@@ -4770,7 +4844,9 @@ def evaluate_strategy_promote_eligibility(
     else:
         pass
 
-    expected_family = _derive_expected_family_from_resolved_refs(parsed_spec, refs_sorted)
+    expected_family = _derive_expected_family_from_resolved_refs(
+        parsed_spec, refs_sorted, protocol_version=protocol_version
+    )
     if hypothesis_family != expected_family:
         return StrategyPromoteEligibility(
             eligible=False,
@@ -4851,13 +4927,13 @@ def evaluate_strategy_promote_eligibility(
     else:
         pass
 
-    strat_fam_peeks_row = conn.execute(
-        "SELECT COUNT(*) FROM strategy_trials "
-        "WHERE hypothesis_family = ? AND mode = 'promote_check' "
-        "AND dev_pass = 1 AND fdr_pass = 1",
-        (hypothesis_family,),
-    ).fetchone()
-    strat_fam_peeks = int(strat_fam_peeks_row[0]) if strat_fam_peeks_row is not None else 0
+    peer_families = _equivalent_strategy_families(parsed_spec, refs_sorted)
+    strat_fam_peeks = get_strategy_family_oos_peek_count(
+        conn,
+        hypothesis_family,
+        peer_families=peer_families,
+        spec_hash=spec_hash,
+    )
     lineage_peeks_before = strat_fam_peeks + ev_peeks
 
     # G1: Latest explore row for (engine_version, protocol_version, spec_hash) must be pass_dev
@@ -5142,6 +5218,8 @@ def verify_strategy_trial_chain(conn: sqlite3.Connection) -> tuple[bool, list[st
     strat_fam_first_by_proto: dict[tuple[str, str], set[str]] = {}
     registered_fdr_by_proto: dict[str, list[verify_core.FdrTrialInput]] = {}
     strat_family_peeks: dict[str, int] = {}
+    strat_spec_peeks: dict[str, int] = {}
+    strat_fam_spec_peeks: dict[tuple[str, str], int] = {}
     promoted_by_family_proto: dict[tuple[str, str], str] = {}
     latest_explore_by_spec: dict[tuple[str, str, str], tuple[str, Any, bool, str]] = {}
     terminal_by_key: dict[tuple[str, str, str, str], str] = {}
@@ -5449,7 +5527,9 @@ def verify_strategy_trial_chain(conn: sqlite3.Connection) -> tuple[bool, list[st
                 )
             else:
                 pass
-            exp_fam = _derive_expected_family_from_resolved_refs(parsed_spec, expected_refs)
+            exp_fam = _derive_expected_family_from_resolved_refs(
+                parsed_spec, expected_refs, protocol_version=proto_ver
+            )
             if fam != exp_fam:
                 errors.append(
                     f"strategy_trial #{row_id} hypothesis_family 与 spec 派生不一致"
@@ -5530,8 +5610,13 @@ def verify_strategy_trial_chain(conn: sqlite3.Connection) -> tuple[bool, list[st
                 else:
                     pass
 
+            peer_families = _equivalent_strategy_families(parsed_spec, expected_refs)
             exp_strat_trials_incl = len(strat_fam_first_by_proto.get((proto_ver, fam), set()))
-            exp_strat_peeks_before = strat_family_peeks.get(fam, 0)
+            exp_strat_peeks_before = (
+                sum(strat_family_peeks.get(pf, 0) for pf in peer_families)
+                + strat_spec_peeks.get(sh, 0)
+                - sum(strat_fam_spec_peeks.get((pf, sh), 0) for pf in peer_families)
+            )
             if proto_ver == sp.STRATEGY_PROTOCOL_VERSION_V1_4:
                 raw_fs_trials = lin_obj.get("factor_screen_trials", 0)
                 fs_trials_int = (
@@ -5920,7 +6005,9 @@ def verify_strategy_trial_chain(conn: sqlite3.Connection) -> tuple[bool, list[st
                     )
                 else:
                     pass
-                strat_family_peeks[fam] = exp_strat_peeks_before + 1
+                strat_family_peeks[fam] = strat_family_peeks.get(fam, 0) + 1
+                strat_spec_peeks[sh] = strat_spec_peeks.get(sh, 0) + 1
+                strat_fam_spec_peeks[(fam, sh)] = strat_fam_spec_peeks.get((fam, sh), 0) + 1
             else:
                 pass
 

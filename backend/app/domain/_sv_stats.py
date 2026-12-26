@@ -111,20 +111,82 @@ def _collect_all_primitives(spec: sp.StrategySpec) -> list[sp.PrimitiveNode]:
     return out
 
 
+_V14_ASSET_BUCKET_MAP: Mapping[str, str] = {
+    "EQUITY_SPX": "US_EQUITY_BROAD",
+    "SPY": "US_EQUITY_BROAD",
+    "QQQ": "US_EQUITY_BROAD",
+    "IWM": "US_EQUITY_BROAD",
+    "RSP": "US_EQUITY_BROAD",
+    "VOO": "US_EQUITY_BROAD",
+    "VTI": "US_EQUITY_BROAD",
+    "DIA": "US_EQUITY_BROAD",
+    "XLB": "US_SECTORS",
+    "XLE": "US_SECTORS",
+    "XLF": "US_SECTORS",
+    "XLI": "US_SECTORS",
+    "XLK": "US_SECTORS",
+    "XLP": "US_SECTORS",
+    "XLRE": "US_SECTORS",
+    "XLU": "US_SECTORS",
+    "XLV": "US_SECTORS",
+    "XLY": "US_SECTORS",
+    "XLC": "US_SECTORS",
+    "SMH": "US_SECTORS",
+    "TLT": "US_RATES",
+    "IEF": "US_RATES",
+    "SHY": "US_RATES",
+    "AGG": "US_RATES",
+    "BND": "US_RATES",
+    "HYG": "CREDIT",
+    "LQD": "CREDIT",
+    "JNK": "CREDIT",
+    "GLD": "COMMODITIES",
+    "SLV": "COMMODITIES",
+    "DBC": "COMMODITIES",
+    "USO": "COMMODITIES",
+    "EFA": "INTL_EQUITY",
+    "EEM": "INTL_EQUITY",
+    "VEA": "INTL_EQUITY",
+    "VWO": "INTL_EQUITY",
+}
+
+
+def canonical_v14_asset_bucket(sym: str) -> str:
+    """Map a symbol or factor root into its canonical coarse `strategy-proto-v1.4` bucket."""
+    upper = sym.strip().upper()
+    if upper in _V14_ASSET_BUCKET_MAP:
+        return _V14_ASSET_BUCKET_MAP[upper]
+    else:
+        root = ev.reading_root(sym)
+        if root in _V14_ASSET_BUCKET_MAP:
+            return _V14_ASSET_BUCKET_MAP[root]
+        else:
+            return root
+
+
 def derive_strategy_hypothesis_family(
     spec: sp.StrategySpec,
     event_metadata: Mapping[str, sp.EventOrthogonalityMeta],
+    *,
+    protocol_version: str = sp.STRATEGY_PROTOCOL_VERSION,
 ) -> str:
     """Deterministically derive server-side `hypothesis_family` from semantic spec + event lineage.
 
-    Format: `strategy:{objective}:{'+'.join(sorted(price_factor_roots ∪ ref_event_families))}`.
+    Format:
+    - `strategy-proto-v1.4`: `strategy:v14:{objective}:{'+'.join(sorted(buckets))}`
+    - `strategy-proto-v1.0..v1.3`: `strategy:{objective}:{'+'.join(sorted(roots))}` (frozen)
     Clients may never supply or override this string.
     """
+    is_v1_4 = protocol_version == sp.STRATEGY_PROTOCOL_VERSION_V1_4
+
+    def _sym_tok(raw_sym: str) -> str:
+        return canonical_v14_asset_bucket(raw_sym) if is_v1_4 else ev.reading_root(raw_sym)
+
     tokens: set[str] = set()
     for sym in spec.universe.symbols:
-        tokens.add(ev.reading_root(sym))
+        tokens.add(_sym_tok(sym))
     if spec.selection.rank_by_rel_strength_benchmark is not None:
-        tokens.add(ev.reading_root(spec.selection.rank_by_rel_strength_benchmark))
+        tokens.add(_sym_tok(spec.selection.rank_by_rel_strength_benchmark))
     else:
         pass
 
@@ -160,15 +222,18 @@ def derive_strategy_hypothesis_family(
                 pass
         else:
             if node.symbol and node.symbol != "$leg":
-                tokens.add(ev.reading_root(node.symbol))
+                tokens.add(_sym_tok(node.symbol))
             else:
                 pass
             if node.benchmark is not None:
-                tokens.add(ev.reading_root(node.benchmark))
+                tokens.add(_sym_tok(node.benchmark))
             else:
                 pass
 
-    return f"strategy:{spec.objective_enum}:{'+'.join(sorted(tokens))}"
+    if is_v1_4:
+        return f"strategy:v14:{spec.objective_enum}:{'+'.join(sorted(tokens))}"
+    else:
+        return f"strategy:{spec.objective_enum}:{'+'.join(sorted(tokens))}"
 
 
 def _encode_event_status_float(status: str | None) -> float:
