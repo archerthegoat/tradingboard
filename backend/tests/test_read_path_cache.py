@@ -210,16 +210,26 @@ def test_etag_304_gzip_and_watchlist_generation_invalidation(env_db):
         assert rgz.status_code == 200
         assert rgz.headers.get("content-encoding") == "gzip"
 
-        # Status reports live generation and cache entries; mutating watchlist bumps generation.
+        # Status reports live generation/cache; mutating watchlist bumps watchlist_generation only.
         s1 = client.get("/api/status").json()
         assert s1["as_of"] is not None
         assert s1["cache_entries"] >= 2
         gen_before = s1["generation"]
+        wl_conn = connect(env_db)
+        try:
+            wl_before = store.read_watchlist_generation(wl_conn)
+        finally:
+            wl_conn.close()
 
         add = client.post("/api/watchlist", json={"symbol": "TESTSYM", "kind": "stock"})
         assert add.status_code == 201
         s2 = client.get("/api/status").json()
-        assert s2["generation"] == gen_before + 1
+        assert s2["generation"] == gen_before
+        wl_conn = connect(env_db)
+        try:
+            assert store.read_watchlist_generation(wl_conn) == wl_before + 1
+        finally:
+            wl_conn.close()
 
 
 def test_sector_detail_windowing_preserves_exact_tail_moving_averages(env_db):

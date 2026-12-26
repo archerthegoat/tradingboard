@@ -1,5 +1,5 @@
 import { type QueryClient, useQuery, useQueryClient } from '@tanstack/react-query'
-import { BarChart3, Bookmark, Compass, FlaskConical, type LucideIcon, Search, X } from 'lucide-react'
+import { BarChart3, Bookmark, Compass, FlaskConical, GripVertical, type LucideIcon, Search, X } from 'lucide-react'
 import { m } from 'motion/react'
 import {
   type CSSProperties,
@@ -30,6 +30,11 @@ import {
   parseDragContextTransfer,
   useAiWorkspace,
 } from '@/components/AiWorkspaceContext'
+import {
+  DSH_DRAG_GHOST_ID,
+  DSH_DRAG_GHOST_TITLE_ID,
+  resolveFocusedDshModule,
+} from '@/components/dshDrag'
 import { FreshnessIndicator } from '@/components/FreshnessIndicator'
 import { LivingAiOrb, OpticalMotionProvider, TactileButton } from '@/components/motion'
 import { PageSkeleton } from '@/components/Primitives'
@@ -143,7 +148,7 @@ function VolatilityLegacyRedirect() {
     return <Navigate to="/market?tab=sectors#cross-asset" replace />
   }
   if (location.hash === '#plumbing') {
-    return <Navigate to="/market?tab=liquidity" replace />
+    return <Navigate to="/market#plumbing" replace />
   }
   return <Navigate to="/market?tab=volatility" replace />
 }
@@ -554,6 +559,10 @@ function AppShell({ enableIdleBootstrap }: { enableIdleBootstrap: boolean }) {
       if (railOpen && effectiveTab === 'copilot') {
         closeRightRail()
       } else {
+        const focusedMod = resolveFocusedDshModule(document.activeElement)
+        if (focusedMod) {
+          attachModule(focusedMod)
+        }
         setAiOpen(true)
         setRailTab('copilot')
       }
@@ -586,7 +595,7 @@ function AppShell({ enableIdleBootstrap }: { enableIdleBootstrap: boolean }) {
   })
 
   const dotMeta = SIDECAR_DOT_STYLE[sidecarDotState]
-  const showEdgeDragOver = edgeDragOver && draggingChart !== null
+  const showEdgeDragOver = edgeDragOver && (draggingChart !== null || draggingModule !== null)
 
   return (
     <div
@@ -785,12 +794,12 @@ function AppShell({ enableIdleBootstrap }: { enableIdleBootstrap: boolean }) {
               setRailTab('copilot')
             }}
             className={cn(
-              'fixed right-4 bottom-20 z-40 inline-flex items-center gap-2 rounded-full border px-4 py-2.5 text-xs font-medium shadow-lg transition-all lg:right-5 lg:bottom-5',
+              'fixed bottom-[calc(env(safe-area-inset-bottom)+4.75rem)] left-1/2 z-40 inline-flex -translate-x-1/2 items-center gap-2 rounded-full border px-4 py-2.5 text-xs font-medium shadow-lg transition-all lg:bottom-5',
               draggingChart !== null || draggingModule !== null
                 ? showEdgeDragOver
                   ? 'scale-105 border-info bg-info/20 text-info ring-2 ring-info/45'
                   : 'scale-[1.03] border-info/70 bg-surface text-info ring-2 ring-info/30'
-                : 'tb-quartz-bar text-primary hover:-translate-y-0.5',
+                : 'border-border-strong bg-surface/95 text-primary shadow-xl backdrop-blur-md hover:-translate-y-0.5 hover:bg-surface',
             )}
           >
             <span
@@ -1001,6 +1010,16 @@ function AppShell({ enableIdleBootstrap }: { enableIdleBootstrap: boolean }) {
           <ShortcutSheet open={shortcutsOpen} onOpenChange={setShortcutsOpen} />
         </Suspense>
       )}
+      <div
+        id={DSH_DRAG_GHOST_ID}
+        data-testid={DSH_DRAG_GHOST_ID}
+        aria-hidden="true"
+        className="tb-porcelain pointer-events-none fixed top-[-9999px] left-[-9999px] z-[-1] flex h-[34px] w-[200px] items-center gap-2 rounded-full border border-border-strong bg-surface px-3 text-xs font-medium text-primary shadow-lg"
+      >
+        <GripVertical className="h-3.5 w-3.5 shrink-0 text-muted" aria-hidden="true" />
+        <span className="h-1.5 w-1.5 shrink-0 rounded-full bg-info" aria-hidden="true" />
+        <span id={DSH_DRAG_GHOST_TITLE_ID} className="truncate text-primary" />
+      </div>
     </div>
   )
 }

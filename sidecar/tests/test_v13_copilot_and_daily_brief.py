@@ -269,8 +269,12 @@ def test_explain_screen_real_metrics_and_no_stub_card_on_unknown_screen():
             return _FakeHTTPResponse(
                 {
                     "as_of": "2026-12-19",
-                    "octant_telemetry": {"composite_stress_score": 38.4},
-                    "four_pillars": {"regime_label": "中性偏稳"},
+                    "macro_stress": {
+                        "state": "normal",
+                        "state_label": "常态均衡",
+                        "stressed_pillar_count": 1,
+                        "available_pillar_count": 4,
+                    },
                     "collateral_state": {
                         "label_zh": "State 1 · 抵押品稳态",
                         "vix_level": 15.8,
@@ -382,7 +386,7 @@ def test_explain_screen_real_metrics_and_no_stub_card_on_unknown_screen():
 
     # market, volatility, breadth, sectors, watchlist all emit real non-stub metrics.
     for scr, expected_lbl in (
-        ("market", "综合压力分"),
+        ("market", "宏观压力"),
         ("volatility", "VIX/VIX3M"),
         ("breadth", "MA50 广度"),
         ("sectors", "领涨 vs SPY"),

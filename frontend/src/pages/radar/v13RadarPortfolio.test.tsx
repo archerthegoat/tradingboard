@@ -85,7 +85,6 @@ describe('v13 PR2 Tab 1 (/radar): 1-Line Event Banner, 1W|1M XL Top3, Polarity S
                 event_keys: ['hy_oas_capitulation'],
                 count: 1,
               },
-              stress_score: 1,
               n_risk_warnings: 0,
               n_bottom_fishing: 1,
               watchlist_alert_count: 0,
@@ -139,7 +138,8 @@ describe('v13 PR2 Tab 1 (/radar): 1-Line Event Banner, 1W|1M XL Top3, Polarity S
     expect(hud.className).not.toContain('tb-plate')
     expect(within(hud).getByTestId('daily-posture-badge').className).toContain('text-primary')
     expect(within(hud).getByTestId('radar-state-pill')).toBeInTheDocument()
-    expect(within(hud).getByTestId('octant-stress-pillar')).toHaveTextContent('62.5/100')
+    expect(within(hud).queryByTestId('octant-stress-pillar')).toBeNull()
+    expect(within(hud).getByTestId('radar-kpi-tile-bar')).toBeInTheDocument()
 
     // v17 /max: green bottom_fishing banner removed from /radar (belongs in /quant P2)
     expect(screen.queryByTestId('radar-event-alert-banner')).toBeNull()
@@ -493,7 +493,6 @@ describe('v13 PR2 Tab 1 (/radar): 1-Line Event Banner, 1W|1M XL Top3, Polarity S
                 event_keys: ['demo_ev'],
                 count: 1,
               },
-              stress_score: 0,
               n_risk_warnings: 0,
               n_bottom_fishing: 1,
               watchlist_alert_count: 0,

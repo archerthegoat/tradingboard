@@ -62,7 +62,7 @@
     "/api/screens/market-timeline": {
       "get": {
         "summary": "Get Market Timeline",
-        "description": "Compact causal multi-year narrative timeline with 8-axis Octant scores & milestone pins.",
+        "description": "Compact causal multi-year narrative timeline with unified macro_stress & milestone pins.",
         "operationId": "getMarketTimeline",
         "parameters": [
           {
@@ -15172,126 +15172,6 @@
         ],
         "title": "FinancialQualitySummaryModel"
       },
-      "FourPillarItemModel": {
-        "properties": {
-          "key": {
-            "type": "string",
-            "enum": [
-              "trend_breadth",
-              "vol_tail",
-              "credit_funding",
-              "rates_carry"
-            ],
-            "title": "Key"
-          },
-          "title": {
-            "type": "string",
-            "title": "Title"
-          },
-          "state": {
-            "type": "string",
-            "enum": [
-              "normal",
-              "alert",
-              "high",
-              "unknown"
-            ],
-            "title": "State"
-          },
-          "state_label": {
-            "type": "string",
-            "title": "State Label"
-          },
-          "summary": {
-            "type": "string",
-            "title": "Summary"
-          },
-          "metrics": {
-            "items": {
-              "$ref": "#/components/schemas/PillarMetricModel"
-            },
-            "type": "array",
-            "title": "Metrics"
-          }
-        },
-        "type": "object",
-        "required": [
-          "key",
-          "title",
-          "state",
-          "state_label",
-          "summary",
-          "metrics"
-        ],
-        "title": "FourPillarItemModel"
-      },
-      "FourPillarsRadarModel": {
-        "properties": {
-          "provenance": {
-            "type": "string",
-            "const": "descriptive_telemetry",
-            "title": "Provenance",
-            "default": "descriptive_telemetry"
-          },
-          "as_of": {
-            "anyOf": [
-              {
-                "type": "string"
-              },
-              {
-                "type": "null"
-              }
-            ],
-            "title": "As Of"
-          },
-          "overall_state": {
-            "type": "string",
-            "enum": [
-              "normal",
-              "alert",
-              "high",
-              "unknown"
-            ],
-            "title": "Overall State"
-          },
-          "regime_label": {
-            "type": "string",
-            "title": "Regime Label"
-          },
-          "pillars": {
-            "items": {
-              "$ref": "#/components/schemas/FourPillarItemModel"
-            },
-            "type": "array",
-            "title": "Pillars"
-          },
-          "trend_breadth": {
-            "$ref": "#/components/schemas/FourPillarItemModel"
-          },
-          "vol_tail": {
-            "$ref": "#/components/schemas/FourPillarItemModel"
-          },
-          "credit_funding": {
-            "$ref": "#/components/schemas/FourPillarItemModel"
-          },
-          "rates_carry": {
-            "$ref": "#/components/schemas/FourPillarItemModel"
-          }
-        },
-        "type": "object",
-        "required": [
-          "as_of",
-          "overall_state",
-          "regime_label",
-          "pillars",
-          "trend_breadth",
-          "vol_tail",
-          "credit_funding",
-          "rates_carry"
-        ],
-        "title": "FourPillarsRadarModel",
-        "description": "2-Plane 4-Pillar orthogonal descriptive telemetry radar (zero prescriptive wording)."
-      },
       "FreshnessGroupModel": {
         "properties": {
           "key": {
@@ -18255,6 +18135,16 @@
             "type": "boolean",
             "title": "Stale",
             "default": false
+          },
+          "display_only": {
+            "type": "boolean",
+            "title": "Display Only",
+            "default": false
+          },
+          "gated_benign": {
+            "type": "boolean",
+            "title": "Gated Benign",
+            "default": false
           }
         },
         "type": "object",
@@ -18685,16 +18575,6 @@
           "summary": {
             "$ref": "#/components/schemas/Summary"
           },
-          "four_pillars": {
-            "anyOf": [
-              {
-                "$ref": "#/components/schemas/FourPillarsRadarModel"
-              },
-              {
-                "type": "null"
-              }
-            ]
-          },
           "macro_stress": {
             "anyOf": [
               {
@@ -18806,16 +18686,6 @@
             "anyOf": [
               {
                 "$ref": "#/components/schemas/PostcloseConfirmationModel"
-              },
-              {
-                "type": "null"
-              }
-            ]
-          },
-          "octant_telemetry": {
-            "anyOf": [
-              {
-                "$ref": "#/components/schemas/OctantTelemetryModel"
               },
               {
                 "type": "null"
@@ -21851,32 +21721,6 @@
             ],
             "title": "Collateral State"
           },
-          "octant_scores": {
-            "additionalProperties": {
-              "anyOf": [
-                {
-                  "type": "number"
-                },
-                {
-                  "type": "null"
-                }
-              ]
-            },
-            "propertyNames": {
-              "enum": [
-                "trend_spx",
-                "breadth_ma50",
-                "vix_level",
-                "vix_term",
-                "hy_oas",
-                "sofr_iorb",
-                "real10y_chg63d",
-                "usdjpy_carry"
-              ]
-            },
-            "type": "object",
-            "title": "Octant Scores"
-          },
           "pillar_states": {
             "additionalProperties": {
               "$ref": "#/components/schemas/NarrativePillarSnapshotModel"
@@ -22449,244 +22293,6 @@
           "generation"
         ],
         "title": "NewsMetricsIngestResponse"
-      },
-      "OctantAxisModel": {
-        "properties": {
-          "key": {
-            "type": "string",
-            "enum": [
-              "trend_spx",
-              "breadth_ma50",
-              "vix_level",
-              "vix_term",
-              "hy_oas",
-              "sofr_iorb",
-              "real10y_chg63d",
-              "usdjpy_carry"
-            ],
-            "title": "Key"
-          },
-          "quadrant": {
-            "type": "string",
-            "enum": [
-              "trend_breadth",
-              "vol_tail",
-              "credit_funding",
-              "rates_carry"
-            ],
-            "title": "Quadrant"
-          },
-          "label_zh": {
-            "type": "string",
-            "title": "Label Zh"
-          },
-          "raw_value": {
-            "anyOf": [
-              {
-                "type": "number"
-              },
-              {
-                "type": "null"
-              }
-            ],
-            "title": "Raw Value"
-          },
-          "raw_unit": {
-            "type": "string",
-            "title": "Raw Unit"
-          },
-          "stress_score": {
-            "anyOf": [
-              {
-                "type": "number"
-              },
-              {
-                "type": "null"
-              }
-            ],
-            "title": "Stress Score"
-          },
-          "prev_stress_score": {
-            "anyOf": [
-              {
-                "type": "number"
-              },
-              {
-                "type": "null"
-              }
-            ],
-            "title": "Prev Stress Score"
-          },
-          "delta_score": {
-            "anyOf": [
-              {
-                "type": "number"
-              },
-              {
-                "type": "null"
-              }
-            ],
-            "title": "Delta Score"
-          },
-          "band": {
-            "type": "string",
-            "enum": [
-              "normal",
-              "alert",
-              "high",
-              "unknown"
-            ],
-            "title": "Band"
-          },
-          "explainer_zh": {
-            "type": "string",
-            "title": "Explainer Zh"
-          }
-        },
-        "type": "object",
-        "required": [
-          "key",
-          "quadrant",
-          "label_zh",
-          "raw_unit",
-          "band",
-          "explainer_zh"
-        ],
-        "title": "OctantAxisModel"
-      },
-      "OctantSingleAxisBreachModel": {
-        "properties": {
-          "key": {
-            "type": "string",
-            "enum": [
-              "trend_spx",
-              "breadth_ma50",
-              "vix_level",
-              "vix_term",
-              "hy_oas",
-              "sofr_iorb",
-              "real10y_chg63d",
-              "usdjpy_carry"
-            ],
-            "title": "Key"
-          },
-          "label_zh": {
-            "type": "string",
-            "title": "Label Zh"
-          },
-          "stress_score": {
-            "type": "number",
-            "title": "Stress Score"
-          }
-        },
-        "type": "object",
-        "required": [
-          "key",
-          "label_zh",
-          "stress_score"
-        ],
-        "title": "OctantSingleAxisBreachModel"
-      },
-      "OctantTelemetryModel": {
-        "properties": {
-          "axes": {
-            "items": {
-              "$ref": "#/components/schemas/OctantAxisModel"
-            },
-            "type": "array",
-            "title": "Axes"
-          },
-          "composite_stress_score": {
-            "anyOf": [
-              {
-                "type": "number"
-              },
-              {
-                "type": "null"
-              }
-            ],
-            "title": "Composite Stress Score"
-          },
-          "composite_band": {
-            "type": "string",
-            "enum": [
-              "normal",
-              "alert",
-              "high",
-              "unknown"
-            ],
-            "title": "Composite Band"
-          },
-          "composite_regime_zh": {
-            "type": "string",
-            "title": "Composite Regime Zh"
-          },
-          "most_worsened_axis": {
-            "anyOf": [
-              {
-                "type": "string",
-                "enum": [
-                  "trend_spx",
-                  "breadth_ma50",
-                  "vix_level",
-                  "vix_term",
-                  "hy_oas",
-                  "sofr_iorb",
-                  "real10y_chg63d",
-                  "usdjpy_carry"
-                ]
-              },
-              {
-                "type": "null"
-              }
-            ],
-            "title": "Most Worsened Axis"
-          },
-          "most_improved_axis": {
-            "anyOf": [
-              {
-                "type": "string",
-                "enum": [
-                  "trend_spx",
-                  "breadth_ma50",
-                  "vix_level",
-                  "vix_term",
-                  "hy_oas",
-                  "sofr_iorb",
-                  "real10y_chg63d",
-                  "usdjpy_carry"
-                ]
-              },
-              {
-                "type": "null"
-              }
-            ],
-            "title": "Most Improved Axis"
-          },
-          "available_axes": {
-            "type": "integer",
-            "title": "Available Axes"
-          },
-          "single_axis_breaches": {
-            "items": {
-              "$ref": "#/components/schemas/OctantSingleAxisBreachModel"
-            },
-            "type": "array",
-            "title": "Single Axis Breaches"
-          },
-          "has_single_axis_breach": {
-            "type": "boolean",
-            "title": "Has Single Axis Breach",
-            "default": false
-          }
-        },
-        "type": "object",
-        "required": [
-          "composite_band",
-          "composite_regime_zh",
-          "available_axes"
-        ],
-        "title": "OctantTelemetryModel"
       },
       "OpexContextModel": {
         "properties": {
@@ -24738,81 +24344,6 @@
         },
         "type": "object",
         "title": "PendingDossierTargetDeltaModel"
-      },
-      "PillarMetricModel": {
-        "properties": {
-          "key": {
-            "type": "string",
-            "title": "Key"
-          },
-          "label": {
-            "type": "string",
-            "title": "Label"
-          },
-          "value": {
-            "anyOf": [
-              {
-                "type": "number"
-              },
-              {
-                "type": "null"
-              }
-            ],
-            "title": "Value"
-          },
-          "unit": {
-            "type": "string",
-            "title": "Unit"
-          },
-          "as_of": {
-            "anyOf": [
-              {
-                "type": "string"
-              },
-              {
-                "type": "null"
-              }
-            ],
-            "title": "As Of"
-          },
-          "state": {
-            "anyOf": [
-              {
-                "type": "string",
-                "enum": [
-                  "normal",
-                  "alert",
-                  "high",
-                  "unknown"
-                ]
-              },
-              {
-                "type": "null"
-              }
-            ],
-            "title": "State"
-          },
-          "detail": {
-            "anyOf": [
-              {
-                "type": "string"
-              },
-              {
-                "type": "null"
-              }
-            ],
-            "title": "Detail"
-          }
-        },
-        "type": "object",
-        "required": [
-          "key",
-          "label",
-          "value",
-          "unit",
-          "as_of"
-        ],
-        "title": "PillarMetricModel"
       },
       "PinnedCapitalModel": {
         "properties": {
@@ -28328,11 +27859,6 @@
               }
             ]
           },
-          "stress_score": {
-            "type": "integer",
-            "title": "Stress Score",
-            "default": 0
-          },
           "n_risk_warnings": {
             "type": "integer",
             "title": "N Risk Warnings",
@@ -29036,6 +28562,180 @@
         "type": "object",
         "title": "RadarMarketSummaryModel"
       },
+      "RadarP1SummaryModel": {
+        "properties": {
+          "state": {
+            "type": "string",
+            "enum": [
+              "normal",
+              "caution",
+              "red",
+              "unknown"
+            ],
+            "title": "State",
+            "default": "unknown"
+          },
+          "state_label": {
+            "type": "string",
+            "title": "State Label",
+            "default": "数据不足"
+          },
+          "haircut": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Haircut"
+          },
+          "stressed_pillar_count": {
+            "type": "integer",
+            "title": "Stressed Pillar Count",
+            "default": 0
+          },
+          "available_pillar_count": {
+            "type": "integer",
+            "title": "Available Pillar Count",
+            "default": 0
+          },
+          "summary_zh": {
+            "type": "string",
+            "title": "Summary Zh",
+            "default": ""
+          }
+        },
+        "type": "object",
+        "title": "RadarP1SummaryModel"
+      },
+      "RadarP2ItemSummaryModel": {
+        "properties": {
+          "symbol": {
+            "type": "string",
+            "title": "Symbol"
+          },
+          "votes_on": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Votes On"
+          },
+          "votes_total": {
+            "type": "integer",
+            "title": "Votes Total",
+            "default": 3
+          },
+          "rung": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Rung"
+          },
+          "target_exposure": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Target Exposure"
+          },
+          "effective_exposure": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Effective Exposure"
+          },
+          "status": {
+            "type": "string",
+            "enum": [
+              "ok",
+              "insufficient_data"
+            ],
+            "title": "Status",
+            "default": "insufficient_data"
+          }
+        },
+        "type": "object",
+        "required": [
+          "symbol"
+        ],
+        "title": "RadarP2ItemSummaryModel"
+      },
+      "RadarP3SummaryModel": {
+        "properties": {
+          "status": {
+            "type": "string",
+            "enum": [
+              "ok",
+              "insufficient_data"
+            ],
+            "title": "Status",
+            "default": "insufficient_data"
+          },
+          "spy_above_200dma": {
+            "anyOf": [
+              {
+                "type": "boolean"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Spy Above 200Dma"
+          },
+          "top_symbols": {
+            "items": {
+              "type": "string"
+            },
+            "type": "array",
+            "title": "Top Symbols"
+          },
+          "defensive_asset": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Defensive Asset"
+          },
+          "effective_equity_budget": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Effective Equity Budget"
+          }
+        },
+        "type": "object",
+        "title": "RadarP3SummaryModel"
+      },
       "RadarPillarItemModel": {
         "properties": {
           "key": {
@@ -29081,6 +28781,29 @@
           "state_label"
         ],
         "title": "RadarPillarItemModel"
+      },
+      "RadarProductionSummaryModel": {
+        "properties": {
+          "p1": {
+            "$ref": "#/components/schemas/RadarP1SummaryModel"
+          },
+          "p2": {
+            "items": {
+              "$ref": "#/components/schemas/RadarP2ItemSummaryModel"
+            },
+            "type": "array",
+            "title": "P2"
+          },
+          "p3": {
+            "$ref": "#/components/schemas/RadarP3SummaryModel"
+          }
+        },
+        "type": "object",
+        "required": [
+          "p1",
+          "p3"
+        ],
+        "title": "RadarProductionSummaryModel"
       },
       "RadarPromotedStrategyItemModel": {
         "properties": {
@@ -29159,6 +28882,26 @@
           },
           "market_summary": {
             "$ref": "#/components/schemas/RadarMarketSummaryModel"
+          },
+          "macro_stress": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/MacroStressSnapshotModel"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "production_summary": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/RadarProductionSummaryModel"
+              },
+              {
+                "type": "null"
+              }
+            ]
           },
           "collateral_state": {
             "anyOf": [
@@ -34034,6 +33777,67 @@
         ],
         "title": "SplitBasisEventModel"
       },
+      "SpxAnchorsModel": {
+        "properties": {
+          "daily_ema20": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Daily Ema20"
+          },
+          "daily_ma50": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Daily Ma50"
+          },
+          "daily_ma200": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Daily Ma200"
+          },
+          "swing_high_20d": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Swing High 20D"
+          },
+          "swing_low_20d": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Swing Low 20D"
+          }
+        },
+        "type": "object",
+        "title": "SpxAnchorsModel"
+      },
       "SpxBranchProbsModel": {
         "properties": {
           "bear": {
@@ -34185,6 +33989,109 @@
           "band_90"
         ],
         "title": "SpxForecastDayModel"
+      },
+      "SpxHistoryBarModel": {
+        "properties": {
+          "date": {
+            "type": "string",
+            "title": "Date"
+          },
+          "o": {
+            "type": "number",
+            "title": "O"
+          },
+          "h": {
+            "type": "number",
+            "title": "H"
+          },
+          "l": {
+            "type": "number",
+            "title": "L"
+          },
+          "c": {
+            "type": "number",
+            "title": "C"
+          },
+          "ema20": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Ema20"
+          }
+        },
+        "type": "object",
+        "required": [
+          "date",
+          "o",
+          "h",
+          "l",
+          "c"
+        ],
+        "title": "SpxHistoryBarModel"
+      },
+      "SpxMilestoneBranchProbsModel": {
+        "properties": {
+          "bear": {
+            "type": "number",
+            "title": "Bear"
+          },
+          "range": {
+            "type": "number",
+            "title": "Range"
+          },
+          "bull": {
+            "type": "number",
+            "title": "Bull"
+          }
+        },
+        "type": "object",
+        "required": [
+          "bear",
+          "range",
+          "bull"
+        ],
+        "title": "SpxMilestoneBranchProbsModel"
+      },
+      "SpxMilestoneModel": {
+        "properties": {
+          "key": {
+            "type": "string",
+            "title": "Key"
+          },
+          "label": {
+            "type": "string",
+            "title": "Label"
+          },
+          "level": {
+            "type": "number",
+            "title": "Level"
+          },
+          "side": {
+            "type": "string",
+            "enum": [
+              "above",
+              "below"
+            ],
+            "title": "Side"
+          },
+          "p_by_branch": {
+            "$ref": "#/components/schemas/SpxMilestoneBranchProbsModel"
+          }
+        },
+        "type": "object",
+        "required": [
+          "key",
+          "label",
+          "level",
+          "side",
+          "p_by_branch"
+        ],
+        "title": "SpxMilestoneModel"
       },
       "SpxPathCompactSummaryModel": {
         "properties": {
@@ -34474,6 +34381,33 @@
         "type": "object",
         "title": "SpxRegimeStateModel"
       },
+      "SpxScenarioPathsModel": {
+        "properties": {
+          "bear": {
+            "items": {
+              "type": "number"
+            },
+            "type": "array",
+            "title": "Bear"
+          },
+          "range": {
+            "items": {
+              "type": "number"
+            },
+            "type": "array",
+            "title": "Range"
+          },
+          "bull": {
+            "items": {
+              "type": "number"
+            },
+            "type": "array",
+            "title": "Bull"
+          }
+        },
+        "type": "object",
+        "title": "SpxScenarioPathsModel"
+      },
       "SpxWeeklyPriorsResponse": {
         "properties": {
           "schema_version": {
@@ -34622,6 +34556,39 @@
             },
             "type": "array",
             "title": "Warnings"
+          },
+          "history": {
+            "items": {
+              "$ref": "#/components/schemas/SpxHistoryBarModel"
+            },
+            "type": "array",
+            "title": "History"
+          },
+          "anchors": {
+            "$ref": "#/components/schemas/SpxAnchorsModel"
+          },
+          "scenario_paths": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/SpxScenarioPathsModel"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "milestones": {
+            "items": {
+              "$ref": "#/components/schemas/SpxMilestoneModel"
+            },
+            "type": "array",
+            "title": "Milestones"
+          },
+          "scenario_method": {
+            "type": "string",
+            "const": "fhs_conditional_median",
+            "title": "Scenario Method",
+            "default": "fhs_conditional_median"
           }
         },
         "type": "object",
@@ -37369,6 +37336,10 @@
           "generation": {
             "type": "integer",
             "title": "Generation"
+          },
+          "watchlist_generation": {
+            "type": "integer",
+            "title": "Watchlist Generation"
           }
         },
         "type": "object",
@@ -37378,7 +37349,8 @@
           "added",
           "moved",
           "pruned",
-          "generation"
+          "generation",
+          "watchlist_generation"
         ],
         "title": "SyncWatchlistResponse"
       },
@@ -42473,13 +42445,18 @@
           "generation": {
             "type": "integer",
             "title": "Generation"
+          },
+          "watchlist_generation": {
+            "type": "integer",
+            "title": "Watchlist Generation"
           }
         },
         "type": "object",
         "required": [
           "items",
           "created",
-          "generation"
+          "generation",
+          "watchlist_generation"
         ],
         "title": "WatchlistTriggerBatchResponse"
       },

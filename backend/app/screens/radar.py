@@ -24,10 +24,10 @@ from app.data import store
 from app.deps import Now, ReadConn
 from app.domain import macro_calendar as mcal
 from app.domain import macro_dimensions as md
+from app.domain import macro_stress, options_chain, risk, strategy_fast, verify_core
 from app.domain import market as market_domain
 from app.domain import portfolio_combiner as pc
 from app.domain import radar_synthesis as rsynth
-from app.domain import risk, strategy_fast, verify_core
 from app.domain import strategy_engine as eng
 from app.domain import strategy_spec as sp
 from app.screens import market as market_screen
@@ -264,13 +264,45 @@ class RadarDailyVerdictModel(BaseModel):
     headline: str
     drivers: list[str] = Field(default_factory=list)
     warning_banner: RadarWarningBannerModel | None = None
-    stress_score: int = 0
     n_risk_warnings: int = 0
     n_bottom_fishing: int = 0
     combined_exposure_pct: float | None = None
     exposure_delta_pp: float | None = None
     watchlist_alert_count: int = 0
     macro_catalyst_count: int = 0
+
+
+class RadarP1SummaryModel(BaseModel):
+    state: pillars_screen.pp.P1State = "unknown"
+    state_label: str = "数据不足"
+    haircut: float | None = None
+    stressed_pillar_count: int = 0
+    available_pillar_count: int = 0
+    summary_zh: str = ""
+
+
+class RadarP2ItemSummaryModel(BaseModel):
+    symbol: str
+    votes_on: int | None = None
+    votes_total: int = len(pillars_screen.pp.P2_LOOKBACKS)
+    rung: float | None = None
+    target_exposure: float | None = None
+    effective_exposure: float | None = None
+    status: Literal["ok", "insufficient_data"] = "insufficient_data"
+
+
+class RadarP3SummaryModel(BaseModel):
+    status: pillars_screen.pp.P3State = "insufficient_data"
+    spy_above_200dma: bool | None = None
+    top_symbols: list[str] = Field(default_factory=list)
+    defensive_asset: str | None = None
+    effective_equity_budget: float | None = None
+
+
+class RadarProductionSummaryModel(BaseModel):
+    p1: RadarP1SummaryModel
+    p2: list[RadarP2ItemSummaryModel] = Field(default_factory=list)
+    p3: RadarP3SummaryModel
 
 
 class RadarDevWatchlistItemModel(BaseModel):
@@ -377,6 +409,8 @@ class RadarScreenResponse(BaseModel):
     daily_verdict: RadarDailyVerdictModel | None = None
     verdict_slot: RadarVerdictSlotModel
     market_summary: RadarMarketSummaryModel
+    macro_stress: market_screen.MacroStressSnapshotModel | None = None
+    production_summary: RadarProductionSummaryModel | None = None
     collateral_state: RadarCollateralStateModel | None = None
     vol_term_hysteresis: RadarVolTermHysteresisModel | None = None
     spx_path: volatility_screen.SpxPathCompactSummaryModel | None = None
@@ -517,10 +551,35 @@ def _finite_list(values: list[float], limit: int) -> list[float]:
     return [round(float(v), 4) for v in trimmed if math.isfinite(float(v))]
 
 
-def _build_market_summary(conn: sqlite3.Connection) -> RadarMarketSummaryModel:
-    ms = market_screen.market_screen(conn)
+_MACRO_TO_RISK_STATE: dict[macro_stress.MacroStressState, risk.State] = {
+    "high": "high",
+    "caution": "alert",
+    "normal": "normal",
+    "unknown": "unknown",
+}
+
+
+def _macro_state_to_risk_state(state: macro_stress.MacroStressState) -> risk.State:
+    return _MACRO_TO_RISK_STATE.get(state, "unknown")
+
+
+def _macro_pillar_state_to_risk_state(state: macro_stress.MacroPillarState) -> risk.State:
+    if state == "stressed":
+        return "high"
+    elif state == "normal":
+        return "normal"
+    else:
+        return "unknown"
+
+
+def _build_market_summary(
+    conn: sqlite3.Connection,
+    *,
+    ms: market_screen.MarketScreen | None = None,
+) -> RadarMarketSummaryModel:
+    ms_obj = ms if ms is not None else market_screen.market_screen(conn)
     card_by_key: dict[str, market_screen.Card] = {}
-    for group in ms.groups:
+    for group in ms_obj.groups:
         for card in group.cards:
             card_by_key[card.key] = card
 
@@ -534,24 +593,27 @@ def _build_market_summary(conn: sqlite3.Connection) -> RadarMarketSummaryModel:
         return []
 
     pillars: list[RadarPillarItemModel] = []
-    if ms.four_pillars is not None and ms.four_pillars.pillars:
-        overall_state: risk.State = ms.four_pillars.overall_state
-        regime_label: str | None = ms.four_pillars.regime_label
-        for p in ms.four_pillars.pillars:
+    stress = ms_obj.macro_stress
+    if stress is not None and stress.pillars:
+        overall_state: risk.State = _macro_state_to_risk_state(stress.state)
+        regime_label: str | None = stress.state_label
+        for p in stress.pillars:
+            p_state = _macro_pillar_state_to_risk_state(p.state)
+            score_txt = f"分位 P{round(p.score)}" if p.score is not None else "数据不足"
             pillars.append(
                 RadarPillarItemModel(
                     key=p.key,
                     title=p.title,
-                    state=p.state,
+                    state=p_state,
                     state_label=p.state_label,
-                    summary=p.summary,
+                    summary=f"{p.state_label} · {score_txt}",
                     sparkline=_spark_for(p.key),
                 )
             )
     else:
-        overall_state = ms.summary.conclusion.level
-        regime_label = ms.summary.conclusion.name
-        for ch in ms.summary.channels:
+        overall_state = ms_obj.summary.conclusion.level
+        regime_label = ms_obj.summary.conclusion.name
+        for ch in ms_obj.summary.channels:
             pillars.append(
                 RadarPillarItemModel(
                     key=ch.key,
@@ -584,9 +646,9 @@ def _build_market_summary(conn: sqlite3.Connection) -> RadarMarketSummaryModel:
             )
         )
 
-    funding_state = ms.plumbing.funding_state if ms.plumbing is not None else "unknown"
+    funding_state = ms_obj.plumbing.funding_state if ms_obj.plumbing is not None else "unknown"
     return RadarMarketSummaryModel(
-        as_of=ms.as_of,
+        as_of=ms_obj.as_of,
         overall_state=overall_state,
         regime_label=regime_label,
         funding_state=funding_state,
@@ -1799,7 +1861,10 @@ def _merge_macro_catalysts_with_calendar(
     merged: list[NewsBriefItem] = []
     seen_hashes: set[str] = set()
     for brief in external_briefs:
-        if brief.dedup_hash in seen_hashes:
+        if brief.dedup_hash in seen_hashes or (
+            mcal.is_macro_calendar_brief(brief.tags, brief.source_name)
+            and not mcal.is_tier1_or_tier2_macro_catalyst(brief.title, brief.tags)
+        ):
             continue
         else:
             seen_hashes.add(brief.dedup_hash)
@@ -1851,6 +1916,105 @@ def _merge_macro_catalysts_with_calendar(
     return merged
 
 
+def _format_vol_term_chip(
+    vol_term_hysteresis: RadarVolTermHysteresisModel | None,
+) -> str:
+    if vol_term_hysteresis is None or vol_term_hysteresis.ratio is None:
+        return "—"
+    else:
+        pass
+    ratio_val = vol_term_hysteresis.ratio
+    if not math.isfinite(ratio_val):
+        return "—"
+    else:
+        pass
+    state = vol_term_hysteresis.term_state
+    if state == "contango":
+        suffix = " 升水"
+    elif state == "flat":
+        suffix = " 走平"
+    elif state == "backwardation":
+        suffix = " 倒挂"
+    else:
+        suffix = ""
+    return f"{ratio_val:.2f}{suffix}"
+
+
+def _format_opex_chip(now: datetime | None, as_of: str | None) -> str:
+    ref_day_str = memo.ny_session_day(now) if now is not None else as_of
+    if not ref_day_str:
+        return "—"
+    else:
+        pass
+    try:
+        ref_date = date.fromisoformat(ref_day_str[:10])
+    except ValueError:
+        return "—"
+    ctx = options_chain.build_opex_context(ref_date, None, "unknown")
+    if ctx.days_to_opex <= 0:
+        return "当日"
+    else:
+        return f"D-{ctx.days_to_opex}"
+
+
+def _format_fed_12m_chip(fed: market_screen.FedRatePathModel | None) -> str:
+    if fed is None or fed.priced_cuts_12m_bp is None or not math.isfinite(fed.priced_cuts_12m_bp):
+        return "—"
+    else:
+        pass
+    bp = fed.priced_cuts_12m_bp
+    steps = fed.priced_cuts_12m_steps
+    steps_part = f"/{steps:.1f}次" if (steps is not None and math.isfinite(steps)) else ""
+    if bp >= 12.5:
+        return f"降{round(bp)}bp{steps_part}"
+    elif bp <= -12.5:
+        return f"加{round(abs(bp))}bp{steps_part}"
+    else:
+        delta = round(-bp)
+        if delta > 0:
+            return f"持平 +{delta}bp"
+        elif delta < 0:
+            return f"持平 {delta}bp"
+        else:
+            return "持平 0bp"
+
+
+def _build_production_summary(
+    production_signals: pillars_screen.ProductionSignalsResponse,
+) -> RadarProductionSummaryModel:
+    p1 = production_signals.p1_tail_overlay
+    p3 = production_signals.p3_sector_rotation
+    return RadarProductionSummaryModel(
+        p1=RadarP1SummaryModel(
+            state=p1.state,
+            state_label=p1.state_label,
+            haircut=p1.haircut,
+            stressed_pillar_count=p1.stressed_pillar_count,
+            available_pillar_count=p1.available_pillar_count,
+            summary_zh=p1.summary_zh,
+        ),
+        p2=[
+            RadarP2ItemSummaryModel(
+                symbol=it.symbol,
+                votes_on=it.votes_on,
+                votes_total=it.votes_total,
+                rung=it.rung,
+                target_exposure=it.target_exposure,
+                effective_exposure=it.effective_exposure,
+                status=it.status,
+            )
+            for it in production_signals.p2_index_cta.items
+        ],
+        p3=RadarP3SummaryModel(
+            status=p3.status,
+            spy_above_200dma=p3.spy_above_200dma,
+            top_symbols=list(p3.top_symbols),
+            defensive_asset=p3.defensive_asset,
+            effective_equity_budget=p3.effective_equity_budget,
+        ),
+    )
+
+
 def _build_daily_verdict(
     *,
     market_summary: RadarMarketSummaryModel,
@@ -1859,6 +2023,8 @@ def _build_daily_verdict(
     prev_exposure_pct: float | None,
     macro_catalysts: list[NewsBriefItem],
     watchlist_alert_count: int,
+    macro_stress_snap: market_screen.MacroStressSnapshotModel | None = None,
+    p1_overlay: pillars_screen.P1TailOverlayModel | None = None,
 ) -> RadarDailyVerdictModel:
     pillar_map = {p.key: p.state for p in market_summary.pillars}
     macro_in = rsynth.MacroPillarsInput.from_pillar_map(
@@ -1920,14 +2086,79 @@ def _build_daily_verdict(
         if res.warning_banner is not None
         else None
     )
+
+    stress_known = macro_stress_snap is not None and macro_stress_snap.state != "unknown"
+    p1_known = p1_overlay is not None and p1_overlay.state != "unknown"
+    if stress_known or p1_known:
+        p1_st = p1_overlay.state if p1_overlay is not None else "unknown"
+        ms_st = macro_stress_snap.state if macro_stress_snap is not None else "unknown"
+        ms_stressed = (
+            macro_stress_snap.stressed_pillar_count
+            if macro_stress_snap is not None
+            else (p1_overlay.stressed_pillar_count if p1_overlay is not None else 0)
+        )
+        ms_avail = (
+            macro_stress_snap.available_pillar_count
+            if macro_stress_snap is not None
+            else (p1_overlay.available_pillar_count if p1_overlay is not None else 0)
+        )
+        if p1_st == "red" or ms_st == "high":
+            posture_code: rsynth.PostureCode = "defensive"
+        elif p1_st == "caution" or ms_st == "caution" or res.n_risk_warnings >= 1:
+            posture_code = "cautious"
+        elif (
+            ms_st == "normal"
+            and ms_stressed == 0
+            and p1_st in ("normal", "unknown")
+            and (combined_exposure_pct is None or combined_exposure_pct >= 65.0)
+        ):
+            posture_code = "offensive"
+        else:
+            posture_code = "balanced"
+        posture_label = rsynth.POSTURE_LABELS[posture_code]
+
+        state_lbl = (
+            macro_stress_snap.state_label
+            if macro_stress_snap is not None and macro_stress_snap.state != "unknown"
+            else (p1_overlay.state_label if p1_overlay is not None else posture_label)
+        )
+        hc_part = (
+            f"，P1 尾部系数 {p1_overlay.haircut:.1f}×"
+            if p1_overlay is not None and p1_overlay.haircut is not None
+            else ""
+        )
+        warn_part = (
+            f"；触发 {res.n_risk_warnings} 项历史风险特征" if res.n_risk_warnings > 0 else ""
+        )
+        headline = (
+            f"{posture_label}：宏观压力 {ms_stressed}/{ms_avail}（{state_lbl}）"
+            f"{hc_part}{warn_part}。"
+        )
+        if macro_stress_snap is not None and macro_stress_snap.pillars:
+            pillar_parts = [f"{p.title}{p.state_label}" for p in macro_stress_snap.pillars]
+            macro_driver = f"统一四柱压力：{' · '.join(pillar_parts)}{hc_part}。"
+        else:
+            macro_driver = f"统一宏观压力 {ms_stressed}/{ms_avail}{hc_part}。"
+        extra_drivers = [d for d in res.drivers[1:] if d]
+        drivers = [macro_driver, *extra_drivers][:4]
+        if len(drivers) < 2:
+            drivers.append("当前态势完全由统一宏观压力四柱与 P1 尾部系数驱动。")
+        else:
+            pass
+    else:
+        posture_code = res.posture_code
+        posture_label = res.posture_label
+        headline = res.headline
+        drivers = list(res.drivers)
+
+    rsynth._assert_clean_verdict_texts(headline, drivers, res.warning_banner)
     return RadarDailyVerdictModel(
         version=res.version,
-        posture_code=res.posture_code,
-        posture_label=res.posture_label,
-        headline=res.headline,
-        drivers=list(res.drivers),
+        posture_code=posture_code,
+        posture_label=posture_label,
+        headline=headline,
+        drivers=drivers,
         warning_banner=banner_model,
-        stress_score=res.stress_score,
         n_risk_warnings=res.n_risk_warnings,
         n_bottom_fishing=res.n_bottom_fishing,
         combined_exposure_pct=res.combined_exposure_pct,
@@ -1950,18 +2181,9 @@ def _build_verdict_slot(
     production_signals: pillars_screen.ProductionSignalsResponse | None = None,
     now: datetime | None = None,
 ) -> RadarVerdictSlotModel:
-    """Build neutral header verdict slot derived from `f(P1, P2, P3)` with tone on state only."""
+    """Build neutral header verdict slot from unified `macro_stress` + `P1` (tone on state only)."""
     stress = ms.macro_stress if ms is not None else None
     p1 = production_signals.p1_tail_overlay if production_signals is not None else None
-    p2_spx = (
-        next(
-            (it for it in production_signals.p2_index_cta.items if it.symbol == "SPX"),
-            None,
-        )
-        if production_signals is not None
-        else None
-    )
-    p3 = production_signals.p3_sector_rotation if production_signals is not None else None
 
     if p1 is not None and p1.state != "unknown":
         if p1.state == "red":
@@ -2018,27 +2240,15 @@ def _build_verdict_slot(
         stress_txt = "—"
 
     p1_txt = f"{p1.haircut:.1f}×" if p1 is not None and p1.haircut is not None else "—"
-
-    if p2_spx is not None and p2_spx.votes_on is not None:
-        p2_txt = f"{p2_spx.votes_on}/{p2_spx.votes_total}"
-    else:
-        p2_txt = "—"
-
-    if p3 is not None and p3.status == "ok":
-        if p3.spy_above_200dma and p3.top_symbols:
-            p3_txt = "/".join(p3.top_symbols)
-        else:
-            p3_txt = p3.defensive_asset or "CASH"
-    else:
-        p3_txt = "—"
+    vol_term_txt = _format_vol_term_chip(vol_term_hysteresis)
+    opex_txt = _format_opex_chip(now, ms.as_of if ms is not None else market_summary.as_of)
+    fed_12m_txt = _format_fed_12m_chip(ms.fed_rate_path if ms is not None else None)
 
     _ = (
         combined_exposure_pct,
         warning_event_count,
         unreviewed_dev_ready,
         macro_catalyst_count,
-        vol_term_hysteresis,
-        now,
     )
     chips = [
         RadarVerdictChipModel(
@@ -2066,15 +2276,21 @@ def _build_verdict_slot(
             tone="neutral",
         ),
         RadarVerdictChipModel(
-            key="p2_rung",
-            label="P2 票档",
-            value=p2_txt,
+            key="vol_term",
+            label="VIX/VIX3M",
+            value=vol_term_txt,
             tone="neutral",
         ),
         RadarVerdictChipModel(
-            key="p3_top",
-            label="P3 领涨",
-            value=p3_txt,
+            key="opex",
+            label="OPEX",
+            value=opex_txt,
+            tone="neutral",
+        ),
+        RadarVerdictChipModel(
+            key="fed_12m",
+            label="FED 12M",
+            value=fed_12m_txt,
             tone="neutral",
         ),
     ]
@@ -2086,9 +2302,24 @@ def _build_verdict_slot(
     )
 
 
-def _build_radar_screen_uncached(conn: sqlite3.Connection, now: datetime) -> RadarScreenResponse:
+class _RadarWlOverlay(BaseModel):
+    """Watchlist-scoped overlay composed onto memoized `screen_radar:core`."""
+
+    watchlist_alerts: list[RadarWatchlistAlertModel] = Field(default_factory=list)
+    watchlist_overview: list[RadarWatchlistOverviewItemModel] = Field(default_factory=list)
+    watch_overview: list[RadarWatchlistOverviewItemModel] = Field(default_factory=list)
+    core_pool_empty: bool = True
+    legacy_watch_count: int = 0
+    pending_dossier_reviews: list[valuation_screen.QuickFactPendingDossierReviewModel] = Field(
+        default_factory=list
+    )
+    watchlist_updated_at: str | None = None
+
+
+def _build_radar_core_uncached(conn: sqlite3.Connection, now: datetime) -> RadarScreenResponse:
+    """Build market/events/strategies core strictly independent of watchlist state."""
     ms_full = market_screen.market_screen(conn)
-    market_summary = _build_market_summary(conn)
+    market_summary = _build_market_summary(conn, ms=ms_full)
     collateral_state = _build_collateral_state(conn)
     vol_term_hysteresis = _build_vol_term_hysteresis(conn)
     spx_path_summary = volatility_screen.build_spx_path_summary(conn, as_of=ms_full.as_of)
@@ -2252,6 +2483,98 @@ def _build_radar_screen_uncached(conn: sqlite3.Connection, now: datetime) -> Rad
     external_macro_catalysts = [news_screen._row_to_brief_item(r) for r in macro_rows]
     macro_catalysts = _merge_macro_catalysts_with_calendar(external_macro_catalysts, now)
 
+    production_signals = pillars_screen.build_production_signals(conn)
+    production_summary = _build_production_summary(production_signals)
+    daily_verdict = _build_daily_verdict(
+        market_summary=market_summary,
+        warning_events=warning_events,
+        combined_exposure_pct=combined_exposure_pct,
+        prev_exposure_pct=prev_exposure_pct,
+        macro_catalysts=macro_catalysts,
+        watchlist_alert_count=0,
+        macro_stress_snap=ms_full.macro_stress,
+        p1_overlay=production_signals.p1_tail_overlay,
+    )
+
+    as_of_candidates = [
+        d for d in (events_radar.as_of, market_summary.as_of) if isinstance(d, str) and d
+    ]
+    eff_as_of = max(as_of_candidates) if as_of_candidates else None
+    overall_chain_valid = bool(strat_chain_ok and events_radar.chain_valid)
+
+    unreviewed_event_ready = sum(
+        1
+        for ev_item in events_radar.watch_pool
+        if ev_item.status != "published"
+        and ev_item.dev_passed
+        and ev_item.live_fdr_passed is True
+        and ev_item.promotable_trial_id is None
+        and ev_item.latest_verdict == "pass_dev"
+        and ev_item.oos_snapshot is None
+    )
+    unreviewed_dev_ready = unreviewed_strat_ready + unreviewed_event_ready
+
+    backlog_counts = RadarBacklogCountsModel(
+        dev_strategies=dev_strategies_count,
+        published_events=len(events_radar.published_all),
+        promoted_strategies=len(promoted_items),
+        unreviewed_dev_ready=unreviewed_dev_ready,
+    )
+    verdict_slot = _build_verdict_slot(
+        market_summary=market_summary,
+        daily_verdict=daily_verdict,
+        combined_exposure_pct=combined_exposure_pct,
+        warning_event_count=len(warning_events),
+        unreviewed_dev_ready=unreviewed_dev_ready,
+        macro_catalyst_count=len(macro_catalysts),
+        ms=ms_full,
+        vol_term_hysteresis=vol_term_hysteresis,
+        production_signals=production_signals,
+        now=now,
+    )
+    news_latest_at, news_count_72h = _read_news_freshness(conn, since_72h_iso=since_macro_iso)
+    feed_freshness = RadarFeedFreshnessModel(
+        watchlist_updated_at=None,
+        news_latest_at=news_latest_at,
+        news_count_72h=news_count_72h,
+    )
+
+    return RadarScreenResponse(
+        as_of=eff_as_of,
+        oos_start=verify_core.FINAL_OOS_START,
+        chain_valid=overall_chain_valid,
+        chain_errors=chain_errors,
+        daily_verdict=daily_verdict,
+        verdict_slot=verdict_slot,
+        market_summary=market_summary,
+        macro_stress=ms_full.macro_stress,
+        production_summary=production_summary,
+        collateral_state=collateral_state,
+        vol_term_hysteresis=vol_term_hysteresis,
+        spx_path=spx_path_summary,
+        active_events=active_events,
+        warning_events=warning_events,
+        promoted_strategies=promoted_items,
+        pinned_combiner_preset=pinned_combiner_preset,
+        combined_exposure_pct=combined_exposure_pct,
+        combined_symbol_weights=combined_symbol_weights,
+        cash_weight=cash_weight,
+        top_dev_watchlist=top_dev_watchlist,
+        macro_catalysts=macro_catalysts,
+        watchlist_alerts=[],
+        watchlist_overview=[],
+        watch_overview=[],
+        core_pool_empty=True,
+        legacy_watch_count=0,
+        pending_dossier_reviews=[],
+        backlog_counts=backlog_counts,
+        feed_freshness=feed_freshness,
+        events_radar=events_radar,
+    )
+
+
+def _build_radar_wl_overlay_uncached(conn: sqlite3.Connection, now: datetime) -> _RadarWlOverlay:
+    """Build cheap watchlist/trigger/dossier overlay without touching core screens."""
     try:
         active_dossier_syms = {
             str(r[0]).upper()
@@ -2293,93 +2616,52 @@ def _build_radar_screen_uncached(conn: sqlite3.Connection, now: datetime) -> Rad
         pending_dossier_rows,
         val_rows_by_sym=val_rows_by_sym,
     )
-
-    daily_verdict = _build_daily_verdict(
-        market_summary=market_summary,
-        warning_events=warning_events,
-        combined_exposure_pct=combined_exposure_pct,
-        prev_exposure_pct=prev_exposure_pct,
-        macro_catalysts=macro_catalysts,
-        watchlist_alert_count=len(watchlist_alerts),
-    )
-
-    as_of_candidates = [
-        d for d in (events_radar.as_of, market_summary.as_of) if isinstance(d, str) and d
-    ]
-    eff_as_of = max(as_of_candidates) if as_of_candidates else None
-    overall_chain_valid = bool(strat_chain_ok and events_radar.chain_valid)
-
-    unreviewed_event_ready = sum(
-        1
-        for ev_item in events_radar.watch_pool
-        if ev_item.status != "published"
-        and ev_item.dev_passed
-        and ev_item.live_fdr_passed is True
-        and ev_item.promotable_trial_id is None
-        and ev_item.latest_verdict == "pass_dev"
-        and ev_item.oos_snapshot is None
-    )
-    unreviewed_dev_ready = unreviewed_strat_ready + unreviewed_event_ready
-
-    backlog_counts = RadarBacklogCountsModel(
-        dev_strategies=dev_strategies_count,
-        published_events=len(events_radar.published_all),
-        promoted_strategies=len(promoted_items),
-        unreviewed_dev_ready=unreviewed_dev_ready,
-    )
-    production_signals = pillars_screen.build_production_signals(conn)
-    verdict_slot = _build_verdict_slot(
-        market_summary=market_summary,
-        daily_verdict=daily_verdict,
-        combined_exposure_pct=combined_exposure_pct,
-        warning_event_count=len(warning_events),
-        unreviewed_dev_ready=unreviewed_dev_ready,
-        macro_catalyst_count=len(macro_catalysts),
-        ms=ms_full,
-        vol_term_hysteresis=vol_term_hysteresis,
-        production_signals=production_signals,
-        now=now,
-    )
-    feed_freshness = _build_feed_freshness(conn, since_72h_iso=since_macro_iso)
-
-    return RadarScreenResponse(
-        as_of=eff_as_of,
-        oos_start=verify_core.FINAL_OOS_START,
-        chain_valid=overall_chain_valid,
-        chain_errors=chain_errors,
-        daily_verdict=daily_verdict,
-        verdict_slot=verdict_slot,
-        market_summary=market_summary,
-        collateral_state=collateral_state,
-        vol_term_hysteresis=vol_term_hysteresis,
-        spx_path=spx_path_summary,
-        active_events=active_events,
-        warning_events=warning_events,
-        promoted_strategies=promoted_items,
-        pinned_combiner_preset=pinned_combiner_preset,
-        combined_exposure_pct=combined_exposure_pct,
-        combined_symbol_weights=combined_symbol_weights,
-        cash_weight=cash_weight,
-        top_dev_watchlist=top_dev_watchlist,
-        macro_catalysts=macro_catalysts,
+    return _RadarWlOverlay(
         watchlist_alerts=watchlist_alerts,
         watchlist_overview=watchlist_overview,
         watch_overview=watch_overview,
         core_pool_empty=core_pool_empty,
         legacy_watch_count=legacy_watch_count,
         pending_dossier_reviews=pending_dossier_reviews,
-        backlog_counts=backlog_counts,
-        feed_freshness=feed_freshness,
-        events_radar=events_radar,
+        watchlist_updated_at=_read_watchlist_updated_at(conn),
     )
 
 
-def _build_feed_freshness(
-    conn: sqlite3.Connection,
-    *,
-    since_72h_iso: str,
-) -> RadarFeedFreshnessModel:
-    """Build lightweight read-only freshness metadata for watchlist & news feeds."""
+def _build_radar_screen_uncached(conn: sqlite3.Connection, now: datetime) -> RadarScreenResponse:
+    day_bucket = memo.ny_session_day(now)
+    core = memo.remember(
+        conn,
+        _radar_core_cache_key(conn),
+        lambda: _build_radar_core_uncached(conn, now),
+        session_day=day_bucket,
+    )
+    overlay = memo.remember(
+        conn,
+        _radar_wl_cache_key(conn),
+        lambda: _build_radar_wl_overlay_uncached(conn, now),
+        session_day=day_bucket,
+    )
+    composed_verdict = core.daily_verdict.model_copy(
+        update={"watchlist_alert_count": len(overlay.watchlist_alerts)}
+    )
+    composed_freshness = core.feed_freshness.model_copy(
+        update={"watchlist_updated_at": overlay.watchlist_updated_at}
+    )
+    return core.model_copy(
+        update={
+            "daily_verdict": composed_verdict,
+            "watchlist_alerts": overlay.watchlist_alerts,
+            "watchlist_overview": overlay.watchlist_overview,
+            "watch_overview": overlay.watch_overview,
+            "core_pool_empty": overlay.core_pool_empty,
+            "legacy_watch_count": overlay.legacy_watch_count,
+            "pending_dossier_reviews": overlay.pending_dossier_reviews,
+            "feed_freshness": composed_freshness,
+        }
+    )
+
+
+def _read_watchlist_updated_at(conn: sqlite3.Connection) -> str | None:
     wl_candidates: list[str] = []
     for sql in (
         "SELECT MAX(added_at) FROM watchlist",
@@ -2395,8 +2677,14 @@ def _build_feed_freshness(
                 pass
         except sqlite3.OperationalError:
             pass
-    watchlist_updated_at = max(wl_candidates) if wl_candidates else None
+    return max(wl_candidates) if wl_candidates else None
 
+
+def _read_news_freshness(
+    conn: sqlite3.Connection,
+    *,
+    since_72h_iso: str,
+) -> tuple[str | None, int]:
     news_latest_at: str | None = None
     news_count_72h = 0
     try:
@@ -2417,7 +2705,17 @@ def _build_feed_freshness(
     except sqlite3.OperationalError:
         news_latest_at = None
         news_count_72h = 0
+    return news_latest_at, news_count_72h
 
+
+def _build_feed_freshness(
+    conn: sqlite3.Connection,
+    *,
+    since_72h_iso: str,
+) -> RadarFeedFreshnessModel:
+    """Build lightweight read-only freshness metadata for watchlist & news feeds."""
+    watchlist_updated_at = _read_watchlist_updated_at(conn)
+    news_latest_at, news_count_72h = _read_news_freshness(conn, since_72h_iso=since_72h_iso)
     return RadarFeedFreshnessModel(
         watchlist_updated_at=watchlist_updated_at,
         news_latest_at=news_latest_at,
@@ -2425,17 +2723,8 @@ def _build_feed_freshness(
     )
 
 
-def _radar_extra_watermark(conn: sqlite3.Connection) -> str:
+def _watermark_parts(conn: sqlite3.Connection, queries: tuple[str, ...]) -> str:
     parts: list[str] = []
-    queries = (
-        "SELECT COUNT(*), COALESCE(MAX(updated_at), '') FROM pinned_portfolio_presets",
-        "SELECT COUNT(*), COALESCE(MAX(published_at), ''), COALESCE(MAX(reviewed_at), '') "
-        "FROM valuation_dossiers",
-        "SELECT COUNT(*), COALESCE(MAX(added_at), '') FROM watchlist",
-        "SELECT COUNT(*), COALESCE(MAX(updated_at), '') FROM watchlist_triggers",
-        "SELECT COUNT(*), COALESCE(MAX(published_at), '') FROM news_briefs",
-        "SELECT COALESCE(MAX(value), '') FROM meta WHERE key = 'watchlist_synced_at'",
-    )
     for sql in queries:
         try:
             row = conn.execute(sql).fetchone()
@@ -2448,13 +2737,61 @@ def _radar_extra_watermark(conn: sqlite3.Connection) -> str:
     return "|".join(parts)
 
 
+_RADAR_CORE_EXTRA_QUERIES: tuple[str, ...] = (
+    "SELECT COUNT(*), COALESCE(MAX(updated_at), '') FROM pinned_portfolio_presets",
+    "SELECT COUNT(*), COALESCE(MAX(published_at), '') FROM news_briefs",
+)
+
+_RADAR_WL_QUERIES: tuple[str, ...] = (
+    "SELECT COUNT(*), COALESCE(MAX(published_at), ''), COALESCE(MAX(reviewed_at), '') "
+    "FROM valuation_dossiers",
+    "SELECT COUNT(*), COALESCE(MAX(added_at), '') FROM watchlist",
+    "SELECT COUNT(*), COALESCE(MAX(updated_at), '') FROM watchlist_triggers",
+    "SELECT COUNT(*), COALESCE(MAX(published_at), '') FROM news_briefs",
+    "SELECT COALESCE(MAX(value), '') FROM meta WHERE key = 'watchlist_synced_at'",
+)
+
+
+def _radar_core_extra_watermark(conn: sqlite3.Connection) -> str:
+    return _watermark_parts(conn, _RADAR_CORE_EXTRA_QUERIES)
+
+
+def _radar_wl_watermark(conn: sqlite3.Connection) -> str:
+    return _watermark_parts(conn, _RADAR_WL_QUERIES)
+
+
+def _radar_extra_watermark(conn: sqlite3.Connection) -> str:
+    return _watermark_parts(
+        conn,
+        (
+            "SELECT COUNT(*), COALESCE(MAX(updated_at), '') FROM pinned_portfolio_presets",
+            *_RADAR_WL_QUERIES,
+        ),
+    )
+
+
+def _radar_core_cache_key(conn: sqlite3.Connection) -> str:
+    swm = _strategies_db_watermark(conn)
+    ewm = _events_db_watermark(conn)
+    cwm = _radar_core_extra_watermark(conn)
+    return (
+        f"screen_radar:core:v9:s={swm[0]}:{swm[1]}:{swm[2]}:{swm[3]}:{swm[4]}:{swm[5]}"
+        f":e={ewm[0]}:{ewm[1]}:{ewm[2]}:{ewm[3]}:{ewm[4]}:c={cwm}"
+    )
+
+
+def _radar_wl_cache_key(conn: sqlite3.Connection) -> str:
+    return f"screen_radar:wl:v9:w={_radar_wl_watermark(conn)}"
+
+
 def _radar_cache_key(conn: sqlite3.Connection) -> str:
     swm = _strategies_db_watermark(conn)
     ewm = _events_db_watermark(conn)
-    xwm = _radar_extra_watermark(conn)
+    cwm = _radar_core_extra_watermark(conn)
+    wwm = _radar_wl_watermark(conn)
     return (
-        f"screen_radar:v7:s={swm[0]}:{swm[1]}:{swm[2]}:{swm[3]}:{swm[4]}:{swm[5]}"
-        f":e={ewm[0]}:{ewm[1]}:{ewm[2]}:{ewm[3]}:{ewm[4]}:x={xwm}"
+        f"screen_radar:wl:http:v9:s={swm[0]}:{swm[1]}:{swm[2]}:{swm[3]}:{swm[4]}:{swm[5]}"
+        f":e={ewm[0]}:{ewm[1]}:{ewm[2]}:{ewm[3]}:{ewm[4]}:c={cwm}:w={wwm}"
     )
 
 

@@ -242,7 +242,7 @@ export function ValLiteTable({ rows }: { rows: readonly PortfolioWorkbenchRow[] 
                       tabIndex={0}
                       draggable
                       data-testid={`val-lite-row-${row.symbol}`}
-                      title="点击查看速览，拖拽此行可加入右下角 DSH 上下文"
+                      title="点击查看速览，拖拽此行可加入底部 DSH 上下文"
                       onClick={activate}
                       onKeyDown={(e) => handleRowKeyDown(e, activate)}
                       onDragStart={(e) => writeRowDragPayload(e, buildRowDragModule(row), setDraggingModule)}

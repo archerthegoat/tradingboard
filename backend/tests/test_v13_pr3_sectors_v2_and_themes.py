@@ -575,7 +575,7 @@ def test_dxy_in_rates_carry_pillar_backward_compat_alerts_and_market_screen(
     assert dxy_pit.value == 100.0
     assert dxy_pit.state == "normal"
 
-    # 6. End-to-end `/api/screens/market` wires `DXY` into `four_pillars.rates_carry.metrics`.
+    # 6. End-to-end `/api/screens/market` surfaces `DXY` in `groups` (no legacy `four_pillars`).
     conn = db.connect(db_path)
     try:
         _seed_bars(conn, "SPX", _bars(days, [5800.0] * len(days)), kind="index")
@@ -587,7 +587,7 @@ def test_dxy_in_rates_carry_pillar_backward_compat_alerts_and_market_screen(
         conn.close()
     memo.clear()
     mkt = client.get("/api/screens/market").json()
-    rates_metrics = {m["key"]: m for m in mkt["four_pillars"]["rates_carry"]["metrics"]}
-    assert "DXY" in rates_metrics
-    assert rates_metrics["DXY"]["value"] == pytest.approx(104.25)
-    assert rates_metrics["DXY"]["state"] == "normal"
+    assert "four_pillars" not in mkt
+    cards = {c["key"]: c for g in mkt["groups"] for c in g["cards"]}
+    assert "DXY" in cards
+    assert cards["DXY"]["value"] == pytest.approx(104.25)

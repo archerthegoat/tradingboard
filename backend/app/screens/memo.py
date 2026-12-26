@@ -58,6 +58,7 @@ _NO_VALUE = object()
 _DRILLDOWN_PREFIXES: tuple[str, ...] = (
     "macro-charts:vol:",
     "sector:",
+    "screen_radar:wl:",
     "valuation:history:",
     "valuation:peer-mult:",
     "valuation:quick-fact:",
@@ -71,6 +72,17 @@ _DRILLDOWN_PREFIXES: tuple[str, ...] = (
     "strategies:combine:",
     "events:get:",
     "simulations:",
+)
+
+_WATCHLIST_SCOPED: tuple[str, ...] = (
+    "valuation",
+    "watchlist",
+    "search_index",
+    "status",
+    "quick-fact",
+    "screen_radar:wl",
+    "dossier",
+    "instruments_snapshot",
 )
 
 _PINNED_CORE_EXACT: frozenset[str] = frozenset(
@@ -119,6 +131,7 @@ class CacheEntry:
     gzip_bytes: bytes = b""
     pinned: bool = False
     has_value: bool = True
+    object_only: bool = False
 
 
 _LOCK = threading.Lock()
@@ -140,6 +153,31 @@ def ny_session_day(now: datetime) -> str:
     else:
         phase = "open"
     return f"{local.date().isoformat()}:{phase}"
+
+
+def is_watchlist_scoped(key: str) -> bool:
+    """Return True when `key` belongs to a watchlist-scoped namespace (boundary-matched)."""
+    base = key.split("|", 1)[0]
+    for prefix in _WATCHLIST_SCOPED:
+        if base == prefix or base.startswith(f"{prefix}:") or base.startswith(f"{prefix}|"):
+            return True
+        else:
+            pass
+    return False
+
+
+def _compose_full_key(
+    conn: sqlite3.Connection,
+    key: str,
+    session_day: str | None,
+) -> tuple[str, bool]:
+    full_key = f"{key}|day={session_day}" if session_day is not None else key
+    wl_scoped = is_watchlist_scoped(key)
+    if wl_scoped:
+        full_key = f"{full_key}|wl={store.read_watchlist_generation(conn)}"
+    else:
+        pass
+    return full_key, wl_scoped
 
 
 def is_pinned_key(key: str) -> bool:
@@ -408,13 +446,19 @@ def remember_entry(
     else:
         pass
 
-    full_key = f"{key}|day={session_day}" if session_day is not None else key
+    full_key, wl_scoped = _compose_full_key(conn, key, session_day)
+    eff_persist = persist and (not wl_scoped)
     cache_key = (path, full_key)
     stamp = _stamp(conn, path)
 
     with _LOCK:
         found = _CACHE.get(cache_key)
-        if found is not None and found.stamp == stamp and (not require_value or found.has_value):
+        if (
+            found is not None
+            and found.stamp == stamp
+            and (require_value or not found.object_only)
+            and (not require_value or found.has_value)
+        ):
             _CACHE.move_to_end(cache_key)
             return found
         else:
@@ -437,13 +481,14 @@ def remember_entry(
                 if (
                     found is not None
                     and found.stamp == stamp
+                    and (require_value or not found.object_only)
                     and (not require_value or found.has_value)
                 ):
                     _CACHE.move_to_end(cache_key)
                     return found
                 else:
                     pass
-            if not require_value:
+            if not require_value and not wl_scoped:
                 snap = load_persisted_snapshot(conn, key, session_day=session_day, path=path)
                 if snap is not None and snap.stamp == stamp:
                     with _LOCK:
@@ -469,7 +514,7 @@ def remember_entry(
             )
             with _LOCK:
                 _put_locked(cache_key, entry)
-            if persist:
+            if eff_persist:
                 save_persisted_snapshot(conn, key, entry, session_day=session_day)
             else:
                 pass
@@ -499,7 +544,7 @@ def peek(
         return False, None
     else:
         pass
-    full_key = f"{key}|day={session_day}" if session_day is not None else key
+    full_key, _ = _compose_full_key(conn, key, session_day)
     cache_key = (path, full_key)
     stamp = _stamp(conn, path)
     with _LOCK:
@@ -509,6 +554,80 @@ def peek(
             return True, found.value
         else:
             return False, None
+
+
+def remember_obj[T](
+    conn: sqlite3.Connection,
+    key: str,
+    build: Callable[[], T],
+    *,
+    session_day: str | None = None,
+    cacheable: bool = True,
+) -> T:
+    """Cache an internal Python object in RAM without JSON/gzip serialization or DB persistence."""
+    path = _db_file(conn)
+    if not path or not cacheable:
+        return build()
+    else:
+        pass
+
+    full_key, _ = _compose_full_key(conn, key, session_day)
+    cache_key = (path, full_key)
+    stamp = _stamp(conn, path)
+
+    with _LOCK:
+        found = _CACHE.get(cache_key)
+        if found is not None and found.stamp == stamp and found.has_value:
+            _CACHE.move_to_end(cache_key)
+            return found.value
+        else:
+            pass
+
+    with _LOCKS_GUARD:
+        key_lock = _KEY_LOCKS.get(cache_key)
+        if key_lock is None:
+            key_lock = threading.RLock()
+            _KEY_LOCKS[cache_key] = key_lock
+        else:
+            pass
+        _KEY_LOCK_REFS[cache_key] = _KEY_LOCK_REFS.get(cache_key, 0) + 1
+
+    try:
+        with key_lock:
+            stamp = _stamp(conn, path)
+            with _LOCK:
+                found = _CACHE.get(cache_key)
+                if found is not None and found.stamp == stamp and found.has_value:
+                    _CACHE.move_to_end(cache_key)
+                    return found.value
+                else:
+                    pass
+            value = build()
+            entry = CacheEntry(
+                stamp=stamp,
+                value=value,
+                json_bytes=b"",
+                etag="",
+                size_bytes=256,
+                gzip_bytes=b"",
+                pinned=False,
+                has_value=True,
+                object_only=True,
+            )
+            with _LOCK:
+                _put_locked(cache_key, entry)
+            return value
+    finally:
+        with _LOCKS_GUARD:
+            remaining = _KEY_LOCK_REFS.get(cache_key, 1) - 1
+            if remaining <= 0:
+                _KEY_LOCK_REFS.pop(cache_key, None)
+                if _KEY_LOCKS.get(cache_key) is key_lock:
+                    _KEY_LOCKS.pop(cache_key, None)
+                else:
+                    pass
+            else:
+                _KEY_LOCK_REFS[cache_key] = remaining
 
 
 def remember[T](

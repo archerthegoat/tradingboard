@@ -451,10 +451,18 @@ def test_daily_brief_prompt_and_hash_version_salt_invalidate_stale_cache(
         separators=(",", ":"),
     )
     v2_hash = hashlib.sha256(v2_canon.encode("utf-8")).hexdigest()[:12]
+    v3_canon = json.dumps(
+        {"prompt_version": "w17_clean_v3", "facts": facts},
+        ensure_ascii=False,
+        sort_keys=True,
+        separators=(",", ":"),
+    )
+    v3_hash = hashlib.sha256(v3_canon.encode("utf-8")).hexdigest()[:12]
     assert new_hash != legacy_hash
     assert new_hash != v1_hash
     assert new_hash != v2_hash
-    assert server._DAILY_BRIEF_PROMPT_VERSION == "w17_clean_v3"
+    assert new_hash != v3_hash
+    assert server._DAILY_BRIEF_PROMPT_VERSION == "v18_unified_macro_v4"
 
     # Seed disk cache with a pre-w17 brief hash and verify POST /warm regenerates cleanly.
     cache_dir = tmp_path / "brief_cache"

@@ -364,12 +364,23 @@ _MONTH_PAREN_RE = re.compile(
 )
 
 _QUARTER_RE = re.compile(r"(?<![A-Za-z0-9])(Q[1-4])(?![A-Za-z0-9])", re.IGNORECASE)
-_KV_PREV_RE = re.compile(r"(?:前值|(?<![A-Za-z])Previous)\s*[:：]?\s*([^·|;；—\n]+)", re.IGNORECASE)
-_KV_EST_RE = re.compile(
-    r"(?:预期|(?<![A-Za-z])(?:Estimate|Forecast))\s*[:：]?\s*([^·|;；—\n]+)",
+_KV_VALUE_TOKEN = r"([-+]?(?:\d{1,3}(?:,\d{3})+|\d+)(?:\.\d+)?(?:\s*(?:%|[KMBT]))?|--|—)"
+_KV_VALUE_END = (
+    r"(?=$|[\s,，·|;；、)）]|(?:\.(?!\d))|"
+    r"(?:前值|预期|公布值|Previous|Estimate|Forecast|Actual))"
+)
+_KV_PREV_RE = re.compile(
+    rf"(?:前值|(?<![A-Za-z])Previous)\s*[:：]?\s*{_KV_VALUE_TOKEN}{_KV_VALUE_END}",
     re.IGNORECASE,
 )
-_KV_ACT_RE = re.compile(r"(?:公布值|(?<![A-Za-z])Actual)\s*[:：]?\s*([^·|;；—\n]+)", re.IGNORECASE)
+_KV_EST_RE = re.compile(
+    rf"(?:预期|(?<![A-Za-z])(?:Estimate|Forecast))\s*[:：]?\s*{_KV_VALUE_TOKEN}{_KV_VALUE_END}",
+    re.IGNORECASE,
+)
+_KV_ACT_RE = re.compile(
+    rf"(?:公布值|(?<![A-Za-z])Actual)\s*[:：]?\s*{_KV_VALUE_TOKEN}{_KV_VALUE_END}",
+    re.IGNORECASE,
+)
 
 
 def _clean_kv_text(raw: object) -> str:

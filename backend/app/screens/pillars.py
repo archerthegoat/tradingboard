@@ -6,7 +6,6 @@ with `None` / `"unknown"` / `"insufficient_data"` when history is incomplete.
 
 from __future__ import annotations
 
-import math
 import sqlite3
 from typing import Literal
 
@@ -15,10 +14,7 @@ from pydantic import BaseModel, Field
 
 from app.data import store
 from app.deps import ReadConn
-from app.domain import market as market_domain
 from app.domain import pillars_production as pp
-from app.domain import plumbing
-from app.domain.calendar import available_on
 from app.screens import memo
 
 router = APIRouter()
@@ -232,22 +228,6 @@ class ProductionSignalsResponse(BaseModel):
     alert_log: list[ProductionAlertLogItemModel] = Field(default_factory=list)
 
 
-def _load_close_series(conn: sqlite3.Connection, symbol: str) -> list[tuple[str, float]]:
-    bars = store.get_bars(conn, symbol)
-    return [(b.date[:10], float(b.close)) for b in bars if math.isfinite(b.close) and b.close > 0.0]
-
-
-def _load_fred_causal(
-    conn: sqlite3.Connection, key: str, *, as_of: str | None
-) -> list[tuple[str, float]]:
-    raw = store.get_series(conn, key)
-    if not raw:
-        return []
-    else:
-        filtered = market_domain.filter_causal(raw, "t1", as_of)
-        return [(available_on(d, "t1"), float(v)) for d, v in filtered if math.isfinite(v)]
-
-
 def _build_p2_annotations_and_event_alerts(
     conn: sqlite3.Connection,
 ) -> tuple[list[pp.P2Annotation], list[ProductionAlertLogItemModel]]:
@@ -372,10 +352,11 @@ def build_production_signals(
     as_of: str | None = None,
 ) -> ProductionSignalsResponse:
     """Compute memo-cached 3-pillar production signals response."""
+    from app.screens import market as market_screen
     from app.screens._events_eval import _events_db_watermark
 
     wm = _events_db_watermark(conn)
-    key = f"production_signals:v1:{as_of or 'live'}:ewm={wm[0]}:{wm[1]}:{wm[2]}:{wm[3]}:{wm[4]}"
+    key = f"production_signals:v2:{as_of or 'live'}:ewm={wm[0]}:{wm[1]}:{wm[2]}:{wm[3]}:{wm[4]}"
 
     def _compute() -> ProductionSignalsResponse:
         spx_bars = store.get_bars(conn, "SPX")
@@ -385,56 +366,20 @@ def build_production_signals(
         shy_bars = store.get_bars(conn, "SHY")
         spdr_bars = {sym: store.get_bars(conn, sym) for sym in pp.SPDR_11}
 
-        spx_closes = [
-            (b.date[:10], float(b.close))
-            for b in spx_bars
-            if math.isfinite(b.close) and b.close > 0.0
-        ]
-        eff_as_of = as_of[:10] if as_of is not None else (spx_closes[-1][0] if spx_closes else None)
-
-        vix_bar_pts = _load_close_series(conn, "VIX")
-        vix_cboe_pts = [
-            (d, float(v)) for d, v in store.get_series(conn, "CBOE_VIX") if math.isfinite(v)
-        ]
-        if vix_cboe_pts and (not vix_bar_pts or vix_cboe_pts[-1][0] >= vix_bar_pts[-1][0]):
-            vix_pts = vix_cboe_pts
-        else:
-            vix_pts = vix_bar_pts
-        vix3m_pts = [
-            (d, float(v)) for d, v in store.get_series(conn, "CBOE_VIX3M") if math.isfinite(v)
-        ]
-        if not vix3m_pts:
-            vix3m_pts = [
-                (d, float(v)) for d, v in store.get_series(conn, "VIX3M") if math.isfinite(v)
-            ]
-        else:
-            pass
-
-        hy_pts = _load_fred_causal(conn, "HY_OAS", as_of=eff_as_of)
-        baa_pts = _load_fred_causal(conn, "BAA10Y", as_of=eff_as_of)
-        real_pts = _load_fred_causal(conn, "REAL10Y", as_of=eff_as_of)
-        us2y_pts = _load_fred_causal(conn, "US2Y", as_of=eff_as_of)
-        us10y_pts = _load_close_series(conn, "US10Y")
-
-        spread_rows = plumbing.compute_sofr_iorb_spread(
-            store.get_series(conn, "SOFR"),
-            store.get_series(conn, "IOER"),
-            store.get_series(conn, "IORB"),
-            as_of=eff_as_of,
-        )
-        med_rows = plumbing.compute_rolling_median([(d, bp) for d, bp, _ in spread_rows])
-        sofr_pts = [(available_on(d, "t1"), val) for d, val in med_rows]
+        stress_inputs = market_screen.load_macro_stress_inputs(conn, as_of=as_of)
+        eff_as_of = stress_inputs.as_of
 
         p1_res = pp.compute_p1_tail_overlay(
-            spx=spx_closes,
-            vix=vix_pts,
-            vix3m=vix3m_pts,
-            hy_oas=hy_pts,
-            baa10y=baa_pts,
-            sofr_iorb_5d_bp=sofr_pts,
-            real10y=real_pts,
-            us10y=us10y_pts,
-            us2y=us2y_pts,
+            spx=stress_inputs.spx,
+            breadth_above_50ma_pct=stress_inputs.breadth_above_50ma_pct,
+            vix=stress_inputs.vix,
+            vix3m=stress_inputs.vix3m,
+            hy_oas=stress_inputs.hy_oas,
+            baa10y=stress_inputs.baa10y,
+            sofr_iorb_5d_bp=stress_inputs.sofr_iorb_5d_bp,
+            real10y=stress_inputs.real10y,
+            us10y=stress_inputs.us10y,
+            us2y=stress_inputs.us2y,
             as_of=eff_as_of,
         )
         annotations, event_alerts = _build_p2_annotations_and_event_alerts(conn)

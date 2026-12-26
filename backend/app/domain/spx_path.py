@@ -34,6 +34,8 @@ from app.domain import macro_calendar as mcal
 from app.domain.bars import Bar
 
 SPX_PATH_MODEL_VERSION = "spx-path-v1"
+SPX_SCENARIO_METHOD: Literal["fhs_conditional_median"] = "fhs_conditional_median"
+HISTORY_BARS_LIMIT = 15
 MAX_INPUT_LAG_DAYS = 10
 EWMA_HALF_LIFE = 10.0
 EWMA_LAMBDA = 0.5 ** (1.0 / EWMA_HALF_LIFE)
@@ -54,6 +56,8 @@ SessionType = Literal["regular", "early_1300"]
 VolTermState = Literal["contango", "flat", "backwardation", "unknown"]
 GexRegimeKey = Literal["positive_dampening", "negative_amplifying", "neutral", "unavailable"]
 BranchKey = Literal["bear", "range", "bull"]
+MilestoneSide = Literal["above", "below"]
+ScenarioMethod = Literal["fhs_conditional_median"]
 
 EVENT_PRIOR_BOOST: dict[str, float] = {
     "FOMC": 0.65,
@@ -128,6 +132,48 @@ class PathScorecard:
 
 
 @dataclass(frozen=True, slots=True)
+class HistoryBar:
+    date: str
+    o: float
+    h: float
+    l: float  # noqa: E741
+    c: float
+    ema20: float | None
+
+
+@dataclass(frozen=True, slots=True)
+class TechnicalAnchors:
+    daily_ema20: float | None = None
+    daily_ma50: float | None = None
+    daily_ma200: float | None = None
+    swing_high_20d: float | None = None
+    swing_low_20d: float | None = None
+
+
+@dataclass(frozen=True, slots=True)
+class ScenarioPaths:
+    bear: tuple[float, ...]
+    range: tuple[float, ...]
+    bull: tuple[float, ...]
+
+
+@dataclass(frozen=True, slots=True)
+class MilestoneBranchProbs:
+    bear: float
+    range: float
+    bull: float
+
+
+@dataclass(frozen=True, slots=True)
+class PathMilestone:
+    key: str
+    label: str
+    level: float
+    side: MilestoneSide
+    p_by_branch: MilestoneBranchProbs
+
+
+@dataclass(frozen=True, slots=True)
 class SpxPathForecast:
     model_version: str
     as_of: str | None
@@ -150,6 +196,11 @@ class SpxPathForecast:
     fhs_fallback_normal: bool
     scorecard: PathScorecard
     warnings: tuple[str, ...]
+    history: tuple[HistoryBar, ...] = ()
+    anchors: TechnicalAnchors = TechnicalAnchors()
+    scenario_paths: ScenarioPaths | None = None
+    milestones: tuple[PathMilestone, ...] = ()
+    scenario_method: ScenarioMethod = SPX_SCENARIO_METHOD
 
 
 # ---------------------------------------------------------------------------
@@ -655,6 +706,22 @@ def _summarize_bucket(
         )
 
 
+def _safe_ohlc(bar: Bar) -> tuple[float, float, float, float]:
+    raw_c = bar.close
+    raw_o = bar.open if math.isfinite(bar.open) and bar.open > 0.0 else raw_c
+    raw_h = (
+        max(bar.high, raw_o, raw_c)
+        if math.isfinite(bar.high) and bar.high > 0.0
+        else max(raw_o, raw_c)
+    )
+    raw_l = (
+        min(bar.low, raw_o, raw_c)
+        if math.isfinite(bar.low) and bar.low > 0.0
+        else min(raw_o, raw_c)
+    )
+    return round(raw_o, 2), round(raw_h, 2), round(raw_l, 2), round(raw_c, 2)
+
+
 def _empty_forecast(
     horizon_days: int,
     scorecard_days: int,
@@ -698,6 +765,11 @@ def _empty_forecast(
             by_gex_regime={},
         ),
         warnings=(warning,),
+        history=(),
+        anchors=TechnicalAnchors(),
+        scenario_paths=None,
+        milestones=(),
+        scenario_method=SPX_SCENARIO_METHOD,
     )
 
 
@@ -756,6 +828,7 @@ def project_spx_path(
     yz_vol = _yang_zhang_daily_vol(bars, YZ_WINDOW)
     ema20 = _ema_series(closes, 20)
     ma50 = _sma_series(closes, 50)
+    ma200 = _sma_series(closes, 200)
 
     dates_dt = [date.fromisoformat(d) for d in dates]
     dates_events = [events_for_date(d) for d in dates_dt]
@@ -944,6 +1017,7 @@ def project_spx_path(
     future_sessions = upcoming_trading_days(eff_as_of_dt, h_days)
     base_var = base_sigmas[cur_idx] ** 2
     cum_var = 0.0
+    cum_sigmas: list[float] = []
     forecast_days: list[ForecastDay] = []
     fhs_n = 0
     fhs_fallback = False
@@ -953,6 +1027,7 @@ def project_spx_path(
         mult, mult_src = _day_multiplier(evs, f_sess, emp_mults)
         cum_var += base_var * mult
         cum_sigma = math.sqrt(max(cum_var, 1e-12))
+        cum_sigmas.append(cum_sigma)
         q05, q16, q50, q84, q95, sn, fb = _fhs_quantiles_at(cur_idx, step_idx)
         if step_idx == h_days:
             fhs_n = sn
@@ -979,6 +1054,153 @@ def project_spx_path(
                 ),
             )
         )
+
+    # Last 15 SPX daily bars strictly <= as_of with causal EMA20 (None before 20-bar warmup).
+    hist_start = max(0, n - HISTORY_BARS_LIMIT)
+    history_bars: list[HistoryBar] = []
+    for idx in range(hist_start, n):
+        o_v, h_v, l_v, c_v = _safe_ohlc(bars[idx])
+        ema_v: float | None = round(ema20[idx], 2) if idx >= 19 else None
+        history_bars.append(
+            HistoryBar(
+                date=dates[idx],
+                o=o_v,
+                h=h_v,
+                l=l_v,
+                c=c_v,
+                ema20=ema_v,
+            )
+        )
+
+    # 100% public technical anchors strictly <= as_of (zero personal levels, zero GEX).
+    daily_ema20_val: float | None = round(ema20[cur_idx], 2) if cur_idx >= 19 else None
+    daily_ma50_val: float | None = round(ma50[cur_idx], 2) if ma50[cur_idx] is not None else None
+    daily_ma200_val: float | None = round(ma200[cur_idx], 2) if ma200[cur_idx] is not None else None
+    if n >= 20:
+        win20 = bars[n - 20 : n]
+        swing_hi_20d: float | None = round(max(_safe_ohlc(b)[1] for b in win20), 2)
+        swing_lo_20d: float | None = round(min(_safe_ohlc(b)[2] for b in win20), 2)
+    else:
+        swing_hi_20d = None
+        swing_lo_20d = None
+    anchors = TechnicalAnchors(
+        daily_ema20=daily_ema20_val,
+        daily_ma50=daily_ma50_val,
+        daily_ma200=daily_ma200_val,
+        swing_high_20d=swing_hi_20d,
+        swing_low_20d=swing_lo_20d,
+    )
+
+    # Closed-form causal conditional median scenario paths + branch-conditional milestones.
+    # Partitions causal origins `s <= cur_idx - h_days` by `_outcome_branch` (±0.5σ).
+    max_origin = cur_idx - h_days
+    branch_origins: dict[BranchKey, list[int]] = {"bear": [], "range": [], "bull": []}
+    if not fhs_fallback and max_origin >= 0:
+        for s in range(0, max_origin + 1):
+            b_key = outcome_h[s]
+            if b_key is not None and all(
+                z_by_step[st - 1][s] is not None for st in range(1, h_days + 1)
+            ):
+                branch_origins[b_key].append(s)
+            else:
+                pass
+    else:
+        pass
+
+    has_all_branches = (
+        not fhs_fallback
+        and len(cum_sigmas) == h_days
+        and len(branch_origins["bear"]) > 0
+        and len(branch_origins["range"]) > 0
+        and len(branch_origins["bull"]) > 0
+    )
+
+    if has_all_branches:
+        paths_by_branch: dict[BranchKey, tuple[float, ...]] = {}
+        for b_key in ("bear", "range", "bull"):
+            origins_k = branch_origins[b_key]
+            pts: list[float] = []
+            for step_idx in range(1, h_days + 1):
+                z_step_arr = z_by_step[step_idx - 1]
+                z_vals = sorted(
+                    float(z_step_arr[s]) for s in origins_k if z_step_arr[s] is not None
+                )
+                med_z = _linear_quantile(z_vals, 0.50)
+                pts.append(round(spot * math.exp(cum_sigmas[step_idx - 1] * med_z), 2))
+            paths_by_branch[b_key] = tuple(pts)
+        scenario_paths: ScenarioPaths | None = ScenarioPaths(
+            bear=paths_by_branch["bear"],
+            range=paths_by_branch["range"],
+            bull=paths_by_branch["bull"],
+        )
+
+        cum_sigma_end = cum_sigmas[-1]
+        terminal_prices_by_branch: dict[BranchKey, list[float]] = {
+            b_key: [
+                spot * math.exp(cum_sigma_end * float(z_by_step[h_days - 1][s]))
+                for s in branch_origins[b_key]
+                if z_by_step[h_days - 1][s] is not None
+            ]
+            for b_key in ("bear", "range", "bull")
+        }
+
+        milestone_specs: tuple[tuple[str, str, float | None, MilestoneSide], ...] = (
+            (
+                "close_above_daily_ema20",
+                f"{h_days}日收盘于日EMA20之上",
+                anchors.daily_ema20,
+                "above",
+            ),
+            (
+                "close_above_daily_ma50",
+                f"{h_days}日收盘于50MA之上",
+                anchors.daily_ma50,
+                "above",
+            ),
+            (
+                "close_above_swing_high_20d",
+                f"{h_days}日收盘于20D高点之上",
+                anchors.swing_high_20d,
+                "above",
+            ),
+            (
+                "close_below_swing_low_20d",
+                f"{h_days}日收盘于20D低点之下",
+                anchors.swing_low_20d,
+                "below",
+            ),
+        )
+        milestones_list: list[PathMilestone] = []
+        for m_key, m_label, m_level, m_side in milestone_specs:
+            if m_level is None or not math.isfinite(m_level) or m_level <= 0.0:
+                continue
+            else:
+                pass
+            p_map: dict[BranchKey, float] = {}
+            for b_key in ("bear", "range", "bull"):
+                t_prices = terminal_prices_by_branch[b_key]
+                if m_side == "above":
+                    hits = sum(1 for p in t_prices if p > m_level)
+                else:
+                    hits = sum(1 for p in t_prices if p < m_level)
+                p_map[b_key] = round(float(hits) / float(len(t_prices)), 4)
+            milestones_list.append(
+                PathMilestone(
+                    key=m_key,
+                    label=m_label,
+                    level=round(m_level, 2),
+                    side=m_side,
+                    p_by_branch=MilestoneBranchProbs(
+                        bear=p_map["bear"],
+                        range=p_map["range"],
+                        bull=p_map["bull"],
+                    ),
+                )
+            )
+        milestones: tuple[PathMilestone, ...] = tuple(milestones_list)
+    else:
+        scenario_paths = None
+        milestones = ()
 
     warnings: list[str] = []
     if fhs_fallback:
@@ -1017,4 +1239,9 @@ def project_spx_path(
         fhs_fallback_normal=fhs_fallback,
         scorecard=scorecard,
         warnings=tuple(warnings),
+        history=tuple(history_bars),
+        anchors=anchors,
+        scenario_paths=scenario_paths,
+        milestones=milestones,
+        scenario_method=SPX_SCENARIO_METHOD,
     )

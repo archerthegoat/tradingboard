@@ -2336,6 +2336,32 @@ def bump_generation(conn: sqlite3.Connection) -> int:
     return int(row[0]) if row is not None else 1
 
 
+def read_watchlist_generation(conn: sqlite3.Connection) -> int:
+    """Read the monotonic watchlist generation counter (0 if the meta table/key is absent)."""
+    try:
+        row = conn.execute("SELECT value FROM meta WHERE key = 'watchlist_generation'").fetchone()
+    except sqlite3.OperationalError:
+        return 0
+    if row is None:
+        return 0
+    else:
+        pass
+    try:
+        return int(row[0])
+    except (TypeError, ValueError):
+        return 0
+
+
+def bump_watchlist_generation(conn: sqlite3.Connection) -> int:
+    """Increment the monotonic watchlist generation counter inside the current transaction."""
+    row = conn.execute(
+        "INSERT INTO meta (key, value) VALUES ('watchlist_generation', '1') "
+        "ON CONFLICT (key) DO UPDATE SET value = CAST(CAST(value AS INTEGER) + 1 AS TEXT) "
+        "RETURNING CAST(value AS INTEGER)"
+    ).fetchone()
+    return int(row[0]) if row is not None else 1
+
+
 def get_meta(conn: sqlite3.Connection, key: str) -> str | None:
     """Read a string value from the `meta` key-value table (returns None if missing)."""
     try:

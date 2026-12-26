@@ -348,7 +348,7 @@ describe('v13 TelemetryPlate native DnD, closed-rail magnetic dropzone, and Copi
     expect(ctx.attachedModules?.map((m) => m.module_id)).toEqual(['mod-6', 'mod-5', 'breadth-ma', 'vrp-hero'])
   })
 
-  test('App turns bottom-right FAB into drop target (松手加入 DSH 上下文) when rail is closed during TelemetryPlate drag', async () => {
+  test('App turns bottom-center FAB into drop target (松手加入 DSH 上下文) when rail is closed during TelemetryPlate drag and mounts single #dsh-drag-ghost', async () => {
     vi.stubGlobal(
       'fetch',
       vi.fn(async (input: RequestInfo | URL) => {
@@ -380,11 +380,16 @@ describe('v13 TelemetryPlate native DnD, closed-rail magnetic dropzone, and Copi
     )
 
     expect(screen.queryByTestId('docked-right-rail')).toBeNull()
+    expect(document.querySelectorAll('#dsh-drag-ghost')).toHaveLength(1)
     const fab = screen.getByTestId('floating-ai-capsule')
+    expect(fab.className).toContain('left-1/2')
+    expect(fab.className).toContain('-translate-x-1/2')
+    expect(fab.className).toContain('lg:bottom-5')
     expect(fab).toHaveTextContent('问 DSH · ⌘I')
     expect(fab).toHaveAttribute('data-drag-target', 'false')
 
     const handle = screen.getByTestId('plate-ai-drag-handle')
+    expect(handle).toHaveAttribute('title', '拖入底部 DSH 浮窗作为上下文')
     const dt = createMockDataTransfer()
     fireEvent.dragStart(handle, { dataTransfer: dt })
 
@@ -398,6 +403,40 @@ describe('v13 TelemetryPlate native DnD, closed-rail magnetic dropzone, and Copi
     expect(screen.queryByTestId('floating-ai-capsule')).toBeNull()
     const copilot = await within(rail).findByRole('dialog', { name: 'DeepSeek AI Copilot 抽屉' })
     expect(within(copilot).getByTestId('copilot-attached-chart-spx-regime')).toHaveTextContent('SPX 周期与状态')
+  })
+
+  test('⌘I while focus is inside a [data-module-id] TelemetryPlate silently attaches it without visible attach buttons', async () => {
+    vi.stubGlobal(
+      'fetch',
+      vi.fn(async (input: RequestInfo | URL) => {
+        const url = new URL(typeof input === 'string' ? input : input instanceof URL ? input.toString() : input.url)
+        if (url.pathname === '/ai/health') return json(ONLINE_HEALTH)
+        return json({}, 404)
+      }),
+    )
+
+    const chart = { chartId: 'focus-plate', title: '聚焦卡片上下文' }
+    const qc = new QueryClient({ defaultOptions: { queries: { retry: false } } })
+    render(
+      <QueryClientProvider client={qc}>
+        <MemoryRouter initialEntries={['/radar']}>
+          <AiWorkspaceProvider>
+            <TelemetryPlate title="聚焦卡片" chartFocus={chart}>
+              <button type="button" data-testid="focus-plate-btn">内部控件</button>
+            </TelemetryPlate>
+          </AiWorkspaceProvider>
+          <App enableIdleBootstrap={false} />
+        </MemoryRouter>
+      </QueryClientProvider>,
+    )
+
+    expect(screen.queryByTestId('docked-right-rail')).toBeNull()
+    const innerBtn = screen.getByTestId('focus-plate-btn')
+    innerBtn.focus()
+    await userEvent.keyboard('{Control>}i{/Control}')
+    const rail = await screen.findByTestId('docked-right-rail')
+    const copilot = await within(rail).findByRole('dialog', { name: 'DeepSeek AI Copilot 抽屉' })
+    expect(within(copilot).getByTestId('copilot-attached-chart-focus-plate')).toHaveTextContent('聚焦卡片上下文')
   })
 })
 
@@ -671,7 +710,7 @@ describe('v13 今日 AI 盘面简报 (DailyAiBriefStrip + fetchDailyBrief)', () 
     )
   }
 
-  test('renders ready brief with CopilotMarkdown, [tb_data_hash:...] citation, as_of, collapse toggle, and "带入 Copilot 深聊"', async () => {
+  test('renders ready brief with CopilotMarkdown, [tb_data_hash:...] stripped, as_of, collapse toggle, and zero 深聊/+上下文 buttons', async () => {
     vi.stubGlobal(
       'fetch',
       vi.fn(async (input: RequestInfo | URL) => {
@@ -706,10 +745,11 @@ describe('v13 今日 AI 盘面简报 (DailyAiBriefStrip + fetchDailyBrief)', () 
     await userEvent.click(within(strip).getByRole('button', { name: '展开今日 AI 盘面简报' }))
     expect(strip).toHaveTextContent('顺势扩张')
 
-    // "深聊" opens Copilot with contextual prompt
-    await userEvent.click(within(strip).getByRole('button', { name: '深聊' }))
-    expect(screen.getByTestId('brief-copilot-probe')).toHaveTextContent('open=true')
-    expect(screen.getByTestId('brief-copilot-probe')).toHaveTextContent('2026-12-21')
+    // Refresh stays intact while 深聊 and +上下文 buttons are removed
+    expect(within(strip).getByTestId('daily-ai-brief-refresh-btn')).toBeInTheDocument()
+    expect(within(strip).queryByRole('button', { name: '深聊' })).toBeNull()
+    expect(within(strip).queryByTestId('module-attach-btn-radar:ai-brief')).toBeNull()
+    expect(screen.getByTestId('brief-copilot-probe')).toHaveTextContent('open=false')
   })
 
   test('renders subtle skeleton on generating (without stale_brief) and renders stale_brief cache when available', async () => {

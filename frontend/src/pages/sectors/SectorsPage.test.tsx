@@ -604,7 +604,7 @@ test('v11 sectors renders default RRG, single Capital Flow tab (zero duplicate b
   // DEFAULT primary view is RRG 星轨轮动 and NO duplicate Capital Flow panel below the grid!
   const rrgRegion = screen.getByRole('region', { name: 'RRG 轮动' })
   expect(within(rrgRegion).getByRole('img', { name: 'RRG 轮动图' })).toHaveAttribute('data-scale', 'balanced')
-  expect(within(rrgRegion).getByText('轨迹 6 周')).toBeInTheDocument()
+  expect(within(rrgRegion).getByText('轨迹 4 周')).toBeInTheDocument()
   expect(screen.queryByRole('region', { name: '板块资金流对比' })).toBeNull()
 
   // Switch right stage tab to 1D/5D 资金流 -> single surface renders all 4 regimes

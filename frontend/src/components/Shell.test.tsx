@@ -491,12 +491,16 @@ test('v21 5-tab Daylight Layered dock exposes 1-5 hotkeys, removes READ-ONLY & /
   expect(quantLink).toHaveAttribute('aria-keyshortcuts', '4')
   expect(quantLink).toHaveAttribute('title', '量化信号 · 4')
 
-  // Single bottom-right DSH FAB trigger (top-right duplicate AI button removed; ⌘K strictly search); right rail collapsed by default.
+  // Single bottom-center DSH FAB trigger (top-right duplicate AI button removed; ⌘K strictly search); right rail collapsed by default.
   expect(screen.queryByRole('button', { name: '打开 AI Copilot' })).toBeNull()
   const searchBtn = screen.getByRole('button', { name: '打开命令面板' })
   expect(searchBtn).toHaveAttribute('title', '搜索 (⌘K)')
   const fab = screen.getByTestId('floating-ai-capsule')
   expect(fab).toHaveTextContent('问 DSH · ⌘I')
+  expect(fab.className).toContain('left-1/2')
+  expect(fab.className).toContain('-translate-x-1/2')
+  expect(fab.className).toContain('lg:bottom-5')
+  expect(document.querySelectorAll('#dsh-drag-ghost')).toHaveLength(1)
   expect(within(fab).getByTestId('sidecar-health-dot')).toBeInTheDocument()
   expect(screen.queryByTestId('docked-right-rail')).toBeNull()
 
@@ -555,7 +559,7 @@ test('legacy routes (/volatility, /volatility#cross-asset, /events*) redirect pr
     ['/breadth', /^\/market\?tab=breadth$/],
     ['/options', /^\/market\?tab=volatility$/],
     ['/volatility', /^\/market\?tab=volatility$/],
-    ['/volatility#plumbing', /^\/market\?tab=liquidity$/],
+    ['/volatility#plumbing', /^\/market$/],
     ['/volatility#cross-asset', /^\/market\?tab=sectors$/],
     ['/momentum?sector=XLI', /^\/market$/],
     ['/screener?preset=garp&sector=XLK', /^\/market$/],
@@ -1861,7 +1865,6 @@ test('v21 Daylight Layered shell removes dark data-theme, mounts frosted top bar
       posture_code: 'defensive',
       posture_label: '防守',
       headline: '风险升高',
-      stress_score: 80,
       n_risk_warnings: 3,
       n_bottom_fishing: 0,
       watchlist_alert_count: 0,

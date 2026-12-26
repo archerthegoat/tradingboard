@@ -355,15 +355,16 @@ function renderVol(payload: VolatilityScreen) {
 
 afterEach(() => vi.unstubAllGlobals())
 
-test('v17 VolatilityPage renders SpxPathConeCard, VRP hero chart, IV term structure, and zero static GEX', async () => {
+test('v18 VolatilityPage renders VRP hero chart, IV term structure, link to /radar SPX cone, and zero duplicate cone or static GEX', async () => {
   renderVol(volScreen)
   const header = await screen.findByRole('region', { name: '波动顶部' })
-  expect(header).toHaveTextContent('波动与路径')
+  expect(header).toHaveTextContent('波动与期权')
   expect(header).toHaveTextContent('趋平（Flat）')
   expect(header).toHaveTextContent('日均隐含振幅 ±1.49%')
   expect(header).toHaveTextContent('VRP +4.9pt')
 
-  expect(screen.getByTestId('spx-path-cone-card')).toBeInTheDocument()
+  expect(screen.queryByTestId('spx-path-cone-card')).toBeNull()
+  expect(screen.getByTestId('volatility-spx-cone-radar-link')).toHaveAttribute('href', '/radar')
   const vrpCard = screen.getByTestId('volatility-stage-card')
   expect(vrpCard).toHaveTextContent('VIX vs RV20 (VRP 恐慌溢价)')
   const hud = within(vrpCard).getByTestId('vrp-hero-chart-hud')

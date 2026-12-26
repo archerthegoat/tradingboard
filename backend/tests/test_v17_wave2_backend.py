@@ -387,8 +387,9 @@ def test_tb36_5_api_422_cli_radar_market_volatility_and_cross_asset_matrix(
                 "spx",
                 "macro_stress",
                 "p1_haircut",
-                "p2_rung",
-                "p3_top",
+                "vol_term",
+                "opex",
+                "fed_12m",
             ]
             for chip in rad_body["verdict_slot"]["chips"][1:]:
                 assert chip["tone"] == "neutral"

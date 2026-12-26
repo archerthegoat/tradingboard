@@ -162,6 +162,7 @@ class SyncWatchlistResponse(BaseModel):
     moved: list[str]
     pruned: list[str]
     generation: int
+    watchlist_generation: int
 
 
 def _lint_trigger_note(raw: str) -> str:
@@ -299,6 +300,7 @@ class WatchlistTriggerBatchResponse(BaseModel):
     items: list[WatchlistTriggerItem]
     created: int
     generation: int
+    watchlist_generation: int
 
 
 def _trigger_row_to_item(row: sqlite3.Row) -> WatchlistTriggerItem:
@@ -429,7 +431,7 @@ def add(body: AddRequest, conn: Conn, now: Now) -> AddResult:
         store.insert_watchlist(
             conn, body.symbol, target_list, False, now.isoformat(timespec="seconds")
         )
-        store.bump_generation(conn)
+        store.bump_watchlist_generation(conn)
         conn.commit()
     except HTTPException:
         conn.rollback()
@@ -442,9 +444,10 @@ def add(body: AddRequest, conn: Conn, now: Now) -> AddResult:
         raise
     memo.invalidate(conn, "valuation")
     memo.invalidate(conn, "watchlist")
-    memo.invalidate(conn, "screen_radar")
+    memo.invalidate(conn, "screen_radar:wl")
     memo.invalidate(conn, "status")
     memo.invalidate(conn, "search_index")
+    memo.invalidate(conn, "instruments_snapshot")
     return AddResult(symbol=body.symbol, has_bars=store.has_bars(conn, body.symbol))
 
 
@@ -478,13 +481,19 @@ def sync_watchlist(body: SyncWatchlistRequest, conn: Conn, now: Now) -> SyncWatc
             added_at=added_at,
         )
         store.set_meta(conn, "watchlist_synced_at", added_at)
-        gen = store.bump_generation(conn)
+        wl_gen = store.bump_watchlist_generation(conn)
+        gen = store.read_generation(conn)
         conn.commit()
     except Exception:
         conn.rollback()
         raise
 
-    memo.invalidate(conn, None)
+    memo.invalidate(conn, "valuation")
+    memo.invalidate(conn, "watchlist")
+    memo.invalidate(conn, "screen_radar:wl")
+    memo.invalidate(conn, "status")
+    memo.invalidate(conn, "search_index")
+    memo.invalidate(conn, "instruments_snapshot")
     return SyncWatchlistResponse(
         plan=plan_clean,
         portfolio=port_clean,
@@ -493,6 +502,7 @@ def sync_watchlist(body: SyncWatchlistRequest, conn: Conn, now: Now) -> SyncWatc
         moved=moved,
         pruned=pruned,
         generation=gen,
+        watchlist_generation=wl_gen,
     )
 
 
@@ -549,14 +559,14 @@ def create_trigger(body: CreateTriggerRequest, conn: Conn, now: Now) -> Watchlis
             note=body.note,
             created_at=created_at,
         )
-        store.bump_generation(conn)
+        store.bump_watchlist_generation(conn)
         conn.commit()
     except Exception:
         conn.rollback()
         raise
     memo.invalidate(conn, "watchlist")
     memo.invalidate(conn, "valuation")
-    memo.invalidate(conn, "screen_radar")
+    memo.invalidate(conn, "screen_radar:wl")
     memo.invalidate(conn, "status")
     return _trigger_row_to_item(row)
 
@@ -592,17 +602,23 @@ def batch_create_triggers(
             ],
             created_at=created_at,
         )
-        gen = store.bump_generation(conn)
+        wl_gen = store.bump_watchlist_generation(conn)
+        gen = store.read_generation(conn)
         conn.commit()
     except Exception:
         conn.rollback()
         raise
     memo.invalidate(conn, "watchlist")
     memo.invalidate(conn, "valuation")
-    memo.invalidate(conn, "screen_radar")
+    memo.invalidate(conn, "screen_radar:wl")
     memo.invalidate(conn, "status")
     items = [_trigger_row_to_item(r) for r in rows]
-    return WatchlistTriggerBatchResponse(items=items, created=len(items), generation=gen)
+    return WatchlistTriggerBatchResponse(
+        items=items,
+        created=len(items),
+        generation=gen,
+        watchlist_generation=wl_gen,
+    )
 
 
 @router.patch(
@@ -638,7 +654,7 @@ def update_trigger(
             raise HTTPException(404, f"触发器 #{trigger_id} 不存在")
         else:
             pass
-        store.bump_generation(conn)
+        store.bump_watchlist_generation(conn)
         conn.commit()
     except HTTPException:
         raise
@@ -647,7 +663,7 @@ def update_trigger(
         raise
     memo.invalidate(conn, "watchlist")
     memo.invalidate(conn, "valuation")
-    memo.invalidate(conn, "screen_radar")
+    memo.invalidate(conn, "screen_radar:wl")
     memo.invalidate(conn, "status")
     return _trigger_row_to_item(row)
 
@@ -671,7 +687,7 @@ def delete_trigger(trigger_id: int, conn: Conn) -> Response:
             raise HTTPException(404, f"触发器 #{trigger_id} 不存在")
         else:
             pass
-        store.bump_generation(conn)
+        store.bump_watchlist_generation(conn)
         conn.commit()
     except HTTPException:
         raise
@@ -680,7 +696,7 @@ def delete_trigger(trigger_id: int, conn: Conn) -> Response:
         raise
     memo.invalidate(conn, "watchlist")
     memo.invalidate(conn, "valuation")
-    memo.invalidate(conn, "screen_radar")
+    memo.invalidate(conn, "screen_radar:wl")
     memo.invalidate(conn, "status")
     return Response(status_code=204)
 
@@ -700,13 +716,14 @@ def update(symbol: str, body: UpdateRequest, conn: Conn) -> Response:
         pass
     # Personal `holding` mutation is retired in v4; only `starred` may be updated.
     store.update_watchlist(conn, sym, None, body.starred)
-    store.bump_generation(conn)
+    store.bump_watchlist_generation(conn)
     conn.commit()
     memo.invalidate(conn, "valuation")
     memo.invalidate(conn, "watchlist")
-    memo.invalidate(conn, "screen_radar")
+    memo.invalidate(conn, "screen_radar:wl")
     memo.invalidate(conn, "status")
     memo.invalidate(conn, "search_index")
+    memo.invalidate(conn, "instruments_snapshot")
     return Response(status_code=204)
 
 
@@ -728,11 +745,12 @@ def remove(symbol: str, conn: Conn) -> Response:
     else:
         pass
     store.delete_watchlist(conn, sym)
-    store.bump_generation(conn)
+    store.bump_watchlist_generation(conn)
     conn.commit()
     memo.invalidate(conn, "valuation")
     memo.invalidate(conn, "watchlist")
-    memo.invalidate(conn, "screen_radar")
+    memo.invalidate(conn, "screen_radar:wl")
     memo.invalidate(conn, "status")
     memo.invalidate(conn, "search_index")
+    memo.invalidate(conn, "instruments_snapshot")
     return Response(status_code=204)

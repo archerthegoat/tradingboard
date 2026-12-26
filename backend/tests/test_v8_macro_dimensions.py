@@ -699,94 +699,7 @@ def test_breadth_three_state_pit_truncation_bit_exact() -> None:
 
 
 # ---------------------------------------------------------------------------
-# 7. Octant 8-Axis Telemetry
-# ---------------------------------------------------------------------------
-
-
-def test_octant_telemetry_exact_thresholds_nulls_and_shifts() -> None:
-    # Exact canonical alert boundary (45.0) across all 8 axes
-    alert_boundary_inputs = {
-        "trend_spx": 0.0,
-        "breadth_ma50": 40.0,
-        "vix_level": 20.0,
-        "vix_term": 0.95,
-        "hy_oas": 3.5,
-        "sofr_iorb": 0.0,
-        "real10y_chg63d": 0.30,
-        "usdjpy_carry": -2.0,
-    }
-    res_alert = md.compute_octant_telemetry(alert_boundary_inputs)
-    assert len(res_alert.axes) == 8
-    assert tuple(ax.key for ax in res_alert.axes) == md.OCTANT_AXIS_ORDER
-    for ax in res_alert.axes:
-        assert ax.stress_score == pytest.approx(45.0)
-        assert ax.band == "alert"
-        assert ax.prev_stress_score is None
-        assert ax.delta_score is None
-
-    # Exact canonical high boundary (75.0) across all 8 axes
-    high_boundary_inputs = {
-        "trend_spx": -8.0,
-        "breadth_ma50": 25.0,
-        "vix_level": 30.0,
-        "vix_term": 1.00,
-        "hy_oas": 5.0,
-        "sofr_iorb": 5.0,
-        "real10y_chg63d": 0.50,
-        "usdjpy_carry": -3.0,
-    }
-    res_high = md.compute_octant_telemetry(high_boundary_inputs)
-    for ax in res_high.axes:
-        assert ax.stress_score == pytest.approx(75.0)
-        assert ax.band == "high"
-    assert res_high.composite_band == "high"
-
-    # 1M shift attribution: vix_level worsens most (+40+), hy_oas improves most (-30+)
-    now_axes = {
-        "trend_spx": 6.0,
-        "breadth_ma50": 68.0,
-        "vix_level": 32.0,  # high (~78.3)
-        "vix_term": 0.90,
-        "hy_oas": 2.9,  # normal (22.0)
-        "sofr_iorb": -4.0,
-        "real10y_chg63d": 0.10,
-        "usdjpy_carry": None,  # missing stays None!
-    }
-    prev_axes = {
-        "trend_spx": 5.5,
-        "breadth_ma50": 65.0,
-        "vix_level": 14.0,  # normal (17.0) -> huge jump +61.3!
-        "vix_term": 0.89,
-        "hy_oas": 4.8,  # alert (71.0) -> huge improvement -49.0!
-        "sofr_iorb": -4.0,
-        "real10y_chg63d": 0.10,
-        "usdjpy_carry": -1.0,
-    }
-    res_shift = md.compute_octant_telemetry(now_axes, prev_axes)
-    assert res_shift.available_axes == 7
-    assert res_shift.most_worsened_axis == "vix_level"
-    assert res_shift.most_improved_axis == "hy_oas"
-    by_key = {ax.key: ax for ax in res_shift.axes}
-    assert by_key["usdjpy_carry"].raw_value is None
-    assert by_key["usdjpy_carry"].stress_score is None
-    assert by_key["usdjpy_carry"].delta_score is None
-    assert by_key["usdjpy_carry"].band == "unknown"
-    assert by_key["vix_level"].delta_score is not None and by_key["vix_level"].delta_score > 50.0
-    assert by_key["hy_oas"].delta_score is not None and by_key["hy_oas"].delta_score < -40.0
-
-    # All-missing & non-finite stays unknown with None scores
-    res_empty = md.compute_octant_telemetry(
-        {"vix_level": math.nan, "hy_oas": math.inf, "trend_spx": False}  # type: ignore[dict-item]
-    )
-    assert res_empty.available_axes == 0
-    assert res_empty.composite_stress_score is None
-    assert res_empty.composite_band == "unknown"
-    assert res_empty.most_worsened_axis is None
-    assert res_empty.most_improved_axis is None
-
-
-# ---------------------------------------------------------------------------
-# 8. Exhaustive Forbidden-Word Compliance & Strict JSON Safety Sweep
+# 7. Exhaustive Forbidden-Word Compliance & Strict JSON Safety Sweep
 # ---------------------------------------------------------------------------
 
 
@@ -985,42 +898,6 @@ def test_all_emitted_strings_free_of_forbidden_words_and_json_safe() -> None:
                 }
             ]
         ).to_dict(),
-        # 6. Octant all regimes
-        md.compute_octant_telemetry({}).to_dict(),
-        md.compute_octant_telemetry(
-            {
-                "trend_spx": 8.0,
-                "breadth_ma50": 72.0,
-                "vix_level": 13.0,
-                "vix_term": 0.85,
-                "hy_oas": 2.8,
-                "sofr_iorb": -4.0,
-                "real10y_chg63d": -0.1,
-                "usdjpy_carry": 0.5,
-            }
-        ).to_dict(),
-        md.compute_octant_telemetry(
-            {
-                "trend_spx": -12.0,
-                "breadth_ma50": 18.0,
-                "vix_level": 36.0,
-                "vix_term": 1.08,
-                "hy_oas": 6.2,
-                "sofr_iorb": 9.0,
-                "real10y_chg63d": 0.65,
-                "usdjpy_carry": -4.0,
-            },
-            {
-                "trend_spx": 4.0,
-                "breadth_ma50": 60.0,
-                "vix_level": 16.0,
-                "vix_term": 0.88,
-                "hy_oas": 3.1,
-                "sofr_iorb": -2.0,
-                "real10y_chg63d": 0.05,
-                "usdjpy_carry": 0.0,
-            },
-        ).to_dict(),
     ]
 
     for idx, payload in enumerate(payloads):
@@ -1096,37 +973,6 @@ def test_breadth_thrust_20_session_window_and_rsp_filter() -> None:
     assert res_21.thrust_dates == ()
 
 
-@pytest.mark.parametrize(
-    ("axis_key", "calm_val", "alert_val", "high_val"),
-    [
-        ("trend_spx", 10.0, -2.0, -14.0),
-        ("breadth_ma50", 75.0, 35.0, 15.0),
-        ("vix_level", 12.0, 24.0, 38.0),
-        ("vix_term", 0.84, 0.97, 1.08),
-        ("hy_oas", 2.7, 4.2, 6.8),
-        ("sofr_iorb", -6.0, 2.0, 11.0),
-        ("real10y_chg63d", -0.20, 0.38, 0.72),
-        ("usdjpy_carry", 1.5, -2.4, -4.2),
-    ],
-)
-def test_octant_all_axes_monotonic_stress_and_bands(
-    axis_key: str,
-    calm_val: float,
-    alert_val: float,
-    high_val: float,
-) -> None:
-    s_calm = {ax.key: ax for ax in md.compute_octant_telemetry({axis_key: calm_val}).axes}[axis_key]
-    s_alert = {ax.key: ax for ax in md.compute_octant_telemetry({axis_key: alert_val}).axes}[
-        axis_key
-    ]
-    s_high = {ax.key: ax for ax in md.compute_octant_telemetry({axis_key: high_val}).axes}[axis_key]
-
-    assert s_calm.stress_score is not None and s_calm.band == "normal"
-    assert s_alert.stress_score is not None and s_alert.band == "alert"
-    assert s_high.stress_score is not None and s_high.band == "high"
-    assert 0.0 <= s_calm.stress_score < s_alert.stress_score < s_high.stress_score <= 100.0
-
-
 def test_macro_dimensions_ast_string_literals_free_of_forbidden_words() -> None:
     """Scan EVERY string constant in `macro_dimensions.py` AST against all forbidden terms."""
     src = (DOMAIN_DIR / "macro_dimensions.py").read_text(encoding="utf-8")
@@ -1150,72 +996,10 @@ def test_macro_dimensions_ast_string_literals_free_of_forbidden_words() -> None:
                 )
 
 
-def test_octant_v9_composite_band_unified_75_and_single_axis_breaches() -> None:
-    """v9 fix: 53-score alert + 1 axis >= 75 MUST stay `alert`, never forced to `high`."""
-    # 7 axes near alert (~48) + 1 axis high (VIX=36 -> 85.0) -> composite ~53.0 (alert, NOT high!)
-    axes_53 = {
-        "trend_spx": -1.0,  # ~48.8
-        "breadth_ma50": 38.0,  # ~49.0
-        "vix_level": 36.0,  # 85.0 (>=75 breach)
-        "vix_term": 0.96,  # ~51.0
-        "hy_oas": 3.7,  # ~49.0
-        "sofr_iorb": 0.5,  # ~48.0
-        "real10y_chg63d": 0.32,  # ~48.0
-        "usdjpy_carry": -2.1,  # ~48.0
-    }
-    res_53 = md.compute_octant_telemetry(axes_53)
-    assert res_53.composite_stress_score is not None
-    assert 45.0 <= res_53.composite_stress_score < 75.0
-    assert res_53.composite_band == "alert"
-    assert res_53.has_single_axis_breach is True
-    assert len(res_53.single_axis_breaches) == 1
-    assert res_53.single_axis_breaches[0].key == "vix_level"
-    assert res_53.single_axis_breaches[0].stress_score >= 75.0
-    assert res_53.composite_regime_zh == "多项指标警戒（单轴超阈）"
-
-    # Composite in [70.0, 75.0) MUST be `alert` (70-vs-75 threshold drift unified to >= 75.0).
-    axes_72 = {
-        "trend_spx": -7.2,  # 72.0
-        "breadth_ma50": 26.5,  # 72.0
-        "vix_level": 29.0,  # 72.0
-        "vix_term": 0.995,  # 72.0
-        "hy_oas": 4.85,  # 72.0
-        "sofr_iorb": 4.5,  # 72.0
-        "real10y_chg63d": 0.48,  # 72.0
-        "usdjpy_carry": -2.9,  # 72.0
-    }
-    res_72 = md.compute_octant_telemetry(axes_72)
-    assert res_72.composite_stress_score is not None
-    assert 70.0 <= res_72.composite_stress_score < 75.0
-    assert res_72.composite_band == "alert"
-    assert res_72.has_single_axis_breach is False
-    assert "多项指标进入警戒区" in res_72.composite_regime_zh
-
-    # All 8 axes calm -> `normal` + clean institutional copy.
-    axes_calm = {
-        "trend_spx": 8.0,
-        "breadth_ma50": 72.0,
-        "vix_level": 13.0,
-        "vix_term": 0.85,
-        "hy_oas": 2.8,
-        "sofr_iorb": -5.0,
-        "real10y_chg63d": -0.1,
-        "usdjpy_carry": 1.0,
-    }
-    res_calm = md.compute_octant_telemetry(axes_calm)
-    assert res_calm.composite_band == "normal"
-    assert res_calm.has_single_axis_breach is False
-    assert res_calm.single_axis_breaches == ()
-    assert res_calm.composite_regime_zh == "宏观压力平稳（8项常态）"
-
-    # Multiple breaches sorted descending by stress_score.
-    axes_multi = dict(axes_calm)
-    axes_multi["vix_level"] = 36.0  # 85.0
-    axes_multi["hy_oas"] = 8.0  # 100.0
-    res_multi = md.compute_octant_telemetry(axes_multi)
-    assert res_multi.has_single_axis_breach is True
-    assert [b.key for b in res_multi.single_axis_breaches] == ["hy_oas", "vix_level"]
-    assert res_multi.composite_band == "normal"
+def test_macro_dimensions_v9_institutional_terminology_and_octant_removed() -> None:
+    """Legacy Octant telemetry is deleted; remaining institutional labels stay intact."""
+    assert not hasattr(md, "compute_octant_telemetry")
+    assert not hasattr(md, "OCTANT_AXIS_ORDER")
 
     # Institutional terminology cleanup spot-check.
     col_s2 = md.classify_collateral_state(

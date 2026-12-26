@@ -39,7 +39,10 @@ function formatMetricRaw(metric: MacroStressMetricModel): string {
 }
 
 function MetricPercentileBar({ metric }: { metric: MacroStressMetricModel }) {
-  const hasPct = isNum(metric.percentile) && !metric.stale
+  const isDisplayOnly = Boolean(metric.display_only)
+  const isGatedBenign = Boolean(metric.gated_benign)
+  const isSuppressed = isDisplayOnly || isGatedBenign
+  const hasPct = !isSuppressed && isNum(metric.percentile) && !metric.stale
   const pct = hasPct ? Math.max(0, Math.min(100, metric.percentile!)) : 0
   const isStressed = hasPct && pct >= STRESS_THRESHOLD
   const isCaution = hasPct && pct >= 55 && pct < STRESS_THRESHOLD
@@ -49,6 +52,8 @@ function MetricPercentileBar({ metric }: { metric: MacroStressMetricModel }) {
     <div
       data-testid={`macro-stress-metric-${metric.key}`}
       data-stale={metric.stale ? 'true' : 'false'}
+      data-display-only={isDisplayOnly ? 'true' : 'false'}
+      data-gated-benign={isGatedBenign ? 'true' : 'false'}
       className="flex flex-col gap-1 text-xs tabular-nums"
     >
       <div className="flex items-baseline justify-between gap-2">
@@ -60,41 +65,53 @@ function MetricPercentileBar({ metric }: { metric: MacroStressMetricModel }) {
           <span className={cn(metric.stale || !isNum(metric.raw_value) ? 'text-muted' : 'text-primary font-medium')}>
             {formatMetricRaw(metric)}
           </span>
-          <span
-            className={cn(
-              'min-w-[38px] text-right font-semibold',
-              !hasPct ? 'text-muted' : isStressed ? 'text-neg' : isCaution ? 'text-warn' : 'text-secondary',
-            )}
-          >
-            {metric.stale ? '滞后' : hasPct ? `P${Math.round(pct)}` : '暂缺'}
-          </span>
+          {isDisplayOnly ? (
+            <span className="rounded border border-border bg-elevated px-1.5 py-0 font-sans text-xs font-medium text-muted">
+              仅展示
+            </span>
+          ) : isGatedBenign ? (
+            <span className="rounded border border-pos/25 bg-pos/[0.08] px-1.5 py-0 font-sans text-xs font-medium text-pos">
+              平稳(&lt;10bp)
+            </span>
+          ) : (
+            <span
+              className={cn(
+                'min-w-[38px] text-right font-semibold',
+                !hasPct ? 'text-muted' : isStressed ? 'text-neg' : isCaution ? 'text-warn' : 'text-secondary',
+              )}
+            >
+              {metric.stale ? '滞后' : hasPct ? `P${Math.round(pct)}` : '暂缺'}
+            </span>
+          )}
         </div>
       </div>
 
-      <div
-        role="progressbar"
-        aria-label={`${metric.label} 因果分位`}
-        aria-valuemin={0}
-        aria-valuemax={100}
-        aria-valuenow={hasPct ? Math.round(pct) : undefined}
-        className={cn(
-          'relative h-2 w-full overflow-hidden rounded-full',
-          hasPct ? 'bg-elevated ring-1 ring-border' : 'border border-dashed border-border-strong bg-elevated/50',
-        )}
-      >
-        <span
-          aria-hidden="true"
-          style={{ left: `${STRESS_THRESHOLD}%` }}
-          className="absolute inset-y-0 z-10 w-px bg-slate-500/55"
-          title="70% 压力阈值线"
-        />
-        {hasPct && (
+      {!isSuppressed && (
+        <div
+          role="progressbar"
+          aria-label={`${metric.label} 因果分位`}
+          aria-valuemin={0}
+          aria-valuemax={100}
+          aria-valuenow={hasPct ? Math.round(pct) : undefined}
+          className={cn(
+            'relative h-2 w-full overflow-hidden rounded-full',
+            hasPct ? 'bg-elevated ring-1 ring-border' : 'border border-dashed border-border-strong bg-elevated/50',
+          )}
+        >
           <span
-            style={{ width: `${Math.max(2, pct).toFixed(1)}%` }}
-            className={cn('block h-full rounded-full transition-[width] duration-300', fillCls)}
+            aria-hidden="true"
+            style={{ left: `${STRESS_THRESHOLD}%` }}
+            className="absolute inset-y-0 z-10 w-px bg-slate-500/55"
+            title="70% 压力阈值线"
           />
-        )}
-      </div>
+          {hasPct && (
+            <span
+              style={{ width: `${Math.max(2, pct).toFixed(1)}%` }}
+              className={cn('block h-full rounded-full transition-[width] duration-300', fillCls)}
+            />
+          )}
+        </div>
+      )}
 
       {metric.obs_date && (
         <div className="flex items-center justify-between gap-2 font-mono text-xs text-muted">
@@ -247,7 +264,7 @@ export function MacroStressPanel({
                   </header>
 
                   <div className="flex flex-col gap-3">
-                    {(pillar.metrics ?? []).slice(0, 2).map((metric) => (
+                    {(pillar.metrics ?? []).map((metric) => (
                       <MetricPercentileBar key={metric.key} metric={metric} />
                     ))}
                   </div>
@@ -258,7 +275,7 @@ export function MacroStressPanel({
         </div>
 
         <footer className="flex flex-wrap items-center justify-between gap-2 border-t border-border pt-2.5 text-xs text-muted">
-          <span>每柱严格 2 项独立指标 · 因果扩张分位（严格 ≤ 观测日，样本不足 60 日或滞后 &gt;10 日不计分）</span>
+          <span>四柱因果扩张分位（严格 ≤ 观测日，信用以长历史 BAA10Y 计分、HY OAS 仅展示、SOFR−IORB &lt;10bp 视作平稳，样本 &lt;60 日或滞后 &gt;10 日不计分）</span>
           <span className="font-mono">版本 {macroStress?.version ?? 'v1'}</span>
         </footer>
       </div>

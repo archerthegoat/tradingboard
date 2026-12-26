@@ -1,6 +1,5 @@
 """Offline unit tests for PR 3 Sidecar updates:
-1. Daily brief stress score scale clarity (`stress_score_scale: "0-8"` +
-   `octant_composite_score_0_100` + prompt scale distinction).
+1. Daily brief unified `macro_stress` + `P1/P2/P3` facts & prompt (zero legacy 0-8 / Octant).
 2. Ring 1 `propose_theme_members_update` tool:
    - Schema registration & allowlist separation (`GET /api/themes` Ring 0,
      `PUT /api/themes/{sym}/members` & `POST /api/data/refresh/symbols` Ring 1 only).
@@ -115,35 +114,93 @@ def _sample_themes_payload() -> dict[str, Any]:
 # ---------------------------------------------------------------------------
 
 
-def test_daily_brief_stress_score_scale_and_octant_composite_score():
+def test_daily_brief_unified_macro_stress_and_p1_p2_p3_compaction():
     compacted = server._compact_daily_brief_radar(
         {
             "as_of": "2026-12-18",
             "daily_verdict": {
                 "posture_code": "balanced",
-                "posture_label": "中性偏稳",
+                "posture_label": "中性均衡",
+                "headline": "中性均衡：宏观压力 1/4（常态均衡），P1 尾部系数 1.0×。",
                 "stress_score": 2,
+            },
+            "macro_stress": {
+                "state": "normal",
+                "state_label": "常态均衡",
+                "stressed_pillar_count": 1,
+                "available_pillar_count": 4,
+                "pillars": [
+                    {
+                        "key": "trend_breadth",
+                        "title": "趋势与广度",
+                        "state": "normal",
+                        "state_label": "平稳",
+                        "score": 32.0,
+                    },
+                    {
+                        "key": "rates_carry",
+                        "title": "利率与曲线",
+                        "state": "stressed",
+                        "state_label": "承压",
+                        "score": 78.5,
+                    },
+                ],
+            },
+            "production_summary": {
+                "p1": {"state": "normal", "state_label": "常态运行", "haircut": 1.0},
+                "p2": [
+                    {
+                        "symbol": "SPX",
+                        "votes_on": 3,
+                        "votes_total": 3,
+                        "rung": 1.0,
+                        "target_exposure": 0.95,
+                        "effective_exposure": 0.95,
+                    }
+                ],
+                "p3": {
+                    "status": "ok",
+                    "spy_above_200dma": True,
+                    "top_symbols": ["XLK", "XLI", "XLF"],
+                    "defensive_asset": None,
+                    "effective_equity_budget": 0.95,
+                },
             },
             "market_summary": {
                 "overall_state": "normal",
-                "regime_label": "四支柱平稳",
+                "regime_label": "常态均衡",
                 "octant_compass": {"composite_score": 37.6},
             },
         }
     )
     dv = compacted["daily_verdict"]
-    assert dv["stress_score"] == 2
-    assert dv["stress_score_scale"] == "0-8"
-    assert dv["octant_composite_score_0_100"] == 37.6
-    assert compacted["market_summary"]["octant_composite_score_0_100"] == 37.6
-    assert "0-8" in server._DAILY_BRIEF_SYSTEM_PROMPT
-    assert "0-100" in server._DAILY_BRIEF_SYSTEM_PROMPT
+    assert "stress_score" not in dv
+    assert "stress_score_scale" not in dv
+    assert "octant_composite_score_0_100" not in dv
+    assert "combined_exposure_pct" not in compacted
+    assert compacted["macro_stress"]["state"] == "normal"
+    assert compacted["macro_stress"]["stressed_pillar_count"] == 1
+    assert compacted["macro_stress"]["available_pillar_count"] == 4
+    assert len(compacted["macro_stress"]["pillars"]) == 2
+    assert compacted["p1"] == {"state": "normal", "state_label": "常态运行", "haircut": 1.0}
+    assert compacted["p2"][0]["symbol"] == "SPX"
+    assert compacted["p3"]["top_symbols"] == ["XLK", "XLI", "XLF"]
 
-    # Also works cleanly when no octant score is present.
-    compacted_no_oct = server._compact_daily_brief_radar({"daily_verdict": {"stress_score": 0}})
-    assert compacted_no_oct["daily_verdict"]["stress_score"] == 0
-    assert compacted_no_oct["daily_verdict"]["stress_score_scale"] == "0-8"
-    assert "octant_composite_score_0_100" not in compacted_no_oct["daily_verdict"]
+    prompt = server._DAILY_BRIEF_SYSTEM_PROMPT
+    assert "macro_stress" in prompt
+    assert "p1.haircut" in prompt
+    assert "0-8" not in prompt
+    assert "0-100" not in prompt
+    assert "四柱压力计数" not in prompt
+    assert "octant_composite_score_0_100" not in prompt
+    assert "八象限" not in prompt
+
+    # Works cleanly when optional sections are omitted.
+    compacted_min = server._compact_daily_brief_radar({"daily_verdict": {"posture_label": "中性"}})
+    assert compacted_min["macro_stress"] is None
+    assert compacted_min["p1"] is None
+    assert "stress_score" not in compacted_min["daily_verdict"]
+    assert "stress_score_scale" not in compacted_min["daily_verdict"]
 
 
 # ---------------------------------------------------------------------------

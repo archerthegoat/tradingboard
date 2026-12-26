@@ -24,21 +24,24 @@ const marketPayload = {
     previous_date: null,
     changes: [],
   },
-  four_pillars: {
-    provenance: 'descriptive_telemetry',
+  macro_stress: {
+    version: 'v1',
     as_of: '2026-12-10',
-    overall_state: 'normal',
-    regime_label: '常态扩张',
+    state: 'normal',
+    raw_state: 'normal',
+    state_label: '常态扩张',
+    stressed_pillar_count: 0,
+    available_pillar_count: 4,
+    calm_streak: 2,
+    exit_required_days: 2,
+    hysteresis_active: false,
+    summary_zh: '4 支柱中 0 项处于高压分位（≥70），宏观压力处于常态扩张。',
     pillars: [
-      { key: 'trend_breadth', title: '趋势 & 广度', state: 'normal', state_label: '正常', summary: '', metrics: [] },
-      { key: 'vol_tail', title: '波动 & 尾部', state: 'normal', state_label: '正常', summary: '', metrics: [] },
-      { key: 'credit_funding', title: '信用 & 资金', state: 'alert', state_label: '警戒', summary: '', metrics: [] },
-      { key: 'rates_carry', title: '利率 & 套息', state: 'normal', state_label: '正常', summary: '', metrics: [] },
+      { key: 'trend_breadth', title: '趋势 & 广度', score: 30, stressed: false, state: 'normal', state_label: '平稳', available_metrics: 2, metrics: [] },
+      { key: 'vol_tail', title: '波动 & 尾部', score: 20, stressed: false, state: 'normal', state_label: '平稳', available_metrics: 2, metrics: [] },
+      { key: 'credit_funding', title: '信用 & 资金', score: 40, stressed: false, state: 'normal', state_label: '平稳', available_metrics: 2, metrics: [] },
+      { key: 'rates_carry', title: '利率 & 套息', score: 35, stressed: false, state: 'normal', state_label: '平稳', available_metrics: 2, metrics: [] },
     ],
-    trend_breadth: { key: 'trend_breadth', title: '趋势 & 广度', state: 'normal', state_label: '正常', summary: '', metrics: [] },
-    vol_tail: { key: 'vol_tail', title: '波动 & 尾部', state: 'normal', state_label: '正常', summary: '', metrics: [] },
-    credit_funding: { key: 'credit_funding', title: '信用 & 资金', state: 'alert', state_label: '警戒', summary: '', metrics: [] },
-    rates_carry: { key: 'rates_carry', title: '利率 & 套息', state: 'normal', state_label: '正常', summary: '', metrics: [] },
   },
   plumbing: {
     as_of: '2026-12-10',
@@ -266,15 +269,6 @@ test('v12.0 /radar renders pure deterministic WarRoomIntelligencePlate with ZERO
             pricing_source: 'fed_futures',
             pricing_source_note_zh: '',
           },
-          octant_telemetry: {
-            axes: [],
-            composite_stress_score: 38.4,
-            composite_band: 'normal',
-            composite_regime_zh: '风险温和可控',
-            available_axes: 8,
-            single_axis_breaches: [{ key: 'hy_oas', label_zh: 'HY 利差', stress_score: 78 }],
-            has_single_axis_breach: true,
-          },
           postclose_confirmation: {
             as_of: '2026-12-10',
             columns: [],
@@ -373,7 +367,6 @@ test('v12.0 /radar renders pure deterministic WarRoomIntelligencePlate with ZERO
             posture_label: '常态均衡',
             headline: '市场维持常态均衡。',
             drivers: ['信用利差平稳'],
-            stress_score: 0,
             n_risk_warnings: 0,
             n_bottom_fishing: 0,
             watchlist_alert_count: 0,
@@ -481,8 +474,9 @@ test('v12.0 /radar renders pure deterministic WarRoomIntelligencePlate with ZERO
   await waitFor(() => expect(within(hud).getByTestId('daily-posture-badge')).toHaveTextContent('常态均衡'))
   expect(within(hud).getByTestId('daily-posture-badge').className).toContain('text-primary')
   expect(hud.className).not.toContain('tb-plate')
-  expect(await within(hud).findByTestId('octant-stress-pillar')).toHaveTextContent('38.4')
-  expect(within(hud).getByTestId('hero-vol-term')).toHaveTextContent('2/2')
+  expect(within(hud).queryByTestId('octant-stress-pillar')).toBeNull()
+  expect(within(hud).getByTestId('hero-vol-term')).not.toHaveTextContent('2/2')
+  expect(within(hud).getByTestId('hero-vol-term')).toHaveTextContent(/升水|趋平|倒挂/)
   expect(within(hud).getByTestId('ribbon-opex')).toBeInTheDocument()
   expect(within(hud).getByTestId('ribbon-fed-12m')).toBeInTheDocument()
   expect(await within(hud).findByTestId('ribbon-fed-12m')).toHaveTextContent('降50bp/2.0次')
@@ -584,7 +578,6 @@ test('v11.0 /radar surfaces urgent red-light exceptions (pending dossiers, fired
               event_keys: ['vix_term_stress'],
               count: 1,
             },
-            stress_score: 2,
             n_risk_warnings: 1,
             n_bottom_fishing: 0,
             watchlist_alert_count: 1,

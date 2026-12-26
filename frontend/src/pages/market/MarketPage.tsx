@@ -1,6 +1,6 @@
 import { useQuery, useQueryClient } from '@tanstack/react-query'
 import { ChevronDown, ChevronRight } from 'lucide-react'
-import { Fragment, lazy, Suspense, useEffect, useMemo, useRef, useState } from 'react'
+import { Fragment, lazy, Suspense, useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { useLocation, useNavigate, useSearchParams } from 'react-router'
 import {
   type BreadthScreen,
@@ -18,6 +18,8 @@ import {
   type VolatilityScreenV17,
 } from '@/api/queries'
 import { useReportAiContext } from '@/components/AiWorkspaceContext'
+import { DRAG_TOOLTIP, useDshDrag } from '@/components/dshDrag'
+import { DraggableContextBlock } from '@/components/ModuleCard'
 import {
   Disclosure,
   PageSkeleton,
@@ -52,20 +54,18 @@ const VolatilityPage = lazy(() => loadVol().then((m) => ({ default: m.Volatility
 const SectorsPage = lazy(() => loadSectors().then((m) => ({ default: m.SectorsPage })))
 const PlumbingPanel = lazy(() => loadPlumbing().then((m) => ({ default: m.PlumbingPanel })))
 
-export type MarketTab = 'macro' | 'sectors' | 'volatility' | 'liquidity'
+export type MarketTab = 'macro' | 'sectors' | 'volatility'
 
 const TABS: readonly { key: MarketTab; label: string }[] = [
-  { key: 'macro', label: '宏观压力' },
-  { key: 'sectors', label: '板块轮动' },
-  { key: 'volatility', label: '波动与路径' },
-  { key: 'liquidity', label: '流动性详情' },
+  { key: 'macro', label: '宏观与流动性' },
+  { key: 'sectors', label: '板块与广度' },
+  { key: 'volatility', label: '波动与期权' },
 ]
 
 const ANCHOR_KEYS = new Set(['VIX', 'VIX_RATIO', 'MOVE', 'HY_OAS', 'HYG_IEF', 'US10Y', 'REAL10Y', 'CURVE_2Y', 'DXY', 'USDJPY', 'GOLD'])
 const CARD_QUICK: Record<string, string> = { SPX: 'SPY', SPY: 'SPY', NDX: 'QQQ', QQQ: 'QQQ', IWM: 'IWM', RSP: 'RSP', HYG_IEF: 'HYG', GOLD: 'GLD', US10Y: 'TLT' }
 
 function parseTab(raw: string | null, hash: string): MarketTab {
-  if (raw === 'liquidity' || raw === 'plumbing' || hash === '#plumbing') return 'liquidity'
   if (raw === 'volatility' || raw === 'options') return 'volatility'
   if (raw === 'sectors' || raw === 'breadth' || raw === 'breadth_sectors' || raw === 'cross_asset' || raw === 'rotation' || hash === '#cross-asset') {
     return 'sectors'
@@ -88,18 +88,21 @@ function formatCreditReading(item: CreditLiquidityCard): string {
 }
 
 /**
- * `/market` — 4 Focused Sub-Tabs (v17 /max):
- * 1. `宏观压力` (macro): MacroStressPanel (Hero) + MacroChartsTab + FedRatePathCard + collapsed NarrativeTimeline drawer
- * 2. `板块轮动` (sectors): SectorsPage (11 SPDR default + RRG v2) + CrossAssetMatrixCard + BreadthPage (no 3-ring gauge)
- * 3. `波动与路径` (volatility): SpxPathConeCard (Hero) + VRP/Term + Volume PCR & OPEX + IV nodes drawer
- * 4. `流动性详情` (liquidity): PlumbingPanel (Hero, plain Chinese labels) + Rates/Credit detail drawer
+ * `/market` — 3 Focused Sub-Tabs (v18):
+ * 1. `宏观与流动性` (macro): MacroStressPanel (Hero) + UnifiedRatesUsdPanel (2Y/10Y/20Y-TLT/30Y/Real10Y/10Y−2Y/DXY/USDJPY)
+ *    + MacroChartsTab + PlumbingPanel (`#plumbing`) + FedRatePathCard + collapsed NarrativeTimeline & Core Readings drawers
+ * 2. `板块与广度` (sectors): SectorsPage (11 SPDR default + RRG v2) + CrossAssetMatrixCard + BreadthPage
+ * 3. `波动与期权` (volatility): VRP/Term + Volume PCR & OPEX + IV nodes drawer + link to `/radar` SPX 5D Cone
  */
 export function MarketPage() {
   const qc = useQueryClient()
   const navigate = useNavigate()
   const location = useLocation()
   const [searchParams] = useSearchParams()
-  const activeTab = parseTab(searchParams.get('tab'), location.hash)
+  const rawTabParam = searchParams.get('tab')
+  const activeTab = parseTab(rawTabParam, location.hash)
+  const wantsPlumbingScroll =
+    location.hash === '#plumbing' || rawTabParam === 'liquidity' || rawTabParam === 'plumbing'
 
   const mainRef = useRef<HTMLElement>(null)
   const prevTabRef = useRef<MarketTab>(activeTab)
@@ -109,11 +112,11 @@ export function MarketPage() {
   useEffect(() => {
     if (prevTabRef.current !== activeTab) {
       prevTabRef.current = activeTab
-      if (mainRef.current && !location.hash) {
+      if (mainRef.current && !location.hash && !wantsPlumbingScroll) {
         mainRef.current.scrollTop = 0
       }
     }
-  }, [activeTab, location.hash])
+  }, [activeTab, location.hash, wantsPlumbingScroll])
 
   useEffect(() => {
     if (activeTab === 'sectors' && location.hash === '#cross-asset') {
@@ -129,11 +132,17 @@ export function MarketPage() {
 
   const query = useQuery(marketQuery)
   const breadth = useQuery({ ...breadthQuery, enabled: activeTab === 'macro' || activeTab === 'sectors' })
-  const volQuery = useQuery({ ...volatilityQuery, enabled: activeTab === 'volatility' || activeTab === 'liquidity' })
+  const volQuery = useQuery({ ...volatilityQuery, enabled: activeTab === 'macro' || activeTab === 'volatility' })
   const status = useQuery(statusQuery)
 
   const data = query.data as MarketScreenV17 | undefined
   const volData = volQuery.data as VolatilityScreenV17 | undefined
+
+  useEffect(() => {
+    if (activeTab === 'macro' && wantsPlumbingScroll) {
+      document.getElementById('plumbing')?.scrollIntoView?.({ behavior: 'smooth', block: 'start' })
+    }
+  }, [activeTab, wantsPlumbingScroll, volData?.funding_credit_leverage])
 
   const staleByCardKey = useMemo(() => {
     const map = new Map<string, StaleStatus>()
@@ -146,15 +155,14 @@ export function MarketPage() {
   const warmTab = (tab: MarketTab) => {
     if (tab === 'macro') {
       void qc.prefetchQuery(macroChartsQuery('MAX'))
+      void loadPlumbing().catch(() => undefined)
+      void qc.prefetchQuery(volatilityQuery)
     } else if (tab === 'sectors') {
       void loadBreadth().catch(() => undefined)
       void loadSectors().catch(() => undefined)
       void qc.prefetchQuery(sectorsQuery)
     } else if (tab === 'volatility') {
       void loadVol().catch(() => undefined)
-      void qc.prefetchQuery(volatilityQuery)
-    } else if (tab === 'liquidity') {
-      void loadPlumbing().catch(() => undefined)
       void qc.prefetchQuery(volatilityQuery)
     }
   }
@@ -237,7 +245,13 @@ export function MarketPage() {
                 {fundingMeta && (
                   <button
                     type="button"
-                    onClick={() => navigate('/market?tab=liquidity')}
+                    onClick={() => {
+                      if (activeTab === 'macro') {
+                        document.getElementById('plumbing')?.scrollIntoView?.({ behavior: 'smooth', block: 'start' })
+                      } else {
+                        navigate('/market#plumbing')
+                      }
+                    }}
                     className="whitespace-nowrap hover:text-primary"
                   >
                     资金面{' '}
@@ -251,7 +265,7 @@ export function MarketPage() {
           </section>
         </div>
 
-        {/* Sub-tab 1: 宏观压力 (1 Hero + 2 Cards + 1 Detail Drawer) */}
+        {/* Sub-tab 1: 宏观与流动性 (MacroStress + Rates/Curve/USD + MacroCharts + Plumbing + FedRatePath + drawers) */}
         {activeTab === 'macro' && (
           <>
             {query.isError && !data && (
@@ -260,8 +274,59 @@ export function MarketPage() {
               </p>
             )}
             <MacroStressPanel macroStress={data?.macro_stress ?? null} asOf={data?.as_of ?? null} />
+            <UnifiedRatesUsdPanel
+              market={data ?? null}
+              crossAssetMatrix={crossAssetMatrix}
+              staleByCardKey={staleByCardKey}
+            />
             <MacroChartsTab marketDataOverride={data ?? null} />
+
+            {/* Always-visible Liquidity Plumbing Section (#plumbing) */}
+            <div data-section="plumbing" className="flex flex-col gap-3">
+              <div className="flex flex-wrap items-center justify-between gap-2">
+                <h2 className="text-heading font-semibold tracking-tight text-primary">流动性管道与资金水位</h2>
+                <Segmented
+                  ariaLabel="流动性图表区间"
+                  value={liquidityRange}
+                  options={CHART_RANGE_OPTIONS}
+                  onChange={setLiquidityRange}
+                  size="xs"
+                />
+              </div>
+
+              {volQuery.isPending ? (
+                <div id="plumbing" className="scroll-mt-16">
+                  <PageSkeleton />
+                </div>
+              ) : plumbing ? (
+                <DraggableContextBlock
+                  moduleId="market:liquidity-plumbing"
+                  kind="liquidity_plumbing"
+                  title="流动性管道与利率信用详情"
+                  asOf={volData?.as_of ?? data?.as_of ?? null}
+                  route="/market#plumbing"
+                  getContext={() => ({
+                    funding_state: data?.plumbing?.funding_state ?? null,
+                    range: liquidityRange,
+                  })}
+                >
+                  <Suspense fallback={<PageSkeleton />}>
+                    <PlumbingPanel data={plumbing} range={liquidityRange} />
+                  </Suspense>
+                </DraggableContextBlock>
+              ) : (
+                <section
+                  id="plumbing"
+                  data-module-id="market:liquidity-plumbing"
+                  className="tb-plate scroll-mt-16 p-6 text-center text-xs text-muted"
+                >
+                  暂无联储隔夜资金管道数据，待宏观数据同步后展示。
+                </section>
+              )}
+            </div>
+
             {data && <FedRatePathCard fedRatePath={data.fed_rate_path} />}
+
             {data && (
               <Disclosure
                 ariaLabel="历史宏观体制转折回放折叠栏"
@@ -281,58 +346,6 @@ export function MarketPage() {
                   />
                 </div>
               </Disclosure>
-            )}
-          </>
-        )}
-
-        {/* Sub-tab 2: 板块轮动 (11 SPDR RRG v2 + 8-row CrossAssetMatrixCard + cleaned BreadthPage) */}
-        {activeTab === 'sectors' && (
-          <div className="flex flex-col gap-5 pt-1">
-            <Suspense fallback={<PageSkeleton variant="sectors" />}>
-              <SectorsPage embedded />
-            </Suspense>
-            <div id="cross-asset" className="scroll-mt-16">
-              <CrossAssetMatrixCard matrix={crossAssetMatrix} />
-            </div>
-            <Suspense fallback={<PageSkeleton />}>
-              <BreadthPage embedded />
-            </Suspense>
-          </div>
-        )}
-
-        {/* Sub-tab 3: 波动与路径 (replaces /options) */}
-        {activeTab === 'volatility' && (
-          <div className="flex flex-col gap-4 pt-1">
-            <Suspense fallback={<PageSkeleton />}>
-              <VolatilityPage embedded />
-            </Suspense>
-          </div>
-        )}
-
-        {/* Sub-tab 4: 流动性详情 (PlumbingPanel + Core Rates/Credit Detail Drawer) */}
-        {activeTab === 'liquidity' && (
-          <div className="flex flex-col gap-4 pt-1">
-            <div className="flex flex-wrap items-center justify-between gap-2">
-              <h2 className="text-heading font-semibold tracking-tight text-primary">流动性管道与利率信用详情</h2>
-              <Segmented
-                ariaLabel="流动性图表区间"
-                value={liquidityRange}
-                options={CHART_RANGE_OPTIONS}
-                onChange={setLiquidityRange}
-                size="xs"
-              />
-            </div>
-
-            {volQuery.isPending ? (
-              <PageSkeleton />
-            ) : plumbing ? (
-              <Suspense fallback={<PageSkeleton />}>
-                <PlumbingPanel data={plumbing} range={liquidityRange} />
-              </Suspense>
-            ) : (
-              <section className="tb-plate p-6 text-center text-xs text-muted">
-                暂无联储隔夜资金管道数据，待宏观数据同步后展示。
-              </section>
             )}
 
             {(totalReadings > 0 || creditItems.length > 0) && (
@@ -362,10 +375,182 @@ export function MarketPage() {
                 </div>
               </Disclosure>
             )}
+          </>
+        )}
+
+        {/* Sub-tab 2: 板块与广度 (11 SPDR RRG v2 + 8-row CrossAssetMatrixCard + cleaned BreadthPage) */}
+        {activeTab === 'sectors' && (
+          <div className="flex flex-col gap-5 pt-1">
+            <Suspense fallback={<PageSkeleton variant="sectors" />}>
+              <SectorsPage embedded />
+            </Suspense>
+            <div id="cross-asset" className="scroll-mt-16">
+              <CrossAssetMatrixCard matrix={crossAssetMatrix} />
+            </div>
+            <Suspense fallback={<PageSkeleton />}>
+              <BreadthPage embedded />
+            </Suspense>
+          </div>
+        )}
+
+        {/* Sub-tab 3: 波动与期权 (replaces /options; SPX 5D Cone lives on /radar) */}
+        {activeTab === 'volatility' && (
+          <div className="flex flex-col gap-4 pt-1">
+            <Suspense fallback={<PageSkeleton />}>
+              <VolatilityPage embedded />
+            </Suspense>
           </div>
         )}
       </div>
     </main>
+  )
+}
+
+const RATES_USD_ITEMS: readonly { key: string; label: string; quickSymbol?: string }[] = [
+  { key: 'US2Y', label: '2Y 美债' },
+  { key: 'US10Y', label: '10Y 美债', quickSymbol: 'TLT' },
+  { key: 'TLT', label: '20Y (TLT)', quickSymbol: 'TLT' },
+  { key: 'US30Y', label: '30Y 美债' },
+  { key: 'REAL10Y', label: 'Real 10Y' },
+  { key: 'CURVE_2Y', label: '10Y−2Y' },
+  { key: 'DXY', label: 'DXY' },
+  { key: 'USDJPY', label: 'USD/JPY' },
+]
+
+function UnifiedRatesUsdPanel({
+  market,
+  crossAssetMatrix,
+  staleByCardKey,
+}: {
+  market: MarketScreenV17 | null
+  crossAssetMatrix: MarketScreenV17['cross_asset_matrix'] | null | undefined
+  staleByCardKey: Map<string, StaleStatus>
+}) {
+  const { openQuickFact } = useQuickFact()
+  const cardByKey = useMemo(() => {
+    const map = new Map<string, MarketCard>()
+    for (const grp of market?.groups ?? []) {
+      for (const card of grp.cards ?? []) {
+        map.set(card.key.toUpperCase(), card)
+      }
+    }
+    return map
+  }, [market?.groups])
+
+  const tltRow = useMemo(
+    () => (crossAssetMatrix?.rows ?? []).find((r) => r.symbol.toUpperCase() === 'TLT') ?? null,
+    [crossAssetMatrix?.rows],
+  )
+
+  return (
+    <DraggableContextBlock
+      moduleId="market:rates-usd"
+      kind="rates_curve_usd"
+      title="利率、曲线与美元面板"
+      asOf={market?.as_of ?? null}
+      route="/market"
+      symbols={['TLT', 'DXY', 'USDJPY']}
+      compact
+      testId="unified-rates-usd-panel"
+      getContext={() => ({
+        us2y: cardByKey.get('US2Y')?.value ?? null,
+        us10y: cardByKey.get('US10Y')?.value ?? null,
+        us30y: cardByKey.get('US30Y')?.value ?? null,
+        real10y: cardByKey.get('REAL10Y')?.value ?? null,
+        spread_10y_2y: cardByKey.get('CURVE_2Y')?.value ?? null,
+        dxy: cardByKey.get('DXY')?.value ?? null,
+        usdjpy: cardByKey.get('USDJPY')?.value ?? null,
+        tlt_1m_pct: tltRow?.ret_1m ?? null,
+      })}
+    >
+      <section aria-label="利率、曲线与美元核心指标" className="tb-plate flex flex-col gap-3 p-4 sm:p-5">
+        <div className="flex flex-wrap items-center justify-between gap-2">
+          <h2 className="text-sm font-semibold tracking-tight text-primary">利率、收益率曲线与美元</h2>
+          {market?.as_of && (
+            <span className="font-mono text-xs text-muted tabular-nums">截至 {market.as_of}</span>
+          )}
+        </div>
+        <div className="grid grid-cols-2 gap-2.5 sm:grid-cols-4 lg:grid-cols-8">
+          {RATES_USD_ITEMS.map((item) => {
+            if (item.key === 'TLT') {
+              const card = cardByKey.get('TLT')
+              const stale = Boolean(card && staleByCardKey.get(card.key)?.stale)
+              const tltRet1m = typeof tltRow?.ret_1m === 'number' && Number.isFinite(tltRow.ret_1m) ? tltRow.ret_1m : null
+              const primaryValue = card?.value != null
+                ? reading(card.value, card.unit)
+                : tltRet1m != null
+                  ? `${tltRet1m > 0 ? '+' : ''}${tltRet1m.toFixed(1)}%`
+                  : '—'
+              const subText = card?.value != null
+                ? (card.change_1d != null ? `1日 ${delta(card.change_1d, card.change_mode, card.unit)}` : '长债 ETF')
+                : tltRow?.above_200dma != null
+                  ? `1M · ${tltRow.above_200dma ? '200MA上' : '200MA下'}`
+                  : '长债 ETF 1M'
+              return (
+                <button
+                  key={item.key}
+                  type="button"
+                  data-testid={`rates-tile-${item.key}`}
+                  onClick={() => openQuickFact('TLT')}
+                  className={cn(
+                    'flex flex-col justify-between gap-1 rounded-xl border border-border bg-elevated/75 px-3 py-2.5 text-left transition-colors hover:border-border-strong hover:bg-hover/70 tabular-nums',
+                    stale && 'border-dashed opacity-75',
+                  )}
+                >
+                  <span className="text-xs font-medium text-muted whitespace-nowrap">{item.label}</span>
+                  <strong className="font-mono text-base font-semibold text-primary whitespace-nowrap">
+                    {primaryValue}
+                  </strong>
+                  <span className="font-mono text-xs text-secondary whitespace-nowrap">
+                    {subText}
+                  </span>
+                </button>
+              )
+            }
+
+            const card = cardByKey.get(item.key)
+            const sInfo = card ? staleByCardKey.get(card.key) : undefined
+            const stale = Boolean(sInfo?.stale)
+            const valText = card ? reading(card.value, card.unit) : '—'
+            const dText = card && card.change_1d != null ? delta(card.change_1d, card.change_mode, card.unit) : '—'
+            const cls = cn(
+              'flex flex-col justify-between gap-1 rounded-xl border border-border bg-elevated/75 px-3 py-2.5 text-left tabular-nums',
+              stale && 'border-dashed opacity-75',
+              item.quickSymbol && 'transition-colors hover:border-border-strong hover:bg-hover/70 cursor-pointer',
+            )
+            const inner = (
+              <>
+                <div className="flex items-center justify-between gap-1">
+                  <span className="text-xs font-medium text-muted whitespace-nowrap">{item.label}</span>
+                  {stale && <span className="text-xs font-medium text-warn whitespace-nowrap">滞后</span>}
+                </div>
+                <strong className={cn('font-mono text-base font-semibold whitespace-nowrap', stale ? 'text-muted' : 'text-primary')}>
+                  {valText}
+                </strong>
+                <span className={cn('font-mono text-xs whitespace-nowrap', stale ? 'text-muted' : card ? riskColor(card.change_1d, card.risk_off) : 'text-muted')}>
+                  {card && card.change_1d != null ? `1日 ${dText}` : '—'}
+                </span>
+              </>
+            )
+            return item.quickSymbol ? (
+              <button
+                key={item.key}
+                type="button"
+                data-testid={`rates-tile-${item.key}`}
+                onClick={() => openQuickFact(item.quickSymbol!)}
+                className={cls}
+              >
+                {inner}
+              </button>
+            ) : (
+              <div key={item.key} data-testid={`rates-tile-${item.key}`} className={cls}>
+                {inner}
+              </div>
+            )
+          })}
+        </div>
+      </section>
+    </DraggableContextBlock>
   )
 }
 
@@ -387,8 +572,29 @@ function CoreReadingsTable({
     { title: '核心风险、信用与利率锚', cards: anchorCards },
   ].filter((g) => g.cards.length > 0)
 
+  const resolveCorePayload = useCallback(
+    () => ({
+      moduleId: 'market:core-readings',
+      kind: 'market_core_readings',
+      title: '核心风险与利率锚',
+      route: '/market#plumbing',
+      data: {
+        count: equityCards.length + anchorCards.length,
+      },
+    }),
+    [anchorCards.length, equityCards.length],
+  )
+  const coreDragProps = useDshDrag(resolveCorePayload, {
+    moduleId: 'market:core-readings',
+  })
+
   return (
-    <section aria-label="核心风险与利率锚" className="tb-porcelain overflow-x-auto">
+    <section
+      {...coreDragProps}
+      title={DRAG_TOOLTIP}
+      aria-label="核心风险与利率锚"
+      className="tb-porcelain overflow-x-auto"
+    >
       <table className="w-full border-collapse text-table tabular-nums">
         <thead className="sticky top-0 z-10 bg-elevated text-xs text-muted">
           <tr className="border-b border-border">
@@ -489,8 +695,27 @@ function CreditLiquidityTable({
   screenAsOf: string | null
 }) {
   const [expandedKey, setExpandedKey] = useState<string | null>(null)
+  const resolveCreditPayload = useCallback(
+    () => ({
+      moduleId: 'market:credit-liquidity',
+      kind: 'credit_liquidity_table',
+      title: '信用与跨资产流动性',
+      asOf: screenAsOf,
+      route: '/market#plumbing',
+      data: { count: items.length },
+    }),
+    [items.length, screenAsOf],
+  )
+  const creditDragProps = useDshDrag(resolveCreditPayload, {
+    moduleId: 'market:credit-liquidity',
+  })
   return (
-    <section aria-label="信用与跨资产流动性" className="tb-porcelain overflow-x-auto">
+    <section
+      {...creditDragProps}
+      title={DRAG_TOOLTIP}
+      aria-label="信用与跨资产流动性"
+      className="tb-porcelain overflow-x-auto"
+    >
       <table className="w-full border-collapse text-table tabular-nums">
         <thead className="bg-elevated text-xs text-secondary">
           <tr className="border-b border-border">

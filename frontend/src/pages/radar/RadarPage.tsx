@@ -63,7 +63,6 @@ export function RadarPage() {
             volatility={volatilityQ.data ?? null}
             collateralState={desk.collateralState}
             volTermHysteresis={desk.volTermHysteresis}
-            octantTelemetry={marketQ.data?.octant_telemetry ?? null}
             postcloseConfirmation={marketQ.data?.postclose_confirmation ?? null}
             activeEvents={activeEvents}
             rawFundingKey={desk.rawFundingKey}

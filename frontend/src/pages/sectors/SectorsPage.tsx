@@ -88,11 +88,11 @@ const CLUSTER_PILLS: readonly { value: ClusterFilter; label: string }[] = [
   { value: 'cyclical_bio', label: '周期国防' },
 ]
 
-// Expanded default trail length to 6 weeks / 10 days (up to backend TRAIL_WEEKS=12 / 20 days).
+// Default trail length calibrated to 4 weeks / 3 days for readable RRG geometry (up to 12w / 20d).
 const DEFAULT_TRAIL: TrailPrefs = {
   periodByGroup: { xl: 'week', themes: 'week', styles: 'week' },
-  weeks: 6,
-  days: 10,
+  weeks: 4,
+  days: 3,
 }
 
 const RRG_VS_SCATTER_EXPLAINER = [
@@ -205,7 +205,7 @@ export function SectorsPage({
       : 'all'
 
   const [detailPeriod, setDetailPeriod] = useLocalStorageState<Period>('tb.sectors.detailPeriod', 'day')
-  const [trailPrefs, setTrailPrefs] = useLocalStorageState<TrailPrefs>('tb.sectors.trail.v8', DEFAULT_TRAIL)
+  const [trailPrefs, setTrailPrefs] = useLocalStorageState<TrailPrefs>('tb.sectors.trail.v9', DEFAULT_TRAIL)
   const [hovered, setHovered] = useState<string | null>(null)
   const [drawerFocusWithin, setDrawerFocusWithin] = useState(false)
 
