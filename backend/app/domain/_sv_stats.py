@@ -173,7 +173,7 @@ def derive_strategy_hypothesis_family(
     """Deterministically derive server-side `hypothesis_family` from semantic spec + event lineage.
 
     Format:
-    - `strategy-proto-v1.4`: `strategy:v14:{objective}:{category}:{'+'.join(sorted(buckets))}`
+    - `strategy-proto-v1.4`: `strategy:v14:{objective}:{'+'.join(sorted(buckets))}`
     - `strategy-proto-v1.0..v1.3`: `strategy:{objective}:{'+'.join(sorted(roots))}` (frozen)
     Clients may never supply or override this string.
     """
@@ -231,7 +231,7 @@ def derive_strategy_hypothesis_family(
                 pass
 
     if is_v1_4:
-        return f"strategy:v14:{spec.objective_enum}:{spec.category}:{'+'.join(sorted(tokens))}"
+        return f"strategy:v14:{spec.objective_enum}:{'+'.join(sorted(tokens))}"
     else:
         return f"strategy:{spec.objective_enum}:{'+'.join(sorted(tokens))}"
 

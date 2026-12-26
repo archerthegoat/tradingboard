@@ -392,16 +392,11 @@ def test_factor_screen_audit_logging_and_v14_lineage_deflation(
         assert store.count_screening_audit(conn, kind="strategy", stage="factor_screen") == 2
         spec = _drawdown_spec("SPY", "Lineage Test")
         spec_json = json.dumps(
-            {
-                **sp.semantic_spec_dict(spec),
-                "name": spec.name,
-                "description": spec.description,
-                "category": spec.category,
-            },
+            {**sp.semantic_spec_dict(spec), "name": spec.name, "description": spec.description},
             sort_keys=True,
         )
         fam_v12 = "strategy:drawdown:EQUITY_SPX"
-        fam_v14 = "strategy:v14:drawdown:trend_following:US_EQUITY_BROAD"
+        fam_v14 = "strategy:v14:drawdown:US_EQUITY_BROAD"
         lin_v12 = store.compute_strategy_lineage_snapshot(
             conn,
             spec_json=spec_json,
@@ -739,17 +734,12 @@ def test_migration_33_parity_v32_upgrade_and_v14_persistence(
 
         spec = _drawdown_spec("SPY", "Mig33 Spec")
         spec_json = json.dumps(
-            {
-                **sp.semantic_spec_dict(spec),
-                "name": spec.name,
-                "description": spec.description,
-                "category": spec.category,
-            },
+            {**sp.semantic_spec_dict(spec), "name": spec.name, "description": spec.description},
             sort_keys=True,
         )
         sh = spec.spec_hash()
         fam_v12 = "strategy:drawdown:EQUITY_SPX"
-        fam_v14 = "strategy:v14:drawdown:trend_following:US_EQUITY_BROAD"
+        fam_v14 = "strategy:v14:drawdown:US_EQUITY_BROAD"
 
         def _fields(
             proto: str,
@@ -1027,12 +1017,7 @@ def test_v14_list_hydration_fdr_and_promote_parity(
         evidence_grade: str | None = None,
     ) -> int:
         spec_json = json.dumps(
-            {
-                **sp.semantic_spec_dict(spec),
-                "name": spec.name,
-                "description": spec.description,
-                "category": spec.category,
-            },
+            {**sp.semantic_spec_dict(spec), "name": spec.name, "description": spec.description},
             sort_keys=True,
         )
         sh = spec.spec_hash()
@@ -1149,7 +1134,6 @@ def test_v14_list_hydration_fdr_and_promote_parity(
                             **sp.semantic_spec_dict(spec),
                             "name": spec.name,
                             "description": spec.description,
-                            "category": spec.category,
                         },
                     },
                     headers=agent_hdr,
@@ -1158,8 +1142,8 @@ def test_v14_list_hydration_fdr_and_promote_parity(
                 ids[key] = int(r.json()["id"])
 
             fam_spy_v12 = "strategy:drawdown:EQUITY_SPX"
-            fam_spy_v14 = "strategy:v14:drawdown:trend_following:US_EQUITY_BROAD"
-            fam_tlt_v14 = "strategy:v14:drawdown:trend_following:US_RATES"
+            fam_spy_v14 = "strategy:v14:drawdown:US_EQUITY_BROAD"
+            fam_tlt_v14 = "strategy:v14:drawdown:US_RATES"
             conn = db.connect(db_file)
             try:
                 # spy_v14 has older v1.2 explore + newer v1.4 explore + v1.4 promotable.
@@ -1228,7 +1212,7 @@ def test_v14_list_hydration_fdr_and_promote_parity(
                     fdr_thr=0.1,
                     fdr_pass=1,
                     oos_pass=1,
-                    oos_peek_count=1,
+                    oos_peek_count=2,
                     evidence_grade="dev_significant_oos_consistent",
                 )
                 # spy_only has ONLY a v1.4 explore trial (zero v1.2 rows).
@@ -1380,39 +1364,48 @@ def test_v19_canonical_family_min_trl_backtest_audit_and_opex_anchor(
         == "strategy:drawdown:EQUITY_SPX"
     )
 
-    # v1.4 collapses ETF swaps into canonical coarse asset buckets + category.
+    # v1.4 collapses ETF swaps into canonical coarse asset buckets (independent of category).
     v14 = sp.STRATEGY_PROTOCOL_VERSION_V1_4
+    s_spy_custom = sp.parse_strategy_spec(
+        {
+            **sp.semantic_spec_dict(s_spy),
+            "name": "SPY Custom Label",
+            "description": "Same semantic spec with different free-label category",
+            "category": "custom",
+        }
+    )
     assert (
         sv.derive_strategy_hypothesis_family(s_spy, {}, protocol_version=v14)
+        == sv.derive_strategy_hypothesis_family(s_spy_custom, {}, protocol_version=v14)
         == sv.derive_strategy_hypothesis_family(s_qqq, {}, protocol_version=v14)
         == sv.derive_strategy_hypothesis_family(s_iwm, {}, protocol_version=v14)
-        == "strategy:v14:drawdown:trend_following:US_EQUITY_BROAD"
+        == "strategy:v14:drawdown:US_EQUITY_BROAD"
     )
     assert (
         sv.derive_strategy_hypothesis_family(s_tlt, {}, protocol_version=v14)
         == sv.derive_strategy_hypothesis_family(s_ief, {}, protocol_version=v14)
-        == "strategy:v14:drawdown:trend_following:US_RATES"
+        == "strategy:v14:drawdown:US_RATES"
     )
     assert (
         sv.derive_strategy_hypothesis_family(s_xlk, {}, protocol_version=v14)
         == sv.derive_strategy_hypothesis_family(s_smh, {}, protocol_version=v14)
-        == "strategy:v14:drawdown:trend_following:US_SECTORS"
+        == "strategy:v14:drawdown:US_SECTORS"
     )
     assert (
         sv.derive_strategy_hypothesis_family(s_gld, {}, protocol_version=v14)
-        == "strategy:v14:drawdown:trend_following:COMMODITIES"
+        == "strategy:v14:drawdown:COMMODITIES"
     )
     assert (
         sv.derive_strategy_hypothesis_family(s_efa, {}, protocol_version=v14)
-        == "strategy:v14:drawdown:trend_following:INTL_EQUITY"
+        == "strategy:v14:drawdown:INTL_EQUITY"
     )
     assert (
         sv.derive_strategy_hypothesis_family(s_hyg, {}, protocol_version=v14)
-        == "strategy:v14:drawdown:trend_following:CREDIT"
+        == "strategy:v14:drawdown:CREDIT"
     )
     assert (
         sv.derive_strategy_hypothesis_family(s_aapl, {}, protocol_version=v14)
-        == "strategy:v14:drawdown:trend_following:AAPL"
+        == "strategy:v14:drawdown:AAPL"
     )
 
     # 2. v1.4 drawdown dev_min_trl uses active excess d_b_dev, v1.2 keeps r_b_dev - c_on.
@@ -1451,7 +1444,7 @@ def test_v19_canonical_family_min_trl_backtest_audit_and_opex_anchor(
     assert len(captured_series) == 2
     assert captured_series[0] != captured_series[1]
     assert rep_v12.hypothesis_family == "strategy:drawdown:EQUITY_SPX"
-    assert rep_v14.hypothesis_family == "strategy:v14:drawdown:trend_following:US_EQUITY_BROAD"
+    assert rep_v14.hypothesis_family == "strategy:v14:drawdown:US_EQUITY_BROAD"
 
     # 3. radar._format_opex_chip anchors to parsed as_of FIRST, falls back to now.date().
     now_dt = datetime(2026, 12, 20, 15, 0, tzinfo=UTC)
@@ -1505,3 +1498,20 @@ def test_v19_canonical_family_min_trl_backtest_audit_and_opex_anchor(
             main_app.dependency_overrides.pop(get_conn, None)
             ro_conn.close()
     memo.clear()
+
+    # 5. `tb strategies qualify --help` exposes optional --protocol-version flag cleanly.
+    import argparse
+
+    from app.cli import qualify as qualify_cli
+
+    root_p = argparse.ArgumentParser()
+    sub_p = root_p.add_subparsers()
+    qualify_cli.add_strategies_qualify_subcommand(sub_p, lambda _p: None)
+    parsed_default = root_p.parse_args(["qualify", "--spec", "x.json"])
+    assert parsed_default.protocol_version is None
+    parsed_v14 = root_p.parse_args(
+        ["qualify", "--spec", "x.json", "--protocol-version", "strategy-proto-v1.4"]
+    )
+    assert parsed_v14.protocol_version == "strategy-proto-v1.4"
+    qual_sub = sub_p.choices["qualify"]
+    assert "--protocol-version" in qual_sub.format_help()
