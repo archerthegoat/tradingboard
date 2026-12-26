@@ -2563,7 +2563,12 @@ def _build_radar_core_uncached(conn: sqlite3.Connection, now: datetime) -> Radar
         production_signals=production_signals,
         now=now,
     )
-    now_utc_iso = now.astimezone(UTC).isoformat(timespec="seconds").replace("+00:00", "Z")
+    now_utc_iso = (
+        (now if now.tzinfo is not None else now.replace(tzinfo=UTC))
+        .astimezone(UTC)
+        .isoformat(timespec="seconds")
+        .replace("+00:00", "Z")
+    )
     news_latest_at, news_count_72h = _read_news_freshness(
         conn, since_72h_iso=since_macro_iso, now_iso=now_utc_iso
     )

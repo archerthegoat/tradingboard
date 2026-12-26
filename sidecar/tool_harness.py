@@ -3116,7 +3116,32 @@ def _sanitize_history(
         else:
             break
     kept_rev.reverse()
-    return kept_rev
+    normalized: list[dict[str, str]] = []
+    for msg in kept_rev:
+        if normalized and normalized[-1]["role"] == msg["role"]:
+            merged = f"{normalized[-1]['content']}\n\n{msg['content']}"
+            normalized[-1]["content"] = merged[-6000:]
+        else:
+            normalized.append(msg)
+    while normalized and normalized[0]["role"] == "assistant":
+        normalized.pop(0)
+    while normalized and normalized[-1]["role"] == "user":
+        normalized.pop()
+    if normalized:
+        total = 0
+        trimmed_rev: list[dict[str, str]] = []
+        for msg in reversed(normalized):
+            if total + len(msg["content"]) <= max_total_chars:
+                trimmed_rev.append(msg)
+                total += len(msg["content"])
+            else:
+                break
+        trimmed_rev.reverse()
+        while trimmed_rev and trimmed_rev[0]["role"] == "assistant":
+            trimmed_rev.pop(0)
+        return trimmed_rev
+    else:
+        return []
 
 
 def _compact_digest_json(

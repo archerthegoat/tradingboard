@@ -268,7 +268,12 @@ export function DailyWarRoomVerdictCard({
         key: 'spx',
         label: 'SPX',
         value: spxFormatted ?? '—',
-        subtext: spxChg1d != null ? fmtSignedPct(spxChg1d, 2) : undefined,
+        subtext:
+          spxChg1d != null
+            ? Math.abs(spxChg1d) < 0.005
+              ? '0.00%'
+              : fmtSignedPct(spxChg1d, 2)
+            : undefined,
         testId: 'ribbon-spx',
         valueTestId: 'hero-spx-value',
         odometer: spxFormatted != null,

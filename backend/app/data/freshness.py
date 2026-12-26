@@ -9,7 +9,7 @@ from __future__ import annotations
 import json
 import sqlite3
 from dataclasses import dataclass
-from datetime import date, datetime, timedelta
+from datetime import UTC, date, datetime, timedelta
 from pathlib import Path
 from typing import Literal
 
@@ -622,8 +622,17 @@ def evaluate_freshness(
         pass
 
     news_as_of: str | None = None
+    now_utc_iso = (
+        (now if now.tzinfo is not None else now.replace(tzinfo=UTC))
+        .astimezone(UTC)
+        .isoformat(timespec="seconds")
+        .replace("+00:00", "Z")
+    )
     try:
-        news_row = conn.execute("SELECT MAX(published_at) FROM news_briefs").fetchone()
+        news_row = conn.execute(
+            "SELECT MAX(published_at) FROM news_briefs WHERE published_at <= ?",
+            (now_utc_iso,),
+        ).fetchone()
         if news_row is not None and news_row[0]:
             news_as_of = str(news_row[0]).strip()[:10] or None
         else:

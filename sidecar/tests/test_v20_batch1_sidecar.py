@@ -292,7 +292,9 @@ def test_digest_and_history_truncation_limits() -> None:
         "error": "HTTP 404 not found",
     }
 
-    # MAX_HISTORY_TOTAL_CHARS keeps newest messages within 36,000 chars.
+    # MAX_HISTORY_TOTAL_CHARS keeps newest messages within 36,000 chars and
+    # enforces alternating (user, assistant) turns starting with user and ending
+    # with assistant so deepseek-reasoner never gets HTTP 400.
     history = [
         {"role": "user" if i % 2 == 0 else "assistant", "content": f"M{i:02d}_" + "a" * 5000}
         for i in range(10)
@@ -301,8 +303,24 @@ def test_digest_and_history_truncation_limits() -> None:
     total_chars = sum(len(m["content"]) for m in sanitized)
     assert total_chars <= tool_harness.MAX_HISTORY_TOTAL_CHARS == 36_000
     assert sanitized[-1]["content"].startswith("M09_")
-    assert sanitized[0]["content"].startswith("M03_")
-    assert len(sanitized) == 7
+    assert sanitized[-1]["role"] == "assistant"
+    assert sanitized[0]["content"].startswith("M04_")
+    assert sanitized[0]["role"] == "user"
+    assert len(sanitized) == 6
+    assert [m["role"] for m in sanitized] == ["user", "assistant"] * 3
+
+    # Consecutive same-role turns coalesce and trailing user turns are dropped.
+    messy_history = [
+        {"role": "assistant", "content": "orphan"},
+        {"role": "user", "content": "u1"},
+        {"role": "user", "content": "u2"},
+        {"role": "assistant", "content": "a1"},
+        {"role": "user", "content": "dangling-user"},
+    ]
+    clean_messy = tool_harness._sanitize_history(messy_history)
+    assert [m["role"] for m in clean_messy] == ["user", "assistant"]
+    assert clean_messy[0]["content"] == "u1\n\nu2"
+    assert clean_messy[1]["content"] == "a1"
 
 
 def test_fast_mode_emits_double_newline_separator_after_preamble() -> None:
