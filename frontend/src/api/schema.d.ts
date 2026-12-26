@@ -871,7 +871,7 @@ export interface paths {
         put?: never;
         /**
          * Backtest Strategy Stateless Endpoint
-         * @description Stateless Dev-only descriptive backtest preview (query_only=ON, zero FDR pollution).
+         * @description Dev-only descriptive backtest preview (zero ledger writes, audited idempotently).
          */
         post: operations["backtestStrategyStateless"];
         delete?: never;
@@ -1277,7 +1277,7 @@ export interface paths {
         };
         /**
          * Screen Math Factor Get Endpoint
-         * @description Read-only GET Stage-0 causal factor screener strictly sealed `< FINAL_OOS_START`.
+         * @description GET Stage-0 causal factor screener strictly sealed `< FINAL_OOS_START`.
          */
         get: operations["screenMathFactorGet"];
         put?: never;
@@ -4315,6 +4315,8 @@ export interface components {
             ts_ic_mean?: number | null;
             /** Ts Ic N Assets */
             ts_ic_n_assets: number;
+            /** Ts Ic Hac T Stat */
+            ts_ic_hac_t_stat?: number | null;
         };
         /** FactorLabFamilyCountModel */
         FactorLabFamilyCountModel: {
@@ -4458,12 +4460,27 @@ export interface components {
             by_horizon: {
                 [key: string]: components["schemas"]["FactorHorizonStatsModel"];
             };
+            /** Selected Horizon */
+            selected_horizon?: number | null;
+            /**
+             * N Horizons Tested
+             * @default 0
+             */
+            n_horizons_tested: number;
+            /**
+             * Eval Track
+             * @default cross_sectional
+             * @enum {string}
+             */
+            eval_track: "cross_sectional" | "time_series";
             /** Rank Ic Mean */
             rank_ic_mean?: number | null;
             /** Rank Ic Ir */
             rank_ic_ir?: number | null;
             /** Ts Ic Mean */
             ts_ic_mean?: number | null;
+            /** Ts Ic Hac T Stat */
+            ts_ic_hac_t_stat?: number | null;
             /** Ic Decay */
             ic_decay: {
                 [key: string]: number | null;
@@ -4478,6 +4495,10 @@ export interface components {
             hac_alpha_t_stat?: number | null;
             /** Hac Alpha P Value */
             hac_alpha_p_value?: number | null;
+            /** Hac Alpha Net T Stat */
+            hac_alpha_net_t_stat?: number | null;
+            /** Mimic Turnover Ann */
+            mimic_turnover_ann?: number | null;
             /** Ols R Squared */
             ols_r_squared?: number | null;
             /** Ols Condition Number */
@@ -5845,9 +5866,15 @@ export interface components {
             as_of?: string | null;
             /**
              * Window
-             * @default 1500
+             * @default 5000
              */
             window: number;
+            /**
+             * Track
+             * @default cross_sectional
+             * @enum {string}
+             */
+            track: "cross_sectional" | "time_series";
             /**
              * Include Mimic Returns
              * @default false
@@ -7168,6 +7195,16 @@ export interface components {
              * @default
              */
             summary_zh: string;
+            /**
+             * Evidence Status
+             * @default unvalidated_baseline
+             */
+            evidence_status: string;
+            /**
+             * Evidence Label Zh
+             * @default 未过账本验真基线
+             */
+            evidence_label_zh: string;
             /** Episodes */
             episodes?: components["schemas"]["P1EpisodeModel"][];
             stats: components["schemas"]["P1StatsModel"];
@@ -7300,6 +7337,16 @@ export interface components {
              * @default 0.15
              */
             vol_target: number;
+            /**
+             * Evidence Status
+             * @default unvalidated_baseline
+             */
+            evidence_status: string;
+            /**
+             * Evidence Label Zh
+             * @default 未过账本验真基线
+             */
+            evidence_label_zh: string;
             /** Items */
             items?: components["schemas"]["P2IndexCtaItemModel"][];
             /** Annotations */
@@ -7477,6 +7524,16 @@ export interface components {
              * @default
              */
             summary_zh: string;
+            /**
+             * Evidence Status
+             * @default unvalidated_dev_negative_shadow
+             */
+            evidence_status: string;
+            /**
+             * Evidence Label Zh
+             * @default 影子 Dev 负超额 · 未验真基线
+             */
+            evidence_label_zh: string;
         };
         /** PcaVerdictModel */
         PcaVerdictModel: {
@@ -15598,6 +15655,7 @@ export interface operations {
                 symbols?: string | null;
                 window?: number;
                 embargo_sessions?: number;
+                track?: "cross_sectional" | "time_series";
                 as_of?: string | null;
             };
             header?: never;
