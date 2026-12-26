@@ -1040,3 +1040,184 @@ def test_p3_window_5000_panels_hints_feedback_and_repair_retry(tmp_path: Path):
     assert gen_res["repair_attempted"] is True
     assert call_idx[0] == 2
     assert gen_res["written_count"] == 3
+
+
+def test_v19_compiler_xasset18_dates_none_corr_lossless_and_single_factor(tmp_path: Path):
+    # 1. Pre-registered xasset18_2004 panel has exact 18 ETFs (no HYG/SLV/RSP/DBC).
+    expected_18 = (
+        "SPY",
+        "QQQ",
+        "IWM",
+        "TLT",
+        "IEF",
+        "GLD",
+        "EFA",
+        "EEM",
+        "SMH",
+        "XLK",
+        "XLF",
+        "XLE",
+        "XLV",
+        "XLI",
+        "XLP",
+        "XLU",
+        "XLB",
+        "XLY",
+    )
+    assert compiler_mod.PRE_REGISTERED_PANELS["xasset18_2004"] == expected_18
+    assert compiler_mod.MAX_STORED_MIMIC_RETURNS >= 5000
+
+    # 2. Full 5000-session mimic_dates + mimic_returns preserved; None max_corr_registry preserved;
+    #    panel & symbols recorded on registry entry.
+    reg_path = tmp_path / "reg.json"
+    reg = compiler_mod.load_factor_registry(reg_path, "2026-12-26")
+    n_sessions = 4500
+    dates_5k = [f"2005-{(i // 300) + 1:02d}-{(i % 28) + 1:02d}_{i:04d}" for i in range(n_sessions)]
+    rets_5k = [0.001 * math.sin(0.05 * i) for i in range(n_sessions)]
+    entry = compiler_mod.record_screened_factor(
+        reg,
+        utc_date="2026-12-26",
+        expression="ema(21) / ema(126) - 1",
+        name="EMA Trend 18",
+        family="trend",
+        economic_hypothesis="cross-asset trend",
+        strategy3_mapping={},
+        panel="xasset18_2004",
+        screen_result={
+            "valid": True,
+            "passed": True,
+            "max_corr_registry": None,
+            "mimic_dates": dates_5k,
+            "mimic_returns": rets_5k,
+        },
+    )
+    assert len(entry["mimic_dates"]) == n_sessions
+    assert len(entry["mimic_returns"]) == n_sessions
+    assert entry["metrics"]["max_corr_registry"] is None
+    assert entry["panel"] == "xasset18_2004"
+    assert entry["symbols"] == list(expected_18)
+
+    # 3. Date-aligned _pearson_corr_opt beats shifted tail-alignment; legacy fallback still works.
+    base_dates = [f"2020-01-{i + 1:02d}" for i in range(30)]
+    xs = [float(i) for i in range(30)]
+    # Same series shifted by 5 days with matching dates -> corr == 1.0 by date, lower by tail!
+    corr_aligned = compiler_mod._pearson_corr_opt(
+        xs,
+        xs[5:],
+        x_dates=base_dates,
+        y_dates=base_dates[5:],
+    )
+    assert corr_aligned is not None and corr_aligned > 0.999
+    # Legacy fallback without mimic_dates still computes finite tail-aligned corr.
+    corr_legacy = compiler_mod._pearson_corr_opt(
+        _orth_series(0.0, 60),
+        _orth_series(0.0, 60),
+    )
+    assert corr_legacy is not None and corr_legacy > 0.999
+    # Date-aligned opposite series with overlapping dates is detected as correlated (>=0.70).
+    assert (
+        compiler_mod._combo_is_orthogonal(
+            [
+                {"mimic_dates": base_dates, "mimic_returns": xs},
+                {"mimic_dates": base_dates[5:], "mimic_returns": xs[5:]},
+            ]
+        )
+        is False
+    )
+
+    # 4. Lossless deterministic defaults (no idx % n rotation) & exact screened universe preserved.
+    surv_3 = [
+        {
+            "expr_hash": "a" * 64,
+            "expression": "ema(16) - ema(64)",
+            "family": "trend",
+            "status": "passed",
+            "panel": "sectors_9",
+            "symbols": list(compiler_mod.PRE_REGISTERED_PANELS["sectors_9"]),
+        },
+        {
+            "expr_hash": "b" * 64,
+            "expression": "vol(20)",
+            "family": "vol_regime",
+            "status": "passed",
+            "panel": "sectors_9",
+            "symbols": list(compiler_mod.PRE_REGISTERED_PANELS["sectors_9"]),
+        },
+        {
+            "expr_hash": "c" * 64,
+            "expression": "cs_rank(rs(126, SPY))",
+            "family": "cross_sectional",
+            "status": "passed",
+            "panel": "sectors_9",
+            "symbols": list(compiler_mod.PRE_REGISTERED_PANELS["sectors_9"]),
+        },
+    ]
+    specs = compiler_mod.compile_factors_to_strategy3(surv_3, max_combos=3)
+    assert len(specs) == 3
+    for s in specs:
+        assert s["sizing"]["mode"] == "inv_vol"
+        assert s["execution"]["rebalance_cadence"] == "weekly"
+        assert s["execution"]["defensive_asset"] == "IEF"
+        assert "DBC" not in s["universe"]["symbols"]
+        assert "EFA" not in s["universe"]["symbols"]
+        assert set(s["universe"]["symbols"]) == set(compiler_mod.PRE_REGISTERED_PANELS["sectors_9"])
+        sp.parse_strategy_spec(s)
+
+    # 5. Single-factor compilation works for trend & vol_regime (no fake tsmom(126) on vol-only).
+    single_trend = compiler_mod.compile_factors_to_strategy3([entry], max_combos=3)
+    assert len(single_trend) == 1
+    assert set(single_trend[0]["universe"]["symbols"]) == set(expected_18) - {"IEF"}
+    sp.parse_strategy_spec(single_trend[0])
+
+    single_vol = compiler_mod.compile_factors_to_strategy3(
+        [
+            {
+                "expr_hash": "d" * 64,
+                "expression": "vol(20)",
+                "family": "vol_regime",
+                "status": "passed",
+                "panel": "sectors_9",
+            }
+        ],
+        max_combos=3,
+    )
+    assert len(single_vol) == 1
+    assert single_vol[0]["selection"] == {}
+    sp.parse_strategy_spec(single_vol[0])
+
+    # 6. Fail-closed skipping of unexpressible factors (F12 reversal diff, /vol, roc(5), ts_zscore,
+    #    and lone cross_sectional without a regime partner).
+    unexpressible = [
+        {"expression": "cs_rank(roc(252)) - cs_rank(roc(5))", "family": "cross_sectional"},
+        {"expression": "cs_rank(roc(126) / vol(63))", "family": "cross_sectional"},
+        {"expression": "roc(5)", "family": "trend"},
+        {"expression": "ts_zscore(vol(20), 63)", "family": "vol_regime"},
+        {"expression": "cs_rank(rs(126, SPY))", "family": "cross_sectional"},
+    ]
+    comp_unexp, skipped = compiler_mod.compile_factors_with_diagnostics(unexpressible, max_combos=3)
+    assert comp_unexp == []
+    reasons = {item["expression"]: item["reason"] for item in skipped}
+    assert reasons["cs_rank(roc(252)) - cs_rank(roc(5))"] == "unsupported_multi_horizon_cs"
+    assert reasons["cs_rank(roc(126) / vol(63))"] == "unexpressible_vol_scaling"
+    assert reasons["roc(5)"] == "unsupported_short_roc_window"
+    assert reasons["ts_zscore(vol(20), 63)"] == "unsupported_op_ts_zscore"
+    assert reasons["cs_rank(rs(126, SPY))"] == "cs_requires_regime_partner"
+
+    # 7. Incompatible screened universes fail closed instead of inventing DBC/EFA.
+    incomp, incomp_skipped = compiler_mod.compile_factors_with_diagnostics(
+        [
+            {
+                "expression": "ema(16) - ema(64)",
+                "family": "trend",
+                "symbols": ["QQQ"],
+            },
+            {
+                "expression": "vol(20)",
+                "family": "vol_regime",
+                "symbols": ["TLT"],
+            },
+        ],
+        max_combos=3,
+    )
+    assert incomp == []
+    assert any(s["reason"] == "incompatible_screened_universes" for s in incomp_skipped)
