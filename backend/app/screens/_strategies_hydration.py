@@ -440,7 +440,7 @@ def _strategy_row_to_model(
         )
         if not missing_ev:
             hypothesis_family = store._derive_expected_family_from_resolved_refs(
-                parsed_spec, resolved_refs
+                parsed_spec, resolved_refs, protocol_version=row_proto
             )
             try:
                 _, dev_fp, latest_common, sim_dev_hash = _cached_dev_fingerprint(

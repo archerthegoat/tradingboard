@@ -35,6 +35,12 @@ from app.domain.bars import Bar
 
 PILLARS_VERSION = "v1"
 ALERT_BUDGET_PER_YEAR = 3.0
+P1_EVIDENCE_STATUS = "unvalidated_baseline"
+P1_EVIDENCE_LABEL_ZH = "未过账本验真基线"
+P2_EVIDENCE_STATUS = "unvalidated_baseline"
+P2_EVIDENCE_LABEL_ZH = "未过账本验真基线"
+P3_EVIDENCE_STATUS = "unvalidated_dev_negative_shadow"
+P3_EVIDENCE_LABEL_ZH = "影子 Dev 负超额 · 未验真基线"
 
 P1_ENTER_DAYS = 3
 P1_EXIT_DAYS = 2
@@ -176,6 +182,8 @@ class P1TailOverlayResult:
     episodes: tuple[P1Episode, ...]
     stats: P1Stats
     transitions: tuple[P1Transition, ...]
+    evidence_status: str = P1_EVIDENCE_STATUS
+    evidence_label_zh: str = P1_EVIDENCE_LABEL_ZH
 
     def to_dict(self) -> dict[str, Any]:
         return {
@@ -195,6 +203,8 @@ class P1TailOverlayResult:
             "long_history_credit_leg": self.long_history_credit_leg,
             "live_only_modifiers": list(self.live_only_modifiers),
             "summary_zh": self.summary_zh,
+            "evidence_status": self.evidence_status,
+            "evidence_label_zh": self.evidence_label_zh,
             "episodes": [ep.to_dict() for ep in self.episodes],
             "stats": self.stats.to_dict(),
             "transitions": [tr.to_dict() for tr in self.transitions],
@@ -312,12 +322,16 @@ class P2IndexCtaResult:
     vol_target: float
     items: tuple[P2IndexCtaItem, ...]
     annotations: tuple[P2Annotation, ...]
+    evidence_status: str = P2_EVIDENCE_STATUS
+    evidence_label_zh: str = P2_EVIDENCE_LABEL_ZH
 
     def to_dict(self) -> dict[str, Any]:
         return {
             "version": self.version,
             "lookbacks": list(self.lookbacks),
             "vol_target": self.vol_target,
+            "evidence_status": self.evidence_status,
+            "evidence_label_zh": self.evidence_label_zh,
             "items": [it.to_dict() for it in self.items],
             "annotations": [an.to_dict() for an in self.annotations],
         }
@@ -401,6 +415,8 @@ class P3SectorRotationResult:
     items: tuple[P3SectorItem, ...]
     recent_rebalances: tuple[P3RebalanceEvent, ...]
     summary_zh: str
+    evidence_status: str = P3_EVIDENCE_STATUS
+    evidence_label_zh: str = P3_EVIDENCE_LABEL_ZH
 
     def to_dict(self) -> dict[str, Any]:
         return {
@@ -422,6 +438,8 @@ class P3SectorRotationResult:
             "items": [it.to_dict() for it in self.items],
             "recent_rebalances": [rb.to_dict() for rb in self.recent_rebalances],
             "summary_zh": self.summary_zh,
+            "evidence_status": self.evidence_status,
+            "evidence_label_zh": self.evidence_label_zh,
         }
 
 
@@ -1597,11 +1615,17 @@ def compute_p3_sector_rotation(
 __all__ = [
     "ALERT_BUDGET_PER_YEAR",
     "P1_ENTER_DAYS",
+    "P1_EVIDENCE_LABEL_ZH",
+    "P1_EVIDENCE_STATUS",
     "P1_EXIT_DAYS",
     "P1_LIVE_ONLY_MODIFIERS",
     "P1_LONG_HISTORY_CREDIT_LEG",
+    "P2_EVIDENCE_LABEL_ZH",
+    "P2_EVIDENCE_STATUS",
     "P2_LOOKBACKS",
     "P2_VOL_TARGET",
+    "P3_EVIDENCE_LABEL_ZH",
+    "P3_EVIDENCE_STATUS",
     "P3_EXIT_RANK_BUFFER",
     "P3_TOP_K",
     "PILLARS_VERSION",

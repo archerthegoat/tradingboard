@@ -518,7 +518,9 @@ def validate_strategy(
     else:
         pass
 
-    hypothesis_family = derive_strategy_hypothesis_family(spec, bundle.event_metadata)
+    hypothesis_family = derive_strategy_hypothesis_family(
+        spec, bundle.event_metadata, protocol_version=eff_protocol_version
+    )
     spec_hash = spec.spec_hash()
     dev_scored_end, _ = resolve_dev_scored_cutoff(spec, bundle, oos_start=oos_start)
     emb = sp.effective_embargo_sessions(spec)
@@ -585,7 +587,7 @@ def validate_strategy(
     dev_hac_a = compute_hac_sharpe(d_a_dev)
     dev_hac_b = compute_hac_sharpe(d_b_dev)
     dev_dates_scored = dev_mats.dates[dev_start_idx : dev_end_idx + 1]
-    if spec.objective_enum == "drawdown":
+    if spec.objective_enum == "drawdown" and not is_v1_4:
         min_trl_series = [r_b_dev[i] - dev_mats.c_on[dev_start_idx + i] for i in range(n_dev)]
     else:
         min_trl_series = d_b_dev

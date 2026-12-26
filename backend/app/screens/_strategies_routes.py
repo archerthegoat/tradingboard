@@ -442,7 +442,7 @@ def run_strategy_trial_endpoint(
             pass
 
         hypothesis_family = store._derive_expected_family_from_resolved_refs(
-            validated_spec, resolved_refs
+            validated_spec, resolved_refs, protocol_version=req_proto
         )
         _, data_tier, survivorship_unverified = resolve_universe_tiers_and_survivorship(
             conn, validated_spec
@@ -1029,14 +1029,33 @@ def get_strategy_signal_endpoint(
 )
 def backtest_strategy_stateless_endpoint(
     body: StrategyBacktestRequest,
-    conn: ReadConn,
+    conn: Conn,
+    now: Now,
 ) -> StrategyBacktestResponse:
-    """Stateless Dev-only descriptive backtest preview (query_only=ON, zero FDR pollution)."""
+    """Dev-only descriptive backtest preview (zero ledger writes, audited idempotently)."""
     try:
         parsed_spec = sp.parse_strategy_spec(_spec_input_to_raw_dict(body.spec))
-        return build_stateless_strategy_backtest(conn, parsed_spec, as_of=body.as_of)
+        resp = build_stateless_strategy_backtest(conn, parsed_spec, as_of=body.as_of)
     except (ValueError, sp.StrategySpecError) as exc:
         raise HTTPException(status_code=422, detail=str(exc)) from exc
+    ts = now.astimezone(UTC).isoformat(timespec="seconds").replace("+00:00", "Z")
+    try:
+        inserted = store.record_screening_audit(
+            conn,
+            created_at=ts,
+            kind="strategy",
+            hypothesis_family=resp.hypothesis_family,
+            spec_hash=parsed_spec.spec_hash(),
+            stage="stateless_backtest",
+            reason=f"objective={parsed_spec.objective_enum}",
+        )
+        if inserted:
+            conn.commit()
+        else:
+            pass
+    except sqlite3.OperationalError:
+        pass
+    return resp
 
 
 @router.get(

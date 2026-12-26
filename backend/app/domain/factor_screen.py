@@ -39,9 +39,13 @@ MIN_CS_ASSETS = 3
 MIN_IC_DATES = 20
 MIN_TS_OBS = 30
 MIN_CORR_OBS = 20
+MIMIC_ONE_WAY_COST_BPS = 5.0
+MIMIC_ONE_WAY_COST_RATE = MIMIC_ONE_WAY_COST_BPS / 10_000.0
 DEFAULT_HORIZONS: tuple[int, ...] = (5, 21)
 DEFAULT_DECAY_HORIZONS: tuple[int, ...] = (1, 5, 10, 21)
 DEFAULT_BENCHMARKS: tuple[str, ...] = ("SPY", "QQQ", "IWM", "TLT")
+
+EvalTrack = Literal["cross_sectional", "time_series"]
 
 _SYMBOL_RE = re.compile(r"^[A-Z0-9][A-Z0-9._\-]{0,23}$")
 _EPS = 1e-12
@@ -119,6 +123,7 @@ class HorizonStats:
     rank_ic_n_dates: int
     ts_ic_mean: float | None
     ts_ic_n_assets: int
+    ts_ic_hac_t_stat: float | None = None
 
     def to_dict(self) -> dict[str, Any]:
         return {
@@ -129,6 +134,7 @@ class HorizonStats:
             "rank_ic_n_dates": self.rank_ic_n_dates,
             "ts_ic_mean": _finite(self.ts_ic_mean),
             "ts_ic_n_assets": self.ts_ic_n_assets,
+            "ts_ic_hac_t_stat": _finite(self.ts_ic_hac_t_stat),
         }
 
 
@@ -165,6 +171,12 @@ class FactorScreenResult:
     failed_reasons: tuple[str, ...]
     mimic_dates: tuple[str, ...] = ()
     mimic_returns: tuple[float | None, ...] = ()
+    selected_horizon: int | None = None
+    n_horizons_tested: int = 0
+    eval_track: EvalTrack = "cross_sectional"
+    ts_ic_hac_t_stat: float | None = None
+    mimic_turnover_ann: float | None = None
+    hac_alpha_net_t_stat: float | None = None
 
     def to_dict(self, *, include_mimic_returns: bool = False) -> dict[str, Any]:
         payload: dict[str, Any] = {
@@ -183,15 +195,21 @@ class FactorScreenResult:
             "start_date": self.start_date,
             "end_date": self.end_date,
             "by_horizon": {k: v.to_dict() for k, v in self.by_horizon.items()},
+            "selected_horizon": self.selected_horizon,
+            "n_horizons_tested": self.n_horizons_tested,
+            "eval_track": self.eval_track,
             "rank_ic_mean": _finite(self.rank_ic_mean),
             "rank_ic_ir": _finite(self.rank_ic_ir),
             "ts_ic_mean": _finite(self.ts_ic_mean),
+            "ts_ic_hac_t_stat": _finite(self.ts_ic_hac_t_stat),
             "ic_decay": {k: _finite(v) for k, v in self.ic_decay.items()},
             "lag1_autocorr": _finite(self.lag1_autocorr),
             "max_corr_registry": _finite(self.max_corr_registry),
             "hac_alpha_ann_pct": _finite(self.hac_alpha_ann_pct),
             "hac_alpha_t_stat": _finite(self.hac_alpha_t_stat),
             "hac_alpha_p_value": _finite(self.hac_alpha_p_value),
+            "hac_alpha_net_t_stat": _finite(self.hac_alpha_net_t_stat),
+            "mimic_turnover_ann": _finite(self.mimic_turnover_ann),
             "ols_r_squared": _finite(self.ols_r_squared),
             "ols_condition_number": _finite(self.ols_condition_number),
             "ols_valid": self.ols_valid,
@@ -718,6 +736,79 @@ def _compute_forward_returns(rets_2d: np.ndarray, horizon: int) -> np.ndarray:
     return fwd
 
 
+def _compute_ts_ic_hac_t_stat(
+    signal: np.ndarray,
+    fwd: np.ndarray,
+    horizon: int,
+) -> float | None:
+    """Newey-West / Bartlett HAC t-stat on the date-level standardized TS predictive score."""
+    t_len, n_cols = signal.shape
+    z_prod = np.full((t_len, n_cols), np.nan, dtype=np.float64)
+    n_valid_cols = 0
+    for j in range(n_cols):
+        mask_j = np.isfinite(signal[:, j]) & np.isfinite(fwd[:, j])
+        cnt_j = int(np.sum(mask_j))
+        if cnt_j < MIN_TS_OBS:
+            continue
+        else:
+            pass
+        s_j = signal[mask_j, j]
+        f_j = fwd[mask_j, j]
+        ds = s_j - float(np.mean(s_j))
+        df = f_j - float(np.mean(f_j))
+        std_s = math.sqrt(float(np.dot(ds, ds)) / float(cnt_j))
+        std_f = math.sqrt(float(np.dot(df, df)) / float(cnt_j))
+        if std_s <= _EPS or std_f <= _EPS:
+            continue
+        else:
+            pass
+        z_prod[mask_j, j] = (ds / std_s) * (df / std_f)
+        n_valid_cols += 1
+    if n_valid_cols == 0:
+        return None
+    else:
+        pass
+    g_vals: list[float] = []
+    for t in range(t_len):
+        row = z_prod[t]
+        m = np.isfinite(row)
+        if bool(np.any(m)):
+            g_vals.append(float(np.mean(row[m])))
+        else:
+            pass
+    n_g = len(g_vals)
+    if n_g < MIN_TS_OBS:
+        return None
+    else:
+        pass
+    g_arr = np.asarray(g_vals, dtype=np.float64)
+    g_bar = float(np.mean(g_arr))
+    c = g_arr - g_bar
+    gamma_0 = float(np.dot(c, c)) / float(n_g)
+    if not math.isfinite(gamma_0) or gamma_0 <= 1e-18:
+        return None
+    else:
+        pass
+    nw_lag = int(math.floor(4.0 * ((float(n_g) / 100.0) ** (2.0 / 9.0))))
+    lag_l = max(max(0, horizon - 1), nw_lag)
+    max_k = min(lag_l, n_g - 1)
+    denom_w = float(lag_l + 1)
+    lrv_sum = 0.0
+    for k in range(1, max_k + 1):
+        cov_k = float(np.dot(c[k:], c[:-k])) / float(n_g)
+        lrv_sum += (1.0 - float(k) / denom_w) * cov_k
+    lrv = gamma_0 + 2.0 * lrv_sum
+    if not math.isfinite(lrv) or lrv <= 1e-18:
+        return None
+    else:
+        pass
+    se_hac = math.sqrt(lrv / float(n_g))
+    if not math.isfinite(se_hac) or se_hac <= _EPS:
+        return None
+    else:
+        return _finite(g_bar / se_hac)
+
+
 def _compute_horizon_stats(
     signal: np.ndarray,
     rets_2d: np.ndarray,
@@ -763,6 +854,7 @@ def _compute_horizon_stats(
         else:
             pass
     ts_ic_mean = _finite(float(np.mean(ts_ics))) if ts_ics else None
+    ts_ic_hac_t = _compute_ts_ic_hac_t_stat(signal, fwd, horizon)
     return HorizonStats(
         horizon=horizon,
         rank_ic_mean=ic_mean,
@@ -771,6 +863,7 @@ def _compute_horizon_stats(
         rank_ic_n_dates=len(cs_ics),
         ts_ic_mean=ts_ic_mean,
         ts_ic_n_assets=len(ts_ics),
+        ts_ic_hac_t_stat=ts_ic_hac_t,
     )
 
 
@@ -789,32 +882,75 @@ def _compute_lag1_autocorr(signal: np.ndarray) -> float | None:
     return _finite(float(np.mean(corrs))) if corrs else None
 
 
-def _compute_mimic_returns(signal: np.ndarray, rets_2d: np.ndarray) -> np.ndarray:
-    """Strictly causal dollar-neutral L1=1 mimicking returns (weight at close t earns r[t+1])."""
-    t_len, _ = signal.shape
+def _compute_mimic_portfolio(
+    signal: np.ndarray,
+    rets_2d: np.ndarray,
+    *,
+    track: EvalTrack = "cross_sectional",
+) -> tuple[np.ndarray, np.ndarray, float | None]:
+    """Strictly causal L1=1 mimic gross/net returns and annualized L1 turnover."""
+    t_len, n_cols = signal.shape
     mimic = np.full(t_len, np.nan, dtype=np.float64)
+    mimic_net = np.full(t_len, np.nan, dtype=np.float64)
+    prev_w = np.zeros(n_cols, dtype=np.float64)
+    active_turns: list[float] = []
+
+    if track == "time_series":
+        # Strictly causal expanding per-asset RMS scaling (no cross-sectional demeaning).
+        finite_sig = np.isfinite(signal)
+        clean_sq = np.where(finite_sig, signal * signal, 0.0)
+        cs_sq = np.cumsum(clean_sq, axis=0)
+        cs_cnt = np.cumsum(finite_sig.astype(np.int64), axis=0)
+    else:
+        cs_sq = np.empty((0, 0), dtype=np.float64)
+        cs_cnt = np.empty((0, 0), dtype=np.int64)
+
     for t in range(max(0, t_len - 1)):
         s_row = signal[t]
         r_next = rets_2d[t + 1]
         mask = np.isfinite(s_row) & np.isfinite(r_next)
         cnt = int(np.sum(mask))
-        if cnt < 2:
+        min_cnt = 1 if track == "time_series" else 2
+        if cnt < min_cnt:
             continue
         else:
             pass
         vals = s_row[mask]
-        centered = vals - float(np.mean(vals))
-        l1 = float(np.sum(np.abs(centered)))
+        if track == "time_series":
+            cnt_col = cs_cnt[t, mask]
+            sq_col = cs_sq[t, mask]
+            safe_cnt = np.maximum(cnt_col, 1)
+            rms = np.sqrt(sq_col / safe_cnt)
+            safe_rms = np.where(rms > _EPS, rms, 1.0)
+            z_vals = np.clip(vals / safe_rms, -3.0, 3.0)
+            raw_w = z_vals
+        else:
+            raw_w = vals - float(np.mean(vals))
+        l1 = float(np.sum(np.abs(raw_w)))
         if l1 <= _EPS:
             continue
         else:
             pass
-        weights = centered / l1
-        port_ret = float(np.dot(weights, r_next[mask]))
+        w_active = raw_w / l1
+        port_ret = float(np.dot(w_active, r_next[mask]))
         if math.isfinite(port_ret):
+            w_full = np.zeros(n_cols, dtype=np.float64)
+            w_full[mask] = w_active
+            turn_t = float(np.sum(np.abs(w_full - prev_w)))
+            prev_w = w_full
+            active_turns.append(turn_t)
             mimic[t + 1] = port_ret
+            mimic_net[t + 1] = port_ret - turn_t * MIMIC_ONE_WAY_COST_RATE
         else:
             pass
+
+    turnover_ann = _finite(float(np.mean(active_turns)) * _TRADING_DAYS) if active_turns else None
+    return mimic, mimic_net, turnover_ann
+
+
+def _compute_mimic_returns(signal: np.ndarray, rets_2d: np.ndarray) -> np.ndarray:
+    """Strictly causal dollar-neutral L1=1 mimicking returns (weight at close t earns r[t+1])."""
+    mimic, _, _ = _compute_mimic_portfolio(signal, rets_2d, track="cross_sectional")
     return mimic
 
 
@@ -823,8 +959,9 @@ def _compute_max_registry_corr(
     mimic_returns: np.ndarray,
     registry_signals: Mapping[str, np.ndarray | Sequence[Sequence[float | None]]] | None,
     registry_returns: Mapping[str, np.ndarray | Sequence[float | None]] | None,
-) -> float:
+) -> float | None:
     max_abs = 0.0
+    compared_count = 0
     if registry_signals is not None:
         for reg_raw in registry_signals.values():
             reg_mat = _to_f64_2d(reg_raw)
@@ -833,8 +970,12 @@ def _compute_max_registry_corr(
             else:
                 pass
             c = _pearson_safe(signal.ravel(), reg_mat.ravel(), min_obs=MIN_CORR_OBS)
-            if c is not None and abs(c) > max_abs:
-                max_abs = abs(c)
+            if c is not None:
+                compared_count += 1
+                if abs(c) > max_abs:
+                    max_abs = abs(c)
+                else:
+                    pass
             else:
                 pass
     else:
@@ -848,13 +989,17 @@ def _compute_max_registry_corr(
             else:
                 pass
             c = _pearson_safe(mimic_returns[-n_cmp:], reg_r[-n_cmp:], min_obs=MIN_CORR_OBS)
-            if c is not None and abs(c) > max_abs:
-                max_abs = abs(c)
+            if c is not None:
+                compared_count += 1
+                if abs(c) > max_abs:
+                    max_abs = abs(c)
+                else:
+                    pass
             else:
                 pass
     else:
         pass
-    return float(max_abs)
+    return float(max_abs) if compared_count > 0 else None
 
 
 # ---------------------------------------------------------------------------
@@ -873,6 +1018,7 @@ def _empty_fail_result(
     reason: str,
     ast_depth: int | None = None,
     ast_nodes: int | None = None,
+    eval_track: EvalTrack = "cross_sectional",
 ) -> FactorScreenResult:
     return FactorScreenResult(
         valid=False,
@@ -911,6 +1057,12 @@ def _empty_fail_result(
             "hac_alpha_ok": False,
         },
         failed_reasons=(reason,),
+        selected_horizon=None,
+        n_horizons_tested=0,
+        eval_track=eval_track,
+        ts_ic_hac_t_stat=None,
+        mimic_turnover_ann=None,
+        hac_alpha_net_t_stat=None,
     )
 
 
@@ -928,6 +1080,7 @@ def screen_factor_panel(
     embargo_sessions: int = MIN_EMBARGO_SESSIONS,
     horizons: tuple[int, ...] = DEFAULT_HORIZONS,
     decay_horizons: tuple[int, ...] = DEFAULT_DECAY_HORIZONS,
+    track: EvalTrack = "cross_sectional",
 ) -> FactorScreenResult:
     """Screen a closed causal factor strictly on `< FINAL_OOS_START` minus `>= 21` embargo."""
     eff_embargo = max(MIN_EMBARGO_SESSIONS, int(embargo_sessions))
@@ -947,6 +1100,18 @@ def screen_factor_panel(
     rets_mat = _to_f64_2d(returns_2d)
     n_input = len(dates)
     n_assets = len(symbols)
+    if track not in ("cross_sectional", "time_series"):
+        return _empty_fail_result(
+            expression=str(expression),
+            dev_cutoff=eff_cutoff,
+            embargo=eff_embargo,
+            n_input=n_input,
+            n_used=0,
+            n_assets=n_assets,
+            reason="invalid_track",
+        )
+    else:
+        pass
     if rets_mat.ndim != 2 or rets_mat.shape != (n_input, n_assets):
         return _empty_fail_result(
             expression=str(expression),
@@ -956,6 +1121,7 @@ def screen_factor_panel(
             n_used=0,
             n_assets=n_assets,
             reason="shape_mismatch",
+            eval_track=track,
         )
     else:
         pass
@@ -1113,29 +1279,79 @@ def screen_factor_panel(
         by_h[str(h)] = _compute_horizon_stats(signal, trunc_rets, h)
 
     primary_stats = [by_h[str(h)] for h in horizons if str(h) in by_h]
-    rank_ic_candidates = [hs for hs in primary_stats if hs.rank_ic_mean is not None]
-    if rank_ic_candidates:
-        best_rank_hs = max(rank_ic_candidates, key=lambda hs: abs(hs.rank_ic_mean or 0.0))
-        rank_ic_mean = best_rank_hs.rank_ic_mean
-        rank_ic_ir = best_rank_hs.rank_ic_ir
+    n_horizons_tested = len(primary_stats)
+    selected_hs: HorizonStats | None = None
+
+    if track == "time_series":
+        ts_cands = [
+            hs
+            for hs in primary_stats
+            if hs.ts_ic_mean is not None or hs.ts_ic_hac_t_stat is not None
+        ]
+        if ts_cands:
+            both_pass_ts = [
+                hs
+                for hs in ts_cands
+                if (hs.ts_ic_mean is not None and abs(hs.ts_ic_mean) >= 0.025)
+                and (hs.ts_ic_hac_t_stat is not None and hs.ts_ic_hac_t_stat > 1.5)
+            ]
+            pool_ts = both_pass_ts if both_pass_ts else ts_cands
+            selected_hs = max(
+                pool_ts,
+                key=lambda hs: (
+                    hs.ts_ic_hac_t_stat if hs.ts_ic_hac_t_stat is not None else -math.inf,
+                    abs(hs.ts_ic_mean or 0.0),
+                ),
+            )
+        else:
+            selected_hs = None
     else:
+        cs_cands = [
+            hs for hs in primary_stats if hs.rank_ic_mean is not None or hs.rank_ic_ir is not None
+        ]
+        if cs_cands:
+            both_pass_cs = [
+                hs
+                for hs in cs_cands
+                if (hs.rank_ic_mean is not None and abs(hs.rank_ic_mean) >= 0.03)
+                and (hs.rank_ic_ir is not None and hs.rank_ic_ir >= 0.40)
+            ]
+            pool_cs = both_pass_cs if both_pass_cs else cs_cands
+            selected_hs = max(
+                pool_cs,
+                key=lambda hs: (
+                    hs.rank_ic_ir if hs.rank_ic_ir is not None else -math.inf,
+                    abs(hs.rank_ic_mean or 0.0),
+                ),
+            )
+        else:
+            selected_hs = None
+
+    if selected_hs is not None:
+        selected_horizon: int | None = selected_hs.horizon
+        rank_ic_mean = selected_hs.rank_ic_mean
+        rank_ic_ir = selected_hs.rank_ic_ir
+        ts_ic_mean = selected_hs.ts_ic_mean
+        ts_ic_hac_t_stat = selected_hs.ts_ic_hac_t_stat
+    else:
+        selected_horizon = None
         rank_ic_mean = None
         rank_ic_ir = None
-
-    ts_ic_candidates = [hs for hs in primary_stats if hs.ts_ic_mean is not None]
-    if ts_ic_candidates:
-        best_ts_hs = max(ts_ic_candidates, key=lambda hs: abs(hs.ts_ic_mean or 0.0))
-        ts_ic_mean = best_ts_hs.ts_ic_mean
-    else:
         ts_ic_mean = None
+        ts_ic_hac_t_stat = None
 
     ic_decay: dict[str, float | None] = {}
     for h in decay_horizons:
         hs = by_h[str(h)]
-        ic_decay[str(h)] = hs.rank_ic_mean if hs.rank_ic_mean is not None else hs.ts_ic_mean
+        if track == "time_series":
+            ic_decay[str(h)] = hs.ts_ic_mean if hs.ts_ic_mean is not None else hs.rank_ic_mean
+        else:
+            ic_decay[str(h)] = hs.rank_ic_mean if hs.rank_ic_mean is not None else hs.ts_ic_mean
 
     lag1_autocorr = _compute_lag1_autocorr(signal)
-    mimic_rets = _compute_mimic_returns(signal, trunc_rets)
+    mimic_rets, mimic_net_rets, mimic_turnover_ann = _compute_mimic_portfolio(
+        signal, trunc_rets, track=track
+    )
 
     # Align registry signals to truncated indices if full-length matrices were supplied.
     reg_sig_trunc: dict[str, np.ndarray] | None = None
@@ -1166,20 +1382,25 @@ def screen_factor_panel(
         pass
 
     if ols_facs:
-        joint_ok = np.isfinite(mimic_rets)
+        joint_ok = np.isfinite(mimic_rets) & np.isfinite(mimic_net_rets)
         for b_arr in ols_facs.values():
             joint_ok = joint_ok & np.isfinite(b_arr)
         y_ols = mimic_rets[joint_ok]
+        y_net_ols = mimic_net_rets[joint_ok]
         f_ols = {k: v[joint_ok] for k, v in ols_facs.items()}
         ols_res = qm.compute_factor_ols(y_ols, f_ols)
+        ols_net_res = qm.compute_factor_ols(y_net_ols, f_ols)
     else:
         ols_res = None
+        ols_net_res = None
 
-    # Pass criteria gates.
-    ic_mag_ok = (rank_ic_mean is not None and abs(rank_ic_mean) >= 0.03) or (
-        ts_ic_mean is not None and abs(ts_ic_mean) >= 0.025
-    )
-    ir_ok = rank_ic_ir is not None and rank_ic_ir >= 0.40
+    # Pass criteria gates evaluated coherently at `selected_horizon`.
+    if track == "time_series":
+        ic_mag_ok = ts_ic_mean is not None and abs(ts_ic_mean) >= 0.025
+        ir_ok = ts_ic_hac_t_stat is not None and ts_ic_hac_t_stat > 1.5
+    else:
+        ic_mag_ok = rank_ic_mean is not None and abs(rank_ic_mean) >= 0.03
+        ir_ok = rank_ic_ir is not None and rank_ic_ir >= 0.40
     autocorr_ok = lag1_autocorr is not None and lag1_autocorr >= 0.70
     ic_d1 = ic_decay.get("1")
     ic_d5 = ic_decay.get("5")
@@ -1187,11 +1408,19 @@ def screen_factor_panel(
         decay_ok = ic_d5 is not None and math.isfinite(ic_d5) and abs(ic_d5) >= 0.5 * abs(ic_d1)
     else:
         decay_ok = True
-    orth_ok = max_corr < 0.70
+    orth_ok = True if max_corr is None else (max_corr < 0.70)
     if ols_res is not None and ols_res.valid and ols_res.missing_reason != "collinear_factors":
         hac_alpha_ok = ols_res.alpha_t_stat_hac is not None and ols_res.alpha_t_stat_hac > 1.5
     else:
         hac_alpha_ok = False
+    if (
+        ols_net_res is not None
+        and ols_net_res.valid
+        and ols_net_res.missing_reason != "collinear_factors"
+    ):
+        hac_alpha_net_t = ols_net_res.alpha_t_stat_hac
+    else:
+        hac_alpha_net_t = None
 
     checks = {
         "ic_mag_ok": bool(ic_mag_ok),
@@ -1237,4 +1466,10 @@ def screen_factor_panel(
         failed_reasons=failed,
         mimic_dates=tuple(trunc_dates),
         mimic_returns=tuple(_finite(float(v)) for v in mimic_rets.tolist()),
+        selected_horizon=selected_horizon,
+        n_horizons_tested=n_horizons_tested,
+        eval_track=track,
+        ts_ic_hac_t_stat=ts_ic_hac_t_stat,
+        mimic_turnover_ann=mimic_turnover_ann,
+        hac_alpha_net_t_stat=hac_alpha_net_t,
     )

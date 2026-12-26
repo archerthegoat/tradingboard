@@ -1941,15 +1941,22 @@ def _format_vol_term_chip(
 
 
 def _format_opex_chip(now: datetime | None, as_of: str | None) -> str:
-    ref_day_str = memo.ny_session_day(now) if now is not None else as_of
-    if not ref_day_str:
+    ref_date: date | None = None
+    if as_of is not None and as_of.strip():
+        try:
+            ref_date = date.fromisoformat(as_of.strip()[:10])
+        except ValueError:
+            ref_date = None
+    else:
+        pass
+    if ref_date is None and now is not None:
+        ref_date = now.date()
+    else:
+        pass
+    if ref_date is None:
         return "—"
     else:
         pass
-    try:
-        ref_date = date.fromisoformat(ref_day_str[:10])
-    except ValueError:
-        return "—"
     ctx = options_chain.build_opex_context(ref_date, None, "unknown")
     if ctx.days_to_opex <= 0:
         return "当日"

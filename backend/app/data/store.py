@@ -4185,13 +4185,20 @@ def extract_and_resolve_spec_event_refs(
 def _derive_expected_family_from_resolved_refs(
     parsed: sp.StrategySpec,
     resolved_refs: Sequence[Mapping[str, Any]],
+    *,
+    protocol_version: str = _DEFAULT_STRATEGY_PROTOCOL_VERSION,
 ) -> str:
     """Recompute canonical server-side `hypothesis_family` from parsed spec + resolved refs."""
+    is_v1_4 = protocol_version == sp.STRATEGY_PROTOCOL_VERSION_V1_4
+
+    def _sym_tok(raw_sym: str) -> str:
+        return sv.canonical_v14_asset_bucket(raw_sym) if is_v1_4 else ev.reading_root(raw_sym)
+
     tokens: set[str] = set()
     for sym in parsed.universe.symbols:
-        tokens.add(ev.reading_root(sym))
+        tokens.add(_sym_tok(sym))
     if parsed.selection.rank_by_rel_strength_benchmark is not None:
-        tokens.add(ev.reading_root(parsed.selection.rank_by_rel_strength_benchmark))
+        tokens.add(_sym_tok(parsed.selection.rank_by_rel_strength_benchmark))
     else:
         pass
     for node in _collect_spec_primitives(parsed):
@@ -4202,11 +4209,11 @@ def _derive_expected_family_from_resolved_refs(
                 pass
         elif node.kind != "event_ref":
             if node.symbol and node.symbol != "$leg":
-                tokens.add(ev.reading_root(node.symbol))
+                tokens.add(_sym_tok(node.symbol))
             else:
                 pass
             if node.benchmark is not None:
-                tokens.add(ev.reading_root(node.benchmark))
+                tokens.add(_sym_tok(node.benchmark))
             else:
                 pass
         else:
@@ -4217,7 +4224,10 @@ def _derive_expected_family_from_resolved_refs(
             tokens.add(efam)
         else:
             pass
-    return f"strategy:{parsed.objective_enum}:{'+'.join(sorted(tokens))}"
+    if is_v1_4:
+        return f"strategy:v14:{parsed.objective_enum}:{parsed.category}:{'+'.join(sorted(tokens))}"
+    else:
+        return f"strategy:{parsed.objective_enum}:{'+'.join(sorted(tokens))}"
 
 
 def compute_fresh_tail_anchor(lineage: Mapping[str, Any]) -> tuple[str | None, bool]:
@@ -4393,7 +4403,9 @@ def compute_strategy_lineage_snapshot(
         )
     else:
         pass
-    expected_family = _derive_expected_family_from_resolved_refs(parsed_spec, refs_sorted)
+    expected_family = _derive_expected_family_from_resolved_refs(
+        parsed_spec, refs_sorted, protocol_version=protocol_version
+    )
     if hypothesis_family != expected_family:
         raise ValueError(
             f"hypothesis_family mismatch: expected {expected_family!r}, got {hypothesis_family!r}"
@@ -4770,7 +4782,9 @@ def evaluate_strategy_promote_eligibility(
     else:
         pass
 
-    expected_family = _derive_expected_family_from_resolved_refs(parsed_spec, refs_sorted)
+    expected_family = _derive_expected_family_from_resolved_refs(
+        parsed_spec, refs_sorted, protocol_version=protocol_version
+    )
     if hypothesis_family != expected_family:
         return StrategyPromoteEligibility(
             eligible=False,
@@ -5449,7 +5463,9 @@ def verify_strategy_trial_chain(conn: sqlite3.Connection) -> tuple[bool, list[st
                 )
             else:
                 pass
-            exp_fam = _derive_expected_family_from_resolved_refs(parsed_spec, expected_refs)
+            exp_fam = _derive_expected_family_from_resolved_refs(
+                parsed_spec, expected_refs, protocol_version=proto_ver
+            )
             if fam != exp_fam:
                 errors.append(
                     f"strategy_trial #{row_id} hypothesis_family 与 spec 派生不一致"
