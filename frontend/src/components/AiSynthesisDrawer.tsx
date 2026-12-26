@@ -750,7 +750,7 @@ function AiCopilotDrawerPanel({
   const pageLabel = PAGE_LABELS[uiContext.page ?? 'market'] ?? uiContext.page ?? '市场归因'
   const quickChips = useMemo(() => buildQuickChips(uiContext), [uiContext])
 
-  const [mode, setMode] = useState<AiSynthesisMode>('fast')
+  const [mode, setMode] = useState<AiSynthesisMode>('deep')
   const [question, setQuestion] = useState('')
   const [turns, setTurns] = useState<ChatTurn[]>([])
   const [conversationId, setConversationId] = useState<string | null>(null)

@@ -1,10 +1,15 @@
 import { useQuery, useQueryClient } from '@tanstack/react-query'
-import { ChevronDown, ChevronUp, RefreshCw } from 'lucide-react'
-import { useEffect, useMemo, useRef, useState } from 'react'
+import { ChevronDown, ChevronUp, GripVertical, RefreshCw } from 'lucide-react'
+import { type ReactNode, useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { type DailyBriefResponse, fetchDailyBrief, warmDailyBrief } from '@/api/sidecar'
+import {
+  type AiModuleContext,
+  sanitizeModuleContext,
+  useAiWorkspace,
+} from '@/components/AiWorkspaceContext'
 import { CopilotMarkdown } from '@/components/CopilotMarkdown'
-import { ModuleCard } from '@/components/ModuleCard'
-import { SmoothDisclosure, TactileButton } from '@/components/motion'
+import { DRAG_TOOLTIP, useDshDrag } from '@/components/dshDrag'
+import { FluidOrbCanvas, OpticalPlate, SmoothDisclosure, TactileButton } from '@/components/motion'
 import { useQuickFact } from '@/components/QuickFactContext'
 import { cn } from '@/lib/utils'
 
@@ -14,8 +19,16 @@ type ResolvedBrief = {
   isStale: boolean
 }
 
+type BriefSection = {
+  heading: string
+  body: string
+}
+
 const TB_HASH_TOKEN_RE = /\[tb_data_hash:[a-f0-9]+\]/gi
 const TRAILING_AS_OF_RE = /(?:^|\s)[（(]?\s*as_of\s+\d{4}-\d{2}-\d{2}\s*[）)]?\s*$/i
+const BOLD_HEADING_RE = /^\*\*(.+?)\*\*$/
+const MD_HEADING_RE = /^#{1,4}\s+(.+)$/
+const PCT_MOVE_RE = /(±\d+(?:\.\d+)?%|[+-]\d+(?:\.\d+)?%)/g
 
 /**
  * Deterministically strips any leaked `[tb_data_hash:...]` tokens and trailing `as_of YYYY-MM-DD`
@@ -31,6 +44,130 @@ export function stripTbDataHash(markdown: string): string {
     .join('\n')
     .replace(/\n{3,}/g, '\n\n')
     .trim()
+}
+
+function parseBriefSections(markdown: string): BriefSection[] {
+  const lines = markdown.split(/\r?\n/)
+  const sections: BriefSection[] = []
+  let currentHeading: string | null = null
+  let currentLines: string[] = []
+
+  const flush = () => {
+    if (currentHeading !== null) {
+      const body = currentLines.join('\n').trim()
+      if (body) {
+        sections.push({ heading: currentHeading, body })
+      }
+    }
+    currentHeading = null
+    currentLines = []
+  }
+
+  for (const rawLine of lines) {
+    const trimmed = rawLine.trim()
+    const mdMatch = MD_HEADING_RE.exec(trimmed)
+    const mdHeading = mdMatch?.[1]
+    const boldMatch = BOLD_HEADING_RE.exec(trimmed)
+    const boldHeading = boldMatch?.[1]
+    if (mdHeading !== undefined) {
+      flush()
+      currentHeading = mdHeading.replace(/\*\*/g, '').trim()
+    } else if (boldHeading !== undefined && boldHeading.length <= 24) {
+      flush()
+      currentHeading = boldHeading.trim()
+    } else if (currentHeading !== null) {
+      currentLines.push(rawLine)
+    } else if (trimmed) {
+      currentHeading = '盘面摘要'
+      currentLines.push(rawLine)
+    }
+  }
+  flush()
+  return sections
+}
+
+function highlightSignedMoves(text: string, onSelectSymbol: (symbol: string) => void): ReactNode {
+  const parts: ReactNode[] = []
+  PCT_MOVE_RE.lastIndex = 0
+  let lastIdx = 0
+  let match = PCT_MOVE_RE.exec(text)
+  let keyIdx = 0
+
+  while (match !== null) {
+    if (match.index > lastIdx) {
+      const plain = text.slice(lastIdx, match.index)
+      parts.push(
+        <span key={`txt-${keyIdx++}`}>
+          {decorateInlineTickers(plain, onSelectSymbol)}
+        </span>,
+      )
+    }
+    const token = match[0]
+    const cls = token.startsWith('+')
+      ? 'text-pos'
+      : token.startsWith('-')
+        ? 'text-neg'
+        : 'text-info'
+    parts.push(
+      <span
+        key={`pct-${keyIdx++}`}
+        className={cn('mx-0.5 font-mono font-medium tabular-nums', cls)}
+      >
+        {token}
+      </span>,
+    )
+    lastIdx = PCT_MOVE_RE.lastIndex
+    match = PCT_MOVE_RE.exec(text)
+  }
+
+  if (lastIdx < text.length) {
+    parts.push(
+      <span key={`tail-${keyIdx++}`}>
+        {decorateInlineTickers(text.slice(lastIdx), onSelectSymbol)}
+      </span>,
+    )
+  }
+
+  return parts.length === 1 ? parts[0] : parts
+}
+
+const INLINE_DOLLAR_TICKER_RE = /\$([A-Z][A-Z0-9.-]{0,5})\b/g
+
+function decorateInlineTickers(text: string, onSelectSymbol: (symbol: string) => void): ReactNode {
+  if (!text.includes('$')) return text
+  const parts: ReactNode[] = []
+  INLINE_DOLLAR_TICKER_RE.lastIndex = 0
+  let lastIdx = 0
+  let match = INLINE_DOLLAR_TICKER_RE.exec(text)
+  let keyIdx = 0
+  while (match !== null) {
+    if (match.index > lastIdx) parts.push(text.slice(lastIdx, match.index))
+    const rawSym = match[1]
+    if (rawSym) {
+      const sym = rawSym.toUpperCase()
+      parts.push(
+        <button
+          key={`tk-${keyIdx++}`}
+          type="button"
+          onClick={() => onSelectSymbol(sym)}
+          className="mx-0.5 inline-flex items-center rounded border border-border-strong bg-elevated px-1 py-px font-mono text-xs font-medium text-info transition-colors hover:bg-hover hover:text-primary"
+        >
+          {sym}
+        </button>,
+      )
+    }
+    lastIdx = INLINE_DOLLAR_TICKER_RE.lastIndex
+    match = INLINE_DOLLAR_TICKER_RE.exec(text)
+  }
+  if (lastIdx < text.length) parts.push(text.slice(lastIdx))
+  return parts.length === 1 ? parts[0] : parts
+}
+
+function sectionAccentClass(heading: string, idx: number): { border: string; dot: string } {
+  if (heading.includes('波动') || heading.includes('异动') || heading.includes('风险') || idx === 1) {
+    return { border: 'border-l-warn/75', dot: 'bg-warn' }
+  }
+  return { border: 'border-l-info/75', dot: 'bg-info' }
 }
 
 function resolveDailyBriefView(data: DailyBriefResponse, fallbackAsOf: string | null): ResolvedBrief {
@@ -78,9 +215,10 @@ function resolveDailyBriefView(data: DailyBriefResponse, fallbackAsOf: string | 
 }
 
 /**
- * Full-width Above-the-Fold AI Daily Brief (`GET /ai/daily-brief`) inside draggable `<ModuleCard>`.
- * - Clean neutral daylight styling (no spinning conic beam ring, no oversized orb, no blinking caret).
- * - Deterministically strips `[tb_data_hash:...]` from rendered prose.
+ * Elevated Above-the-Fold AI Daily Brief (`GET /ai/daily-brief`) inside a single `<OpticalPlate>`.
+ * - Zero nested double-box chrome; compact FluidOrbCanvas + structured 2-column editorial cards
+ *   when the brief has >= 2 sections (with signed move color highlights and `$TICKER` clicks).
+ * - Preserves full pointerdown drag-to-DSH without intrusive outer HTML `title` tooltips.
  * - Silently hides (renders `null`) when Sidecar is offline or `unconfigured`.
  */
 export function DailyAiBriefStrip({
@@ -92,6 +230,7 @@ export function DailyAiBriefStrip({
 }) {
   const queryClient = useQueryClient()
   const { openQuickFact } = useQuickFact()
+  const { attachedModules } = useAiWorkspace()
   const [collapsed, setCollapsed] = useState(false)
   const [isWarming, setIsWarming] = useState(false)
   const [warmError, setWarmError] = useState<string | null>(null)
@@ -156,6 +295,28 @@ export function DailyAiBriefStrip({
     () => (view?.markdown ? stripTbDataHash(view.markdown) : ''),
     [view?.markdown],
   )
+  const sections = useMemo(
+    () => (sanitizedMd ? parseBriefSections(sanitizedMd) : []),
+    [sanitizedMd],
+  )
+
+  const isAttached = attachedModules.some((item) => item.moduleId === 'radar:ai-brief')
+  const resolvePayload = useCallback((): AiModuleContext => {
+    const raw: AiModuleContext = {
+      moduleId: 'radar:ai-brief',
+      kind: 'daily_brief',
+      title: '今日 AI 盘面简报',
+      asOf: view?.asOf ?? asOf ?? null,
+      route: '/radar',
+      data: {
+        status: data?.status ?? 'unknown',
+        as_of: view?.asOf ?? null,
+        summary: sanitizedMd.slice(0, 600),
+      },
+    }
+    return sanitizeModuleContext(raw) ?? { moduleId: 'radar:ai-brief', kind: 'daily_brief', title: '今日 AI 盘面简报' }
+  }, [asOf, data?.status, sanitizedMd, view?.asOf])
+  const dragProps = useDshDrag(resolvePayload, { moduleId: 'radar:ai-brief' })
 
   if (!data || data.status === 'unconfigured' || !view) {
     return null
@@ -167,31 +328,38 @@ export function DailyAiBriefStrip({
 
   if (isGenerating && !sanitizedMd) {
     return (
-      <ModuleCard
-        moduleId="radar:ai-brief"
-        kind="daily_brief"
-        title="今日 AI 盘面简报"
-        subtitle={
-          <span className="inline-flex items-center gap-2 text-xs text-info">
-            <span>生成中…</span>
-            {view.asOf && <span className="font-mono text-muted tabular-nums">基准 {view.asOf}</span>}
-          </span>
-        }
-        asOf={view.asOf}
-        route="/radar"
-        testId="daily-ai-brief-strip"
-        statusAttr="generating"
-        className={containerCls}
-        bodyClassName="p-4 sm:p-5"
+      <OpticalPlate
+        as="section"
+        beam={true}
+        aria-label="今日 AI 盘面简报"
+        data-testid="daily-ai-brief-strip"
+        data-brief-status="generating"
+        className={cn(containerCls, 'px-5 py-4')}
       >
-        <div
-          role="status"
-          aria-busy="true"
-          aria-label="正在生成今日 AI 盘面简报"
-          data-testid="daily-ai-brief-skeleton"
-          className="h-12 w-full animate-pulse rounded-lg bg-elevated"
-        />
-      </ModuleCard>
+        <div className="relative z-10 flex flex-wrap items-center justify-between gap-3">
+          <div className="flex min-w-0 flex-1 items-center gap-3">
+            <FluidOrbCanvas size={36} busy={true} ariaLabel="AI 盘面简报生成中" />
+            <div className="flex min-w-0 flex-1 flex-col gap-1.5">
+              <div className="flex items-center gap-2">
+                <span className="text-sm font-semibold tracking-tight text-primary">今日 AI 盘面简报</span>
+                <span className="text-xs text-info">生成中…</span>
+                {view.asOf && (
+                  <span className="rounded-md border border-border bg-elevated/80 px-1.5 py-0.5 font-mono text-xs text-muted tabular-nums">
+                    基准 {view.asOf}
+                  </span>
+                )}
+              </div>
+              <div
+                role="status"
+                aria-busy="true"
+                aria-label="正在生成今日 AI 盘面简报"
+                data-testid="daily-ai-brief-skeleton"
+                className="h-9 w-full animate-pulse rounded-lg bg-elevated/80"
+              />
+            </div>
+          </div>
+        </div>
+      </OpticalPlate>
     )
   }
 
@@ -200,29 +368,44 @@ export function DailyAiBriefStrip({
   }
 
   return (
-    <div className={containerCls}>
-      <ModuleCard
-        moduleId="radar:ai-brief"
-        kind="daily_brief"
-        title="今日 AI 盘面简报"
-        asOf={view.asOf}
-        route="/radar"
-        getContext={() => ({
-          status: data.status,
-          as_of: view.asOf ?? null,
-          summary: sanitizedMd.slice(0, 220),
-        })}
-        testId="daily-ai-brief-strip"
-        statusAttr={data.status}
-        subtitle={
-          <span className="inline-flex flex-wrap items-center gap-2 text-xs text-muted tabular-nums">
-            {view.asOf && <span className="font-mono">基准 {view.asOf}</span>}
-            {(view.isStale || isWarming) && <span className="text-warn">更新中</span>}
-            {warmError && <span>{warmError}</span>}
-          </span>
-        }
-        actions={
-          <>
+    <div className={containerCls} {...dragProps}>
+      <OpticalPlate
+        as="section"
+        beam={true}
+        aria-label="今日 AI 盘面简报"
+        data-testid="daily-ai-brief-strip"
+        data-brief-status={data.status}
+        className={cn(
+          'group cursor-grab overflow-hidden active:cursor-grabbing',
+          isAttached && 'ring-1 ring-info/30',
+        )}
+      >
+        <header className="relative z-10 flex flex-wrap items-center justify-between gap-3 border-b border-border/60 px-5 py-3">
+          <div className="flex min-w-0 items-center gap-3">
+            <FluidOrbCanvas size={36} busy={isBusy} ariaLabel="AI 盘面简报" />
+            <div className="flex min-w-0 flex-wrap items-center gap-2">
+              <span
+                title={isAttached ? '已加入 DSH 上下文' : DRAG_TOOLTIP}
+                className="inline-flex shrink-0 items-center text-muted opacity-40 transition-opacity group-hover:opacity-100"
+              >
+                <GripVertical className="h-3.5 w-3.5" aria-hidden="true" />
+              </span>
+              <h2 className="text-sm font-semibold tracking-tight text-primary">今日 AI 盘面简报</h2>
+              {view.asOf && (
+                <span className="rounded-md border border-border bg-elevated/80 px-2 py-0.5 font-mono text-xs font-medium text-secondary tabular-nums">
+                  基准 {view.asOf}
+                </span>
+              )}
+              {(view.isStale || isWarming) && (
+                <span className="rounded-md border border-warn/25 bg-warn/[0.08] px-1.5 py-0.5 text-xs font-medium text-warn">
+                  更新中
+                </span>
+              )}
+              {warmError && <span className="text-xs text-muted">{warmError}</span>}
+            </div>
+          </div>
+
+          <div className="flex shrink-0 flex-wrap items-center gap-1.5">
             <TactileButton
               variant="glass"
               size="xs"
@@ -233,7 +416,10 @@ export function DailyAiBriefStrip({
               }}
               className="px-2.5 text-xs"
             >
-              <RefreshCw className={cn('h-3.5 w-3.5 text-current', isBusy && 'animate-spin')} aria-hidden="true" />
+              <RefreshCw
+                className={cn('h-3.5 w-3.5 text-current', isBusy && 'animate-spin')}
+                aria-hidden="true"
+              />
               <span>刷新</span>
             </TactileButton>
             <TactileButton
@@ -255,18 +441,50 @@ export function DailyAiBriefStrip({
                 </>
               )}
             </TactileButton>
-          </>
-        }
-        bodyClassName={cn('p-4 sm:p-5', collapsed && 'p-0')}
-      >
+          </div>
+        </header>
+
         <SmoothDisclosure open={!collapsed}>
           {!collapsed && (
-            <div className="tb-porcelain max-w-none px-4 py-3.5 text-body leading-relaxed text-secondary">
-              <CopilotMarkdown content={sanitizedMd} onSelectSymbol={openQuickFact} />
+            <div className="relative z-10 px-5 py-4">
+              {sections.length >= 2 ? (
+                <div className="grid grid-cols-1 gap-3.5 lg:grid-cols-2">
+                  {sections.map((sec, idx) => {
+                    const accent = sectionAccentClass(sec.heading, idx)
+                    return (
+                      <article
+                        key={`${idx}-${sec.heading}`}
+                        className={cn(
+                          'flex flex-col gap-2 rounded-xl border border-border/75 border-l-2 bg-canvas/75 px-4 py-3.5',
+                          accent.border,
+                        )}
+                      >
+                        <div className="flex items-center gap-2">
+                          <span className={cn('h-1.5 w-1.5 rounded-full', accent.dot)} aria-hidden="true" />
+                          <h3 className="text-xs font-semibold tracking-wide text-primary">
+                            {sec.heading}
+                          </h3>
+                        </div>
+                        <div className="space-y-1.5 text-[13.5px] leading-[1.7] text-primary/90">
+                          {sec.body.split(/\n+/).map((para, pIdx) => (
+                            <p key={pIdx} className="m-0">
+                              {highlightSignedMoves(para.trim(), openQuickFact)}
+                            </p>
+                          ))}
+                        </div>
+                      </article>
+                    )
+                  })}
+                </div>
+              ) : (
+                <div className="rounded-xl border border-border/75 bg-canvas/75 px-4 py-3.5 text-[13.5px] leading-[1.7] text-primary/90">
+                  <CopilotMarkdown content={sanitizedMd} onSelectSymbol={openQuickFact} />
+                </div>
+              )}
             </div>
           )}
         </SmoothDisclosure>
-      </ModuleCard>
+      </OpticalPlate>
     </div>
   )
 }

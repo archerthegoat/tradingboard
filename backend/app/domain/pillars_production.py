@@ -832,28 +832,36 @@ def compute_p1_tail_overlay(
 
     episodes, stats = _compute_p1_forward_metrics(dates, closes, states, episode_spans)
     if state == "unknown":
-        summary_zh = "可用宏观支柱不足 2 项，P1 尾部风险系数暂置 unknown。"
+        summary_zh = "可用宏观指标不足 2 项，风险系数暂无法判定。"
     elif state == "red" and hysteresis_active:
-        summary_zh = f"P1 尾部红灯防抖退出中（{calm_streak}/{P1_EXIT_DAYS}），暂维持风险系数 0.0×。"
+        summary_zh = (
+            f"宏观高压回落（平稳确认 {calm_streak}/{P1_EXIT_DAYS} 日），"
+            "暂维持防守红灯（风险系数 0.0×）。"
+        )
     elif state == "red":
         summary_zh = (
-            f"{available_pillars} 支柱中 {stressed_count} 项连续承压 ≥{P1_ENTER_DAYS} 日，"
-            "确认尾部红灯（系数 0.0×）。"
+            f"{available_pillars} 项宏观指标中 {stressed_count} 项连续 ≥{P1_ENTER_DAYS} 日高压，"
+            "触发防守红灯（风险系数 0.0×）。"
         )
     elif state == "caution" and hysteresis_active:
-        summary_zh = f"P1 预警防抖退出中（{calm_streak}/{P1_EXIT_DAYS}），暂维持风险系数 0.5×。"
+        summary_zh = (
+            f"宏观压力已回落（平稳确认 {calm_streak}/{P1_EXIT_DAYS} 日），"
+            "暂维持警戒观察（风险系数 0.5×）。"
+        )
     elif state == "caution" and enter_streak > 0:
         summary_zh = (
-            f"{available_pillars} 支柱中 {stressed_count} 项承压"
-            f"（确认计数 {enter_streak}/{P1_ENTER_DAYS}），系数降至 0.5×。"
+            f"{available_pillars} 项宏观指标中 {stressed_count} 项承压"
+            f"（连续观察 {enter_streak}/{P1_ENTER_DAYS} 日），风险系数降至 0.5×。"
         )
     elif state == "caution":
         summary_zh = (
-            f"{available_pillars} 支柱中 {stressed_count} 项承压（警戒区），系数降至 0.5×。"
+            f"{available_pillars} 项宏观指标中 {stressed_count} 项承压（警戒区间），"
+            "风险系数降至 0.5×。"
         )
     else:
         summary_zh = (
-            f"{available_pillars} 支柱中 {stressed_count} 项承压，尾部风险常态（系数 1.0×）。"
+            f"{available_pillars} 项宏观指标中 {stressed_count} 项承压，"
+            "市场环境常态运行（风险系数 1.0×）。"
         )
 
     return P1TailOverlayResult(

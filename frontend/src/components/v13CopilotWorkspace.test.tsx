@@ -314,25 +314,33 @@ describe('v13 TelemetryPlate native DnD, closed-rail magnetic dropzone, and Copi
     const tray = within(copilot).getByTestId('copilot-context-tray')
     expect(tray.querySelectorAll('[data-testid^="copilot-attached-chart-"]')).toHaveLength(3)
 
-    // Dropping chart4..chart6 enforces max 5 cap (evicting oldest)
+    // Dropping chart4..mod-9 enforces max 8 cap (evicting oldest)
     const dt4 = createMockDataTransfer()
     dt4.setData(TB_CHART_FOCUS_MIME, JSON.stringify(chart4))
     fireEvent.drop(copilot, { dataTransfer: dt4 })
     expect(tray.querySelectorAll('[data-testid^="copilot-attached-chart-"]')).toHaveLength(4)
-    const dt5 = createMockDataTransfer()
-    dt5.setData(TB_CHART_FOCUS_MIME, JSON.stringify({ chartId: 'mod-5', title: '模块五' }))
-    fireEvent.drop(copilot, { dataTransfer: dt5 })
-    const dt6 = createMockDataTransfer()
-    dt6.setData(TB_CHART_FOCUS_MIME, JSON.stringify({ chartId: 'mod-6', title: '模块六' }))
-    fireEvent.drop(copilot, { dataTransfer: dt6 })
-    expect(tray.querySelectorAll('[data-testid^="copilot-attached-chart-"]')).toHaveLength(5)
-    expect(within(tray).getByTestId('copilot-attached-chart-mod-6')).toBeInTheDocument()
+    for (const [id, title] of [
+      ['mod-5', '模块五'],
+      ['mod-6', '模块六'],
+      ['mod-7', '模块七'],
+      ['mod-8', '模块八'],
+    ] as const) {
+      const dtN = createMockDataTransfer()
+      dtN.setData(TB_CHART_FOCUS_MIME, JSON.stringify({ chartId: id, title }))
+      fireEvent.drop(copilot, { dataTransfer: dtN })
+    }
+    expect(tray.querySelectorAll('[data-testid^="copilot-attached-chart-"]')).toHaveLength(8)
+    const dt9 = createMockDataTransfer()
+    dt9.setData(TB_CHART_FOCUS_MIME, JSON.stringify({ chartId: 'mod-9', title: '模块九' }))
+    fireEvent.drop(copilot, { dataTransfer: dt9 })
+    expect(tray.querySelectorAll('[data-testid^="copilot-attached-chart-"]')).toHaveLength(8)
+    expect(within(tray).getByTestId('copilot-attached-chart-mod-9')).toBeInTheDocument()
     expect(within(tray).queryByTestId('copilot-attached-chart-yield-curve')).toBeNull()
 
-    // Removing one chart works cleanly -> 4 charts remain
+    // Removing one chart works cleanly -> 7 charts remain
     await userEvent.click(within(tray).getByRole('button', { name: '移除挂载图表：HY OAS 信用利差' }))
     expect(within(tray).queryByTestId('copilot-attached-chart-credit-oas')).toBeNull()
-    expect(tray.querySelectorAll('[data-testid^="copilot-attached-chart-"]')).toHaveLength(4)
+    expect(tray.querySelectorAll('[data-testid^="copilot-attached-chart-"]')).toHaveLength(7)
 
     // Submit message -> POST /ai/chat carries attachedCharts AND attachedModules
     await userEvent.click(within(copilot).getByRole('button', { name: '发送' }))
@@ -343,9 +351,25 @@ describe('v13 TelemetryPlate native DnD, closed-rail magnetic dropzone, and Copi
       attachedCharts?: Array<{ chartId: string }>
       attachedModules?: Array<{ module_id: string }>
     }
-    expect(ctx.chartFocus?.chartId).toBe('mod-6')
-    expect(ctx.attachedCharts?.map((c) => c.chartId)).toEqual(['mod-6', 'mod-5', 'breadth-ma', 'vrp-hero'])
-    expect(ctx.attachedModules?.map((m) => m.module_id)).toEqual(['mod-6', 'mod-5', 'breadth-ma', 'vrp-hero'])
+    expect(ctx.chartFocus?.chartId).toBe('mod-9')
+    expect(ctx.attachedCharts?.map((c) => c.chartId)).toEqual([
+      'mod-9',
+      'mod-8',
+      'mod-7',
+      'mod-6',
+      'mod-5',
+      'breadth-ma',
+      'vrp-hero',
+    ])
+    expect(ctx.attachedModules?.map((m) => m.module_id)).toEqual([
+      'mod-9',
+      'mod-8',
+      'mod-7',
+      'mod-6',
+      'mod-5',
+      'breadth-ma',
+      'vrp-hero',
+    ])
   })
 
   test('App turns bottom-center FAB into drop target (松手加入 DSH 上下文) when rail is closed during TelemetryPlate drag and mounts single #dsh-drag-ghost', async () => {

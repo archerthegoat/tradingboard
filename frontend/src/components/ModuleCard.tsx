@@ -94,12 +94,17 @@ export function ModuleCard({
       )}
     >
       <header
-        title={isAttached ? '已加入 DSH 上下文' : DRAG_TOOLTIP}
         data-testid={`module-card-header-${moduleId}`}
         className="flex cursor-grab flex-wrap items-center justify-between gap-2.5 border-b border-border px-5 py-3 select-none active:cursor-grabbing"
       >
         <div className="flex min-w-0 flex-1 items-center gap-2">
-          <GripVertical className="h-3.5 w-3.5 shrink-0 text-muted" aria-hidden="true" />
+          <span
+            title={isAttached ? '已加入 DSH 上下文' : DRAG_TOOLTIP}
+            data-testid={`module-card-grip-${moduleId}`}
+            className="inline-flex shrink-0 items-center text-muted"
+          >
+            <GripVertical className="h-3.5 w-3.5" aria-hidden="true" />
+          </span>
           <div className="flex min-w-0 flex-wrap items-baseline gap-2">
             <h2 className="truncate text-sm font-semibold tracking-tight text-primary">{title}</h2>
             {subtitle && <span className="text-xs text-muted">{subtitle}</span>}
@@ -148,7 +153,7 @@ export function DraggableContextBlock({
   return (
     <div
       {...dragProps}
-      title={isAttached ? '已加入 DSH 上下文' : DRAG_TOOLTIP}
+      aria-label={title}
       data-testid={testId ?? `draggable-block-${moduleId}`}
       className={cn(
         'relative min-w-0 cursor-grab active:cursor-grabbing',
