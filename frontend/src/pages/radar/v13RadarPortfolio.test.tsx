@@ -553,9 +553,9 @@ describe('v13 PR2 Tab 1 (/radar): 1-Line Event Banner, 1W|1M XL Top3, Polarity S
       </QueryClientProvider>,
     )
 
-    const rail = await screen.findByTestId('radar-quant-event-rail')
-    expect(within(rail).getByRole('link', { name: /已上线策略/ })).toHaveAttribute('href', '/quant?tab=strategies')
-    expect(within(rail).getByRole('link', { name: /历史特征触发/ })).toHaveAttribute('href', '/quant?tab=events')
+    expect(screen.queryByTestId('radar-quant-event-rail')).toBeNull()
+    const quantWell = await screen.findByTestId('radar-quant-signals-well')
+    expect(within(quantWell).getByRole('link', { name: /进入量化信号/ })).toHaveAttribute('href', '/quant')
     expect(screen.queryByRole('region', { name: '生效事件雷达' })).toBeNull()
   })
 })

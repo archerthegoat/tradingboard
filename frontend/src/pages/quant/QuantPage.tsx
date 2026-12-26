@@ -1,5 +1,5 @@
 import { useQuery } from '@tanstack/react-query'
-import { ArrowLeft, ArrowRight, ChevronDown, ChevronRight, Clock, Lock, ShieldAlert, ShieldCheck, X } from 'lucide-react'
+import { ArrowLeft, ArrowRight, Clock, Lock, ShieldAlert, ShieldCheck, X } from 'lucide-react'
 import { lazy, Suspense, useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { Link, useSearchParams } from 'react-router'
 import {
@@ -9,7 +9,6 @@ import {
   eventsRadarQuery,
   eventTrialsQuery,
   marketQuery,
-  researchInboxQuery,
   type StrategyRecordModel,
   strategiesQuery,
   strategyTrialsQuery,
@@ -18,7 +17,6 @@ import { useReportAiContext } from '@/components/AiWorkspaceContext'
 import {
   type MethodologyItem,
   MethodologyPopover,
-  type ObsidianBadgeTone,
   PageSkeleton,
   Segmented,
   type SegmentedOption,
@@ -132,7 +130,6 @@ function QuantLabView() {
 
   const [ledgerOpenLocal, setLedgerOpenLocal] = useState(false)
   const [ledgerScopeLocal, setLedgerScopeLocal] = useState<LedgerScope | null>(null)
-  const [backlogCoOccOpen, setBacklogCoOccOpen] = useState(false)
   const lastNonLedgerTabRef = useRef<QuantTab>(
     rawTab === 'factors'
       ? 'factors'
@@ -196,13 +193,8 @@ function QuantLabView() {
   const stQ = useQuery({ ...strategiesQuery, enabled: needStrategies })
   const stTrialsQ = useQuery({ ...strategyTrialsQuery, enabled: needStrategies })
   const factorLabQ = useQuery({ ...factorLabQuery, retry: false })
-  const inboxQ = useQuery({
-    ...researchInboxQuery(7),
-    retry: false,
-    enabled: activeTab === 'strategies' || activeTab === 'factors',
-  })
   const marketQ = useQuery({ ...marketQuery, enabled: activeTab === 'events' })
-  const eventsRadarQ = useQuery({ ...eventsRadarQuery, retry: false, enabled: activeTab === 'events' && backlogCoOccOpen })
+  const eventsRadarQ = useQuery({ ...eventsRadarQuery, retry: false, enabled: activeTab === 'events' })
 
   const evData = evQ.data as unknown as EnrichedEventsListResponse | undefined
   const events = evData?.events ?? EMPTY_EVENTS
@@ -230,29 +222,6 @@ function QuantLabView() {
     stTrialsQ.data?.chain_valid === false ||
     evTrialsQ.data?.chain_valid === false
 
-  const liveStrategiesCount = useMemo(
-    () => strategyGroups.filter((g) => g.promotedVersion != null).length,
-    [strategyGroups],
-  )
-  const readyStrategiesCount = useMemo(
-    () =>
-      strategyGroups.filter((g) => {
-        const rec = g.promotedVersion ?? g.latest
-        return rec.status !== 'promoted' && (rec.promote_eligible || rec.promotable_trial_id != null)
-      }).length,
-    [strategyGroups],
-  )
-  const pendingOosUnsealCount =
-    inboxQ.isSuccess && inboxQ.data?.configured
-      ? (inboxQ.data.promote_ready_cards?.length ?? 0)
-      : stQ.isSuccess
-        ? readyStrategiesCount
-        : null
-  const activeEventsCount = useMemo(
-    () => groups.filter((g) => g.publishedVersion != null).length,
-    [groups],
-  )
-
   const activeTabTrialsCount =
     activeTab === 'events'
       ? evTrialsQ.isSuccess
@@ -263,9 +232,8 @@ function QuantLabView() {
           ? stTrialsQ.data.trials.length
           : null
         : null
-  const activeTabTrialsScopeLabel = activeTab === 'events' ? '事件' : '策略'
 
-  // Top tab bar exposes 3 workbenches: 策略 / 因子 / 事件
+  // Top tab bar exposes 3 workbenches: 策略 / 因子 / 事件 (tabs carry counts!)
   const tabOptions: readonly SegmentedOption<QuantTab>[] = [
     { value: 'strategies', label: stQ.isSuccess ? `策略库 (${strategyGroups.length})` : '策略' },
     { value: 'factors', label: factorLabQ.isSuccess ? `因子实验室 (${factorLabQ.data.total_factors})` : '因子' },
@@ -333,9 +301,6 @@ function QuantLabView() {
   const seriesCount = catalog.filter((c) => c.kind === 'series').length
   const stateCount = catalog.filter((c) => c.kind === 'state').length
 
-  const factorRibbonTone: ObsidianBadgeTone =
-    factorLabQ.isSuccess && factorLabQ.data.passed_count > 0 ? 'pos' : 'neutral'
-
   return (
     <main className="min-h-0 flex-1 overflow-y-auto overscroll-y-contain text-primary">
       <div className="mx-auto max-w-[1320px] space-y-6 px-5 pt-6 pb-24 sm:px-8">
@@ -389,7 +354,7 @@ function QuantLabView() {
                 )}
                 {activeTabTrialsCount != null && activeTabTrialsCount > 0 && (
                   <span data-testid="ledger-header-count" className="rounded bg-elevated px-1.5 py-0 font-mono text-xs text-secondary">
-                    {' '}· {activeTabTrialsCount} 条试验 ({activeTabTrialsScopeLabel})
+                    {activeTabTrialsCount}
                   </span>
                 )}
               </button>
@@ -401,55 +366,16 @@ function QuantLabView() {
             </div>
           </div>
 
-          {/* 1-Line Verdict Ribbon */}
-          <div
-            aria-label="量化验证状态摘要"
-            className="flex flex-wrap items-center gap-x-3 gap-y-1 border-t border-border pt-2 text-xs text-secondary tabular-nums"
-          >
-            <span className="inline-flex items-center gap-1.5 whitespace-nowrap">
-              <span>实盘策略</span>
-              <strong className={cn('font-mono', stQ.isSuccess && liveStrategiesCount > 0 ? 'text-pos' : 'text-primary')}>
-                {stQ.isSuccess ? liveStrategiesCount : '—'}
-              </strong>
-            </span>
-            <span aria-hidden="true" className="text-muted">·</span>
-            <span className="inline-flex items-center gap-1.5 whitespace-nowrap">
-              <span>待解封 OOS</span>
-              <strong className={cn('font-mono', pendingOosUnsealCount != null && pendingOosUnsealCount > 0 ? 'text-info' : 'text-primary')}>
-                {pendingOosUnsealCount ?? '—'}
-              </strong>
-            </span>
-            <span aria-hidden="true" className="text-muted">·</span>
-            <span
-              className="inline-flex items-center gap-1.5 whitespace-nowrap"
-              title={
-                factorLabQ.isSuccess
-                  ? `存活 ${factorLabQ.data.passed_count} / 累计候选 ${factorLabQ.data.total_factors} · 已编译策略 ${factorLabQ.data.compiled_strategy_count} · 今日筛选 ${factorLabQ.data.daily_screened_count}/${factorLabQ.data.max_daily_candidates}`
-                  : undefined
-              }
+          {anyChainInvalid && (
+            <div
+              role="alert"
+              aria-label="量化验证状态摘要"
+              className="flex items-center gap-2 border-t border-neg/25 pt-2 text-xs font-medium text-neg"
             >
-              <span>Stage-0 存活</span>
-              <StatusBadge tone={factorRibbonTone} className="px-1.5 py-0">
-                <span className="font-mono">
-                  {factorLabQ.isSuccess
-                    ? `${factorLabQ.data.passed_count}/${factorLabQ.data.total_factors}`
-                    : '—'}
-                </span>
-              </StatusBadge>
-              {factorLabQ.isSuccess && (
-                <span className="font-mono text-muted">
-                  · 日 {factorLabQ.data.daily_screened_count}/{factorLabQ.data.max_daily_candidates}
-                </span>
-              )}
-            </span>
-            <span aria-hidden="true" className="text-muted">·</span>
-            <span className="inline-flex items-center gap-1.5 whitespace-nowrap">
-              <span>活跃预警</span>
-              <strong className="font-mono text-primary">
-                {evQ.isSuccess ? activeEventsCount : '—'}
-              </strong>
-            </span>
-          </div>
+              <ShieldAlert className="h-3.5 w-3.5 shrink-0" aria-hidden="true" />
+              <span>检测到审计账本哈希链异常，已暂停晋升与挂出。</span>
+            </div>
+          )}
         </section>
 
         {activeTab === 'strategies' && (
@@ -497,44 +423,27 @@ function QuantLabView() {
               onInspectStrategy={inspectStrategyFromEvent}
             />
 
-            <section aria-label="研究候补池与历史四柱共现对照" className="tb-plate overflow-hidden">
-              <button
-                type="button"
-                aria-expanded={backlogCoOccOpen}
-                onClick={() => setBacklogCoOccOpen((v) => !v)}
-                className="flex w-full items-center justify-between gap-3 px-4 py-2.5 text-left text-table transition-colors hover:bg-hover/60"
-              >
-                <div className="flex min-w-0 flex-1 items-center gap-2">
-                  {backlogCoOccOpen ? (
-                    <ChevronDown className="h-4 w-4 shrink-0 text-secondary" aria-hidden="true" />
-                  ) : (
-                    <ChevronRight className="h-4 w-4 shrink-0 text-secondary" aria-hidden="true" />
-                  )}
-                  <span className="shrink-0 font-medium text-primary">研究候补池与历史四柱共现对照矩阵</span>
-                  <span className="min-w-0 truncate text-xs text-secondary">
-                    按事件对比今日四柱状态与历史触发共振，并查看待样本外验收/冻结观察池（严守 OOS 零泄漏边界）
-                  </span>
-                </div>
-                <StatusBadge tone="neutral">{backlogCoOccOpen ? '收起' : '展开'}</StatusBadge>
-              </button>
-              {backlogCoOccOpen && (
-                <div className="flex flex-col gap-4 border-t border-border p-4">
-                  <CoOccurrenceMatrixCard
-                    eventPrompts={marketQ.data?.event_prompts ?? []}
-                    publishedEvents={eventsRadarQ.data?.published_all ?? []}
-                  />
-                  <QuantResearchBacklog
-                    waitingOosPool={eventsRadarQ.data?.waiting_oos_pool ?? []}
-                    watchPool={eventsRadarQ.data?.watch_pool ?? []}
-                    oosStart={eventsRadarQ.data?.oos_start ?? PROTOCOL_V2_FINAL_OOS_START}
-                    onSelectEvent={(key, version) => selectEvent(key, version)}
-                    onReviewEvent={(key) => {
-                      const next = new URLSearchParams({ tab: 'events', sub: 'review', key })
-                      setSearchParams(next)
-                    }}
-                  />
-                </div>
-              )}
+            <section aria-label="研究候补池与历史四柱共现对照" className="tb-plate flex flex-col gap-4 p-4">
+              <div className="flex flex-wrap items-baseline justify-between gap-2 border-b border-border pb-2.5">
+                <h2 className="text-table font-semibold text-primary">研究候补池与历史四柱共现对照矩阵</h2>
+                <span className="text-xs text-secondary">
+                  按事件对比今日四柱状态与历史触发共振，并查看待样本外验收 / 冻结观察池
+                </span>
+              </div>
+              <CoOccurrenceMatrixCard
+                eventPrompts={marketQ.data?.event_prompts ?? []}
+                publishedEvents={eventsRadarQ.data?.published_all ?? []}
+              />
+              <QuantResearchBacklog
+                waitingOosPool={eventsRadarQ.data?.waiting_oos_pool ?? []}
+                watchPool={eventsRadarQ.data?.watch_pool ?? []}
+                oosStart={eventsRadarQ.data?.oos_start ?? PROTOCOL_V2_FINAL_OOS_START}
+                onSelectEvent={(key, version) => selectEvent(key, version)}
+                onReviewEvent={(key) => {
+                  const next = new URLSearchParams({ tab: 'events', sub: 'review', key })
+                  setSearchParams(next)
+                }}
+              />
             </section>
           </>
           )

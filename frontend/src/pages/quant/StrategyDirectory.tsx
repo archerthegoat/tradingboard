@@ -1,6 +1,5 @@
 import {
   ChevronDown,
-  ChevronLeft,
   ChevronRight,
   ChevronUp,
   FlaskConical,
@@ -83,8 +82,9 @@ export function StrategyDirectory({
   variant = 'table',
   overlayIds: controlledOverlayIds,
   onOverlayIdsChange,
-  onCollapseRail,
   onOpenFullTable,
+  blockFilter = null,
+  onBlockFilterChange,
 }: {
   groups: StrategyGroup[]
   families: StrategyFamilyFdrSummaryModel[]
@@ -94,8 +94,9 @@ export function StrategyDirectory({
   variant?: 'table' | 'rail'
   overlayIds?: number[]
   onOverlayIdsChange?: (next: number[]) => void
-  onCollapseRail?: () => void
   onOpenFullTable?: () => void
+  blockFilter?: string | null
+  onBlockFilterChange?: (next: string | null) => void
 }) {
   const { openQuickFact } = useQuickFact()
   const searchInputRef = useRef<HTMLInputElement | null>(null)
@@ -103,6 +104,7 @@ export function StrategyDirectory({
 
   const [collapsed, setCollapsed] = useState(false)
   const [researchOpenManual, setResearchOpenManual] = useState(false)
+  const [legacyV10Open, setLegacyV10Open] = useState(false)
   const [statusFilter, setStatusFilter] = useState<'all' | StrategyStatus>('all')
   const [objectiveFilter, setObjectiveFilter] = useState<'all' | StrategyObjective>('all')
   const [searchText, setSearchText] = useState('')
@@ -127,6 +129,7 @@ export function StrategyDirectory({
     const list = enrichedRows.filter((row) => {
       if (statusFilter !== 'all' && row.rec.status !== statusFilter) return false
       if (objectiveFilter !== 'all' && row.rec.objective_enum !== objectiveFilter) return false
+      if (blockFilter !== null && extractPrimaryBlockCode(row) !== blockFilter) return false
       if (q && !`${row.group.key} ${row.group.name} ${row.symbols.join(' ')}`.toLowerCase().includes(q)) return false
       return true
     })
@@ -150,17 +153,19 @@ export function StrategyDirectory({
       if (vb == null) return -1
       return va === vb ? a.group.key.localeCompare(b.group.key) : (va - vb) * dir
     })
-  }, [enrichedRows, objectiveFilter, searchText, sortDir, sortKey, statusFilter])
+  }, [blockFilter, enrichedRows, objectiveFilter, searchText, sortDir, sortKey, statusFilter])
 
-  // Partition into 3 crystal-clear swimlanes + group Swimlane ③ by primary block_code
-  const { liveRows, readyRows, researchRows, researchByBlock } = useMemo(() => {
+  // Partition into 3 crystal-clear swimlanes + separate legacy strategy-proto-v1.0 rows
+  const { liveRows, readyRows, researchRows, researchByBlock, legacyV10Rows } = useMemo(() => {
     const live: EnrichedStrategyRow[] = []
     const ready: EnrichedStrategyRow[] = []
     const research: EnrichedStrategyRow[] = []
+    const legacy: EnrichedStrategyRow[] = []
     for (const row of filteredAndSorted) {
       const lane = classifyStrategySwimlane(row)
       if (lane === 'live') live.push(row)
       else if (lane === 'ready') ready.push(row)
+      else if (row.reportProtocol === 'strategy-proto-v1.0') legacy.push(row)
       else research.push(row)
     }
 
@@ -179,14 +184,16 @@ export function StrategyDirectory({
       }))
       .sort((a, b) => b.rows.length - a.rows.length || a.code.localeCompare(b.code))
 
-    return { liveRows: live, readyRows: ready, researchRows: research, researchByBlock: groupedBlocks }
+    return { liveRows: live, readyRows: ready, researchRows: research, researchByBlock: groupedBlocks, legacyV10Rows: legacy }
   }, [filteredAndSorted])
 
   const autoExpandResearch =
     searchText.trim().length > 0 ||
     statusFilter !== 'all' ||
+    blockFilter !== null ||
     (liveRows.length === 0 && readyRows.length === 0)
   const researchExpanded = researchOpenManual || autoExpandResearch
+  const legacyExpanded = legacyV10Open || searchText.trim().length > 0 || blockFilter !== null
 
   const visibleKeys = useMemo(() => {
     const base = [...liveRows, ...readyRows]
@@ -331,15 +338,13 @@ export function StrategyDirectory({
                   <span>排行表</span>
                 </button>
               )}
-              {onCollapseRail && (
+              {blockFilter && onBlockFilterChange && (
                 <button
                   type="button"
-                  onClick={onCollapseRail}
-                  aria-label="收起策略侧栏"
-                  title="收起侧栏以扩展图表视野"
-                  className="inline-flex h-7 w-7 shrink-0 items-center justify-center rounded border border-border bg-canvas/80 text-secondary transition-colors hover:bg-hover hover:text-primary"
+                  onClick={() => onBlockFilterChange(null)}
+                  className="inline-flex h-7 shrink-0 items-center rounded border border-warn/40 bg-warn/10 px-2 text-xs whitespace-nowrap text-warn hover:bg-warn/20"
                 >
-                  <ChevronLeft className="h-4 w-4" aria-hidden="true" />
+                  清除卡点
                 </button>
               )}
             </div>
@@ -479,6 +484,25 @@ export function StrategyDirectory({
                       ))}
                     </div>
                   )}
+                </div>
+              )}
+
+              {/* Legacy strategy-proto-v1.0 rows collapsed behind clean toggle */}
+              {legacyV10Rows.length > 0 && (
+                <div role="region" aria-label="旧协议归档策略" className="border-t border-border">
+                  <button
+                    type="button"
+                    aria-expanded={legacyExpanded}
+                    onClick={() => setLegacyV10Open((v) => !v)}
+                    className="flex w-full items-center justify-between border-b border-border bg-elevated/70 px-3 py-2 text-left text-xs font-medium text-muted hover:bg-hover hover:text-primary"
+                  >
+                    <span className="inline-flex items-center gap-1.5">
+                      {legacyExpanded ? <ChevronDown className="h-3.5 w-3.5" /> : <ChevronRight className="h-3.5 w-3.5" />}
+                      <span>旧协议 v1.0 归档</span>
+                    </span>
+                    <span className="font-mono">{legacyV10Rows.length}</span>
+                  </button>
+                  {legacyExpanded && <div className="divide-y divide-border bg-canvas">{legacyV10Rows.map(renderRailRow)}</div>}
                 </div>
               )}
             </div>
@@ -780,6 +804,24 @@ export function StrategyDirectory({
                             {renderTableRows(blk.rows)}
                           </Fragment>
                         ))}
+                    </Fragment>
+                  )}
+                  {legacyV10Rows.length > 0 && (
+                    <Fragment>
+                      <tr className="border-b border-border bg-elevated/60">
+                        <td colSpan={8} className="px-3 py-1.5">
+                          <button
+                            type="button"
+                            aria-expanded={legacyExpanded}
+                            onClick={() => setLegacyV10Open((v) => !v)}
+                            className="inline-flex items-center gap-1.5 text-xs font-medium text-muted hover:text-primary"
+                          >
+                            {legacyExpanded ? <ChevronDown className="h-3.5 w-3.5" /> : <ChevronRight className="h-3.5 w-3.5" />}
+                            <span>旧协议 v1.0 归档 ({legacyV10Rows.length})</span>
+                          </button>
+                        </td>
+                      </tr>
+                      {legacyExpanded && renderTableRows(legacyV10Rows)}
                     </Fragment>
                   )}
                 </tbody>

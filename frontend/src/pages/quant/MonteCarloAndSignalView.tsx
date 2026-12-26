@@ -1363,24 +1363,57 @@ function JointParamView({ run, report }: { run: SimulationRunItem; report: Simul
   )
 }
 
-export function StrategySignalCard({ strategyId, strategyKey, version }: { strategyId: number; strategyKey: string; version: number }) {
+const FRESH_SIGNAL_MAX_DAYS = 5
+
+function isSignalAsOfFresh(asOf: string | null | undefined): boolean {
+  if (!asOf || !/^\d{4}-\d{2}-\d{2}/.test(asOf)) return false
+  const parsed = Date.parse(`${asOf.slice(0, 10)}T00:00:00Z`)
+  if (!Number.isFinite(parsed)) return false
+  const ageDays = (Date.now() - parsed) / 86_400_000
+  return ageDays >= -1 && ageDays <= FRESH_SIGNAL_MAX_DAYS
+}
+
+export function StrategySignalCard({
+  strategyId,
+  strategyKey,
+  version,
+  strategyStatus,
+}: {
+  strategyId: number
+  strategyKey: string
+  version: number
+  strategyStatus?: string
+}) {
   const { openQuickFact } = useQuickFact()
   const [asOfDraft, setAsOfDraft] = useState('')
   const [appliedAsOf, setAppliedAsOf] = useState<string | null>(null)
   const signalQuery = useQuery({ ...strategySignalQuery(strategyId, appliedAsOf), enabled: strategyId > 0 })
   const sig = signalQuery.data
   const cashWeight = sig && sig.complete ? Math.max(0, 1 - sig.legs.reduce((acc, l) => acc + Math.max(0, l.weight), 0)) : 0
+  const isFresh = isSignalAsOfFresh(sig?.data_as_of)
+  const isLiveFreshPromoted = strategyStatus === 'promoted' && isFresh && !appliedAsOf
+  const asOfLabel = sig?.data_as_of ?? '未知'
 
-  return (
+  const card = (
     <ModuleCard
       moduleId={`quant:strategy-signal:${strategyKey}:v${version}`}
       kind="strategy_signal"
-      title={`实时目标仓位信号 · ${strategyKey} v${version}`}
+      title={
+        isLiveFreshPromoted
+          ? `实时目标仓位信号 · ${strategyKey} v${version}`
+          : `历史回放信号 · ${strategyKey} v${version}`
+      }
       subtitle={
         sig ? (
-          <StatusBadge tone={sig.complete ? 'pos' : 'neg'}>
-            {sig.complete ? '数据齐备' : '数据缺失 · 暂停'}
-          </StatusBadge>
+          isLiveFreshPromoted ? (
+            <StatusBadge tone={sig.complete ? 'pos' : 'neg'}>
+              {sig.complete ? '数据齐备' : '数据缺失 · 暂停'}
+            </StatusBadge>
+          ) : (
+            <StatusBadge tone="warn">
+              {sig.complete ? `历史回放 · 截至 ${asOfLabel} · 非实时` : `数据缺失 · 截至 ${asOfLabel}`}
+            </StatusBadge>
+          )
         ) : undefined
       }
       asOf={sig?.data_as_of ?? null}
@@ -1389,11 +1422,13 @@ export function StrategySignalCard({ strategyId, strategyKey, version }: { strat
       getContext={() => ({
         strategy_key: strategyKey,
         version,
+        strategy_status: strategyStatus ?? null,
+        is_live_fresh: isLiveFreshPromoted,
         complete: sig?.complete ?? null,
         sleeve_exposure: sig?.sleeve_exposure ?? null,
         cash_weight: sig?.complete ? Number(cashWeight.toFixed(4)) : null,
       })}
-      ariaLabel="实时只读信号契约预览"
+      ariaLabel={isLiveFreshPromoted ? '实时只读信号契约预览' : '历史回放研究信号预览'}
       actions={
         <div className="flex flex-wrap items-center gap-2">
           <label className="inline-flex items-center gap-1.5 text-xs text-secondary">
@@ -1622,6 +1657,22 @@ export function StrategySignalCard({ strategyId, strategyKey, version }: { strat
         </>
       )}
     </ModuleCard>
+  )
+
+  if (isLiveFreshPromoted || (strategyStatus === 'promoted' && appliedAsOf !== null)) {
+    return card
+  }
+
+  return (
+    <Disclosure
+      ariaLabel="历史回放 · 仅研究信号折叠区"
+      label={`历史回放 · 仅研究（截至 ${asOfLabel} · 非实时）`}
+      summary={sig ? `${strategyKey} v${version}` : '展开查看历史只读回放'}
+      badge={<StatusBadge tone="warn">非实时</StatusBadge>}
+      defaultOpen={false}
+    >
+      <div className="p-3">{card}</div>
+    </Disclosure>
   )
 }
 

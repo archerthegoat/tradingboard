@@ -170,16 +170,14 @@ describe('v17 Wave 2 daylight components', () => {
     }
 
     wrap(<SpxPathConeCard dataOverride={payload} />)
-    const card = screen.getByTestId('spx-path-cone-card')
+    const card = screen.getByTestId('spx-path-cone-compact')
     expect(card).toHaveTextContent('非支撑/阻力位')
     expect(within(card).getByTestId('spx-path-event-badges')).toHaveTextContent('12-23 PCE')
     expect(within(card).getByTestId('spx-path-event-badges')).toHaveTextContent('12-24 半日市')
     expect(within(card).getByTestId('spx-branch-probs')).toHaveTextContent('偏弱 25%')
     expect(within(card).getByTestId('spx-branch-probs')).toHaveTextContent('震荡 45%')
     expect(within(card).getByTestId('spx-branch-probs')).toHaveTextContent('偏强 30%')
-    expect(within(card).getByTestId('spx-path-scorecard')).toHaveTextContent('0.582')
-    expect(within(card).getByTestId('spx-path-scorecard')).toHaveTextContent('69.4%')
-    expect(within(card).getByTestId('spx-path-scorecard')).toHaveTextContent('91.2%')
+    expect(card).toHaveTextContent('252D 落带 69%')
 
     await user.hover(screen.getByTestId('spx-cone-day-2'))
     expect(screen.getByTestId('spx-cone-readout')).toHaveTextContent('半日市')

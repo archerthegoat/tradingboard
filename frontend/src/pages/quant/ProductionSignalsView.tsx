@@ -14,7 +14,7 @@ import {
   productionSignalsQuery,
 } from '@/api/queries'
 import { DraggableContextBlock, ModuleCard } from '@/components/ModuleCard'
-import { PageSkeleton, StatusBadge, type StatusBadgeTone } from '@/components/Primitives'
+import { PageSkeleton, Segmented, type SegmentedOption, StatusBadge, type StatusBadgeTone } from '@/components/Primitives'
 import { useQuickFact } from '@/components/QuickFactContext'
 import { cn } from '@/lib/utils'
 import { normalizeP3OverlayStatus, P3_STATUS_META } from '@/pages/sectors/sectorDisplay'
@@ -116,6 +116,36 @@ function severityTone(severity: string | null | undefined): StatusBadgeTone {
   return 'neutral'
 }
 
+function readEvidenceMeta(
+  pillar: unknown,
+  fallback: { label: string; tone: StatusBadgeTone },
+): { label: string; tone: StatusBadgeTone } {
+  if (pillar && typeof pillar === 'object') {
+    const rec = pillar as { evidence_label_zh?: unknown; evidence_status?: unknown }
+    const rawLabel = typeof rec.evidence_label_zh === 'string' ? rec.evidence_label_zh.trim() : ''
+    const rawStatus = typeof rec.evidence_status === 'string' ? rec.evidence_status.trim() : ''
+    if (rawLabel) {
+      const tone: StatusBadgeTone =
+        rawStatus === 'verified' || rawStatus === 'promoted'
+          ? 'pos'
+          : rawStatus === 'shadow_negative' || rawStatus === 'unverified_shadow' || rawStatus === 'failed'
+            ? 'warn'
+            : fallback.tone
+      return { label: rawLabel, tone }
+    }
+  }
+  return fallback
+}
+
+type AlertFilterKey = 'all' | 'p1_macro' | 'p2_cta' | 'p3_sector' | 'event_washout'
+const ALERT_FILTER_OPTIONS: readonly SegmentedOption<AlertFilterKey>[] = [
+  { value: 'all', label: '全部' },
+  { value: 'p1_macro', label: 'P1' },
+  { value: 'p2_cta', label: 'P2' },
+  { value: 'p3_sector', label: 'P3' },
+  { value: 'event_washout', label: '事件' },
+]
+
 export function ProductionSignalsView() {
   const query = useQuery(productionSignalsQuery)
   const { openQuickFact } = useQuickFact()
@@ -150,6 +180,33 @@ export function ProductionSignalsView() {
       ? p2Primary * p1Haircut
       : null
 
+  const p2Items: P2IndexCtaItemModel[] = p2?.items ?? []
+  const spxItem = p2Items.find((it) => it.symbol.toUpperCase() === 'SPX') ?? null
+  const qqqItem = p2Items.find((it) => it.symbol.toUpperCase() === 'QQQ') ?? null
+  const spxEff = isNum(spxItem?.effective_exposure)
+    ? spxItem!.effective_exposure!
+    : isNum(spxItem?.target_exposure) && p1Haircut !== null
+      ? spxItem!.target_exposure! * p1Haircut
+      : null
+  const qqqEff = isNum(qqqItem?.effective_exposure)
+    ? qqqItem!.effective_exposure!
+    : isNum(qqqItem?.target_exposure) && p1Haircut !== null
+      ? qqqItem!.target_exposure! * p1Haircut
+      : null
+  const p3CashWeight = isNum(p3?.cash_weight) ? p3!.cash_weight! : null
+  const p3SleeveWeight = p3CashWeight !== null ? Math.max(0, 1 - p3CashWeight) : null
+  const equityCashWeight =
+    effectiveBudget !== null ? Math.max(0, 1 - effectiveBudget) : null
+
+  const p1Evidence = readEvidenceMeta(p1, { label: '未过账本验真基线', tone: 'neutral' })
+  const p2Evidence = readEvidenceMeta(p2, { label: '未过账本验真基线', tone: 'neutral' })
+  const p3Evidence = readEvidenceMeta(p3, { label: '影子 Dev 负超额 · 未验真基线', tone: 'warn' })
+
+  const p3RegimeLabel =
+    p3?.spy_above_200dma === true ? '进攻' : p3?.spy_above_200dma === false ? '防守' : '待同步'
+  const p3RegimeTone: StatusBadgeTone =
+    p3?.spy_above_200dma === true ? 'pos' : p3?.spy_above_200dma === false ? 'warn' : 'neutral'
+
   const budgetReadout =
     effectiveBudget !== null && p2Primary !== null && p1Haircut !== null
       ? `${fmtRatioPct(p2Primary, 0)} × ${fmtHaircut(p1Haircut)} = ${fmtRatioPct(effectiveBudget, 0)}`
@@ -165,16 +222,6 @@ export function ProductionSignalsView() {
         >
           <div className="flex flex-wrap items-center gap-3">
             <h1 className="tb-hero-metallic text-heading font-semibold tracking-tight">实盘信号台</h1>
-            <div
-              data-testid="production-budget-formula"
-              className="tb-porcelain inline-flex items-center gap-2 px-3 py-1 text-xs tabular-nums"
-            >
-              <span className="font-medium text-secondary">权益预算 = P2 × P1</span>
-              <span aria-hidden="true" className="text-muted">·</span>
-              <span className={cn('font-mono font-semibold', effectiveBudget !== null ? 'text-primary' : 'text-muted')}>
-                {budgetReadout}
-              </span>
-            </div>
             {data?.as_of && (
               <span className="font-mono text-xs text-muted tabular-nums">截至 {data.as_of}</span>
             )}
@@ -189,6 +236,90 @@ export function ProductionSignalsView() {
             <ArrowRight className="h-3.5 w-3.5" aria-hidden="true" />
           </Link>
         </section>
+
+        {/* First-Row Unified Combined Allocation Card (`合成仓位`) */}
+        <ModuleCard
+          moduleId="quant:combined-allocation"
+          kind="production_combined"
+          title="合成仓位"
+          subtitle={`截至 ${data?.as_of ?? '—'} · 统一口径 = P2 × P1（含 QQQ 与 P3 轮动对照）`}
+          asOf={data?.as_of ?? null}
+          route="/quant"
+          testId="production-combined-card"
+          actions={
+            <div className="flex flex-wrap items-center gap-1.5">
+              <StatusBadge tone={p1StateTone(p1?.state)}>P1 {p1?.state_label || '待同步'}</StatusBadge>
+              <StatusBadge tone={spxItem ? 'info' : 'neutral'}>P2 {spxItem?.rung_label || '待同步'}</StatusBadge>
+              <StatusBadge tone={p3RegimeTone}>P3 {p3RegimeLabel}</StatusBadge>
+            </div>
+          }
+          getContext={() => ({
+            budget_formula: budgetReadout,
+            spx_effective: spxEff,
+            qqq_effective: qqqEff,
+            p3_sleeve: p3SleeveWeight,
+            cash_weight: equityCashWeight,
+            p1_state: p1?.state ?? 'unknown',
+            p3_regime: p3RegimeLabel,
+          })}
+        >
+          <div className="flex flex-col gap-3 tabular-nums">
+            <div
+              data-testid="production-budget-formula"
+              className="grid grid-cols-2 gap-3 lg:grid-cols-4"
+            >
+              <div className="tb-porcelain flex flex-col gap-1 px-4 py-3">
+                <span className="text-xs text-muted">SPX 权益预算</span>
+                <span className={cn('font-mono text-kpi font-light', effectiveBudget !== null ? 'text-primary' : 'text-muted')}>
+                  {spxEff !== null ? fmtRatioPct(spxEff, 0) : effectiveBudget !== null ? fmtRatioPct(effectiveBudget, 0) : '数据不足'}
+                </span>
+                <span className="font-mono text-xs text-secondary">{budgetReadout}</span>
+              </div>
+
+              <div className="tb-porcelain flex flex-col gap-1 px-4 py-3">
+                <span className="text-xs text-muted">QQQ 有效仓位</span>
+                <span className={cn('font-mono text-kpi font-light', qqqEff !== null ? 'text-primary' : 'text-muted')}>
+                  {fmtRatioPct(qqqEff, 0)}
+                </span>
+                <span className="font-mono text-xs text-secondary">
+                  原始 {fmtRatioPct(qqqItem?.target_exposure, 0)} × {fmtHaircut(p1Haircut)}
+                </span>
+              </div>
+
+              <div className="tb-porcelain flex flex-col gap-1 px-4 py-3">
+                <span className="text-xs text-muted">P3 行业轮动权重</span>
+                <span className={cn('font-mono text-kpi font-light', p3SleeveWeight !== null ? 'text-primary' : 'text-muted')}>
+                  {fmtRatioPct(p3SleeveWeight, 1)}
+                </span>
+                <span className="text-xs text-secondary">
+                  {p3?.spy_above_200dma === true
+                    ? `Top-${p3.top_k} 进攻轮动`
+                    : p3?.spy_above_200dma === false
+                      ? `防守 ${p3.defensive_asset ?? 'IEF/SHY'}`
+                      : '待行业序列同步'}
+                </span>
+              </div>
+
+              <div className="tb-porcelain flex flex-col gap-1 px-4 py-3">
+                <span className="text-xs text-muted">对应现金 / 防守</span>
+                <span className={cn('font-mono text-kpi font-light', equityCashWeight !== null ? 'text-primary' : 'text-muted')}>
+                  {fmtRatioPct(equityCashWeight, 0)}
+                </span>
+                <span className="text-xs text-secondary">
+                  {p3CashWeight !== null ? `P3 现金 ${fmtRatioPct(p3CashWeight, 1)}` : '未折算现金'}
+                </span>
+              </div>
+            </div>
+
+            {/* Honest evidence status badges for P1 / P2 / P3 */}
+            <div className="flex flex-wrap items-center gap-2 text-xs">
+              <span className="text-muted">验证凭证：</span>
+              <StatusBadge tone={p1Evidence.tone}>P1 · {p1Evidence.label}</StatusBadge>
+              <StatusBadge tone={p2Evidence.tone}>P2 · {p2Evidence.label}</StatusBadge>
+              <StatusBadge tone={p3Evidence.tone}>P3 · {p3Evidence.label}</StatusBadge>
+            </div>
+          </div>
+        </ModuleCard>
 
         {query.isError && (
           <div role="alert" className="tb-plate border-l-2 border-l-neg px-4 py-3 text-xs text-neg">
@@ -213,6 +344,7 @@ export function ProductionSignalsView() {
         {/* Card 1 — P1: Macro Tail Risk Overlay */}
         <P1TailRiskCard
           p1={p1}
+          evidenceBadge={p1Evidence}
           asOf={p1?.as_of ?? data?.as_of ?? null}
           episodesOpen={episodesOpen}
           onToggleEpisodes={() => setEpisodesOpen((v) => !v)}
@@ -221,6 +353,7 @@ export function ProductionSignalsView() {
         {/* Card 2 — P2: Index CTA Timing & Rung Flip Table */}
         <P2IndexCtaCard
           p2={p2}
+          evidenceBadge={p2Evidence}
           p1Haircut={p1Haircut}
           asOf={data?.as_of ?? null}
           onOpenSymbol={openQuickFact}
@@ -229,6 +362,7 @@ export function ProductionSignalsView() {
         {/* Card 3 — P3: Weekly 11 GICS SPDR Dual-Momentum Rotation */}
         <P3SectorRotationCard
           p3={p3}
+          evidenceBadge={p3Evidence}
           asOf={p3?.as_of ?? data?.as_of ?? null}
           onOpenSymbol={openQuickFact}
         />
@@ -242,18 +376,19 @@ export function ProductionSignalsView() {
 
 function P1TailRiskCard({
   p1,
+  evidenceBadge,
   asOf,
   episodesOpen,
   onToggleEpisodes,
 }: {
   p1: P1TailOverlayModel | null
+  evidenceBadge: { label: string; tone: StatusBadgeTone }
   asOf: string | null
   episodesOpen: boolean
   onToggleEpisodes: () => void
 }) {
   const stats = p1?.stats ?? null
   const budget = isNum(stats?.alert_budget_per_year) ? stats!.alert_budget_per_year! : DEFAULT_ALERT_BUDGET
-  const modifiers = p1?.live_only_modifiers ?? []
   const episodes: P1EpisodeModel[] = p1?.episodes ?? []
   const hasCore = Boolean(p1 && p1.state !== 'unknown' && p1.available_pillar_count > 0)
 
@@ -268,6 +403,7 @@ function P1TailRiskCard({
       testId="p1-tail-risk-card"
       actions={
         <div className="flex flex-wrap items-center gap-1.5">
+          <StatusBadge tone={evidenceBadge.tone}>{evidenceBadge.label}</StatusBadge>
           <StatusBadge tone={p1StateTone(p1?.state)}>{p1?.state_label || '数据不足'}</StatusBadge>
           <StatusBadge tone={haircutTone(p1?.haircut)}>
             <span className="font-mono">系数 {fmtHaircut(p1?.haircut)}</span>
@@ -359,19 +495,6 @@ function P1TailRiskCard({
             )}
           </div>
 
-          {/* Live-only modifiers */}
-          {modifiers.length > 0 && (
-            <div className="flex flex-wrap items-center gap-2 text-xs">
-              <span className="text-muted">仅实时辅助参考（不改历史回测统计）：</span>
-              {modifiers.map((mod) => (
-                <StatusBadge key={mod} tone="info">
-                  <span className="font-mono">{mod}</span>
-                  <span className="opacity-75">实时</span>
-                </StatusBadge>
-              ))}
-            </div>
-          )}
-
           {/* Expandable historical episode table */}
           <div className="border-t border-border pt-2">
             <button
@@ -447,11 +570,13 @@ function P1TailRiskCard({
 
 function P2IndexCtaCard({
   p2,
+  evidenceBadge,
   p1Haircut,
   asOf,
   onOpenSymbol,
 }: {
   p2: P2IndexCtaModel | null
+  evidenceBadge: { label: string; tone: StatusBadgeTone }
   p1Haircut: number | null
   asOf: string | null
   onOpenSymbol: (symbol: string) => void
@@ -471,10 +596,19 @@ function P2IndexCtaCard({
       route="/quant"
       symbols={items.map((i) => i.symbol)}
       testId="p2-index-cta-card"
+      actions={<StatusBadge tone={evidenceBadge.tone}>{evidenceBadge.label}</StatusBadge>}
       getContext={() => ({
         p1_haircut: p1Haircut,
         index_count: items.length,
         annotation_count: annotations.length,
+        indices_summary: items
+          .map((i) => {
+            const votes = (i.votes ?? [])
+              .map((v) => `${v.lookback_days}D:${v.active ? '多' : '空'}@${fmtPrice(v.flip_price)}`)
+              .join(',')
+            return `${i.symbol}(${i.rung_label},目标${fmtRatioPct(i.target_exposure, 0)},${votes})`
+          })
+          .join(' | '),
       })}
     >
       {items.length === 0 ? (
@@ -671,10 +805,12 @@ function P2IndexCtaCard({
 
 function P3SectorRotationCard({
   p3,
+  evidenceBadge,
   asOf,
   onOpenSymbol,
 }: {
   p3: P3SectorRotationModel | null
+  evidenceBadge: { label: string; tone: StatusBadgeTone }
   asOf: string | null
   onOpenSymbol: (symbol: string) => void
 }) {
@@ -684,6 +820,17 @@ function P3SectorRotationCard({
   const activeRows = allItems
     .filter((it) => it.status !== 'idle' || (p3?.top_symbols ?? []).includes(it.symbol))
     .sort((a, b) => (a.rank ?? 99) - (b.rank ?? 99))
+
+  const statusCounts = activeRows.reduce(
+    (acc, item) => {
+      const sk = normalizeP3OverlayStatus(item.status)
+      if (sk === 'hold') acc.held += 1
+      else if (sk === 'enter') acc.entering += 1
+      return acc
+    },
+    { held: 0, entering: 0 },
+  )
+  const derivedP3Summary = `目标 Top-${p3?.top_k ?? 3} · 持有 ${statusCounts.held} · 待入 ${statusCounts.entering}`
 
   return (
     <ModuleCard
@@ -697,6 +844,7 @@ function P3SectorRotationCard({
       testId="p3-sector-rotation-card"
       actions={
         <div className="flex flex-wrap items-center gap-2">
+          <StatusBadge tone={evidenceBadge.tone}>{evidenceBadge.label}</StatusBadge>
           {trendOk === true ? (
             <StatusBadge tone="pos">SPY &gt; 200DMA · 行业进攻</StatusBadge>
           ) : trendOk === false ? (
@@ -722,6 +870,8 @@ function P3SectorRotationCard({
         defensive_asset: p3?.defensive_asset ?? null,
         defensive_weight: p3?.defensive_weight ?? null,
         cash_weight: p3?.cash_weight ?? null,
+        held_count: statusCounts.held,
+        entering_count: statusCounts.entering,
       })}
     >
       {!p3 || p3.status === 'insufficient_data' || allItems.length === 0 ? (
@@ -731,7 +881,7 @@ function P3SectorRotationCard({
       ) : (
         <div className="flex flex-col gap-3">
           <div className="flex flex-wrap items-center justify-between gap-2 text-xs text-secondary tabular-nums">
-            <span>{p3.summary_zh ?? ''}</span>
+            <span data-testid="p3-derived-summary">{derivedP3Summary}</span>
             <div className="flex flex-wrap items-center gap-2 font-mono text-muted">
               {isNum(p3.spy_close) && isNum(p3.spy_sma200) && (
                 <span>SPY {fmtPrice(p3.spy_close)} / 200DMA {fmtPrice(p3.spy_sma200)}</span>
@@ -853,6 +1003,13 @@ function ProductionAlertLogCard({
   items: ProductionAlertLogItemModel[]
   asOf: string | null
 }) {
+  const [filter, setFilter] = useState<AlertFilterKey>('all')
+  const [expanded, setExpanded] = useState(false)
+
+  const filtered = filter === 'all' ? items : items.filter((entry) => entry.source === filter)
+  const visible = expanded ? filtered : filtered.slice(0, 12)
+  const hasMore = filtered.length > 12
+
   return (
     <ModuleCard
       moduleId="quant:production-alert-log"
@@ -862,19 +1019,36 @@ function ProductionAlertLogCard({
       asOf={asOf}
       route="/quant"
       testId="production-alert-log-card"
+      actions={
+        <Segmented
+          ariaLabel="筛选生产信号日志来源"
+          size="xs"
+          value={filter}
+          options={ALERT_FILTER_OPTIONS}
+          onChange={(next) => {
+            setFilter(next)
+            setExpanded(false)
+          }}
+        />
+      }
       getContext={() => ({
         item_count: items.length,
+        filter,
         latest_date: items[0]?.date ?? null,
+        top_entries: visible
+          .slice(0, 5)
+          .map((e) => `${e.date} [${e.source}] ${e.symbol ? `${e.symbol} ` : ''}${e.title}`)
+          .join(' | '),
       })}
     >
-      {items.length === 0 ? (
+      {filtered.length === 0 ? (
         <div className="tb-porcelain px-4 py-6 text-center text-xs text-muted">
-          暂无近期生产信号切换或事件注释记录。
+          {items.length === 0 ? '暂无近期生产信号切换或事件注释记录。' : '当前筛选下无信号日志记录。'}
         </div>
       ) : (
         <div className="tb-porcelain overflow-hidden">
           <ul className="divide-y divide-border text-xs">
-            {items.map((entry, idx) => {
+            {visible.map((entry, idx) => {
               const sMeta = ALERT_SOURCE_META[entry.source] ?? { label: entry.source, tone: 'neutral' as const }
               const isAdvisory = entry.source === 'event_washout'
               return (
@@ -906,6 +1080,15 @@ function ProductionAlertLogCard({
               )
             })}
           </ul>
+          {hasMore && (
+            <button
+              type="button"
+              onClick={() => setExpanded((v) => !v)}
+              className="flex w-full items-center justify-center border-t border-border bg-elevated/60 px-4 py-2 text-xs font-medium text-info hover:bg-hover"
+            >
+              {expanded ? '收起日志' : `展开全部 ${filtered.length} 条记录`}
+            </button>
+          )}
         </div>
       )}
     </ModuleCard>

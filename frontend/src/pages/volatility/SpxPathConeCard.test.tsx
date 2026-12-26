@@ -170,7 +170,7 @@ describe('v18 SpxPathConeCard pure SVG v2 overhaul', () => {
     const payload = makeV2Payload()
 
     wrap(<SpxPathConeCard dataOverride={payload} />)
-    const card = screen.getByTestId('spx-path-cone-card')
+    const card = screen.getByTestId('spx-path-cone-compact')
     expect(card).toHaveTextContent('非支撑/阻力位')
     expect(card).not.toHaveTextContent('+ 上下文')
     expect(card).not.toHaveTextContent('7600')
@@ -228,7 +228,8 @@ describe('v18 SpxPathConeCard pure SVG v2 overhaul', () => {
     const payload = makeV2Payload()
 
     wrap(<SpxPathConeCard dataOverride={payload} />)
-    const card = screen.getByTestId('spx-path-cone-card')
+    const card = screen.getByTestId('spx-path-cone-compact')
+    await user.click(within(card).getByTestId('spx-compact-toggle'))
 
     // Baseline expected end: 0.25*5870 + 0.45*6012 + 0.30*6150 = 1467.5 + 2705.4 + 1845 = 6017.9 -> 6,018
     expect(within(card).getByTestId('spx-preset-baseline')).toHaveAttribute('aria-pressed', 'true')

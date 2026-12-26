@@ -349,6 +349,47 @@ export function buildPortfolioRows(params: {
     }
   }
 
+  // Dedicated shared valuation lookup map so 待买与观察 / 核心观察 / 估值总表 always agree on P/E & 5Y%
+  const valuationBySymbol = new Map<
+    string,
+    {
+      rule: string | null
+      value: number | null
+      pct5y: number | null
+      valLite: ValLiteModel | null
+    }
+  >()
+  const registerValuation = (ov: RadarWatchlistOverviewItemModel | null, sym: string) => {
+    if (!ov || !sym) return
+    const vl = (ov as { val_lite?: ValLiteModel | null } | null)?.val_lite ?? null
+    const vlRule =
+      vl?.status === 'ok' && vl.primary_multiple_key
+        ? vl.primary_multiple_key === 'ev_sales'
+          ? 'EV/Sales'
+          : 'P/E'
+        : null
+    const vlVal = vl?.status === 'ok' && isNum(vl.primary_multiple) ? vl.primary_multiple : null
+    const vlPct =
+      vl?.status === 'ok' && isNum(vl.primary_multiple_pct_5y) ? vl.primary_multiple_pct_5y : null
+    const prev = valuationBySymbol.get(sym)
+    valuationBySymbol.set(sym, {
+      rule: ov.primary_multiple_rule ?? vlRule ?? prev?.rule ?? null,
+      value: isNum(ov.primary_multiple_value) ? ov.primary_multiple_value : (vlVal ?? prev?.value ?? null),
+      pct5y: isNum(ov.primary_pct_5y)
+        ? ov.primary_pct_5y
+        : isNum(ov.pe_pct_5y)
+          ? ov.pe_pct_5y
+          : (vlPct ?? prev?.pct5y ?? null),
+      valLite: vl ?? prev?.valLite ?? null,
+    })
+  }
+  for (const ov of params.overview) {
+    registerValuation(ov, ov.symbol.trim().toUpperCase())
+  }
+  for (const ov of params.watchOverview ?? []) {
+    registerValuation(ov, ov.symbol.trim().toUpperCase())
+  }
+
   const toRow = (
     sym: string,
     bucket: PortfolioRowBucket,
@@ -357,6 +398,7 @@ export function buildPortfolioRows(params: {
   ): PortfolioWorkbenchRow => {
     const snap = snapBySym.get(sym) ?? null
     const symCatalysts = catalystsBySym.get(sym) ?? []
+    const sharedVal = valuationBySymbol.get(sym) ?? null
 
     const kind = resolveKind(ov, snap)
     const price = ov?.price ?? ov?.close ?? snap?.price ?? snap?.close ?? null
@@ -364,7 +406,9 @@ export function buildPortfolioRows(params: {
     const ret_1m_pct = ov?.ret_1m_pct ?? snap?.ret_1m_pct ?? null
     const ma200_dist_pct = ov?.ma200_dist_pct ?? ov?.ma200_pct ?? snap?.ma200_dist_pct ?? snap?.ma200_pct ?? null
     const dd_52w_pct = ov?.dd_52w_pct ?? snap?.dd_52w_pct ?? null
-    const primary_pct_5y = ov?.primary_pct_5y ?? ov?.pe_pct_5y ?? null
+    const primary_multiple_rule = sharedVal?.rule ?? ov?.primary_multiple_rule ?? null
+    const primary_multiple_value = sharedVal?.value ?? ov?.primary_multiple_value ?? null
+    const primary_pct_5y = sharedVal?.pct5y ?? ov?.primary_pct_5y ?? ov?.pe_pct_5y ?? null
     const fired_trigger_count = Math.max(
       ov?.fired_trigger_count ?? 0,
       symAlerts.filter((a) => a.kind === 'trigger_hit').length,
@@ -373,7 +417,7 @@ export function buildPortfolioRows(params: {
     const has_pending_dossier = Boolean(ov?.has_pending_dossier || pendingSymSet.has(sym))
     const has_active_dossier = Boolean(ov?.has_active_dossier)
     const earnings_countdown_days = ov?.earnings_countdown_days ?? null
-    const val_lite = (ov as { val_lite?: ValLiteModel | null } | null)?.val_lite ?? null
+    const val_lite = sharedVal?.valLite ?? (ov as { val_lite?: ValLiteModel | null } | null)?.val_lite ?? null
 
     const tier = classifyRowTier({
       ret1dPct: ret_1d_pct,
@@ -396,8 +440,8 @@ export function buildPortfolioRows(params: {
       ret_1m_pct,
       ma200_dist_pct,
       dd_52w_pct,
-      primary_multiple_rule: ov?.primary_multiple_rule ?? null,
-      primary_multiple_value: ov?.primary_multiple_value ?? null,
+      primary_multiple_rule,
+      primary_multiple_value,
       primary_pct_5y,
       earnings_countdown_days,
       active_trigger_count,

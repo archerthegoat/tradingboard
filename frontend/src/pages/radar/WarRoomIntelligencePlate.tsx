@@ -1,10 +1,10 @@
-import { ArrowRight, GripVertical, Pin, Radio } from 'lucide-react'
+import { ArrowRight, GripVertical, Pin, Radio, ShieldAlert } from 'lucide-react'
 import { type ReactNode, useCallback, useMemo } from 'react'
 import { Link } from 'react-router'
-import type { BreadthScreen, MarketScreen, RotationPullbacksScreen } from '@/api/queries'
+import type { BreadthScreen, MarketScreen, ProductionSignalsResponse, RotationPullbacksScreen } from '@/api/queries'
 import type { components } from '@/api/schema'
 import { DRAG_TOOLTIP, useDshDrag } from '@/components/dshDrag'
-import { StatusBadge } from '@/components/Primitives'
+import { StatusBadge, type StatusBadgeTone } from '@/components/Primitives'
 import { useQuickFact } from '@/components/QuickFactContext'
 import { cn } from '@/lib/utils'
 import { isNum } from '@/pages/market/marketFormat'
@@ -84,6 +84,8 @@ export function WarRoomIntelligencePlate({
   promotedCount = 0,
   activeEventCount = 0,
   unreviewedDevReadyCount = 0,
+  productionSignals = null,
+  chainValid = true,
   aiBrief = null,
 }: {
   marketVerdict?: RadarResolvedMarketVerdict | null
@@ -100,6 +102,8 @@ export function WarRoomIntelligencePlate({
   promotedCount?: number
   activeEventCount?: number
   unreviewedDevReadyCount?: number
+  productionSignals?: ProductionSignalsResponse | null
+  chainValid?: boolean
   aiBrief?: ReactNode
 }) {
   const { openQuickFact } = useQuickFact()
@@ -141,21 +145,44 @@ export function WarRoomIntelligencePlate({
     [activeEventCount, kpis, promotedCount, watchlistSymbols],
   )
 
+  const p1 = productionSignals?.p1_tail_overlay ?? null
+  const p2 = productionSignals?.p2_index_cta ?? null
+  const p3 = productionSignals?.p3_sector_rotation ?? null
+  const comp = productionSignals?.composition ?? null
+  const p1Haircut = typeof comp?.p1_haircut === 'number' && Number.isFinite(comp.p1_haircut)
+    ? comp.p1_haircut
+    : typeof p1?.haircut === 'number' && Number.isFinite(p1.haircut)
+      ? p1.haircut
+      : null
+  const effectiveBudget = typeof comp?.effective_equity_budget === 'number' && Number.isFinite(comp.effective_equity_budget)
+    ? comp.effective_equity_budget
+    : null
+  const p1Tone: StatusBadgeTone =
+    p1?.state === 'red' ? 'neg' : p1?.state === 'caution' ? 'warn' : p1?.state === 'normal' ? 'pos' : 'neutral'
+  const p2PrimaryItem = (p2?.items ?? []).find((it) => it.symbol.toUpperCase() === 'SPX') ?? (p2?.items ?? [])[0] ?? null
+  const p3Label =
+    p3?.spy_above_200dma === true ? '进攻' : p3?.spy_above_200dma === false ? '防守' : '待同步'
+  const p3Tone: StatusBadgeTone =
+    p3?.spy_above_200dma === true ? 'pos' : p3?.spy_above_200dma === false ? 'warn' : 'neutral'
+
   const resolveQuantSnapshotPayload = useCallback(
     () => ({
       moduleId: 'radar:quant-signals',
       kind: 'quant_signals_snapshot',
-      title: '量化信号快照',
-      route: '/quant?tab=strategies',
+      title: '实盘信号快照',
+      route: '/quant',
       data: {
+        p1_state: p1?.state ?? 'unknown',
+        p1_haircut: p1Haircut,
+        p2_spx_exposure: p2PrimaryItem?.target_exposure ?? null,
+        p3_regime: p3Label,
+        effective_budget: effectiveBudget,
         promoted_count: promotedCount,
         active_event_count: activeEventCount,
-        unreviewed_dev_ready_count: unreviewedDevReadyCount,
         pinned_weighting: pinnedCombinerPreset?.weighting ?? null,
-        pinned_strategy_count: pinnedCombinerPreset?.strategy_ids?.length ?? 0,
       },
     }),
-    [activeEventCount, pinnedCombinerPreset, promotedCount, unreviewedDevReadyCount],
+    [activeEventCount, effectiveBudget, p1?.state, p1Haircut, p2PrimaryItem?.target_exposure, p3Label, pinnedCombinerPreset, promotedCount],
   )
 
   const watchlistDragProps = useDshDrag(resolveWatchlistPayload, {
@@ -174,7 +201,7 @@ export function WarRoomIntelligencePlate({
       {aiBrief}
 
       {/* Row 1: 6/6 Equal Frosted Plates */}
-      <div className="grid grid-cols-1 gap-5 lg:grid-cols-12">
+      <div className="grid grid-cols-1 gap-5 lg:grid-cols-12 lg:items-start">
         <div className="tb-plate flex flex-col p-5 sm:p-6 lg:col-span-6">
           <RadarExpectedRangesSection
             volatility={volatility}
@@ -189,7 +216,7 @@ export function WarRoomIntelligencePlate({
       </div>
 
       {/* Row 2: 7/5 Asymmetric Intelligence Plates */}
-      <div className="grid grid-cols-1 gap-5 text-xs lg:grid-cols-12">
+      <div className="grid grid-cols-1 gap-5 text-xs lg:grid-cols-12 lg:items-start">
         {/* Left 7/12: 72h 全中文宏观电报流 + 宏观四柱·广度 footer */}
         <div className="flex min-w-0 flex-col lg:col-span-7">
           <RadarMacroCatalystsPanel
@@ -201,12 +228,12 @@ export function WarRoomIntelligencePlate({
           />
         </div>
 
-        {/* Right 5/12: 自选提醒 & 量化信号 */}
+        {/* Right 5/12: 自选提醒 & 实盘信号 (no artificial h-full stretch) */}
         <article
           {...watchlistDragProps}
           title={DRAG_TOOLTIP}
           data-testid="war-room-watchlist-quant-card"
-          className="tb-plate flex h-full min-w-0 flex-col gap-4 p-5 sm:p-6 lg:col-span-5"
+          className="tb-plate flex min-w-0 flex-col gap-4 p-5 sm:p-6 lg:col-span-5"
         >
           <div className="flex flex-col gap-3">
             <header className="flex cursor-grab flex-wrap items-center justify-between gap-2 select-none active:cursor-grabbing">
@@ -255,7 +282,7 @@ export function WarRoomIntelligencePlate({
             />
           </div>
 
-          {/* Quant Signal Summary Well — compact balanced footer (always surfaces pinnedCombinerPreset even when promotedCount === 0) */}
+          {/* Live P1/P2/P3 Signal Summary Well (replaces all-0 lab counts) */}
           <div
             {...quantSnapshotDragProps}
             title={DRAG_TOOLTIP}
@@ -265,33 +292,57 @@ export function WarRoomIntelligencePlate({
             <div className="flex flex-wrap items-center justify-between gap-2">
               <span className="inline-flex items-center gap-1.5 font-medium text-secondary">
                 <GripVertical className="h-3.5 w-3.5 shrink-0 text-muted" aria-hidden="true" />
-                <Radio className={cn('h-3.5 w-3.5', promotedCount > 0 || activeEventCount > 0 ? 'text-pos' : 'text-muted')} aria-hidden="true" />
+                <Radio
+                  className={cn(
+                    'h-3.5 w-3.5',
+                    p1?.state === 'red' ? 'text-neg' : p1?.state === 'normal' || promotedCount > 0 ? 'text-pos' : 'text-muted',
+                  )}
+                  aria-hidden="true"
+                />
                 <span>量化信号快照</span>
               </span>
               <Link
-                to="/quant?tab=strategies"
+                to="/quant"
                 className="inline-flex items-center gap-1 font-medium text-info hover:text-primary"
               >
-                <span>进入量化验证</span>
+                <span>进入量化信号</span>
                 <ArrowRight className="h-3.5 w-3.5" aria-hidden="true" />
               </Link>
             </div>
-            <div className="grid grid-cols-3 gap-2">
-              <div className="rounded-lg border border-border bg-elevated/70 px-2.5 py-2">
-                <div className="text-xs text-muted">已上线策略</div>
-                <div className="mt-0.5 font-mono text-base font-semibold text-primary">{promotedCount}</div>
-              </div>
-              <div className="rounded-lg border border-border bg-elevated/70 px-2.5 py-2">
-                <div className="text-xs text-muted">历史触发</div>
-                <div className="mt-0.5 font-mono text-base font-semibold text-primary">{activeEventCount}</div>
-              </div>
-              <div className="rounded-lg border border-border bg-elevated/70 px-2.5 py-2">
-                <div className="text-xs text-muted">待解封 OOS</div>
-                <div className={cn('mt-0.5 font-mono text-base font-semibold', unreviewedDevReadyCount > 0 ? 'text-info' : 'text-primary')}>
-                  {unreviewedDevReadyCount}
-                </div>
-              </div>
+            <div className="flex flex-wrap items-center gap-1.5">
+              <StatusBadge tone={p1Tone}>
+                <span>P1 {p1?.state_label || '待同步'}</span>
+                {p1Haircut !== null && <span className="font-mono">{p1Haircut.toFixed(1)}×</span>}
+              </StatusBadge>
+              <StatusBadge tone={p2PrimaryItem ? 'info' : 'neutral'}>
+                <span>P2 {p2PrimaryItem?.rung_label || '待同步'}</span>
+              </StatusBadge>
+              <StatusBadge tone={p3Tone}>
+                <span>P3 {p3Label}</span>
+              </StatusBadge>
+              <span className="ml-auto font-mono text-xs text-secondary">
+                预算{' '}
+                <strong className={cn('font-semibold', effectiveBudget !== null ? 'text-primary' : 'text-muted')}>
+                  {effectiveBudget !== null ? `${Math.round(effectiveBudget * 100)}%` : '—'}
+                </strong>
+              </span>
             </div>
+            {(unreviewedDevReadyCount > 0 || activeEventCount > 0 || chainValid === false) && (
+              <div className="flex flex-wrap items-center gap-x-2.5 gap-y-1 text-xs text-muted">
+                {activeEventCount > 0 && <span>风险事件 {activeEventCount}</span>}
+                {unreviewedDevReadyCount > 0 && (
+                  <Link to="/quant/lab?tab=strategies" className="text-info hover:underline">
+                    待解封 OOS {unreviewedDevReadyCount}
+                  </Link>
+                )}
+                {chainValid === false && (
+                  <span role="alert" className="inline-flex items-center gap-1 font-medium text-neg">
+                    <ShieldAlert className="h-3 w-3" aria-hidden="true" />
+                    <span>审计链异常</span>
+                  </span>
+                )}
+              </div>
+            )}
             {pinnedCombinerPreset && (
               <Link
                 to="/quant?tab=strategies"

@@ -501,8 +501,8 @@ const completeSignalPayload: TargetExposureSignalResponse = {
   data_hash: '0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef',
   return_basis: 'total_return',
   return_basis_enum: { code: 'total_return', label: '全收益（含分红）' },
-  data_as_of: '2026-11-05',
-  signal_for_session: '2026-11-06',
+  data_as_of: new Date().toISOString().slice(0, 10),
+  signal_for_session: new Date().toISOString().slice(0, 10),
   signal_basis: 'close',
   fill_convention: 'next_open',
   stale: false,
@@ -737,8 +737,8 @@ test('keeps 4 top-level read-only workbenches, shows unified Quant sub-tab count
   expect(crisisTable).not.toHaveTextContent('synthetic_tr')
   expect(crisisTable).toHaveTextContent('截尾')
 
-  // Expand collapsed Swimlane ③ (研发淘汰 / 研究池) in left rail, select blocked strategy #2, and verify sleek status pill + popover gate detail + zero raw bloat/mutation buttons
-  await user.click(within(strategyRail).getByRole('button', { name: /研发淘汰 \/ 研究池/ }))
+  // Expand collapsed legacy v1.0 archive toggle in left rail, select blocked strategy #2
+  await user.click(within(strategyRail).getByRole('button', { name: /旧协议 v1\.0 归档/ }))
   await user.click(within(strategyRail).getByRole('button', { name: /index_drawdown_guard/i }))
   expect(screen.getByText('晋升门控未齐')).toBeInTheDocument()
   expect(screen.queryByText('survivorship_unverified')).toBeNull()
@@ -1139,6 +1139,8 @@ test('regression: CompareOp rendering, FDR-failed event exclusion, stale signal 
   expect(gateFunnel).not.toHaveTextContent('-—')
 
   // Stale as_of replay date resets when switching from Strategy 1 to Strategy 2 (Material #3)
+  const sigDisc1 = await screen.findByRole('region', { name: '历史回放 · 仅研究信号折叠区' })
+  await user.click(within(sigDisc1).getByRole('button', { name: /历史回放 · 仅研究/ }))
   const asOfInput = await screen.findByRole('textbox', { name: '信号回放日期 as_of' })
   await user.type(asOfInput, '2026-10-15')
   await user.click(screen.getByRole('button', { name: '回放' }))
@@ -1147,8 +1149,10 @@ test('regression: CompareOp rendering, FDR-failed event exclusion, stale signal 
   )
 
   const strategyRail = screen.getByRole('complementary', { name: '策略排行榜矩阵' })
-  await user.click(within(strategyRail).getByRole('button', { name: /研发淘汰 \/ 研究池/ }))
+  await user.click(within(strategyRail).getByRole('button', { name: /旧协议 v1\.0 归档/ }))
   await user.click(within(strategyRail).getByRole('button', { name: /index_drawdown_guard/i }))
+  const sigDisc2 = await screen.findByRole('region', { name: '历史回放 · 仅研究信号折叠区' })
+  await user.click(within(sigDisc2).getByRole('button', { name: /历史回放 · 仅研究/ }))
   await waitFor(() =>
     expect(signalCalls.some((c) => c.path === '/api/strategies/2/signal' && c.asOf === null)).toBe(true),
   )
@@ -1263,8 +1267,7 @@ test('v4 unified /radar displays Promoted Active Strategies live target_exposure
   renderApp('/radar')
 
   await screen.findByRole('region', { name: '实战雷达概览' }, { timeout: 5000 })
-  const rail = await screen.findByRole('region', { name: '量化策略与历史特征简报条' }, { timeout: 5000 })
-  await waitFor(() => expect(rail).toHaveTextContent('已上线策略 (2)'))
+  expect(screen.queryByTestId('radar-quant-event-rail')).toBeNull()
 
   const monitor = await screen.findByRole('region', { name: '已晋升策略实时暴露监控' })
   await waitFor(() => expect(monitor).toHaveTextContent('已上线生效 2 项'))
@@ -1487,16 +1490,16 @@ test('UI polish: sorts tested/promoted strategies ahead of untested draft, rende
   await userEvent.click(within(specCard).getByRole('button', { name: /策略规则摘要与技术审计/ }))
   expect(specCard).toHaveTextContent('"schema_version": "strategy/2"')
 
-  // /radar collapses 0-promoted into sleek 1-line Quant/Event Rail with link to /quant (no empty apology card)
+  // /radar collapses 0-promoted into sleek quant snapshot well (redundant Band 3 rail removed)
   const user = userEvent.setup()
   await user.click(within(screen.getByRole('navigation', { name: '主导航' })).getByRole('link', { name: '今日决策' }))
-  const rail = await screen.findByRole('region', { name: '量化策略与历史特征简报条' }, { timeout: 5000 })
-  expect(rail).toHaveTextContent('已上线策略 (0)')
-  expect(rail).toHaveTextContent('待解封 OOS (1)')
+  const quantWell = await screen.findByTestId('radar-quant-signals-well', {}, { timeout: 5000 })
+  expect(quantWell).toHaveTextContent('待解封 OOS 1')
+  expect(screen.queryByTestId('radar-quant-event-rail')).toBeNull()
   expect(screen.queryByRole('region', { name: '已晋升策略实时暴露监控' })).not.toBeInTheDocument()
-  expect(rail.textContent ?? '').not.toMatch(/PRAGMA query_only = ON|Fail-Closed/)
-  const link = within(rail).getByRole('link', { name: /已上线策略/ })
-  expect(link).toHaveAttribute('href', '/quant?tab=strategies')
+  expect(quantWell.textContent ?? '').not.toMatch(/PRAGMA query_only = ON|Fail-Closed/)
+  const link = within(quantWell).getByRole('link', { name: /进入量化信号/ })
+  expect(link).toHaveAttribute('href', '/quant')
 })
 
 test('B3 + B4: landing on /quant?tab=strategies skips unrelated events queries and omits premature 不可篡改账本 (0)', async () => {
@@ -1550,7 +1553,7 @@ test('B3 + B4: landing on /quant?tab=strategies skips unrelated events queries a
   // Top tab bar exposes 3 workbenches (策略 / 因子 / 事件); Ledger demoted to compact header status pill!
   expect(within(viewSwitch).getAllByRole('button')).toHaveLength(3)
   expect(within(viewSwitch).queryByRole('button', { name: /不可篡改账本/ })).toBeNull()
-  expect(screen.getByRole('button', { name: '打开不可篡改账本审计抽屉' })).toHaveTextContent('审计账本 · 1 条试验 (策略)')
+  expect(screen.getByRole('button', { name: '打开不可篡改账本审计抽屉' })).toHaveTextContent('审计账本1')
 
   // B4: Unrelated /api/events and /api/events/trials must NOT starve HTTP/1.1 sockets on /quant?tab=strategies
   expect(requestedPaths).not.toContain('/api/events')

@@ -14,6 +14,7 @@ import {
 } from '@/api/sidecar'
 import { type AiActionCardResolution, AiActionConfirmCard } from '@/components/AiActionConfirmCard'
 import { useReportAiContext } from '@/components/AiWorkspaceContext'
+import { DraggableContextBlock } from '@/components/ModuleCard'
 import type { ShadedZone } from '@/components/charts/chartPrimitives'
 import { CATEGORICAL_8, CHART_COLORS, darkCorrCellStyle } from '@/components/charts/chartTheme'
 import type { ChartSeriesConfig } from '@/components/charts/LightweightChartWrapper'
@@ -457,6 +458,22 @@ export function StrategyCombinerCard({
   const splitMeta = SPLIT_MODE_META[fallbackSplit]
 
   return (
+    <DraggableContextBlock
+      moduleId={`quant:strategy-combiner:${ids.join('-')}`}
+      kind="strategy_combiner"
+      title={`多策略组合试算 (${ids.length} 组)`}
+      route="/quant/lab?tab=strategies"
+      compact
+      getContext={() => ({
+        strategy_ids: ids.join(','),
+        weighting,
+        rebalance,
+        all_promoted: allPromotedVerified,
+        cagr_pct: cm?.cagr_pct ?? null,
+        sharpe: cm?.hac_sharpe ?? null,
+        mdd_pct: cm?.max_dd_pct ?? null,
+      })}
+    >
     <section aria-label="多策略叠加对比卡" className="tb-plate flex flex-col gap-3.5 p-4 text-xs">
       {/* Header + OOS Seal Guard + Weighting & Rebalance Controls */}
       <div className="flex flex-wrap items-center justify-between gap-2.5 border-b border-border pb-3">
@@ -917,5 +934,6 @@ export function StrategyCombinerCard({
         )}
       </div>
     </section>
+    </DraggableContextBlock>
   )
 }

@@ -289,7 +289,7 @@ test('v8.0 breadth renders true 3-state emerald thrust banner, decoupled 3-track
   const chartSection = screen.getByRole('region', { name: '内部广度走势' })
   await userEvent.click(within(chartSection).getByRole('button', { name: /怎么看/ }))
   expect(await screen.findByText(/上轨「SPX × RSP ÷ SPY」/)).toBeInTheDocument()
-  expect(within(chartSection).getByRole('button', { name: /拖拽或点击挂载至 Copilot/ })).toHaveAttribute('draggable', 'true')
+  expect(within(chartSection).getByRole('button', { name: /拖入 DSH/ })).toHaveAttribute('draggable', 'true')
 
   // Core 2 synced charts render above the fold; 52W NH-NL sits collapsed in a Disclosure; heatwave strip is removed
   const tracks = screen.getByTestId('breadth-synced-tracks')

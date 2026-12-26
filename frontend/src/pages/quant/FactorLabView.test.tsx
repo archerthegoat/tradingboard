@@ -297,30 +297,28 @@ describe('FactorLabView & 3-tab /quant integration', () => {
       expect(within(tabs).getByRole('button', { name: '因子实验室 (3)' })).toHaveAttribute('aria-pressed', 'true')
     })
 
-    const ribbon = screen.getByLabelText('量化验证状态摘要')
-    expect(ribbon).toHaveTextContent('实盘策略1')
-    expect(ribbon).toHaveTextContent('待解封 OOS1')
-    expect(ribbon).toHaveTextContent('Stage-0 存活2/3')
-    expect(ribbon).toHaveTextContent('· 日 18/64')
+    // Redundant verdict ribbon removed (tabs carry counts; ribbon shows anomaly alert only)
+    expect(screen.queryByLabelText('量化验证状态摘要')).toBeNull()
 
-    // Plate 1 funnel
+    // Plate 1 funnel (+ clickable failed_reasons histogram chips)
     const funnel = screen.getByRole('region', { name: 'Stage-0 因子挖掘漏斗' })
     expect(within(funnel).getByRole('progressbar', { name: '今日候选筛选配额' })).toHaveAttribute('aria-valuenow', '18')
     expect(funnel).toHaveTextContent('离线研究 · 已计入 v1.4 DSR 账本')
     expect(funnel).toHaveTextContent('Dev 封存 (< 2022-12-01) · OOS 零访问')
+    expect(within(funnel).getByTestId('factor-fail-reason-histogram')).toBeInTheDocument()
 
-    // Plate 2 filters by family & status
+    // Plate 3 filters by family & status (names disambiguated with expr_hash[:6])
     const registry = screen.getByRole('region', { name: '已挖掘因子榜单' })
-    expect(within(registry).getByText('中期动量 Z 分数')).toBeInTheDocument()
-    expect(within(registry).getByText('短波反转因子')).toBeInTheDocument()
-    expect(within(registry).getByText('横截面相对强弱')).toBeInTheDocument()
+    expect(within(registry).getByText(/中期动量 Z 分数/)).toBeInTheDocument()
+    expect(within(registry).getByText(/短波反转因子/)).toBeInTheDocument()
+    expect(within(registry).getByText(/横截面相对强弱/)).toBeInTheDocument()
 
     await user.click(within(registry).getByRole('button', { name: '波动体制' }))
-    expect(within(registry).getByText('短波反转因子')).toBeInTheDocument()
-    expect(within(registry).queryByText('中期动量 Z 分数')).toBeNull()
+    expect(within(registry).getByText(/短波反转因子/)).toBeInTheDocument()
+    expect(within(registry).queryByText(/中期动量 Z 分数/)).toBeNull()
 
     // Expand rejected row -> shows economic_hypothesis & failed_reasons
-    await user.click(within(registry).getByRole('button', { name: '展开因子 短波反转因子' }))
+    await user.click(within(registry).getByRole('button', { name: /展开因子 短波反转因子/ }))
     expect(within(registry).getByText(/极端高波动后风险厌恶回落可能产生估值修复/)).toBeInTheDocument()
     expect(within(registry).getByText('与已注册因子相关性过高 (≥0.70)')).toBeInTheDocument()
     expect(within(registry).getByText('IC 幅度未达阈值 (Rank ≥0.03 / TS ≥0.025)')).toBeInTheDocument()
@@ -328,8 +326,8 @@ describe('FactorLabView & 3-tab /quant integration', () => {
     // Reset filter to all, filter passed, expand trend row -> load into sandbox & jump to compiled strategy
     await user.click(within(registry).getByRole('button', { name: '全部族类' }))
     await user.click(within(registry).getByRole('button', { name: '通过' }))
-    expect(within(registry).queryByText('短波反转因子')).toBeNull()
-    await user.click(within(registry).getByRole('button', { name: '展开因子 中期动量 Z 分数' }))
+    expect(within(registry).queryByText(/短波反转因子/)).toBeNull()
+    await user.click(within(registry).getByRole('button', { name: /展开因子 中期动量 Z 分数/ }))
     expect(within(registry).getByText(/资产中期趋势具备风险补偿与机构再平衡惯性/)).toBeInTheDocument()
 
     // Sandbox stays idle until triggered
@@ -350,8 +348,8 @@ describe('FactorLabView & 3-tab /quant integration', () => {
     expect(within(result).getByLabelText('Stage-0 检验清单')).toHaveTextContent('HAC Alpha 显著性 (t > 1.5)')
     expect(within(result).getByLabelText('Stage-0 检验清单')).not.toHaveTextContent('hac_alpha_ok')
 
-    // Copilot explain button opens drawer with concise prompt
-    await user.click(within(result).getByRole('button', { name: '交给 Copilot 解读' }))
+    // DSH explain button opens drawer with concise prompt
+    await user.click(within(result).getByRole('button', { name: '问 DSH' }))
     const probe = screen.getByTestId('copilot-probe')
     expect(probe).toHaveAttribute('data-open', 'true')
     expect(probe).toHaveTextContent('ts_zscore(roc(63), 126)')
@@ -467,7 +465,7 @@ describe('FactorLabView & 3-tab /quant integration', () => {
 
     renderQuant('/quant?tab=factors')
     const registry = await screen.findByRole('region', { name: '已挖掘因子榜单' })
-    await user.click(await within(registry).findByRole('button', { name: '展开因子 空值边界因子' }))
+    await user.click(await within(registry).findByRole('button', { name: /展开因子 空值边界因子/ }))
     expect(within(registry).getByText('全部 Stage-0 检验项均已通过')).toBeInTheDocument()
 
     await user.click(within(registry).getByRole('button', { name: '载入沙盒试跑' }))
