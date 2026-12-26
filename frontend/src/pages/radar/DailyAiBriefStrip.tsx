@@ -245,7 +245,7 @@ export function DailyAiBriefStrip({
     }
   }, [])
 
-  const queryKey = ['sidecar-daily-brief', asOf ?? 'latest'] as const
+  const queryKey = ['sidecar-daily-brief'] as const
   const briefQuery = useQuery({
     queryKey,
     queryFn: ({ signal }) => fetchDailyBrief(signal),
@@ -269,7 +269,7 @@ export function DailyAiBriefStrip({
     setIsWarming(true)
     setWarmError(null)
     try {
-      const refreshed = await warmDailyBrief(controller.signal)
+      const refreshed = await warmDailyBrief(controller.signal, { force: true })
       if (!mountedRef.current || controller.signal.aborted) return
       if (refreshed && (refreshed.status === 'ready' || refreshed.status === 'generating')) {
         queryClient.setQueryData(queryKey, refreshed)

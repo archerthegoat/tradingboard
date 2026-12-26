@@ -156,6 +156,7 @@ type HoverTarget = { kind: 'day'; step: number } | { kind: 'candle'; index: numb
 
 interface RightLabelItem {
   id: string
+  rawY: number
   y: number
   text: string
   color: string
@@ -216,6 +217,7 @@ function FanConeSvg({
   compact?: boolean
 }) {
   const [hover, setHover] = useState<HoverTarget>(null)
+  const [hoveredAnchor, setHoveredAnchor] = useState<'daily_ema20' | 'daily_ma50' | 'daily_ma200' | null>(null)
 
   const hasHistory = history.length > 0
   const hasScenarios = Boolean(
@@ -228,7 +230,7 @@ function FanConeSvg({
   const width = compact ? 760 : 880
   const height = compact ? 248 : 316
   const padL = 56
-  const padR = compact ? 104 : 114
+  const padR = 116
   const padT = compact ? 32 : 38
   const padB = compact ? 28 : 34
   const plotW = width - padL - padR
@@ -306,7 +308,7 @@ function FanConeSvg({
         .join(' ')
     : ''
 
-  const visibleAnchors = useMemo(() => {
+  const allAnchorItems = useMemo(() => {
     if (!anchors) return []
     const specs: {
       key: 'daily_ema20' | 'daily_ma50' | 'daily_ma200'
@@ -318,19 +320,31 @@ function FanConeSvg({
       { key: 'daily_ma50', label: '50MA', value: anchors.daily_ma50, color: '#6D28D9' },
       { key: 'daily_ma200', label: '200MA', value: anchors.daily_ma200, color: '#0F766E' },
     ]
-    return specs.filter(
-      (s): s is { key: 'daily_ema20' | 'daily_ma50' | 'daily_ma200'; label: string; value: number; color: string } =>
-        isNum(s.value) && s.value >= yMin && s.value <= yMax,
-    )
+    return specs
+      .filter(
+        (s): s is { key: 'daily_ema20' | 'daily_ma50' | 'daily_ma200'; label: string; value: number; color: string } =>
+          isNum(s.value),
+      )
+      .map((s) => ({ ...s, inBounds: s.value >= yMin && s.value <= yMax }))
   }, [anchors, yMin, yMax])
+
+  const visibleAnchors = useMemo(
+    () => allAnchorItems.filter((a) => a.inBounds),
+    [allAnchorItems],
+  )
+
+  const targetX = days.length > 0 ? xAt(originIdx + days.length) : x0
+  const labelX = width - padR + 10
 
   const rightLabels = (() => {
     const items: RightLabelItem[] = []
     const expEnd = expectedPath[expectedPath.length - 1]
     if (isNum(expEnd)) {
+      const rawY = yAt(expEnd)
       items.push({
         id: 'expected',
-        y: yAt(expEnd),
+        rawY,
+        y: rawY,
         text: `期望 ${fmtSpx(expEnd, 0)}`,
         color: '#1D4ED8',
         bold: true,
@@ -339,12 +353,13 @@ function FanConeSvg({
     }
     if (hasScenarios && scenarioPaths) {
       const bullEnd = scenarioPaths.bull![scenarioPaths.bull!.length - 1]
-      const rangeEnd = scenarioPaths.range![scenarioPaths.range!.length - 1]
       const bearEnd = scenarioPaths.bear![scenarioPaths.bear!.length - 1]
       if (isNum(bullEnd)) {
+        const rawY = yAt(bullEnd)
         items.push({
           id: 'bull',
-          y: yAt(bullEnd),
+          rawY,
+          y: rawY,
           text: `突破 ${fmtSpx(bullEnd, 0)}`,
           color: '#047857',
           bold: false,
@@ -352,36 +367,18 @@ function FanConeSvg({
         })
       }
       if (isNum(bearEnd)) {
+        const rawY = yAt(bearEnd)
         items.push({
           id: 'bear',
-          y: yAt(bearEnd),
+          rawY,
+          y: rawY,
           text: `破位 ${fmtSpx(bearEnd, 0)}`,
           color: '#BE123C',
           bold: false,
           priority: 2,
         })
       }
-      if (isNum(rangeEnd)) {
-        items.push({
-          id: 'range',
-          y: yAt(rangeEnd),
-          text: `拉锯 ${fmtSpx(rangeEnd, 0)}`,
-          color: '#B45309',
-          bold: false,
-          priority: 3,
-        })
-      }
     }
-    visibleAnchors.forEach((a, idx) => {
-      items.push({
-        id: a.key,
-        y: yAt(a.value),
-        text: `${a.label} ${fmtSpx(a.value, 0)}`,
-        color: a.color,
-        bold: false,
-        priority: 10 + idx,
-      })
-    })
     return resolveRightLabels(items, padT + 4, padT + plotH - 2, 15)
   })()
 
@@ -432,6 +429,8 @@ function FanConeSvg({
         {/* Subtle public MA reference lines (only when inside Y bounds) */}
         {visibleAnchors.map((a) => {
           const ay = yAt(a.value)
+          const isHighlighted = hoveredAnchor === a.key
+          const isDimmed = hoveredAnchor !== null && !isHighlighted
           return (
             <line
               key={a.key}
@@ -441,8 +440,8 @@ function FanConeSvg({
               x2={width - padR}
               y2={ay}
               stroke={a.color}
-              strokeOpacity={0.42}
-              strokeWidth={1.1}
+              strokeOpacity={isHighlighted ? 0.95 : isDimmed ? 0.18 : 0.42}
+              strokeWidth={isHighlighted ? 2 : 1.1}
               strokeDasharray="4 4"
             />
           )
@@ -704,30 +703,93 @@ function FanConeSvg({
           )
         })}
 
-        {/* Right-margin non-overlapping price labels (>=12px) */}
+        {/* Right-margin terminal path target labels only (突破 / 期望 / 破位, >=12px) */}
         <g data-testid="spx-right-labels" pointerEvents="none">
           {rightLabels.map((lbl) => (
-            <text
-              key={lbl.id}
-              data-testid={`spx-right-label-${lbl.id}`}
-              x={width - padR + 6}
-              y={lbl.y + 4}
-              textAnchor="start"
-              fontSize={12}
-              fontWeight={lbl.bold ? 700 : 600}
-              fill={lbl.color}
-              style={{ fontVariantNumeric: 'tabular-nums' }}
-            >
-              {lbl.text}
-            </text>
+            <g key={lbl.id}>
+              {Math.abs(lbl.y - lbl.rawY) > 4 && (
+                <polyline
+                  data-testid={`spx-right-leader-${lbl.id}`}
+                  points={`${targetX.toFixed(1)},${lbl.rawY.toFixed(1)} ${(labelX - 4).toFixed(1)},${lbl.y.toFixed(1)}`}
+                  fill="none"
+                  stroke={lbl.color}
+                  strokeOpacity={0.65}
+                  strokeWidth={1}
+                />
+              )}
+              <text
+                data-testid={`spx-right-label-${lbl.id}`}
+                x={labelX}
+                y={lbl.y + 4}
+                textAnchor="start"
+                fontSize={12}
+                fontWeight={lbl.bold ? 700 : 600}
+                fill={lbl.color}
+                style={{ fontVariantNumeric: 'tabular-nums' }}
+              >
+                {lbl.text}
+              </text>
+            </g>
           ))}
         </g>
       </svg>
 
-      {/* Inline hover readout bar */}
+      {/* Single-row MA anchors metadata strip directly below SVG */}
+      {allAnchorItems.length > 0 && (
+        <div
+          data-testid="spx-ma-anchors-strip"
+          className="flex flex-wrap items-center gap-x-4 gap-y-1 px-1 text-xs tabular-nums"
+        >
+          {allAnchorItems.map((a) => {
+            const swatch = (
+              <span
+                aria-hidden="true"
+                className="inline-block w-3 border-t-[1.5px] border-dashed"
+                style={{ borderColor: a.color }}
+              />
+            )
+            if (!a.inBounds) {
+              return (
+                <span
+                  key={a.key}
+                  data-testid={`spx-anchor-meta-${a.key}`}
+                  title="超出当前图表 Y 轴范围"
+                  className="inline-flex items-center gap-1.5 font-mono text-muted opacity-75"
+                >
+                  {swatch}
+                  <span>{a.label}</span>
+                  <span>{fmtSpx(a.value, 0)}</span>
+                </span>
+              )
+            }
+            const active = hoveredAnchor === a.key
+            return (
+              <button
+                key={a.key}
+                type="button"
+                data-testid={`spx-anchor-meta-${a.key}`}
+                onMouseEnter={() => setHoveredAnchor(a.key)}
+                onMouseLeave={() => setHoveredAnchor(null)}
+                onFocus={() => setHoveredAnchor(a.key)}
+                onBlur={() => setHoveredAnchor(null)}
+                className={cn(
+                  'inline-flex cursor-pointer items-center gap-1.5 rounded px-1.5 py-0.5 font-mono transition-colors',
+                  active ? 'bg-elevated text-primary' : 'text-secondary hover:bg-elevated/70 hover:text-primary',
+                )}
+              >
+                {swatch}
+                <span>{a.label}</span>
+                <span className="font-semibold text-primary">{fmtSpx(a.value, 0)}</span>
+              </button>
+            )
+          })}
+        </div>
+      )}
+
+      {/* Inline hover readout bar (fixed min-h prevents layout shift) */}
       <div
         data-testid="spx-cone-readout"
-        className="flex flex-wrap items-center justify-between gap-2 rounded-lg border border-border bg-elevated/80 px-3 py-1.5 text-xs tabular-nums"
+        className="flex min-h-[44px] flex-wrap items-center justify-between gap-2 rounded-lg border border-border bg-elevated/80 px-3 py-1.5 text-xs tabular-nums"
       >
         {activeDay ? (
           <>
@@ -968,7 +1030,12 @@ export function SpxPathConeCard({
         <div className="flex flex-wrap items-center gap-2">
           <StatusBadge tone="neutral">非支撑/阻力位</StatusBadge>
           {isNum(spotVal) && (
-            <span className="font-mono font-semibold text-primary">SPX {fmtSpx(spotVal, 1)}</span>
+            <span
+              className="font-mono font-semibold text-primary"
+              title={`SPX 精确收盘 ${fmtSpx(spotVal, 1)}`}
+            >
+              SPX {Math.round(spotVal).toLocaleString('en-US')}
+            </span>
           )}
           {volTermLabel && <span className="font-mono text-secondary">期限 {volTermLabel}</span>}
           {data?.vrp_shrinkage_factor != null && (
@@ -1290,9 +1357,6 @@ export function SpxPathConeCard({
 
       <footer className="flex flex-wrap items-center justify-between gap-2 border-t border-border pt-2 text-xs text-muted">
         <span>FHS 因果条件中位重采样 · 统计学波动推演，非支撑/阻力位</span>
-        <span className="font-mono">
-          {data?.model_version || fallbackSummary?.model_version || 'spx-path-v2'}
-        </span>
       </footer>
     </div>
   )

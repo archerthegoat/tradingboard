@@ -344,6 +344,8 @@ test('WarRoomIntelligencePlate renders unified L0 cockpit with FX/Gold pulse, GE
   expect(within(plate).queryByTestId('war-room-four-pillars')).toBeNull()
 
   const fxPulse = within(plate).getByTestId('war-room-fx-gold-pulse')
+  expect(fxPulse).toHaveTextContent('现货黄金 XAU')
+  expect(fxPulse).not.toHaveTextContent('黄金 GLD')
   expect(fxPulse).toHaveTextContent('106.40')
   expect(fxPulse).toHaveTextContent('2,650.2')
   expect(fxPulse).toHaveTextContent('156.80')
@@ -459,6 +461,7 @@ test('Wave 4 optical cockpit: sole rotating beam belongs to DailyAiBriefStrip wi
         )
       }
       if (url.pathname === '/ai/daily-brief/warm' && req.method === 'POST') {
+        expect(url.searchParams.get('force')).toBe('true')
         warmCalls += 1
         return warmPromise
       }
@@ -1057,4 +1060,99 @@ test('v18 WarRoom catalysts cap at Top 6 with expand toggle, treemap drops trunc
   expect(within(catalystsCard).getAllByRole('listitem')).toHaveLength(6)
 
   expect(screen.getByTestId('radar-quant-signals-well')).toHaveTextContent('待解封 OOS')
+})
+
+test('Batch 1 regressions: Hero tooltip/subtext/p1_haircut mapping, GLD fallback + neg-zero normalization, and fixed daily-brief queryKey', async () => {
+  let briefFetchCount = 0
+  const qc = new QueryClient({ defaultOptions: { queries: { retry: false } } })
+  vi.stubGlobal(
+    'fetch',
+    vi.fn(async (input: RequestInfo | URL) => {
+      const url = new URL(input instanceof Request ? input.url : String(input))
+      if (url.pathname === '/ai/daily-brief') {
+        briefFetchCount += 1
+        return new Response(
+          JSON.stringify({ status: 'ready', cached: true, oos_accessed: false, as_of: '2026-12-23', summary_md: '缓存简报。' }),
+          { status: 200, headers: { 'content-type': 'application/json' } },
+        )
+      }
+      return new Response('{}', { status: 404, headers: { 'content-type': 'application/json' } })
+    }),
+  )
+
+  const gldFallbackMarket = {
+    as_of: '2026-12-23',
+    groups: [
+      {
+        key: 'fx',
+        title: '汇率商品',
+        cards: [
+          { key: 'DXY', label: '美元指数', value: 105.0, change_1w: -0.001, unit: '', state: 'normal', as_of: '2026-12-23' },
+          { key: 'GLD', label: 'GLD', value: 250.5, change_1w: -0.002, unit: '', state: 'normal', as_of: '2026-12-23' },
+        ],
+      },
+    ],
+  } as unknown as MarketScreen
+
+  const { rerender } = render(
+    <QueryClientProvider client={qc}>
+      <MemoryRouter initialEntries={['/radar']}>
+        <AiWorkspaceProvider>
+          <QuickFactProvider>
+            <DailyWarRoomVerdictCard
+              dailyVerdict={null}
+              verdictSlot={{
+                state: 'normal',
+                state_label: '常态',
+                line: '风险可控',
+                chips: [
+                  { key: 'spx', label: 'SPX', value: '7,431', subtext: '+0.71%' } as never,
+                  { key: 'fed_12m', label: 'FED 12M', value: '降50bp', tooltip: 'ust_curve_fallback' } as never,
+                  { key: 'p1_haircut', label: 'P1', value: '1.0×' },
+                ],
+              }}
+              marketVerdict={null}
+              market={gldFallbackMarket}
+              volatility={null}
+              rawFundingKey="ample"
+              showFundingBadge={false}
+              asOf="2026-12-23"
+            />
+            <WarRoomIntelligencePlate market={gldFallbackMarket} />
+            <DailyAiBriefStrip asOf={null} embedded={false} />
+          </QuickFactProvider>
+        </AiWorkspaceProvider>
+      </MemoryRouter>
+    </QueryClientProvider>,
+  )
+
+  await screen.findByTestId('daily-ai-brief-strip')
+  expect(briefFetchCount).toBe(1)
+
+  expect(screen.getByTestId('ribbon-spx')).toHaveTextContent('7,431')
+  expect(screen.getByTestId('ribbon-spx')).toHaveTextContent('+0.71%')
+  expect(screen.getByTestId('ribbon-fed-12m')).toHaveAttribute('title', 'ust_curve_fallback')
+  expect(screen.getByTestId('ribbon-p1')).toHaveTextContent('1.0×')
+
+  const fxPulse = screen.getByTestId('war-room-fx-gold-pulse')
+  expect(fxPulse).toHaveTextContent('黄金 ETF (GLD)')
+  expect(fxPulse).not.toHaveTextContent('-0.00%')
+  expect(fxPulse).toHaveTextContent('5D 0.00%')
+
+  // Changing asOf prop must NOT re-fetch /ai/daily-brief (fixed queryKey).
+  rerender(
+    <QueryClientProvider client={qc}>
+      <MemoryRouter initialEntries={['/radar']}>
+        <AiWorkspaceProvider>
+          <QuickFactProvider>
+            <DailyAiBriefStrip asOf="2026-12-23" embedded={false} />
+          </QuickFactProvider>
+        </AiWorkspaceProvider>
+      </MemoryRouter>
+    </QueryClientProvider>,
+  )
+  expect(briefFetchCount).toBe(1)
+
+  vi.unstubAllGlobals()
+  resetSidecarBaseCache()
 })
