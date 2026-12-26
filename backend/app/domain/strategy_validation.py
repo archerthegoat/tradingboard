@@ -72,6 +72,7 @@ from app.domain._sv_robustness import (
 )
 from app.domain._sv_stats import (
     _ISO_DATE_RE,
+    _V14_ASSET_BUCKET_MAP,
     _collect_all_primitives,
     _curve_drawdown_ulcer_cagr,
     _encode_event_status_float,

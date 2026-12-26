@@ -41,7 +41,15 @@ VALID_DEFENSIVE_ASSETS: tuple[str, ...] = ("SHY", "IEF")
 DEFAULT_SIZING_MODE = "inv_vol"
 DEFAULT_CADENCE = "weekly"
 DEFAULT_DEFENSIVE_ASSET = "IEF"
-DEFAULT_CROSS_ASSET_UNIVERSE: tuple[str, ...] = ("DBC", "EFA", "GLD", "IEF", "QQQ", "SPY", "TLT")
+DEFAULT_CROSS_ASSET_UNIVERSE: tuple[str, ...] = (
+    "DBC",
+    "EFA",
+    "GLD",
+    "IEF",
+    "QQQ",
+    "SPY",
+    "TLT",
+)
 DEFAULT_SECTOR_UNIVERSE: tuple[str, ...] = (
     "XLB",
     "XLE",
@@ -121,9 +129,9 @@ class FactorCompilerError(RuntimeError):
 
 
 def _canonical_hash(obj: Any) -> str:
-    encoded = json.dumps(obj, sort_keys=True, ensure_ascii=False, separators=(",", ":")).encode(
-        "utf-8"
-    )
+    encoded = json.dumps(
+        obj, sort_keys=True, ensure_ascii=False, separators=(",", ":")
+    ).encode("utf-8")
     return hashlib.sha256(encoded).hexdigest()
 
 
@@ -138,7 +146,9 @@ def expression_hash(expr: str) -> str:
 def _atomic_write_json(path: Path, payload: dict[str, Any]) -> None:
     path.parent.mkdir(parents=True, exist_ok=True)
     tmp_path = path.with_suffix(f"{path.suffix}.tmp.{os.getpid()}")
-    tmp_path.write_text(json.dumps(payload, ensure_ascii=False, indent=2) + "\n", encoding="utf-8")
+    tmp_path.write_text(
+        json.dumps(payload, ensure_ascii=False, indent=2) + "\n", encoding="utf-8"
+    )
     os.replace(tmp_path, path)
 
 
@@ -262,12 +272,20 @@ def load_factor_registry(registry_path: Path, utc_date: str) -> dict[str, Any]:
         pass
     raw_factors = raw.get("factors")
     factors = (
-        [f for f in raw_factors if isinstance(f, dict)] if isinstance(raw_factors, list) else []
+        [f for f in raw_factors if isinstance(f, dict)]
+        if isinstance(raw_factors, list)
+        else []
     )
     raw_compiled = raw.get("compiled_strategy_hashes")
-    compiled = [str(h) for h in raw_compiled if str(h)] if isinstance(raw_compiled, list) else []
+    compiled = (
+        [str(h) for h in raw_compiled if str(h)]
+        if isinstance(raw_compiled, list)
+        else []
+    )
     daily_count = (
-        max(0, int(raw.get("daily_screened_count") or 0)) if raw.get("utc_date") == utc_date else 0
+        max(0, int(raw.get("daily_screened_count") or 0))
+        if raw.get("utc_date") == utc_date
+        else 0
     )
     return {
         "schema_version": REGISTRY_SCHEMA_VERSION,
@@ -297,7 +315,9 @@ def registry_seen_hashes(registry: Mapping[str, Any]) -> set[str]:
     for entry in registry.get("factors") or []:
         if isinstance(entry, Mapping):
             eh = entry.get("expr_hash") or (
-                expression_hash(str(entry["expression"])) if entry.get("expression") else ""
+                expression_hash(str(entry["expression"]))
+                if entry.get("expression")
+                else ""
             )
             if eh:
                 hashes.add(str(eh))
@@ -308,7 +328,9 @@ def registry_seen_hashes(registry: Mapping[str, Any]) -> set[str]:
     return hashes
 
 
-def surviving_registry_returns(registry: Mapping[str, Any]) -> dict[str, list[float | None]]:
+def surviving_registry_returns(
+    registry: Mapping[str, Any],
+) -> dict[str, list[float | None]]:
     out: dict[str, list[float | None]] = {}
     for entry in registry.get("factors") or []:
         if not isinstance(entry, Mapping) or entry.get("status") != "passed":
@@ -438,16 +460,22 @@ def record_screened_factor(
             "rank_ic_ir": screen_result.get("rank_ic_ir"),
             "ts_ic_mean": screen_result.get("ts_ic_mean"),
             "lag1_autocorr": screen_result.get("lag1_autocorr"),
-            "max_corr_registry": _opt_finite_float(screen_result.get("max_corr_registry")),
+            "max_corr_registry": _opt_finite_float(
+                screen_result.get("max_corr_registry")
+            ),
             "hac_alpha_t_stat": screen_result.get("hac_alpha_t_stat"),
             "failed_reasons": list(screen_result.get("failed_reasons") or []),
         },
         "mimic_dates": dates_trimmed if passed else [],
         "mimic_returns": mimic_trimmed if passed else [],
     }
-    registry["daily_screened_count"] = int(registry.get("daily_screened_count") or 0) + 1
+    registry["daily_screened_count"] = (
+        int(registry.get("daily_screened_count") or 0) + 1
+    )
     factors = list(registry.get("factors") or [])
-    factors = [f for f in factors if isinstance(f, dict) and f.get("expr_hash") != e_hash]
+    factors = [
+        f for f in factors if isinstance(f, dict) and f.get("expr_hash") != e_hash
+    ]
     factors.append(entry)
     registry["factors"] = factors[-MAX_REGISTRY_FACTORS:]
     return entry
@@ -605,7 +633,11 @@ def _build_trend_node(factor: Mapping[str, Any], *, symbol: str) -> dict[str, An
     if "ema" in w_op:
         ws = sorted(set(_clamp_int(w, 2, 252) for w in w_op["ema"]))
         fast = ws[0] if len(ws) >= 2 else _clamp_int(ws[0], 5, 63)
-        slow = ws[-1] if (len(ws) >= 2 and ws[-1] > fast) else _clamp_int(fast * 3, fast + 5, 252)
+        slow = (
+            ws[-1]
+            if (len(ws) >= 2 and ws[-1] > fast)
+            else _clamp_int(fast * 3, fast + 5, 252)
+        )
         if fast >= slow:
             fast = max(2, slow - 10)
         else:
@@ -730,9 +762,14 @@ def _check_factor_lowerable(factor: Mapping[str, Any]) -> str | None:
     else:
         pass
 
-    if "sizing_mode" in hint and str(hint["sizing_mode"]).strip().lower() not in VALID_SIZING_MODES:
+    if (
+        "sizing_mode" in hint
+        and str(hint["sizing_mode"]).strip().lower() not in VALID_SIZING_MODES
+    ):
         return "invalid_sizing_mode_hint"
-    elif "cadence" in hint and str(hint["cadence"]).strip().lower() not in VALID_CADENCES:
+    elif (
+        "cadence" in hint and str(hint["cadence"]).strip().lower() not in VALID_CADENCES
+    ):
         return "invalid_cadence_hint"
     elif (
         "defensive_asset" in hint
@@ -813,9 +850,13 @@ def _check_factor_lowerable(factor: Mapping[str, Any]) -> str | None:
             else:
                 pass
             if len(vol_ws) > 1:
-                has_explicit_op = str(hint.get("op") or "").strip().lower() in VALID_COMPARE_OPS
+                has_explicit_op = (
+                    str(hint.get("op") or "").strip().lower() in VALID_COMPARE_OPS
+                )
                 t_val = _opt_finite_float(hint.get("threshold_pct"))
-                has_explicit_thresh = t_val is not None and 10 <= int(round(t_val)) <= 60
+                has_explicit_thresh = (
+                    t_val is not None and 10 <= int(round(t_val)) <= 60
+                )
                 if not (has_explicit_op and has_explicit_thresh):
                     return "unsupported_vol_ratio_without_threshold"
                 else:
@@ -884,9 +925,18 @@ def _combo_is_orthogonal(combo: Sequence[Mapping[str, Any]]) -> bool:
     for a, b in itertools.combinations(combo, 2):
         ra = a.get("mimic_returns")
         rb = b.get("mimic_returns")
-        if isinstance(ra, list) and isinstance(rb, list) and len(ra) >= 20 and len(rb) >= 20:
-            da = a.get("mimic_dates") if isinstance(a.get("mimic_dates"), list) else None
-            db = b.get("mimic_dates") if isinstance(b.get("mimic_dates"), list) else None
+        if (
+            isinstance(ra, list)
+            and isinstance(rb, list)
+            and len(ra) >= 20
+            and len(rb) >= 20
+        ):
+            da = (
+                a.get("mimic_dates") if isinstance(a.get("mimic_dates"), list) else None
+            )
+            db = (
+                b.get("mimic_dates") if isinstance(b.get("mimic_dates"), list) else None
+            )
             corr = _pearson_corr_opt(ra, rb, x_dates=da, y_dates=db)
             if corr is not None and abs(corr) >= MAX_ORTH_CORR:
                 return False
@@ -922,7 +972,9 @@ def _pick_mapping_str(
 def _pick_exposure_ladder(combo: Sequence[Mapping[str, Any]]) -> list[float]:
     for f_item in combo:
         f_map = f_item.get("strategy3_mapping")
-        if isinstance(f_map, Mapping) and isinstance(f_map.get("exposure_ladder"), list):
+        if isinstance(f_map, Mapping) and isinstance(
+            f_map.get("exposure_ladder"), list
+        ):
             raw = f_map["exposure_ladder"]
             if len(raw) == 2:
                 vals: list[float] = []
@@ -997,7 +1049,9 @@ def compile_factors_with_diagnostics(
 
     # Stable deterministic ordering inside each family by expr_hash / expression.
     for fam in VALID_FAMILIES:
-        by_family[fam].sort(key=lambda item: (str(item.get("expr_hash") or ""), item["expression"]))
+        by_family[fam].sort(
+            key=lambda item: (str(item.get("expr_hash") or ""), item["expression"])
+        )
 
     candidate_combos: list[tuple[dict[str, Any], ...]] = []
     trends = by_family["trend"]
@@ -1059,7 +1113,10 @@ def compile_factors_with_diagnostics(
 
         chosen_def = (
             defensive_asset.strip().upper()
-            if (defensive_asset and defensive_asset.strip().upper() in VALID_DEFENSIVE_ASSETS)
+            if (
+                defensive_asset
+                and defensive_asset.strip().upper() in VALID_DEFENSIVE_ASSETS
+            )
             else _pick_mapping_str(
                 combo,
                 "defensive_asset",

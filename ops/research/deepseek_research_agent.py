@@ -62,11 +62,18 @@ _VALID_RETURN_BASES: frozenset[str] = frozenset({"total_return", "price_return_o
 _VALID_VERDICTS: frozenset[str] = frozenset(
     {"pass_with_caution", "caution", "reject_thesis", "reviewed"}
 )
-_VALID_FACTOR_FAMILIES: frozenset[str] = frozenset({"trend", "vol_regime", "cross_sectional"})
+_VALID_FACTOR_FAMILIES: frozenset[str] = frozenset(
+    {"trend", "vol_regime", "cross_sectional"}
+)
 _MAX_FACTOR_AST_DEPTH = 4
 _MAX_FACTOR_AST_NODES = 12
 _PRICE_WINDOW_OPS: frozenset[str] = frozenset({"roc", "ema", "sma", "vol", "dd"})
-_ALLOWED_FACTOR_OPS: frozenset[str] = _PRICE_WINDOW_OPS | {"rs", "ts_zscore", "cs_rank", "clip"}
+_ALLOWED_FACTOR_OPS: frozenset[str] = _PRICE_WINDOW_OPS | {
+    "rs",
+    "ts_zscore",
+    "cs_rank",
+    "clip",
+}
 _FORBIDDEN_EXPR_TOKENS_RE = re.compile(
     r"(__|import|lambda|exec|eval|open|getattr|setattr|delattr|globals|locals|\[|\])",
     re.IGNORECASE,
@@ -185,16 +192,18 @@ class ResearchAgentError(RuntimeError):
 
 
 def _canonical_hash(payload: dict[str, Any]) -> str:
-    encoded = json.dumps(payload, sort_keys=True, ensure_ascii=False, separators=(",", ":")).encode(
-        "utf-8"
-    )
+    encoded = json.dumps(
+        payload, sort_keys=True, ensure_ascii=False, separators=(",", ":")
+    ).encode("utf-8")
     return hashlib.sha256(encoded).hexdigest()
 
 
 def _atomic_write_json(path: Path, payload: dict[str, Any]) -> None:
     path.parent.mkdir(parents=True, exist_ok=True)
     tmp_path = path.with_suffix(f"{path.suffix}.tmp.{os.getpid()}")
-    tmp_path.write_text(json.dumps(payload, ensure_ascii=False, indent=2) + "\n", encoding="utf-8")
+    tmp_path.write_text(
+        json.dumps(payload, ensure_ascii=False, indent=2) + "\n", encoding="utf-8"
+    )
     os.replace(tmp_path, path)
 
 
@@ -304,7 +313,9 @@ def call_deepseek_json(
     try:
         parsed = json.loads(raw_bytes.decode("utf-8"))
     except ValueError as exc:
-        raise ResearchAgentError(f"DeepSeek returned invalid JSON envelope: {exc}") from exc
+        raise ResearchAgentError(
+            f"DeepSeek returned invalid JSON envelope: {exc}"
+        ) from exc
 
     choices = parsed.get("choices") if isinstance(parsed, dict) else None
     if not isinstance(choices, list) or not choices:
@@ -341,7 +352,9 @@ def _extract_json_payload(raw_text: str) -> Any:
     if first_brace != -1 and last_brace > first_brace:
         return json.loads(cleaned[first_brace : last_brace + 1])
     else:
-        raise ResearchAgentError("DeepSeek completion did not contain a valid JSON object")
+        raise ResearchAgentError(
+            "DeepSeek completion did not contain a valid JSON object"
+        )
 
 
 # ---------------------------------------------------------------------------
@@ -349,7 +362,9 @@ def _extract_json_payload(raw_text: str) -> Any:
 # ---------------------------------------------------------------------------
 
 
-def load_example_strategies(examples_dir: Path, *, limit: int = 6) -> list[dict[str, Any]]:
+def load_example_strategies(
+    examples_dir: Path, *, limit: int = 6
+) -> list[dict[str, Any]]:
     if not examples_dir.is_dir():
         return []
     else:
@@ -443,7 +458,11 @@ def load_prior_inbox_deltas(state_dir: Path | None, *, days: int = 7) -> dict[st
                 prior_names.add(str(item["name"]))
             else:
                 pass
-            qd = item.get("qualify_data") if isinstance(item.get("qualify_data"), dict) else {}
+            qd = (
+                item.get("qualify_data")
+                if isinstance(item.get("qualify_data"), dict)
+                else {}
+            )
             fam = _bump_family(qd)
             pf = qd.get("prefilter") if isinstance(qd.get("prefilter"), dict) else {}
             reasons = pf.get("failed_reasons") or []
@@ -479,15 +498,25 @@ def load_prior_inbox_deltas(state_dir: Path | None, *, days: int = 7) -> dict[st
                 prior_names.add(str(item["name"]))
             else:
                 pass
-            qd = item.get("qualify_data") if isinstance(item.get("qualify_data"), dict) else {}
+            qd = (
+                item.get("qualify_data")
+                if isinstance(item.get("qualify_data"), dict)
+                else {}
+            )
             fam = _bump_family(qd)
             s2 = qd.get("stage2") if isinstance(qd.get("stage2"), dict) else {}
-            raw_gate_objs = [g for g in (qd.get("failing_gates") or []) if isinstance(g, dict)]
+            raw_gate_objs = [
+                g for g in (qd.get("failing_gates") or []) if isinstance(g, dict)
+            ]
             gates = [str(g.get("code") or "") for g in raw_gate_objs if g.get("code")]
             raw_fail_reasons = (
                 [str(r)[:200] for r in s2["fail_reasons"]]
                 if isinstance(s2.get("fail_reasons"), list) and s2.get("fail_reasons")
-                else [str(g.get("reason") or "")[:200] for g in raw_gate_objs if g.get("reason")]
+                else [
+                    str(g.get("reason") or "")[:200]
+                    for g in raw_gate_objs
+                    if g.get("reason")
+                ]
             )
             if len(summary["stage2_failures"]) < 20:
                 summary["stage2_failures"].append(
@@ -533,11 +562,18 @@ def load_prior_inbox_deltas(state_dir: Path | None, *, days: int = 7) -> dict[st
                 prior_names.add(str(item["name"]))
             else:
                 pass
-            qd = item.get("qualify_data") if isinstance(item.get("qualify_data"), dict) else {}
+            qd = (
+                item.get("qualify_data")
+                if isinstance(item.get("qualify_data"), dict)
+                else {}
+            )
             _bump_family(qd)
             if len(summary["recent_survivors"]) < 10:
                 summary["recent_survivors"].append(
-                    {"date": utc_date, "name": str(item.get("name") or item.get("file") or "")}
+                    {
+                        "date": utc_date,
+                        "name": str(item.get("name") or item.get("file") or ""),
+                    }
                 )
             else:
                 pass
@@ -560,7 +596,10 @@ def validate_generated_strategy_spec(spec: Any) -> tuple[bool, str]:
     else:
         pass
     if spec.get("schema_version") != "strategy/3":
-        return False, f"schema_version must be 'strategy/3' (got {spec.get('schema_version')!r})"
+        return (
+            False,
+            f"schema_version must be 'strategy/3' (got {spec.get('schema_version')!r})",
+        )
     else:
         pass
     if spec.get("category") not in _VALID_CATEGORIES:
@@ -619,7 +658,11 @@ def validate_generated_strategy_spec(spec: Any) -> tuple[bool, str]:
         pass
     for cost_key in ("commission_bps", "spread_bps", "slippage_bps"):
         val = execution.get(cost_key)
-        if isinstance(val, bool) or not isinstance(val, (int, float)) or not math.isfinite(val):
+        if (
+            isinstance(val, bool)
+            or not isinstance(val, (int, float))
+            or not math.isfinite(val)
+        ):
             return False, f"execution.{cost_key} must be finite number"
         else:
             pass
@@ -645,7 +688,9 @@ def validate_generated_strategy_spec(spec: Any) -> tuple[bool, str]:
     else:
         pass
 
-    if not isinstance(spec.get("regime"), dict) or not isinstance(spec.get("sizing"), dict):
+    if not isinstance(spec.get("regime"), dict) or not isinstance(
+        spec.get("sizing"), dict
+    ):
         return False, "regime and sizing must be JSON objects"
     else:
         pass
@@ -691,7 +736,8 @@ def run_generate_mode(
     chosen_model = (
         model.strip()
         if isinstance(model, str) and model.strip()
-        else str(env.get("DEEPSEEK_FAST_MODEL") or DEFAULT_FAST_MODEL).strip() or DEFAULT_FAST_MODEL
+        else str(env.get("DEEPSEEK_FAST_MODEL") or DEFAULT_FAST_MODEL).strip()
+        or DEFAULT_FAST_MODEL
     )
     clamped_count = max(3, min(5, int(target_count)))
 
@@ -778,7 +824,11 @@ def run_generate_mode(
     _process_candidates(raw_specs[:clamped_count])
 
     repair_attempted = False
-    if rejected_details and len(written_files) < clamped_count and max_repair_rounds > 0:
+    if (
+        rejected_details
+        and len(written_files) < clamped_count
+        and max_repair_rounds > 0
+    ):
         repair_attempted = True
         need_n = min(len(rejected_details), clamped_count - len(written_files))
         repair_prompt = (
@@ -807,7 +857,8 @@ def run_generate_mode(
             rep_parsed = _extract_json_payload(rep_content)
             rep_specs: list[Any] = (
                 rep_parsed["strategies"]
-                if isinstance(rep_parsed, dict) and isinstance(rep_parsed.get("strategies"), list)
+                if isinstance(rep_parsed, dict)
+                and isinstance(rep_parsed.get("strategies"), list)
                 else (rep_parsed if isinstance(rep_parsed, list) else [])
             )
             rejected_details.clear()
@@ -871,7 +922,8 @@ def run_critic_mode(
     chosen_model = (
         model.strip()
         if isinstance(model, str) and model.strip()
-        else str(env.get("DEEPSEEK_DEEP_MODEL") or DEFAULT_DEEP_MODEL).strip() or DEFAULT_DEEP_MODEL
+        else str(env.get("DEEPSEEK_DEEP_MODEL") or DEFAULT_DEEP_MODEL).strip()
+        or DEFAULT_DEEP_MODEL
     )
 
     raw_input_text = ""
@@ -886,7 +938,9 @@ def run_critic_mode(
         raw_input_text = sys.stdin.read()
 
     if not raw_input_text.strip():
-        raise ResearchAgentError("Critic input JSON is empty (set TB_CRITIC_INPUT_JSON or stdin)")
+        raise ResearchAgentError(
+            "Critic input JSON is empty (set TB_CRITIC_INPUT_JSON or stdin)"
+        )
     else:
         pass
     try:
@@ -1020,7 +1074,9 @@ def load_factor_registry_summary(state_dir: Path | None) -> dict[str, Any]:
                 "lag1_autocorr": metrics.get("lag1_autocorr"),
                 "max_corr_registry": metrics.get("max_corr_registry"),
                 "hac_alpha_t_stat": metrics.get("hac_alpha_t_stat"),
-                "failed_reasons": [str(r)[:180] for r in (metrics.get("failed_reasons") or [])],
+                "failed_reasons": [
+                    str(r)[:180] for r in (metrics.get("failed_reasons") or [])
+                ],
             }
         )
     summary["exists"] = True
@@ -1080,7 +1136,9 @@ def _validate_factor_ast_minimal_fallback(
                 raise _FactorASTError("invalid numeric literal")
             else:
                 return
-        elif isinstance(node, ast.UnaryOp) and isinstance(node.op, (ast.USub, ast.UAdd)):
+        elif isinstance(node, ast.UnaryOp) and isinstance(
+            node.op, (ast.USub, ast.UAdd)
+        ):
             _walk(node.operand, depth + 1)
         elif isinstance(node, ast.BinOp) and isinstance(
             node.op, (ast.Add, ast.Sub, ast.Mult, ast.Div)
@@ -1100,9 +1158,14 @@ def _validate_factor_ast_minimal_fallback(
                     b_arg = node.args[1]
                     if not (
                         isinstance(b_arg, ast.Name)
-                        or (isinstance(b_arg, ast.Constant) and isinstance(b_arg.value, str))
+                        or (
+                            isinstance(b_arg, ast.Constant)
+                            and isinstance(b_arg.value, str)
+                        )
                     ):
-                        raise _FactorASTError("rs.bench: benchmark must be ticker symbol")
+                        raise _FactorASTError(
+                            "rs.bench: benchmark must be ticker symbol"
+                        )
                     else:
                         return
             else:
@@ -1140,7 +1203,9 @@ def _validate_factor_ast(
     try:
         from app.domain import factor_screen as _fs
     except ImportError:
-        return _validate_factor_ast_minimal_fallback(expr, max_depth=max_depth, max_nodes=max_nodes)
+        return _validate_factor_ast_minimal_fallback(
+            expr, max_depth=max_depth, max_nodes=max_nodes
+        )
     try:
         _fs.parse_factor_expression(expr, max_depth=max_depth, max_nodes=max_nodes)
     except _fs.FactorExpressionError as exc:
@@ -1215,13 +1280,17 @@ def run_factor_propose_mode(
     chosen_model = (
         model.strip()
         if isinstance(model, str) and model.strip()
-        else str(env.get("DEEPSEEK_FAST_MODEL") or DEFAULT_FAST_MODEL).strip() or DEFAULT_FAST_MODEL
+        else str(env.get("DEEPSEEK_FAST_MODEL") or DEFAULT_FAST_MODEL).strip()
+        or DEFAULT_FAST_MODEL
     )
     clamped_count = max(5, min(8, int(target_count)))
 
     reg_summary = load_factor_registry_summary(state_dir)
     prior_deltas = load_prior_inbox_deltas(state_dir, days=7)
-    seen_exprs = {" ".join(str(e).strip().split()).lower() for e in reg_summary["seen_expressions"]}
+    seen_exprs = {
+        " ".join(str(e).strip().split()).lower()
+        for e in reg_summary["seen_expressions"]
+    }
 
     user_prompt = (
         f"UTC Date: {utc_date}\n"
@@ -1253,7 +1322,9 @@ def run_factor_propose_mode(
     elif isinstance(parsed, list):
         raw_factors = parsed
     else:
-        raise ResearchAgentError("DeepSeek factor-propose output missing 'factors' list")
+        raise ResearchAgentError(
+            "DeepSeek factor-propose output missing 'factors' list"
+        )
 
     accepted: list[dict[str, Any]] = []
     rejected: list[dict[str, str]] = []
@@ -1377,9 +1448,15 @@ def build_parser() -> argparse.ArgumentParser:
         default=None,
         help="Optional critic input JSON file path (default: $TB_CRITIC_INPUT_JSON or stdin)",
     )
-    parser.add_argument("--model", default=None, help="Optional DeepSeek model override")
-    parser.add_argument("--timeout", type=float, default=DEFAULT_TIMEOUT, help="HTTP timeout (s)")
-    parser.add_argument("--dry-run", action="store_true", help="Do not write generated files")
+    parser.add_argument(
+        "--model", default=None, help="Optional DeepSeek model override"
+    )
+    parser.add_argument(
+        "--timeout", type=float, default=DEFAULT_TIMEOUT, help="HTTP timeout (s)"
+    )
+    parser.add_argument(
+        "--dry-run", action="store_true", help="Do not write generated files"
+    )
     return parser
 
 

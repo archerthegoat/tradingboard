@@ -128,7 +128,10 @@ function readEvidenceMeta(
       const tone: StatusBadgeTone =
         rawStatus === 'verified' || rawStatus === 'promoted'
           ? 'pos'
-          : rawStatus === 'shadow_negative' || rawStatus === 'unverified_shadow' || rawStatus === 'failed'
+          : rawStatus === 'unvalidated_dev_negative_shadow' ||
+              rawStatus === 'shadow_negative' ||
+              rawStatus === 'unverified_shadow' ||
+              rawStatus === 'failed'
             ? 'warn'
             : fallback.tone
       return { label: rawLabel, tone }
