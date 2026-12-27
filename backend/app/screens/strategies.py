@@ -53,10 +53,12 @@ from app.screens._strategies_bundle import (
 from app.screens._strategies_hydration import (
     _build_get_strategy,
     _build_list_strategies,
+    _collect_strategy_family_metadata,
     _compute_current_strategy_fdr,
     _finite_number,
     _hydrate_report_with_stage_b,
     _report_needs_stage_b_hydration,
+    _safe_all_protocol_strategy_families,
     _safe_current_strategy_fdr,
     _strategy_row_to_model,
     _strategy_trial_row_to_model,
