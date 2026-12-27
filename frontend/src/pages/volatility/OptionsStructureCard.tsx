@@ -114,9 +114,13 @@ export function OptionsStructureCard({
   const opex = optionsStructure?.opex ?? null
   const opexMeta = opex ? OPEX_WINDOW_META[opex.opex_window] : null
   const volumePcr = optionsStructure?.volume_pcr ?? []
+  const expiriesAsOf = optionsStructure?.expiries_as_of?.trim() || null
   const expiries = optionsStructure?.expiries ?? []
-  const visibleExpiries = expiries.slice(0, 6)
-  const extraExpiries = Math.max(0, expiries.length - visibleExpiries.length)
+  const activeExpiries = expiriesAsOf
+    ? expiries.filter((exp) => exp >= expiriesAsOf)
+    : expiries
+  const visibleExpiries = activeExpiries.slice(0, 6)
+  const extraExpiries = Math.max(0, activeExpiries.length - visibleExpiries.length)
 
   return (
     <ModuleCard

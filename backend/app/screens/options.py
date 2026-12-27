@@ -433,10 +433,34 @@ def build_options_structure(
     full_analytics = (
         _parse_analytics_json(full_snap["analytics_json"]) if full_snap is not None else None
     )
+    full_date: str | None = None
+    full_expiries: list[str] = []
     if full_snap is not None and full_analytics is not None:
         full_date = str(full_snap["as_of"])
         candidate_dates.append(full_date)
         full_expiries = _parse_str_list_json(full_snap["expiries_json"])
+    else:
+        pass
+
+    if as_of is not None:
+        effective_as_of: str | None = as_of[:10]
+    elif candidate_dates:
+        effective_as_of = max(candidate_dates)
+    else:
+        effective_as_of = None
+
+    filter_as_of = (
+        as_of[:10]
+        if as_of is not None
+        else (opex_ref_date[:10] if opex_ref_date is not None else effective_as_of)
+    )
+    if filter_as_of is not None:
+        exp_list_only = [d for d in exp_list_only if d[:10] >= filter_as_of]
+        full_expiries = [d for d in full_expiries if d[:10] >= filter_as_of]
+    else:
+        pass
+
+    if full_snap is not None and full_analytics is not None and full_date is not None:
         if exp_date_only is not None and exp_list_only and exp_date_only >= full_date:
             expiries = exp_list_only
             expiries_as_of: str | None = exp_date_only
@@ -476,18 +500,7 @@ def build_options_structure(
         per_expiry = []
         chain_note = CHAIN_EXPIRIES_ONLY_NOTE if expiries else CHAIN_MISSING_NOTE
 
-    if as_of is not None:
-        effective_as_of: str | None = as_of[:10]
-    elif candidate_dates:
-        effective_as_of = max(candidate_dates)
-    else:
-        effective_as_of = None
-
-    opex_day_str = (
-        as_of[:10]
-        if as_of is not None
-        else (opex_ref_date[:10] if opex_ref_date is not None else effective_as_of)
-    )
+    opex_day_str = filter_as_of
     if opex_day_str is not None:
         opex_ctx: OpexContextModel | None = None
         try:

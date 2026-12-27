@@ -436,13 +436,13 @@ function P1TailRiskCard({
                 {p1!.stressed_pillar_count}/{p1!.available_pillar_count}
               </span>
               <span className="text-xs text-muted">
-                ≥2 柱连 {p1!.enter_required_days} 日触发 RED
+                ≥3 柱连 {p1!.enter_required_days} 日触发 RED
                 {p1!.enter_streak > 0 ? `（当前 ${p1!.enter_streak} 日）` : ''}
               </span>
             </div>
 
             <div className="tb-porcelain flex flex-col gap-1 px-4 py-3">
-              <span className="text-xs text-muted">退出迟滞状态</span>
+              <span className="text-xs text-muted">退出观察确认</span>
               <span className={cn('text-table font-semibold', p1?.hysteresis_active ? 'text-warn' : 'text-primary')}>
                 {p1?.hysteresis_active ? '退出确认中' : '已稳定'}
               </span>

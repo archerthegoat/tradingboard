@@ -110,7 +110,7 @@ describe('v17 OptionsStructureCard (Volume PCR & OPEX only, zero static GEX)', (
         { symbol: 'QQQ', label: '纳指100 ETF', as_of: '2026-12-18', call_volume: 950000, put_volume: 1045000, volume_pcr: 1.1, volume_pcr_1y_pct: 52.1 },
         { symbol: 'IWM', label: '罗素2000 ETF', as_of: '2026-12-18', call_volume: 420000, put_volume: 672000, volume_pcr: 1.6, volume_pcr_1y_pct: null },
       ],
-      expiries: ['2026-12-21', '2026-12-22', '2026-12-23', '2026-12-24', '2026-12-28', '2026-12-31', '2027-01-08', '2027-01-15'],
+      expiries: ['2026-12-16', '2026-12-17', '2026-12-21', '2026-12-22', '2026-12-23', '2026-12-24', '2026-12-28', '2026-12-31', '2027-01-08', '2027-01-15'],
       expiries_as_of: '2026-12-18',
       chain_available: true,
       chain_note: 'ok',
@@ -132,6 +132,8 @@ describe('v17 OptionsStructureCard (Volume PCR & OPEX only, zero static GEX)', (
     expect(within(screen.getByTestId('options-pcr-QQQ')).getByText('1.10')).toBeInTheDocument()
     expect(within(screen.getByTestId('options-pcr-IWM')).getByText('1.60')).toBeInTheDocument()
 
+    expect(screen.queryByText('2026-12-16')).not.toBeInTheDocument()
+    expect(screen.queryByText('2026-12-17')).not.toBeInTheDocument()
     expect(screen.getByText('2026-12-31')).toBeInTheDocument()
     expect(screen.getByText('+2')).toBeInTheDocument()
     expect(screen.queryByText('2027-01-08')).not.toBeInTheDocument()

@@ -124,7 +124,7 @@ def test_compact_daily_brief_sectors_ranks_1d_first_and_labels_background() -> N
     assert [row["symbol"] for row in out["laggards"]] == ["SEC_B", "SEC_C", "SEC_A"]
 
     sec_a = out["leaders"][0]
-    assert sec_a["rel_1d"] == 2.45
+    assert sec_a["rel_1d_vs_spy_pct"] == 2.45
     assert sec_a["flow_1d_large_net"] == 125_000_000.0
     assert sec_a["flow_1d_pct_dv"] == 3.4
     assert sec_a["rvol_1d"] == 1.62
@@ -137,14 +137,14 @@ def test_compact_daily_brief_sectors_ranks_1d_first_and_labels_background() -> N
 
     # Missing fields stay None / omitted — never zero-filled.
     sec_c = out["leaders"][1]
-    assert sec_c["rel_1d"] == 0.3
+    assert sec_c["rel_1d_vs_spy_pct"] == 0.3
     assert sec_c["background_context"]["rel_1w"] is None
     assert sec_c["background_context"]["rel_1m"] is None
     assert "flow_1d_large_net" not in sec_c
     assert "rvol_1d" not in sec_c
 
     sec_b = out["laggards"][0]
-    assert sec_b["rel_1d"] == -1.95
+    assert sec_b["rel_1d_vs_spy_pct"] == -1.95
     assert "flow_1d_pct_dv" not in sec_b
     assert "rvol_1d" not in sec_b
     assert sec_a["group_key"] == "xl"
@@ -259,7 +259,7 @@ def test_compact_daily_brief_sectors_preserves_themes_and_asset_class() -> None:
     assert out_bg["theme_leaders"] == []
     assert out_bg["theme_laggards"] == []
     assert [r["symbol"] for r in out_bg["background_theme_leaders"]] == ["THM_A", "THM_B"]
-    assert out_bg["background_theme_leaders"][0]["rel_1d"] is None
+    assert out_bg["background_theme_leaders"][0]["rel_1d_vs_spy_pct"] is None
     assert out_bg["background_theme_leaders"][0]["group_key"] == "themes"
     assert out_bg["background_theme_leaders"][0]["asset_class"] == "basket"
 
@@ -282,7 +282,7 @@ def test_compact_daily_brief_sectors_missing_1d_never_masquerades_as_daily() -> 
     assert out["leaders"] == []
     assert out["laggards"] == []
     assert [r["symbol"] for r in out["background_leaders"]] == ["SYN1", "SYN2"]
-    assert out["background_leaders"][0]["rel_1d"] is None
+    assert out["background_leaders"][0]["rel_1d_vs_spy_pct"] is None
     assert out["background_leaders"][0]["background_context"]["rel_1w"] == 3.2
     assert out["background_leaders"][0]["background_context"]["rel_1m"] == 6.4
 
@@ -1028,7 +1028,7 @@ def test_chat_defaults_to_deep_reasoning_and_raised_limits(
         assert seen_calls[0] == {
             "stage": "tool",
             "model": "deepseek-chat",
-            "max_tokens": tool_harness.TOOL_ROUND_MAX_TOKENS,
+            "max_tokens": tool_harness.DEEP_TOOL_PLANNER_MAX_TOKENS,
         }
         assert seen_calls[1] == {
             "stage": "stream",

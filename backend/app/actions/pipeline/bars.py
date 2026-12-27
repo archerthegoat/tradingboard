@@ -15,6 +15,7 @@ from app.actions.pipeline.common import (
     _NON_SPLIT_BAR_SYMBOLS,
     CROSS_ASSET_36_SYMBOLS,
     DAILY_WORKERS,
+    EQUITY_RESTATEMENT_MAX_DIFF,
     FMP_BULK_UNAVAILABLE_STATUSES,
     FMP_QUOTA_STATUSES,
     HISTORY_START,
@@ -25,6 +26,7 @@ from app.actions.pipeline.common import (
     MASSIVE_NON_BLOCKING_KEYS,
     MASSIVE_PENDING_MIDNIGHT_MSG,
     OVERLAP_DAYS,
+    PRICE_SPLICE_TOLERANCE,
     QUARANTINE_MESSAGE,
     RATE_SCALE_BREAK_THRESHOLD,
     RETRY_DELAY,
@@ -55,6 +57,7 @@ from app.actions.pipeline.common import (
     _scale_break,
     _sessions_strictly_after,
     _split_explains_ratio,
+    is_auto_reconcilable_equity,
     is_full_history_eligible,
     refresh_override,
     spx_universe_symbols,
@@ -596,8 +599,26 @@ def _apply_massive_stock_bars(
 
     split_ev = _split_explains_ratio(old_c, new_c, splits, day)
     if split_ev is None:
-        reason = format_quarantine_reason(day, old_c, new_c, diff, is_rate=False)
-        return quarantine_and_fail(conn, symbol, "massive", stored_max, reason, now)
+        if (
+            is_auto_reconcilable_equity(symbol)
+            and PRICE_SPLICE_TOLERANCE < diff <= EQUITY_RESTATEMENT_MAX_DIFF
+        ):
+            logger.info(
+                "Auto-reconciling equity restatement for %s on %s (old=%.4f new=%.4f diff=%.2f%%)",
+                symbol,
+                day,
+                old_c,
+                new_c,
+                diff * 100.0,
+            )
+            store.upsert_bars(conn, symbol, bars, "massive", fetched_at)
+            commit_ok_state(conn, symbol, "massive", max(stored_max, bars[-1].date), now)
+            new_bars = sum(1 for b in bars if b.date not in stored)
+            msg = f"个股重叠修订自动对齐（{day} 差异={diff:.2%}）"
+            return SymbolResult(symbol, "revised", new_bars, msg)
+        else:
+            reason = format_quarantine_reason(day, old_c, new_c, diff, is_rate=False)
+            return quarantine_and_fail(conn, symbol, "massive", stored_max, reason, now)
     else:
         pass
 
@@ -1588,9 +1609,38 @@ def heal_internal_bar_gaps(
                 pass
             mismatch = _overlap_mismatch(sym, stored, bars)
             if mismatch is not None:
-                reason = format_quarantine_reason(*mismatch, is_rate=False)
-                results.append(quarantine_and_fail(conn, sym, "yahoo", max(stored), reason, now))
-                continue
+                day, old_c, new_c, diff = mismatch
+                if (
+                    is_auto_reconcilable_equity(sym)
+                    and PRICE_SPLICE_TOLERANCE < diff <= EQUITY_RESTATEMENT_MAX_DIFF
+                ):
+                    logger.info(
+                        "Auto-reconciling Yahoo gap-heal restatement for %s on %s "
+                        "(old=%.4f new=%.4f diff=%.2f%%)",
+                        sym,
+                        day,
+                        old_c,
+                        new_c,
+                        diff * 100.0,
+                    )
+                    store.upsert_bars(conn, sym, bars, "yahoo", fetched_at)
+                    commit_ok_state(conn, sym, "yahoo", max(max(stored), bars[-1].date), now)
+                    new_cnt = sum(1 for b in bars if b.date not in stored)
+                    results.append(
+                        SymbolResult(
+                            sym,
+                            "revised",
+                            new_cnt,
+                            f"内部缺口补齐并自动对齐重叠修订（{day} 差异={diff:.2%}）",
+                        )
+                    )
+                    continue
+                else:
+                    reason = format_quarantine_reason(*mismatch, is_rate=False)
+                    results.append(
+                        quarantine_and_fail(conn, sym, "yahoo", max(stored), reason, now)
+                    )
+                    continue
             else:
                 pass
             new_only = [b for b in bars if b.date not in stored]

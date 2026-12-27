@@ -209,16 +209,22 @@ const market: MarketScreenV17 = {
   },
   event_prompts: [],
   groups: [
-    { key: 'equity', title: '股市', cards: [card({ state: 'alert', state_since: '2026-10-30' })] },
+    { key: 'equity', title: '股市', cards: [card({ state: 'alert', state_since: '2026-10-30' }), card({ key: 'NDX', label: '纳斯达克100', value: 28004, change_1d: -0.001, change_1m: 1.2, state: 'normal' })] },
     {
       key: 'volatility',
       title: '波动与信用',
-      cards: [card({ key: 'VIX', label: 'VIX', risk_off: 'up', value: 28.18, change_1d: 5.0, state: 'high' })],
+      cards: [
+        card({ key: 'VIX', label: 'VIX', risk_off: 'up', value: 28.18, change_1d: 5.0, state: 'high' }),
+        card({ key: 'HYG_IEF', label: '高收益债相对国债', risk_off: 'down', value: 0.85, change_1d: -0.001, state: 'normal' }),
+      ],
     },
     {
       key: 'rates',
       title: '利率与美元',
-      cards: [card({ key: 'US10Y', label: '10年美债', risk_off: null, unit: '%', value: 4.84, as_of: '2026-10-01', change_mode: 'diff', change_1d: -0.05 })],
+      cards: [
+        card({ key: 'US10Y', label: '10年美债', risk_off: null, unit: '%', value: 4.84, as_of: '2026-10-01', change_mode: 'diff', change_1d: -0.001 }),
+        card({ key: 'GOLD', label: '现货黄金', risk_off: null, unit: '', value: 3632, change_mode: 'pct', change_1d: 0.4 }),
+      ],
     },
   ],
   sectors: [],
@@ -385,6 +391,20 @@ test('v18 /market?tab=sectors mounts 8-row CrossAssetMatrixCard & 宏观与流�
   await userEvent.click(disclosureBtn)
   const us10yRow = document.querySelector('tr[data-key="US10Y"]')!
   expect(us10yRow).toHaveTextContent('滞后')
+  expect(within(us10yRow as HTMLElement).getByRole('button', { name: 'US10Y' })).toHaveAttribute('title', '查看对应 ETF (TLT)')
+  expect(us10yRow.textContent ?? '').not.toContain('-0.00')
+  expect(us10yRow).toHaveTextContent('0.00 pp')
+
+  const spxRow = document.querySelector('tr[data-key="SPX"]')!
+  expect(within(spxRow as HTMLElement).getByRole('button', { name: 'SPX' })).toHaveAttribute('title', '查看对应 ETF (SPY)')
+  const ndxRow = document.querySelector('tr[data-key="NDX"]')!
+  expect(within(ndxRow as HTMLElement).getByRole('button', { name: 'NDX' })).toHaveAttribute('title', '查看对应 ETF (QQQ)')
+  expect(ndxRow).toHaveTextContent('0.00%')
+  expect(ndxRow.textContent ?? '').not.toContain('-0.00%')
+  const goldRow = document.querySelector('tr[data-key="GOLD"]')!
+  expect(within(goldRow as HTMLElement).getByRole('button', { name: 'XAU' })).toHaveAttribute('title', '查看对应 ETF (GLD)')
+  const hygRow = document.querySelector('tr[data-key="HYG_IEF"]')!
+  expect(within(hygRow as HTMLElement).getByRole('button', { name: 'HYG/IEF' })).toHaveAttribute('title', '查看对应 ETF (HYG)')
 })
 
 test('CoOccurrenceMatrixCard emits zero 404 requests with empty events', () => {

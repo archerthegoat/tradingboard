@@ -98,10 +98,14 @@ function formatLocalizedEventSchedule(raw: string | null | undefined): string {
   return `${String(dt.getUTCMonth() + 1).padStart(2, '0')}/${String(dt.getUTCDate()).padStart(2, '0')} ${wk} · ${String(dt.getUTCHours()).padStart(2, '0')}:${String(dt.getUTCMinutes()).padStart(2, '0')}`
 }
 
+function normalizeNegZero(text: string): string {
+  return text.replace(/^-(0+(?:\.0+)?)(?=\s*(?:%|pp)?$)/i, '$1')
+}
+
 function fmtLevel(v: number | null): string {
   if (v == null) return '—'
-  if (Math.abs(v) >= 1000) return v.toLocaleString('en-US', { minimumFractionDigits: 1, maximumFractionDigits: 1 })
-  return fmtFixed(v, 2)
+  if (Math.abs(v) >= 1000) return normalizeNegZero(v.toLocaleString('en-US', { minimumFractionDigits: 1, maximumFractionDigits: 1 }))
+  return normalizeNegZero(fmtFixed(v, 2))
 }
 
 function extractFxGoldPulse(market: MarketScreen | null | undefined) {
@@ -112,7 +116,8 @@ function extractFxGoldPulse(market: MarketScreen | null | undefined) {
   const col = market?.collateral_state
   const jpy = market?.fed_pivots_and_carry?.jpy_carry_alert
   const dxy = cards.get('DXY')
-  const gold = cards.get('GOLD') ?? cards.get('GLD')
+  const goldSpot = cards.get('GOLD')
+  const gold = goldSpot ?? cards.get('GLD')
   const usdjpy = cards.get('USDJPY')
   return [
     {
@@ -125,7 +130,7 @@ function extractFxGoldPulse(market: MarketScreen | null | undefined) {
     },
     {
       key: 'gold',
-      label: '黄金 GLD',
+      label: goldSpot ? '现货黄金 XAU' : '黄金 ETF (GLD)',
       val: isNum(gold?.value) ? gold.value : null,
       delta5d: isNum(gold?.change_1w) ? gold.change_1w : isNum(col?.gld_5d_pct) ? col.gld_5d_pct : null,
       tone: (_v: number | null, d: number | null) =>
@@ -472,7 +477,7 @@ export function RadarMacroCatalystsPanel({
               <span className="text-muted">{item.label}</span>
               <OpticalOdometer value={fmtLevel(item.val)} className="font-mono font-semibold text-primary" />
               <span className={cn('font-mono text-xs', item.tone(item.val, item.delta5d))}>
-                5D {fmtSignedPct(item.delta5d, 2)}
+                5D {normalizeNegZero(fmtSignedPct(item.delta5d, 2))}
               </span>
             </span>
           ))}

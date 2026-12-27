@@ -64,6 +64,21 @@ const TABS: readonly { key: MarketTab; label: string }[] = [
 
 const ANCHOR_KEYS = new Set(['VIX', 'VIX_RATIO', 'MOVE', 'HY_OAS', 'HYG_IEF', 'US10Y', 'REAL10Y', 'CURVE_2Y', 'DXY', 'USDJPY', 'GOLD'])
 const CARD_QUICK: Record<string, string> = { SPX: 'SPY', SPY: 'SPY', NDX: 'QQQ', QQQ: 'QQQ', IWM: 'IWM', RSP: 'RSP', HYG_IEF: 'HYG', GOLD: 'GLD', US10Y: 'TLT' }
+const CARD_DISPLAY_SYMBOL: Record<string, string> = {
+  SPX: 'SPX',
+  SPY: 'SPY',
+  NDX: 'NDX',
+  QQQ: 'QQQ',
+  IWM: 'IWM',
+  RSP: 'RSP',
+  HYG_IEF: 'HYG/IEF',
+  GOLD: 'XAU',
+  US10Y: 'US10Y',
+}
+
+function normalizeNegZero(text: string): string {
+  return text.replace(/^-(0+(?:\.0+)?)(?=\s*(?:%|pp)?$)/i, '$1')
+}
 
 function parseTab(raw: string | null, hash: string): MarketTab {
   if (raw === 'volatility' || raw === 'options') return 'volatility'
@@ -82,9 +97,9 @@ function breadthTag(b: BreadthScreen | undefined): string | null {
 function formatCreditReading(item: CreditLiquidityCard): string {
   if (item.value == null) return '—'
   if (item.unit === '' && (/COPPER|GOLD/i.test(item.key) || (Math.abs(item.value) > 0 && Math.abs(item.value) < 0.1))) {
-    return item.value.toFixed(4)
+    return normalizeNegZero(item.value.toFixed(4))
   }
-  return reading(item.value, item.unit)
+  return normalizeNegZero(reading(item.value, item.unit))
 }
 
 /**
@@ -464,12 +479,15 @@ function UnifiedRatesUsdPanel({
               const stale = Boolean(card && staleByCardKey.get(card.key)?.stale)
               const tltRet1m = typeof tltRow?.ret_1m === 'number' && Number.isFinite(tltRow.ret_1m) ? tltRow.ret_1m : null
               const primaryValue = card?.value != null
-                ? reading(card.value, card.unit)
+                ? normalizeNegZero(reading(card.value, card.unit))
                 : tltRet1m != null
-                  ? `${tltRet1m > 0 ? '+' : ''}${tltRet1m.toFixed(1)}%`
+                  ? (() => {
+                      const clean = Math.abs(tltRet1m) < 0.05 ? 0 : tltRet1m
+                      return `${clean > 0 ? '+' : ''}${clean.toFixed(1)}%`
+                    })()
                   : '—'
               const subText = card?.value != null
-                ? (card.change_1d != null ? `1日 ${delta(card.change_1d, card.change_mode, card.unit)}` : '长债 ETF')
+                ? (card.change_1d != null ? `1日 ${normalizeNegZero(delta(card.change_1d, card.change_mode, card.unit))}` : '长债 ETF')
                 : tltRow?.above_200dma != null
                   ? `1M · ${tltRow.above_200dma ? '200MA上' : '200MA下'}`
                   : '长债 ETF 1M'
@@ -498,8 +516,8 @@ function UnifiedRatesUsdPanel({
             const card = cardByKey.get(item.key)
             const sInfo = card ? staleByCardKey.get(card.key) : undefined
             const stale = Boolean(sInfo?.stale)
-            const valText = card ? reading(card.value, card.unit) : '—'
-            const dText = card && card.change_1d != null ? delta(card.change_1d, card.change_mode, card.unit) : '—'
+            const valText = card ? normalizeNegZero(reading(card.value, card.unit)) : '—'
+            const dText = card && card.change_1d != null ? normalizeNegZero(delta(card.change_1d, card.change_mode, card.unit)) : '—'
             const cls = cn(
               'flex flex-col justify-between gap-1 rounded-xl border border-border bg-elevated/75 px-3 py-2.5 text-left tabular-nums',
               stale && 'border-dashed opacity-75',
@@ -605,6 +623,7 @@ function CoreReadingsTable({
               const st = card.state ? PILLAR_STATE_STYLE[card.state] : null
               const open = openKey === card.key
               const qSym = CARD_QUICK[card.key]
+              const displaySym = CARD_DISPLAY_SYMBOL[card.key] ?? card.key
               return (
                 <Fragment key={card.key}>
                   <tr
@@ -635,19 +654,19 @@ function CoreReadingsTable({
                               e.stopPropagation()
                               openQuickFact(qSym)
                             }}
-                            title={`打开 ${qSym} 标的速览`}
+                            title={`查看对应 ETF (${qSym})`}
                             className="rounded border border-border-strong bg-elevated px-1.5 font-mono text-xs text-secondary hover:border-info/50 hover:text-info"
                           >
-                            {qSym}
+                            {displaySym}
                           </button>
                         )}
                         {card.cadence === 'weekly' && <span className="text-xs text-muted">周度</span>}
                         {stale && <StaleMark shortDate={sInfo?.shortDate ?? null} state={sInfo && sInfo.state !== 'ok' ? sInfo.state : 'stale'} reason={sInfo?.reason} />}
                       </div>
                     </td>
-                    <td className={cn('px-3 py-2 text-right font-mono font-medium', stale ? 'text-muted' : 'text-primary')}>{reading(card.value, card.unit)}</td>
-                    <td className={cn('px-3 py-2 text-right font-mono', stale ? 'text-muted' : riskColor(card.change_1d, card.risk_off))}>{delta(card.change_1d, card.change_mode, card.unit)}</td>
-                    <td className={cn('px-3 py-2 text-right font-mono', stale ? 'text-muted' : riskColor(card.change_1m, card.risk_off))}>{delta(card.change_1m, card.change_mode, card.unit)}</td>
+                    <td className={cn('px-3 py-2 text-right font-mono font-medium', stale ? 'text-muted' : 'text-primary')}>{normalizeNegZero(reading(card.value, card.unit))}</td>
+                    <td className={cn('px-3 py-2 text-right font-mono', stale ? 'text-muted' : riskColor(card.change_1d, card.risk_off))}>{normalizeNegZero(delta(card.change_1d, card.change_mode, card.unit))}</td>
+                    <td className={cn('px-3 py-2 text-right font-mono', stale ? 'text-muted' : riskColor(card.change_1m, card.risk_off))}>{normalizeNegZero(delta(card.change_1m, card.change_mode, card.unit))}</td>
                     <td className="px-3 py-2 text-right whitespace-nowrap">
                       {stale ? <StatusBadge tone="stale">滞后</StatusBadge> : card.state && st ? <StatusBadge tone={STATE_TONE[card.state]}>{st.label}</StatusBadge> : <span className="text-muted">—</span>}
                     </td>
@@ -749,9 +768,9 @@ function CreditLiquidityTable({
                   <td className={cn('px-2.5 py-2 text-right font-mono font-semibold whitespace-nowrap', isStale ? 'text-muted' : 'text-primary')}>
                     {formatCreditReading(item)}
                   </td>
-                  <td className={cellCls}>{isWeekly ? '—' : delta(item.change_1d, item.change_mode, item.unit)}</td>
-                  <td className={cellCls}>{delta(item.change_1w, item.change_mode, item.unit)}</td>
-                  <td className={cellCls}>{delta(item.change_1m, item.change_mode, item.unit)}</td>
+                  <td className={cellCls}>{isWeekly ? '—' : normalizeNegZero(delta(item.change_1d, item.change_mode, item.unit))}</td>
+                  <td className={cellCls}>{normalizeNegZero(delta(item.change_1w, item.change_mode, item.unit))}</td>
+                  <td className={cellCls}>{normalizeNegZero(delta(item.change_1m, item.change_mode, item.unit))}</td>
                   <td className="px-3 py-2 text-right whitespace-nowrap">
                     {isStale ? (
                       <StaleMark shortDate={sInfo.shortDate} state={sInfo.state === 'ok' ? 'stale' : sInfo.state} reason={sInfo.reason} />

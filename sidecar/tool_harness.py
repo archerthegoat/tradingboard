@@ -8,6 +8,7 @@ import io
 import json
 import math
 import re
+import threading
 import time
 import urllib.parse
 from collections.abc import Callable, Iterator, Mapping, Sequence
@@ -20,9 +21,16 @@ from sidecar import action_store, context_pack, deepseek_client, tb_client
 MAX_TOOL_ROUNDS = 6
 MAX_TOOL_CALLS = 12
 MAX_HISTORY_MESSAGES = 24
+MAX_HISTORY_TOTAL_CHARS = 36_000
+MAX_DIGEST_CHARS = 48_000
 FAST_MAX_TOKENS = 4096
 DEEP_MAX_TOKENS = 16384
+DEEP_TOOL_PLANNER_MAX_TOKENS = 512
 TOOL_ROUND_MAX_TOKENS = 4096
+_DEEP_TOOL_PLANNER_DIRECTIVE = (
+    "工具规划阶段：仅在需要查数或生成动作提案时调用工具；"
+    "若当前上下文已足够回答、无需调工具，只回复 NO_TOOLS，勿输出长文。"
+)
 
 VALID_TRIGGER_METRICS: frozenset[str] = frozenset(
     {
@@ -101,6 +109,9 @@ VALID_SCREENS: Mapping[str, str] = {
     "momentum": "/api/screens/momentum",
     "valuation": "/api/screens/valuation",
     "watchlist": "/api/screens/watchlist",
+    "production_signals": "/api/screens/production-signals",
+    "spx_weekly_priors": "/api/screens/spx-weekly-priors",
+    "factor_lab": "/api/screens/factor-lab",
 }
 VALID_MATH_OPERATIONS: frozenset[str] = frozenset(
     {
@@ -212,7 +223,8 @@ def _mk_tool(name: str, desc: str, spec: str, req: str = "") -> dict[str, Any]:
 
 
 _TOOL_ROWS: tuple[str, ...] = (
-    "tb_get_screen|[Ring 0 只读] 读取核心屏幕（radar/market/vol/breadth/sectors 等）。"
+    "tb_get_screen|[Ring 0 只读] 读取核心屏幕（radar/market/vol/breadth/sectors/"
+    "production_signals/spx_weekly_priors/factor_lab 等）。"
     "|screen:screen symbols:sa sector_key:s|screen",
     "tb_get_ticker_facts|[Ring 0 只读] 读取标的速览、估值、5Y 历史与生效档案。"
     "|symbol:s include_history:b include_dossier:b|symbol",
@@ -3074,19 +3086,160 @@ def execute_confirmed_proposal(
         raise ValueError(f"Unsupported confirmed proposal kind: {kind!r}")
 
 
-def _sanitize_history(history: Sequence[Mapping[str, Any]] | None) -> list[dict[str, str]]:
-    out: list[dict[str, str]] = []
+def _sanitize_history(
+    history: Sequence[Mapping[str, Any]] | None,
+    *,
+    max_total_chars: int = MAX_HISTORY_TOTAL_CHARS,
+) -> list[dict[str, str]]:
+    cleaned: list[dict[str, str]] = []
     for msg in list(history or ())[-MAX_HISTORY_MESSAGES:]:
         if isinstance(msg, Mapping):
             role = str(msg.get("role") or "").strip().lower()
             content = context_pack._clean_text(msg.get("content"), max_len=6000)
             if role in ("user", "assistant") and content:
-                out.append({"role": role, "content": content})
+                cleaned.append({"role": role, "content": content})
             else:
                 pass
         else:
             pass
-    return out
+    kept_rev: list[dict[str, str]] = []
+    used = 0
+    for msg in reversed(cleaned):
+        msg_len = len(msg["content"])
+        if used + msg_len <= max_total_chars:
+            kept_rev.append(msg)
+            used += msg_len
+        elif not kept_rev and max_total_chars > 0:
+            kept_rev.append({"role": msg["role"], "content": msg["content"][-max_total_chars:]})
+            used = max_total_chars
+            break
+        else:
+            break
+    kept_rev.reverse()
+    normalized: list[dict[str, str]] = []
+    for msg in kept_rev:
+        if normalized and normalized[-1]["role"] == msg["role"]:
+            merged = f"{normalized[-1]['content']}\n\n{msg['content']}"
+            normalized[-1]["content"] = merged[-6000:]
+        else:
+            normalized.append(msg)
+    while normalized and normalized[0]["role"] == "assistant":
+        normalized.pop(0)
+    while normalized and normalized[-1]["role"] == "user":
+        normalized.pop()
+    if normalized:
+        total = 0
+        trimmed_rev: list[dict[str, str]] = []
+        for msg in reversed(normalized):
+            if total + len(msg["content"]) <= max_total_chars:
+                trimmed_rev.append(msg)
+                total += len(msg["content"])
+            else:
+                break
+        trimmed_rev.reverse()
+        while trimmed_rev and trimmed_rev[0]["role"] == "assistant":
+            trimmed_rev.pop(0)
+        return trimmed_rev
+    else:
+        return []
+
+
+def _compact_digest_json(
+    digest: Sequence[Mapping[str, Any]],
+    *,
+    max_chars: int = MAX_DIGEST_CHARS,
+) -> str:
+    """Serialize tool digest within `max_chars`, progressively truncating largest `data`."""
+    items: list[dict[str, Any]] = [dict(it) for it in digest]
+    raw = json.dumps(items, ensure_ascii=False, sort_keys=True)
+    if len(raw) <= max_chars:
+        return raw
+    else:
+        pass
+    orig_sizes: dict[int, int] = {}
+    for _ in range(max(16, len(items) * 24)):
+        if len(raw) <= max_chars:
+            return raw
+        else:
+            pass
+        best_idx = -1
+        best_len = 0
+        best_data_str = ""
+        for idx, item in enumerate(items):
+            if "data" not in item:
+                continue
+            else:
+                pass
+            cur_data = item["data"]
+            if (
+                isinstance(cur_data, Mapping)
+                and cur_data.get("_truncated") is True
+                and not cur_data.get("preview")
+            ):
+                continue
+            else:
+                pass
+            d_str = (
+                str(cur_data.get("preview") or "")
+                if isinstance(cur_data, Mapping) and cur_data.get("_truncated") is True
+                else json.dumps(cur_data, ensure_ascii=False, sort_keys=True)
+            )
+            d_len = len(d_str)
+            if d_len > best_len:
+                best_len = d_len
+                best_idx = idx
+                best_data_str = d_str
+            else:
+                pass
+        if best_idx < 0:
+            break
+        else:
+            pass
+        orig_len = orig_sizes.setdefault(best_idx, best_len)
+        excess = len(raw) - max_chars
+        cur_data = items[best_idx]["data"]
+        already_trunc = isinstance(cur_data, Mapping) and cur_data.get("_truncated") is True
+        if already_trunc:
+            next_keep = best_len // 2 if best_len > 64 else 0
+        else:
+            target_keep = max(0, best_len - excess - 128)
+            next_keep = min(best_len // 2, target_keep) if target_keep > 64 else 0
+        if next_keep > 0:
+            items[best_idx]["data"] = {
+                "_truncated": True,
+                "original_chars": orig_len,
+                "preview": best_data_str[:next_keep],
+            }
+        else:
+            items[best_idx]["data"] = {
+                "_truncated": True,
+                "original_chars": orig_len,
+            }
+        raw = json.dumps(items, ensure_ascii=False, sort_keys=True)
+
+    if len(raw) > max_chars:
+        for item in items:
+            if "diff_lines" in item:
+                item["diff_lines"] = []
+                item["_truncated"] = True
+            else:
+                pass
+        raw = json.dumps(items, ensure_ascii=False, sort_keys=True)
+    else:
+        pass
+    if len(raw) > max_chars:
+        per_item = max(80, (max_chars - 64) // max(1, len(items)))
+        for item in items:
+            for k in ("summary", "error"):
+                if isinstance(item.get(k), str) and len(item[k]) > per_item:
+                    item[k] = item[k][:per_item] + "..."
+                    item["_truncated"] = True
+                else:
+                    pass
+        raw = json.dumps(items, ensure_ascii=False, sort_keys=True)
+    else:
+        pass
+    return raw
 
 
 def _stream_completion(
@@ -3099,20 +3252,37 @@ def _stream_completion(
     final_hash: str,
     final_citation: str,
     total_tool_calls: int,
+    cancel_event: threading.Event | None = None,
+    need_delta_sep: bool = False,
 ) -> Iterator[tuple[str, dict[str, Any]]]:
     finish_reason = "stop"
     usage: dict[str, Any] = {}
+    sep_pending = need_delta_sep
     for chunk in ds_client.stream_chat(
         msgs, model=model, temperature=temperature, max_tokens=max_tokens
     ):
+        if cancel_event is not None and cancel_event.is_set():
+            return
+        else:
+            pass
         ctype = str(chunk.get("type") or "")
         if ctype in ("reasoning", "delta"):
-            yield (ctype, {"text": str(chunk.get("text") or "")})
+            piece = str(chunk.get("text") or "")
+            if ctype == "delta" and piece and sep_pending:
+                yield ("delta", {"text": "\n\n"})
+                sep_pending = False
+            else:
+                pass
+            yield (ctype, {"text": piece})
         elif ctype == "done":
             finish_reason = str(chunk.get("finish_reason") or "stop")
             usage = chunk.get("usage") if isinstance(chunk.get("usage"), dict) else {}
         else:
             pass
+    if cancel_event is not None and cancel_event.is_set():
+        return
+    else:
+        pass
     yield (
         "done",
         {
@@ -3210,11 +3380,20 @@ def stream_harness_chat(
     ds_client: deepseek_client.DeepSeekClient,
     store: action_store.ActionStore,
     inbox_reader: Callable[[int], dict[str, Any]] | None = None,
+    cancel_event: threading.Event | None = None,
 ) -> Iterator[tuple[str, dict[str, Any]]]:
     """Run the bounded Ring 0/1 tool-calling harness and yield `(sse_event, payload)` pairs."""
+
+    def _is_cancelled() -> bool:
+        return cancel_event is not None and cancel_event.is_set()
+
     clean_msg = context_pack._clean_text(message, max_len=24000)
     if not clean_msg:
         yield ("error", {"error": "message 不能为空"})
+        return
+    else:
+        pass
+    if _is_cancelled():
         return
     else:
         pass
@@ -3275,8 +3454,13 @@ def stream_harness_chat(
     total_tool_calls = 0
     digest: list[dict[str, Any]] = []
     final_fast: deepseek_client.DeepSeekResponse | None = None
+    need_delta_sep = False
 
     for _round_idx in range(MAX_TOOL_ROUNDS):
+        if _is_cancelled():
+            return
+        else:
+            pass
         if total_tool_calls >= MAX_TOOL_CALLS:
             break
         else:
@@ -3295,6 +3479,10 @@ def stream_harness_chat(
                 tools=list(OPENAI_TOOLS),
                 tool_choice="auto",
             ):
+                if _is_cancelled():
+                    return
+                else:
+                    pass
                 ctype = str(chunk.get("type") or "")
                 if ctype == "reasoning":
                     piece = str(chunk.get("text") or "")
@@ -3306,6 +3494,11 @@ def stream_harness_chat(
                 elif ctype == "delta":
                     piece = str(chunk.get("text") or "")
                     if piece:
+                        if need_delta_sep:
+                            yield ("delta", {"text": "\n\n"})
+                            need_delta_sep = False
+                        else:
+                            pass
                         content_parts.append(piece)
                         yield ("delta", {"text": piece})
                     else:
@@ -3350,17 +3543,28 @@ def stream_harness_chat(
                     },
                 )
                 return
+            elif resp.content and not resp.content.endswith("\n\n"):
+                need_delta_sep = True
             else:
                 pass
         else:
+            planner_messages = [
+                *messages[:2],
+                {"role": "system", "content": _DEEP_TOOL_PLANNER_DIRECTIVE},
+                *messages[2:],
+            ]
             resp = ds_client.chat_complete(
-                messages,
+                planner_messages,
                 model=ds_client.config.fast_model,
                 temperature=0.2,
-                max_tokens=TOOL_ROUND_MAX_TOKENS,
+                max_tokens=DEEP_TOOL_PLANNER_MAX_TOKENS,
                 tools=list(OPENAI_TOOLS),
                 tool_choice="auto",
             )
+            if _is_cancelled():
+                return
+            else:
+                pass
             if not resp.tool_calls:
                 final_fast = resp
                 break
@@ -3374,30 +3578,29 @@ def stream_harness_chat(
         amsg.update({"reasoning_content": resp.reasoning_content} if resp.reasoning_content else {})
         messages.append(amsg)
         for tc in resp.tool_calls:
+            if _is_cancelled():
+                return
+            else:
+                pass
+            ring: Literal[0, 1] = 1 if tc.name in RING1_TOOL_NAMES else 0
             if total_tool_calls >= MAX_TOOL_CALLS:
+                err_b = f"Tool call budget reached (max {MAX_TOOL_CALLS} calls per turn)"
+                digest.append({"tool": tc.name, "ring": ring, "status": "error", "error": err_b})
                 messages.append(
                     {
                         "role": "tool",
                         "tool_call_id": tc.id,
-                        "content": json.dumps(
-                            {
-                                "error": (
-                                    "Tool call budget reached "
-                                    f"(max {MAX_TOOL_CALLS} calls per turn)"
-                                )
-                            },
-                            ensure_ascii=False,
-                        ),
+                        "content": json.dumps({"error": err_b}, ensure_ascii=False),
                     }
                 )
                 continue
             else:
                 total_tool_calls += 1
-            ring: Literal[0, 1] = 1 if tc.name in RING1_TOOL_NAMES else 0
             try:
                 parsed_args = tc.parsed_arguments()
             except ValueError as exc:
                 err = _safe_tool_error(exc)
+                digest.append({"tool": tc.name, "ring": ring, "status": "error", "error": err})
                 yield (
                     "tool_trace",
                     {
@@ -3478,14 +3681,19 @@ def stream_harness_chat(
                     raise context_pack.SidecarIsolationError(f"Blocked unknown tool: {tc.name!r}")
             except Exception as exc:
                 err, dur = _safe_tool_error(exc), int((time.monotonic() - t0) * 1000)
+                digest.append({"tool": tc.name, "ring": ring, "status": "error", "error": err})
                 tr_e = {"call_id": tc.id, "tool_name": tc.name, "ring": ring, "status": "error"}
                 yield ("tool_trace", {**tr_e, "error": err, "duration_ms": dur})
                 err_j = json.dumps({"error": err}, ensure_ascii=False)
                 messages.append({"role": "tool", "tool_call_id": tc.id, "content": err_j})
 
+    if _is_cancelled():
+        return
+    else:
+        pass
     final_hash, final_citation = _cur_hash()
     if mode == "deep":
-        digest_json = json.dumps(digest, ensure_ascii=False, sort_keys=True)
+        digest_json = _compact_digest_json(digest, max_chars=MAX_DIGEST_CHARS)
         deep_msgs: list[dict[str, Any]] = [
             {"role": "system", "content": context_pack.HARNESS_SYSTEM_PROMPT},
             {"role": "system", "content": context_preamble},
@@ -3508,6 +3716,7 @@ def stream_harness_chat(
             final_hash=final_hash,
             final_citation=final_citation,
             total_tool_calls=total_tool_calls,
+            cancel_event=cancel_event,
         )
     elif final_fast is not None:
         if final_fast.reasoning_content:
@@ -3552,4 +3761,6 @@ def stream_harness_chat(
             final_hash=final_hash,
             final_citation=final_citation,
             total_tool_calls=total_tool_calls,
+            cancel_event=cancel_event,
+            need_delta_sep=need_delta_sep,
         )

@@ -16,6 +16,7 @@ Security & resilience:
 from __future__ import annotations
 
 import html
+import logging
 import re
 import xml.etree.ElementTree as ET
 from collections.abc import Callable
@@ -45,6 +46,11 @@ MAX_RSS_BYTES = 1_500_000
 FEED_WINDOW_HOURS = 72
 _RSS_TIMEOUT_SECONDS = 20.0
 _MAX_ERROR_LEN = 240
+logger = logging.getLogger(__name__)
+
+RSS_FALLBACK_URLS: dict[str, tuple[str, ...]] = {
+    "FED_PRESS": ("https://www.federalreserve.gov/feeds/press_monetary.xml",),
+}
 
 RSS_FEEDS: tuple[tuple[str, str, str, NewsCatalystType, NewsProvenance], ...] = (
     (
@@ -168,8 +174,14 @@ def client() -> httpx.Client:
     """Create a read-only HTTP client for public RSS feeds."""
     return httpx.Client(
         headers={
-            "User-Agent": "TradingBoard/2.0",
-            "Accept": "application/rss+xml, application/atom+xml, application/xml, text/xml;q=0.9",
+            "User-Agent": (
+                "Mozilla/5.0 (X11; Linux x86_64) AppleWebKit/537.36 "
+                "(KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36 TradingBoard/2.0"
+            ),
+            "Accept": (
+                "application/rss+xml, application/atom+xml, application/xml, "
+                "text/xml;q=0.9, */*;q=0.8"
+            ),
         },
         follow_redirects=True,
         timeout=_RSS_TIMEOUT_SECONDS,
@@ -868,18 +880,45 @@ def _collect_rss_feeds_prepared(
     errors: list[str],
 ) -> None:
     for feed_key, source_name, url, catalyst_type, provenance in RSS_FEEDS:
-        try:
-            raw_bytes = _read_rss_bytes_limited(http, url, MAX_RSS_BYTES)
-            items = _parse_rss_xml_prepared(
-                raw_bytes,
-                source_name=source_name,
-                catalyst_type=catalyst_type,
-                provenance=provenance,
-                now=now,
-            )
-            collected.extend(items)
-        except Exception as exc:
-            errors.append(_format_source_error(feed_key, exc))
+        candidate_urls = (url, *RSS_FALLBACK_URLS.get(feed_key, ()))
+        last_exc: Exception | None = None
+        for idx, candidate_url in enumerate(candidate_urls):
+            try:
+                raw_bytes = _read_rss_bytes_limited(http, candidate_url, MAX_RSS_BYTES)
+                items = _parse_rss_xml_prepared(
+                    raw_bytes,
+                    source_name=source_name,
+                    catalyst_type=catalyst_type,
+                    provenance=provenance,
+                    now=now,
+                )
+                collected.extend(items)
+                last_exc = None
+                break
+            except httpx.HTTPStatusError as exc:
+                last_exc = exc
+                status = exc.response.status_code
+                has_next = idx + 1 < len(candidate_urls)
+                if status in (403, 404) and has_next:
+                    logger.warning(
+                        "RSS feed %s returned HTTP %s from %s; trying fallback %s",
+                        feed_key,
+                        status,
+                        candidate_url,
+                        candidate_urls[idx + 1],
+                    )
+                    continue
+                else:
+                    break
+            except Exception as exc:
+                last_exc = exc
+                break
+        if last_exc is not None:
+            formatted = _format_source_error(feed_key, last_exc)
+            logger.warning("RSS feed %s failed (non-fatal): %s", feed_key, formatted)
+            errors.append(formatted)
+        else:
+            pass
 
 
 def collect_live_news_briefs_prepared(

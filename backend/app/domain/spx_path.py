@@ -562,9 +562,13 @@ def _blend_daily_sigma(
             return max(CONTANGO_VRP_SHRINK * iv_daily, 1e-6), CONTANGO_VRP_SHRINK
         else:
             return max(iv_daily, 1e-6), 1.0
-    elif vol_term == "contango":
+    elif vol_term == "contango" and iv_daily > rv_daily:
         var_b = 0.60 * ((CONTANGO_VRP_SHRINK * iv_daily) ** 2) + 0.40 * (rv_daily**2)
         return math.sqrt(max(var_b, 1e-12)), CONTANGO_VRP_SHRINK
+    elif vol_term == "contango":
+        # Non-positive VRP (IV <= RV): never apply 0.90x VRP shrinkage.
+        var_b = 0.60 * (iv_daily**2) + 0.40 * (rv_daily**2)
+        return math.sqrt(max(var_b, 1e-12)), 1.0
     else:
         # flat / backwardation / unknown -> ZERO VRP shrinkage.
         var_b = 0.78 * (iv_daily**2) + 0.22 * (rv_daily**2)
@@ -1092,18 +1096,30 @@ def project_spx_path(
     )
 
     # Closed-form causal conditional median scenario paths + branch-conditional milestones.
-    # Partitions causal origins `s <= cur_idx - h_days` by `_outcome_branch` (±0.5σ).
+    # Partitions causal origins `s <= cur_idx - h_days` by `_outcome_branch` (±0.5σ), matching
+    # current `regime_state` first when each branch has >= 20 origins (else unconditional).
     max_origin = cur_idx - h_days
+    cur_state = states[cur_idx]
     branch_origins: dict[BranchKey, list[int]] = {"bear": [], "range": [], "bull": []}
     if not fhs_fallback and max_origin >= 0:
+        cond_origins: dict[BranchKey, list[int]] = {"bear": [], "range": [], "bull": []}
+        uncond_origins: dict[BranchKey, list[int]] = {"bear": [], "range": [], "bull": []}
         for s in range(0, max_origin + 1):
             b_key = outcome_h[s]
             if b_key is not None and all(
                 z_by_step[st - 1][s] is not None for st in range(1, h_days + 1)
             ):
-                branch_origins[b_key].append(s)
+                uncond_origins[b_key].append(s)
+                if states[s] == cur_state:
+                    cond_origins[b_key].append(s)
+                else:
+                    pass
             else:
                 pass
+        if all(len(cond_origins[k]) >= 20 for k in ("bear", "range", "bull")):
+            branch_origins = cond_origins
+        else:
+            branch_origins = uncond_origins
     else:
         pass
 
@@ -1216,7 +1232,6 @@ def project_spx_path(
     else:
         pass
 
-    cur_state = states[cur_idx]
     return SpxPathForecast(
         model_version=SPX_PATH_MODEL_VERSION,
         as_of=eff_as_of_str,

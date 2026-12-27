@@ -433,9 +433,13 @@ export async function fetchDailyBrief(signal?: AbortSignal): Promise<DailyBriefR
 /**
  * Triggers synchronous generation/warm-up of the cached daily AI brief (`POST /ai/daily-brief/warm`).
  */
-export async function warmDailyBrief(signal?: AbortSignal): Promise<DailyBriefResponse> {
+export async function warmDailyBrief(
+  signal?: AbortSignal,
+  options?: { force?: boolean },
+): Promise<DailyBriefResponse> {
   const base = await resolveSidecarBase(signal)
-  return requestSidecarJson<DailyBriefResponse>(base, '/ai/daily-brief/warm', {
+  const path = options?.force ? '/ai/daily-brief/warm?force=true' : '/ai/daily-brief/warm'
+  return requestSidecarJson<DailyBriefResponse>(base, path, {
     method: 'POST',
     body: {},
     signal,
@@ -835,6 +839,7 @@ const SCOPE_TO_QUERY_KEYS: Record<string, readonly (readonly string[])[]> = {
   ],
   macro: [['market'], ['macro-charts'], ['macro-vol-drilldown'], ['market-timeline'], ['volatility']],
   sectors: [['sectors'], ['sector'], ['momentum']],
+  themes: [['sectors-screen'], ['rotation-pullbacks'], ['sector']],
   volatility: [['volatility'], ['macro-vol-drilldown'], ['math-cross-asset-profile']],
   breadth: [['breadth'], ['market']],
   search: [['search-index']],

@@ -206,6 +206,30 @@ describe('v18 SpxPathConeCard pure SVG v2 overhaul', () => {
     expect(within(svg).getByTestId('spx-anchor-line-daily_ma50')).toBeInTheDocument()
     expect(within(svg).queryByTestId('spx-anchor-line-daily_ma200')).toBeNull()
 
+    // Right-margin SVG labels limited strictly to 3 terminal path targets (突破 / 期望 / 破位).
+    const rightLabels = within(svg).getByTestId('spx-right-labels')
+    expect(within(rightLabels).getByTestId('spx-right-label-bull')).toHaveTextContent('突破')
+    expect(within(rightLabels).getByTestId('spx-right-label-expected')).toHaveTextContent('期望')
+    expect(within(rightLabels).getByTestId('spx-right-label-bear')).toHaveTextContent('破位')
+    expect(within(rightLabels).queryByTestId('spx-right-label-range')).toBeNull()
+    expect(within(rightLabels).queryByTestId('spx-right-label-daily_ema20')).toBeNull()
+    expect(within(rightLabels).queryByTestId('spx-right-label-daily_ma50')).toBeNull()
+
+    // MA anchors moved to single-row metadata strip below SVG; hover highlights in-bounds dashed line.
+    const maStrip = within(card).getByTestId('spx-ma-anchors-strip')
+    expect(maStrip).toHaveTextContent('日EMA20')
+    expect(maStrip).toHaveTextContent('50MA')
+    expect(maStrip).toHaveTextContent('200MA')
+    const emaMetaBtn = within(maStrip).getByTestId('spx-anchor-meta-daily_ema20')
+    await user.hover(emaMetaBtn)
+    expect(within(svg).getByTestId('spx-anchor-line-daily_ema20')).toHaveAttribute('stroke-width', '2')
+    await user.unhover(emaMetaBtn)
+
+    // Fixed min-h readout bar & footer free of raw engineering version badge.
+    expect(within(card).getByTestId('spx-cone-readout').className).toContain('min-h-[44px]')
+    expect(card).not.toHaveTextContent('spx-path-v1')
+    expect(card).not.toHaveTextContent('spx-path-v2')
+
     // Hard typography floor >= 12px on all SVG text elements.
     for (const t of Array.from(svg.querySelectorAll('text'))) {
       expect(Number(t.getAttribute('font-size'))).toBeGreaterThanOrEqual(12)
@@ -220,6 +244,25 @@ describe('v18 SpxPathConeCard pure SVG v2 overhaul', () => {
     expect(within(card).getByTestId('spx-cone-readout')).toHaveTextContent('D+2')
     expect(within(card).getByTestId('spx-cone-readout')).toHaveTextContent('半日市')
     expect(within(card).getByTestId('spx-cone-readout')).toHaveTextContent('0.65×')
+  })
+
+  test('rounds SPX header spot to integer with 1-decimal tooltip and draws leader polyline when terminal labels displace >4px', () => {
+    const base = makeV2Payload()
+    const clustered: SpxWeeklyPriorsV2Response = {
+      ...base,
+      spot: 6000.4,
+      scenario_paths: {
+        bear: [5999, 5998, 5997, 5996, 5995],
+        range: [6000, 6000, 6000, 6000, 6000],
+        bull: [6001, 6002, 6003, 6004, 6005],
+      },
+    }
+    wrap(<SpxPathConeCard dataOverride={clustered} />)
+    const card = screen.getByTestId('spx-path-cone-compact')
+    const spotSpan = within(card).getByText('SPX 6,000')
+    expect(spotSpan).toHaveAttribute('title', 'SPX 精确收盘 6,000.4')
+    const svg = within(card).getByTestId('spx-path-cone-svg')
+    expect(svg.querySelectorAll('[data-testid^="spx-right-leader-"]').length).toBeGreaterThanOrEqual(1)
   })
 
   test('preset pills and 3 probability sliders recompute expected path and closing milestones client-side with zero API calls', async () => {

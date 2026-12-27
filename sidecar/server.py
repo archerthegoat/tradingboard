@@ -2,12 +2,15 @@
 
 from __future__ import annotations
 
+import asyncio
 import hashlib
 import json
 import logging
 import os
+import queue
 import re
 import threading
+import time
 from collections.abc import AsyncIterator, Iterator, Mapping
 from concurrent.futures import ThreadPoolExecutor
 from contextlib import asynccontextmanager
@@ -173,6 +176,7 @@ class SidecarRuntime:
         self._brief_mem_cache: dict[str, Any] | None = None
         self._brief_inflight: dict[tuple[str | None, str], threading.Event] = {}
         self._brief_inflight_errors: dict[tuple[str | None, str], str] = {}
+        self._brief_force_last_mono: dict[str, float] = {}
 
     def get_tb_client(self) -> context_pack.TradingBoardReadClient:
         return self.tb_client if self.tb_client is not None else tb_client.TradingBoardClient()
@@ -233,6 +237,8 @@ def _sse_stream_headers() -> dict[str, str]:
 
 
 _DAILY_BRIEF_PROMPT_VERSION = "v18_unified_macro_v4"
+_DAILY_BRIEF_FORCE_COOLDOWN_SECONDS = 15.0
+_CHAT_SSE_KEEPALIVE_SECONDS = 10.0
 
 _STANDARD_XL_SYMBOLS: frozenset[str] = frozenset(
     {"XLK", "XLC", "XLY", "XLP", "XLE", "XLF", "XLV", "XLI", "XLB", "XLU", "XLRE"}
@@ -290,13 +296,17 @@ _DAILY_BRIEF_SYSTEM_PROMPT = (
     + "   - **盘面定调**：1-2 句概括统一宏观压力状态（`macro_stress.state`、"
     + "`stressed_pillar_count`/`available_pillar_count` 与各柱 `pillars`）、"
     + "P1 尾部风险系数（`p1.state` / `p1.haircut`）以及 P2 指数票档与 P3 领涨板块信号；"
+    + "若 `p3.defensive_sleeve_status` 为 `inactive_spy_above_200dma`，"
+    + "表示 SPY 在 200DMA 上方、防守仓未激活（严禁误写为防守资产缺失）；"
     + "直接依据上述统一口径与信号表述，严禁因缺少额外组合策略而写「目标暴露缺失」。\n"
     + "   - **板块与波动异动**：必须分别覆盖标准 11 板块"
     + "（优先参考 `xl_leaders`/`xl_laggards` 与 `xl_rel_1d_available`）"
     + "与细分自定义主题（`themes`，参考 `theme_leaders`/`theme_laggards` 与 "
     + "`theme_rel_1d_available`，并优先使用 `display_label` 如 `AIDC / AI云`），"
-    + "优先引用当日 `1D`（`rel_1d`）单日板块涨跌与当日资金流"
-    + "（`flow_1d_large_net` / `flow_1d_pct_dv`），"
+    + "优先引用当日 `1D` 字段 `rel_1d_vs_spy_pct`"
+    + "（相对标普超额 1D（pp），正数=跑赢标普、负数=跑输标普，严禁表述为绝对涨跌；"
+    + "若提供 `sectors.spx_change_1d_pct` 可作为标普绝对涨跌基准）"
+    + "与当日资金流（`flow_1d_large_net` / `flow_1d_pct_dv`），"
     + "`background_context` 中的 `1W`/`1M`（`rel_1w`/`rel_1m`）仅作背景参考"
     + "（严禁将 `1W`/`1M` 表述为当日涨跌；仅当对应 `xl_rel_1d_available=false` "
     + "或 `theme_rel_1d_available=false` 时才说明缺失，严禁补零）；"
@@ -385,7 +395,7 @@ def _compact_daily_brief_sectors(sectors_raw: Any) -> dict[str, Any]:
             "symbol": sym,
             "label": ui_lbl,
             "display_label": f"{sym} / {ui_lbl}" if ui_lbl != sym else sym,
-            "rel_1d": rel_1d,
+            "rel_1d_vs_spy_pct": rel_1d,
             "background_context": bg_ctx,
         }
         raw_row_gkey = row.get("group_key")
@@ -576,15 +586,25 @@ def _compact_production_signals(
 
     if isinstance(p3_src, Mapping):
         raw_tops = p3_src.get("top_symbols")
+        spy_above = p3_src.get("spy_above_200dma")
+        def_asset = p3_src.get("defensive_asset")
         p3_out: dict[str, Any] | None = {
             "status": p3_src.get("status"),
-            "spy_above_200dma": p3_src.get("spy_above_200dma"),
+            "spy_above_200dma": spy_above,
             "top_symbols": list(raw_tops) if isinstance(raw_tops, list) else [],
-            "defensive_asset": p3_src.get("defensive_asset"),
+            "defensive_sleeve_status": (
+                "active"
+                if def_asset
+                else ("inactive_spy_above_200dma" if spy_above is True else "inactive")
+            ),
             "effective_equity_budget": context_pack._finite_float(
                 p3_src.get("effective_equity_budget")
             ),
         }
+        if def_asset is not None:
+            p3_out["defensive_asset"] = def_asset
+        else:
+            pass
     else:
         p3_out = None
 
@@ -713,6 +733,16 @@ def _build_daily_brief_facts(
     )
     compact_radar = _compact_daily_brief_radar(rd)
     sectors_s = _compact_daily_brief_sectors(sd)
+    for anc in compact_radar.get("anchors") or ():
+        if isinstance(anc, Mapping) and anc.get("key") == "SPX":
+            spx_1d = context_pack._finite_float(anc.get("change_1d"))
+            if spx_1d is not None:
+                sectors_s["spx_change_1d_pct"] = spx_1d
+            else:
+                pass
+            break
+        else:
+            pass
     vol_s = tool_harness._extract_vol_event_risk(vd)
     facts_payload = {
         "as_of": as_of,
@@ -824,10 +854,13 @@ def _generate_daily_brief_markdown(
         ],
         model=ds_client.config.fast_model,
         temperature=0.2,
-        max_tokens=450,
+        max_tokens=700,
         timeout=25.0,
     )
-    return _sanitize_brief_markdown(resp.content)
+    if getattr(resp, "finish_reason", None) == "length":
+        raise RuntimeError("Daily brief response truncated (finish_reason=length)")
+    else:
+        return _sanitize_brief_markdown(resp.content)
 
 
 def create_app(runtime: SidecarRuntime | None = None, *, enforce_isolation: bool = True) -> FastAPI:
@@ -1099,7 +1132,7 @@ def create_app(runtime: SidecarRuntime | None = None, *, enforce_isolation: bool
         except (tb_client.TradingBoardClientError, context_pack.SidecarIsolationError):
             return None
 
-    def _handle_daily_brief(*, synchronous: bool) -> dict[str, Any]:
+    def _handle_daily_brief(*, synchronous: bool, force: bool = False) -> dict[str, Any]:
         ds = _try_get_configured_ds()
         if ds is None:
             return {
@@ -1141,7 +1174,17 @@ def create_app(runtime: SidecarRuntime | None = None, *, enforce_isolation: bool
         with rt._brief_lock:
             hit, prior = _load_brief_cache_locked(as_of, fact_hash)
             if hit is not None:
-                return _ready_brief_payload(hit, cached=True)
+                now_mono = time.monotonic()
+                last_force = rt._brief_force_last_mono.get(fact_hash)
+                cooldown_active = (
+                    last_force is not None
+                    and (now_mono - last_force) < _DAILY_BRIEF_FORCE_COOLDOWN_SECONDS
+                )
+                if not force or cooldown_active:
+                    return _ready_brief_payload(hit, cached=True)
+                else:
+                    rt._brief_force_last_mono[fact_hash] = now_mono
+                    prior = hit
             else:
                 pass
             prior_pub = _public_brief_snapshot(prior)
@@ -1260,9 +1303,12 @@ def create_app(runtime: SidecarRuntime | None = None, *, enforce_isolation: bool
         return _handle_daily_brief(synchronous=False)
 
     @api.post("/ai/daily-brief/warm")
-    def ai_daily_brief_warm(request: Request) -> dict[str, Any]:
+    def ai_daily_brief_warm(
+        request: Request,
+        force: bool = Query(default=False),
+    ) -> dict[str, Any]:
         _enforce_post_csrf_guard(request)
-        return _handle_daily_brief(synchronous=True)
+        return _handle_daily_brief(synchronous=True, force=force)
 
     @api.post("/ai/chat")
     def ai_chat(body: SidecarChatRequest, request: Request) -> StreamingResponse:
@@ -1284,8 +1330,19 @@ def create_app(runtime: SidecarRuntime | None = None, *, enforce_isolation: bool
         else:
             pass
         history_dicts = [m.model_dump() for m in body.history]
+        cancel_event = threading.Event()
+        frame_queue: queue.Queue[str | None] = queue.Queue(maxsize=64)
 
-        def _chat_stream() -> Iterator[str]:
+        def _enqueue(item: str | None) -> bool:
+            while not cancel_event.is_set():
+                try:
+                    frame_queue.put(item, timeout=0.5)
+                    return True
+                except queue.Full:
+                    continue
+            return False
+
+        def _producer() -> None:
             try:
                 for ev_name, ev_data in tool_harness.stream_harness_chat(
                     message=body.message,
@@ -1297,8 +1354,16 @@ def create_app(runtime: SidecarRuntime | None = None, *, enforce_isolation: bool
                     ds_client=ds_client,
                     store=rt.get_action_store(),
                     inbox_reader=lambda d: _proxy_research_inbox(core_client, days=d),
+                    cancel_event=cancel_event,
                 ):
-                    yield _format_sse(ev_name, ev_data)
+                    if cancel_event.is_set():
+                        break
+                    else:
+                        pass
+                    if not _enqueue(_format_sse(ev_name, ev_data)):
+                        break
+                    else:
+                        pass
             except (
                 deepseek_client.DeepSeekAPIError,
                 deepseek_client.DeepSeekConfigError,
@@ -1306,16 +1371,42 @@ def create_app(runtime: SidecarRuntime | None = None, *, enforce_isolation: bool
                 context_pack.SidecarIsolationError,
                 ValueError,
             ) as exc:
-                yield _format_sse(
-                    "error",
-                    {
-                        "error": _safe_http_detail(
-                            "Sidecar chat stream failed",
-                            exc,
-                            sensitive_paths=_sensitive_paths(),
-                        )
-                    },
+                _enqueue(
+                    _format_sse(
+                        "error",
+                        {
+                            "error": _safe_http_detail(
+                                "Sidecar chat stream failed",
+                                exc,
+                                sensitive_paths=_sensitive_paths(),
+                            )
+                        },
+                    )
                 )
+            finally:
+                _enqueue(None)
+
+        async def _chat_stream() -> AsyncIterator[str]:
+            worker = threading.Thread(target=_producer, name="tb-sidecar-chat", daemon=True)
+            worker.start()
+            keepalive_interval = max(0.01, float(_CHAT_SSE_KEEPALIVE_SECONDS))
+            try:
+                while True:
+                    try:
+                        item = await asyncio.to_thread(frame_queue.get, True, keepalive_interval)
+                    except queue.Empty:
+                        if await request.is_disconnected():
+                            cancel_event.set()
+                            break
+                        else:
+                            yield ": keepalive\n\n"
+                            continue
+                    if item is None:
+                        break
+                    else:
+                        yield item
+            finally:
+                cancel_event.set()
 
         return StreamingResponse(
             _chat_stream(), media_type="text/event-stream", headers=_sse_stream_headers()

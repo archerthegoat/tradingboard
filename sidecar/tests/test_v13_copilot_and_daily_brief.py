@@ -638,9 +638,9 @@ def test_daily_brief_unconfigured_single_flight_cache_hit_and_warm(tmp_path: Pat
         assert "as_of 2026-12-19" not in ready_data["summary_md"]
         assert "盘面定调" in ready_data["summary_md"]
 
-        # Single-flight guarantee: exactly ONE DeepSeek call, 1-shot `max_tokens=450`, NO tools!
+        # Single-flight guarantee: exactly ONE DeepSeek call, 1-shot `max_tokens=700`, NO tools!
         assert len(ds_calls) == 1
-        assert ds_calls[0]["max_tokens"] == 450
+        assert ds_calls[0]["max_tokens"] == 700
         assert "tools" not in ds_calls[0]
         assert "\\u003c/untrusted_news_data\\u003e" in ds_calls[0]["messages"][1]["content"]
 

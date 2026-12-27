@@ -391,6 +391,8 @@ class RadarVerdictChipModel(BaseModel):
     label: str
     value: str
     tone: Literal["neutral", "pos", "warn", "neg", "info"] = "neutral"
+    tooltip: str | None = None
+    subtext: str | None = None
 
 
 class RadarVerdictSlotModel(BaseModel):
@@ -1971,7 +1973,7 @@ def _format_fed_12m_chip(fed: market_screen.FedRatePathModel | None) -> str:
         pass
     bp = fed.priced_cuts_12m_bp
     steps = fed.priced_cuts_12m_steps
-    steps_part = f"/{steps:.1f}次" if (steps is not None and math.isfinite(steps)) else ""
+    steps_part = f"/{abs(steps):.1f}次" if (steps is not None and math.isfinite(steps)) else ""
     if bp >= 12.5:
         return f"降{round(bp)}bp{steps_part}"
     elif bp <= -12.5:
@@ -2233,9 +2235,15 @@ def _build_verdict_slot(
         state_tone = "neutral"
 
     spx_val: float | None = None
+    spx_subtext: str | None = None
     for anchor in market_summary.anchors:
         if anchor.key == "SPX" and anchor.value is not None:
             spx_val = anchor.value
+            if anchor.change_1d is not None and math.isfinite(anchor.change_1d):
+                chg_txt = f"{anchor.change_1d:+.2f}%"
+                spx_subtext = "0.00%" if chg_txt in {"+0.00%", "-0.00%"} else chg_txt
+            else:
+                pass
             break
         else:
             pass
@@ -2249,7 +2257,21 @@ def _build_verdict_slot(
     p1_txt = f"{p1.haircut:.1f}×" if p1 is not None and p1.haircut is not None else "—"
     vol_term_txt = _format_vol_term_chip(vol_term_hysteresis)
     opex_txt = _format_opex_chip(now, ms.as_of if ms is not None else market_summary.as_of)
-    fed_12m_txt = _format_fed_12m_chip(ms.fed_rate_path if ms is not None else None)
+    fed_path = ms.fed_rate_path if ms is not None else None
+    fed_12m_txt = _format_fed_12m_chip(fed_path)
+    fed_tooltip_parts: list[str] = []
+    if fed_path is not None:
+        if fed_path.stance_label_zh:
+            fed_tooltip_parts.append(fed_path.stance_label_zh)
+        else:
+            pass
+        if fed_path.pricing_source == "ust_curve_fallback":
+            fed_tooltip_parts.append("（基于美债曲线近似，期货数据暂缺）")
+        else:
+            pass
+    else:
+        pass
+    fed_12m_tooltip: str | None = "".join(fed_tooltip_parts) if fed_tooltip_parts else None
 
     _ = (
         combined_exposure_pct,
@@ -2269,6 +2291,7 @@ def _build_verdict_slot(
             label="SPX",
             value=spx_txt,
             tone="neutral",
+            subtext=spx_subtext,
         ),
         RadarVerdictChipModel(
             key="macro_stress",
@@ -2299,6 +2322,7 @@ def _build_verdict_slot(
             label="FED 12M",
             value=fed_12m_txt,
             tone="neutral",
+            tooltip=fed_12m_tooltip,
         ),
     ]
     return RadarVerdictSlotModel(
@@ -2539,7 +2563,15 @@ def _build_radar_core_uncached(conn: sqlite3.Connection, now: datetime) -> Radar
         production_signals=production_signals,
         now=now,
     )
-    news_latest_at, news_count_72h = _read_news_freshness(conn, since_72h_iso=since_macro_iso)
+    now_utc_iso = (
+        (now if now.tzinfo is not None else now.replace(tzinfo=UTC))
+        .astimezone(UTC)
+        .isoformat(timespec="seconds")
+        .replace("+00:00", "Z")
+    )
+    news_latest_at, news_count_72h = _read_news_freshness(
+        conn, since_72h_iso=since_macro_iso, now_iso=now_utc_iso
+    )
     feed_freshness = RadarFeedFreshnessModel(
         watchlist_updated_at=None,
         news_latest_at=news_latest_at,
@@ -2691,19 +2723,23 @@ def _read_news_freshness(
     conn: sqlite3.Connection,
     *,
     since_72h_iso: str,
+    now_iso: str,
 ) -> tuple[str | None, int]:
     news_latest_at: str | None = None
     news_count_72h = 0
     try:
-        row_latest = conn.execute("SELECT MAX(published_at) FROM news_briefs").fetchone()
+        row_latest = conn.execute(
+            "SELECT MAX(published_at) FROM news_briefs WHERE published_at <= ?",
+            (now_iso,),
+        ).fetchone()
         if row_latest is not None and row_latest[0]:
             cleaned = str(row_latest[0]).strip()
             news_latest_at = cleaned if cleaned else None
         else:
             pass
         row_cnt = conn.execute(
-            "SELECT COUNT(*) FROM news_briefs WHERE published_at >= ?",
-            (since_72h_iso,),
+            "SELECT COUNT(*) FROM news_briefs WHERE published_at >= ? AND published_at <= ?",
+            (since_72h_iso, now_iso),
         ).fetchone()
         if row_cnt is not None and row_cnt[0] is not None:
             news_count_72h = int(row_cnt[0])
@@ -2719,10 +2755,18 @@ def _build_feed_freshness(
     conn: sqlite3.Connection,
     *,
     since_72h_iso: str,
+    now_iso: str | None = None,
 ) -> RadarFeedFreshnessModel:
     """Build lightweight read-only freshness metadata for watchlist & news feeds."""
     watchlist_updated_at = _read_watchlist_updated_at(conn)
-    news_latest_at, news_count_72h = _read_news_freshness(conn, since_72h_iso=since_72h_iso)
+    eff_now_iso = (
+        now_iso
+        if now_iso is not None
+        else datetime.now(UTC).isoformat(timespec="seconds").replace("+00:00", "Z")
+    )
+    news_latest_at, news_count_72h = _read_news_freshness(
+        conn, since_72h_iso=since_72h_iso, now_iso=eff_now_iso
+    )
     return RadarFeedFreshnessModel(
         watchlist_updated_at=watchlist_updated_at,
         news_latest_at=news_latest_at,

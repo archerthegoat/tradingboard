@@ -180,6 +180,7 @@ const TOOL_LABEL_MAP: Record<string, string> = {
   propose_save_monte_carlo: '生成压测快照保存提案',
   propose_push_catalyst_note: '生成催化笔记推送提案',
   propose_decide_pending_dossier: '生成研报审定提案',
+  propose_theme_members_update: '更新细分主题成分',
 }
 
 const PAGE_LABELS: Record<string, string> = {
