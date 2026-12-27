@@ -946,3 +946,93 @@ test('RadarPage skips all 6 redundant API queries when cockpit_scalars is provid
     expect(fetchedPaths).not.toContain(redundant)
   }
 })
+
+test('cockpit_scalars preserves GLD symbol label and forwards top-level spx_path', async () => {
+  vi.stubGlobal(
+    'fetch',
+    vi.fn(async (request: Request) => {
+      const url = new URL(request.url)
+      if (url.pathname === '/api/screens/radar') {
+        return json({
+          as_of: '2026-12-20',
+          oos_start: '2022-11-01',
+          chain_valid: true,
+          chain_errors: [],
+          daily_verdict: {
+            posture_code: 'balanced',
+            headline_zh: '常态均衡',
+            why_bullets: [],
+            top_action_zh: '',
+            as_of: '2026-12-20',
+            evidence_basis: 't0',
+          },
+          market_summary: {
+            as_of: '2026-12-20',
+            overall_state: 'normal',
+            regime_label: '常态扩张',
+            funding_state: 'ample',
+            pillars: [],
+            anchors: [],
+          },
+          macro_catalysts: [],
+          watchlist_alerts: [],
+          watchlist_overview: [],
+          pending_dossier_reviews: [],
+          active_events: [],
+          promoted_strategies: [],
+          backlog_counts: { dev_strategies: 0, published_events: 0, promoted_strategies: 0, unreviewed_dev_ready: 0 },
+          events_radar: { ...radarPayload, published_active: [], published_all: [] },
+          spx_path: {
+            model_version: 'spx-path-v1',
+            as_of: '2026-12-20',
+            spot: 6012.3,
+            horizon_days: 5,
+            is_sr_wall: false,
+            vol_term_state: 'contango',
+            vrp_shrinkage_factor: 1.0,
+            band_68_low: 5930,
+            band_68_high: 6090,
+            band_90_low: 5880,
+            band_90_high: 6140,
+            expected_end: 6020,
+            prob_bear: 0.25,
+            prob_range: 0.5,
+            prob_bull: 0.25,
+            sample_count: 1200,
+          },
+          cockpit_scalars: {
+            as_of: '2026-12-20',
+            fx_gold: [
+              { key: 'gold', symbol: 'GLD', label: '黄金 ETF', value: 245.5, change_1w: 0.8, state: 'normal', as_of: '2026-12-20' },
+            ],
+            postclose_confirmation: null,
+            breadth_summary: null,
+            rotation_counts: null,
+            volume_pcr: [],
+            opex_summary: null,
+            sector_tiles: [],
+            production_brief: null,
+          },
+        })
+      }
+      return json({}, 404)
+    }),
+  )
+
+  render(
+    <QueryClientProvider client={new QueryClient({ defaultOptions: { queries: { retry: false } } })}>
+      <MemoryRouter initialEntries={['/radar']}>
+        <AiWorkspaceProvider>
+          <QuickFactProvider>
+            <RadarPage />
+          </QuickFactProvider>
+        </AiWorkspaceProvider>
+      </MemoryRouter>
+    </QueryClientProvider>,
+  )
+
+  const fxLine = await screen.findByTestId('war-room-fx-gold-pulse')
+  expect(fxLine).toHaveTextContent('黄金 ETF (GLD)')
+  expect(fxLine).not.toHaveTextContent('现货黄金 XAU')
+  expect(await screen.findByText(/6,012/)).toBeInTheDocument()
+})

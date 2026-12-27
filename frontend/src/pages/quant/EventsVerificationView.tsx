@@ -1093,7 +1093,7 @@ function HorizonMiniTable({
           {rows.map((h) => {
             const isPrimary = h.horizon_days === primaryHorizon
             const rowIsDd = h.metric === 'drawdown'
-            const rowIsMean = Boolean(h.stat_basis && h.stat_basis.includes('均值'))
+            const rowIsMean = Boolean(h.stat_basis && /(?:均值|_mean\b|mean_)/i.test(h.stat_basis))
             const midVal = rowIsDd ? (h.median_drawdown_pct ?? h.median_return_pct) : h.median_return_pct
             const excessVal =
               h.primary_excess_pp ??

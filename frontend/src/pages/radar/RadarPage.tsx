@@ -101,7 +101,13 @@ function readCockpitScalars(desk: ReturnType<typeof useRadarBattleDeskData>): Co
 function buildFallbackMarket(cs: CockpitScalarsModel, asOf: string): MarketScreen | null {
   const fxItems = cs.fx_gold ?? []
   const cards = fxItems.map((item) => ({
-    key: item.key === 'dxy' ? 'DXY' : item.key === 'gold' ? 'GOLD' : 'USDJPY',
+    key: item.symbol?.trim()
+      ? item.symbol.trim().toUpperCase()
+      : item.key === 'dxy'
+        ? 'DXY'
+        : item.key === 'gold'
+          ? 'GOLD'
+          : 'USDJPY',
     label: item.label ?? item.key.toUpperCase(),
     value: item.value ?? null,
     unit: '',
@@ -117,12 +123,17 @@ function buildFallbackMarket(cs: CockpitScalarsModel, asOf: string): MarketScree
   } as unknown as MarketScreen
 }
 
-function buildFallbackVolatility(cs: CockpitScalarsModel, asOf: string): VolatilityScreenModel | null {
+function buildFallbackVolatility(
+  cs: CockpitScalarsModel,
+  asOf: string,
+  topLevelSpxPath?: VolatilityScreenModel['spx_path'] | null,
+): VolatilityScreenModel | null {
   const hasPcr = Array.isArray(cs.volume_pcr) && cs.volume_pcr.length > 0
-  if (!cs.opex_summary && !hasPcr && !cs.spx_path) return null
+  const resolvedSpxPath = topLevelSpxPath ?? cs.spx_path ?? null
+  if (!cs.opex_summary && !hasPcr && !resolvedSpxPath) return null
   return {
     as_of: asOf,
-    ...(cs.spx_path ? { spx_path: cs.spx_path } : {}),
+    ...(resolvedSpxPath ? { spx_path: resolvedSpxPath } : {}),
     options_structure: {
       symbol: 'SPY',
       chain_available: false,
@@ -272,9 +283,14 @@ export function RadarPage() {
     () => (cockpitScalars ? buildFallbackMarket(cockpitScalars, resolvedAsOf) : (marketQ.data ?? null)),
     [cockpitScalars, marketQ.data, resolvedAsOf],
   )
+  const topLevelSpxPath =
+    (desk.bff as { spx_path?: VolatilityScreenModel['spx_path'] | null } | null)?.spx_path ?? null
   const resolvedVolatility = useMemo(
-    () => (cockpitScalars ? buildFallbackVolatility(cockpitScalars, resolvedAsOf) : (volatilityQ.data ?? null)),
-    [cockpitScalars, resolvedAsOf, volatilityQ.data],
+    () =>
+      cockpitScalars
+        ? buildFallbackVolatility(cockpitScalars, resolvedAsOf, topLevelSpxPath)
+        : (volatilityQ.data ?? null),
+    [cockpitScalars, resolvedAsOf, topLevelSpxPath, volatilityQ.data],
   )
   const resolvedBreadth = useMemo(
     () => (cockpitScalars ? buildFallbackBreadth(cockpitScalars, resolvedAsOf) : (breadthQ.data ?? null)),
