@@ -502,7 +502,9 @@ export function StrategyRealityGapPanel({ report, definition }: { report: Parsed
       <div className="flex flex-wrap items-center justify-between gap-2 border-b border-border pb-2.5">
         <div className="flex flex-wrap items-center gap-2">
           <h3 className="text-sm font-semibold text-primary">Reality Gap 摩擦磨损瀑布（同权重 w_t）</h3>
-          <StatusBadge tone={residualOk ? 'pos' : 'neg'}>残差 {ar.arithmetic_residual.toExponential(1)}</StatusBadge>
+          <StatusBadge tone={residualOk ? 'pos' : 'neg'}>
+            残差 {residualOk ? '0' : ar.arithmetic_residual.toExponential(1)}
+          </StatusBadge>
         </div>
         <Segmented ariaLabel="瀑布图比例切换" value={scaleMode} options={WF_SCALE_OPTIONS} onChange={setScaleMode} size="xs" />
       </div>

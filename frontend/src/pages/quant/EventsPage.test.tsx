@@ -433,7 +433,7 @@ test('renders scorecard with prominent independent_episodes warning, 3-group hor
   expect(within(overview).getByRole('button', { name: '量化验证防过拟合口径与协议边界' })).toBeInTheDocument()
 
   // Left list shows live Overview status pill and 可上线 badge on published event
-  const list = screen.getByRole('complementary', { name: '事件列表' })
+  const list = await screen.findByRole('complementary', { name: '事件列表' })
   expect(list).toHaveTextContent('VIX_HIGH')
   expect(list).toHaveTextContent('可上线')
   expect(list).toHaveTextContent('今日已触发')

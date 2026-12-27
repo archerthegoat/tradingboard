@@ -515,8 +515,8 @@ test('v8 Global Ticker Inspector renders 3 Obsidian tabs (Tab 1 triggers + 4 pre
     expect(wsRef.current?.pendingPrompt).toContain(ruleFragment)
   }
 
-  // Recent GrokBot briefs (safe https link vs plain text fallback for javascript:)
-  const newsRegion = within(drawer).getByRole('region', { name: 'GrokBot 近期新闻催化' })
+  // Recent news briefs (safe https link vs plain text fallback for javascript:)
+  const newsRegion = within(drawer).getByRole('region', { name: '近期新闻催化' })
   expect(within(newsRegion).getByRole('link', { name: /Blackwell 机柜量产良率超预期/ })).toHaveAttribute(
     'href',
     'https://example.com/nvda-brief',
@@ -1041,8 +1041,86 @@ test('QuickFactDrawer layers above ResearchDrawer (z-[44]/z-[45]) and cachedFall
   const bandRegion = within(drawer).getByRole('region', { name: '5Y 历史估值分位带' })
   expect(bandRegion).toHaveTextContent('PB')
   expect(bandRegion).toHaveTextContent('3.50x')
-  expect(bandRegion).toHaveTextContent('5Y 88%')
+  expect(bandRegion).toHaveTextContent('高于 P80')
+  expect(bandRegion).not.toHaveTextContent('5Y -')
   expect(drawer).not.toHaveTextContent('非 SEC 财报标的')
+})
+
+test('QuickFactDrawer prefers clamped percentile_5y and never displays negative 5Y band_pct', async () => {
+  const user = userEvent.setup()
+  vi.stubGlobal(
+    'fetch',
+    vi.fn(async (input: RequestInfo | URL) => {
+      const url = new URL(input instanceof Request ? input.url : String(input))
+      if (url.pathname === '/api/screens/quick-fact/NEG_BAND') {
+        return json({
+          symbol: 'NEG_BAND',
+          name: 'Negative Band Corp',
+          kind: 'stock',
+          as_of: '2026-12-20',
+          price: 100,
+          technicals: {},
+          checkup_chips: [],
+          auto_peers: [],
+          valuation_band: { metric: 'pe', current: 10, p20: 15, p50: 22, p80: 30, band_pct: -49 },
+        })
+      }
+      if (url.pathname === '/api/screens/quick-fact/PCT5Y_PREF') {
+        return json({
+          symbol: 'PCT5Y_PREF',
+          name: 'Percentile Corp',
+          kind: 'stock',
+          as_of: '2026-12-20',
+          price: 100,
+          technicals: {},
+          checkup_chips: [],
+          auto_peers: [],
+          valuation_band: { metric: 'pe', current: 18, p20: 15, p50: 22, p80: 30, band_pct: -49, percentile_5y: 32.4 },
+        })
+      }
+      return json({ detail: 'not found' }, 404)
+    }),
+  )
+
+  const qc = new QueryClient({ defaultOptions: { queries: { retry: false } } })
+  const { unmount } = render(
+    <QueryClientProvider client={qc}>
+      <MemoryRouter initialEntries={['/radar']}>
+        <HotkeysProvider>
+          <AiWorkspaceProvider>
+            <QuickFactProvider>
+              <DrawerHarness initialSymbol="NEG_BAND" />
+            </QuickFactProvider>
+          </AiWorkspaceProvider>
+        </HotkeysProvider>
+      </MemoryRouter>
+    </QueryClientProvider>,
+  )
+  await user.click(screen.getByRole('button', { name: '打开 NEG_BAND' }))
+  const d1 = await screen.findByRole('complementary', { name: '标的速览 NEG_BAND' })
+  const b1 = within(d1).getByRole('region', { name: '5Y 历史估值分位带' })
+  expect(b1).toHaveTextContent('低于 P20')
+  expect(b1).not.toHaveTextContent('-49%')
+  unmount()
+
+  render(
+    <QueryClientProvider client={new QueryClient({ defaultOptions: { queries: { retry: false } } })}>
+      <MemoryRouter initialEntries={['/radar']}>
+        <HotkeysProvider>
+          <AiWorkspaceProvider>
+            <QuickFactProvider>
+              <DrawerHarness initialSymbol="PCT5Y_PREF" />
+            </QuickFactProvider>
+          </AiWorkspaceProvider>
+        </HotkeysProvider>
+      </MemoryRouter>
+    </QueryClientProvider>,
+  )
+  await user.click(screen.getByRole('button', { name: '打开 PCT5Y_PREF' }))
+  const d2 = await screen.findByRole('complementary', { name: '标的速览 PCT5Y_PREF' })
+  const b2 = within(d2).getByRole('region', { name: '5Y 历史估值分位带' })
+  expect(b2).toHaveTextContent('5Y P32')
+  expect(b2).not.toHaveTextContent('-49%')
 })
 
 test('B5: QuickFactDrawer shows loading skeleton while pending and retryable error on HTTP 500 without falsely showing 非 SEC 财报标的', async () => {

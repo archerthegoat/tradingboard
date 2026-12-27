@@ -7,7 +7,6 @@ import {
   sanitizeModuleContext,
   useAiWorkspace,
 } from '@/components/AiWorkspaceContext'
-import { CopilotMarkdown } from '@/components/CopilotMarkdown'
 import { DRAG_TOOLTIP, useDshDrag } from '@/components/dshDrag'
 import { FluidOrbCanvas, OpticalPlate, SmoothDisclosure, TactileButton } from '@/components/motion'
 import { useQuickFact } from '@/components/QuickFactContext'
@@ -161,6 +160,99 @@ function decorateInlineTickers(text: string, onSelectSymbol: (symbol: string) =>
   }
   if (lastIdx < text.length) parts.push(text.slice(lastIdx))
   return parts.length === 1 ? parts[0] : parts
+}
+
+const INLINE_BOLD_CODE_RE = /(\*\*[^*]+\*\*|`[^`]+`)/g
+const BRIEF_LIST_ITEM_RE = /^(?:[-*•]|\d+\.)\s+(.+)$/
+
+function renderInlineBriefText(text: string, onSelectSymbol: (symbol: string) => void): ReactNode {
+  const parts: ReactNode[] = []
+  INLINE_BOLD_CODE_RE.lastIndex = 0
+  let lastIdx = 0
+  let match = INLINE_BOLD_CODE_RE.exec(text)
+  let keyIdx = 0
+  while (match !== null) {
+    if (match.index > lastIdx) {
+      parts.push(<span key={`p-${keyIdx++}`}>{highlightSignedMoves(text.slice(lastIdx, match.index), onSelectSymbol)}</span>)
+    }
+    const token = match[0]
+    if (token.startsWith('**') && token.endsWith('**')) {
+      parts.push(
+        <strong key={`b-${keyIdx++}`} className="font-semibold text-primary">
+          {highlightSignedMoves(token.slice(2, -2), onSelectSymbol)}
+        </strong>,
+      )
+    } else if (token.startsWith('`') && token.endsWith('`')) {
+      parts.push(
+        <code key={`c-${keyIdx++}`} className="rounded bg-elevated px-1 py-px font-mono text-xs text-primary">
+          {token.slice(1, -1)}
+        </code>,
+      )
+    } else {
+      parts.push(<span key={`f-${keyIdx++}`}>{highlightSignedMoves(token, onSelectSymbol)}</span>)
+    }
+    lastIdx = INLINE_BOLD_CODE_RE.lastIndex
+    match = INLINE_BOLD_CODE_RE.exec(text)
+  }
+  if (lastIdx < text.length) {
+    parts.push(<span key={`tail-${keyIdx++}`}>{highlightSignedMoves(text.slice(lastIdx), onSelectSymbol)}</span>)
+  }
+  return parts.length === 1 ? parts[0] : parts
+}
+
+function LightweightBriefMarkdown({
+  content,
+  onSelectSymbol,
+}: {
+  content: string
+  onSelectSymbol: (symbol: string) => void
+}) {
+  const lines = content.split(/\r?\n/)
+  const blocks: ReactNode[] = []
+  let listItems: string[] = []
+  let blockIdx = 0
+
+  const flushList = () => {
+    if (listItems.length === 0) return
+    blocks.push(
+      <ul key={`ul-${blockIdx++}`} className="my-1 list-disc space-y-1 pl-5">
+        {listItems.map((item, idx) => (
+          <li key={idx}>{renderInlineBriefText(item, onSelectSymbol)}</li>
+        ))}
+      </ul>,
+    )
+    listItems = []
+  }
+
+  for (const rawLine of lines) {
+    const trimmed = rawLine.trim()
+    if (!trimmed) {
+      flushList()
+      continue
+    }
+    const listMatch = BRIEF_LIST_ITEM_RE.exec(trimmed)
+    if (listMatch && listMatch[1]) {
+      listItems.push(listMatch[1])
+      continue
+    }
+    flushList()
+    const headingMatch = MD_HEADING_RE.exec(trimmed)
+    if (headingMatch && headingMatch[1]) {
+      blocks.push(
+        <h3 key={`h-${blockIdx++}`} className="mt-1 text-xs font-semibold tracking-wide text-primary">
+          {renderInlineBriefText(headingMatch[1].trim(), onSelectSymbol)}
+        </h3>,
+      )
+      continue
+    }
+    blocks.push(
+      <p key={`para-${blockIdx++}`} className="m-0">
+        {renderInlineBriefText(trimmed, onSelectSymbol)}
+      </p>,
+    )
+  }
+  flushList()
+  return <div className="space-y-1.5">{blocks}</div>
 }
 
 function sectionAccentClass(heading: string, idx: number): { border: string; dot: string } {
@@ -478,7 +570,7 @@ export function DailyAiBriefStrip({
                 </div>
               ) : (
                 <div className="rounded-xl border border-border/75 bg-canvas/75 px-4 py-3.5 text-[13.5px] leading-[1.7] text-primary/90">
-                  <CopilotMarkdown content={sanitizedMd} onSelectSymbol={openQuickFact} />
+                  <LightweightBriefMarkdown content={sanitizedMd} onSelectSymbol={openQuickFact} />
                 </div>
               )}
             </div>

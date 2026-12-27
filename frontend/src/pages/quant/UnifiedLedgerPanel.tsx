@@ -65,6 +65,7 @@ type UnifiedTrialRow = {
   pValue: number | null
   peeksText: string
   rowHash: string
+  oosPeekCount: number
   reasons: string[]
   targetKey: string | null
   targetVersion?: number
@@ -129,6 +130,7 @@ export function UnifiedLedgerPanel({
         metricText: `${t.n_episodes_dev ?? '—'}轮 · ${fmtSignedPp(t.stat_obs)}`,
         pValue: t.p_value ?? null,
         peeksText: `${t.oos_peek_count}/3`,
+        oosPeekCount: t.oos_peek_count,
         rowHash: t.row_hash,
         reasons: readEventTrialReasons(t),
         targetKey: matched?.key ?? null,
@@ -152,6 +154,7 @@ export function UnifiedLedgerPanel({
         metricText: fmtPrimaryStat(t.stat_obs, t.objective_enum),
         pValue: t.p_value ?? null,
         peeksText: `${t.oos_peek_count}/${STRATEGY_MAX_OOS_PEEKS}`,
+        oosPeekCount: t.oos_peek_count,
         rowHash: t.row_hash,
         reasons: readStrategyTrialReasons(t),
         targetKey: matched?.key ?? null,
@@ -193,13 +196,27 @@ export function UnifiedLedgerPanel({
     }))
     const rows: UnifiedFamilyRow[] = [...evFams, ...stFams]
     const seen = new Set(rows.map((r) => r.id))
-    const orphanCounts = new Map<string, { kind: 'event' | 'strategy'; family: string; count: number; maxPeeks: number }>()
+    const orphanCounts = new Map<
+      string,
+      { kind: 'event' | 'strategy'; family: string; count: number; maxPeeks: number; oosPeeks: number }
+    >()
     for (const t of allTrialRows) {
       const fid = `${t.kind}:${t.family}`
       if (seen.has(fid)) continue
       const cur = orphanCounts.get(fid)
-      if (cur) cur.count += 1
-      else orphanCounts.set(fid, { kind: t.kind, family: t.family, count: 1, maxPeeks: t.kind === 'event' ? 3 : STRATEGY_MAX_OOS_PEEKS })
+      const trialPeeks = Number.isFinite(t.oosPeekCount) ? t.oosPeekCount : 0
+      if (cur) {
+        cur.count += 1
+        cur.oosPeeks = Math.max(cur.oosPeeks, trialPeeks)
+      } else {
+        orphanCounts.set(fid, {
+          kind: t.kind,
+          family: t.family,
+          count: 1,
+          maxPeeks: t.kind === 'event' ? 3 : STRATEGY_MAX_OOS_PEEKS,
+          oosPeeks: trialPeeks,
+        })
+      }
     }
     for (const [fid, o] of orphanCounts.entries()) {
       rows.push({
@@ -210,9 +227,9 @@ export function UnifiedLedgerPanel({
         simesP: null,
         qValue: null,
         passed: false,
-        oosPeeks: 0,
+        oosPeeks: o.oosPeeks,
         maxPeeks: o.maxPeeks,
-        contaminated: false,
+        contaminated: o.oosPeeks > o.maxPeeks,
         promotedHash: null,
         active: activeSet.has(fid),
       })

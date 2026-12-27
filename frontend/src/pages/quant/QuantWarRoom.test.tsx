@@ -1208,7 +1208,7 @@ describe('v6.1 /quant Obsidian War-Room Showcase', () => {
     expect(auditPill).toHaveTextContent('审计账本')
     await user.click(auditPill)
     const drawer = await screen.findByRole('dialog', { name: '不可篡改账本审计抽屉' })
-    expect(within(drawer).getByRole('region', { name: '不可篡改账本' })).toBeInTheDocument()
+    expect(await within(drawer).findByRole('region', { name: '不可篡改账本' })).toBeInTheDocument()
     await user.keyboard('{Escape}')
     expect(screen.queryByRole('dialog', { name: '不可篡改账本审计抽屉' })).toBeNull()
   })
@@ -1891,7 +1891,7 @@ describe('v6.1 /quant Obsidian War-Room Showcase', () => {
     expect(screen.getByTestId('quant-ai-context-probe')).toHaveTextContent('"drawerOpen":true')
     expect(screen.getByTestId('quant-ai-context-probe')).toHaveTextContent('spx_drawdown_guard')
 
-    // Check 2 strategies to open StrategyCombinerCard, verify -37.6% renders cleanly, pin button calls 0-LLM proposeSidecarAction -> inline confirm card, and disables when rebalance === 'daily'
+    // Check 2 strategies to open StrategyCombinerCard: dev_only MUST disable /radar preset pinning & label Dev snapshot + separate exposure breakdown
     const rail = screen.getByRole('complementary', { name: '策略排行榜矩阵' })
     await user.click(within(rail).getByRole('checkbox', { name: '叠加对比 spx_drawdown_guard' }))
     await user.click(within(rail).getByRole('checkbox', { name: '叠加对比 gold_hedge' }))
@@ -1901,16 +1901,91 @@ describe('v6.1 /quant Obsidian War-Room Showcase', () => {
     await waitFor(() => {
       expect(screen.getByTestId('quant-ai-context-probe')).toHaveTextContent('"weighting":"equal_weight"')
     })
-    const pinBtn = within(combiner).getByTestId('pin-combiner-preset-btn')
-    expect(pinBtn).not.toBeDisabled()
+    expect(combiner).toHaveTextContent('Dev 期末快照 (2022-11-30) · 仅供研究，禁实盘')
+    expect(combiner).toHaveTextContent('权益风险敞口')
+    expect(combiner).toHaveTextContent('防守债券')
+    expect(combiner).toHaveTextContent('现金')
+    expect(within(combiner).getByTestId('pin-combiner-preset-btn')).toBeDisabled()
+    expect(within(combiner).getByTestId('pin-dev-only-disabled-hint')).toBeInTheDocument()
+  })
 
-    const prevFetch = globalThis.fetch
+  test('StrategyCombinerCard enables /radar preset pinning when all_promoted_verified is true and disables on daily rebalance', async () => {
+    const user = userEvent.setup()
+    const strat1 = makeSampleStrategy(1, 'spx_drawdown_guard', '标普回撤护盾', { status: 'promoted' })
+    const strat2 = makeSampleStrategy(2, 'gold_hedge', '黄金避险护盾', { status: 'promoted' })
     const proposedPayloads: Array<Record<string, unknown>> = []
     vi.stubGlobal(
       'fetch',
       vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
         const req = input instanceof Request ? input : new Request(input, init)
         const url = new URL(req.url)
+        if (url.pathname === '/api/strategies') {
+          return jsonResponse({
+            engine_version: 'strategy-v1.3',
+            protocol_version: 'strategy-proto-v1.3',
+            oos_start: '2022-12-01',
+            chain_valid: true,
+            chain_errors: [],
+            fdr_m_families: 2,
+            fdr_passing_families: 2,
+            items: [strat1, strat2],
+          })
+        }
+        if (url.pathname === '/api/strategies/trials') {
+          return jsonResponse({
+            engine_version: 'strategy-v1.3',
+            protocol_version: 'strategy-proto-v1.3',
+            oos_start: '2022-12-01',
+            chain_valid: true,
+            chain_errors: [],
+            fdr_m_families: 2,
+            fdr_passing_families: 2,
+            families: [],
+            trials: [],
+          })
+        }
+        if (url.pathname === '/api/strategies/combine') {
+          return jsonResponse({
+            schema_version: 'tb.strategies.combine/1',
+            split: 'full_unsealed',
+            all_promoted_verified: true,
+            oos_start: '2022-12-01',
+            weighting: 'equal_weight',
+            rebalance: url.searchParams.get('rebalance') ?? 'monthly',
+            n_common_sessions: 500,
+            common_start: '2020-01-02',
+            common_end: '2026-12-20',
+            strategies: [
+              { id: 1, key: 'spx_drawdown_guard', version: 1, name: '标普回撤护盾', status: 'promoted', objective: 'drawdown' },
+              { id: 2, key: 'gold_hedge', version: 1, name: '黄金避险护盾', status: 'promoted', objective: 'drawdown' },
+            ],
+            dates: ['2020-01-02', '2021-06-01', '2026-12-20'],
+            combined_equity: [1.0, 1.09, 1.3],
+            combined_drawdown_pct: [0.0, -2.8, -0.5],
+            individual_equities: { '1': [1.0, 1.07, 1.2], '2': [1.0, 1.05, 1.16] },
+            individual_drawdowns_pct: { '1': [0, -5, -1], '2': [0, -4, -2] },
+            combined_metrics: { cagr_pct: 10.6, ann_vol_pct: 8.4, hac_sharpe: 1.18, max_dd_pct: -12.4, tuw_max_sessions: 64, avg_exposure_pct: 55 },
+            individual_metrics: {
+              '1': { cagr_pct: 9.5, ann_vol_pct: 11.2, hac_sharpe: 0.81, max_dd_pct: -19.5, tuw_max_sessions: 90, avg_exposure_pct: 72 },
+              '2': { cagr_pct: 8.1, ann_vol_pct: 9.8, hac_sharpe: 0.78, max_dd_pct: -16.4, tuw_max_sessions: 80, avg_exposure_pct: 60 },
+            },
+            delta_vs_best_single_dd_pp: 4.0,
+            delta_vs_avg_sharpe: 0.38,
+            latest_weights: { '1': 0.5, '2': 0.5 },
+            risk_contributions_pct: { '1': 52, '2': 48 },
+            correlation_matrix: { keys: ['spx_drawdown_guard', 'gold_hedge'], shrinkage_delta: 0.14, lw_shrunk: [[1, 0.25], [0.25, 1]], raw_pearson: [[1, 0.3], [0.3, 1]] },
+            diversification: { n_strategies: 2, n_eff: 1.82, n_eff_ratio: 0.91, diversification_ratio: 1.28 },
+            combined_target_exposure: 0.75,
+            risky_exposure: 0.45,
+            defensive_bond_weight: 0.3,
+            combined_symbol_weights: { SPY: 0.45, IEF: 0.3 },
+            cash_weight: 0.25,
+          })
+        }
+        if (url.pathname.match(/^\/api\/strategies\/\d+\/tearsheet$/)) return jsonResponse(sampleTearsheet)
+        if (url.pathname === '/api/math/regime-matrix') return jsonResponse(sampleRegimeMatrix)
+        if (url.pathname === '/api/simulations') return jsonResponse({ schema_version: 'tb.simulations/1', items: [] })
+        if (url.pathname === '/api/events') return jsonResponse({ events_version: 'v2.1', catalog: [], events: [] })
         if (url.pathname === '/ai/health') {
           return jsonResponse({ status: 'ok', tb_reachable: true, deepseek_configured: true, fast_model: 'f', deep_model: 'd' })
         }
@@ -1929,9 +2004,21 @@ describe('v6.1 /quant Obsidian War-Room Showcase', () => {
             status: 'pending',
           })
         }
-        return prevFetch(input, init)
+        return jsonResponse({}, 404)
       }),
     )
+
+    renderWrapped(<QuantPage mode="lab" />, ['/quant?tab=strategies'])
+    const rail = await screen.findByRole('complementary', { name: '策略排行榜矩阵' })
+    await user.click(within(rail).getByRole('checkbox', { name: '叠加对比 spx_drawdown_guard' }))
+    await user.click(within(rail).getByRole('checkbox', { name: '叠加对比 gold_hedge' }))
+
+    const combiner = await screen.findByRole('region', { name: '多策略叠加对比卡' })
+    await waitFor(() => expect(combiner).toHaveTextContent('权益风险敞口 45.0%'))
+    expect(combiner).toHaveTextContent('防守债券 30.0%')
+    expect(combiner).toHaveTextContent('现金 25.0%')
+    const pinBtn = within(combiner).getByTestId('pin-combiner-preset-btn')
+    expect(pinBtn).not.toBeDisabled()
 
     await user.click(pinBtn)
     await waitFor(() => {

@@ -74,8 +74,24 @@ function buildSegmentedLineSeries(
 }
 
 type RiverModel =
-  | { kind: 'historical_prices'; priceVals: (number | null)[]; p20: (number | null)[]; p50: (number | null)[]; p80: (number | null)[] }
-  | { kind: 'implied_bands'; priceVals: (number | null)[]; s20: number; s50: number; s80: number }
+  | {
+      kind: 'historical_prices'
+      priceVals: (number | null)[]
+      p20: (number | null)[]
+      p50: (number | null)[]
+      p80: (number | null)[]
+      clippedUpper: boolean
+      capPrice: number | null
+    }
+  | {
+      kind: 'implied_bands'
+      priceVals: (number | null)[]
+      s20: number
+      s50: number
+      s80: number
+      clippedUpper: boolean
+      capPrice: number | null
+    }
 
 function computeRiverModel(data: ValuationMultipleHistoryResponse | undefined, series: MultipleBandSeriesModel | null, metric: MultipleMetricKey, row?: ValuationRowV7): RiverModel | null {
   if (!data || !series || metric === 'ev_sales' || series.stats.independent_quarters < 8 || series.stats.sample_days <= 0) return null
@@ -83,16 +99,58 @@ function computeRiverModel(data: ValuationMultipleHistoryResponse | undefined, s
   if (Array.isArray(data.prices) && data.prices.length === data.dates.length && isPos(st.p20) && isPos(st.median) && isPos(st.p80)) {
     const validPrices = data.prices.map((p) => (isPos(p) ? p : null))
     if (validPrices.some((p) => p != null)) {
-      const bandAt = (target: number) => data.dates.map((_, i) => (validPrices[i] != null && isPos(series.values[i]) ? validPrices[i]! * (target / series.values[i]!) : null))
-      return { kind: 'historical_prices', priceVals: validPrices, p20: bandAt(st.p20), p50: bandAt(st.median), p80: bandAt(st.p80) }
+      const latestSpot = isPos(row?.price)
+        ? row!.price
+        : ([...validPrices].reverse().find((p): p is number => p != null) ?? null)
+      const capPrice = latestSpot != null ? latestSpot * 3.5 : null
+      let clippedUpper = false
+      const bandAt = (target: number) =>
+        data.dates.map((_, i) => {
+          if (validPrices[i] == null || !isPos(series.values[i])) return null
+          const raw = validPrices[i]! * (target / series.values[i]!)
+          if (capPrice != null && raw > capPrice) {
+            clippedUpper = true
+            return capPrice
+          }
+          return raw
+        })
+      return {
+        kind: 'historical_prices',
+        priceVals: validPrices,
+        p20: bandAt(st.p20),
+        p50: bandAt(st.median),
+        p80: bandAt(st.p80),
+        clippedUpper,
+        capPrice,
+      }
     }
   }
   if (row && isPos(row.price)) {
     const band = row.price_bands.bands.find((b) => b.metric === metric && !b.suppressed && isPos(b.current_multiple) && isPos(b.p20_price) && isPos(b.median_price) && isPos(b.p80_price))
     if (band && isPos(band.current_multiple)) {
       const ratio = row.price / band.current_multiple
-      const priceVals = series.values.map((m) => (isPos(m) ? m * ratio : null))
-      if (priceVals.some((v) => v != null)) return { kind: 'implied_bands', priceVals, s20: band.p20_price!, s50: band.median_price!, s80: band.p80_price! }
+      const capPrice = row.price * 3.5
+      let clippedUpper = false
+      const priceVals = series.values.map((m) => {
+        if (!isPos(m)) return null
+        const raw = m * ratio
+        if (raw > capPrice) {
+          clippedUpper = true
+          return capPrice
+        }
+        return raw
+      })
+      if (priceVals.some((v) => v != null)) {
+        return {
+          kind: 'implied_bands',
+          priceVals,
+          s20: Math.min(band.p20_price!, capPrice),
+          s50: Math.min(band.median_price!, capPrice),
+          s80: Math.min(band.p80_price!, capPrice),
+          clippedUpper: clippedUpper || band.p80_price! > capPrice,
+          capPrice,
+        }
+      }
     }
   }
   return null
@@ -225,7 +283,35 @@ export function MultipleHistoryChart({ symbol, defaultMetric, row }: { symbol: s
             <div>可切换至 PE / PB / PS 查看估值河流，或切回「倍数走势」查看原始历史倍数。</div>
           </div>
         ) : data && activeSeries && hasValidPoints ? (
-          <LightweightChartWrapper series={chartSeries} priceLines={priceLines} zones={naZones} height={260} showHudLegend={false} showScaleToggle onCrosshairTimeChange={setHoverTime} testId="valuation-multiple-chart" className="rounded-none border-0 bg-transparent" />
+          <div className="space-y-1.5">
+            {viewMode === 'river' && riverModel?.clippedUpper && riverModel.capPrice != null && (
+              <div
+                data-testid="valuation-river-clipped-note"
+                className="px-3 text-xs text-warn"
+              >
+                部分历史高估值带已按现价 3.5×（{price(riverModel.capPrice)}）封顶显示，避免极端低盈利压缩现价主走势。
+              </div>
+            )}
+            <LightweightChartWrapper
+              series={chartSeries}
+              priceLines={priceLines}
+              zones={naZones}
+              height={260}
+              showHudLegend={false}
+              showScaleToggle
+              visibleLogicalRange={
+                data.dates.length >= 20
+                  ? {
+                      from: -Math.max(14, Math.round(data.dates.length * 0.04)),
+                      to: data.dates.length + Math.max(4, Math.round(data.dates.length * 0.015)),
+                    }
+                  : null
+              }
+              onCrosshairTimeChange={setHoverTime}
+              testId="valuation-multiple-chart"
+              className="rounded-none border-0 bg-transparent"
+            />
+          </div>
         ) : (
           <div className="flex h-40 flex-col items-center justify-center gap-1 px-4 text-center text-xs text-muted">
             <div className="font-medium text-primary">{activeSeries?.label ?? selectedMetric.toUpperCase()} 当前无有效 5 年历史曲线（N/A）</div>

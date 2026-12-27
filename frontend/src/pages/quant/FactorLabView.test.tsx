@@ -307,7 +307,7 @@ describe('FactorLabView & 3-tab /quant integration', () => {
     expect(screen.queryByLabelText('量化验证状态摘要')).toBeNull()
 
     // Plate 1 funnel (+ clickable failed_reasons histogram chips)
-    const funnel = screen.getByRole('region', { name: 'Stage-0 因子挖掘漏斗' })
+    const funnel = await screen.findByRole('region', { name: 'Stage-0 因子挖掘漏斗' })
     expect(within(funnel).getByRole('progressbar', { name: '今日候选筛选配额' })).toHaveAttribute('aria-valuenow', '18')
     expect(funnel).toHaveTextContent('离线研究 · 已计入 v1.4 DSR 账本')
     expect(funnel).toHaveTextContent('Dev 封存 (< 2022-12-01) · OOS 零访问')
@@ -343,7 +343,7 @@ describe('FactorLabView & 3-tab /quant integration', () => {
     await user.click(within(registry).getByRole('button', { name: '载入沙盒试跑' }))
     const result = await screen.findByTestId('factor-sandbox-result')
     expect(result).toHaveTextContent('通过 Stage-0')
-    expect(result).toHaveTextContent('oos_accessed: false')
+    expect(result).toHaveTextContent('OOS 零访问')
     expect(result).toHaveTextContent('+6.42%')
     expect(result).toHaveTextContent('t=+2.94')
     expect(within(result).getByTestId('ic-decay-1d')).toHaveTextContent('+0.0150')

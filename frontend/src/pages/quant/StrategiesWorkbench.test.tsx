@@ -723,7 +723,7 @@ test('keeps 4 top-level read-only workbenches, shows unified Quant sub-tab count
   expect(within(rgPanel).getByRole('img', { name: 'Reality Gap 算术瀑布图' })).toBeInTheDocument()
   expect(rgPanel).toHaveTextContent('6.42× → 6.22×')
   expect(rgPanel).toHaveTextContent('4.65×')
-  expect(rgPanel).toHaveTextContent('残差 0.0e+0')
+  expect(rgPanel).toHaveTextContent('残差 0')
 
   const crisisTable = await screen.findByRole('region', { name: '逐轮危机解剖表' })
   expect(within(crisisTable).getByRole('img', { name: '6 窗危机最大回撤分组对比柱图' })).toBeInTheDocument()

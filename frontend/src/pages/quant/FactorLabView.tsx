@@ -93,9 +93,19 @@ const REGISTRY_EXPLAINER = [
 ] as const
 
 const SANDBOX_EXPLAINER = [
-  '纯只读 Stage-0 探索沙盒：仅运行 Dev 区间截断检验（oos_accessed: false），不写入账本也不触碰封存样本外。',
+  '纯只读 Stage-0 探索沙盒：仅运行 Dev 区间截断检验（样本外零访问），不写入账本也不触碰封存样本外。',
   'IC Decay 展示 1d / 5d / 10d / 21d 前瞻窗口的 Rank IC 衰减轮廓，帮助判断信号半衰期与换手匹配度。',
 ] as const
+
+function extractFactorDiscriminator(expr: string): string {
+  const nums = expr.match(/\b\d+\b/g)
+  const ops = expr.match(/\b(?:roc|vol|sma|ema|rsi|atr|ts_zscore|ts_rank|cs_rank|rs|zscore|stddev)\b/gi)
+  if (ops && nums && nums.length > 0) {
+    return `${ops[ops.length - 1]!.toLowerCase()}(${nums.slice(0, 2).join(',')})`
+  }
+  if (nums && nums.length > 0) return `${nums[0]}d`
+  return expr.slice(0, 18)
+}
 
 const IC_DECAY_HORIZONS = [1, 5, 10, 21] as const
 
@@ -189,6 +199,13 @@ export function FactorLabView({
 
   const allFactors = useMemo(() => data?.factors ?? [], [data?.factors])
   const passedCount = data?.passed_count ?? 0
+  const duplicateFactorNames = useMemo(() => {
+    const counts = new Map<string, number>()
+    for (const item of allFactors) {
+      counts.set(item.name, (counts.get(item.name) ?? 0) + 1)
+    }
+    return new Set(Array.from(counts.entries()).filter(([, c]) => c > 1).map(([n]) => n))
+  }, [allFactors])
 
   const failReasonHistogram = useMemo(() => {
     const counts = new Map<string, number>()
@@ -274,7 +291,7 @@ export function FactorLabView({
     const r = screenData.result
     const failedText = r.failed_reasons.length > 0 ? r.failed_reasons.join(', ') : '无'
     const prompt = [
-      `请解读 Stage-0 因子沙盒结果（Dev 封存 < ${screenData.dev_cutoff}，oos_accessed: false）：`,
+      `请解读 Stage-0 因子沙盒结果（Dev 封存 < ${screenData.dev_cutoff}，样本外零访问）：`,
       `表达式：${r.expression}`,
       `结论：${r.passed ? '通过' : '未通过'}`,
       `Rank IC：${fmtFactorNum(r.rank_ic_mean, 4, true)} · IC IR：${fmtFactorNum(r.rank_ic_ir, 2, true)}`,
@@ -515,7 +532,7 @@ export function FactorLabView({
         explainerTitle="交互式 Stage-0 因子沙盒 · 怎么看"
         explainerSteps={SANDBOX_EXPLAINER}
         actions={
-          <StatusBadge tone="info">oos_accessed: false</StatusBadge>
+          <StatusBadge tone="info">样本外零访问</StatusBadge>
         }
       >
         <div className="flex flex-col gap-4">
@@ -652,7 +669,7 @@ export function FactorLabView({
                       <span>{res.passed ? '通过 Stage-0' : '未通过 Stage-0'}</span>
                     </StatusBadge>
                     <StatusBadge tone="info">
-                      Dev 封存 (&lt; {screenQ.data.dev_cutoff}) · oos_accessed: false
+                      Dev 封存 (&lt; {screenQ.data.dev_cutoff}) · OOS 零访问
                     </StatusBadge>
                     <span className="font-mono text-xs text-muted">
                       AST 深度 {res.ast_depth ?? '—'} · 节点 {res.ast_nodes ?? '—'} · 隔离期{' '}
@@ -941,31 +958,31 @@ export function FactorLabView({
           </div>
         ) : (
           <div className="w-full overflow-x-auto">
-            <table className="w-full border-collapse text-table tabular-nums" aria-label="已挖掘因子榜单表格">
+            <table className="w-full table-auto border-collapse text-xs tabular-nums" aria-label="已挖掘因子榜单表格">
               <thead className="border-b border-border text-xs text-muted">
                 <tr>
-                  <th scope="col" className="h-9 px-3 text-left font-medium whitespace-nowrap">
+                  <th scope="col" className="h-9 px-2 text-left font-medium whitespace-nowrap">
                     因子 / 表达式
                   </th>
-                  <th scope="col" className="h-9 px-2.5 text-left font-medium whitespace-nowrap">
+                  <th scope="col" className="h-9 px-2 text-left font-medium whitespace-nowrap">
                     族类
                   </th>
-                  <th scope="col" className="h-9 px-2.5 text-right font-medium whitespace-nowrap">
+                  <th scope="col" className="h-9 px-2 text-right font-medium whitespace-nowrap">
                     <SortHeader label="Rank IC" active={sortKey === 'rank_ic_mean'} direction={sortDir} onClick={() => toggleSort('rank_ic_mean')} />
                   </th>
-                  <th scope="col" className="h-9 px-2.5 text-right font-medium whitespace-nowrap">
+                  <th scope="col" className="h-9 px-2 text-right font-medium whitespace-nowrap">
                     <SortHeader label="IC IR" active={sortKey === 'rank_ic_ir'} direction={sortDir} onClick={() => toggleSort('rank_ic_ir')} />
                   </th>
-                  <th scope="col" className="h-9 px-2.5 text-right font-medium whitespace-nowrap">
+                  <th scope="col" className="h-9 px-2 text-right font-medium whitespace-nowrap">
                     <SortHeader label="HAC t" active={sortKey === 'hac_alpha_t_stat'} direction={sortDir} onClick={() => toggleSort('hac_alpha_t_stat')} />
                   </th>
-                  <th scope="col" className="h-9 px-2.5 text-right font-medium whitespace-nowrap">
+                  <th scope="col" className="h-9 px-2 text-right font-medium whitespace-nowrap">
                     <SortHeader label="Lag-1 AC" active={sortKey === 'lag1_autocorr'} direction={sortDir} onClick={() => toggleSort('lag1_autocorr')} />
                   </th>
-                  <th scope="col" className="h-9 px-2.5 text-right font-medium whitespace-nowrap">
-                    <SortHeader label="最大相关 (<0.70)" active={sortKey === 'max_corr_registry'} direction={sortDir} onClick={() => toggleSort('max_corr_registry')} />
+                  <th scope="col" className="h-9 px-2 text-right font-medium whitespace-nowrap" title="与注册库已过因子最大相关性（门槛 <0.70）">
+                    <SortHeader label="最大相关" active={sortKey === 'max_corr_registry'} direction={sortDir} onClick={() => toggleSort('max_corr_registry')} />
                   </th>
-                  <th scope="col" className="h-9 px-3 text-right font-medium whitespace-nowrap">
+                  <th scope="col" className="h-9 px-2 text-right font-medium whitespace-nowrap">
                     <SortHeader label="状态 / 未过项" active={sortKey === 'closest'} direction={sortDir} onClick={() => toggleSort('closest')} />
                   </th>
                 </tr>
@@ -991,8 +1008,8 @@ export function FactorLabView({
                           expanded ? 'bg-hover/80' : 'hover:bg-hover/50',
                         )}
                       >
-                        <td className="max-w-[360px] px-3 py-2.5">
-                          <div className="flex items-start gap-2">
+                        <td className="max-w-[260px] px-2 py-2.5">
+                          <div className="flex items-start gap-1.5">
                             <button
                               type="button"
                               aria-expanded={expanded}
@@ -1011,7 +1028,14 @@ export function FactorLabView({
                             </button>
                             <div className="min-w-0">
                               <div className="truncate font-semibold text-primary">
-                                {item.name} · <span className="font-mono text-xs font-normal text-muted">{item.expr_hash.slice(0, 6)}</span>
+                                {item.name}
+                                {duplicateFactorNames.has(item.name) && (
+                                  <span className="ml-1 font-mono text-xs font-medium text-secondary">
+                                    ({extractFactorDiscriminator(item.expression)})
+                                  </span>
+                                )}
+                                {' · '}
+                                <span className="font-mono text-xs font-normal text-muted">{item.expr_hash.slice(0, 6)}</span>
                               </div>
                               <div className="truncate font-mono text-xs text-muted" title={item.expression}>
                                 {item.expression}
@@ -1019,12 +1043,12 @@ export function FactorLabView({
                             </div>
                           </div>
                         </td>
-                        <td className="px-2.5 py-2.5 whitespace-nowrap">
+                        <td className="px-2 py-2.5 whitespace-nowrap">
                           <StatusBadge tone={famMeta.tone}>{famMeta.label}</StatusBadge>
                         </td>
                         <td
                           className={cn(
-                            'px-2.5 py-2.5 text-right font-mono whitespace-nowrap',
+                            'px-2 py-2.5 text-right font-mono whitespace-nowrap',
                             m.rank_ic_mean == null
                               ? 'text-muted'
                               : m.rank_ic_mean > 0
@@ -1036,18 +1060,18 @@ export function FactorLabView({
                         >
                           {fmtFactorNum(m.rank_ic_mean, 4, true)}
                         </td>
-                        <td className="px-2.5 py-2.5 text-right font-mono whitespace-nowrap text-primary">
+                        <td className="px-2 py-2.5 text-right font-mono whitespace-nowrap text-primary">
                           {fmtFactorNum(m.rank_ic_ir, 2, true)}
                         </td>
-                        <td className="px-2.5 py-2.5 text-right font-mono whitespace-nowrap text-primary">
+                        <td className="px-2 py-2.5 text-right font-mono whitespace-nowrap text-primary">
                           {fmtFactorNum(m.hac_alpha_t_stat, 2, true)}
                         </td>
-                        <td className="px-2.5 py-2.5 text-right font-mono whitespace-nowrap text-secondary">
+                        <td className="px-2 py-2.5 text-right font-mono whitespace-nowrap text-secondary">
                           {fmtFactorNum(m.lag1_autocorr, 3)}
                         </td>
                         <td
                           className={cn(
-                            'px-2.5 py-2.5 text-right font-mono whitespace-nowrap',
+                            'px-2 py-2.5 text-right font-mono whitespace-nowrap',
                             corrUnref
                               ? 'text-muted'
                               : Math.abs(m.max_corr_registry!) < 0.7
@@ -1055,9 +1079,9 @@ export function FactorLabView({
                                 : 'text-neg',
                           )}
                         >
-                          {corrUnref ? '— (无对照)' : fmtFactorNum(m.max_corr_registry, 3)}
+                          {corrUnref ? '—' : fmtFactorNum(m.max_corr_registry, 3)}
                         </td>
-                        <td className="px-3 py-2.5 text-right whitespace-nowrap">
+                        <td className="px-2 py-2.5 text-right whitespace-nowrap">
                           <div className="inline-flex items-center justify-end gap-1.5">
                             <StatusBadge tone={statusMeta.tone}>{statusMeta.label}</StatusBadge>
                             {(m.failed_reasons?.length ?? 0) > 0 && (

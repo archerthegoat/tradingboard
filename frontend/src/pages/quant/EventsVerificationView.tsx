@@ -852,13 +852,15 @@ export function EventsVerificationView({
                     </tbody>
                   </table>
                 </section>
-                <section aria-label="事件只读规则规格" className="space-y-2">
-                  <div className="font-medium text-primary">
-                    只读规格 JSON（{selectedEvent.key} v{selectedEvent.version}）
-                  </div>
-                  <pre className="max-h-64 overflow-auto rounded border border-border bg-canvas p-3 font-mono text-xs text-primary">
-                    {JSON.stringify(selectedEvent.definition, null, 2)}
-                  </pre>
+        <section aria-label="事件只读规则规格" className="space-y-2">
+                  <details className="rounded border border-border bg-canvas/70">
+                    <summary className="cursor-pointer select-none px-3 py-2 text-xs font-medium text-secondary hover:text-primary">
+                      查看只读规格 JSON（{selectedEvent.key} v{selectedEvent.version}）
+                    </summary>
+                    <pre className="max-h-64 overflow-auto border-t border-border bg-canvas p-3 font-mono text-xs text-primary">
+                      {JSON.stringify(selectedEvent.definition, null, 2)}
+                    </pre>
+                  </details>
                 </section>
               </div>
             </Disclosure>
@@ -1091,11 +1093,13 @@ function HorizonMiniTable({
           {rows.map((h) => {
             const isPrimary = h.horizon_days === primaryHorizon
             const rowIsDd = h.metric === 'drawdown'
+            const rowIsMean = Boolean(h.stat_basis && h.stat_basis.includes('均值'))
             const midVal = rowIsDd ? (h.median_drawdown_pct ?? h.median_return_pct) : h.median_return_pct
             const excessVal =
               h.primary_excess_pp ??
               (rowIsDd ? (h.excess_mean_drawdown_pp ?? h.excess_median_drawdown_pp) : h.excess_median_return_pp)
             const fav = midVal != null && (direction === 'worse' ? midVal < 0 : midVal > 0)
+            const excessLabel = rowIsMean ? '均值超额' : '中位超额'
             return (
               <tr
                 key={h.horizon_days}
@@ -1116,7 +1120,7 @@ function HorizonMiniTable({
                   {fmtSignedPct(midVal)} <span className="text-muted">({h.horizon_days}d 原始)</span>
                 </td>
                 <td className="px-2 py-1.5 text-right font-mono text-primary" title={h.stat_basis}>
-                  {fmtSignedPp(excessVal)} <span className="text-muted">({h.horizon_days}d 超额)</span>
+                  {fmtSignedPp(excessVal)} <span className="text-muted">({h.horizon_days}d {excessLabel})</span>
                 </td>
                 <td className="px-2.5 py-1.5 text-right font-mono text-secondary">{fmtSignedPct(h.max_drawdown_pct)}</td>
               </tr>
@@ -1224,7 +1228,7 @@ function DevVsOosCard({
               />
               <KpiMetric
                 className="rounded border border-border bg-surface p-2"
-                label={devBasisText ?? '超额均值'}
+                label={devBasisText ?? `${primaryH}d 超额均值`}
                 value={fmtSignedPp(devHeadlineObs)}
                 valueClassName="text-heading font-mono"
                 meta={`中位 ${fmtSignedPp(v2.median_excess_pp)}`}
@@ -1287,7 +1291,7 @@ function DevVsOosCard({
                   />
                   <KpiMetric
                     className="rounded border border-border bg-surface p-2"
-                    label="超额均值"
+                    label={`${primaryH}d 超额均值`}
                     value={fmtSignedPp(v2.oos.mean_excess_pp)}
                     valueClassName="text-heading font-mono text-pos"
                     meta={`查看 ${v2.oos.oos_peek_count}/${PROTOCOL_V2_MAX_OOS_PEEKS}`}
@@ -1318,7 +1322,7 @@ function DevVsOosCard({
             <div className="flex flex-col gap-2.5">
               <div className="grid grid-cols-3 gap-2">
                 <KpiMetric className="rounded border border-border bg-surface p-2" label="OOS 轮次" value={`${oosSnap.n_episodes} 轮`} valueClassName="text-heading font-mono" meta="底线 ≥2 轮" />
-                <KpiMetric className="rounded border border-border bg-surface p-2" label="超额均值" value={fmtSignedPp(oosSnap.mean_excess_pp)} valueClassName="text-heading font-mono" meta={`中位 ${fmtSignedPp(oosSnap.median_excess_pp)}`} />
+                <KpiMetric className="rounded border border-border bg-surface p-2" label={`${primaryH}d 超额均值`} value={fmtSignedPp(oosSnap.mean_excess_pp)} valueClassName="text-heading font-mono" meta={`中位 ${fmtSignedPp(oosSnap.median_excess_pp)}`} />
                 <KpiMetric className="rounded border border-border bg-surface p-2" label="同向胜率" value={oosSnap.win_rate != null ? `${(oosSnap.win_rate * 100).toFixed(0)}%` : '—'} valueClassName="text-heading font-mono" meta={`Trial #${oosSnap.trial_id}`} />
               </div>
               {oosSnap.onset_dates && oosSnap.onset_dates.length > 0 && (

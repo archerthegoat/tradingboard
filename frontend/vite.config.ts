@@ -26,16 +26,6 @@ export default defineConfig({
               priority: 25,
             },
             {
-              name: 'market-views',
-              test: /src\/pages\/(market|breadth|volatility|sectors)\//,
-              priority: 18,
-            },
-            {
-              name: 'shell-overlays',
-              test: /src\/components\/(CommandPalette|QuickFactDrawer|AiSynthesisDrawer)/,
-              priority: 15,
-            },
-            {
               name: 'shared',
               minShareCount: 2,
               priority: 10,
