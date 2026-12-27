@@ -652,6 +652,8 @@ class StrategyCombineResponse(BaseModel):
     combined_target_exposure: float
     combined_symbol_weights: dict[str, float]
     cash_weight: float
+    risky_exposure: float | None = None
+    defensive_bond_weight: float | None = None
 
 
 class PinnedCombinerPresetRequest(_StrictModel):

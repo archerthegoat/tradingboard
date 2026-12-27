@@ -1183,8 +1183,8 @@ def test_pinned_combiner_preset_api_and_radar_integration(v8_env: tuple[TestClie
     )
     assert r_404.status_code == 404
 
-    # Pin [prom1_id, draft_id]: Radar must honor prom1_id and filter out unpromoted draft_id
-    r_put1 = client.put(
+    # Pin [prom1_id, draft_id]: unpromoted draft MUST be rejected with HTTP 422!
+    r_put_mixed = client.put(
         "/api/strategies/combine/preset",
         headers=AGENT_HEADERS,
         json={
@@ -1195,10 +1195,26 @@ def test_pinned_combiner_preset_api_and_radar_integration(v8_env: tuple[TestClie
             "cov_window": 126,
         },
     )
-    assert r_put1.status_code == 200, r_put1.text
-    assert r_put1.json()["configured"] is True
-    assert r_put1.json()["preset"]["strategy_ids"] == [prom1_id, draft_id]
-    assert r_put1.json()["preset"]["weighting"] == "inverse_vol"
+    assert r_put_mixed.status_code == 422, r_put_mixed.text
+
+    # Seed legacy mixed preset row directly in SQLite to keep verifying /radar defense-in-depth.
+    conn_leg = db.connect(db_file, readonly=False)
+    try:
+        store.upsert_pinned_portfolio_preset(
+            conn_leg,
+            preset_key="radar_default",
+            strategy_ids=[prom1_id, draft_id],
+            weighting="inverse_vol",
+            rebalance="weekly",
+            cov_window=126,
+            actor="human",
+            updated_at=NOW.isoformat(),
+        )
+        store.bump_generation(conn_leg)
+        conn_leg.commit()
+    finally:
+        conn_leg.close()
+    memo.clear()
 
     r_get1 = client.get("/api/strategies/combine/preset")
     assert r_get1.status_code == 200
@@ -1274,7 +1290,7 @@ def test_pinned_combiner_preset_api_and_radar_integration(v8_env: tuple[TestClie
     assert rad2["pinned_combiner_preset"]["strategy_ids"] == [prom1_id, prom2_id]
     assert rad2["combined_exposure_pct"] is not None
 
-    # Preset containing ONLY unpromoted draft_id -> safe fallback to equal_weight over all promoted
+    # Preset containing ONLY unpromoted draft_id MUST be rejected with HTTP 422!
     r_put3 = client.put(
         "/api/strategies/combine/preset",
         headers=AGENT_HEADERS,
@@ -1285,7 +1301,26 @@ def test_pinned_combiner_preset_api_and_radar_integration(v8_env: tuple[TestClie
             "rebalance": "monthly",
         },
     )
-    assert r_put3.status_code == 200
+    assert r_put3.status_code == 422, r_put3.text
+
+    # Legacy draft-only DB row still triggers safe fallback to equal_weight over all promoted.
+    conn_leg2 = db.connect(db_file, readonly=False)
+    try:
+        store.upsert_pinned_portfolio_preset(
+            conn_leg2,
+            preset_key="radar_default",
+            strategy_ids=[draft_id],
+            weighting="erc",
+            rebalance="monthly",
+            cov_window=126,
+            actor="human",
+            updated_at=NOW.isoformat(),
+        )
+        store.bump_generation(conn_leg2)
+        conn_leg2.commit()
+    finally:
+        conn_leg2.close()
+    memo.clear()
     r_radar3 = client.get("/api/screens/radar")
     assert r_radar3.status_code == 200
     rad3 = r_radar3.json()

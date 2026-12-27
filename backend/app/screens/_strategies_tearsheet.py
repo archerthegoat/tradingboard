@@ -1029,6 +1029,7 @@ def _build_combine_strategies(
         key_counts[k] = key_counts.get(k, 0) + 1
 
     series_inputs: list[pc.StrategySeriesInput] = []
+    defensive_syms: set[str] = set()
     for row, spec in zip(rows, specs, strict=True):
         try:
             if eff_split == "dev_only":
@@ -1084,6 +1085,7 @@ def _build_combine_strategies(
             and float(last_dec.defensive_allocation.weight) > 1e-12
         ):
             dsym = last_dec.defensive_allocation.symbol
+            defensive_syms.add(dsym)
             tw_map[dsym] = tw_map.get(dsym, 0.0) + float(last_dec.defensive_allocation.weight)
         else:
             pass
@@ -1115,6 +1117,15 @@ def _build_combine_strategies(
         raise HTTPException(status_code=422, detail=f"组合合成失败：{exc}") from exc
 
     raw = res.to_dict()
+    comb_sym_w = raw["combined_symbol_weights"]
+    def_bond_w = round(
+        math.fsum(float(w) for sym, w in comb_sym_w.items() if sym in defensive_syms),
+        6,
+    )
+    risky_exp = round(
+        math.fsum(float(w) for sym, w in comb_sym_w.items() if sym not in defensive_syms),
+        6,
+    )
     return StrategyCombineResponse(
         version=raw["version"],
         split=eff_split,
@@ -1146,8 +1157,10 @@ def _build_combine_strategies(
         correlation_matrix=CombineCorrelationMatrixModel(**raw["correlation_matrix"]),
         diversification=CombineDiversificationModel(**raw["diversification"]),
         combined_target_exposure=raw["combined_target_exposure"],
-        combined_symbol_weights=raw["combined_symbol_weights"],
+        combined_symbol_weights=comb_sym_w,
         cash_weight=raw["cash_weight"],
+        risky_exposure=risky_exp,
+        defensive_bond_weight=def_bond_w,
     )
 
 

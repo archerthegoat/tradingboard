@@ -788,6 +788,12 @@ def _build_enriched_event_timeline(
             direction=spec.gate.direction,
             metric=spec.gate.metric,
             horizons=ev.DEFAULT_HORIZONS,
+            primary_horizon=spec.gate.primary_horizon,
+            primary_stat_obs_pp=(
+                oos_snapshot.mean_excess_pp
+                if (oos_snapshot is not None and oos_snapshot.mean_excess_pp is not None)
+                else None
+            ),
         )
     else:
         episode_horizons_oos = []

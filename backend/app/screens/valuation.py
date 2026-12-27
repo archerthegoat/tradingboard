@@ -564,11 +564,13 @@ class QuickFactValuationBandModel(BaseModel):
     p50: float | None = None
     p80: float | None = None
     band_pct: float | None = None
+    percentile_5y: float | None = None
 
 
 class QuickFactReverseDcfModel(BaseModel):
     implied_growth_pct: float | None = None
     rev_cagr_3y_pct: float | None = None
+    expectation_gap_pp: float | None = None
 
 
 class QuickFactPeerModel(BaseModel):
@@ -3276,6 +3278,12 @@ def build_quick_fact(
         if primary_item is not None and (
             primary_item.current_multiple is not None or primary_item.median_multiple is not None
         ):
+            raw_pct_5y = primary_item.percentile_5y
+            clamped_pct_5y = (
+                round(max(0.0, min(100.0, float(raw_pct_5y))), 1)
+                if raw_pct_5y is not None and math.isfinite(float(raw_pct_5y))
+                else None
+            )
             val_band = QuickFactValuationBandModel(
                 metric=primary_item.metric,
                 current=_qf_round(primary_item.current_multiple, 2),
@@ -3288,8 +3296,15 @@ def build_quick_fact(
                     else primary_item.percentile_5y,
                     1,
                 ),
+                percentile_5y=clamped_pct_5y,
             )
         elif facts.pe_5y.current is not None and facts.pe_5y.median is not None:
+            raw_pe_pct_5y = facts.pe_5y.percentile_5y
+            clamped_pe_pct_5y = (
+                round(max(0.0, min(100.0, float(raw_pe_pct_5y))), 1)
+                if raw_pe_pct_5y is not None and math.isfinite(float(raw_pe_pct_5y))
+                else None
+            )
             val_band = QuickFactValuationBandModel(
                 metric="pe",
                 current=_qf_round(facts.pe_5y.current, 2),
@@ -3297,6 +3312,7 @@ def build_quick_fact(
                 p50=_qf_round(facts.pe_5y.median, 2),
                 p80=_qf_round(facts.pe_5y.p80, 2),
                 band_pct=_qf_round(facts.pe_5y.percentile_5y, 1),
+                percentile_5y=clamped_pe_pct_5y,
             )
         else:
             pass
@@ -3308,9 +3324,17 @@ def build_quick_fact(
             else facts.reverse_dcf_growth_pct
         )
         if implied_g is not None or rdcf.revenue_cagr_3y_pct is not None:
+            clean_cagr_2dp = _qf_round(rdcf.revenue_cagr_3y_pct, 2)
+            if rdcf.eligible and rdcf.expectation_gap_pp is not None:
+                exp_gap_2dp: float | None = _qf_round(rdcf.expectation_gap_pp, 2)
+            elif implied_g is not None and clean_cagr_2dp is not None:
+                exp_gap_2dp = round(float(implied_g) - clean_cagr_2dp, 2)
+            else:
+                exp_gap_2dp = None
             rdcf_model = QuickFactReverseDcfModel(
                 implied_growth_pct=_qf_round(implied_g, 1),
-                rev_cagr_3y_pct=_qf_round(rdcf.revenue_cagr_3y_pct, 1),
+                rev_cagr_3y_pct=clean_cagr_2dp,
+                expectation_gap_pp=exp_gap_2dp,
             )
         else:
             pass

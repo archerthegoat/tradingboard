@@ -97,11 +97,73 @@ def _try_strategy_trial_row_to_model(
         return None
 
 
+def _collect_strategy_family_metadata(
+    conn: sqlite3.Connection,
+) -> tuple[dict[str, set[str]], dict[str, set[str]], set[str]]:
+    """Collect cross-protocol `(peer_families_by_fam, hashes_by_fam, protocols_seen)`."""
+    rows = list(
+        conn.execute(
+            "SELECT hypothesis_family, protocol_version, spec_hash, spec_json, lineage_json "
+            "FROM strategy_trials ORDER BY id ASC"
+        )
+    )
+    fams_by_hash: dict[str, set[str]] = {}
+    hashes_by_fam: dict[str, set[str]] = {}
+    peer_fams: dict[str, set[str]] = {}
+    protos_seen: set[str] = set()
+    tail = conn.execute("SELECT id FROM event_trials ORDER BY id DESC LIMIT 1").fetchone()
+    wm_id = int(tail["id"]) if tail is not None else 0
+
+    for r in rows:
+        fam = str(r["hypothesis_family"]).strip()
+        sh = str(r["spec_hash"]).strip()
+        proto = str(r["protocol_version"]).strip()
+        if proto:
+            protos_seen.add(proto)
+        else:
+            pass
+        if not fam:
+            continue
+        else:
+            pass
+        peer_fams.setdefault(fam, set())
+        if sh:
+            fams_by_hash.setdefault(sh, set()).add(fam)
+            hashes_by_fam.setdefault(fam, set()).add(sh)
+        else:
+            pass
+        raw_spec = r["spec_json"]
+        if isinstance(raw_spec, str) and raw_spec:
+            try:
+                parsed_spec = sp.parse_strategy_spec_json(raw_spec)
+                _, resolved_refs, missing_ev = store.extract_and_resolve_spec_event_refs(
+                    conn, raw_spec, watermark_id=wm_id
+                )
+                if not missing_ev:
+                    eq_fams = store._equivalent_strategy_families(parsed_spec, resolved_refs)
+                    peer_fams[fam].update(ef for ef in eq_fams if ef)
+                else:
+                    pass
+            except (ValueError, TypeError, KeyError, sp.StrategySpecError):
+                pass
+        else:
+            pass
+
+    for shared_fams in fams_by_hash.values():
+        if len(shared_fams) > 1:
+            for f in shared_fams:
+                peer_fams.setdefault(f, set()).update(shared_fams)
+        else:
+            pass
+    return peer_fams, hashes_by_fam, protos_seen
+
+
 def _compute_current_strategy_fdr(
     conn: sqlite3.Connection,
     *,
     protocol_version: str = sp.STRATEGY_PROTOCOL_VERSION,
     include_summaries: bool = True,
+    peer_families_map: dict[str, set[str]] | None = None,
 ) -> tuple[verify_core.SimesBHFdrResult, list[StrategyFamilyFdrSummaryModel]]:
     rows = store.list_strategy_fdr_registered_trials(conn, protocol_version=protocol_version)
     fdr_inputs = [
@@ -118,11 +180,16 @@ def _compute_current_strategy_fdr(
         return table, []
     else:
         pass
+    peer_map = peer_families_map if peer_families_map is not None else {}
     summaries: list[StrategyFamilyFdrSummaryModel] = []
     for fam_res in sorted(
         table.families.values(), key=lambda item: (item.rank, item.hypothesis_family)
     ):
-        peeks = store.get_strategy_family_combined_oos_peek_count(conn, fam_res.hypothesis_family)
+        peeks = store.get_strategy_family_combined_oos_peek_count(
+            conn,
+            fam_res.hypothesis_family,
+            peer_families=peer_map.get(fam_res.hypothesis_family),
+        )
         promoted_hash = store.get_promoted_strategy_spec_in_family(
             conn, fam_res.hypothesis_family, protocol_version=protocol_version
         )
@@ -149,6 +216,7 @@ def _safe_current_strategy_fdr(
     chain_ok: bool,
     protocol_version: str = sp.STRATEGY_PROTOCOL_VERSION,
     include_summaries: bool = True,
+    peer_families_map: dict[str, set[str]] | None = None,
 ) -> tuple[verify_core.SimesBHFdrResult, list[StrategyFamilyFdrSummaryModel]]:
     empty = verify_core.SimesBHFdrResult(
         alpha=verify_core.FDR_ALPHA, m_families=0, passing_families=0, families={}, specs={}
@@ -162,9 +230,85 @@ def _safe_current_strategy_fdr(
             conn,
             protocol_version=protocol_version,
             include_summaries=include_summaries,
+            peer_families_map=peer_families_map,
         )
     except ValueError:
         return empty, []
+
+
+def _safe_all_protocol_strategy_families(
+    conn: sqlite3.Connection,
+    *,
+    chain_ok: bool,
+    primary_protocol_version: str = sp.STRATEGY_PROTOCOL_VERSION,
+) -> tuple[verify_core.SimesBHFdrResult, list[StrategyFamilyFdrSummaryModel]]:
+    """Aggregate family summaries & peer-aware OOS peeks across ALL supported protocols."""
+    peer_map, hashes_by_fam, protos_seen = _collect_strategy_family_metadata(conn)
+    primary_table, primary_summaries = _safe_current_strategy_fdr(
+        conn,
+        chain_ok=chain_ok,
+        protocol_version=primary_protocol_version,
+        include_summaries=True,
+        peer_families_map=peer_map,
+    )
+    if not chain_ok:
+        return primary_table, []
+    else:
+        pass
+
+    by_fam: dict[str, StrategyFamilyFdrSummaryModel] = {
+        s.hypothesis_family: s for s in primary_summaries
+    }
+    other_protos = sorted(
+        (p for p in sp.SUPPORTED_STRATEGY_PROTOCOL_VERSIONS if p != primary_protocol_version),
+        reverse=True,
+    )
+    for proto in other_protos:
+        if proto not in protos_seen:
+            continue
+        else:
+            pass
+        _, proto_summaries = _safe_current_strategy_fdr(
+            conn,
+            chain_ok=True,
+            protocol_version=proto,
+            include_summaries=True,
+            peer_families_map=peer_map,
+        )
+        for item in proto_summaries:
+            if item.hypothesis_family not in by_fam:
+                by_fam[item.hypothesis_family] = item
+            else:
+                pass
+
+    for fam, sh_set in sorted(hashes_by_fam.items()):
+        if fam in by_fam:
+            continue
+        else:
+            pass
+        peeks = store.get_strategy_family_combined_oos_peek_count(
+            conn,
+            fam,
+            peer_families=peer_map.get(fam),
+        )
+        by_fam[fam] = StrategyFamilyFdrSummaryModel(
+            hypothesis_family=fam,
+            n_specs=len(sh_set),
+            simes_p=1.0,
+            rank=0,
+            bh_threshold=0.0,
+            q_value=1.0,
+            passed=False,
+            oos_peek_count=peeks,
+            oos_contaminated=peeks > verify_core.MAX_OOS_PEEKS_UNCONTAMINATED,
+            promoted_spec_hash=None,
+        )
+
+    merged = sorted(
+        by_fam.values(),
+        key=lambda item: (item.rank == 0, item.rank, item.hypothesis_family),
+    )
+    return primary_table, merged
 
 
 def _finite_number(val: Any) -> float | None:
