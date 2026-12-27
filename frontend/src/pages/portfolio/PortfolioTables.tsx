@@ -58,7 +58,39 @@ function fmtMultiple(rule: string | null | undefined, val: number | null | undef
   return `${rule ? `${rule} ` : ''}${val.toFixed(digits)}x`
 }
 
-function tierRailClass(tier: PortfolioRowTier): string {
+function getExtraSignalBadges(row: PortfolioWorkbenchRow): Array<{ key: string; tone: 'warn' | 'neg'; label: string }> {
+  const badges: Array<{ key: string; tone: 'warn' | 'neg'; label: string }> = []
+  if (isNum(row.ret_1d_pct) && Math.abs(row.ret_1d_pct) >= 4.0) {
+    badges.push({ key: 'big-move', tone: 'neg', label: `波动 ${fmtSignedPct(row.ret_1d_pct, 1)}` })
+  }
+  if (isNum(row.primary_pct_5y) && row.primary_pct_5y <= 20) {
+    badges.push({ key: 'val-low', tone: 'warn', label: `5Y 低位 P${Math.round(row.primary_pct_5y)}` })
+  } else if (isNum(row.primary_pct_5y) && row.primary_pct_5y >= 85) {
+    badges.push({ key: 'val-high', tone: 'warn', label: `5Y 高位 P${Math.round(row.primary_pct_5y)}` })
+  }
+  const otherAlert = row.alerts.find((a) => a.kind !== 'trigger_hit' && a.kind !== 'ticker_catalyst')
+  if (otherAlert && otherAlert.title.trim()) {
+    badges.push({
+      key: `alert-${otherAlert.kind}`,
+      tone: otherAlert.severity === 'high' ? 'neg' : 'warn',
+      label: otherAlert.title.trim(),
+    })
+  }
+  return badges
+}
+
+function hasActiveWarningSignal(row: PortfolioWorkbenchRow): boolean {
+  return (
+    row.fired_trigger_count > 0 ||
+    classifyEarningsWindow(row.earnings_countdown_days) !== null ||
+    row.has_pending_dossier ||
+    row.catalysts.length > 0 ||
+    getExtraSignalBadges(row).length > 0
+  )
+}
+
+function tierRailClass(tier: PortfolioRowTier, hasSignal = true): string {
+  if (!hasSignal) return 'border-l-pos/60'
   if (tier === 'red') return 'border-l-neg/85'
   if (tier === 'yellow') return 'border-l-warn/75'
   return 'border-l-pos/60'
@@ -506,52 +538,60 @@ export function PortfolioInstrumentTable({
         id: 'signals',
         header: '触发 / 财报 / 研报信号',
         align: 'left',
-        render: (row) => (
-          <div className="flex flex-wrap items-center gap-1.5 text-xs">
-            {row.fired_trigger_count > 0 && (
-              <StatusBadge tone="neg">
-                <BellRing className="h-3 w-3" aria-hidden="true" />
-                <span>已触发 {row.fired_trigger_count}</span>
-              </StatusBadge>
-            )}
-            {row.fired_trigger_count === 0 && row.active_trigger_count > 0 && (
-              <StatusBadge tone="neutral">监控中 {row.active_trigger_count}</StatusBadge>
-            )}
-            {(() => {
-              const earningsMeta = classifyEarningsWindow(row.earnings_countdown_days)
-              if (!earningsMeta) return null
-              return (
+        render: (row) => {
+          const earningsMeta = classifyEarningsWindow(row.earnings_countdown_days)
+          const extraSignals = getExtraSignalBadges(row)
+          const hasAnySignal =
+            row.fired_trigger_count > 0 ||
+            row.active_trigger_count > 0 ||
+            earningsMeta !== null ||
+            row.has_pending_dossier ||
+            row.has_active_dossier ||
+            row.catalysts.length > 0 ||
+            extraSignals.length > 0
+          return (
+            <div className="flex flex-wrap items-center gap-1.5 text-xs">
+              {row.fired_trigger_count > 0 && (
+                <StatusBadge tone="neg">
+                  <BellRing className="h-3 w-3" aria-hidden="true" />
+                  <span>已触发 {row.fired_trigger_count}</span>
+                </StatusBadge>
+              )}
+              {row.fired_trigger_count === 0 && row.active_trigger_count > 0 && (
+                <StatusBadge tone="neutral">监控中 {row.active_trigger_count}</StatusBadge>
+              )}
+              {earningsMeta && (
                 <StatusBadge tone={earningsMeta.tone}>
                   <CalendarClock className="h-3 w-3" aria-hidden="true" />
                   <span>{earningsMeta.label}</span>
                 </StatusBadge>
-              )
-            })()}
-            {row.has_pending_dossier ? (
-              <StatusBadge tone="warn">研报待审</StatusBadge>
-            ) : row.has_active_dossier ? (
-              <StatusBadge tone="info">
-                <FileText className="h-3 w-3" aria-hidden="true" />
-                <span>已建档</span>
-              </StatusBadge>
-            ) : null}
-            {row.catalysts.length > 0 && (
-              <span
-                title={row.catalysts[0]!.title}
-                className="inline-flex max-w-[210px] items-center gap-1 truncate text-secondary"
-              >
-                <Newspaper className="h-3 w-3 shrink-0 text-warn" aria-hidden="true" />
-                <span className="truncate">{row.catalysts[0]!.title}</span>
-              </span>
-            )}
-            {row.fired_trigger_count === 0 &&
-              row.active_trigger_count === 0 &&
-              !classifyEarningsWindow(row.earnings_countdown_days) &&
-              !row.has_pending_dossier &&
-              !row.has_active_dossier &&
-              row.catalysts.length === 0 && <span className="text-muted">平稳</span>}
-          </div>
-        ),
+              )}
+              {row.has_pending_dossier ? (
+                <StatusBadge tone="warn">研报待审</StatusBadge>
+              ) : row.has_active_dossier ? (
+                <StatusBadge tone="info">
+                  <FileText className="h-3 w-3" aria-hidden="true" />
+                  <span>已建档</span>
+                </StatusBadge>
+              ) : null}
+              {extraSignals.map((sig) => (
+                <StatusBadge key={sig.key} tone={sig.tone} title={sig.label}>
+                  <span className="max-w-[180px] truncate">{sig.label}</span>
+                </StatusBadge>
+              ))}
+              {row.catalysts.length > 0 && (
+                <span
+                  title={row.catalysts[0]!.title}
+                  className="inline-flex max-w-[210px] items-center gap-1 truncate text-secondary"
+                >
+                  <Newspaper className="h-3 w-3 shrink-0 text-warn" aria-hidden="true" />
+                  <span className="truncate">{row.catalysts[0]!.title}</span>
+                </span>
+              )}
+              {!hasAnySignal && <span className="text-muted">平稳</span>}
+            </div>
+          )
+        },
       },
       {
         id: 'actions',
@@ -648,7 +688,7 @@ export function PortfolioInstrumentTable({
         columns={columns}
         rows={sortedRows}
         getRowKey={(row) => `${row.bucket}-${row.symbol}`}
-        getRowTierRail={(row) => tierRailClass(row.tier)}
+        getRowTierRail={(row) => tierRailClass(row.tier, hasActiveWarningSignal(row))}
         getRowAccent={(row) => tierAccentVar(row.tier)}
         getRowTierLabel={(row) => row.tier}
         onRowClick={(row) => openQuickFact(row.symbol)}

@@ -95,9 +95,9 @@ export function ModuleCard({
     >
       <header
         data-testid={`module-card-header-${moduleId}`}
-        className="flex cursor-grab flex-wrap items-center justify-between gap-2.5 border-b border-border px-5 py-3 select-none active:cursor-grabbing"
+        className="flex min-w-0 cursor-grab flex-wrap items-center justify-between gap-2 border-b border-border px-5 py-3 select-none active:cursor-grabbing"
       >
-        <div className="flex min-w-0 flex-1 items-center gap-2">
+        <div className="flex min-w-[160px] flex-1 items-center gap-2">
           <span
             title={isAttached ? '已加入 DSH 上下文' : DRAG_TOOLTIP}
             data-testid={`module-card-grip-${moduleId}`}
@@ -105,12 +105,12 @@ export function ModuleCard({
           >
             <GripVertical className="h-3.5 w-3.5" aria-hidden="true" />
           </span>
-          <div className="flex min-w-0 flex-wrap items-baseline gap-2">
-            <h2 className="truncate text-sm font-semibold tracking-tight text-primary">{title}</h2>
+          <div className="flex min-w-0 flex-wrap items-baseline gap-x-2 gap-y-0.5">
+            <h2 className="text-sm font-semibold tracking-tight text-primary">{title}</h2>
             {subtitle && <span className="text-xs text-muted">{subtitle}</span>}
           </div>
         </div>
-        {actions && <div className="flex shrink-0 flex-wrap items-center gap-1.5">{actions}</div>}
+        {actions && <div className="flex max-w-full shrink-0 flex-wrap items-center gap-1.5">{actions}</div>}
       </header>
 
       <div className={cn('min-w-0 flex-1 p-5 sm:p-6', bodyClassName)}>{children}</div>

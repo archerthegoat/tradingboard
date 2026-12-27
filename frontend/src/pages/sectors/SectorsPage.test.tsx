@@ -1010,7 +1010,7 @@ test('deep-linking ?group=xl&symbol=SMH auto-corrects to themes and Esc closes s
   renderAt('/sectors?group=xl&symbol=SMH')
   const drawer = await screen.findByRole('complementary', { name: 'SMH 详情' })
   expect(drawer).toBeInTheDocument()
-  expect(screen.getByRole('button', { name: '核心赛道 17' })).toHaveAttribute('aria-pressed', 'true')
+  expect(screen.getByRole('button', { name: '核心赛道 4' })).toHaveAttribute('aria-pressed', 'true')
 
   const summary = await within(drawer).findByLabelText('成分摘要')
   expect(within(summary).getByLabelText('200D偏离')).toHaveTextContent('200D偏离 +12.60%')
@@ -1029,7 +1029,7 @@ test('switching group tabs while a sector is selected atomically clears selectio
   await userEvent.click(within(ranking).getByRole('row', { name: /XLK/ }))
   expect(await screen.findByRole('complementary', { name: 'XLK 详情' })).toBeInTheDocument()
 
-  const themesBtn = screen.getByRole('button', { name: '核心赛道 17' })
+  const themesBtn = screen.getByRole('button', { name: '核心赛道 4' })
   themesBtn.focus()
   await userEvent.keyboard('{Enter}')
   expect(themesBtn).toHaveAttribute('aria-pressed', 'true')
@@ -1291,7 +1291,7 @@ test('v6.1+v11 regressions: SectorDrawer aligns Candle + Ratio dates and SectorM
   const coords = texts.map((t) => `${t.getAttribute('x')},${t.getAttribute('y')}`)
   expect(new Set(coords).size).toBe(2)
 
-  await userEvent.click(screen.getByRole('button', { name: '核心赛道 17' }))
+  await userEvent.click(screen.getByRole('button', { name: '核心赛道 4' }))
   const ranking = screen.getByRole('region', { name: '强弱排名' })
   await userEvent.click(within(ranking).getByRole('row', { name: /SMH/ }))
   const drawer = await screen.findByRole('complementary', { name: 'SMH 详情' })

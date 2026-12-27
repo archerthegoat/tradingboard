@@ -79,6 +79,7 @@ export type ChartSeriesConfig = {
   data: ChartPoint[]
   candles?: ChartCandlePoint[]
   formatValue?: (v: number) => string
+  priceFormat?: { type: 'price' | 'volume' | 'percent'; precision?: number; minMove?: number }
   hideInLegend?: boolean
 }
 
@@ -352,6 +353,7 @@ export function LightweightChartWrapper({
           priceScaleId,
           priceLineVisible: false,
           lastValueVisible: false,
+          ...(s.priceFormat ? { priceFormat: s.priceFormat } : {}),
         })
       } else if (s.kind === 'candlestick') {
         api = chart.addSeries(CandlestickSeries, {

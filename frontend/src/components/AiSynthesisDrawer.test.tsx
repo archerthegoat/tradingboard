@@ -105,7 +105,7 @@ describe('v8 Active DeepSeek Command Copilot Drawer (AiSynthesisDrawer + AiActio
 
     online = true
     await userEvent.click(screen.getByRole('button', { name: '重试连接' }))
-    expect(await screen.findByText('DSH v9.0 命令引擎')).toBeInTheDocument()
+    expect(await screen.findByText('DSH 智能助手')).toBeInTheDocument()
     expect(screen.getByLabelText('向 DeepSeek Copilot 发送指令或提问')).toBeInTheDocument()
   })
 
@@ -205,7 +205,7 @@ describe('v8 Active DeepSeek Command Copilot Drawer (AiSynthesisDrawer + AiActio
     })
 
     // DSH v9.0 badge, header context ribbon, & Context Tray above textarea (no morning-brief card!)
-    expect(await screen.findByText('DSH v9.0 命令引擎')).toBeInTheDocument()
+    expect(await screen.findByText('DSH 智能助手')).toBeInTheDocument()
     expect(screen.queryByRole('button', { name: '刷新今日晨报' })).toBeNull()
     const ctxRibbon = screen.getByLabelText('当前上下文')
     expect(ctxRibbon).toHaveTextContent('纳指错杀策略')
@@ -699,11 +699,11 @@ describe('v8 Active DeepSeek Command Copilot Drawer (AiSynthesisDrawer + AiActio
 
     await userEvent.clear(textarea)
     await userEvent.click(within(slashBar).getByRole('button', { name: /\/math/ }))
-    expect(textarea).toHaveValue('/math 用 tb_run_math 计算 AVGO 波动率与跨资产相关性')
+    expect(textarea).toHaveValue('/math 计算 AVGO 波动率与跨资产相关性')
 
     await userEvent.clear(textarea)
     await userEvent.click(within(slashBar).getByRole('button', { name: /\/inbox/ }))
-    expect(textarea).toHaveValue('/inbox 用 tb_get_research_inbox 汇总近 7 天 Loop B 候选与关键指标')
+    expect(textarea).toHaveValue('/inbox 汇总近 7 天夜间候选策略与事件的关键指标')
 
     await userEvent.clear(textarea)
     await userEvent.click(within(slashBar).getByRole('button', { name: /\/explain/ }))
@@ -893,7 +893,7 @@ describe('v8 Active DeepSeek Command Copilot Drawer (AiSynthesisDrawer + AiActio
     sidecarOnline = true
     await userEvent.click(within(offlineBanner).getByRole('button', { name: '重试连接' }))
     expect(await screen.findByLabelText('向 DeepSeek Copilot 发送指令或提问')).toBeInTheDocument()
-    expect(screen.getByText('DSH v9.0 命令引擎')).toBeInTheDocument()
+    expect(screen.getByText('DSH 智能助手')).toBeInTheDocument()
     expect(healthCalls).toBeGreaterThan(callsBeforeRetry)
   })
 

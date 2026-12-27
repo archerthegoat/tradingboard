@@ -349,17 +349,24 @@ export function DailyWarRoomVerdictCard({
           {/* Prominent Scannable KPI Tile Grid (semantic tone ONLY on the state tile) */}
           <div
             data-testid="radar-kpi-tile-bar"
-            className="grid grid-cols-2 gap-2.5 sm:grid-cols-3 lg:flex lg:flex-wrap"
+            className={cn(
+              'grid grid-cols-2 gap-2 sm:grid-cols-4',
+              kpiTiles.length >= 6
+                ? 'xl:grid-cols-7'
+                : kpiTiles.length === 5
+                  ? 'xl:grid-cols-6'
+                  : 'xl:grid-cols-5',
+            )}
           >
             <div
               data-testid="radar-state-pill"
               className={cn(
-                'flex min-w-0 flex-1 flex-col justify-between gap-1 overflow-hidden rounded-xl border px-3.5 py-2.5',
+                'flex min-w-0 flex-col justify-between gap-1 rounded-xl border px-3 py-2',
                 STATE_TILE_TONE_CLS[statePillTone],
               )}
             >
               <span className="truncate text-xs font-medium leading-none text-muted">市场状态</span>
-              <span className="truncate text-base font-semibold leading-tight tracking-tight xl:text-lg">
+              <span className="text-sm font-semibold leading-snug tracking-tight xl:text-base">
                 {statePillLabel}
               </span>
             </div>
@@ -369,7 +376,7 @@ export function DailyWarRoomVerdictCard({
                 key={tile.key}
                 data-testid={tile.testId}
                 title={tile.title}
-                className="flex min-w-0 flex-1 flex-col justify-between gap-1 overflow-hidden rounded-xl border border-border bg-elevated/75 px-3.5 py-2.5"
+                className="flex min-w-0 flex-col justify-between gap-1 rounded-xl border border-border bg-elevated/75 px-3 py-2"
               >
                 <span className="truncate text-xs font-medium leading-none text-muted">
                   {tile.label}
@@ -377,7 +384,7 @@ export function DailyWarRoomVerdictCard({
                 <div className="flex min-w-0 flex-wrap items-baseline gap-x-1.5 gap-y-0.5">
                   <strong
                     data-testid={tile.valueTestId}
-                    className="truncate font-mono text-base font-semibold leading-tight text-primary tabular-nums xl:text-lg"
+                    className="font-mono text-sm font-semibold leading-snug text-primary tabular-nums whitespace-nowrap xl:text-[15px]"
                   >
                     {tile.odometer ? <OpticalOdometer value={tile.value} /> : tile.value}
                   </strong>

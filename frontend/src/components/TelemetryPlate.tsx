@@ -121,10 +121,7 @@ export function TelemetryPlate({
       data-tone={glowTone}
       className={cn('group tb-plate overflow-hidden', stressed && 'tb-glow-stress', className)}
     >
-      <header
-        title={DRAG_TOOLTIP}
-        className="flex cursor-grab flex-wrap items-center justify-between gap-3 border-b border-border px-5 py-3 select-none active:cursor-grabbing"
-      >
+      <header className="flex cursor-grab flex-wrap items-center justify-between gap-3 border-b border-border px-5 py-3 select-none active:cursor-grabbing">
         <div className="flex min-w-0 flex-wrap items-baseline gap-2.5">
           <h2 className="text-heading font-medium tracking-tight text-primary">{title}</h2>
           {subtitle && <span className="text-xs text-muted">{subtitle}</span>}

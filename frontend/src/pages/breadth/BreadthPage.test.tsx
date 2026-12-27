@@ -318,7 +318,8 @@ test('v8.0 breadth renders true 3-state emerald thrust banner, decoupled 3-track
   // Pane 2: explicit 0%–100% Y-axis title, restores 200MA% alongside 20EMA% & 50MA%, explicit 80%/50%/20% lines
   const maPane = tracks.querySelector('[data-pane-id="breadth-ma-chart"]')!
   expect(maPane).toHaveTextContent('SP500 成分股站上均线占比 (%)（近 6M）')
-  expect(maPane).toHaveTextContent('0%–100% 固定轴 · 80% / 50% / 20%')
+  expect(maPane).toHaveTextContent('0%–100% 固定轴')
+  expect(maPane).not.toHaveTextContent('0%–100% 固定轴 · 80% / 50% / 20%')
   expect(maPane).toHaveTextContent('● 20EMA%')
   expect(maPane).toHaveTextContent('● 50MA%')
   expect(maPane).toHaveTextContent('● 200MA%')
@@ -459,6 +460,9 @@ test('B1: breadth charts emit shared-calendar whitespace points for missing net5
   const header = await screen.findByRole('region', { name: '广度顶部' })
   const charts = screen.getByTestId('breadth-synced-tracks')
   await userEvent.click(within(charts).getByRole('button', { name: /展开 SP500 52 周净新高/ }))
+  expect(within(charts).getByRole('button', { name: /收起 SP500 52 周净新高/ })).toHaveAttribute('aria-expanded', 'true')
+  expect(charts).toHaveTextContent('蓝虚线')
+  expect(charts).not.toHaveTextContent('青虚线')
   expect(charts).toHaveTextContent('SPX 收盘 × RSP ÷ SPY 等权相对强弱（近 6M）')
   expect(charts).toHaveTextContent('SP500 成分股站上均线占比 (%)（近 6M）')
   expect(charts).toHaveTextContent('SP500 52 周净新高 − 新低（近 6M）')

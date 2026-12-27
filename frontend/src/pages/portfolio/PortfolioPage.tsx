@@ -229,6 +229,13 @@ export function PortfolioPage() {
   const [syncBusyKey, setSyncBusyKey] = useState<string | null>(null)
   const syncReqSeqRef = useRef(0)
   const pendingSyncArgsRef = useRef<Map<string, OptimisticWatchlistSyncArgs>>(new Map())
+  const confirmSlotRef = useRef<HTMLDivElement | null>(null)
+
+  useEffect(() => {
+    if (syncProposal) {
+      globalThis.setTimeout(() => confirmSlotRef.current?.focus(), 0)
+    }
+  }, [syncProposal])
 
   useReportAiContext({ page: 'portfolio', subTab })
 
@@ -662,12 +669,6 @@ export function PortfolioPage() {
               自选同步确认卡生成失败：{syncProposalError}
             </div>
           )}
-
-          {syncProposal && (
-            <div data-testid="watchlist-sync-confirm-slot" className="tb-porcelain p-2">
-              <AiActionConfirmCard proposal={syncProposal} onResolved={handleSyncProposalResolved} />
-            </div>
-          )}
         </section>
 
         {/* Collapsible TradingView Paste Sync Panel (pure client parse + diff preview -> 0-LLM confirm card) */}
@@ -1098,6 +1099,19 @@ export function PortfolioPage() {
           </section>
         )}
       </div>
+
+      {syncProposal && (
+        <div
+          ref={confirmSlotRef}
+          tabIndex={-1}
+          role="region"
+          aria-label="自选同步确认浮层"
+          data-testid="watchlist-sync-confirm-slot"
+          className="fixed bottom-32 left-1/2 z-30 w-[min(600px,calc(100vw-2rem))] -translate-x-1/2 rounded-xl border border-border-strong bg-surface p-2.5 shadow-2xl outline-none focus-visible:ring-2 focus-visible:ring-info lg:bottom-20"
+        >
+          <AiActionConfirmCard proposal={syncProposal} onResolved={handleSyncProposalResolved} />
+        </div>
+      )}
     </main>
   )
 }

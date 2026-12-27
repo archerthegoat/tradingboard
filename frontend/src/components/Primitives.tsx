@@ -603,6 +603,7 @@ export function Inspector({
 export function Disclosure({
   ariaLabel,
   label,
+  openLabel,
   summary,
   badge,
   openBadge,
@@ -612,6 +613,7 @@ export function Disclosure({
 }: {
   ariaLabel: string
   label: ReactNode
+  openLabel?: ReactNode
   summary: ReactNode
   badge?: ReactNode
   openBadge?: ReactNode
@@ -620,6 +622,7 @@ export function Disclosure({
   className?: string
 }) {
   const [open, setOpen] = useState(defaultOpen)
+  const activeLabel = open && openLabel !== undefined ? openLabel : label
   const activeBadge = open && openBadge !== undefined ? openBadge : badge
   return (
     <section aria-label={ariaLabel} className={cn('tb-plate overflow-hidden', className)}>
@@ -635,7 +638,7 @@ export function Disclosure({
           ) : (
             <ChevronRight className="h-4 w-4 shrink-0 text-secondary" aria-hidden="true" />
           )}
-          <span className="shrink-0 font-medium text-primary">{label}</span>
+          <span className="shrink-0 font-medium text-primary">{activeLabel}</span>
           <span className="min-w-0 truncate text-xs text-secondary tabular-nums">{summary}</span>
         </div>
         {activeBadge && <span className="shrink-0">{activeBadge}</span>}

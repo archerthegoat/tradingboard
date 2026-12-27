@@ -50,6 +50,13 @@ const EXCLUDED_SECTOR_REASON_ZH: Record<RotationExcludedSectorModel['exclude_rea
   breadth_weak: '内部广度偏弱',
 }
 
+function scrubHypeKeys(text: string): string {
+  return text
+    .replace(/\bhype_share_1w\b/gi, '1W 情绪股贡献')
+    .replace(/\bhype_unverified_basket\b/gi, '篮子窄涨未验')
+    .replace(/\bhype_unverified\b/gi, '篮子窄涨未验')
+}
+
 const EXCLUDED_CANDIDATE_REASON_ZH: Record<RotationExcludedCandidateModel['exclude_reason'], string> = {
   non_us_listed: '非美股标的',
   insufficient_bars: 'K线样本不足',
@@ -287,7 +294,7 @@ export const RotationPullbacksPanel = memo(function RotationPullbacksPanel({
 
       {data.warnings && data.warnings.length > 0 && (
         <div className="rounded-md border border-warn/30 bg-warn/10 px-3 py-1.5 text-xs text-warn">
-          {data.warnings.join(' · ')}
+          {data.warnings.map(scrubHypeKeys).join(' · ')}
         </div>
       )}
 

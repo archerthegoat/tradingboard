@@ -389,6 +389,9 @@ test('v18 /market?tab=sectors mounts 8-row CrossAssetMatrixCard & 宏观与流�
   await userEvent.click(screen.getByRole('tab', { name: '宏观与流动性' }))
   const disclosureBtn = await screen.findByRole('button', { name: /核心利率与信用读数明细/ })
   await userEvent.click(disclosureBtn)
+  expect(screen.getByRole('region', { name: '核心风险与利率锚' })).not.toHaveAttribute('title')
+  const plumbingEl = document.getElementById('plumbing')!
+  expect(within(plumbingEl).getByRole('group', { name: '流动性图表区间' })).toBeInTheDocument()
   const us10yRow = document.querySelector('tr[data-key="US10Y"]')!
   expect(us10yRow).toHaveTextContent('滞后')
   expect(within(us10yRow as HTMLElement).getByRole('button', { name: 'US10Y' })).toHaveAttribute('title', '查看对应 ETF (TLT)')

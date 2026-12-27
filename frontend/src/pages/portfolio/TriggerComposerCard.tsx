@@ -213,6 +213,16 @@ export function TriggerComposerCard({
 
   const activeMetricMeta = TRIGGER_METRIC_LABELS[metric]
   const unitHint = activeMetricMeta.prefix || activeMetricMeta.suffix || ''
+  const valuePlaceholder =
+    unitHint === '$'
+      ? '如 150.00'
+      : unitHint === 'x'
+        ? '如 12.5'
+        : unitHint === '天'
+          ? '如 5'
+          : unitHint === '%'
+            ? '如 20'
+            : '输入数字'
 
   return (
     <section
@@ -322,6 +332,7 @@ export function TriggerComposerCard({
             </label>
             <input
               id={valueInputId}
+              data-unit={unitHint || undefined}
               type="text"
               inputMode="decimal"
               value={valueText}
@@ -329,7 +340,7 @@ export function TriggerComposerCard({
                 invalidateProposal()
                 setValueText(e.target.value)
               }}
-              placeholder="输入数字"
+              placeholder={valuePlaceholder}
               className="h-9 w-full rounded-lg border border-border-strong bg-surface px-3 font-mono text-xs text-primary placeholder:text-muted focus:border-info focus:outline-none"
             />
           </div>

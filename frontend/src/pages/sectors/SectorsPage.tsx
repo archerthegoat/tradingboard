@@ -68,9 +68,16 @@ const VIEW_KEYS = ['rrg', 'scatter', 'flows', 'pullbacks'] as const
 type SectorStageView = (typeof VIEW_KEYS)[number]
 type TrailPrefs = { periodByGroup: Record<GroupKey, 'day' | 'week'>; weeks: number; days: number }
 
-const TABS = [
+function sanitizeSectorGapText(raw: string): string {
+  return raw
+    .replace(/\bhype_share_1w\b/gi, '1W 情绪股贡献')
+    .replace(/\bhype_unverified_basket\b/gi, '篮子窄涨未验')
+    .replace(/\bhype_unverified\b/gi, '窄涨未验')
+}
+
+const DEFAULT_TABS = [
   { value: 'xl', label: '11 GICS SPDR' },
-  { value: 'themes', label: '核心赛道 17' },
+  { value: 'themes', label: '核心赛道' },
   { value: 'styles', label: '风格' },
 ] as const
 
@@ -307,6 +314,15 @@ export function SectorsPage({
     [data],
   )
 
+  const tabs = useMemo(
+    () => [
+      { value: 'xl' as const, label: '11 GICS SPDR' },
+      { value: 'themes' as const, label: themesRows.length > 0 ? `核心赛道 ${themesRows.length}` : '核心赛道' },
+      { value: 'styles' as const, label: '风格' },
+    ],
+    [themesRows.length],
+  )
+
   const assetClassCounts = useMemo<Record<AssetClassFilter, number>>(() => {
     let etf = 0
     let basket = 0
@@ -473,7 +489,7 @@ export function SectorsPage({
     )
   }
 
-  const groupLabel = TABS.find((t) => t.value === effectiveGroup)?.label ?? effectiveGroup
+  const groupLabel = (tabs.find((t) => t.value === effectiveGroup) ?? DEFAULT_TABS.find((t) => t.value === effectiveGroup))?.label ?? effectiveGroup
   const preferredPeriod = trailPrefs.periodByGroup[effectiveGroup] ?? 'week'
   const visibleSet = new Set(rowKeys)
   const isThemesFiltered =
@@ -531,14 +547,14 @@ export function SectorsPage({
   const scatterVerdictHeadline = `${groupLabel} 纯价格象限：强势延续 ${scatterQuadCounts.leading} · 反转改善 ${scatterQuadCounts.rebounding} · 强势回撤 ${scatterQuadCounts.weakening} · 持续弱势 ${scatterQuadCounts.lagging}`
 
   const content = (
-    <div className={cn('flex flex-col gap-4', !embedded && 'mx-auto max-w-[1320px] px-5 py-5 sm:px-8')}>
+    <div className={cn('flex flex-col gap-4', !embedded && 'mx-auto max-w-[1320px] px-5 pt-5 pb-24 sm:px-8')}>
       <section aria-label="顶部" className="tb-plate flex flex-wrap items-center justify-between gap-2 px-5 py-3">
         <div className="flex flex-wrap items-center gap-3">
           <Heading className="tb-hero-metallic text-heading font-semibold tracking-tight">板块轮动</Heading>
           <Segmented
             ariaLabel="板块组"
             value={effectiveGroup}
-            options={TABS}
+            options={tabs}
             onChange={handleGroupChange}
             size="xs"
           />
@@ -922,24 +938,24 @@ function RankingTable(p: {
         >
           <thead className="sticky top-0 z-10 bg-surface text-xs text-muted">
             <tr className="border-b border-border">
-              <th className="h-9 px-3 text-left font-medium">板块</th>
-              <th className="h-9 px-2 text-right font-semibold text-primary">
+              <th className="h-9 px-2.5 text-left font-medium">板块</th>
+              <th className="h-9 px-1.5 text-right font-semibold text-primary">
                 <SortHeader label="1D" active={p.sort === 'rel_1d'} onClick={() => p.onSort('rel_1d')} />
               </th>
-              <th className="h-9 px-2 text-right font-medium">
+              <th className="h-9 px-1.5 text-right font-medium">
                 <SortHeader label="1W" active={p.sort === 'rel_1w'} onClick={() => p.onSort('rel_1w')} />
               </th>
-              <th className="h-9 px-2 text-right font-medium text-muted/80">
+              <th className="h-9 px-1.5 text-right font-medium text-muted/80">
                 <SortHeader label="1M" active={p.sort === 'rel_1m'} onClick={() => p.onSort('rel_1m')} />
               </th>
               <th
-                className="h-9 px-2 text-right font-medium"
+                className="h-9 px-1.5 text-right font-medium"
                 title="当日盘中大单净额与大单占成交额%（盘中大单代理，非官方申赎）"
               >
                 <SortHeader label="当日大单" active={p.sort === 'large_net'} onClick={() => p.onSort('large_net')} />
               </th>
               <th
-                className="h-9 px-3 text-right font-medium whitespace-nowrap"
+                className="h-9 px-2.5 text-right font-medium whitespace-nowrap"
                 title="近 5 日容错累计大单净额（括号为实际有快照天数 k/5日）"
               >
                 <SortHeader label="5D 累计" active={p.sort === 'large_net_5d'} onClick={() => p.onSort('large_net_5d')} />
@@ -1003,7 +1019,7 @@ function RankingTable(p: {
                           : 'hover:bg-hover/50',
                   )}
                 >
-                  <td className="px-3 py-2 whitespace-nowrap">
+                  <td className="px-2.5 py-2 whitespace-nowrap">
                     <span className="inline-flex items-center gap-1.5">
                       <StatusGem tone={gemTone} className="shrink-0" />
                       <span
@@ -1068,8 +1084,8 @@ function RankingTable(p: {
                       )}
                       {row.gap && (
                         <span
-                          title={row.gap}
-                          aria-label={`数据缺口：${row.gap}`}
+                          title={sanitizeSectorGapText(row.gap)}
+                          aria-label={`数据缺口：${sanitizeSectorGapText(row.gap)}`}
                           className="inline-flex text-muted hover:text-primary"
                         >
                           <Info className="h-3.5 w-3.5" aria-hidden="true" />
@@ -1077,16 +1093,16 @@ function RankingTable(p: {
                       )}
                     </span>
                   </td>
-                  <td className="px-2 py-2 text-right font-mono font-semibold" style={strength(row.rel_1d)}>
+                  <td className="px-1.5 py-2 text-right font-mono font-semibold" style={strength(row.rel_1d)}>
                     {percent(row.rel_1d)}
                   </td>
-                  <td className="px-2 py-2 text-right font-mono" style={strength(row.rel_1w)}>
+                  <td className="px-1.5 py-2 text-right font-mono" style={strength(row.rel_1w)}>
                     {percent(row.rel_1w)}
                   </td>
-                  <td className="px-2 py-2 text-right font-mono opacity-75" style={strength(row.rel_1m)}>
+                  <td className="px-1.5 py-2 text-right font-mono opacity-75" style={strength(row.rel_1m)}>
                     {percent(row.rel_1m)}
                   </td>
-                  <td className="px-2 py-2 text-right font-mono whitespace-nowrap">
+                  <td className="px-1.5 py-2 text-right font-mono whitespace-nowrap">
                     <div className={cn('font-medium', changeColor(row.large_net))}>{money(row.large_net)}</div>
                     {hasPctDv && (
                       <div className="text-xs text-muted">
@@ -1096,7 +1112,7 @@ function RankingTable(p: {
                     )}
                   </td>
                   <td
-                    className="px-3 py-2 text-right font-mono whitespace-nowrap"
+                    className="px-2.5 py-2 text-right font-mono whitespace-nowrap"
                     title={regimeMeta ? `${regimeMeta.badge}：${regimeMeta.desc}` : undefined}
                   >
                     <div className={changeColor(row.large_net_5d)}>{money(row.large_net_5d)}</div>

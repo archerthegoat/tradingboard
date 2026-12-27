@@ -15,12 +15,10 @@ import {
 import { Navigate, NavLink, Route, Routes, useLocation, useNavigate } from 'react-router'
 import {
   breadthQuery,
-  eventsQuery,
   marketQuery,
   productionSignalsQuery,
   radarScreenQuery,
   sectorsQuery,
-  strategiesQuery,
   useGenerationSync,
   volatilityQuery,
 } from '@/api/queries'
@@ -60,26 +58,6 @@ const CommandPalette = lazy(() => loadCommandPalette().then((m) => ({ default: m
 const ShortcutSheet = lazy(() => loadCommandPalette().then((m) => ({ default: m.ShortcutSheet })))
 const AiSynthesisDrawer = lazy(() => loadAiSynthesisDrawer().then((m) => ({ default: m.AiSynthesisDrawer })))
 const QuickFactDrawer = lazy(() => loadQuickFactDrawer().then((m) => ({ default: m.QuickFactDrawer })))
-
-const IDLE_BOOTSTRAP_TIMEOUT_MS = 1200
-
-function runIdleBootstrap(qc: QueryClient) {
-  void loadMarketPage().catch(() => undefined)
-  void loadPortfolioPage().catch(() => undefined)
-  void loadRadarPage().catch(() => undefined)
-  void loadQuantPage().catch(() => undefined)
-  void loadCommandPalette().catch(() => undefined)
-  void loadAiSynthesisDrawer().catch(() => undefined)
-  void loadQuickFactDrawer().catch(() => undefined)
-
-  void qc.prefetchQuery(marketQuery).catch(() => undefined)
-  void qc.prefetchQuery(radarScreenQuery).catch(() => undefined)
-  void qc.prefetchQuery(sectorsQuery).catch(() => undefined)
-  void qc.prefetchQuery(breadthQuery).catch(() => undefined)
-  void qc.prefetchQuery(volatilityQuery).catch(() => undefined)
-  void qc.prefetchQuery(strategiesQuery).catch(() => undefined)
-  void qc.prefetchQuery(eventsQuery).catch(() => undefined)
-}
 
 function RailPanelSkeleton({ label }: { label: string }) {
   return (
@@ -324,7 +302,7 @@ function persistRightRailWidth(width: number): void {
   }
 }
 
-function AppShell({ enableIdleBootstrap }: { enableIdleBootstrap: boolean }) {
+function AppShell() {
   useGenerationSync()
   const queryClient = useQueryClient()
   const navigate = useNavigate()
@@ -372,11 +350,26 @@ function AppShell({ enableIdleBootstrap }: { enableIdleBootstrap: boolean }) {
   }, [])
 
   const railOpen = aiOpen || quickFactSymbol != null
+  const prevRailOpenRef = useRef(false)
+  const lastRailOpenerRef = useRef<HTMLElement | null>(null)
   const prevAiOpenRef = useRef(aiOpen)
   const prevCopilotSeqRef = useRef(copilotOpenSeq)
   const prevSelectionSeqRef = useRef(selectionSeq)
   const prevQuickFactSymbolRef = useRef(quickFactSymbol)
   const prevPathnameRef = useRef(location.pathname)
+
+  useEffect(() => {
+    const wasOpen = prevRailOpenRef.current
+    prevRailOpenRef.current = railOpen
+    if (railOpen && !wasOpen) {
+      const active = document.activeElement
+      if (active instanceof HTMLElement && active !== document.body && active !== document.documentElement) {
+        lastRailOpenerRef.current = active
+      } else {
+        lastRailOpenerRef.current = null
+      }
+    }
+  }, [railOpen])
 
   useEffect(() => {
     const prevSelectionSeq = prevSelectionSeqRef.current
@@ -422,9 +415,16 @@ function AppShell({ enableIdleBootstrap }: { enableIdleBootstrap: boolean }) {
   }
 
   const closeRightRail = useCallback(() => {
+    const opener = lastRailOpenerRef.current
+    lastRailOpenerRef.current = null
     setAiOpen(false)
     closeQuickFact()
     clearContextOverrides(['focusSymbol'])
+    if (opener) {
+      globalThis.setTimeout(() => {
+        if (opener.isConnected) opener.focus()
+      }, 0)
+    }
   }, [clearContextOverrides, closeQuickFact, setAiOpen])
 
   const dismissQuickFactTab = useCallback(() => {
@@ -503,11 +503,19 @@ function AppShell({ enableIdleBootstrap }: { enableIdleBootstrap: boolean }) {
     persistRightRailWidth(drag.currentWidth)
   }, [])
 
-  useEscHandler(RIGHT_RAIL_ESC_PRIORITY, railOpen, closeRightRail)
+  const handleRightRailEsc = useCallback(() => {
+    if (quickFactSymbol != null && aiOpen) {
+      dismissQuickFactTab()
+      return
+    }
+    closeRightRail()
+  }, [aiOpen, closeRightRail, dismissQuickFactTab, quickFactSymbol])
+
+  useEscHandler(RIGHT_RAIL_ESC_PRIORITY, railOpen, handleRightRailEsc)
 
   const sidecarHealthQuery = useQuery({
     ...aiHealthQueryOptions,
-    enabled: enableIdleBootstrap || aiOpen,
+    enabled: aiOpen,
   })
   const cachedRadarQuery = useQuery({
     ...radarScreenQuery,
@@ -527,22 +535,6 @@ function AppShell({ enableIdleBootstrap }: { enableIdleBootstrap: boolean }) {
     : sidecarHealthQuery.isError
       ? 'offline'
       : 'idle'
-
-  useEffect(() => {
-    if (!enableIdleBootstrap) return
-    const w = globalThis as typeof globalThis & {
-      requestIdleCallback?: (cb: () => void, options?: { timeout?: number }) => number
-      cancelIdleCallback?: (handle: number) => void
-    }
-    if (typeof w.requestIdleCallback === 'function') {
-      const handle = w.requestIdleCallback(() => runIdleBootstrap(queryClient), {
-        timeout: IDLE_BOOTSTRAP_TIMEOUT_MS,
-      })
-      return () => w.cancelIdleCallback?.(handle)
-    }
-    const timer = globalThis.setTimeout(() => runIdleBootstrap(queryClient), IDLE_BOOTSTRAP_TIMEOUT_MS)
-    return () => globalThis.clearTimeout(timer)
-  }, [enableIdleBootstrap, queryClient])
 
   useHotkeys((e) => {
     if ((e.metaKey || e.ctrlKey) && e.key.toLowerCase() === 'k') {
@@ -613,9 +605,6 @@ function AppShell({ enableIdleBootstrap }: { enableIdleBootstrap: boolean }) {
               className="tb-gem-dot"
             />
             <span className="text-sm font-semibold tracking-[0.02em] text-primary">tradingboard</span>
-            <span className="hidden rounded-full border border-border bg-surface/80 px-2 py-0.5 text-xs font-medium text-secondary sm:inline-flex">
-              雾面极昼
-            </span>
           </div>
 
           <div className="flex min-w-0 shrink-0 items-center gap-1 sm:gap-1.5 lg:gap-2">
@@ -841,7 +830,7 @@ function AppShell({ enableIdleBootstrap }: { enableIdleBootstrap: boolean }) {
               setDraggingModule(null)
             }}
             className={cn(
-              'tb-floating-copilot fixed top-[64px] right-4 bottom-4 z-40 flex w-[min(var(--tb-right-rail-w,480px),calc(100vw-2rem))] flex-col overflow-hidden rounded-2xl border border-border-strong shadow-2xl',
+              'tb-floating-copilot fixed top-[64px] right-4 bottom-4 z-40 flex w-[min(var(--tb-right-rail-w,480px),calc(100vw-2rem))] flex-col overflow-hidden rounded-2xl border border-border-strong !bg-elevated shadow-2xl',
               !railOpen && 'hidden',
             )}
           >
@@ -1024,13 +1013,14 @@ function AppShell({ enableIdleBootstrap }: { enableIdleBootstrap: boolean }) {
   )
 }
 
-export default function App({ enableIdleBootstrap = import.meta.env.MODE !== 'test' }: { enableIdleBootstrap?: boolean } = {}) {
+export default function App(_props: { enableIdleBootstrap?: boolean } = {}) {
+  void _props
   return (
     <OpticalMotionProvider>
       <HotkeysProvider>
         <AiWorkspaceProvider>
           <QuickFactProvider renderDrawer={() => null}>
-            <AppShell enableIdleBootstrap={enableIdleBootstrap} />
+            <AppShell />
           </QuickFactProvider>
         </AiWorkspaceProvider>
       </HotkeysProvider>

@@ -402,8 +402,10 @@ test('WarRoomIntelligencePlate renders unified L0 cockpit with FX/Gold pulse, GE
   expect(within(plate).queryByTestId('pending-dossier-review-chip')).toBeNull()
   expect(within(plate).queryByTestId('kpi-pending-dossier-count')).toBeNull()
 
-  // Always surfaces pinnedCombinerPreset even when promotedCount === 0
-  expect(within(plate).getByTestId('pinned-combiner-preset-chip')).toHaveTextContent('已钉选配方 (inverse_vol)')
+  // Always surfaces pinnedCombinerPreset even when promotedCount === 0 (localized weighting label, zero outer drag tooltips)
+  expect(within(plate).getByTestId('pinned-combiner-preset-chip')).toHaveTextContent('已钉选配方 (逆波动)')
+  expect(within(plate).getByTestId('war-room-watchlist-quant-card')).not.toHaveAttribute('title')
+  expect(within(plate).getByTestId('radar-quant-signals-well')).not.toHaveAttribute('title')
 
   const cats = within(plate).getByTestId('radar-macro-catalysts')
   expect(cats).toHaveTextContent('CPI 核心数据公布前夕')
