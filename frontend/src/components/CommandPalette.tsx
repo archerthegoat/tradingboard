@@ -57,7 +57,7 @@ const PAGES: readonly PaletteEntry[] = [
   { id: 'page:/market', kind: 'page', code: '3', label: '市场归因 · 宏观压力', subtitle: '四柱因果压力面板 · SPX 周期 · 收益率曲线 · 隐含利率路径', badges: ['工作台'], defaultTo: '/market' },
   { id: 'page:/market?tab=sectors', kind: 'page', code: 'M2', label: '市场 · 板块轮动', subtitle: '11 GICS SPDR 周线 RRG v2 · 8 行跨资产矩阵 · 风格攻守', badges: ['市场视角'], defaultTo: '/market?tab=sectors' },
   { id: 'page:/market?tab=volatility', kind: 'page', code: 'M3', label: '市场 · 波动与路径', subtitle: 'SPX 每日概率路径推演锥 · VRP 恐慌溢价 · Volume PCR 与 OPEX', badges: ['市场视角'], defaultTo: '/market?tab=volatility' },
-  { id: 'page:/market?tab=liquidity', kind: 'page', code: 'M4', label: '市场 · 流动性详情', subtitle: 'SOFR-IORB · SRF · ON RRP · 联储准备金与金融状况指数', badges: ['市场视角'], defaultTo: '/market?tab=liquidity' },
+  { id: 'page:/market?tab=macro#plumbing', kind: 'page', code: 'M4', label: '市场 · 流动性详情', subtitle: 'SOFR-IORB · SRF · ON RRP · 联储准备金与金融状况指数', badges: ['市场视角'], defaultTo: '/market?tab=macro#plumbing' },
   { id: 'page:/quant', kind: 'page', code: '4', label: '量化信号 · 实盘信号台', subtitle: 'P1 宏观尾部预警 · P2 指数 CTA 换档位 · P3 行业轮动 Top-3', badges: ['工作台'], defaultTo: '/quant' },
   { id: 'page:/quant/lab?tab=strategies', kind: 'page', code: 'Q2', label: '研究实验室 · 策略库', subtitle: '声明式策略双基准、Tearsheet、实时蒙特卡洛与危机解剖', badges: ['研究实验室'], defaultTo: '/quant/lab?tab=strategies' },
   { id: 'page:/quant/lab?tab=factors', kind: 'page', code: 'Q3', label: '研究实验室 · 因子实验室', subtitle: '离线研究 · 已计入 v1.4 DSR 账本', badges: ['研究实验室'], defaultTo: '/quant/lab?tab=factors' },
@@ -240,12 +240,10 @@ function rankEntries(entries: PaletteEntry[], rawQuery: string, ambientOnly: boo
 }
 
 export function CommandPalette({ open, onOpenChange }: { open: boolean; onOpenChange: (next: boolean) => void }) {
-  useEscHandler(ESC_PRIORITY.PALETTE, open, () => onOpenChange(false))
-
   return (
     <Dialog.Root
       open={open}
-      modal={false}
+      modal
       onOpenChange={(next, details) => {
         if (!next && details?.reason === 'escape-key') return
         if (
@@ -279,6 +277,16 @@ function CommandPaletteDialog({ onClose }: { onClose: () => void }) {
   const [proposal, setProposal] = useState<SidecarActionProposal | null>(null)
   const [proposalError, setProposalError] = useState<string | null>(null)
   const [, setTick] = useState(0)
+
+  useEscHandler(ESC_PRIORITY.PALETTE, true, () => {
+    if (proposal) {
+      setProposal(null)
+      setProposalError(null)
+      window.setTimeout(() => inputRef.current?.focus(), 0)
+      return
+    }
+    onClose()
+  })
 
   useEffect(() => {
     return () => {
@@ -358,7 +366,7 @@ function CommandPaletteDialog({ onClose }: { onClose: () => void }) {
           subtitle: etf.category,
           badges: [isSectorGroup ? '板块' : '跨资产 ETF'],
           defaultTo: isSectorGroup
-            ? `/market?tab=breadth_sectors&group=${encodeURIComponent(etf.group ?? 'xl')}&symbol=${encodeURIComponent(sym)}`
+            ? `/market?tab=sectors&group=${encodeURIComponent(etf.group ?? 'xl')}&symbol=${encodeURIComponent(sym)}`
             : undefined,
           quickFactSymbol: sym,
         })
@@ -420,7 +428,7 @@ function CommandPaletteDialog({ onClose }: { onClose: () => void }) {
             label: row.label,
             subtitle: groupLabel,
             badges: ['板块'],
-            defaultTo: `/market?tab=breadth_sectors&group=${group.key}&symbol=${encodeURIComponent(upper)}`,
+            defaultTo: `/market?tab=sectors&group=${group.key}&symbol=${encodeURIComponent(upper)}`,
             quickFactSymbol: upper,
           })
         }
@@ -566,7 +574,7 @@ function CommandPaletteDialog({ onClose }: { onClose: () => void }) {
 
   return (
     <Dialog.Portal>
-      <Dialog.Backdrop className="fixed inset-0 z-50 bg-transparent" />
+      <Dialog.Backdrop className="fixed inset-0 z-50 bg-slate-900/20" />
       <Dialog.Popup
         aria-label="命令面板"
         data-beam="on"

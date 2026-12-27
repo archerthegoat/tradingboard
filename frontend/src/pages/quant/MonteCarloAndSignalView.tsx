@@ -634,11 +634,39 @@ export function MonteCarloPanel({
     return MC_ENGINE_GROUPS.find((g) => runsByGroup[g.key].length > 0)?.key ?? 'block_bootstrap'
   }, [runsByGroup, selectedGroup])
 
-  const groupRuns = runsByGroup[activeGroup]
+  const groupRuns = useMemo(() => {
+    const raw = runsByGroup[activeGroup]
+    // Deduplicate identical (scenario_id, horizon_sessions, n_paths) keeping highest id so duplicate chips never render.
+    const seen = new Map<string, SimulationRunItem>()
+    for (const run of raw) {
+      const sig = `${run.scenario_id}|${run.horizon_sessions}|${run.n_paths}`
+      const prev = seen.get(sig)
+      if (!prev || run.id > prev.id) seen.set(sig, run)
+    }
+    return Array.from(seen.values())
+  }, [runsByGroup, activeGroup])
+  const groupScenarioCounts = useMemo(() => {
+    const counts = new Map<string, number>()
+    for (const run of groupRuns) {
+      const lbl = formatScenarioLabel(run.scenario_id)
+      counts.set(lbl, (counts.get(lbl) ?? 0) + 1)
+    }
+    return counts
+  }, [groupRuns])
   const activeRun = useMemo(
     () => (selectedRunId != null ? groupRuns.find((r) => r.id === selectedRunId) : null) ?? groupRuns[0] ?? null,
     [groupRuns, selectedRunId],
   )
+  const effectivePreviewHorizon: LivePreviewHorizon =
+    previewActive || paramsTouchedBeforeRun
+      ? previewHorizon
+      : activeRun?.horizon_sessions === 252
+        ? '252'
+        : activeRun?.horizon_sessions === 756
+          ? '756'
+          : activeRun?.horizon_sessions === 1260
+            ? '1260'
+            : previewHorizon
 
   const livePreviewData = previewActive ? (previewQuery.data ?? null) : null
   const isShowingLivePreview = livePreviewData != null
@@ -691,7 +719,7 @@ export function MonteCarloPanel({
           <Segmented
             ariaLabel="试跑预测窗口"
             size="xs"
-            value={previewHorizon}
+            value={effectivePreviewHorizon}
             options={HORIZON_OPTIONS}
             onChange={(next) => {
               setPreviewHorizon(next)
@@ -948,7 +976,8 @@ export function MonteCarloPanel({
     { k: 'sh', label: '年化夏普比率', stats: report.sharpe_ann, fmt: (v) => fmtFiniteFixed(v, 2, true) },
   ]
 
-  const summaryChip = `${resolvedNPaths.toLocaleString('en-US')} 路径 · ${fmtHorizonWindow(resolvedHorizon)} · ${splitMeta.shortLabel}`
+  const summaryHorizon = isShowingLivePreview ? livePreviewData.horizon_sessions : activeRun!.horizon_sessions
+  const summaryChip = `${resolvedNPaths.toLocaleString('en-US')} 路径 · ${fmtHorizonWindow(summaryHorizon)} · ${splitMeta.shortLabel}`
 
   return (
     <section aria-label="蒙特卡洛模拟" className="tb-plate flex flex-col gap-4 p-5 text-xs">
@@ -1026,26 +1055,33 @@ export function MonteCarloPanel({
 
             {groupRuns.length > 1 && (
               <div role="group" aria-label="模拟情景切换" className="flex flex-wrap items-center gap-1.5 text-xs">
-                {groupRuns.map((run) => (
-                  <button
-                    key={run.id}
-                    type="button"
-                    aria-pressed={run.id === activeRun.id}
-                    onClick={() => {
-                      setSelectedRunId(run.id)
-                      setSyncedHoverStep(null)
-                      setSelectedPathIdx(null)
-                    }}
-                    className={cn(
-                      'rounded-md border px-2.5 py-1 text-xs transition-colors',
-                      run.id === activeRun.id
-                        ? 'border-sky-400/50 bg-sky-500/15 font-medium text-info'
-                        : 'border-border bg-elevated text-secondary hover:text-primary',
-                    )}
-                  >
-                    {formatScenarioLabel(run.scenario_id)}
-                  </button>
-                ))}
+                {groupRuns.map((run) => {
+                  const baseLabel = formatScenarioLabel(run.scenario_id)
+                  const isDupLabel = (groupScenarioCounts.get(baseLabel) ?? 0) > 1
+                  const chipLabel = isDupLabel
+                    ? `${baseLabel} · ${fmtHorizonWindow(run.horizon_sessions)}`
+                    : baseLabel
+                  return (
+                    <button
+                      key={run.id}
+                      type="button"
+                      aria-pressed={run.id === activeRun.id}
+                      onClick={() => {
+                        setSelectedRunId(run.id)
+                        setSyncedHoverStep(null)
+                        setSelectedPathIdx(null)
+                      }}
+                      className={cn(
+                        'rounded-md border px-2.5 py-1 text-xs transition-colors',
+                        run.id === activeRun.id
+                          ? 'border-sky-400/50 bg-sky-500/15 font-medium text-info'
+                          : 'border-border bg-elevated text-secondary hover:text-primary',
+                      )}
+                    >
+                      {chipLabel}
+                    </button>
+                  )
+                })}
               </div>
             )}
           </div>
@@ -1635,25 +1671,30 @@ export function StrategySignalCard({
             </div>
           )}
 
-          <Disclosure
-            ariaLabel="技术审计详情"
-            label="技术审计详情（原始只读信号契约）"
-            summary={`截至 ${sig.data_as_of ?? '—'} · 生效 ${sig.signal_for_session ?? '—'}`}
-          >
-            <div className="flex flex-col gap-2 p-3 text-xs">
-              <div className="flex flex-wrap items-center gap-x-4 gap-y-1 font-mono text-secondary">
-                <span>协议：{sig.schema_version}</span>
-                <span>策略标识：{sig.strategy_id}</span>
-                <span>规格哈希：{sig.strategy_spec_hash.slice(0, 12)}</span>
-                {sig.missing_reasons.length > 0 && (
-                  <span>缺失码：{sig.missing_reasons.map((m) => m.code).join(', ')}</span>
-                )}
+            <Disclosure
+              ariaLabel="技术审计详情"
+              label="技术审计详情（原始只读信号契约）"
+              summary={`截至 ${sig.data_as_of ?? '—'} · 生效 ${sig.signal_for_session ?? '—'}`}
+            >
+              <div className="flex flex-col gap-2 p-3 text-xs">
+                <div className="flex flex-wrap items-center gap-x-4 gap-y-1 font-mono text-secondary">
+                  <span>协议：{sig.schema_version}</span>
+                  <span>策略标识：{sig.strategy_id}</span>
+                  <span>规格哈希：{sig.strategy_spec_hash.slice(0, 12)}</span>
+                  {sig.missing_reasons.length > 0 && (
+                    <span>缺失码：{sig.missing_reasons.map((m) => m.code).join(', ')}</span>
+                  )}
+                </div>
+                <details className="rounded border border-border bg-canvas/70">
+                  <summary className="cursor-pointer select-none px-3 py-1.5 text-xs font-medium text-secondary hover:text-primary">
+                    查看原始信号 JSON（高级调试）
+                  </summary>
+                  <pre className="max-h-72 overflow-auto border-t border-border bg-canvas p-3 font-mono text-xs text-primary">
+                    {JSON.stringify(sig, null, 2)}
+                  </pre>
+                </details>
               </div>
-              <pre className="max-h-72 overflow-auto rounded border border-border bg-canvas p-3 font-mono text-xs text-primary">
-                {JSON.stringify(sig, null, 2)}
-              </pre>
-            </div>
-          </Disclosure>
+            </Disclosure>
         </>
       )}
     </ModuleCard>

@@ -996,6 +996,8 @@ def _build_events_radar(conn: sqlite3.Connection) -> EventsRadarResponse:
         and item.oos_snapshot.verdict == "insufficient_oos"
         and item.oos_peek_count < ev_val.MAX_OOS_PEEKS_UNCONTAMINATED
     ]
+    waiting_oos_ids = {item.event_id for item in waiting_oos_pool}
+    watch_pool_disjoint = [item for item in watch_pool if item.event_id not in waiting_oos_ids]
 
     confluence_rep = ev.compute_orthogonal_confluence(
         confluence_inputs,
@@ -1013,7 +1015,7 @@ def _build_events_radar(conn: sqlite3.Connection) -> EventsRadarResponse:
         published_active=published_active,
         published_all=published_all,
         waiting_oos_pool=waiting_oos_pool,
-        watch_pool=watch_pool,
+        watch_pool=watch_pool_disjoint,
         confluence=_confluence_report_to_model(confluence_rep),
     )
 
@@ -1227,6 +1229,12 @@ def _build_event_timeline(conn: sqlite3.Connection, event_id: int) -> EventTimel
             direction=spec.gate.direction,
             metric=spec.gate.metric,
             horizons=ev.DEFAULT_HORIZONS,
+            primary_horizon=spec.gate.primary_horizon,
+            primary_stat_obs_pp=(
+                oos_snapshot.mean_excess_pp
+                if (oos_snapshot is not None and oos_snapshot.mean_excess_pp is not None)
+                else None
+            ),
         )
     else:
         episode_horizons_oos = []

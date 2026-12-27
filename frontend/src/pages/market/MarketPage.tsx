@@ -1,5 +1,5 @@
 import { useQuery, useQueryClient } from '@tanstack/react-query'
-import { ChevronDown, ChevronRight } from 'lucide-react'
+import { ChevronDown, ChevronRight, GripVertical } from 'lucide-react'
 import { Fragment, lazy, Suspense, useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { useLocation, useNavigate, useSearchParams } from 'react-router'
 import {
@@ -191,10 +191,16 @@ export function MarketPage() {
     .filter((g) => g.key !== 'equity' && g.key !== 'concentration')
     .flatMap((g) => g.cards)
     .filter((c) => ANCHOR_KEYS.has(c.key))
-  const totalReadings = (equityGroup?.cards.length ?? 0) + anchorCards.length
+  const coreReadingKeys = new Set(
+    [...(equityGroup?.cards ?? []), ...anchorCards].map((c) => c.key.trim().toUpperCase()),
+  )
+  const totalCoreReadings = (equityGroup?.cards.length ?? 0) + anchorCards.length
   const crossAssetMatrix = data?.cross_asset_matrix ?? volData?.cross_asset_matrix ?? null
   const plumbing = volData?.funding_credit_leverage ?? null
-  const creditItems = volData?.credit_liquidity ?? []
+  const creditItems = (volData?.credit_liquidity ?? []).filter(
+    (item) => !coreReadingKeys.has(item.key.trim().toUpperCase()),
+  )
+  const totalReadings = totalCoreReadings + creditItems.length
   const bTag = breadthTag(breadth.data)
   const conclusion = data?.summary?.conclusion
   const cleanName = conclusion ? (sanitizeRegimeLabel(conclusion.name) ?? conclusion.name) : null
@@ -298,23 +304,13 @@ export function MarketPage() {
 
             {/* Always-visible Liquidity Plumbing Section (#plumbing) */}
             <div data-section="plumbing" className="flex flex-col gap-3">
-              <div className="flex flex-wrap items-center justify-end gap-2">
-                <Segmented
-                  ariaLabel="流动性图表区间"
-                  value={liquidityRange}
-                  options={CHART_RANGE_OPTIONS}
-                  onChange={setLiquidityRange}
-                  size="xs"
-                />
-              </div>
-
               {volQuery.isPending ? (
                 <div id="plumbing" className="scroll-mt-16">
                   <PageSkeleton />
                 </div>
               ) : plumbing ? (
                 <Suspense fallback={<PageSkeleton />}>
-                  <PlumbingPanel data={plumbing} range={liquidityRange} />
+                  <PlumbingPanel data={plumbing} range={liquidityRange} onRangeChange={setLiquidityRange} />
                 </Suspense>
               ) : (
                 <section
@@ -322,6 +318,15 @@ export function MarketPage() {
                   data-module-id="market:liquidity-plumbing"
                   className="tb-plate scroll-mt-16 p-6 text-center text-xs text-muted"
                 >
+                  <div className="mb-3 flex flex-wrap items-center justify-end gap-2">
+                    <Segmented
+                      ariaLabel="流动性图表区间"
+                      value={liquidityRange}
+                      options={CHART_RANGE_OPTIONS}
+                      onChange={setLiquidityRange}
+                      size="xs"
+                    />
+                  </div>
                   暂无联储隔夜资金管道数据，待宏观数据同步后展示。
                 </section>
               )}
@@ -350,16 +355,16 @@ export function MarketPage() {
               </Disclosure>
             )}
 
-            {(totalReadings > 0 || creditItems.length > 0) && (
+            {totalReadings > 0 && (
               <Disclosure
                 ariaLabel="核心利率与信用明细折叠栏"
                 label="核心利率与信用读数明细"
-                summary={`共 ${totalReadings + creditItems.length} 项利率、利差与宏观锚`}
-                badge={<span className="font-mono text-xs text-muted tabular-nums">{totalReadings + creditItems.length} 项</span>}
+                summary={`共 ${totalReadings} 项利率、利差与宏观锚`}
+                badge={<span className="font-mono text-xs text-muted tabular-nums">{totalReadings} 项</span>}
                 defaultOpen={false}
               >
                 <div className="flex flex-col gap-4 p-4">
-                  {totalReadings > 0 && (
+                  {totalCoreReadings > 0 && (
                     <CoreReadingsTable
                       equityTitle={equityGroup?.title ?? '股票与广度'}
                       equityCards={equityGroup?.cards ?? []}
@@ -596,14 +601,20 @@ function CoreReadingsTable({
   return (
     <section
       {...coreDragProps}
-      title={DRAG_TOOLTIP}
       aria-label="核心风险与利率锚"
       className="tb-porcelain overflow-x-auto"
     >
       <table className="w-full border-collapse text-table tabular-nums">
         <thead className="sticky top-0 z-10 bg-elevated text-xs text-muted">
           <tr className="border-b border-border">
-            <th className="h-9 px-3 text-left font-medium">指标</th>
+            <th className="h-9 px-3 text-left font-medium">
+              <span className="inline-flex items-center gap-1.5">
+                <span title={DRAG_TOOLTIP} className="inline-flex shrink-0 cursor-grab items-center text-muted">
+                  <GripVertical className="h-3.5 w-3.5" aria-hidden="true" />
+                </span>
+                <span>指标</span>
+              </span>
+            </th>
             <th className="h-9 px-3 text-right font-medium">读数</th>
             <th className="h-9 px-3 text-right font-medium">1日</th>
             <th className="h-9 px-3 text-right font-medium">1月</th>
@@ -718,14 +729,20 @@ function CreditLiquidityTable({
   return (
     <section
       {...creditDragProps}
-      title={DRAG_TOOLTIP}
       aria-label="信用与跨资产流动性"
       className="tb-porcelain overflow-x-auto"
     >
       <table className="w-full border-collapse text-table tabular-nums">
         <thead className="bg-elevated text-xs text-secondary">
           <tr className="border-b border-border">
-            <th className="h-9 px-3 text-left font-medium">名称</th>
+            <th className="h-9 px-3 text-left font-medium">
+              <span className="inline-flex items-center gap-1.5">
+                <span title={DRAG_TOOLTIP} className="inline-flex shrink-0 cursor-grab items-center text-muted">
+                  <GripVertical className="h-3.5 w-3.5" aria-hidden="true" />
+                </span>
+                <span>名称</span>
+              </span>
+            </th>
             <th className="h-9 px-2.5 text-right font-medium">读数</th>
             <th className="h-9 px-2.5 text-right font-medium">1日</th>
             <th className="h-9 px-2.5 text-right font-medium">1周</th>

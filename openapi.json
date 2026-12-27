@@ -27442,6 +27442,17 @@
               }
             ],
             "title": "Rev Cagr 3Y Pct"
+          },
+          "expectation_gap_pp": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Expectation Gap Pp"
           }
         },
         "type": "object",
@@ -27653,6 +27664,17 @@
               }
             ],
             "title": "Band Pct"
+          },
+          "percentile_5y": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Percentile 5Y"
           }
         },
         "type": "object",
@@ -27740,6 +27762,152 @@
         },
         "type": "object",
         "title": "RadarBacklogCountsModel"
+      },
+      "RadarBreadthSummaryModel": {
+        "properties": {
+          "as_of": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "As Of"
+          },
+          "above_50ma_pct": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Above 50Ma Pct"
+          },
+          "above_200ma_pct": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Above 200Ma Pct"
+          },
+          "state": {
+            "type": "string",
+            "enum": [
+              "structural_narrowing",
+              "breadth_thrust",
+              "capitulation_washout",
+              "short_term_crowded",
+              "balanced",
+              "unknown"
+            ],
+            "title": "State",
+            "default": "unknown"
+          },
+          "label_zh": {
+            "type": "string",
+            "title": "Label Zh",
+            "default": ""
+          },
+          "tone": {
+            "type": "string",
+            "enum": [
+              "pos",
+              "neutral",
+              "warn",
+              "neg"
+            ],
+            "title": "Tone",
+            "default": "neutral"
+          }
+        },
+        "type": "object",
+        "title": "RadarBreadthSummaryModel"
+      },
+      "RadarCockpitScalarsModel": {
+        "properties": {
+          "fx_gold": {
+            "items": {
+              "$ref": "#/components/schemas/RadarFxGoldItemModel"
+            },
+            "type": "array",
+            "title": "Fx Gold"
+          },
+          "postclose_confirmation": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/PostcloseConfirmationModel"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "breadth_summary": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/RadarBreadthSummaryModel"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "rotation_counts": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/RadarRotationCountsModel"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "volume_pcr": {
+            "items": {
+              "$ref": "#/components/schemas/OptionsVolumePcrRowModel"
+            },
+            "type": "array",
+            "title": "Volume Pcr"
+          },
+          "opex_summary": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/OpexContextModel"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "sector_tiles": {
+            "items": {
+              "$ref": "#/components/schemas/RadarSectorTileModel"
+            },
+            "type": "array",
+            "title": "Sector Tiles"
+          },
+          "production_brief": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/RadarProductionBriefModel"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          }
+        },
+        "type": "object",
+        "title": "RadarCockpitScalarsModel",
+        "description": "Lightweight inline scalars bundled on `/api/screens/radar` to eliminate 6 fetches."
       },
       "RadarCollateralStateModel": {
         "properties": {
@@ -28195,6 +28363,84 @@
         },
         "type": "object",
         "title": "RadarFeedFreshnessModel"
+      },
+      "RadarFxGoldItemModel": {
+        "properties": {
+          "key": {
+            "type": "string",
+            "enum": [
+              "dxy",
+              "gold",
+              "usdjpy"
+            ],
+            "title": "Key"
+          },
+          "symbol": {
+            "type": "string",
+            "title": "Symbol"
+          },
+          "label": {
+            "type": "string",
+            "title": "Label"
+          },
+          "value": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Value"
+          },
+          "change_1w": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Change 1W"
+          },
+          "state": {
+            "anyOf": [
+              {
+                "type": "string",
+                "enum": [
+                  "normal",
+                  "alert",
+                  "high",
+                  "unknown"
+                ]
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "State"
+          },
+          "as_of": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "As Of"
+          }
+        },
+        "type": "object",
+        "required": [
+          "key",
+          "symbol",
+          "label"
+        ],
+        "title": "RadarFxGoldItemModel"
       },
       "RadarHistoricalAnalog": {
         "properties": {
@@ -28904,6 +29150,154 @@
         ],
         "title": "RadarPillarItemModel"
       },
+      "RadarProductionBriefModel": {
+        "properties": {
+          "p1_state": {
+            "type": "string",
+            "enum": [
+              "normal",
+              "caution",
+              "red",
+              "unknown"
+            ],
+            "title": "P1 State",
+            "default": "unknown"
+          },
+          "p1_state_label": {
+            "type": "string",
+            "title": "P1 State Label",
+            "default": "数据不足"
+          },
+          "p1_haircut": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "P1 Haircut"
+          },
+          "p2_primary_symbol": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "P2 Primary Symbol"
+          },
+          "p2_rung": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "P2 Rung"
+          },
+          "p2_rung_label": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "P2 Rung Label"
+          },
+          "p2_target_exposure": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "P2 Target Exposure"
+          },
+          "p3_status": {
+            "type": "string",
+            "enum": [
+              "ok",
+              "insufficient_data"
+            ],
+            "title": "P3 Status",
+            "default": "insufficient_data"
+          },
+          "p3_spy_above_200dma": {
+            "anyOf": [
+              {
+                "type": "boolean"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "P3 Spy Above 200Dma"
+          },
+          "p3_top_symbols": {
+            "items": {
+              "type": "string"
+            },
+            "type": "array",
+            "title": "P3 Top Symbols"
+          },
+          "p3_defensive_asset": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "P3 Defensive Asset"
+          },
+          "effective_equity_budget": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Effective Equity Budget"
+          },
+          "defensive_weight": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Defensive Weight"
+          },
+          "cash_weight": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Cash Weight"
+          }
+        },
+        "type": "object",
+        "title": "RadarProductionBriefModel"
+      },
       "RadarProductionSummaryModel": {
         "properties": {
           "p1": {
@@ -28952,6 +29346,68 @@
           "signal"
         ],
         "title": "RadarPromotedStrategyItemModel"
+      },
+      "RadarRotationCountsModel": {
+        "properties": {
+          "as_of": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "As Of"
+          },
+          "target_sector_count": {
+            "type": "integer",
+            "title": "Target Sector Count",
+            "default": 0
+          },
+          "healthy_count": {
+            "type": "integer",
+            "title": "Healthy Count",
+            "default": 0
+          },
+          "leader_dry_up_count": {
+            "type": "integer",
+            "title": "Leader Dry Up Count",
+            "default": 0
+          },
+          "overextended_count": {
+            "type": "integer",
+            "title": "Overextended Count",
+            "default": 0
+          },
+          "target_sectors": {
+            "items": {
+              "$ref": "#/components/schemas/RadarRotationTargetModel"
+            },
+            "type": "array",
+            "title": "Target Sectors"
+          }
+        },
+        "type": "object",
+        "title": "RadarRotationCountsModel"
+      },
+      "RadarRotationTargetModel": {
+        "properties": {
+          "symbol": {
+            "type": "string",
+            "title": "Symbol"
+          },
+          "group": {
+            "type": "string",
+            "title": "Group"
+          }
+        },
+        "type": "object",
+        "required": [
+          "symbol",
+          "group"
+        ],
+        "title": "RadarRotationTargetModel"
       },
       "RadarScreenResponse": {
         "properties": {
@@ -29019,6 +29475,16 @@
             "anyOf": [
               {
                 "$ref": "#/components/schemas/RadarProductionSummaryModel"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "cockpit_scalars": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/RadarCockpitScalarsModel"
               },
               {
                 "type": "null"
@@ -29185,6 +29651,113 @@
           "events_radar"
         ],
         "title": "RadarScreenResponse"
+      },
+      "RadarSectorTileModel": {
+        "properties": {
+          "symbol": {
+            "type": "string",
+            "title": "Symbol"
+          },
+          "label": {
+            "type": "string",
+            "title": "Label"
+          },
+          "short_label": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Short Label"
+          },
+          "group": {
+            "type": "string",
+            "enum": [
+              "xl",
+              "themes"
+            ],
+            "title": "Group"
+          },
+          "kind": {
+            "type": "string",
+            "enum": [
+              "etf",
+              "basket"
+            ],
+            "title": "Kind",
+            "default": "etf"
+          },
+          "asset_class": {
+            "type": "string",
+            "title": "Asset Class",
+            "default": "etf"
+          },
+          "rel_1d": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Rel 1D"
+          },
+          "rel_1w": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Rel 1W"
+          },
+          "rel_1m": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Rel 1M"
+          },
+          "quadrant": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Quadrant"
+          },
+          "as_of": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "As Of"
+          }
+        },
+        "type": "object",
+        "required": [
+          "symbol",
+          "label",
+          "group"
+        ],
+        "title": "RadarSectorTileModel"
       },
       "RadarVerdictChipModel": {
         "properties": {
@@ -35291,6 +35864,28 @@
           "cash_weight": {
             "type": "number",
             "title": "Cash Weight"
+          },
+          "risky_exposure": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Risky Exposure"
+          },
+          "defensive_bond_weight": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Defensive Bond Weight"
           }
         },
         "type": "object",

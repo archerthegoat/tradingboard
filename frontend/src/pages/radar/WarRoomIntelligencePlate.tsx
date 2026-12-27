@@ -24,6 +24,17 @@ import { WatchlistSymbolAlertsPanel } from './WatchlistSymbolAlertsPanel'
 type SectorsScreenModel = components['schemas']['SectorsScreen']
 type VolatilityScreenModel = components['schemas']['VolatilityScreen']
 
+const WEIGHTING_LABELS: Record<string, string> = {
+  equal_weight: '等权重',
+  inverse_vol: '逆波动',
+  erc: '等风险贡献',
+}
+
+function formatWeightingLabel(raw: string | null | undefined): string {
+  if (!raw) return '自定义'
+  return WEIGHTING_LABELS[raw.trim().toLowerCase()] ?? raw
+}
+
 function isCoreBucket(raw: string | null | undefined): boolean {
   const b = (raw ?? '').trim().toLowerCase()
   return b === 'portfolio' || b === 'plan'
@@ -201,8 +212,8 @@ export function WarRoomIntelligencePlate({
       {aiBrief}
 
       {/* Row 1: 6/6 Equal Frosted Plates */}
-      <div className="grid grid-cols-1 gap-5 lg:grid-cols-12 lg:items-start">
-        <div className="tb-plate flex flex-col p-5 sm:p-6 lg:col-span-6">
+      <div className="grid grid-cols-1 gap-5 lg:grid-cols-12 lg:items-stretch">
+        <div className="tb-plate flex h-full flex-col p-5 sm:p-6 lg:col-span-6">
           <RadarExpectedRangesSection
             volatility={volatility}
             market={market}
@@ -210,15 +221,15 @@ export function WarRoomIntelligencePlate({
           />
         </div>
 
-        <div className="tb-plate flex flex-col p-5 sm:p-6 lg:col-span-6">
+        <div className="tb-plate flex h-full flex-col p-5 sm:p-6 lg:col-span-6">
           <RadarSectorMomentumSection sectors={sectors} onSelectEtf={openQuickFact} />
         </div>
       </div>
 
       {/* Row 2: 7/5 Asymmetric Intelligence Plates */}
-      <div className="grid grid-cols-1 gap-5 text-xs lg:grid-cols-12 lg:items-start">
+      <div className="grid grid-cols-1 gap-5 text-xs lg:grid-cols-12 lg:items-stretch">
         {/* Left 7/12: 72h 全中文宏观电报流 + 宏观四柱·广度 footer */}
-        <div className="flex min-w-0 flex-col lg:col-span-7">
+        <div className="flex min-w-0 flex-col lg:col-span-7 [&>*]:h-full">
           <RadarMacroCatalystsPanel
             marketVerdict={marketVerdict}
             market={market}
@@ -228,17 +239,18 @@ export function WarRoomIntelligencePlate({
           />
         </div>
 
-        {/* Right 5/12: 自选提醒 & 实盘信号 (no artificial h-full stretch) */}
+        {/* Right 5/12: 自选提醒 & 实盘信号 (balanced stretch with snapshot well anchored at bottom) */}
         <article
           {...watchlistDragProps}
-          title={DRAG_TOOLTIP}
           data-testid="war-room-watchlist-quant-card"
-          className="tb-plate flex min-w-0 flex-col gap-4 p-5 sm:p-6 lg:col-span-5"
+          className="tb-plate flex h-full min-w-0 flex-col justify-between gap-4 p-5 sm:p-6 lg:col-span-5"
         >
           <div className="flex flex-col gap-3">
             <header className="flex cursor-grab flex-wrap items-center justify-between gap-2 select-none active:cursor-grabbing">
               <div className="flex min-w-0 items-center gap-1.5">
-                <GripVertical className="h-3.5 w-3.5 shrink-0 text-muted" aria-hidden="true" />
+                <span title={DRAG_TOOLTIP} className="inline-flex shrink-0 items-center text-muted">
+                  <GripVertical className="h-3.5 w-3.5" aria-hidden="true" />
+                </span>
                 <h2 className="text-sm font-semibold tracking-tight text-primary">自选提醒 & 量化信号</h2>
               </div>
               {kpis.pendingCount > 0 && (
@@ -285,13 +297,14 @@ export function WarRoomIntelligencePlate({
           {/* Live P1/P2/P3 Signal Summary Well (replaces all-0 lab counts) */}
           <div
             {...quantSnapshotDragProps}
-            title={DRAG_TOOLTIP}
             data-testid="radar-quant-signals-well"
-            className="tb-porcelain flex cursor-grab flex-col gap-3 px-4 py-3.5 text-xs tabular-nums active:cursor-grabbing"
+            className="tb-porcelain mt-auto flex cursor-grab flex-col gap-3 px-4 py-3.5 text-xs tabular-nums active:cursor-grabbing"
           >
             <div className="flex flex-wrap items-center justify-between gap-2">
               <span className="inline-flex items-center gap-1.5 font-medium text-secondary">
-                <GripVertical className="h-3.5 w-3.5 shrink-0 text-muted" aria-hidden="true" />
+                <span title={DRAG_TOOLTIP} className="inline-flex shrink-0 items-center text-muted">
+                  <GripVertical className="h-3.5 w-3.5" aria-hidden="true" />
+                </span>
                 <Radio
                   className={cn(
                     'h-3.5 w-3.5',
@@ -352,7 +365,7 @@ export function WarRoomIntelligencePlate({
                 <span className="inline-flex min-w-0 items-center gap-1.5 font-medium">
                   <Pin className="h-3.5 w-3.5 shrink-0" aria-hidden="true" />
                   <span className="truncate">
-                    已钉选配方 ({pinnedCombinerPreset.weighting})
+                    已钉选配方 ({formatWeightingLabel(pinnedCombinerPreset.weighting)})
                   </span>
                 </span>
                 <span className="shrink-0 font-mono text-xs text-secondary">

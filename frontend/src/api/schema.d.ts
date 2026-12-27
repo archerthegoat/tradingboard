@@ -8521,6 +8521,8 @@ export interface components {
             implied_growth_pct?: number | null;
             /** Rev Cagr 3Y Pct */
             rev_cagr_3y_pct?: number | null;
+            /** Expectation Gap Pp */
+            expectation_gap_pp?: number | null;
         };
         /**
          * QuickFactSectorPlaybookSummaryModel
@@ -8582,6 +8584,8 @@ export interface components {
             p80?: number | null;
             /** Band Pct */
             band_pct?: number | null;
+            /** Percentile 5Y */
+            percentile_5y?: number | null;
         };
         /** RadarActiveEventItemModel */
         RadarActiveEventItemModel: {
@@ -8624,6 +8628,49 @@ export interface components {
              * @default 0
              */
             unreviewed_dev_ready: number;
+        };
+        /** RadarBreadthSummaryModel */
+        RadarBreadthSummaryModel: {
+            /** As Of */
+            as_of?: string | null;
+            /** Above 50Ma Pct */
+            above_50ma_pct?: number | null;
+            /** Above 200Ma Pct */
+            above_200ma_pct?: number | null;
+            /**
+             * State
+             * @default unknown
+             * @enum {string}
+             */
+            state: "structural_narrowing" | "breadth_thrust" | "capitulation_washout" | "short_term_crowded" | "balanced" | "unknown";
+            /**
+             * Label Zh
+             * @default
+             */
+            label_zh: string;
+            /**
+             * Tone
+             * @default neutral
+             * @enum {string}
+             */
+            tone: "pos" | "neutral" | "warn" | "neg";
+        };
+        /**
+         * RadarCockpitScalarsModel
+         * @description Lightweight inline scalars bundled on `/api/screens/radar` to eliminate 6 fetches.
+         */
+        RadarCockpitScalarsModel: {
+            /** Fx Gold */
+            fx_gold?: components["schemas"]["RadarFxGoldItemModel"][];
+            postclose_confirmation?: components["schemas"]["PostcloseConfirmationModel"] | null;
+            breadth_summary?: components["schemas"]["RadarBreadthSummaryModel"] | null;
+            rotation_counts?: components["schemas"]["RadarRotationCountsModel"] | null;
+            /** Volume Pcr */
+            volume_pcr?: components["schemas"]["OptionsVolumePcrRowModel"][];
+            opex_summary?: components["schemas"]["OpexContextModel"] | null;
+            /** Sector Tiles */
+            sector_tiles?: components["schemas"]["RadarSectorTileModel"][];
+            production_brief?: components["schemas"]["RadarProductionBriefModel"] | null;
         };
         /**
          * RadarCollateralStateModel
@@ -8778,6 +8825,26 @@ export interface components {
              * @default 0
              */
             news_count_72h: number;
+        };
+        /** RadarFxGoldItemModel */
+        RadarFxGoldItemModel: {
+            /**
+             * Key
+             * @enum {string}
+             */
+            key: "dxy" | "gold" | "usdjpy";
+            /** Symbol */
+            symbol: string;
+            /** Label */
+            label: string;
+            /** Value */
+            value?: number | null;
+            /** Change 1W */
+            change_1w?: number | null;
+            /** State */
+            state?: ("normal" | "alert" | "high" | "unknown") | null;
+            /** As Of */
+            as_of?: string | null;
         };
         /** RadarHistoricalAnalog */
         RadarHistoricalAnalog: {
@@ -9000,6 +9067,48 @@ export interface components {
             /** Sparkline */
             sparkline?: number[];
         };
+        /** RadarProductionBriefModel */
+        RadarProductionBriefModel: {
+            /**
+             * P1 State
+             * @default unknown
+             * @enum {string}
+             */
+            p1_state: "normal" | "caution" | "red" | "unknown";
+            /**
+             * P1 State Label
+             * @default 数据不足
+             */
+            p1_state_label: string;
+            /** P1 Haircut */
+            p1_haircut?: number | null;
+            /** P2 Primary Symbol */
+            p2_primary_symbol?: string | null;
+            /** P2 Rung */
+            p2_rung?: number | null;
+            /** P2 Rung Label */
+            p2_rung_label?: string | null;
+            /** P2 Target Exposure */
+            p2_target_exposure?: number | null;
+            /**
+             * P3 Status
+             * @default insufficient_data
+             * @enum {string}
+             */
+            p3_status: "ok" | "insufficient_data";
+            /** P3 Spy Above 200Dma */
+            p3_spy_above_200dma?: boolean | null;
+            /** P3 Top Symbols */
+            p3_top_symbols?: string[];
+            /** P3 Defensive Asset */
+            p3_defensive_asset?: string | null;
+            /** Effective Equity Budget */
+            effective_equity_budget?: number | null;
+            /** Defensive Weight */
+            defensive_weight?: number | null;
+            /** Cash Weight */
+            cash_weight?: number | null;
+        };
         /** RadarProductionSummaryModel */
         RadarProductionSummaryModel: {
             p1: components["schemas"]["RadarP1SummaryModel"];
@@ -9012,6 +9121,40 @@ export interface components {
             strategy: components["schemas"]["StrategyRecordModel"];
             signal: components["schemas"]["TargetExposureSignalResponse"];
             recent_signal_trace?: components["schemas"]["SignalTraceModel"] | null;
+        };
+        /** RadarRotationCountsModel */
+        RadarRotationCountsModel: {
+            /** As Of */
+            as_of?: string | null;
+            /**
+             * Target Sector Count
+             * @default 0
+             */
+            target_sector_count: number;
+            /**
+             * Healthy Count
+             * @default 0
+             */
+            healthy_count: number;
+            /**
+             * Leader Dry Up Count
+             * @default 0
+             */
+            leader_dry_up_count: number;
+            /**
+             * Overextended Count
+             * @default 0
+             */
+            overextended_count: number;
+            /** Target Sectors */
+            target_sectors?: components["schemas"]["RadarRotationTargetModel"][];
+        };
+        /** RadarRotationTargetModel */
+        RadarRotationTargetModel: {
+            /** Symbol */
+            symbol: string;
+            /** Group */
+            group: string;
         };
         /** RadarScreenResponse */
         RadarScreenResponse: {
@@ -9040,6 +9183,7 @@ export interface components {
             market_summary: components["schemas"]["RadarMarketSummaryModel"];
             macro_stress?: components["schemas"]["MacroStressSnapshotModel"] | null;
             production_summary?: components["schemas"]["RadarProductionSummaryModel"] | null;
+            cockpit_scalars?: components["schemas"]["RadarCockpitScalarsModel"] | null;
             collateral_state?: components["schemas"]["RadarCollateralStateModel"] | null;
             vol_term_hysteresis?: components["schemas"]["RadarVolTermHysteresisModel"] | null;
             spx_path?: components["schemas"]["SpxPathCompactSummaryModel"] | null;
@@ -9083,6 +9227,41 @@ export interface components {
             backlog_counts: components["schemas"]["RadarBacklogCountsModel"];
             feed_freshness?: components["schemas"]["RadarFeedFreshnessModel"];
             events_radar: components["schemas"]["EnrichedEventsRadarResponse"];
+        };
+        /** RadarSectorTileModel */
+        RadarSectorTileModel: {
+            /** Symbol */
+            symbol: string;
+            /** Label */
+            label: string;
+            /** Short Label */
+            short_label?: string | null;
+            /**
+             * Group
+             * @enum {string}
+             */
+            group: "xl" | "themes";
+            /**
+             * Kind
+             * @default etf
+             * @enum {string}
+             */
+            kind: "etf" | "basket";
+            /**
+             * Asset Class
+             * @default etf
+             */
+            asset_class: string;
+            /** Rel 1D */
+            rel_1d?: number | null;
+            /** Rel 1W */
+            rel_1w?: number | null;
+            /** Rel 1M */
+            rel_1m?: number | null;
+            /** Quadrant */
+            quadrant?: string | null;
+            /** As Of */
+            as_of?: string | null;
         };
         /** RadarVerdictChipModel */
         RadarVerdictChipModel: {
@@ -11133,6 +11312,10 @@ export interface components {
             };
             /** Cash Weight */
             cash_weight: number;
+            /** Risky Exposure */
+            risky_exposure?: number | null;
+            /** Defensive Bond Weight */
+            defensive_bond_weight?: number | null;
         };
         /** StrategyCompareCorrelationModel */
         StrategyCompareCorrelationModel: {

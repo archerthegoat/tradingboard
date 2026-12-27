@@ -233,6 +233,8 @@ def _compute_red_flags(
     *,
     margin_cycle_pct_5y: float | None,
     op_margin_pct_5y: float | None,
+    ttm_net_margin_pct: float | None = None,
+    ttm_op_margin_pct: float | None = None,
     net_debt_ebitda: float | None,
     cash_runway_quarters: float | None,
     rev_yoy_pct: float | None,
@@ -243,11 +245,21 @@ def _compute_red_flags(
     flags: list[ValLiteRedFlag] = []
 
     peak_parts: list[str] = []
-    if margin_cycle_pct_5y is not None and margin_cycle_pct_5y >= RED_FLAG_MARGIN_PEAK_PCT:
+    if (
+        margin_cycle_pct_5y is not None
+        and margin_cycle_pct_5y >= RED_FLAG_MARGIN_PEAK_PCT
+        and ttm_net_margin_pct is not None
+        and ttm_net_margin_pct > 0.0
+    ):
         peak_parts.append(f"净利率 5Y 分位 P{margin_cycle_pct_5y:.0f}")
     else:
         pass
-    if op_margin_pct_5y is not None and op_margin_pct_5y >= RED_FLAG_MARGIN_PEAK_PCT:
+    if (
+        op_margin_pct_5y is not None
+        and op_margin_pct_5y >= RED_FLAG_MARGIN_PEAK_PCT
+        and ttm_op_margin_pct is not None
+        and ttm_op_margin_pct > 0.0
+    ):
         peak_parts.append(f"营业利润率 5Y 分位 P{op_margin_pct_5y:.0f}")
     else:
         pass
@@ -547,10 +559,12 @@ def compute_val_lite(
         )
     else:
         pass
+    # Align subtraction/rounding with `valuation.compute_reverse_dcf_range` (2dp CAGR).
     rev_cagr_3y_pct = v.compute_revenue_cagr_3y_pct(income)
     priced_in_gap_pct: float | None = None
     if implied_growth_pct is not None and rev_cagr_3y_pct is not None:
-        priced_in_gap_pct = round(implied_growth_pct - rev_cagr_3y_pct, 2)
+        clean_cagr = round(rev_cagr_3y_pct, 2)
+        priced_in_gap_pct = round(implied_growth_pct - clean_cagr, 2)
     else:
         pass
 
@@ -595,6 +609,8 @@ def compute_val_lite(
     red_flags = _compute_red_flags(
         margin_cycle_pct_5y=margin_cycle_pct_5y,
         op_margin_pct_5y=op_margin_pct_5y,
+        ttm_net_margin_pct=ttm_net_margin_pct,
+        ttm_op_margin_pct=ttm_op_margin_pct,
         net_debt_ebitda=net_debt_ebitda,
         cash_runway_quarters=cash_runway_quarters,
         rev_yoy_pct=rev_yoy_pct,

@@ -433,7 +433,7 @@ test('renders scorecard with prominent independent_episodes warning, 3-group hor
   expect(within(overview).getByRole('button', { name: '量化验证防过拟合口径与协议边界' })).toBeInTheDocument()
 
   // Left list shows live Overview status pill and 可上线 badge on published event
-  const list = screen.getByRole('complementary', { name: '事件列表' })
+  const list = await screen.findByRole('complementary', { name: '事件列表' })
   expect(list).toHaveTextContent('VIX_HIGH')
   expect(list).toHaveTextContent('可上线')
   expect(list).toHaveTextContent('今日已触发')
@@ -2181,6 +2181,8 @@ test('v11.0 EventsVerificationView binds hydrated same_sign_count, aligns drawdo
   expect(devCard).toHaveTextContent('63日最大回撤超额均值')
   expect(devCard).toHaveTextContent('回撤超额')
   expect(devCard).toHaveTextContent('+4.85 pp')
+  expect(devCard).toHaveTextContent('(63d 均值超额)')
+  expect(devCard).not.toHaveTextContent('中位超额')
 
   // v2.1 accordion aria-label (no hardcoded v1.1)
   expect(within(workspace).getByRole('region', { name: '历史 v2.1 重叠日旧口径折叠区' })).toBeInTheDocument()

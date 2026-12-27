@@ -368,9 +368,9 @@ export function MacroChartsTab({
           walcl_t: isNum(computed.lastWalcl) ? Number(computed.lastWalcl.toFixed(2)) : null,
         })}
         actions={
-          <div className="flex flex-wrap items-center gap-2">
-            <Segmented ariaLabel="宏观图表视角切换" value={stageTab} options={STAGE_OPTIONS} onChange={setStageTab} size="xs" />
-            <Segmented ariaLabel="宏观图表时间跨度" value={range} options={RANGE_OPTIONS} onChange={setRange} size="xs" />
+          <div className="flex max-w-full flex-wrap items-center gap-2">
+            <Segmented ariaLabel="宏观图表视角切换" value={stageTab} options={STAGE_OPTIONS} onChange={setStageTab} size="xs" className="shrink-0" />
+            <Segmented ariaLabel="宏观图表时间跨度" value={range} options={RANGE_OPTIONS} onChange={setRange} size="xs" className="shrink-0" />
             <MethodologyPopover
               label="口径"
               title="多年度因果宏观联动图口径"

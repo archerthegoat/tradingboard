@@ -47,10 +47,27 @@ function spanYearsOf(points: readonly EventTimelinePoint[]): number {
   return (last - first) / (365.25 * 86_400_000)
 }
 
+const COND_OP_SYMBOL: Record<string, string> = {
+  ge: '≥',
+  gt: '>',
+  le: '≤',
+  lt: '<',
+  eq: '=',
+  is: '为',
+  is_not: '不为',
+  is_true: '触发',
+  is_false: '未触发',
+}
+
+function formatCondOp(op: string): string {
+  return COND_OP_SYMBOL[op.trim().toLowerCase()] ?? op
+}
+
 function formatCondValue(v: number, unit: string): string {
-  const digits = Math.abs(v) >= 100 ? 1 : 2
+  const digits = Number.isInteger(v) ? 0 : Math.abs(v) >= 100 ? 1 : 2
   const u = unit.trim()
-  return u ? `${v.toFixed(digits)} ${u}` : v.toFixed(digits)
+  if (!u) return v.toFixed(digits)
+  return u === '%' ? `${v.toFixed(digits)}%` : `${v.toFixed(digits)} ${u}`
 }
 
 export function EventTimelineChart({
@@ -298,18 +315,24 @@ export function EventTimelineChart({
       (activeCondition.thresholds?.length ?? 0) > 0
         ? activeCondition.thresholds!
         : Number.isFinite(activeCondition.threshold)
-          ? [{ op: activeCondition.op, value: activeCondition.threshold, label: `${activeCondition.op} ${activeCondition.threshold}` }]
+          ? [{ op: activeCondition.op, value: activeCondition.threshold, label: `${formatCondOp(activeCondition.op)} ${formatCondValue(activeCondition.threshold, activeCondition.unit)}` }]
           : []
+
+    const formatThresholdLabel = (t: { op: string; value: number; label?: string | null }) => {
+      if (t.label && !/\b(?:ge|gt|le|lt|eq)\b/i.test(t.label)) return t.label
+      return `${formatCondOp(t.op)} ${formatCondValue(t.value, activeCondition.unit)}`
+    }
 
     const priceLines: ChartPriceLine[] = rawThresholds
       .filter((t) => Number.isFinite(t.value))
       .map((t) => ({
         price: t.value,
         color: CHART_COLORS.warn,
-        title: t.label || `${t.op} ${t.value}`,
+        title: formatThresholdLabel(t),
         lineStyle: 'dashed' as const,
       }))
 
+    // Avoid colliding left-edge horizontal pill with top OOS vertical seal pill by omitting duplicate canvas pill when priceLine axis label already displays it.
     const thresholds: HorizontalThreshold[] = rawThresholds
       .filter((t) => Number.isFinite(t.value))
       .map((t, idx) => ({
@@ -317,7 +340,7 @@ export function EventTimelineChart({
         price: t.value,
         color: CHART_COLORS.warn,
         glowColor: CHART_COLORS.glowWarn,
-        label: t.label || `${t.op} ${formatCondValue(t.value, activeCondition.unit)}`,
+        label: '',
         dash: [5, 4],
       }))
 
@@ -576,7 +599,7 @@ export function EventTimelineChart({
                 priceLines={conditionChartConfig.priceLines}
                 visibleRange={focusedVisibleRange}
                 showTimeAxis
-                paneTitle={`触发指标 · ${activeCondition.label || activeCondition.reading} (${activeCondition.op} ${formatCondValue(activeCondition.threshold, activeCondition.unit)})`}
+                paneTitle={`触发指标 · ${activeCondition.label || activeCondition.reading} (${formatCondOp(activeCondition.op)} ${formatCondValue(activeCondition.threshold, activeCondition.unit)})`}
                 externalCrosshairTime={hoveredTime}
                 onCrosshairTimeChange={(t) => syncCrosshair('cond', t)}
                 onChartReady={handleCondReady}

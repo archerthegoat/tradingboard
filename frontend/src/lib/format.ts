@@ -5,7 +5,8 @@ export function price(value: number | null | undefined): string {
 
 export function percent(value: number | null | undefined): string {
   if (value == null) return '—'
-  return `${value > 0 ? '+' : ''}${value.toFixed(2)}%`
+  const normalized = Math.abs(value) < 0.005 ? 0 : value
+  return `${normalized > 0 ? '+' : ''}${normalized.toFixed(2)}%`
 }
 
 type Unit = '' | '%' | 'pp'
@@ -21,7 +22,8 @@ export function reading(value: number | null | undefined, unit: Unit): string {
 export function delta(value: number | null | undefined, mode: 'pct' | 'diff', unit: Unit): string {
   if (value == null) return '—'
   if (mode === 'pct') return percent(value)
-  const text = `${value > 0 ? '+' : ''}${value.toFixed(2)}`
+  const normalized = Math.abs(value) < 0.005 ? 0 : value
+  const text = `${normalized > 0 ? '+' : ''}${normalized.toFixed(2)}`
   return unit === '' ? text : `${text} pp`
 }
 

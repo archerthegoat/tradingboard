@@ -28,12 +28,18 @@ from app.domain import macro_stress, options_chain, risk, strategy_fast, verify_
 from app.domain import market as market_domain
 from app.domain import portfolio_combiner as pc
 from app.domain import radar_synthesis as rsynth
+from app.domain import rrg as rrg_domain
+from app.domain import sectors as sectors_domain
 from app.domain import strategy_engine as eng
 from app.domain import strategy_spec as sp
+from app.screens import breadth as breadth_screen
 from app.screens import market as market_screen
 from app.screens import memo
 from app.screens import news as news_screen
+from app.screens import options as options_screen
 from app.screens import pillars as pillars_screen
+from app.screens import rotation_pullbacks as rotation_pullbacks_screen
+from app.screens import sectors as sectors_screen
 from app.screens import valuation as valuation_screen
 from app.screens import volatility as volatility_screen
 from app.screens._events_eval import _events_db_watermark
@@ -402,6 +408,83 @@ class RadarVerdictSlotModel(BaseModel):
     chips: list[RadarVerdictChipModel] = Field(default_factory=list)
 
 
+class RadarFxGoldItemModel(BaseModel):
+    key: Literal["dxy", "gold", "usdjpy"]
+    symbol: str
+    label: str
+    value: float | None = None
+    change_1w: float | None = None
+    state: risk.State | None = None
+    as_of: str | None = None
+
+
+class RadarBreadthSummaryModel(BaseModel):
+    as_of: str | None = None
+    above_50ma_pct: float | None = None
+    above_200ma_pct: float | None = None
+    state: md.BreadthStateCode = "unknown"
+    label_zh: str = ""
+    tone: md.Tone = "neutral"
+
+
+class RadarRotationTargetModel(BaseModel):
+    symbol: str
+    group: str
+
+
+class RadarRotationCountsModel(BaseModel):
+    as_of: str | None = None
+    target_sector_count: int = 0
+    healthy_count: int = 0
+    leader_dry_up_count: int = 0
+    overextended_count: int = 0
+    target_sectors: list[RadarRotationTargetModel] = Field(default_factory=list)
+
+
+class RadarSectorTileModel(BaseModel):
+    symbol: str
+    label: str
+    short_label: str | None = None
+    group: Literal["xl", "themes"]
+    kind: Literal["etf", "basket"] = "etf"
+    asset_class: str = "etf"
+    rel_1d: float | None = None
+    rel_1w: float | None = None
+    rel_1m: float | None = None
+    quadrant: str | None = None
+    as_of: str | None = None
+
+
+class RadarProductionBriefModel(BaseModel):
+    p1_state: pillars_screen.pp.P1State = "unknown"
+    p1_state_label: str = "数据不足"
+    p1_haircut: float | None = None
+    p2_primary_symbol: str | None = None
+    p2_rung: float | None = None
+    p2_rung_label: str | None = None
+    p2_target_exposure: float | None = None
+    p3_status: pillars_screen.pp.P3State = "insufficient_data"
+    p3_spy_above_200dma: bool | None = None
+    p3_top_symbols: list[str] = Field(default_factory=list)
+    p3_defensive_asset: str | None = None
+    effective_equity_budget: float | None = None
+    defensive_weight: float | None = None
+    cash_weight: float | None = None
+
+
+class RadarCockpitScalarsModel(BaseModel):
+    """Lightweight inline scalars bundled on `/api/screens/radar` to eliminate 6 fetches."""
+
+    fx_gold: list[RadarFxGoldItemModel] = Field(default_factory=list)
+    postclose_confirmation: market_screen.PostcloseConfirmationModel | None = None
+    breadth_summary: RadarBreadthSummaryModel | None = None
+    rotation_counts: RadarRotationCountsModel | None = None
+    volume_pcr: list[options_screen.OptionsVolumePcrRowModel] = Field(default_factory=list)
+    opex_summary: options_screen.OpexContextModel | None = None
+    sector_tiles: list[RadarSectorTileModel] = Field(default_factory=list)
+    production_brief: RadarProductionBriefModel | None = None
+
+
 class RadarScreenResponse(BaseModel):
     schema_version: Literal["tb.radar/1"] = "tb.radar/1"
     as_of: str | None = None
@@ -413,6 +496,7 @@ class RadarScreenResponse(BaseModel):
     market_summary: RadarMarketSummaryModel
     macro_stress: market_screen.MacroStressSnapshotModel | None = None
     production_summary: RadarProductionSummaryModel | None = None
+    cockpit_scalars: RadarCockpitScalarsModel | None = None
     collateral_state: RadarCollateralStateModel | None = None
     vol_term_hysteresis: RadarVolTermHysteresisModel | None = None
     spx_path: volatility_screen.SpxPathCompactSummaryModel | None = None
@@ -2347,6 +2431,284 @@ class _RadarWlOverlay(BaseModel):
     watchlist_updated_at: str | None = None
 
 
+def _build_fx_gold_scalars(
+    ms_full: market_screen.MarketScreen,
+    collateral_state: RadarCollateralStateModel,
+) -> list[RadarFxGoldItemModel]:
+    cards: dict[str, market_screen.Card] = {}
+    for grp in ms_full.groups:
+        for card in grp.cards:
+            cards[card.key.upper()] = card
+    jpy_alert = (
+        ms_full.fed_pivots_and_carry.jpy_carry_alert
+        if ms_full.fed_pivots_and_carry is not None
+        else None
+    )
+    dxy = cards.get("DXY")
+    gold_spot = cards.get("GOLD")
+    gold = gold_spot if gold_spot is not None else cards.get("GLD")
+    usdjpy = cards.get("USDJPY")
+
+    dxy_1w = (
+        dxy.change_1w
+        if (dxy is not None and dxy.change_1w is not None)
+        else collateral_state.dxy_5d_pct
+    )
+    gold_1w = (
+        gold.change_1w
+        if (gold is not None and gold.change_1w is not None)
+        else collateral_state.gld_5d_pct
+    )
+    jpy_val = (
+        usdjpy.value
+        if (usdjpy is not None and usdjpy.value is not None)
+        else (jpy_alert.usdjpy_now if jpy_alert is not None else None)
+    )
+    jpy_1w = (
+        usdjpy.change_1w
+        if (usdjpy is not None and usdjpy.change_1w is not None)
+        else (jpy_alert.usdjpy_5d_pct if jpy_alert is not None else None)
+    )
+    return [
+        RadarFxGoldItemModel(
+            key="dxy",
+            symbol="DXY",
+            label="DXY 美元",
+            value=dxy.value if dxy is not None else None,
+            change_1w=dxy_1w,
+            state=dxy.state if dxy is not None else None,
+            as_of=dxy.as_of if dxy is not None else collateral_state.as_of,
+        ),
+        RadarFxGoldItemModel(
+            key="gold",
+            symbol="GOLD" if gold_spot is not None else "GLD",
+            label="现货黄金 XAU" if gold_spot is not None else "黄金 ETF (GLD)",
+            value=gold.value if gold is not None else None,
+            change_1w=gold_1w,
+            state=gold.state if gold is not None else None,
+            as_of=gold.as_of if gold is not None else collateral_state.as_of,
+        ),
+        RadarFxGoldItemModel(
+            key="usdjpy",
+            symbol="USDJPY",
+            label="USD/JPY",
+            value=jpy_val,
+            change_1w=jpy_1w,
+            state=usdjpy.state if usdjpy is not None else None,
+            as_of=(
+                usdjpy.as_of
+                if usdjpy is not None
+                else (jpy_alert.as_of if jpy_alert is not None else ms_full.as_of)
+            ),
+        ),
+    ]
+
+
+def _build_sector_tiles(
+    conn: sqlite3.Connection,
+    now: datetime,
+) -> list[RadarSectorTileModel]:
+    """Build compact `xl` + `themes` relative-momentum tiles without 500-SPX tier queries."""
+    bucket = sectors_screen._sectors_session_bucket(now)
+    hit, cached = memo.peek(conn, sectors_screen._sectors_cache_key(None), session_day=bucket)
+    if hit and isinstance(cached, sectors_screen.SectorsScreen):
+        tiles: list[RadarSectorTileModel] = []
+        for grp in cached.groups:
+            if grp.key not in ("xl", "themes"):
+                continue
+            else:
+                pass
+            grp_lit: Literal["xl", "themes"] = "xl" if grp.key == "xl" else "themes"
+            for row in grp.rows:
+                sym = row.symbol.strip().upper()
+                if not sym or sym == "SPY":
+                    continue
+                else:
+                    pass
+                is_basket = row.asset_class == "basket"
+                tiles.append(
+                    RadarSectorTileModel(
+                        symbol=sym,
+                        label=row.short_label or row.label or sym,
+                        short_label=row.short_label,
+                        group=grp_lit,
+                        kind="basket" if is_basket else "etf",
+                        asset_class=row.asset_class,
+                        rel_1d=row.rel_1d,
+                        rel_1w=row.rel_1w,
+                        rel_1m=row.rel_1m,
+                        quadrant=row.quadrant,
+                        as_of=row.as_of,
+                    )
+                )
+        return tiles
+    else:
+        pass
+
+    try:
+        bars, _, _, _, _, basket_labels_map = sectors_screen._load_screen_baskets_live(
+            conn, preload_tier_facts=False
+        )
+    except (sqlite3.OperationalError, ValueError, KeyError):
+        return []
+    spy_bars = bars.get("SPY") or []
+    if not spy_bars:
+        return []
+    else:
+        pass
+    spy_closes = sectors_screen._closes(spy_bars)
+    spy_weekly = sectors_screen._weekly(spy_bars, now)
+    tiles_out: list[RadarSectorTileModel] = []
+    for grp_key, _, members in SECTOR_GROUPS:
+        if grp_key not in ("xl", "themes"):
+            continue
+        else:
+            pass
+        grp_lit_live: Literal["xl", "themes"] = "xl" if grp_key == "xl" else "themes"
+        for raw_sym in members:
+            sym = raw_sym.upper()
+            if sym == "SPY":
+                continue
+            else:
+                pass
+            sym_bars = bars.get(sym) or []
+            if not sym_bars:
+                continue
+            else:
+                pass
+            closes = sectors_screen._closes(sym_bars)
+            pts = rrg_domain.rrg(sectors_screen._weekly(sym_bars, now), spy_weekly)
+            quad = rrg_domain.quadrant(pts[-1]) if pts else None
+            ac = sectors_screen.sector_asset_class(sym)
+            is_basket = ac == "basket"
+            row_label = (
+                basket_labels_map.get(sym, sectors_screen.LABELS.get(sym, sym))
+                if isinstance(basket_labels_map, dict)
+                else sectors_screen.LABELS.get(sym, sym)
+            )
+            short_lbl = sectors_screen._basket_short_label(sym, row_label, is_basket)
+            tiles_out.append(
+                RadarSectorTileModel(
+                    symbol=sym,
+                    label=short_lbl or row_label or sym,
+                    short_label=short_lbl,
+                    group=grp_lit_live,
+                    kind="basket" if is_basket else "etf",
+                    asset_class=ac,
+                    rel_1d=sectors_domain.relative(closes, spy_closes, 1),
+                    rel_1w=sectors_domain.relative(closes, spy_closes, 5),
+                    rel_1m=sectors_domain.relative(closes, spy_closes, 21),
+                    quadrant=quad,
+                    as_of=sym_bars[-1].date if sym_bars else None,
+                )
+            )
+    return tiles_out
+
+
+def _build_production_brief(
+    production_signals: pillars_screen.ProductionSignalsResponse,
+) -> RadarProductionBriefModel:
+    p1 = production_signals.p1_tail_overlay
+    p2_items = production_signals.p2_index_cta.items
+    p2_prim = next((it for it in p2_items if it.symbol.upper() == "SPX"), None)
+    if p2_prim is None and p2_items:
+        p2_prim = p2_items[0]
+    else:
+        pass
+    p3 = production_signals.p3_sector_rotation
+    comp = production_signals.composition
+    p1_hc = comp.p1_haircut if comp.p1_haircut is not None else p1.haircut
+    return RadarProductionBriefModel(
+        p1_state=p1.state,
+        p1_state_label=p1.state_label,
+        p1_haircut=p1_hc,
+        p2_primary_symbol=p2_prim.symbol if p2_prim is not None else None,
+        p2_rung=p2_prim.rung if p2_prim is not None else None,
+        p2_rung_label=p2_prim.rung_label if p2_prim is not None else None,
+        p2_target_exposure=p2_prim.target_exposure if p2_prim is not None else None,
+        p3_status=p3.status,
+        p3_spy_above_200dma=p3.spy_above_200dma,
+        p3_top_symbols=list(p3.top_symbols),
+        p3_defensive_asset=p3.defensive_asset,
+        effective_equity_budget=comp.effective_equity_budget,
+        defensive_weight=comp.defensive_weight,
+        cash_weight=comp.cash_weight,
+    )
+
+
+def _build_cockpit_scalars(
+    conn: sqlite3.Connection,
+    now: datetime,
+    *,
+    ms_full: market_screen.MarketScreen,
+    collateral_state: RadarCollateralStateModel,
+    production_signals: pillars_screen.ProductionSignalsResponse,
+) -> RadarCockpitScalarsModel:
+    fx_gold = _build_fx_gold_scalars(ms_full, collateral_state)
+
+    breadth_summary: RadarBreadthSummaryModel | None = None
+    try:
+        bs = breadth_screen.breadth_screen(conn)
+        breadth_summary = RadarBreadthSummaryModel(
+            as_of=bs.as_of,
+            above_50ma_pct=bs.internal.above_ma50_pct,
+            above_200ma_pct=bs.internal.above_ma200_pct,
+            state=bs.breadth_state,
+            label_zh=bs.breadth_state_label_zh,
+            tone=bs.breadth_state_tone,
+        )
+    except (sqlite3.OperationalError, ValueError):
+        breadth_summary = None
+
+    rotation_counts: RadarRotationCountsModel | None = None
+    try:
+        rp_res = rotation_pullbacks_screen.read_rotation_pullbacks_screen(conn, now)
+        rotation_counts = RadarRotationCountsModel(
+            as_of=rp_res.as_of,
+            target_sector_count=len(rp_res.target_sectors),
+            healthy_count=len(rp_res.candidates),
+            leader_dry_up_count=sum(
+                1
+                for c in rp_res.candidates
+                if c.tier == "leader" and c.volume_contraction == "dry_up"
+            ),
+            overextended_count=len(rp_res.overextended_leaders),
+            target_sectors=[
+                RadarRotationTargetModel(symbol=t.symbol, group=t.group)
+                for t in rp_res.target_sectors
+            ],
+        )
+    except (sqlite3.OperationalError, ValueError):
+        rotation_counts = None
+
+    try:
+        opt_panel = options_screen.build_options_structure(
+            conn,
+            as_of=None,
+            opex_ref_date=ms_full.as_of,
+            symbol="SPY",
+        )
+        pcr_wanted = {"SPY", "QQQ", "IWM"}
+        vol_pcr = [r for r in opt_panel.volume_pcr if r.symbol.upper() in pcr_wanted]
+        opex_summary = opt_panel.opex
+    except (sqlite3.OperationalError, ValueError):
+        vol_pcr = []
+        opex_summary = None
+
+    sector_tiles = _build_sector_tiles(conn, now)
+    production_brief = _build_production_brief(production_signals)
+    return RadarCockpitScalarsModel(
+        fx_gold=fx_gold,
+        postclose_confirmation=ms_full.postclose_confirmation,
+        breadth_summary=breadth_summary,
+        rotation_counts=rotation_counts,
+        volume_pcr=vol_pcr,
+        opex_summary=opex_summary,
+        sector_tiles=sector_tiles,
+        production_brief=production_brief,
+    )
+
+
 def _build_radar_core_uncached(conn: sqlite3.Connection, now: datetime) -> RadarScreenResponse:
     """Build market/events/strategies core strictly independent of watchlist state."""
     ms_full = market_screen.market_screen(conn)
@@ -2375,7 +2737,16 @@ def _build_radar_core_uncached(conn: sqlite3.Connection, now: datetime) -> Radar
         )
         active_events.append(ev_item)
         if pub_ev.triggered_today or pub_ev.recently_active:
-            warning_events.append(ev_item)
+            # Deduplicate heavy arrays already present on `active_events` for the same event_id.
+            warning_events.append(
+                ev_item.model_copy(
+                    update={
+                        "price_series": RadarEventPriceSeriesModel(),
+                        "price_trace": [],
+                        "episode_forward_paths": [],
+                    }
+                )
+            )
         else:
             pass
 
@@ -2516,6 +2887,18 @@ def _build_radar_core_uncached(conn: sqlite3.Connection, now: datetime) -> Radar
 
     production_signals = pillars_screen.build_production_signals(conn)
     production_summary = _build_production_summary(production_signals)
+    cockpit_scalars = _build_cockpit_scalars(
+        conn,
+        now,
+        ms_full=ms_full,
+        collateral_state=collateral_state,
+        production_signals=production_signals,
+    )
+    compact_macro_stress = (
+        ms_full.macro_stress.model_copy(update={"transitions": []})
+        if ms_full.macro_stress is not None
+        else None
+    )
     daily_verdict = _build_daily_verdict(
         market_summary=market_summary,
         warning_events=warning_events,
@@ -2586,8 +2969,9 @@ def _build_radar_core_uncached(conn: sqlite3.Connection, now: datetime) -> Radar
         daily_verdict=daily_verdict,
         verdict_slot=verdict_slot,
         market_summary=market_summary,
-        macro_stress=ms_full.macro_stress,
+        macro_stress=compact_macro_stress,
         production_summary=production_summary,
+        cockpit_scalars=cockpit_scalars,
         collateral_state=collateral_state,
         vol_term_hysteresis=vol_term_hysteresis,
         spx_path=spx_path_summary,
@@ -2826,13 +3210,13 @@ def _radar_core_cache_key(conn: sqlite3.Connection) -> str:
     ewm = _events_db_watermark(conn)
     cwm = _radar_core_extra_watermark(conn)
     return (
-        f"screen_radar:core:v9:s={swm[0]}:{swm[1]}:{swm[2]}:{swm[3]}:{swm[4]}:{swm[5]}"
+        f"screen_radar:core:v10:s={swm[0]}:{swm[1]}:{swm[2]}:{swm[3]}:{swm[4]}:{swm[5]}"
         f":e={ewm[0]}:{ewm[1]}:{ewm[2]}:{ewm[3]}:{ewm[4]}:c={cwm}"
     )
 
 
 def _radar_wl_cache_key(conn: sqlite3.Connection) -> str:
-    return f"screen_radar:wl:v9:w={_radar_wl_watermark(conn)}"
+    return f"screen_radar:wl:v10:w={_radar_wl_watermark(conn)}"
 
 
 def _radar_cache_key(conn: sqlite3.Connection) -> str:
@@ -2841,7 +3225,7 @@ def _radar_cache_key(conn: sqlite3.Connection) -> str:
     cwm = _radar_core_extra_watermark(conn)
     wwm = _radar_wl_watermark(conn)
     return (
-        f"screen_radar:wl:http:v9:s={swm[0]}:{swm[1]}:{swm[2]}:{swm[3]}:{swm[4]}:{swm[5]}"
+        f"screen_radar:wl:http:v10:s={swm[0]}:{swm[1]}:{swm[2]}:{swm[3]}:{swm[4]}:{swm[5]}"
         f":e={ewm[0]}:{ewm[1]}:{ewm[2]}:{ewm[3]}:{ewm[4]}:c={cwm}:w={wwm}"
     )
 

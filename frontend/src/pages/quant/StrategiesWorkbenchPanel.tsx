@@ -80,7 +80,7 @@ const EMPTY_FAMILIES: StrategyFamilyFdrSummaryModel[] = []
 const TEARSHEET_EXPLAINER = [
   '上方主图对比含真实交易成本的 Stage B 策略净值（绿线）与同基准 B（灰虚线），并标注危机阴影区间。',
   '中图展示水下回撤与容忍红线，下图展示动态仓位暴露轨迹，三图十字光标与缩放区间完全同步。',
-  '详细统计矩阵、11 项硬门控、DSR/HAC 与月度收益表已收纳至下方「专家统计审计」折叠区。',
+  '详细统计矩阵、硬门控明细、DSR/HAC 与月度收益表已收纳至下方「专家统计审计」折叠区。',
 ] as const
 
 const MC_EXPLAINER = [
@@ -831,14 +831,14 @@ export function StrategiesWorkbenchPanel({
                         <button
                           type="button"
                           onClick={() => {
-                            const cmd = `tb strategies qualify --key ${selectedStrategy.key}`
+                            const cmd = `tb strategies qualify --spec ${selectedStrategy.key}.json --commit`
                             void navigator.clipboard?.writeText(cmd).then(() => {
                               setCopiedCli(true)
                               setTimeout(() => setCopiedCli(false), 1800)
                             })
                           }}
                           className="inline-flex items-center gap-1 rounded border border-border-strong bg-surface px-1.5 py-0.5 font-mono text-xs text-info hover:bg-hover"
-                          title={`复制 tb strategies qualify --key ${selectedStrategy.key}`}
+                          title={`复制 tb strategies qualify --spec ${selectedStrategy.key}.json --commit`}
                         >
                           {copiedCli ? <Check className="h-3 w-3 text-pos" aria-hidden="true" /> : <Copy className="h-3 w-3" aria-hidden="true" />}
                           <span>{copiedCli ? '已复制' : '复制 qualify'}</span>
@@ -950,10 +950,10 @@ export function StrategiesWorkbenchPanel({
                     />
                   </TelemetryPlate>
 
-                  {/* LAYER 3 (Default Collapsed Accordion): Academic Statistical Audit Matrix + 11 Hard Gates */}
+                  {/* LAYER 3 (Default Collapsed Accordion): Academic Statistical Audit Matrix + Hard Gates */}
                   <Disclosure
                     ariaLabel="专家统计审计折叠区"
-                    label="专家统计审计 · 11 项硬门控 / DSR / HAC / 参数高原 / WF"
+                    label={`专家统计审计 · ${gateProgress ? `${gateProgress.totalCount} 项硬门控` : '硬门控'} / DSR / HAC / 参数高原 / WF`}
                     summary={`门控 ${gateProgress ? `${gateProgress.passedCount}/${gateProgress.totalCount}` : '—'} · 日历 ${tearsheet?.calendar_returns?.length ?? 0} 年 · 调仓 ${tearsheet?.blotter_total_events ?? tearsheet?.blotter?.length ?? 0} 次`}
                     badge={
                       gateProgress ? (
@@ -1173,9 +1173,14 @@ function StrategySpecBar({
             )}
           </div>
         </div>
-        <pre className="max-h-64 overflow-auto rounded border border-border bg-canvas p-3 font-mono text-xs text-primary">
-          {JSON.stringify(def, null, 2)}
-        </pre>
+        <details className="rounded border border-border bg-canvas/70">
+          <summary className="cursor-pointer select-none px-3 py-2 text-xs font-medium text-secondary hover:text-primary">
+            查看原始规格 JSON（高级调试）
+          </summary>
+          <pre className="max-h-64 overflow-auto border-t border-border bg-canvas p-3 font-mono text-xs text-primary">
+            {JSON.stringify(def, null, 2)}
+          </pre>
+        </details>
       </div>
     </Disclosure>
   )

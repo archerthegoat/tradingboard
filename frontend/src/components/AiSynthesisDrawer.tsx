@@ -133,29 +133,29 @@ const SLASH_COMMANDS: readonly SlashCommandItem[] = [
   },
   {
     cmd: '/math',
-    label: '确定性算子',
-    description: '调用 8 大 /api/math/* 算子（严禁心算统计量）',
+    label: '定量计算',
+    description: '调用内置定量分析工具计算波动率与相关性',
     buildTemplate: (ctx) =>
       ctx.focusSymbol
-        ? `/math 用 tb_run_math 计算 ${ctx.focusSymbol} 波动率与跨资产相关性`
-        : '/math 用 tb_run_math 运行 cross_asset_profile 并分析风险集中度',
+        ? `/math 计算 ${ctx.focusSymbol} 波动率与跨资产相关性`
+        : '/math 计算核心资产跨资产相关性并分析风险集中度',
   },
   {
     cmd: '/inbox',
     label: '夜间候选箱',
-    description: '查看 Loop B 夜间候选策略与事件（oos_accessed=false）',
-    buildTemplate: () => '/inbox 用 tb_get_research_inbox 汇总近 7 天 Loop B 候选与关键指标',
+    description: '查看夜间自动筛选的候选策略与事件（仅开发期）',
+    buildTemplate: () => '/inbox 汇总近 7 天夜间候选策略与事件的关键指标',
   },
   {
     cmd: '/explain',
     label: '一键拆解',
-    description: '用 tb_explain_screen_or_symbol 拆解当前标的或盘面',
+    description: '深度拆解当前标的或盘面结构',
     buildTemplate: (ctx) =>
       ctx.chartFocus
         ? `/explain 请解读「${ctx.chartFocus.title}」当前读数、历史位置与证伪风险`
         : ctx.focusSymbol
-          ? `/explain 用 tb_explain_screen_or_symbol 深度拆解 ${ctx.focusSymbol}`
-          : `/explain 用 tb_explain_screen_or_symbol 深度拆解 ${ctx.page === 'radar' ? 'radar 今日盘面' : ctx.page}`,
+          ? `/explain 深度拆解 ${ctx.focusSymbol}`
+          : `/explain 深度拆解 ${ctx.page === 'radar' ? '今日盘面' : (PAGE_LABELS[ctx.page ?? ''] ?? ctx.page)}`,
   },
 ]
 
@@ -171,7 +171,7 @@ const TOOL_LABEL_MAP: Record<string, string> = {
   tb_get_news_and_inbox: '读取外部新闻简报',
   tb_get_playbooks_and_pending_dossiers: '读取行业手册与待审队列',
   tb_run_math: '执行确定性数学算子',
-  tb_get_research_inbox: '读取 Loop B 夜间收件箱',
+  tb_get_research_inbox: '读取夜间候选策略',
   tb_explain_screen_or_symbol: '一键拆解盘面或标的',
   propose_watchlist_trigger: '生成提醒规则提案',
   propose_watchlist_sync: '生成自选池变更提案',
@@ -380,9 +380,9 @@ function buildQuickChips(ctx: AiWorkspaceUiContext): readonly string[] {
   }
   if (ctx.focusSymbol) {
     return [
-      `用 tb_explain_screen_or_symbol 拆解 ${ctx.focusSymbol} 的估值分位、触发器与波动率`,
+      `深度拆解 ${ctx.focusSymbol} 的估值分位、提醒与波动率`,
       `/alert ${ctx.focusSymbol} 帮我配置 5Y 低估与 200DMA 观察提醒`,
-      `/math 用 tb_run_math 计算 ${ctx.focusSymbol} EWMA/GARCH 波动率`,
+      `/math 计算 ${ctx.focusSymbol} 近期波动率`,
     ]
   }
   if (ctx.focusStrategy?.id || ctx.focusStrategy?.key) {
@@ -414,13 +414,13 @@ function buildQuickChips(ctx: AiWorkspaceUiContext): readonly string[] {
     return [
       '梳理自选观察池已触发提醒与 14 日内财报窗口标的',
       '总结待审估值档案队列及核心目标价变化',
-      '/math 用 tb_run_math 计算核心观察池跨资产相关性',
+      '/math 计算核心观察池跨资产相关性',
     ]
   }
   if (ctx.page === 'radar') {
     return [
-      '用 tb_explain_screen_or_symbol 深度拆解今日盘面（四柱、领涨/走弱板块 Top3 与事件风险波动）',
-      '/inbox 汇总近 7 天 Loop B 夜间候选策略与事件',
+      '深度拆解今日盘面（四柱、领涨/走弱板块 Top3 与事件风险波动）',
+      '/inbox 汇总近 7 天夜间候选策略与事件',
       '梳理自选池已触发提醒与已上线策略目标暴露',
     ]
   }
@@ -1091,12 +1091,12 @@ function AiCopilotDrawerPanel({
         ws.setDraggingModule(null)
       }}
       className={cn(
-        'flex min-h-0 flex-1 flex-col bg-transparent text-primary transition-[box-shadow,background-color]',
+        'flex min-h-0 flex-1 flex-col bg-elevated text-primary transition-[box-shadow,background-color]',
         dragOver && 'bg-info/[0.04] ring-2 ring-inset ring-info/60',
         !visible && 'hidden',
       )}
     >
-      <header className="flex flex-col gap-2 border-b border-border bg-transparent px-4 py-3">
+      <header className="flex flex-col gap-2 border-b border-border bg-surface px-4 py-3">
         <div className="flex items-start justify-between gap-2">
           <div className="min-w-0 space-y-1">
             <div className="flex flex-wrap items-center gap-2">
@@ -1104,7 +1104,7 @@ function AiCopilotDrawerPanel({
                 <span className="text-heading font-semibold tracking-tight text-primary">AI Copilot</span>
               )}
               <StatusBadge tone="neutral">
-                {health?.tools_enabled ? 'DSH v9.0 命令引擎' : 'DeepSeek Harness'}
+                {health?.tools_enabled ? 'DSH 智能助手' : 'DeepSeek 助手'}
               </StatusBadge>
             </div>
 
@@ -1313,10 +1313,7 @@ function AiCopilotDrawerPanel({
         </div>
 
         <footer
-          className={cn(
-            'flex flex-col gap-2.5 px-5 py-3.5',
-            docked ? 'border-t border-border bg-transparent' : 'border-t border-border bg-surface/95',
-          )}
+          className="flex flex-col gap-2.5 border-t border-border bg-surface px-5 py-3.5"
         >
           {showContextTray && (
             <div
@@ -1427,7 +1424,7 @@ function AiCopilotDrawerPanel({
                 />
                 <div className="flex items-center justify-between gap-2">
                   <span className="text-xs text-muted">
-                    Ring 0 只读自动执行 · Ring 1 写操作必须人工点击确认卡片 · 严格零 OOS 偷看
+                    只读查询自动完成 · 任何修改均需您确认 · 不窥探样本外数据
                   </span>
                   {streaming ? (
                     <button
@@ -1455,7 +1452,7 @@ function AiCopilotDrawerPanel({
 
           {healthState !== 'online' && (
             <div className="flex items-center justify-between gap-3 text-xs text-muted">
-              <span>隔离侧车 Ring 0/1 · 严格 Dev 零 OOS 偷看 · 不构成买卖指令</span>
+              <span>隔离辅助服务 · 仅用开发期数据 · 不构成买卖指令</span>
               <button
                 type="button"
                 onClick={onClose}

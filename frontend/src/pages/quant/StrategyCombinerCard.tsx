@@ -63,6 +63,24 @@ function clampPct(v: number): number {
   return Math.max(0, Math.min(100, v * 100))
 }
 
+const DEFENSIVE_BOND_ETFS = new Set([
+  'TLT',
+  'IEF',
+  'SHY',
+  'IEI',
+  'SGOV',
+  'BIL',
+  'BND',
+  'AGG',
+  'TIP',
+  'VGSH',
+  'VGIT',
+  'VGLT',
+  'EDV',
+  'TBIL',
+  'USFR',
+])
+
 function fmtFracPct(v: number | null | undefined, digits = 1): string {
   if (!isFiniteNum(v)) return '—'
   return `${(v * 100).toFixed(digits)}%`
@@ -113,8 +131,28 @@ export function StrategyCombinerCard({
   const activePinError = pinErrorState && pinErrorState.key === pinContextKey ? pinErrorState.message : null
   const pinDisabledForDaily = rebalance === 'daily'
 
+  const allLocalPromoted = useMemo(
+    () => ids.length >= 2 && ids.every((id) => rowMap.get(id)?.rec.status === 'promoted'),
+    [ids, rowMap],
+  )
+  const fallbackSplit: QuantSplitMode = allLocalPromoted ? 'full_unsealed' : 'dev_only'
+
+  const combineQuery = useQuery({
+    ...strategiesCombineQuery(ids, weighting, rebalance),
+    placeholderData: keepPreviousData,
+    enabled: ids.length >= 2,
+  })
+  const combineData = combineQuery.data ?? null
+  const needLegacyCompare = combineQuery.isSuccess && combineData === null
+
+  const allPromotedVerified = combineData
+    ? Boolean(combineData.all_promoted_verified)
+    : allLocalPromoted
+  const pinDisabledForDevOnly = !allPromotedVerified
+  const pinDisabled = pinDisabledForDaily || pinDisabledForDevOnly
+
   const handlePinPreset = async () => {
-    if (pinDisabledForDaily) return
+    if (pinDisabled) return
     const currentKey = pinContextKey
     const seq = pinReqSeqRef.current + 1
     pinReqSeqRef.current = seq
@@ -161,20 +199,6 @@ export function StrategyCombinerCard({
   }
 
   useReportAiContext({ combinerState: { ids, weighting, rebalance } }, ids.length >= 2)
-
-  const allLocalPromoted = useMemo(
-    () => ids.length >= 2 && ids.every((id) => rowMap.get(id)?.rec.status === 'promoted'),
-    [ids, rowMap],
-  )
-  const fallbackSplit: QuantSplitMode = allLocalPromoted ? 'full_unsealed' : 'dev_only'
-
-  const combineQuery = useQuery({
-    ...strategiesCombineQuery(ids, weighting, rebalance),
-    placeholderData: keepPreviousData,
-    enabled: ids.length >= 2,
-  })
-  const combineData = combineQuery.data ?? null
-  const needLegacyCompare = combineQuery.isSuccess && combineData === null
 
   const compareQuery = useQuery({
     ...strategiesCompareQuery(ids, fallbackSplit),
@@ -418,14 +442,31 @@ export function StrategyCombinerCard({
     ]
   }, [chartModel.ddSeries, chartModel.eqSeries, chartModel.mode, crisisZones, scaleMode])
 
-  const allPromotedVerified = combineData
-    ? Boolean(combineData.all_promoted_verified)
-    : allLocalPromoted
-
   const alloc = useMemo(
     () => normalizeCombinerWeights(combineData?.combined_symbol_weights, combineData?.cash_weight),
     [combineData?.cash_weight, combineData?.combined_symbol_weights],
   )
+
+  const exposureBreakdown = useMemo(() => {
+    const ext = combineData as (typeof combineData & {
+      risky_exposure?: number | null
+      defensive_bond_weight?: number | null
+    }) | null
+    const rawRisky = ext?.risky_exposure
+    const rawBond = ext?.defensive_bond_weight
+    let bondSum = 0
+    let riskySum = 0
+    for (const entry of alloc.entries) {
+      if (DEFENSIVE_BOND_ETFS.has(entry.symbol.toUpperCase())) bondSum += entry.weight
+      else riskySum += entry.weight
+    }
+    const normalizeOpt = (v: number | null | undefined) =>
+      isFiniteNum(v) ? (v > 1.01 ? v * 0.01 : Math.max(0, v)) : null
+    const risky = normalizeOpt(rawRisky) ?? (alloc.entries.length > 0 ? riskySum : null)
+    const bond = normalizeOpt(rawBond) ?? (alloc.entries.length > 0 ? bondSum : null)
+    const cash = alloc.cashWeight
+    return { risky, bond, cash }
+  }, [alloc.cashWeight, alloc.entries, combineData])
 
   const corrInfo = useMemo(() => {
     const cm = combineData?.correlation_matrix
@@ -521,11 +562,13 @@ export function StrategyCombinerCard({
           />
           <button
             type="button"
-            disabled={pinDisabledForDaily || pinLoading}
+            disabled={pinDisabled || pinLoading}
             title={
-              pinDisabledForDaily
-                ? '日频暂不支持钉选为今日决策预设，请切换至月频或周频'
-                : '生成 0-LLM Ring-1 确认卡并钉选至今日决策'
+              pinDisabledForDevOnly
+                ? '包含未晋升策略（Dev 样本内试算），严禁钉选至 /radar 实盘决策台'
+                : pinDisabledForDaily
+                  ? '日频暂不支持钉选为今日决策预设，请切换至月频或周频'
+                  : '生成确认卡并钉选至今日决策'
             }
             data-testid="pin-combiner-preset-btn"
             onClick={() => void handlePinPreset()}
@@ -548,13 +591,22 @@ export function StrategyCombinerCard({
         </div>
       </div>
 
-      {pinDisabledForDaily && (
+      {pinDisabledForDevOnly ? (
         <div
-          data-testid="pin-daily-disabled-hint"
+          data-testid="pin-dev-only-disabled-hint"
           className="tb-porcelain border-warn/30 px-3 py-2 text-xs text-warn"
         >
-          当前为日频再平衡：今日决策预设仅支持月频（monthly）或周频（weekly），请切换后钉选。
+          当前组合含未晋升策略（Dev 样本内试算）：仅限研究评估，已禁用钉选至 /radar 今日决策台。
         </div>
+      ) : (
+        pinDisabledForDaily && (
+          <div
+            data-testid="pin-daily-disabled-hint"
+            className="tb-porcelain border-warn/30 px-3 py-2 text-xs text-warn"
+          >
+            当前为日频再平衡：今日决策预设仅支持月频（monthly）或周频（weekly），请切换后钉选。
+          </div>
+        )
       )}
 
       {activePinError && (
@@ -643,7 +695,9 @@ export function StrategyCombinerCard({
             </div>
             <div className="mt-0.5 font-mono text-muted">
               {isFiniteNum(combineData.combined_target_exposure)
-                ? `当前合并敞口 ${(combineData.combined_target_exposure * (combineData.combined_target_exposure <= 1.5 ? 100 : 1)).toFixed(1)}%`
+                ? !allPromotedVerified
+                  ? `Dev 期末快照 (${combineData.common_end ?? combineData.dates[combineData.dates.length - 1] ?? '—'}) · 仅供研究，禁实盘`
+                  : `当前合并敞口 ${(combineData.combined_target_exposure * (combineData.combined_target_exposure <= 1.5 ? 100 : 1)).toFixed(1)}%`
                 : '严格因果滚动协方差'}
             </div>
           </div>
@@ -671,16 +725,26 @@ export function StrategyCombinerCard({
           className="tb-porcelain flex flex-col gap-2 p-3"
         >
           <div className="flex flex-wrap items-center justify-between gap-2">
-            <span className="font-semibold text-primary">合并底层 ETF 目标权重（含现金）</span>
-            {isFiniteNum(combineData.combined_target_exposure) && (
-              <span className="font-mono text-secondary">
-                总敞口{' '}
-                {(
-                  combineData.combined_target_exposure * (combineData.combined_target_exposure <= 1.5 ? 100 : 1)
-                ).toFixed(1)}
-                %
-              </span>
-            )}
+            <span className="font-semibold text-primary">
+              {!allPromotedVerified ? `Dev 期末底层 ETF 权重（${combineData.common_end ?? '—'} · 仅供研究）` : '合并底层 ETF 目标权重（含现金）'}
+            </span>
+            <div className="flex flex-wrap items-center gap-x-3 gap-y-1 font-mono text-xs text-secondary tabular-nums">
+              {exposureBreakdown.risky != null && (
+                <span>
+                  权益风险敞口 <strong className="text-primary">{fmtFracPct(exposureBreakdown.risky, 1)}</strong>
+                </span>
+              )}
+              {exposureBreakdown.bond != null && (
+                <span>
+                  防守债券 <strong className="text-info">{fmtFracPct(exposureBreakdown.bond, 1)}</strong>
+                </span>
+              )}
+              {exposureBreakdown.cash != null && (
+                <span>
+                  现金 <strong className="text-muted">{fmtFracPct(exposureBreakdown.cash, 1)}</strong>
+                </span>
+              )}
+            </div>
           </div>
           <div className="flex h-3 w-full overflow-hidden rounded-full border border-border bg-surface">
             {alloc.entries.map((entry, idx) => (

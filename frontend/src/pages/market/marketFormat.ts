@@ -106,11 +106,17 @@ export function fmtFixed(v: number | null | undefined, digits = 2, signed = fals
 }
 
 export function fmtSignedPct(v: number | null | undefined, digits = 1): string {
-  return isNum(v) ? `${v > 0 ? '+' : ''}${v.toFixed(digits)}%` : '—'
+  if (!isNum(v)) return '—'
+  const threshold = 0.5 * 10 ** -digits
+  const normalized = Math.abs(v) < threshold ? 0 : v
+  return `${normalized > 0 ? '+' : ''}${normalized.toFixed(digits)}%`
 }
 
 export function fmtSignedPp(v: number | null | undefined, digits = 1): string {
-  return isNum(v) ? `${v > 0 ? '+' : ''}${v.toFixed(digits)}pp` : '—'
+  if (!isNum(v)) return '—'
+  const threshold = 0.5 * 10 ** -digits
+  const normalized = Math.abs(v) < threshold ? 0 : v
+  return `${normalized > 0 ? '+' : ''}${normalized.toFixed(digits)}pp`
 }
 
 export function fmtPct(v: number | null | undefined, digits = 1): string {

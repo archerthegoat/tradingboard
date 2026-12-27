@@ -71,7 +71,7 @@ function resolveNaText(row: { kind: 'stock' | 'etf'; val_lite?: ValLiteModel | n
   const reason = row.val_lite?.na_reason?.trim()
   if (reason) return reason
   if (row.kind === 'etf') return 'ETF 不适用个股估值'
-  if (!row.val_lite) return '待同步 val-lite 快照'
+  if (!row.val_lite) return '待同步轻量估值快照'
   return '数据不足，暂不可估'
 }
 
@@ -196,7 +196,9 @@ export function ValLiteTable({ rows }: { rows: readonly PortfolioWorkbenchRow[] 
       >
         <div className="flex flex-wrap items-center justify-between gap-2 text-xs">
           <div className="flex flex-wrap items-center gap-2">
-            <h2 className="text-table font-semibold text-primary">val-lite 轻量估值总表</h2>
+            <h2 className="text-table font-semibold text-primary">
+              <span className="mr-1 font-mono text-xs font-normal text-muted">val-lite</span> 轻量估值总表
+            </h2>
             <span className="text-muted">7 项核心估值指标 · 支持拖入单行至 DSH</span>
           </div>
           <div className="flex flex-wrap items-center gap-2 font-mono tabular-nums">
@@ -214,7 +216,13 @@ export function ValLiteTable({ rows }: { rows: readonly PortfolioWorkbenchRow[] 
               <tr className="border-b border-border text-left">
                 <th scope="col" className="h-10 px-3.5 pl-4 font-medium whitespace-nowrap">标的</th>
                 <th scope="col" className="h-10 px-3 font-medium whitespace-nowrap">主倍数 / 5Y PIT分位</th>
-                <th scope="col" className="h-10 px-3 font-medium whitespace-nowrap">归一化 E/P / 宏观相对超额</th>
+                <th
+                  scope="col"
+                  className="h-10 px-3 font-medium whitespace-nowrap"
+                  title="归一化盈利收益率 E/P（基于 5Y 均值盈利能力平滑口径）与相对宏观无风险/CAPE 超额收益率"
+                >
+                  归一化 E/P（5Y均值）/ 超额
+                </th>
                 <th scope="col" className="h-10 px-3 text-right font-medium whitespace-nowrap">扣 SBC FCF%</th>
                 <th scope="col" className="h-10 px-3 text-right font-medium whitespace-nowrap">隐含增速差</th>
                 <th scope="col" className="h-10 px-3 font-medium whitespace-nowrap">基本面动量</th>
@@ -269,7 +277,19 @@ export function ValLiteTable({ rows }: { rows: readonly PortfolioWorkbenchRow[] 
                         <>
                           <td className="px-3 py-3 align-middle whitespace-nowrap font-mono">
                             <div className="flex flex-col gap-0.5">
-                              <span className="font-medium text-primary">{fmtPrimaryMultiple(vl)}</span>
+                              <span className="inline-flex items-center gap-1.5 font-medium text-primary">
+                                <span>{fmtPrimaryMultiple(vl)}</span>
+                                {vl.primary_multiple_key !== 'ev_sales' &&
+                                  isNum(vl.primary_multiple) &&
+                                  vl.primary_multiple > 200 && (
+                                    <span
+                                      title={`极端高 P/E（${vl.primary_multiple.toFixed(1)}x）：盈利分母处于低谷/微利失真期，建议结合 EV/S 与 FCF% 综合判断`}
+                                      className="rounded border border-warn/35 bg-warn/[0.10] px-1 py-px font-sans text-xs font-medium text-warn"
+                                    >
+                                      极端失真
+                                    </span>
+                                  )}
+                              </span>
                               <span
                                 className={cn(
                                   'text-xs',
@@ -436,7 +456,7 @@ export function ValLiteSummaryStrip({
           </dd>
         </div>
         <div>
-          <dt className="text-muted">归一化 E/P / 超额</dt>
+          <dt className="text-muted">归一化 E/P（5Y均值）/ 超额</dt>
           <dd className="font-mono font-medium text-primary">
             {fmtPct(valLite.normalized_ep_pct, 2)} /{' '}
             <span className={isNum(valLite.macro_rel_excess_yield_pct) && valLite.macro_rel_excess_yield_pct >= 0 ? 'text-pos' : 'text-neg'}>

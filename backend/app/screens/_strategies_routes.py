@@ -46,6 +46,7 @@ from app.screens._strategies_hydration import (
     _build_get_strategy,
     _build_list_strategies,
     _compute_current_strategy_fdr,
+    _safe_all_protocol_strategy_families,
     _safe_current_strategy_fdr,
     _strategy_row_to_model,
     _strategy_trial_row_to_model,
@@ -82,6 +83,7 @@ from app.screens._strategies_tearsheet import (
     _build_strategy_tearsheet,
     _parse_combine_ids,
     _parse_compare_ids,
+    _strategy_is_promoted_verified,
     build_stateless_strategy_backtest,
 )
 from app.screens._strategies_v8 import (
@@ -264,14 +266,22 @@ def list_strategy_trials_endpoint(
 
     def _build() -> StrategyTrialsListResponse:
         chain_valid, chain_errors = store.verify_strategy_trial_chain(conn)
-        fdr_proto = (
-            ver_filter
-            if ver_filter in sp.ACTIVE_WRITE_PROTOCOL_VERSIONS
-            else sp.STRATEGY_PROTOCOL_VERSION
-        )
-        fdr_table, families = _safe_current_strategy_fdr(
-            conn, chain_ok=chain_valid, protocol_version=fdr_proto
-        )
+        if ver_filter == "all":
+            fdr_proto = sp.STRATEGY_PROTOCOL_VERSION
+            fdr_table, families = _safe_all_protocol_strategy_families(
+                conn,
+                chain_ok=chain_valid,
+                primary_protocol_version=fdr_proto,
+            )
+        else:
+            fdr_proto = (
+                ver_filter
+                if ver_filter in sp.SUPPORTED_STRATEGY_PROTOCOL_VERSIONS
+                else sp.STRATEGY_PROTOCOL_VERSION
+            )
+            fdr_table, families = _safe_current_strategy_fdr(
+                conn, chain_ok=chain_valid, protocol_version=fdr_proto
+            )
         rows = store.list_strategy_trials(
             conn,
             spec_hash=clean_sh,
@@ -1175,9 +1185,38 @@ def put_pinned_combiner_preset_endpoint(
     clock_overridden = get_now in request.app.dependency_overrides
     try:
         conn.execute("BEGIN IMMEDIATE")
+        chain_ok, _ = store.verify_strategy_trial_chain(conn)
         for sid in dedup_ids:
-            if store.get_strategy(conn, sid) is None:
+            srow = store.get_strategy(conn, sid)
+            if srow is None:
                 raise HTTPException(status_code=404, detail=f"策略 #{sid} 不存在")
+            else:
+                pass
+            if not _strategy_is_promoted_verified(conn, srow, chain_ok=chain_ok):
+                raise HTTPException(
+                    status_code=422,
+                    detail=(
+                        f"策略 #{sid}（{srow['key']} v{srow['version']}）尚未通过 OOS 晋升核验"
+                        "（dev_only / 未晋升组合禁止钉选至 /radar）"
+                    ),
+                )
+            else:
+                pass
+            try:
+                parsed_spec = sp.parse_strategy_spec_json(str(srow["definition_json"]))
+            except (ValueError, sp.StrategySpecError) as exc:
+                raise HTTPException(
+                    status_code=422, detail=f"策略 #{sid} 定义解析失败：{exc}"
+                ) from exc
+            refs_ok, _ = _check_upstream_events_not_drifted(conn, parsed_spec)
+            if not refs_ok:
+                raise HTTPException(
+                    status_code=422,
+                    detail=(
+                        f"策略 #{sid}（{srow['key']} v{srow['version']}）"
+                        "上游引用事件已漂移或未核验，禁止钉选至 /radar"
+                    ),
+                )
             else:
                 pass
         ts = store.resolve_locked_trial_timestamp(conn, now, clock_overridden=clock_overridden)

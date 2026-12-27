@@ -141,7 +141,7 @@ const BREADTH_STATE_VISUAL: Record<BreadthScreen['breadth_state'], BreadthStateV
 }
 
 const BREADTH_CHART_EXPLAINER = [
-  '上轨「SPX × RSP ÷ SPY」：白线为 SPX 收盘，青色虚线为标普等权相对强弱 (RSP ÷ SPY)。琥珀色「收窄」信标提示指数贴近新高但内部广度与等权走弱；翡翠绿「推力」信标代表洗盘后的广谱强势启动。',
+  '上轨「SPX × RSP ÷ SPY」：深色线为 SPX 收盘，蓝色虚线为标普等权相对强弱 (RSP ÷ SPY)。琥珀色「收窄」信标提示指数贴近新高但内部广度与等权走弱；翡翠绿「推力」信标代表洗盘后的广谱强势启动。',
   '中轨「站上均线占比 (0%–100%) + 三轨热浪带」：固定 0%–100% 刻度同时跟踪 20EMA%（短线）、50MA%（波段）与 200MA%（长周期底盘）。注意：洗盘后冲上 80% 属翡翠绿推力，绝不能误判为红色过热空头。',
   '三环时间轴联动：悬停任意轨道、三轨热浪带或拖动底部滑块，右侧「SP500 三环广度仪表盘」会平滑动画回放该历史日期的精确快照；移出或点击「回到最新」即恢复当前最新读数。',
 ] as const
@@ -516,6 +516,7 @@ export function BreadthPage({ embedded = false }: { embedded?: boolean } = {}) {
         kind: 'histogram',
         color: CHART_COLORS.pos,
         data: net52,
+        priceFormat: { type: 'price', precision: 0, minMove: 1 },
         formatValue: (v) => `${v > 0 ? '+' : ''}${Math.round(v)}`,
       },
     ]
@@ -575,7 +576,7 @@ export function BreadthPage({ embedded = false }: { embedded?: boolean } = {}) {
   const headerNet52 = gatedLatest ? data.internal.net_new_high_52w : null
 
   const content = (
-    <div className={cn('flex flex-col gap-4', !embedded && 'mx-auto max-w-[1320px] px-5 py-5 sm:px-8')}>
+    <div className={cn('flex flex-col gap-4', !embedded && 'mx-auto max-w-[1320px] px-5 pt-5 pb-24 sm:px-8')}>
       <section aria-label="广度顶部" className="tb-plate flex flex-wrap items-center justify-between gap-2 px-5 py-3 text-xs">
         <div className="flex flex-wrap items-center gap-2.5">
           <Heading className="tb-hero-metallic text-heading font-semibold tracking-tight">市场广度与结构</Heading>
@@ -754,7 +755,7 @@ export function BreadthPage({ embedded = false }: { embedded?: boolean } = {}) {
                 testId="breadth-spx-chart"
               />
               <p className="px-1 text-xs text-muted">
-                右轴 SPX 收盘{showRspSpy && hasRspSpy ? ' · 左轴 RSP ÷ SPY 标普等权相对强弱（青虚线）' : ''} · 琥珀信标 = 结构收窄 · 翡翠绿信标 = 广度推力
+                右轴 SPX 收盘{showRspSpy && hasRspSpy ? ' · 左轴 RSP ÷ SPY 标普等权相对强弱（蓝虚线）' : ''} · 琥珀信标 = 结构收窄 · 翡翠绿信标 = 广度推力
               </p>
             </figure>
 
@@ -775,7 +776,7 @@ export function BreadthPage({ embedded = false }: { embedded?: boolean } = {}) {
                 paneTitle={`SP500 成分股站上均线占比 (%)（近 ${range}）`}
                 headerRight={
                   <span className="font-mono text-xs text-muted">
-                    0%–100% 固定轴 · 80% / 50% / 20%
+                    0%–100% 固定轴
                   </span>
                 }
                 externalCrosshairTime={activeScrubDate}
@@ -785,7 +786,7 @@ export function BreadthPage({ embedded = false }: { embedded?: boolean } = {}) {
                 testId="breadth-ma-chart"
               />
               <p className="px-1 text-xs text-muted">
-                Y 轴固定 0%–100%：SP500 成分股站上 20EMA%（青）/ 50MA%（绿）/ 200MA%（金）占比，完整保留长周期牛熊底盘
+                Y 轴固定 0%–100%：SP500 成分股站上 20EMA%（蓝）/ 50MA%（绿）/ 200MA%（琥珀）占比，完整保留长周期牛熊底盘
               </p>
             </figure>
 
@@ -793,6 +794,7 @@ export function BreadthPage({ embedded = false }: { embedded?: boolean } = {}) {
             <Disclosure
               ariaLabel="52周净新高新低折叠栏"
               label={`展开 SP500 52 周净新高 − 新低（近 ${range}）`}
+              openLabel={`收起 SP500 52 周净新高 − 新低（近 ${range}）`}
               summary="翡翠绿为净新高，玫瑰红为净新低（点时截断，零前瞻）"
               defaultOpen={false}
             >

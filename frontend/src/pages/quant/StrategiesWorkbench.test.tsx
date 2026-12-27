@@ -723,7 +723,7 @@ test('keeps 4 top-level read-only workbenches, shows unified Quant sub-tab count
   expect(within(rgPanel).getByRole('img', { name: 'Reality Gap 算术瀑布图' })).toBeInTheDocument()
   expect(rgPanel).toHaveTextContent('6.42× → 6.22×')
   expect(rgPanel).toHaveTextContent('4.65×')
-  expect(rgPanel).toHaveTextContent('残差 0.0e+0')
+  expect(rgPanel).toHaveTextContent('残差 0')
 
   const crisisTable = await screen.findByRole('region', { name: '逐轮危机解剖表' })
   expect(within(crisisTable).getByRole('img', { name: '6 窗危机最大回撤分组对比柱图' })).toBeInTheDocument()
@@ -910,7 +910,7 @@ test('renders OOS non-contradiction + sign-flip sensitivity warning, immutable t
   // Open demoted slide-over Ledger Audit Drawer via header 防过拟合链 pill (duplicate hero button removed)
   await user.click(screen.getByRole('button', { name: '打开不可篡改账本审计抽屉' }))
   const ledgerDialog = await screen.findByRole('dialog', { name: '不可篡改账本审计抽屉' })
-  const ledgerRoot = within(ledgerDialog).getByRole('region', { name: '不可篡改账本' })
+  const ledgerRoot = await within(ledgerDialog).findByRole('region', { name: '不可篡改账本' })
   await user.click(within(ledgerRoot).getByRole('button', { name: /哈希链流水/ }))
   const stream = await within(ledgerRoot).findByRole('region', { name: '哈希链流水' })
   expect(stream).toHaveTextContent('#302')

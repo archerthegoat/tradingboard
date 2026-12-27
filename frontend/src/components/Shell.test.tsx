@@ -442,7 +442,7 @@ test('A7: ⌘K navigates to sectors and valuation directly and Esc closes only t
   await userEvent.keyboard('{Enter}')
   await waitFor(() => {
     expect(screen.queryByRole('dialog', { name: '命令面板' })).toBeNull()
-    expect(screen.getByTestId('location')).toHaveTextContent('/market?tab=breadth_sectors&group=themes&symbol=SMH')
+    expect(screen.getByTestId('location')).toHaveTextContent('/market?tab=sectors&group=themes&symbol=SMH')
   })
 
   // Re-open palette, search 'nvda' + Enter -> opens Global Ticker Inspector Drawer directly (NEVER navigates to retired /valuation!)
@@ -455,7 +455,7 @@ test('A7: ⌘K navigates to sectors and valuation directly and Esc closes only t
   await waitFor(() => {
     expect(screen.queryByRole('dialog', { name: '命令面板' })).toBeNull()
     expect(nvdaDrawer).toHaveTextContent('NVIDIA Corp.')
-    expect(screen.getByTestId('location')).toHaveTextContent('/market?tab=breadth_sectors&group=themes&symbol=SMH')
+    expect(screen.getByTestId('location')).toHaveTextContent('/market?tab=sectors&group=themes&symbol=SMH')
   })
 })
 
@@ -540,15 +540,17 @@ test('v21 5-tab Daylight Layered dock exposes 1-5 hotkeys, removes READ-ONLY & /
   await userEvent.keyboard('?')
   expect(screen.queryByRole('dialog', { name: '键盘快捷键' })).toBeNull()
 
-  // Header CommandPalette & Shortcuts buttons mutually close each other
+  // Header CommandPalette & Shortcuts buttons mutually close each other; modal CommandPalette traps focus until closed with Esc or ⌘K.
   await userEvent.click(screen.getByRole('button', { name: '快捷键速查表' }))
   expect(await screen.findByRole('dialog', { name: '键盘快捷键' })).toBeInTheDocument()
   await userEvent.click(screen.getByRole('button', { name: '打开命令面板' }))
   expect(await screen.findByRole('dialog', { name: '命令面板' })).toBeInTheDocument()
   expect(screen.queryByRole('dialog', { name: '键盘快捷键' })).toBeNull()
+  expect(screen.getByRole('dialog', { name: '命令面板' })).toBeVisible()
+  await userEvent.keyboard('{Escape}')
+  expect(screen.queryByRole('dialog', { name: '命令面板' })).toBeNull()
   await userEvent.click(screen.getByRole('button', { name: '快捷键速查表' }))
   expect(await screen.findByRole('dialog', { name: '键盘快捷键' })).toBeInTheDocument()
-  expect(screen.queryByRole('dialog', { name: '命令面板' })).toBeNull()
   await userEvent.keyboard('{Escape}')
   expect(screen.queryByRole('dialog', { name: '键盘快捷键' })).toBeNull()
 })
@@ -750,6 +752,12 @@ test('FreshnessIndicator surfaces failed automation heartbeat badge and table in
   expect(hbTable).toHaveTextContent('check_failed_rc_1')
   expect(hbTable).toHaveTextContent('tradingboard-refresh')
   expect(hbTable).toHaveTextContent('正常')
+  const diagnoseBtn = within(hbSection).getByTestId('freshness-diagnose-dsh-btn')
+  expect(diagnoseBtn).toHaveTextContent('问 DSH 诊断')
+  await userEvent.click(diagnoseBtn)
+  await waitFor(() => expect(screen.queryByRole('dialog', { name: '数据新鲜度账本' })).toBeNull())
+  const rail = await screen.findByTestId('docked-right-rail')
+  expect(await within(rail).findByRole('dialog', { name: 'DeepSeek AI Copilot 抽屉' })).toBeInTheDocument()
 })
 
 test('FreshnessIndicator lazily loads /api/status/stale only when popover opens on truncated status and clears stale rows when generation advances', async () => {
@@ -1188,7 +1196,8 @@ test('Cache hygiene + B4 + B8: no boot prefetch storm, generation sync invalidat
   expect(nav.className).toContain('lg:shrink-0')
   const freshnessBtn = screen.getByRole('button', { name: '数据新鲜度账本' })
   expect(freshnessBtn.className).toContain('min-w-0')
-  expect(freshnessBtn.className).toMatch(/max-w-\[300px\]/)
+  expect(freshnessBtn.className).not.toContain('max-w-[300px]')
+  expect(freshnessBtn.className).toContain('lg:max-w-none')
 
   // B4: Sitting idle past the old 800ms boot storm timer must NOT prefetch unrelated routes
   await new Promise((r) => setTimeout(r, 900))
@@ -1303,7 +1312,7 @@ function createMockIndexedDB(): { idb: IDBFactory; stores: Map<string, Map<strin
   return { idb, stores }
 }
 
-test('v8.0: hovering 实战雷达 prefetches radarScreenQuery, lean idle bootstrap warms 7 core queries (zero /valuation), ⌘I opens AI Copilot with live Sidecar health dot', async () => {
+test('v8.0: hovering 今日决策 prefetches radarScreenQuery, zero unconditional idle boot storm, and ⌘I opens AI Copilot with live Sidecar health dot', async () => {
   const fetchedUrls: string[] = []
   let sidecarOnline = false
   vi.stubGlobal(
@@ -1367,7 +1376,7 @@ test('v8.0: hovering 实战雷达 prefetches radarScreenQuery, lean idle bootstr
   expect(await screen.findByRole('dialog', { name: '键盘快捷键' })).toHaveTextContent('⌘I / Ctrl+I')
   await userEvent.keyboard('{Escape}')
 
-  // Lean idle bootstrap with requestIdleCallback warms 7 core workbench queries (zero retired /valuation) & updates health dot to online!
+  // No unconditional idle boot storm warms unrelated routes or Sidecar health before user interaction.
   sidecarOnline = true
   resetSidecarBaseCache()
   fetchedUrls.length = 0
@@ -1386,24 +1395,15 @@ test('v8.0: hovering 实战雷达 prefetches radarScreenQuery, lean idle bootstr
       </MemoryRouter>
     </QueryClientProvider>,
   )
-  await waitFor(() => expect(capturedIdleCb).not.toBeNull())
-  act(() => {
-    capturedIdleCb?.()
-  })
-
-  await waitFor(() => {
-    expect(fetchedUrls).toContain('/api/screens/market')
-    expect(fetchedUrls).toContain('/api/screens/radar')
-    expect(fetchedUrls).toContain('/api/screens/sectors')
-    expect(fetchedUrls).toContain('/api/screens/breadth')
-    expect(fetchedUrls).toContain('/api/screens/volatility')
-    expect(fetchedUrls).toContain('/api/strategies?limit=200')
-    expect(fetchedUrls).toContain('/api/events')
-    expect(screen.getAllByTestId('sidecar-health-dot').some((el) => el.getAttribute('data-status') === 'online')).toBe(
-      true,
-    )
-  })
+  await new Promise((r) => setTimeout(r, 80))
+  expect(capturedIdleCb).toBeNull()
+  // Note: `/sectors` redirects to `/market?tab=sectors` which fetches `market`, `breadth`, and `sectors` for its own view; no idle boot storm hits unrelated routes.
+  expect(fetchedUrls).not.toContain('/api/screens/radar')
+  expect(fetchedUrls).not.toContain('/api/screens/volatility')
+  expect(fetchedUrls).not.toContain('/api/strategies?limit=200')
+  expect(fetchedUrls).not.toContain('/api/events')
   expect(fetchedUrls).not.toContain('/api/screens/valuation')
+  expect(fetchedUrls).not.toContain('/ai/health')
   unmount()
 })
 
@@ -1595,9 +1595,12 @@ test('v9.0: default "/" redirects to /radar, docked split-pane [Copilot | 标的
   const copilotDialog = await within(rail).findByRole('dialog', { name: 'DeepSeek AI Copilot 抽屉' })
   expect(within(copilotDialog).getByTestId('copilot-context-tray')).toHaveTextContent('NVDA')
 
-  // Esc collapses docked right rail cleanly
+  // First Esc closes QuickFact tab while keeping Copilot open; second Esc collapses docked right rail cleanly
   await userEvent.keyboard('{Escape}')
-  await waitFor(() => expect(screen.queryByTestId('docked-right-rail')).toBeNull())
+  await waitFor(() => expect(within(tablist).queryByRole('tab', { name: 'NVDA 速览' })).toBeNull())
+  expect(screen.getByTestId('docked-right-rail')).toBeInTheDocument()
+  await userEvent.keyboard('{Escape}')
+  await waitFor(() => expect(screen.queryByRole('docked-right-rail')).toBeNull())
 })
 
 test('v11.0: keep-alive Copilot preserves turns across $NVDA tab switch & ⌘I collapse, selectionSeq re-opens same ticker, Esc prioritizes popover over rail, hotkeys stay active while docked, and IME isComposing is guarded', async () => {
@@ -1686,7 +1689,8 @@ test('v11.0: keep-alive Copilot preserves turns across $NVDA tab switch & ⌘I c
   expect(screen.getByTestId('right-rail-mobile-backdrop')).toBeInTheDocument()
 
   const copilotDialog = await within(rail).findByRole('dialog', { name: 'DeepSeek AI Copilot 抽屉' })
-  expect(copilotDialog.className).toContain('bg-transparent')
+  expect(copilotDialog.className).toContain('bg-elevated')
+  expect(copilotDialog.className).not.toContain('bg-transparent')
   expect(within(copilotDialog).getByLabelText('当前上下文')).toHaveTextContent('今日决策')
 
   // Before any ticker is selected, contextual 速览 tab is hidden (single clean Copilot tab)
@@ -1735,7 +1739,10 @@ test('v11.0: keep-alive Copilot preserves turns across $NVDA tab switch & ⌘I c
   })
   expect(screen.getByTestId('docked-right-rail')).toBeInTheDocument()
 
-  // Real Escape collapses rail, then ⌘I reopens Copilot with FULL conversation history preserved!
+  // First Esc closes QuickFact tab while keeping Copilot open; second Esc collapses rail cleanly, then ⌘I reopens Copilot with FULL conversation history preserved!
+  await userEvent.keyboard('{Escape}')
+  await waitFor(() => expect(within(tablist).queryByRole('tab', { name: 'NVDA 速览' })).toBeNull())
+  expect(screen.getByTestId('docked-right-rail')).toBeInTheDocument()
   await userEvent.keyboard('{Escape}')
   await waitFor(() => expect(screen.queryByTestId('docked-right-rail')).toBeNull())
 

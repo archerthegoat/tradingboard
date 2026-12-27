@@ -107,8 +107,8 @@ const KIND_META: Record<string, { label: string; tone: StatusBadgeTone }> = {
 }
 
 const BUCKET_META: Record<string, { label: string; tone: StatusBadgeTone }> = {
-  plan: { label: 'Plan 清单', tone: 'warn' },
-  portfolio: { label: 'Portfolio 跟踪', tone: 'info' },
+  plan: { label: '计划清单', tone: 'warn' },
+  portfolio: { label: '持仓跟踪', tone: 'info' },
   watch: { label: '观察池', tone: 'neutral' },
 }
 
@@ -304,24 +304,26 @@ const QUARTER_COLS: readonly DataTableColumn<QuarterQuality>[] = [
     id: 'date',
     header: '季度',
     render: (q) => (
-      <span className="font-mono text-secondary">
-        {q.date} {q.period ?? ''}
+      <span className="font-mono whitespace-nowrap text-secondary">
+        {q.date.slice(2, 7)} {q.period ?? ''}
       </span>
     ),
   },
   {
     id: 'rev',
-    header: '营收 (YoY)',
+    header: '营收',
     numeric: true,
     render: (q) => (
       <span className="whitespace-nowrap text-primary">
-        {fmtBillions(q.revenue)}{' '}
-        {q.revenue_yoy_pct != null && <span className="text-muted">({percent(q.revenue_yoy_pct)})</span>}
+        {fmtBillions(q.revenue)}
+        {q.revenue_yoy_pct != null && (
+          <span className="ml-1 text-muted">({percent(q.revenue_yoy_pct)})</span>
+        )}
       </span>
     ),
   },
-  { id: 'gm', header: '毛利率', numeric: true, render: (q) => fmtPct(q.gross_margin_pct, 1) },
-  { id: 'cfo', header: '经营现金流', numeric: true, render: (q) => fmtBillions(q.operating_cash_flow) },
+  { id: 'gm', header: '毛利', numeric: true, render: (q) => fmtPct(q.gross_margin_pct, 1) },
+  { id: 'cfo', header: 'CFO', numeric: true, render: (q) => fmtBillions(q.operating_cash_flow) },
   { id: 'ni', header: '净利润', numeric: true, render: (q) => fmtBillions(q.net_income) },
   { id: 'ratio', header: 'CFO/净利', numeric: true, render: (q) => fmtMultFixed(q.cfo_to_net_income, 2) },
 ]
@@ -780,11 +782,11 @@ export function QuickFactDrawer({
     () => [
       {
         id: 'symbol',
-        header: '同业标的',
+        header: '标的',
         render: (p) => (
           <div className="flex flex-col">
-            <span className="font-mono font-semibold text-primary">{p.symbol}</span>
-            {p.name && <span className="max-w-[180px] truncate text-xs text-muted">{p.name}</span>}
+            <span className="font-mono font-semibold text-primary whitespace-nowrap">{p.symbol}</span>
+            {p.name && <span className="max-w-[110px] truncate text-xs text-muted">{p.name}</span>}
           </div>
         ),
       },
@@ -831,10 +833,15 @@ export function QuickFactDrawer({
   const valBand = fact?.valuation_band ?? null
   const bandGeom = valBand ? buildBandGeometry(valBand) : null
   const rdcf = fact?.reverse_dcf ?? null
-  const rdcfGap =
-    rdcf?.implied_growth_pct != null && rdcf.rev_cagr_3y_pct != null
-      ? rdcf.implied_growth_pct - rdcf.rev_cagr_3y_pct
-      : null
+  const rdcfGap = (() => {
+    if (!rdcf) return null
+    const explicit = (rdcf as { expectation_gap_pp?: number | null }).expectation_gap_pp
+    if (isFin(explicit)) return explicit
+    if (rdcf.implied_growth_pct != null && rdcf.rev_cagr_3y_pct != null) {
+      return rdcf.implied_growth_pct - rdcf.rev_cagr_3y_pct
+    }
+    return null
+  })()
   const autoPeers = fact?.auto_peers ?? []
   const triggers = fact?.active_triggers ?? []
   const firedTriggerCount = triggers.filter((t) => t.triggered).length
@@ -918,8 +925,8 @@ export function QuickFactDrawer({
     >
       <header
         className={cn(
-          'flex flex-col gap-2.5 px-4 pt-3.5 pb-3',
-          docked ? 'border-b border-border bg-transparent' : 'border-b border-border bg-surface',
+          'flex flex-col gap-2.5 border-b border-border px-4 pt-3.5 pb-3',
+          docked ? 'bg-surface' : 'bg-surface',
         )}
       >
         <div className="flex items-start justify-between gap-2">
@@ -1017,7 +1024,7 @@ export function QuickFactDrawer({
         )}
       </header>
 
-        <div className="min-h-0 flex-1 overflow-y-auto px-5 pb-8 text-table">
+        <div className="min-h-0 flex-1 overflow-y-auto bg-surface px-5 pb-8 text-table">
           {isLiveLoading && !fact ? (
             <div
               role="status"
@@ -1160,7 +1167,7 @@ export function QuickFactDrawer({
                   </ul>
                 ) : (
                   <p className="text-xs text-muted">
-                    当前尚未为 {activeSymbol} 配置观察提醒。点击下方一键预设，即刻在 AI Copilot 生成 Ring 1 确认卡片。
+                    当前尚未为 {activeSymbol} 配置观察提醒。点击下方一键预设，即刻生成待确认卡片。
                   </p>
                 )}
 
@@ -1259,7 +1266,33 @@ export function QuickFactDrawer({
                 )}
               </section>
 
-              {valBand && (
+              {valBand && (() => {
+                const rawPct5y = (valBand as QuickFactValuationBandModel & { percentile_5y?: number | null }).percentile_5y
+                let bandBadge: { label: string; tone: StatusBadgeTone } | null = null
+                if (isFin(rawPct5y)) {
+                  const clamped = Math.round(clamp(rawPct5y, 0, 100))
+                  bandBadge = {
+                    label: `5Y P${clamped}`,
+                    tone: clamped >= 80 ? 'neg' : clamped <= 20 ? 'pos' : 'info',
+                  }
+                } else if (isFin(valBand.current) && isFin(valBand.p20) && isFin(valBand.p80)) {
+                  if (valBand.current < valBand.p20) {
+                    bandBadge = { label: '低于 P20', tone: 'pos' }
+                  } else if (valBand.current > valBand.p80) {
+                    bandBadge = { label: '高于 P80', tone: 'neg' }
+                  } else if (isFin(valBand.band_pct) && valBand.band_pct >= 0 && valBand.band_pct <= 100) {
+                    bandBadge = { label: `5Y P${Math.round(valBand.band_pct)}`, tone: 'info' }
+                  } else {
+                    bandBadge = { label: 'P20–P80', tone: 'info' }
+                  }
+                } else if (isFin(valBand.band_pct) && valBand.band_pct >= 0 && valBand.band_pct <= 100) {
+                  const rounded = Math.round(valBand.band_pct)
+                  bandBadge = {
+                    label: `5Y P${rounded}`,
+                    tone: rounded >= 80 ? 'neg' : rounded <= 20 ? 'pos' : 'info',
+                  }
+                }
+                return (
                 <section aria-label="5Y 历史估值分位带" className="py-4 tabular-nums">
                   <div className="flex flex-wrap items-center justify-between gap-2">
                     <div className="flex items-center gap-2">
@@ -1272,9 +1305,9 @@ export function QuickFactDrawer({
                       <span className="font-mono font-semibold text-primary">
                         当前 {fmtMult(valBand.current, valBand.metric)}
                       </span>
-                      {valBand.band_pct != null && (
-                        <StatusBadge tone={valBand.band_pct >= 80 ? 'neg' : valBand.band_pct <= 20 ? 'pos' : 'info'}>
-                          5Y {fmtPct(valBand.band_pct, 0)}
+                      {bandBadge && (
+                        <StatusBadge tone={bandBadge.tone}>
+                          {bandBadge.label}
                         </StatusBadge>
                       )}
                     </div>
@@ -1321,7 +1354,8 @@ export function QuickFactDrawer({
                     <p className="mt-2 text-xs text-muted">5Y 分位样本不足，暂无法绘制区间轨。</p>
                   )}
                 </section>
-              )}
+                )
+              })()}
 
               {rdcf && (rdcf.implied_growth_pct != null || rdcf.rev_cagr_3y_pct != null) && (
                 <section aria-label="反向 DCF 隐含增速对照" className="py-4 tabular-nums">
@@ -1366,16 +1400,16 @@ export function QuickFactDrawer({
                 </section>
               )}
 
-              <section aria-label="GrokBot 近期新闻催化" className="space-y-2.5 py-4">
+              <section aria-label="近期新闻催化" className="space-y-2.5 py-4">
                 <div className="flex items-center justify-between gap-2">
                   <h3 className="inline-flex items-center gap-1.5 text-table font-semibold text-primary">
                     <Newspaper className="h-3.5 w-3.5 text-info" aria-hidden="true" />
-                    <span>GrokBot 近期新闻催化</span>
+                    <span>近期新闻催化</span>
                   </h3>
                   <StatusBadge tone={briefs.length > 0 ? 'info' : 'stale'}>{briefs.length} 条</StatusBadge>
                 </div>
                 {briefs.length === 0 ? (
-                  <p className="text-xs text-muted">近 14 日暂无 GrokBot 个股催化简报。</p>
+                  <p className="text-xs text-muted">近 14 日暂无个股催化简报。</p>
                 ) : (
                   <ul className="space-y-2">
                     {briefs.slice(0, 5).map((b) => {
@@ -1484,7 +1518,7 @@ export function QuickFactDrawer({
                   ) : tab2Row && tab2Row.quality_4q.quarters.length > 0 ? (
                     <>
                       <QuarterlyQualityBars quarters={tab2Row.quality_4q.quarters} />
-                      <div className="overflow-hidden rounded-lg border border-border bg-surface">
+                      <div className="overflow-x-auto rounded-lg border border-border bg-surface">
                         <DataTable
                           ariaLabel="近 4 季财务质检表"
                           columns={QUARTER_COLS}
@@ -1511,7 +1545,7 @@ export function QuickFactDrawer({
                     </h3>
                     <span className="text-xs text-muted tabular-nums">点击行切换速览 · {autoPeers.length} 只</span>
                   </div>
-                  <div className="overflow-hidden rounded-lg border border-border bg-surface">
+                  <div className="overflow-x-auto rounded-lg border border-border bg-surface">
                     <DataTable
                       ariaLabel="自动同业对比表"
                       columns={peerColumns}
@@ -1558,8 +1592,8 @@ export function QuickFactDrawer({
 
         <footer
           className={cn(
-            'flex flex-wrap items-center justify-between gap-3 px-4 py-3',
-            docked ? 'border-t border-border bg-transparent' : 'border-t border-border bg-surface',
+            'flex flex-wrap items-center justify-between gap-3 border-t border-border px-4 py-3',
+            docked ? 'bg-surface' : 'bg-surface',
           )}
         >
           <div className="flex flex-wrap items-center gap-2">

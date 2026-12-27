@@ -26,9 +26,7 @@ import { ESC_PRIORITY, useEscHandler, useHotkeysContext } from '@/lib/hotkeysSto
 import { cn } from '@/lib/utils'
 import { CoOccurrenceMatrixCard } from '@/pages/market/CoOccurrenceMatrixCard'
 import { fmtSignedPp } from '@/pages/market/marketFormat'
-import { EventsVerificationView } from './EventsVerificationView'
 import { factorLabQuery } from './factorLabContracts'
-import { FactorLabView } from './FactorLabView'
 import { ProductionSignalsView } from './ProductionSignalsView'
 import type { EnrichedEventRecordModel, EnrichedEventsListResponse } from './quantContracts'
 import {
@@ -42,10 +40,19 @@ import {
   PROTOCOL_V2_MIN_SAME_SIGN_PCT,
   STRATEGY_FINAL_OOS_START,
 } from './quantHelpers'
-import { type LedgerScope, UnifiedLedgerPanel } from './UnifiedLedgerPanel'
+import type { LedgerScope } from './UnifiedLedgerPanel'
 
 const StrategiesWorkbenchPanel = lazy(() =>
   import('./StrategiesWorkbenchPanel').then((m) => ({ default: m.StrategiesWorkbenchPanel })),
+)
+const EventsVerificationView = lazy(() =>
+  import('./EventsVerificationView').then((m) => ({ default: m.EventsVerificationView })),
+)
+const FactorLabView = lazy(() =>
+  import('./FactorLabView').then((m) => ({ default: m.FactorLabView })),
+)
+const UnifiedLedgerPanel = lazy(() =>
+  import('./UnifiedLedgerPanel').then((m) => ({ default: m.UnifiedLedgerPanel })),
 )
 
 type QuantTab = 'strategies' | 'factors' | 'events'
@@ -227,10 +234,8 @@ function QuantLabView() {
       ? evTrialsQ.isSuccess
         ? evTrialsQ.data.trials.length
         : null
-      : activeTab === 'strategies'
-        ? stTrialsQ.isSuccess
-          ? stTrialsQ.data.trials.length
-          : null
+      : stTrialsQ.isSuccess
+        ? stTrialsQ.data.trials.length
         : null
 
   // Top tab bar exposes 3 workbenches: 策略 / 因子 / 事件 (tabs carry counts!)
@@ -390,13 +395,15 @@ function QuantLabView() {
         )}
 
         {activeTab === 'factors' && (
-          <FactorLabView
-            data={factorLabQ.data}
-            isPending={factorLabQ.isPending}
-            isError={factorLabQ.isError}
-            errorMessage={factorLabQ.error instanceof Error ? factorLabQ.error.message : undefined}
-            onInspectStrategy={inspectStrategyFromFactor}
-          />
+          <Suspense fallback={<PageSkeleton />}>
+            <FactorLabView
+              data={factorLabQ.data}
+              isPending={factorLabQ.isPending}
+              isError={factorLabQ.isError}
+              errorMessage={factorLabQ.error instanceof Error ? factorLabQ.error.message : undefined}
+              onInspectStrategy={inspectStrategyFromFactor}
+            />
+          </Suspense>
         )}
 
         {activeTab === 'events' && (
@@ -408,20 +415,22 @@ function QuantLabView() {
             </div>
           ) : (
           <>
-            <EventsVerificationView
-              events={events}
-              groups={groups}
-              catalog={catalog}
-              latestVersionByKey={latestVersionByKey}
-              livePromptByKey={livePromptByKey}
-              chainValid={evTrialsQ.data?.chain_valid ?? true}
-              urlKey={resolvedUrlEventKey}
-              urlVersion={urlVer}
-              urlEtab={urlEtab}
-              initialGroupByStage={urlSub === 'review'}
-              onSelectEvent={selectEvent}
-              onInspectStrategy={inspectStrategyFromEvent}
-            />
+            <Suspense fallback={<PageSkeleton />}>
+              <EventsVerificationView
+                events={events}
+                groups={groups}
+                catalog={catalog}
+                latestVersionByKey={latestVersionByKey}
+                livePromptByKey={livePromptByKey}
+                chainValid={evTrialsQ.data?.chain_valid ?? true}
+                urlKey={resolvedUrlEventKey}
+                urlVersion={urlVer}
+                urlEtab={urlEtab}
+                initialGroupByStage={urlSub === 'review'}
+                onSelectEvent={selectEvent}
+                onInspectStrategy={inspectStrategyFromEvent}
+              />
+            </Suspense>
 
             <section aria-label="研究候补池与历史四柱共现对照" className="tb-plate flex flex-col gap-4 p-4">
               <div className="flex flex-wrap items-baseline justify-between gap-2 border-b border-border pb-2.5">
@@ -482,13 +491,15 @@ function QuantLabView() {
               </button>
             </header>
             <div className="min-h-0 flex-1 overflow-y-auto p-4">
-              <UnifiedLedgerPanel
-                key={`ledger-${ledgerScope}`}
-                events={events}
-                initialScope={ledgerScope}
-                onInspectEvent={(key, version) => selectEvent(key, version)}
-                onInspectStrategy={inspectStrategy}
-              />
+              <Suspense fallback={<PageSkeleton />}>
+                <UnifiedLedgerPanel
+                  key={`ledger-${ledgerScope}`}
+                  events={events}
+                  initialScope={ledgerScope}
+                  onInspectEvent={(key, version) => selectEvent(key, version)}
+                  onInspectStrategy={inspectStrategy}
+                />
+              </Suspense>
             </div>
           </div>
         </div>
@@ -526,14 +537,19 @@ function QuantResearchBacklog({
   onSelectEvent: (k: string, v: number) => void
   onReviewEvent: (k: string) => void
 }) {
-  if (waitingOosPool.length === 0 && watchPool.length === 0) return null
+  const waitingKeys = useMemo(() => new Set(waitingOosPool.map((item) => item.key)), [waitingOosPool])
+  const dedupedWatchPool = useMemo(
+    () => watchPool.filter((item) => !waitingKeys.has(item.key)),
+    [waitingKeys, watchPool],
+  )
+  if (waitingOosPool.length === 0 && dedupedWatchPool.length === 0) return null
 
   return (
     <section aria-label="研究候补池" className="flex flex-col gap-3 border-t border-border pt-4 text-xs">
       <div className="flex flex-wrap items-center justify-between gap-2">
         <span className="text-table font-semibold text-primary">研究候补池（严守样本外零泄漏边界）</span>
         <span className="font-mono text-muted">
-          待样本外验收 {waitingOosPool.length} 项 · 冻结观察池 {watchPool.length} 项 · OOS ≥ {oosStart}
+          待样本外验收 {waitingOosPool.length} 项 · 冻结观察池 {dedupedWatchPool.length} 项 · OOS ≥ {oosStart}
         </span>
       </div>
 
@@ -589,15 +605,15 @@ function QuantResearchBacklog({
         </div>
       )}
 
-      {watchPool.length > 0 && (
+      {dedupedWatchPool.length > 0 && (
         <div aria-label="冻结观察池" className="flex flex-col gap-2">
           <div className="flex flex-wrap items-center gap-2 text-secondary">
             <Lock className="h-3.5 w-3.5 text-muted" aria-hidden="true" />
-            <span className="font-semibold text-primary">研究观察池（未挂出 · 共 {watchPool.length} 项）</span>
+            <span className="font-semibold text-primary">研究观察池（未挂出 · 共 {dedupedWatchPool.length} 项）</span>
             <span className="text-muted">严禁泄露 OOS 收益</span>
           </div>
           <div className="grid gap-2 md:grid-cols-2 lg:grid-cols-3">
-            {watchPool.map((item) => (
+            {dedupedWatchPool.map((item) => (
               <button
                 key={`${item.key}-v${item.version}`}
                 type="button"

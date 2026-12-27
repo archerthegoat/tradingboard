@@ -206,7 +206,11 @@ export function ProductionSignalsView() {
   const p3Evidence = readEvidenceMeta(p3, { label: '影子 Dev 负超额 · 未验真基线', tone: 'warn' })
 
   const p3RegimeLabel =
-    p3?.spy_above_200dma === true ? '进攻' : p3?.spy_above_200dma === false ? '防守' : '待同步'
+    p3?.spy_above_200dma === true
+      ? '进攻'
+      : p3?.spy_above_200dma === false
+        ? `防守 (${p3.defensive_asset ?? '债/现'})`
+        : '待同步'
   const p3RegimeTone: StatusBadgeTone =
     p3?.spy_above_200dma === true ? 'pos' : p3?.spy_above_200dma === false ? 'warn' : 'neutral'
 
@@ -833,7 +837,13 @@ function P3SectorRotationCard({
     },
     { held: 0, entering: 0 },
   )
-  const derivedP3Summary = `目标 Top-${p3?.top_k ?? 3} · 持有 ${statusCounts.held} · 待入 ${statusCounts.entering}`
+  const p3IsDefensive =
+    trendOk === false ||
+    (isNum(p3?.defensive_weight) && p3!.defensive_weight! > 0) ||
+    (p3?.top_symbols?.length ?? 0) === 0
+  const derivedP3Summary = p3IsDefensive
+    ? `影子防守态 · 持有 ${statusCounts.held} · 待入 ${statusCounts.entering}${p3?.defensive_asset ? ` · 防守 ${p3.defensive_asset}` : ''}`
+    : `目标 Top-${p3?.top_k ?? 3} · 持有 ${statusCounts.held} · 待入 ${statusCounts.entering}`
 
   return (
     <ModuleCard
@@ -848,8 +858,12 @@ function P3SectorRotationCard({
       actions={
         <div className="flex flex-wrap items-center gap-2">
           <StatusBadge tone={evidenceBadge.tone}>{evidenceBadge.label}</StatusBadge>
-          {trendOk === true ? (
+          {trendOk === true && !p3IsDefensive ? (
             <StatusBadge tone="pos">SPY &gt; 200DMA · 行业进攻</StatusBadge>
+          ) : trendOk === true && p3IsDefensive ? (
+            <StatusBadge tone="warn">
+              SPY &gt; 200DMA · 影子防守{p3?.defensive_asset ? ` ${p3.defensive_asset}` : ''}
+            </StatusBadge>
           ) : trendOk === false ? (
             <StatusBadge tone="warn">
               SPY &lt; 200DMA · 防守 {p3?.defensive_asset ?? 'IEF/SHY'}

@@ -611,6 +611,17 @@ test('TriggerComposerCard & row actions execute 0-LLM Ring-1 proposals, reject b
   expect(within(opSelect).getByRole('option', { name: '不低于 (≥)' })).toHaveValue('ge')
   expect(opSelect.textContent ?? '').not.toMatch(/\((lt|le|gt|ge)\)/)
 
+  // Dynamic unit label tracks selected metric (price -> $, ev_sales -> x, days_to_earnings -> 天, pe_pct_5y -> %)
+  const metricSelect = within(composer).getByLabelText('指标')
+  await user.selectOptions(metricSelect, 'price')
+  expect(within(composer).getByLabelText('阈值 ($)')).toHaveAttribute('data-unit', '$')
+  await user.selectOptions(metricSelect, 'ev_sales')
+  expect(within(composer).getByLabelText('阈值 (x)')).toHaveAttribute('data-unit', 'x')
+  await user.selectOptions(metricSelect, 'days_to_earnings')
+  expect(within(composer).getByLabelText('阈值 (天)')).toHaveAttribute('data-unit', '天')
+  await user.selectOptions(metricSelect, 'pe_pct_5y')
+  expect(within(composer).getByLabelText('阈值 (%)')).toHaveAttribute('data-unit', '%')
+
   // Reject whitespace & NaN threshold (never coerce "" to 0)
   await user.type(valueInput, '   ')
   await user.click(submitBtn)
@@ -1118,6 +1129,9 @@ test('Wave 4: 0-LLM manual watchlist bar (add/invalid reject/move/remove/paste-d
   await user.selectOptions(screen.getByTestId('manual-bucket-select'), 'watch')
   await user.click(screen.getByTestId('manual-add-submit-btn'))
   await waitFor(() => expect(screen.getByTestId('watchlist-sync-confirm-slot')).toBeInTheDocument())
+  const syncSlot = screen.getByTestId('watchlist-sync-confirm-slot')
+  expect(syncSlot.className).toContain('fixed')
+  expect(syncSlot.className).toContain('bg-surface')
   expect(proposedBodies[0]).toEqual({
     tool_name: 'propose_watchlist_sync',
     args: {

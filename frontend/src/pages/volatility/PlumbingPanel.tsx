@@ -7,8 +7,8 @@ import {
   LightweightChartWrapper,
 } from '@/components/charts/LightweightChartWrapper'
 import { ModuleCard } from '@/components/ModuleCard'
-import { MethodologyPopover, StatusBadge } from '@/components/Primitives'
-import { type ChartRange, filterPointsByRange } from '@/lib/chartRange'
+import { MethodologyPopover, Segmented, StatusBadge } from '@/components/Primitives'
+import { CHART_RANGE_OPTIONS, type ChartRange, filterPointsByRange } from '@/lib/chartRange'
 import { cn } from '@/lib/utils'
 import { FUNDING_STATE_STYLE, isNum } from '@/pages/market/marketFormat'
 
@@ -53,6 +53,8 @@ function scrubRawFredIds(text: string): string {
     .replace(/\((?:WALCL|WDTGAL|WRESBAL|WTREGEN|RPONTSYD|RRPONTSYD|ANFCI|NFCILEVERAGE)[，,\s]+([^)]+)\)/g, '($1)')
     .replace(/[（(](?:WALCL|WDTGAL|WRESBAL|WTREGEN|RPONTSYD|RRPONTSYD|ANFCI|NFCILEVERAGE)[）)]/g, '')
     .replace(RAW_FRED_ID_RE, (id) => FRED_LABEL_ZH[id] ?? id)
+    .replace(/无\s*vintage\s*历史回测/gi, '未留存历史修正快照的回测')
+    .replace(/\bvintage\b/gi, '历史修正版本')
     .replace(/（\s+/g, '（')
     .replace(/\s+）/g, '）')
 }
@@ -60,10 +62,12 @@ function scrubRawFredIds(text: string): string {
 export function PlumbingPanel({
   data,
   range,
+  onRangeChange,
   embeddedInDisclosure = false,
 }: {
   data: PlumbingPanelData
   range: ChartRange
+  onRangeChange?: (next: ChartRange) => void
   embeddedInDisclosure?: boolean
 }) {
   const { summary, leverage_legend: legend } = data
@@ -313,7 +317,17 @@ export function PlumbingPanel({
           nfci_leverage: isNum(summary.nfci_leverage) ? Number(summary.nfci_leverage.toFixed(2)) : null,
         })}
         actions={
-          <div className="flex flex-wrap items-center gap-2">
+          <div className="flex max-w-full flex-wrap items-center gap-2">
+            {onRangeChange && (
+              <Segmented
+                ariaLabel="流动性图表区间"
+                value={range}
+                options={CHART_RANGE_OPTIONS}
+                onChange={onRangeChange}
+                size="xs"
+                className="shrink-0"
+              />
+            )}
             <StatusBadge tone={st.tone}>
               <span className={cn('h-1.5 w-1.5 rounded-full', st.dot)} aria-hidden="true" />
               <span>{st.label}</span>
