@@ -132,6 +132,7 @@ export type CrossAssetMatrixRowModel = {
   above_200dma?: boolean | null
   corr_spy_63d?: number | null
   as_of?: string | null
+  lag_sessions?: number
 }
 
 export type CrossAssetMatrixModel = {
@@ -289,10 +290,53 @@ export type P1TailOverlayModel = {
 
 export type P2VoteDetailModel = {
   lookback_days: number
-  active: boolean
-  flip_price: number
+  active: boolean | null
+  flip_price: number | null
   distance_pct: number | null
+  distance_sigma?: number | null
   action_hint_zh: string
+}
+
+export type P2PricePointModel = {
+  date: string
+  close: number
+}
+
+export type P2AnchorSchedulePointModel = {
+  day_offset: number
+  lookback_days: number
+  trigger_price: number
+}
+
+export type ProductionPostureModel = {
+  code: 'full' | 'reduced' | 'neutral' | 'defensive' | 'off' | 'unknown' | string
+  label_zh: string
+  summary_zh: string
+  evidence_status: string
+  affects_personal_holdings?: false
+}
+
+export type ProductionChangeModel = {
+  source: 'p1_macro' | 'p2_cta' | 'p3_sector' | string
+  kind: string
+  title_zh: string
+  detail_zh: string
+  delta_pp?: number | null
+  symbol?: string | null
+  is_shadow?: boolean
+}
+
+export type ProductionNextTriggerModel = {
+  symbol: string
+  direction: 'up' | 'down' | string
+  lookback_days: number
+  trigger_price: number
+  distance_pct?: number | null
+  distance_sigma?: number | null
+  next_rung_label: string
+  next_effective_exposure?: number | null
+  applies_to_session?: string | null
+  condition_zh: string
 }
 
 export type P2FlipRecordModel = {
@@ -322,6 +366,11 @@ export type P2IndexCtaItemModel = {
   next_down_price?: number | null
   next_up_price?: number | null
   recent_flips?: P2FlipRecordModel[]
+  price_series?: P2PricePointModel[]
+  anchor_schedule?: P2AnchorSchedulePointModel[]
+  flips_126d_count?: number
+  prev_votes_on?: number | null
+  prev_effective_exposure?: number | null
   status: 'ok' | 'insufficient_data' | string
 }
 
@@ -404,6 +453,7 @@ export type ProductionCompositionModel = {
   p2_target_exposure: number | null
   effective_equity_budget: number | null
   p3_allocated_weights?: Record<string, number>
+  p3_is_shadow?: boolean
   defensive_asset?: string | null
   defensive_weight?: number | null
   cash_weight?: number | null
@@ -427,6 +477,9 @@ export type ProductionSignalsResponse = {
   p2_index_cta?: P2IndexCtaModel | null
   p3_sector_rotation?: P3SectorRotationModel | null
   composition?: ProductionCompositionModel | null
+  posture?: ProductionPostureModel | null
+  changes?: ProductionChangeModel[]
+  next_triggers?: ProductionNextTriggerModel[]
   alert_log?: ProductionAlertLogItemModel[]
 }
 
@@ -937,7 +990,7 @@ export const productionSignalsQuery = queryOptions({
     const res = await globalThis.fetch(url, { signal })
     if (res.status === 404 || res.status === 405 || res.status === 501) return null
     if (!res.ok) {
-      let msg = '实盘信号台读取失败'
+      let msg = '信号台读取失败'
       try {
         const body = (await res.json()) as { detail?: unknown }
         msg = detail(body, msg)

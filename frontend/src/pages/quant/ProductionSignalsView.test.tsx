@@ -10,6 +10,7 @@ import { QuickFactProvider } from '@/components/QuickFactContext'
 import { RrgChart } from '@/components/RrgChart'
 import { SectorsPage } from '@/pages/sectors/SectorsPage'
 import { ProductionSignalsView } from './ProductionSignalsView'
+import { P2TrendChart } from './P2TrendChart'
 
 function LocationProbe() {
   const loc = useLocation()
@@ -195,18 +196,120 @@ const sampleProductionSignals: ProductionSignalsResponse = {
   ],
 }
 
+const enrichedProductionSignals = {
+  ...sampleProductionSignals,
+  posture: {
+    code: 'reduced',
+    label_zh: '谨慎偏多',
+    summary_zh: 'P1 常态，SPX 2/3 票趋势维持',
+    evidence_status: 'unverified_baseline',
+    affects_personal_holdings: false,
+  },
+  changes: [
+    {
+      source: 'p2_cta',
+      kind: 'vote_flip',
+      title_zh: 'SPX 21D 票转空',
+      detail_zh: '敞口 -33 pp',
+      delta_pp: -33,
+      symbol: 'SPX',
+      is_shadow: false,
+    },
+    {
+      source: 'p3_sector',
+      kind: 'rebalance',
+      title_zh: 'P3 调入 XLF',
+      detail_zh: '影子周度调仓',
+      symbol: 'XLF',
+      is_shadow: true,
+    },
+  ],
+  next_triggers: [
+    {
+      symbol: 'SPX',
+      direction: 'down',
+      lookback_days: 63,
+      trigger_price: 5810,
+      distance_pct: 2.93,
+      distance_sigma: 0.9,
+      next_rung_label: '1/3 票',
+      next_effective_exposure: 0.33,
+      applies_to_session: '2026-12-24',
+      condition_zh: '若 SPX 收盘 < 5,810 → 参考敞口降至 33%',
+    },
+  ],
+  p2_index_cta: {
+    ...sampleProductionSignals.p2_index_cta!,
+    items: [
+      {
+        ...sampleProductionSignals.p2_index_cta!.items[0]!,
+        flips_126d_count: 12,
+        prev_votes_on: 3,
+        prev_effective_exposure: 1.0,
+        price_series: [
+          { date: '2026-06-01', close: 5520 },
+          { date: '2026-09-01', close: 5760 },
+          { date: '2026-11-20', close: 6010 },
+          { date: '2026-12-23', close: 5980 },
+        ],
+        anchor_schedule: [
+          { day_offset: 1, lookback_days: 21, trigger_price: 6015 },
+          { day_offset: 2, lookback_days: 21, trigger_price: 5995 },
+          { day_offset: 3, lookback_days: 21, trigger_price: 5960 },
+          { day_offset: 4, lookback_days: 21, trigger_price: 5945 },
+          { day_offset: 5, lookback_days: 21, trigger_price: 5920 },
+          { day_offset: 1, lookback_days: 63, trigger_price: 5820 },
+          { day_offset: 5, lookback_days: 63, trigger_price: 5850 },
+          { day_offset: 1, lookback_days: 252, trigger_price: 5260 },
+          { day_offset: 5, lookback_days: 252, trigger_price: 5290 },
+        ],
+        recent_flips: [
+          {
+            date: '2026-11-20',
+            symbol: 'SPX',
+            from_votes_on: 3,
+            to_votes_on: 2,
+            from_rung: 1.0,
+            to_rung: 0.6667,
+            close: 6010,
+          },
+        ],
+        votes: [
+          { lookback_days: 21, active: false, flip_price: 6020, distance_pct: -0.66, distance_sigma: -0.3, action_hint_zh: '站上 6,020.00 升一档' },
+          { lookback_days: 63, active: true, flip_price: 5810, distance_pct: 2.93, distance_sigma: 0.9, action_hint_zh: '跌破 5,810.00 降一档' },
+          { lookback_days: 252, active: true, flip_price: 5250, distance_pct: 13.9, distance_sigma: 3.1, action_hint_zh: '跌破 5,250.00 降一档' },
+        ],
+      },
+      {
+        ...sampleProductionSignals.p2_index_cta!.items[1]!,
+        flips_126d_count: 5,
+      },
+    ],
+  },
+}
+
+const sampleBacktestedStrategies = {
+  items: [
+    { id: 1, key: 's1', version: 1, status: 'backtested', definition: { name: '候选趋势 A' } },
+    { id: 2, key: 's2', version: 1, status: 'backtested', definition: { name: '候选均值 B' } },
+  ],
+  chain_valid: true,
+  chain_errors: [],
+}
+
 afterEach(() => {
   vi.unstubAllGlobals()
 })
 
-describe('v17 /max ProductionSignalsView & /quant vs /quant/lab split', () => {
-  test('renders P1/P2/P3 cards aligned to w3-backend contract, formula readout, expandable episodes, distance-to-flip table, advisory chips, and unified alert log', async () => {
+describe('v21.1 ProductionSignalsView & /quant vs /quant/lab split', () => {
+  test('renders 信号台 honest 3-band layout, action strip, promoted empty state, P2TrendChart + waterfall + σ column, and collapsed P3 shadow band', async () => {
     const user = userEvent.setup()
     vi.stubGlobal(
       'fetch',
       vi.fn(async (input: RequestInfo | URL) => {
         const url = new URL(input instanceof Request ? input.url : String(input))
-        if (url.pathname === '/api/screens/production-signals') return jsonResponse(sampleProductionSignals)
+        if (url.pathname === '/api/screens/production-signals') return jsonResponse(enrichedProductionSignals)
+        if (url.pathname === '/api/strategies') return jsonResponse(sampleBacktestedStrategies)
         return jsonResponse({}, 404)
       }),
     )
@@ -224,19 +327,40 @@ describe('v17 /max ProductionSignalsView & /quant vs /quant/lab split', () => {
       </QueryClientProvider>,
     )
 
-    expect(await screen.findByRole('heading', { level: 1, name: '实盘信号台' })).toBeInTheDocument()
+    expect(await screen.findByRole('heading', { level: 1, name: '信号台' })).toBeInTheDocument()
     const combined = screen.getByTestId('production-combined-card')
-    expect(combined).toHaveTextContent('合成仓位')
-    expect(combined).toHaveTextContent('SPX 权益预算')
-    expect(combined).toHaveTextContent('QQQ 有效仓位')
-    expect(combined).toHaveTextContent('P3 行业轮动权重')
-    expect(combined).toHaveTextContent('对应现金 / 防守')
-    expect(screen.getByTestId('production-budget-formula')).toHaveTextContent('67% × 1.0× = 67%')
+    expect(combined).toHaveTextContent('市场状态与参考敞口')
+    expect(combined).not.toHaveTextContent('合成仓位')
+    expect(combined).toHaveTextContent('两项为独立指数基准，互不相加，非账户仓位指令')
+    expect(combined).toHaveTextContent('谨慎偏多')
+    expect(combined).toHaveTextContent('参考基线 · 未验真')
+    const formula = screen.getByTestId('production-budget-formula')
+    expect(formula).toHaveTextContent('SPX 模型净多敞口')
+    expect(formula).toHaveTextContent('QQQ 模型净多敞口')
+    expect(formula).not.toHaveTextContent('P3 行业轮动权重')
+    expect(formula).not.toHaveTextContent('对应现金 / 防守')
+    expect(formula).toHaveTextContent('67%')
+    expect(formula).toHaveTextContent('83%')
     expect(screen.getByTestId('jump-research-lab-link')).toHaveAttribute('href', '/quant/lab')
 
-    // P1 card (honest evidence badge; empty live-only modifier pills removed)
+    // Action strip: changes (incl. 影子 tag), next_triggers, and privacy-wall bridge
+    const strip = screen.getByTestId('production-action-strip')
+    expect(strip).toHaveTextContent('SPX 21D 票转空')
+    expect(strip).toHaveTextContent('P3 调入 XLF')
+    expect(strip).toHaveTextContent('影子')
+    expect(strip).toHaveTextContent('若 SPX 收盘 < 5,810 → 参考敞口降至 33%')
+    expect(strip).toHaveTextContent('本看板不含个人持仓；落实到实盘仓位与风控门禁请在外部私有工作流核对')
+
+    // Band 2: Honest empty state when 0 promoted strategies
+    const promotedBand = await screen.findByTestId('promoted-strategies-band')
+    expect(await within(promotedBand).findByText('0 已晋升 · 2 回测中')).toBeInTheDocument()
+    expect(promotedBand).toHaveTextContent('此处是唯一允许标注“实盘”的区域；上方 P1/P2 仅为参考基线')
+    expect(within(promotedBand).getByTestId('promoted-empty-lab-cta')).toHaveAttribute('href', '/quant/lab?tab=strategies')
+
+    // P1 card (honest evidence badge + historical precision reference note)
     const p1 = screen.getByTestId('p1-tail-risk-card')
     expect(p1).toHaveTextContent('未过账本验真基线')
+    expect(p1).toHaveTextContent('~28% vs 14% 基准率')
     expect(p1).toHaveTextContent('系数 1.0×')
     expect(p1).toHaveTextContent('1/4')
     expect(p1).toHaveTextContent('≥3 柱连 3 日触发 RED')
@@ -252,7 +376,7 @@ describe('v17 /max ProductionSignalsView & /quant vs /quant/lab split', () => {
     expect(within(p1).getByText('2020-02-24 → 2020-04-28')).toBeInTheDocument()
     expect(within(p1).getByText('-33.9%')).toBeInTheDocument()
 
-    // P2 card with per-index DraggableContextBlock (pointerdown-armed) & read-only advisory label
+    // P2 card with P2TrendChart SVG, 3-step waterfall, σ column, turnover badge, and DraggableContextBlock
     const spx = screen.getByTestId('p2-index-block-SPX')
     expect(spx).toHaveAttribute('data-module-id', 'quant:p2-index:SPX')
     expect(spx).not.toHaveAttribute('draggable', 'true')
@@ -260,10 +384,27 @@ describe('v17 /max ProductionSignalsView & /quant vs /quant/lab split', () => {
     expect(spx).toHaveAttribute('draggable', 'true')
     fireEvent.pointerUp(spx)
     expect(spx).not.toHaveAttribute('draggable', 'true')
+    expect(within(spx).getByTestId('p2-trend-chart-SPX')).toBeInTheDocument()
+    expect(within(spx).getByTestId('p2-anchor-path-SPX-21')).toBeInTheDocument()
+    expect(within(spx).getByTestId('p2-anchor-path-SPX-63')).toBeInTheDocument()
+    expect(within(spx).getByTestId('p2-anchor-path-SPX-252')).toBeInTheDocument()
+    expect(within(spx).getByTestId('p2-flip-dot-SPX')).toBeInTheDocument()
+    expect(spx).toHaveTextContent('虚线右侧 = 已知未来 5 日窗口滚出锚点 · 零未来函数；圆点 = 历史换档')
+    expect(within(spx).getByTestId('p2-waterfall-SPX')).toHaveTextContent(
+      '① 趋势投票 2/3 (67%)→② × 波动压缩 1.00× (EWMA 13.5% / 15%)→③ × P1 1.0×→= 67% 模型净多敞口',
+    )
+    expect(spx).toHaveTextContent('① 趋势投票档位（第一输入项）')
+    expect(spx).toHaveTextContent('近 126 日换挡 12 次')
+    expect(spx).toHaveTextContent('距离 (σ)')
+    expect(spx).toHaveTextContent('-0.3σ')
+    expect(spx).toHaveTextContent('+0.9σ')
+    expect(spx).toHaveTextContent('触发价为 N 日前收盘价（TSMOM，非均线）')
     expect(spx).toHaveTextContent('站上 6,020.00 升一档')
     expect(spx).toHaveTextContent('跌破 5,810.00 降一档')
     const qqq = screen.getByTestId('p2-index-block-QQQ')
     expect(qqq).toHaveAttribute('data-module-id', 'quant:p2-index:QQQ')
+    expect(qqq).toHaveTextContent('近 126 日换挡 5 次')
+    expect(within(qqq).queryByTestId('p2-trend-chart-QQQ')).toBeNull()
     fireEvent.pointerDown(qqq)
     expect(qqq).toHaveAttribute('draggable', 'true')
     fireEvent.pointerUp(qqq)
@@ -271,7 +412,16 @@ describe('v17 /max ProductionSignalsView & /quant vs /quant/lab split', () => {
     expect(ann).toHaveTextContent('仅作参考 · 不改动仓位')
     expect(ann).toHaveTextContent('高位拉伸观察')
 
-    // P3 card omits idle XLP row, derives summary client-side from row statuses, shows amber evidence badge + jump link
+    // Band 3: Shadow baselines collapsed by default, expands P3SectorRotationCard on click
+    const shadowBand = screen.getByTestId('shadow-baselines-section')
+    const shadowToggle = within(shadowBand).getByTestId('shadow-baselines-toggle')
+    expect(shadowToggle).toHaveAttribute('aria-expanded', 'false')
+    expect(shadowToggle).toHaveTextContent('影子研究基线（默认收起 · 非实盘）')
+    expect(shadowToggle).toHaveTextContent('P3 周度 11 行业轮动 · Dev 负超额 · 未验真')
+    expect(screen.queryByTestId('p3-sector-rotation-card')).toBeNull()
+
+    await user.click(shadowToggle)
+    expect(shadowToggle).toHaveAttribute('aria-expanded', 'true')
     const p3 = screen.getByTestId('p3-sector-rotation-card')
     expect(p3).toHaveTextContent('影子 Dev 负超额 · 未验真基线')
     expect(within(p3).getByTestId('p3-derived-summary')).toHaveTextContent('目标 Top-3 · 持有 1 · 待入 1')
@@ -285,6 +435,65 @@ describe('v17 /max ProductionSignalsView & /quant vs /quant/lab split', () => {
     const log = screen.getByTestId('production-alert-log-card')
     expect(log).toHaveTextContent('纳入 Top-3 轮动池')
     expect(log).toHaveTextContent('仅作参考')
+  })
+
+  test('renders promoted strategy rows when status === promoted and links to tearsheet', async () => {
+    vi.stubGlobal(
+      'fetch',
+      vi.fn(async (input: RequestInfo | URL) => {
+        const url = new URL(input instanceof Request ? input.url : String(input))
+        if (url.pathname === '/api/screens/production-signals') return jsonResponse(sampleProductionSignals)
+        if (url.pathname === '/api/strategies') {
+          return jsonResponse({
+            items: [
+              { id: 101, key: 'spx_trend_live', version: 2, status: 'promoted', definition: { name: '标普趋势实盘策略' } },
+              { id: 102, key: 'draft_alpha', version: 1, status: 'backtested', definition: { name: '研究草稿' } },
+            ],
+            chain_valid: true,
+            chain_errors: [],
+          })
+        }
+        return jsonResponse({}, 404)
+      }),
+    )
+
+    const qc = new QueryClient({ defaultOptions: { queries: { retry: false } } })
+    render(
+      <QueryClientProvider client={qc}>
+        <MemoryRouter initialEntries={['/quant']}>
+          <AiWorkspaceProvider>
+            <QuickFactProvider>
+              <ProductionSignalsView />
+            </QuickFactProvider>
+          </AiWorkspaceProvider>
+        </MemoryRouter>
+      </QueryClientProvider>,
+    )
+
+    const band = await screen.findByTestId('promoted-strategies-band')
+    const row = await within(band).findByTestId('promoted-strategy-row-spx_trend_live')
+    expect(row).toHaveTextContent('标普趋势实盘策略')
+    expect(row).toHaveTextContent('已晋升实盘')
+    expect(within(row).getByRole('link', { name: '查看回测报告' })).toHaveAttribute(
+      'href',
+      '/quant/lab?tab=strategies&skey=spx_trend_live',
+    )
+    expect(within(band).queryByTestId('promoted-strategy-row-draft_alpha')).toBeNull()
+  })
+
+  test('P2TrendChart renders empty fallback cleanly when priceSeries has fewer than 2 points', () => {
+    render(
+      <P2TrendChart
+        symbol="SPX"
+        priceSeries={[{ date: '2026-12-23', close: 5980 }]}
+        votes={[]}
+        anchorSchedule={[]}
+        recentFlips={[]}
+        close={5980}
+      />,
+    )
+    expect(screen.getByTestId('p2-trend-chart-empty-SPX')).toHaveTextContent('暂无足够近 1 年价格序列')
+    expect(screen.queryByTestId('p2-trend-chart-SPX')).toBeNull()
   })
 
   test('fails closed honestly with zero fabricated numbers when endpoint returns 404', async () => {
@@ -348,9 +557,9 @@ describe('v17 /max ProductionSignalsView & /quant vs /quant/lab split', () => {
         </MemoryRouter>
       </QueryClientProvider>,
     )
-    expect(await screen.findByRole('heading', { level: 1, name: '实盘信号台' })).toBeInTheDocument()
+    expect(await screen.findByRole('heading', { level: 1, name: '信号台' })).toBeInTheDocument()
     expect(screen.queryByTestId('quant-activation-header')).toBeNull()
-    expect(requestedPaths).not.toContain('/api/strategies')
+    expect(requestedPaths).not.toContain('/api/strategies/trials')
     expect(requestedPaths).not.toContain('/api/events')
     expect(requestedPaths).not.toContain('/api/screens/factor-lab')
     unmount()
@@ -450,6 +659,7 @@ describe('v17 /max ProductionSignalsView & /quant vs /quant/lab split', () => {
   })
 
   test('normalizes -0.0 pp to 0.0 pp in P3 较上周变动 column', async () => {
+    const user = userEvent.setup()
     const baseP3 = sampleProductionSignals.p3_sector_rotation!
     const payload: ProductionSignalsResponse = {
       ...sampleProductionSignals,
@@ -482,6 +692,7 @@ describe('v17 /max ProductionSignalsView & /quant vs /quant/lab split', () => {
         </MemoryRouter>
       </QueryClientProvider>,
     )
+    await user.click(await screen.findByTestId('shadow-baselines-toggle'))
     const row = await screen.findByTestId('p3-holding-row-XLK')
     expect(row).toHaveTextContent('0.0 pp')
     expect(row).not.toHaveTextContent('-0.0 pp')

@@ -41,6 +41,7 @@ from app.screens.sectors import (
     BROAD_EQUITY_FLOW_ETFS,
     PostcloseConfirmationModel,
     _batch_large_net_flows,
+    _lag_sessions,
     build_postclose_confirmation_from_series,
 )
 from app.universe import TRACKED
@@ -91,6 +92,7 @@ class Card(BaseModel):
     unit: Unit
     value: float | None
     as_of: str | None
+    lag_sessions: int = 0
     change_mode: ChangeMode
     cadence: Cadence = "daily"
     change_1d: float | None
@@ -559,6 +561,7 @@ class CrossAssetMatrixRowModel(BaseModel):
     above_200dma: bool | None = None
     corr_spy_63d: float | None = None
     as_of: str | None = None
+    lag_sessions: int = 0
 
 
 class CrossAssetMatrixModel(BaseModel):
@@ -2362,6 +2365,13 @@ def build_cross_asset_matrix(
     bars_map = store.recent_bars(conn, symbols, limit=300, as_of=as_of)
     spy_bars = [b for b in bars_map.get("SPY", ()) if math.isfinite(b.close) and b.close > 0.0]
     spy_series: Series = [(b.date[:10], float(b.close)) for b in spy_bars]
+    if spy_series:
+        trading_dates = sorted({d[:10] for d, _ in spy_series})
+    else:
+        spx_raw = store.recent_bars(conn, ["SPX"], limit=300, as_of=as_of).get("SPX", ())
+        trading_dates = sorted(
+            {b.date[:10] for b in spx_raw if math.isfinite(b.close) and b.close > 0.0}
+        )
 
     rows: list[CrossAssetMatrixRowModel] = []
     dates_seen: list[str] = []
@@ -2417,6 +2427,12 @@ def build_cross_asset_matrix(
         )
 
     eff_as_of = as_of[:10] if as_of is not None else (max(dates_seen) if dates_seen else None)
+    rows = [
+        r.model_copy(update={"lag_sessions": _lag_sessions(r.as_of, eff_as_of, trading_dates)})
+        if r.as_of is not None
+        else r
+        for r in rows
+    ]
     ranked = [r for r in rows if r.ret_1m is not None]
     if len(ranked) >= 2:
         best = max(ranked, key=lambda r: float(r.ret_1m or 0.0))
@@ -3031,7 +3047,7 @@ def _build_market_timeline_uncached(
 
 
 def _market_cache_key() -> str:
-    return f"market:{risk.RISK_COPY_VERSION}:ms:v13"
+    return f"market:{risk.RISK_COPY_VERSION}:ms:v14"
 
 
 def _load_market_macro_catalysts(
@@ -3181,6 +3197,8 @@ def _market_screen(conn: sqlite3.Connection, *, now: datetime | None = None) -> 
     )
     by_key = {c.key: c for g in groups for c in g.cards}
     calendar = [d for d, _ in x.bars("SPX")]
+    spy_dates = sorted({d[:10] for d, _ in x.bars("SPY")})
+    trading_dates = spy_dates if spy_dates else sorted({d[:10] for d in calendar})
     sectors = [
         SectorCell(
             symbol=s,
@@ -3192,6 +3210,23 @@ def _market_screen(conn: sqlite3.Connection, *, now: datetime | None = None) -> 
     ]
     summary = _summary(readings, histories, calendar, x.bars("SPX"))
     screen_as_of = by_key["SPX"].as_of
+    card_lag_ref = screen_as_of or (trading_dates[-1] if trading_dates else None)
+    groups = [
+        g.model_copy(
+            update={
+                "cards": [
+                    c.model_copy(
+                        update={"lag_sessions": _lag_sessions(c.as_of, card_lag_ref, trading_dates)}
+                    )
+                    if c.cadence == "daily" and c.as_of is not None
+                    else c
+                    for c in g.cards
+                ]
+            }
+        )
+        for g in groups
+    ]
+    by_key = {c.key: c for g in groups for c in g.cards}
     plumbing_summary = load_plumbing_summary(conn, screen_as_of)
     spy_qqq_structure, b_hist = _build_spy_qqq_structure(
         x,
@@ -3549,9 +3584,9 @@ def _build_fed_balance_sheet_delta_13w(
 
 def _macro_charts_cache_key(chart_range: market.MacroChartRange, as_of: str | None) -> str:
     if as_of is None:
-        return f"macro-charts:v9:r={chart_range}"
+        return f"macro-charts:v10:r={chart_range}"
     else:
-        return f"macro-charts:v9:r={chart_range}:as_of={as_of[:10]}"
+        return f"macro-charts:v10:r={chart_range}:as_of={as_of[:10]}"
 
 
 def _build_macro_charts_uncached(

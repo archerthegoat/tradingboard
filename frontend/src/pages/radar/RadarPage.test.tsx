@@ -527,13 +527,15 @@ test('v12.0 /radar renders pure deterministic WarRoomIntelligencePlate with ZERO
   expect(within(exStrip).getAllByRole('link', { name: /自选与提醒/ })).toHaveLength(1)
   expect(within(exStrip).getByRole('link', { name: /进入自选与提醒/ })).toHaveAttribute('href', '/portfolio')
 
-  // 3. Redundant bottom Band 3 rail removed; P1/P2/P3 live snapshot well links directly to /quant
+  // 3. Redundant bottom Band 3 rail removed; P1/P2 honest snapshot well (no live P3 badge) links directly to /quant
   expect(screen.queryByTestId('radar-quant-event-rail')).toBeNull()
   const quantWell = screen.getByTestId('radar-quant-signals-well')
   expect(within(quantWell).getByRole('link', { name: /进入量化信号/ })).toHaveAttribute('href', '/quant')
   expect(quantWell).toHaveTextContent('P1')
-  expect(quantWell).toHaveTextContent('P2')
-  expect(quantWell).toHaveTextContent('P3')
+  expect(quantWell).toHaveTextContent('P2 SPX')
+  expect(quantWell).toHaveTextContent('0 实盘')
+  expect(quantWell).toHaveTextContent('SPX 参考敞口')
+  expect(quantWell).not.toHaveTextContent('P3')
   expect(screen.queryByTestId('zero-promoted-pipeline-bar')).toBeNull()
   expect(screen.queryByLabelText('宏观事件观察池雷达')).toBeNull()
 
@@ -907,7 +909,26 @@ test('RadarPage skips all 6 redundant API queries when cockpit_scalars is provid
             volume_pcr: [{ symbol: 'SPY', label: 'SPY', volume_pcr: 1.05, volume_pcr_1y_pct: 55 }],
             opex_summary: { as_of: '2026-12-20', next_monthly_opex: '2027-01-15', days_to_opex: 19, prev_monthly_opex: '2026-12-18', days_since_prev_opex: 2, opex_window: 'mid_cycle', gex_regime: 'positive_dampening', regime_explainer_zh: '周期中段' },
             sector_tiles: [{ symbol: 'XLK', label: '科技', short_label: '科技', group: 'xl', kind: 'etf', asset_class: 'etf', rel_1d: 1.2, rel_1w: 2.0, rel_1m: 4.1, quadrant: '领先', as_of: '2026-12-20' }],
-            production_brief: { p1_state: 'normal', p1_state_label: '常态放行', p1_haircut: 1.0, p2_primary_symbol: 'SPX', p2_rung: 0.67, p2_rung_label: '2/3 票', p2_target_exposure: 0.67, p3_status: 'ok', p3_spy_above_200dma: true, p3_top_symbols: ['XLK'], p3_defensive_asset: null, effective_equity_budget: 0.67, defensive_weight: 0, cash_weight: 0.33 },
+            production_brief: {
+              p1_state: 'normal',
+              p1_state_label: '常态放行',
+              p1_haircut: 1.0,
+              p2_primary_symbol: 'SPX',
+              p2_rung: 0.67,
+              p2_rung_label: '2/3 票',
+              p2_target_exposure: 0.67,
+              p2_qqq_effective_exposure: 0.55,
+              posture_code: 'reduced',
+              posture_label_zh: '谨慎偏多',
+              today_change_count: 1,
+              p3_status: 'ok',
+              p3_spy_above_200dma: true,
+              p3_top_symbols: ['XLK'],
+              p3_defensive_asset: null,
+              effective_equity_budget: 0.67,
+              defensive_weight: 0,
+              cash_weight: 0.33,
+            },
           },
         })
       }
@@ -933,7 +954,11 @@ test('RadarPage skips all 6 redundant API queries when cockpit_scalars is provid
   expect(screen.getByTestId('war-room-rotation-pullbacks-line')).toHaveTextContent('目标板块 2 · 健康回调 3（龙头缩量 1）· 过热 1')
   expect(screen.getByTestId('radar-options-pcr-table')).toHaveTextContent('1.05')
   expect(screen.getByTestId('ribbon-opex')).toHaveTextContent('D-19')
-  expect(screen.getByTestId('radar-quant-signals-well')).toHaveTextContent('67%')
+  const quantWell = screen.getByTestId('radar-quant-signals-well')
+  expect(quantWell).toHaveTextContent('SPX 参考敞口 67%')
+  expect(quantWell).toHaveTextContent('谨慎偏多')
+  expect(quantWell).toHaveTextContent('0 实盘')
+  expect(quantWell).not.toHaveTextContent('P3')
 
   for (const redundant of [
     '/api/screens/market',

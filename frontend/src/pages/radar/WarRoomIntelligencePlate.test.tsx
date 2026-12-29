@@ -1061,7 +1061,12 @@ test('v18 WarRoom catalysts cap at Top 6 with expand toggle, treemap drops trunc
   await user.click(toggleBtn)
   expect(within(catalystsCard).getAllByRole('listitem')).toHaveLength(6)
 
-  expect(screen.getByTestId('radar-quant-signals-well')).toHaveTextContent('待解封 OOS')
+  const quantWell = screen.getByTestId('radar-quant-signals-well')
+  expect(quantWell).toHaveTextContent('待解封 OOS')
+  expect(quantWell).toHaveTextContent('P1')
+  expect(quantWell).toHaveTextContent('P2 SPX')
+  expect(quantWell).toHaveTextContent('0 实盘')
+  expect(quantWell).not.toHaveTextContent('P3')
 })
 
 test('Batch 1 regressions: Hero tooltip/subtext/p1_haircut mapping, GLD fallback + neg-zero normalization, and fixed daily-brief queryKey', async () => {

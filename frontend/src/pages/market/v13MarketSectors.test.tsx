@@ -114,6 +114,7 @@ function makeCard(overrides: Partial<MarketCard>): MarketCard {
     unit: '',
     value: 6000,
     as_of: '2026-12-20',
+    lag_sessions: 0,
     change_mode: 'pct',
     cadence: 'daily',
     change_1d: 0.2,

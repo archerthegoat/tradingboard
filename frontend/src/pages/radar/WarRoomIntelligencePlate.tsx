@@ -158,42 +158,79 @@ export function WarRoomIntelligencePlate({
 
   const p1 = productionSignals?.p1_tail_overlay ?? null
   const p2 = productionSignals?.p2_index_cta ?? null
-  const p3 = productionSignals?.p3_sector_rotation ?? null
   const comp = productionSignals?.composition ?? null
   const p1Haircut = typeof comp?.p1_haircut === 'number' && Number.isFinite(comp.p1_haircut)
     ? comp.p1_haircut
     : typeof p1?.haircut === 'number' && Number.isFinite(p1.haircut)
       ? p1.haircut
       : null
-  const effectiveBudget = typeof comp?.effective_equity_budget === 'number' && Number.isFinite(comp.effective_equity_budget)
-    ? comp.effective_equity_budget
-    : null
   const p1Tone: StatusBadgeTone =
     p1?.state === 'red' ? 'neg' : p1?.state === 'caution' ? 'warn' : p1?.state === 'normal' ? 'pos' : 'neutral'
   const p2PrimaryItem = (p2?.items ?? []).find((it) => it.symbol.toUpperCase() === 'SPX') ?? (p2?.items ?? [])[0] ?? null
-  const p3Label =
-    p3?.spy_above_200dma === true ? '进攻' : p3?.spy_above_200dma === false ? '防守' : '待同步'
-  const p3Tone: StatusBadgeTone =
-    p3?.spy_above_200dma === true ? 'pos' : p3?.spy_above_200dma === false ? 'warn' : 'neutral'
+  const p2PrimaryLabel = p2PrimaryItem?.symbol?.trim().toUpperCase() || 'SPX'
+  const spxRefExposure =
+    typeof p2PrimaryItem?.effective_exposure === 'number' && Number.isFinite(p2PrimaryItem.effective_exposure)
+      ? p2PrimaryItem.effective_exposure
+      : typeof comp?.effective_equity_budget === 'number' && Number.isFinite(comp.effective_equity_budget)
+        ? comp.effective_equity_budget
+        : typeof p2PrimaryItem?.target_exposure === 'number' && Number.isFinite(p2PrimaryItem.target_exposure) && p1Haircut !== null
+          ? p2PrimaryItem.target_exposure * p1Haircut
+          : null
+  const briefExtras = productionSignals as (ProductionSignalsResponse & {
+    posture?: { code?: string | null; label_zh?: string | null } | null
+    posture_code?: string | null
+    posture_label_zh?: string | null
+    today_change_count?: number | null
+    changes?: unknown[]
+  }) | null
+  const postureCode =
+    typeof briefExtras?.posture?.code === 'string'
+      ? briefExtras.posture.code
+      : typeof briefExtras?.posture_code === 'string'
+        ? briefExtras.posture_code
+        : null
+  const postureLabel =
+    typeof briefExtras?.posture?.label_zh === 'string' && briefExtras.posture.label_zh.trim()
+      ? briefExtras.posture.label_zh.trim()
+      : typeof briefExtras?.posture_label_zh === 'string' && briefExtras.posture_label_zh.trim()
+        ? briefExtras.posture_label_zh.trim()
+        : null
+  const postureTone: StatusBadgeTone =
+    postureCode === 'full'
+      ? 'pos'
+      : postureCode === 'reduced'
+        ? 'info'
+        : postureCode === 'defensive'
+          ? 'warn'
+          : postureCode === 'off'
+            ? 'neg'
+            : 'neutral'
+  const todayChangeCount =
+    typeof briefExtras?.today_change_count === 'number' && Number.isFinite(briefExtras.today_change_count)
+      ? briefExtras.today_change_count
+      : Array.isArray(briefExtras?.changes)
+        ? briefExtras.changes.length
+        : null
 
   const resolveQuantSnapshotPayload = useCallback(
     () => ({
       moduleId: 'radar:quant-signals',
       kind: 'quant_signals_snapshot',
-      title: '实盘信号快照',
+      title: '信号台快照',
       route: '/quant',
       data: {
         p1_state: p1?.state ?? 'unknown',
         p1_haircut: p1Haircut,
         p2_spx_exposure: p2PrimaryItem?.target_exposure ?? null,
-        p3_regime: p3Label,
-        effective_budget: effectiveBudget,
+        spx_ref_exposure: spxRefExposure,
+        posture_code: postureCode,
+        today_change_count: todayChangeCount,
         promoted_count: promotedCount,
         active_event_count: activeEventCount,
         pinned_weighting: pinnedCombinerPreset?.weighting ?? null,
       },
     }),
-    [activeEventCount, effectiveBudget, p1?.state, p1Haircut, p2PrimaryItem?.target_exposure, p3Label, pinnedCombinerPreset, promotedCount],
+    [activeEventCount, p1?.state, p1Haircut, p2PrimaryItem?.target_exposure, pinnedCombinerPreset, postureCode, promotedCount, spxRefExposure, todayChangeCount],
   )
 
   const watchlistDragProps = useDshDrag(resolveWatchlistPayload, {
@@ -328,15 +365,20 @@ export function WarRoomIntelligencePlate({
                 {p1Haircut !== null && <span className="font-mono">{p1Haircut.toFixed(1)}×</span>}
               </StatusBadge>
               <StatusBadge tone={p2PrimaryItem ? 'info' : 'neutral'}>
-                <span>P2 {p2PrimaryItem?.rung_label || '待同步'}</span>
+                <span>P2 {p2PrimaryLabel} {p2PrimaryItem?.rung_label || '待同步'}</span>
               </StatusBadge>
-              <StatusBadge tone={p3Tone}>
-                <span>P3 {p3Label}</span>
+              {postureLabel && (
+                <StatusBadge tone={postureTone}>
+                  <span>{postureLabel}</span>
+                </StatusBadge>
+              )}
+              <StatusBadge tone={promotedCount > 0 ? 'pos' : 'neutral'}>
+                <span>{promotedCount > 0 ? `${promotedCount} 实盘` : '0 实盘'}</span>
               </StatusBadge>
               <span className="ml-auto font-mono text-xs text-secondary">
-                预算{' '}
-                <strong className={cn('font-semibold', effectiveBudget !== null ? 'text-primary' : 'text-muted')}>
-                  {effectiveBudget !== null ? `${Math.round(effectiveBudget * 100)}%` : '—'}
+                {p2PrimaryLabel} 参考敞口{' '}
+                <strong className={cn('font-semibold', spxRefExposure !== null ? 'text-primary' : 'text-muted')}>
+                  {spxRefExposure !== null ? `${Math.round(spxRefExposure * 100)}%` : '—'}
                 </strong>
               </span>
             </div>

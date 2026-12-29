@@ -132,11 +132,15 @@ def test_empty_database_sectors_is_a_valid_envelope_with_warnings(capsys, db):
         "tier_benchmark_status_enum",
         "tier_benchmark_warning",
         "pullback_window",
+        "weekly_rrg_as_of",
+        "daily_rrg_as_of",
         "flows_connected",
         "summary",
         "groups",
         "trails",
     }
+    assert data["weekly_rrg_as_of"] is None
+    assert data["daily_rrg_as_of"] is None
     assert data["evidence_status"] == "descriptive_only"
     assert data["stretch_min_obs"] == 252
     assert [(g["key"], len(g["rows"])) for g in data["groups"]] == [

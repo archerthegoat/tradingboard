@@ -85,7 +85,50 @@ class P2VoteDetailModel(BaseModel):
     active: bool | None = None
     flip_price: float | None = None
     distance_pct: float | None = None
+    distance_sigma: float | None = None
     action_hint_zh: str = ""
+
+
+class P2PricePointModel(BaseModel):
+    date: str
+    close: float
+
+
+class P2AnchorSchedulePointModel(BaseModel):
+    day_offset: int
+    lookback_days: int
+    trigger_price: float
+
+
+class ProductionPostureModel(BaseModel):
+    code: pp.PostureCode = "unknown"
+    label_zh: str = "数据不足"
+    summary_zh: str = ""
+    evidence_status: str = pp.P1_EVIDENCE_STATUS
+    affects_personal_holdings: Literal[False] = False
+
+
+class ProductionChangeModel(BaseModel):
+    source: Literal["p1_macro", "p2_cta", "p3_sector"]
+    kind: str
+    title_zh: str
+    detail_zh: str
+    delta_pp: float | None = None
+    symbol: str | None = None
+    is_shadow: bool = False
+
+
+class ProductionNextTriggerModel(BaseModel):
+    symbol: str
+    direction: Literal["up", "down"]
+    lookback_days: int
+    trigger_price: float
+    distance_pct: float | None = None
+    distance_sigma: float | None = None
+    next_rung_label: str
+    next_effective_exposure: float | None = None
+    applies_to_session: str | None = None
+    condition_zh: str
 
 
 class P2FlipEventModel(BaseModel):
@@ -126,6 +169,11 @@ class P2IndexCtaItemModel(BaseModel):
     next_up_price: float | None = None
     recent_flips: list[P2FlipEventModel] = Field(default_factory=list)
     status: Literal["ok", "insufficient_data"] = "insufficient_data"
+    price_series: list[P2PricePointModel] = Field(default_factory=list)
+    anchor_schedule: list[P2AnchorSchedulePointModel] = Field(default_factory=list)
+    flips_126d_count: int = 0
+    prev_votes_on: int | None = None
+    prev_effective_exposure: float | None = None
 
 
 class P2IndexCtaModel(BaseModel):
@@ -216,10 +264,19 @@ class HierarchicalCompositionModel(BaseModel):
     p1_haircut: float | None = None
     p2_target_exposure: float | None = None
     effective_equity_budget: float | None = None
-    p3_allocated_weights: dict[str, float] = Field(default_factory=dict)
+    p3_is_shadow: Literal[True] = True
+    p3_allocated_weights: dict[str, float] = Field(
+        default_factory=dict,
+        description=(
+            "Deprecated: P3 is a shadow baseline; use p3_sector_rotation.allocated_weights."
+        ),
+    )
     defensive_asset: str | None = None
     defensive_weight: float | None = None
-    cash_weight: float | None = None
+    cash_weight: float | None = Field(
+        default=None,
+        description="Deprecated: model unallocated residual, not a cash instruction.",
+    )
 
 
 class ProductionSignalsResponse(BaseModel):
@@ -231,7 +288,18 @@ class ProductionSignalsResponse(BaseModel):
     p2_index_cta: P2IndexCtaModel
     p3_sector_rotation: P3SectorRotationModel
     composition: HierarchicalCompositionModel
+    posture: ProductionPostureModel
+    changes: list[ProductionChangeModel] = Field(default_factory=list)
+    next_triggers: list[ProductionNextTriggerModel] = Field(default_factory=list)
     alert_log: list[ProductionAlertLogItemModel] = Field(default_factory=list)
+
+
+_P1_HAIRCUT_BY_STATE: dict[pp.P1State, float | None] = {
+    "normal": 1.0,
+    "caution": 0.5,
+    "red": 0.0,
+    "unknown": None,
+}
 
 
 def _build_p2_annotations_and_event_alerts(
@@ -362,7 +430,7 @@ def build_production_signals(
     from app.screens._events_eval import _events_db_watermark
 
     wm = _events_db_watermark(conn)
-    key = f"production_signals:v2:{as_of or 'live'}:ewm={wm[0]}:{wm[1]}:{wm[2]}:{wm[3]}:{wm[4]}"
+    key = f"production_signals:v3:{as_of or 'live'}:ewm={wm[0]}:{wm[1]}:{wm[2]}:{wm[3]}:{wm[4]}"
 
     def _compute() -> ProductionSignalsResponse:
         spx_bars = store.get_bars(conn, "SPX")
@@ -388,11 +456,18 @@ def build_production_signals(
             us2y=stress_inputs.us2y,
             as_of=eff_as_of,
         )
+        eff_day = eff_as_of[:10] if eff_as_of is not None else None
+        last_tr = p1_res.transitions[-1] if p1_res.transitions else None
+        if eff_day is not None and last_tr is not None and last_tr.date[:10] == eff_day:
+            prev_p1_haircut = _P1_HAIRCUT_BY_STATE[last_tr.from_state]
+        else:
+            prev_p1_haircut = p1_res.haircut
         annotations, event_alerts = _build_p2_annotations_and_event_alerts(conn)
         p2_res = pp.compute_p2_index_cta(
             spx_bars=spx_bars,
             qqq_bars=qqq_bars,
             p1_haircut=p1_res.haircut,
+            prev_p1_haircut=prev_p1_haircut,
             annotations=annotations,
             as_of=eff_as_of,
         )
@@ -406,23 +481,33 @@ def build_production_signals(
             effective_equity_budget=eff_budget,
             as_of=eff_as_of,
         )
+        sig_as_of = eff_as_of or p3_res.as_of or spx_cta.as_of
+        posture_res = pp.compute_production_posture(p1_res, p2_res)
+        changes_res = pp.compute_production_changes(sig_as_of, p1_res, p2_res, p3_res)
+        next_triggers_res = pp.compute_production_next_triggers(sig_as_of, p1_res, p2_res)
         alert_log = _build_alert_log(p1_res, p2_res, p3_res, event_alerts)
         composition = HierarchicalCompositionModel(
             primary_symbol="SPX",
             p1_haircut=p1_res.haircut,
             p2_target_exposure=spx_cta.target_exposure,
             effective_equity_budget=eff_budget,
+            p3_is_shadow=True,
             p3_allocated_weights=dict(p3_res.allocated_weights),
             defensive_asset=p3_res.defensive_asset,
             defensive_weight=p3_res.defensive_weight,
             cash_weight=p3_res.cash_weight,
         )
         return ProductionSignalsResponse(
-            as_of=eff_as_of or p3_res.as_of,
+            as_of=sig_as_of,
             p1_tail_overlay=P1TailOverlayModel.model_validate(p1_res.to_dict()),
             p2_index_cta=P2IndexCtaModel.model_validate(p2_res.to_dict()),
             p3_sector_rotation=P3SectorRotationModel.model_validate(p3_res.to_dict()),
             composition=composition,
+            posture=ProductionPostureModel.model_validate(posture_res.to_dict()),
+            changes=[ProductionChangeModel.model_validate(c.to_dict()) for c in changes_res],
+            next_triggers=[
+                ProductionNextTriggerModel.model_validate(t.to_dict()) for t in next_triggers_res
+            ],
             alert_log=alert_log,
         )
 
@@ -465,7 +550,7 @@ def get_production_signals_endpoint(
     from app.screens._events_eval import _events_db_watermark
 
     wm = _events_db_watermark(conn)
-    key = f"production_signals:http:v1:ewm={wm[0]}:{wm[1]}:{wm[2]}:{wm[3]}:{wm[4]}"
+    key = f"production_signals:http:v2:ewm={wm[0]}:{wm[1]}:{wm[2]}:{wm[3]}:{wm[4]}"
     return memo.cached_response(
         request,
         conn,

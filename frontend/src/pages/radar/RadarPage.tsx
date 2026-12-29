@@ -80,6 +80,10 @@ type CockpitScalarsModel = {
     p2_rung?: number | null
     p2_rung_label?: string | null
     p2_target_exposure?: number | null
+    p2_qqq_effective_exposure?: number | null
+    posture_code?: string | null
+    posture_label_zh?: string | null
+    today_change_count?: number | null
     p3_status?: string | null
     p3_spy_above_200dma?: boolean | null
     p3_top_symbols?: string[] | null
@@ -217,18 +221,38 @@ function buildFallbackProductionSignals(cs: CockpitScalarsModel, asOf: string): 
           }
         : null,
     p2_index_cta:
-      pb.p2_rung_label != null || pb.p2_target_exposure != null
+      pb.p2_rung_label != null || pb.p2_target_exposure != null || pb.p2_qqq_effective_exposure != null
         ? {
             items: [
-              {
-                symbol: pb.p2_primary_symbol ?? 'SPX',
-                rung: pb.p2_rung ?? null,
-                rung_label: pb.p2_rung_label ?? '',
-                target_exposure: pb.p2_target_exposure ?? null,
-              },
+              ...(pb.p2_rung_label != null || pb.p2_target_exposure != null
+                ? [
+                    {
+                      symbol: pb.p2_primary_symbol ?? 'SPX',
+                      rung: pb.p2_rung ?? null,
+                      rung_label: pb.p2_rung_label ?? '',
+                      target_exposure: pb.p2_target_exposure ?? null,
+                      effective_exposure: pb.effective_equity_budget ?? null,
+                    },
+                  ]
+                : []),
+              ...(pb.p2_qqq_effective_exposure != null
+                ? [
+                    {
+                      symbol: 'QQQ',
+                      rung: null,
+                      rung_label: '',
+                      target_exposure: null,
+                      effective_exposure: pb.p2_qqq_effective_exposure,
+                    },
+                  ]
+                : []),
             ],
           }
         : null,
+    posture_code: pb.posture_code ?? null,
+    posture_label_zh: pb.posture_label_zh ?? null,
+    p2_qqq_effective_exposure: pb.p2_qqq_effective_exposure ?? null,
+    today_change_count: pb.today_change_count ?? 0,
     p3_sector_rotation:
       pb.p3_spy_above_200dma != null || pb.p3_status != null
         ? {

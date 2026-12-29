@@ -470,6 +470,10 @@ class RadarProductionBriefModel(BaseModel):
     effective_equity_budget: float | None = None
     defensive_weight: float | None = None
     cash_weight: float | None = None
+    posture_code: str | None = None
+    posture_label_zh: str | None = None
+    p2_qqq_effective_exposure: float | None = None
+    today_change_count: int = 0
 
 
 class RadarCockpitScalarsModel(BaseModel):
@@ -2627,8 +2631,10 @@ def _build_production_brief(
         p2_prim = p2_items[0]
     else:
         pass
+    p2_qqq = next((it for it in p2_items if it.symbol.upper() == "QQQ"), None)
     p3 = production_signals.p3_sector_rotation
     comp = production_signals.composition
+    posture = production_signals.posture
     p1_hc = comp.p1_haircut if comp.p1_haircut is not None else p1.haircut
     return RadarProductionBriefModel(
         p1_state=p1.state,
@@ -2645,6 +2651,10 @@ def _build_production_brief(
         effective_equity_budget=comp.effective_equity_budget,
         defensive_weight=comp.defensive_weight,
         cash_weight=comp.cash_weight,
+        posture_code=posture.code if posture is not None else None,
+        posture_label_zh=posture.label_zh if posture is not None else None,
+        p2_qqq_effective_exposure=p2_qqq.effective_exposure if p2_qqq is not None else None,
+        today_change_count=len(production_signals.changes),
     )
 
 
@@ -3253,13 +3263,13 @@ def _radar_core_cache_key(conn: sqlite3.Connection) -> str:
     ewm = _events_db_watermark(conn)
     cwm = _radar_core_extra_watermark(conn)
     return (
-        f"screen_radar:core:v11:s={swm[0]}:{swm[1]}:{swm[2]}:{swm[3]}:{swm[4]}:{swm[5]}"
+        f"screen_radar:core:v12:s={swm[0]}:{swm[1]}:{swm[2]}:{swm[3]}:{swm[4]}:{swm[5]}"
         f":e={ewm[0]}:{ewm[1]}:{ewm[2]}:{ewm[3]}:{ewm[4]}:c={cwm}"
     )
 
 
 def _radar_wl_cache_key(conn: sqlite3.Connection) -> str:
-    return f"screen_radar:wl:v11:w={_radar_wl_watermark(conn)}"
+    return f"screen_radar:wl:v12:w={_radar_wl_watermark(conn)}"
 
 
 def _radar_cache_key(conn: sqlite3.Connection) -> str:
@@ -3268,7 +3278,7 @@ def _radar_cache_key(conn: sqlite3.Connection) -> str:
     cwm = _radar_core_extra_watermark(conn)
     wwm = _radar_wl_watermark(conn)
     return (
-        f"screen_radar:wl:http:v11:s={swm[0]}:{swm[1]}:{swm[2]}:{swm[3]}:{swm[4]}:{swm[5]}"
+        f"screen_radar:wl:http:v12:s={swm[0]}:{swm[1]}:{swm[2]}:{swm[3]}:{swm[4]}:{swm[5]}"
         f":e={ewm[0]}:{ewm[1]}:{ewm[2]}:{ewm[3]}:{ewm[4]}:c={cwm}:w={wwm}"
     )
 

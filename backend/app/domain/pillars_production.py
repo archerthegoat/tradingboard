@@ -80,6 +80,7 @@ P3_ATR_WINDOW = 20
 P3_ATR_STOP_MULT = 2.0
 
 P1State = Literal["normal", "caution", "red", "unknown"]
+PostureCode = Literal["full", "reduced", "neutral", "defensive", "off", "unknown"]
 P3OverlayStatus = Literal["held", "entering", "exiting", "blocked_by_trend", "idle"]
 P3State = Literal["ok", "insufficient_data"]
 
@@ -218,6 +219,7 @@ class P2VoteDetail:
     flip_price: float | None
     distance_pct: float | None
     action_hint_zh: str
+    distance_sigma: float | None = None
 
     def to_dict(self) -> dict[str, Any]:
         return {
@@ -225,7 +227,102 @@ class P2VoteDetail:
             "active": self.active,
             "flip_price": self.flip_price,
             "distance_pct": self.distance_pct,
+            "distance_sigma": self.distance_sigma,
             "action_hint_zh": self.action_hint_zh,
+        }
+
+
+@dataclass(frozen=True, slots=True)
+class P2PricePoint:
+    date: str
+    close: float
+
+    def to_dict(self) -> dict[str, Any]:
+        return {
+            "date": self.date,
+            "close": self.close,
+        }
+
+
+@dataclass(frozen=True, slots=True)
+class P2AnchorSchedulePoint:
+    day_offset: int
+    lookback_days: int
+    trigger_price: float
+
+    def to_dict(self) -> dict[str, Any]:
+        return {
+            "day_offset": self.day_offset,
+            "lookback_days": self.lookback_days,
+            "trigger_price": self.trigger_price,
+        }
+
+
+@dataclass(frozen=True, slots=True)
+class ProductionPosture:
+    code: PostureCode
+    label_zh: str
+    summary_zh: str
+    evidence_status: str
+    affects_personal_holdings: Literal[False] = False
+
+    def to_dict(self) -> dict[str, Any]:
+        return {
+            "code": self.code,
+            "label_zh": self.label_zh,
+            "summary_zh": self.summary_zh,
+            "evidence_status": self.evidence_status,
+            "affects_personal_holdings": False,
+        }
+
+
+@dataclass(frozen=True, slots=True)
+class ProductionChangeItem:
+    source: Literal["p1_macro", "p2_cta", "p3_sector"]
+    kind: str
+    title_zh: str
+    detail_zh: str
+    delta_pp: float | None = None
+    symbol: str | None = None
+    is_shadow: bool = False
+
+    def to_dict(self) -> dict[str, Any]:
+        return {
+            "source": self.source,
+            "kind": self.kind,
+            "title_zh": self.title_zh,
+            "detail_zh": self.detail_zh,
+            "delta_pp": self.delta_pp,
+            "symbol": self.symbol,
+            "is_shadow": self.is_shadow,
+        }
+
+
+@dataclass(frozen=True, slots=True)
+class ProductionNextTriggerItem:
+    symbol: str
+    direction: Literal["up", "down"]
+    lookback_days: int
+    trigger_price: float
+    distance_pct: float | None
+    distance_sigma: float | None
+    next_rung_label: str
+    next_effective_exposure: float | None
+    applies_to_session: str | None
+    condition_zh: str
+
+    def to_dict(self) -> dict[str, Any]:
+        return {
+            "symbol": self.symbol,
+            "direction": self.direction,
+            "lookback_days": self.lookback_days,
+            "trigger_price": self.trigger_price,
+            "distance_pct": self.distance_pct,
+            "distance_sigma": self.distance_sigma,
+            "next_rung_label": self.next_rung_label,
+            "next_effective_exposure": self.next_effective_exposure,
+            "applies_to_session": self.applies_to_session,
+            "condition_zh": self.condition_zh,
         }
 
 
@@ -292,6 +389,11 @@ class P2IndexCtaItem:
     next_up_price: float | None
     recent_flips: tuple[P2FlipEvent, ...]
     status: Literal["ok", "insufficient_data"]
+    price_series: tuple[P2PricePoint, ...] = ()
+    anchor_schedule: tuple[P2AnchorSchedulePoint, ...] = ()
+    flips_126d_count: int = 0
+    prev_votes_on: int | None = None
+    prev_effective_exposure: float | None = None
 
     def to_dict(self) -> dict[str, Any]:
         return {
@@ -312,6 +414,11 @@ class P2IndexCtaItem:
             "next_up_price": self.next_up_price,
             "recent_flips": [f.to_dict() for f in self.recent_flips],
             "status": self.status,
+            "price_series": [pt.to_dict() for pt in self.price_series],
+            "anchor_schedule": [pt.to_dict() for pt in self.anchor_schedule],
+            "flips_126d_count": self.flips_126d_count,
+            "prev_votes_on": self.prev_votes_on,
+            "prev_effective_exposure": self.prev_effective_exposure,
         }
 
 
@@ -957,6 +1064,7 @@ def _compute_single_p2_cta(
     series: list[tuple[str, float]],
     *,
     p1_haircut: float | None,
+    prev_p1_haircut: float | None = None,
 ) -> P2IndexCtaItem:
     max_lb = max(P2_LOOKBACKS)
     if len(series) < max_lb + 1:
@@ -978,6 +1086,11 @@ def _compute_single_p2_cta(
             next_up_price=None,
             recent_flips=(),
             status="insufficient_data",
+            price_series=(),
+            anchor_schedule=(),
+            flips_126d_count=0,
+            prev_votes_on=None,
+            prev_effective_exposure=None,
         )
     else:
         pass
@@ -988,26 +1101,33 @@ def _compute_single_p2_cta(
     spot = closes[last_idx]
 
     recent_flips: list[P2FlipEvent] = []
-    prev_votes_on: int | None = None
+    loop_prev_votes_on: int | None = None
     scan_start = max(max_lb, len(closes) - 126)
     for idx in range(scan_start, len(closes)):
         cur_c = closes[idx]
         cur_on = sum(1 for lb in P2_LOOKBACKS if cur_c > closes[idx - lb])
-        if prev_votes_on is not None and cur_on != prev_votes_on:
+        if loop_prev_votes_on is not None and cur_on != loop_prev_votes_on:
             recent_flips.append(
                 P2FlipEvent(
                     date=dates[idx],
                     symbol=symbol,
-                    from_votes_on=prev_votes_on,
+                    from_votes_on=loop_prev_votes_on,
                     to_votes_on=cur_on,
-                    from_rung=round(prev_votes_on / float(len(P2_LOOKBACKS)), 4),
+                    from_rung=round(loop_prev_votes_on / float(len(P2_LOOKBACKS)), 4),
                     to_rung=round(cur_on / float(len(P2_LOOKBACKS)), 4),
                     close=round(cur_c, 2),
                 )
             )
         else:
             pass
-        prev_votes_on = cur_on
+        loop_prev_votes_on = cur_on
+
+    flips_126d_count = len(recent_flips)
+
+    ewma_dec = _ewma_annualized_vol_decimal(closes)
+    vol_21d = (
+        ewma_dec * math.sqrt(21.0 / 252.0) if ewma_dec is not None and ewma_dec > 1e-6 else None
+    )
 
     votes: list[P2VoteDetail] = []
     on_flip_prices: list[float] = []
@@ -1017,6 +1137,10 @@ def _compute_single_p2_cta(
         flip_px = closes[last_idx - lb]
         active = spot > flip_px
         dist_pct = (spot / flip_px - 1.0) * 100.0 if flip_px > 0.0 else None
+        if vol_21d is not None and vol_21d > 0.0 and flip_px > 0.0:
+            dist_sigma: float | None = round(((spot / flip_px) - 1.0) / vol_21d, 2)
+        else:
+            dist_sigma = None
         if active:
             votes_on += 1
             on_flip_prices.append(flip_px)
@@ -1031,12 +1155,12 @@ def _compute_single_p2_cta(
                 flip_price=round(flip_px, 2),
                 distance_pct=round(dist_pct, 2) if dist_pct is not None else None,
                 action_hint_zh=hint,
+                distance_sigma=dist_sigma,
             )
         )
 
     rung = round(votes_on / float(len(P2_LOOKBACKS)), 4)
     rung_label = f"{votes_on}/{len(P2_LOOKBACKS)} 票"
-    ewma_dec = _ewma_annualized_vol_decimal(closes)
     if ewma_dec is not None and ewma_dec > 1e-6:
         vol_mult: float | None = round(min(1.0, P2_VOL_TARGET / ewma_dec), 4)
         ewma_pct: float | None = round(ewma_dec * 100.0, 2)
@@ -1053,6 +1177,46 @@ def _compute_single_p2_cta(
     )
     next_down = round(max(on_flip_prices), 2) if on_flip_prices else None
     next_up = round(min(off_flip_prices), 2) if off_flip_prices else None
+
+    price_start = max(0, len(closes) - 252)
+    price_series = tuple(
+        P2PricePoint(date=dates[i], close=round(closes[i], 2))
+        for i in range(price_start, len(closes))
+    )
+
+    schedule_points: list[P2AnchorSchedulePoint] = []
+    for lb in P2_LOOKBACKS:
+        for k in range(1, 6):
+            src_idx = last_idx + k - lb
+            if 0 <= src_idx <= last_idx:
+                schedule_points.append(
+                    P2AnchorSchedulePoint(
+                        day_offset=k,
+                        lookback_days=lb,
+                        trigger_price=round(closes[src_idx], 2),
+                    )
+                )
+            else:
+                pass
+
+    prev_idx = last_idx - 1
+    eff_prev_hc = p1_haircut if prev_p1_haircut is None else prev_p1_haircut
+    if prev_idx >= max_lb:
+        prev_spot = closes[prev_idx]
+        prev_votes_on: int | None = sum(
+            1 for lb in P2_LOOKBACKS if prev_spot > closes[prev_idx - lb]
+        )
+        prev_rung = round(prev_votes_on / float(len(P2_LOOKBACKS)), 4)
+        prev_ewma_dec = _ewma_annualized_vol_decimal(closes[:last_idx])
+        if prev_ewma_dec is not None and prev_ewma_dec > 1e-6 and eff_prev_hc is not None:
+            prev_vol_mult = round(min(1.0, P2_VOL_TARGET / prev_ewma_dec), 4)
+            prev_target_exp = round(min(1.0, max(0.0, prev_rung * prev_vol_mult)), 4)
+            prev_eff_exp: float | None = round(min(1.0, max(0.0, prev_target_exp * eff_prev_hc)), 4)
+        else:
+            prev_eff_exp = None
+    else:
+        prev_votes_on = None
+        prev_eff_exp = None
 
     return P2IndexCtaItem(
         symbol=symbol,
@@ -1072,6 +1236,11 @@ def _compute_single_p2_cta(
         next_up_price=next_up,
         recent_flips=tuple(recent_flips[-12:]),
         status="ok",
+        price_series=price_series,
+        anchor_schedule=tuple(schedule_points),
+        flips_126d_count=flips_126d_count,
+        prev_votes_on=prev_votes_on,
+        prev_effective_exposure=prev_eff_exp,
     )
 
 
@@ -1080,6 +1249,7 @@ def compute_p2_index_cta(
     spx_bars: Sequence[Bar] | Sequence[tuple[str, float]] | None,
     qqq_bars: Sequence[Bar] | Sequence[tuple[str, float]] | None = None,
     p1_haircut: float | None = None,
+    prev_p1_haircut: float | None = None,
     annotations: Sequence[P2Annotation] = (),
     as_of: str | None = None,
 ) -> P2IndexCtaResult:
@@ -1087,8 +1257,12 @@ def compute_p2_index_cta(
     spx_clean = _clean_close_series(spx_bars, as_of=as_of)
     qqq_clean = _clean_close_series(qqq_bars, as_of=as_of)
     items = (
-        _compute_single_p2_cta("SPX", spx_clean, p1_haircut=p1_haircut),
-        _compute_single_p2_cta("QQQ", qqq_clean, p1_haircut=p1_haircut),
+        _compute_single_p2_cta(
+            "SPX", spx_clean, p1_haircut=p1_haircut, prev_p1_haircut=prev_p1_haircut
+        ),
+        _compute_single_p2_cta(
+            "QQQ", qqq_clean, p1_haircut=p1_haircut, prev_p1_haircut=prev_p1_haircut
+        ),
     )
     return P2IndexCtaResult(
         version=PILLARS_VERSION,
@@ -1620,6 +1794,280 @@ def compute_p3_sector_rotation(
     )
 
 
+# ---------------------------------------------------------------------------
+# Pure Deterministic Synthesis: Posture, Today's Changes, Next Triggers
+# ---------------------------------------------------------------------------
+
+_POSTURE_LABELS_ZH: dict[PostureCode, str] = {
+    "full": "顺势满档参考",
+    "neutral": "中性修复参考",
+    "reduced": "谨慎降档参考",
+    "defensive": "防御低配参考",
+    "off": "防御空仓参考",
+    "unknown": "数据不足",
+}
+
+
+def compute_production_posture(
+    p1: P1TailOverlayResult,
+    p2: P2IndexCtaResult,
+) -> ProductionPosture:
+    """Map P1 macro tail state and SPX P2 trend votes to a deterministic reference posture."""
+    spx = next((it for it in p2.items if it.symbol.upper() == "SPX"), None)
+    if p1.state == "unknown" or spx is None or spx.status != "ok" or spx.votes_on is None:
+        return ProductionPosture(
+            code="unknown",
+            label_zh=_POSTURE_LABELS_ZH["unknown"],
+            summary_zh="P1 宏观或 SPX 趋势数据不足，暂无法判定参考姿态。",
+            evidence_status=p1.evidence_status,
+            affects_personal_holdings=False,
+        )
+    else:
+        pass
+
+    votes_on = spx.votes_on
+    if p1.state == "red" or votes_on == 0:
+        code: PostureCode = "off"
+    elif (p1.state == "caution" and votes_on <= 1) or (p1.state == "normal" and votes_on == 1):
+        code = "defensive"
+    elif p1.state == "caution" and votes_on >= 2:
+        code = "reduced"
+    elif p1.state == "normal" and votes_on == 2:
+        code = "neutral"
+    else:
+        code = "full"
+
+    exp_txt = (
+        f"{spx.effective_exposure * 100.0:.0f}%" if spx.effective_exposure is not None else "—"
+    )
+    summary_zh = (
+        f"P1={p1.state_label} · SPX {votes_on}/{spx.votes_total} 票，"
+        f"模型参考净多敞口 {exp_txt}（仅供市场参考，不直接映射个人持仓）。"
+    )
+    return ProductionPosture(
+        code=code,
+        label_zh=_POSTURE_LABELS_ZH[code],
+        summary_zh=summary_zh,
+        evidence_status=p1.evidence_status,
+        affects_personal_holdings=False,
+    )
+
+
+def compute_production_changes(
+    as_of: str | None,
+    p1: P1TailOverlayResult,
+    p2: P2IndexCtaResult,
+    p3: P3SectorRotationResult,
+) -> tuple[ProductionChangeItem, ...]:
+    """Emit strictly causal session-over-session deltas matching `as_of`."""
+    target_day = as_of[:10] if as_of is not None else None
+    if target_day is None:
+        return ()
+    else:
+        pass
+
+    changes: list[ProductionChangeItem] = []
+
+    for tr in p1.transitions:
+        if tr.date[:10] != target_day:
+            continue
+        else:
+            pass
+        hc_txt = f"{tr.haircut:.1f}×" if tr.haircut is not None else "—"
+        changes.append(
+            ProductionChangeItem(
+                source="p1_macro",
+                kind="state_transition",
+                title_zh=f"P1 宏观风险灯切换：{tr.from_state} → {tr.to_state}",
+                detail_zh=(
+                    f"{tr.available_pillar_count} 支柱中 {tr.stressed_pillar_count} 项承压，"
+                    f"风险系数 {hc_txt}"
+                ),
+                delta_pp=None,
+                symbol="SPX",
+                is_shadow=False,
+            )
+        )
+
+    for cta in p2.items:
+        if cta.status != "ok" or cta.as_of is None or cta.as_of[:10] != target_day:
+            continue
+        else:
+            pass
+        today_flips = [fl for fl in cta.recent_flips if fl.date[:10] == target_day]
+        if cta.effective_exposure is not None and cta.prev_effective_exposure is not None:
+            delta_pp: float | None = round(
+                (cta.effective_exposure - cta.prev_effective_exposure) * 100.0, 2
+            )
+        else:
+            delta_pp = None
+        if today_flips:
+            exp_txt = (
+                f"{cta.effective_exposure * 100.0:.1f}%"
+                if cta.effective_exposure is not None
+                else "—"
+            )
+            d_txt = f"（{delta_pp:+.1f}pp）" if delta_pp is not None else ""
+            for fl in today_flips:
+                changes.append(
+                    ProductionChangeItem(
+                        source="p2_cta",
+                        kind="vote_flip",
+                        title_zh=(
+                            f"P2 {cta.symbol} 票档切换："
+                            f"{fl.from_votes_on}/{cta.votes_total} → "
+                            f"{fl.to_votes_on}/{cta.votes_total}"
+                        ),
+                        detail_zh=f"收盘 {fl.close:,.2f}，参考净多敞口 {exp_txt}{d_txt}",
+                        delta_pp=delta_pp,
+                        symbol=cta.symbol,
+                        is_shadow=False,
+                    )
+                )
+        elif delta_pp is not None and abs(delta_pp) >= 1.0:
+            prev_txt = (
+                f"{cta.prev_effective_exposure * 100.0:.1f}%"
+                if cta.prev_effective_exposure is not None
+                else "—"
+            )
+            cur_txt = (
+                f"{cta.effective_exposure * 100.0:.1f}%"
+                if cta.effective_exposure is not None
+                else "—"
+            )
+            changes.append(
+                ProductionChangeItem(
+                    source="p2_cta",
+                    kind="exposure_delta",
+                    title_zh=f"P2 {cta.symbol} 敞口变化：{delta_pp:+.1f}pp",
+                    detail_zh=(
+                        f"受波动率缩放或 P1 风险系数影响，参考净多敞口由 {prev_txt} 调至 {cur_txt}"
+                    ),
+                    delta_pp=delta_pp,
+                    symbol=cta.symbol,
+                    is_shadow=False,
+                )
+            )
+        else:
+            pass
+
+    for rb in p3.recent_rebalances:
+        if rb.date[:10] != target_day:
+            continue
+        else:
+            pass
+        if rb.spy_above_200dma:
+            detail_zh = (
+                f"影子 Top-3：{'/'.join(rb.selected)}"
+                f"{' · 入: ' + ','.join(rb.entered) if rb.entered else ''}"
+                f"{' · 出: ' + ','.join(rb.exited) if rb.exited else ''}"
+            )
+        else:
+            detail_zh = f"SPY 低于 200DMA，影子袖套切换至防御资产 {rb.defensive_asset or 'CASH'}"
+        changes.append(
+            ProductionChangeItem(
+                source="p3_sector",
+                kind="shadow_rebalance",
+                title_zh="P3 影子板块轮动调仓",
+                detail_zh=detail_zh,
+                delta_pp=None,
+                symbol=None,
+                is_shadow=True,
+            )
+        )
+
+    return tuple(changes)
+
+
+def compute_production_next_triggers(
+    as_of: str | None,
+    p1: P1TailOverlayResult,
+    p2: P2IndexCtaResult,
+) -> tuple[ProductionNextTriggerItem, ...]:
+    """Emit nearest causal up/down vote-flip triggers for each ready P2 index."""
+    total = len(P2_LOOKBACKS)
+    session_day = as_of[:10] if as_of is not None else None
+    triggers: list[ProductionNextTriggerItem] = []
+
+    for cta in p2.items:
+        if cta.status != "ok" or cta.close is None or cta.close <= 0.0 or cta.votes_on is None:
+            continue
+        else:
+            pass
+        active_votes = [v for v in cta.votes if v.active is True and v.flip_price is not None]
+        inactive_votes = [v for v in cta.votes if v.active is False and v.flip_price is not None]
+
+        candidates: list[tuple[Literal["down", "up"], P2VoteDetail]] = []
+        if active_votes:
+            nearest_down = max(active_votes, key=lambda v: (v.flip_price or 0.0, -v.lookback_days))
+            candidates.append(("down", nearest_down))
+        else:
+            pass
+        if inactive_votes:
+            nearest_up = min(inactive_votes, key=lambda v: (v.flip_price or 0.0, v.lookback_days))
+            candidates.append(("up", nearest_up))
+        else:
+            pass
+
+        applies_session = session_day if session_day is not None else cta.as_of
+        for direction, vote in candidates:
+            flip_px = vote.flip_price
+            if flip_px is None or flip_px <= 0.0:
+                continue
+            else:
+                pass
+            if direction == "down":
+                next_votes = max(0, cta.votes_on - 1)
+                verb = "跌破"
+                move_verb = "降至"
+            else:
+                next_votes = min(total, cta.votes_on + 1)
+                verb = "站上"
+                move_verb = "升至"
+            next_rung_label = f"{next_votes}/{total} 票"
+            if cta.vol_target_mult is not None and p1.haircut is not None:
+                raw_next = (next_votes / float(total)) * cta.vol_target_mult * p1.haircut
+                next_eff: float | None = round(min(1.0, max(0.0, raw_next)), 4)
+            else:
+                next_eff = None
+
+            move_pct = (flip_px / cta.close - 1.0) * 100.0
+            if vote.distance_sigma is not None:
+                signed_sigma = (
+                    -abs(vote.distance_sigma) if direction == "down" else abs(vote.distance_sigma)
+                )
+                sigma_txt = f" / {signed_sigma:+.1f}σ(21d)"
+            else:
+                sigma_txt = ""
+            if next_eff is not None:
+                if p1.haircut == 0.0 and next_eff == 0.0:
+                    outcome_txt = "参考敞口仍受 P1 红灯封顶 0%"
+                else:
+                    outcome_txt = f"参考敞口{move_verb} {round(next_eff * 100.0):.0f}%"
+            else:
+                outcome_txt = "参考敞口待确认"
+            condition_zh = (
+                f"若 {cta.symbol} 收盘{verb} {flip_px:,.2f}"
+                f"（{move_pct:+.1f}%{sigma_txt}）→ {outcome_txt}"
+            )
+            triggers.append(
+                ProductionNextTriggerItem(
+                    symbol=cta.symbol,
+                    direction=direction,
+                    lookback_days=vote.lookback_days,
+                    trigger_price=flip_px,
+                    distance_pct=vote.distance_pct,
+                    distance_sigma=vote.distance_sigma,
+                    next_rung_label=next_rung_label,
+                    next_effective_exposure=next_eff,
+                    applies_to_session=applies_session,
+                    condition_zh=condition_zh,
+                )
+            )
+
+    return tuple(triggers)
+
+
 __all__ = [
     "ALERT_BUDGET_PER_YEAR",
     "P1_ENTER_DAYS",
@@ -1642,16 +2090,25 @@ __all__ = [
     "P1Stats",
     "P1TailOverlayResult",
     "P1Transition",
+    "P2AnchorSchedulePoint",
     "P2Annotation",
     "P2FlipEvent",
     "P2IndexCtaItem",
     "P2IndexCtaResult",
+    "P2PricePoint",
     "P2VoteDetail",
     "P3OverlayStatus",
     "P3RebalanceEvent",
     "P3SectorItem",
     "P3SectorRotationResult",
+    "PostureCode",
+    "ProductionChangeItem",
+    "ProductionNextTriggerItem",
+    "ProductionPosture",
     "compute_p1_tail_overlay",
     "compute_p2_index_cta",
     "compute_p3_sector_rotation",
+    "compute_production_changes",
+    "compute_production_next_triggers",
+    "compute_production_posture",
 ]

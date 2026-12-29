@@ -3,10 +3,16 @@ import { ModuleCard } from '@/components/ModuleCard'
 import { StatusBadge } from '@/components/Primitives'
 import { useQuickFact } from '@/components/QuickFactContext'
 import { changeColor, percent } from '@/lib/format'
+import { formatShortDate } from '@/lib/stale'
 import { cn } from '@/lib/utils'
 import { isNum } from './marketFormat'
 
 const ANCHOR_ORDER = ['SPY', 'QQQ', 'IWM', 'EFA', 'TLT', 'GLD', 'DBC', 'UUP'] as const
+
+function readLagSessions(item: object): number {
+  const raw = (item as { lag_sessions?: unknown }).lag_sessions
+  return typeof raw === 'number' && Number.isFinite(raw) && raw >= 1 ? Math.round(raw) : 0
+}
 
 function fmtCorr(v: number | null | undefined): string {
   if (!isNum(v)) return '—'
@@ -79,10 +85,14 @@ export function CrossAssetMatrixCard({
               </thead>
               <tbody>
                 {rows.map((row) => {
+                  const sym = row.symbol.toUpperCase()
+                  const lag = readLagSessions(row)
+                  const rowShortDate = formatShortDate(row.as_of)
+                  const isBehindMatrix = Boolean(lag === 0 && row.as_of && matrix?.as_of && row.as_of < matrix.as_of)
                   const corr = row.corr_spy_63d
                   const corrCls = !isNum(corr)
                     ? 'text-muted'
-                    : row.symbol.toUpperCase() === 'SPY'
+                    : sym === 'SPY'
                       ? 'text-secondary'
                       : corr <= -0.2
                         ? 'text-pos'
@@ -92,7 +102,7 @@ export function CrossAssetMatrixCard({
                   return (
                     <tr
                       key={row.symbol}
-                      data-testid={`cross-asset-row-${row.symbol.toUpperCase()}`}
+                      data-testid={`cross-asset-row-${sym}`}
                       className="h-10 border-b border-border last:border-b-0 transition-colors hover:bg-hover/60"
                     >
                       <td className="px-3 py-2 whitespace-nowrap">
@@ -106,6 +116,24 @@ export function CrossAssetMatrixCard({
                             {row.symbol}
                           </button>
                           <span className="text-secondary">{row.label_zh}</span>
+                          {lag >= 1 ? (
+                            <span
+                              data-testid={`cross-asset-lag-badge-${sym}`}
+                              title={`数据截至 ${row.as_of ?? '—'}（滞后主盘 ${lag} 交易日）`}
+                              className="inline-flex shrink-0"
+                            >
+                              <StatusBadge tone="stale" className="px-1.5 py-0">
+                                T-{lag} · {rowShortDate ?? row.as_of ?? '—'}
+                              </StatusBadge>
+                            </span>
+                          ) : isBehindMatrix ? (
+                            <span
+                              title={`数据截至 ${row.as_of}`}
+                              className="font-mono text-xs text-muted tabular-nums"
+                            >
+                              {rowShortDate ?? row.as_of}
+                            </span>
+                          ) : null}
                         </div>
                       </td>
                       <td className={cn('px-3 py-2 text-right font-mono', changeColor(row.ret_1m))}>

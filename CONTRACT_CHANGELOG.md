@@ -195,6 +195,15 @@ for redesign while objective channel & reading facts remain stable:
   - `tb strategy signal --spec <id|hash|key|file> [--as-of YYYY-MM-DD]` (`tb.strategy.signal/1`, `stability: "experimental"`): wraps the exact `target_exposure/1` payload built by the single shared service builder (`screens/strategies.py:build_target_exposure_signal`), guaranteeing `canonical_json(cli.data) == canonical_json(http_body)` byte-for-byte against bare HTTP `GET /api/strategies/{id}/signal`. Emits fail-closed `complete=false, sleeve_exposure=null, legs=[], actionable=false` with exit code `0` on missing market/dividend/event data (non-zero only on invalid spec/DB/arguments).
 - **Added 9 closed strategy `{code, label}` enum registries** (`strategy_return_basis`, `strategy_price_basis`, `strategy_leg_state`, `strategy_reason_code`, `strategy_missing_reason`, `strategy_verdict`, `strategy_oos_status`, `strategy_objective`, `strategy_data_tier`) and updated `tb.schema/1` catalog payload (`tb.schema.v1.schema.json` unchanged).
 
+### `tb.{market,sectors}/1` (Additive Update · `v21.1`)
+
+- **Additive as-of clarity fields on `snapshot market` (`tb.market/1`)** (no major bump; fully backward-compatible):
+  - `data.groups[].cards[].lag_sessions`: non-negative integer count of benchmark (`SPY`/`SPX`) trading sessions strictly after `card.as_of` up to `as_of` (`0` for aligned daily cards and non-daily `weekly`/`monthly` cadence cards).
+- **Additive RRG close-date & lag fields on `snapshot sectors` (`tb.sectors/1`)** (no major bump; fully backward-compatible):
+  - Top-level: `weekly_rrg_as_of` (max complete-week close date across weekly RRG trails) and `daily_rrg_as_of` (max date across daily RRG trails).
+  - `data.trails[].points[].close_date`: actual last trading bar date of each complete week while preserving `points[].date` (`week_start`) as the join key.
+  - `data.groups[].rows[].lag_sessions`: count of `SPY` trading sessions strictly after `row.as_of` up to `as_of` (`0` when aligned).
+
 ### `tb.valuation.{facts,dossier.*}/1` (Additive Update · `v3.2-b2`)
 
 - **Additive objective `ValuationContext` fields on `valuation facts` (`tb.valuation.facts/1`)**:

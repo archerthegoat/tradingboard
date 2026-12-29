@@ -87,6 +87,8 @@
         "tier_benchmark_status_enum",
         "tier_benchmark_warning",
         "pullback_window",
+        "weekly_rrg_as_of",
+        "daily_rrg_as_of",
         "flows_connected",
         "summary",
         "groups",
@@ -209,6 +211,18 @@
           },
           "additionalProperties": true
         },
+        "weekly_rrg_as_of": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "daily_rrg_as_of": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
         "flows_connected": {
           "type": "boolean"
         },
@@ -292,6 +306,7 @@
                     "quadrant",
                     "quadrant_enum",
                     "as_of",
+                    "lag_sessions",
                     "gap",
                     "stretch",
                     "cluster",
@@ -412,6 +427,9 @@
                         "string",
                         "null"
                       ]
+                    },
+                    "lag_sessions": {
+                      "type": "integer"
                     },
                     "gap": {
                       "type": [
@@ -755,12 +773,19 @@
                   "type": "object",
                   "required": [
                     "date",
+                    "close_date",
                     "ratio",
                     "momentum"
                   ],
                   "properties": {
                     "date": {
                       "type": "string"
+                    },
+                    "close_date": {
+                      "type": [
+                        "string",
+                        "null"
+                      ]
                     },
                     "ratio": {
                       "type": "number"
