@@ -1434,16 +1434,14 @@ def _stock_row_to_overview_item(
 
 
 def _resolve_row_pct_5y(row: valuation_screen.ValuationFactsRow) -> float | None:
-    pct_5y = row.price_bands.primary_percentile_5y
-    if pct_5y is None:
-        if row.primary_multiple_rule == "PB":
-            return row.pb_5y.percentile_5y
-        elif row.primary_multiple_rule == "PE":
-            return row.pe_5y.percentile_5y
-        else:
-            return row.ps_5y.percentile_5y
-    else:
-        return pct_5y
+    return valuation_screen.resolve_aligned_pct_5y(
+        primary_multiple_rule=row.primary_multiple_rule,
+        price_bands_pct_5y=row.price_bands.primary_percentile_5y,
+        pe_pct_5y=row.pe_5y.percentile_5y,
+        pb_pct_5y=row.pb_5y.percentile_5y,
+        ps_pct_5y=row.ps_5y.percentile_5y,
+        val_lite=row.val_lite,
+    )
 
 
 def _enrich_etf_rows_overview(
@@ -3269,7 +3267,7 @@ def _radar_core_cache_key(conn: sqlite3.Connection) -> str:
 
 
 def _radar_wl_cache_key(conn: sqlite3.Connection) -> str:
-    return f"screen_radar:wl:v12:w={_radar_wl_watermark(conn)}"
+    return f"screen_radar:wl:v13:w={_radar_wl_watermark(conn)}"
 
 
 def _radar_cache_key(conn: sqlite3.Connection) -> str:
@@ -3278,7 +3276,7 @@ def _radar_cache_key(conn: sqlite3.Connection) -> str:
     cwm = _radar_core_extra_watermark(conn)
     wwm = _radar_wl_watermark(conn)
     return (
-        f"screen_radar:wl:http:v12:s={swm[0]}:{swm[1]}:{swm[2]}:{swm[3]}:{swm[4]}:{swm[5]}"
+        f"screen_radar:wl:http:v13:s={swm[0]}:{swm[1]}:{swm[2]}:{swm[3]}:{swm[4]}:{swm[5]}"
         f":e={ewm[0]}:{ewm[1]}:{ewm[2]}:{ewm[3]}:{ewm[4]}:c={cwm}:w={wwm}"
     )
 
