@@ -323,7 +323,7 @@ function QuantLabView() {
                 className="inline-flex h-7 items-center gap-1 rounded-full border border-border bg-elevated px-2.5 text-xs font-medium text-secondary transition-colors hover:border-border-strong hover:bg-hover hover:text-primary whitespace-nowrap"
               >
                 <ArrowLeft className="h-3.5 w-3.5" aria-hidden="true" />
-                <span>返回实盘信号台</span>
+                <span>返回信号台</span>
               </Link>
               <h1 className="tb-hero-metallic text-heading font-semibold tracking-tight">研究实验室</h1>
               <Segmented ariaLabel="量化验证子视图" value={activeTab} options={tabOptions} onChange={setTab} />

@@ -12,12 +12,20 @@ import {
   type P3SectorRotationModel,
   type ProductionAlertLogItemModel,
   productionSignalsQuery,
+  type StrategyRecordModel,
+  strategiesQuery,
 } from '@/api/queries'
 import { DraggableContextBlock, ModuleCard } from '@/components/ModuleCard'
 import { PageSkeleton, Segmented, type SegmentedOption, StatusBadge, type StatusBadgeTone } from '@/components/Primitives'
 import { useQuickFact } from '@/components/QuickFactContext'
 import { cn } from '@/lib/utils'
 import { normalizeP3OverlayStatus, P3_STATUS_META } from '@/pages/sectors/sectorDisplay'
+import {
+  type P2AnchorSchedulePoint,
+  type P2FlipPoint,
+  type P2PricePoint,
+  P2TrendChart,
+} from './P2TrendChart'
 
 const DEFAULT_ALERT_BUDGET = 3.0
 
@@ -140,6 +148,147 @@ function readEvidenceMeta(
   return fallback
 }
 
+type PostureCode = 'full' | 'reduced' | 'neutral' | 'defensive' | 'off' | 'unknown'
+
+type ProductionPostureModel = {
+  code: PostureCode
+  label_zh: string
+  summary_zh: string
+  evidence_status: string
+  affects_personal_holdings?: false
+}
+
+type ProductionChangeItemModel = {
+  source: 'p1_macro' | 'p2_cta' | 'p3_sector' | string
+  kind: string
+  title_zh: string
+  detail_zh: string
+  delta_pp?: number | null
+  symbol?: string | null
+  is_shadow?: boolean
+}
+
+type ProductionNextTriggerModel = {
+  symbol: string
+  direction: 'up' | 'down' | string
+  lookback_days: number
+  trigger_price: number
+  distance_pct?: number | null
+  distance_sigma?: number | null
+  next_rung_label: string
+  next_effective_exposure?: number | null
+  applies_to_session?: string | null
+  condition_zh: string
+}
+
+function readPosture(data: unknown): ProductionPostureModel | null {
+  if (!data || typeof data !== 'object') return null
+  const rec = (data as { posture?: unknown }).posture
+  if (!rec || typeof rec !== 'object') return null
+  const p = rec as Partial<ProductionPostureModel>
+  const label = typeof p.label_zh === 'string' ? p.label_zh.trim() : ''
+  const code = typeof p.code === 'string' ? (p.code as PostureCode) : 'unknown'
+  if (!label) return null
+  return {
+    code,
+    label_zh: label,
+    summary_zh: typeof p.summary_zh === 'string' ? p.summary_zh : '',
+    evidence_status: typeof p.evidence_status === 'string' ? p.evidence_status : 'unverified_baseline',
+    affects_personal_holdings: false,
+  }
+}
+
+function readChanges(data: unknown): ProductionChangeItemModel[] {
+  if (!data || typeof data !== 'object') return []
+  const raw = (data as { changes?: unknown }).changes
+  if (!Array.isArray(raw)) return []
+  return raw.filter((item): item is ProductionChangeItemModel => {
+    if (!item || typeof item !== 'object') return false
+    const c = item as Partial<ProductionChangeItemModel>
+    return typeof c.title_zh === 'string' && c.title_zh.trim().length > 0
+  })
+}
+
+function readNextTriggers(data: unknown): ProductionNextTriggerModel[] {
+  if (!data || typeof data !== 'object') return []
+  const raw = (data as { next_triggers?: unknown }).next_triggers
+  if (!Array.isArray(raw)) return []
+  return raw.filter((item): item is ProductionNextTriggerModel => {
+    if (!item || typeof item !== 'object') return false
+    const t = item as Partial<ProductionNextTriggerModel>
+    return typeof t.condition_zh === 'string' && t.condition_zh.trim().length > 0
+  })
+}
+
+function readVoteDistanceSigma(vote: unknown): number | null {
+  if (!vote || typeof vote !== 'object') return null
+  const val = (vote as { distance_sigma?: unknown }).distance_sigma
+  return isNum(val) ? val : null
+}
+
+function readP2ItemExtras(item: P2IndexCtaItemModel): {
+  priceSeries: P2PricePoint[]
+  anchorSchedule: P2AnchorSchedulePoint[]
+  flips126dCount: number | null
+  prevVotesOn: number | null
+  prevEffectiveExposure: number | null
+} {
+  const rec = item as P2IndexCtaItemModel & {
+    price_series?: unknown
+    anchor_schedule?: unknown
+    flips_126d_count?: unknown
+    prev_votes_on?: unknown
+    prev_effective_exposure?: unknown
+  }
+  const priceSeries = Array.isArray(rec.price_series)
+    ? rec.price_series.filter(
+        (p): p is P2PricePoint =>
+          Boolean(p) && typeof p === 'object' && typeof (p as P2PricePoint).date === 'string' && isNum((p as P2PricePoint).close),
+      )
+    : []
+  const anchorSchedule = Array.isArray(rec.anchor_schedule)
+    ? rec.anchor_schedule.filter(
+        (p): p is P2AnchorSchedulePoint =>
+          Boolean(p) &&
+          typeof p === 'object' &&
+          isNum((p as P2AnchorSchedulePoint).day_offset) &&
+          isNum((p as P2AnchorSchedulePoint).lookback_days) &&
+          isNum((p as P2AnchorSchedulePoint).trigger_price),
+      )
+    : []
+  return {
+    priceSeries,
+    anchorSchedule,
+    flips126dCount: isNum(rec.flips_126d_count) ? rec.flips_126d_count : null,
+    prevVotesOn: isNum(rec.prev_votes_on) ? rec.prev_votes_on : null,
+    prevEffectiveExposure: isNum(rec.prev_effective_exposure) ? rec.prev_effective_exposure : null,
+  }
+}
+
+function postureTone(code: PostureCode | null | undefined): StatusBadgeTone {
+  if (code === 'full') return 'pos'
+  if (code === 'reduced') return 'info'
+  if (code === 'defensive') return 'warn'
+  if (code === 'off') return 'neg'
+  return 'neutral'
+}
+
+function fmtSigma(v: number | null | undefined): string {
+  if (!isNum(v)) return '—'
+  const clean = Math.abs(v) < 0.05 ? 0 : v
+  const sign = clean > 0 ? '+' : ''
+  return `${sign}${clean.toFixed(1)}σ`
+}
+
+function readStrategyName(strategy: StrategyRecordModel): string {
+  const def = strategy.definition
+  if (def && typeof def === 'object') {
+    const rawName = (def as { name?: unknown }).name
+    if (typeof rawName === 'string' && rawName.trim().length > 0) return rawName.trim()
+  }
+  return strategy.key
+}
+
 type AlertFilterKey = 'all' | 'p1_macro' | 'p2_cta' | 'p3_sector' | 'event_washout'
 const ALERT_FILTER_OPTIONS: readonly SegmentedOption<AlertFilterKey>[] = [
   { value: 'all', label: '全部' },
@@ -151,8 +300,10 @@ const ALERT_FILTER_OPTIONS: readonly SegmentedOption<AlertFilterKey>[] = [
 
 export function ProductionSignalsView() {
   const query = useQuery(productionSignalsQuery)
+  const strategiesQ = useQuery({ ...strategiesQuery, retry: false })
   const { openQuickFact } = useQuickFact()
   const [episodesOpen, setEpisodesOpen] = useState(false)
+  const [shadowOpen, setShadowOpen] = useState(false)
 
   if (query.isPending) {
     return (
@@ -170,65 +321,64 @@ export function ProductionSignalsView() {
   const p3 = data?.p3_sector_rotation ?? null
   const comp = data?.composition ?? null
   const alertLog = data?.alert_log ?? []
+  const posture = readPosture(data)
+  const changes = readChanges(data)
+  const nextTriggers = readNextTriggers(data)
 
   const p1Haircut = isNum(comp?.p1_haircut)
     ? comp!.p1_haircut!
     : isNum(p1?.haircut)
       ? p1!.haircut!
       : null
-  const p2Primary = isNum(comp?.p2_target_exposure) ? comp!.p2_target_exposure! : null
-  const effectiveBudget = isNum(comp?.effective_equity_budget)
-    ? comp!.effective_equity_budget!
-    : p2Primary !== null && p1Haircut !== null
-      ? p2Primary * p1Haircut
-      : null
 
   const p2Items: P2IndexCtaItemModel[] = p2?.items ?? []
   const spxItem = p2Items.find((it) => it.symbol.toUpperCase() === 'SPX') ?? null
   const qqqItem = p2Items.find((it) => it.symbol.toUpperCase() === 'QQQ') ?? null
+  const spxRaw = isNum(spxItem?.target_exposure)
+    ? spxItem!.target_exposure!
+    : isNum(comp?.p2_target_exposure)
+      ? comp!.p2_target_exposure!
+      : null
+  const qqqRaw = isNum(qqqItem?.target_exposure) ? qqqItem!.target_exposure! : null
   const spxEff = isNum(spxItem?.effective_exposure)
     ? spxItem!.effective_exposure!
-    : isNum(spxItem?.target_exposure) && p1Haircut !== null
-      ? spxItem!.target_exposure! * p1Haircut
-      : null
+    : isNum(comp?.effective_equity_budget)
+      ? comp!.effective_equity_budget!
+      : spxRaw !== null && p1Haircut !== null
+        ? spxRaw * p1Haircut
+        : null
   const qqqEff = isNum(qqqItem?.effective_exposure)
     ? qqqItem!.effective_exposure!
-    : isNum(qqqItem?.target_exposure) && p1Haircut !== null
-      ? qqqItem!.target_exposure! * p1Haircut
+    : qqqRaw !== null && p1Haircut !== null
+      ? qqqRaw * p1Haircut
       : null
-  const p3CashWeight = isNum(p3?.cash_weight) ? p3!.cash_weight! : null
-  const p3SleeveWeight = p3CashWeight !== null ? Math.max(0, 1 - p3CashWeight) : null
-  const equityCashWeight =
-    effectiveBudget !== null ? Math.max(0, 1 - effectiveBudget) : null
 
   const p1Evidence = readEvidenceMeta(p1, { label: '未过账本验真基线', tone: 'neutral' })
   const p2Evidence = readEvidenceMeta(p2, { label: '未过账本验真基线', tone: 'neutral' })
   const p3Evidence = readEvidenceMeta(p3, { label: '影子 Dev 负超额 · 未验真基线', tone: 'warn' })
 
-  const p3RegimeLabel =
-    p3?.spy_above_200dma === true
-      ? '进攻'
-      : p3?.spy_above_200dma === false
-        ? `防守 (${p3.defensive_asset ?? '债/现'})`
-        : '待同步'
-  const p3RegimeTone: StatusBadgeTone =
-    p3?.spy_above_200dma === true ? 'pos' : p3?.spy_above_200dma === false ? 'warn' : 'neutral'
-
-  const budgetReadout =
-    effectiveBudget !== null && p2Primary !== null && p1Haircut !== null
-      ? `${fmtRatioPct(p2Primary, 0)} × ${fmtHaircut(p1Haircut)} = ${fmtRatioPct(effectiveBudget, 0)}`
+  const spxFormula =
+    spxRaw !== null && p1Haircut !== null
+      ? `原始 ${fmtRatioPct(spxRaw, 0)} × ${fmtHaircut(p1Haircut)}`
       : '数据不足'
+  const qqqFormula =
+    qqqRaw !== null && p1Haircut !== null
+      ? `原始 ${fmtRatioPct(qqqRaw, 0)} × ${fmtHaircut(p1Haircut)}`
+      : '数据不足'
+
+  const allStrategies = strategiesQ.data?.items ?? []
+  const promotedStrategies = allStrategies.filter((s) => s.status === 'promoted')
 
   return (
     <main className="min-h-0 flex-1 overflow-y-auto overscroll-y-contain text-primary">
       <div className="mx-auto max-w-[1320px] space-y-5 px-5 pt-6 pb-24 sm:px-8">
-        {/* Sticky Opaque Production Header */}
+        {/* Sticky Opaque Header */}
         <section
-          aria-label="实盘信号台概览"
+          aria-label="信号台概览"
           className="sticky top-0 z-30 flex flex-wrap items-center justify-between gap-3 rounded-[18px] border border-border-strong bg-surface px-5 py-3 shadow-sm"
         >
           <div className="flex flex-wrap items-center gap-3">
-            <h1 className="tb-hero-metallic text-heading font-semibold tracking-tight">实盘信号台</h1>
+            <h1 className="tb-hero-metallic text-heading font-semibold tracking-tight">信号台</h1>
             {data?.as_of && (
               <span className="font-mono text-xs text-muted tabular-nums">截至 {data.as_of}</span>
             )}
@@ -244,111 +394,241 @@ export function ProductionSignalsView() {
           </Link>
         </section>
 
-        {/* First-Row Unified Combined Allocation Card (`合成仓位`) */}
+        {/* Band 1 — Market State & Reference Exposure (Two Parallel Independent Benchmarks) */}
         <ModuleCard
           moduleId="quant:combined-allocation"
           kind="production_combined"
-          title="合成仓位"
-          subtitle={`截至 ${data?.as_of ?? '—'} · 统一口径 = P2 × P1（含 QQQ 与 P3 轮动对照）`}
+          title="市场状态与参考敞口"
+          subtitle={`截至 ${data?.as_of ?? '—'} · 两项为独立指数基准，互不相加，非账户仓位指令`}
           asOf={data?.as_of ?? null}
           route="/quant"
           testId="production-combined-card"
           actions={
             <div className="flex flex-wrap items-center gap-1.5">
               <StatusBadge tone={p1StateTone(p1?.state)}>P1 {p1?.state_label || '待同步'}</StatusBadge>
-              <StatusBadge tone={spxItem ? 'info' : 'neutral'}>P2 {spxItem?.rung_label || '待同步'}</StatusBadge>
-              <StatusBadge tone={p3RegimeTone}>P3 {p3RegimeLabel}</StatusBadge>
+              {posture && (
+                <StatusBadge tone={postureTone(posture.code)}>{posture.label_zh}</StatusBadge>
+              )}
+              <StatusBadge tone="neutral">参考基线 · 未验真</StatusBadge>
             </div>
           }
           getContext={() => ({
-            budget_formula: budgetReadout,
             spx_effective: spxEff,
+            spx_formula: spxFormula,
             qqq_effective: qqqEff,
-            p3_sleeve: p3SleeveWeight,
-            cash_weight: equityCashWeight,
+            qqq_formula: qqqFormula,
             p1_state: p1?.state ?? 'unknown',
-            p3_regime: p3RegimeLabel,
+            posture_code: posture?.code ?? 'unknown',
+            changes_count: changes.length,
+            next_triggers_count: nextTriggers.length,
           })}
         >
           <div className="flex flex-col gap-3 tabular-nums">
             <div
               data-testid="production-budget-formula"
-              className="grid grid-cols-2 gap-3 lg:grid-cols-4"
+              className="grid grid-cols-1 gap-3 sm:grid-cols-2"
             >
               <div className="tb-porcelain flex flex-col gap-1 px-4 py-3">
-                <span className="text-xs text-muted">SPX 权益预算</span>
-                <span className={cn('font-mono text-kpi font-light', effectiveBudget !== null ? 'text-primary' : 'text-muted')}>
-                  {spxEff !== null ? fmtRatioPct(spxEff, 0) : effectiveBudget !== null ? fmtRatioPct(effectiveBudget, 0) : '数据不足'}
+                <span className="text-xs text-muted">SPX 模型净多敞口</span>
+                <span className={cn('font-mono text-kpi font-light', spxEff !== null ? 'text-primary' : 'text-muted')}>
+                  {spxEff !== null ? fmtRatioPct(spxEff, 0) : '数据不足'}
                 </span>
-                <span className="font-mono text-xs text-secondary">{budgetReadout}</span>
+                <span className="font-mono text-xs text-secondary">{spxFormula}</span>
               </div>
 
               <div className="tb-porcelain flex flex-col gap-1 px-4 py-3">
-                <span className="text-xs text-muted">QQQ 有效仓位</span>
+                <span className="text-xs text-muted">QQQ 模型净多敞口</span>
                 <span className={cn('font-mono text-kpi font-light', qqqEff !== null ? 'text-primary' : 'text-muted')}>
-                  {fmtRatioPct(qqqEff, 0)}
+                  {qqqEff !== null ? fmtRatioPct(qqqEff, 0) : '数据不足'}
                 </span>
-                <span className="font-mono text-xs text-secondary">
-                  原始 {fmtRatioPct(qqqItem?.target_exposure, 0)} × {fmtHaircut(p1Haircut)}
-                </span>
-              </div>
-
-              <div className="tb-porcelain flex flex-col gap-1 px-4 py-3">
-                <span className="text-xs text-muted">P3 行业轮动权重</span>
-                <span className={cn('font-mono text-kpi font-light', p3SleeveWeight !== null ? 'text-primary' : 'text-muted')}>
-                  {fmtRatioPct(p3SleeveWeight, 1)}
-                </span>
-                <span className="text-xs text-secondary">
-                  {p3?.spy_above_200dma === true
-                    ? `Top-${p3.top_k} 进攻轮动`
-                    : p3?.spy_above_200dma === false
-                      ? `防守 ${p3.defensive_asset ?? 'IEF/SHY'}`
-                      : '待行业序列同步'}
-                </span>
-              </div>
-
-              <div className="tb-porcelain flex flex-col gap-1 px-4 py-3">
-                <span className="text-xs text-muted">对应现金 / 防守</span>
-                <span className={cn('font-mono text-kpi font-light', equityCashWeight !== null ? 'text-primary' : 'text-muted')}>
-                  {fmtRatioPct(equityCashWeight, 0)}
-                </span>
-                <span className="text-xs text-secondary">
-                  {p3CashWeight !== null ? `P3 现金 ${fmtRatioPct(p3CashWeight, 1)}` : '未折算现金'}
-                </span>
+                <span className="font-mono text-xs text-secondary">{qqqFormula}</span>
               </div>
             </div>
 
-            {/* Honest evidence status badges for P1 / P2 / P3 */}
+            {/* Today's Changes & Next Triggers Action Strip */}
+            <div
+              data-testid="production-action-strip"
+              className="tb-porcelain flex flex-col gap-2.5 px-4 py-3 text-xs"
+            >
+              <div className="flex flex-wrap items-baseline justify-between gap-2">
+                <span className="font-medium text-primary">今日变化 &amp; 下一步触发</span>
+                {posture?.summary_zh && <span className="text-secondary">{posture.summary_zh}</span>}
+              </div>
+
+              <div className="grid grid-cols-1 gap-2.5 md:grid-cols-2">
+                <div className="flex flex-col gap-1.5">
+                  <span className="text-muted">今日变化</span>
+                  {changes.length === 0 ? (
+                    <span className="text-secondary">今日无信号变动</span>
+                  ) : (
+                    <ul className="space-y-1">
+                      {changes.map((ch, idx) => (
+                        <li
+                          key={`${ch.source}-${ch.kind}-${ch.symbol ?? ''}-${idx}`}
+                          className="flex flex-wrap items-center gap-1.5 text-secondary"
+                        >
+                          {(ch.is_shadow || ch.source === 'p3_sector') && (
+                            <StatusBadge tone="neutral" className="px-1.5 py-0">影子</StatusBadge>
+                          )}
+                          {ch.symbol && (
+                            <span className="rounded border border-border bg-surface px-1 py-0 font-mono text-primary">
+                              {ch.symbol}
+                            </span>
+                          )}
+                          <span className="font-medium text-primary">{ch.title_zh}</span>
+                          {ch.detail_zh && <span className="text-muted">{ch.detail_zh}</span>}
+                        </li>
+                      ))}
+                    </ul>
+                  )}
+                </div>
+
+                <div className="flex flex-col gap-1.5">
+                  <span className="text-muted">下一步触发</span>
+                  {nextTriggers.length === 0 ? (
+                    <span className="text-secondary">暂无待触发换档价</span>
+                  ) : (
+                    <ul className="space-y-1">
+                      {nextTriggers.map((tr, idx) => (
+                        <li
+                          key={`${tr.symbol}-${tr.lookback_days}-${tr.direction}-${idx}`}
+                          className="flex flex-wrap items-center gap-1.5 text-secondary"
+                        >
+                          <span className="rounded border border-border bg-surface px-1 py-0 font-mono text-primary">
+                            {tr.symbol}
+                          </span>
+                          <span>{tr.condition_zh}</span>
+                          {tr.applies_to_session && (
+                            <span className="font-mono text-muted">({tr.applies_to_session})</span>
+                          )}
+                        </li>
+                      ))}
+                    </ul>
+                  )}
+                </div>
+              </div>
+
+              <div className="border-t border-border pt-2 text-xs text-muted">
+                本看板不含个人持仓；落实到实盘仓位与风控门禁请在外部私有工作流核对
+              </div>
+            </div>
+
+            {/* Honest evidence status badges for P1 / P2 */}
             <div className="flex flex-wrap items-center gap-2 text-xs">
               <span className="text-muted">验证凭证：</span>
               <StatusBadge tone={p1Evidence.tone}>P1 · {p1Evidence.label}</StatusBadge>
               <StatusBadge tone={p2Evidence.tone}>P2 · {p2Evidence.label}</StatusBadge>
-              <StatusBadge tone={p3Evidence.tone}>P3 · {p3Evidence.label}</StatusBadge>
             </div>
           </div>
         </ModuleCard>
 
         {query.isError && (
           <div role="alert" className="tb-plate border-l-2 border-l-neg px-4 py-3 text-xs text-neg">
-            实盘信号台读取失败：{query.error instanceof Error ? query.error.message : '接口暂不可用'}
+            信号台读取失败：{query.error instanceof Error ? query.error.message : '接口暂不可用'}
           </div>
         )}
 
         {!query.isError && !data && (
           <section
-            aria-label="实盘信号暂未就绪"
+            aria-label="信号台暂未就绪"
             data-testid="production-signals-empty"
             className="tb-plate flex flex-col items-center gap-2 px-6 py-10 text-center"
           >
             <ShieldAlert className="h-5 w-5 text-muted" aria-hidden="true" />
-            <p className="text-table font-medium text-primary">实盘三柱信号接口尚未就绪或暂无足够日线历史</p>
+            <p className="text-table font-medium text-primary">信号接口尚未就绪或暂无足够日线历史</p>
             <p className="max-w-lg text-xs text-secondary">
-              不填补零值或模拟数字；待后端完成 SPX / QQQ / 11 SPDR 日线与宏观序列同步后，此面板将自动呈现 P1 / P2 / P3 实时信号。
+              不填补零值或模拟数字；待后端完成 SPX / QQQ 日线与宏观序列同步后，此面板将自动呈现 P1 / P2 参考信号。
             </p>
           </section>
         )}
 
-        {/* Card 1 — P1: Macro Tail Risk Overlay */}
+        {/* Band 2 — Promoted Live Strategies (SOLE band allowed to be labeled "实盘") */}
+        <section
+          aria-label="已晋升实盘策略"
+          data-testid="promoted-strategies-band"
+          className="tb-plate flex flex-col gap-3 p-5"
+        >
+          <div className="flex flex-wrap items-center justify-between gap-2">
+            <div className="flex flex-wrap items-center gap-2">
+              <h2 className="text-heading font-semibold tracking-tight text-primary">已晋升实盘策略</h2>
+              {strategiesQ.isError ? (
+                <StatusBadge tone="warn">状态暂不可用</StatusBadge>
+              ) : strategiesQ.isPending ? (
+                <StatusBadge tone="neutral">读取中</StatusBadge>
+              ) : promotedStrategies.length > 0 ? (
+                <StatusBadge tone="pos">{promotedStrategies.length} 已晋升实盘</StatusBadge>
+              ) : (
+                <StatusBadge tone="neutral">0 实盘</StatusBadge>
+              )}
+            </div>
+            <Link
+              to="/quant/lab?tab=strategies"
+              className="inline-flex items-center gap-1 text-xs font-medium text-info hover:text-primary"
+            >
+              <span>前往研究实验室</span>
+              <ArrowRight className="h-3.5 w-3.5" aria-hidden="true" />
+            </Link>
+          </div>
+
+          {strategiesQ.isError ? (
+            <div className="tb-porcelain px-4 py-3 text-xs text-secondary">
+              策略列表暂不可用，不假定存在已晋升实盘策略。此处是唯一允许标注“实盘”的区域；上方 P1/P2 仅为参考基线。
+            </div>
+          ) : strategiesQ.isPending ? (
+            <div className="tb-porcelain px-4 py-3 text-xs text-muted">
+              正在核对已晋升策略列表…
+            </div>
+          ) : promotedStrategies.length === 0 ? (
+            <div className="tb-porcelain flex flex-wrap items-center justify-between gap-3 px-4 py-3.5 text-xs">
+              <div className="flex flex-col gap-1">
+                <span className="font-medium text-primary">
+                  0 已晋升 · {allStrategies.length} 回测中
+                </span>
+                <span className="text-secondary">
+                  此处是唯一允许标注“实盘”的区域；上方 P1/P2 仅为参考基线
+                </span>
+              </div>
+              <Link
+                to="/quant/lab?tab=strategies"
+                data-testid="promoted-empty-lab-cta"
+                className="inline-flex h-8 items-center gap-1.5 rounded-full border border-border-strong bg-surface px-3.5 text-xs font-medium text-primary transition-colors hover:border-info/45 hover:text-info whitespace-nowrap"
+              >
+                <span>查看回测策略</span>
+                <ArrowRight className="h-3.5 w-3.5" aria-hidden="true" />
+              </Link>
+            </div>
+          ) : (
+            <div className="tb-porcelain overflow-hidden">
+              <ul className="divide-y divide-border text-xs">
+                {promotedStrategies.map((st) => (
+                  <li
+                    key={st.id}
+                    data-testid={`promoted-strategy-row-${st.key}`}
+                    className="flex flex-wrap items-center justify-between gap-2 px-4 py-2.5"
+                  >
+                    <div className="flex flex-wrap items-center gap-2">
+                      <span className="font-medium text-primary">{readStrategyName(st)}</span>
+                      <span className="font-mono text-muted">v{st.version}</span>
+                      <StatusBadge tone="pos">已晋升实盘</StatusBadge>
+                    </div>
+                    <Link
+                      to={`/quant/lab?tab=strategies&skey=${encodeURIComponent(st.key)}`}
+                      className="inline-flex items-center gap-1 font-medium text-info hover:underline"
+                    >
+                      <span>查看回测报告</span>
+                      <ArrowRight className="h-3.5 w-3.5" aria-hidden="true" />
+                    </Link>
+                  </li>
+                ))}
+              </ul>
+              <div className="border-t border-border bg-elevated/50 px-4 py-2 text-xs text-muted">
+                此处是唯一允许标注“实盘”的区域；上方 P1/P2 仅为参考基线
+              </div>
+            </div>
+          )}
+        </section>
+
+        {/* Reference Baseline Card 1 — P1: Macro Tail Risk Overlay */}
         <P1TailRiskCard
           p1={p1}
           evidenceBadge={p1Evidence}
@@ -357,7 +637,7 @@ export function ProductionSignalsView() {
           onToggleEpisodes={() => setEpisodesOpen((v) => !v)}
         />
 
-        {/* Card 2 — P2: Index CTA Timing & Rung Flip Table */}
+        {/* Reference Baseline Card 2 — P2: Index CTA Timing & Rung Flip Table */}
         <P2IndexCtaCard
           p2={p2}
           evidenceBadge={p2Evidence}
@@ -366,13 +646,41 @@ export function ProductionSignalsView() {
           onOpenSymbol={openQuickFact}
         />
 
-        {/* Card 3 — P3: Weekly 11 GICS SPDR Dual-Momentum Rotation */}
-        <P3SectorRotationCard
-          p3={p3}
-          evidenceBadge={p3Evidence}
-          asOf={p3?.as_of ?? data?.as_of ?? null}
-          onOpenSymbol={openQuickFact}
-        />
+        {/* Band 3 — Shadow Research Baselines (Collapsed by default, non-live) */}
+        <section
+          aria-label="影子研究基线"
+          data-testid="shadow-baselines-section"
+          className="tb-plate flex flex-col gap-3 p-4"
+        >
+          <button
+            type="button"
+            aria-expanded={shadowOpen}
+            data-testid="shadow-baselines-toggle"
+            onClick={() => setShadowOpen((v) => !v)}
+            className="flex w-full flex-wrap items-center justify-between gap-2 rounded-lg px-2 py-1.5 text-left transition-colors hover:bg-hover/60"
+          >
+            <span className="inline-flex items-center gap-2 text-sm font-semibold text-primary">
+              {shadowOpen ? (
+                <ChevronDown className="h-4 w-4 text-secondary" aria-hidden="true" />
+              ) : (
+                <ChevronRight className="h-4 w-4 text-secondary" aria-hidden="true" />
+              )}
+              <span>影子研究基线（默认收起 · 非实盘）</span>
+            </span>
+            <StatusBadge tone="warn">P3 周度 11 行业轮动 · Dev 负超额 · 未验真</StatusBadge>
+          </button>
+
+          {shadowOpen && (
+            <div className="pt-1">
+              <P3SectorRotationCard
+                p3={p3}
+                evidenceBadge={p3Evidence}
+                asOf={p3?.as_of ?? data?.as_of ?? null}
+                onOpenSymbol={openQuickFact}
+              />
+            </div>
+          )}
+        </section>
 
         {/* Unified Production Alert Log */}
         <ProductionAlertLogCard items={alertLog} asOf={data?.as_of ?? null} />
@@ -482,24 +790,29 @@ function P1TailRiskCard({
           </div>
 
           {/* Precision / Recall / Base Rate */}
-          <div className="tb-porcelain flex flex-wrap items-center gap-x-5 gap-y-2 px-4 py-2.5 text-xs tabular-nums">
-            <span className="inline-flex items-center gap-1.5">
-              <span className="text-muted">精确率 P(63D 回撤&gt;10% | RED)</span>
-              <strong className="font-mono text-primary">{fmtRatioPct(stats?.precision_dd10_63d, 1)}</strong>
-              <span className="text-muted">vs 基准率</span>
-              <strong className="font-mono text-secondary">{fmtRatioPct(stats?.base_rate_dd10_63d, 1)}</strong>
+          <div className="tb-porcelain flex flex-col gap-1.5 px-4 py-2.5 text-xs tabular-nums">
+            <div className="flex flex-wrap items-center gap-x-5 gap-y-2">
+              <span className="inline-flex items-center gap-1.5">
+                <span className="text-muted">精确率 P(63D 回撤&gt;10% | RED)</span>
+                <strong className="font-mono text-primary">{fmtRatioPct(stats?.precision_dd10_63d, 1)}</strong>
+                <span className="text-muted">vs 基准率</span>
+                <strong className="font-mono text-secondary">{fmtRatioPct(stats?.base_rate_dd10_63d, 1)}</strong>
+              </span>
+              <span aria-hidden="true" className="text-muted">·</span>
+              <span className="inline-flex items-center gap-1.5">
+                <span className="text-muted">召回率 (回撤&gt;15%)</span>
+                <strong className="font-mono text-primary">{fmtRatioPct(stats?.recall_dd15, 1)}</strong>
+              </span>
+              {p1?.long_history_credit_leg && (
+                <>
+                  <span aria-hidden="true" className="text-muted">·</span>
+                  <span className="font-mono text-muted">长历史信用锚 {p1.long_history_credit_leg}</span>
+                </>
+              )}
+            </div>
+            <span className="text-muted">
+              参考口径提示：长期历史精确率约 ~28% vs 14% 基准率（参考预警，非盲从下单指令）。
             </span>
-            <span aria-hidden="true" className="text-muted">·</span>
-            <span className="inline-flex items-center gap-1.5">
-              <span className="text-muted">召回率 (回撤&gt;15%)</span>
-              <strong className="font-mono text-primary">{fmtRatioPct(stats?.recall_dd15, 1)}</strong>
-            </span>
-            {p1?.long_history_credit_leg && (
-              <>
-                <span aria-hidden="true" className="text-muted">·</span>
-                <span className="font-mono text-muted">长历史信用锚 {p1.long_history_credit_leg}</span>
-              </>
-            )}
           </div>
 
           {/* Expandable historical episode table */}
@@ -633,6 +946,17 @@ function P2IndexCtaCard({
                   ? idx.target_exposure! * p1Haircut
                   : null
               const votes = idx.votes ?? []
+              const extras = readP2ItemExtras(idx)
+              const recentFlips: P2FlipPoint[] = idx.recent_flips ?? []
+              const flips126dCount = extras.flips126dCount ?? recentFlips.length
+              const volTargetPct = isNum(p2?.vol_target) ? (p2!.vol_target * 100).toFixed(0) : '15'
+              const resolvedHaircut = isNum(idx.p1_haircut) ? idx.p1_haircut! : p1Haircut
+              const votesOnCount = isNum(idx.votes_on) ? idx.votes_on! : slotNum
+              const rungPct = isNum(idx.rung)
+                ? fmtRatioPct(idx.rung > 1.01 ? idx.rung / Math.max(1, idx.votes_total) : idx.rung, 0)
+                : votesOnCount !== null
+                  ? fmtRatioPct(votesOnCount / Math.max(1, idx.votes_total || 3), 0)
+                  : '—'
               const quickSym = idx.symbol.toUpperCase() === 'SPX' ? 'SPY' : idx.symbol
 
               return (
@@ -652,11 +976,12 @@ function P2IndexCtaCard({
                     target_exposure: idx.target_exposure,
                     effective_exposure: eff,
                     close: idx.close,
+                    flips_126d_count: flips126dCount,
                   })}
                 >
                   <div className="tb-porcelain flex h-full flex-col gap-3.5 p-4 tabular-nums">
                     <div className="flex flex-wrap items-start justify-between gap-2">
-                      <div className="flex items-center gap-2">
+                      <div className="flex flex-wrap items-center gap-2">
                         <button
                           type="button"
                           onClick={() => onOpenSymbol(quickSym)}
@@ -669,9 +994,15 @@ function P2IndexCtaCard({
                         {isNum(idx.close) && (
                           <span className="font-mono text-xs text-muted">收 {fmtPrice(idx.close)}</span>
                         )}
+                        <StatusBadge
+                          tone={flips126dCount >= 10 ? 'warn' : 'neutral'}
+                          className="px-1.5 py-0"
+                        >
+                          {`近 126 日换挡 ${flips126dCount} 次`}
+                        </StatusBadge>
                       </div>
                       <div className="text-right">
-                        <div className="text-xs text-muted">有效仓位（P1 折扣后）</div>
+                        <div className="text-xs text-muted">模型净多敞口（P1 折扣后）</div>
                         <div className={cn('font-mono text-kpi font-light', eff !== null ? 'text-primary' : 'text-muted')}>
                           {fmtRatioPct(eff, 0)}
                         </div>
@@ -684,13 +1015,45 @@ function P2IndexCtaCard({
                       </div>
                     ) : (
                       <>
+                        {/* 1Y price chart with known next-5-session anchor path */}
+                        {extras.priceSeries.length >= 2 && (
+                          <P2TrendChart
+                            symbol={idx.symbol}
+                            priceSeries={extras.priceSeries}
+                            votes={votes}
+                            anchorSchedule={extras.anchorSchedule}
+                            recentFlips={recentFlips}
+                            close={idx.close}
+                          />
+                        )}
+
+                        {/* 3-Step Exposure Waterfall */}
+                        <div
+                          data-testid={`p2-waterfall-${idx.symbol}`}
+                          className="flex flex-wrap items-center gap-x-2 gap-y-1.5 rounded-md border border-border bg-surface px-3 py-2 text-xs tabular-nums"
+                        >
+                          <span className="font-mono text-secondary">
+                            {`① 趋势投票 ${votesOnCount ?? '—'}/${idx.votes_total || 3} (${rungPct})`}
+                          </span>
+                          <span aria-hidden="true" className="text-muted">→</span>
+                          <span className="font-mono text-secondary">
+                            {`② × 波动压缩 ${isNum(idx.vol_target_mult) ? `${idx.vol_target_mult!.toFixed(2)}×` : '—'} (EWMA ${isNum(idx.ewma_vol_pct) ? `${idx.ewma_vol_pct!.toFixed(1)}%` : '—'} / ${volTargetPct}%)`}
+                          </span>
+                          <span aria-hidden="true" className="text-muted">→</span>
+                          <span className="font-mono text-secondary">
+                            {`③ × P1 ${fmtHaircut(resolvedHaircut)}`}
+                          </span>
+                          <span aria-hidden="true" className="text-muted">→</span>
+                          <strong className="font-mono font-semibold text-primary">
+                            {`= ${fmtRatioPct(eff, 0)} 模型净多敞口`}
+                          </strong>
+                        </div>
+
                         {/* Discrete Rung Bar: 0 / ⅓ / ⅔ / 1 */}
                         <div className="flex flex-col gap-1.5">
-                          <div className="flex items-center justify-between text-xs text-secondary">
-                            <span>离散档位（{idx.rung_label}）</span>
-                            <span className="font-mono text-muted">
-                              原始 {fmtRatioPct(idx.target_exposure, 0)} · 波动缩放 {isNum(idx.vol_target_mult) ? `${idx.vol_target_mult!.toFixed(2)}×` : '—'}
-                            </span>
+                          <div className="flex flex-wrap items-center justify-between gap-2 text-xs text-secondary">
+                            <span>① 趋势投票档位（第一输入项）</span>
+                            <span className="font-mono text-muted">{idx.rung_label}</span>
                           </div>
                           <div
                             role="list"
@@ -729,44 +1092,53 @@ function P2IndexCtaCard({
 
                         {/* Distance-to-flip trigger table */}
                         {votes.length > 0 ? (
-                          <div className="overflow-x-auto rounded-md border border-border bg-surface">
-                            <table className="w-full border-collapse text-xs">
-                              <thead className="bg-elevated text-secondary">
-                                <tr className="border-b border-border">
-                                  <th className="h-7 px-2.5 text-left font-medium">窗口</th>
-                                  <th className="h-7 px-2.5 text-center font-medium">当前</th>
-                                  <th className="h-7 px-2.5 text-right font-medium">触发价</th>
-                                  <th className="h-7 px-2.5 text-right font-medium">距离</th>
-                                  <th className="h-7 px-2.5 text-left font-medium">换档条件</th>
-                                </tr>
-                              </thead>
-                              <tbody>
-                                {votes.map((v) => (
-                                  <tr key={v.lookback_days} className="h-8 border-b border-border last:border-b-0">
-                                    <td className="px-2.5 font-mono font-medium text-primary whitespace-nowrap">
-                                      {v.lookback_days}D
-                                    </td>
-                                    <td className="px-2.5 text-center whitespace-nowrap">
-                                      <StatusBadge tone={v.active ? 'pos' : 'neg'} className="px-1.5 py-0">
-                                        {v.active ? '多' : '空'}
-                                      </StatusBadge>
-                                    </td>
-                                    <td className="px-2.5 text-right font-mono text-primary whitespace-nowrap">
-                                      {fmtPrice(v.flip_price)}
-                                    </td>
-                                    <td
-                                      className={cn(
-                                        'px-2.5 text-right font-mono whitespace-nowrap',
-                                        !isNum(v.distance_pct) ? 'text-muted' : v.active ? 'text-secondary' : 'text-info',
-                                      )}
-                                    >
-                                      {fmtPct(v.distance_pct, 1, true)}
-                                    </td>
-                                    <td className="px-2.5 text-secondary whitespace-nowrap">{v.action_hint_zh}</td>
+                          <div className="flex flex-col gap-1.5">
+                            <div className="overflow-x-auto rounded-md border border-border bg-surface">
+                              <table className="w-full border-collapse text-xs">
+                                <thead className="bg-elevated text-secondary">
+                                  <tr className="border-b border-border">
+                                    <th className="h-7 px-2.5 text-left font-medium">窗口</th>
+                                    <th className="h-7 px-2.5 text-center font-medium">当前</th>
+                                    <th className="h-7 px-2.5 text-right font-medium">触发价</th>
+                                    <th className="h-7 px-2.5 text-right font-medium">距离</th>
+                                    <th className="h-7 px-2.5 text-right font-medium">距离 (σ)</th>
+                                    <th className="h-7 px-2.5 text-left font-medium">换档条件</th>
                                   </tr>
-                                ))}
-                              </tbody>
-                            </table>
+                                </thead>
+                                <tbody>
+                                  {votes.map((v) => (
+                                    <tr key={v.lookback_days} className="h-8 border-b border-border last:border-b-0">
+                                      <td className="px-2.5 font-mono font-medium text-primary whitespace-nowrap">
+                                        {v.lookback_days}D
+                                      </td>
+                                      <td className="px-2.5 text-center whitespace-nowrap">
+                                        <StatusBadge tone={v.active ? 'pos' : 'neg'} className="px-1.5 py-0">
+                                          {v.active ? '多' : '空'}
+                                        </StatusBadge>
+                                      </td>
+                                      <td className="px-2.5 text-right font-mono text-primary whitespace-nowrap">
+                                        {fmtPrice(v.flip_price)}
+                                      </td>
+                                      <td
+                                        className={cn(
+                                          'px-2.5 text-right font-mono whitespace-nowrap',
+                                          !isNum(v.distance_pct) ? 'text-muted' : v.active ? 'text-secondary' : 'text-info',
+                                        )}
+                                      >
+                                        {fmtPct(v.distance_pct, 1, true)}
+                                      </td>
+                                      <td className="px-2.5 text-right font-mono text-secondary whitespace-nowrap">
+                                        {fmtSigma(readVoteDistanceSigma(v))}
+                                      </td>
+                                      <td className="px-2.5 text-secondary whitespace-nowrap">{v.action_hint_zh}</td>
+                                    </tr>
+                                  ))}
+                                </tbody>
+                              </table>
+                            </div>
+                            <span className="text-xs text-muted">
+                              触发价为 N 日前收盘价（TSMOM，非均线）
+                            </span>
                           </div>
                         ) : (
                           <div className="rounded-md border border-dashed border-border px-3 py-2 text-xs text-muted">
