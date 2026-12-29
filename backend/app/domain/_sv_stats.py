@@ -173,14 +173,14 @@ def derive_strategy_hypothesis_family(
     """Deterministically derive server-side `hypothesis_family` from semantic spec + event lineage.
 
     Format:
-    - `strategy-proto-v1.4`: `strategy:v14:{objective}:{'+'.join(sorted(buckets))}`
+    - `strategy-proto-v1.4` / `v1.5`: `strategy:v14:{objective}:{'+'.join(sorted(buckets))}`
     - `strategy-proto-v1.0..v1.3`: `strategy:{objective}:{'+'.join(sorted(roots))}` (frozen)
     Clients may never supply or override this string.
     """
-    is_v1_4 = protocol_version == sp.STRATEGY_PROTOCOL_VERSION_V1_4
+    is_v1_4_plus = protocol_version in sp.POOLED_V14_V15_PROTOCOL_VERSIONS
 
     def _sym_tok(raw_sym: str) -> str:
-        return canonical_v14_asset_bucket(raw_sym) if is_v1_4 else ev.reading_root(raw_sym)
+        return canonical_v14_asset_bucket(raw_sym) if is_v1_4_plus else ev.reading_root(raw_sym)
 
     tokens: set[str] = set()
     for sym in spec.universe.symbols:
@@ -230,7 +230,7 @@ def derive_strategy_hypothesis_family(
             else:
                 pass
 
-    if is_v1_4:
+    if is_v1_4_plus:
         return f"strategy:v14:{spec.objective_enum}:{'+'.join(sorted(tokens))}"
     else:
         return f"strategy:{spec.objective_enum}:{'+'.join(sorted(tokens))}"
@@ -369,12 +369,15 @@ def is_long_history_dev_tier_allowed(
     *,
     mode: verify_core.ValidationMode,
 ) -> bool:
-    """Return True when `strategy-proto-v1.4` allows `untradeable_index` bars strictly in Dev.
+    """Return True when `v1.4` / `v1.5` allows `untradeable_index` bars strictly in Dev.
 
     `synthetic_tr` stays forbidden for promotion across all protocols, and promotion always
     requires `tradeable_etf` with `FINAL_OOS_START = 2022-12-01`.
     """
-    if data_tier != "untradeable_index" or protocol_version != sp.STRATEGY_PROTOCOL_VERSION_V1_4:
+    if (
+        data_tier != "untradeable_index"
+        or protocol_version not in sp.POOLED_V14_V15_PROTOCOL_VERSIONS
+    ):
         return False
     else:
         return mode in {"descriptive", "explore", "promote_check"}

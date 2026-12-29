@@ -70,7 +70,7 @@ def test_stage1_rank_prefers_active_excess_metric_over_raw_sharpe():
 
 def test_stage0_drawdown_giveup_cap_is_1pp_and_audit_handles_rw_and_ro_db(tmp_path: Path):
     assert runner.MAX_DRAWDOWN_CAGR_GIVEUP_PP == 1.0
-    assert runner.DEFAULT_PROTOCOL_VERSION == "strategy-proto-v1.4"
+    assert runner.DEFAULT_PROTOCOL_VERSION == "strategy-proto-v1.5"
     assert runner.DEFAULT_MAX_PER_FAMILY == 2
 
     db_path = tmp_path / "audit.sqlite"
@@ -190,10 +190,10 @@ def test_loop_b_family_diversity_cap_and_protocol_flag_forwarding(tmp_path: Path
             "--json",
         ]
     )
-    assert args.protocol_version == "strategy-proto-v1.4"
+    assert args.protocol_version == "strategy-proto-v1.5"
     summary = runner.run_cycle(args)
     assert summary["oos_accessed"] is False
-    assert summary["protocol_version"] == "strategy-proto-v1.4"
+    assert summary["protocol_version"] == "strategy-proto-v1.5"
     assert summary["counts"]["stage1_passed"] == 3
     assert summary["counts"]["stage2_committed"] == 2
     assert summary["counts"]["deferred_diversity"] == 1
@@ -204,7 +204,7 @@ def test_loop_b_family_diversity_cap_and_protocol_flag_forwarding(tmp_path: Path
     assert len(commit_calls) == 2
     for c in commit_calls:
         idx_flag = c.index("--protocol-version")
-        assert c[idx_flag + 1] == "strategy-proto-v1.4"
+        assert c[idx_flag + 1] == "strategy-proto-v1.5"
 
     inbox_md = (state_dir / "inbox" / "2026-12-26.md").read_text(encoding="utf-8")
     assert "## Deferred by Family Diversity Cap (`max_per_family`)" in inbox_md

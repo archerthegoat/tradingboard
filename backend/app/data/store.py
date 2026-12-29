@@ -3219,7 +3219,8 @@ STRATEGIES_TRIGGER_SQL: dict[str, str] = {
         "WHEN NEW.status = 'promoted' AND NOT EXISTS (SELECT 1 FROM strategy_trials "
         "WHERE spec_hash = NEW.spec_hash "
         "AND protocol_version IN ('strategy-proto-v1.0', 'strategy-proto-v1.1', "
-        "'strategy-proto-v1.2', 'strategy-proto-v1.3', 'strategy-proto-v1.4') "
+        "'strategy-proto-v1.2', 'strategy-proto-v1.3', 'strategy-proto-v1.4', "
+        "'strategy-proto-v1.5') "
         "AND oos_start = '2022-12-01' AND verdict = 'promotable' "
         "AND mode = 'promote_check' AND dev_pass = 1 AND fdr_pass = 1 AND oos_pass = 1 "
         "AND data_tier = 'tradeable_etf' AND survivorship_unverified = 0 "
@@ -3238,7 +3239,8 @@ STRATEGIES_TRIGGER_SQL: dict[str, str] = {
         "WHEN NOT EXISTS (SELECT 1 FROM strategy_trials "
         "WHERE spec_hash = NEW.spec_hash "
         "AND protocol_version IN ('strategy-proto-v1.0', 'strategy-proto-v1.1', "
-        "'strategy-proto-v1.2', 'strategy-proto-v1.3', 'strategy-proto-v1.4') "
+        "'strategy-proto-v1.2', 'strategy-proto-v1.3', 'strategy-proto-v1.4', "
+        "'strategy-proto-v1.5') "
         "AND oos_start = '2022-12-01' AND verdict = 'promotable' "
         "AND mode = 'promote_check' AND dev_pass = 1 AND fdr_pass = 1 AND oos_pass = 1 "
         "AND data_tier = 'tradeable_etf' AND survivorship_unverified = 0 "
@@ -3274,7 +3276,8 @@ STRATEGY_TRIAL_TRIGGER_SQL: dict[str, str] = {
         "WHEN NEW.id != -1 "
         "THEN RAISE(ABORT, 'strategy_trials is append-only: explicit id is forbidden') "
         "WHEN NEW.protocol_version NOT IN ('strategy-proto-v1.0', 'strategy-proto-v1.1', "
-        "'strategy-proto-v1.2', 'strategy-proto-v1.3', 'strategy-proto-v1.4') "
+        "'strategy-proto-v1.2', 'strategy-proto-v1.3', 'strategy-proto-v1.4', "
+        "'strategy-proto-v1.5') "
         "THEN RAISE(ABORT, 'strategy_trials unsupported protocol_version') "
         "WHEN NEW.is_first_for_hash = 1 AND EXISTS (SELECT 1 FROM strategy_trials "
         "WHERE spec_hash = NEW.spec_hash AND protocol_version = NEW.protocol_version "
@@ -3601,19 +3604,37 @@ def list_strategy_trials(
     )
 
 
+def _fdr_pool_protocols(protocol_version: str) -> tuple[str, ...]:
+    """Pool `v1.4` and `v1.5` together so protocol upgrades never reset FDR or lineage."""
+    if protocol_version in sp.POOLED_V14_V15_PROTOCOL_VERSIONS:
+        return (sp.STRATEGY_PROTOCOL_VERSION_V1_4, sp.STRATEGY_PROTOCOL_VERSION_V1_5)
+    else:
+        return (protocol_version,)
+
+
+def _fdr_pool_key(protocol_version: str) -> str:
+    """Canonical FDR/lineage pool bucket key (`v1.4+v1.5` share one pool)."""
+    if protocol_version in sp.POOLED_V14_V15_PROTOCOL_VERSIONS:
+        return "v1.4+v1.5"
+    else:
+        return protocol_version
+
+
 def list_strategy_fdr_registered_trials(
     conn: sqlite3.Connection,
     *,
     protocol_version: str = _DEFAULT_STRATEGY_PROTOCOL_VERSION,
 ) -> list[sqlite3.Row]:
     """Return `is_first_for_hash = 1` strategy trials with finite `p_value` for live FDR."""
+    pool_protos = _fdr_pool_protocols(protocol_version)
+    ph = ",".join("?" for _ in pool_protos)
     return list(
         conn.execute(
             "SELECT id, spec_hash, hypothesis_family, p_value, is_first_for_hash "
             "FROM strategy_trials "
-            "WHERE protocol_version = ? AND is_first_for_hash = 1 AND p_value IS NOT NULL "
+            f"WHERE protocol_version IN ({ph}) AND is_first_for_hash = 1 AND p_value IS NOT NULL "
             "ORDER BY id ASC",
-            (protocol_version,),
+            pool_protos,
         )
     )
 
@@ -3782,11 +3803,13 @@ def get_promoted_strategy_spec_in_family(
     *,
     protocol_version: str = _DEFAULT_STRATEGY_PROTOCOL_VERSION,
 ) -> str | None:
+    pool_protos = _fdr_pool_protocols(protocol_version)
+    ph = ",".join("?" for _ in pool_protos)
     row = conn.execute(
         "SELECT spec_hash FROM strategy_trials "
-        "WHERE hypothesis_family = ? AND protocol_version = ? AND verdict = 'promotable' "
+        f"WHERE hypothesis_family = ? AND protocol_version IN ({ph}) AND verdict = 'promotable' "
         "ORDER BY id DESC LIMIT 1",
-        (hypothesis_family, protocol_version),
+        (hypothesis_family, *pool_protos),
     ).fetchone()
     return str(row["spec_hash"]) if row is not None else None
 
@@ -3917,16 +3940,25 @@ def get_strategy_family_empirical_sr_stats(
     protocol_version: str = _DEFAULT_STRATEGY_PROTOCOL_VERSION,
 ) -> tuple[float | None, int]:
     """Compute `(empirical_sr_d_variance, same_family_first_rows)` for strategy-local DSR."""
+    pool_protos = _fdr_pool_protocols(protocol_version)
+    ph = ",".join("?" for _ in pool_protos)
     rows = list(
         conn.execute(
-            "SELECT report_json FROM strategy_trials "
-            "WHERE hypothesis_family = ? AND protocol_version = ? AND is_first_for_hash = 1 "
+            "SELECT spec_hash, report_json FROM strategy_trials "
+            f"WHERE hypothesis_family = ? AND protocol_version IN ({ph}) "
+            "AND is_first_for_hash = 1 "
             "ORDER BY id ASC",
-            (hypothesis_family, protocol_version),
+            (hypothesis_family, *pool_protos),
         )
     )
+    seen_hashes: set[str] = set()
     sr_vals: list[float] = []
     for r in rows:
+        sh = str(r["spec_hash"])
+        if sh in seen_hashes:
+            continue
+        else:
+            seen_hashes.add(sh)
         raw = r["report_json"]
         if not isinstance(raw, str):
             continue
@@ -4222,10 +4254,10 @@ def _derive_expected_family_from_resolved_refs(
     protocol_version: str = _DEFAULT_STRATEGY_PROTOCOL_VERSION,
 ) -> str:
     """Recompute canonical server-side `hypothesis_family` from parsed spec + resolved refs."""
-    is_v1_4 = protocol_version == sp.STRATEGY_PROTOCOL_VERSION_V1_4
+    is_v1_4_plus = protocol_version in sp.POOLED_V14_V15_PROTOCOL_VERSIONS
 
     def _sym_tok(raw_sym: str) -> str:
-        return sv.canonical_v14_asset_bucket(raw_sym) if is_v1_4 else ev.reading_root(raw_sym)
+        return sv.canonical_v14_asset_bucket(raw_sym) if is_v1_4_plus else ev.reading_root(raw_sym)
 
     tokens: set[str] = set()
     for sym in parsed.universe.symbols:
@@ -4257,7 +4289,7 @@ def _derive_expected_family_from_resolved_refs(
             tokens.add(efam)
         else:
             pass
-    if is_v1_4:
+    if is_v1_4_plus:
         return f"strategy:v14:{parsed.objective_enum}:{'+'.join(sorted(tokens))}"
     else:
         return f"strategy:{parsed.objective_enum}:{'+'.join(sorted(tokens))}"
@@ -4267,7 +4299,7 @@ def _equivalent_strategy_families(
     parsed_spec: sp.StrategySpec,
     resolved_refs: Sequence[Mapping[str, Any]],
 ) -> frozenset[str]:
-    """Return canonical legacy (v1.0..v1.3) and v1.4 hypothesis families for a spec."""
+    """Return canonical legacy (v1.0..v1.3) and v1.4/v1.5 hypothesis families for a spec."""
     return frozenset(
         {
             _derive_expected_family_from_resolved_refs(
@@ -4278,7 +4310,7 @@ def _equivalent_strategy_families(
             _derive_expected_family_from_resolved_refs(
                 parsed_spec,
                 resolved_refs,
-                protocol_version=sp.STRATEGY_PROTOCOL_VERSION_V1_4,
+                protocol_version=sp.STRATEGY_PROTOCOL_VERSION_V1_5,
             ),
         }
     )
@@ -4501,6 +4533,7 @@ def compute_strategy_lineage_snapshot(
         )
     )
     peer_families = _equivalent_strategy_families(parsed_spec, refs_sorted)
+    pool_protos = set(_fdr_pool_protocols(protocol_version))
     strat_fam_hashes: set[str] = set()
     strat_fam_peeks_before = 0
     for sr in strat_rows:
@@ -4509,7 +4542,7 @@ def compute_strategy_lineage_snapshot(
         if (
             sr_fam == hypothesis_family
             and sr["is_first_for_hash"] == 1
-            and str(sr["protocol_version"]) == protocol_version
+            and str(sr["protocol_version"]) in pool_protos
         ):
             strat_fam_hashes.add(sr_hash)
         else:
@@ -4527,7 +4560,31 @@ def compute_strategy_lineage_snapshot(
     strat_trials_incl = len(strat_fam_hashes) + (
         1 if is_new_first_for_hash and spec_hash not in strat_fam_hashes else 0
     )
-    if protocol_version == sp.STRATEGY_PROTOCOL_VERSION_V1_4:
+    if protocol_version == sp.STRATEGY_PROTOCOL_VERSION_V1_5:
+        factor_screen_trials = count_screening_audit(conn, kind="strategy", stage="factor_screen")
+        stage1_rejected_trials = count_screening_audit(
+            conn,
+            kind="strategy",
+            hypothesis_family=hypothesis_family,
+            stage="stage1_perf_rejected",
+        )
+        return {
+            "refs": refs_sorted,
+            "event_trials_watermark_id": watermark_id,
+            "event_trials_head_hash": head_hash,
+            "event_families": ev_fams,
+            "strategy_family_trials_incl": strat_trials_incl,
+            "strategy_family_peeks_before": strat_fam_peeks_before,
+            "factor_screen_trials": factor_screen_trials,
+            "stage1_rejected_trials": stage1_rejected_trials,
+            "n_trials_lineage": (
+                strat_trials_incl + total_ev_trials + factor_screen_trials + stage1_rejected_trials
+            ),
+            "lineage_peeks_before": strat_fam_peeks_before + total_ev_peeks,
+            "oos_scored_start": eff_oos_scored_start,
+            "embargo_sessions": embargo_sessions,
+        }
+    elif protocol_version == sp.STRATEGY_PROTOCOL_VERSION_V1_4:
         factor_screen_trials = count_screening_audit(conn, kind="strategy", stage="factor_screen")
         return {
             "refs": refs_sorted,
@@ -4905,12 +4962,14 @@ def evaluate_strategy_promote_eligibility(
     else:
         pass
 
-    # Pre-guard: at most one promoted spec per (hypothesis_family, protocol_version)
+    # Pre-guard: at most one promoted spec per (hypothesis_family, pooled protocol bucket)
+    pool_protos = _fdr_pool_protocols(protocol_version)
+    pool_ph = ",".join("?" for _ in pool_protos)
     other_prom = conn.execute(
         "SELECT spec_hash FROM strategy_trials "
-        "WHERE hypothesis_family = ? AND protocol_version = ? AND verdict = 'promotable' "
-        "AND spec_hash != ? LIMIT 1",
-        (hypothesis_family, protocol_version, spec_hash),
+        f"WHERE hypothesis_family = ? AND protocol_version IN ({pool_ph}) "
+        "AND verdict = 'promotable' AND spec_hash != ? LIMIT 1",
+        (hypothesis_family, *pool_protos, spec_hash),
     ).fetchone()
     if other_prom is not None:
         return StrategyPromoteEligibility(
@@ -5332,8 +5391,9 @@ def verify_strategy_trial_chain(conn: sqlite3.Connection) -> tuple[bool, list[st
                 pass
             if actual_first == 1 and p_valid and p_val is not None:
                 seen_first_hashes.add(first_key)
-                strat_fam_first_by_proto.setdefault((proto_ver, fam), set()).add(sh)
-                registered_fdr_by_proto.setdefault(proto_ver, []).append(
+                pool_key = _fdr_pool_key(proto_ver)
+                strat_fam_first_by_proto.setdefault((pool_key, fam), set()).add(sh)
+                registered_fdr_by_proto.setdefault(pool_key, []).append(
                     verify_core.FdrTrialInput(
                         spec_hash=sh,
                         hypothesis_family=fam,
@@ -5611,13 +5671,34 @@ def verify_strategy_trial_chain(conn: sqlite3.Connection) -> tuple[bool, list[st
                     pass
 
             peer_families = _equivalent_strategy_families(parsed_spec, expected_refs)
-            exp_strat_trials_incl = len(strat_fam_first_by_proto.get((proto_ver, fam), set()))
+            pool_key = _fdr_pool_key(proto_ver)
+            exp_strat_trials_incl = len(strat_fam_first_by_proto.get((pool_key, fam), set()))
             exp_strat_peeks_before = (
                 sum(strat_family_peeks.get(pf, 0) for pf in peer_families)
                 + strat_spec_peeks.get(sh, 0)
                 - sum(strat_fam_spec_peeks.get((pf, sh), 0) for pf in peer_families)
             )
-            if proto_ver == sp.STRATEGY_PROTOCOL_VERSION_V1_4:
+            if proto_ver == sp.STRATEGY_PROTOCOL_VERSION_V1_5:
+                raw_fs_trials = lin_obj.get("factor_screen_trials", 0)
+                fs_trials_int = (
+                    raw_fs_trials
+                    if isinstance(raw_fs_trials, int)
+                    and not isinstance(raw_fs_trials, bool)
+                    and raw_fs_trials >= 0
+                    else 0
+                )
+                raw_s1_trials = lin_obj.get("stage1_rejected_trials", 0)
+                s1_trials_int = (
+                    raw_s1_trials
+                    if isinstance(raw_s1_trials, int)
+                    and not isinstance(raw_s1_trials, bool)
+                    and raw_s1_trials >= 0
+                    else 0
+                )
+                exp_n_trials_lineage = (
+                    exp_strat_trials_incl + tot_ev_t + fs_trials_int + s1_trials_int
+                )
+            elif proto_ver == sp.STRATEGY_PROTOCOL_VERSION_V1_4:
                 raw_fs_trials = lin_obj.get("factor_screen_trials", 0)
                 fs_trials_int = (
                     raw_fs_trials
@@ -5774,7 +5855,7 @@ def verify_strategy_trial_chain(conn: sqlite3.Connection) -> tuple[bool, list[st
                 or not p_valid
                 or (
                     verdict == "inconclusive_underpowered"
-                    and proto_ver != sp.STRATEGY_PROTOCOL_VERSION_V1_4
+                    and proto_ver not in sp.POOLED_V14_V15_PROTOCOL_VERSIONS
                 )
             ):
                 errors.append(f"strategy_trial #{row_id} verdict={verdict} 与阶段标记矛盾")
@@ -5791,7 +5872,7 @@ def verify_strategy_trial_chain(conn: sqlite3.Connection) -> tuple[bool, list[st
                 pass
             allowed_oos_fail_verdicts = (
                 ("fail_oos", "insufficient_oos", "inconclusive_underpowered")
-                if proto_ver == sp.STRATEGY_PROTOCOL_VERSION_V1_4
+                if proto_ver in sp.POOLED_V14_V15_PROTOCOL_VERSIONS
                 else ("fail_oos", "insufficient_oos")
             )
             if (
@@ -5950,7 +6031,8 @@ def verify_strategy_trial_chain(conn: sqlite3.Connection) -> tuple[bool, list[st
                     )
                 else:
                     fdr_table = verify_core.evaluate_simes_bh_fdr(
-                        registered_fdr_by_proto.get(proto_ver, []), alpha=verify_core.FDR_ALPHA
+                        registered_fdr_by_proto.get(_fdr_pool_key(proto_ver), []),
+                        alpha=verify_core.FDR_ALPHA,
                     )
                     spec_fdr = fdr_table.specs.get(sh)
                     if spec_fdr is None:
@@ -6066,7 +6148,7 @@ def verify_strategy_trial_chain(conn: sqlite3.Connection) -> tuple[bool, list[st
                     )
                 else:
                     verified_promotable_hashes.add(sh)
-                fam_key = (fam, proto_ver)
+                fam_key = (fam, _fdr_pool_key(proto_ver))
                 prev_prom = promoted_by_family_proto.get(fam_key)
                 if prev_prom is not None and prev_prom != sh:
                     errors.append(f"strategy_trial #{row_id} 假设族「{fam}」存在多个晋升规格")

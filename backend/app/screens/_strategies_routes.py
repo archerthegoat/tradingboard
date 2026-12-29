@@ -845,11 +845,13 @@ def promote_strategy_endpoint(
 
         fam = str(prom_trial["hypothesis_family"])
         prom_proto = str(prom_trial["protocol_version"])
+        pool_protos = store._fdr_pool_protocols(prom_proto)
+        pool_ph = ",".join("?" for _ in pool_protos)
         other_prom = conn.execute(
             "SELECT spec_hash FROM strategy_trials "
-            "WHERE hypothesis_family = ? AND protocol_version = ? AND verdict = 'promotable' "
-            "AND spec_hash != ? LIMIT 1",
-            (fam, prom_proto, spec_hash),
+            f"WHERE hypothesis_family = ? AND protocol_version IN ({pool_ph}) "
+            "AND verdict = 'promotable' AND spec_hash != ? LIMIT 1",
+            (fam, *pool_protos, spec_hash),
         ).fetchone()
         if other_prom is not None:
             raise HTTPException(

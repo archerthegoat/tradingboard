@@ -11796,7 +11796,7 @@ export interface components {
              * @default strategy-proto-v1.2
              * @enum {string}
              */
-            protocol_version: "strategy-proto-v1.2" | "strategy-proto-v1.3" | "strategy-proto-v1.4";
+            protocol_version: "strategy-proto-v1.2" | "strategy-proto-v1.3" | "strategy-proto-v1.5";
         };
         /** StrategyTrialModel */
         StrategyTrialModel: {
