@@ -136,9 +136,9 @@ const volScreen: VolatilityScreen = {
     source: 'squeezemetrics',
   },
   credit_liquidity: [
-    { key: 'MOVE', label: 'MOVE（美债波动率）', unit: '', source: 'daily_bars', cadence: 'daily', change_mode: 'pct', as_of: '2026-11-27', value: 98.4, change_1d: 1.2, change_1w: 4.5, change_1m: -2.1, pct_1y: 52.0 },
-    { key: 'NFCI', label: '金融条件指数（NFCI）', unit: '', source: 'fred', cadence: 'weekly', change_mode: 'diff', as_of: '2026-11-20', value: -0.42, change_1d: null, change_1w: 0.03, change_1m: 0.08, pct_1y: 35.0 },
-    { key: 'SOFR', label: '担保隔夜融资利率（SOFR）', unit: '%', source: 'fred', cadence: 'daily', change_mode: 'diff', as_of: '2026-11-26', value: 3.85, change_1d: 0.01, change_1w: -0.02, change_1m: -0.25, pct_1y: 12.0 },
+    { key: 'MOVE', label: 'MOVE（美债波动率）', unit: '', source: 'daily_bars', cadence: 'daily', change_mode: 'pct', as_of: '2026-11-27', lag_sessions: 0, value: 98.4, change_1d: 1.2, change_1w: 4.5, change_1m: -2.1, pct_1y: 52.0 },
+    { key: 'NFCI', label: '金融条件指数（NFCI）', unit: '', source: 'fred', cadence: 'weekly', change_mode: 'diff', as_of: '2026-11-20', lag_sessions: 0, value: -0.42, change_1d: null, change_1w: 0.03, change_1m: 0.08, pct_1y: 35.0 },
+    { key: 'SOFR', label: '担保隔夜融资利率（SOFR）', unit: '%', source: 'fred', cadence: 'daily', change_mode: 'diff', as_of: '2026-11-26', lag_sessions: 0, value: 3.85, change_1d: 0.01, change_1w: -0.02, change_1m: -0.25, pct_1y: 12.0 },
   ],
   funding_credit_leverage: {
     as_of: '2026-11-27',

@@ -8382,6 +8382,11 @@
             ],
             "title": "As Of"
           },
+          "lag_sessions": {
+            "type": "integer",
+            "title": "Lag Sessions",
+            "default": 0
+          },
           "value": {
             "anyOf": [
               {

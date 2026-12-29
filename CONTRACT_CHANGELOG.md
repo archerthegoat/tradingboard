@@ -195,6 +195,11 @@ for redesign while objective channel & reading facts remain stable:
   - `tb strategy signal --spec <id|hash|key|file> [--as-of YYYY-MM-DD]` (`tb.strategy.signal/1`, `stability: "experimental"`): wraps the exact `target_exposure/1` payload built by the single shared service builder (`screens/strategies.py:build_target_exposure_signal`), guaranteeing `canonical_json(cli.data) == canonical_json(http_body)` byte-for-byte against bare HTTP `GET /api/strategies/{id}/signal`. Emits fail-closed `complete=false, sleeve_exposure=null, legs=[], actionable=false` with exit code `0` on missing market/dividend/event data (non-zero only on invalid spec/DB/arguments).
 - **Added 9 closed strategy `{code, label}` enum registries** (`strategy_return_basis`, `strategy_price_basis`, `strategy_leg_state`, `strategy_reason_code`, `strategy_missing_reason`, `strategy_verdict`, `strategy_oos_status`, `strategy_objective`, `strategy_data_tier`) and updated `tb.schema/1` catalog payload (`tb.schema.v1.schema.json` unchanged).
 
+### `tb.volatility/1` (Additive Update · `v21.2`)
+
+- **Additive `lag_sessions` field on `snapshot volatility` (`tb.volatility/1`)** (no major bump; fully backward-compatible):
+  - `data.credit_liquidity[].lag_sessions`: non-negative integer count of benchmark (`SPY`/`SPX`) trading sessions strictly after `as_of` up to the latest equity session (`0` for aligned daily items, empty items, and non-daily `weekly` cadence items).
+
 ### `tb.{market,sectors}/1` (Additive Update · `v21.1`)
 
 - **Additive as-of clarity fields on `snapshot market` (`tb.market/1`)** (no major bump; fully backward-compatible):

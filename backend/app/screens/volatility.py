@@ -2,7 +2,7 @@
 
 import math
 import sqlite3
-from collections.abc import Callable
+from collections.abc import Callable, Sequence
 from dataclasses import dataclass
 from typing import Literal
 
@@ -32,6 +32,7 @@ from app.screens.market import (
 )
 from app.screens.memo import remember
 from app.screens.plumbing import PlumbingPanelModel, load_plumbing_panel
+from app.screens.sectors import _lag_sessions
 from app.universe import (
     CORE_INDEX_FLOW_ETFS,
     FLOW_PROXY_DISCLAIMER,
@@ -226,6 +227,7 @@ class CreditLiquidityCard(BaseModel):
     cadence: Cadence
     change_mode: ChangeMode
     as_of: str | None
+    lag_sessions: int = 0
     value: float | None
     change_1d: float | None
     change_1w: float | None
@@ -545,7 +547,13 @@ IV_SPECS: tuple[tuple[str, str, str], ...] = (
 )
 
 
-def _credit_card(spec: _CreditSpec, loader: _Loader) -> CreditLiquidityCard:
+def _credit_card(
+    spec: _CreditSpec,
+    loader: _Loader,
+    *,
+    ref_day: str | None = None,
+    trading_dates: Sequence[str] = (),
+) -> CreditLiquidityCard:
     pts = spec.load(loader)
     if not pts:
         return CreditLiquidityCard(
@@ -556,6 +564,7 @@ def _credit_card(spec: _CreditSpec, loader: _Loader) -> CreditLiquidityCard:
             cadence=spec.cadence,
             change_mode=spec.change_mode,
             as_of=None,
+            lag_sessions=0,
             value=None,
             change_1d=None,
             change_1w=None,
@@ -570,11 +579,13 @@ def _credit_card(spec: _CreditSpec, loader: _Loader) -> CreditLiquidityCard:
         c1w = market.change(pts, 1, spec.change_mode)
         c1m = market.change(pts, 4, spec.change_mode)
         pct_1y = volatility.percentile_rank(pts, 52, 40)
+        lag_sessions = 0
     else:
         c1d = market.change(pts, 1, spec.change_mode)
         c1w = market.change(pts, 5, spec.change_mode)
         c1m = market.change(pts, 21, spec.change_mode)
         pct_1y = volatility.percentile_rank(pts, volatility.WINDOW_1Y, volatility.MIN_OBS_1Y)
+        lag_sessions = _lag_sessions(latest_day, ref_day, trading_dates)
     return CreditLiquidityCard(
         key=spec.key,
         label=spec.label,
@@ -583,6 +594,7 @@ def _credit_card(spec: _CreditSpec, loader: _Loader) -> CreditLiquidityCard:
         cadence=spec.cadence,
         change_mode=spec.change_mode,
         as_of=latest_day,
+        lag_sessions=lag_sessions,
         value=round(latest_val, 4),
         change_1d=round(c1d, 4) if c1d is not None else None,
         change_1w=round(c1w, 4) if c1w is not None else None,
@@ -972,9 +984,16 @@ def _build_volatility_screen(conn: sqlite3.Connection) -> VolatilityScreen:
     else:
         vix1d_vix_ratio = None
 
-    credit_cards = [_credit_card(spec, loader) for spec in CREDIT_LIQUIDITY_SPECS]
     spy_series = loader.bars("SPY")
     spy_dates = [d for d, _ in spy_series]
+    spx_series = loader.bars("SPX") if not spy_dates else []
+    spx_dates = [d for d, _ in spx_series]
+    credit_trading_dates = spy_dates if spy_dates else spx_dates
+    credit_ref_day = credit_trading_dates[-1] if credit_trading_dates else None
+    credit_cards = [
+        _credit_card(spec, loader, ref_day=credit_ref_day, trading_dates=credit_trading_dates)
+        for spec in CREDIT_LIQUIDITY_SPECS
+    ]
     flow_panel = _build_flow_panel(conn, spy_dates)
 
     eq_for_vrp = spy_series if spy_series else loader.bars("SPX")
@@ -1314,7 +1333,7 @@ def build_spx_path_summary(
 
 
 def volatility_screen(conn: sqlite3.Connection) -> VolatilityScreen:
-    return remember(conn, "volatility:v13", lambda: _build_volatility_screen(conn))
+    return remember(conn, "volatility:v14", lambda: _build_volatility_screen(conn))
 
 
 @router.get(
@@ -1322,7 +1341,7 @@ def volatility_screen(conn: sqlite3.Connection) -> VolatilityScreen:
 )
 def get_volatility_screen(request: Request, conn: ReadConn) -> Response:
     return memo.cached_response(
-        request, conn, "volatility:v13", lambda: _build_volatility_screen(conn)
+        request, conn, "volatility:v14", lambda: _build_volatility_screen(conn)
     )
 
 
