@@ -554,6 +554,7 @@ export function useRadarBattleDeskData() {
   return {
     bff,
     isPending: legacyCompatNeeded ? legacyRadarQuery.isPending : bffQuery.isPending,
+    isFetching: legacyCompatNeeded ? legacyRadarQuery.isFetching : bffQuery.isFetching,
     stratPending: legacyCompatNeeded ? legacyStratQuery.isPending : bffQuery.isPending,
     stratError: legacyCompatNeeded ? legacyStratQuery.isError : false,
     stratErrorMessage:

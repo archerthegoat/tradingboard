@@ -82,9 +82,9 @@ function createMemoryIndexedDB() {
   return { idb: factory as unknown as IDBFactory, stores }
 }
 
-describe('queryPersist v8 stale hydration guard', () => {
-  test('uses tb_rq_cache_v8 and applies 30m max-age to fast roots vs 6h to others', () => {
-    expect(PERSIST_DB_NAME).toBe('tb_rq_cache_v8')
+describe('queryPersist v9 stale hydration guard', () => {
+  test('uses tb_rq_cache_v9 and applies 30m max-age to fast roots vs 6h to others', () => {
+    expect(PERSIST_DB_NAME).toBe('tb_rq_cache_v9')
     expect(FAST_CACHE_MAX_AGE_MS).toBe(30 * 60 * 1000)
     expect(DEFAULT_CACHE_MAX_AGE_MS).toBe(6 * 60 * 60 * 1000)
     for (const root of [

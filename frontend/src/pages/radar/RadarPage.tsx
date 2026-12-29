@@ -261,8 +261,8 @@ export function RadarPage() {
   const desk = useRadarBattleDeskData()
   const cockpitScalars = readCockpitScalars(desk)
   const hasCockpitScalars = cockpitScalars !== null
-  // Wait for `/api/screens/radar` before firing fallback queries so `cockpit_scalars` eliminates all 6 redundant HTTP calls!
-  const needFallbackQueries = !desk.isPending && !desk.topError && !hasCockpitScalars
+  // Wait for `/api/screens/radar` (incl. background refresh over stale cache) before firing fallback queries so `cockpit_scalars` eliminates all 6 redundant HTTP calls!
+  const needFallbackQueries = !desk.isPending && !desk.isFetching && !desk.topError && !hasCockpitScalars
 
   const sectorsQ = useQuery({ ...sectorsQuery, retry: false, enabled: needFallbackQueries })
   const volatilityQ = useQuery({ ...volatilityQuery, retry: false, enabled: needFallbackQueries })

@@ -26,8 +26,9 @@ type BriefSection = {
 const TB_HASH_TOKEN_RE = /\[tb_data_hash:[a-f0-9]+\]/gi
 const TRAILING_AS_OF_RE = /(?:^|\s)[（(]?\s*as_of\s+\d{4}-\d{2}-\d{2}\s*[）)]?\s*$/i
 const BOLD_HEADING_RE = /^\*\*(.+?)\*\*$/
+const INLINE_BOLD_HEADING_RE = /^\*\*([^*]{2,24})\*\*\s*[：:]\s*(.+)$/
 const MD_HEADING_RE = /^#{1,4}\s+(.+)$/
-const PCT_MOVE_RE = /(±\d+(?:\.\d+)?%|[+-]\d+(?:\.\d+)?%)/g
+const PCT_MOVE_RE = /(±\d+(?:\.\d+)?(?:%|pp)|[+-]\d+(?:\.\d+)?(?:%|pp))/g
 
 /**
  * Deterministically strips any leaked `[tb_data_hash:...]` tokens and trailing `as_of YYYY-MM-DD`
@@ -68,12 +69,19 @@ function parseBriefSections(markdown: string): BriefSection[] {
     const mdHeading = mdMatch?.[1]
     const boldMatch = BOLD_HEADING_RE.exec(trimmed)
     const boldHeading = boldMatch?.[1]
+    const inlineBoldMatch = INLINE_BOLD_HEADING_RE.exec(trimmed)
+    const inlineHeading = inlineBoldMatch?.[1]
+    const inlineBody = inlineBoldMatch?.[2]
     if (mdHeading !== undefined) {
       flush()
       currentHeading = mdHeading.replace(/\*\*/g, '').trim()
     } else if (boldHeading !== undefined && boldHeading.length <= 24) {
       flush()
       currentHeading = boldHeading.trim()
+    } else if (inlineHeading !== undefined && inlineBody !== undefined) {
+      flush()
+      currentHeading = inlineHeading.trim()
+      currentLines.push(inlineBody.trim())
     } else if (currentHeading !== null) {
       currentLines.push(rawLine)
     } else if (trimmed) {
