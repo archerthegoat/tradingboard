@@ -914,6 +914,7 @@
                     "unit",
                     "value",
                     "as_of",
+                    "lag_sessions",
                     "change_mode",
                     "cadence",
                     "change_1d",
@@ -964,6 +965,9 @@
                         "string",
                         "null"
                       ]
+                    },
+                    "lag_sessions": {
+                      "type": "integer"
                     },
                     "change_mode": {
                       "type": "string",

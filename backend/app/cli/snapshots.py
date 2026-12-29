@@ -148,6 +148,8 @@ def _sectors_from_screen(screen: SectorsScreen) -> Snapshot:
         "tier_benchmark_status": screen.tier_benchmark_status,
         "tier_benchmark_warning": screen.tier_benchmark_warning,
         "pullback_window": screen.pullback_window.model_dump(),
+        "weekly_rrg_as_of": screen.weekly_rrg_as_of,
+        "daily_rrg_as_of": screen.daily_rrg_as_of,
         "flows_connected": screen.flows_connected,
         "summary": [c.model_dump(exclude={"sparkline"}) for c in screen.summary],
         "groups": [

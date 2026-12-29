@@ -293,7 +293,7 @@ _NODES: dict[str, Any] = {
     "trend": _o("label:s trend_enum:@market_trend vs_ma50:n? vs_ma200:n? drawdown:n?"),
     "cards_item": _o(
         "key:s label:s note:s risk_off:^risk_off unit:^unit value:n? as_of:s? "
-        "change_mode:^change_mode cadence:^cadence change_1d:n? change_1w:n? "
+        "lag_sessions:i change_mode:^change_mode cadence:^cadence change_1d:n? change_1w:n? "
         "change_1m:n? state:=risk_state? state_enum:@risk_state? state_since:s? "
         "trend:^trend"
     ),
@@ -484,7 +484,7 @@ _NODES: dict[str, Any] = {
         "symbol:s label:s rel_1d:n? rel_1w:n? rel_1m:n? rel_3m:n? rel_6m:n? "
         "trend:s trend_enum:@market_trend drawdown:n? rvol_1d:n? rvol_5d:n? "
         "large_net:n? large_net_5d:n? flow_date:s? quadrant:s? "
-        "quadrant_enum:@rrg_quadrant? as_of:s? gap:s? stretch:^stretch "
+        "quadrant_enum:@rrg_quadrant? as_of:s? lag_sessions:i gap:s? stretch:^stretch "
         "cluster:=theme_cluster? cluster_enum:@theme_cluster? "
         "weighting_mode:=sector_weighting_mode "
         "weighting_mode_enum:@sector_weighting_mode median_1w:n? median_1m:n? "
@@ -494,7 +494,7 @@ _NODES: dict[str, Any] = {
     ),
     "groups_item_2": _o("key:s title:s computed:i rows:[^rows_item_3]"),
     "period": {"type": "string", "enum": ["day", "week"]},
-    "points_item_2": _o("date:s ratio:n momentum:n"),
+    "points_item_2": _o("date:s close_date:s? ratio:n momentum:n"),
     "trails_item": _o(
         "symbol:s label:s group:s period:^period quadrant:s "
         "quadrant_enum:@rrg_quadrant points:[^points_item_2]"
@@ -505,6 +505,7 @@ _NODES: dict[str, Any] = {
         "resilience_version:s tier_benchmark_status:=tier_benchmark_status "
         "tier_benchmark_status_enum:@tier_benchmark_status "
         "tier_benchmark_warning:s? pullback_window:^pullback_window "
+        "weekly_rrg_as_of:s? daily_rrg_as_of:s? "
         "flows_connected:b summary:[^summary_item] groups:[^groups_item_2] "
         "trails:[^trails_item]"
     ),
