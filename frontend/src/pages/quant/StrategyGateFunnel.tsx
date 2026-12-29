@@ -393,6 +393,42 @@ function GateExpandedDetail({
       </table>
     )
   }
+  if (gateId === 'crisis_consistency' && report.crisis_consistency) {
+    return (
+      <div className="flex flex-col gap-1.5 text-xs tabular-nums">
+        <table className="w-full">
+          <thead>
+            <tr className="border-b border-border text-left text-muted">
+              <th className="py-1">危机窗口</th>
+              <th className="py-1 text-right">策略 Ulcer</th>
+              <th className="py-1 text-right">基准 Ulcer</th>
+              <th className="py-1 text-right">结果</th>
+            </tr>
+          </thead>
+          <tbody>
+            {report.crisis_consistency.windows.map((w) => (
+              <tr key={w.crisis_key} className="border-b border-border/60 last:border-b-0">
+                <td className="py-1 text-primary">{CRISIS_WINDOW_LABELS[w.crisis_key] ?? w.crisis_key}</td>
+                <td className="py-1 text-right font-mono">{w.ulcer_strat_pct != null ? `${w.ulcer_strat_pct.toFixed(2)}%` : '—'}</td>
+                <td className="py-1 text-right font-mono">{w.ulcer_b_pct != null ? `${w.ulcer_b_pct.toFixed(2)}%` : '—'}</td>
+                <td className="py-1 text-right font-mono">
+                  {w.status === 'pass' ? '通过' : w.status === 'fail' ? '未过' : '不适用'}
+                </td>
+              </tr>
+            ))}
+          </tbody>
+        </table>
+        {report.crisis_consistency.calm_cagr_giveup_pp != null && (
+          <span className="text-muted">
+            平静期（{report.crisis_consistency.calm_sessions} 日）年化让渡：
+            <strong className="ml-1 font-mono text-primary">
+              {report.crisis_consistency.calm_cagr_giveup_pp.toFixed(2)} pp
+            </strong>
+          </span>
+        )}
+      </div>
+    )
+  }
   if (gateId === 'loco' && report.loco) {
     return (
       <table className="w-full text-xs tabular-nums">

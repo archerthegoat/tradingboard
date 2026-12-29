@@ -418,9 +418,6 @@ export function PortfolioInstrumentTable({
               <span className="font-mono text-table font-semibold tracking-tight text-primary">
                 {row.symbol}
               </span>
-              <StatusBadge tone={row.bucket === 'portfolio' ? 'info' : row.bucket === 'plan' ? 'warn' : 'neutral'}>
-                {row.bucket === 'portfolio' ? '核心观察' : row.bucket === 'plan' ? '计划' : '观察'}
-              </StatusBadge>
               {row.kind === 'etf' && <StatusBadge tone="violet">ETF</StatusBadge>}
             </div>
             <span className="max-w-[240px] truncate text-xs text-muted">
@@ -684,14 +681,14 @@ export function PortfolioInstrumentTable({
                 type="button"
                 data-testid={`portfolio-row-quickfact-${row.symbol}`}
                 aria-label={`查看 ${row.symbol} 档案/速览`}
+                title="查看档案/速览"
                 onClick={(e) => {
                   e.stopPropagation()
                   openQuickFact(row.symbol)
                 }}
-                className="inline-flex h-7 items-center gap-1 rounded-full border border-border bg-elevated px-2.5 text-xs font-medium text-secondary transition-colors hover:border-border-strong hover:bg-hover hover:text-primary"
+                className="inline-flex h-7 w-7 items-center justify-center rounded-full border border-transparent text-secondary transition-colors hover:border-border hover:bg-hover hover:text-primary"
               >
                 <Eye className="h-3.5 w-3.5 text-info" aria-hidden="true" />
-                <span>档案/速览</span>
               </button>
             </div>
           )
@@ -718,7 +715,7 @@ export function PortfolioInstrumentTable({
           .join(','),
       })}
     >
-    <div className={bare ? 'overflow-hidden' : 'tb-plate overflow-hidden p-1.5'}>
+    <div className={bare || mode === 'holdings' ? 'overflow-hidden' : 'tb-plate overflow-hidden p-1.5'}>
       <EditorialCardTable
         ariaLabel={mode === 'holdings' ? '核心观察清单' : mode === 'plan' ? '本周待买计划列表' : '观察列表'}
         columns={columns}

@@ -1215,7 +1215,7 @@ test('DailyAiBriefStrip parses inline **Heading**：body sections into 2-column 
   resetSidecarBaseCache()
 })
 
-test('WarRoomIntelligencePlate uses lg:items-start and omits h-full on right-column plates to eliminate vertical voids', () => {
+test('WarRoomIntelligencePlate stacks sector momentum above watchlist in balanced 6/6 grid with full-width macro catalysts below', () => {
   const qc = new QueryClient({ defaultOptions: { queries: { retry: false } } })
   render(
     <QueryClientProvider client={qc}>
@@ -1230,13 +1230,19 @@ test('WarRoomIntelligencePlate uses lg:items-start and omits h-full on right-col
   )
   const plate = screen.getByTestId('war-room-intelligence-plate')
   const rows = plate.querySelectorAll('.lg\\:grid-cols-12')
-  expect(rows).toHaveLength(2)
-  for (const row of Array.from(rows)) {
-    expect(row.className).toContain('lg:items-start')
-    expect(row.className).not.toContain('lg:items-stretch')
-  }
-  const row1Right = rows[0]!.children[1]!
-  expect(row1Right.className).not.toContain('h-full')
-  const row2Right = screen.getByTestId('war-room-watchlist-quant-card')
-  expect(row2Right.className).not.toContain('h-full')
+  expect(rows).toHaveLength(1)
+  const topGrid = rows[0]!
+  expect(topGrid.className).toContain('lg:items-start')
+  expect(topGrid.className).not.toContain('lg:items-stretch')
+  const leftCol = topGrid.children[0]!
+  const rightCol = topGrid.children[1]!
+  expect(leftCol.className).toContain('lg:col-span-6')
+  expect(leftCol.className).not.toContain('h-full')
+  expect(rightCol.className).toContain('lg:col-span-6')
+  expect(rightCol.className).not.toContain('h-full')
+  const watchlistCard = screen.getByTestId('war-room-watchlist-quant-card')
+  expect(rightCol.contains(watchlistCard)).toBe(true)
+  expect(watchlistCard.className).not.toContain('h-full')
+  const macroSection = plate.lastElementChild!
+  expect(topGrid.contains(macroSection)).toBe(false)
 })

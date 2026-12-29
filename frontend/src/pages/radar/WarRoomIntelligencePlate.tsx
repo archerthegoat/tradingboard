@@ -248,9 +248,9 @@ export function WarRoomIntelligencePlate({
     >
       {aiBrief}
 
-      {/* Row 1: 6/6 Top-Aligned Frosted Plates (zero vertical void on shorter column) */}
+      {/* Top balanced 2-column grid (zero tall-column voids) */}
       <div className="grid grid-cols-1 gap-5 lg:grid-cols-12 lg:items-start">
-        <div className="tb-plate flex h-full flex-col p-5 sm:p-6 lg:col-span-6">
+        <div className="tb-plate flex flex-col p-5 sm:p-6 lg:col-span-6">
           <RadarExpectedRangesSection
             volatility={volatility}
             market={market}
@@ -258,30 +258,17 @@ export function WarRoomIntelligencePlate({
           />
         </div>
 
-        <div className="tb-plate flex flex-col p-5 sm:p-6 lg:col-span-6">
-          <RadarSectorMomentumSection sectors={sectors} onSelectEtf={openQuickFact} />
-        </div>
-      </div>
+        <div className="flex min-w-0 flex-col gap-5 lg:col-span-6">
+          <div className="tb-plate flex flex-col p-5 sm:p-6">
+            <RadarSectorMomentumSection sectors={sectors} onSelectEtf={openQuickFact} />
+          </div>
 
-      {/* Row 2: 7/5 Asymmetric Top-Aligned Intelligence Plates */}
-      <div className="grid grid-cols-1 gap-5 text-xs lg:grid-cols-12 lg:items-start">
-        {/* Left 7/12: 72h 全中文宏观电报流 + 宏观四柱·广度 footer */}
-        <div className="flex min-w-0 flex-col lg:col-span-7">
-          <RadarMacroCatalystsPanel
-            marketVerdict={marketVerdict}
-            market={market}
-            breadth={breadth}
-            rotationPullbacks={rotationPullbacks}
-            macroCatalysts={macroCatalysts}
-          />
-        </div>
-
-        {/* Right 5/12: 自选提醒 & 实盘信号 (hugs content cleanly with zero empty vertical void) */}
-        <article
-          {...watchlistDragProps}
-          data-testid="war-room-watchlist-quant-card"
-          className="tb-plate flex min-w-0 flex-col gap-4 p-5 sm:p-6 lg:col-span-5"
-        >
+          {/* Right stack lower plate: 自选提醒 & 量化信号 */}
+          <article
+            {...watchlistDragProps}
+            data-testid="war-room-watchlist-quant-card"
+            className="tb-plate flex min-w-0 flex-col gap-4 p-5 text-xs sm:p-6"
+          >
           <div className="flex flex-col gap-3">
             <header className="flex cursor-grab flex-wrap items-center justify-between gap-2 select-none active:cursor-grabbing">
               <div className="flex min-w-0 items-center gap-1.5">
@@ -417,6 +404,18 @@ export function WarRoomIntelligencePlate({
             )}
           </div>
         </article>
+        </div>
+      </div>
+
+      {/* Bottom full-width section: 宏观重要日程与电报 */}
+      <div className="flex min-w-0 flex-col text-xs">
+        <RadarMacroCatalystsPanel
+          marketVerdict={marketVerdict}
+          market={market}
+          breadth={breadth}
+          rotationPullbacks={rotationPullbacks}
+          macroCatalysts={macroCatalysts}
+        />
       </div>
     </section>
   )

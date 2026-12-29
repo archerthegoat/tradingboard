@@ -266,7 +266,7 @@ export function ValLiteTable({ rows }: { rows: readonly PortfolioWorkbenchRow[] 
               <StatusBadge tone="neutral">暂缺 {counts.na}</StatusBadge>
             </div>
           </div>
-          <p className="text-xs text-muted">
+          <p className="pt-0.5 pb-1 text-xs text-muted">
             看懂顺序：① 5年历史分位（越低越便宜）→ ② 平滑盈利收益率是否跑赢美债/标普 → ③ 自由现金流与排雷红旗
           </p>
         </div>
@@ -275,38 +275,38 @@ export function ValLiteTable({ rows }: { rows: readonly PortfolioWorkbenchRow[] 
           <table aria-label="轻量估值体检表" className="w-full border-collapse text-xs tabular-nums">
             <thead className="sticky top-0 z-10 bg-elevated text-xs text-muted">
               <tr className="border-b border-border text-left">
-                <th scope="col" className="h-10 px-3.5 pl-4 font-medium whitespace-nowrap">标的</th>
+                <th scope="col" className="h-10 px-2.5 pl-3.5 font-medium whitespace-nowrap">标的</th>
                 <th
                   scope="col"
-                  className="h-10 px-3 font-medium whitespace-nowrap"
+                  className="h-10 px-2.5 font-medium whitespace-nowrap"
                   title="盈利公司看市盈率 P/E，亏损或高成长看企业价值/营收 EV/S；5年分位 P0 最低、P100 最高"
                 >
                   主估值倍数 / 5年分位
                 </th>
                 <th
                   scope="col"
-                  className="h-10 px-3 font-medium whitespace-nowrap"
+                  className="h-10 px-2.5 font-medium whitespace-nowrap"
                   title="按近 5 年平均净利率平滑后的盈利收益率，并对比 10Y 实际利率与标普长期回报；正超额表示相对大盘更有性价比"
                 >
                   平滑盈利收益率 / 超额
                 </th>
                 <th
                   scope="col"
-                  className="h-10 px-3 text-right font-medium whitespace-nowrap"
+                  className="h-10 px-2.5 text-right font-medium whitespace-nowrap"
                   title="扣除股权激励（SBC）后的自由现金流 ÷ 企业价值；越高代表真实造血能力越强"
                 >
                   真实自由现金流率
                 </th>
                 <th
                   scope="col"
-                  className="h-10 px-3 text-right font-medium whitespace-nowrap"
+                  className="h-10 px-2.5 pr-4 text-right font-medium whitespace-nowrap"
                   title="当前股价反推的未来 5 年增速 − 过去 3 年营收复合增速；负值偏保守，正值偏乐观；资本开支高峰或强周期极值自动标为失真"
                 >
                   定价隐含增速差
                 </th>
-                <th scope="col" className="h-10 px-3 font-medium whitespace-nowrap">营收与毛利动量</th>
-                <th scope="col" className="h-10 px-3 font-medium whitespace-nowrap">负债 / 现金跑道</th>
-                <th scope="col" className="h-10 px-3.5 pr-4 font-medium whitespace-nowrap">体检结论 / 排雷</th>
+                <th scope="col" className="h-10 px-2.5 font-medium whitespace-nowrap">营收与毛利动量</th>
+                <th scope="col" className="h-10 px-2.5 font-medium whitespace-nowrap">负债 / 现金跑道</th>
+                <th scope="col" className="h-10 px-2.5 pr-3.5 font-medium whitespace-nowrap">体检结论 / 排雷</th>
               </tr>
             </thead>
             <tbody className="divide-y divide-border">
@@ -344,7 +344,7 @@ export function ValLiteTable({ rows }: { rows: readonly PortfolioWorkbenchRow[] 
                       onDragEnd={() => setDraggingModule(null)}
                       className="cursor-pointer transition-colors hover:bg-hover/70 focus-visible:bg-hover focus-visible:outline-none"
                     >
-                      <td className="px-3.5 py-3 pl-4 align-middle whitespace-nowrap">
+                      <td className="px-2.5 py-3 pl-3.5 align-middle whitespace-nowrap">
                         <div className="flex items-center gap-1.5">
                           <GripVertical className="h-3.5 w-3.5 shrink-0 text-muted" aria-hidden="true" />
                           <div className="flex flex-col gap-0.5">
@@ -362,16 +362,16 @@ export function ValLiteTable({ rows }: { rows: readonly PortfolioWorkbenchRow[] 
 
                       {isPartialEmpty && vl ? (
                         <>
-                          <td colSpan={6} className="px-3 py-3 align-middle text-muted" data-testid={`val-lite-partial-${row.symbol}`}>
+                          <td colSpan={6} className="px-2.5 py-3 align-middle text-muted" data-testid={`val-lite-partial-${row.symbol}`}>
                             财报历史或市值口径不足，暂无法生成完整估值指标
                           </td>
-                          <td className="px-3.5 py-3 pr-4 align-middle">
+                          <td className="px-2.5 py-3 pr-3.5 align-middle">
                             <StatusBadge tone="neutral">{resolveVerdictBadgeText(vl)}</StatusBadge>
                           </td>
                         </>
                       ) : isOk && vl && gap ? (
                         <>
-                          <td className="px-3 py-3 align-middle whitespace-nowrap font-mono">
+                          <td className="px-2.5 py-3 align-middle whitespace-nowrap font-mono">
                             <div className="flex flex-col gap-0.5">
                               <span className="inline-flex items-center gap-1.5 font-medium text-primary">
                                 <span>{fmtPrimaryMultiple(vl)}</span>
@@ -405,7 +405,7 @@ export function ValLiteTable({ rows }: { rows: readonly PortfolioWorkbenchRow[] 
                             </div>
                           </td>
                           <td
-                            className="px-3 py-3 align-middle whitespace-nowrap font-mono"
+                            className="px-2.5 py-3 align-middle whitespace-nowrap font-mono"
                             title={
                               `实际10Y ${fmtPct(vl.real10y_pct, 2)} · SPX 超额CAPE ${fmtPct(vl.spx_excess_cape_yield_pct, 2)}` +
                               (isNum(vl.margin_cycle_pct_5y) ? ` · 利润率5Y分位 P${Math.round(vl.margin_cycle_pct_5y)}` : '')
@@ -426,7 +426,7 @@ export function ValLiteTable({ rows }: { rows: readonly PortfolioWorkbenchRow[] 
                               </span>
                             </div>
                           </td>
-                          <td className="px-3 py-3 text-right align-middle whitespace-nowrap font-mono">
+                          <td className="px-2.5 py-3 text-right align-middle whitespace-nowrap font-mono">
                             <span
                               className={cn(
                                 !isNum(vl.owner_fcf_yield_pct)
@@ -442,7 +442,7 @@ export function ValLiteTable({ rows }: { rows: readonly PortfolioWorkbenchRow[] 
                             </span>
                           </td>
                           <td
-                            className="px-3 py-3 text-right align-middle whitespace-nowrap"
+                            className="px-2.5 py-3 pr-4 text-right align-middle whitespace-nowrap"
                             title={gap.tooltip}
                           >
                             {gap.kind === 'capex_distorted' || gap.kind === 'cycle_base_distorted' ? (
@@ -474,7 +474,7 @@ export function ValLiteTable({ rows }: { rows: readonly PortfolioWorkbenchRow[] 
                               </span>
                             )}
                           </td>
-                          <td className="px-3 py-3 align-middle whitespace-nowrap font-mono">
+                          <td className="px-2.5 py-3 align-middle whitespace-nowrap font-mono">
                             <div className="flex flex-col gap-0.5">
                               <span className={cn(!isNum(vl.rev_yoy_pct) ? 'text-muted' : vl.rev_yoy_pct >= 0 ? 'text-pos' : 'text-neg')}>
                                 营收 {fmtSignedPct(vl.rev_yoy_pct, 1)}
@@ -484,11 +484,11 @@ export function ValLiteTable({ rows }: { rows: readonly PortfolioWorkbenchRow[] 
                               </span>
                             </div>
                           </td>
-                          <td className={cn('px-3 py-3 align-middle whitespace-nowrap font-mono', lev.tone)}>
+                          <td className={cn('px-2.5 py-3 align-middle whitespace-nowrap font-mono', lev.tone)}>
                             {lev.text}
                           </td>
-                          <td className="px-3.5 py-3 pr-4 align-middle">
-                            <div className="flex flex-col gap-1">
+                          <td className="px-2.5 py-3 pr-3.5 align-middle">
+                            <div className="flex flex-col items-start gap-1">
                               <StatusBadge tone={VERDICT_TONE[vl.verdict]}>
                                 {resolveVerdictBadgeText(vl)}
                               </StatusBadge>
@@ -498,10 +498,10 @@ export function ValLiteTable({ rows }: { rows: readonly PortfolioWorkbenchRow[] 
                         </>
                       ) : (
                         <>
-                          <td colSpan={6} className="px-3 py-3 align-middle text-muted" data-testid={`val-lite-na-${row.symbol}`}>
+                          <td colSpan={6} className="px-2.5 py-3 align-middle text-muted" data-testid={`val-lite-na-${row.symbol}`}>
                             {resolveNaText(row)}
                           </td>
-                          <td className="px-3.5 py-3 pr-4 align-middle">
+                          <td className="px-2.5 py-3 pr-3.5 align-middle">
                             <StatusBadge tone="neutral">{vl ? resolveVerdictBadgeText(vl) : '不适用'}</StatusBadge>
                           </td>
                         </>
