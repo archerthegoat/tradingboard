@@ -1,12 +1,13 @@
 // @vitest-environment node
 import { describe, expect, it } from 'vitest'
-import type { CatalogItem, EventConditionModel, EventRecordModel } from '@/api/queries'
+import type { CatalogItem, EventConditionModel, EventRecordModel, StrategyRecordModel } from '@/api/queries'
 import {
   buildLatestVersionMap,
+  computeStrategyGateProgress,
   EVENT_CATEGORY_META,
-  fmtSignedPct, fmtSignedPp, fmtWinRate, formatShortTimestamp,
+  fmtSignedPct, fmtSignedPp, fmtWinRate, formatFailReason, formatShortTimestamp,
   groupEventsByKey, isFailedArchiveEventGroup, isFailedArchiveTrialVerdict,
-  normalizeEventCategory, parseEventDefinition, summarizeCondition,
+  normalizeEventCategory, parseEventDefinition, parseStrategyReport, summarizeCondition,
 } from './quantHelpers'
 
 function makeEventRecord(overrides: Partial<EventRecordModel> = {}): EventRecordModel {
@@ -221,5 +222,74 @@ describe('v6 Obsidian Dark legibility & zero-cycle static invariants', () => {
       }
     }
     expect(cycleHits).toEqual([])
+  })
+})
+
+describe('strategy-proto-v1.4 crisis_consistency Gate #4 & fail reason', () => {
+  const baseStrategy: StrategyRecordModel = {
+    id: 22,
+    key: 'synth_v14_cta',
+    version: 1,
+    spec_hash: 'a'.repeat(64),
+    status: 'backtested',
+    definition: { name: '合成 v1.4' },
+    objective_enum: 'drawdown',
+    return_basis: 'total_return',
+    data_tier: 'tradeable_etf',
+    survivorship_unverified: false,
+    lineage_peeks_used: 0,
+    oos_peeks_remaining: 3,
+    promote_eligible: false,
+    created_at: '2026-12-29T00:00:00Z',
+    updated_at: '2026-12-29T00:00:00Z',
+  }
+
+  it('translates crisis_consistency_failed and renders Gate #4 for crisis_consistency vs loco', () => {
+    expect(formatFailReason('crisis_consistency_failed')).toBe(
+      '危机一致性检验未达标（危机溃疡胜率 < 60% 或平静期让渡 > 1.0 pp）',
+    )
+
+    const ccReport = parseStrategyReport({
+      verdict: 'fail_dev',
+      objective_enum: 'drawdown',
+      protocol_version: 'strategy-proto-v1.4',
+      crisis_consistency: {
+        covered_crises: 6,
+        crises_lower_ulcer: 3,
+        win_fraction: 0.5,
+        calm_sessions: 4200,
+        calm_cagr_giveup_pp: 1.24,
+        passed: false,
+        windows: [
+          { crisis_key: 'GFC_2008', start_date: '2007-10-09', end_date: '2009-03-09', covered: true, n_sessions: 355, ulcer_strat_pct: 6.1, ulcer_b_pct: 22.4, ulcer_lower: true, status: 'pass' },
+        ],
+      },
+      loco: {
+        crises: [{ crisis_key: 'GFC_2008', covered: true, remaining_sessions: 3000, stat_remaining: 0.2, status: 'fail' }],
+        passed: false,
+      },
+    })
+    const ccGate4 = computeStrategyGateProgress(baseStrategy, ccReport).gates[3]!
+    expect(ccGate4.id).toBe('crisis_consistency')
+    expect(ccGate4.label).toBe('4. 6 窗危机一致性')
+    expect(ccGate4.observedLabel).toBe('3/6 窗')
+    expect(ccGate4.status).toBe('fail')
+
+    const locoReport = parseStrategyReport({
+      verdict: 'fail_dev',
+      objective_enum: 'drawdown',
+      protocol_version: 'strategy-proto-v1.2',
+      loco: {
+        crises: [
+          { crisis_key: 'GFC_2008', covered: true, remaining_sessions: 3000, stat_remaining: 0.2, status: 'pass' },
+          { crisis_key: 'COVID_2020', covered: true, remaining_sessions: 3000, stat_remaining: -0.1, status: 'fail' },
+        ],
+        passed: false,
+      },
+    })
+    const locoGate4 = computeStrategyGateProgress(baseStrategy, locoReport).gates[3]!
+    expect(locoGate4.id).toBe('loco')
+    expect(locoGate4.label).toBe('4. 4 窗危机剔除 LOCO')
+    expect(locoGate4.observedLabel).toBe('1/2 窗')
   })
 })

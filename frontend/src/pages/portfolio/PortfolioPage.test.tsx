@@ -322,7 +322,7 @@ test('PortfolioPage renders deterministic 6-metric watchlist status strip, enric
   const bodyRows = within(holdingsTable).getAllByRole('row').slice(1)
   expect(bodyRows).toHaveLength(3)
   expect(bodyRows[0]).toHaveTextContent('NVDA')
-  expect(bodyRows[0]).toHaveTextContent('核心观察')
+  expect(within(bodyRows[0]!).queryByText('核心观察')).toBeNull()
   expect(within(bodyRows[0]!).queryByText('计划')).toBeNull()
   expect(holdingsTable).toHaveTextContent('SPDR S&P 500 ETF')
   expect(holdingsTable).toHaveTextContent('ETF')

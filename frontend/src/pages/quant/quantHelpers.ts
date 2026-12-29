@@ -121,6 +121,7 @@ const FAIL_REASON_LABELS: Record<string, string> = {
   p_family_above_threshold: '匹配零假设保守显著性检验未过（p > 0.10）',
   walk_forward_failed: '3 折滚动外推未达 ≥ 2/3 通过',
   loco_failed: '4 窗单危机剔除检验存在失效窗口',
+  crisis_consistency_failed: '危机一致性检验未达标（危机溃疡胜率 < 60% 或平静期让渡 > 1.0 pp）',
   plateau_failed: '±20% 参数高原存在变体收益 ≤ 0 或留存率 < 50%',
   stage_b_net_active_non_positive: '含摩擦净主动收益 ≤ 0',
   breakeven_below_2x: '保本摩擦倍数低于 2.0× 硬门槛',
@@ -788,6 +789,26 @@ export type ParsedStrategyReport = {
   dsr: { dsr: number | null; t_eff: number | null; n_trials_lineage: number; used_empirical_var: boolean; reason: string | null } | null
   walk_forward: { folds: Array<{ fold_index: number; start_date: string | null; end_date: string | null; n_sessions: number; stat_stage_a: number | null; status: string }>; passed_folds: number; cross_boundary_holding: boolean | null; passed: boolean; note: string } | null
   loco: { crises: Array<{ crisis_key: string; covered: boolean; remaining_sessions: number; stat_remaining: number | null; status: string }>; passed: boolean; reason: string | null } | null
+  crisis_consistency: {
+    windows: Array<{
+      crisis_key: string
+      start_date: string
+      end_date: string
+      covered: boolean
+      n_sessions: number
+      ulcer_strat_pct: number | null
+      ulcer_b_pct: number | null
+      ulcer_lower: boolean | null
+      status: string
+    }>
+    covered_crises: number
+    crises_lower_ulcer: number
+    win_fraction: number | null
+    calm_sessions: number
+    calm_cagr_giveup_pp: number | null
+    passed: boolean
+    reason: string | null
+  } | null
   plateau: { status: string; min_retention_ratio: number | null; variants: Array<{ param_path: string; direction: string; base_value: number; perturbed_value: number; retention_ratio: number | null; passed: boolean }>; reason: string | null } | null
   crisis_anatomy: ParsedCrisisAnatomyRow[]
   reality_gap_dev: ParsedRealityGap | null
@@ -842,6 +863,7 @@ export function parseStrategyReport(raw: unknown): ParsedStrategyReport | null {
   const dsr = asObj(o.dsr)
   const wf = asObj(o.walk_forward)
   const loco = asObj(o.loco)
+  const cc = asObj(o.crisis_consistency)
   const plat = asObj(o.plateau)
   const oos = asObj(o.oos)
 
@@ -914,6 +936,30 @@ export function parseStrategyReport(raw: unknown): ParsedStrategyReport | null {
             : [],
           passed: Boolean(loco.passed),
           reason: strOrNull(loco.reason),
+        }
+      : null,
+    crisis_consistency: cc
+      ? {
+          windows: Array.isArray(cc.windows)
+            ? cc.windows.map(asObj).filter((w): w is Record<string, unknown> => w != null).map((w) => ({
+                crisis_key: strOr(w.crisis_key),
+                start_date: strOr(w.start_date),
+                end_date: strOr(w.end_date),
+                covered: Boolean(w.covered),
+                n_sessions: numOr(w.n_sessions, 0),
+                ulcer_strat_pct: numOrNull(w.ulcer_strat_pct),
+                ulcer_b_pct: numOrNull(w.ulcer_b_pct),
+                ulcer_lower: boolOrNull(w.ulcer_lower),
+                status: strOr(w.status, 'na'),
+              }))
+            : [],
+          covered_crises: numOr(cc.covered_crises, 0),
+          crises_lower_ulcer: numOr(cc.crises_lower_ulcer, 0),
+          win_fraction: numOrNull(cc.win_fraction),
+          calm_sessions: numOr(cc.calm_sessions, 0),
+          calm_cagr_giveup_pp: numOrNull(cc.calm_cagr_giveup_pp),
+          passed: Boolean(cc.passed),
+          reason: strOrNull(cc.reason),
         }
       : null,
     plateau: plat
@@ -1053,8 +1099,30 @@ export function computeStrategyGateProgress(
       : { id: 'walk_forward', label: '3. 3 折 Purged WF', thresholdLabel: '≥ 2/3 折', observedLabel: `${wf.passed_folds}/3 折`, deltaLabel: wf.passed ? `+${wf.passed_folds - 2} 折余量` : `差 ${Math.max(1, 2 - wf.passed_folds)} 折`, status: wf.passed ? 'pass' : 'fail', progressRatio: clamp01(wf.passed_folds / 3), thresholdTick: 2 / 3 },
   )
 
+  const cc = report?.crisis_consistency ?? null
   const loco = report?.loco ?? null
-  if (!loco) {
+  if (cc) {
+    const evalN = Math.max(0, cc.covered_crises)
+    const passN = Math.max(0, cc.crises_lower_ulcer)
+    const calmFail = cc.calm_cagr_giveup_pp != null && cc.calm_cagr_giveup_pp > STRATEGY_MAX_CAGR_GIVEUP_PP
+    const deltaLabel = cc.passed
+      ? '全窗一致'
+      : calmFail
+        ? `平静让渡 ${cc.calm_cagr_giveup_pp!.toFixed(2)} pp`
+        : cc.win_fraction != null
+          ? `胜率 ${(cc.win_fraction * 100).toFixed(0)}%`
+          : '未达标'
+    gates.push({
+      id: 'crisis_consistency',
+      label: '4. 6 窗危机一致性',
+      thresholdLabel: '胜率≥60% · 平静让渡≤1.0pp',
+      observedLabel: `${passN}/${evalN} 窗`,
+      deltaLabel,
+      status: cc.passed ? 'pass' : 'fail',
+      progressRatio: evalN > 0 ? clamp01(passN / evalN) : 0,
+      thresholdTick: 0.6,
+    })
+  } else if (!loco) {
     gates.push({ id: 'loco', label: '4. 4 窗危机剔除 LOCO', thresholdLabel: '全覆盖窗通过', observedLabel: '—', deltaLabel: '—', status: 'pending', progressRatio: 0, thresholdTick: 0.85 })
   } else {
     const passN = loco.crises.filter((c) => c.status === 'pass').length
