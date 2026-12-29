@@ -6737,6 +6737,11 @@
             ],
             "title": "As Of"
           },
+          "lag_sessions": {
+            "type": "integer",
+            "title": "Lag Sessions",
+            "default": 0
+          },
           "change_mode": {
             "type": "string",
             "enum": [
@@ -8645,6 +8650,11 @@
               }
             ],
             "title": "As Of"
+          },
+          "lag_sessions": {
+            "type": "integer",
+            "title": "Lag Sessions",
+            "default": 0
           }
         },
         "type": "object",
@@ -15743,12 +15753,19 @@
             ],
             "title": "Effective Equity Budget"
           },
+          "p3_is_shadow": {
+            "type": "boolean",
+            "const": true,
+            "title": "P3 Is Shadow",
+            "default": true
+          },
           "p3_allocated_weights": {
             "additionalProperties": {
               "type": "number"
             },
             "type": "object",
-            "title": "P3 Allocated Weights"
+            "title": "P3 Allocated Weights",
+            "description": "Deprecated: P3 is a shadow baseline; use p3_sector_rotation.allocated_weights."
           },
           "defensive_asset": {
             "anyOf": [
@@ -15781,7 +15798,8 @@
                 "type": "null"
               }
             ],
-            "title": "Cash Weight"
+            "title": "Cash Weight",
+            "description": "Deprecated: model unallocated residual, not a cash instruction."
           }
         },
         "type": "object",
@@ -23277,6 +23295,29 @@
         ],
         "title": "P1TransitionModel"
       },
+      "P2AnchorSchedulePointModel": {
+        "properties": {
+          "day_offset": {
+            "type": "integer",
+            "title": "Day Offset"
+          },
+          "lookback_days": {
+            "type": "integer",
+            "title": "Lookback Days"
+          },
+          "trigger_price": {
+            "type": "number",
+            "title": "Trigger Price"
+          }
+        },
+        "type": "object",
+        "required": [
+          "day_offset",
+          "lookback_days",
+          "trigger_price"
+        ],
+        "title": "P2AnchorSchedulePointModel"
+      },
       "P2AnnotationModel": {
         "properties": {
           "key": {
@@ -23534,6 +23575,47 @@
             ],
             "title": "Status",
             "default": "insufficient_data"
+          },
+          "price_series": {
+            "items": {
+              "$ref": "#/components/schemas/P2PricePointModel"
+            },
+            "type": "array",
+            "title": "Price Series"
+          },
+          "anchor_schedule": {
+            "items": {
+              "$ref": "#/components/schemas/P2AnchorSchedulePointModel"
+            },
+            "type": "array",
+            "title": "Anchor Schedule"
+          },
+          "flips_126d_count": {
+            "type": "integer",
+            "title": "Flips 126D Count",
+            "default": 0
+          },
+          "prev_votes_on": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Prev Votes On"
+          },
+          "prev_effective_exposure": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Prev Effective Exposure"
           }
         },
         "type": "object",
@@ -23589,6 +23671,24 @@
         "type": "object",
         "title": "P2IndexCtaModel"
       },
+      "P2PricePointModel": {
+        "properties": {
+          "date": {
+            "type": "string",
+            "title": "Date"
+          },
+          "close": {
+            "type": "number",
+            "title": "Close"
+          }
+        },
+        "type": "object",
+        "required": [
+          "date",
+          "close"
+        ],
+        "title": "P2PricePointModel"
+      },
       "P2VoteDetailModel": {
         "properties": {
           "lookback_days": {
@@ -23627,6 +23727,17 @@
               }
             ],
             "title": "Distance Pct"
+          },
+          "distance_sigma": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Distance Sigma"
           },
           "action_hint_zh": {
             "type": "string",
@@ -26010,6 +26121,192 @@
         ],
         "title": "ProductionAlertLogItemModel"
       },
+      "ProductionChangeModel": {
+        "properties": {
+          "source": {
+            "type": "string",
+            "enum": [
+              "p1_macro",
+              "p2_cta",
+              "p3_sector"
+            ],
+            "title": "Source"
+          },
+          "kind": {
+            "type": "string",
+            "title": "Kind"
+          },
+          "title_zh": {
+            "type": "string",
+            "title": "Title Zh"
+          },
+          "detail_zh": {
+            "type": "string",
+            "title": "Detail Zh"
+          },
+          "delta_pp": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Delta Pp"
+          },
+          "symbol": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Symbol"
+          },
+          "is_shadow": {
+            "type": "boolean",
+            "title": "Is Shadow",
+            "default": false
+          }
+        },
+        "type": "object",
+        "required": [
+          "source",
+          "kind",
+          "title_zh",
+          "detail_zh"
+        ],
+        "title": "ProductionChangeModel"
+      },
+      "ProductionNextTriggerModel": {
+        "properties": {
+          "symbol": {
+            "type": "string",
+            "title": "Symbol"
+          },
+          "direction": {
+            "type": "string",
+            "enum": [
+              "up",
+              "down"
+            ],
+            "title": "Direction"
+          },
+          "lookback_days": {
+            "type": "integer",
+            "title": "Lookback Days"
+          },
+          "trigger_price": {
+            "type": "number",
+            "title": "Trigger Price"
+          },
+          "distance_pct": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Distance Pct"
+          },
+          "distance_sigma": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Distance Sigma"
+          },
+          "next_rung_label": {
+            "type": "string",
+            "title": "Next Rung Label"
+          },
+          "next_effective_exposure": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Next Effective Exposure"
+          },
+          "applies_to_session": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Applies To Session"
+          },
+          "condition_zh": {
+            "type": "string",
+            "title": "Condition Zh"
+          }
+        },
+        "type": "object",
+        "required": [
+          "symbol",
+          "direction",
+          "lookback_days",
+          "trigger_price",
+          "next_rung_label",
+          "condition_zh"
+        ],
+        "title": "ProductionNextTriggerModel"
+      },
+      "ProductionPostureModel": {
+        "properties": {
+          "code": {
+            "type": "string",
+            "enum": [
+              "full",
+              "reduced",
+              "neutral",
+              "defensive",
+              "off",
+              "unknown"
+            ],
+            "title": "Code",
+            "default": "unknown"
+          },
+          "label_zh": {
+            "type": "string",
+            "title": "Label Zh",
+            "default": "数据不足"
+          },
+          "summary_zh": {
+            "type": "string",
+            "title": "Summary Zh",
+            "default": ""
+          },
+          "evidence_status": {
+            "type": "string",
+            "title": "Evidence Status",
+            "default": "unvalidated_baseline"
+          },
+          "affects_personal_holdings": {
+            "type": "boolean",
+            "const": false,
+            "title": "Affects Personal Holdings",
+            "default": false
+          }
+        },
+        "type": "object",
+        "title": "ProductionPostureModel"
+      },
       "ProductionSignalsResponse": {
         "properties": {
           "schema_version": {
@@ -26052,6 +26349,23 @@
           "composition": {
             "$ref": "#/components/schemas/HierarchicalCompositionModel"
           },
+          "posture": {
+            "$ref": "#/components/schemas/ProductionPostureModel"
+          },
+          "changes": {
+            "items": {
+              "$ref": "#/components/schemas/ProductionChangeModel"
+            },
+            "type": "array",
+            "title": "Changes"
+          },
+          "next_triggers": {
+            "items": {
+              "$ref": "#/components/schemas/ProductionNextTriggerModel"
+            },
+            "type": "array",
+            "title": "Next Triggers"
+          },
           "alert_log": {
             "items": {
               "$ref": "#/components/schemas/ProductionAlertLogItemModel"
@@ -26065,7 +26379,8 @@
           "p1_tail_overlay",
           "p2_index_cta",
           "p3_sector_rotation",
-          "composition"
+          "composition",
+          "posture"
         ],
         "title": "ProductionSignalsResponse"
       },
@@ -29293,6 +29608,44 @@
               }
             ],
             "title": "Cash Weight"
+          },
+          "posture_code": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Posture Code"
+          },
+          "posture_label_zh": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Posture Label Zh"
+          },
+          "p2_qqq_effective_exposure": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "P2 Qqq Effective Exposure"
+          },
+          "today_change_count": {
+            "type": "integer",
+            "title": "Today Change Count",
+            "default": 0
           }
         },
         "type": "object",
@@ -32720,6 +33073,11 @@
             ],
             "title": "As Of"
           },
+          "lag_sessions": {
+            "type": "integer",
+            "title": "Lag Sessions",
+            "default": 0
+          },
           "gap": {
             "anyOf": [
               {
@@ -33355,6 +33713,28 @@
               }
             ],
             "title": "As Of"
+          },
+          "weekly_rrg_as_of": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Weekly Rrg As Of"
+          },
+          "daily_rrg_as_of": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Daily Rrg As Of"
           },
           "rrg_version": {
             "type": "string",
@@ -39517,6 +39897,17 @@
           "date": {
             "type": "string",
             "title": "Date"
+          },
+          "close_date": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Close Date"
           },
           "ratio": {
             "type": "number",

@@ -2105,6 +2105,11 @@ export interface components {
             /** As Of */
             as_of: string | null;
             /**
+             * Lag Sessions
+             * @default 0
+             */
+            lag_sessions: number;
+            /**
              * Change Mode
              * @enum {string}
              */
@@ -2667,6 +2672,11 @@ export interface components {
             corr_spy_63d?: number | null;
             /** As Of */
             as_of?: string | null;
+            /**
+             * Lag Sessions
+             * @default 0
+             */
+            lag_sessions: number;
         };
         /** CrossAssetProfileResponse */
         CrossAssetProfileResponse: {
@@ -4885,7 +4895,16 @@ export interface components {
             p2_target_exposure?: number | null;
             /** Effective Equity Budget */
             effective_equity_budget?: number | null;
-            /** P3 Allocated Weights */
+            /**
+             * P3 Is Shadow
+             * @default true
+             * @constant
+             */
+            p3_is_shadow: true;
+            /**
+             * P3 Allocated Weights
+             * @description Deprecated: P3 is a shadow baseline; use p3_sector_rotation.allocated_weights.
+             */
             p3_allocated_weights?: {
                 [key: string]: number;
             };
@@ -4893,7 +4912,10 @@ export interface components {
             defensive_asset?: string | null;
             /** Defensive Weight */
             defensive_weight?: number | null;
-            /** Cash Weight */
+            /**
+             * Cash Weight
+             * @description Deprecated: model unallocated residual, not a cash instruction.
+             */
             cash_weight?: number | null;
         };
         /** HistoryPoint */
@@ -7232,6 +7254,15 @@ export interface components {
             /** Available Pillar Count */
             available_pillar_count: number;
         };
+        /** P2AnchorSchedulePointModel */
+        P2AnchorSchedulePointModel: {
+            /** Day Offset */
+            day_offset: number;
+            /** Lookback Days */
+            lookback_days: number;
+            /** Trigger Price */
+            trigger_price: number;
+        };
         /** P2AnnotationModel */
         P2AnnotationModel: {
             /** Key */
@@ -7322,6 +7353,19 @@ export interface components {
              * @enum {string}
              */
             status: "ok" | "insufficient_data";
+            /** Price Series */
+            price_series?: components["schemas"]["P2PricePointModel"][];
+            /** Anchor Schedule */
+            anchor_schedule?: components["schemas"]["P2AnchorSchedulePointModel"][];
+            /**
+             * Flips 126D Count
+             * @default 0
+             */
+            flips_126d_count: number;
+            /** Prev Votes On */
+            prev_votes_on?: number | null;
+            /** Prev Effective Exposure */
+            prev_effective_exposure?: number | null;
         };
         /** P2IndexCtaModel */
         P2IndexCtaModel: {
@@ -7352,6 +7396,13 @@ export interface components {
             /** Annotations */
             annotations?: components["schemas"]["P2AnnotationModel"][];
         };
+        /** P2PricePointModel */
+        P2PricePointModel: {
+            /** Date */
+            date: string;
+            /** Close */
+            close: number;
+        };
         /** P2VoteDetailModel */
         P2VoteDetailModel: {
             /** Lookback Days */
@@ -7362,6 +7413,8 @@ export interface components {
             flip_price?: number | null;
             /** Distance Pct */
             distance_pct?: number | null;
+            /** Distance Sigma */
+            distance_sigma?: number | null;
             /**
              * Action Hint Zh
              * @default
@@ -8095,6 +8148,85 @@ export interface components {
             /** Symbol */
             symbol?: string | null;
         };
+        /** ProductionChangeModel */
+        ProductionChangeModel: {
+            /**
+             * Source
+             * @enum {string}
+             */
+            source: "p1_macro" | "p2_cta" | "p3_sector";
+            /** Kind */
+            kind: string;
+            /** Title Zh */
+            title_zh: string;
+            /** Detail Zh */
+            detail_zh: string;
+            /** Delta Pp */
+            delta_pp?: number | null;
+            /** Symbol */
+            symbol?: string | null;
+            /**
+             * Is Shadow
+             * @default false
+             */
+            is_shadow: boolean;
+        };
+        /** ProductionNextTriggerModel */
+        ProductionNextTriggerModel: {
+            /** Symbol */
+            symbol: string;
+            /**
+             * Direction
+             * @enum {string}
+             */
+            direction: "up" | "down";
+            /** Lookback Days */
+            lookback_days: number;
+            /** Trigger Price */
+            trigger_price: number;
+            /** Distance Pct */
+            distance_pct?: number | null;
+            /** Distance Sigma */
+            distance_sigma?: number | null;
+            /** Next Rung Label */
+            next_rung_label: string;
+            /** Next Effective Exposure */
+            next_effective_exposure?: number | null;
+            /** Applies To Session */
+            applies_to_session?: string | null;
+            /** Condition Zh */
+            condition_zh: string;
+        };
+        /** ProductionPostureModel */
+        ProductionPostureModel: {
+            /**
+             * Code
+             * @default unknown
+             * @enum {string}
+             */
+            code: "full" | "reduced" | "neutral" | "defensive" | "off" | "unknown";
+            /**
+             * Label Zh
+             * @default 数据不足
+             */
+            label_zh: string;
+            /**
+             * Summary Zh
+             * @default
+             */
+            summary_zh: string;
+            /**
+             * Evidence Status
+             * @default unvalidated_baseline
+             */
+            evidence_status: string;
+            /**
+             * Affects Personal Holdings
+             * @default false
+             * @constant
+             */
+            affects_personal_holdings: false;
+        };
         /** ProductionSignalsResponse */
         ProductionSignalsResponse: {
             /**
@@ -8120,6 +8252,11 @@ export interface components {
             p2_index_cta: components["schemas"]["P2IndexCtaModel"];
             p3_sector_rotation: components["schemas"]["P3SectorRotationModel"];
             composition: components["schemas"]["HierarchicalCompositionModel"];
+            posture: components["schemas"]["ProductionPostureModel"];
+            /** Changes */
+            changes?: components["schemas"]["ProductionChangeModel"][];
+            /** Next Triggers */
+            next_triggers?: components["schemas"]["ProductionNextTriggerModel"][];
             /** Alert Log */
             alert_log?: components["schemas"]["ProductionAlertLogItemModel"][];
         };
@@ -9108,6 +9245,17 @@ export interface components {
             defensive_weight?: number | null;
             /** Cash Weight */
             cash_weight?: number | null;
+            /** Posture Code */
+            posture_code?: string | null;
+            /** Posture Label Zh */
+            posture_label_zh?: string | null;
+            /** P2 Qqq Effective Exposure */
+            p2_qqq_effective_exposure?: number | null;
+            /**
+             * Today Change Count
+             * @default 0
+             */
+            today_change_count: number;
         };
         /** RadarProductionSummaryModel */
         RadarProductionSummaryModel: {
@@ -10273,6 +10421,11 @@ export interface components {
             quadrant: ("领先" | "转弱" | "落后" | "改善") | null;
             /** As Of */
             as_of: string | null;
+            /**
+             * Lag Sessions
+             * @default 0
+             */
+            lag_sessions: number;
             /** Gap */
             gap?: string | null;
             /** Prev 1W Rel 1M */
@@ -10428,6 +10581,10 @@ export interface components {
         SectorsScreen: {
             /** As Of */
             as_of: string | null;
+            /** Weekly Rrg As Of */
+            weekly_rrg_as_of?: string | null;
+            /** Daily Rrg As Of */
+            daily_rrg_as_of?: string | null;
             /** Rrg Version */
             rrg_version: string;
             /**
@@ -12428,6 +12585,8 @@ export interface components {
         TrailPoint: {
             /** Date */
             date: string;
+            /** Close Date */
+            close_date?: string | null;
             /** Ratio */
             ratio: number;
             /** Momentum */
