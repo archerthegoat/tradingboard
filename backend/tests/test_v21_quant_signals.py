@@ -589,8 +589,8 @@ def test_http_v21_quant_signals_and_radar_production_brief(
         conn.commit()
 
         assert radar_screen._radar_core_cache_key(conn).startswith("screen_radar:core:v12:")
-        assert radar_screen._radar_wl_cache_key(conn).startswith("screen_radar:wl:v12:")
-        assert radar_screen._radar_cache_key(conn).startswith("screen_radar:wl:http:v12:")
+        assert radar_screen._radar_wl_cache_key(conn).startswith("screen_radar:wl:v13:")
+        assert radar_screen._radar_cache_key(conn).startswith("screen_radar:wl:http:v13:")
     finally:
         conn.close()
 

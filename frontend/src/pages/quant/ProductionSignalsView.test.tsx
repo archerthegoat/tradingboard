@@ -349,7 +349,7 @@ describe('v21.1 ProductionSignalsView & /quant vs /quant/lab split', () => {
     expect(strip).toHaveTextContent('P3 调入 XLF')
     expect(strip).toHaveTextContent('影子')
     expect(strip).toHaveTextContent('若 SPX 收盘 < 5,810 → 参考敞口降至 33%')
-    expect(strip).toHaveTextContent('本看板不含个人持仓；落实到实盘仓位与风控门禁请在外部私有工作流核对')
+    expect(combined).toHaveTextContent('本看板不含个人持仓；落实到实盘仓位与风控门禁请在外部私有工作流核对')
 
     // Band 2: Honest empty state when 0 promoted strategies
     const promotedBand = await screen.findByTestId('promoted-strategies-band')
@@ -375,6 +375,12 @@ describe('v21.1 ProductionSignalsView & /quant vs /quant/lab split', () => {
     await user.click(within(p1).getByTestId('p1-episodes-toggle'))
     expect(within(p1).getByText('2020-02-24 → 2020-04-28')).toBeInTheDocument()
     expect(within(p1).getByText('-33.9%')).toBeInTheDocument()
+
+    // Verify P2 charts card is rendered ABOVE P1 tail-risk card for first-screen visibility
+    const p2Card = screen.getByTestId('p2-index-cta-card')
+    expect(
+      p2Card.compareDocumentPosition(p1) & Node.DOCUMENT_POSITION_FOLLOWING,
+    ).toBeTruthy()
 
     // P2 card with P2TrendChart SVG, 3-step waterfall, σ column, turnover badge, and DraggableContextBlock
     const spx = screen.getByTestId('p2-index-block-SPX')

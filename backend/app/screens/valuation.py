@@ -757,6 +757,54 @@ def resolve_primary_multiple_rule(facts: v.SymbolValuationFacts) -> PrimaryMulti
         return "EV/Sales"
 
 
+def resolve_aligned_pct_5y(
+    *,
+    primary_multiple_rule: PrimaryMultipleRule | None,
+    price_bands_pct_5y: float | None,
+    pe_pct_5y: float | None,
+    pb_pct_5y: float | None,
+    ps_pct_5y: float | None,
+    val_lite: ValLiteModel | None,
+) -> float | None:
+    """Resolve a single 5Y percentile aligned with the displayed primary multiple and `val_lite`."""
+    if primary_multiple_rule == "PB":
+        if pb_pct_5y is not None and math.isfinite(pb_pct_5y):
+            return pb_pct_5y
+        elif price_bands_pct_5y is not None and math.isfinite(price_bands_pct_5y):
+            return price_bands_pct_5y
+        else:
+            return None
+    else:
+        pass
+
+    if val_lite is not None and val_lite.status == "ok":
+        aligned_pe = primary_multiple_rule == "PE" and val_lite.primary_multiple_key == "pe"
+        aligned_ev_s = (
+            primary_multiple_rule == "EV/Sales" and val_lite.primary_multiple_key == "ev_sales"
+        )
+        vl_pct = val_lite.primary_multiple_pct_5y
+        if aligned_pe or aligned_ev_s or primary_multiple_rule is None:
+            return vl_pct if vl_pct is not None and math.isfinite(vl_pct) else None
+        else:
+            pass
+    else:
+        pass
+
+    if primary_multiple_rule == "PE":
+        rule_pct = pe_pct_5y
+    elif primary_multiple_rule == "EV/Sales":
+        rule_pct = ps_pct_5y
+    else:
+        rule_pct = price_bands_pct_5y
+
+    if rule_pct is not None and math.isfinite(rule_pct):
+        return rule_pct
+    elif price_bands_pct_5y is not None and math.isfinite(price_bands_pct_5y):
+        return price_bands_pct_5y
+    else:
+        return None
+
+
 def _extract_trigger_metric_value(
     metric: TriggerMetric,
     facts: v.SymbolValuationFacts | None,
@@ -3053,6 +3101,7 @@ def _build_quick_fact_system_alerts(
     sym_triggers: list[EvaluatedWatchlistTriggerModel],
     sym_briefs: list[NewsBriefItem],
     now: datetime,
+    val_lite: ValLiteModel | None = None,
 ) -> list[QuickFactAlertModel]:
     """Build active system/valuation/trigger/catalyst alerts matching `/api/screens/radar`."""
     alerts: list[QuickFactAlertModel] = []
@@ -3073,16 +3122,14 @@ def _build_quick_fact_system_alerts(
             pass
 
     if facts is not None and primary_rule is not None:
-        pct_5y = facts.price_bands.primary_percentile_5y
-        if pct_5y is None:
-            if primary_rule == "PB":
-                pct_5y = facts.pb_5y.percentile_5y
-            elif primary_rule == "PE":
-                pct_5y = facts.pe_5y.percentile_5y
-            else:
-                pct_5y = facts.ps_5y.percentile_5y
-        else:
-            pass
+        pct_5y = resolve_aligned_pct_5y(
+            primary_multiple_rule=primary_rule,
+            price_bands_pct_5y=facts.price_bands.primary_percentile_5y,
+            pe_pct_5y=facts.pe_5y.percentile_5y,
+            pb_pct_5y=facts.pb_5y.percentile_5y,
+            ps_pct_5y=facts.ps_5y.percentile_5y,
+            val_lite=val_lite,
+        )
         if pct_5y is not None and math.isfinite(pct_5y):
             if pct_5y < 20.0:
                 alerts.append(
@@ -3206,6 +3253,7 @@ def build_quick_fact(
     fx_bars: dict[str, list[Bar]] | None = None
 
     facts: v.SymbolValuationFacts | None = None
+    qf_val_lite: ValLiteModel | None = None
     if is_equity:
         (
             loaded_name,
@@ -3252,6 +3300,22 @@ def build_quick_fact(
                 model_override=None,
                 share_basis=basis,
             )
+            val_lite_real10y, val_lite_spx_erp = _load_val_lite_macro_inputs(conn, None)
+            sub_row = store.get_edgar_submission(conn, sym)
+            is_ifrs = bool(sub_row["is_ifrs_20f"]) if sub_row is not None else False
+            vl_res = val_lite_domain.compute_val_lite(
+                bars=loaded_bars,
+                fundamentals=f_dict,
+                as_of=None,
+                instrument_type=kind,
+                is_ifrs_20f=is_ifrs,
+                us10y_pct=risk_free,
+                real10y_pct=val_lite_real10y,
+                spx_excess_cape_yield_pct=val_lite_spx_erp,
+                share_basis=basis,
+                forward_eps=facts.eps_fy1,
+            )
+            qf_val_lite = val_lite_to_model(vl_res)
         else:
             pass
     else:
@@ -3379,6 +3443,7 @@ def build_quick_fact(
         sym_triggers=sym_triggers,
         sym_briefs=sym_briefs,
         now=now,
+        val_lite=qf_val_lite,
     )
     active_dossier_summary = build_active_dossier_summary_model(
         dossier_row,
@@ -3438,6 +3503,11 @@ def build_quick_fact(
     )
 
 
+def _quick_fact_cache_key(conn: sqlite3.Connection, sym: str) -> str:
+    wm = _quick_fact_watermark(conn, sym)
+    return f"valuation:quick-fact:v2:{sym}:wm={wm}"
+
+
 @router.get(
     "/api/screens/quick-fact/{symbol}",
     operation_id="getQuickFact",
@@ -3454,8 +3524,7 @@ def get_quick_fact(
         sym = _validate_history_symbol(symbol)
     except ValueError as exc:
         raise HTTPException(422, str(exc)) from exc
-    wm = _quick_fact_watermark(conn, sym)
-    cache_key = f"valuation:quick-fact:{sym}:wm={wm}"
+    cache_key = _quick_fact_cache_key(conn, sym)
     return memo.cached_response(
         request,
         conn,

@@ -55,7 +55,19 @@ function fmtSignedPct(v: number | null | undefined, digits = 1): string {
 function fmtMultiple(rule: string | null | undefined, val: number | null | undefined): string {
   if (!isNum(val)) return '—'
   const digits = rule === 'PB' || rule === 'EV/Sales' ? 2 : 1
-  return `${rule ? `${rule} ` : ''}${val.toFixed(digits)}x`
+  const label = rule === 'PE' ? 'P/E' : rule === 'EV/Sales' ? 'EV/S' : rule
+  return `${label ? `${label} ` : ''}${val.toFixed(digits)}x`
+}
+
+function resolveNonValuationHint(row: PortfolioWorkbenchRow): string {
+  if (row.kind === 'etf') return 'ETF · 看趋势不做个股估值'
+  const reason = row.val_lite?.na_reason?.trim() ?? ''
+  if (reason.includes('20-F') || reason.includes('IFRS') || reason.includes('ADR')) {
+    return '外币 ADR 暂缺财报'
+  }
+  if (reason) return reason
+  if (row.val_lite?.status === 'ok') return '历史不足 5 年分位'
+  return '暂缺 5 年估值分位'
 }
 
 function getExtraSignalBadges(row: PortfolioWorkbenchRow): Array<{ key: string; tone: 'warn' | 'neg'; label: string }> {
@@ -68,7 +80,14 @@ function getExtraSignalBadges(row: PortfolioWorkbenchRow): Array<{ key: string; 
   } else if (isNum(row.primary_pct_5y) && row.primary_pct_5y >= 85) {
     badges.push({ key: 'val-high', tone: 'warn', label: `5Y 高位 P${Math.round(row.primary_pct_5y)}` })
   }
-  const otherAlert = row.alerts.find((a) => a.kind !== 'trigger_hit' && a.kind !== 'ticker_catalyst')
+  const otherAlert = row.alerts.find(
+    (a) =>
+      a.kind !== 'trigger_hit' &&
+      a.kind !== 'ticker_catalyst' &&
+      a.kind !== 'valuation_extreme_low' &&
+      a.kind !== 'valuation_extreme_high' &&
+      a.kind !== 'earnings_soon',
+  )
   if (otherAlert && otherAlert.title.trim()) {
     badges.push({
       key: `alert-${otherAlert.kind}`,
@@ -433,12 +452,12 @@ export function PortfolioInstrumentTable({
         ),
         numeric: true,
         render: (row) => (
-          <div className="flex flex-col items-end gap-1 font-mono tabular-nums">
+          <div className="flex flex-col items-end gap-1 whitespace-nowrap font-mono tabular-nums">
             <span className="text-table font-semibold text-primary">{fmtPrice(row.price)}</span>
-            <div className="flex items-center gap-2.5 text-xs">
+            <div className="flex items-center gap-2.5 whitespace-nowrap text-xs">
               <span
                 className={cn(
-                  'font-medium',
+                  'whitespace-nowrap font-medium',
                   !isNum(row.ret_1d_pct)
                     ? 'text-muted'
                     : row.ret_1d_pct >= 0
@@ -450,6 +469,7 @@ export function PortfolioInstrumentTable({
               </span>
               <span
                 className={cn(
+                  'whitespace-nowrap',
                   !isNum(row.ret_1m_pct)
                     ? 'text-muted'
                     : row.ret_1m_pct >= 0
@@ -467,7 +487,7 @@ export function PortfolioInstrumentTable({
         id: 'valuation_or_tech',
         header: (
           <SortHeader
-            label="5Y分位 / 200DMA"
+            label="5年估值分位 / 200日线"
             align="left"
             active={sortKey === 'valuation'}
             direction={sortDir}
@@ -490,7 +510,7 @@ export function PortfolioInstrumentTable({
                   </span>
                 </div>
                 {hasDma && (
-                  <div className="flex items-center gap-2.5 font-mono text-xs tabular-nums">
+                  <div className="flex items-center gap-2.5 whitespace-nowrap font-mono text-xs tabular-nums">
                     <Bidirectional200DmaTrack pct={row.ma200_dist_pct!} />
                     <span className={row.ma200_dist_pct! >= 0 ? 'text-pos' : 'text-neg'}>
                       200DMA {fmtSignedPct(row.ma200_dist_pct, 1)}
@@ -501,7 +521,7 @@ export function PortfolioInstrumentTable({
                   </div>
                 )}
                 {!hasDma && hasDd && (
-                  <div className="flex items-center gap-2.5 font-mono text-xs tabular-nums">
+                  <div className="flex items-center gap-2.5 whitespace-nowrap font-mono text-xs tabular-nums">
                     <Drawdown52WTrack pct={row.dd_52w_pct!} />
                     <span className="text-muted">52W回撤 {row.dd_52w_pct!.toFixed(1)}%</span>
                   </div>
@@ -512,9 +532,18 @@ export function PortfolioInstrumentTable({
 
           if (hasDma || hasDd) {
             return (
-              <div className="flex flex-col gap-1.5 font-mono text-xs tabular-nums">
+              <div className="flex flex-col gap-1.5 text-xs tabular-nums">
+                <span
+                  data-testid={`portfolio-na-hint-${row.symbol}`}
+                  className={cn(
+                    'whitespace-nowrap font-sans text-xs',
+                    row.kind === 'etf' ? 'text-violet' : 'text-muted',
+                  )}
+                >
+                  {resolveNonValuationHint(row)}
+                </span>
                 {hasDma && (
-                  <div className="flex items-center gap-2.5">
+                  <div className="flex items-center gap-2.5 whitespace-nowrap font-mono">
                     <Bidirectional200DmaTrack pct={row.ma200_dist_pct!} />
                     <span className={row.ma200_dist_pct! >= 0 ? 'text-pos' : 'text-neg'}>
                       200DMA {fmtSignedPct(row.ma200_dist_pct, 1)}
@@ -522,7 +551,7 @@ export function PortfolioInstrumentTable({
                   </div>
                 )}
                 {hasDd && (
-                  <div className="flex items-center gap-2.5">
+                  <div className="flex items-center gap-2.5 whitespace-nowrap font-mono">
                     <Drawdown52WTrack pct={row.dd_52w_pct!} />
                     <span className="text-muted">52W回撤 {row.dd_52w_pct!.toFixed(1)}%</span>
                   </div>
@@ -531,7 +560,14 @@ export function PortfolioInstrumentTable({
             )
           }
 
-          return <span className="font-mono text-xs text-muted">数据待同步</span>
+          return (
+            <span
+              data-testid={`portfolio-na-hint-${row.symbol}`}
+              className="text-xs text-muted"
+            >
+              {row.kind === 'etf' ? 'ETF · 看趋势不做个股估值' : '数据待同步'}
+            </span>
+          )
         },
       },
       {
@@ -607,7 +643,7 @@ export function PortfolioInstrumentTable({
             <div className="inline-flex flex-wrap items-center justify-end gap-1.5">
               {onMoveRow && (
                 <select
-                  aria-label={`换桶 ${row.symbol}`}
+                  aria-label={`移动分组 ${row.symbol}`}
                   data-testid={`portfolio-row-move-${row.symbol}`}
                   value=""
                   disabled={busyMove || busyRemove}
@@ -620,7 +656,7 @@ export function PortfolioInstrumentTable({
                   }}
                   className="h-7 rounded-full border border-border bg-elevated px-2.5 text-xs font-medium text-secondary transition-colors hover:border-border-strong hover:bg-hover hover:text-primary focus:border-info focus:outline-none disabled:opacity-50"
                 >
-                  <option value="">{busyMove ? '换桶中…' : '换桶'}</option>
+                  <option value="">{busyMove ? '移动中…' : '移动分组'}</option>
                   {bucketTargets.map((b) => (
                     <option key={b} value={b}>
                       → {WATCHLIST_BUCKET_LABELS[b]}

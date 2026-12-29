@@ -795,7 +795,7 @@ describe('v13 PR2 Tab 2 (/portfolio): tvParser, ticker_catalyst surfacing, and T
     const diffPreview = within(panel).getByTestId('tv-sync-diff-preview')
     expect(diffPreview).toHaveTextContent('MSFT')
     expect(diffPreview).toHaveTextContent('SMH')
-    await user.click(within(panel).getByRole('button', { name: /生成确认卡（0-LLM）/ }))
+    await user.click(within(panel).getByRole('button', { name: /生成同步确认卡/ }))
     expect(await screen.findByTestId('watchlist-sync-confirm-slot')).toBeInTheDocument()
     expect(proposedBodies).toEqual([
       {

@@ -371,15 +371,34 @@ export function buildPortfolioRows(params: {
     const vlVal = vl?.status === 'ok' && isNum(vl.primary_multiple) ? vl.primary_multiple : null
     const vlPct =
       vl?.status === 'ok' && isNum(vl.primary_multiple_pct_5y) ? vl.primary_multiple_pct_5y : null
+    const ovRuleUpper = (ov.primary_multiple_rule ?? '').trim().toUpperCase()
+    const isOvPe = ovRuleUpper === 'PE' || ovRuleUpper === 'P/E'
+    const isOvEvSales = ovRuleUpper === 'EV/SALES' || ovRuleUpper === 'EV/S'
+    const vlAlignedWithOv =
+      vl?.status === 'ok' &&
+      (!ovRuleUpper ||
+        (isOvPe && vl.primary_multiple_key === 'pe') ||
+        (isOvEvSales && vl.primary_multiple_key === 'ev_sales'))
     const prev = valuationBySymbol.get(sym)
+    const resolvedPct5y = vlAlignedWithOv
+      ? vlPct
+      : ovRuleUpper === 'PB' || isOvEvSales
+        ? isNum(ov.primary_pct_5y)
+          ? ov.primary_pct_5y
+          : null
+        : isOvPe
+          ? isNum(ov.primary_pct_5y)
+            ? ov.primary_pct_5y
+            : isNum(ov.pe_pct_5y)
+              ? ov.pe_pct_5y
+              : null
+          : isNum(ov.primary_pct_5y)
+            ? ov.primary_pct_5y
+            : (vlPct ?? null)
     valuationBySymbol.set(sym, {
       rule: ov.primary_multiple_rule ?? vlRule ?? prev?.rule ?? null,
       value: isNum(ov.primary_multiple_value) ? ov.primary_multiple_value : (vlVal ?? prev?.value ?? null),
-      pct5y: isNum(ov.primary_pct_5y)
-        ? ov.primary_pct_5y
-        : isNum(ov.pe_pct_5y)
-          ? ov.pe_pct_5y
-          : (vlPct ?? prev?.pct5y ?? null),
+      pct5y: resolvedPct5y,
       valLite: vl ?? prev?.valLite ?? null,
     })
   }
@@ -408,7 +427,8 @@ export function buildPortfolioRows(params: {
     const dd_52w_pct = ov?.dd_52w_pct ?? snap?.dd_52w_pct ?? null
     const primary_multiple_rule = sharedVal?.rule ?? ov?.primary_multiple_rule ?? null
     const primary_multiple_value = sharedVal?.value ?? ov?.primary_multiple_value ?? null
-    const primary_pct_5y = sharedVal?.pct5y ?? ov?.primary_pct_5y ?? ov?.pe_pct_5y ?? null
+    const primary_pct_5y =
+      sharedVal !== null ? sharedVal.pct5y : (ov?.primary_pct_5y ?? ov?.pe_pct_5y ?? null)
     const fired_trigger_count = Math.max(
       ov?.fired_trigger_count ?? 0,
       symAlerts.filter((a) => a.kind === 'trigger_hit').length,

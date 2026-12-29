@@ -214,6 +214,7 @@ export function PortfolioPage() {
   })
   const { openCopilot } = useAiWorkspace()
 
+  const [manualBarOpen, setManualBarOpen] = useState(false)
   const [tvSyncOpen, setTvSyncOpen] = useState(false)
   const [tvPortfolioText, setTvPortfolioText] = useState('')
   const [tvPlanText, setTvPlanText] = useState('')
@@ -521,6 +522,7 @@ export function PortfolioPage() {
     Boolean(radar?.core_pool_empty) || (holdingsRows.length === 0 && planRows.length === 0)
   const legacyWatchCount = radar?.legacy_watch_count ?? 0
   const showSyncSetupCard = !radarQuery.isPending && corePoolEmpty
+  const showManualBar = manualBarOpen || showSyncSetupCard
 
   const showDossiersTab = pendingDossiersApiQuery.isPending || pendingReviews.length > 0
   const effectiveSubTab: PortfolioSubTab =
@@ -560,7 +562,7 @@ export function PortfolioPage() {
 
   return (
     <main className="min-h-0 flex-1 overflow-y-auto overscroll-y-contain text-primary">
-      <div className="mx-auto flex max-w-[1320px] flex-col gap-6 px-5 pt-6 pb-24 sm:px-8">
+      <div className="mx-auto flex max-w-[1320px] flex-col gap-4 px-5 pt-5 pb-36 sm:px-8">
         {/* Clean Header aligned with sidebar nav label (`自选与估值`) */}
         <section
           aria-label="自选与估值状态总览"
@@ -582,6 +584,19 @@ export function PortfolioPage() {
 
             <div className="flex flex-wrap items-center gap-2.5 text-xs tabular-nums">
               <TactileButton
+                variant={manualBarOpen ? 'primary' : 'glass'}
+                size="sm"
+                data-testid="toggle-manual-watchlist-btn"
+                aria-expanded={showManualBar}
+                onClick={() => setManualBarOpen((v) => !v)}
+              >
+                <Plus
+                  className={cn('h-3.5 w-3.5', manualBarOpen ? 'text-current' : 'text-info')}
+                  aria-hidden="true"
+                />
+                <span>管理自选</span>
+              </TactileButton>
+              <TactileButton
                 variant={tvSyncOpen ? 'primary' : 'glass'}
                 size="sm"
                 data-testid="toggle-tv-paste-sync-btn"
@@ -598,78 +613,85 @@ export function PortfolioPage() {
           </header>
         </section>
 
-        {/* Inline 0-LLM Manual Watchlist Add Bar + Shared Confirm Card Slot */}
-        <section
-          aria-label="手动管理自选"
-          data-testid="manual-watchlist-bar"
-          className="tb-plate flex flex-col gap-3 px-5 py-4 text-xs"
-        >
-          <form
-            noValidate
-            onSubmit={handleManualAdd}
-            className="flex flex-wrap items-center justify-between gap-3"
+        {/* Collapsible Manual Watchlist Add Bar (collapsed by default to free first-screen rows) */}
+        {showManualBar && (
+          <section
+            aria-label="手动管理自选"
+            data-testid="manual-watchlist-bar"
+            className="tb-plate flex flex-col gap-3 px-5 py-3.5 text-xs"
           >
-            <div className="flex flex-wrap items-center gap-2">
-              <span className="text-table font-semibold text-primary">手动管理自选</span>
-              <StatusBadge tone="info">直连确认卡</StatusBadge>
-              <span className="text-xs text-muted">仅同步股票代码（不含权重 / 股数 / 金额）</span>
-            </div>
+            <form
+              noValidate
+              onSubmit={handleManualAdd}
+              className="flex flex-wrap items-center justify-between gap-3"
+            >
+              <div className="flex flex-wrap items-center gap-2">
+                <span className="text-table font-semibold text-primary">手动管理自选</span>
+                <span className="text-xs text-muted">仅同步美股代码（不含金额/股数），提交前会弹出确认卡</span>
+              </div>
 
-            <div className="flex flex-wrap items-center gap-2">
-              <input
-                type="text"
-                aria-label="新增标的代码"
-                data-testid="manual-ticker-input"
-                autoComplete="off"
-                spellCheck={false}
-                value={manualTicker}
-                onChange={(e) => {
-                  setManualError(null)
-                  setManualTicker(e.target.value.toUpperCase())
-                }}
-                placeholder="如 NVDA"
-                className="h-8 w-28 rounded-lg border border-border-strong bg-surface px-3 font-mono text-xs uppercase text-primary placeholder:normal-case placeholder:text-muted focus:border-info focus:outline-none"
-              />
-              <select
-                aria-label="目标分组"
-                data-testid="manual-bucket-select"
-                value={manualBucket}
-                onChange={(e) => setManualBucket(e.target.value as WatchlistBucket)}
-                className="h-8 rounded-lg border border-border-strong bg-surface px-2.5 text-xs text-primary focus:border-info focus:outline-none"
-              >
-                <option value="portfolio">{WATCHLIST_BUCKET_LABELS.portfolio}</option>
-                <option value="plan">{WATCHLIST_BUCKET_LABELS.plan}</option>
-                <option value="watch">{WATCHLIST_BUCKET_LABELS.watch}</option>
-              </select>
-              <TactileButton
-                type="submit"
-                variant="primary"
-                size="sm"
-                data-testid="manual-add-submit-btn"
-                disabled={syncBusyKey !== null}
-              >
-                {syncBusyKey === 'manual-add' ? (
-                  <Loader2 className="h-3.5 w-3.5 animate-spin text-current" aria-hidden="true" />
-                ) : (
-                  <Plus className="h-3.5 w-3.5 text-current" aria-hidden="true" />
-                )}
-                <span>添加</span>
-              </TactileButton>
-            </div>
-          </form>
+              <div className="flex flex-wrap items-center gap-2">
+                <input
+                  type="text"
+                  aria-label="新增标的代码"
+                  data-testid="manual-ticker-input"
+                  autoComplete="off"
+                  spellCheck={false}
+                  value={manualTicker}
+                  onChange={(e) => {
+                    setManualError(null)
+                    setManualTicker(e.target.value.toUpperCase())
+                  }}
+                  placeholder="如 NVDA"
+                  className="h-8 w-28 rounded-lg border border-border-strong bg-surface px-3 font-mono text-xs uppercase text-primary placeholder:normal-case placeholder:text-muted focus:border-info focus:outline-none"
+                />
+                <select
+                  aria-label="目标分组"
+                  data-testid="manual-bucket-select"
+                  value={manualBucket}
+                  onChange={(e) => setManualBucket(e.target.value as WatchlistBucket)}
+                  className="h-8 rounded-lg border border-border-strong bg-surface px-2.5 text-xs text-primary focus:border-info focus:outline-none"
+                >
+                  <option value="portfolio">{WATCHLIST_BUCKET_LABELS.portfolio}</option>
+                  <option value="plan">{WATCHLIST_BUCKET_LABELS.plan}</option>
+                  <option value="watch">{WATCHLIST_BUCKET_LABELS.watch}</option>
+                </select>
+                <TactileButton
+                  type="submit"
+                  variant="primary"
+                  size="sm"
+                  data-testid="manual-add-submit-btn"
+                  disabled={syncBusyKey !== null}
+                >
+                  {syncBusyKey === 'manual-add' ? (
+                    <Loader2 className="h-3.5 w-3.5 animate-spin text-current" aria-hidden="true" />
+                  ) : (
+                    <Plus className="h-3.5 w-3.5 text-current" aria-hidden="true" />
+                  )}
+                  <span>添加</span>
+                </TactileButton>
+              </div>
+            </form>
 
-          {manualError && (
-            <div role="alert" data-testid="manual-watchlist-error" className="text-xs text-neg">
-              {manualError}
-            </div>
-          )}
+            {manualError && (
+              <div role="alert" data-testid="manual-watchlist-error" className="text-xs text-neg">
+                {manualError}
+              </div>
+            )}
 
-          {syncProposalError && (
-            <div role="alert" data-testid="watchlist-sync-error" className="text-xs text-neg">
-              自选同步确认卡生成失败：{syncProposalError}
-            </div>
-          )}
-        </section>
+            {syncProposalError && (
+              <div role="alert" data-testid="watchlist-sync-error" className="text-xs text-neg">
+                自选同步确认卡生成失败：{syncProposalError}
+              </div>
+            )}
+          </section>
+        )}
+
+        {!showManualBar && syncProposalError && (
+          <div role="alert" data-testid="watchlist-sync-error" className="tb-plate border-l-2 border-l-neg px-4 py-2.5 text-xs text-neg">
+            自选同步确认卡生成失败：{syncProposalError}
+          </div>
+        )}
 
         {/* Collapsible TradingView Paste Sync Panel (pure client parse + diff preview -> 0-LLM confirm card) */}
         {tvSyncOpen && (
@@ -803,7 +825,7 @@ export function PortfolioPage() {
                   <div className="flex flex-wrap items-center gap-2 font-mono tabular-nums">
                     <span className="text-pos">+{pasteDiff.added.length} 新增</span>
                     <span className="text-neg">-{pasteDiff.removed.length} 移除</span>
-                    <span className="text-warn">⇄{pasteDiff.moved.length} 换桶</span>
+                    <span className="text-warn">⇄{pasteDiff.moved.length} 移动分组</span>
                   </div>
                 </div>
                 {pasteDiff.hasChanges ? (
@@ -825,7 +847,7 @@ export function PortfolioPage() {
                       ))}
                       {pasteDiff.moved.map((item) => (
                         <tr key={`move-${item.symbol}`}>
-                          <td className="py-1.5 pr-3 text-warn">换桶</td>
+                          <td className="py-1.5 pr-3 text-warn">移动分组</td>
                           <td className="py-1.5 pr-3 font-semibold text-primary">{item.symbol}</td>
                           <td className="py-1.5 font-sans text-secondary">
                             {WATCHLIST_BUCKET_LABELS[item.from]} → {WATCHLIST_BUCKET_LABELS[item.to]}
@@ -842,7 +864,7 @@ export function PortfolioPage() {
                     </tbody>
                   </table>
                 ) : (
-                  <span className="text-muted">解析结果与当前三桶完全一致，无新增/移除/换桶差异。</span>
+                  <span className="text-muted">解析结果与当前分组完全一致，无新增/移除/移动分组差异。</span>
                 )}
               </div>
             )}
@@ -880,7 +902,7 @@ export function PortfolioPage() {
                       aria-hidden="true"
                     />
                   )}
-                  <span>生成确认卡（0-LLM）</span>
+                  <span>生成同步确认卡</span>
                 </TactileButton>
               </div>
             </div>

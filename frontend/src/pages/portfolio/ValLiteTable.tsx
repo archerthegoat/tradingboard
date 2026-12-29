@@ -67,6 +67,54 @@ function fmtLeverageOrRunway(v: ValLiteModel): { text: string; tone: string } {
   return { text: '—', tone: 'text-muted' }
 }
 
+type PricedInGapDisplay =
+  | { kind: 'missing'; label: string; sub: null; tone: 'muted'; tooltip: string }
+  | { kind: 'capex_distorted'; label: string; sub: string; tone: 'warn'; tooltip: string }
+  | { kind: 'cycle_base_distorted'; label: string; sub: string | null; tone: 'warn'; tooltip: string }
+  | { kind: 'normal'; label: string; sub: null; tone: 'pos' | 'warn' | 'neg'; tooltip: string }
+
+function classifyPricedInGapDisplay(vl: ValLiteModel): PricedInGapDisplay {
+  if (!isNum(vl.priced_in_gap_pct)) {
+    return {
+      kind: 'missing',
+      label: '—',
+      sub: null,
+      tone: 'muted',
+      tooltip: '缺少有效自由现金流或 3 年营收历史，暂不反推隐含增速',
+    }
+  }
+  if (
+    isNum(vl.owner_fcf_yield_pct) &&
+    vl.owner_fcf_yield_pct < 1.5 &&
+    isNum(vl.implied_growth_pct) &&
+    vl.implied_growth_pct > 50
+  ) {
+    return {
+      kind: 'capex_distorted',
+      label: 'CapEx 失真',
+      sub: `FCF仅 ${vl.owner_fcf_yield_pct.toFixed(1)}%`,
+      tone: 'warn',
+      tooltip: `当期扣股权激励自由现金流率仅 ${vl.owner_fcf_yield_pct.toFixed(2)}%（多受高资本开支压低），反向 DCF 隐含增速 ${vl.implied_growth_pct.toFixed(1)}% vs 3 年营收复合 ${fmtPct(vl.rev_cagr_3y_pct, 1)}（原差值 ${fmtSignedPp(vl.priced_in_gap_pct, 1)}），不建议据此直接判贵`,
+    }
+  }
+  if (isNum(vl.rev_cagr_3y_pct) && Math.abs(vl.rev_cagr_3y_pct) > 50) {
+    return {
+      kind: 'cycle_base_distorted',
+      label: '高周期基数',
+      sub: isNum(vl.implied_growth_pct) ? `隐含 ${vl.implied_growth_pct.toFixed(0)}%` : null,
+      tone: 'warn',
+      tooltip: `近 3 年营收年化增速 ${vl.rev_cagr_3y_pct.toFixed(1)}% 处于强周期或爆发期极值，直接相减会放大差值（市场隐含增速 ${fmtPct(vl.implied_growth_pct, 1)}，原差值 ${fmtSignedPp(vl.priced_in_gap_pct, 1)}）；请直接看市场隐含增速本身`,
+    }
+  }
+  return {
+    kind: 'normal',
+    label: fmtSignedPp(vl.priced_in_gap_pct, 1),
+    sub: null,
+    tone: vl.priced_in_gap_pct <= 0 ? 'pos' : vl.priced_in_gap_pct > 5 ? 'neg' : 'warn',
+    tooltip: `市场隐含 5 年增速 ${fmtPct(vl.implied_growth_pct, 1)} − 过去 3 年营收复合 ${fmtPct(vl.rev_cagr_3y_pct, 1)} = ${fmtSignedPp(vl.priced_in_gap_pct, 1)}`,
+  }
+}
+
 function resolveNaText(row: { kind: 'stock' | 'etf'; val_lite?: ValLiteModel | null }): string {
   const reason = row.val_lite?.na_reason?.trim()
   if (reason) return reason
@@ -75,12 +123,21 @@ function resolveNaText(row: { kind: 'stock' | 'etf'; val_lite?: ValLiteModel | n
   return '数据不足，暂不可估'
 }
 
+function resolveVerdictBadgeText(vl: ValLiteModel): string {
+  if (vl.verdict === 'na') {
+    if (vl.status !== 'ok') return '不适用'
+    if (isNum(vl.primary_multiple) && !isNum(vl.primary_multiple_pct_5y)) return '暂缺分位'
+    return '数据不足'
+  }
+  return vl.verdict_label_zh || '暂缺'
+}
+
 function buildRowDragModule(row: PortfolioWorkbenchRow): AiModuleContext {
   const vl = row.val_lite
   const raw: AiModuleContext = {
     moduleId: `val-lite:row:${row.symbol}`,
     kind: 'val_lite_row',
-    title: `${row.symbol} val-lite 轻量估值`,
+    title: `${row.symbol} 轻量估值体检`,
     asOf: vl?.as_of ?? null,
     route: '/portfolio?tab=val_lite',
     symbols: [row.symbol],
@@ -146,9 +203,10 @@ function RedFlagBadges({ flags }: { flags: readonly ValLiteRedFlag[] }) {
 }
 
 /**
- * 7-Metric Cross-Watchlist `val-lite` Valuation Table for `/portfolio`.
+ * 7-Metric Cross-Watchlist Valuation Checkup Table for `/portfolio`.
  * - Wrapped in `<DraggableContextBlock>` + individual draggable ticker rows into DSH.
  * - Shows honest `na_reason` (`ETF` / `20-F ADR` / `财报超 210 天`) instead of blanks or fake zeros.
+ * - Guards distorted reverse-DCF readings (`CapEx 失真` / `高周期基数`) while preserving raw values on hover.
  */
 export function ValLiteTable({ rows }: { rows: readonly PortfolioWorkbenchRow[] }) {
   const { openQuickFact } = useQuickFact()
@@ -177,7 +235,7 @@ export function ValLiteTable({ rows }: { rows: readonly PortfolioWorkbenchRow[] 
     <DraggableContextBlock
       moduleId="portfolio:val-lite-table"
       kind="val_lite_table"
-      title="val-lite 轻量估值总表"
+      title="轻量估值体检表"
       route="/portfolio?tab=val_lite"
       symbols={sortedRows.slice(0, 12).map((r) => r.symbol)}
       compact
@@ -194,40 +252,61 @@ export function ValLiteTable({ rows }: { rows: readonly PortfolioWorkbenchRow[] 
         data-testid="val-lite-table-card"
         className="tb-plate flex flex-col gap-3 overflow-hidden p-5"
       >
-        <div className="flex flex-wrap items-center justify-between gap-2 text-xs">
-          <div className="flex flex-wrap items-center gap-2">
-            <h2 className="text-table font-semibold text-primary">
-              <span className="mr-1 font-mono text-xs font-normal text-muted">val-lite</span> 轻量估值总表
-            </h2>
-            <span className="text-muted">7 项核心估值指标 · 支持拖入单行至 DSH</span>
+        <div className="flex flex-col gap-1.5 text-xs">
+          <div className="flex flex-wrap items-center justify-between gap-2">
+            <div className="flex flex-wrap items-center gap-2">
+              <h2 className="text-table font-semibold text-primary">轻量估值体检表</h2>
+              <span className="text-muted">7 项核心指标 · 可拖入单行至 DSH 深聊</span>
+            </div>
+            <div className="flex flex-wrap items-center gap-2 font-mono tabular-nums">
+              <StatusBadge tone="pos">便宜 {counts.cheap}</StatusBadge>
+              <StatusBadge tone="info">合理 {counts.fair}</StatusBadge>
+              <StatusBadge tone="warn">分歧 {counts.mixed}</StatusBadge>
+              <StatusBadge tone="neg">偏贵 {counts.rich}</StatusBadge>
+              <StatusBadge tone="neutral">暂缺 {counts.na}</StatusBadge>
+            </div>
           </div>
-          <div className="flex flex-wrap items-center gap-2 font-mono tabular-nums">
-            <StatusBadge tone="pos">便宜 {counts.cheap}</StatusBadge>
-            <StatusBadge tone="info">合理 {counts.fair}</StatusBadge>
-            <StatusBadge tone="warn">分歧 {counts.mixed}</StatusBadge>
-            <StatusBadge tone="neg">偏贵 {counts.rich}</StatusBadge>
-            <StatusBadge tone="neutral">N/A {counts.na}</StatusBadge>
-          </div>
+          <p className="text-xs text-muted">
+            看懂顺序：① 5年历史分位（越低越便宜）→ ② 平滑盈利收益率是否跑赢美债/标普 → ③ 自由现金流与排雷红旗
+          </p>
         </div>
 
         <div className="tb-porcelain w-full overflow-x-auto">
-          <table aria-label="val-lite 轻量估值总表" className="w-full border-collapse text-xs tabular-nums">
+          <table aria-label="轻量估值体检表" className="w-full border-collapse text-xs tabular-nums">
             <thead className="sticky top-0 z-10 bg-elevated text-xs text-muted">
               <tr className="border-b border-border text-left">
                 <th scope="col" className="h-10 px-3.5 pl-4 font-medium whitespace-nowrap">标的</th>
-                <th scope="col" className="h-10 px-3 font-medium whitespace-nowrap">主倍数 / 5Y PIT分位</th>
                 <th
                   scope="col"
                   className="h-10 px-3 font-medium whitespace-nowrap"
-                  title="归一化盈利收益率 E/P（基于 5Y 均值盈利能力平滑口径）与相对宏观无风险/CAPE 超额收益率"
+                  title="盈利公司看市盈率 P/E，亏损或高成长看企业价值/营收 EV/S；5年分位 P0 最低、P100 最高"
                 >
-                  归一化 E/P（5Y均值）/ 超额
+                  主估值倍数 / 5年分位
                 </th>
-                <th scope="col" className="h-10 px-3 text-right font-medium whitespace-nowrap">扣 SBC FCF%</th>
-                <th scope="col" className="h-10 px-3 text-right font-medium whitespace-nowrap">隐含增速差</th>
-                <th scope="col" className="h-10 px-3 font-medium whitespace-nowrap">基本面动量</th>
-                <th scope="col" className="h-10 px-3 font-medium whitespace-nowrap">杠杆/跑道</th>
-                <th scope="col" className="h-10 px-3.5 pr-4 font-medium whitespace-nowrap">结论 / 红旗</th>
+                <th
+                  scope="col"
+                  className="h-10 px-3 font-medium whitespace-nowrap"
+                  title="按近 5 年平均净利率平滑后的盈利收益率，并对比 10Y 实际利率与标普长期回报；正超额表示相对大盘更有性价比"
+                >
+                  平滑盈利收益率 / 超额
+                </th>
+                <th
+                  scope="col"
+                  className="h-10 px-3 text-right font-medium whitespace-nowrap"
+                  title="扣除股权激励（SBC）后的自由现金流 ÷ 企业价值；越高代表真实造血能力越强"
+                >
+                  真实自由现金流率
+                </th>
+                <th
+                  scope="col"
+                  className="h-10 px-3 text-right font-medium whitespace-nowrap"
+                  title="当前股价反推的未来 5 年增速 − 过去 3 年营收复合增速；负值偏保守，正值偏乐观；资本开支高峰或强周期极值自动标为失真"
+                >
+                  定价隐含增速差
+                </th>
+                <th scope="col" className="h-10 px-3 font-medium whitespace-nowrap">营收与毛利动量</th>
+                <th scope="col" className="h-10 px-3 font-medium whitespace-nowrap">负债 / 现金跑道</th>
+                <th scope="col" className="h-10 px-3.5 pr-4 font-medium whitespace-nowrap">体检结论 / 排雷</th>
               </tr>
             </thead>
             <tbody className="divide-y divide-border">
@@ -241,7 +320,15 @@ export function ValLiteTable({ rows }: { rows: readonly PortfolioWorkbenchRow[] 
                 sortedRows.map((row) => {
                   const vl = row.val_lite
                   const isOk = Boolean(vl && vl.status === 'ok')
+                  const isPartialEmpty = Boolean(
+                    isOk &&
+                      vl &&
+                      vl.verdict === 'na' &&
+                      !isNum(vl.primary_multiple) &&
+                      !isNum(vl.primary_multiple_pct_5y),
+                  )
                   const lev = isOk && vl ? fmtLeverageOrRunway(vl) : { text: '—', tone: 'text-muted' }
+                  const gap = isOk && vl ? classifyPricedInGapDisplay(vl) : null
                   const activate = () => openQuickFact(row.symbol)
 
                   return (
@@ -273,7 +360,16 @@ export function ValLiteTable({ rows }: { rows: readonly PortfolioWorkbenchRow[] 
                         </div>
                       </td>
 
-                      {isOk && vl ? (
+                      {isPartialEmpty && vl ? (
+                        <>
+                          <td colSpan={6} className="px-3 py-3 align-middle text-muted" data-testid={`val-lite-partial-${row.symbol}`}>
+                            财报历史或市值口径不足，暂无法生成完整估值指标
+                          </td>
+                          <td className="px-3.5 py-3 pr-4 align-middle">
+                            <StatusBadge tone="neutral">{resolveVerdictBadgeText(vl)}</StatusBadge>
+                          </td>
+                        </>
+                      ) : isOk && vl && gap ? (
                         <>
                           <td className="px-3 py-3 align-middle whitespace-nowrap font-mono">
                             <div className="flex flex-col gap-0.5">
@@ -283,7 +379,7 @@ export function ValLiteTable({ rows }: { rows: readonly PortfolioWorkbenchRow[] 
                                   isNum(vl.primary_multiple) &&
                                   vl.primary_multiple > 200 && (
                                     <span
-                                      title={`极端高 P/E（${vl.primary_multiple.toFixed(1)}x）：盈利分母处于低谷/微利失真期，建议结合 EV/S 与 FCF% 综合判断`}
+                                      title={`极端高 P/E（${vl.primary_multiple.toFixed(1)}x）：盈利分母处于低谷/微利失真期，建议结合 EV/S 与自由现金流率综合判断`}
                                       className="rounded border border-warn/35 bg-warn/[0.10] px-1 py-px font-sans text-xs font-medium text-warn"
                                     >
                                       极端失真
@@ -304,7 +400,7 @@ export function ValLiteTable({ rows }: { rows: readonly PortfolioWorkbenchRow[] 
                               >
                                 {isNum(vl.primary_multiple_pct_5y)
                                   ? `5Y P${Math.round(vl.primary_multiple_pct_5y)}`
-                                  : '分位 N/A'}
+                                  : '历史不足 5Y'}
                               </span>
                             </div>
                           </td>
@@ -346,22 +442,37 @@ export function ValLiteTable({ rows }: { rows: readonly PortfolioWorkbenchRow[] 
                             </span>
                           </td>
                           <td
-                            className="px-3 py-3 text-right align-middle whitespace-nowrap font-mono"
-                            title={`隐含增速 ${fmtPct(vl.implied_growth_pct, 1)} vs 3Y 营收 CAGR ${fmtPct(vl.rev_cagr_3y_pct, 1)}`}
+                            className="px-3 py-3 text-right align-middle whitespace-nowrap"
+                            title={gap.tooltip}
                           >
-                            <span
-                              className={cn(
-                                !isNum(vl.priced_in_gap_pct)
-                                  ? 'text-muted'
-                                  : vl.priced_in_gap_pct <= 0
-                                    ? 'text-pos'
-                                    : vl.priced_in_gap_pct > 5
-                                      ? 'text-neg'
-                                      : 'text-warn',
-                              )}
-                            >
-                              {fmtSignedPp(vl.priced_in_gap_pct, 1)}
-                            </span>
+                            {gap.kind === 'capex_distorted' || gap.kind === 'cycle_base_distorted' ? (
+                              <div
+                                data-testid={`val-lite-gap-guard-${row.symbol}`}
+                                className="inline-flex flex-col items-end gap-0.5"
+                              >
+                                <span className="rounded border border-warn/35 bg-warn/[0.10] px-1.5 py-px font-sans text-xs font-medium text-warn">
+                                  {gap.label}
+                                </span>
+                                {gap.sub && (
+                                  <span className="font-mono text-xs text-muted">{gap.sub}</span>
+                                )}
+                              </div>
+                            ) : (
+                              <span
+                                className={cn(
+                                  'font-mono',
+                                  gap.tone === 'muted'
+                                    ? 'text-muted'
+                                    : gap.tone === 'pos'
+                                      ? 'text-pos'
+                                      : gap.tone === 'neg'
+                                        ? 'text-neg'
+                                        : 'text-warn',
+                                )}
+                              >
+                                {gap.label}
+                              </span>
+                            )}
                           </td>
                           <td className="px-3 py-3 align-middle whitespace-nowrap font-mono">
                             <div className="flex flex-col gap-0.5">
@@ -379,7 +490,7 @@ export function ValLiteTable({ rows }: { rows: readonly PortfolioWorkbenchRow[] 
                           <td className="px-3.5 py-3 pr-4 align-middle">
                             <div className="flex flex-col gap-1">
                               <StatusBadge tone={VERDICT_TONE[vl.verdict]}>
-                                {vl.verdict_label_zh || 'N/A'}
+                                {resolveVerdictBadgeText(vl)}
                               </StatusBadge>
                               <RedFlagBadges flags={vl.red_flags ?? []} />
                             </div>
@@ -391,7 +502,7 @@ export function ValLiteTable({ rows }: { rows: readonly PortfolioWorkbenchRow[] 
                             {resolveNaText(row)}
                           </td>
                           <td className="px-3.5 py-3 pr-4 align-middle">
-                            <StatusBadge tone="neutral">{vl?.verdict_label_zh || 'N/A'}</StatusBadge>
+                            <StatusBadge tone="neutral">{vl ? resolveVerdictBadgeText(vl) : '不适用'}</StatusBadge>
                           </td>
                         </>
                       )}
@@ -408,7 +519,7 @@ export function ValLiteTable({ rows }: { rows: readonly PortfolioWorkbenchRow[] 
 }
 
 /**
- * Compact `val-lite` Summary Strip embedded in `QuickFactDrawer` Tab 1 so individual inspection matches `/portfolio`.
+ * Compact Valuation Checkup Summary Strip embedded in `QuickFactDrawer` Tab 1 so individual inspection matches `/portfolio`.
  */
 export function ValLiteSummaryStrip({
   valLite,
@@ -420,27 +531,44 @@ export function ValLiteSummaryStrip({
   if (!valLite) return null
   if (valLite.status !== 'ok') {
     return (
-      <section aria-label="val-lite 轻量估值摘要" data-testid="quick-fact-val-lite-strip" className="py-4 text-xs">
+      <section aria-label="轻量估值体检摘要" data-testid="quick-fact-val-lite-strip" className="py-4 text-xs">
         <div className="flex flex-wrap items-center justify-between gap-2">
-          <h3 className="text-table font-semibold text-primary">val-lite 轻量估值</h3>
-          <StatusBadge tone="neutral">{valLite.verdict_label_zh || 'N/A'}</StatusBadge>
+          <h3 className="text-table font-semibold text-primary">轻量估值体检</h3>
+          <StatusBadge tone="neutral">{resolveVerdictBadgeText(valLite)}</StatusBadge>
         </div>
         <p className="mt-1.5 text-muted">{resolveNaText({ kind, val_lite: valLite })}</p>
       </section>
     )
   }
 
+  const isPartialEmpty =
+    valLite.verdict === 'na' &&
+    !isNum(valLite.primary_multiple) &&
+    !isNum(valLite.primary_multiple_pct_5y)
+  if (isPartialEmpty) {
+    return (
+      <section aria-label="轻量估值体检摘要" data-testid="quick-fact-val-lite-strip" className="py-4 text-xs">
+        <div className="flex flex-wrap items-center justify-between gap-2">
+          <h3 className="text-table font-semibold text-primary">轻量估值体检</h3>
+          <StatusBadge tone="neutral">{resolveVerdictBadgeText(valLite)}</StatusBadge>
+        </div>
+        <p className="mt-1.5 text-muted">财报历史或市值口径不足，暂无法生成完整估值指标</p>
+      </section>
+    )
+  }
+
   const lev = fmtLeverageOrRunway(valLite)
+  const gap = classifyPricedInGapDisplay(valLite)
   return (
     <section
-      aria-label="val-lite 轻量估值摘要"
+      aria-label="轻量估值体检摘要"
       data-testid="quick-fact-val-lite-strip"
       className="space-y-2.5 py-4 text-xs tabular-nums"
     >
       <div className="flex flex-wrap items-center justify-between gap-2">
-        <h3 className="text-table font-semibold text-primary">val-lite 轻量估值</h3>
+        <h3 className="text-table font-semibold text-primary">轻量估值体检</h3>
         <div className="flex flex-wrap items-center gap-1.5">
-          <StatusBadge tone={VERDICT_TONE[valLite.verdict]}>{valLite.verdict_label_zh}</StatusBadge>
+          <StatusBadge tone={VERDICT_TONE[valLite.verdict]}>{resolveVerdictBadgeText(valLite)}</StatusBadge>
           {valLite.filing_age_days != null && (
             <span className="font-mono text-muted">财报 {valLite.filing_age_days}天前</span>
           )}
@@ -449,14 +577,16 @@ export function ValLiteSummaryStrip({
 
       <dl className="grid grid-cols-2 gap-x-4 gap-y-2 sm:grid-cols-3">
         <div>
-          <dt className="text-muted">主倍数 / 5Y</dt>
+          <dt className="text-muted">主估值倍数 / 5年分位</dt>
           <dd className="font-mono font-medium text-primary">
             {fmtPrimaryMultiple(valLite)}
-            {isNum(valLite.primary_multiple_pct_5y) ? ` · P${Math.round(valLite.primary_multiple_pct_5y)}` : ''}
+            {isNum(valLite.primary_multiple_pct_5y)
+              ? ` · P${Math.round(valLite.primary_multiple_pct_5y)}`
+              : ' · 历史不足 5Y'}
           </dd>
         </div>
         <div>
-          <dt className="text-muted">归一化 E/P（5Y均值）/ 超额</dt>
+          <dt className="text-muted">平滑盈利收益率 / 超额</dt>
           <dd className="font-mono font-medium text-primary">
             {fmtPct(valLite.normalized_ep_pct, 2)} /{' '}
             <span className={isNum(valLite.macro_rel_excess_yield_pct) && valLite.macro_rel_excess_yield_pct >= 0 ? 'text-pos' : 'text-neg'}>
@@ -465,21 +595,32 @@ export function ValLiteSummaryStrip({
           </dd>
         </div>
         <div>
-          <dt className="text-muted">扣 SBC FCF%</dt>
+          <dt className="text-muted">真实自由现金流率</dt>
           <dd className="font-mono font-medium text-primary">{fmtPct(valLite.owner_fcf_yield_pct, 2)}</dd>
         </div>
         <div>
-          <dt className="text-muted">隐含增速差</dt>
-          <dd className="font-mono font-medium text-primary">{fmtSignedPp(valLite.priced_in_gap_pct, 1)}</dd>
+          <dt className="text-muted">定价隐含增速差</dt>
+          <dd
+            title={gap.tooltip}
+            className={cn(
+              'font-medium',
+              gap.kind === 'capex_distorted' || gap.kind === 'cycle_base_distorted'
+                ? 'text-warn'
+                : 'font-mono text-primary',
+            )}
+          >
+            {gap.label}
+            {gap.sub ? <span className="ml-1 font-mono text-muted">({gap.sub})</span> : null}
+          </dd>
         </div>
         <div>
-          <dt className="text-muted">营收 / 毛利 4QΔ</dt>
+          <dt className="text-muted">营收 / 毛利动量</dt>
           <dd className="font-mono font-medium text-primary">
             {fmtSignedPct(valLite.rev_yoy_pct, 1)} / {fmtSignedPp(valLite.gm_delta_4q_pp, 1)}
           </dd>
         </div>
         <div>
-          <dt className="text-muted">杠杆 / 跑道</dt>
+          <dt className="text-muted">负债 / 现金跑道</dt>
           <dd className={cn('font-mono font-medium', lev.tone)}>{lev.text}</dd>
         </div>
       </dl>

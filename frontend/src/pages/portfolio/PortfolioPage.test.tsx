@@ -8,6 +8,7 @@ import { AiWorkspaceProvider, useAiWorkspace } from '@/components/AiWorkspaceCon
 import { useQuickFact } from '@/components/QuickFactContext'
 import { QuickFactProvider } from '@/components/QuickFactProvider'
 import { applyOptimisticWatchlistSync, PortfolioPage } from './PortfolioPage'
+import { ValLiteSummaryStrip } from './ValLiteTable'
 
 const json = (body: unknown, status = 200) =>
   new Response(JSON.stringify(body), { status, headers: { 'content-type': 'application/json' } })
@@ -398,7 +399,7 @@ test('PortfolioPage renders deterministic 6-metric watchlist status strip, enric
   expect(diffPreview).toHaveTextContent('NVDA')
   expect(diffPreview).toHaveTextContent('新增')
   expect(diffPreview).toHaveTextContent('移除')
-  expect(screen.getByTestId('tv-sync-handoff-copilot-btn')).toHaveTextContent('生成确认卡（0-LLM）')
+  expect(screen.getByTestId('tv-sync-handoff-copilot-btn')).toHaveTextContent('生成同步确认卡')
   expect(screen.getByTestId('portfolio-probe')).toHaveTextContent('copilotOpen=true') // from earlier AI 编辑 click
 
   // ZERO /ai/* fetches on initial render & paste preview (before clicking 0-LLM propose)!
@@ -489,6 +490,8 @@ test('PortfolioPage displays sleek Sync Setup Card with honest legacy_watch_coun
   expect(screen.getByTestId('watchlist-status-strip')).not.toHaveTextContent('估值档案复核')
   expect(await screen.findByTestId('portfolio-tab-holdings')).toBeInTheDocument()
   expect(screen.queryByTestId('portfolio-dossiers-empty')).toBeNull()
+  // Empty core pool auto-expands manual-watchlist-bar for immediate onboarding
+  expect(screen.getByTestId('manual-watchlist-bar')).toBeInTheDocument()
 })
 
 test('TriggerComposerCard & row actions execute 0-LLM Ring-1 proposals, reject blank/NaN thresholds, and clear stale proposals on edit', async () => {
@@ -1116,6 +1119,10 @@ test('Wave 4: 0-LLM manual watchlist bar (add/invalid reject/move/remove/paste-d
     </QueryClientProvider>,
   )
 
+  // Manual watchlist bar is collapsed by default when core pool is non-empty; expand via header button
+  expect(screen.queryByTestId('manual-watchlist-bar')).toBeNull()
+  await user.click(await screen.findByTestId('toggle-manual-watchlist-btn'))
+
   // Reject weights/invalid chars in manual add input
   const tickerInput = await screen.findByTestId('manual-ticker-input')
   await user.type(tickerInput, 'NVDA 10%')
@@ -1144,7 +1151,7 @@ test('Wave 4: 0-LLM manual watchlist bar (add/invalid reject/move/remove/paste-d
     },
   })
 
-  // Per-row 换桶 & 移除
+  // Per-row 移动分组 & 移除
   await user.selectOptions(screen.getByTestId('portfolio-row-move-SYNA'), 'plan')
   await waitFor(() => expect(proposedBodies).toHaveLength(2))
   expect(proposedBodies[1]).toEqual({
@@ -1191,16 +1198,490 @@ test('Wave 4: 0-LLM manual watchlist bar (add/invalid reject/move/remove/paste-d
   const holdingsTable = screen.getByRole('table', { name: '核心观察清单' })
   expect(holdingsTable).toHaveTextContent('财报 7天')
 
-  // Switch to val-lite 估值总表 tab -> 7 metrics, red flags, honest N/A, draggable rows
+  // Switch to 轻量估值体检表 tab -> 7 metrics, red flags, honest N/A, draggable rows
   await user.click(screen.getByRole('button', { name: '估值总表 (2)' }))
   const vlCard = await screen.findByTestId('val-lite-table-card')
-  expect(vlCard).toHaveTextContent('val-lite 轻量估值总表')
+  expect(vlCard).toHaveTextContent('轻量估值体检表')
   expect(vlCard).toHaveTextContent('P/E 18.4x')
   expect(vlCard).toHaveTextContent('5Y P22')
   expect(vlCard).toHaveTextContent('E/P 5.40%')
   expect(vlCard).toHaveTextContent('利润率高位')
   expect(screen.getByTestId('val-lite-row-SYNA')).toHaveAttribute('draggable', 'true')
   expect(screen.getByTestId('val-lite-na-SYNB')).toHaveTextContent('ETF 不适用个股估值')
+})
+
+test('v21.3: unified 5Y percentile, reverse-DCF distortion guards, deduplicated P20 badge, explicit ETF/ADR hints & zero jargon', async () => {
+  const user = userEvent.setup()
+  vi.stubGlobal(
+    'fetch',
+    vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
+      const req = input instanceof Request ? input : new Request(input, init)
+      const url = new URL(req.url)
+      if (url.pathname === '/api/screens/radar') {
+        return json({
+          schema_version: 'tb.radar/1',
+          as_of: '2026-12-28',
+          oos_start: '2022-12-01',
+          chain_valid: true,
+          chain_errors: [],
+          core_pool_empty: false,
+          legacy_watch_count: 0,
+          market_summary: { as_of: '2026-12-28', overall_state: 'normal', regime_label: '常态扩张', funding_state: 'ample', pillars: [], anchors: [] },
+          macro_catalysts: [],
+          watchlist_alerts: [
+            {
+              symbol: 'NVDA',
+              name: 'NVIDIA Corp.',
+              list_bucket: 'portfolio',
+              kind: 'valuation_extreme_low',
+              severity: 'medium',
+              title: 'NVDA 5年估值分位低于 P20（P1）',
+              detail: '主口径 PE 处于近 5 年 1.1% 分位',
+              metric_value: 1.1,
+              as_of: '2026-12-28',
+            },
+          ],
+          watchlist_overview: [
+            {
+              symbol: 'MU',
+              name: 'Micron Tech',
+              kind: 'stock',
+              list_bucket: 'portfolio',
+              as_of: '2026-12-28',
+              price: 746.3,
+              close: 746.3,
+              ret_1d_pct: -1.8,
+              ret_1m_pct: 24.1,
+              ma200_dist_pct: -8.1,
+              dd_52w_pct: -38.5,
+              primary_multiple_rule: 'PE',
+              primary_multiple_value: 6.74,
+              primary_pct_5y: 54.2,
+              pe_pct_5y: 7.1,
+              active_trigger_count: 0,
+              fired_trigger_count: 0,
+              has_active_dossier: false,
+              has_pending_dossier: false,
+              val_lite: {
+                version: 'v1',
+                status: 'ok',
+                na_reason: null,
+                as_of: '2026-12-28',
+                latest_filing_date: '2026-12-18',
+                filing_age_days: 10,
+                primary_multiple_key: 'pe',
+                primary_multiple: 6.74,
+                primary_multiple_pct_5y: 7.1,
+                normalized_ep_pct: 3.53,
+                margin_cycle_pct_5y: 90,
+                op_margin_pct_5y: 85,
+                owner_fcf_yield_pct: 11.36,
+                macro_rel_excess_yield_pct: 0.92,
+                real10y_pct: 2.87,
+                spx_excess_cape_yield_pct: -0.26,
+                priced_in_gap_pct: -142.83,
+                implied_growth_pct: -18.3,
+                rev_cagr_3y_pct: 124.53,
+                discount_rate_pct: 10.04,
+                rev_yoy_pct: 332.87,
+                gm_delta_4q_pp: 30.68,
+                net_debt_ebitda: -0.43,
+                cash_runway_quarters: null,
+                forward_eps: null,
+                forward_pe: null,
+                verdict: 'cheap',
+                verdict_label_zh: '便宜',
+                red_flags: [],
+              },
+            },
+            {
+              symbol: 'META',
+              name: 'Meta Platforms',
+              kind: 'stock',
+              list_bucket: 'portfolio',
+              as_of: '2026-12-28',
+              price: 729.1,
+              close: 729.1,
+              ret_1d_pct: -1.1,
+              ret_1m_pct: 19.6,
+              ma200_dist_pct: 15.7,
+              dd_52w_pct: -6.2,
+              primary_multiple_rule: 'PE',
+              primary_multiple_value: 24.93,
+              primary_pct_5y: 41.3,
+              pe_pct_5y: 41.3,
+              active_trigger_count: 0,
+              fired_trigger_count: 0,
+              has_active_dossier: false,
+              has_pending_dossier: false,
+              val_lite: {
+                version: 'v1',
+                status: 'ok',
+                na_reason: null,
+                as_of: '2026-12-28',
+                latest_filing_date: '2026-10-30',
+                filing_age_days: 59,
+                primary_multiple_key: 'pe',
+                primary_multiple: 24.93,
+                primary_multiple_pct_5y: 41.3,
+                normalized_ep_pct: 3.1,
+                margin_cycle_pct_5y: 70,
+                op_margin_pct_5y: 75,
+                owner_fcf_yield_pct: 0.1,
+                macro_rel_excess_yield_pct: 0.5,
+                real10y_pct: 2.87,
+                spx_excess_cape_yield_pct: -0.26,
+                priced_in_gap_pct: 61.48,
+                implied_growth_pct: 85.4,
+                rev_cagr_3y_pct: 23.92,
+                discount_rate_pct: 10.04,
+                rev_yoy_pct: 19.0,
+                gm_delta_4q_pp: 1.2,
+                net_debt_ebitda: -0.6,
+                cash_runway_quarters: null,
+                forward_eps: null,
+                forward_pe: null,
+                verdict: 'mixed',
+                verdict_label_zh: '分歧',
+                red_flags: [],
+              },
+            },
+            {
+              symbol: 'NVDA',
+              name: 'NVIDIA Corp.',
+              kind: 'stock',
+              list_bucket: 'portfolio',
+              as_of: '2026-12-28',
+              price: 141.8,
+              close: 141.8,
+              ret_1d_pct: 0.0,
+              ret_1m_pct: -5.0,
+              ma200_dist_pct: -28.3,
+              dd_52w_pct: -40.7,
+              primary_multiple_rule: 'PE',
+              primary_multiple_value: 15.16,
+              primary_pct_5y: 1.1,
+              pe_pct_5y: 1.1,
+              active_trigger_count: 0,
+              fired_trigger_count: 0,
+              has_active_dossier: false,
+              has_pending_dossier: false,
+              val_lite: {
+                version: 'v1',
+                status: 'ok',
+                na_reason: null,
+                as_of: '2026-12-28',
+                latest_filing_date: '2026-11-20',
+                filing_age_days: 38,
+                primary_multiple_key: 'pe',
+                primary_multiple: 15.16,
+                primary_multiple_pct_5y: 1.1,
+                normalized_ep_pct: 6.2,
+                margin_cycle_pct_5y: 78,
+                op_margin_pct_5y: 78,
+                owner_fcf_yield_pct: 4.11,
+                macro_rel_excess_yield_pct: 2.1,
+                real10y_pct: 2.87,
+                spx_excess_cape_yield_pct: -0.26,
+                priced_in_gap_pct: -2.4,
+                implied_growth_pct: 9.6,
+                rev_cagr_3y_pct: 12.0,
+                discount_rate_pct: 10.04,
+                rev_yoy_pct: 15.0,
+                gm_delta_4q_pp: 1.0,
+                net_debt_ebitda: -0.8,
+                cash_runway_quarters: null,
+                forward_eps: null,
+                forward_pe: null,
+                verdict: 'cheap',
+                verdict_label_zh: '便宜',
+                red_flags: [],
+              },
+            },
+            {
+              symbol: 'QQQ',
+              name: 'Invesco QQQ',
+              kind: 'etf',
+              list_bucket: 'portfolio',
+              as_of: '2026-12-28',
+              price: 678.7,
+              close: 678.7,
+              ret_1d_pct: -0.3,
+              ret_1m_pct: 7.1,
+              ma200_dist_pct: -1.5,
+              dd_52w_pct: -5.2,
+              active_trigger_count: 0,
+              fired_trigger_count: 0,
+              has_active_dossier: false,
+              has_pending_dossier: false,
+              val_lite: {
+                version: 'v1',
+                status: 'na',
+                na_reason: 'ETF 不适用个股估值',
+                as_of: '2026-12-28',
+                latest_filing_date: null,
+                filing_age_days: null,
+                primary_multiple_key: null,
+                primary_multiple: null,
+                primary_multiple_pct_5y: null,
+                normalized_ep_pct: null,
+                margin_cycle_pct_5y: null,
+                op_margin_pct_5y: null,
+                owner_fcf_yield_pct: null,
+                macro_rel_excess_yield_pct: null,
+                real10y_pct: null,
+                spx_excess_cape_yield_pct: null,
+                priced_in_gap_pct: null,
+                implied_growth_pct: null,
+                rev_cagr_3y_pct: null,
+                discount_rate_pct: null,
+                rev_yoy_pct: null,
+                gm_delta_4q_pp: null,
+                net_debt_ebitda: null,
+                cash_runway_quarters: null,
+                forward_eps: null,
+                forward_pe: null,
+                verdict: 'na',
+                verdict_label_zh: 'N/A',
+                red_flags: [],
+              },
+            },
+            {
+              symbol: 'TSM',
+              name: 'TSMC ADR',
+              kind: 'stock',
+              list_bucket: 'portfolio',
+              as_of: '2026-12-28',
+              price: 220.0,
+              close: 220.0,
+              ret_1d_pct: 0.4,
+              ret_1m_pct: 3.2,
+              ma200_dist_pct: 6.5,
+              dd_52w_pct: -4.1,
+              active_trigger_count: 0,
+              fired_trigger_count: 0,
+              has_active_dossier: false,
+              has_pending_dossier: false,
+              val_lite: {
+                version: 'v1',
+                status: 'na',
+                na_reason: '20-F / IFRS 外币 ADR 暂不支持',
+                as_of: '2026-12-28',
+                latest_filing_date: null,
+                filing_age_days: null,
+                primary_multiple_key: null,
+                primary_multiple: null,
+                primary_multiple_pct_5y: null,
+                normalized_ep_pct: null,
+                margin_cycle_pct_5y: null,
+                op_margin_pct_5y: null,
+                owner_fcf_yield_pct: null,
+                macro_rel_excess_yield_pct: null,
+                real10y_pct: null,
+                spx_excess_cape_yield_pct: null,
+                priced_in_gap_pct: null,
+                implied_growth_pct: null,
+                rev_cagr_3y_pct: null,
+                discount_rate_pct: null,
+                rev_yoy_pct: null,
+                gm_delta_4q_pp: null,
+                net_debt_ebitda: null,
+                cash_runway_quarters: null,
+                forward_eps: null,
+                forward_pe: null,
+                verdict: 'na',
+                verdict_label_zh: 'N/A',
+                red_flags: [],
+              },
+            },
+          ],
+          watch_overview: [
+            {
+              symbol: 'MRNA',
+              name: 'Moderna Inc.',
+              kind: 'stock',
+              list_bucket: 'watch',
+              as_of: '2026-12-28',
+              price: 42.0,
+              close: 42.0,
+              ret_1d_pct: -0.5,
+              ret_1m_pct: -3.0,
+              ma200_dist_pct: -12.0,
+              primary_multiple_rule: 'EV/Sales',
+              primary_multiple_value: null,
+              primary_pct_5y: 95.4,
+              pe_pct_5y: 95.4,
+              active_trigger_count: 0,
+              fired_trigger_count: 0,
+              has_active_dossier: false,
+              has_pending_dossier: false,
+              val_lite: {
+                version: 'v1',
+                status: 'ok',
+                na_reason: null,
+                as_of: '2026-12-28',
+                latest_filing_date: '2026-11-01',
+                filing_age_days: 57,
+                primary_multiple_key: 'ev_sales',
+                primary_multiple: null,
+                primary_multiple_pct_5y: null,
+                normalized_ep_pct: null,
+                margin_cycle_pct_5y: null,
+                op_margin_pct_5y: null,
+                owner_fcf_yield_pct: null,
+                macro_rel_excess_yield_pct: null,
+                real10y_pct: 2.87,
+                spx_excess_cape_yield_pct: -0.26,
+                priced_in_gap_pct: null,
+                implied_growth_pct: null,
+                rev_cagr_3y_pct: -34.8,
+                discount_rate_pct: 10.04,
+                rev_yoy_pct: -20.0,
+                gm_delta_4q_pp: null,
+                net_debt_ebitda: null,
+                cash_runway_quarters: null,
+                forward_eps: null,
+                forward_pe: null,
+                verdict: 'na',
+                verdict_label_zh: 'N/A',
+                red_flags: [],
+              },
+            },
+          ],
+          pending_dossier_reviews: [],
+          active_events: [],
+          promoted_strategies: [],
+          backlog_counts: { dev_strategies: 0, published_events: 0, promoted_strategies: 0, unreviewed_dev_ready: 0 },
+          events_radar: { events_version: 'v2.1', as_of: '2026-12-28', oos_start: '2022-12-01', recent_window_days: 30, published_active: [], published_all: [], waiting_oos_pool: [], watch_pool: [] },
+        })
+      }
+      if (url.pathname === '/api/watchlist/triggers') return json({ items: [] })
+      if (url.pathname === '/api/valuation/dossiers/pending') return json({ as_of: '2026-12-28', items: [] })
+      return json({}, 404)
+    }),
+  )
+
+  render(
+    <QueryClientProvider client={new QueryClient({ defaultOptions: { queries: { retry: false } } })}>
+      <MemoryRouter initialEntries={['/portfolio']}>
+        <AiWorkspaceProvider>
+          <QuickFactProvider>
+            <PortfolioPage />
+          </QuickFactProvider>
+        </AiWorkspaceProvider>
+      </MemoryRouter>
+    </QueryClientProvider>,
+  )
+
+  const table = await screen.findByRole('table', { name: '核心观察清单' })
+  // Wait for radar data rows to hydrate before asserting table contents
+  expect(await within(table).findByText('MU')).toBeInTheDocument()
+  // Manual watchlist bar collapsed by default when core pool non-empty
+  expect(screen.queryByTestId('manual-watchlist-bar')).toBeNull()
+  // Unified 5Y percentile: MU renders P7 (NOT stale P54)
+  expect(table).toHaveTextContent('P7')
+  expect(table).not.toHaveTextContent('P54')
+  // Deduplicated NVDA P20 badge
+  expect(table).toHaveTextContent('5Y 低位 P1')
+  expect(table).not.toHaveTextContent('NVDA 5年估值分位低于 P20')
+  // Explicit non-applicable hints
+  expect(screen.getByTestId('portfolio-na-hint-QQQ')).toHaveTextContent('ETF · 看趋势不做个股估值')
+  expect(screen.getByTestId('portfolio-na-hint-TSM')).toHaveTextContent('外币 ADR 暂缺财报')
+  // Zero engineering jargon on 核心观察
+  expect(document.body).not.toHaveTextContent('直连确认卡')
+  expect(document.body).not.toHaveTextContent('换桶')
+
+  // Switch to 估值总表 tab -> distortion guards + partial row explainer + zero jargon
+  await user.click(screen.getByRole('button', { name: '估值总表 (6)' }))
+  const vlCard = await screen.findByTestId('val-lite-table-card')
+  expect(vlCard).toHaveTextContent('轻量估值体检表')
+  expect(vlCard).not.toHaveTextContent('val-lite')
+  expect(vlCard).not.toHaveTextContent('5Y PIT分位')
+  expect(vlCard).not.toHaveTextContent('扣 SBC FCF%')
+  expect(screen.getByTestId('val-lite-gap-guard-META')).toHaveTextContent('CapEx 失真')
+  expect(screen.getByTestId('val-lite-gap-guard-META')).toHaveTextContent('FCF仅 0.1%')
+  expect(vlCard).not.toHaveTextContent('+61.5pp')
+  expect(screen.getByTestId('val-lite-gap-guard-MU')).toHaveTextContent('高周期基数')
+  expect(screen.getByTestId('val-lite-gap-guard-MU')).toHaveTextContent('隐含 -18%')
+  expect(vlCard).not.toHaveTextContent('-142.8pp')
+  expect(screen.getByTestId('val-lite-row-NVDA')).toHaveTextContent('-2.4pp')
+  expect(screen.getByTestId('val-lite-partial-MRNA')).toHaveTextContent('财报历史或市值口径不足')
+
+  // Switch to 待买与观察 tab -> verify MRNA suppresses stale primary_pct_5y: 95.4 (never bypassed by ??)
+  await user.click(screen.getByRole('button', { name: '待买与观察 (0 / 1)' }))
+  const watchTable = await screen.findByRole('table', { name: '观察列表' })
+  expect(watchTable).toHaveTextContent('MRNA')
+  expect(watchTable).not.toHaveTextContent('P95')
+  expect(screen.getByTestId('portfolio-na-hint-MRNA')).toHaveTextContent('历史不足 5 年分位')
+})
+
+test('ValLiteSummaryStrip renders distortion guards and partial-NA explainer matching ValLiteTable', () => {
+  const baseVl = {
+    version: 'v1',
+    status: 'ok' as const,
+    na_reason: null,
+    as_of: '2026-12-28',
+    latest_filing_date: '2026-11-01',
+    filing_age_days: 57,
+    primary_multiple_key: 'pe' as const,
+    primary_multiple: 24.9,
+    primary_multiple_pct_5y: 41.3,
+    normalized_ep_pct: 3.1,
+    margin_cycle_pct_5y: 70,
+    op_margin_pct_5y: 75,
+    owner_fcf_yield_pct: 0.1,
+    macro_rel_excess_yield_pct: 0.5,
+    real10y_pct: 2.87,
+    spx_excess_cape_yield_pct: -0.26,
+    priced_in_gap_pct: 61.48,
+    implied_growth_pct: 85.4,
+    rev_cagr_3y_pct: 23.92,
+    discount_rate_pct: 10.04,
+    rev_yoy_pct: 19.0,
+    gm_delta_4q_pp: 1.2,
+    net_debt_ebitda: -0.6,
+    cash_runway_quarters: null,
+    forward_eps: null,
+    forward_pe: null,
+    verdict: 'mixed' as const,
+    verdict_label_zh: '分歧',
+    red_flags: [],
+  }
+
+  const { rerender } = render(<ValLiteSummaryStrip valLite={baseVl} kind="stock" />)
+  expect(screen.getByTestId('quick-fact-val-lite-strip')).toHaveTextContent('CapEx 失真')
+  expect(screen.getByTestId('quick-fact-val-lite-strip')).toHaveTextContent('FCF仅 0.1%')
+
+  rerender(
+    <ValLiteSummaryStrip
+      valLite={{
+        ...baseVl,
+        owner_fcf_yield_pct: 11.36,
+        implied_growth_pct: -18.3,
+        rev_cagr_3y_pct: 124.53,
+        priced_in_gap_pct: -142.83,
+      }}
+      kind="stock"
+    />,
+  )
+  expect(screen.getByTestId('quick-fact-val-lite-strip')).toHaveTextContent('高周期基数')
+  expect(screen.getByTestId('quick-fact-val-lite-strip')).toHaveTextContent('隐含 -18%')
+
+  rerender(
+    <ValLiteSummaryStrip
+      valLite={{
+        ...baseVl,
+        primary_multiple_key: 'ev_sales',
+        primary_multiple: null,
+        primary_multiple_pct_5y: null,
+        verdict: 'na',
+        verdict_label_zh: 'N/A',
+      }}
+      kind="stock"
+    />,
+  )
+  expect(screen.getByTestId('quick-fact-val-lite-strip')).toHaveTextContent('财报历史或市值口径不足')
+  expect(screen.getByTestId('quick-fact-val-lite-strip')).toHaveTextContent('数据不足')
 })
 
 test('applyOptimisticWatchlistSync updates buckets immediately with portfolio > plan > watch precedence and alert filtering', () => {

@@ -371,11 +371,11 @@ export function ProductionSignalsView() {
 
   return (
     <main className="min-h-0 flex-1 overflow-y-auto overscroll-y-contain text-primary">
-      <div className="mx-auto max-w-[1320px] space-y-5 px-5 pt-6 pb-24 sm:px-8">
+      <div className="mx-auto max-w-[1320px] space-y-3.5 px-5 pt-4 pb-28 sm:px-8">
         {/* Sticky Opaque Header */}
         <section
           aria-label="信号台概览"
-          className="sticky top-0 z-30 flex flex-wrap items-center justify-between gap-3 rounded-[18px] border border-border-strong bg-surface px-5 py-3 shadow-sm"
+          className="sticky top-0 z-30 flex flex-wrap items-center justify-between gap-3 rounded-[18px] border border-border-strong bg-surface px-5 py-2.5 shadow-sm"
         >
           <div className="flex flex-wrap items-center gap-3">
             <h1 className="tb-hero-metallic text-heading font-semibold tracking-tight">信号台</h1>
@@ -394,7 +394,7 @@ export function ProductionSignalsView() {
           </Link>
         </section>
 
-        {/* Band 1 — Market State & Reference Exposure (Two Parallel Independent Benchmarks) */}
+        {/* Band 1 — Market State & Reference Exposure (Compact 1-row Dashboard Strip) */}
         <ModuleCard
           moduleId="quant:combined-allocation"
           kind="production_combined"
@@ -403,6 +403,7 @@ export function ProductionSignalsView() {
           asOf={data?.as_of ?? null}
           route="/quant"
           testId="production-combined-card"
+          bodyClassName="px-4 py-2.5"
           actions={
             <div className="flex flex-wrap items-center gap-1.5">
               <StatusBadge tone={p1StateTone(p1?.state)}>P1 {p1?.state_label || '待同步'}</StatusBadge>
@@ -423,101 +424,112 @@ export function ProductionSignalsView() {
             next_triggers_count: nextTriggers.length,
           })}
         >
-          <div className="flex flex-col gap-3 tabular-nums">
-            <div
-              data-testid="production-budget-formula"
-              className="grid grid-cols-1 gap-3 sm:grid-cols-2"
-            >
-              <div className="tb-porcelain flex flex-col gap-1 px-4 py-3">
-                <span className="text-xs text-muted">SPX 模型净多敞口</span>
-                <span className={cn('font-mono text-kpi font-light', spxEff !== null ? 'text-primary' : 'text-muted')}>
-                  {spxEff !== null ? fmtRatioPct(spxEff, 0) : '数据不足'}
-                </span>
-                <span className="font-mono text-xs text-secondary">{spxFormula}</span>
+          <div className="flex flex-col gap-2 tabular-nums">
+            <div className="grid grid-cols-1 gap-2.5 lg:grid-cols-12">
+              <div
+                data-testid="production-budget-formula"
+                className="grid grid-cols-2 gap-2 lg:col-span-4"
+              >
+                <div className="tb-porcelain flex flex-col justify-center gap-0.5 px-3 py-2">
+                  <span className="text-xs text-muted">SPX 模型净多敞口</span>
+                  <div className="flex flex-wrap items-baseline gap-2">
+                    <span className={cn('font-mono text-xl font-semibold leading-tight', spxEff !== null ? 'text-primary' : 'text-muted')}>
+                      {spxEff !== null ? fmtRatioPct(spxEff, 0) : '数据不足'}
+                    </span>
+                    <span className="font-mono text-xs text-secondary">{spxFormula}</span>
+                  </div>
+                </div>
+
+                <div className="tb-porcelain flex flex-col justify-center gap-0.5 px-3 py-2">
+                  <span className="text-xs text-muted">QQQ 模型净多敞口</span>
+                  <div className="flex flex-wrap items-baseline gap-2">
+                    <span className={cn('font-mono text-xl font-semibold leading-tight', qqqEff !== null ? 'text-primary' : 'text-muted')}>
+                      {qqqEff !== null ? fmtRatioPct(qqqEff, 0) : '数据不足'}
+                    </span>
+                    <span className="font-mono text-xs text-secondary">{qqqFormula}</span>
+                  </div>
+                </div>
               </div>
 
-              <div className="tb-porcelain flex flex-col gap-1 px-4 py-3">
-                <span className="text-xs text-muted">QQQ 模型净多敞口</span>
-                <span className={cn('font-mono text-kpi font-light', qqqEff !== null ? 'text-primary' : 'text-muted')}>
-                  {qqqEff !== null ? fmtRatioPct(qqqEff, 0) : '数据不足'}
-                </span>
-                <span className="font-mono text-xs text-secondary">{qqqFormula}</span>
-              </div>
-            </div>
+              {/* Compact Today's Changes & Next Triggers Action Strip */}
+              <div
+                data-testid="production-action-strip"
+                className="tb-porcelain flex flex-col gap-1 px-3 py-2 text-xs lg:col-span-8"
+              >
+                <div className="flex flex-wrap items-baseline justify-between gap-x-2 gap-y-0.5">
+                  <span className="font-medium text-primary">今日变化 &amp; 下一步触发</span>
+                  {posture?.summary_zh && (
+                    <span className="truncate text-secondary">{posture.summary_zh}</span>
+                  )}
+                </div>
 
-            {/* Today's Changes & Next Triggers Action Strip */}
-            <div
-              data-testid="production-action-strip"
-              className="tb-porcelain flex flex-col gap-2.5 px-4 py-3 text-xs"
-            >
-              <div className="flex flex-wrap items-baseline justify-between gap-2">
-                <span className="font-medium text-primary">今日变化 &amp; 下一步触发</span>
-                {posture?.summary_zh && <span className="text-secondary">{posture.summary_zh}</span>}
-              </div>
+                <div className="grid grid-cols-1 gap-x-3 gap-y-1 sm:grid-cols-12">
+                  <div className="flex flex-col gap-0.5 sm:col-span-4">
+                    <span className="text-muted">今日变化</span>
+                    {changes.length === 0 ? (
+                      <span className="text-secondary">今日无信号变动</span>
+                    ) : (
+                      <ul className="space-y-0.5">
+                        {changes.map((ch, idx) => (
+                          <li
+                            key={`${ch.source}-${ch.kind}-${ch.symbol ?? ''}-${idx}`}
+                            className="flex flex-wrap items-center gap-1 text-secondary leading-snug"
+                          >
+                            {(ch.is_shadow || ch.source === 'p3_sector') && (
+                              <StatusBadge tone="neutral" className="px-1 py-0">影子</StatusBadge>
+                            )}
+                            {ch.symbol && (
+                              <span className="shrink-0 rounded border border-border bg-surface px-1 py-0 font-mono text-primary">
+                                {ch.symbol}
+                              </span>
+                            )}
+                            <span className="font-medium text-primary">{ch.title_zh}</span>
+                            {ch.detail_zh && <span className="text-muted">{ch.detail_zh}</span>}
+                          </li>
+                        ))}
+                      </ul>
+                    )}
+                  </div>
 
-              <div className="grid grid-cols-1 gap-2.5 md:grid-cols-2">
-                <div className="flex flex-col gap-1.5">
-                  <span className="text-muted">今日变化</span>
-                  {changes.length === 0 ? (
-                    <span className="text-secondary">今日无信号变动</span>
-                  ) : (
-                    <ul className="space-y-1">
-                      {changes.map((ch, idx) => (
-                        <li
-                          key={`${ch.source}-${ch.kind}-${ch.symbol ?? ''}-${idx}`}
-                          className="flex flex-wrap items-center gap-1.5 text-secondary"
-                        >
-                          {(ch.is_shadow || ch.source === 'p3_sector') && (
-                            <StatusBadge tone="neutral" className="px-1.5 py-0">影子</StatusBadge>
-                          )}
-                          {ch.symbol && (
-                            <span className="rounded border border-border bg-surface px-1 py-0 font-mono text-primary">
-                              {ch.symbol}
+                  <div className="flex flex-col gap-0.5 sm:col-span-8">
+                    <span className="text-muted">下一步触发</span>
+                    {nextTriggers.length === 0 ? (
+                      <span className="text-secondary">暂无待触发换档价</span>
+                    ) : (
+                      <ul className="space-y-0.5">
+                        {nextTriggers.map((tr, idx) => (
+                          <li
+                            key={`${tr.symbol}-${tr.lookback_days}-${tr.direction}-${idx}`}
+                            className="flex items-baseline gap-1.5 text-secondary leading-snug"
+                          >
+                            <span className="shrink-0 rounded border border-border bg-surface px-1 py-0 font-mono text-primary">
+                              {tr.symbol}
                             </span>
-                          )}
-                          <span className="font-medium text-primary">{ch.title_zh}</span>
-                          {ch.detail_zh && <span className="text-muted">{ch.detail_zh}</span>}
-                        </li>
-                      ))}
-                    </ul>
-                  )}
+                            <span className="min-w-0">
+                              {tr.condition_zh}
+                              {tr.applies_to_session && (
+                                <span className="ml-1 font-mono text-muted">({tr.applies_to_session})</span>
+                              )}
+                            </span>
+                          </li>
+                        ))}
+                      </ul>
+                    )}
+                  </div>
                 </div>
-
-                <div className="flex flex-col gap-1.5">
-                  <span className="text-muted">下一步触发</span>
-                  {nextTriggers.length === 0 ? (
-                    <span className="text-secondary">暂无待触发换档价</span>
-                  ) : (
-                    <ul className="space-y-1">
-                      {nextTriggers.map((tr, idx) => (
-                        <li
-                          key={`${tr.symbol}-${tr.lookback_days}-${tr.direction}-${idx}`}
-                          className="flex flex-wrap items-center gap-1.5 text-secondary"
-                        >
-                          <span className="rounded border border-border bg-surface px-1 py-0 font-mono text-primary">
-                            {tr.symbol}
-                          </span>
-                          <span>{tr.condition_zh}</span>
-                          {tr.applies_to_session && (
-                            <span className="font-mono text-muted">({tr.applies_to_session})</span>
-                          )}
-                        </li>
-                      ))}
-                    </ul>
-                  )}
-                </div>
-              </div>
-
-              <div className="border-t border-border pt-2 text-xs text-muted">
-                本看板不含个人持仓；落实到实盘仓位与风控门禁请在外部私有工作流核对
               </div>
             </div>
 
-            {/* Honest evidence status badges for P1 / P2 */}
-            <div className="flex flex-wrap items-center gap-2 text-xs">
-              <span className="text-muted">验证凭证：</span>
-              <StatusBadge tone={p1Evidence.tone}>P1 · {p1Evidence.label}</StatusBadge>
-              <StatusBadge tone={p2Evidence.tone}>P2 · {p2Evidence.label}</StatusBadge>
+            {/* Single compact footer row: privacy boundary + honest evidence badges */}
+            <div className="flex flex-wrap items-center justify-between gap-2 text-xs">
+              <span className="text-muted">
+                本看板不含个人持仓；落实到实盘仓位与风控门禁请在外部私有工作流核对
+              </span>
+              <div className="flex flex-wrap items-center gap-1.5">
+                <span className="text-muted">验证凭证：</span>
+                <StatusBadge tone={p1Evidence.tone}>P1 · {p1Evidence.label}</StatusBadge>
+                <StatusBadge tone={p2Evidence.tone}>P2 · {p2Evidence.label}</StatusBadge>
+              </div>
             </div>
           </div>
         </ModuleCard>
@@ -546,87 +558,122 @@ export function ProductionSignalsView() {
         <section
           aria-label="已晋升实盘策略"
           data-testid="promoted-strategies-band"
-          className="tb-plate flex flex-col gap-3 p-5"
+          className={cn(
+            'tb-plate flex flex-col',
+            promotedStrategies.length === 0 && !strategiesQ.isError && !strategiesQ.isPending
+              ? 'px-4 py-2.5'
+              : 'gap-2.5 p-4',
+          )}
         >
-          <div className="flex flex-wrap items-center justify-between gap-2">
-            <div className="flex flex-wrap items-center gap-2">
-              <h2 className="text-heading font-semibold tracking-tight text-primary">已晋升实盘策略</h2>
-              {strategiesQ.isError ? (
-                <StatusBadge tone="warn">状态暂不可用</StatusBadge>
-              ) : strategiesQ.isPending ? (
-                <StatusBadge tone="neutral">读取中</StatusBadge>
-              ) : promotedStrategies.length > 0 ? (
-                <StatusBadge tone="pos">{promotedStrategies.length} 已晋升实盘</StatusBadge>
-              ) : (
-                <StatusBadge tone="neutral">0 实盘</StatusBadge>
-              )}
-            </div>
-            <Link
-              to="/quant/lab?tab=strategies"
-              className="inline-flex items-center gap-1 text-xs font-medium text-info hover:text-primary"
-            >
-              <span>前往研究实验室</span>
-              <ArrowRight className="h-3.5 w-3.5" aria-hidden="true" />
-            </Link>
-          </div>
-
           {strategiesQ.isError ? (
-            <div className="tb-porcelain px-4 py-3 text-xs text-secondary">
-              策略列表暂不可用，不假定存在已晋升实盘策略。此处是唯一允许标注“实盘”的区域；上方 P1/P2 仅为参考基线。
-            </div>
+            <>
+              <div className="flex flex-wrap items-center justify-between gap-2">
+                <div className="flex flex-wrap items-center gap-2">
+                  <h2 className="text-sm font-semibold tracking-tight text-primary">已晋升实盘策略</h2>
+                  <StatusBadge tone="warn">状态暂不可用</StatusBadge>
+                </div>
+                <Link
+                  to="/quant/lab?tab=strategies"
+                  className="inline-flex items-center gap-1 text-xs font-medium text-info hover:text-primary"
+                >
+                  <span>前往研究实验室</span>
+                  <ArrowRight className="h-3.5 w-3.5" aria-hidden="true" />
+                </Link>
+              </div>
+              <div className="tb-porcelain px-3 py-2 text-xs text-secondary">
+                策略列表暂不可用，不假定存在已晋升实盘策略。此处是唯一允许标注“实盘”的区域；上方 P1/P2 仅为参考基线。
+              </div>
+            </>
           ) : strategiesQ.isPending ? (
-            <div className="tb-porcelain px-4 py-3 text-xs text-muted">
-              正在核对已晋升策略列表…
+            <div className="flex flex-wrap items-center justify-between gap-2 text-xs">
+              <div className="flex flex-wrap items-center gap-2">
+                <h2 className="text-sm font-semibold tracking-tight text-primary">已晋升实盘策略</h2>
+                <StatusBadge tone="neutral">读取中</StatusBadge>
+                <span className="text-muted">正在核对已晋升策略列表…</span>
+              </div>
+              <Link
+                to="/quant/lab?tab=strategies"
+                className="inline-flex items-center gap-1 font-medium text-info hover:text-primary"
+              >
+                <span>前往研究实验室</span>
+                <ArrowRight className="h-3.5 w-3.5" aria-hidden="true" />
+              </Link>
             </div>
           ) : promotedStrategies.length === 0 ? (
-            <div className="tb-porcelain flex flex-wrap items-center justify-between gap-3 px-4 py-3.5 text-xs">
-              <div className="flex flex-col gap-1">
-                <span className="font-medium text-primary">
+            <div className="flex flex-wrap items-center justify-between gap-2 text-xs">
+              <div className="flex flex-wrap items-center gap-2">
+                <h2 className="text-sm font-semibold tracking-tight text-primary">已晋升实盘策略</h2>
+                <StatusBadge tone="neutral">0 实盘</StatusBadge>
+                <span className="font-mono font-medium text-primary">
                   0 已晋升 · {allStrategies.length} 回测中
                 </span>
-                <span className="text-secondary">
+                <span className="text-muted">
                   此处是唯一允许标注“实盘”的区域；上方 P1/P2 仅为参考基线
                 </span>
               </div>
               <Link
                 to="/quant/lab?tab=strategies"
                 data-testid="promoted-empty-lab-cta"
-                className="inline-flex h-8 items-center gap-1.5 rounded-full border border-border-strong bg-surface px-3.5 text-xs font-medium text-primary transition-colors hover:border-info/45 hover:text-info whitespace-nowrap"
+                className="inline-flex h-7 items-center gap-1 rounded-full border border-border-strong bg-surface px-3 text-xs font-medium text-primary transition-colors hover:border-info/45 hover:text-info whitespace-nowrap"
               >
                 <span>查看回测策略</span>
                 <ArrowRight className="h-3.5 w-3.5" aria-hidden="true" />
               </Link>
             </div>
           ) : (
-            <div className="tb-porcelain overflow-hidden">
-              <ul className="divide-y divide-border text-xs">
-                {promotedStrategies.map((st) => (
-                  <li
-                    key={st.id}
-                    data-testid={`promoted-strategy-row-${st.key}`}
-                    className="flex flex-wrap items-center justify-between gap-2 px-4 py-2.5"
-                  >
-                    <div className="flex flex-wrap items-center gap-2">
-                      <span className="font-medium text-primary">{readStrategyName(st)}</span>
-                      <span className="font-mono text-muted">v{st.version}</span>
-                      <StatusBadge tone="pos">已晋升实盘</StatusBadge>
-                    </div>
-                    <Link
-                      to={`/quant/lab?tab=strategies&skey=${encodeURIComponent(st.key)}`}
-                      className="inline-flex items-center gap-1 font-medium text-info hover:underline"
-                    >
-                      <span>查看回测报告</span>
-                      <ArrowRight className="h-3.5 w-3.5" aria-hidden="true" />
-                    </Link>
-                  </li>
-                ))}
-              </ul>
-              <div className="border-t border-border bg-elevated/50 px-4 py-2 text-xs text-muted">
-                此处是唯一允许标注“实盘”的区域；上方 P1/P2 仅为参考基线
+            <>
+              <div className="flex flex-wrap items-center justify-between gap-2">
+                <div className="flex flex-wrap items-center gap-2">
+                  <h2 className="text-sm font-semibold tracking-tight text-primary">已晋升实盘策略</h2>
+                  <StatusBadge tone="pos">{promotedStrategies.length} 已晋升实盘</StatusBadge>
+                </div>
+                <Link
+                  to="/quant/lab?tab=strategies"
+                  className="inline-flex items-center gap-1 text-xs font-medium text-info hover:text-primary"
+                >
+                  <span>前往研究实验室</span>
+                  <ArrowRight className="h-3.5 w-3.5" aria-hidden="true" />
+                </Link>
               </div>
-            </div>
+              <div className="tb-porcelain overflow-hidden">
+                <ul className="divide-y divide-border text-xs">
+                  {promotedStrategies.map((st) => (
+                    <li
+                      key={st.id}
+                      data-testid={`promoted-strategy-row-${st.key}`}
+                      className="flex flex-wrap items-center justify-between gap-2 px-4 py-2"
+                    >
+                      <div className="flex flex-wrap items-center gap-2">
+                        <span className="font-medium text-primary">{readStrategyName(st)}</span>
+                        <span className="font-mono text-muted">v{st.version}</span>
+                        <StatusBadge tone="pos">已晋升实盘</StatusBadge>
+                      </div>
+                      <Link
+                        to={`/quant/lab?tab=strategies&skey=${encodeURIComponent(st.key)}`}
+                        className="inline-flex items-center gap-1 font-medium text-info hover:underline"
+                      >
+                        <span>查看回测报告</span>
+                        <ArrowRight className="h-3.5 w-3.5" aria-hidden="true" />
+                      </Link>
+                    </li>
+                  ))}
+                </ul>
+                <div className="border-t border-border bg-elevated/50 px-4 py-1.5 text-xs text-muted">
+                  此处是唯一允许标注“实盘”的区域；上方 P1/P2 仅为参考基线
+                </div>
+              </div>
+            </>
           )}
         </section>
+
+        {/* Reference Baseline Card 2 — P2: Index CTA Timing & Rung Flip Table (Elevated above fold!) */}
+        <P2IndexCtaCard
+          p2={p2}
+          evidenceBadge={p2Evidence}
+          p1Haircut={p1Haircut}
+          asOf={data?.as_of ?? null}
+          onOpenSymbol={openQuickFact}
+        />
 
         {/* Reference Baseline Card 1 — P1: Macro Tail Risk Overlay */}
         <P1TailRiskCard
@@ -635,15 +682,6 @@ export function ProductionSignalsView() {
           asOf={p1?.as_of ?? data?.as_of ?? null}
           episodesOpen={episodesOpen}
           onToggleEpisodes={() => setEpisodesOpen((v) => !v)}
-        />
-
-        {/* Reference Baseline Card 2 — P2: Index CTA Timing & Rung Flip Table */}
-        <P2IndexCtaCard
-          p2={p2}
-          evidenceBadge={p2Evidence}
-          p1Haircut={p1Haircut}
-          asOf={data?.as_of ?? null}
-          onOpenSymbol={openQuickFact}
         />
 
         {/* Band 3 — Shadow Research Baselines (Collapsed by default, non-live) */}
@@ -916,6 +954,7 @@ function P2IndexCtaCard({
       route="/quant"
       symbols={items.map((i) => i.symbol)}
       testId="p2-index-cta-card"
+      bodyClassName="p-3.5"
       actions={<StatusBadge tone={evidenceBadge.tone}>{evidenceBadge.label}</StatusBadge>}
       getContext={() => ({
         p1_haircut: p1Haircut,
