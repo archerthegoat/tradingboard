@@ -1209,3 +1209,29 @@ test('DailyAiBriefStrip parses inline **Heading**：body sections into 2-column 
   vi.unstubAllGlobals()
   resetSidecarBaseCache()
 })
+
+test('WarRoomIntelligencePlate uses lg:items-start and omits h-full on right-column plates to eliminate vertical voids', () => {
+  const qc = new QueryClient({ defaultOptions: { queries: { retry: false } } })
+  render(
+    <QueryClientProvider client={qc}>
+      <MemoryRouter initialEntries={['/radar']}>
+        <AiWorkspaceProvider>
+          <QuickFactProvider>
+            <WarRoomIntelligencePlate />
+          </QuickFactProvider>
+        </AiWorkspaceProvider>
+      </MemoryRouter>
+    </QueryClientProvider>,
+  )
+  const plate = screen.getByTestId('war-room-intelligence-plate')
+  const rows = plate.querySelectorAll('.lg\\:grid-cols-12')
+  expect(rows).toHaveLength(2)
+  for (const row of Array.from(rows)) {
+    expect(row.className).toContain('lg:items-start')
+    expect(row.className).not.toContain('lg:items-stretch')
+  }
+  const row1Right = rows[0]!.children[1]!
+  expect(row1Right.className).not.toContain('h-full')
+  const row2Right = screen.getByTestId('war-room-watchlist-quant-card')
+  expect(row2Right.className).not.toContain('h-full')
+})

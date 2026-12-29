@@ -303,6 +303,8 @@ const QUARTER_COLS: readonly DataTableColumn<QuarterQuality>[] = [
   {
     id: 'date',
     header: '季度',
+    headerClassName: 'px-1.5 text-xs tracking-normal',
+    cellClassName: 'px-1.5 py-1.5 text-xs',
     render: (q) => (
       <span className="font-mono whitespace-nowrap text-secondary">
         {q.date.slice(2, 7)} {q.period ?? ''}
@@ -313,19 +315,41 @@ const QUARTER_COLS: readonly DataTableColumn<QuarterQuality>[] = [
     id: 'rev',
     header: '营收',
     numeric: true,
+    headerClassName: 'px-1.5 text-xs tracking-normal',
+    cellClassName: 'px-1.5 py-1.5 text-xs',
     render: (q) => (
-      <span className="whitespace-nowrap text-primary">
-        {fmtBillions(q.revenue)}
+      <div className="flex flex-col items-end leading-tight whitespace-nowrap text-primary">
+        <span>{fmtBillions(q.revenue)}</span>
         {q.revenue_yoy_pct != null && (
-          <span className="ml-1 text-muted">({percent(q.revenue_yoy_pct)})</span>
+          <span className="text-xs text-muted">({percent(q.revenue_yoy_pct)})</span>
         )}
-      </span>
+      </div>
     ),
   },
-  { id: 'gm', header: '毛利', numeric: true, render: (q) => fmtPct(q.gross_margin_pct, 1) },
-  { id: 'cfo', header: 'CFO', numeric: true, render: (q) => fmtBillions(q.operating_cash_flow) },
-  { id: 'ni', header: '净利润', numeric: true, render: (q) => fmtBillions(q.net_income) },
-  { id: 'ratio', header: 'CFO/净利', numeric: true, render: (q) => fmtMultFixed(q.cfo_to_net_income, 2) },
+  {
+    id: 'ni',
+    header: '净利',
+    numeric: true,
+    headerClassName: 'px-1.5 text-xs tracking-normal',
+    cellClassName: 'px-1.5 py-1.5 text-xs whitespace-nowrap',
+    render: (q) => fmtBillions(q.net_income),
+  },
+  {
+    id: 'gm',
+    header: '毛利',
+    numeric: true,
+    headerClassName: 'px-1.5 text-xs tracking-normal',
+    cellClassName: 'px-1.5 py-1.5 text-xs whitespace-nowrap',
+    render: (q) => fmtPct(q.gross_margin_pct, 1),
+  },
+  {
+    id: 'ratio',
+    header: 'CFO/净',
+    numeric: true,
+    headerClassName: 'px-1.5 text-xs tracking-normal',
+    cellClassName: 'px-1.5 py-1.5 text-xs whitespace-nowrap',
+    render: (q) => fmtMultFixed(q.cfo_to_net_income, 2),
+  },
 ]
 
 function parseFiniteNumber(raw: unknown): number | null {
@@ -939,7 +963,7 @@ export function QuickFactDrawer({
               )}
               {fact?.sector_etf && (
                 <Link
-                  to={`/market?tab=breadth_sectors&symbol=${encodeURIComponent(fact.sector_etf)}`}
+                  to={`/market?tab=sectors&symbol=${encodeURIComponent(fact.sector_etf)}`}
                   onClick={onClose}
                   className="inline-flex items-center gap-1 font-mono text-xs text-info transition-colors hover:text-primary"
                 >

@@ -323,6 +323,25 @@ describe('Wave B2 Institutional Tearsheet Components', () => {
     const readout = screen.getByTestId('monthly-heatmap-readout')
     expect(readout).toHaveTextContent('2020-03')
     expect(readout).toHaveTextContent('-3.40%')
+
+    // Normalize negative zero (-0.01 rounding to -0.0 -> 0.0)
+    renderWrapped(
+      <MonthlyReturnHeatmap
+        rows={[
+          {
+            year: 2025,
+            months: [-0.01, -0.02, null, null, null, null, null, null, null, null, null, null],
+            active_months: [-0.01, null, null, null, null, null, null, null, null, null, null, null],
+            ytd_pct: -0.01,
+            bench_b_ytd_pct: -0.01,
+            active_ytd_pp: -0.01,
+          },
+        ]}
+      />,
+    )
+    const allRegions = screen.getAllByRole('region', { name: '月度收益日历热力图' })
+    expect(allRegions[1]).not.toHaveTextContent('-0.0')
+    expect(allRegions[1]).toHaveTextContent('0.0%')
   })
 
   test('GateFunnelCard evaluates all 8 institutional hard gates, starts collapsed as 1-line summary pill, and expands on click', async () => {
@@ -393,6 +412,13 @@ describe('Wave B2 Institutional Tearsheet Components', () => {
     expect(ddTable).toHaveTextContent('2020-02-18')
     expect(ddTable).toHaveTextContent('-5.8%')
     expect(ddTable).toHaveTextContent('未回本(截尾)')
+    expect(within(ddTable).getAllByRole('columnheader').map((h) => h.textContent?.trim())).toEqual([
+      '#',
+      '峰值→谷底',
+      '回本',
+      '深度',
+      '跌/回',
+    ])
 
     // Per-leg attribution waterfall SVG
     expect(within(region).getByRole('img', { name: '单腿收益归因瀑布图' })).toBeInTheDocument()

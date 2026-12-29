@@ -715,6 +715,17 @@ function extractMonthValues(raw: Array<number | null> | Record<string, number | 
   })
 }
 
+function fmtSignedNoNegZero(val: number, digits = 1): string {
+  const clean = Math.abs(val) < 0.5 * 10 ** -digits ? 0 : val
+  return `${clean > 0 ? '+' : ''}${clean.toFixed(digits)}`
+}
+
+function fmtPctNoNegZero(val: number | null | undefined, digits = 1): string {
+  if (!isFiniteNum(val)) return '—'
+  const clean = Math.abs(val) < 0.5 * 10 ** -digits ? 0 : val
+  return `${clean > 0 ? '+' : ''}${clean.toFixed(digits)}%`
+}
+
 export function MonthlyReturnHeatmap({ rows, isPending }: { rows: readonly TearsheetCalendarReturnRow[] | undefined; isPending?: boolean }) {
   const [mode, setMode] = useState<HeatmapViewMode>('strategy')
   const [hovered, setHovered] = useState<{
@@ -826,28 +837,28 @@ export function MonthlyReturnHeatmap({ rows, isPending }: { rows: readonly Tears
                           active && 'ring-1 ring-warn/70',
                         )}
                       >
-                        {val != null ? `${val > 0 ? '+' : ''}${val.toFixed(1)}` : '—'}
+                        {val != null ? fmtSignedNoNegZero(val, 1) : '—'}
                       </button>
                     </td>
                   )
                 })}
                 <td style={darkDivergingCellStyle(row.ytd_pct, 24)} className="rounded px-2 py-1 text-right font-semibold whitespace-nowrap">
-                  {fmtFinitePct(row.ytd_pct, 1, true)}
+                  {fmtPctNoNegZero(row.ytd_pct, 1)}
                 </td>
-                <td className="px-2 py-1 text-right text-secondary whitespace-nowrap">{fmtFinitePct(row.bench_b_ytd_pct, 1, true)}</td>
+                <td className="px-2 py-1 text-right text-secondary whitespace-nowrap">{fmtPctNoNegZero(row.bench_b_ytd_pct, 1)}</td>
                 <td
                   className={cn(
                     'px-2 py-1 text-right font-medium whitespace-nowrap',
                     !isFiniteNum(row.active_ytd_pp)
                       ? 'text-muted'
-                      : row.active_ytd_pp > 0
-                        ? 'text-pos'
-                        : row.active_ytd_pp < 0
-                          ? 'text-neg'
-                          : 'text-primary',
+                      : Math.abs(row.active_ytd_pp) < 0.05
+                        ? 'text-primary'
+                        : row.active_ytd_pp > 0
+                          ? 'text-pos'
+                          : 'text-neg',
                   )}
                 >
-                  {isFiniteNum(row.active_ytd_pp) ? `${row.active_ytd_pp > 0 ? '+' : ''}${row.active_ytd_pp.toFixed(1)}` : '—'}
+                  {isFiniteNum(row.active_ytd_pp) ? fmtSignedNoNegZero(row.active_ytd_pp, 1) : '—'}
                 </td>
               </tr>
             ))}
@@ -1097,31 +1108,31 @@ export function RebalanceBlotterPanel({
             <p className="p-4 text-center text-secondary">暂无显著回撤记录。</p>
           ) : (
             <div className="overflow-x-auto">
-              <table className="w-full text-table tabular-nums" aria-label="历史前五大回撤表">
+              <table className="w-full text-xs tabular-nums" aria-label="历史前五大回撤表">
                 <thead className="border-b border-border bg-elevated text-xs text-secondary">
                   <tr>
-                    <th className="px-3 py-2 text-left font-medium">#</th>
-                    <th className="px-2 py-2 text-left font-medium">峰值 → 谷底</th>
-                    <th className="px-2 py-2 text-left font-medium">回本日期</th>
-                    <th className="px-2 py-2 text-right font-medium">最大深度</th>
-                    <th className="px-3 py-2 text-right font-medium">下跌 / 回本</th>
+                    <th className="px-1.5 py-1.5 text-left font-medium whitespace-nowrap">#</th>
+                    <th className="px-1.5 py-1.5 text-left font-medium whitespace-nowrap">峰值→谷底</th>
+                    <th className="px-1.5 py-1.5 text-left font-medium whitespace-nowrap">回本</th>
+                    <th className="px-1.5 py-1.5 text-right font-medium whitespace-nowrap">深度</th>
+                    <th className="px-1.5 py-1.5 text-right font-medium whitespace-nowrap">跌/回</th>
                   </tr>
                 </thead>
                 <tbody>
                   {drawdowns.map((dd) => (
                     <tr key={`${dd.rank}-${dd.start_date}`} className="border-b border-border last:border-b-0 hover:bg-hover/40">
-                      <td className="px-3 py-2 font-mono text-muted">#{dd.rank}</td>
-                      <td className="px-2 py-2 font-mono text-primary whitespace-nowrap">
-                        {dd.start_date} → {dd.trough_date}
+                      <td className="px-1.5 py-1.5 font-mono text-muted whitespace-nowrap">#{dd.rank}</td>
+                      <td className="px-1.5 py-1.5 font-mono text-primary whitespace-nowrap">
+                        {dd.start_date}→{dd.trough_date}
                       </td>
-                      <td className="px-2 py-2 font-mono text-secondary whitespace-nowrap">
+                      <td className="px-1.5 py-1.5 font-mono text-secondary whitespace-nowrap">
                         {dd.recovery_date ?? <StatusBadge tone="warn">未回本(截尾)</StatusBadge>}
                       </td>
-                      <td className="px-2 py-2 text-right font-mono font-semibold text-neg whitespace-nowrap">
+                      <td className="px-1.5 py-1.5 text-right font-mono font-semibold text-neg whitespace-nowrap">
                         {fmtDrawdownMag(dd.depth_pct, 1)}
                       </td>
-                      <td className="px-3 py-2 text-right font-mono text-secondary whitespace-nowrap">
-                        {dd.duration_sessions}d / {dd.recovery_sessions != null ? `${dd.recovery_sessions}d` : dd.censored ? '截尾' : '—'}
+                      <td className="px-1.5 py-1.5 text-right font-mono text-secondary whitespace-nowrap">
+                        {dd.duration_sessions}d/{dd.recovery_sessions != null ? `${dd.recovery_sessions}d` : dd.censored ? '截尾' : '—'}
                       </td>
                     </tr>
                   ))}

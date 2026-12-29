@@ -933,4 +933,34 @@ describe('v8 Active DeepSeek Command Copilot Drawer (AiSynthesisDrawer + AiActio
     expect(chatCalls).toBe(0)
     expect(textarea).toHaveValue('ni hao')
   })
+
+  test('v20.2: maps internal subTab and raw model IDs to readable Chinese labels while preserving data-model attribute', async () => {
+    vi.stubGlobal(
+      'fetch',
+      vi.fn(async (input: RequestInfo | URL) => {
+        const url = new URL(typeof input === 'string' ? input : input instanceof URL ? input.toString() : input.url)
+        if (url.pathname === '/ai/health') return json(ONLINE_HEALTH)
+        return new Response('{}', { status: 404 })
+      }),
+    )
+
+    const cases: ReadonlyArray<[string, string]> = [
+      ['holdings', '核心观察'],
+      ['watchlist', '待买与观察'],
+      ['val_lite', '估值总表'],
+      ['alerts', '条件提醒'],
+    ]
+    for (const [rawTab, zhLabel] of cases) {
+      const { unmount } = renderDrawer(`/portfolio?tab=${rawTab}`, {
+        initialContext: { page: 'portfolio', subTab: rawTab },
+      })
+      const ribbon = await screen.findByLabelText('当前上下文')
+      await waitFor(() => expect(ribbon).toHaveAttribute('data-model', 'deepseek-reasoner'))
+      expect(ribbon).toHaveTextContent(zhLabel)
+      expect(ribbon).toHaveTextContent('深度推理')
+      expect(ribbon).not.toHaveTextContent(rawTab)
+      expect(ribbon).not.toHaveTextContent('deepseek-reasoner')
+      unmount()
+    }
+  })
 })

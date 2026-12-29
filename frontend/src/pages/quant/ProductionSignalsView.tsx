@@ -943,7 +943,8 @@ function P3SectorRotationCard({
                   {activeRows.map((item) => {
                     const statusKey = normalizeP3OverlayStatus(item.status)
                     const statusMeta = statusKey ? P3_STATUS_META[statusKey] : null
-                    const deltaPp = item.delta_sleeve_weight_1w * 100
+                    const deltaPpRaw = item.delta_sleeve_weight_1w * 100
+                    const deltaPp = Math.abs(deltaPpRaw) < 0.05 ? 0 : deltaPpRaw
                     const stopDistPct =
                       isNum(item.atr20_stop_ref) && isNum(item.close) && item.close > 0
                         ? ((item.atr20_stop_ref - item.close) / item.close) * 100

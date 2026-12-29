@@ -1,6 +1,7 @@
 import { useQuery } from '@tanstack/react-query'
 import { ArrowLeft, ArrowRight, Clock, Lock, ShieldAlert, ShieldCheck, X } from 'lucide-react'
 import { lazy, Suspense, useCallback, useEffect, useMemo, useRef, useState } from 'react'
+import { createPortal } from 'react-dom'
 import { Link, useSearchParams } from 'react-router'
 import {
   type CatalogItem,
@@ -459,51 +460,54 @@ function QuantLabView() {
         )}
       </div>
 
-      {/* Demoted Slide-Over Audit Drawer for Immutable Hash-Chain Ledger */}
-      {ledgerOpen && (
-        <div
-          className="fixed inset-0 z-40 flex justify-end bg-slate-900/25 backdrop-blur-[2px]"
-          onClick={closeLedgerDrawer}
-        >
+      {/* Demoted Slide-Over Audit Drawer for Immutable Hash-Chain Ledger (portaled above app header z-30 stacking context) */}
+      {ledgerOpen &&
+        createPortal(
           <div
-            role="dialog"
-            aria-modal="true"
-            aria-label="不可篡改账本审计抽屉"
-            className="tb-quartz-rail flex h-full w-full max-w-[920px] flex-col"
-            onClick={(e) => e.stopPropagation()}
+            data-testid="ledger-audit-overlay"
+            className="fixed inset-0 z-50 flex justify-end bg-slate-900/25 backdrop-blur-[2px]"
+            onClick={closeLedgerDrawer}
           >
-            <header className="tb-drawer-header flex items-center justify-between gap-3 border-b border-border bg-elevated/60 px-5 py-3.5">
-              <div className="flex items-center gap-2">
-                {anyChainInvalid ? (
-                  <ShieldAlert className="h-4 w-4 text-neg" aria-hidden="true" />
-                ) : (
-                  <ShieldCheck className="h-4 w-4 text-pos" aria-hidden="true" />
-                )}
-                <h2 className="tb-hero-metallic text-heading font-semibold tracking-tight">防过拟合不可篡改审计账本</h2>
+            <div
+              role="dialog"
+              aria-modal="true"
+              aria-label="不可篡改账本审计抽屉"
+              className="tb-quartz-rail flex h-full w-full max-w-[920px] flex-col"
+              onClick={(e) => e.stopPropagation()}
+            >
+              <header className="tb-drawer-header flex items-center justify-between gap-3 border-b border-border bg-elevated/60 px-5 py-3.5">
+                <div className="flex items-center gap-2">
+                  {anyChainInvalid ? (
+                    <ShieldAlert className="h-4 w-4 text-neg" aria-hidden="true" />
+                  ) : (
+                    <ShieldCheck className="h-4 w-4 text-pos" aria-hidden="true" />
+                  )}
+                  <h2 className="tb-hero-metallic text-heading font-semibold tracking-tight">防过拟合不可篡改审计账本</h2>
+                </div>
+                <button
+                  type="button"
+                  onClick={closeLedgerDrawer}
+                  aria-label="关闭审计账本抽屉"
+                  className="inline-flex h-7 w-7 items-center justify-center rounded-md text-secondary transition-colors hover:bg-hover hover:text-primary"
+                >
+                  <X className="h-4 w-4" aria-hidden="true" />
+                </button>
+              </header>
+              <div className="min-h-0 flex-1 overflow-y-auto p-4">
+                <Suspense fallback={<PageSkeleton />}>
+                  <UnifiedLedgerPanel
+                    key={`ledger-${ledgerScope}`}
+                    events={events}
+                    initialScope={ledgerScope}
+                    onInspectEvent={(key, version) => selectEvent(key, version)}
+                    onInspectStrategy={inspectStrategy}
+                  />
+                </Suspense>
               </div>
-              <button
-                type="button"
-                onClick={closeLedgerDrawer}
-                aria-label="关闭审计账本抽屉"
-                className="inline-flex h-7 w-7 items-center justify-center rounded-md text-secondary transition-colors hover:bg-hover hover:text-primary"
-              >
-                <X className="h-4 w-4" aria-hidden="true" />
-              </button>
-            </header>
-            <div className="min-h-0 flex-1 overflow-y-auto p-4">
-              <Suspense fallback={<PageSkeleton />}>
-                <UnifiedLedgerPanel
-                  key={`ledger-${ledgerScope}`}
-                  events={events}
-                  initialScope={ledgerScope}
-                  onInspectEvent={(key, version) => selectEvent(key, version)}
-                  onInspectStrategy={inspectStrategy}
-                />
-              </Suspense>
             </div>
-          </div>
-        </div>
-      )}
+          </div>,
+          document.body,
+        )}
     </main>
   )
 }

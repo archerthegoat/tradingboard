@@ -234,7 +234,7 @@ export function TriggerComposerCard({
         <div className="flex flex-wrap items-center gap-2">
           <PlusCircle className="h-4 w-4 text-info" aria-hidden="true" />
           <h2 className="text-table font-semibold text-primary">新建条件提醒</h2>
-          <StatusBadge tone="info">0-LLM 直连提案</StatusBadge>
+          <StatusBadge tone="info">直连确认提案</StatusBadge>
           <StatusBadge tone="neutral">需人工一键确认</StatusBadge>
         </div>
         <div className="flex flex-wrap items-center gap-1.5" role="group" aria-label="快捷预设填充">

@@ -611,7 +611,7 @@ export function PortfolioPage() {
           >
             <div className="flex flex-wrap items-center gap-2">
               <span className="text-table font-semibold text-primary">手动管理自选</span>
-              <StatusBadge tone="info">0-LLM 直连确认卡</StatusBadge>
+              <StatusBadge tone="info">直连确认卡</StatusBadge>
               <span className="text-xs text-muted">仅同步股票代码（不含权重 / 股数 / 金额）</span>
             </div>
 
@@ -1053,9 +1053,9 @@ export function PortfolioPage() {
           </section>
         )}
 
-        {/* Sub-Tab 3: val-lite 轻量估值总表 */}
+        {/* Sub-Tab 3: 轻量估值总表 */}
         {effectiveSubTab === 'val_lite' && (
-          <section aria-label="val-lite 轻量估值总表工作区" data-testid="portfolio-tab-val-lite" className="flex flex-col gap-3">
+          <section aria-label="轻量估值总表工作区" data-testid="portfolio-tab-val-lite" className="flex flex-col gap-3">
             <ValLiteTable rows={allWatchlistRows} />
           </section>
         )}
