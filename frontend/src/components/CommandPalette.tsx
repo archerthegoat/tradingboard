@@ -146,7 +146,7 @@ function buildAmbientEntry(ambientOnly: boolean): PaletteEntry {
     kind: 'ambient',
     code: 'UI',
     label: ambientOnly ? '显示 Copilot 侧栏' : '切换仅 Ambient 极简模式',
-    subtitle: ambientOnly ? '恢复顶栏 AI Copilot 入口与侧栏快捷控制' : '隐藏顶栏 AI Copilot 按钮并收起侧栏，保留 ⌘K 与速览',
+    subtitle: ambientOnly ? '恢复底部 问 DSH 入口与侧栏快捷控制' : '隐藏底部 问 DSH 按钮并收起侧栏，保留 ⌘K 与速览',
     badges: [ambientOnly ? '当前极简' : '界面模式'],
   }
 }

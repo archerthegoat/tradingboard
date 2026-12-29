@@ -198,6 +198,21 @@ const PAGE_LABELS: Record<string, string> = {
   events: '事件验证',
 }
 
+const SUB_TAB_LABELS: Record<string, string> = {
+  holdings: '核心观察',
+  plan: '待买与观察',
+  watchlist: '待买与观察',
+  val_lite: '估值总表',
+  triggers: '条件提醒',
+  alerts: '条件提醒',
+  dossiers: '估值档案复核',
+}
+
+const MODEL_LABELS: Record<string, string> = {
+  'deepseek-reasoner': '深度推理',
+  'deepseek-chat': '极速模式',
+}
+
 function cleanSymbolParam(raw: string | null | undefined): string | null {
   if (!raw) return null
   const upper = raw.trim().toUpperCase()
@@ -1043,9 +1058,20 @@ function AiCopilotDrawerPanel({
   if (uiContext.combinerState && uiContext.combinerState.ids.length > 0) {
     contextMetaParts.push(`组合 ${uiContext.combinerState.ids.length} 策略 · ${uiContext.combinerState.weighting}`)
   }
-  if (healthState === 'online' && health) {
-    contextMetaParts.push(mode === 'deep' ? health.deep_model : health.fast_model)
+  const activeModelId =
+    healthState === 'online' && health
+      ? mode === 'deep'
+        ? health.deep_model
+        : health.fast_model
+      : null
+  const activeModelLabel = activeModelId ? (MODEL_LABELS[activeModelId] ?? activeModelId) : null
+  if (activeModelLabel) {
+    contextMetaParts.push(activeModelLabel)
   }
+  const subTabLabel =
+    uiContext.subTab && uiContext.subTab !== uiContext.page
+      ? (SUB_TAB_LABELS[uiContext.subTab] ?? uiContext.subTab)
+      : null
 
   const hasChartDropPayload = (dt: DataTransfer | null | undefined) => {
     if (ws.draggingChart !== null || ws.draggingModule !== null) return true
@@ -1108,10 +1134,14 @@ function AiCopilotDrawerPanel({
               </StatusBadge>
             </div>
 
-            <div aria-label="当前上下文" className="flex flex-wrap items-center gap-x-1.5 gap-y-1 font-mono text-xs text-secondary">
+            <div
+              aria-label="当前上下文"
+              data-model={activeModelId ?? undefined}
+              className="flex flex-wrap items-center gap-x-1.5 gap-y-1 font-mono text-xs text-secondary"
+            >
               <span className="font-sans">
                 上下文：<strong className="font-medium text-primary">{pageLabel}</strong>
-                {uiContext.subTab && uiContext.subTab !== uiContext.page ? ` · ${uiContext.subTab}` : ''}
+                {subTabLabel && subTabLabel !== pageLabel ? ` · ${subTabLabel}` : ''}
               </span>
               {contextMetaParts.length > 0 && (
                 <span className="text-secondary">· {contextMetaParts.join(' · ')}</span>
@@ -1255,21 +1285,25 @@ function AiCopilotDrawerPanel({
                           data-testid="copilot-assistant-turn"
                           className="space-y-2.5 rounded-xl border border-border bg-elevated/75 p-3.5"
                         >
-                          {(turnCitation || turn.streaming) && (
-                            <div className="flex flex-wrap items-center justify-between gap-2 border-b border-border pb-2 text-xs">
-                              <span className="font-mono text-muted">
-                                {turn.meta?.model ?? (mode === 'deep' ? health?.deep_model : health?.fast_model)}
-                              </span>
-                              <div className="flex flex-wrap items-center gap-1.5">
-                                {turnCitation && (
-                                  <span className="rounded border border-info/25 bg-info/10 px-1.5 py-0.5 font-mono text-xs text-info">
-                                    {turnCitation}
-                                  </span>
-                                )}
-                                {turn.streaming && <StatusBadge tone="info">流式执行中…</StatusBadge>}
+                          {(turnCitation || turn.streaming) && (() => {
+                            const turnModelId = turn.meta?.model ?? (mode === 'deep' ? health?.deep_model : health?.fast_model)
+                            const turnModelLabel = turnModelId ? (MODEL_LABELS[turnModelId] ?? turnModelId) : undefined
+                            return (
+                              <div className="flex flex-wrap items-center justify-between gap-2 border-b border-border pb-2 text-xs">
+                                <span data-model={turnModelId ?? undefined} className="font-mono text-muted">
+                                  {turnModelLabel}
+                                </span>
+                                <div className="flex flex-wrap items-center gap-1.5">
+                                  {turnCitation && (
+                                    <span className="rounded border border-info/25 bg-info/10 px-1.5 py-0.5 font-mono text-xs text-info">
+                                      {turnCitation}
+                                    </span>
+                                  )}
+                                  {turn.streaming && <StatusBadge tone="info">流式执行中…</StatusBadge>}
+                                </div>
                               </div>
-                            </div>
-                          )}
+                            )
+                          })()}
 
                           <ToolTraceList traces={turn.toolTraces} turnFailed={Boolean(turn.error)} />
 

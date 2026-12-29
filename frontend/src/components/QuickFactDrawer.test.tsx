@@ -456,7 +456,7 @@ test('v8 Global Ticker Inspector renders 3 Obsidian tabs (Tab 1 triggers + 4 pre
   expect(drawer).toHaveTextContent('已建档')
   expect(within(drawer).getByRole('link', { name: /板块 XLK/ })).toHaveAttribute(
     'href',
-    '/market?tab=breadth_sectors&symbol=XLK',
+    '/market?tab=sectors&symbol=XLK',
   )
 
   // PendingReviewSection is pinned at the top of Tab 1 (速览) when present!
@@ -536,7 +536,10 @@ test('v8 Global Ticker Inspector renders 3 Obsidian tabs (Tab 1 triggers + 4 pre
   })
   expect(await within(drawer).findByText('5 年估值河流与分位价带')).toBeInTheDocument()
   expect(await within(drawer).findByTestId('quarterly-quality-bars')).toBeInTheDocument()
-  expect(within(drawer).getByRole('table', { name: '近 4 季财务质检表' })).toBeInTheDocument()
+  const qTable = within(drawer).getByRole('table', { name: '近 4 季财务质检表' })
+  const qHeaders = within(qTable).getAllByRole('columnheader')
+  expect(qHeaders.map((h) => h.textContent?.trim())).toEqual(['季度', '营收', '净利', '毛利', 'CFO/净'])
+  expect(qHeaders.every((h) => h.className.includes('px-1.5'))).toBe(true)
   const peersTable = within(drawer).getByRole('table', { name: '自动同业对比表' })
   expect(peersTable).toHaveTextContent('AMD')
   expect(peersTable).toHaveTextContent('AVGO')

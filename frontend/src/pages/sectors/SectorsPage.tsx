@@ -938,24 +938,24 @@ function RankingTable(p: {
         >
           <thead className="sticky top-0 z-10 bg-surface text-xs text-muted">
             <tr className="border-b border-border">
-              <th className="h-9 px-2.5 text-left font-medium">板块</th>
-              <th className="h-9 px-1.5 text-right font-semibold text-primary">
+              <th className="h-9 px-2 text-left font-medium">板块</th>
+              <th className="h-9 px-1 text-right font-semibold text-primary whitespace-nowrap">
                 <SortHeader label="1D" active={p.sort === 'rel_1d'} onClick={() => p.onSort('rel_1d')} />
               </th>
-              <th className="h-9 px-1.5 text-right font-medium">
+              <th className="h-9 px-1 text-right font-medium whitespace-nowrap">
                 <SortHeader label="1W" active={p.sort === 'rel_1w'} onClick={() => p.onSort('rel_1w')} />
               </th>
-              <th className="h-9 px-1.5 text-right font-medium text-muted/80">
+              <th className="h-9 px-1 text-right font-medium text-muted/80 whitespace-nowrap">
                 <SortHeader label="1M" active={p.sort === 'rel_1m'} onClick={() => p.onSort('rel_1m')} />
               </th>
               <th
-                className="h-9 px-1.5 text-right font-medium"
+                className="h-9 px-1 text-right font-medium whitespace-nowrap"
                 title="当日盘中大单净额与大单占成交额%（盘中大单代理，非官方申赎）"
               >
                 <SortHeader label="当日大单" active={p.sort === 'large_net'} onClick={() => p.onSort('large_net')} />
               </th>
               <th
-                className="h-9 px-2.5 text-right font-medium whitespace-nowrap"
+                className="h-9 px-2 text-right font-medium whitespace-nowrap"
                 title="近 5 日容错累计大单净额（括号为实际有快照天数 k/5日）"
               >
                 <SortHeader label="5D 累计" active={p.sort === 'large_net_5d'} onClick={() => p.onSort('large_net_5d')} />
@@ -977,6 +977,14 @@ function RankingTable(p: {
                 isSignificantOutflow(row.large_net_pct_dv) &&
                 (regime === 'sustained_outflow' || regime === 'distribution')
               const { gemTone, accentVar } = resolveRankingRowTone(row, showRoseOutflowPill)
+              const p3Status = p.p3StatusBySymbol?.[row.symbol.toUpperCase()]
+              const hasInlineBadges =
+                p.effectiveGroup === 'themes' ||
+                Boolean(p3Status) ||
+                showIncomplete ||
+                Boolean(row.is_local_hype) ||
+                Boolean(row.is_high_beta_theme) ||
+                row.weighting_mode === 'equal_weight_fallback'
               return (
                 <tr
                   key={row.symbol}
@@ -1019,90 +1027,98 @@ function RankingTable(p: {
                           : 'hover:bg-hover/50',
                   )}
                 >
-                  <td className="px-2.5 py-2 whitespace-nowrap">
-                    <span className="inline-flex items-center gap-1.5">
-                      <StatusGem tone={gemTone} className="shrink-0" />
-                      <span
-                        className="inline-flex items-baseline gap-1"
-                        title={assetClass === 'basket' ? formatBasketTooltip(row.symbol, row.label) : identity.dual}
-                      >
-                        <span className="font-medium text-primary">{identity.name}</span>
-                        {identity.name !== identity.code && (
-                          <>
-                            <span className="text-xs text-muted">·</span>
-                            <span className="font-mono text-xs text-secondary">{identity.code}</span>
-                          </>
+                  <td className="max-w-[240px] px-2 py-1.5">
+                    <div className="flex flex-col gap-0.5">
+                      <span className="inline-flex min-w-0 items-center gap-1.5">
+                        <StatusGem tone={gemTone} className="shrink-0" />
+                        <span
+                          className="inline-flex min-w-0 items-baseline gap-1 whitespace-nowrap"
+                          title={assetClass === 'basket' ? formatBasketTooltip(row.symbol, row.label) : identity.dual}
+                        >
+                          <span className="truncate font-medium text-primary">{identity.name}</span>
+                          {identity.name !== identity.code && (
+                            <>
+                              <span className="text-xs text-muted">·</span>
+                              <span className="shrink-0 font-mono text-xs text-secondary">{identity.code}</span>
+                            </>
+                          )}
+                        </span>
+                        {row.gap && (
+                          <span
+                            title={sanitizeSectorGapText(row.gap)}
+                            aria-label={`数据缺口：${sanitizeSectorGapText(row.gap)}`}
+                            className="inline-flex shrink-0 text-muted hover:text-primary"
+                          >
+                            <Info className="h-3.5 w-3.5" aria-hidden="true" />
+                          </span>
                         )}
                       </span>
-                      {p.effectiveGroup === 'themes' && (
-                        <StatusBadge tone={classBadge.tone} title={classBadge.title}>
-                          {classBadge.label}
-                        </StatusBadge>
+                      {hasInlineBadges && (
+                        <div className="flex flex-wrap items-center gap-1 pl-3">
+                          {p.effectiveGroup === 'themes' && (
+                            <StatusBadge tone={classBadge.tone} title={classBadge.title} className="px-1.5 py-0">
+                              {classBadge.label}
+                            </StatusBadge>
+                          )}
+                          {p3Status && (() => {
+                            const p3 = P3_STATUS_META[p3Status]
+                            return (
+                              <StatusBadge
+                                tone={p3.tone}
+                                title={`P3 周度行业轮动：${p3.label}`}
+                                className="px-1.5 py-0"
+                              >
+                                {p3.label}
+                              </StatusBadge>
+                            )
+                          })()}
+                          {showIncomplete && (
+                            <span
+                              data-incomplete="true"
+                              aria-label={`覆盖${row.bar_coverage_pct != null ? `${Math.round(row.bar_coverage_pct)}%` : '不足'}`}
+                              title={`K线覆盖不足 · 当前覆盖 ${row.bar_coverage_pct != null ? `${Math.round(row.bar_coverage_pct)}%` : '—'}`}
+                              className="font-mono text-xs text-muted tabular-nums"
+                            >
+                              覆盖{row.bar_coverage_pct != null ? `${Math.round(row.bar_coverage_pct)}%` : '—'}
+                            </span>
+                          )}
+                          {row.is_local_hype && (
+                            <StatusBadge
+                              tone="warn"
+                              title={`情绪股贡献 ${row.hype_share_1w != null ? `${(row.hype_share_1w * 100).toFixed(0)}%` : '—'}`}
+                              className="px-1.5 py-0"
+                            >
+                              <span aria-label="窄涨失真警报">窄涨失真</span>
+                            </StatusBadge>
+                          )}
+                          {row.is_high_beta_theme && (
+                            <StatusBadge
+                              tone="neutral"
+                              title="主题高波动成分占比较高，但未触发窄涨失真"
+                              className="border-border-strong bg-elevated px-1.5 py-0 text-secondary"
+                            >
+                              高弹性主题
+                            </StatusBadge>
+                          )}
+                          {row.weighting_mode === 'equal_weight_fallback' && (
+                            <StatusBadge tone="neutral" title="市值覆盖历史不足，回退等权基准" className="px-1.5 py-0">
+                              EW
+                            </StatusBadge>
+                          )}
+                        </div>
                       )}
-                      {p.p3StatusBySymbol?.[row.symbol.toUpperCase()] && (() => {
-                        const p3 = P3_STATUS_META[p.p3StatusBySymbol[row.symbol.toUpperCase()]!]
-                        return (
-                          <StatusBadge
-                            tone={p3.tone}
-                            title={`P3 周度行业轮动：${p3.label}`}
-                          >
-                            {p3.label}
-                          </StatusBadge>
-                        )
-                      })()}
-                      {showIncomplete && (
-                        <span
-                          data-incomplete="true"
-                          aria-label={`覆盖${row.bar_coverage_pct != null ? `${Math.round(row.bar_coverage_pct)}%` : '不足'}`}
-                          title={`K线覆盖不足 · 当前覆盖 ${row.bar_coverage_pct != null ? `${Math.round(row.bar_coverage_pct)}%` : '—'}`}
-                          className="font-mono text-xs text-muted tabular-nums"
-                        >
-                          覆盖{row.bar_coverage_pct != null ? `${Math.round(row.bar_coverage_pct)}%` : '—'}
-                        </span>
-                      )}
-                      {row.is_local_hype && (
-                        <StatusBadge
-                          tone="warn"
-                          title={`情绪股贡献 ${row.hype_share_1w != null ? `${(row.hype_share_1w * 100).toFixed(0)}%` : '—'}`}
-                        >
-                          <span aria-label="窄涨失真警报">窄涨失真</span>
-                        </StatusBadge>
-                      )}
-                      {row.is_high_beta_theme && (
-                        <StatusBadge
-                          tone="neutral"
-                          title="主题高波动成分占比较高，但未触发窄涨失真"
-                          className="border-border-strong bg-elevated text-secondary"
-                        >
-                          高弹性主题
-                        </StatusBadge>
-                      )}
-                      {row.weighting_mode === 'equal_weight_fallback' && (
-                        <StatusBadge tone="neutral" title="市值覆盖历史不足，回退等权基准">
-                          EW
-                        </StatusBadge>
-                      )}
-                      {row.gap && (
-                        <span
-                          title={sanitizeSectorGapText(row.gap)}
-                          aria-label={`数据缺口：${sanitizeSectorGapText(row.gap)}`}
-                          className="inline-flex text-muted hover:text-primary"
-                        >
-                          <Info className="h-3.5 w-3.5" aria-hidden="true" />
-                        </span>
-                      )}
-                    </span>
+                    </div>
                   </td>
-                  <td className="px-1.5 py-2 text-right font-mono font-semibold" style={strength(row.rel_1d)}>
+                  <td className="px-1 py-1.5 text-right font-mono font-semibold whitespace-nowrap" style={strength(row.rel_1d)}>
                     {percent(row.rel_1d)}
                   </td>
-                  <td className="px-1.5 py-2 text-right font-mono" style={strength(row.rel_1w)}>
+                  <td className="px-1 py-1.5 text-right font-mono whitespace-nowrap" style={strength(row.rel_1w)}>
                     {percent(row.rel_1w)}
                   </td>
-                  <td className="px-1.5 py-2 text-right font-mono opacity-75" style={strength(row.rel_1m)}>
+                  <td className="px-1 py-1.5 text-right font-mono opacity-75 whitespace-nowrap" style={strength(row.rel_1m)}>
                     {percent(row.rel_1m)}
                   </td>
-                  <td className="px-1.5 py-2 text-right font-mono whitespace-nowrap">
+                  <td className="px-1 py-1.5 text-right font-mono whitespace-nowrap">
                     <div className={cn('font-medium', changeColor(row.large_net))}>{money(row.large_net)}</div>
                     {hasPctDv && (
                       <div className="text-xs text-muted">
@@ -1112,7 +1128,7 @@ function RankingTable(p: {
                     )}
                   </td>
                   <td
-                    className="px-2.5 py-2 text-right font-mono whitespace-nowrap"
+                    className="px-2 py-1.5 text-right font-mono whitespace-nowrap"
                     title={regimeMeta ? `${regimeMeta.badge}：${regimeMeta.desc}` : undefined}
                   >
                     <div className={changeColor(row.large_net_5d)}>{money(row.large_net_5d)}</div>

@@ -1381,6 +1381,10 @@ def _resolve_primary_multiple_value(row: valuation_screen.ValuationFactsRow) -> 
         raw = row.forward_pe_fy1 if row.forward_pe_fy1 is not None else row.ttm_pe
     else:
         raw = row.ev_ntm_sales if row.ev_ntm_sales is not None else row.ev_sales_ttm
+    if raw is None and row.val_lite is not None and row.val_lite.primary_multiple is not None:
+        raw = row.val_lite.primary_multiple
+    else:
+        pass
     if raw is None or not math.isfinite(float(raw)):
         return None
     else:
@@ -2469,6 +2473,14 @@ def _build_fx_gold_scalars(
         if (usdjpy is not None and usdjpy.change_1w is not None)
         else (jpy_alert.usdjpy_5d_pct if jpy_alert is not None else None)
     )
+    jpy_state: risk.State | None = usdjpy.state if usdjpy is not None else None
+    if jpy_alert is not None and jpy_alert.active:
+        if jpy_alert.tone == "neg":
+            jpy_state = "high"
+        else:
+            jpy_state = "high" if jpy_state == "high" else "alert"
+    else:
+        pass
     return [
         RadarFxGoldItemModel(
             key="dxy",
@@ -2494,7 +2506,7 @@ def _build_fx_gold_scalars(
             label="USD/JPY",
             value=jpy_val,
             change_1w=jpy_1w,
-            state=usdjpy.state if usdjpy is not None else None,
+            state=jpy_state,
             as_of=(
                 usdjpy.as_of
                 if usdjpy is not None
@@ -2682,11 +2694,25 @@ def _build_cockpit_scalars(
         rotation_counts = None
 
     try:
-        opt_panel = options_screen.build_options_structure(
+        spx_gex = ms_full.spx_gex
+        if spx_gex is not None and spx_gex.available:
+            gex_val = spx_gex.value_bn
+            gex_reg = spx_gex.regime
+        else:
+            gex_val = None
+            gex_reg = "unavailable"
+        opt_key = f"options:radar:v1:sym=SPY:gex={gex_val}:{gex_reg}:ref={ms_full.as_of or ''}"
+        opt_panel = memo.remember_obj(
             conn,
-            as_of=None,
-            opex_ref_date=ms_full.as_of,
-            symbol="SPY",
+            opt_key,
+            lambda: options_screen.build_options_structure(
+                conn,
+                gex_value_bn=gex_val,
+                gex_regime=gex_reg,
+                as_of=None,
+                opex_ref_date=ms_full.as_of,
+                symbol="SPY",
+            ),
         )
         pcr_wanted = {"SPY", "QQQ", "IWM"}
         vol_pcr = [r for r in opt_panel.volume_pcr if r.symbol.upper() in pcr_wanted]
@@ -2709,14 +2735,31 @@ def _build_cockpit_scalars(
     )
 
 
+def _read_enriched_events_radar_cached(conn: sqlite3.Connection) -> EnrichedEventsRadarResponse:
+    ewm = _events_db_watermark(conn)
+    key = f"events_radar:obj:v1:e={ewm[0]}:{ewm[1]}:{ewm[2]}:{ewm[3]}:{ewm[4]}"
+    return memo.remember_obj(conn, key, lambda: _build_enriched_events_radar(conn))
+
+
 def _build_radar_core_uncached(conn: sqlite3.Connection, now: datetime) -> RadarScreenResponse:
     """Build market/events/strategies core strictly independent of watchlist state."""
     ms_full = market_screen.market_screen(conn)
     market_summary = _build_market_summary(conn, ms=ms_full)
-    collateral_state = _build_collateral_state(conn)
-    vol_term_hysteresis = _build_vol_term_hysteresis(conn)
+    if ms_full.collateral_state is not None and ms_full.collateral_state.state_code != "unknown":
+        collateral_state = RadarCollateralStateModel(**ms_full.collateral_state.model_dump())
+    else:
+        collateral_state = _build_collateral_state(conn)
+    if (
+        ms_full.vol_term_hysteresis is not None
+        and ms_full.vol_term_hysteresis.term_state != "missing"
+    ):
+        vol_term_hysteresis = RadarVolTermHysteresisModel(
+            **ms_full.vol_term_hysteresis.model_dump(exclude={"history"})
+        )
+    else:
+        vol_term_hysteresis = _build_vol_term_hysteresis(conn)
     spx_path_summary = volatility_screen.build_spx_path_summary(conn, as_of=ms_full.as_of)
-    events_radar = _build_enriched_events_radar(conn)
+    events_radar = _read_enriched_events_radar_cached(conn)
 
     active_events: list[RadarActiveEventItemModel] = []
     warning_events: list[RadarActiveEventItemModel] = []
@@ -3210,13 +3253,13 @@ def _radar_core_cache_key(conn: sqlite3.Connection) -> str:
     ewm = _events_db_watermark(conn)
     cwm = _radar_core_extra_watermark(conn)
     return (
-        f"screen_radar:core:v10:s={swm[0]}:{swm[1]}:{swm[2]}:{swm[3]}:{swm[4]}:{swm[5]}"
+        f"screen_radar:core:v11:s={swm[0]}:{swm[1]}:{swm[2]}:{swm[3]}:{swm[4]}:{swm[5]}"
         f":e={ewm[0]}:{ewm[1]}:{ewm[2]}:{ewm[3]}:{ewm[4]}:c={cwm}"
     )
 
 
 def _radar_wl_cache_key(conn: sqlite3.Connection) -> str:
-    return f"screen_radar:wl:v10:w={_radar_wl_watermark(conn)}"
+    return f"screen_radar:wl:v11:w={_radar_wl_watermark(conn)}"
 
 
 def _radar_cache_key(conn: sqlite3.Connection) -> str:
@@ -3225,7 +3268,7 @@ def _radar_cache_key(conn: sqlite3.Connection) -> str:
     cwm = _radar_core_extra_watermark(conn)
     wwm = _radar_wl_watermark(conn)
     return (
-        f"screen_radar:wl:http:v10:s={swm[0]}:{swm[1]}:{swm[2]}:{swm[3]}:{swm[4]}:{swm[5]}"
+        f"screen_radar:wl:http:v11:s={swm[0]}:{swm[1]}:{swm[2]}:{swm[3]}:{swm[4]}:{swm[5]}"
         f":e={ewm[0]}:{ewm[1]}:{ewm[2]}:{ewm[3]}:{ewm[4]}:c={cwm}:w={wwm}"
     )
 

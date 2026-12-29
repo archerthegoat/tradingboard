@@ -98,13 +98,27 @@ const SANDBOX_EXPLAINER = [
 ] as const
 
 function extractFactorDiscriminator(expr: string): string {
-  const nums = expr.match(/\b\d+\b/g)
-  const ops = expr.match(/\b(?:roc|vol|sma|ema|rsi|atr|ts_zscore|ts_rank|cs_rank|rs|zscore|stddev)\b/gi)
-  if (ops && nums && nums.length > 0) {
-    return `${ops[ops.length - 1]!.toLowerCase()}(${nums.slice(0, 2).join(',')})`
+  const compact = expr.replace(/\s+/g, '')
+  const nums = compact.match(/\b\d+\b/g)
+  const outerOps: string[] = []
+  let rest = compact
+  while (true) {
+    const m = rest.match(/^(-?)(cs_rank|ts_zscore|ts_rank|ts_mean|ts_std|clip|abs|sign|rank|zscore)\(/i)
+    if (!m) break
+    outerOps.push(`${m[1]}${m[2]!.toLowerCase()}`)
+    rest = rest.slice(m[0].length)
   }
-  if (nums && nums.length > 0) return `${nums[0]}d`
-  return expr.slice(0, 18)
+  const innerSign = rest.startsWith('-') ? '-' : ''
+  const innerOps = rest.match(/\b(?:roc|vol|sma|ema|rsi|atr|rs|stddev|skew|corr)\b/gi)
+  const primaryOp = innerOps?.[0]?.toLowerCase()
+  if (outerOps.length > 0 && primaryOp && nums && nums.length > 0) {
+    return `${outerOps.join('·')}(${innerSign}${primaryOp}(${nums.slice(0, 3).join(',')}))`
+  }
+  if (primaryOp && nums && nums.length > 0) {
+    return `${innerSign}${primaryOp}(${nums.slice(0, 3).join(',')})`
+  }
+  if (nums && nums.length > 0) return `${innerSign}${nums.slice(0, 3).join(',')}d`
+  return compact.slice(0, 24)
 }
 
 const IC_DECAY_HORIZONS = [1, 5, 10, 21] as const
@@ -206,6 +220,34 @@ export function FactorLabView({
     }
     return new Set(Array.from(counts.entries()).filter(([, c]) => c > 1).map(([n]) => n))
   }, [allFactors])
+
+  const discriminatorByHash = useMemo(() => {
+    const out = new Map<string, string>()
+    const byName = new Map<string, FactorLabItem[]>()
+    for (const item of allFactors) {
+      if (!duplicateFactorNames.has(item.name)) continue
+      const list = byName.get(item.name) ?? []
+      list.push(item)
+      byName.set(item.name, list)
+    }
+    for (const items of byName.values()) {
+      const counts = new Map<string, number>()
+      const prelim = items.map((item) => {
+        const label = extractFactorDiscriminator(item.expression)
+        counts.set(label, (counts.get(label) ?? 0) + 1)
+        return { hash: item.expr_hash, expr: item.expression, label }
+      })
+      for (const entry of prelim) {
+        out.set(
+          entry.hash,
+          (counts.get(entry.label) ?? 0) > 1
+            ? entry.expr.replace(/\s+/g, '').slice(0, 36)
+            : entry.label,
+        )
+      }
+    }
+    return out
+  }, [allFactors, duplicateFactorNames])
 
   const failReasonHistogram = useMemo(() => {
     const counts = new Map<string, number>()
@@ -1031,7 +1073,7 @@ export function FactorLabView({
                                 {item.name}
                                 {duplicateFactorNames.has(item.name) && (
                                   <span className="ml-1 font-mono text-xs font-medium text-secondary">
-                                    ({extractFactorDiscriminator(item.expression)})
+                                    ({discriminatorByHash.get(item.expr_hash) ?? extractFactorDiscriminator(item.expression)})
                                   </span>
                                 )}
                                 {' · '}

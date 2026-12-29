@@ -6,6 +6,7 @@ import { afterEach, describe, expect, test, vi } from 'vitest'
 import { AiWorkspaceProvider, useAiWorkspace } from '@/components/AiWorkspaceContext'
 import { QuickFactProvider } from '@/components/QuickFactContext'
 import type { FactorLabResponse, MathFactorScreenResponse } from './factorLabContracts'
+import { FactorLabView } from './FactorLabView'
 import { QuantPage } from './QuantPage'
 import { ResearchInboxPanel } from './ResearchInboxPanel'
 
@@ -558,5 +559,68 @@ describe('FactorLabView & 3-tab /quant integration', () => {
     await waitFor(() => {
       expect(container).toBeEmptyDOMElement()
     })
+  })
+
+  test('disambiguates duplicate Volatility Compression Regime factor titles with outer operator and sign', () => {
+    const baseMetrics = {
+      rank_ic_mean: 0.02,
+      rank_ic_ir: 0.3,
+      hac_alpha_t_stat: 1.5,
+      lag1_autocorr: 0.8,
+      max_corr_registry: 0.2,
+      failed_reasons: ['low_ir'],
+    }
+    const labData: FactorLabResponse = {
+      configured: true,
+      oos_accessed: false,
+      dev_cutoff: '2022-12-01',
+      utc_date: '2026-12-28',
+      max_daily_candidates: 64,
+      daily_screened_count: 3,
+      total_factors: 3,
+      passed_count: 0,
+      rejected_count: 3,
+      compiled_strategy_count: 0,
+      by_family: [{ family: 'vol_regime', total: 3, passed: 0, rejected: 3 }],
+      factors: [
+        {
+          expr_hash: 'aaa111222333',
+          name: 'Volatility Compression Regime',
+          expression: 'cs_rank(-vol(21) / vol(126))',
+          family: 'vol_regime',
+          status: 'rejected',
+          economic_hypothesis: 'test',
+          metrics: baseMetrics,
+        },
+        {
+          expr_hash: 'bbb111222333',
+          name: 'Volatility Compression Regime',
+          expression: 'cs_rank(vol(21) / vol(126))',
+          family: 'vol_regime',
+          status: 'rejected',
+          economic_hypothesis: 'test',
+          metrics: baseMetrics,
+        },
+        {
+          expr_hash: 'ccc111222333',
+          name: 'Volatility Compression Regime',
+          expression: 'ts_zscore(-vol(21) / vol(126), 126)',
+          family: 'vol_regime',
+          status: 'rejected',
+          economic_hypothesis: 'test',
+          metrics: baseMetrics,
+        },
+      ],
+    }
+    const qc = new QueryClient({ defaultOptions: { queries: { retry: false } } })
+    render(
+      <QueryClientProvider client={qc}>
+        <FactorLabView data={labData} isPending={false} isError={false} onInspectStrategy={() => {}} />
+      </QueryClientProvider>,
+    )
+    const table = screen.getByRole('table', { name: '已挖掘因子榜单表格' })
+    expect(table).toHaveTextContent('cs_rank(-vol(21,126))')
+    expect(table).toHaveTextContent('cs_rank(vol(21,126))')
+    expect(table).toHaveTextContent('ts_zscore(-vol(21,126,126))')
   })
 })

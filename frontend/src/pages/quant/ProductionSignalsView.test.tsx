@@ -448,4 +448,42 @@ describe('v17 /max ProductionSignalsView & /quant vs /quant/lab split', () => {
     expect(screen.getByText('XLK·持')).toBeInTheDocument()
     expect(screen.getByText('XLF·入')).toBeInTheDocument()
   })
+
+  test('normalizes -0.0 pp to 0.0 pp in P3 较上周变动 column', async () => {
+    const baseP3 = sampleProductionSignals.p3_sector_rotation!
+    const payload: ProductionSignalsResponse = {
+      ...sampleProductionSignals,
+      p3_sector_rotation: {
+        ...baseP3,
+        items: [
+          {
+            ...baseP3.items![0]!,
+            delta_sleeve_weight_1w: -0.0001,
+          },
+        ],
+      },
+    }
+    vi.stubGlobal(
+      'fetch',
+      vi.fn(async (input: RequestInfo | URL) => {
+        const url = new URL(input instanceof Request ? input.url : String(input))
+        if (url.pathname === '/api/screens/production-signals') return jsonResponse(payload)
+        return jsonResponse({}, 404)
+      }),
+    )
+    render(
+      <QueryClientProvider client={new QueryClient({ defaultOptions: { queries: { retry: false } } })}>
+        <MemoryRouter initialEntries={['/quant']}>
+          <AiWorkspaceProvider>
+            <QuickFactProvider>
+              <ProductionSignalsView />
+            </QuickFactProvider>
+          </AiWorkspaceProvider>
+        </MemoryRouter>
+      </QueryClientProvider>,
+    )
+    const row = await screen.findByTestId('p3-holding-row-XLK')
+    expect(row).toHaveTextContent('0.0 pp')
+    expect(row).not.toHaveTextContent('-0.0 pp')
+  })
 })
