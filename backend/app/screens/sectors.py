@@ -100,7 +100,7 @@ _SECTORS_CACHE_TAG = (
     f"{sectors.STRETCH_VERSION}:"
     f"{constituent_tier.TIER_VERSION}:"
     f"{domain_baskets.BASKET_VERSION}:"
-    f"{resilience.RESILIENCE_VERSION}:v14"
+    f"{resilience.RESILIENCE_VERSION}:v15"
 )
 _BASKET_SHORT_LABELS: dict[str, str] = {
     "MEM": "存储",
@@ -198,6 +198,7 @@ class SectorRow(BaseModel):
     flow_date: str | None
     quadrant: rrg.Quadrant | None
     as_of: str | None
+    lag_sessions: int = 0
     gap: str | None = None
     prev_1w_rel_1m: float | None = None
     prev_1w_rel_3m: float | None = None
@@ -255,6 +256,7 @@ class SectorGroup(BaseModel):
 
 class TrailPoint(BaseModel):
     date: str
+    close_date: str | None = None
     ratio: float
     momentum: float
 
@@ -270,6 +272,8 @@ class Trail(BaseModel):
 
 class SectorsScreen(BaseModel):
     as_of: str | None
+    weekly_rrg_as_of: str | None = None
+    daily_rrg_as_of: str | None = None
     rrg_version: str
     stretch_version: str = sectors.STRETCH_VERSION
     stretch_min_obs: int = sectors.STRETCH_MIN_PCT_OBS
@@ -288,6 +292,24 @@ class SectorsScreen(BaseModel):
     trails: list[Trail]
 
 
+def _lag_sessions(
+    row_as_of: str | None,
+    ref_as_of: str | None,
+    trading_dates: Sequence[str],
+) -> int:
+    """Count trading sessions strictly after `row_as_of` up to `ref_as_of` (no forward-fill)."""
+    if not row_as_of or not ref_as_of:
+        return 0
+    else:
+        pass
+    row_day = row_as_of[:10]
+    ref_day = ref_as_of[:10]
+    if row_day >= ref_day:
+        return 0
+    else:
+        return sum(1 for d in trading_dates if row_day < d <= ref_day)
+
+
 def _collect_trails(
     trails: list[Trail],
     quadrants: dict[str, rrg.Quadrant],
@@ -295,6 +317,7 @@ def _collect_trails(
     series_for,
     benchmark: Series,
     limit: int,
+    close_dates_for=None,
 ) -> None:
     """Same RRG rules on weekly or daily closes. The table keeps the weekly quadrant."""
     for key, _, members in SECTOR_GROUPS:
@@ -307,8 +330,18 @@ def _collect_trails(
             quad = rrg.quadrant(points[-1])
             if period == "week":
                 quadrants[symbol] = quad
+                close_map = close_dates_for(symbol) if close_dates_for is not None else {}
             else:
-                pass
+                close_map = {}
+            trail_points = [
+                TrailPoint(
+                    date=p.date,
+                    close_date=close_map.get(p.date, p.date) if period == "week" else p.date,
+                    ratio=p.ratio,
+                    momentum=p.momentum,
+                )
+                for p in points[-limit:]
+            ]
             trails.append(
                 Trail(
                     symbol=symbol,
@@ -316,10 +349,7 @@ def _collect_trails(
                     group=key,
                     period=period,
                     quadrant=quad,
-                    points=[
-                        TrailPoint(date=p.date, ratio=p.ratio, momentum=p.momentum)
-                        for p in points[-limit:]
-                    ],
+                    points=trail_points,
                 )
             )
 
@@ -1538,6 +1568,15 @@ def _weekly(bars: list[Bar], now) -> Series:
     return [(w.week_start, w.close) for w in to_weekly(bars, now) if w.complete]
 
 
+def _weekly_with_close_dates(bars: list[Bar], now) -> tuple[Series, dict[str, str]]:
+    """Return `(week_start -> close)` series and `week_start -> last trading date` map."""
+    weeks = [w for w in to_weekly(bars, now) if w.complete]
+    return (
+        [(w.week_start, w.close) for w in weeks],
+        {w.week_start: w.date[:10] for w in weeks},
+    )
+
+
 def _card(key: str, label: str, note: str, series: Series) -> SummaryCard:
     ma50 = market.moving_average(series, 50)
     return SummaryCard(
@@ -2157,6 +2196,8 @@ def _row(
     basket_index_map: Mapping[str, Sequence[str]] | None = None,
     theme_clusters_map: Mapping[str, str] | None = None,
     basket_labels_map: Mapping[str, str] | None = None,
+    screen_as_of: str | None = None,
+    trading_dates: Sequence[str] = (),
 ) -> SectorRow:
     b_map = basket_index_map if basket_index_map is not None else BASKET_MEMBERS
     clusters_map = theme_clusters_map if theme_clusters_map is not None else THEME_CLUSTERS
@@ -2268,6 +2309,7 @@ def _row(
         flow_date=flow_date,
         quadrant=quadrant,
         as_of=closes[-1][0] if closes else None,
+        lag_sessions=_lag_sessions(closes[-1][0] if closes else None, screen_as_of, trading_dates),
         gap=_gap(bars, volumes, rel, basket=is_custom_basket),
         prev_1w_rel_1m=prev_1w_rel_1m,
         prev_1w_rel_3m=prev_1w_rel_3m,
@@ -2854,12 +2896,34 @@ def _sectors_screen(
     else:
         pass
 
+    spy_dates = sorted({d[:10] for d in sessions})
+    weekly_series_by_sym: dict[str, Series] = {}
+    weekly_close_by_sym: dict[str, dict[str, str]] = {}
+    for sym in all_ranked_syms:
+        w_series, w_close_map = _weekly_with_close_dates(bars[sym], now)
+        weekly_series_by_sym[sym] = w_series
+        weekly_close_by_sym[sym] = w_close_map
+
     trails: list[Trail] = []
     quadrants: dict[str, rrg.Quadrant] = {}
     _collect_trails(
-        trails, quadrants, "week", lambda s: _weekly(bars[s], now), spy_weekly, TRAIL_WEEKS
+        trails,
+        quadrants,
+        "week",
+        lambda s: weekly_series_by_sym[s],
+        spy_weekly,
+        TRAIL_WEEKS,
+        close_dates_for=lambda s: weekly_close_by_sym[s],
     )
     _collect_trails(trails, quadrants, "day", lambda s: closes[s], spy, TRAIL_DAYS)
+    weekly_rrg_as_of = max(
+        (pt.close_date for t in trails if t.period == "week" for pt in t.points if pt.close_date),
+        default=None,
+    )
+    daily_rrg_as_of = max(
+        (pt.date for t in trails if t.period == "day" for pt in t.points),
+        default=None,
+    )
 
     groups = []
     for key, title, members in SECTOR_GROUPS:
@@ -2882,6 +2946,8 @@ def _sectors_screen(
                 basket_index_map=basket_index_map,
                 theme_clusters_map=theme_clusters_map,
                 basket_labels_map=basket_labels_map,
+                screen_as_of=eff_as_of,
+                trading_dates=spy_dates,
             )
             for s in members
         ]
@@ -2906,6 +2972,8 @@ def _sectors_screen(
     p3_overlay = pillars_screen.build_p3_overlay_map(conn, as_of=as_of)
     return SectorsScreen(
         as_of=eff_as_of,
+        weekly_rrg_as_of=weekly_rrg_as_of,
+        daily_rrg_as_of=daily_rrg_as_of,
         rrg_version=rrg.RRG_VERSION,
         stretch_version=sectors.STRETCH_VERSION,
         stretch_min_obs=sectors.STRETCH_MIN_PCT_OBS,
