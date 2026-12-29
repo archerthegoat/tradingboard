@@ -16,16 +16,21 @@ description: >-
   deterministic observation dimensions (Collateral 3-State Machine + cashification
   + gold/silver decoupling, `vol_term` 2-day `contango (<0.95)` hysteresis, `RMP-vs-QE` &
   Fed Pivot 3 triggers / oil-UST flip / `USD/JPY 160`, post-close 4-column confirmation +
-  true 3-state breadth + decoupled 12W RRG & `1D/5D` sector flows), Migration #28
-  (`user_version=28`: technical `watchlist_triggers` + `PATCH`/batch, `pinned_portfolio_presets`,
-  `sector_playbooks`, `valuation_dossiers` `pending_review`/`rejected`/`delta_summary_json`/`critic_json`),
+  true 3-state breadth + decoupled 12W RRG w/ `weekly_rrg_as_of`/`daily_rrg_as_of` &
+  `1D/5D` sector flows, credit `lag_sessions`), Migration #34 (`user_version=34`:
+  technical `watchlist_triggers` + `PATCH`/batch, `pinned_portfolio_presets`,
+  `sector_playbooks`, `valuation_dossiers` `pending_review`/`rejected`/`delta_summary_json`/`critic_json`,
+  `strategy-proto-v1.5` cash-excess MinTRL & pooled `v1.4+v1.5` lineage),
   passive structured push APIs (`PUT /api/watchlist/sync`, `POST/GET /api/news/briefs`,
-  `POST /api/news/metrics` Day-0 T+1 PIT `NEWS_*`), Event vs Strategy separation +
-  Multi-Strategy Combiner (`GET /api/strategies/combine`), health & ledger integrity checks,
-  mandatory zero-LLM `dossier/1` grounding verification (`tb valuation dossier verify-grounding`),
-  `tb math`, `tb simulate`, `strategy-proto-v1.3` & two-stage `qualify`, hardened 7x24
-  Loop (b) orchestration, the 3-role external multi-agent protocol, and the 10-code semantic
-  exit-code playbook.
+  `POST /api/news/metrics` Day-0 T+1 PIT `NEWS_*`), read-only `spx-weekly-priors`
+  (`tb.spx_weekly_priors/1`), `/api/calendar/macro`, `rotation-pullbacks`,
+  `production-signals` (`tb.production_signals/1`), unified 5Y valuation percentiles &
+  reverse-DCF distortion guards, Event vs Strategy separation + Multi-Strategy Combiner
+  (`GET /api/strategies/combine`), health & ledger integrity checks, mandatory zero-LLM
+  `dossier/1` grounding verification (`tb valuation dossier verify-grounding`),
+  `tb math`, `tb simulate`, `strategy-proto-v1.5` (v1.4 frozen) & two-stage `qualify`,
+  hardened 7x24 Loop (b) orchestration, the 3-role external multi-agent protocol, and
+  the 10-code semantic exit-code playbook.
 ---
 
 # TradingBoard Operator v9.0（Authoritative AI-Native Control Plane & Slimmed DSH v9.0 Sidecar Contract）
@@ -116,7 +121,8 @@ Configure the caller environment before running `tb` (from
 
 **Transport Support (`--api` vs `--db`)**:
 - **Dual-transport (`--db` and `--api`)**: `snapshot *` (`market`, `breadth`,
-  `volatility`, `sectors`, `holdings`), `momentum scan`, `valuation {facts,calc,history}`,
+  `volatility`, `sectors`, `holdings`, `rotation-pullbacks`, `spx-weekly-priors`),
+  `momentum scan`, `valuation {facts,calc,history}`,
   `valuation dossier {list,get,history,validate,verify-grounding,put,archive}`,
   `strategy {backtest,signal}`, `warm`, `data *` (except `data unquarantine`),
   `ledger verify`, `math *`, `simulate *`, `watchlist *`, `market sector`,
@@ -203,6 +209,11 @@ Consolidated read-only HTTP BFFs for low-latency cockpit and index reads (0-peek
 - `GET /api/screens/radar` (`tb.radar/1`): 1-trip Battle Desk snapshot combining deterministic 4-pillar Daily Posture Verdict (`domain/radar_synthesis.py`), v8.0 distilled observation summaries (`domain/macro_dimensions.py`), Risk / Bottom-Fishing Warning Pattern events + 1Y target price series, 48h macro `news_briefs`, strictly `promoted_verified` strategies with `target_exposure/1` signal + combined/pinned preset exposure + 90-day `recent_signal_trace`, watchlist alert counts, pending AI dossier review counts, and backlog counts.
 - `GET /api/screens/search-index` (`tb.search_index/1`): Compact (~8–15 KB gz) index of `stocks`, `etfs`, `strategies`, and `events` powering `⌘K` and the global Ticker Inspector Drawer.
 - `GET /api/screens/research-inbox`: Read-only summary of Loop (b) daily qualification funnel, Stage-1/Stage-2 survivors, and promote-ready cards for `/radar` & `/quant`.
+- `GET /api/screens/spx-weekly-priors` (`tb.spx_weekly_priors/1`, `tb snapshot spx-weekly-priors`): Strictly causal daily-step SPX event-conditioned probability path cone (`horizon_days ∈ [3, 10]`, `scorecard_days ∈ [20, 504]`, `contains_personal_positions: false`, `is_sr_wall: false`), FHS conditional medians, 252D Brier/coverage calibration scorecard, and `history / anchors / scenario_paths / milestones`.
+- `GET /api/calendar/macro` (`tb.calendar_macro/1`): Read-only public macro calendar (`FOMC / CPI / PCE / NFP / OpEx`; `days_back ∈ [0, 90]`, `days_ahead ∈ [1, 365]`, optional `as_of`, zero personal params).
+- `GET /api/screens/rotation-pullbacks` (`tb.rotation_pullbacks/1`, `tb snapshot rotation-pullbacks`): Read-only strong-sector healthy-pullback scanner (`target_sectors`, `candidates`, `overextended_leaders`, isolated `speculative_watchlist`).
+- `GET /api/screens/production-signals` (`tb.production_signals/1`): Read-only `/quant` P1/P2/P3 reference signal deck (`contains_personal_positions: false`; `posture.affects_personal_holdings: false`, `posture.evidence_status: "unvalidated_baseline"`, and exact `next_triggers` ladder prices; the `/quant` UI separately renders the 4-bucket strategy funnel from `/api/strategies`).
+- **Schema freshness & lag transparency (v21.1–v21.3)**: `GET /api/screens/sectors` emits decoupled `weekly_rrg_as_of` and `daily_rrg_as_of`; `GET /api/screens/volatility` `credit_liquidity[*]` emits `lag_sessions`; `/portfolio` & `GET /api/screens/quick-fact/{symbol}` unify 5Y valuation percentile (`resolve_aligned_pct_5y`) with reverse-DCF distortion guards (`CapEx` / high-cycle-base).
 
 **v8.0 Five Open-Source Distilled Observation Dimensions (`backend/app/domain/macro_dimensions.py`, 100% public causal signals, zero personal sizing thresholds)**:
 1. **Collateral 3-State Machine**: `State 1 Normal Hedge` / `State 2 Centripetal Liquidation` (`DXY↑ + US10Y↑ + EQ↓ + GOLD↓` or `SPY↓` with `Corr(GLD/TLT, SPY) > 0`) / `State 3 Macro Washout`, plus cashification 3 signals and gold/silver decoupling (`GLD 5D% - SLV 5D%`).
@@ -236,7 +247,7 @@ tb market sector XLK --period day --api http://127.0.0.1:4200 --compact
 - **CLI TradingView Importer**: `tb watchlist sync-tv --plan <file> --portfolio <file> [--prune]`
   (supports `--db` and `--api`; strips `###SECTION` headers and `EXCHANGE:` prefixes
   such as `NASDAQ:NVDA -> NVDA`).
-- **Objective Watchlist Triggers (Migration #28 `user_version = 28`)**:
+- **Objective Watchlist Triggers (Migration #34, originally added in Migration #28)**:
   - `GET /api/watchlist/triggers` (read-only), `POST /api/watchlist/triggers`,
     `PATCH /api/watchlist/triggers/{trigger_id}` (update `op`, `value`, `note`, `active`),
     `DELETE /api/watchlist/triggers/{trigger_id}`, and transactional
@@ -249,8 +260,8 @@ tb market sector XLK --period day --api http://127.0.0.1:4200 --compact
 
 **Passive Dual-Lane News & Day-0 T+1 PIT Metrics (`backend/app/screens/news.py`)**:
 Core TradingBoard runs **zero built-in news scrapers or alt-data vendors**; external
-collectors (e.g., local GrokBot via `scripts/sync_private_bridge.py`) push structured
-payloads via `X-TB-Agent-Token`:
+collectors push structured payloads via `X-TB-Agent-Token` (the legacy
+`scripts/sync_private_bridge.py` personal-holdings bridge has been retired):
 - **`POST /api/news/briefs`**: Upserts structured catalyst briefs (`{"briefs": [...]}`
   or single object; `extra="forbid"`) by `dedup_hash`
   (`scope`: `macro|sector|ticker`, `pillar`: `trend|vol|credit|rates|cross|null`,
@@ -475,14 +486,17 @@ uv run --project backend python examples/strategies/run_dev_benchmarks.py \
   --db data/tradingboard.sqlite --price-only-fallback
 ```
 
-### 6.2 Hard Dev Risk Gate (`D2`) & `strategy-proto-v1.3` Vectorized Acceleration
+### 6.2 Hard Dev Risk Gate (`D2`) & `strategy-proto-v1.5` (Frozen `v1.4`)
 
-- **`strategy-proto-v1.3` (v6.1 · Migration #26)**: Vectorized NumPy primitives,
-  batched matched nulls, fast Stage-A plateau, and Ledoit-Wolf shrinkage accelerate
-  Dev validation by 7×–285× and are now persisted cleanly in `strategy_trials`
-  alongside `screening_audit` (Stage-1 audit log) and `splits` (explicit split
-  records), while preserving frozen `strategy-proto-v1.0..v1.2` stdlib hash
-  continuity on the immutable trial ledger.
+- **`strategy-proto-v1.5` (v22.2 · Migration #34)**: Restores cash-excess
+  `min_trl_series = r_b_dev - c_on` strictly for `drawdown` strategies (keeping `v1.4`
+  frozen read-only so existing `v1.4` records remain immutable), pools `v1.4 + v1.5`
+  into the canonical `strategy:v14:{objective}:{buckets}` family for FDR `m` and
+  `n_trials_lineage` (no reset), counts per-family `stage1_perf_rejected`
+  `screening_audit` rows into `v1.5` `n_trials_lineage`, and leaves
+  `crisis_consistency` (`>= 60%` of covered windows lower Stage-A Ulcer + calm
+  CAGR give-up `<= 1.0pp`) 100% untouched. Vectorized `strategy-proto-v1.3`
+  acceleration and `v1.0..v1.4` ledger hash continuity remain intact.
 - **0-Peek OOS Oracle Closure**: Non-promoted strategies and events remain physically
   clamped to `< FINAL_OOS_START` across `backtest`, `tearsheet`, `compare`, `math`,
   `simulate`, `/api/screens/radar`, and event timelines; unverified promoted rows emit
@@ -678,9 +692,10 @@ curl -sf http://127.0.0.1:4200/api/research/playbooks
   (configurable `DEEPSEEK_API_BASE`, `DEEPSEEK_FAST_MODEL`, `DEEPSEEK_DEEP_MODEL`). It
   hard-ignores `TB_HUMAN_TOKEN`, `GITHUB_TOKEN`, and never writes SQLite or stores
   personal holdings overlays.
-- External operator workstations may still use `scripts/sync_private_bridge.py`
-  (see `docs/deployment.md §8.5`) to sync TradingView `plan + portfolio` watchlists
-  and push local GrokBot briefs/metrics to Core.
+- External personal-holdings sync bridges (`scripts/sync_private_bridge.py`,
+  `tb-private-bridge`, `TB_PRIVATE_HOLDINGS_FILE`, and `/ai/portfolio/summary`)
+  have been permanently retired. Public watchlists (`symbol` + `bucket` only)
+  and optional catalyst briefs remain cleanly separated from any private account state.
 - Linux deployment uses `scripts/install-sidecar-linux.sh [--with-caddy]`
   (extracts ONLY `TB_AGENT_TOKEN` from Core `.env`, never `TB_HUMAN_TOKEN`/`TB_WRITE_TOKEN`).
 
