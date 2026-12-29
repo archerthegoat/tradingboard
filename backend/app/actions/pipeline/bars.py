@@ -322,7 +322,7 @@ def _yahoo_refresh_one(
             backoff_seconds=backoff_seconds,
         )
     except yahoo.YahooRateLimitError as exc:
-        if symbol.strip().upper() in massive.NON_US_EXPLICIT_SYMBOLS:
+        if symbol.strip().upper() in MASSIVE_NON_BLOCKING_KEYS:
             return SymbolResult(symbol, "failed", 0, str(exc), non_blocking=True), None
         else:
             return _lb_or_fail(str(exc))
@@ -1915,7 +1915,7 @@ def refresh_symbols(
                             "failed",
                             0,
                             YAHOO_BREAKER_MESSAGE,
-                            non_blocking=symbol.strip().upper() in massive.NON_US_EXPLICIT_SYMBOLS,
+                            non_blocking=symbol.strip().upper() in MASSIVE_NON_BLOCKING_KEYS,
                         )
                     )
                     continue

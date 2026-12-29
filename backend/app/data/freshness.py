@@ -86,7 +86,7 @@ SLA_FUNDAMENTALS_LEGACY = 100
 
 # Supplemental best-effort datasets whose transient upstream failures should never fail daily EOD.
 NON_BLOCKING_SUPPLEMENTAL_KEYS: frozenset[str] = frozenset(
-    {shiller.SERIES_KEY, *squeezemetrics.SERIES}
+    {shiller.SERIES_KEY, *squeezemetrics.SERIES, "FF_FUT_STRIP"}
 )
 
 RATE_BASIS_ALERT_BP = 15.0

@@ -250,6 +250,7 @@ def _compute_red_flags(
         and margin_cycle_pct_5y >= RED_FLAG_MARGIN_PEAK_PCT
         and ttm_net_margin_pct is not None
         and ttm_net_margin_pct > 0.0
+        and (ttm_op_margin_pct is None or ttm_op_margin_pct > 0.0)
     ):
         peak_parts.append(f"净利率 5Y 分位 P{margin_cycle_pct_5y:.0f}")
     else:

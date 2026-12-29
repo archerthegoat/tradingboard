@@ -378,7 +378,26 @@ run_all() {
     echo "INFO: SEC_USER_AGENT unset (or TB_SKIP_FUNDAMENTALS=1); skipping daily EDGAR watchlist check"
   fi
 
-  if [ "$rc" -ne 0 ]; then
+  local db_file="${TB_DB_PATH:-$REPO_ROOT/data/tradingboard.sqlite}"
+  local should_backup=0
+  if [ "$rc" -eq 0 ]; then
+    should_backup=1
+  elif [ -f "$db_file" ]; then
+    shopt -s nullglob
+    local existing_bks=("$REPO_ROOT"/data/backups/*.sqlite)
+    shopt -u nullglob
+    if [ "${#existing_bks[@]}" -eq 0 ]; then
+      should_backup=1
+    else
+      local newest_bk=""
+      newest_bk="$(ls -1t "${existing_bks[@]}" 2>/dev/null | head -n 1)"
+      if [ -n "$newest_bk" ] && [ "$db_file" -nt "$newest_bk" ]; then
+        should_backup=1
+      fi
+    fi
+  fi
+
+  if [ "$should_backup" -eq 0 ]; then
     echo "WARN: skipping make backup because earlier EOD step failed (rc=$rc)"
   else
     local free_mb=""
