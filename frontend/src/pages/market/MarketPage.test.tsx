@@ -443,3 +443,114 @@ test('MacroNarrativeTimeline defaults to 1Y span and scales Y-axis cleanly above
   expect(screen.getByRole('button', { name: '1Y' })).toHaveAttribute('aria-pressed', 'true')
   expect(screen.getByText('SPX 宏观状态转折回放')).toBeInTheDocument()
 })
+
+test('v21.1 CrossAssetMatrixCard & MarketPage tables show lag_sessions badges and mute 1D cell without duplicating SLA stale marks', async () => {
+  const lagMarket = {
+    ...market,
+    as_of: '2026-12-28',
+    cross_asset_matrix: {
+      as_of: '2026-12-28',
+      summary_zh: '跨资产锚滞后测试。',
+      rows: [
+        { symbol: 'SPY', label_zh: '标普 500', ret_1m: 1.5, ret_3m: 4.1, ret_12m_ex1m: 16.0, above_200dma: true, corr_spy_63d: 1.0, as_of: '2026-12-28', lag_sessions: 0 },
+        { symbol: 'DBC', label_zh: '大宗商品', ret_1m: -0.8, ret_3m: -2.0, ret_12m_ex1m: 3.1, above_200dma: false, corr_spy_63d: 0.2, as_of: '2026-12-24', lag_sessions: 1 },
+        { symbol: 'GLD', label_zh: '黄金 ETF', ret_1m: 2.1, ret_3m: 6.0, ret_12m_ex1m: 20.0, above_200dma: true, corr_spy_63d: -0.1, as_of: '2026-12-24' },
+      ],
+    },
+    groups: [
+      { key: 'equity', title: '股市', cards: [card({ key: 'SPX', as_of: '2026-12-28', state: 'normal', lag_sessions: 0 } as Partial<MarketCard>)] },
+      {
+        key: 'rates',
+        title: '利率与商品',
+        cards: [
+          card({ key: 'US10Y', label: '10年美债', risk_off: null, unit: '%', value: 4.5, as_of: '2026-11-10', change_mode: 'diff', change_1d: 0.02 }),
+          card({ key: 'GOLD', label: '现货黄金', risk_off: 'down', unit: '', value: 3632, as_of: '2026-12-24', change_mode: 'pct', change_1d: 1.2, lag_sessions: 1 } as Partial<MarketCard>),
+        ],
+      },
+    ],
+  }
+
+  const lagStatus: StatusResponse = {
+    ...statusPayload,
+    as_of: '2026-12-28',
+    freshness: {
+      ...statusPayload.freshness!,
+      expected_session: '2026-12-28',
+      stale: [
+        { key: 'US10Y', group: 'macro', as_of: '2026-11-10', lag_sessions: 30, sla_sessions: 2, state: 'stale', source: 'fred', last_error: null },
+      ],
+    },
+  }
+
+  vi.stubGlobal(
+    'fetch',
+    vi.fn(async (input: RequestInfo | URL) => {
+      const req = input instanceof Request ? input : new Request(input)
+      const url = new URL(req.url)
+      if (url.pathname === '/api/screens/market') return json(lagMarket)
+      if (url.pathname === '/api/screens/breadth') return json(breadth)
+      if (url.pathname === '/api/screens/macro-charts') return json(macroChartsStub)
+      if (url.pathname === '/api/screens/volatility') {
+        return json({
+          as_of: '2026-12-28',
+          volatility_version: 'volatility-v1',
+          iv_curve: { regime: 'contango', regime_note: '升水', points: [], ratios: [], history: [] },
+          gex: { available: false, value: null, as_of: null, note: '' },
+          credit_liquidity: [
+            {
+              key: 'WTI',
+              label: 'WTI 原油',
+              value: 71.2,
+              unit: '',
+              change_mode: 'pct',
+              change_1d: 1.4,
+              change_1w: 2.0,
+              change_1m: -1.5,
+              as_of: '2026-12-24',
+              cadence: 'daily',
+              source: 'fred',
+              lag_sessions: 1,
+            },
+          ],
+          funding_credit_leverage: null,
+          etf_flow_proxy: null,
+        })
+      }
+      if (url.pathname === '/api/screens/sectors') {
+        return json({ as_of: '2026-12-28', rrg_version: 'v2', basket_version: 'v1', flows_connected: false, groups: [{ key: 'xl', title: '11 SPDR', computed: 0, rows: [] }], trails: [] })
+      }
+      if (url.pathname === '/api/status') return json(lagStatus)
+      return new Response('{}', { status: 404 })
+    }),
+  )
+
+  renderAt('/market?tab=sectors')
+  const dbcBadge = await screen.findByTestId('cross-asset-lag-badge-DBC')
+  expect(dbcBadge).toHaveTextContent('T-1 · 12-24')
+  expect(dbcBadge).toHaveAttribute('title', '数据截至 2026-12-24（滞后主盘 1 交易日）')
+  expect(screen.queryByTestId('cross-asset-lag-badge-SPY')).toBeNull()
+  const gldRow = screen.getByTestId('cross-asset-row-GLD')
+  expect(gldRow).toHaveTextContent('12-24')
+  expect(screen.queryByTestId('cross-asset-lag-badge-GLD')).toBeNull()
+
+  await userEvent.click(screen.getByRole('tab', { name: '宏观与流动性' }))
+  await userEvent.click(await screen.findByRole('button', { name: /核心利率与信用读数明细/ }))
+
+  const goldBadge = screen.getByTestId('market-lag-badge-GOLD')
+  expect(goldBadge).toHaveTextContent('T-1 · 12-24')
+  expect(goldBadge).toHaveAttribute('title', expect.stringContaining('滞后主盘 1 交易日'))
+  const goldRow = document.querySelector('tr[data-key="GOLD"]')!
+  expect(goldRow.querySelectorAll('td')[2]!.className).toContain('text-muted')
+  expect(goldRow).not.toHaveTextContent('滞后')
+
+  // SLA-breached US10Y keeps existing StaleMark / 滞后 without duplicating lag badge
+  expect(screen.queryByTestId('market-lag-badge-US10Y')).toBeNull()
+  const us10yRow = document.querySelector('tr[data-key="US10Y"]')!
+  expect(us10yRow).toHaveTextContent('滞后')
+
+  // CreditLiquidityTable WTI with lag_sessions=1 shows lag badge and dims 1D cell
+  const wtiBadge = screen.getByTestId('market-lag-badge-WTI')
+  expect(wtiBadge).toHaveTextContent('T-1 · 12-24')
+  const wtiRow = document.querySelector('tr[data-key="WTI"]')!
+  expect(wtiRow.querySelectorAll('td')[2]!.className).toContain('text-muted')
+})

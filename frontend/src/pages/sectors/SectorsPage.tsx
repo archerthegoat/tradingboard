@@ -108,6 +108,41 @@ const RRG_VS_SCATTER_EXPLAINER = [
   '12 周轨道回放支持暂停、倍速与滑块逐周复盘；可选叠加外圈「资金光环」（绿环 = 1D+5D 持续流入，琥珀虚线 = 窄涨失真，玫红虚线 = 高位派发或持续流出），完整大单对比请切至「1D/5D 资金流」视图。',
 ] as const
 
+function readIsoDate(value: unknown): string | null {
+  return typeof value === 'string' && value.length >= 10 ? value : null
+}
+
+function readLagSessions(item: object): number {
+  const raw = (item as { lag_sessions?: unknown }).lag_sessions
+  return typeof raw === 'number' && Number.isFinite(raw) && raw >= 1 ? Math.round(raw) : 0
+}
+
+function resolveRrgLatestDate(
+  data: object,
+  trails: readonly { points: readonly { date: string }[] }[],
+  period: 'day' | 'week',
+): string | null {
+  const explicit = readIsoDate(
+    period === 'week'
+      ? (data as { weekly_rrg_as_of?: unknown }).weekly_rrg_as_of
+      : (data as { daily_rrg_as_of?: unknown }).daily_rrg_as_of,
+  )
+  if (explicit) return explicit
+  let latest: string | null = null
+  for (const trail of trails) {
+    for (const pt of trail.points) {
+      const candidate =
+        period === 'week'
+          ? (readIsoDate((pt as { close_date?: unknown }).close_date) ?? readIsoDate(pt.date))
+          : readIsoDate(pt.date)
+      if (candidate && (!latest || candidate > latest)) {
+        latest = candidate
+      }
+    }
+  }
+  return latest
+}
+
 const SCATTER_EXPLAINER = [
   '1M×3M 动量散点 vs RRG 星轨的区别：散点图直接展示近 1 个月（纵轴）与近 3 个月（横轴）相对 SPY 超额收益，反映直观区间强弱，而 RRG 侧重顺时针动量周期拐点。',
   '本图已与盘中大单资金流完全解耦：气泡严格按自身 (3M, 1M) 象限着色（绿 = 强势延续、蓝 = 反转改善、琥珀 = 强势回撤、红 = 持续弱势），避免单日资金噪声混淆价格动量结构。',
@@ -514,6 +549,19 @@ export function SectorsPage({
   const period: 'day' | 'week' = preferredTrails.length > 0 || altTrails.length === 0 ? preferredPeriod : altPeriod
   const trails = preferredTrails.length > 0 ? preferredTrails : altTrails
   const length = period === 'week' ? Math.max(2, Math.min(12, trailPrefs.weeks)) : Math.max(3, Math.min(20, trailPrefs.days))
+  const rrgLatestDate = resolveRrgLatestDate(data, trails, period)
+  const rrgShortDate = formatShortDate(rrgLatestDate)
+  const tableShortDate = formatShortDate(data.as_of)
+  const isWeeklyBehindTable = Boolean(
+    period === 'week' && rrgLatestDate && data.as_of && rrgLatestDate < data.as_of,
+  )
+  const rrgSubtitle = rrgLatestDate
+    ? period === 'week'
+      ? isWeeklyBehindTable
+        ? `${groupLabel} · 周线 · 截至 ${rrgShortDate ?? rrgLatestDate} 收盘（本周未完结）`
+        : `${groupLabel} · 周线 · 截至 ${rrgShortDate ?? rrgLatestDate} 收盘`
+      : `${groupLabel} · 日线 · 截至 ${rrgShortDate ?? rrgLatestDate}`
+    : `${groupLabel} · ${period === 'week' ? '周线' : '日线'}（基准 SPY · 均衡坐标）`
   const pw = data.pullback_window
   const Heading = embedded ? 'h2' : 'h1'
 
@@ -647,6 +695,8 @@ export function SectorsPage({
               onHover={setHovered}
               onSelect={selectSymbol}
               p3StatusBySymbol={resolvedP3StatusBySymbol}
+              rrgWeeklyShortDate={activeView === 'rrg' && isWeeklyBehindTable ? rrgShortDate : null}
+              tableShortDate={isWeeklyBehindTable ? tableShortDate : null}
             />
           </DraggableContextBlock>
 
@@ -672,7 +722,7 @@ export function SectorsPage({
             {activeView === 'rrg' ? (
               <TelemetryPlate
                 title="RRG 星轨轮动"
-                subtitle={`${groupLabel} · ${period === 'week' ? '周线' : '日线'}（基准 SPY · 均衡坐标）`}
+                subtitle={rrgSubtitle}
                 ariaLabel="RRG 轮动"
                 verdictHeadline={rrgVerdictHeadline}
                 verdictTone={rrgVerdictTone}
@@ -853,6 +903,8 @@ function RankingTable(p: {
   onHover: (s: string | null) => void
   onSelect: (s: string) => void
   p3StatusBySymbol?: Readonly<Record<string, P3SectorStatus>>
+  rrgWeeklyShortDate?: string | null
+  tableShortDate?: string | null
 }) {
   const qc = useQueryClient()
   const hoverPrefetchTimerRef = useRef<number | null>(null)
@@ -878,6 +930,15 @@ function RankingTable(p: {
             >
               盘中大单代理
             </StatusBadge>
+            {p.rrgWeeklyShortDate && p.tableShortDate && (
+              <span
+                data-testid="rrg-vs-table-date-chip"
+                title="周线 RRG 仅统计已完成交易周，日线排名表格反映最新交易日收盘数据"
+                className="inline-flex items-center rounded-md border border-dashed border-border-strong bg-elevated/70 px-2 py-0.5 font-mono text-xs text-secondary tabular-nums whitespace-nowrap"
+              >
+                RRG 周线 {p.rrgWeeklyShortDate} ｜ 表格日线 {p.tableShortDate}
+              </span>
+            )}
           </div>
           {p.effectiveGroup === 'themes' && (
             <div role="group" aria-label="赛道分类筛选" className="flex flex-wrap items-center gap-1">
@@ -977,6 +1038,9 @@ function RankingTable(p: {
                 isSignificantOutflow(row.large_net_pct_dv) &&
                 (regime === 'sustained_outflow' || regime === 'distribution')
               const { gemTone, accentVar } = resolveRankingRowTone(row, showRoseOutflowPill)
+              const rowLag = readLagSessions(row)
+              const rowShortDate = formatShortDate(row.as_of)
+              const lagTooltip = `数据截至 ${row.as_of ?? '—'}，滞后主盘 ${rowLag} 交易日，不与今日美股直接横比`
               const p3Status = p.p3StatusBySymbol?.[row.symbol.toUpperCase()]
               const hasInlineBadges =
                 p.effectiveGroup === 'themes' ||
@@ -1043,6 +1107,17 @@ function RankingTable(p: {
                             </>
                           )}
                         </span>
+                        {rowLag >= 1 && (
+                          <span
+                            data-testid={`sector-lag-badge-${row.symbol}`}
+                            title={lagTooltip}
+                            className="inline-flex shrink-0"
+                          >
+                            <StatusBadge tone="stale" className="px-1.5 py-0">
+                              T-{rowLag} · {rowShortDate ?? row.as_of ?? '—'}
+                            </StatusBadge>
+                          </span>
+                        )}
                         {row.gap && (
                           <span
                             title={sanitizeSectorGapText(row.gap)}
@@ -1109,7 +1184,14 @@ function RankingTable(p: {
                       )}
                     </div>
                   </td>
-                  <td className="px-1 py-1.5 text-right font-mono font-semibold whitespace-nowrap" style={strength(row.rel_1d)}>
+                  <td
+                    className={cn(
+                      'px-1 py-1.5 text-right font-mono whitespace-nowrap',
+                      rowLag >= 1 ? 'text-muted' : 'font-semibold',
+                    )}
+                    style={rowLag >= 1 ? undefined : strength(row.rel_1d)}
+                    title={rowLag >= 1 ? lagTooltip : undefined}
+                  >
                     {percent(row.rel_1d)}
                   </td>
                   <td className="px-1 py-1.5 text-right font-mono whitespace-nowrap" style={strength(row.rel_1w)}>

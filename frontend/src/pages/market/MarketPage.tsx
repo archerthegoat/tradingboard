@@ -80,6 +80,19 @@ function normalizeNegZero(text: string): string {
   return text.replace(/^-(0+(?:\.0+)?)(?=\s*(?:%|pp)?$)/i, '$1')
 }
 
+function readLagSessions(item: object): number {
+  const raw = (item as { lag_sessions?: unknown }).lag_sessions
+  return typeof raw === 'number' && Number.isFinite(raw) && raw >= 1 ? Math.round(raw) : 0
+}
+
+function isDailyCadence(cadence: string | null | undefined): boolean {
+  return cadence !== 'weekly' && cadence !== 'monthly'
+}
+
+function formatLagTooltip(asOf: string | null | undefined, lag: number): string {
+  return `数据截至 ${asOf ?? '—'}，滞后主盘 ${lag} 交易日，1D 变动不与今日美股直接横比`
+}
+
 function parseTab(raw: string | null, hash: string): MarketTab {
   if (raw === 'volatility' || raw === 'options') return 'volatility'
   if (raw === 'sectors' || raw === 'breadth' || raw === 'breadth_sectors' || raw === 'cross_asset' || raw === 'rotation' || hash === '#cross-asset') {
@@ -630,7 +643,11 @@ function CoreReadingsTable({
             </tr>
             {g.cards.map((card) => {
               const sInfo = staleByCardKey.get(card.key)
-              const stale = Boolean(sInfo?.stale)
+              const cardLag = readLagSessions(card)
+              const isSlaBreached = Boolean(sInfo?.stale && sInfo.slaSessions !== null)
+              const showLagBadge = isDailyCadence(card.cadence) && cardLag >= 1 && !isSlaBreached
+              const stale = Boolean(sInfo?.stale && !showLagBadge)
+              const lagTooltip = formatLagTooltip(card.as_of, cardLag)
               const st = card.state ? PILLAR_STATE_STYLE[card.state] : null
               const open = openKey === card.key
               const qSym = CARD_QUICK[card.key]
@@ -672,11 +689,27 @@ function CoreReadingsTable({
                           </button>
                         )}
                         {card.cadence === 'weekly' && <span className="text-xs text-muted">周度</span>}
+                        {showLagBadge && (
+                          <span
+                            data-testid={`market-lag-badge-${card.key}`}
+                            title={lagTooltip}
+                            className="inline-flex shrink-0"
+                          >
+                            <StatusBadge tone="stale" className="px-1.5 py-0">
+                              T-{cardLag} · {formatShortDate(card.as_of) ?? card.as_of ?? '—'}
+                            </StatusBadge>
+                          </span>
+                        )}
                         {stale && <StaleMark shortDate={sInfo?.shortDate ?? null} state={sInfo && sInfo.state !== 'ok' ? sInfo.state : 'stale'} reason={sInfo?.reason} />}
                       </div>
                     </td>
                     <td className={cn('px-3 py-2 text-right font-mono font-medium', stale ? 'text-muted' : 'text-primary')}>{normalizeNegZero(reading(card.value, card.unit))}</td>
-                    <td className={cn('px-3 py-2 text-right font-mono', stale ? 'text-muted' : riskColor(card.change_1d, card.risk_off))}>{normalizeNegZero(delta(card.change_1d, card.change_mode, card.unit))}</td>
+                    <td
+                      className={cn('px-3 py-2 text-right font-mono', stale || showLagBadge ? 'text-muted' : riskColor(card.change_1d, card.risk_off))}
+                      title={showLagBadge ? lagTooltip : undefined}
+                    >
+                      {normalizeNegZero(delta(card.change_1d, card.change_mode, card.unit))}
+                    </td>
                     <td className={cn('px-3 py-2 text-right font-mono', stale ? 'text-muted' : riskColor(card.change_1m, card.risk_off))}>{normalizeNegZero(delta(card.change_1m, card.change_mode, card.unit))}</td>
                     <td className="px-3 py-2 text-right whitespace-nowrap">
                       {stale ? <StatusBadge tone="stale">滞后</StatusBadge> : card.state && st ? <StatusBadge tone={STATE_TONE[card.state]}>{st.label}</StatusBadge> : <span className="text-muted">—</span>}
@@ -753,17 +786,22 @@ function CreditLiquidityTable({
         <tbody>
           {items.map((item) => {
             const sInfo = resolveStaleStatus(item.key, item.as_of, item.cadence, statusData, screenAsOf)
-            const isStale = sInfo.stale
+            const itemLag = readLagSessions(item)
+            const isSlaBreached = Boolean(sInfo.stale && sInfo.slaSessions !== null)
+            const showLagBadge = isDailyCadence(item.cadence) && itemLag >= 1 && !isSlaBreached
+            const isStale = sInfo.stale && !showLagBadge
+            const lagTooltip = formatLagTooltip(item.as_of, itemLag)
             const isWeekly = item.cadence === 'weekly'
             const isExpanded = expandedKey === item.key
             const toggleRow = () => setExpandedKey((p) => (p === item.key ? null : item.key))
             const cellCls = cn('px-2.5 py-2 text-right font-mono whitespace-nowrap', isStale ? 'text-muted' : 'text-secondary')
+            const cell1dCls = cn('px-2.5 py-2 text-right font-mono whitespace-nowrap', isStale || showLagBadge ? 'text-muted' : 'text-secondary')
             return (
               <Fragment key={item.key}>
                 <tr
                   aria-label={item.label}
                   data-key={item.key}
-                  data-stale={isStale ? 'true' : 'false'}
+                  data-stale={sInfo.stale ? 'true' : 'false'}
                   tabIndex={0}
                   aria-expanded={isExpanded}
                   onClick={toggleRow}
@@ -785,11 +823,23 @@ function CreditLiquidityTable({
                   <td className={cn('px-2.5 py-2 text-right font-mono font-semibold whitespace-nowrap', isStale ? 'text-muted' : 'text-primary')}>
                     {formatCreditReading(item)}
                   </td>
-                  <td className={cellCls}>{isWeekly ? '—' : normalizeNegZero(delta(item.change_1d, item.change_mode, item.unit))}</td>
+                  <td className={cell1dCls} title={showLagBadge ? lagTooltip : undefined}>
+                    {isWeekly ? '—' : normalizeNegZero(delta(item.change_1d, item.change_mode, item.unit))}
+                  </td>
                   <td className={cellCls}>{normalizeNegZero(delta(item.change_1w, item.change_mode, item.unit))}</td>
                   <td className={cellCls}>{normalizeNegZero(delta(item.change_1m, item.change_mode, item.unit))}</td>
                   <td className="px-3 py-2 text-right whitespace-nowrap">
-                    {isStale ? (
+                    {showLagBadge ? (
+                      <span
+                        data-testid={`market-lag-badge-${item.key}`}
+                        title={lagTooltip}
+                        className="inline-flex shrink-0"
+                      >
+                        <StatusBadge tone="stale" className="px-1.5 py-0">
+                          T-{itemLag} · {formatShortDate(item.as_of) ?? item.as_of ?? '—'}
+                        </StatusBadge>
+                      </span>
+                    ) : isStale ? (
                       <StaleMark shortDate={sInfo.shortDate} state={sInfo.state === 'ok' ? 'stale' : sInfo.state} reason={sInfo.reason} />
                     ) : (
                       <span className="font-mono text-xs text-muted">{formatShortDate(item.as_of) ?? '—'}</span>

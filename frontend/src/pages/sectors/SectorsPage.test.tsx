@@ -2253,3 +2253,79 @@ test('v14 Wave 4 optical polish: ranking rows use tb-editorial-row + --rx + Stat
   expect(drawer.querySelector('header')?.className).not.toContain('bg-[#0B1019]/95')
   expect(drawer.querySelectorAll('.tb-hairline').length).toBeGreaterThanOrEqual(1)
 })
+
+test('v21.1 weekly RRG close_date subtitle, rrg-vs-table-date-chip, and sector lag_sessions badge with muted 1D cell', async () => {
+  const payload = {
+    ...sectors,
+    as_of: '2026-12-28',
+    groups: sectors.groups.map((g) =>
+      g.key === 'xl'
+        ? {
+            ...g,
+            rows: [
+              row('XLK', '科技', 3.2, { as_of: '2026-12-28', rel_1d: 1.2, lag_sessions: 0 } as Partial<SectorRow>),
+              row('XRT', '零售', -1.5, { as_of: '2026-12-24', rel_1d: -0.8, lag_sessions: 1 } as Partial<SectorRow>),
+            ],
+          }
+        : g,
+    ),
+    trails: [
+      {
+        symbol: 'XLK',
+        label: '科技',
+        group: 'xl',
+        quadrant: '领先' as const,
+        period: 'week' as const,
+        points: [
+          { date: '2026-12-14', close_date: '2026-12-18', ratio: 100.1, momentum: 100.4 },
+          { date: '2026-12-21', close_date: '2026-12-24', ratio: 100.8, momentum: 101.0 },
+        ],
+      },
+      {
+        symbol: 'XLK',
+        label: '科技',
+        group: 'xl',
+        quadrant: '领先' as const,
+        period: 'day' as const,
+        points: [
+          { date: '2026-12-24', ratio: 100.4, momentum: 100.2 },
+          { date: '2026-12-28', ratio: 101.1, momentum: 100.9 },
+        ],
+      },
+    ],
+  }
+
+  vi.stubGlobal(
+    'fetch',
+    vi.fn(async (request: Request) => {
+      const url = new URL(request.url)
+      if (url.pathname === '/api/screens/sectors') return json(payload)
+      if (url.pathname === '/api/screens/market') return json(marketCotPayload)
+      return new Response('{}', { status: 404 })
+    }),
+  )
+
+  renderAt('/sectors?group=xl')
+  const rrgRegion = await screen.findByRole('region', { name: 'RRG 轮动' })
+  expect(rrgRegion).toHaveTextContent('周线 · 截至 12-24 收盘（本周未完结）')
+
+  const chip = screen.getByTestId('rrg-vs-table-date-chip')
+  expect(chip).toHaveTextContent('RRG 周线 12-24 ｜ 表格日线 12-28')
+
+  const lagBadge = screen.getByTestId('sector-lag-badge-XRT')
+  expect(lagBadge).toHaveTextContent('T-1 · 12-24')
+  expect(lagBadge).toHaveAttribute('title', expect.stringContaining('滞后主盘 1 交易日'))
+
+  const xrtRow = document.getElementById('sector-row-XRT')!
+  const xrt1dCell = xrtRow.querySelectorAll('td')[1]!
+  expect(xrt1dCell.className).toContain('text-muted')
+  expect(xrt1dCell.getAttribute('style')).toBeNull()
+  expect(xrt1dCell).toHaveAttribute('title', '数据截至 2026-12-24，滞后主盘 1 交易日，不与今日美股直接横比')
+
+  expect(screen.queryByTestId('sector-lag-badge-XLK')).toBeNull()
+
+  // Switching to daily updates subtitle and hides weekly-vs-daily comparison chip
+  await userEvent.click(within(rrgRegion).getByRole('button', { name: '日线' }))
+  expect(rrgRegion).toHaveTextContent('日线 · 截至 12-28')
+  expect(screen.queryByTestId('rrg-vs-table-date-chip')).toBeNull()
+})
