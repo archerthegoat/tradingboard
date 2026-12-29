@@ -1158,3 +1158,54 @@ test('Batch 1 regressions: Hero tooltip/subtext/p1_haircut mapping, GLD fallback
   vi.unstubAllGlobals()
   resetSidecarBaseCache()
 })
+
+test('DailyAiBriefStrip parses inline **Heading**：body sections into 2-column editorial cards with pp color highlights', async () => {
+  resetSidecarBaseCache()
+  const qc = new QueryClient({ defaultOptions: { queries: { retry: false } } })
+  vi.stubGlobal(
+    'fetch',
+    vi.fn(async (input: RequestInfo | URL) => {
+      const req = input instanceof Request ? input : new Request(String(input))
+      const url = new URL(req.url)
+      if (url.pathname === '/ai/daily-brief') {
+        return new Response(
+          JSON.stringify({
+            status: 'ready',
+            cached: true,
+            oos_accessed: false,
+            as_of: '2026-12-24',
+            tb_data_hash: '0123456789abcdef',
+            citation: '[tb_data_hash:0123456789ab]',
+            summary_md:
+              '**盘面定调**：宏观压力 1/4 承压，防守仓未激活。\n\n**板块与波动异动**：11 板块中 XLRE +0.42pp 相对领先，XLK -0.34pp 相对落后。',
+          }),
+          { status: 200, headers: { 'content-type': 'application/json' } },
+        )
+      }
+      return new Response('{}', { status: 404, headers: { 'content-type': 'application/json' } })
+    }),
+  )
+
+  render(
+    <QueryClientProvider client={qc}>
+      <MemoryRouter initialEntries={['/radar']}>
+        <AiWorkspaceProvider>
+          <QuickFactProvider>
+            <DailyAiBriefStrip asOf="2026-12-24" />
+          </QuickFactProvider>
+        </AiWorkspaceProvider>
+      </MemoryRouter>
+    </QueryClientProvider>,
+  )
+
+  const brief = await screen.findByTestId('daily-ai-brief-strip')
+  const articles = within(brief).getAllByRole('article')
+  expect(articles).toHaveLength(2)
+  expect(within(articles[0]!).getByRole('heading', { name: '盘面定调' })).toBeInTheDocument()
+  expect(within(articles[1]!).getByRole('heading', { name: '板块与波动异动' })).toBeInTheDocument()
+  expect(within(articles[1]!).getByText('+0.42pp').className).toContain('text-pos')
+  expect(within(articles[1]!).getByText('-0.34pp').className).toContain('text-neg')
+
+  vi.unstubAllGlobals()
+  resetSidecarBaseCache()
+})

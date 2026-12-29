@@ -1,6 +1,6 @@
 import type { QueryClient, QueryKey } from '@tanstack/react-query'
 
-export const PERSIST_DB_NAME = 'tb_rq_cache_v8'
+export const PERSIST_DB_NAME = 'tb_rq_cache_v9'
 const PERSIST_DB_VERSION = 1
 const STORE_META = 'meta'
 const STORE_QUERIES = 'queries'

@@ -375,12 +375,12 @@ export function RadarSectorMomentumSection({
                 role="group"
                 aria-label={`${horizonLabel} 相对 SPY 板块热力树图`}
                 data-testid="sector-treemap-grid"
-                className="flex min-h-[300px] flex-1 flex-col gap-1.5"
+                className="flex flex-col gap-1.5"
               >
                 {treemapRows.map((row, rowIdx) => {
                   const rowWeightSum = row.reduce((acc, item) => acc + tileFlexWeight(item.score), 0)
                   return (
-                  <div key={rowIdx} className="flex flex-1 gap-1.5">
+                  <div key={rowIdx} className="flex gap-1.5">
                     {row.map((sec) => {
                       const flexWeight = tileFlexWeight(sec.score)
                       const areaShare = flexWeight / Math.max(1, rowWeightSum)
@@ -413,7 +413,7 @@ export function RadarSectorMomentumSection({
                             borderColor: isSelected ? 'var(--tb-info)' : tint.borderColor,
                           }}
                           className={cn(
-                            'flex min-h-[72px] min-w-0 flex-col justify-between rounded-lg border px-2.5 py-2 text-left transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring',
+                            'flex min-h-[82px] min-w-0 flex-col justify-between rounded-lg border px-2.5 py-2 text-left transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring',
                             isSelected && 'ring-1 ring-info/40',
                           )}
                         >
@@ -461,7 +461,7 @@ export function RadarSectorMomentumSection({
               {activeFooterItem && (
                 <div
                   data-testid="sector-treemap-footer"
-                  className="flex flex-wrap items-center justify-between gap-2 border-t border-border pt-2.5 text-xs tabular-nums"
+                  className="mt-auto flex flex-wrap items-center justify-between gap-2 border-t border-border pt-2.5 text-xs tabular-nums"
                 >
                   <div className="flex min-w-0 flex-wrap items-center gap-x-2.5 gap-y-1">
                     <span className="font-mono font-semibold text-primary">{activeFooterItem.symbol}</span>
