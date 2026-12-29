@@ -13,8 +13,8 @@ export type P2AnchorSchedulePoint = {
 
 export type P2VoteWithSigma = {
   lookback_days: number
-  active: boolean
-  flip_price: number
+  active: boolean | null
+  flip_price: number | null
   distance_pct: number | null
   distance_sigma?: number | null
   action_hint_zh: string
@@ -118,10 +118,10 @@ export function P2TrendChart({
     )
   }
 
-  const voteByLookback = new Map<number, P2VoteWithSigma>()
+  const voteByLookback = new Map<number, { flip_price: number }>()
   for (const v of votes) {
     if (isFiniteNum(v.lookback_days) && isFiniteNum(v.flip_price)) {
-      voteByLookback.set(v.lookback_days, v)
+      voteByLookback.set(v.lookback_days, { flip_price: v.flip_price })
     }
   }
 

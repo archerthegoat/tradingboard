@@ -78,6 +78,7 @@ function row(symbol: string, label: string, rel_1m: number | null, overrides: Pa
     flow_date: '2026-11-06',
     quadrant: '领先',
     as_of: '2026-11-06',
+    lag_sessions: 0,
     gap: null,
     stretch: makeStretch(),
     asset_class: 'etf',

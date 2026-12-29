@@ -28,6 +28,7 @@ function card(overrides: Partial<MarketCard>): MarketCard {
     unit: '',
     value: 7353.73,
     as_of: '2026-11-05',
+    lag_sessions: 0,
     change_mode: 'pct',
     cadence: 'daily',
     change_1d: -4.36,
@@ -203,8 +204,8 @@ const market: MarketScreenV17 = {
     as_of: '2026-11-05',
     summary_zh: '美债反弹，权益分化。',
     rows: [
-      { symbol: 'SPY', label_zh: '标普 500', ret_1m: -1.5, ret_3m: 2.1, ret_12m_ex1m: 14.2, above_200dma: true, corr_spy_63d: 1.0 },
-      { symbol: 'TLT', label_zh: '长期美债', ret_1m: 2.3, ret_3m: 4.1, ret_12m_ex1m: -1.0, above_200dma: true, corr_spy_63d: -0.35 },
+      { symbol: 'SPY', label_zh: '标普 500', ret_1m: -1.5, ret_3m: 2.1, ret_12m_ex1m: 14.2, above_200dma: true, corr_spy_63d: 1.0, lag_sessions: 0 },
+      { symbol: 'TLT', label_zh: '长期美债', ret_1m: 2.3, ret_3m: 4.1, ret_12m_ex1m: -1.0, above_200dma: true, corr_spy_63d: -0.35, lag_sessions: 0 },
     ],
   },
   event_prompts: [],

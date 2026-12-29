@@ -96,6 +96,7 @@ const sectorsPayload: SectorsScreen = {
           flow_date: '2026-11-06',
           quadrant: '领先',
           as_of: '2026-11-06',
+          lag_sessions: 0,
           gap: null,
           weighting_mode: 'etf',
           flow_regime: 'sustained_inflow',
