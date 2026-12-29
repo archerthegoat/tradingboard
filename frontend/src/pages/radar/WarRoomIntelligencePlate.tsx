@@ -167,6 +167,7 @@ export function WarRoomIntelligencePlate({
   const p1Tone: StatusBadgeTone =
     p1?.state === 'red' ? 'neg' : p1?.state === 'caution' ? 'warn' : p1?.state === 'normal' ? 'pos' : 'neutral'
   const p2PrimaryItem = (p2?.items ?? []).find((it) => it.symbol.toUpperCase() === 'SPX') ?? (p2?.items ?? [])[0] ?? null
+  const p2PrimaryLabel = p2PrimaryItem?.symbol?.trim().toUpperCase() || 'SPX'
   const spxRefExposure =
     typeof p2PrimaryItem?.effective_exposure === 'number' && Number.isFinite(p2PrimaryItem.effective_exposure)
       ? p2PrimaryItem.effective_exposure
@@ -364,7 +365,7 @@ export function WarRoomIntelligencePlate({
                 {p1Haircut !== null && <span className="font-mono">{p1Haircut.toFixed(1)}×</span>}
               </StatusBadge>
               <StatusBadge tone={p2PrimaryItem ? 'info' : 'neutral'}>
-                <span>P2 SPX {p2PrimaryItem?.rung_label || '待同步'}</span>
+                <span>P2 {p2PrimaryLabel} {p2PrimaryItem?.rung_label || '待同步'}</span>
               </StatusBadge>
               {postureLabel && (
                 <StatusBadge tone={postureTone}>
@@ -375,7 +376,7 @@ export function WarRoomIntelligencePlate({
                 <span>{promotedCount > 0 ? `${promotedCount} 实盘` : '0 实盘'}</span>
               </StatusBadge>
               <span className="ml-auto font-mono text-xs text-secondary">
-                SPX 参考敞口{' '}
+                {p2PrimaryLabel} 参考敞口{' '}
                 <strong className={cn('font-semibold', spxRefExposure !== null ? 'text-primary' : 'text-muted')}>
                   {spxRefExposure !== null ? `${Math.round(spxRefExposure * 100)}%` : '—'}
                 </strong>

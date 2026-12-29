@@ -990,7 +990,7 @@ export const productionSignalsQuery = queryOptions({
     const res = await globalThis.fetch(url, { signal })
     if (res.status === 404 || res.status === 405 || res.status === 501) return null
     if (!res.ok) {
-      let msg = '实盘信号台读取失败'
+      let msg = '信号台读取失败'
       try {
         const body = (await res.json()) as { detail?: unknown }
         msg = detail(body, msg)

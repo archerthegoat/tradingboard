@@ -31,8 +31,8 @@ const DEFAULT_ALERT_BUDGET = 3.0
 
 const RUNG_SLOTS = [
   { rung: 0, label: '减', frac: '0' },
-  { rung: 1, label: '观望', frac: '⅓' },
-  { rung: 2, label: '持', frac: '⅔' },
+  { rung: 1, label: '观望', frac: '1/3' },
+  { rung: 2, label: '持', frac: '2/3' },
   { rung: 3, label: '加', frac: '1' },
 ] as const
 
