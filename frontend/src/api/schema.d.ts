@@ -2616,6 +2616,11 @@ export interface components {
             change_mode: "pct" | "diff";
             /** As Of */
             as_of: string | null;
+            /**
+             * Lag Sessions
+             * @default 0
+             */
+            lag_sessions: number;
             /** Value */
             value: number | null;
             /** Change 1D */

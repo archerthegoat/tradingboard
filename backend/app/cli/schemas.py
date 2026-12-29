@@ -346,7 +346,7 @@ _NODES: dict[str, Any] = {
     "gex": _o("available:b value:n? as_of:s? note:s"),
     "credit_liquidity_item": _o(
         "key:s label:s unit:^unit source:s cadence:^cadence "
-        "change_mode:^change_mode as_of:s? value:n? change_1d:n? change_1w:n? "
+        "change_mode:^change_mode as_of:s? lag_sessions:i value:n? change_1d:n? change_1w:n? "
         "change_1m:n? pct_1y:n?"
     ),
     "series_item": _o(

@@ -298,6 +298,7 @@
               "cadence",
               "change_mode",
               "as_of",
+              "lag_sessions",
               "value",
               "change_1d",
               "change_1w",
@@ -341,6 +342,9 @@
                   "string",
                   "null"
                 ]
+              },
+              "lag_sessions": {
+                "type": "integer"
               },
               "value": {
                 "type": [

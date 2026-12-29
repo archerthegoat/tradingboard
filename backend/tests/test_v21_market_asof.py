@@ -190,3 +190,36 @@ def test_cross_asset_matrix_falls_back_to_spx_dates_when_spy_missing(tmp_path, m
     assert rows["GLD"].lag_sessions == 0
     assert rows["DBC"].as_of == "2026-12-24"
     assert rows["DBC"].lag_sessions == 1
+
+
+def test_volatility_credit_liquidity_lag_sessions(tmp_path, monkeypatch):
+    from app.screens import volatility as volatility_screen_mod
+
+    monkeypatch.setenv("TRADINGBOARD_DB", str(tmp_path / "vol_lag.sqlite"))
+    full_days = _trading_days_through_holiday_week()
+    days_thru_dec24 = [d for d in full_days if d <= "2026-12-24"]
+
+    _seed_bars("SPY", full_days, base=580.0, slope=0.5, kind="etf")
+    _seed_bars("WTI", days_thru_dec24, base=75.0, slope=0.05, kind="future")
+    _seed_bars("MOVE", days_thru_dec24, base=90.0, slope=0.1, kind="index")
+    _seed_bars("US10Y", full_days, base=4.5, slope=0.01, kind="rate")
+    weekly_days = [
+        d for d in full_days if date.fromisoformat(d).weekday() == 4 or d == "2026-12-18"
+    ]
+    _seed_fred("NFCI", weekly_days, -0.4)
+
+    conn = connect()
+    try:
+        screen = volatility_screen_mod.volatility_screen(conn)
+    finally:
+        conn.close()
+
+    by_key = {c.key: c for c in screen.credit_liquidity}
+    assert by_key["WTI"].as_of == "2026-12-24"
+    assert by_key["WTI"].lag_sessions == 1
+    assert by_key["MOVE"].as_of == "2026-12-24"
+    assert by_key["MOVE"].lag_sessions == 1
+    assert by_key["US10Y"].as_of == "2026-12-28"
+    assert by_key["US10Y"].lag_sessions == 0
+    assert by_key["NFCI"].cadence == "weekly"
+    assert by_key["NFCI"].lag_sessions == 0
