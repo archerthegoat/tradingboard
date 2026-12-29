@@ -596,9 +596,17 @@ export function SectorsPage({
 
   const content = (
     <div className={cn('flex flex-col gap-4', !embedded && 'mx-auto max-w-[1320px] px-5 pt-5 pb-24 sm:px-8')}>
-      <section aria-label="顶部" className="tb-plate flex flex-wrap items-center justify-between gap-2 px-5 py-3">
+      <section
+        aria-label="顶部"
+        className={cn(
+          'flex flex-wrap items-center justify-between gap-2',
+          embedded ? 'px-0.5 py-0.5' : 'tb-plate px-5 py-3',
+        )}
+      >
         <div className="flex flex-wrap items-center gap-3">
-          <Heading className="tb-hero-metallic text-heading font-semibold tracking-tight">板块轮动</Heading>
+          {!embedded && (
+            <Heading className="tb-hero-metallic text-heading font-semibold tracking-tight">板块轮动</Heading>
+          )}
           <Segmented
             ariaLabel="板块组"
             value={effectiveGroup}

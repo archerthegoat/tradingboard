@@ -246,8 +246,8 @@ export function MacroStressPanel({
                 <div
                   className={cn(
                     'tb-porcelain flex h-full flex-col gap-3 p-4 tabular-nums',
-                    pillar.stressed && 'border-l-2 border-l-neg',
-                    !pillar.stressed && pillar.state === 'caution' && 'border-l-2 border-l-warn',
+                    pillar.stressed && '!border-l-[3px] !border-l-neg',
+                    !pillar.stressed && pillar.state === 'caution' && '!border-l-[3px] !border-l-warn',
                   )}
                 >
                   <header className="flex items-center justify-between gap-2 border-b border-border pb-2">

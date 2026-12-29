@@ -351,9 +351,11 @@ describe('v21.1 ProductionSignalsView & /quant vs /quant/lab split', () => {
     expect(strip).toHaveTextContent('若 SPX 收盘 < 5,810 → 参考敞口降至 33%')
     expect(combined).toHaveTextContent('本看板不含个人持仓；落实到实盘仓位与风控门禁请在外部私有工作流核对')
 
-    // Band 2: Honest empty state when 0 promoted strategies
+    // Band 2: Honest 3-bucket funnel empty state when 0 promoted strategies
     const promotedBand = await screen.findByTestId('promoted-strategies-band')
-    expect(await within(promotedBand).findByText('0 已晋升 · 2 回测中')).toBeInTheDocument()
+    expect(await within(promotedBand).findByTestId('strategy-funnel-summary')).toHaveTextContent(
+      '0 实盘 · 0 待人工解封 OOS · 2 现行研究 · 0 旧版归档',
+    )
     expect(promotedBand).toHaveTextContent('此处是唯一允许标注“实盘”的区域；上方 P1/P2 仅为参考基线')
     expect(within(promotedBand).getByTestId('promoted-empty-lab-cta')).toHaveAttribute('href', '/quant/lab?tab=strategies')
 
@@ -396,8 +398,11 @@ describe('v21.1 ProductionSignalsView & /quant vs /quant/lab split', () => {
     expect(within(spx).getByTestId('p2-anchor-path-SPX-252')).toBeInTheDocument()
     expect(within(spx).getByTestId('p2-flip-dot-SPX')).toBeInTheDocument()
     expect(spx).toHaveTextContent('虚线右侧 = 已知未来 5 日窗口滚出锚点 · 零未来函数；圆点 = 历史换档')
-    expect(within(spx).getByTestId('p2-waterfall-SPX')).toHaveTextContent(
-      '① 趋势投票 2/3 (67%)→② × 波动压缩 1.00× (EWMA 13.5% / 15%)→③ × P1 1.0×→= 67% 模型净多敞口',
+    const waterfallSpx = within(spx).getByTestId('p2-waterfall-SPX')
+    expect(waterfallSpx.className).toContain('flex-nowrap')
+    expect(waterfallSpx.className).toContain('whitespace-nowrap')
+    expect(waterfallSpx).toHaveTextContent(
+      '① 投票 2/3 (67%)→② 波动 1.00× (13.5%/15%)→③ P1 1.0×→= 67% 净多敞口',
     )
     expect(spx).toHaveTextContent('① 趋势投票档位（第一输入项）')
     expect(spx).toHaveTextContent('近 126 日换挡 12 次')
@@ -485,6 +490,80 @@ describe('v21.1 ProductionSignalsView & /quant vs /quant/lab split', () => {
       '/quant/lab?tab=strategies&skey=spx_trend_live',
     )
     expect(within(band).queryByTestId('promoted-strategy-row-draft_alpha')).toBeNull()
+  })
+
+  test('renders honest funnel counts, omits redundant applies_to_session equal to as_of, and shows amber callout for readyForOos strategies', async () => {
+    vi.stubGlobal(
+      'fetch',
+      vi.fn(async (input: RequestInfo | URL) => {
+        const url = new URL(input instanceof Request ? input.url : String(input))
+        if (url.pathname === '/api/screens/production-signals') {
+          return jsonResponse({
+            ...enrichedProductionSignals,
+            next_triggers: [
+              {
+                symbol: 'SPX',
+                direction: 'down',
+                lookback_days: 63,
+                trigger_price: 5810,
+                next_rung_label: '1/3 票',
+                applies_to_session: '2026-12-23',
+                condition_zh: '若 SPX 收盘 < 5,810 → 降至 33%',
+              },
+              {
+                symbol: 'QQQ',
+                direction: 'up',
+                lookback_days: 21,
+                trigger_price: 530,
+                next_rung_label: '3/3 票',
+                applies_to_session: '2026-12-24',
+                condition_zh: '若 QQQ 收盘 > 530 → 升至 100%',
+              },
+            ],
+          })
+        }
+        if (url.pathname === '/api/strategies') {
+          return jsonResponse({
+            items: [
+              { id: 1, key: 'ready_cta', version: 1, status: 'backtested', promote_eligible: false, latest_trial: { verdict: 'pass_dev', protocol_version: 'strategy-proto-v1.4' }, definition: { name: '待解封趋势' } },
+              { id: 2, key: 'active_v14', version: 1, status: 'backtested', latest_trial: { verdict: 'fail_dev', protocol_version: 'strategy-proto-v1.4' }, definition: { name: '现行研究策略' } },
+              { id: 3, key: 'legacy_v10', version: 1, status: 'backtested', latest_trial: { verdict: 'fail_dev', protocol_version: 'strategy-proto-v1.0' }, definition: { name: '旧版归档策略' } },
+            ],
+            chain_valid: true,
+            chain_errors: [],
+          })
+        }
+        return jsonResponse({}, 404)
+      }),
+    )
+
+    const qc = new QueryClient({ defaultOptions: { queries: { retry: false } } })
+    render(
+      <QueryClientProvider client={qc}>
+        <MemoryRouter initialEntries={['/quant']}>
+          <AiWorkspaceProvider>
+            <QuickFactProvider>
+              <ProductionSignalsView />
+            </QuickFactProvider>
+          </AiWorkspaceProvider>
+        </MemoryRouter>
+      </QueryClientProvider>,
+    )
+
+    const strip = await screen.findByTestId('production-action-strip')
+    expect(strip).not.toHaveTextContent('(2026-12-23)')
+    expect(strip).toHaveTextContent('(2026-12-24)')
+
+    const band = await screen.findByTestId('promoted-strategies-band')
+    expect(within(band).getByTestId('strategy-funnel-summary')).toHaveTextContent(
+      '0 实盘 · 1 待人工解封 OOS · 1 现行研究 · 1 旧版归档',
+    )
+    const callout = within(band).getByTestId('ready-for-oos-callout')
+    expect(callout).toHaveTextContent('待解封趋势')
+    expect(within(callout).getByRole('link', { name: '前往解封核对' })).toHaveAttribute(
+      'href',
+      '/quant/lab?tab=strategies&skey=ready_cta',
+    )
   })
 
   test('P2TrendChart renders empty fallback cleanly when priceSeries has fewer than 2 points', () => {
