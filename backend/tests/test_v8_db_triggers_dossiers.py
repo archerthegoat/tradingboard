@@ -401,9 +401,9 @@ def test_migration_28_exact_parity_live_upgrade_and_frozen_trigger_preservation(
             c_mig.executescript(f"BEGIN; {stmt} PRAGMA user_version = {i}; COMMIT;")
         c_snap.executescript(db.SCHEMA_LATEST.read_text(encoding="utf-8"))
 
-        assert c_mig.execute("PRAGMA user_version").fetchone()[0] == 33
-        assert c_snap.execute("PRAGMA user_version").fetchone()[0] == 33
-        assert len(db.MIGRATIONS) == 33
+        assert c_mig.execute("PRAGMA user_version").fetchone()[0] == 34
+        assert c_snap.execute("PRAGMA user_version").fetchone()[0] == 34
+        assert len(db.MIGRATIONS) == 34
 
         q = (
             "SELECT type, name, tbl_name, sql FROM sqlite_master "
@@ -454,10 +454,10 @@ def test_migration_28_exact_parity_live_upgrade_and_frozen_trigger_preservation(
         assert c_up.execute("PRAGMA user_version").fetchone()[0] == 32
         assert [tuple(r) for r in c_up.execute(frozen_q).fetchall()] == frozen_before
 
-        # Apply Migration #33 (proto-v1.4 & inconclusive_underpowered) and confirm idempotency.
+        # Apply Migration #33..#34 (proto-v1.4/v1.5 & inconclusive_underpowered) idempotently.
         db._ensure_schema(c_up, memory=True)
         db._ensure_schema(c_up, memory=True)
-        assert c_up.execute("PRAGMA user_version").fetchone()[0] == 33
+        assert c_up.execute("PRAGMA user_version").fetchone()[0] == 34
         assert c_up.execute("PRAGMA foreign_key_check").fetchall() == []
 
         # Non-strategy ledgers & NEWS_* triggers remain byte-identical to v27.
@@ -472,14 +472,24 @@ def test_migration_28_exact_parity_live_upgrade_and_frozen_trigger_preservation(
         ]
         after_sql_by_name = {r[1]: r[3] for r in frozen_after}
         assert "strategy-proto-v1.4" in after_sql_by_name["strategy_trials"]
+        assert "strategy-proto-v1.5" in after_sql_by_name["strategy_trials"]
         assert "inconclusive_underpowered" in after_sql_by_name["strategy_trials"]
         assert "strategy-proto-v1.4" in after_sql_by_name["trg_strategy_trials_append_only_insert"]
+        assert "strategy-proto-v1.5" in after_sql_by_name["trg_strategy_trials_append_only_insert"]
         assert (
             "strategy-proto-v1.4"
             in after_sql_by_name["trg_strategies_promote_requires_trial_insert"]
         )
         assert (
+            "strategy-proto-v1.5"
+            in after_sql_by_name["trg_strategies_promote_requires_trial_insert"]
+        )
+        assert (
             "strategy-proto-v1.4"
+            in after_sql_by_name["trg_strategies_promote_requires_trial_update"]
+        )
+        assert (
+            "strategy-proto-v1.5"
             in after_sql_by_name["trg_strategies_promote_requires_trial_update"]
         )
 

@@ -1,6 +1,6 @@
--- Canonical squashed TradingBoard SQLite schema at user_version = 33.
+-- Canonical squashed TradingBoard SQLite schema at user_version = 34.
 -- Used exclusively for fresh/empty DB initialization (zero migration replay).
--- Existing v0..v32 databases continue to upgrade step-by-step via db.MIGRATIONS.
+-- Existing v0..v33 databases continue to upgrade step-by-step via db.MIGRATIONS.
 
 BEGIN;
 
@@ -455,7 +455,8 @@ CREATE TABLE "strategy_trials" (
                 'strategy-proto-v1.1',
                 'strategy-proto-v1.2',
                 'strategy-proto-v1.3',
-                'strategy-proto-v1.4'
+                'strategy-proto-v1.4',
+                'strategy-proto-v1.5'
             )
         ),
         spec_hash TEXT NOT NULL CHECK (typeof(spec_hash) = 'text' AND length(spec_hash) = 64),
@@ -563,7 +564,8 @@ CREATE TABLE "strategy_trials" (
                     'strategy-proto-v1.1',
                     'strategy-proto-v1.2',
                     'strategy-proto-v1.3',
-                    'strategy-proto-v1.4'
+                    'strategy-proto-v1.4',
+                    'strategy-proto-v1.5'
                 )
                 AND oos_start IS '2022-12-01'
                 AND dev_pass IS 1
@@ -998,7 +1000,8 @@ CREATE TRIGGER trg_strategy_trials_append_only_insert
                 'strategy-proto-v1.1',
                 'strategy-proto-v1.2',
                 'strategy-proto-v1.3',
-                'strategy-proto-v1.4'
+                'strategy-proto-v1.4',
+                'strategy-proto-v1.5'
             )
                 THEN RAISE(ABORT, 'strategy_trials unsupported protocol_version')
             WHEN NEW.is_first_for_hash = 1 AND EXISTS (
@@ -1027,7 +1030,8 @@ CREATE TRIGGER trg_strategies_promote_requires_trial_insert
               'strategy-proto-v1.1',
               'strategy-proto-v1.2',
               'strategy-proto-v1.3',
-              'strategy-proto-v1.4'
+              'strategy-proto-v1.4',
+              'strategy-proto-v1.5'
           )
           AND oos_start = '2022-12-01'
           AND verdict = 'promotable'
@@ -1061,7 +1065,8 @@ CREATE TRIGGER trg_strategies_promote_requires_trial_update
                       'strategy-proto-v1.1',
                       'strategy-proto-v1.2',
                       'strategy-proto-v1.3',
-                      'strategy-proto-v1.4'
+                      'strategy-proto-v1.4',
+                      'strategy-proto-v1.5'
                   )
                   AND oos_start = '2022-12-01'
                   AND verdict = 'promotable'
@@ -1107,5 +1112,5 @@ CREATE TRIGGER trg_series_points_news_no_delete
 
 INSERT OR IGNORE INTO meta (key, value) VALUES ('generation', '1');
 
-PRAGMA user_version = 33;
+PRAGMA user_version = 34;
 COMMIT;

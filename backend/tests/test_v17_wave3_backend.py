@@ -185,8 +185,11 @@ def _bundle_with_crises(
 def test_v14_constants_keep_v12_default_frozen() -> None:
     assert sp.STRATEGY_PROTOCOL_VERSION == "strategy-proto-v1.2"
     assert sp.STRATEGY_PROTOCOL_VERSION_V1_4 == "strategy-proto-v1.4"
-    assert sp.STRATEGY_PROTOCOL_VERSION_V1_4 in sp.ACTIVE_WRITE_PROTOCOL_VERSIONS
+    assert sp.STRATEGY_PROTOCOL_VERSION_V1_5 == "strategy-proto-v1.5"
+    assert sp.STRATEGY_PROTOCOL_VERSION_V1_4 not in sp.ACTIVE_WRITE_PROTOCOL_VERSIONS
+    assert sp.STRATEGY_PROTOCOL_VERSION_V1_5 in sp.ACTIVE_WRITE_PROTOCOL_VERSIONS
     assert sp.STRATEGY_PROTOCOL_VERSION_V1_4 in sp.SUPPORTED_STRATEGY_PROTOCOL_VERSIONS
+    assert sp.STRATEGY_PROTOCOL_VERSION_V1_5 in sp.SUPPORTED_STRATEGY_PROTOCOL_VERSIONS
     assert sp.effective_embargo_sessions_for_protocol(
         _drawdown_spec(), sp.STRATEGY_PROTOCOL_VERSION_V1_4
     ) == sp.effective_embargo_sessions(_drawdown_spec())
@@ -413,19 +416,19 @@ def test_factor_screen_audit_logging_and_v14_lineage_deflation(
             is_new_first_for_hash=True,
             protocol_version=sp.STRATEGY_PROTOCOL_VERSION_V1_3,
         )
-        lin_v14 = store.compute_strategy_lineage_snapshot(
+        lin_v15 = store.compute_strategy_lineage_snapshot(
             conn,
             spec_json=spec_json,
             hypothesis_family=fam_v14,
             spec_hash=spec.spec_hash(),
             is_new_first_for_hash=True,
-            protocol_version=sp.STRATEGY_PROTOCOL_VERSION_V1_4,
+            protocol_version=sp.STRATEGY_PROTOCOL_VERSION_V1_5,
         )
         assert lin_v12["n_trials_lineage"] == 1
         assert "factor_screen_trials" not in lin_v12
         assert lin_v13["n_trials_lineage"] == 1
-        assert lin_v14["factor_screen_trials"] == 2
-        assert lin_v14["n_trials_lineage"] == 3
+        assert lin_v15["factor_screen_trials"] == 2
+        assert lin_v15["n_trials_lineage"] == 3
     finally:
         conn.close()
 
@@ -709,9 +712,9 @@ def test_migration_33_parity_v32_upgrade_and_v14_persistence(
             c_mig.executescript(f"BEGIN; {stmt} PRAGMA user_version = {i}; COMMIT;")
         c_snap.executescript(db.SCHEMA_LATEST.read_text(encoding="utf-8"))
 
-        assert len(db.MIGRATIONS) == 33
-        assert c_mig.execute("PRAGMA user_version").fetchone()[0] == 33
-        assert c_snap.execute("PRAGMA user_version").fetchone()[0] == 33
+        assert len(db.MIGRATIONS) == 34
+        assert c_mig.execute("PRAGMA user_version").fetchone()[0] == 34
+        assert c_snap.execute("PRAGMA user_version").fetchone()[0] == 34
 
         q = (
             "SELECT type, name, tbl_name, sql FROM sqlite_master "
@@ -840,7 +843,7 @@ def test_migration_33_parity_v32_upgrade_and_v14_persistence(
         ).fetchone()[0]
 
         db._ensure_schema(c_up, memory=True)
-        assert c_up.execute("PRAGMA user_version").fetchone()[0] == 33
+        assert c_up.execute("PRAGMA user_version").fetchone()[0] == 34
         assert c_up.execute("PRAGMA foreign_key_check").fetchall() == []
         post_rows = [
             tuple(r) for r in c_up.execute("SELECT * FROM strategy_trials ORDER BY id ASC")
@@ -851,34 +854,34 @@ def test_migration_33_parity_v32_upgrade_and_v14_persistence(
         assert post_rows == pre_rows
         assert post_seq == pre_seq == 1
 
-        lin_v14 = store.compute_strategy_lineage_snapshot(
+        lin_v15 = store.compute_strategy_lineage_snapshot(
             c_up,
             spec_json=spec_json,
             hypothesis_family=fam_v14,
             spec_hash=sh,
             is_new_first_for_hash=True,
-            protocol_version=sp.STRATEGY_PROTOCOL_VERSION_V1_4,
+            protocol_version=sp.STRATEGY_PROTOCOL_VERSION_V1_5,
         )
         store.insert_strategy_trial(
             c_up,
             fields=_fields(
-                "strategy-proto-v1.4", "2026-12-02T00:00:00+00:00", lin_v14, fam=fam_v14
+                "strategy-proto-v1.5", "2026-12-02T00:00:00+00:00", lin_v15, fam=fam_v14
             ),
         )
-        lin_v14_inc = store.compute_strategy_lineage_snapshot(
+        lin_v15_inc = store.compute_strategy_lineage_snapshot(
             c_up,
             spec_json=spec_json,
             hypothesis_family=fam_v14,
             spec_hash=sh,
             is_new_first_for_hash=False,
-            protocol_version=sp.STRATEGY_PROTOCOL_VERSION_V1_4,
+            protocol_version=sp.STRATEGY_PROTOCOL_VERSION_V1_5,
         )
         store.insert_strategy_trial(
             c_up,
             fields=_fields(
-                "strategy-proto-v1.4",
+                "strategy-proto-v1.5",
                 "2026-12-03T00:00:00+00:00",
-                lin_v14_inc,
+                lin_v15_inc,
                 fam=fam_v14,
                 mode="promote_check",
                 verdict="inconclusive_underpowered",
@@ -896,7 +899,7 @@ def test_migration_33_parity_v32_upgrade_and_v14_persistence(
     finally:
         c_up.close()
 
-    # C. POST /api/strategies/trials executes & persists protocol_version="strategy-proto-v1.4".
+    # C. POST /api/strategies/trials executes & persists protocol_version="strategy-proto-v1.5".
     db_file = tmp_path / "v14_trial_api.sqlite"
     monkeypatch.setenv("TRADINGBOARD_DB", str(db_file))
     monkeypatch.setenv("TB_AGENT_TOKEN", "test-agent-token")
@@ -916,7 +919,7 @@ def test_migration_33_parity_v32_upgrade_and_v14_persistence(
 
     try:
         with TestClient(main_app) as client:
-            spec = _drawdown_spec("SPY", "API v14 Trial")
+            spec = _drawdown_spec("SPY", "API v15 Trial")
             payload = {
                 "spec": {
                     **sp.semantic_spec_dict(spec),
@@ -924,7 +927,7 @@ def test_migration_33_parity_v32_upgrade_and_v14_persistence(
                     "description": spec.description,
                 },
                 "mode": "explore",
-                "protocol_version": "strategy-proto-v1.4",
+                "protocol_version": "strategy-proto-v1.5",
             }
             resp = client.post(
                 "/api/strategies/trials",
@@ -933,8 +936,8 @@ def test_migration_33_parity_v32_upgrade_and_v14_persistence(
             )
             assert resp.status_code == 200, resp.text
             body = resp.json()
-            assert body["trial"]["protocol_version"] == "strategy-proto-v1.4"
-            assert body["trial"]["report"]["protocol_version"] == "strategy-proto-v1.4"
+            assert body["trial"]["protocol_version"] == "strategy-proto-v1.5"
+            assert body["trial"]["report"]["protocol_version"] == "strategy-proto-v1.5"
             assert body["trial"]["lineage"]["factor_screen_trials"] == 0
     finally:
         main_app.dependency_overrides.clear()
@@ -1146,7 +1149,7 @@ def test_v14_list_hydration_fdr_and_promote_parity(
             fam_tlt_v14 = "strategy:v14:drawdown:US_RATES"
             conn = db.connect(db_file)
             try:
-                # spy_v14 has older v1.2 explore + newer v1.4 explore + v1.4 promotable.
+                # spy_v14 has older v1.2 explore + newer v1.5 explore + v1.5 promotable.
                 _insert_trial(
                     conn,
                     s_spy_v14,
@@ -1162,7 +1165,7 @@ def test_v14_list_hydration_fdr_and_promote_parity(
                     conn,
                     s_spy_v14,
                     strategy_id=ids["spy_v14"],
-                    proto="strategy-proto-v1.4",
+                    proto="strategy-proto-v1.5",
                     fam=fam_spy_v14,
                     created_at="2026-12-02T00:00:00+00:00",
                     mode="explore",
@@ -1173,7 +1176,7 @@ def test_v14_list_hydration_fdr_and_promote_parity(
                     conn,
                     s_spy_v14,
                     strategy_id=ids["spy_v14"],
-                    proto="strategy-proto-v1.4",
+                    proto="strategy-proto-v1.5",
                     fam=fam_spy_v14,
                     created_at="2026-12-03T00:00:00+00:00",
                     mode="promote_check",
@@ -1215,24 +1218,24 @@ def test_v14_list_hydration_fdr_and_promote_parity(
                     oos_peek_count=2,
                     evidence_grade="dev_significant_oos_consistent",
                 )
-                # spy_only has ONLY a v1.4 explore trial (zero v1.2 rows).
+                # spy_only has ONLY a v1.5 explore trial (zero v1.2 rows).
                 _insert_trial(
                     conn,
                     s_spy_only,
                     strategy_id=ids["spy_only"],
-                    proto="strategy-proto-v1.4",
+                    proto="strategy-proto-v1.5",
                     fam=fam_spy_v14,
                     created_at="2026-12-06T00:00:00+00:00",
                     mode="explore",
                     verdict="pass_dev",
                     is_first=1,
                 )
-                # tlt_a is the single v1.4 promotable in fam_tlt_v14; tlt_b is v1.4 explore only.
+                # tlt_a is the single v1.5 promotable in fam_tlt_v14; tlt_b is v1.5 explore only.
                 _insert_trial(
                     conn,
                     s_tlt_a,
                     strategy_id=ids["tlt_a"],
-                    proto="strategy-proto-v1.4",
+                    proto="strategy-proto-v1.5",
                     fam=fam_tlt_v14,
                     created_at="2026-12-07T00:00:00+00:00",
                     mode="explore",
@@ -1243,7 +1246,7 @@ def test_v14_list_hydration_fdr_and_promote_parity(
                     conn,
                     s_tlt_a,
                     strategy_id=ids["tlt_a"],
-                    proto="strategy-proto-v1.4",
+                    proto="strategy-proto-v1.5",
                     fam=fam_tlt_v14,
                     created_at="2026-12-08T00:00:00+00:00",
                     mode="promote_check",
@@ -1260,7 +1263,7 @@ def test_v14_list_hydration_fdr_and_promote_parity(
                     conn,
                     s_tlt_b,
                     strategy_id=ids["tlt_b"],
-                    proto="strategy-proto-v1.4",
+                    proto="strategy-proto-v1.5",
                     fam=fam_tlt_v14,
                     created_at="2026-12-09T00:00:00+00:00",
                     mode="explore",
@@ -1275,11 +1278,11 @@ def test_v14_list_hydration_fdr_and_promote_parity(
                 conn.close()
             memo.clear()
 
-            # 1. GET /api/strategies vs GET /api/strategies/{id} parity for v1.4 & v1.4-only.
+            # 1. GET /api/strategies vs GET /api/strategies/{id} parity for v1.5 & v1.5-only.
             r_list = client.get("/api/strategies")
             assert r_list.status_code == 200, r_list.text
             by_key = {item["key"]: item for item in r_list.json()["items"]}
-            assert by_key["spy_v14"]["latest_trial"]["protocol_version"] == "strategy-proto-v1.4"
+            assert by_key["spy_v14"]["latest_trial"]["protocol_version"] == "strategy-proto-v1.5"
             assert by_key["spy_v14"]["promotable_trial_id"] == spy_v14_prom_id
             assert by_key["spy_v14"]["live_fdr_passed"] is not None
             assert by_key["spy_v14"]["live_fdr_q"] is not None
@@ -1289,16 +1292,16 @@ def test_v14_list_hydration_fdr_and_promote_parity(
             r_detail = client.get(f"/api/strategies/{ids['spy_v14']}")
             assert r_detail.status_code == 200, r_detail.text
             detail = r_detail.json()
-            assert detail["latest_trial"]["protocol_version"] == "strategy-proto-v1.4"
+            assert detail["latest_trial"]["protocol_version"] == "strategy-proto-v1.5"
             assert detail["promotable_trial_id"] == spy_v14_prom_id
             assert detail["live_fdr_passed"] == by_key["spy_v14"]["live_fdr_passed"]
             assert detail["live_fdr_q"] == by_key["spy_v14"]["live_fdr_q"]
 
-            # 2. GET /api/strategies/trials?protocol_version=strategy-proto-v1.4 returns v1.4 FDR.
-            r_tr = client.get("/api/strategies/trials?protocol_version=strategy-proto-v1.4")
+            # 2. GET /api/strategies/trials?protocol_version=strategy-proto-v1.5 returns v1.5 FDR.
+            r_tr = client.get("/api/strategies/trials?protocol_version=strategy-proto-v1.5")
             assert r_tr.status_code == 200, r_tr.text
             tr_body = r_tr.json()
-            assert tr_body["protocol_version"] == "strategy-proto-v1.4"
+            assert tr_body["protocol_version"] == "strategy-proto-v1.5"
             assert tr_body["fdr_m_families"] >= 1
             assert len(tr_body["families"]) >= 1
 
@@ -1509,9 +1512,9 @@ def test_v19_canonical_family_min_trl_backtest_audit_and_opex_anchor(
     qualify_cli.add_strategies_qualify_subcommand(sub_p, lambda _p: None)
     parsed_default = root_p.parse_args(["qualify", "--spec", "x.json"])
     assert parsed_default.protocol_version is None
-    parsed_v14 = root_p.parse_args(
-        ["qualify", "--spec", "x.json", "--protocol-version", "strategy-proto-v1.4"]
+    parsed_v15 = root_p.parse_args(
+        ["qualify", "--spec", "x.json", "--protocol-version", "strategy-proto-v1.5"]
     )
-    assert parsed_v14.protocol_version == "strategy-proto-v1.4"
+    assert parsed_v15.protocol_version == "strategy-proto-v1.5"
     qual_sub = sub_p.choices["qualify"]
     assert "--protocol-version" in qual_sub.format_help()

@@ -85,6 +85,7 @@ DEFAULT_STRATEGY_MIN_ACTIVE_RATIO = 0.10
 DEFAULT_STRATEGY_DRAWDOWN_MAX_CAGR_GIVEUP_PP = 1.5
 DEFAULT_STRATEGY_MC_PATHS = 2000
 DEFAULT_STRATEGY_MC_HORIZON = 252
+DEFAULT_QUALIFY_PROTOCOL_VERSION = sp.STRATEGY_PROTOCOL_VERSION_V1_3
 
 DEFAULT_EVENT_MIN_EPISODES = 8
 DEFAULT_EVENT_MIN_EXCESS_PP = 1.0
@@ -226,10 +227,7 @@ def add_strategies_qualify_subcommand(
         "--protocol-version",
         choices=sorted(sp.ACTIVE_WRITE_PROTOCOL_VERSIONS),
         default=None,
-        help=(
-            "可选 Stage 2 策略协议版本"
-            "（默认 strategy-proto-v1.3；支持显式传入 strategy-proto-v1.4）"
-        ),
+        help=("可选策略协议版本（默认 strategy-proto-v1.3；支持显式传入 strategy-proto-v1.5）"),
     )
 
 
@@ -733,6 +731,7 @@ def _fast_screen_metrics_to_bt_data(
     metrics: sf.FastDevScreenMetrics,
     *,
     event_metadata: Mapping[str, sp.EventOrthogonalityMeta] | None = None,
+    protocol_version: str = DEFAULT_QUALIFY_PROTOCOL_VERSION,
 ) -> dict[str, Any]:
     """Adapt `strategy_fast.FastDevScreenMetrics` to the Stage-1 prefilter report shape."""
     mdd_frac = metrics.dev_max_dd_pct / 100.0 if metrics.dev_max_dd_pct is not None else None
@@ -742,9 +741,13 @@ def _fast_screen_metrics_to_bt_data(
     cagr_b_frac = metrics.dev_cagr_b_pct / 100.0 if metrics.dev_cagr_b_pct is not None else None
     return {
         "engine_version": sp.engine_version_for_spec(spec),
-        "protocol_version": sp.STRATEGY_PROTOCOL_VERSION_V1_3,
+        "protocol_version": protocol_version,
         "spec_hash": sp.format_sha256_prefixed(spec.spec_hash()),
-        "hypothesis_family": sv.derive_strategy_hypothesis_family(spec, event_metadata or {}),
+        "hypothesis_family": sv.derive_strategy_hypothesis_family(
+            spec,
+            event_metadata or {},
+            protocol_version=protocol_version,
+        ),
         "objective_enum": spec.objective_enum,
         "oos_start": verify_core.FINAL_OOS_START,
         "dev_start": metrics.dev_start,
@@ -1082,6 +1085,8 @@ def _qualify_single_strategy_spec(
     warnings: list[str] = []
     dev_bundle: Any = None
     prep_cache: eng.BundlePrepCache | None = None
+    requested_proto = getattr(args, "protocol_version", None)
+    eff_proto = requested_proto or DEFAULT_QUALIFY_PROTOCOL_VERSION
 
     # ------------------------------------------------------------------
     # Stage 1: Zero-Ledger Dev Fast Pre-Filter (`strategy-proto-v1.3` in --db)
@@ -1116,6 +1121,7 @@ def _qualify_single_strategy_spec(
             parsed_spec,
             fast_metrics,
             event_metadata=getattr(dev_bundle, "event_metadata", None),
+            protocol_version=eff_proto,
         )
         db_gen = store.read_generation(conn)
 
@@ -1131,12 +1137,25 @@ def _qualify_single_strategy_spec(
     dev_start = bt_data.get("dev_start")
     dev_end = bt_data.get("dev_end")
     n_sessions_dev = int(bt_data.get("n_sessions_dev") or 0)
-    family_name = str(
-        bt_data.get("hypothesis_family")
-        or sv.derive_strategy_hypothesis_family(
-            parsed_spec, getattr(dev_bundle, "event_metadata", None) or {}
+    stage1_proto = requested_proto or str(bt_data.get("protocol_version") or eff_proto)
+    if use_api and requested_proto is not None:
+        try:
+            family_name = sv.derive_strategy_hypothesis_family(
+                parsed_spec,
+                getattr(dev_bundle, "event_metadata", None) or {},
+                protocol_version=stage1_proto,
+            )
+        except ValueError:
+            family_name = str(bt_data.get("hypothesis_family") or "")
+    else:
+        family_name = str(
+            bt_data.get("hypothesis_family")
+            or sv.derive_strategy_hypothesis_family(
+                parsed_spec,
+                getattr(dev_bundle, "event_metadata", None) or {},
+                protocol_version=stage1_proto,
+            )
         )
-    )
 
     audit_recorded = False
     censored_family_count = 0
@@ -1184,7 +1203,7 @@ def _qualify_single_strategy_spec(
         "engine_version": str(
             bt_data.get("engine_version") or sp.engine_version_for_spec(parsed_spec)
         ),
-        "protocol_version": str(bt_data.get("protocol_version") or sp.STRATEGY_PROTOCOL_VERSION),
+        "protocol_version": stage1_proto,
         "dev_start": dev_start,
         "dev_end": dev_end,
         "oos_start": str(bt_data.get("oos_start") or verify_core.FINAL_OOS_START),
@@ -1258,8 +1277,7 @@ def _qualify_single_strategy_spec(
     existing_trial = (
         existing_strat_obj.get("latest_trial") if isinstance(existing_strat_obj, dict) else None
     )
-    requested_proto = getattr(args, "protocol_version", None)
-    eff_stage2_proto = requested_proto or sp.STRATEGY_PROTOCOL_VERSION_V1_3
+    eff_stage2_proto = eff_proto
     existing_trial_proto = (
         str(existing_trial.get("protocol_version") or "")
         if isinstance(existing_trial, dict)
@@ -2004,7 +2022,8 @@ def _run_strategies_qualify_batch(
         "strategy_created": False,
         "hypothesis_family": None,
         "engine_version": sp.STRATEGY_VERSION_V3,
-        "protocol_version": sp.STRATEGY_PROTOCOL_VERSION_V1_3,
+        "protocol_version": getattr(args, "protocol_version", None)
+        or DEFAULT_QUALIFY_PROTOCOL_VERSION,
         "dev_start": None,
         "dev_end": latest_dev_end,
         "oos_start": verify_core.FINAL_OOS_START,

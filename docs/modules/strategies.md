@@ -543,3 +543,22 @@ signals (9 封闭纯函数原语，全部严格 <= t 因果；`regime` 管组合
    - **Fail-Closed 资格准入与严格 `AvailRule`**：解析期拒绝所有 `events.is_series_ineligible(...)` 序列（`SOFR`、`IORB`、`IOER`、`RPONTSYD`、`RRPONTSYD`、`WRESBAL`、`WALCL`、`WDTGAL`、`NFCI`、`ANFCI`、`NFCILEVERAGE`、`COT_*`），并限定于显式闭集因果宏观白名单（`VIX`、`BAA10Y`、`HY_OAS`、`SPX_CAPE`、`CURVE_2Y` 等 34 条公开序列）；宏观键独立归口 `referenced_macro_series(spec)`（绝不进入 `referenced_symbols` 触发分红覆盖校验）、按显式保守 `AvailRule`（FRED/CBOE/曲线 `t1`、`SPX_CAPE` `monthly_next_15th`、同日行情收盘 `t0`）与 `MAX_LAG_DAYS` 因果对齐截断，缺失或过期时 fail-closed 返回 `missing_macro_series`，假设族根记为 `macro:<key>`。
 4. **`examples/strategies/` 5+1 经典公开模板包（永不自动入库）**：
    - 在仓库 `examples/strategies/` 下提供 6 份零私人参数、纯公开 ETF / 宏观序列的 `strategy/3` 研究模板（Faber SMA200、Carver EWMAC Cov-Vol、AHL Donchian Breakout CTA、AQR TSMOM Vol-Managed、Antonacci Dual Momentum Sector Rotation 与三因子 Macro Risk Guard Composition）及使用说明 `examples/strategies/README.md`，仅供用户按需通过 `tb strategies backtest` / `tb strategy backtest` 只读试算或显式建稿，**绝不随数据库初始化自动写入 `strategies` 表**。
+
+---
+
+## 12. 增补：`strategy-proto-v1.5`（`drawdown` `MinTRL` 现金超额修复、`v1.4` 只读冻结与 `v1.4 + v1.5` 合池 FDR / 谱系核算 · Migration #34）
+
+在不改动 `crisis_consistency` 数学公式与阈值、不修改历史 `strategy-proto-v1.0..v1.4` 已落库哈希链行、且保持 `STRATEGY_PROTOCOL_VERSION = "strategy-proto-v1.2"` 与既有 `v1.2` / `v1.3` 默认写路径冻结不变的前提下，引入 `STRATEGY_PROTOCOL_VERSION_V1_5 = "strategy-proto-v1.5"` 并将 `strategy-proto-v1.4` 移出 `ACTIVE_WRITE_PROTOCOL_VERSIONS`（保留于 `SUPPORTED_STRATEGY_PROTOCOL_VERSIONS` 只读验证与回放）：
+
+1. **Migration #34（`user_version = 34`）与 `v1.4` 只读冻结（`db.py` / `schema_latest.sql` / `strategy_spec.py`）**：
+   - 原子重建 `strategy_trials`（`strategy_trials_v34`），100% 逐字节保留全部 `v1.0..v1.4` 历史行、`id`、`sqlite_sequence` 与哈希链，在表级 `CHECK` 约束与全部 4+2 防篡改/晋升触发器中扩展放行 `'strategy-proto-v1.5'`。
+   - 应用层将 `strategy-proto-v1.4` 移出 `ACTIVE_WRITE_PROTOCOL_VERSIONS`（`POST /api/strategies/trials`、`compute_strategy_lineage_snapshot`、`evaluate_strategy_promote_eligibility` 及 `tb strategies qualify --protocol-version` 均拒绝以 `v1.4` 发起新写入），历史 `v1.4` 行继续可只读查询并通过 `verify_strategy_trial_chain` 全量复放。
+2. **单一数学修复：`drawdown` `MinTRL` 恢复现金超额序列（`_sv_oos.py`）**：
+   - 原因：`drawdown` 目标主统计量为 `MR(strat) - MR(B)` 且协议允许最多 `1.0 pp/yr` 相对暴露匹配基准 B 的 CAGR 让渡；但 `v1.4` 将 `drawdown` 的 Dev `MinTRL` 改为跑在主动超额 `d_b_dev = r_b_dev - r_b_bench_b`（`SR* = 0`）上，由于算术均值 `≈ CAGR + σ²/2`，低波防御型策略在同等 CAGR 下天然有 `mean(d) < 0`，从而在数学上反转为要求显著跑赢基准 B。
+   - 修复：`v1.5` 对 `objective_enum == "drawdown"` 恢复 `min_trl_series = r_b_dev - c_on`（相对无风险现金超额，与 §10 文档一致）；`v1.4` 保持 `d_b_dev` 以确保历史行复现不漂移；`risk_adjusted` 与 `dip_buy` 在所有协议版本均继续使用 `d_b_dev`。`crisis_consistency`、`inconclusive_underpowered` 与 `untradeable_index` Dev-only 校验均对 `v1.4` 与 `v1.5` 一致生效。
+3. **`v1.4 + v1.5` 规范桶家族与 FDR / 谱系合池防洗刷（`_sv_stats.py` / `store.py` / `_strategies_routes.py`）**：
+   - `v1.4` 与 `v1.5` 映射至同一粗粒度资产桶假设族 `strategy:v14:{objective}:{'+'.join(sorted(buckets))}`。
+   - 两级 Simes + BH + BB FDR（`list_strategy_fdr_registered_trials`、`verify_strategy_trial_chain` 复放）、同族唯一晋升锁（`get_promoted_strategy_spec_in_family`、`evaluate_strategy_promote_eligibility`、`promote_strategy_endpoint`）、经验夏普方差统计及 `strat_fam_hashes` / `n_trials_lineage` 均将 `v1.4 + v1.5` 合池计数，杜绝通过协议升级重置 `M` 或清洗试次。
+   - **更严格的 `v1.5` 谱系试次核算**：`v1.5` 在 `n_trials_lineage` 中同时计入全局 `factor_screen` 与按 `hypothesis_family` 过滤的 `stage1_perf_rejected` 筛选审计计数（`stage1_rejected_trials`），并由 `verify_strategy_trial_chain` 确定性复放核验。
+4. **CLI Stage-1 协议回显与家族一致性修复（`cli/qualify.py`）**：
+   - 将显式传入的 `--protocol-version`（如 `strategy-proto-v1.5`）完整透传至 `_fast_screen_metrics_to_bt_data`、Stage-1 `hypothesis_family` 派生、`screening_audit` 写入、单规格 `base_data["protocol_version"]` 与 `--batch` 汇总负载，避免 Stage-1 误回显 `v1.2`/`v1.3` 或将淘汰审计记入旧家族名。

@@ -500,7 +500,8 @@ def validate_strategy(
         raise ValueError(f"unsupported protocol_version: {eff_protocol_version!r}")
     else:
         pass
-    is_v1_4 = eff_protocol_version == sp.STRATEGY_PROTOCOL_VERSION_V1_4
+    is_v1_4_only = eff_protocol_version == sp.STRATEGY_PROTOCOL_VERSION_V1_4
+    is_v1_4_plus = eff_protocol_version in sp.POOLED_V14_V15_PROTOCOL_VERSIONS
     if mode != "descriptive":
         if run_nulls is False or run_plateau is False:
             raise ValueError(
@@ -587,7 +588,7 @@ def validate_strategy(
     dev_hac_a = compute_hac_sharpe(d_a_dev)
     dev_hac_b = compute_hac_sharpe(d_b_dev)
     dev_dates_scored = dev_mats.dates[dev_start_idx : dev_end_idx + 1]
-    if spec.objective_enum == "drawdown" and not is_v1_4:
+    if spec.objective_enum == "drawdown" and not is_v1_4_only:
         min_trl_series = [r_b_dev[i] - dev_mats.c_on[dev_start_idx + i] for i in range(n_dev)]
     else:
         min_trl_series = d_b_dev
@@ -744,7 +745,7 @@ def validate_strategy(
     )
     eff_n_trials_lineage = (
         max(1, int(n_trials_lineage) + max(0, int(factor_screen_trials)))
-        if is_v1_4
+        if is_v1_4_plus
         else n_trials_lineage
     )
     dsr_res = compute_strategy_dsr(
@@ -754,7 +755,7 @@ def validate_strategy(
         same_family_strategy_rows=same_family_strategy_rows,
     )
 
-    # 3-fold Purged WF, 6-window Crisis Anatomy, LOCO (or v1.4 crisis_consistency), ±20% Plateau.
+    # 3-fold Purged WF, 6-window Crisis Anatomy, LOCO (or v1.4+ crisis_consistency), ±20% Plateau.
     wf_res = evaluate_purged_walk_forward(
         spec,
         dev_bundle,
@@ -774,7 +775,7 @@ def validate_strategy(
         data_tier=data_tier,
     )
     crisis_consistency_res: StrategyCrisisConsistencyResult | None = None
-    if is_v1_4 and spec.objective_enum == "drawdown":
+    if is_v1_4_plus and spec.objective_enum == "drawdown":
         crisis_consistency_res = evaluate_crisis_consistency(
             spec,
             dev_backtest,
@@ -866,7 +867,7 @@ def validate_strategy(
     prom_blocked: str | None = None
 
     v14_underpowered = (
-        is_v1_4
+        is_v1_4_plus
         and mode != "descriptive"
         and dev_min_trl.reason == "track_record_shorter_than_min_trl"
         and dev_min_trl.min_trl_sessions is not None
