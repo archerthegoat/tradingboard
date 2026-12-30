@@ -31187,6 +31187,28 @@
             ],
             "title": "Excess Ir B"
           },
+          "latest_dsr": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Latest Dsr"
+          },
+          "dsr_m_total_registered": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Dsr M Total Registered"
+          },
           "referenced_events": {
             "items": {
               "$ref": "#/components/schemas/StrategyLineageEventRefModel"

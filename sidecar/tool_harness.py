@@ -2547,66 +2547,44 @@ def _propose_ring1_tool(
                 "spec object is required when action='create'",
             )
             assert isinstance(spec, Mapping)
-            if kind == "strategy":
-                key = str(args.get("key") or "").strip()
-                _require(bool(key), "key is required for strategy creation")
-                return store.create_proposal(
-                    tool_name=name,
-                    title=f"保存新策略草稿：{key}",
-                    summary=f"创建策略草稿 {key}（status=draft）",
-                    diff_lines=[f"+ POST /api/strategies (key={key})"],
-                    payload={
-                        "kind": "strategy_create",
-                        "body": {"key": key, "spec": dict(spec)},
-                    },
-                    invalidate_scopes=["strategies", "radar"],
-                )
-            else:
-                ev_k = spec.get("key", "event")
-                return store.create_proposal(
-                    tool_name=name,
-                    title=f"保存新事件草稿：{ev_k}",
-                    summary=f"创建事件草稿 {ev_k}",
-                    diff_lines=[f"+ POST /api/events (key={ev_k})"],
-                    payload={"kind": "event_create", "body": dict(spec)},
-                    invalidate_scopes=["events", "radar"],
-                )
+            key = str(args.get("key") or "").strip()
+            _require(bool(key), "key is required for strategy creation")
+            return store.create_proposal(
+                tool_name=name,
+                title=f"保存新策略草稿：{key}",
+                summary=f"创建策略草稿 {key}（status=draft）",
+                diff_lines=[f"+ POST /api/strategies (key={key})"],
+                payload={
+                    "kind": "strategy_create",
+                    "body": {"key": key, "spec": dict(spec)},
+                },
+                invalidate_scopes=["strategies", "radar"],
+            )
         elif action == "explore":
             warn = (
                 "⚠️ 不可逆账本提醒：运行 explore 试验将写入不可篡改的 SHA-256 哈希链账本"
                 "并计入多假设检验 FDR 分母（严格 Dev-only，不消耗 OOS 配额）。"
             )
-            id_key, trial_tbl = (
-                ("strategy_id", "strategy_trials")
-                if kind == "strategy"
-                else ("event_id", "event_trials")
-            )
             item_id = (
-                _validate_positive_int(args.get(id_key), id_key)
-                if args.get(id_key) is not None
+                _validate_positive_int(args.get("strategy_id"), "strategy_id")
+                if args.get("strategy_id") is not None
                 else None
             )
             spec = dict(args["spec"]) if isinstance(args.get("spec"), Mapping) else None
             _require(
                 item_id is not None or spec is not None,
-                f"{kind} explore requires {id_key} or spec",
+                "strategy explore requires strategy_id or spec",
             )
             body_ex: dict[str, Any] = {"mode": "explore", "actor": "agent"}
-            body_ex.update({id_key: item_id} if item_id is not None else {})
+            body_ex.update({"strategy_id": item_id} if item_id is not None else {})
             body_ex.update({"spec": spec} if spec is not None else {})
-            if kind == "event":
-                fam = str(args.get("hypothesis_family") or "custom").strip() or "custom"
-                body_ex["hypothesis_family"] = fam
-                diff_line = f"+ POST /api/events/trials (mode=explore, event_id={item_id}, family={fam})"
-            else:
-                diff_line = f"+ POST /api/strategies/trials (mode=explore, strategy_id={item_id})"
-            kind_zh = "策略" if kind == "strategy" else "事件"
+            diff_line = f"+ POST /api/strategies/trials (mode=explore, strategy_id={item_id})"
             return store.create_proposal(
                 tool_name=name,
-                title=f"运行{kind_zh} Dev Explore 试验（#{item_id or 'draft'}）",
-                summary=f"写入 {trial_tbl} 账本（后台队列执行，严格 Dev-only）",
+                title=f"运行策略 Dev Explore 试验（#{item_id or 'draft'}）",
+                summary="写入 strategy_trials 账本（后台队列执行，严格 Dev-only）",
                 diff_lines=[diff_line, "! 严格 Dev-only，零 OOS 解封"],
-                payload={"kind": f"{kind}_explore", "body": body_ex},
+                payload={"kind": "strategy_explore", "body": body_ex},
                 invalidate_scopes=[
                     f"{kind}s" if kind == "event" else "strategies",
                     "radar",

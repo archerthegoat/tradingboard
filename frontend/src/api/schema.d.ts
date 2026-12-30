@@ -9915,6 +9915,10 @@ export interface components {
             total_sharpe_b?: number | null;
             /** Excess Ir B */
             excess_ir_b?: number | null;
+            /** Latest Dsr */
+            latest_dsr?: number | null;
+            /** Dsr M Total Registered */
+            dsr_m_total_registered?: number | null;
             /** Referenced Events */
             referenced_events?: components["schemas"]["StrategyLineageEventRefModel"][];
             /** Created At */

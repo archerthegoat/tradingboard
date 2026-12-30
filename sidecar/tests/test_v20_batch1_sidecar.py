@@ -496,47 +496,28 @@ def test_cancel_event_stops_fast_and_deep_streams_promptly() -> None:
 
 
 def test_daily_brief_defensive_sleeve_status_and_rel_1d_vs_spy_pct() -> None:
-    _p1, _p2, p3_inactive_above = server._compact_production_signals(
+    p1_out, _p2, p3_ranks = server._compact_production_signals(
         {
+            "p1": {"state": "normal", "state_label": "常态运行", "haircut": 0.5},
             "p3": {
                 "status": "ok",
                 "spy_above_200dma": True,
-                "top_symbols": ["XLK"],
-                "defensive_asset": None,
-            }
-        }
-    )
-    assert p3_inactive_above is not None
-    assert p3_inactive_above["defensive_sleeve_status"] == "inactive_spy_above_200dma"
-    assert "defensive_asset" not in p3_inactive_above
-
-    _p1, _p2, p3_inactive_below = server._compact_production_signals(
-        {
-            "p3": {
-                "status": "ok",
-                "spy_above_200dma": False,
-                "top_symbols": [],
-                "defensive_asset": None,
-            }
-        }
-    )
-    assert p3_inactive_below is not None
-    assert p3_inactive_below["defensive_sleeve_status"] == "inactive"
-    assert "defensive_asset" not in p3_inactive_below
-
-    _p1, _p2, p3_active = server._compact_production_signals(
-        {
-            "p3": {
-                "status": "ok",
-                "spy_above_200dma": False,
-                "top_symbols": [],
+                "top_symbols": ["XLK", "XLI"],
                 "defensive_asset": "SHY",
-            }
+            },
         }
     )
-    assert p3_active is not None
-    assert p3_active["defensive_sleeve_status"] == "active"
-    assert p3_active["defensive_asset"] == "SHY"
+    assert p1_out is not None
+    assert p1_out["descriptive_only"] is True
+    assert p1_out["haircut"] is None
+    assert p3_ranks == {"status": "ok", "top_symbols": ["XLK", "XLI"]}
+    assert "defensive_asset" not in p3_ranks
+    assert "defensive_sleeve_status" not in p3_ranks
+
+    _p1_b, _p2_b, p3_empty = server._compact_production_signals(
+        {"p3": {"status": "insufficient_data", "top_symbols": []}}
+    )
+    assert p3_empty == {"status": "insufficient_data", "top_symbols": []}
 
     _as_of, facts, _h = server._build_daily_brief_facts(
         {

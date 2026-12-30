@@ -442,6 +442,34 @@ def _strategy_row_to_model(
         if latest_trial_row is not None
         else None
     )
+    latest_dsr_out: float | None = None
+    dsr_m_total_out: int | None = None
+    if latest_trial_row is not None and latest_trial_row["report_json"]:
+        try:
+            raw_trial_rep = json.loads(str(latest_trial_row["report_json"]))
+        except (TypeError, ValueError, json.JSONDecodeError):
+            raw_trial_rep = None
+        if isinstance(raw_trial_rep, dict):
+            dsr_raw = raw_trial_rep.get("dsr")
+            if isinstance(dsr_raw, (int, float)) and not isinstance(dsr_raw, bool):
+                latest_dsr_out = _finite_number(dsr_raw)
+            elif isinstance(dsr_raw, dict):
+                latest_dsr_out = _finite_number(dsr_raw.get("dsr"))
+                m_raw = dsr_raw.get("n_trials_total")
+                if m_raw is None:
+                    m_raw = dsr_raw.get("n_trials_lineage")
+                else:
+                    pass
+                if isinstance(m_raw, int) and not isinstance(m_raw, bool) and m_raw >= 0:
+                    dsr_m_total_out = m_raw
+                else:
+                    pass
+            else:
+                pass
+        else:
+            pass
+    else:
+        pass
     if not chain_ok:
         prom_trial = None
     elif ctx is not None and ctx.promotable_trials_by_hash is not None:
@@ -698,6 +726,8 @@ def _strategy_row_to_model(
         max_dd_pct=max_dd_pct_out,
         total_sharpe_b=total_sharpe_out,
         excess_ir_b=excess_ir_out,
+        latest_dsr=latest_dsr_out,
+        dsr_m_total_registered=dsr_m_total_out,
         created_at=str(row["created_at"]),
         updated_at=str(row["updated_at"]),
     )

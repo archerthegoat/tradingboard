@@ -747,13 +747,19 @@ def test_propose_endpoint_creates_pending_proposal_with_zero_writes_and_zero_llm
                 "tool_name": "propose_watchlist_trigger",
                 "args": {"action": "delete", "trigger_id": -5},
             },
-            {
-                "tool_name": "propose_save_monte_carlo",
-                "args": {"strategy_id": 1, "method": "block_bootstrap", "n_paths": 999999},
-            },
         ):
             r_inv = tc.post("/ai/actions/propose", json=bad_body)
             assert r_inv.status_code == 422, (bad_body, r_inv.status_code, r_inv.text)
+
+        # Retired MC save proposal MUST fail closed (403).
+        r_mc_ret = tc.post(
+            "/ai/actions/propose",
+            json={
+                "tool_name": "propose_save_monte_carlo",
+                "args": {"strategy_id": 1, "method": "block_bootstrap", "n_paths": 999999},
+            },
+        )
+        assert r_mc_ret.status_code == 403, r_mc_ret.text
 
         # Confirm ZERO writes and ZERO LLM calls occurred across the entire test.
         assert all(method == "GET" for method, _path in core_requests)

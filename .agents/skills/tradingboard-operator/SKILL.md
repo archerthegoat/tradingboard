@@ -174,9 +174,9 @@ tb ledger verify --compact
 # 4. Offline schema self-discovery (zero DB required)
 tb schema list --compact
 tb schema "math cross-asset"
-tb schema "simulate run"
+tb schema production-signals
 tb schema "strategies qualify"
-tb schema "events qualify"
+tb schema "quant ranks"
 tb schema "strategies promote-check"
 ```
 
@@ -214,7 +214,7 @@ Consolidated read-only HTTP BFFs for low-latency cockpit and index reads (0-peek
 - `GET /api/screens/spx-weekly-priors` (`tb.spx_weekly_priors/1`, `tb snapshot spx-weekly-priors`): Strictly causal daily-step SPX event-conditioned probability path cone (`horizon_days ∈ [3, 10]`, `scorecard_days ∈ [20, 504]`, `contains_personal_positions: false`, `is_sr_wall: false`), FHS conditional medians, 252D Brier/coverage calibration scorecard, and `history / anchors / scenario_paths / milestones`.
 - `GET /api/calendar/macro` (`tb.calendar_macro/1`): Read-only public macro calendar (`FOMC / CPI / PCE / NFP / OpEx`; `days_back ∈ [0, 90]`, `days_ahead ∈ [1, 365]`, optional `as_of`, zero personal params).
 - `GET /api/screens/rotation-pullbacks` (`tb.rotation_pullbacks/1`, `tb snapshot rotation-pullbacks`): Read-only strong-sector healthy-pullback scanner (`target_sectors`, `candidates`, `overextended_leaders`, isolated `speculative_watchlist`).
-- `GET /api/screens/production-signals` (`tb.production_signals/1`): Read-only `/quant` P1/P2/P3 reference signal deck (`contains_personal_positions: false`; `posture.affects_personal_holdings: false`, `posture.evidence_status: "unvalidated_baseline"`, and exact `next_triggers` ladder prices; the `/quant` UI separately renders the 4-bucket strategy funnel from `/api/strategies`).
+- `GET /api/screens/production-signals` (`tb.production_signals/2`, `tb schema production-signals`): Read-only `/quant` P1/P2 descriptive regime deck + Tier A `F1_MOM + F2_LOW_RISK` sector ranks from `cs_scores` (P3 shadow retired; `descriptive_only: true`, `evidence_status: "candidate_unpromoted"`, zero unvalidated `%` exposure numbers until canonical `p1_macro_4pillar_overlay`/`p2_spx_qqq_tsmom` are promoted with a `promotable` `strategy-proto-v1.6` trial; `contains_personal_positions: false`). The clean-slate `/quant` page renders 4 DSH-draggable cards (`SignalDesk`, `CrossSectionRadar`, `FactorReport`, `StrategyRegistry`).
 - **Schema freshness & lag transparency (v21.1–v21.3)**: `GET /api/screens/sectors` emits decoupled `weekly_rrg_as_of` and `daily_rrg_as_of`; `GET /api/screens/volatility` `credit_liquidity[*]` emits `lag_sessions`; `/portfolio` & `GET /api/screens/quick-fact/{symbol}` unify 5Y valuation percentile (`resolve_aligned_pct_5y`) with reverse-DCF distortion guards (`CapEx` / high-cycle-base).
 
 **v8.0 Five Open-Source Distilled Observation Dimensions (`backend/app/domain/macro_dimensions.py`, 100% public causal signals, zero personal sizing thresholds)**:

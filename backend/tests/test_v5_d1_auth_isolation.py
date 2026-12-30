@@ -589,6 +589,14 @@ def test_http_agent_token_writes_pass_but_privileged_routes_permanently_403(
     # Duplicate misconfiguration (TB_AGENT_TOKEN == TB_HUMAN_TOKEN) MUST fail closed with 403!
     monkeypatch.setenv(deps.OOS_PEEK_POLICY_ENV, "human_only")
     monkeypatch.setenv(deps.HUMAN_TOKEN_ENV, AGENT_SECRET)
+    assert (
+        client.post(
+            "/api/strategies/trials",
+            json={"strategy_id": st_id, "mode": "promote_check", "expected_peeks_used": 0},
+            headers={"X-TB-Human-Token": AGENT_SECRET},
+        ).status_code
+        == 403
+    )
     # Valid distinct TB_HUMAN_TOKEN enables privileged strategy checks (non-401/403)!
     monkeypatch.setenv(deps.HUMAN_TOKEN_ENV, HUMAN_SECRET)
     assert (

@@ -225,9 +225,9 @@ export function WarRoomIntelligencePlate({
       route: '/quant',
       data: {
         p1_state: p1?.state ?? 'unknown',
-        p1_haircut: p1Haircut,
-        p2_spx_exposure: p2PrimaryItem?.target_exposure ?? null,
-        spx_ref_exposure: spxRefExposure,
+        p1_haircut: descOnly ? null : p1Haircut,
+        p2_spx_exposure: descOnly ? null : (p2PrimaryItem?.target_exposure ?? null),
+        spx_ref_exposure: descOnly ? null : spxRefExposure,
         posture_code: postureCode,
         today_change_count: todayChangeCount,
         promoted_count: promotedCount,
@@ -235,7 +235,7 @@ export function WarRoomIntelligencePlate({
         pinned_weighting: pinnedCombinerPreset?.weighting ?? null,
       },
     }),
-    [activeEventCount, p1?.state, p1Haircut, p2PrimaryItem?.target_exposure, pinnedCombinerPreset, postureCode, promotedCount, spxRefExposure, todayChangeCount],
+    [activeEventCount, descOnly, p1?.state, p1Haircut, p2PrimaryItem?.target_exposure, pinnedCombinerPreset, postureCode, promotedCount, spxRefExposure, todayChangeCount],
   )
 
   const watchlistDragProps = useDshDrag(resolveWatchlistPayload, {

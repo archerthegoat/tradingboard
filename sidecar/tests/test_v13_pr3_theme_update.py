@@ -182,7 +182,12 @@ def test_daily_brief_unified_macro_stress_and_p1_p2_p3_compaction():
     assert compacted["macro_stress"]["stressed_pillar_count"] == 1
     assert compacted["macro_stress"]["available_pillar_count"] == 4
     assert len(compacted["macro_stress"]["pillars"]) == 2
-    assert compacted["p1"] == {"state": "normal", "state_label": "常态运行", "haircut": 1.0}
+    assert compacted["p1"] == {
+        "state": "normal",
+        "state_label": "常态运行",
+        "haircut": None,
+        "descriptive_only": True,
+    }
     assert compacted["p2"][0]["symbol"] == "SPX"
     assert compacted["p3"]["top_symbols"] == ["XLK", "XLI", "XLF"]
 
@@ -234,7 +239,7 @@ def test_propose_theme_members_update_fail_closed_validation_and_confirm_chunked
         monkeypatch.delenv(bad_env, raising=False)
 
     assert "propose_theme_members_update" in tool_harness.RING1_TOOL_NAMES
-    assert len(tool_harness.RING1_TOOL_NAMES) == 8
+    assert len(tool_harness.RING1_TOOL_NAMES) == 7
     tool_names = {t["function"]["name"] for t in tool_harness.OPENAI_TOOLS}
     assert "propose_theme_members_update" in tool_names
 

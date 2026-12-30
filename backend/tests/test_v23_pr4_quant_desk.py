@@ -147,3 +147,139 @@ def test_sidecar_allowlist_blocks_retired_and_allows_quant_cs() -> None:
     assert not _allowed("GET", "/api/math/monte-carlo/preview", 0)
     assert not _allowed("POST", "/api/events", 1)
     assert not _allowed("POST", "/api/simulations", 1)
+
+
+def test_is_pillar_promoted_v16_requires_promotable_verdict(tmp_path: Path) -> None:
+    db_path = tmp_path / "prom_v16.sqlite"
+    db.init_db(db_path)
+    conn = db.connect(db_path, readonly=False)
+    try:
+        spec_hash_fail = "a" * 64
+        spec_hash_ok = "b" * 64
+        conn.execute(
+            "INSERT INTO strategies "
+            "(key, version, spec_hash, status, definition_json, created_at, updated_at) "
+            "VALUES ('p1_macro_4pillar_overlay', 1, ?, 'draft', '{}', "
+            "'2026-12-29T00:00:00Z', '2026-12-29T00:00:00Z')",
+            (spec_hash_fail,),
+        )
+        conn.execute(
+            "INSERT INTO strategy_trials ("
+            "created_at, engine_version, protocol_version, spec_hash, spec_json, "
+            "hypothesis_family, objective_enum, mode, actor, data_fingerprint, "
+            "data_tier, survivorship_unverified, dev_start, dev_end, oos_start, "
+            "is_first_for_hash, dev_pass, verdict, lineage_json, python_version, "
+            "report_json, row_hash"
+            ") VALUES ('2026-12-29T00:00:00Z', 'strategy-v3.0', 'strategy-proto-v1.6', ?, '{}', "
+            "'macro_tail', 'drawdown', 'explore', 'agent', 'fp1', "
+            "'tradeable_etf', 0, '2015-01-01', '2022-11-30', '2022-12-01', "
+            "1, 0, 'fail_dev', '{}', '3.12', "
+            '\'{"dsr": {"dsr": 0.42, "n_trials_total": 19}}\', ?)',
+            (spec_hash_fail, "1" * 64),
+        )
+        # Drop trigger on disposable test DB to simulate promoted row whose v1.6 rerun failed.
+        conn.execute("DROP TRIGGER IF EXISTS trg_strategies_promote_requires_trial_update")
+        conn.execute(
+            "UPDATE strategies SET status = 'promoted' WHERE key = 'p1_macro_4pillar_overlay'"
+        )
+        conn.commit()
+        assert pillars_screen._is_pillar_promoted_v16(conn, "p1_macro_4pillar_overlay") is False
+
+        conn.execute(
+            "INSERT INTO strategies "
+            "(key, version, spec_hash, status, definition_json, created_at, updated_at) "
+            "VALUES ('p2_spx_qqq_tsmom', 1, ?, 'draft', '{}', "
+            "'2026-12-29T00:00:00Z', '2026-12-29T00:00:00Z')",
+            (spec_hash_ok,),
+        )
+        conn.execute(
+            "INSERT INTO strategy_trials ("
+            "created_at, engine_version, protocol_version, spec_hash, spec_json, "
+            "hypothesis_family, objective_enum, mode, actor, data_fingerprint, "
+            "data_tier, survivorship_unverified, dev_start, dev_end, oos_start, "
+            "p_value, is_first_for_hash, fdr_pass, dev_pass, oos_pass, oos_peek_count, "
+            "verdict, evidence_grade, lineage_json, python_version, report_json, "
+            "prev_row_hash, row_hash"
+            ") VALUES ('2026-12-29T00:01:00Z', 'strategy-v3.0', 'strategy-proto-v1.6', ?, '{}', "
+            "'tsmom', 'risk_adjusted', 'promote_check', 'human', 'fp2', "
+            "'tradeable_etf', 0, '2015-01-01', '2022-11-30', '2022-12-01', "
+            "0.01, 1, 1, 1, 1, 1, "
+            "'promotable', 'dev_significant_oos_consistent', '{}', '3.12', '{}', ?, ?)",
+            (spec_hash_ok, "1" * 64, "2" * 64),
+        )
+        conn.execute("UPDATE strategies SET status = 'promoted' WHERE key = 'p2_spx_qqq_tsmom'")
+        conn.commit()
+        assert pillars_screen._is_pillar_promoted_v16(conn, "p2_spx_qqq_tsmom") is True
+    finally:
+        conn.close()
+
+
+def test_tb_schema_production_signals_v2_and_retired_schemas(capsys) -> None:
+    import json
+
+    from app.cli import main as cli_main
+
+    assert cli_main(["schema", "production-signals", "--json"]) == 0
+    out, err = capsys.readouterr()
+    assert err == ""
+    doc = json.loads(out)
+    assert doc["title"].startswith("tb.production_signals/2") or "tb.production_signals/2" in out
+
+    assert cli_main(["schema", "simulate run", "--json"]) == 11
+    capsys.readouterr()
+    assert cli_main(["schema", "events qualify", "--json"]) == 11
+    capsys.readouterr()
+
+
+def test_strategy_summary_hydrates_dsr_and_m_without_full_report(tmp_path: Path) -> None:
+    import json
+    from datetime import UTC, datetime
+
+    from app.screens import _strategies_hydration as hydration
+    from tests.test_v23_proto_v16 import _make_single_spec, _spec_json
+
+    db_path = tmp_path / "strat_dsr.sqlite"
+    db.init_db(db_path)
+    conn = db.connect(db_path, readonly=False)
+    try:
+        spec = _make_single_spec(name="DSR Summary Test")
+        spec_json = _spec_json(spec)
+        sh = spec.spec_hash()
+        conn.execute(
+            "INSERT INTO strategies "
+            "(key, version, spec_hash, status, definition_json, created_at, updated_at) "
+            "VALUES ('dsr_sum_test', 1, ?, 'draft', ?, "
+            "'2026-12-29T00:00:00Z', '2026-12-29T00:00:00Z')",
+            (sh, spec_json),
+        )
+        conn.execute(
+            "INSERT INTO strategy_trials ("
+            "created_at, engine_version, protocol_version, spec_hash, spec_json, "
+            "hypothesis_family, objective_enum, mode, actor, data_fingerprint, "
+            "data_tier, survivorship_unverified, dev_start, dev_end, oos_start, "
+            "p_value, is_first_for_hash, dev_pass, verdict, lineage_json, python_version, "
+            "report_json, row_hash"
+            ") VALUES ('2026-12-29T00:00:00Z', 'strategy-v3.0', 'strategy-proto-v1.6', ?, ?, "
+            "'fam_dsr', 'drawdown', 'explore', 'agent', 'fp3', "
+            "'tradeable_etf', 0, '2015-01-01', '2022-11-30', '2022-12-01', "
+            "0.02, 1, 1, 'pass_dev', '{}', '3.12', ?, ?)",
+            (sh, spec_json, json.dumps({"dsr": {"dsr": 0.8123, "n_trials_total": 31}}), "3" * 64),
+        )
+        conn.commit()
+        res = hydration._build_list_strategies(
+            conn,
+            datetime(2026, 12, 29, 12, 0, tzinfo=UTC),
+            clean_key="dsr_sum_test",
+            status=None,
+            include_archived=True,
+            limit=20,
+            summary=True,
+        )
+        assert len(res.items) == 1
+        it = res.items[0]
+        assert it.latest_trial is not None
+        assert it.latest_trial.report == {}
+        assert it.latest_dsr == 0.8123
+        assert it.dsr_m_total_registered == 31
+    finally:
+        conn.close()

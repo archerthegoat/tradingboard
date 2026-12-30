@@ -999,14 +999,6 @@ _NODES: dict[str, Any] = {
         "cycle_breakdown:[^cycle_breakdown_item] dev_pass:b? fdr_pass:b? "
         "oos_pass:b? failure_reasons:[s]"
     ),
-    "live_2": _o(
-        "event_key:s name:s status:=event_prompt_status "
-        "status_enum:@event_prompt_status triggered:b prompt:s as_of:s? "
-        "data_as_of:s? lagging_readings:[s]"
-    ),
-    "event_backtest": _o(
-        "report:^report protocol_v2:^protocol_v2 live:^live_2 legacy_supplement_symbols:i"
-    ),
     "engine_version": {"type": "string", "minLength": 1},
     "spec_hash": {"type": "string", "pattern": "^sha256:[0-9a-f]{64}$"},
     "oos_start": {"type": "string", "pattern": "^\\d{4}-\\d{2}-\\d{2}$"},
@@ -1265,13 +1257,6 @@ _NODES: dict[str, Any] = {
         opt="as_of",
         add={},
     ),
-    "simulate_run": _o(
-        "id:i? engine:s scenario_id:s split:^split_2 n_paths:i horizon_sessions:i saved:b report:o",
-        opt="id",
-        add={},
-    ),
-    "simulate_list": _o("schema_version:s items:[o]", add={}),
-    "simulate_compare": _o("schema_version:s run_a:o run_b:o deltas_b_minus_a:m:n?", add={}),
     "watchlist_list": _o("lists:[o]", opt="lists", add={}),
     "watchlist_sync_tv": _o(
         "plan:[s] portfolio:[s] watch:[s] added:[s] moved:[s] pruned:[s] "
@@ -1293,8 +1278,6 @@ _NODES: dict[str, Any] = {
         opt="dry_run",
         add={},
     ),
-    "events_catalog": _o("events_version:s catalog:[o] allowed_targets:[s]", add={}),
-    "events_list": _o("events_version:s catalog:[o] events:[o]", add={}),
     "strategies_list": _o(
         "engine_version:s protocol_version:s oos_start:s chain_valid:b items:[o]", add={}
     ),
@@ -1391,35 +1374,14 @@ _NODES: dict[str, Any] = {
             "spec_summary batch_summary results errors"
         ),
     ),
-    "events_qualify_prefilter_thr": _o(
-        "min_episodes:i min_excess_pp:n min_same_sign_pct:n? min_median_excess_pp:n?",
-        opt="min_same_sign_pct min_median_excess_pp",
-    ),
-    "events_qualify_prefilter_obs": _o(
-        "n_episodes_dev:i stat_obs_pp:n? median_excess_pp:n? same_sign_count:i "
-        "same_sign_pct:n? gate_passed:b?",
-        opt="same_sign_pct",
-    ),
-    "events_qualify_prefilter": _o(
-        "passed:b thresholds:^events_qualify_prefilter_thr "
-        "observed:^events_qualify_prefilter_obs failed_reasons:[s]"
-    ),
-    "events_qualify_stage2": _o(
-        "executed:b explore_replayed:b trial_id:i? trial_verdict:s? "
-        "dev_pass:b? fdr_pass:b? fdr_q:n? fdr_m:i? p_value:n? "
-        "n_episodes_dev:i? stat_obs_pp:n?",
-        opt="fdr_m",
-        nullable=True,
-    ),
-    "events_qualify": _o(
-        "stage:^qualify_stage commit_requested:b ledger_touched:b promote_ready:b "
-        "oos_accessed:b spec_hash:s event_id:i? event_key:s event_created:b "
-        "hypothesis_family:s events_version:s dev_start:s? dev_end:s? oos_start:s "
-        "prefilter:^events_qualify_prefilter budget:^qualify_budget "
-        "stage2:^events_qualify_stage2 failing_gates:[^qualify_failing_gate] "
-        "oos_peek_count:i human_next_command:s? "
-        "screening_audit_recorded:b? censored_family_screened_count:i?",
-        opt="screening_audit_recorded censored_family_screened_count",
+    "snapshot_production_signals": _o(
+        "schema_version:s pillars_version:s as_of:s? descriptive_only:b "
+        "evidence_status:s p1_promoted:b p2_promoted:b p1_tail_overlay:o "
+        "p2_index_cta:o sector_cs_ranks:o composition:o posture:o "
+        "changes:[o] next_triggers:[o] alert_log:[o] "
+        "contains_personal_positions:b",
+        opt="changes next_triggers alert_log contains_personal_positions",
+        add=True,
     ),
     "rotation_target_sector": _o(
         "symbol:s label:s group:s rotation_bucket:=rotation_bucket "
@@ -1543,6 +1505,7 @@ _COMMAND_NODE: dict[str, str] = {
     "snapshot holdings": "snapshot_holdings",
     "snapshot rotation-pullbacks": "snapshot_rotation_pullbacks",
     "snapshot spx-weekly-priors": "snapshot_spx_weekly_priors",
+    "snapshot production-signals": "snapshot_production_signals",
     "valuation facts": "valuation_facts",
     "valuation calc": "valuation_calc",
     "valuation dossier list": "valuation_dossier_list",
@@ -1552,7 +1515,6 @@ _COMMAND_NODE: dict[str, str] = {
     "valuation dossier verify-grounding": "valuation_dossier_verify_grounding",
     "warm": "warm",
     "momentum scan": "momentum_scan",
-    "event-backtest": "event_backtest",
     "strategy backtest": "strategy_backtest",
     "strategy signal": "strategy_signal",
     "data status": "data_status",
@@ -1570,19 +1532,12 @@ _COMMAND_NODE: dict[str, str] = {
     "quant factors": "quant_factors",
     "quant compute": "quant_compute",
     "quant freeze-tier-b": "quant_freeze_tier_b",
-    "simulate run": "simulate_run",
-    "simulate list": "simulate_list",
-    "simulate get": "simulate_run",
-    "simulate compare": "simulate_compare",
     "watchlist list": "watchlist_list",
     "watchlist sync-tv": "watchlist_sync_tv",
     "watchlist triggers list": "watchlist_triggers_list",
     "watchlist triggers add": "watchlist_trigger_item",
     "watchlist triggers patch": "watchlist_trigger_item",
     "watchlist triggers rm": "watchlist_triggers_rm",
-    "events catalog": "events_catalog",
-    "events list": "events_list",
-    "events qualify": "events_qualify",
     "strategies list": "strategies_list",
     "strategies qualify": "strategies_qualify",
     "strategies retire-legacy": "strategies_retire_legacy",

@@ -179,6 +179,25 @@ function setupFetch(opts: { sidecarOnline?: boolean; onPropose?: (body: unknown)
     if (url.includes('/api/valuation/dossiers/pending')) return makeJsonResponse({ count: 0, items: [] })
     if (url.includes('/api/valuation/dossiers')) return makeJsonResponse(DOSSIERS_STUB)
     if (url.includes('/api/screens/instruments/snapshot')) return makeJsonResponse({ schema_version: 'tb.instruments_snapshot/1', as_of: '2026-12-09', items: [] })
+    if (url.includes('/api/quant/cross-section')) {
+      return makeJsonResponse({
+        tier: 'B',
+        factor_id: 'composite',
+        as_of: '2026-12-09',
+        evidence_label: 'live_rank_only · 未校退市偏差',
+        rows: [
+          {
+            symbol: 'NVDA',
+            rank: 2,
+            total: 500,
+            raw: 1.4,
+            z_sector_neutral: 1.65,
+            rank_pct: 0.96,
+            decile: 9,
+          },
+        ],
+      })
+    }
     return makeJsonResponse({})
   })
 }
@@ -205,6 +224,8 @@ test('PortfolioPage renders flat table + always-visible Dossier Cabinet incl. no
   renderPage()
 
   await waitFor(() => expect(screen.getAllByText('NVDA').length).toBeGreaterThanOrEqual(2))
+  expect(screen.getByText('截面分位')).toBeInTheDocument()
+  expect(screen.getByText('D9')).toBeInTheDocument()
   const cabinet = screen.getByTestId('dossier-cabinet')
   expect(within(cabinet).getByText('CRWD')).toBeInTheDocument()
   expect(within(cabinet).getByText('新文件')).toBeInTheDocument()

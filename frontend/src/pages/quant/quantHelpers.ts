@@ -170,6 +170,8 @@ export type StrategyRegistryItem = {
   max_dd_pct?: number | null
   total_sharpe_b?: number | null
   excess_ir_b?: number | null
+  latest_dsr?: number | null
+  dsr_m_total_registered?: number | null
 }
 
 export type StrategiesRegistryResponse = {
@@ -278,6 +280,9 @@ export function isArchivedStatus(status: string): boolean {
 }
 
 export function extractDsrValue(item: StrategyRegistryItem): number | null {
+  if (typeof item.latest_dsr === 'number' && Number.isFinite(item.latest_dsr)) {
+    return item.latest_dsr
+  }
   const rep = item.latest_trial?.report
   if (!rep || typeof rep !== 'object') return null
   const dsr = (rep as { dsr?: unknown }).dsr
@@ -290,6 +295,12 @@ export function extractDsrValue(item: StrategyRegistryItem): number | null {
 }
 
 export function extractDsrTrialCount(item: StrategyRegistryItem): number | null {
+  if (
+    typeof item.dsr_m_total_registered === 'number' &&
+    Number.isFinite(item.dsr_m_total_registered)
+  ) {
+    return item.dsr_m_total_registered
+  }
   const rep = item.latest_trial?.report
   if (!rep || typeof rep !== 'object') return null
   const dsr = (rep as { dsr?: unknown }).dsr

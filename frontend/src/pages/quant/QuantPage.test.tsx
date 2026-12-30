@@ -181,7 +181,14 @@ const mockRegistry = {
       spec_hash: 'a'.repeat(64),
       status: 'draft',
       hypothesis_family: 'macro_tail',
-      latest_trial: null,
+      latest_dsr: 0.78,
+      dsr_m_total_registered: 24,
+      latest_trial: {
+        id: 101,
+        protocol_version: 'strategy-proto-v1.6',
+        verdict: 'pass_dev',
+        report: {},
+      },
     },
     {
       id: 16,
@@ -190,11 +197,13 @@ const mockRegistry = {
       spec_hash: 'b'.repeat(64),
       status: 'archived_legacy_protocol',
       hypothesis_family: 'macro_vote',
+      latest_dsr: 0.21,
+      dsr_m_total_registered: 24,
       latest_trial: {
         id: 16,
         protocol_version: 'strategy-proto-v1.2',
         verdict: 'fail_dev',
-        report: { dsr: { dsr: 0.21, n_trials_total: 24 } },
+        report: {},
       },
     },
   ],
@@ -255,8 +264,9 @@ describe('QuantPage clean-slate 4-card desk (v23 PR 4)', () => {
     expect(screen.getByText('通过晋升')).toBeInTheDocument()
     expect(screen.getByText('诊断通过')).toBeInTheDocument()
 
-    // StrategyRegistry shows active candidate + collapsed legacy count with honest DSR M=24
+    // StrategyRegistry works on real `summary=true` shape (`latest_trial.report == {}`)
     expect(screen.getByText('p1_macro_4pillar_overlay')).toBeInTheDocument()
+    expect(screen.getByText('0.780')).toBeInTheDocument()
     expect(screen.getByText('DSR M = 24')).toBeInTheDocument()
     const legacyBtn = screen.getByRole('button', { name: /已归档遗留策略：1 条/ })
     expect(legacyBtn).toHaveAttribute('aria-expanded', 'false')

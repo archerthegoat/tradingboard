@@ -312,6 +312,13 @@ COMMANDS: dict[str, CommandContract] = {c.command: c for c in COMMAND_LIST}
 # resolution while preserving the locked 73-command `COMMAND_LIST` golden catalog.
 EXTENDED_COMMAND_LIST: tuple[CommandContract, ...] = (
     _c(
+        "snapshot production-signals",
+        "只读生产信号台 v2（描述性 P1/P2 体制与 Tier A F1+F2 板块排名，零个人仓位）",
+        sv="tb.production_signals/2",
+        aliases=("production-signals", "snapshot production-signals"),
+        env="1.1",
+    ),
+    _c(
         "valuation dossier verify-grounding",
         (
             "无状态确定性核验 dossier/1 事实容差、tb_data_hash、非空证据与 PIT 截断"
@@ -1133,22 +1140,6 @@ def _enrich_momentum_scan(data: dict[str, Any]) -> dict[str, Any]:
     }
 
 
-def _enrich_event_backtest(data: dict[str, Any]) -> dict[str, Any]:
-    rep = dict(data["report"])
-    rep["control_mode_enum"] = coded("event_control_mode", rep["control_mode"])
-    gate = dict(rep["gate"])
-    gate["metric_enum"] = coded("event_gate_metric", gate["metric"])
-    gate["direction_enum"] = coded("event_gate_direction", gate["direction"])
-    gate["status_enum"] = coded("event_gate_status", "passed" if gate["passed"] else "failed")
-    rep["gate"] = gate
-
-    live = {
-        **data["live"],
-        "status_enum": coded("event_prompt_status", data["live"]["status"]),
-    }
-    return {**data, "report": rep, "live": live}
-
-
 def _enrich_strategy_backtest(data: dict[str, Any]) -> dict[str, Any]:
     return {
         **data,
@@ -1283,7 +1274,6 @@ _EXPLICIT_ENRICHERS: dict[str, Callable[[dict[str, Any]], dict[str, Any]]] = {
     "valuation dossier validate": _enrich_dossier_validate,
     "warm": _enrich_warm,
     "momentum scan": _enrich_momentum_scan,
-    "event-backtest": _enrich_event_backtest,
     "strategy backtest": _enrich_strategy_backtest,
     "strategy signal": _enrich_strategy_signal,
     "data status": _enrich_data_status,

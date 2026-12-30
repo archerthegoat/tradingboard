@@ -284,12 +284,13 @@ _P1_HAIRCUT_BY_STATE: dict[pp.P1State, float | None] = {
 
 
 def _is_pillar_promoted_v16(conn: sqlite3.Connection, key: str) -> bool:
-    """Return True iff `key` is `promoted` with a recorded `strategy-proto-v1.6` trial."""
+    """Return True iff `key` is `promoted` with a promotable `strategy-proto-v1.6` trial."""
     try:
         row = conn.execute(
             "SELECT COUNT(*) FROM strategies AS s "
             "INNER JOIN strategy_trials AS t ON t.spec_hash = s.spec_hash "
-            "WHERE s.key = ? AND s.status = 'promoted' AND t.protocol_version = ?",
+            "WHERE s.key = ? AND s.status = 'promoted' "
+            "AND t.protocol_version = ? AND t.verdict = 'promotable'",
             (key, PROTO_V16),
         ).fetchone()
     except sqlite3.OperationalError:
