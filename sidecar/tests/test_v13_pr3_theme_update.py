@@ -192,14 +192,14 @@ def test_daily_brief_unified_macro_stress_and_p1_p2_p3_compaction():
     assert compacted["p3"]["top_symbols"] == ["XLK", "XLI", "XLF"]
 
     prompt = server._DAILY_BRIEF_SYSTEM_PROMPT
-    assert "macro_stress" in prompt
+    assert "宏观四柱压力" in prompt
     assert "p1.haircut" not in prompt
     assert "p3.defensive_sleeve_status" not in prompt
-    assert "risk_signals" in prompt
-    assert "宏观与资金因果主线" in prompt
+    assert "风险信号状态机" in prompt
+    assert "宏观与资金主线" in prompt
     assert "波动结构与风险信号" in prompt
-    assert "主线板块与主题持续性" in prompt
-    assert "未来 72h 催化与观察锚点" in prompt
+    assert "主线板块与主题轮动" in prompt
+    assert "未来 72h 催化与观察位" in prompt
     assert "0-8" not in prompt
     assert "0-100" not in prompt
     assert "四柱压力计数" not in prompt

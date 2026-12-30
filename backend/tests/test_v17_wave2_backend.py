@@ -377,7 +377,7 @@ def test_tb36_5_api_422_cli_radar_market_volatility_and_cross_asset_matrix(
             assert v_body["spx_path"]["model_version"] == "spx-path-v1"
             assert v_body["spx_path"]["is_sr_wall"] is False
 
-            # 4) /api/screens/radar: verdict_slot chips + compact spx_path summary
+            # 4) /api/screens/radar: clean 6-chip verdict_slot (descriptive omits p1_haircut)
             r_rad = client.get("/api/screens/radar")
             assert r_rad.status_code == 200, r_rad.text
             rad_body = r_rad.json()
@@ -386,11 +386,11 @@ def test_tb36_5_api_422_cli_radar_market_volatility_and_cross_asset_matrix(
                 "state",
                 "spx",
                 "macro_stress",
-                "p1_haircut",
                 "vol_term",
                 "opex",
                 "fed_12m",
             ]
+            assert "候选未晋升" not in rad_body["verdict_slot"]["line"]
             for chip in rad_body["verdict_slot"]["chips"][1:]:
                 assert chip["tone"] == "neutral"
             assert rad_body["spx_path"]["model_version"] == "spx-path-v1"

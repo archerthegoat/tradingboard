@@ -410,24 +410,97 @@ def test_sanitize_brief_markdown_strips_hashes_and_trailing_as_of() -> None:
     assert "截至 as_of 2026-12-24 盘中波动收敛。" in cleaned_mid
     assert not cleaned_mid.endswith("as_of 2026-12-24")
 
+    # v25: Deterministically scrub leaked snake_case, internal flags, enums & stray backticks.
+    leaked = (
+        "**宏观与资金主线**：`macro_stress` 显示 `trend_breadth`、`vol_tail`、`credit_funding`、"
+        "`rates_carry` 中 1 柱承压，`funding_state`=`tightening`，`HY_OAS` 走阔，`US10Y` 上行。\n"
+        "**波动结构与风险信号**：`iv_curve_regime` 为 `contango`，`vix_vix3m_ratio` 0.85，"
+        "`vix1d_vix_ratio` 0.90，`positive_dampening` 压波，`negative_amplifying` 未现，"
+        "`risk_signals` 状态 `YELLOW`（非 `GREEN`/`RED`），`vix_inversion_exit`（`short_sample=true`），"
+        "`breadth_above_50ma_pct` 45%，`rsp_spy_20d_pct` -1.2%，`RV20` 18.5。\n"
+        "**主线板块与主题轮动**：XLK 领涨（xl_rel_1d_available=true, theme_rel_1d_available=false），"
+        "`flow_1d_large_net` 为正，`flow_1d_pct_dv` +2.1%，warning_events=[]。\n"
+        "**未来 72h 催化与观察位**：关注 `macro_calendar` 与 `macro_catalysts`。"
+    )
+    scrubbed = server._sanitize_brief_markdown(leaked)
+    for bad in (
+        "`",
+        "macro_stress",
+        "trend_breadth",
+        "vol_tail",
+        "credit_funding",
+        "rates_carry",
+        "funding_state",
+        "vix_vix3m_ratio",
+        "vix1d_vix_ratio",
+        "iv_curve_regime",
+        "risk_signals",
+        "vix_inversion_exit",
+        "breadth_above_50ma_pct",
+        "rsp_spy_20d_pct",
+        "warning_events",
+        "xl_rel_1d_available",
+        "theme_rel_1d_available",
+        "flow_1d_large_net",
+        "flow_1d_pct_dv",
+        "macro_calendar",
+        "macro_catalysts",
+        "positive_dampening",
+        "negative_amplifying",
+        "short_sample",
+        "tightening",
+        "contango",
+        "YELLOW",
+        "GREEN",
+        "RED",
+        "=true",
+        "=false",
+        "HY_OAS",
+        "US10Y",
+        "RV20",
+    ):
+        assert bad not in scrubbed, f"leaked token {bad!r} still present in: {scrubbed}"
+    for good in (
+        "宏观四柱压力",
+        "趋势与广度",
+        "波动尾部",
+        "信用与融资",
+        "利率与套息",
+        "流动性边际收紧",
+        "高收益信用利差",
+        "10年期美债收益率",
+        "正斜率升水",
+        "正Gamma压波缓冲",
+        "负Gamma放大波动",
+        "VIX 倒挂解除",
+        "主力大单净流",
+        "净流占成交额比",
+        "20日实现波动率",
+    ):
+        assert good in scrubbed
+
 
 def test_daily_brief_prompt_and_hash_version_salt_invalidate_stale_cache(
     tmp_path: Path, monkeypatch: Any
 ) -> None:
     _clean_env(monkeypatch)
     prompt = server._DAILY_BRIEF_SYSTEM_PROMPT
-    assert "1D" in prompt
-    assert "rel_1d" in prompt
-    assert "themes" in prompt
-    assert "theme_leaders" in prompt
-    assert "xl_leaders" in prompt
-    assert "xl_rel_1d_available" in prompt
-    assert "display_label" in prompt
-    assert "background_context" in prompt
-    assert "1W" in prompt and "1M" in prompt
+    assert "450–650 字" in prompt
+    assert "宏观与资金主线" in prompt
+    assert "波动结构与风险信号" in prompt
+    assert "主线板块与主题轮动" in prompt
+    assert "未来 72h 催化与观察位" in prompt
+    assert "1W/1M" in prompt
+    assert "严禁表述为绝对涨跌" in prompt
+    assert "20日实现波动率" in prompt
+    assert "行内代码反引号" in prompt
     assert "今日关键证伪点" not in prompt
 
-    radar_raw = {"as_of": "2026-12-22", "daily_verdict": {"posture_label": "中性"}}
+    radar_raw = {
+        "as_of": "2026-12-22",
+        "daily_verdict": {"posture_label": "中性"},
+        "market_summary": {"funding_state": "tightening"},
+    }
     sectors_raw = {
         "as_of": "2026-12-22",
         "rows": [{"symbol": "SYN1", "label": "Syn", "rel_1d": 1.2, "rel_1w": -0.8}],
@@ -458,11 +531,19 @@ def test_daily_brief_prompt_and_hash_version_salt_invalidate_stale_cache(
         separators=(",", ":"),
     )
     v3_hash = hashlib.sha256(v3_canon.encode("utf-8")).hexdigest()[:12]
+    v24_canon = json.dumps(
+        {"prompt_version": "w24_deep_v1", "facts": facts},
+        ensure_ascii=False,
+        sort_keys=True,
+        separators=(",", ":"),
+    )
+    v24_hash = hashlib.sha256(v24_canon.encode("utf-8")).hexdigest()[:12]
     assert new_hash != legacy_hash
     assert new_hash != v1_hash
     assert new_hash != v2_hash
     assert new_hash != v3_hash
-    assert server._DAILY_BRIEF_PROMPT_VERSION == "w24_deep_v1"
+    assert new_hash != v24_hash
+    assert server._DAILY_BRIEF_PROMPT_VERSION == "w25_human_v1"
 
     # Seed disk cache with a pre-w17 brief hash and verify POST /warm regenerates cleanly.
     cache_dir = tmp_path / "brief_cache"
@@ -540,9 +621,15 @@ def test_daily_brief_prompt_and_hash_version_salt_invalidate_stale_cache(
         assert "[tb_data_hash:" not in body["summary_md"]
         assert "as_of" not in body["summary_md"]
         assert len(ds_calls) == 1
-        assert "rel_1d" in ds_calls[0]["messages"][0]["content"]
-        assert "今日关键证伪点" not in ds_calls[0]["messages"][1]["content"]
-        assert "background_context" in ds_calls[0]["messages"][1]["content"]
+        sys_msg = ds_calls[0]["messages"][0]["content"]
+        usr_msg = ds_calls[0]["messages"][1]["content"]
+        assert "宏观与资金主线" in sys_msg
+        assert "今日关键证伪点" not in usr_msg
+        assert "流动性边际收紧" in usr_msg
+        assert "中期背景" in usr_msg
+        assert "funding_state" not in usr_msg
+        assert "xl_rel_1d_available" not in usr_msg
+        assert "warning_events" not in usr_msg
 
 
 # ---------------------------------------------------------------------------

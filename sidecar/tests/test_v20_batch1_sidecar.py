@@ -534,7 +534,7 @@ def test_daily_brief_defensive_sleeve_status_and_rel_1d_vs_spy_pct() -> None:
     xlk = facts["sectors"]["xl_leaders"][0]
     assert xlk["rel_1d_vs_spy_pct"] == 1.25
     assert "rel_1d" not in xlk
-    assert "rel_1d_vs_spy_pct" in server._DAILY_BRIEF_SYSTEM_PROMPT
+    assert "当日相对标普超额" in server._DAILY_BRIEF_SYSTEM_PROMPT
     assert "严禁表述为绝对涨跌" in server._DAILY_BRIEF_SYSTEM_PROMPT
     assert "inactive_spy_above_200dma" not in server._DAILY_BRIEF_SYSTEM_PROMPT
     assert "p1.haircut" not in server._DAILY_BRIEF_SYSTEM_PROMPT

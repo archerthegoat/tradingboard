@@ -1981,7 +1981,7 @@ def _format_fed_12m_chip(fed: market_screen.FedRatePathModel | None) -> str:
         pass
     bp = fed.priced_cuts_12m_bp
     steps = fed.priced_cuts_12m_steps
-    steps_part = f"/{abs(steps):.1f}次" if (steps is not None and math.isfinite(steps)) else ""
+    steps_part = f" ({abs(steps):.1f}次)" if (steps is not None and math.isfinite(steps)) else ""
     if bp >= 12.5:
         return f"降{round(bp)}bp{steps_part}"
     elif bp <= -12.5:
@@ -2265,10 +2265,11 @@ def _build_verdict_slot(
     else:
         stress_txt = "—"
 
+    include_p1_chip = production_signals is not None and not production_signals.descriptive_only
     if p1 is None:
         p1_chip_label = "P1 体制"
         p1_txt = "—"
-    elif p1.haircut is not None and not production_signals.descriptive_only:
+    elif p1.haircut is not None and include_p1_chip:
         p1_chip_label = "P1 系数"
         p1_txt = f"{p1.haircut:.1f}×"
     else:
@@ -2301,7 +2302,7 @@ def _build_verdict_slot(
     chips = [
         RadarVerdictChipModel(
             key="state",
-            label="宏观状态",
+            label="市场状态",
             value=state_label,
             tone=state_tone,
         ),
@@ -2318,32 +2319,41 @@ def _build_verdict_slot(
             value=stress_txt,
             tone="neutral",
         ),
-        RadarVerdictChipModel(
-            key="p1_haircut",
-            label=p1_chip_label,
-            value=p1_txt,
-            tone="neutral",
-        ),
-        RadarVerdictChipModel(
-            key="vol_term",
-            label="VIX/VIX3M",
-            value=vol_term_txt,
-            tone="neutral",
-        ),
-        RadarVerdictChipModel(
-            key="opex",
-            label="OPEX",
-            value=opex_txt,
-            tone="neutral",
-        ),
-        RadarVerdictChipModel(
-            key="fed_12m",
-            label="FED 12M",
-            value=fed_12m_txt,
-            tone="neutral",
-            tooltip=fed_12m_tooltip,
-        ),
     ]
+    if include_p1_chip:
+        chips.append(
+            RadarVerdictChipModel(
+                key="p1_haircut",
+                label=p1_chip_label,
+                value=p1_txt,
+                tone="neutral",
+            )
+        )
+    else:
+        pass
+    chips.extend(
+        [
+            RadarVerdictChipModel(
+                key="vol_term",
+                label="波动期限",
+                value=vol_term_txt,
+                tone="neutral",
+            ),
+            RadarVerdictChipModel(
+                key="opex",
+                label="期权到期",
+                value=opex_txt,
+                tone="neutral",
+            ),
+            RadarVerdictChipModel(
+                key="fed_12m",
+                label="利率预期",
+                value=fed_12m_txt,
+                tone="neutral",
+                tooltip=fed_12m_tooltip,
+            ),
+        ]
+    )
     return RadarVerdictSlotModel(
         state=slot_state,
         state_label=state_label,

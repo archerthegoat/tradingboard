@@ -450,6 +450,19 @@ def _build_alert_log(
     return items[:40]
 
 
+def _format_descriptive_p1_summary(model: P1TailOverlayModel) -> str:
+    avail = model.available_pillar_count
+    stressed = model.stressed_pillar_count
+    if avail <= 0:
+        return f"{model.state_label} · 宏观支柱有效数据暂缺。"
+    elif stressed <= 0:
+        return f"{model.state_label} · {avail} 项宏观支柱均处平稳区间。"
+    elif stressed >= avail:
+        return f"{model.state_label} · {avail} 项宏观支柱全部承压。"
+    else:
+        return f"{model.state_label} · {avail} 项宏观支柱中 {stressed} 项承压，其余暂平稳。"
+
+
 def _redact_p1_for_descriptive(model: P1TailOverlayModel) -> P1TailOverlayModel:
     redacted_tr = [t.model_copy(update={"haircut": None}) for t in model.transitions]
     return model.model_copy(
@@ -457,10 +470,7 @@ def _redact_p1_for_descriptive(model: P1TailOverlayModel) -> P1TailOverlayModel:
             "haircut": None,
             "evidence_status": "candidate_unpromoted",
             "evidence_label_zh": pp.P1_EVIDENCE_LABEL_ZH,
-            "summary_zh": (
-                f"{model.state_label} · {model.stressed_pillar_count}/"
-                f"{model.available_pillar_count} 支柱承压（候选未晋升，仅作体制描述）。"
-            ),
+            "summary_zh": _format_descriptive_p1_summary(model),
             "transitions": redacted_tr,
         }
     )

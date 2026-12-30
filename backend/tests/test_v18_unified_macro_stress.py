@@ -469,28 +469,64 @@ def test_http_parity_between_market_pillars_and_radar_and_legacy_removed(
             ca_syms = {row["symbol"] for row in mkt["cross_asset_matrix"]["rows"]}
             assert "TLT" in ca_syms
 
-            # 4. Unified 7-chip radar verdict_slot (tone ONLY on state, NO cryptic 2/2).
+            # 4. Clean 6-chip descriptive radar verdict_slot (omits redundant p1_haircut).
             chips = rad["verdict_slot"]["chips"]
             assert [c["key"] for c in chips] == [
                 "state",
                 "spx",
                 "macro_stress",
-                "p1_haircut",
                 "vol_term",
                 "opex",
                 "fed_12m",
             ]
+            assert [c["label"] for c in chips] == [
+                "市场状态",
+                "SPX",
+                "宏观压力",
+                "波动期限",
+                "期权到期",
+                "利率预期",
+            ]
+            assert "候选未晋升" not in rad["verdict_slot"]["line"]
             assert chips[0]["tone"] == "pos"
             assert all(c["tone"] == "neutral" for c in chips[1:])
             by_chip = {c["key"]: c["value"] for c in chips}
             assert by_chip["macro_stress"] == (
                 f"{ms_mkt['stressed_pillar_count']}/{ms_mkt['available_pillar_count']}"
             )
-            assert by_chip["p1_haircut"] == "常态运行"
             assert by_chip["vol_term"] == "0.79 升水"
             assert "/" not in by_chip["vol_term"]
             assert by_chip["opex"].startswith("D-") or by_chip["opex"] == "当日"
-            assert by_chip["fed_12m"] == "降50bp/2.0次"
+            assert by_chip["fed_12m"] == "降50bp (2.0次)"
+
+            # Verify p1_haircut chip still appears when descriptive_only=False (promoted).
+            from app.screens import pillars as pillars_screen
+            from app.screens import radar as radar_screen
+
+            ps_promoted = pillars_screen.ProductionSignalsResponse.model_validate(ps).model_copy(
+                update={
+                    "descriptive_only": False,
+                    "p1_tail_overlay": pillars_screen.P1TailOverlayModel.model_validate(
+                        ps["p1_tail_overlay"]
+                    ).model_copy(update={"haircut": 0.5}),
+                }
+            )
+            promo_slot = radar_screen._build_verdict_slot(
+                market_summary=radar_screen.RadarMarketSummaryModel.model_validate(
+                    rad["market_summary"]
+                ),
+                daily_verdict=radar_screen.RadarDailyVerdictModel.model_validate(
+                    rad["daily_verdict"]
+                ),
+                combined_exposure_pct=None,
+                warning_event_count=0,
+                unreviewed_dev_ready=0,
+                macro_catalyst_count=0,
+                production_signals=ps_promoted,
+            )
+            promo_by_key = {c.key: c for c in promo_slot.chips}
+            assert "p1_haircut" in promo_by_key
+            assert promo_by_key["p1_haircut"].value == "0.5×"
 
             # Radar carries unified macro_stress & descriptive-only production_summary (v2).
             assert rad["macro_stress"]["state"] == ms_mkt["state"]
