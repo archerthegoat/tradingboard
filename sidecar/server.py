@@ -814,6 +814,57 @@ def _compact_daily_brief_risk_signals(raw: Any) -> dict[str, Any] | None:
     return out
 
 
+def _enrich_daily_brief_volatility(
+    vol_base: dict[str, Any], vol_raw: Any
+) -> dict[str, Any]:
+    """Attach forward IV term structure & trailing RV20/VRP lag facts for `w24_deep_v1`."""
+    out = dict(vol_base)
+    vd = vol_raw if isinstance(vol_raw, Mapping) else {}
+    iv_curve = vd.get("iv_curve") if isinstance(vd.get("iv_curve"), Mapping) else {}
+    out["iv_curve_regime"] = iv_curve.get("regime")
+    out["iv_curve_regime_note"] = (
+        context_pack._clean_text(iv_curve.get("regime_note"), max_len=120)
+        if isinstance(iv_curve.get("regime_note"), str)
+        else None
+    )
+    vix_vix3m_ratio: float | None = None
+    ratios = iv_curve.get("ratios")
+    for item in ratios if isinstance(ratios, list) else ():
+        if isinstance(item, Mapping) and str(item.get("key") or "").upper() == "VIX_VIX3M":
+            vix_vix3m_ratio = context_pack._finite_float(item.get("ratio"))
+            break
+        else:
+            pass
+    if vix_vix3m_ratio is None:
+        hyst = (
+            vd.get("vol_term_hysteresis")
+            if isinstance(vd.get("vol_term_hysteresis"), Mapping)
+            else {}
+        )
+        vix_vix3m_ratio = context_pack._finite_float(hyst.get("ratio"))
+    else:
+        pass
+    out["vix_vix3m_ratio"] = vix_vix3m_ratio
+
+    vrp_series = vd.get("vrp_series")
+    latest_vrp: dict[str, Any] | None = None
+    if isinstance(vrp_series, list) and vrp_series:
+        tail = vrp_series[-1]
+        if isinstance(tail, Mapping):
+            latest_vrp = {
+                "date": tail.get("date"),
+                "vix": context_pack._finite_float(tail.get("vix")),
+                "rv20": context_pack._finite_float(tail.get("rv20")),
+                "vrp": context_pack._finite_float(tail.get("vrp")),
+            }
+        else:
+            pass
+    else:
+        pass
+    out["latest_vrp"] = latest_vrp
+    return out
+
+
 def _compact_daily_brief_calendar(raw: Any) -> list[dict[str, Any]] | None:
     if not isinstance(raw, Mapping) or not isinstance(raw.get("events"), list):
         return None
@@ -872,7 +923,7 @@ def _build_daily_brief_facts(
             break
         else:
             pass
-    vol_s = tool_harness._extract_vol_event_risk(vd)
+    vol_s = _enrich_daily_brief_volatility(tool_harness._extract_vol_event_risk(vd), vd)
     facts_payload: dict[str, Any] = {
         "as_of": as_of,
         "radar": compact_radar,

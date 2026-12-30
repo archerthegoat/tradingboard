@@ -246,6 +246,9 @@ _TOOL_ROWS: tuple[str, ...] = (
     "|symbol:s|symbol",
     "tb_calc_valuation_model|[Ring 0 计算] 调用确定性 Core POST /api/valuation/calc "
     "计算 Bear/Base/Bull 目标价、涨跌空间与隐含指标（无状态零写库）。"
+    "spec 必填: method(forward_pe/ev_sales/ev_ebitda/pb/faded_dcf), bear, base, bull；"
+    "可选: symbol, as_of, price, eps, revenue, ebitda, book_value_per_share, fcf, "
+    "net_debt, shares, discount_rate, terminal_growth, years, bear_fcf_haircut。"
     "|spec:o|spec",
     "tb_list_triggers_and_watchlist|[Ring 0 只读] 列出观察池触发器与自选名单。"
     "|symbol:s active_only:b|",
@@ -559,16 +562,36 @@ def _execute_ring0_tool(
             }
         else:
             pass
-        active_dossier = (
-            context_pack._compact_value(qf_raw.get("active_dossier"))
-            if isinstance(qf_raw, Mapping) and qf_raw.get("active_dossier") is not None
-            else None
-        )
-        qf_compact = (
-            context_pack._compact_value(dict(qf_raw))
-            if isinstance(qf_raw, Mapping)
-            else None
-        )
+        active_dossier: Any = None
+        pending_dossier_review: Any = None
+        untrusted_briefs_block: str | None = None
+        qf_compact: dict[str, Any] | None = None
+        if isinstance(qf_raw, Mapping):
+            qf_copy = dict(qf_raw)
+            raw_briefs = qf_copy.pop("recent_briefs", None)
+            if isinstance(raw_briefs, list) and raw_briefs:
+                untrusted_briefs_block = context_pack.wrap_untrusted_news_data(
+                    context_pack._normalize_news_items(raw_briefs)
+                )
+            else:
+                pass
+            if qf_copy.get("active_dossier_summary") is not None:
+                active_dossier = context_pack._compact_value(
+                    qf_copy["active_dossier_summary"]
+                )
+            elif qf_copy.get("active_dossier") is not None:
+                active_dossier = context_pack._compact_value(qf_copy["active_dossier"])
+            else:
+                pass
+            if qf_copy.get("pending_dossier_review") is not None:
+                pending_dossier_review = context_pack._compact_value(
+                    qf_copy["pending_dossier_review"]
+                )
+            else:
+                pass
+            qf_compact = context_pack._compact_value(qf_copy)
+        else:
+            pass
         bundle_out: dict[str, Any] = {
             "symbol": sym,
             "oos_accessed": False,
@@ -576,7 +599,9 @@ def _execute_ring0_tool(
             "valuation_facts": context_pack._compact_value(val_row) if val_row else None,
             "multiple_history": hist_compact,
             "quick_fact": qf_compact,
-            "active_dossier": active_dossier,
+            "active_dossier_summary": active_dossier,
+            "pending_dossier_review": pending_dossier_review,
+            "untrusted_news_data": untrusted_briefs_block,
             "missing_notes": missing_notes,
         }
         return (

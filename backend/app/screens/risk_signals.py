@@ -225,19 +225,54 @@ def _to_screen(result: risk_events.RiskSignalsResult) -> RiskSignalsScreen:
     )
 
 
+class _CausalLoader(market_screen.Loader):
+    """Point-in-time truncated `market.Loader` (`date <= as_of`) so series selectors never peek."""
+
+    def __init__(self, conn: sqlite3.Connection, *, as_of: str | None) -> None:
+        super().__init__(conn)
+        self._as_of = as_of[:10] if as_of is not None else None
+
+    def _clip(self, pts: list[tuple[str, float]]) -> list[tuple[str, float]]:
+        if self._as_of is None:
+            return pts
+        else:
+            cutoff = self._as_of
+            return [(d, v) for d, v in pts if d[:10] <= cutoff]
+
+    def preload_bars(self, symbols: list[str]) -> None:
+        missing = [s for s in dict.fromkeys(symbols) if s not in self.cache]
+        if missing:
+            raw_map = store.batch_closes(self.conn, missing)
+            for sym, pts in raw_map.items():
+                self.cache[sym] = self._clip(pts)
+        else:
+            pass
+
+    def bars(self, symbol: str) -> list[tuple[str, float]]:
+        if symbol not in self.cache:
+            self.cache[symbol] = self._clip(store.get_closes(self.conn, symbol))
+        else:
+            pass
+        return self.cache[symbol]
+
+    def fred(self, key: str) -> list[tuple[str, float]]:
+        if ("fred", key) not in self.cache:
+            self.cache[("fred", key)] = self._clip(store.get_series(self.conn, key))
+        else:
+            pass
+        return self.cache[("fred", key)]
+
+
 def _build_risk_signals_screen(
     conn: sqlite3.Connection,
     *,
     as_of: str | None = None,
 ) -> RiskSignalsScreen:
     cutoff = breadth_screen_mod.validate_as_of(as_of)
-    loader = market_screen.Loader(conn)
-    spx_pts = loader.bars("SPX")
-    if cutoff is not None:
-        spx_pts = [(d, v) for d, v in spx_pts if d[:10] <= cutoff]
-    else:
-        pass
+    raw_loader = _CausalLoader(conn, as_of=cutoff)
+    spx_pts = raw_loader.bars("SPX")
     eff_as_of = cutoff if cutoff is not None else (spx_pts[-1][0][:10] if spx_pts else None)
+    loader = raw_loader if cutoff is not None else _CausalLoader(conn, as_of=eff_as_of)
 
     breadth_map = _load_extended_breadth_50ma(conn, loader, as_of=eff_as_of)
     breadth_pts = sorted(breadth_map.items())

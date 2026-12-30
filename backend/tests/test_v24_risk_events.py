@@ -464,3 +464,105 @@ def test_risk_signals_http_cache_and_cli_round_trip(
     )
     assert "系统风险状态与拐点事件快照" in p_md.stdout
     assert "恐慌抛售出清" in p_md.stdout
+
+
+def test_sqlite_backed_pit_truncation_ignores_future_cboe_and_bar_mutations(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Mutating/appending future bars & CBOE_VIX/CBOE_VIX3M past `as_of` must not change output."""
+    db_file = tmp_path / "v24_pit_sqlite.sqlite"
+    days = _seed_risk_db(db_file, n_days=320)
+    cutoff = days[280]
+    monkeypatch.setenv("TRADINGBOARD_DB", str(db_file))
+    memo.clear()
+
+    # Seed pre-cutoff CBOE_VIX / CBOE_VIX3M older than cutoff so future rows test series-flip leak.
+    conn_pre = db.connect(db_file)
+    try:
+        store.upsert_series(
+            conn_pre,
+            "CBOE_VIX",
+            [(days[260], 42.0)],
+            source="cboe",
+            fetched_at="2026-12-29T22:00:00+00:00",
+        )
+        store.upsert_series(
+            conn_pre,
+            "CBOE_VIX3M",
+            [(days[260], 33.0)],
+            source="cboe",
+            fetched_at="2026-12-29T22:00:00+00:00",
+        )
+        store.bump_generation(conn_pre)
+        conn_pre.commit()
+    finally:
+        conn_pre.close()
+
+    conn_ro = db.connect(db_file, readonly=True)
+    try:
+        before = rs_screen.risk_signals_screen(conn_ro, as_of=cutoff).model_dump()
+    finally:
+        conn_ro.close()
+
+    # Append/overwrite strictly > cutoff rows, including fresh CBOE_VIX / CBOE_VIX3M that would
+    # flip `_vix_freshest` / `_vix3m` selection if loader were not truncated <= as_of.
+    conn_rw = db.connect(db_file)
+    try:
+        future_days = [d for d in days if d > cutoff] + ["2027-06-15"]
+        fetched = "2027-06-15T22:00:00+00:00"
+        store.upsert_bars(
+            conn_rw,
+            "SPX",
+            [
+                Bar(date=d, open=1200.0, high=1210.0, low=1190.0, close=1200.0, volume=9e6)
+                for d in future_days
+            ],
+            source="synthetic",
+            fetched_at=fetched,
+        )
+        store.upsert_bars(
+            conn_rw,
+            "VIX",
+            [
+                Bar(date=d, open=75.0, high=80.0, low=70.0, close=75.0, volume=1e6)
+                for d in future_days
+            ],
+            source="synthetic",
+            fetched_at=fetched,
+        )
+        store.upsert_series(
+            conn_rw,
+            "CBOE_VIX",
+            [(d, 55.0) for d in future_days],
+            source="cboe",
+            fetched_at=fetched,
+        )
+        store.upsert_series(
+            conn_rw,
+            "CBOE_VIX3M",
+            [(d, 38.0) for d in future_days],
+            source="cboe",
+            fetched_at=fetched,
+        )
+        store.upsert_series(
+            conn_rw,
+            "HY_OAS",
+            [(d, 11.5) for d in future_days],
+            source="fred",
+            fetched_at=fetched,
+        )
+        store.bump_generation(conn_rw)
+        conn_rw.commit()
+    finally:
+        conn_rw.close()
+
+    memo.clear()
+    conn_ro2 = db.connect(db_file, readonly=True)
+    try:
+        after = rs_screen.risk_signals_screen(conn_ro2, as_of=cutoff).model_dump()
+    finally:
+        conn_ro2.close()
+
+    assert after == before
+    assert after["as_of"] == cutoff
+    assert after["spx_series"]["dates"][-1] == cutoff
