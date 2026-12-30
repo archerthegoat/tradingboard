@@ -14,15 +14,20 @@ import math
 import os
 import sqlite3
 import stat
-from collections.abc import Mapping
+from collections.abc import Mapping, Sequence
+from datetime import UTC, datetime
 from pathlib import Path
-from typing import Any, Literal
+from typing import Annotated, Any, Literal
 
-from fastapi import APIRouter
+import numpy as np
+from fastapi import APIRouter, HTTPException, Query
 from pydantic import BaseModel, Field
 
+from app.data import store
 from app.deps import ReadConn
+from app.domain import cs_factors as csf
 from app.domain import verify_core
+from app.universe import LEGACY_THEME_BASKETS, THEME_BASKET_SPECS
 
 router = APIRouter()
 
@@ -710,3 +715,919 @@ def read_factor_lab(
 def get_factor_lab(conn: ReadConn) -> FactorLabResponse:
     """Read-only Stage-0 Factor Lab registry summary (`oos_accessed=false`)."""
     return read_factor_lab(conn)
+
+
+# ---------------------------------------------------------------------------
+# v23 Cross-Sectional Factor Engine: DB Loaders, Compute, Forward Ledger & APIs
+# ---------------------------------------------------------------------------
+
+_SPX_SECTORS_PATH = Path(__file__).resolve().parents[1] / "data" / "spx_sectors.json"
+_CS_LEDGER_TRIGGERS: tuple[str, ...] = (
+    "trg_cs_forward_ledger_no_update",
+    "trg_cs_forward_ledger_no_delete",
+    "trg_cs_forward_ledger_append_only_insert",
+)
+
+
+class CsRankRowModel(BaseModel):
+    symbol: str
+    asset_class: Literal["etf", "stock", "basket"]
+    sector: str
+    raw: float | None = None
+    z_sector_neutral: float | None = None
+    rank_pct: float | None = None
+    decile: int | None = None
+
+
+class CsCrossSectionResponse(BaseModel):
+    schema_version: Literal["tb.cs_ranks/1"] = "tb.cs_ranks/1"
+    tier: csf.FactorTier
+    factor: str
+    as_of: str | None = None
+    survivorship_status: str
+    promotable: bool
+    factors_included: list[str]
+    count: int
+    rows: list[CsRankRowModel]
+
+
+class CsFactorEvalItemModel(BaseModel):
+    factor_id: str
+    family: str | None = None
+    version: str | None = None
+    sha256: str | None = None
+    preregistered_at: str | None = None
+    protocol: str
+    split: str
+    tier: csf.FactorTier
+    survivorship_status: str
+    promotable: bool
+    n_dates: int
+    median_n: float | None = None
+    ic_mean: float | None = None
+    ic_ir: float | None = None
+    ic_hac_t: float | None = None
+    mono_rho: float | None = None
+    qspread_net_ann: float | None = None
+    qspread_hac_t: float | None = None
+    turnover: float | None = None
+    decay63: float | None = None
+    max_corr: float | None = None
+    verdict: csf.FactorVerdict
+    fail_reasons: list[str]
+    data_sha: str
+    denom_basis: str | None = None
+
+
+class CsFactorEvalResponse(BaseModel):
+    schema_version: Literal["tb.cs_factor_eval/1"] = "tb.cs_factor_eval/1"
+    protocol: str = csf.FACTOR_PROTOCOL_V1
+    oos_start: str = csf.DEV_OOS_START
+    embargo_sessions: int = csf.EMBARGO_SESSIONS
+    count: int
+    items: list[CsFactorEvalItemModel]
+
+
+def _load_spx_sectors() -> dict[str, str]:
+    try:
+        raw = json.loads(_SPX_SECTORS_PATH.read_text(encoding="utf-8"))
+    except (OSError, ValueError):
+        return {}
+    if isinstance(raw, dict):
+        return {str(k).strip().upper(): str(v).strip().upper() for k, v in raw.items() if k and v}
+    else:
+        return {}
+
+
+def _configured_basket_symbols(conn: sqlite3.Connection) -> tuple[str, ...]:
+    baskets: list[str] = [spec.symbol for spec in THEME_BASKET_SPECS]
+    for legacy_sym in LEGACY_THEME_BASKETS:
+        if legacy_sym not in baskets:
+            baskets.append(legacy_sym)
+        else:
+            pass
+    try:
+        rows = conn.execute(
+            "SELECT symbol FROM theme_definitions WHERE asset_class = 'basket' ORDER BY symbol"
+        ).fetchall()
+        for r in rows:
+            sym = str(r[0]).strip().upper()
+            if sym and sym not in baskets:
+                baskets.append(sym)
+            else:
+                pass
+    except sqlite3.OperationalError:
+        pass
+    return tuple(baskets)
+
+
+def _load_close_panel(
+    conn: sqlite3.Connection,
+    symbols: Sequence[str],
+    *,
+    as_of: str | None = None,
+) -> tuple[list[str], list[str], np.ndarray]:
+    """Load close-only `(T, N)` matrix from `daily_bars` (ZERO `adjclose`, single query)."""
+    ordered_syms = list(dict.fromkeys(s.strip().upper() for s in symbols if s.strip()))
+    if not ordered_syms:
+        return [], [], np.empty((0, 0), dtype=np.float64)
+    else:
+        pass
+    params: list[object] = [json.dumps(ordered_syms)]
+    date_clause = ""
+    if as_of is not None:
+        date_clause = " AND date <= ?"
+        params.append(as_of[:10])
+    else:
+        pass
+    cur = conn.cursor()
+    cur.row_factory = None
+    rows = cur.execute(
+        "SELECT symbol, date, close FROM daily_bars "
+        "WHERE symbol IN (SELECT DISTINCT value FROM json_each(?))"
+        f"{date_clause} ORDER BY date ASC, symbol ASC",
+        params,
+    ).fetchall()
+    if not rows:
+        return [], [], np.empty((0, 0), dtype=np.float64)
+    else:
+        pass
+
+    sym_set_present: set[str] = set()
+    date_set: set[str] = set()
+    for sym, dt, close in rows:
+        if close is None or isinstance(close, bool):
+            continue
+        else:
+            pass
+        fv = float(close)
+        if math.isfinite(fv) and fv > 0.0:
+            sym_set_present.add(str(sym))
+            date_set.add(str(dt)[:10])
+        else:
+            pass
+
+    eff_syms = [s for s in ordered_syms if s in sym_set_present]
+    eff_dates = sorted(date_set)
+    if not eff_syms or not eff_dates:
+        return [], [], np.empty((0, 0), dtype=np.float64)
+    else:
+        pass
+
+    d_idx = {d: i for i, d in enumerate(eff_dates)}
+    s_idx = {s: j for j, s in enumerate(eff_syms)}
+    mat = np.full((len(eff_dates), len(eff_syms)), np.nan, dtype=np.float64)
+    for sym, dt, close in rows:
+        if close is None or isinstance(close, bool):
+            continue
+        else:
+            pass
+        fv = float(close)
+        if math.isfinite(fv) and fv > 0.0:
+            si = s_idx.get(str(sym))
+            di = d_idx.get(str(dt)[:10])
+            if si is not None and di is not None:
+                mat[di, si] = fv
+            else:
+                pass
+        else:
+            pass
+    return eff_dates, eff_syms, mat
+
+
+def _upsert_cs_factor_defs(conn: sqlite3.Connection) -> None:
+    conn.executemany(
+        "INSERT INTO cs_factor_defs "
+        "(id, family, spec_json, tier, version, sha256, preregistered_at) "
+        "VALUES (?, ?, ?, ?, ?, ?, ?) "
+        "ON CONFLICT(id) DO UPDATE SET "
+        "family = excluded.family, spec_json = excluded.spec_json, tier = excluded.tier, "
+        "version = excluded.version, sha256 = excluded.sha256, "
+        "preregistered_at = excluded.preregistered_at",
+        [
+            (d.id, d.family, d.spec_json, d.tier, d.version, d.sha256, d.preregistered_at)
+            for d in csf.CANONICAL_FACTOR_DEFS
+        ],
+    )
+
+
+def _persist_cs_eval(conn: sqlite3.Connection, ev: csf.CsFactorEvalResult) -> None:
+    # Enforce hard invariant even before SQLite CHECK constraint.
+    if ev.tier == "B" and ev.verdict == "promoted":
+        raise ValueError("INVARIANT_VIOLATION: Tier B cannot be promoted")
+    else:
+        pass
+    conn.execute(
+        "INSERT INTO cs_factor_eval "
+        "(factor_id, protocol, split, tier, n_dates, median_n, ic_mean, ic_ir, ic_hac_t, "
+        "mono_rho, qspread_net_ann, qspread_hac_t, turnover, decay63, max_corr, verdict, "
+        "fail_json, data_sha, denom_basis) "
+        "VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?) "
+        "ON CONFLICT(factor_id, protocol, split, tier) DO UPDATE SET "
+        "n_dates = excluded.n_dates, median_n = excluded.median_n, ic_mean = excluded.ic_mean, "
+        "ic_ir = excluded.ic_ir, ic_hac_t = excluded.ic_hac_t, mono_rho = excluded.mono_rho, "
+        "qspread_net_ann = excluded.qspread_net_ann, qspread_hac_t = excluded.qspread_hac_t, "
+        "turnover = excluded.turnover, decay63 = excluded.decay63, max_corr = excluded.max_corr, "
+        "verdict = excluded.verdict, fail_json = excluded.fail_json, "
+        "data_sha = excluded.data_sha, denom_basis = excluded.denom_basis",
+        (
+            ev.factor_id,
+            ev.protocol,
+            ev.split,
+            ev.tier,
+            ev.n_dates,
+            ev.median_n,
+            ev.ic_mean,
+            ev.ic_ir,
+            ev.ic_hac_t,
+            ev.mono_rho,
+            ev.qspread_net_ann,
+            ev.qspread_hac_t,
+            ev.turnover,
+            ev.decay63,
+            ev.max_corr,
+            ev.verdict,
+            json.dumps(list(ev.fail_reasons), ensure_ascii=False),
+            ev.data_sha,
+            ev.denom_basis,
+        ),
+    )
+
+
+def _persist_cs_scores(conn: sqlite3.Connection, rows: Sequence[csf.CsScoreRow]) -> None:
+    if not rows:
+        return
+    else:
+        pass
+    conn.executemany(
+        "INSERT INTO cs_scores "
+        "(as_of, tier, symbol, factor_id, raw, z_sector_neutral, rank_pct, decile) "
+        "VALUES (?, ?, ?, ?, ?, ?, ?, ?) "
+        "ON CONFLICT(as_of, tier, symbol, factor_id) DO UPDATE SET "
+        "raw = excluded.raw, z_sector_neutral = excluded.z_sector_neutral, "
+        "rank_pct = excluded.rank_pct, decile = excluded.decile",
+        [
+            (
+                r.as_of,
+                r.tier,
+                r.symbol,
+                r.factor_id,
+                r.raw,
+                r.z_sector_neutral,
+                r.rank_pct,
+                r.decile,
+            )
+            for r in rows
+        ],
+    )
+
+
+def _eval_and_score_tier(
+    conn: sqlite3.Connection,
+    tier: csf.FactorTier,
+    *,
+    as_of: str | None = None,
+) -> tuple[list[csf.CsFactorEvalResult], list[csf.CsScoreRow], str | None]:
+    """Compute Dev-only `factor-proto-v1` evals + latest live cross-section scores for a tier."""
+    sector_map = _load_spx_sectors()
+    if tier == "A":
+        req_syms = list(csf.TIER_A_ETFS)
+        dates, eff_syms, prices = _load_close_panel(conn, req_syms, as_of=as_of)
+        if not dates or len(eff_syms) < 2:
+            return [], [], None
+        else:
+            pass
+        rets = csf.build_panel_returns(prices)
+        sectors = [csf.TIER_A_SECTOR_GROUPS.get(s, "equity_sector") for s in eff_syms]
+        spy_col = eff_syms.index("SPY") if "SPY" in eff_syms else None
+        spy_rets = rets[:, spy_col] if spy_col is not None else None
+
+        # Dev-only evaluation panel strictly `< FINAL_OOS_START` minus embargo.
+        dev_indices = [i for i, d in enumerate(dates) if d < csf.DEV_OOS_START]
+        dev_eval_idx = dev_indices[:: csf.TIER_A_REBALANCE_STEP] if dev_indices else []
+        dev_mats, _ = csf.compute_cs_panel_factors(
+            dates,
+            eff_syms,
+            prices,
+            tier="A",
+            sectors=sectors,
+            date_indices=dev_eval_idx,
+            returns_2d=rets,
+        )
+        # Scatter evaluated rebalance rows into full `(T, N)` signal matrices for proto v1.
+        eval_results: list[csf.CsFactorEvalResult] = []
+        accepted_sigs: dict[str, np.ndarray] = {}
+        for fid in csf.FACTOR_IDS_TIER_A:
+            _, z_sub = dev_mats[fid]
+            sig_full = np.full((len(dates), len(eff_syms)), np.nan, dtype=np.float64)
+            for row_i, d_i in enumerate(dev_eval_idx):
+                sig_full[d_i] = z_sub[row_i]
+            ev = csf.evaluate_cs_factor_proto_v1(
+                fid,
+                dates,
+                eff_syms,
+                sig_full,
+                rets,
+                tier="A",
+                spy_returns=spy_rets,
+                accepted_signals=accepted_sigs if accepted_sigs else None,
+            )
+            eval_results.append(ev)
+            if ev.verdict == "promoted":
+                accepted_sigs[fid] = sig_full
+            else:
+                pass
+
+        # Live latest cross-section ranks (strictly causal <= latest session, zero OOS eval).
+        live_idx = len(dates) - 1
+        live_mats, _ = csf.compute_cs_panel_factors(
+            dates,
+            eff_syms,
+            prices,
+            tier="A",
+            sectors=sectors,
+            date_indices=[live_idx],
+            returns_2d=rets,
+        )
+        score_rows = csf.score_cross_section_at_index(dates[live_idx], "A", eff_syms, live_mats, 0)
+        return eval_results, score_rows, dates[live_idx]
+    else:
+        stock_rows = conn.execute(
+            "SELECT DISTINCT symbol FROM instruments WHERE kind = 'stock' ORDER BY symbol"
+        ).fetchall()
+        stock_syms = [str(r[0]).strip().upper() for r in stock_rows if r[0]]
+        basket_syms = list(_configured_basket_symbols(conn))
+        all_req = list(dict.fromkeys([*stock_syms, *basket_syms, "SPY"]))
+        dates, eff_syms, prices = _load_close_panel(conn, all_req, as_of=as_of)
+        if not dates or len(eff_syms) < 2:
+            return [], [], None
+        else:
+            pass
+        rets = csf.build_panel_returns(prices)
+        spy_col = eff_syms.index("SPY") if "SPY" in eff_syms else None
+        spy_rets = rets[:, spy_col] if spy_col is not None else None
+
+        basket_set = set(basket_syms)
+        eff_stocks = [s for s in eff_syms if s in set(stock_syms) and s not in basket_set]
+        eff_baskets = [s for s in eff_syms if s in basket_set]
+        facts_map = (
+            store.list_financial_facts_for_symbols(
+                conn,
+                eff_stocks,
+                concepts=csf.ALL_CS_EDGAR_CONCEPTS,
+            )
+            if eff_stocks
+            else {}
+        )
+
+        # Stock-only Dev evaluation panel (custom baskets excluded from eval median_n).
+        eval_results = []
+        stock_sectors = [sector_map.get(s, "UNMAPPED") for s in eff_stocks]
+        if len(eff_stocks) >= 2:
+            s_idx = [eff_syms.index(s) for s in eff_stocks]
+            s_prices = prices[:, s_idx]
+            s_rets = rets[:, s_idx]
+            dev_indices = [i for i, d in enumerate(dates) if d < csf.DEV_OOS_START]
+            dev_eval_idx = dev_indices[:: csf.TIER_B_REBALANCE_STEP] if dev_indices else []
+            dev_mats, dom_basis = csf.compute_cs_panel_factors(
+                dates,
+                eff_stocks,
+                s_prices,
+                tier="B",
+                sectors=stock_sectors,
+                facts_by_symbol=facts_map,
+                date_indices=dev_eval_idx,
+                returns_2d=s_rets,
+            )
+            accepted_sigs = {}
+            for fid in csf.FACTOR_IDS_TIER_B:
+                _, z_sub = dev_mats[fid]
+                sig_full = np.full((len(dates), len(eff_stocks)), np.nan, dtype=np.float64)
+                for row_i, d_i in enumerate(dev_eval_idx):
+                    sig_full[d_i] = z_sub[row_i]
+                ev = csf.evaluate_cs_factor_proto_v1(
+                    fid,
+                    dates,
+                    eff_stocks,
+                    sig_full,
+                    s_rets,
+                    tier="B",
+                    spy_returns=spy_rets,
+                    accepted_signals=accepted_sigs if accepted_sigs else None,
+                    denom_basis=dom_basis if fid == "F4_QUALITY" else None,
+                )
+                eval_results.append(ev)
+                if ev.verdict == "diagnostic_pass":
+                    accepted_sigs[fid] = sig_full
+                else:
+                    pass
+        else:
+            pass
+
+        # Live latest ranks for Tier B stocks + custom baskets (baskets ranked separately on F1/F2).
+        live_idx = len(dates) - 1
+        live_as_of = dates[live_idx]
+        score_rows = []
+        if len(eff_stocks) >= 2:
+            s_idx = [eff_syms.index(s) for s in eff_stocks]
+            live_s_mats, _ = csf.compute_cs_panel_factors(
+                dates,
+                eff_stocks,
+                prices[:, s_idx],
+                tier="B",
+                sectors=stock_sectors,
+                facts_by_symbol=facts_map,
+                date_indices=[live_idx],
+                returns_2d=rets[:, s_idx],
+            )
+            score_rows.extend(
+                csf.score_cross_section_at_index(live_as_of, "B", eff_stocks, live_s_mats, 0)
+            )
+        else:
+            pass
+        if len(eff_baskets) >= 2:
+            b_idx = [eff_syms.index(s) for s in eff_baskets]
+            b_sectors = ["basket"] * len(eff_baskets)
+            live_b_mats, _ = csf.compute_cs_panel_factors(
+                dates,
+                eff_baskets,
+                prices[:, b_idx],
+                tier="B",
+                sectors=b_sectors,
+                facts_by_symbol=None,
+                date_indices=[live_idx],
+                returns_2d=rets[:, b_idx],
+            )
+            score_rows.extend(
+                csf.score_cross_section_at_index(live_as_of, "B", eff_baskets, live_b_mats, 0)
+            )
+        else:
+            pass
+        return eval_results, score_rows, live_as_of
+
+
+def compute_and_persist_cs_factors(
+    conn: sqlite3.Connection,
+    *,
+    tier: Literal["A", "B", "all"] = "all",
+    as_of: str | None = None,
+    dry_run: bool = False,
+) -> dict[str, Any]:
+    """Compute Dev-only `factor-proto-v1` evals + latest live scores and persist to SQLite."""
+    targets: tuple[csf.FactorTier, ...] = ("A", "B") if tier == "all" else (tier,)
+    all_evals: list[csf.CsFactorEvalResult] = []
+    all_scores: list[csf.CsScoreRow] = []
+    as_of_by_tier: dict[str, str | None] = {}
+
+    for t_val in targets:
+        evs, srows, t_as_of = _eval_and_score_tier(conn, t_val, as_of=as_of)
+        all_evals.extend(evs)
+        all_scores.extend(srows)
+        as_of_by_tier[t_val] = t_as_of
+
+    if not dry_run:
+        _upsert_cs_factor_defs(conn)
+        for ev in all_evals:
+            _persist_cs_eval(conn, ev)
+        _persist_cs_scores(conn, all_scores)
+        conn.commit()
+    else:
+        pass
+
+    latest_as_of = max((v for v in as_of_by_tier.values() if v is not None), default=None)
+    return {
+        "schema_version": "tb.cs_compute/1",
+        "protocol": csf.FACTOR_PROTOCOL_V1,
+        "engine_version": csf.CS_ENGINE_VERSION,
+        "dry_run": dry_run,
+        "oos_accessed": False,
+        "as_of": latest_as_of,
+        "as_of_by_tier": as_of_by_tier,
+        "eval_count": len(all_evals),
+        "score_rows": len(all_scores),
+        "evals": [ev.to_dict() for ev in all_evals],
+    }
+
+
+def _compute_forward_ledger_row_hash(
+    prev_row_hash: str | None,
+    *,
+    created_at: str,
+    as_of: str,
+    tier: str,
+    factor_id: str,
+    universe_count: int,
+    top_decile_json: str,
+    bottom_decile_json: str,
+    payload_json: str,
+) -> str:
+    body = {
+        "prev_row_hash": prev_row_hash,
+        "created_at": created_at,
+        "as_of": as_of,
+        "tier": tier,
+        "factor_id": factor_id,
+        "universe_count": universe_count,
+        "top_decile_json": top_decile_json,
+        "bottom_decile_json": bottom_decile_json,
+        "payload_json": payload_json,
+    }
+    canonical = json.dumps(body, sort_keys=True, separators=(",", ":"), ensure_ascii=False)
+    return hashlib.sha256(canonical.encode("utf-8")).hexdigest()
+
+
+def freeze_tier_b_forward_ledger(
+    conn: sqlite3.Connection,
+    *,
+    factor_id: str = csf.COMPOSITE_ID,
+    as_of: str | None = None,
+    now: datetime | None = None,
+    dry_run: bool = False,
+) -> dict[str, Any]:
+    """Append weekly Tier B top/bottom decile snapshot into hash-chained `cs_forward_ledger`."""
+    norm_factor = csf.normalize_factor_id(factor_id)
+    if as_of is None:
+        latest_row = conn.execute(
+            "SELECT MAX(as_of) FROM cs_scores WHERE tier = 'B' AND factor_id = ?",
+            (norm_factor,),
+        ).fetchone()
+        eff_as_of = str(latest_row[0]) if (latest_row is not None and latest_row[0]) else None
+    else:
+        eff_as_of = as_of[:10]
+
+    if eff_as_of is None:
+        raise ValueError(f"missing Tier B cs_scores for factor {norm_factor!r}")
+    else:
+        pass
+
+    existing = conn.execute(
+        "SELECT id, as_of, tier, factor_id, universe_count, top_decile_json, "
+        "bottom_decile_json, prev_row_hash, row_hash FROM cs_forward_ledger "
+        "WHERE as_of = ? AND tier = 'B' AND factor_id = ?",
+        (eff_as_of, norm_factor),
+    ).fetchone()
+    if existing is not None:
+        return {
+            "schema_version": "tb.cs_freeze_tier_b/1",
+            "idempotent_replay": True,
+            "dry_run": dry_run,
+            "id": int(existing[0]),
+            "as_of": str(existing[1]),
+            "tier": "B",
+            "factor_id": str(existing[3]),
+            "universe_count": int(existing[4]),
+            "top_decile": json.loads(str(existing[5])),
+            "bottom_decile": json.loads(str(existing[6])),
+            "prev_row_hash": str(existing[7]) if existing[7] is not None else None,
+            "row_hash": str(existing[8]),
+        }
+    else:
+        pass
+
+    score_rows = conn.execute(
+        "SELECT symbol, raw, z_sector_neutral, rank_pct, decile FROM cs_scores "
+        "WHERE as_of = ? AND tier = 'B' AND factor_id = ? AND decile IS NOT NULL "
+        "ORDER BY rank_pct DESC, symbol ASC",
+        (eff_as_of, norm_factor),
+    ).fetchall()
+    if not score_rows:
+        raise ValueError(f"no ranked Tier B scores found for {norm_factor!r} on {eff_as_of}")
+    else:
+        pass
+
+    top_decile = sorted(str(r[0]) for r in score_rows if int(r[4]) == 10)
+    bottom_decile = sorted(str(r[0]) for r in score_rows if int(r[4]) == 1)
+    top_json = json.dumps(top_decile, separators=(",", ":"))
+    bot_json = json.dumps(bottom_decile, separators=(",", ":"))
+    payload_obj = {
+        "survivorship_status": csf.TIER_B_SURVIVORSHIP_STATUS,
+        "protocol": csf.FACTOR_PROTOCOL_V1,
+        "engine_version": csf.CS_ENGINE_VERSION,
+        "scored_rows": [
+            {
+                "symbol": str(r[0]),
+                "z": float(r[2]) if r[2] is not None else None,
+                "rank_pct": float(r[3]) if r[3] is not None else None,
+                "decile": int(r[4]),
+            }
+            for r in score_rows
+        ],
+    }
+    payload_json = json.dumps(payload_obj, sort_keys=True, separators=(",", ":"))
+    head_row = conn.execute(
+        "SELECT row_hash FROM cs_forward_ledger ORDER BY id DESC LIMIT 1"
+    ).fetchone()
+    prev_hash = str(head_row[0]) if head_row is not None else None
+    ts = (now or datetime.now(UTC)).astimezone(UTC).isoformat(timespec="seconds")
+    row_hash = _compute_forward_ledger_row_hash(
+        prev_hash,
+        created_at=ts,
+        as_of=eff_as_of,
+        tier="B",
+        factor_id=norm_factor,
+        universe_count=len(score_rows),
+        top_decile_json=top_json,
+        bottom_decile_json=bot_json,
+        payload_json=payload_json,
+    )
+
+    if dry_run:
+        return {
+            "schema_version": "tb.cs_freeze_tier_b/1",
+            "idempotent_replay": False,
+            "dry_run": True,
+            "id": None,
+            "as_of": eff_as_of,
+            "tier": "B",
+            "factor_id": norm_factor,
+            "universe_count": len(score_rows),
+            "top_decile": top_decile,
+            "bottom_decile": bottom_decile,
+            "prev_row_hash": prev_hash,
+            "row_hash": row_hash,
+        }
+    else:
+        pass
+
+    cur = conn.execute(
+        "INSERT INTO cs_forward_ledger "
+        "(created_at, as_of, tier, factor_id, universe_count, top_decile_json, "
+        "bottom_decile_json, payload_json, prev_row_hash, row_hash) "
+        "VALUES (?, ?, 'B', ?, ?, ?, ?, ?, ?, ?)",
+        (
+            ts,
+            eff_as_of,
+            norm_factor,
+            len(score_rows),
+            top_json,
+            bot_json,
+            payload_json,
+            prev_hash,
+            row_hash,
+        ),
+    )
+    conn.commit()
+    return {
+        "schema_version": "tb.cs_freeze_tier_b/1",
+        "idempotent_replay": False,
+        "dry_run": False,
+        "id": int(cur.lastrowid or 0),
+        "as_of": eff_as_of,
+        "tier": "B",
+        "factor_id": norm_factor,
+        "universe_count": len(score_rows),
+        "top_decile": top_decile,
+        "bottom_decile": bottom_decile,
+        "prev_row_hash": prev_hash,
+        "row_hash": row_hash,
+    }
+
+
+def verify_cs_forward_ledger_chain(conn: sqlite3.Connection) -> tuple[bool, list[str]]:
+    """Verify triggers and SHA-256 hash-chain continuity for `cs_forward_ledger`."""
+    errors: list[str] = []
+    triggers = {
+        str(r[0])
+        for r in conn.execute(
+            "SELECT name FROM sqlite_master "
+            "WHERE type = 'trigger' AND tbl_name = 'cs_forward_ledger'"
+        )
+    }
+    for req in _CS_LEDGER_TRIGGERS:
+        if req not in triggers:
+            errors.append(f"missing trigger: {req}")
+        else:
+            pass
+    rows = conn.execute(
+        "SELECT id, created_at, as_of, tier, factor_id, universe_count, top_decile_json, "
+        "bottom_decile_json, payload_json, prev_row_hash, row_hash "
+        "FROM cs_forward_ledger ORDER BY id ASC"
+    ).fetchall()
+    expected_prev: str | None = None
+    for row in rows:
+        rid = int(row[0])
+        actual_prev = str(row[9]) if row[9] is not None else None
+        if actual_prev != expected_prev:
+            errors.append(f"cs_forward_ledger #{rid} prev_row_hash mismatch")
+        else:
+            pass
+        recomputed = _compute_forward_ledger_row_hash(
+            actual_prev,
+            created_at=str(row[1]),
+            as_of=str(row[2]),
+            tier=str(row[3]),
+            factor_id=str(row[4]),
+            universe_count=int(row[5]),
+            top_decile_json=str(row[6]),
+            bottom_decile_json=str(row[7]),
+            payload_json=str(row[8]),
+        )
+        actual_hash = str(row[10])
+        if recomputed != actual_hash:
+            errors.append(f"cs_forward_ledger #{rid} row_hash mismatch")
+        else:
+            pass
+        expected_prev = actual_hash
+    return len(errors) == 0, errors
+
+
+def read_cross_section_ranks(
+    conn: sqlite3.Connection,
+    *,
+    tier: csf.FactorTier = "A",
+    factor: str = "composite",
+    as_of: str | None = None,
+) -> CsCrossSectionResponse:
+    norm_factor = csf.normalize_factor_id(factor)
+    surv = csf.TIER_A_SURVIVORSHIP_STATUS if tier == "A" else csf.TIER_B_SURVIVORSHIP_STATUS
+    factors_inc = list(csf.FACTOR_IDS_TIER_A) if tier == "A" else list(csf.FACTOR_IDS_TIER_B)
+    if norm_factor != csf.COMPOSITE_ID:
+        factors_inc = [norm_factor]
+    else:
+        pass
+
+    try:
+        if as_of is None:
+            row_dt = conn.execute(
+                "SELECT MAX(as_of) FROM cs_scores WHERE tier = ? AND factor_id = ?",
+                (tier, norm_factor),
+            ).fetchone()
+            eff_as_of = str(row_dt[0]) if (row_dt is not None and row_dt[0]) else None
+        else:
+            eff_as_of = as_of[:10]
+    except sqlite3.OperationalError:
+        return CsCrossSectionResponse(
+            tier=tier,
+            factor=norm_factor,
+            as_of=None,
+            survivorship_status=surv,
+            promotable=(tier == "A"),
+            factors_included=factors_inc,
+            count=0,
+            rows=[],
+        )
+
+    if eff_as_of is None:
+        return CsCrossSectionResponse(
+            tier=tier,
+            factor=norm_factor,
+            as_of=None,
+            survivorship_status=surv,
+            promotable=(tier == "A"),
+            factors_included=factors_inc,
+            count=0,
+            rows=[],
+        )
+    else:
+        pass
+
+    sector_map = _load_spx_sectors()
+    basket_set = set(_configured_basket_symbols(conn))
+    raw_rows = conn.execute(
+        "SELECT symbol, raw, z_sector_neutral, rank_pct, decile FROM cs_scores "
+        "WHERE as_of = ? AND tier = ? AND factor_id = ? "
+        "ORDER BY (rank_pct IS NULL) ASC, rank_pct DESC, symbol ASC",
+        (eff_as_of, tier, norm_factor),
+    ).fetchall()
+
+    items: list[CsRankRowModel] = []
+    for r in raw_rows:
+        sym = str(r[0])
+        if tier == "A":
+            aclass: Literal["etf", "stock", "basket"] = "etf"
+            sec = csf.TIER_A_SECTOR_GROUPS.get(sym, "equity_sector")
+        elif sym in basket_set:
+            aclass = "basket"
+            sec = "basket"
+        else:
+            aclass = "stock"
+            sec = sector_map.get(sym, "UNMAPPED")
+        items.append(
+            CsRankRowModel(
+                symbol=sym,
+                asset_class=aclass,
+                sector=sec,
+                raw=_finite_float(r[1]),
+                z_sector_neutral=_finite_float(r[2]),
+                rank_pct=_finite_float(r[3]),
+                decile=int(r[4]) if r[4] is not None else None,
+            )
+        )
+
+    return CsCrossSectionResponse(
+        tier=tier,
+        factor=norm_factor,
+        as_of=eff_as_of,
+        survivorship_status=surv,
+        promotable=(tier == "A"),
+        factors_included=factors_inc,
+        count=len(items),
+        rows=items,
+    )
+
+
+def read_cs_factor_evals(
+    conn: sqlite3.Connection,
+    *,
+    tier: csf.FactorTier | None = None,
+    protocol: str = csf.FACTOR_PROTOCOL_V1,
+) -> CsFactorEvalResponse:
+    params: list[object] = [protocol]
+    where = "WHERE e.protocol = ?"
+    if tier is not None:
+        where += " AND e.tier = ?"
+        params.append(tier)
+    else:
+        pass
+    try:
+        rows = conn.execute(
+            "SELECT e.factor_id, d.family, d.version, d.sha256, d.preregistered_at, "
+            "e.protocol, e.split, e.tier, e.n_dates, e.median_n, e.ic_mean, e.ic_ir, "
+            "e.ic_hac_t, e.mono_rho, e.qspread_net_ann, e.qspread_hac_t, e.turnover, "
+            "e.decay63, e.max_corr, e.verdict, e.fail_json, e.data_sha, e.denom_basis "
+            "FROM cs_factor_eval AS e "
+            "LEFT JOIN cs_factor_defs AS d ON d.id = e.factor_id "
+            f"{where} ORDER BY e.tier ASC, e.factor_id ASC",
+            params,
+        ).fetchall()
+    except sqlite3.OperationalError:
+        return CsFactorEvalResponse(protocol=protocol, count=0, items=[])
+
+    items: list[CsFactorEvalItemModel] = []
+    for r in rows:
+        t_val: csf.FactorTier = "A" if str(r[7]) == "A" else "B"
+        surv = csf.TIER_A_SURVIVORSHIP_STATUS if t_val == "A" else csf.TIER_B_SURVIVORSHIP_STATUS
+        raw_verdict = str(r[19])
+        if t_val == "B" and raw_verdict == "promoted":
+            eff_verdict: csf.FactorVerdict = "diagnostic_pass"
+        elif raw_verdict in ("promoted", "diagnostic_pass", "fail", "insufficient_data"):
+            eff_verdict = raw_verdict  # type: ignore[assignment]
+        else:
+            eff_verdict = "fail"
+        try:
+            fails = json.loads(str(r[20]))
+            fail_list = [str(x) for x in fails] if isinstance(fails, list) else []
+        except ValueError:
+            fail_list = []
+        items.append(
+            CsFactorEvalItemModel(
+                factor_id=str(r[0]),
+                family=str(r[1]) if r[1] is not None else None,
+                version=str(r[2]) if r[2] is not None else None,
+                sha256=str(r[3]) if r[3] is not None else None,
+                preregistered_at=str(r[4]) if r[4] is not None else None,
+                protocol=str(r[5]),
+                split=str(r[6]),
+                tier=t_val,
+                survivorship_status=surv,
+                promotable=(t_val == "A"),
+                n_dates=int(r[8]),
+                median_n=_finite_float(r[9]),
+                ic_mean=_finite_float(r[10]),
+                ic_ir=_finite_float(r[11]),
+                ic_hac_t=_finite_float(r[12]),
+                mono_rho=_finite_float(r[13]),
+                qspread_net_ann=_finite_float(r[14]),
+                qspread_hac_t=_finite_float(r[15]),
+                turnover=_finite_float(r[16]),
+                decay63=_finite_float(r[17]),
+                max_corr=_finite_float(r[18]),
+                verdict=eff_verdict,
+                fail_reasons=fail_list,
+                data_sha=str(r[21]),
+                denom_basis=str(r[22]) if r[22] is not None else None,
+            )
+        )
+    return CsFactorEvalResponse(protocol=protocol, count=len(items), items=items)
+
+
+@router.get(
+    "/api/quant/cross-section",
+    operation_id="getQuantCrossSection",
+    response_model=CsCrossSectionResponse,
+)
+def get_quant_cross_section(
+    conn: ReadConn,
+    tier: Annotated[csf.FactorTier, Query()] = "A",
+    factor: Annotated[str, Query(max_length=32)] = "composite",
+    as_of: Annotated[str | None, Query(max_length=10)] = None,
+) -> CsCrossSectionResponse:
+    """Read-only latest cross-sectional factor ranks & sector-neutral z-scores."""
+    try:
+        return read_cross_section_ranks(conn, tier=tier, factor=factor, as_of=as_of)
+    except ValueError as exc:
+        raise HTTPException(status_code=422, detail=str(exc)) from exc
+
+
+@router.get(
+    "/api/quant/factors",
+    operation_id="getQuantFactors",
+    response_model=CsFactorEvalResponse,
+)
+def get_quant_factors(
+    conn: ReadConn,
+    tier: Annotated[csf.FactorTier | None, Query()] = None,
+    protocol: Annotated[str, Query(max_length=64)] = csf.FACTOR_PROTOCOL_V1,
+) -> CsFactorEvalResponse:
+    """Read-only `factor-proto-v1` evaluation table for canonical F1–F6 & screened factors."""
+    return read_cs_factor_evals(conn, tier=tier, protocol=protocol)

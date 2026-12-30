@@ -397,6 +397,34 @@ EXTENDED_COMMAND_LIST: tuple[CommandContract, ...] = (
         aliases=("spx-weekly-priors", "snapshot spx-weekly-priors"),
         env=ENVELOPE_VERSION_V1_1,
     ),
+    _c(
+        "quant ranks",
+        "最新截面因子排名、行业中性 z 分数与十分位（Tier A 可晋升 / Tier B live_rank_only）",
+        sv="tb.cs_ranks/1",
+        aliases=("quant ranks", "cs-ranks"),
+        env=ENVELOPE_VERSION_V1_1,
+    ),
+    _c(
+        "quant factors",
+        "factor-proto-v1 截面因子评估表（F1–F6 与筛选因子，Dev-only）",
+        sv="tb.cs_factor_eval/1",
+        aliases=("quant factors", "cs-factors"),
+        env=ENVELOPE_VERSION_V1_1,
+    ),
+    _c(
+        "quant compute",
+        "计算 Dev 区间 factor-proto-v1 评估与最新截面排名（仅 --db，零 OOS 访问）",
+        sv="tb.cs_compute/1",
+        aliases=("quant compute",),
+        env=ENVELOPE_VERSION_V1_1,
+    ),
+    _c(
+        "quant freeze-tier-b",
+        "冻结 Tier B 周度十分位顶/底组至 SHA-256 哈希链前瞻账本（仅 --db）",
+        sv="tb.cs_freeze_tier_b/1",
+        aliases=("quant freeze-tier-b",),
+        env=ENVELOPE_VERSION_V1_1,
+    ),
 )
 EXTENDED_COMMANDS: dict[str, CommandContract] = {c.command: c for c in EXTENDED_COMMAND_LIST}
 

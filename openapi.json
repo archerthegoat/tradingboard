@@ -2582,6 +2582,141 @@
         }
       }
     },
+    "/api/quant/cross-section": {
+      "get": {
+        "summary": "Get Quant Cross Section",
+        "description": "Read-only latest cross-sectional factor ranks & sector-neutral z-scores.",
+        "operationId": "getQuantCrossSection",
+        "parameters": [
+          {
+            "name": "tier",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "enum": [
+                "A",
+                "B"
+              ],
+              "type": "string",
+              "default": "A",
+              "title": "Tier"
+            }
+          },
+          {
+            "name": "factor",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "string",
+              "maxLength": 32,
+              "default": "composite",
+              "title": "Factor"
+            }
+          },
+          {
+            "name": "as_of",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string",
+                  "maxLength": 10
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "As Of"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/CsCrossSectionResponse"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/quant/factors": {
+      "get": {
+        "summary": "Get Quant Factors",
+        "description": "Read-only `factor-proto-v1` evaluation table for canonical F1–F6 & screened factors.",
+        "operationId": "getQuantFactors",
+        "parameters": [
+          {
+            "name": "tier",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "enum": [
+                    "A",
+                    "B"
+                  ],
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Tier"
+            }
+          },
+          {
+            "name": "protocol",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "string",
+              "maxLength": 64,
+              "default": "factor-proto-v1",
+              "title": "Protocol"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/CsFactorEvalResponse"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
     "/api/strategies": {
       "get": {
         "summary": "List Strategies Endpoint",
@@ -8663,6 +8798,426 @@
         ],
         "title": "CrossAssetRowModel"
       },
+      "CsCrossSectionResponse": {
+        "properties": {
+          "schema_version": {
+            "type": "string",
+            "const": "tb.cs_ranks/1",
+            "title": "Schema Version",
+            "default": "tb.cs_ranks/1"
+          },
+          "tier": {
+            "type": "string",
+            "enum": [
+              "A",
+              "B"
+            ],
+            "title": "Tier"
+          },
+          "factor": {
+            "type": "string",
+            "title": "Factor"
+          },
+          "as_of": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "As Of"
+          },
+          "survivorship_status": {
+            "type": "string",
+            "title": "Survivorship Status"
+          },
+          "promotable": {
+            "type": "boolean",
+            "title": "Promotable"
+          },
+          "factors_included": {
+            "items": {
+              "type": "string"
+            },
+            "type": "array",
+            "title": "Factors Included"
+          },
+          "count": {
+            "type": "integer",
+            "title": "Count"
+          },
+          "rows": {
+            "items": {
+              "$ref": "#/components/schemas/CsRankRowModel"
+            },
+            "type": "array",
+            "title": "Rows"
+          }
+        },
+        "type": "object",
+        "required": [
+          "tier",
+          "factor",
+          "survivorship_status",
+          "promotable",
+          "factors_included",
+          "count",
+          "rows"
+        ],
+        "title": "CsCrossSectionResponse"
+      },
+      "CsFactorEvalItemModel": {
+        "properties": {
+          "factor_id": {
+            "type": "string",
+            "title": "Factor Id"
+          },
+          "family": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Family"
+          },
+          "version": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Version"
+          },
+          "sha256": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Sha256"
+          },
+          "preregistered_at": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Preregistered At"
+          },
+          "protocol": {
+            "type": "string",
+            "title": "Protocol"
+          },
+          "split": {
+            "type": "string",
+            "title": "Split"
+          },
+          "tier": {
+            "type": "string",
+            "enum": [
+              "A",
+              "B"
+            ],
+            "title": "Tier"
+          },
+          "survivorship_status": {
+            "type": "string",
+            "title": "Survivorship Status"
+          },
+          "promotable": {
+            "type": "boolean",
+            "title": "Promotable"
+          },
+          "n_dates": {
+            "type": "integer",
+            "title": "N Dates"
+          },
+          "median_n": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Median N"
+          },
+          "ic_mean": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Ic Mean"
+          },
+          "ic_ir": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Ic Ir"
+          },
+          "ic_hac_t": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Ic Hac T"
+          },
+          "mono_rho": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Mono Rho"
+          },
+          "qspread_net_ann": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Qspread Net Ann"
+          },
+          "qspread_hac_t": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Qspread Hac T"
+          },
+          "turnover": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Turnover"
+          },
+          "decay63": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Decay63"
+          },
+          "max_corr": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Max Corr"
+          },
+          "verdict": {
+            "type": "string",
+            "enum": [
+              "promoted",
+              "diagnostic_pass",
+              "fail",
+              "insufficient_data"
+            ],
+            "title": "Verdict"
+          },
+          "fail_reasons": {
+            "items": {
+              "type": "string"
+            },
+            "type": "array",
+            "title": "Fail Reasons"
+          },
+          "data_sha": {
+            "type": "string",
+            "title": "Data Sha"
+          },
+          "denom_basis": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Denom Basis"
+          }
+        },
+        "type": "object",
+        "required": [
+          "factor_id",
+          "protocol",
+          "split",
+          "tier",
+          "survivorship_status",
+          "promotable",
+          "n_dates",
+          "verdict",
+          "fail_reasons",
+          "data_sha"
+        ],
+        "title": "CsFactorEvalItemModel"
+      },
+      "CsFactorEvalResponse": {
+        "properties": {
+          "schema_version": {
+            "type": "string",
+            "const": "tb.cs_factor_eval/1",
+            "title": "Schema Version",
+            "default": "tb.cs_factor_eval/1"
+          },
+          "protocol": {
+            "type": "string",
+            "title": "Protocol",
+            "default": "factor-proto-v1"
+          },
+          "oos_start": {
+            "type": "string",
+            "title": "Oos Start",
+            "default": "2022-12-01"
+          },
+          "embargo_sessions": {
+            "type": "integer",
+            "title": "Embargo Sessions",
+            "default": 21
+          },
+          "count": {
+            "type": "integer",
+            "title": "Count"
+          },
+          "items": {
+            "items": {
+              "$ref": "#/components/schemas/CsFactorEvalItemModel"
+            },
+            "type": "array",
+            "title": "Items"
+          }
+        },
+        "type": "object",
+        "required": [
+          "count",
+          "items"
+        ],
+        "title": "CsFactorEvalResponse"
+      },
+      "CsRankRowModel": {
+        "properties": {
+          "symbol": {
+            "type": "string",
+            "title": "Symbol"
+          },
+          "asset_class": {
+            "type": "string",
+            "enum": [
+              "etf",
+              "stock",
+              "basket"
+            ],
+            "title": "Asset Class"
+          },
+          "sector": {
+            "type": "string",
+            "title": "Sector"
+          },
+          "raw": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Raw"
+          },
+          "z_sector_neutral": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Z Sector Neutral"
+          },
+          "rank_pct": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Rank Pct"
+          },
+          "decile": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Decile"
+          }
+        },
+        "type": "object",
+        "required": [
+          "symbol",
+          "asset_class",
+          "sector"
+        ],
+        "title": "CsRankRowModel"
+      },
       "CurveHistorySeries": {
         "properties": {
           "key": {
@@ -14193,6 +14748,40 @@
               }
             ],
             "title": "Mimic Turnover Ann"
+          },
+          "cs_ic_hac_t_stat": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Cs Ic Hac T Stat"
+          },
+          "proto_v1_passed": {
+            "type": "boolean",
+            "title": "Proto V1 Passed",
+            "default": false
+          },
+          "proto_v1_verdict": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Proto V1 Verdict"
+          },
+          "proto_v1_fail_reasons": {
+            "items": {
+              "type": "string"
+            },
+            "type": "array",
+            "title": "Proto V1 Fail Reasons"
           },
           "ols_r_squared": {
             "anyOf": [

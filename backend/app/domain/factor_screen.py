@@ -24,6 +24,7 @@ from typing import Any, Literal
 import numpy as np
 from scipy import stats
 
+from app.domain import cs_factors as csf
 from app.domain import quant_math as qm
 from app.domain import strategy_fast as sf
 from app.domain import verify_core
@@ -177,6 +178,10 @@ class FactorScreenResult:
     ts_ic_hac_t_stat: float | None = None
     mimic_turnover_ann: float | None = None
     hac_alpha_net_t_stat: float | None = None
+    cs_ic_hac_t_stat: float | None = None
+    proto_v1_passed: bool = False
+    proto_v1_verdict: str | None = None
+    proto_v1_fail_reasons: tuple[str, ...] = ()
 
     def to_dict(self, *, include_mimic_returns: bool = False) -> dict[str, Any]:
         payload: dict[str, Any] = {
@@ -210,6 +215,10 @@ class FactorScreenResult:
             "hac_alpha_p_value": _finite(self.hac_alpha_p_value),
             "hac_alpha_net_t_stat": _finite(self.hac_alpha_net_t_stat),
             "mimic_turnover_ann": _finite(self.mimic_turnover_ann),
+            "cs_ic_hac_t_stat": _finite(self.cs_ic_hac_t_stat),
+            "proto_v1_passed": self.proto_v1_passed,
+            "proto_v1_verdict": self.proto_v1_verdict,
+            "proto_v1_fail_reasons": list(self.proto_v1_fail_reasons),
             "ols_r_squared": _finite(self.ols_r_squared),
             "ols_condition_number": _finite(self.ols_condition_number),
             "ols_valid": self.ols_valid,
@@ -1369,30 +1378,99 @@ def screen_factor_panel(
         pass
     max_corr = _compute_max_registry_corr(signal, mimic_rets, reg_sig_trunc, registry_returns)
 
-    # HAC alpha OLS against benchmark returns (SPY, QQQ, IWM, TLT).
-    ols_facs: dict[str, np.ndarray] = {}
-    for b_name in DEFAULT_BENCHMARKS:
-        if b_name in bench_rets_trunc:
-            ols_facs[b_name] = bench_rets_trunc[b_name]
+    # HAC alpha OLS:
+    # - `cross_sectional`: FIXED construction — horizon-aligned non-overlapping EW quintile
+    #   L/S portfolio regressed strictly on `EW-universe + SPY` ONLY with Newey-West lag = h
+    #   (never regress on ETFs inside the panel at daily mismatch).
+    # - `time_series`: causal RMS-scaled non-demeaned portfolio vs benchmark returns.
+    cs_ic_hac_t: float | None = None
+    proto_v1_passed = False
+    proto_v1_verdict: str | None = None
+    proto_v1_fail: tuple[str, ...] = ()
+
+    if track == "cross_sectional":
+        eff_h = int(selected_horizon) if selected_horizon is not None else int(horizons[0])
+        eff_cost_bps = (
+            csf.TIER_A_ONE_WAY_COST_BPS if n_assets < 100 else csf.TIER_B_ONE_WAY_COST_BPS
+        )
+        active_rows = np.flatnonzero(np.sum(np.isfinite(signal), axis=1) >= 2)
+        if active_rows.size > 0 and n_used > eff_h + 1:
+            reb_idx = list(range(int(active_rows[0]), n_used - 1, eff_h))
+            sig_reb = signal[np.asarray(reb_idx, dtype=np.int64)]
+            cs_gross, cs_net, _, cs_turns, _ = csf.build_quintile_ls_daily_series(
+                sig_reb,
+                reb_idx,
+                trunc_rets,
+                rebalance_step=eff_h,
+                one_way_cost_bps=eff_cost_bps,
+            )
+            spy_arr = bench_rets_trunc.get("SPY")
+            ols_res = csf.regress_ew_and_spy(cs_gross, trunc_rets, spy_arr, hac_lag=eff_h)
+            ols_net_res = csf.regress_ew_and_spy(cs_net, trunc_rets, spy_arr, hac_lag=eff_h)
+            if cs_turns:
+                mimic_turnover_ann = _finite(
+                    float(np.mean(cs_turns)) * (_TRADING_DAYS / float(eff_h))
+                )
+            else:
+                mimic_turnover_ann = None
+            cs_ic_seq: list[float] = []
+            fwd_sel = csf.compute_forward_cum_returns(trunc_rets, eff_h)
+            for t_r in reb_idx:
+                if t_r + eff_h >= n_used:
+                    continue
+                else:
+                    pass
+                ic_r = csf._spearman_safe(signal[t_r], fwd_sel[t_r], min_obs=MIN_CS_ASSETS)
+                if ic_r is not None:
+                    cs_ic_seq.append(ic_r)
+                else:
+                    pass
+            cs_ic_hac_t = csf._newey_west_mean_t(cs_ic_seq, lag=1)
+            # Run full factor-proto-v1 with stricter AST-mined HAC-t >= 3.0 bar.
+            proto_res = csf.evaluate_cs_factor_proto_v1(
+                parsed.source[:64],
+                trunc_dates,
+                symbols,
+                signal,
+                trunc_rets,
+                tier="A" if n_assets < 100 else "B",
+                spy_returns=spy_arr,
+                rebalance_step=eff_h,
+                one_way_cost_bps=eff_cost_bps,
+                is_ast_mined=True,
+                max_date_exclusive=eff_cutoff,
+                embargo_sessions=eff_embargo,
+                _already_embargoed_dev_only=True,
+            )
+            proto_v1_verdict = proto_res.verdict
+            proto_v1_passed = proto_res.verdict in ("promoted", "diagnostic_pass")
+            proto_v1_fail = proto_res.fail_reasons
+        else:
+            ols_res = None
+            ols_net_res = None
+    else:
+        ols_facs: dict[str, np.ndarray] = {}
+        for b_name in DEFAULT_BENCHMARKS:
+            if b_name in bench_rets_trunc:
+                ols_facs[b_name] = bench_rets_trunc[b_name]
+            else:
+                pass
+        if not ols_facs:
+            ols_facs = dict(bench_rets_trunc)
         else:
             pass
-    if not ols_facs:
-        ols_facs = dict(bench_rets_trunc)
-    else:
-        pass
-
-    if ols_facs:
-        joint_ok = np.isfinite(mimic_rets) & np.isfinite(mimic_net_rets)
-        for b_arr in ols_facs.values():
-            joint_ok = joint_ok & np.isfinite(b_arr)
-        y_ols = mimic_rets[joint_ok]
-        y_net_ols = mimic_net_rets[joint_ok]
-        f_ols = {k: v[joint_ok] for k, v in ols_facs.items()}
-        ols_res = qm.compute_factor_ols(y_ols, f_ols)
-        ols_net_res = qm.compute_factor_ols(y_net_ols, f_ols)
-    else:
-        ols_res = None
-        ols_net_res = None
+        if ols_facs:
+            joint_ok = np.isfinite(mimic_rets) & np.isfinite(mimic_net_rets)
+            for b_arr in ols_facs.values():
+                joint_ok = joint_ok & np.isfinite(b_arr)
+            y_ols = mimic_rets[joint_ok]
+            y_net_ols = mimic_net_rets[joint_ok]
+            f_ols = {k: v[joint_ok] for k, v in ols_facs.items()}
+            ols_res = qm.compute_factor_ols(y_ols, f_ols)
+            ols_net_res = qm.compute_factor_ols(y_net_ols, f_ols)
+        else:
+            ols_res = None
+            ols_net_res = None
 
     # Pass criteria gates evaluated coherently at `selected_horizon`.
     if track == "time_series":
@@ -1409,10 +1487,6 @@ def screen_factor_panel(
     else:
         decay_ok = True
     orth_ok = True if max_corr is None else (max_corr < 0.70)
-    if ols_res is not None and ols_res.valid and ols_res.missing_reason != "collinear_factors":
-        hac_alpha_ok = ols_res.alpha_t_stat_hac is not None and ols_res.alpha_t_stat_hac > 1.5
-    else:
-        hac_alpha_ok = False
     if (
         ols_net_res is not None
         and ols_net_res.valid
@@ -1421,6 +1495,14 @@ def screen_factor_panel(
         hac_alpha_net_t = ols_net_res.alpha_t_stat_hac
     else:
         hac_alpha_net_t = None
+    if track == "cross_sectional":
+        hac_alpha_ok = (
+            hac_alpha_net_t is not None and hac_alpha_net_t >= csf.PROTO_MIN_QSPREAD_HAC_T
+        )
+    elif ols_res is not None and ols_res.valid and ols_res.missing_reason != "collinear_factors":
+        hac_alpha_ok = ols_res.alpha_t_stat_hac is not None and ols_res.alpha_t_stat_hac > 1.5
+    else:
+        hac_alpha_ok = False
 
     checks = {
         "ic_mag_ok": bool(ic_mag_ok),
@@ -1472,4 +1554,8 @@ def screen_factor_panel(
         ts_ic_hac_t_stat=ts_ic_hac_t_stat,
         mimic_turnover_ann=mimic_turnover_ann,
         hac_alpha_net_t_stat=hac_alpha_net_t,
+        cs_ic_hac_t_stat=cs_ic_hac_t,
+        proto_v1_passed=proto_v1_passed,
+        proto_v1_verdict=proto_v1_verdict,
+        proto_v1_fail_reasons=proto_v1_fail,
     )

@@ -38,6 +38,7 @@ _LAZY_SUBMODULES: frozenset[str] = frozenset(
         "momentum",
         "ops_cmd",
         "qualify",
+        "quant",
         "schemas",
         "simulate_cmd",
         "snapshots",
@@ -363,6 +364,17 @@ def _build_parser(
     else:
         pass
 
+    quant_parser = commands.add_parser(
+        "quant",
+        help="截面因子引擎（排名/评估/计算/Tier B 前瞻账本冻结）",
+        description="截面因子引擎（排名/评估/计算/Tier B 前瞻账本冻结）",
+    )
+    if _expand("quant"):
+        quant_actions = quant_parser.add_subparsers(dest="kind", required=True, metavar="<action>")
+        _mod("quant").add_quant_subcommands(quant_actions, _common)
+    else:
+        pass
+
     sim_parser = commands.add_parser(
         "simulate",
         help="确定性非高斯蒙特卡洛模拟与快照管理",
@@ -596,6 +608,7 @@ def _resolved_command_name(args: argparse.Namespace) -> str | None:
         "strategy",
         "legacy",
         "math",
+        "quant",
         "simulate",
         "watchlist",
         "market",
@@ -703,6 +716,8 @@ _API_SUPPORTED_COMMANDS: frozenset[str] = frozenset(
         "math stationarity",
         "math regime-matrix",
         "math cross-asset",
+        "quant ranks",
+        "quant factors",
         "simulate run",
         "simulate list",
         "simulate get",
@@ -1337,6 +1352,79 @@ def _run(args: argparse.Namespace, runtime: CliRuntime, now: datetime) -> tuple[
             if fmt == "md"
             else to_json(payload, compact=compact) + "\n"
         )
+        return out, err_mod.EXIT_OK
+    else:
+        pass
+
+    if args.command == "quant":
+        quant_mod = _mod("quant")
+        cmd_name = f"quant {args.kind}"
+        if args.kind in ("compute", "freeze-tier-b"):
+            if runtime.use_api():
+                _reject_unsupported_api_transport(cmd_name)
+            else:
+                pass
+            conn_q = _open(runtime.db_path) if runtime.dry_run else _open_rw(runtime.db_path)
+            try:
+                if args.kind == "compute":
+                    as_of, data, warnings, db_gen = quant_mod.run_quant_compute(
+                        conn_q, args, dry_run=runtime.dry_run
+                    )
+                    render = quant_mod.quant_compute_markdown
+                else:
+                    as_of, data, warnings, db_gen = quant_mod.run_quant_freeze_tier_b(
+                        conn_q, args, now, dry_run=runtime.dry_run
+                    )
+                    render = quant_mod.quant_freeze_markdown
+            except sqlite3.Error as exc:
+                raise err_mod.data_or_sla_error(
+                    f"无法写入数据库 {runtime.db_path or _db_mod().db_path()}：{exc}",
+                    code="db_unreadable",
+                    retryable=False,
+                ) from exc
+            finally:
+                conn_q.close()
+        else:
+            conn_q_ro: sqlite3.Connection | None = None
+            if not runtime.use_api():
+                conn_q_ro = _open(runtime.db_path)
+            else:
+                pass
+            try:
+                if args.kind == "ranks":
+                    as_of, data, warnings, db_gen = quant_mod.run_quant_ranks(
+                        runtime, args, conn=conn_q_ro
+                    )
+                    render = quant_mod.quant_ranks_markdown
+                else:
+                    as_of, data, warnings, db_gen = quant_mod.run_quant_factors(
+                        runtime, args, conn=conn_q_ro
+                    )
+                    render = quant_mod.quant_factors_markdown
+            except sqlite3.Error as exc:
+                raise err_mod.data_or_sla_error(
+                    f"无法读取数据库 {runtime.db_path or _db_mod().db_path()}：{exc}",
+                    code="db_unreadable",
+                    retryable=False,
+                ) from exc
+            finally:
+                if conn_q_ro is not None:
+                    conn_q_ro.close()
+                else:
+                    pass
+        payload = envelope(
+            cmd_name,
+            as_of,
+            data,
+            warnings,
+            now,
+            ok=True,
+            dry_run=runtime.dry_run,
+            idempotent_replay=bool(data.get("idempotent_replay", False)),
+            db_generation=db_gen,
+            actor=runtime.actor.to_dict(),
+        )
+        out = render(payload) if fmt == "md" else to_json(payload, compact=compact) + "\n"
         return out, err_mod.EXIT_OK
     else:
         pass

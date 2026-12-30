@@ -1268,6 +1268,7 @@ def compute_factor_ols(
     factor_returns_by_name: Mapping[str, Sequence[float | None] | np.ndarray],
     *,
     max_condition_number: float = 1e8,
+    hac_lag: int | None = None,
 ) -> FactorOlsResult:
     """Fit factor attribution OLS via SVD with Newey-West Bartlett HAC inference and IR."""
     n_raw = len(strategy_excess)
@@ -1351,8 +1352,11 @@ def compute_factor_ols(
     cov_ols = sigma2_ols * xtx_inv
     se_ols = np.sqrt(np.maximum(0.0, np.diag(cov_ols)))
 
-    # Newey-West Bartlett HAC covariance matrix (matching Bartlett lag L).
-    lag_l = _bartlett_lag(n_obs)
+    # Newey-West Bartlett HAC covariance matrix (caller-specified lag or Bartlett lag L).
+    if hac_lag is not None:
+        lag_l = max(0, min(int(hac_lag), max(0, n_obs - 2)))
+    else:
+        lag_l = _bartlett_lag(n_obs)
     z_mat = x_mat * resid[:, np.newaxis]
     meat = z_mat.T @ z_mat
     max_ell = min(lag_l, n_obs - 1)

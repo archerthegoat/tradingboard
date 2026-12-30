@@ -709,6 +709,46 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/quant/cross-section": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Get Quant Cross Section
+         * @description Read-only latest cross-sectional factor ranks & sector-neutral z-scores.
+         */
+        get: operations["getQuantCrossSection"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/quant/factors": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Get Quant Factors
+         * @description Read-only `factor-proto-v1` evaluation table for canonical F1–F6 & screened factors.
+         */
+        get: operations["getQuantFactors"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/strategies": {
         parameters: {
             query?: never;
@@ -2690,6 +2730,141 @@ export interface components {
              */
             vol_regime: "low_vol" | "normal_vol" | "high_vol" | "crisis" | "unknown";
         };
+        /** CsCrossSectionResponse */
+        CsCrossSectionResponse: {
+            /**
+             * Schema Version
+             * @default tb.cs_ranks/1
+             * @constant
+             */
+            schema_version: "tb.cs_ranks/1";
+            /**
+             * Tier
+             * @enum {string}
+             */
+            tier: "A" | "B";
+            /** Factor */
+            factor: string;
+            /** As Of */
+            as_of?: string | null;
+            /** Survivorship Status */
+            survivorship_status: string;
+            /** Promotable */
+            promotable: boolean;
+            /** Factors Included */
+            factors_included: string[];
+            /** Count */
+            count: number;
+            /** Rows */
+            rows: components["schemas"]["CsRankRowModel"][];
+        };
+        /** CsFactorEvalItemModel */
+        CsFactorEvalItemModel: {
+            /** Factor Id */
+            factor_id: string;
+            /** Family */
+            family?: string | null;
+            /** Version */
+            version?: string | null;
+            /** Sha256 */
+            sha256?: string | null;
+            /** Preregistered At */
+            preregistered_at?: string | null;
+            /** Protocol */
+            protocol: string;
+            /** Split */
+            split: string;
+            /**
+             * Tier
+             * @enum {string}
+             */
+            tier: "A" | "B";
+            /** Survivorship Status */
+            survivorship_status: string;
+            /** Promotable */
+            promotable: boolean;
+            /** N Dates */
+            n_dates: number;
+            /** Median N */
+            median_n?: number | null;
+            /** Ic Mean */
+            ic_mean?: number | null;
+            /** Ic Ir */
+            ic_ir?: number | null;
+            /** Ic Hac T */
+            ic_hac_t?: number | null;
+            /** Mono Rho */
+            mono_rho?: number | null;
+            /** Qspread Net Ann */
+            qspread_net_ann?: number | null;
+            /** Qspread Hac T */
+            qspread_hac_t?: number | null;
+            /** Turnover */
+            turnover?: number | null;
+            /** Decay63 */
+            decay63?: number | null;
+            /** Max Corr */
+            max_corr?: number | null;
+            /**
+             * Verdict
+             * @enum {string}
+             */
+            verdict: "promoted" | "diagnostic_pass" | "fail" | "insufficient_data";
+            /** Fail Reasons */
+            fail_reasons: string[];
+            /** Data Sha */
+            data_sha: string;
+            /** Denom Basis */
+            denom_basis?: string | null;
+        };
+        /** CsFactorEvalResponse */
+        CsFactorEvalResponse: {
+            /**
+             * Schema Version
+             * @default tb.cs_factor_eval/1
+             * @constant
+             */
+            schema_version: "tb.cs_factor_eval/1";
+            /**
+             * Protocol
+             * @default factor-proto-v1
+             */
+            protocol: string;
+            /**
+             * Oos Start
+             * @default 2022-12-01
+             */
+            oos_start: string;
+            /**
+             * Embargo Sessions
+             * @default 21
+             */
+            embargo_sessions: number;
+            /** Count */
+            count: number;
+            /** Items */
+            items: components["schemas"]["CsFactorEvalItemModel"][];
+        };
+        /** CsRankRowModel */
+        CsRankRowModel: {
+            /** Symbol */
+            symbol: string;
+            /**
+             * Asset Class
+             * @enum {string}
+             */
+            asset_class: "etf" | "stock" | "basket";
+            /** Sector */
+            sector: string;
+            /** Raw */
+            raw?: number | null;
+            /** Z Sector Neutral */
+            z_sector_neutral?: number | null;
+            /** Rank Pct */
+            rank_pct?: number | null;
+            /** Decile */
+            decile?: number | null;
+        };
         /** CurveHistorySeries */
         CurveHistorySeries: {
             /** Key */
@@ -4426,6 +4601,17 @@ export interface components {
             hac_alpha_net_t_stat?: number | null;
             /** Mimic Turnover Ann */
             mimic_turnover_ann?: number | null;
+            /** Cs Ic Hac T Stat */
+            cs_ic_hac_t_stat?: number | null;
+            /**
+             * Proto V1 Passed
+             * @default false
+             */
+            proto_v1_passed: boolean;
+            /** Proto V1 Verdict */
+            proto_v1_verdict?: string | null;
+            /** Proto V1 Fail Reasons */
+            proto_v1_fail_reasons?: string[];
             /** Ols R Squared */
             ols_r_squared?: number | null;
             /** Ols Condition Number */
@@ -14505,6 +14691,71 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["FactorLabResponse"];
+                };
+            };
+        };
+    };
+    getQuantCrossSection: {
+        parameters: {
+            query?: {
+                tier?: "A" | "B";
+                factor?: string;
+                as_of?: string | null;
+            };
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["CsCrossSectionResponse"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    getQuantFactors: {
+        parameters: {
+            query?: {
+                tier?: ("A" | "B") | null;
+                protocol?: string;
+            };
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["CsFactorEvalResponse"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
                 };
             };
         };
