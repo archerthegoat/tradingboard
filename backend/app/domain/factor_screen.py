@@ -1390,6 +1390,9 @@ def screen_factor_panel(
 
     if track == "cross_sectional":
         eff_h = int(selected_horizon) if selected_horizon is not None else int(horizons[0])
+        eff_cost_bps = (
+            csf.TIER_A_ONE_WAY_COST_BPS if n_assets < 100 else csf.TIER_B_ONE_WAY_COST_BPS
+        )
         active_rows = np.flatnonzero(np.sum(np.isfinite(signal), axis=1) >= 2)
         if active_rows.size > 0 and n_used > eff_h + 1:
             reb_idx = list(range(int(active_rows[0]), n_used - 1, eff_h))
@@ -1399,7 +1402,7 @@ def screen_factor_panel(
                 reb_idx,
                 trunc_rets,
                 rebalance_step=eff_h,
-                one_way_cost_bps=csf.TIER_A_ONE_WAY_COST_BPS,
+                one_way_cost_bps=eff_cost_bps,
             )
             spy_arr = bench_rets_trunc.get("SPY")
             ols_res = csf.regress_ew_and_spy(cs_gross, trunc_rets, spy_arr, hac_lag=eff_h)
@@ -1433,9 +1436,7 @@ def screen_factor_panel(
                 tier="A" if n_assets < 100 else "B",
                 spy_returns=spy_arr,
                 rebalance_step=eff_h,
-                one_way_cost_bps=(
-                    csf.TIER_A_ONE_WAY_COST_BPS if n_assets < 100 else csf.TIER_B_ONE_WAY_COST_BPS
-                ),
+                one_way_cost_bps=eff_cost_bps,
                 is_ast_mined=True,
                 max_date_exclusive=eff_cutoff,
                 embargo_sessions=eff_embargo,

@@ -848,3 +848,395 @@ def test_pure_cs_factors_and_style_invariants() -> None:
         ptree = ast.parse(path.read_text(encoding="utf-8"), filename=str(path))
         bare = [n.lineno for n in ast.walk(ptree) if isinstance(n, ast.If) and len(n.orelse) == 0]
         assert bare == [], f"bare if in {path.name}: lines {bare}"
+
+
+# ---------------------------------------------------------------------------
+# 8. Verifier #239 Regression Tests: Multi-Split, Multi-Class, Expiry, 3y Compounding
+# ---------------------------------------------------------------------------
+
+
+def test_multi_split_share_basis_alignment_and_q4_eps_derivation() -> None:
+    """4:1 then 10:1 cumulative 40x splits keep F3/F6 continuous & never subtract EPS_FY-EPS_9M."""
+    facts = [
+        _fact(
+            "NVX",
+            "WeightedAverageNumberOfDilutedSharesOutstanding",
+            "2019-01-01",
+            "2019-03-31",
+            100.0,
+            unit="shares",
+            form="10-Q",
+            accn="A-2019Q1",
+            filed="2019-05-01",
+        ),
+        _fact(
+            "NVX",
+            "EarningsPerShareDiluted",
+            "2019-01-01",
+            "2019-03-31",
+            10.0,
+            unit="USD/shares",
+            form="10-Q",
+            accn="A-2019Q1",
+            filed="2019-05-01",
+        ),
+        _fact(
+            "NVX",
+            "NetIncomeLoss",
+            "2019-01-01",
+            "2019-03-31",
+            1000.0,
+            unit="USD",
+            form="10-Q",
+            accn="A-2019Q1",
+            filed="2019-05-01",
+        ),
+        _fact(
+            "NVX",
+            "WeightedAverageNumberOfDilutedSharesOutstanding",
+            "2019-04-01",
+            "2019-06-30",
+            100.0,
+            unit="shares",
+            form="10-Q",
+            accn="A-2019Q2",
+            filed="2019-08-01",
+        ),
+        _fact(
+            "NVX",
+            "EarningsPerShareDiluted",
+            "2019-04-01",
+            "2019-06-30",
+            10.0,
+            unit="USD/shares",
+            form="10-Q",
+            accn="A-2019Q2",
+            filed="2019-08-01",
+        ),
+        _fact(
+            "NVX",
+            "NetIncomeLoss",
+            "2019-04-01",
+            "2019-06-30",
+            1000.0,
+            unit="USD",
+            form="10-Q",
+            accn="A-2019Q2",
+            filed="2019-08-01",
+        ),
+        _fact(
+            "NVX",
+            "WeightedAverageNumberOfDilutedSharesOutstanding",
+            "2019-07-01",
+            "2019-09-30",
+            100.0,
+            unit="shares",
+            form="10-Q",
+            accn="A-2019Q3",
+            filed="2019-11-01",
+        ),
+        _fact(
+            "NVX",
+            "EarningsPerShareDiluted",
+            "2019-07-01",
+            "2019-09-30",
+            10.0,
+            unit="USD/shares",
+            form="10-Q",
+            accn="A-2019Q3",
+            filed="2019-11-01",
+        ),
+        _fact(
+            "NVX",
+            "NetIncomeLoss",
+            "2019-07-01",
+            "2019-09-30",
+            1000.0,
+            unit="USD",
+            form="10-Q",
+            accn="A-2019Q3",
+            filed="2019-11-01",
+        ),
+        # 2019 FY 10-K with poisoned FY EPS (999.0) to prove Q4 EPS never uses EPS_FY - EPS_9M.
+        _fact(
+            "NVX",
+            "WeightedAverageNumberOfDilutedSharesOutstanding",
+            "2019-01-01",
+            "2019-12-31",
+            100.0,
+            unit="shares",
+            form="10-K",
+            accn="A-2019FY",
+            filed="2020-02-01",
+        ),
+        _fact(
+            "NVX",
+            "NetIncomeLoss",
+            "2019-01-01",
+            "2019-12-31",
+            4000.0,
+            unit="USD",
+            form="10-K",
+            accn="A-2019FY",
+            filed="2020-02-01",
+        ),
+        _fact(
+            "NVX",
+            "EarningsPerShareDiluted",
+            "2019-01-01",
+            "2019-09-30",
+            30.0,
+            unit="USD/shares",
+            form="10-Q",
+            accn="A-2019Q3",
+            filed="2019-11-01",
+        ),
+        _fact(
+            "NVX",
+            "EarningsPerShareDiluted",
+            "2019-01-01",
+            "2019-12-31",
+            999.0,
+            unit="USD/shares",
+            form="10-K",
+            accn="A-2019FY",
+            filed="2020-02-01",
+        ),
+        # Post 4:1 split restatements filed 2020-08-01 (400M shares, EPS=$2.50).
+        _fact(
+            "NVX",
+            "WeightedAverageNumberOfDilutedSharesOutstanding",
+            "2019-04-01",
+            "2019-06-30",
+            400.0,
+            unit="shares",
+            form="10-Q",
+            accn="A-2020Q2",
+            filed="2020-08-01",
+        ),
+        _fact(
+            "NVX",
+            "EarningsPerShareDiluted",
+            "2019-04-01",
+            "2019-06-30",
+            2.5,
+            unit="USD/shares",
+            form="10-Q",
+            accn="A-2020Q2",
+            filed="2020-08-01",
+        ),
+        _fact(
+            "NVX",
+            "WeightedAverageNumberOfDilutedSharesOutstanding",
+            "2019-07-01",
+            "2019-09-30",
+            400.0,
+            unit="shares",
+            form="10-Q",
+            accn="A-2020Q3",
+            filed="2020-11-01",
+        ),
+        _fact(
+            "NVX",
+            "EarningsPerShareDiluted",
+            "2019-07-01",
+            "2019-09-30",
+            2.5,
+            unit="USD/shares",
+            form="10-Q",
+            accn="A-2020Q3",
+            filed="2020-11-01",
+        ),
+        _fact(
+            "NVX",
+            "WeightedAverageNumberOfDilutedSharesOutstanding",
+            "2020-01-01",
+            "2020-03-31",
+            400.0,
+            unit="shares",
+            form="10-Q",
+            accn="A-2020Q2",
+            filed="2020-08-01",
+        ),
+        # Post 10:1 split restatements filed 2021-08-01 (4000M shares, EPS=$0.25).
+        _fact(
+            "NVX",
+            "WeightedAverageNumberOfDilutedSharesOutstanding",
+            "2019-04-01",
+            "2019-06-30",
+            4000.0,
+            unit="shares",
+            form="10-Q",
+            accn="A-2021Q2",
+            filed="2021-08-01",
+        ),
+        _fact(
+            "NVX",
+            "EarningsPerShareDiluted",
+            "2019-04-01",
+            "2019-06-30",
+            0.25,
+            unit="USD/shares",
+            form="10-Q",
+            accn="A-2021Q2",
+            filed="2021-08-01",
+        ),
+        _fact(
+            "NVX",
+            "WeightedAverageNumberOfDilutedSharesOutstanding",
+            "2020-01-01",
+            "2020-03-31",
+            4000.0,
+            unit="shares",
+            form="10-Q",
+            accn="A-2021Q2",
+            filed="2021-08-01",
+        ),
+    ]
+    snap = csf.compute_pit_snapshot(facts, "2020-04-01")
+    # 100M * 40 = 4000M shares; Q1+Q2+Q3+Q4_derived = 4 * $0.25 = $1.00 (NOT 999/40!).
+    assert snap.shares == pytest.approx(4000.0, rel=1e-4)
+    assert snap.eps_ttm == pytest.approx(1.0, rel=1e-4)
+    assert snap.shares is not None and snap.eps_ttm is not None
+    assert snap.shares * 2.50 == pytest.approx(10_000.0, rel=1e-4)
+    assert snap.eps_ttm / 2.50 == pytest.approx(0.40, rel=1e-4)
+
+    # Cross-split shares_4q_ago aligns identically: zero fake dilution!
+    snap_post = csf.compute_pit_snapshot(facts, "2020-09-01")
+    assert snap_post.shares == pytest.approx(4000.0, rel=1e-4)
+    assert snap_post.shares_4q_ago == pytest.approx(4000.0, rel=1e-4)
+
+
+def test_multiclass_cover_page_rejected_and_falls_back_to_diluted() -> None:
+    facts = [
+        _fact(
+            "MCLS",
+            "EntityCommonStockSharesOutstanding",
+            "",
+            "2020-03-31",
+            300.0,
+            unit="shares",
+            form="10-Q",
+            accn="G-2020Q1",
+            filed="2020-05-01",
+        ),
+        _fact(
+            "MCLS",
+            "EntityCommonStockSharesOutstanding",
+            "",
+            "2020-03-31",
+            50.0,
+            unit="shares",
+            form="10-Q",
+            accn="G-2020Q1",
+            filed="2020-05-01",
+        ),
+        _fact(
+            "MCLS",
+            "WeightedAverageNumberOfDilutedSharesOutstanding",
+            "2020-01-01",
+            "2020-03-31",
+            350.0,
+            unit="shares",
+            form="10-Q",
+            accn="G-2020Q1",
+            filed="2020-05-01",
+        ),
+    ]
+    snap = csf.compute_pit_snapshot(facts, "2020-06-01")
+    assert snap.shares == pytest.approx(350.0, rel=1e-6)
+
+
+def test_sequential_cache_matches_single_date_after_staleness_expiry() -> None:
+    dates = ["2020-06-01", "2021-09-01"]
+    syms = ["A", "B"]
+    sectors = ["XLK", "XLK"]
+    prices = np.full((2, 2), 100.0)
+    facts = {
+        "A": [
+            _fact(
+                "A", "Revenues", "2019-01-01", "2019-12-31", 1000.0, form="10-K", filed="2020-02-15"
+            ),
+            _fact(
+                "A",
+                "GrossProfit",
+                "2019-01-01",
+                "2019-12-31",
+                600.0,
+                form="10-K",
+                filed="2020-02-15",
+            ),
+            _fact(
+                "A",
+                "StockholdersEquity",
+                "",
+                "2019-12-31",
+                1000.0,
+                form="10-K",
+                filed="2020-02-15",
+            ),
+        ],
+        "B": [
+            _fact(
+                "B", "Revenues", "2019-01-01", "2019-12-31", 1000.0, form="10-K", filed="2020-02-15"
+            ),
+            _fact(
+                "B",
+                "GrossProfit",
+                "2019-01-01",
+                "2019-12-31",
+                200.0,
+                form="10-K",
+                filed="2020-02-15",
+            ),
+            _fact(
+                "B",
+                "StockholdersEquity",
+                "",
+                "2019-12-31",
+                1000.0,
+                form="10-K",
+                filed="2020-02-15",
+            ),
+        ],
+    }
+    m_seq, _ = csf.compute_cs_panel_factors(
+        dates, syms, prices, tier="B", sectors=sectors, facts_by_symbol=facts, date_indices=[0, 1]
+    )
+    m_single, _ = csf.compute_cs_panel_factors(
+        dates, syms, prices, tier="B", sectors=sectors, facts_by_symbol=facts, date_indices=[1]
+    )
+    assert np.all(np.isfinite(m_seq["F4_QUALITY"][1][0]))
+    assert np.all(np.isnan(m_seq["F4_QUALITY"][1][1]))
+    np.testing.assert_allclose(
+        m_seq["F4_QUALITY"][1][1], m_single["F4_QUALITY"][1][0], rtol=0.0, atol=0.0, equal_nan=True
+    )
+
+
+def test_rolling_3y_pos_frac_uses_compounded_return() -> None:
+    """Alternating +200% / -80% spreads sum positive (+120%) yet compound negative (-40%)."""
+    dates = _biz_dates(date(2014, 1, 2), 1800)
+    dates = [d for d in dates if d < verify_core.FINAL_OOS_START]
+    t_len = len(dates)
+    syms = ["SPY", "L1", "M1", "M2", "H1"]
+    sig = np.tile(np.asarray([-2.0, -1.0, 0.0, 1.0, 2.0], dtype=np.float64), (t_len, 1))
+    rets = np.zeros((t_len, 5), dtype=np.float64)
+    # Every 21-session rebalance window alternates +200% and -80% on top quintile (col 4).
+    for reb_i, t_r in enumerate(range(0, t_len - 1, 21)):
+        if reb_i % 2 == 0:
+            rets[t_r + 1, 4] = 2.0
+        else:
+            rets[t_r + 1, 4] = -0.80
+    ev = csf.evaluate_cs_factor_proto_v1(
+        "CMP",
+        dates,
+        syms,
+        sig,
+        rets,
+        tier="A",
+        spy_returns=rets[:, 0],
+        rebalance_step=21,
+        one_way_cost_bps=0.0,
+    )
+    assert ev.rolling_3y_pos_frac == 0.0
+    assert ev.checks["rolling_3y_ok"] is False

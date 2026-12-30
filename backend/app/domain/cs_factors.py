@@ -24,13 +24,14 @@ import math
 from bisect import bisect_left
 from collections.abc import Mapping, Sequence
 from dataclasses import dataclass
-from datetime import date
+from datetime import date, timedelta
 from typing import Any, Literal
 
 import numpy as np
 from scipy import stats
 
 from app.domain import quant_math as qm
+from app.domain import share_basis as sb
 from app.domain import verify_core
 from app.domain.edgar_facts import FinancialFact
 
@@ -598,26 +599,93 @@ def filter_first_reported_facts(
     return list(best.values())
 
 
+def _find_multi_class_cover_bad(facts: Sequence[FinancialFact]) -> frozenset[tuple[date, str]]:
+    """Reject cover-page share buckets `(end_date, accn)` with >1 distinct reported value."""
+    buckets: dict[tuple[date, str], list[float]] = {}
+    for f in facts:
+        if (
+            f.form not in PIT_FORMS
+            or f.concept != COVER_SHARES_CONCEPT
+            or f.unit != "shares"
+            or f.start_date
+            or not f.accn
+            or not math.isfinite(f.value)
+        ):
+            continue
+        else:
+            pass
+        e_dt = _parse_iso(f.end_date)
+        if e_dt is None:
+            continue
+        else:
+            pass
+        buckets.setdefault((e_dt, f.accn), []).append(float(f.value))
+    bad: set[tuple[date, str]] = set()
+    for key, vals in buckets.items():
+        if len(vals) < 2:
+            continue
+        else:
+            pass
+        ref = vals[0]
+        tol = 1e-6 * max(1.0, abs(ref))
+        if any(abs(v - ref) > tol for v in vals[1:]):
+            bad.add(key)
+        else:
+            pass
+    return frozenset(bad)
+
+
 def _group_first_reported_by_concept(
     first_facts: Sequence[FinancialFact],
+    *,
+    split_events: Sequence[sb.SplitBasisEvent] = (),
+    pit_basis: sb.ShareBasisReport | None = None,
+    bad_cover_buckets: frozenset[tuple[date, str]] = frozenset(),
 ) -> tuple[
     dict[tuple[str, str], list[_DurationRow]],
     dict[tuple[str, str], list[_InstantRow]],
 ]:
     dur_map: dict[tuple[str, str], list[_DurationRow]] = {}
     inst_map: dict[tuple[str, str], list[_InstantRow]] = {}
+    full_conflict = pit_basis is not None and pit_basis.status == "conflict"
+    share_or_eps = (
+        frozenset(DILUTED_SHARES_CONCEPTS) | frozenset(EPS_CONCEPTS) | {COVER_SHARES_CONCEPT}
+    )
+
     for f in first_facts:
         e_dt = _parse_iso(f.end_date)
         if e_dt is None:
             continue
         else:
             pass
+        filed_day = f.filed[:10]
+        adj_val = float(f.value)
+        if f.concept in share_or_eps:
+            if full_conflict:
+                continue
+            else:
+                pass
+            if pit_basis is not None and sb.is_filing_blocked_by_conflict(filed_day, pit_basis):
+                continue
+            else:
+                pass
+            if f.concept == COVER_SHARES_CONCEPT and (e_dt, f.accn) in bad_cover_buckets:
+                continue
+            else:
+                pass
+            factor = sb.factor_for_filing(filed_day, split_events)
+            if factor <= 0.0 or not math.isfinite(factor):
+                continue
+            else:
+                pass
+            adj_val = adj_val / factor if f.concept in EPS_CONCEPTS else adj_val * factor
+        else:
+            pass
+
         cu = (f.concept, f.unit)
         if not f.start_date:
             inst_map.setdefault(cu, []).append(
-                _InstantRow(
-                    end=e_dt, value=float(f.value), filed=f.filed[:10], accn=f.accn, form=f.form
-                )
+                _InstantRow(end=e_dt, value=adj_val, filed=filed_day, accn=f.accn, form=f.form)
             )
         else:
             s_dt = _parse_iso(f.start_date)
@@ -635,8 +703,8 @@ def _group_first_reported_by_concept(
                     start=s_dt,
                     end=e_dt,
                     days=days,
-                    value=float(f.value),
-                    filed=f.filed[:10],
+                    value=adj_val,
+                    filed=filed_day,
                     accn=f.accn,
                     form=f.form,
                 )
@@ -787,6 +855,84 @@ def _build_quarterly_series(
             else:
                 pass
 
+    return sorted(by_q.items(), key=lambda item: item[0])
+
+
+def _build_shares_quarterly_series(
+    shares_dur: Mapping[tuple[date, date], _DurationRow],
+) -> list[tuple[date, float]]:
+    """Standalone quarterly weighted-average shares (NEVER subtract FY - sum(Q1..Q3)!)."""
+    by_q: dict[date, float] = {}
+    fy_rows: list[_DurationRow] = []
+    for row in shares_dur.values():
+        kind = _duration_kind(row.days)
+        if kind == "Q":
+            if row.end not in by_q and row.value > 0.0:
+                by_q[row.end] = row.value
+            else:
+                pass
+        elif kind == "FY":
+            fy_rows.append(row)
+        else:
+            pass
+    for rfy in fy_rows:
+        if _has_near_end(rfy.end, list(by_q.keys())) is not None:
+            continue
+        else:
+            pass
+        if rfy.value > 0.0:
+            by_q[rfy.end] = rfy.value
+        else:
+            pass
+    return sorted(by_q.items(), key=lambda item: item[0])
+
+
+def _build_eps_quarterly_series(
+    eps_dur: Mapping[tuple[date, date], _DurationRow],
+    ni_q: Sequence[tuple[date, float]],
+    dil_shares_q: Sequence[tuple[date, float]],
+) -> list[tuple[date, float]]:
+    """Standalone quarterly EPS (split-adjusted); derives Q4 strictly as `Q4_NI / Q4_shares`.
+
+    NEVER subtracts cumulative `EPS_FY - EPS_9M` (cf. `edgar_facts.py:18`).
+    """
+    by_q: dict[date, float] = {}
+    fy_ends: list[date] = []
+    for row in eps_dur.values():
+        kind = _duration_kind(row.days)
+        if kind == "Q":
+            if row.end not in by_q:
+                by_q[row.end] = row.value
+            else:
+                pass
+        elif kind == "FY":
+            fy_ends.append(row.end)
+        else:
+            pass
+
+    ni_ends = [d for d, _ in ni_q]
+    ni_map = dict(ni_q)
+    sh_ends = [d for d, _ in dil_shares_q]
+    sh_map = dict(dil_shares_q)
+    for fy_end in fy_ends:
+        if _has_near_end(fy_end, list(by_q.keys())) is not None:
+            continue
+        else:
+            pass
+        ni_match_d = _has_near_end(fy_end, ni_ends)
+        sh_match_d = _has_near_end(fy_end, sh_ends)
+        if ni_match_d is not None and sh_match_d is not None:
+            sh_val = sh_map[sh_match_d]
+            if math.isfinite(sh_val) and sh_val > _EPS:
+                derived = ni_map[ni_match_d] / sh_val
+                if math.isfinite(derived):
+                    by_q[fy_end] = float(derived)
+                else:
+                    pass
+            else:
+                pass
+        else:
+            pass
     return sorted(by_q.items(), key=lambda item: item[0])
 
 
@@ -954,12 +1100,13 @@ def _compute_total_debt_at(
         return None
 
 
-def _select_shares_pair(
+def _select_shares_pair_with_dates(
     inst_map: Mapping[tuple[str, str], Sequence[_InstantRow]],
     dur_dict_shares: Mapping[tuple[date, date], _DurationRow],
     as_of_dt: date,
-) -> tuple[float | None, float | None]:
-    """Return `(shares_now, shares_4q_ago)` strictly from PIT first-reported filings."""
+) -> tuple[float | None, float | None, list[tuple[date, int]]]:
+    """Return `(shares_now, shares_4q_ago, expiry_sources)` in split-adjusted units."""
+    expiries: list[tuple[date, int]] = []
     cover_rows = [
         (r.end, r.value)
         for r in inst_map.get((COVER_SHARES_CONCEPT, "shares"), ())
@@ -975,30 +1122,69 @@ def _select_shares_pair(
 
     if cover_sorted and (as_of_dt - cover_sorted[-1][0]).days <= 240:
         d_now, s_now = cover_sorted[-1]
+        expiries.append((d_now, 240))
         s_prev = next(
             (v for d, v in reversed(cover_sorted[:-1]) if 330 <= (d_now - d).days <= 400),
             None,
         )
         if s_prev is not None:
-            return _finite(s_now), _finite(s_prev)
+            return _finite(s_now), _finite(s_prev), expiries
         else:
             shares_now_cover: float | None = _finite(s_now)
     else:
         shares_now_cover = None
 
     q_shares = [
-        (d, v) for d, v in _build_quarterly_series(dur_dict_shares) if d <= as_of_dt and v > 0.0
+        (d, v)
+        for d, v in _build_shares_quarterly_series(dur_dict_shares)
+        if d <= as_of_dt and v > 0.0
     ]
     if q_shares and (as_of_dt - q_shares[-1][0]).days <= 240:
         d_now_q, s_now_q = q_shares[-1]
+        expiries.append((d_now_q, 240))
         s_prev_q = next(
             (v for d, v in reversed(q_shares[:-1]) if 330 <= (d_now_q - d).days <= 400),
             None,
         )
         eff_now = shares_now_cover if shares_now_cover is not None else _finite(s_now_q)
-        return eff_now, _finite(s_prev_q)
+        return eff_now, _finite(s_prev_q), expiries
     else:
-        return shares_now_cover, None
+        return shares_now_cover, None, expiries
+
+
+def _select_shares_pair(
+    inst_map: Mapping[tuple[str, str], Sequence[_InstantRow]],
+    dur_dict_shares: Mapping[tuple[date, date], _DurationRow],
+    as_of_dt: date,
+) -> tuple[float | None, float | None]:
+    s_now, s_prev, _ = _select_shares_pair_with_dates(inst_map, dur_dict_shares, as_of_dt)
+    return s_now, s_prev
+
+
+def _compute_matched_gp_ttm_with_date(
+    gp_q: Sequence[tuple[date, float]],
+    gp_dur: Mapping[tuple[date, date], _DurationRow],
+    rev_q: Sequence[tuple[date, float]],
+    rev_dur: Mapping[tuple[date, date], _DurationRow],
+    cost_q: Sequence[tuple[date, float]],
+    cost_dur: Mapping[tuple[date, date], _DurationRow],
+    as_of_dt: date,
+) -> tuple[float | None, list[tuple[date, int]]]:
+    """Direct `GrossProfit` TTM, else matched-window `Revenue_ttm - CostOfRevenue_ttm`."""
+    direct = _ttm_value(gp_q, gp_dur, as_of_dt)
+    if direct is not None:
+        return _finite(direct[1]), [(direct[0], 210)]
+    else:
+        pass
+    rev_ttm = _ttm_value(rev_q, rev_dur, as_of_dt)
+    cost_ttm = _ttm_value(cost_q, cost_dur, as_of_dt)
+    if rev_ttm is not None and cost_ttm is not None:
+        if abs((rev_ttm[0] - cost_ttm[0]).days) <= 5:
+            return _finite(rev_ttm[1] - cost_ttm[1]), [(rev_ttm[0], 210), (cost_ttm[0], 210)]
+        else:
+            return None, []
+    else:
+        return None, []
 
 
 def _compute_matched_gp_ttm(
@@ -1010,60 +1196,78 @@ def _compute_matched_gp_ttm(
     cost_dur: Mapping[tuple[date, date], _DurationRow],
     as_of_dt: date,
 ) -> float | None:
-    """Direct `GrossProfit` TTM, else matched-window `Revenue_ttm - CostOfRevenue_ttm`."""
-    direct = _ttm_value(gp_q, gp_dur, as_of_dt)
-    if direct is not None:
-        return _finite(direct[1])
-    else:
-        pass
-    rev_ttm = _ttm_value(rev_q, rev_dur, as_of_dt)
-    cost_ttm = _ttm_value(cost_q, cost_dur, as_of_dt)
-    if rev_ttm is not None and cost_ttm is not None:
-        if abs((rev_ttm[0] - cost_ttm[0]).days) <= 5:
-            return _finite(rev_ttm[1] - cost_ttm[1])
-        else:
-            return None
-    else:
-        return None
+    val, _ = _compute_matched_gp_ttm_with_date(
+        gp_q, gp_dur, rev_q, rev_dur, cost_q, cost_dur, as_of_dt
+    )
+    return val
 
 
-def compute_pit_snapshot(
+def _compute_pit_snapshot_with_expiry(
     facts: Sequence[FinancialFact],
     as_of: str,
     *,
     already_first_reported: bool = False,
-) -> PitFundamentalSnapshot:
-    """Compute a strict first-reported `filed + 1 session` PIT fundamental snapshot."""
+    split_events: Sequence[sb.SplitBasisEvent] | None = None,
+    pit_basis: sb.ShareBasisReport | None = None,
+    bad_cover_buckets: frozenset[tuple[date, str]] | None = None,
+) -> tuple[PitFundamentalSnapshot, date]:
+    """Compute a split-aligned first-reported PIT snapshot + exact cache expiry `valid_until`."""
     as_of_day = as_of[:10]
     as_of_dt = _parse_iso(as_of_day)
     if as_of_dt is None:
-        return PitFundamentalSnapshot(
-            as_of=as_of_day,
-            revenue_ttm=None,
-            cost_ttm=None,
-            gross_profit_ttm=None,
-            ocf_ttm=None,
-            capex_ttm=None,
-            ni_ttm=None,
-            eps_ttm=None,
-            sbc_ttm=None,
-            shares=None,
-            shares_4q_ago=None,
-            assets=None,
-            equity=None,
-            total_debt=None,
-            rev_yoy_accel=None,
-            eps_sue=None,
+        return (
+            PitFundamentalSnapshot(
+                as_of=as_of_day,
+                revenue_ttm=None,
+                cost_ttm=None,
+                gross_profit_ttm=None,
+                ocf_ttm=None,
+                capex_ttm=None,
+                ni_ttm=None,
+                eps_ttm=None,
+                sbc_ttm=None,
+                shares=None,
+                shares_4q_ago=None,
+                assets=None,
+                equity=None,
+                total_debt=None,
+                rev_yoy_accel=None,
+                eps_sue=None,
+            ),
+            date.max,
         )
     else:
         pass
+
+    eff_split_events = (
+        tuple(split_events) if split_events is not None else sb.infer_share_basis(facts).events
+    )
+    eff_pit_basis = (
+        pit_basis
+        if pit_basis is not None
+        else sb.infer_share_basis(
+            [f for f in facts if f.filed and len(f.filed) >= 10 and f.filed[:10] < as_of_day]
+        )
+    )
+    eff_bad_cover = (
+        bad_cover_buckets
+        if bad_cover_buckets is not None
+        else _find_multi_class_cover_bad(
+            [f for f in facts if f.filed and len(f.filed) >= 10 and f.filed[:10] < as_of_day]
+        )
+    )
 
     eff_facts = (
         [f for f in facts if f.filed[:10] < as_of_day]
         if already_first_reported
         else filter_first_reported_facts(facts, as_of=as_of_day)
     )
-    dur_map, inst_map = _group_first_reported_by_concept(eff_facts)
+    dur_map, inst_map = _group_first_reported_by_concept(
+        eff_facts,
+        split_events=eff_split_events,
+        pit_basis=eff_pit_basis,
+        bad_cover_buckets=eff_bad_cover,
+    )
 
     rev_dur = _select_duration_dict(dur_map, REVENUE_CONCEPTS, "USD")
     cost_dur = _select_duration_dict(dur_map, COST_CONCEPTS, "USD")
@@ -1081,12 +1285,15 @@ def compute_pit_snapshot(
     ocf_q = _build_quarterly_series(ocf_dur)
     capex_q = _build_quarterly_series(capex_dur)
     ni_q = _build_quarterly_series(ni_dur)
-    eps_q = _build_quarterly_series(eps_dur)
+    dil_shares_q = _build_shares_quarterly_series(shares_dur)
+    eps_q = _build_eps_quarterly_series(eps_dur, ni_q, dil_shares_q)
     sbc_q = _build_quarterly_series(sbc_dur)
 
     rev_pair = _ttm_value(rev_q, rev_dur, as_of_dt)
     cost_pair = _ttm_value(cost_q, cost_dur, as_of_dt)
-    gp_val = _compute_matched_gp_ttm(gp_q, gp_dur, rev_q, rev_dur, cost_q, cost_dur, as_of_dt)
+    gp_val, gp_exp = _compute_matched_gp_ttm_with_date(
+        gp_q, gp_dur, rev_q, rev_dur, cost_q, cost_dur, as_of_dt
+    )
     ocf_pair = _ttm_value(ocf_q, ocf_dur, as_of_dt)
     capex_pair = _ttm_value(capex_q, capex_dur, as_of_dt)
     ni_pair = _ttm_value(ni_q, ni_dur, as_of_dt)
@@ -1096,9 +1303,33 @@ def compute_pit_snapshot(
     assets_pair = _select_latest_instant(inst_map, ASSETS_CONCEPTS, "USD", as_of_dt)
     equity_pair = _select_latest_instant(inst_map, EQUITY_CONCEPTS, "USD", as_of_dt)
     debt_val = _compute_total_debt_at(inst_map, as_of_dt)
-    shares_now, shares_prev = _select_shares_pair(inst_map, shares_dur, as_of_dt)
+    shares_now, shares_prev, shares_exp = _select_shares_pair_with_dates(
+        inst_map, shares_dur, as_of_dt
+    )
 
-    return PitFundamentalSnapshot(
+    exp_dates: list[date] = []
+    for pair in (rev_pair, cost_pair, ocf_pair, capex_pair, ni_pair, eps_pair, sbc_pair):
+        if pair is not None:
+            exp_dates.append(pair[0] + timedelta(days=210))
+        else:
+            pass
+    for q_series in (rev_q, eps_q):
+        fresh_q_ends = [d for d, _ in q_series if d <= as_of_dt]
+        if fresh_q_ends:
+            exp_dates.append(fresh_q_ends[-1] + timedelta(days=210))
+        else:
+            pass
+    for src_d, age_lim in (*gp_exp, *shares_exp):
+        exp_dates.append(src_d + timedelta(days=age_lim))
+    for ipair in (assets_pair, equity_pair):
+        if ipair is not None:
+            exp_dates.append(ipair[0] + timedelta(days=420))
+        else:
+            pass
+    # Conservative daily re-check if valid_until falls on or before as_of_dt (e.g. FY fallback).
+    valid_until = min(exp_dates) if exp_dates else date.max
+
+    snap = PitFundamentalSnapshot(
         as_of=as_of_day,
         revenue_ttm=_finite(rev_pair[1]) if rev_pair is not None else None,
         cost_ttm=_finite(cost_pair[1]) if cost_pair is not None else None,
@@ -1116,6 +1347,28 @@ def compute_pit_snapshot(
         rev_yoy_accel=_compute_rev_yoy_accel(rev_q, as_of_dt),
         eps_sue=_compute_eps_sue(eps_q, as_of_dt),
     )
+    return snap, valid_until
+
+
+def compute_pit_snapshot(
+    facts: Sequence[FinancialFact],
+    as_of: str,
+    *,
+    already_first_reported: bool = False,
+    split_events: Sequence[sb.SplitBasisEvent] | None = None,
+    pit_basis: sb.ShareBasisReport | None = None,
+    bad_cover_buckets: frozenset[tuple[date, str]] | None = None,
+) -> PitFundamentalSnapshot:
+    """Compute a strict first-reported `filed + 1 session` split-aligned PIT snapshot."""
+    snap, _ = _compute_pit_snapshot_with_expiry(
+        facts,
+        as_of,
+        already_first_reported=already_first_reported,
+        split_events=split_events,
+        pit_basis=pit_basis,
+        bad_cover_buckets=bad_cover_buckets,
+    )
+    return snap
 
 
 def _prepare_sorted_first_reported(
@@ -1383,31 +1636,73 @@ def _compute_fundamental_factors_on_dates(
     }
 
     prepared = _prepare_sorted_first_reported(facts_by_symbol, symbols)
+    raw_prepared: dict[
+        str, tuple[list[str], list[FinancialFact], tuple[sb.SplitBasisEvent, ...]]
+    ] = {}
+    for sym in symbols:
+        raw_list = facts_by_symbol.get(sym)
+        if not raw_list:
+            continue
+        else:
+            pass
+        sorted_raw = sorted(
+            (f for f in raw_list if f.filed and len(f.filed) >= 10),
+            key=lambda f: (f.filed[:10], f.accn),
+        )
+        if not sorted_raw:
+            continue
+        else:
+            pass
+        raw_filed = [f.filed[:10] for f in sorted_raw]
+        split_evs = sb.infer_share_basis(sorted_raw).events
+        raw_prepared[sym] = (raw_filed, sorted_raw, split_evs)
+
     cached_count: dict[str, int] = {sym: -1 for sym in prepared}
+    cached_raw_count: dict[str, int] = {sym: -1 for sym in prepared}
+    cached_valid_until: dict[str, date] = {sym: date.min for sym in prepared}
     cached_snap: dict[str, PitFundamentalSnapshot] = {}
 
     basis_counts: dict[DenomBasis, int] = {"total_assets": 0, "book_capital_proxy": 0}
 
     for row_i, t in enumerate(date_indices):
         as_of_day = dates[t][:10]
+        as_of_dt = _parse_iso(as_of_day) or date.max
         snaps: list[PitFundamentalSnapshot | None] = [None] * n_cols
         for j, sym in enumerate(symbols):
             entry = prepared.get(sym)
-            if entry is None:
+            raw_entry = raw_prepared.get(sym)
+            if entry is None or raw_entry is None:
                 continue
             else:
                 pass
             filed_days, sorted_facts = entry
+            raw_filed, sorted_raw, split_evs = raw_entry
             cut = bisect_left(filed_days, as_of_day)
             if cut == 0:
                 continue
             else:
                 pass
-            if cached_count[sym] != cut:
-                cached_snap[sym] = compute_pit_snapshot(
-                    sorted_facts[:cut], as_of_day, already_first_reported=True
+            raw_cut = bisect_left(raw_filed, as_of_day)
+            if (
+                cached_count[sym] != cut
+                or cached_raw_count[sym] != raw_cut
+                or as_of_dt > cached_valid_until[sym]
+            ):
+                pit_slice = sorted_raw[:raw_cut]
+                pit_basis = sb.infer_share_basis(pit_slice)
+                bad_cover = _find_multi_class_cover_bad(pit_slice)
+                snap_obj, valid_until = _compute_pit_snapshot_with_expiry(
+                    sorted_facts[:cut],
+                    as_of_day,
+                    already_first_reported=True,
+                    split_events=split_evs,
+                    pit_basis=pit_basis,
+                    bad_cover_buckets=bad_cover,
                 )
+                cached_snap[sym] = snap_obj
                 cached_count[sym] = cut
+                cached_raw_count[sym] = raw_cut
+                cached_valid_until[sym] = valid_until
             else:
                 pass
             snaps[j] = cached_snap[sym]
@@ -2160,7 +2455,7 @@ def evaluate_cs_factor_proto_v1(
         tot_win = len(period_net) - win_3y + 1
         for start_i in range(tot_win):
             seg = pn_arr[start_i : start_i + win_3y]
-            if float(np.sum(seg)) > 0.0:
+            if float(np.sum(np.log1p(np.clip(seg, -0.999999, None)))) > 0.0:
                 pos_win += 1
             else:
                 pass
