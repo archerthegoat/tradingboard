@@ -467,29 +467,27 @@ test('v21 5-tab Daylight Layered dock exposes 1-5 hotkeys, removes READ-ONLY & /
   expect(await screen.findByRole('button', { name: '数据新鲜度账本' })).toHaveTextContent('收盘 11-06')
   expect(screen.queryByText('READ-ONLY')).toBeNull()
 
-  // Single-DOM dock nav renders strictly 4 workbenches with zero visible leading digits, preserving aria-keyshortcuts & title.
+  // Single-DOM dock nav renders strictly 3 workbenches with zero visible leading digits, preserving aria-keyshortcuts & title.
   const nav = screen.getByRole('navigation', { name: '主导航' })
   const navLinks = within(nav).getAllByRole('link')
-  expect(navLinks).toHaveLength(4)
-  expect(navLinks.map((l) => l.textContent)).toEqual(['今日决策', '自选与档案', '市场归因', '量化信号'])
+  expect(navLinks).toHaveLength(3)
+  expect(navLinks.map((l) => l.textContent)).toEqual(['今日决策', '市场归因', '风险信号'])
   for (const link of navLinks) {
     expect(link.textContent ?? '').not.toMatch(/^[1-7]\b/)
   }
+  expect(within(nav).queryByRole('link', { name: '自选与档案' })).toBeNull()
   expect(within(nav).queryByRole('link', { name: '估值事实' })).toBeNull()
   expect(within(nav).queryByRole('link', { name: '选股器' })).toBeNull()
   expect(within(nav).queryByRole('link', { name: '期权专舱' })).toBeNull()
   const radarLink = within(nav).getByRole('link', { name: '今日决策' })
   expect(radarLink).toHaveAttribute('aria-keyshortcuts', '1')
   expect(radarLink).toHaveAttribute('title', '今日决策 · 1')
-  const portfolioLink = within(nav).getByRole('link', { name: '自选与档案' })
-  expect(portfolioLink).toHaveAttribute('aria-keyshortcuts', '2')
-  expect(portfolioLink).toHaveAttribute('title', '自选与档案 · 2')
   const marketLink = within(nav).getByRole('link', { name: '市场归因' })
-  expect(marketLink).toHaveAttribute('aria-keyshortcuts', '3')
-  expect(marketLink).toHaveAttribute('title', '市场归因 · 3')
-  const quantLink = within(nav).getByRole('link', { name: '量化信号' })
-  expect(quantLink).toHaveAttribute('aria-keyshortcuts', '4')
-  expect(quantLink).toHaveAttribute('title', '量化信号 · 4')
+  expect(marketLink).toHaveAttribute('aria-keyshortcuts', '2')
+  expect(marketLink).toHaveAttribute('title', '市场归因 · 2')
+  const quantLink = within(nav).getByRole('link', { name: '风险信号' })
+  expect(quantLink).toHaveAttribute('aria-keyshortcuts', '3')
+  expect(quantLink).toHaveAttribute('title', '风险信号 · 3')
 
   // Single bottom-center DSH FAB trigger (top-right duplicate AI button removed; ⌘K strictly search); right rail collapsed by default.
   expect(screen.queryByRole('button', { name: '打开 AI Copilot' })).toBeNull()
@@ -508,16 +506,12 @@ test('v21 5-tab Daylight Layered dock exposes 1-5 hotkeys, removes READ-ONLY & /
   await userEvent.keyboard('1')
   await waitFor(() => expect(screen.getByTestId('location')).toHaveTextContent('/radar'))
 
-  // Press '2' -> switches to /portfolio
-  await userEvent.keyboard('2')
-  await waitFor(() => expect(screen.getByTestId('location')).toHaveTextContent('/portfolio'))
-
-  // Press '4' -> switches to /quant
-  await userEvent.keyboard('4')
+  // Press '3' -> switches to /quant (风险信号)
+  await userEvent.keyboard('3')
   await waitFor(() => expect(screen.getByTestId('location')).toHaveTextContent('/quant'))
 
-  // Press '3' -> switches back to /market
-  await userEvent.keyboard('3')
+  // Press '2' -> switches back to /market
+  await userEvent.keyboard('2')
   await waitFor(() => expect(screen.getByTestId('location')).toHaveTextContent('/market'))
 
   // Focus inside command palette search input and type '轮动' -> must NOT navigate away, surfaces Market sub-views & zero /valuation entry!
@@ -531,12 +525,12 @@ test('v21 5-tab Daylight Layered dock exposes 1-5 hotkeys, removes READ-ONLY & /
   expect(list).not.toHaveTextContent('估值事实')
   expect(list).not.toHaveTextContent('选股器')
 
-  // Close palette with Esc, then verify `?` key & header `?` button toggle ShortcutSheet with 1-4 workbench mappings.
+  // Close palette with Esc, then verify `?` key & header `?` button toggle ShortcutSheet with 1-3 workbench mappings.
   await userEvent.keyboard('{Escape}')
   await userEvent.keyboard('?')
   const shortcutDialog = await screen.findByRole('dialog', { name: '键盘快捷键' })
   expect(shortcutDialog).toBeInTheDocument()
-  expect(shortcutDialog).toHaveTextContent('1 今日决策 · 2 自选与估值 · 3 市场归因 · 4 量化信号')
+  expect(shortcutDialog).toHaveTextContent('1 今日决策 · 2 市场归因 · 3 风险信号')
   await userEvent.keyboard('?')
   expect(screen.queryByRole('dialog', { name: '键盘快捷键' })).toBeNull()
 
@@ -565,9 +559,13 @@ test('legacy routes (/volatility, /volatility#cross-asset, /events*) redirect pr
     ['/volatility#cross-asset', /^\/market\?tab=sectors$/],
     ['/momentum?sector=XLI', /^\/market$/],
     ['/screener?preset=garp&sector=XLK', /^\/market$/],
-    ['/valuation', /^\/portfolio$/],
+    ['/portfolio', /^\/radar$/],
+    ['/valuation', /^\/radar$/],
+    ['/valuation/NVDA', /^\/radar$/],
+    ['/signals', /^\/quant$/],
     ['/events', /^\/quant$/],
-    ['/events?view=radar', /^\/radar$/],
+    ['/events/123', /^\/quant$/],
+    ['/events?view=radar', /^\/quant$/],
     ['/events?view=strategies&skey=foo&sv=2&stab=signal', /^\/quant$/],
     ['/events?view=lab&key=VIX_HIGH', /^\/quant$/],
     ['/events?view=review&key=VIX_HIGH', /^\/quant$/],
@@ -1715,9 +1713,9 @@ test('v11.0: keep-alive Copilot preserves turns across $NVDA tab switch & ⌘I c
     expect(within(tablist).getByRole('tab', { name: 'NVDA 速览' })).toHaveAttribute('aria-selected', 'true')
   })
 
-  // While right rail is docked, global 1-4 hotkeys MUST stay alive (Esc priority 60 < 80)!
+  // While right rail is docked, global 1-3 hotkeys MUST stay alive (Esc priority 60 < 80)!
   await userEvent.keyboard('2')
-  await waitFor(() => expect(screen.getByTestId('location')).toHaveTextContent('/portfolio'))
+  await waitFor(() => expect(screen.getByTestId('location')).toHaveTextContent('/market'))
 
   // Open FreshnessIndicator popover (priority 80) while rail (priority 60) is open -> Esc closes popover FIRST!
   await userEvent.click(screen.getByRole('button', { name: '数据新鲜度账本' }))
@@ -1743,8 +1741,8 @@ test('v11.0: keep-alive Copilot preserves turns across $NVDA tab switch & ⌘I c
   const reopenedRail = await screen.findByTestId('docked-right-rail')
   const reopenedCopilot = await within(reopenedRail).findByRole('dialog', { name: 'DeepSeek AI Copilot 抽屉' })
   expect(reopenedCopilot).toHaveTextContent('建议跟踪 200DMA 支撑')
-  // Context page reflects /portfolio ('自选与档案') and stale NVDA focusSymbol was cleared on close!
-  expect(within(reopenedCopilot).getByLabelText('当前上下文')).toHaveTextContent('自选与档案')
+  // Context page reflects /market ('市场归因') and stale NVDA focusSymbol was cleared on close!
+  expect(within(reopenedCopilot).getByLabelText('当前上下文')).toHaveTextContent('市场归因')
   expect(within(reopenedCopilot).queryByTestId('copilot-focus-symbol-chip')).toBeNull()
 })
 
@@ -1845,9 +1843,9 @@ test('v21 Daylight Layered shell removes dark data-theme, mounts frosted top bar
   await userEvent.keyboard('{Escape}')
   await waitFor(() => expect(screen.queryByTestId('docked-right-rail')).toBeNull())
 
-  // Passive regime observer must NOT fire unsolicited /api/screens/radar or /api/screens/market requests
+  // Passive regime observer must NOT fire unsolicited /api/screens/radar requests
+  // (RiskSignalsPage on /quant actively queries /api/screens/market for live 4-pillar states.)
   expect(fetchedPaths).not.toContain('/api/screens/radar')
-  expect(fetchedPaths).not.toContain('/api/screens/market')
 
   // Populating radarScreenQuery cache updates data-regime reactively without refetching
   const radarFixture: RadarScreenResponse = {

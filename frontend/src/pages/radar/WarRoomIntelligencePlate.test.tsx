@@ -342,13 +342,7 @@ test('WarRoomIntelligencePlate renders unified L0 cockpit with FX/Gold pulse, GE
   expect(plate.querySelector('.tb-plate-hairline')).toBeNull()
 
   expect(within(plate).queryByTestId('war-room-four-pillars')).toBeNull()
-
-  const fxPulse = within(plate).getByTestId('war-room-fx-gold-pulse')
-  expect(fxPulse).toHaveTextContent('现货黄金 XAU')
-  expect(fxPulse).not.toHaveTextContent('黄金 GLD')
-  expect(fxPulse).toHaveTextContent('106.40')
-  expect(fxPulse).toHaveTextContent('2,650.2')
-  expect(fxPulse).toHaveTextContent('156.80')
+  expect(within(plate).queryByTestId('war-room-fx-gold-pulse')).toBeNull()
 
   const gexPanel = within(plate).getByTestId('war-room-spx-path-pcr')
   expect(gexPanel).toHaveTextContent('SPX 5D 概率路径推演')
@@ -356,11 +350,12 @@ test('WarRoomIntelligencePlate renders unified L0 cockpit with FX/Gold pulse, GE
   expect(within(gexPanel).queryByTestId('war-room-gex-expected-ranges')).toBeNull()
   expect(within(gexPanel).queryByTestId('ranges-options-link')).toBeNull()
 
-  const breadthRow = within(plate).getByTestId('war-room-breadth-summary')
-  expect(breadthRow).toHaveTextContent('50MA 42.3%')
-  expect(breadthRow).toHaveTextContent('200MA 58.6%')
-  expect(breadthRow).toHaveTextContent('结构收窄')
-  expect(within(breadthRow).getByRole('link', { name: /广度与板块/ })).toHaveAttribute('href', '/market?tab=sectors')
+  const breadthCard = within(plate).getByTestId('radar-breadth-card')
+  expect(breadthCard).toHaveTextContent('市场广度与内部健康')
+  expect(breadthCard).toHaveTextContent('42.3%')
+  expect(breadthCard).toHaveTextContent('58.6%')
+  expect(breadthCard).toHaveTextContent('结构收窄')
+  expect(within(breadthCard).getByTestId('radar-breadth-detail-link')).toHaveAttribute('href', '/market?tab=sectors#breadth')
 
   const rot = within(plate).getByTestId('war-room-sector-rotation')
   // Default view is 1D Treemap (max 2 leader badges + docked bottom telemetry footer)
@@ -389,23 +384,15 @@ test('WarRoomIntelligencePlate renders unified L0 cockpit with FX/Gold pulse, GE
   expect(rot).toHaveTextContent('+7.4pp')
   expect(rot).toHaveTextContent('-5.2pp')
 
-  const pbLine = within(plate).getByTestId('war-room-rotation-pullbacks-line')
-  expect(pbLine).toHaveTextContent('轮动回调：目标板块 3 · 健康回调 3（龙头缩量 2）· 过热 1')
-  expect(within(pbLine).getByRole('link', { name: /查看扫描/ })).toHaveAttribute('href', '/market?tab=sectors&view=pullbacks')
+  expect(within(plate).queryByTestId('war-room-rotation-pullbacks-line')).toBeNull()
   expect(plate).not.toHaveTextContent('SPEC_MEME_HIDDEN')
   expect(plate).not.toHaveTextContent('LEADER_HIDDEN')
   expect(plate).not.toHaveTextContent('OVER_HIDDEN')
 
-  // Auto-hides 待审研报 / 估值档案复核 chip when pendingCount === 0
-  const kpis = within(plate).getByTestId('war-room-watchlist-kpis')
-  expect(kpis).toHaveTextContent(/核心 1\s*·\s*计划 1\s*·\s*触发 1\s*·\s*14D财报 1/)
-  expect(within(plate).queryByTestId('pending-dossier-review-chip')).toBeNull()
-  expect(within(plate).queryByTestId('kpi-pending-dossier-count')).toBeNull()
-
-  // Always surfaces pinnedCombinerPreset even when promotedCount === 0 (localized weighting label, zero outer drag tooltips)
-  expect(within(plate).getByTestId('pinned-combiner-preset-chip')).toHaveTextContent('已钉选配方 (逆波动)')
-  expect(within(plate).getByTestId('war-room-watchlist-quant-card')).not.toHaveAttribute('title')
-  expect(within(plate).getByTestId('radar-quant-signals-well')).not.toHaveAttribute('title')
+  // Retired watchlist/quant card replaced by RadarBreadthCard
+  expect(within(plate).queryByTestId('war-room-watchlist-quant-card')).toBeNull()
+  expect(within(plate).queryByTestId('radar-quant-signals-well')).toBeNull()
+  expect(within(plate).getByTestId('radar-breadth-card')).toBeInTheDocument()
 
   const cats = within(plate).getByTestId('radar-macro-catalysts')
   expect(cats).toHaveTextContent('CPI 核心数据公布前夕')
@@ -424,12 +411,10 @@ test('WarRoomIntelligencePlate renders unified L0 cockpit with FX/Gold pulse, GE
     'https://example.com/opex',
   )
 
-  const alerts = within(plate).getByTestId('today-exception-action-strip')
-  expect(alerts).toHaveTextContent('NVDA')
-  expect(within(alerts).getByRole('link', { name: /进入自选与提醒/ })).toHaveAttribute('href', '/portfolio')
+  expect(within(plate).queryByTestId('today-exception-action-strip')).toBeNull()
   // Redundant 深度解读 button removed from macro panel (single 深聊 lives on DailyAiBriefStrip).
   expect(within(plate).queryByTestId('radar-deep-explain-btn')).toBeNull()
-  expect(plate).toHaveTextContent('宏观重要日程与电报')
+  expect(plate).toHaveTextContent('72h 宏观催化电报流')
 
   vi.unstubAllGlobals()
 })
@@ -507,10 +492,10 @@ test('Wave 4 optical cockpit: sole rotating beam belongs to DailyAiBriefStrip wi
   expect(plate.querySelectorAll('[data-beam="on"].tb-optical-plate')).toHaveLength(1)
   expect(brief.querySelector('canvas[data-busy]')).not.toBeNull()
   expect(within(plate).queryByTestId('war-room-four-pillars')).toBeNull()
-  const breadthEl = within(plate).getByTestId('war-room-breadth-summary')
+  const breadthEl = within(plate).getByTestId('radar-breadth-card')
   expect(brief.compareDocumentPosition(breadthEl) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy()
   expect(plate.querySelectorAll('.tb-hairline').length).toBeGreaterThanOrEqual(0)
-  expect(plate.querySelectorAll('.tb-porcelain').length).toBeGreaterThanOrEqual(4)
+  expect(plate.querySelectorAll('.tb-porcelain').length).toBeGreaterThanOrEqual(3)
 
   // Segmented optical dock trough on sector horizon toggle + compact SPX path cone
   expect(within(plate).getByTestId('spx-path-cone-compact')).toBeInTheDocument()
@@ -751,11 +736,10 @@ test('Round 2 /radar sectors & themes: merges xl + themes (incl. custom baskets)
   expect(leaders).toHaveTextContent('XLK')
   expect(laggards).toHaveTextContent('XLU')
 
-  // Pullback summary line tooltip lists target sector/theme symbols with zero stock ticker leak
-  const pbLine = screen.getByTestId('war-room-rotation-pullbacks-line')
-  expect(pbLine).toHaveAttribute('title', '目标板块与主题：XLK(标准) · SYN_BASKET(主题)')
-  expect(pbLine).not.toHaveTextContent('LEADER_HIDDEN')
-  expect(pbLine).not.toHaveTextContent('SPEC_MEME_HIDDEN')
+  // Pullbacks footer removed in v24 (no stock ticker leak)
+  expect(screen.queryByTestId('war-room-rotation-pullbacks-line')).toBeNull()
+  expect(screen.queryByText('LEADER_HIDDEN')).toBeNull()
+  expect(screen.queryByText('SPEC_MEME_HIDDEN')).toBeNull()
 })
 
 test('blueprint layout fidelity: DailyAiBriefStrip extracts 2 recessed falsification wells and DailyWarRoomVerdictCard renders SPX sparkline + 3 unboxed optical figures', async () => {
@@ -1061,12 +1045,8 @@ test('v18 WarRoom catalysts cap at Top 6 with expand toggle, treemap drops trunc
   await user.click(toggleBtn)
   expect(within(catalystsCard).getAllByRole('listitem')).toHaveLength(6)
 
-  const quantWell = screen.getByTestId('radar-quant-signals-well')
-  expect(quantWell).toHaveTextContent('待解封 OOS')
-  expect(quantWell).toHaveTextContent('P1')
-  expect(quantWell).toHaveTextContent('P2 SPX')
-  expect(quantWell).toHaveTextContent('0 实盘')
-  expect(quantWell).not.toHaveTextContent('P3')
+  expect(screen.queryByTestId('radar-quant-signals-well')).toBeNull()
+  expect(screen.getByTestId('radar-breadth-card')).toBeInTheDocument()
 })
 
 test('Batch 1 regressions: Hero tooltip/subtext/p1_haircut mapping, GLD fallback + neg-zero normalization, and fixed daily-brief queryKey', async () => {
@@ -1141,10 +1121,7 @@ test('Batch 1 regressions: Hero tooltip/subtext/p1_haircut mapping, GLD fallback
   expect(screen.getByTestId('ribbon-fed-12m')).toHaveAttribute('title', 'ust_curve_fallback')
   expect(screen.getByTestId('ribbon-p1')).toHaveTextContent('1.0×')
 
-  const fxPulse = screen.getByTestId('war-room-fx-gold-pulse')
-  expect(fxPulse).toHaveTextContent('黄金 ETF (GLD)')
-  expect(fxPulse).not.toHaveTextContent('-0.00%')
-  expect(fxPulse).toHaveTextContent('5D 0.00%')
+  expect(screen.queryByTestId('war-room-fx-gold-pulse')).toBeNull()
 
   // Changing asOf prop must NOT re-fetch /ai/daily-brief (fixed queryKey).
   rerender(
@@ -1215,7 +1192,7 @@ test('DailyAiBriefStrip parses inline **Heading**：body sections into 2-column 
   resetSidecarBaseCache()
 })
 
-test('WarRoomIntelligencePlate stacks sector momentum above watchlist in balanced 6/6 grid with full-width macro catalysts below', () => {
+test('WarRoomIntelligencePlate uses Row 1 (6/6) and Row 2 (7/5) with RadarMacroCatalystsPanel and RadarBreadthCard', () => {
   const qc = new QueryClient({ defaultOptions: { queries: { retry: false } } })
   render(
     <QueryClientProvider client={qc}>
@@ -1230,19 +1207,13 @@ test('WarRoomIntelligencePlate stacks sector momentum above watchlist in balance
   )
   const plate = screen.getByTestId('war-room-intelligence-plate')
   const rows = plate.querySelectorAll('.lg\\:grid-cols-12')
-  expect(rows).toHaveLength(1)
-  const topGrid = rows[0]!
-  expect(topGrid.className).toContain('lg:items-start')
-  expect(topGrid.className).not.toContain('lg:items-stretch')
-  const leftCol = topGrid.children[0]!
-  const rightCol = topGrid.children[1]!
-  expect(leftCol.className).toContain('lg:col-span-6')
-  expect(leftCol.className).not.toContain('h-full')
-  expect(rightCol.className).toContain('lg:col-span-6')
-  expect(rightCol.className).not.toContain('h-full')
-  const watchlistCard = screen.getByTestId('war-room-watchlist-quant-card')
-  expect(rightCol.contains(watchlistCard)).toBe(true)
-  expect(watchlistCard.className).not.toContain('h-full')
-  const macroSection = plate.lastElementChild!
-  expect(topGrid.contains(macroSection)).toBe(false)
+  expect(rows).toHaveLength(2)
+  const row1 = rows[0]!
+  expect(row1.children[0]!.className).toContain('lg:col-span-6')
+  expect(row1.children[1]!.className).toContain('lg:col-span-6')
+  const row2 = rows[1]!
+  expect(row2.children[0]!.className).toContain('lg:col-span-7')
+  expect(row2.children[1]!.className).toContain('lg:col-span-5')
+  expect(row2.children[0]!.contains(screen.getByTestId('radar-macro-catalysts-card'))).toBe(true)
+  expect(row2.children[1]!.contains(screen.getByTestId('radar-breadth-card'))).toBe(true)
 })

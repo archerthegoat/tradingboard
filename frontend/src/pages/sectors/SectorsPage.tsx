@@ -595,7 +595,7 @@ export function SectorsPage({
   const scatterVerdictHeadline = `${groupLabel} 纯价格象限：强势延续 ${scatterQuadCounts.leading} · 反转改善 ${scatterQuadCounts.rebounding} · 强势回撤 ${scatterQuadCounts.weakening} · 持续弱势 ${scatterQuadCounts.lagging}`
 
   const content = (
-    <div className={cn('flex flex-col gap-4', !embedded && 'mx-auto max-w-[1320px] px-5 pt-5 pb-24 sm:px-8')}>
+    <div className={cn('flex flex-col gap-4', !embedded && 'mx-auto max-w-[1320px] px-5 pt-5 pb-6 sm:px-8')}>
       <section
         aria-label="顶部"
         className={cn(
@@ -873,7 +873,7 @@ export function SectorsPage({
       {drawer}
     </>
   ) : (
-    <main className="min-h-0 flex-1 overflow-y-auto overscroll-y-contain">
+    <main className="min-h-0 flex-1 overflow-y-auto overscroll-y-contain pb-24">
       {content}
       {drawer}
     </main>

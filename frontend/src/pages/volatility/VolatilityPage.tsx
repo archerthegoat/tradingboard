@@ -75,7 +75,7 @@ function buildVrpZones(points: readonly (VrpPointModel & { time: string })[]): S
       start: startPt.time,
       end: endPt.time,
       fill: activeKind === 'inverted' ? 'rgba(190, 18, 60, 0.085)' : 'rgba(180, 83, 9, 0.065)',
-      label: activeKind === 'inverted' ? 'VRP 倒挂' : '恐慌溢价高位',
+      label: activeKind === 'inverted' ? '历史波 > 隐含波（负 VRP）' : '恐慌溢价高位',
       labelColor: activeKind === 'inverted' ? 'rgba(190, 18, 60, 0.88)' : 'rgba(180, 83, 9, 0.88)',
     })
   }
@@ -217,7 +217,7 @@ export function VolatilityPage({ embedded = false }: { embedded?: boolean } = {}
       : null
 
   const content = (
-    <div className={cn('flex flex-col gap-4', !embedded && 'mx-auto max-w-[1320px] px-5 pt-5 pb-24 sm:px-8')}>
+    <div className={cn('flex flex-col gap-4', !embedded && 'mx-auto max-w-[1320px] px-5 pt-5 pb-6 sm:px-8')}>
       <section aria-label="波动顶部" className="tb-plate flex flex-wrap items-center justify-between gap-2.5 px-5 py-3 text-xs">
         <div className="flex flex-wrap items-center gap-2.5">
           <Heading className="tb-hero-metallic text-heading font-semibold tracking-tight">波动与期权</Heading>
@@ -228,9 +228,17 @@ export function VolatilityPage({ embedded = false }: { embedded?: boolean } = {}
             </StatusBadge>
           )}
           {latestVrp != null && (
-            <StatusBadge tone={latestVrp < 0 ? 'neg' : latestVrp >= 8 ? 'warn' : 'pos'}>
+            <StatusBadge
+              tone={latestVrp < 0 ? 'neg' : latestVrp >= 8 ? 'warn' : 'pos'}
+              title="VIX 30日隐含 < RV20 20日已实现 · 历史高波拖尾，非期限倒挂"
+            >
               VRP {latestVrp > 0 ? '+' : ''}{latestVrp.toFixed(1)}pt
             </StatusBadge>
+          )}
+          {latestVrp != null && latestVrp < 0 && (
+            <span className="text-xs text-neg/90">
+              VIX 30日隐含 &lt; RV20 20日已实现 · 历史高波拖尾，非期限倒挂
+            </span>
           )}
           <span className="text-secondary">{data.iv_curve.regime_note}</span>
           <MethodologyPopover
@@ -238,7 +246,7 @@ export function VolatilityPage({ embedded = false }: { embedded?: boolean } = {}
             title="VRP 恐慌溢价与期限结构口径"
             items={[
               { label: 'SPX 路径推演锥', detail: '已收敛至「今日决策」(/radar) 单一展示，避免跨页重复。' },
-              { label: 'VRP 恐慌溢价', detail: 'VRP = VIX（30日隐含波动）− RV20（20日年化已实现波动）。' },
+              { label: 'VRP 恐慌溢价', detail: 'VRP = VIX（30日隐含波动）− RV20（20日年化已实现波动）。负 VRP 表示 VIX 30日隐含 < RV20 20日已实现（历史高波拖尾），非期限倒挂。' },
               { label: '日均隐含振幅 (±VIX/16%)', detail: '按 √256 = 16 估算标普 500 单日 1σ 隐含波动幅度。' },
             ]}
           />
@@ -413,5 +421,5 @@ export function VolatilityPage({ embedded = false }: { embedded?: boolean } = {}
     </div>
   )
 
-  return embedded ? content : <main className="min-h-0 flex-1 overflow-y-auto overscroll-y-contain">{content}</main>
+  return embedded ? content : <main className="min-h-0 flex-1 overflow-y-auto overscroll-y-contain pb-24">{content}</main>
 }

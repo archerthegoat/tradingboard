@@ -1,13 +1,11 @@
-import { ArrowRight, ChevronDown, ExternalLink, Newspaper } from 'lucide-react'
+import { ChevronDown, ExternalLink, Newspaper } from 'lucide-react'
 import { useMemo, useState } from 'react'
-import { Link } from 'react-router'
-import type { BreadthScreen, MarketCard, MarketScreen, RotationPullbacksScreen } from '@/api/queries'
+import type { BreadthScreen, MarketScreen, RotationPullbacksScreen } from '@/api/queries'
 import { ModuleCard } from '@/components/ModuleCard'
-import { OpticalOdometer, SmoothDisclosure } from '@/components/motion'
+import { SmoothDisclosure } from '@/components/motion'
 import { StatusBadge, type StatusBadgeTone } from '@/components/Primitives'
 import { useQuickFact } from '@/components/QuickFactContext'
 import { cn } from '@/lib/utils'
-import { fmtFixed, fmtSignedPct, isNum } from '@/pages/market/marketFormat'
 import {
   formatPillarLabel,
   type RadarMacroCatalyst,
@@ -98,54 +96,6 @@ function formatLocalizedEventSchedule(raw: string | null | undefined): string {
   return `${String(dt.getUTCMonth() + 1).padStart(2, '0')}/${String(dt.getUTCDate()).padStart(2, '0')} ${wk} · ${String(dt.getUTCHours()).padStart(2, '0')}:${String(dt.getUTCMinutes()).padStart(2, '0')}`
 }
 
-function normalizeNegZero(text: string): string {
-  return text.replace(/^-(0+(?:\.0+)?)(?=\s*(?:%|pp)?$)/i, '$1')
-}
-
-function fmtLevel(v: number | null): string {
-  if (v == null) return '—'
-  if (Math.abs(v) >= 1000) return normalizeNegZero(v.toLocaleString('en-US', { minimumFractionDigits: 1, maximumFractionDigits: 1 }))
-  return normalizeNegZero(fmtFixed(v, 2))
-}
-
-function extractFxGoldPulse(market: MarketScreen | null | undefined) {
-  const cards = new Map<string, MarketCard>()
-  for (const g of market?.groups ?? []) {
-    for (const c of g.cards ?? []) cards.set(c.key, c)
-  }
-  const col = market?.collateral_state
-  const jpy = market?.fed_pivots_and_carry?.jpy_carry_alert
-  const dxy = cards.get('DXY')
-  const goldSpot = cards.get('GOLD')
-  const gold = goldSpot ?? cards.get('GLD')
-  const usdjpy = cards.get('USDJPY')
-  return [
-    {
-      key: 'dxy',
-      label: 'DXY 美元',
-      val: isNum(dxy?.value) ? dxy.value : null,
-      delta5d: isNum(dxy?.change_1w) ? dxy.change_1w : isNum(col?.dxy_5d_pct) ? col.dxy_5d_pct : null,
-      tone: (v: number | null, d: number | null) =>
-        d != null && d >= 1.5 ? 'text-warn' : d != null && d <= -1.5 ? 'text-pos' : v == null ? 'text-muted' : 'text-secondary',
-    },
-    {
-      key: 'gold',
-      label: goldSpot ? '现货黄金 XAU' : '黄金 ETF (GLD)',
-      val: isNum(gold?.value) ? gold.value : null,
-      delta5d: isNum(gold?.change_1w) ? gold.change_1w : isNum(col?.gld_5d_pct) ? col.gld_5d_pct : null,
-      tone: (_v: number | null, d: number | null) =>
-        d == null ? 'text-muted' : d > 0 ? 'text-pos' : d < 0 ? 'text-neg' : 'text-secondary',
-    },
-    {
-      key: 'usdjpy',
-      label: 'USD/JPY',
-      val: isNum(usdjpy?.value) ? usdjpy.value : isNum(jpy?.usdjpy_now) ? jpy.usdjpy_now : null,
-      delta5d: isNum(usdjpy?.change_1w) ? usdjpy.change_1w : isNum(jpy?.usdjpy_5d_pct) ? jpy.usdjpy_5d_pct : null,
-      tone: (_v: number | null, d: number | null) => (d == null ? 'text-muted' : d <= -2 ? 'text-neg' : 'text-secondary'),
-    },
-  ]
-}
-
 const DEFAULT_CATALYST_COUNT = 6
 
 function cleanText(raw: string | null | undefined): string | null {
@@ -155,14 +105,11 @@ function cleanText(raw: string | null | undefined): string | null {
 }
 
 /**
- * Row 2 Left (7/12): 宏观重要日程与电报 (Top 6 by default + expand toggle) +
- * SmoothDisclosure English original + inline monospace `前值 / 预期 / 公布值` + compact `广度 · 外汇黄金 · 轮动` footer.
- * Legacy `four_pillars` (`4/4 警戒`) footer removed in v18.
+ * Row 2 Left (7/12): 72h 宏观催化电报流 (Top 6 by default + expand toggle) +
+ * SmoothDisclosure English original + inline monospace `前值 / 预期 / 公布值`.
+ * Bottom breadth/FX/pullbacks footer removed in v24 (breadth lives in dedicated `RadarBreadthCard`).
  */
 export function RadarMacroCatalystsPanel({
-  market = null,
-  breadth = null,
-  rotationPullbacks = null,
   macroCatalysts = [],
 }: {
   marketVerdict?: RadarResolvedMarketVerdict | null
@@ -174,43 +121,6 @@ export function RadarMacroCatalystsPanel({
   const { openQuickFact } = useQuickFact()
   const [expandedId, setExpandedId] = useState<number | null>(null)
   const [showAllCatalysts, setShowAllCatalysts] = useState(false)
-
-  const fxGoldItems = useMemo(() => extractFxGoldPulse(market), [market])
-  const ma50 = isNum(breadth?.internal?.above_ma50_pct) ? breadth!.internal.above_ma50_pct! : null
-  const ma200 = isNum(breadth?.internal?.above_ma200_pct) ? breadth!.internal.above_ma200_pct! : null
-  const breadthStateLabel =
-    breadth && breadth.breadth_state !== 'unknown' && breadth.breadth_state_label_zh?.trim()
-      ? breadth.breadth_state_label_zh.trim()
-      : null
-  const breadthTone: StatusBadgeTone =
-    breadth?.breadth_state_tone === 'pos' ||
-    breadth?.breadth_state_tone === 'warn' ||
-    breadth?.breadth_state_tone === 'neg'
-      ? breadth.breadth_state_tone
-      : 'neutral'
-
-  const pullbackCounts = useMemo(() => {
-    if (!rotationPullbacks) return null
-    const candidates = rotationPullbacks.candidates ?? []
-    return {
-      targetSectorCount: rotationPullbacks.target_sectors?.length ?? 0,
-      healthyCount: candidates.length,
-      leaderDryUpCount: candidates.filter((c) => c.tier === 'leader' && c.volume_contraction === 'dry_up').length,
-      overextendedCount: rotationPullbacks.overextended_leaders?.length ?? 0,
-    }
-  }, [rotationPullbacks])
-
-  const targetSectorTitle = useMemo(() => {
-    const items = (rotationPullbacks?.target_sectors ?? [])
-      .map((t) => {
-        const sym = t.symbol?.trim().toUpperCase()
-        if (!sym) return ''
-        const grp = t.group === 'themes' ? '主题' : t.group === 'xl' ? '标准' : ''
-        return grp ? `${sym}(${grp})` : sym
-      })
-      .filter(Boolean)
-    return items.length > 0 ? `目标板块与主题：${items.join(' · ')}` : undefined
-  }, [rotationPullbacks?.target_sectors])
 
   const allMacroCatalysts = useMemo(() => {
     const macroOnly = macroCatalysts.filter((c) => c.scope === 'macro')
@@ -226,7 +136,7 @@ export function RadarMacroCatalystsPanel({
     <ModuleCard
       moduleId="radar:macro-catalysts"
       kind="macro_catalysts"
-      title="宏观重要日程与电报"
+      title="72h 宏观催化电报流"
       subtitle={
         <span className="inline-flex items-center gap-1.5 font-mono text-xs text-muted tabular-nums">
           <Newspaper className="h-3.5 w-3.5 shrink-0 text-info" aria-hidden="true" />
@@ -246,7 +156,7 @@ export function RadarMacroCatalystsPanel({
     >
       {/* Tier 2 Porcelain Reading Well: Schedule & News Wire Rows */}
       <div
-        aria-label="宏观重要日程与电报"
+        aria-label="72h 宏观催化电报流"
         data-testid="radar-macro-catalysts"
         className="tb-porcelain overflow-hidden"
       >
@@ -434,78 +344,6 @@ export function RadarMacroCatalystsPanel({
             </button>
           </div>
         )}
-      </div>
-
-      {/* Compact 标普广度 · 外汇黄金 · 轮动回调 Footer (legacy four_pillars removed in v18) */}
-      <div className="tb-porcelain flex flex-col gap-2.5 px-4 py-3 text-xs tabular-nums">
-        <div
-          data-testid="war-room-breadth-summary"
-          className="flex flex-wrap items-center justify-between gap-x-4 gap-y-1.5"
-        >
-          <div className="flex flex-wrap items-center gap-x-3 gap-y-1">
-            <span className="font-medium text-muted">标普广度</span>
-            <span className="text-secondary">
-              50MA{' '}
-              <strong className="font-mono font-semibold text-primary">
-                <OpticalOdometer value={ma50 != null ? `${ma50.toFixed(1)}%` : '—'} />
-              </strong>
-            </span>
-            <span className="text-secondary">
-              200MA{' '}
-              <strong className="font-mono font-semibold text-primary">
-                <OpticalOdometer value={ma200 != null ? `${ma200.toFixed(1)}%` : '—'} />
-              </strong>
-            </span>
-            {breadthStateLabel ? (
-              <StatusBadge tone={breadthTone}>{breadthStateLabel}</StatusBadge>
-            ) : (
-              <span className="text-muted">状态暂缺</span>
-            )}
-          </div>
-          <Link to="/market?tab=sectors" className="inline-flex shrink-0 items-center gap-1 font-medium text-info hover:text-primary">
-            <span>广度与板块</span>
-            <ArrowRight className="h-3.5 w-3.5" aria-hidden="true" />
-          </Link>
-        </div>
-
-        <div
-          data-testid="war-room-fx-gold-pulse"
-          className="flex flex-wrap items-center gap-x-4 gap-y-1 border-t border-border pt-2"
-        >
-          {fxGoldItems.map((item) => (
-            <span key={item.key} className="inline-flex items-baseline gap-1.5">
-              <span className="text-muted">{item.label}</span>
-              <OpticalOdometer value={fmtLevel(item.val)} className="font-mono font-semibold text-primary" />
-              <span className={cn('font-mono text-xs', item.tone(item.val, item.delta5d))}>
-                5D {normalizeNegZero(fmtSignedPct(item.delta5d, 2))}
-              </span>
-            </span>
-          ))}
-        </div>
-
-        <div
-          data-testid="war-room-rotation-pullbacks-line"
-          title={targetSectorTitle}
-          className="flex flex-wrap items-center justify-between gap-2 border-t border-border pt-2"
-        >
-          {pullbackCounts ? (
-            <span className="text-secondary">
-              轮动回调：目标板块 <strong className="font-mono font-semibold text-primary">{pullbackCounts.targetSectorCount}</strong>
-              {' · '}健康回调 <strong className="font-mono font-semibold text-primary">{pullbackCounts.healthyCount}</strong>
-              （龙头缩量 <strong className="font-mono font-semibold text-pos">{pullbackCounts.leaderDryUpCount}</strong>）· 过热{' '}
-              <strong className="font-mono font-semibold text-warn">{pullbackCounts.overextendedCount}</strong>
-            </span>
-          ) : (
-            <span className="text-muted">轮动回调：扫描数据暂缺</span>
-          )}
-          <Link
-            to="/market?tab=sectors&view=pullbacks"
-            className="inline-flex shrink-0 items-center gap-1 font-medium text-info hover:text-primary"
-          >
-            <span>查看扫描</span>
-            <ArrowRight className="h-3.5 w-3.5" aria-hidden="true" />
-          </Link>
-        </div>
       </div>
     </ModuleCard>
   )

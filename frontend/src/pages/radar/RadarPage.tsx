@@ -294,7 +294,7 @@ export function RadarPage() {
 
   const sectorsQ = useQuery({ ...sectorsQuery, retry: false, enabled: needFallbackQueries })
   const volatilityQ = useQuery({ ...volatilityQuery, retry: false, enabled: needFallbackQueries })
-  const breadthQ = useQuery({ ...breadthQuery, retry: false, enabled: needFallbackQueries })
+  const breadthQ = useQuery({ ...breadthQuery, retry: false })
   const prodSignalsQ = useQuery({ ...productionSignalsQuery, retry: false, enabled: needFallbackQueries })
   const rotationPullbacksQ = useQuery({ ...rotationPullbacksQuery, retry: false, enabled: needFallbackQueries })
   // Shares `['market']` cache with legacy 404 fallback; skips fetching on `/api/screens/radar` 5xx error or when `cockpit_scalars` is present.
@@ -321,7 +321,7 @@ export function RadarPage() {
     [cockpitScalars, resolvedAsOf, topLevelSpxPath, volatilityQ.data],
   )
   const resolvedBreadth = useMemo(
-    () => (cockpitScalars ? buildFallbackBreadth(cockpitScalars, resolvedAsOf) : (breadthQ.data ?? null)),
+    () => breadthQ.data ?? (cockpitScalars ? buildFallbackBreadth(cockpitScalars, resolvedAsOf) : null),
     [breadthQ.data, cockpitScalars, resolvedAsOf],
   )
   const resolvedSectors = useMemo(
@@ -343,8 +343,8 @@ export function RadarPage() {
   const hasPromoted = promotedCount > 0
 
   return (
-    <main className="min-h-0 flex-1 overflow-y-auto overscroll-y-contain text-primary">
-      <div className="mx-auto flex max-w-[1320px] flex-col gap-5 px-4 pt-5 pb-24 sm:gap-6 sm:px-7 sm:pt-6">
+    <main className="min-h-0 flex-1 overflow-y-auto overscroll-y-contain pb-24 text-primary">
+      <div className="mx-auto flex max-w-[1320px] flex-col gap-5 px-4 pt-5 pb-6 sm:gap-6 sm:px-7 sm:pt-6">
         {/* Band 0: Neutral Verdict + Single-Row Core Telemetry Header + Full-Width Daily AI Brief */}
         <MotionBand index={0}>
           <DailyWarRoomVerdictCard

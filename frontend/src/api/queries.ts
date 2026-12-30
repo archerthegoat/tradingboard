@@ -964,6 +964,21 @@ export const spxWeeklyPriorsQuery = (horizonDays = 5, scorecardDays = 252) => {
   })
 }
 
+export type RiskSignalsScreen = S<'RiskSignalsScreen'>
+export type RiskRegimeSummaryModel = S<'RiskRegimeSummaryModel'>
+export type RegimeForwardStatsModel = S<'RegimeForwardStatsModel'>
+export type RiskEventModel = S<'RiskEventModel'>
+export type SpxSeriesModel = S<'SpxSeriesModel'>
+
+export const riskSignalsQuery = queryOptions({
+  queryKey: ['risk-signals'],
+  staleTime: Infinity,
+  gcTime: Infinity,
+  retry: false,
+  queryFn: async ({ signal }): Promise<RiskSignalsScreen> =>
+    unwrap(await api.GET('/api/screens/risk-signals', { signal }), '风险信号读取失败'),
+})
+
 export const productionSignalsQuery = queryOptions({
   queryKey: ['production-signals'],
   staleTime: Infinity,

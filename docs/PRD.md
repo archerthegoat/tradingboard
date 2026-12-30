@@ -1,4 +1,4 @@
-# tradingboard PRD（v17 `/max` · 4-Tab Daylight Precision Terminal + Isolated DSH）
+# tradingboard PRD（v24 · 3-Tab Daylight Precision Terminal + Isolated DSH Single-Ticker Analyst）
 
 ## 定位
 
@@ -15,32 +15,30 @@
   - 保留独立 ASGI 进程，仅持 `TB_AGENT_TOKEN` + `DEEPSEEK_API_KEY`（或 `DEEPSEEK_KEY_FILE`），硬拒绝 `TB_HUMAN_TOKEN`、`GITHUB_TOKEN` 与 SQLite 直写。
   - **浮层交互与粒度化上下文拖拽**：以半透明悬浮浮层呈现，全站仅保留右下角单个 **`问 DSH · ⌘I`** 入口（顶部 **`搜索 ⌘K`** 保持纯净搜索）；通过 `<ModuleCard>` / `<DraggableContextBlock>` 支持拖拽模块或单行至 DSH，严格限制 **最多 5 块、每块序列化 `≤ 2 KB`、仅基础标量白名单**，并隔离包裹于 `<untrusted_module_context>`。
   - **三环权限体系（3 Permission Rings）**：Ring 0 自动只读与无状态计算；Ring 1 经全站唯一受限客户端 [`frontend/src/api/sidecar.ts`](../frontend/src/api/sidecar.ts)（`tier-map.yaml` `T1` + `readonlyGuard.test.ts` 双锁）发 `POST /ai/chat` / `POST /ai/actions/propose`（支持 0-LLM `propose_watchlist_sync` 含 `portfolio`/`plan`/`watch`/`prune_buckets`）及人工 1-Click `POST /ai/actions/{id}/{confirm,cancel}`；Ring 2（`TB_HUMAN_TOKEN` 特权、shell/git/broker/美元账本）物理不可达。
-  - 精简晨报（`w17_clean_v3`）：仅输出「**盘面定调**」与「**板块与波动异动**」2 段，显式涵盖 11 个标准 `XL` 板块与主题中文标签，剥离正文 `[tb_data_hash:...]`（仅保留为 JSON 元数据）。
+  - 4 段式深度晨报（`w24_deep_v1`，约 450–650 字）：覆盖核心宏观定调、板块轮动、波动与风险、关注触发，剥离正文 `[tb_data_hash:...]`（仅保留为 JSON 元数据）；DSH 抽屉内建 **「单票深研（估值+技术）」** 快捷栏，直连 `tb_get_ticker_valuation_bundle` 与 `tb_calc_valuation_model`。
 
-## 核心确定性引擎与 v17 新增能力
+## 核心确定性引擎与 v24 新增能力
 
 1. **统一四柱因果宏观压力模型（`domain/macro_stress.py`，`macro-stress-v1`）**：收敛为 `trend_breadth`、`vol_tail`、`credit_funding`、`rates_carry`（每柱 2 项客观指标，因果扩展中位分位 + 滞回状态机），替代冗长 OR 规则清单。
 2. **原生每日 SPX 情景路径推演（`domain/spx_path.py`，`spx-path-v1`）**：`GET /api/screens/spx-weekly-priors`（`tb.spx_weekly_priors/1`，CLI `tb snapshot spx-weekly-priors`）融合宏观日程（FOMC/CPI/PCE/NFP）、OpEx/QuadOpEx、NYSE 节假日/早收、`0.75×VIX9D + 0.25×VIX` 与 `0.5×EWMA + 0.5×Yang-Zhang` 波动率，零个人点位阈值。
 3. **RRG v2 与 8 行跨资产矩阵（`domain/rrg.py` `v2`）**：4 周平滑 RS-Momentum 降低周度噪音；跨资产面板收敛为紧凑 **8 行矩阵**，配合清爽广度视图与 `1D/5D` 板块资金流对比（诚实标注盘中大单代理口径）。
-4. **策略验证协议 `strategy-proto-v1.6`、`cs_factors` 与 `tb.production_signals/2`（D2 Option A）**：
-   - **P1 尾部风险体制**：基于因果 4 柱 `macro_stress`（3 日进 `RED` / 2 日退滞回）；在 `strategy-proto-v1.6` 晋升前仅输出描述性体制标签（`descriptive_only=true`，不输出未验证 `%` 仓位）；
-   - **P2 指数趋势票档**：`SPX` / `QQQ` 固定低自由度 `TSMOM`（21/63/252 日票档）；晋升前同样仅输出客观票档与翻票价；
-   - **Tier A 板块截面领跑（替代已退役 P3 影子）**：基于 `cs_scores` 的 `F1_MOM + F2_LOW_RISK` 行业中性打分排名；
-   - `/api/screens/production-signals`（`tb.production_signals/2`）直驱 `/radar` 顶部定调槽与 `/quant` 信号台；Events 验证栈与 Monte Carlo 已退役，保留全部历史 SQLite 表与 `v1.0..v1.5` 冻结账本 SHA-256 连续性（`Migration #36`）。
+4. **确定性风险信号引擎 `tb.risk_signals/1`（`/api/screens/risk-signals`）**：
+   - **系统性风险状态机（Risk Radar）**：融合因果 4 柱 `macro_stress`（`趋势广度` / `波动尾部` / `信用融资` / `利率套息`）与滞回缓冲，输出 `GREEN / YELLOW / RED / UNKNOWN` 体制与条件历史 SPX `20D/60D` 胜率、中位收益与最差回撤统计；
+   - **低频极端事件雷达（6 项客观规则）**：覆盖 `恐慌抛售出清`、`50MA 广度冰点`、`VIX 倒挂解除`、`信用利差警报`、`SPX 跌破 200DMA`、`高位广度背离`（支持 `short_sample` 标注），点击联动高亮 SPX + 200DMA 历史触发点；
+   - **后端历史表与 API 100% 保留**：旧 `/quant` 4 卡因子/策略 UI 与 `/portfolio` FE UI 已在 v24 退役，所有后端 API、SQLite 表与 `v1.0..v1.6` 冻结账本 SHA-256 连续性严格保持只读完整。
 5. **纯 EDGAR + 宏观轻量估值引擎 `val-lite`（`domain/val_lite.py`，`v1`）**：
    - 统一单主倍数（TTM 稀释 EPS `> 0` → `pe`，否则 `ev_sales`），零 LLM、零关键词商业模式分类；
    - 7 项指标：`primary_multiple` + 5Y PIT 分位（`filed <= as_of`）、归一化 `E/P%` 与利润率周期分位、扣 SBC `owner_fcf_yield_pct`、相对 `REAL10Y` & `SPX_CAPE` 的 `macro_rel_excess_yield_pct`、Reverse-DCF 隐含增速差 `priced_in_gap_pct`、基本面动量（营收 YoY + 毛利率 4QΔ）、净债/EBITDA（或 EBITDA `<= 0` 时的现金跑道季度数）；
    - 客观结论（`cheap` / `fair` / `rich` / `mixed` / `na`）+ 4 项红旗（`margin_peak` / `high_leverage` / `neg_momentum` / `sbc_heavy`）；ETF、`20-F/IFRS` ADR 与超 `210` 天过期财报诚实返回 `status="na"` 与 `na_reason`。
 6. **统一自选告警语义**：`/api/screens/radar` 与 `/api/screens/quick-fact/{symbol}` 共用单一规则：财报倒计时 `<= 7d` 为 `high`、`8..14d` 为 `info`、`> 14d` 不报；触发器标题全中文化（如 `NVDA MA200 偏离 < -5%`，杜绝 `ma200_pct lt -5` 机器码）。
 
-## 4-Tab 导航全景（v17 `/max`）
+## 3-Tab 导航全景（v24）
 
 | Tab | 路由（兼容重定向） | 核心定位与能力 |
 | --- | --- | --- |
-| **1. 今日决策** | `/` → `/radar` | 宏观定调槽 `f(P1, P2, P3)` + 精简 DSH 日报 + 异常优先触发告警 + 催化简报 + 观察池摘要 + 待审档案 |
-| **2. 自选与估值** | `/portfolio`（兼容 `/valuation` 重定向） | 0-LLM 手动自选管理（`portfolio`/`plan`/`watch` 增删改与粘贴 Diff 预览）+ `val-lite` 7 指标横向总表 + 统一中文触发器编排器 + `QuickFactDrawer` 检视 |
-| **3. 市场归因** | `/market`（兼容 `/options`、`/overview`、`/breadth`、`/volatility`、`/sectors` 重定向） | 四子视图：**宏观压力**（`macro_stress` + 8 行跨资产矩阵） / **板块轮动**（RRG v2 + `1D/5D` 资金流 + 广度） / **波动与路径**（`spx-path-v1` + 期权 IV 期限结构） / **流动性详情** |
-| **4. 量化工作台** | `/quant`（单页 4 卡，`/quant/lab` 与 `/events` 重定向至 `/quant`） | **信号台**（已过 `v1.6` 实盘 + Tier A `F1+F2` 领跑板块 + 仅描述性 P1/P2 体制）· **截面雷达**（Tier A `clean` vs Tier B `live_rank_only`）· **因子报告**（`factor-proto-v1`）· **策略注册表**（`strategy-proto-v1.6` 候选 + 折叠旧协议归档，永久计入 DSR `M`）；Events 验证栈与 Monte Carlo 已在 v23 PR 4 退役（历史 SQLite 表只读保留） |
+| **1. 今日决策** | `/` → `/radar`（兼容 `/portfolio`、`/valuation` 重定向） | 4 段式 `w24_deep_v1` AI 盘面简报 + Row 1 `6/6`（`SPX 5D 概率路径 & Volume PCR` \| `板块与细分主题动量`）+ Row 2 `7/5`（`72h 宏观催化电报流` \| `市场广度与内部健康` `RadarBreadthCard`）；`⌘K` 与标的点击仍唤起 `QuickFactDrawer` 展示技术面与已存 `dossier/1` |
+| **2. 市场归因** | `/market`（兼容 `/options`、`/overview`、`/breadth`、`/volatility`、`/sectors` 重定向） | 三子视图按需懒加载：**宏观与流动性**（默认拉取 `5Y` 区间、按需加载资金管道）/ **板块与广度**（RRG v2 + `1D/5D` 资金流 + 广度 `#breadth`）/ **波动与期权**（VIX vs RV20 负 VRP 准确口径 + 期限结构 + Volume PCR & OPEX）；全图支持拖拽平移、`⌘/Ctrl+滚轮` 与 `[+]`/`[-]` 缩放 |
+| **3. 风险信号** | `/quant`（`/signals`、`/quant/lab`、`/events*` 均重定向至 `/quant`） | `tb.risk_signals/1` 双卡决策台：**系统性风险状态机（Risk Radar）**（四柱状态 + 条件 SPX `20D/60D` 统计）· **低频极端事件雷达**（6 事件卡 + 交互式 SPX + 200DMA 触发标注图）；旧 `/quant` 因子/策略 UI 与 `/portfolio` UI 已退役（后端 API/表保留完整） |
 
 ## 明确不做与隐私铁律
 

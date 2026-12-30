@@ -424,10 +424,10 @@ export function DailyWarRoomVerdictCard({
             </span>
           </div>
           <Link
-            to="/quant?tab=events"
+            to="/quant"
             className="inline-flex shrink-0 items-center gap-1 font-medium whitespace-nowrap text-info transition-colors hover:text-primary"
           >
-            <span>查看统计与图谱 →</span>
+            <span>查看风险信号 →</span>
           </Link>
         </div>
       )}
