@@ -262,68 +262,107 @@ _BRIEF_TRAILING_AS_OF_RE = re.compile(
     r"[\s。；;.!！]*$",
     re.IGNORECASE,
 )
-_BRIEF_INLINE_BACKTICK_RE = re.compile(r"(?<!`)`([^`\n]+)`(?!`)")
+_BRIEF_FENCED_CODE_RE = re.compile(r"```[A-Za-z0-9_-]*")
+_ASCII_L = r"(?<![A-Za-z0-9_])"
+_ASCII_R = r"(?![A-Za-z0-9_])"
+
+
+def _ascii_tok(token: str, *, ignore_case: bool = True) -> re.Pattern[str]:
+    flags = re.IGNORECASE if ignore_case else 0
+    return re.compile(f"{_ASCII_L}{re.escape(token)}{_ASCII_R}", flags)
+
+
 _BRIEF_INTERNAL_FLAG_RE = re.compile(
-    r"[（(]?\s*(?:xl_rel_1d_available|theme_rel_1d_available|rel_1d_available)"
-    r"(?:\s*=\s*(?:true|false))?\s*[）)]?",
+    f"{_ASCII_L}(?:xl_rel_1d_available|theme_rel_1d_available|rel_1d_available)"
+    f"(?:\\s*=\\s*(?:true|false))?{_ASCII_R}",
     re.IGNORECASE,
 )
 _BRIEF_EMPTY_WARNING_EVENTS_RE = re.compile(
-    r"[（(]?\s*warning_events\s*=\s*\[\s*\]\s*[）)]?",
+    f"{_ASCII_L}warning_events\\s*=\\s*\\[\\s*\\]",
     re.IGNORECASE,
 )
-_BRIEF_BOOL_ASSIGN_RE = re.compile(r"\s*=\s*(?:true|false)\b", re.IGNORECASE)
-_BRIEF_EMPTY_PARENS_RE = re.compile(r"[（(]\s*[,，;；·|]*\s*[）)]")
+_BRIEF_BOOL_ASSIGN_RE = re.compile(
+    f"\\s*=\\s*(?:true|false){_ASCII_R}",
+    re.IGNORECASE,
+)
+_BRIEF_GENERIC_SNAKE_RE = re.compile(
+    r"(?<![A-Za-z0-9_/:.-])([a-z][a-z0-9]*(?:_[a-z0-9]+)+)(?![A-Za-z0-9_])"
+)
+_BRIEF_EMPTY_PARENS_RE = re.compile(r"[（(][\s,，;；·|、=:]*[）)]")
+_BRIEF_CJK_EQ_RE = re.compile(r"([\u4e00-\u9fff])\s*=\s*([\u4e00-\u9fff])")
+_BRIEF_ORPHAN_EQ_RE = re.compile(r"\s*=\s*(?=[,，;；。！？!?.\n]|$)")
+_BRIEF_ASCII_COMMA_BEFORE_CJK_PUNCT_RE = re.compile(r",\s*([，；。！？])")
+_BRIEF_DUP_PUNCT_RE = re.compile(r"([,，;；、])\s*[,，;；、]+")
+_BRIEF_PUNCT_BEFORE_END_RE = re.compile(r"[,，;；、]\s*([。！？!?.])")
+_BRIEF_PUNCT_AFTER_OPEN_RE = re.compile(r"([（(：:])\s*[,，;；、]+")
+_BRIEF_PUNCT_BEFORE_CLOSE_RE = re.compile(r"[,，;；、]+\s*([）)])")
 _BRIEF_INLINE_SPACE_BEFORE_PUNCT_RE = re.compile(r"[ \t]+([。，；：.,;:])")
 _BRIEF_MULTI_SPACE_RE = re.compile(r"[ \t]{2,}")
 _BRIEF_MULTI_NEWLINE_RE = re.compile(r"\n{3,}")
 _BRIEF_EMPTY_SEP_LINE_RE = re.compile(r"^[|·,，;；—\-\s]+$")
 
 _BRIEF_SNAKE_REPLACEMENTS: tuple[tuple[re.Pattern[str], str], ...] = (
-    (re.compile(r"\bbreadth_above_50ma_pct\b", re.IGNORECASE), "50日线广度占比"),
-    (re.compile(r"\btop_breadth_divergence\b", re.IGNORECASE), "高位广度背离"),
-    (re.compile(r"\bbreadth_washout_50ma\b", re.IGNORECASE), "50日线广度冰点"),
-    (re.compile(r"\bnegative_amplifying\b", re.IGNORECASE), "负Gamma放大波动"),
-    (re.compile(r"\bcredit_stress_spike\b", re.IGNORECASE), "信用利差警报"),
-    (re.compile(r"\bpositive_dampening\b", re.IGNORECASE), "正Gamma压波缓冲"),
-    (re.compile(r"\bvix_inversion_exit\b", re.IGNORECASE), "VIX 倒挂解除"),
-    (re.compile(r"\bbackground_context\b", re.IGNORECASE), "中期背景"),
-    (re.compile(r"\brel_1d_vs_spy_pct\b", re.IGNORECASE), "当日相对标普超额"),
-    (re.compile(r"\bflow_1d_large_net\b", re.IGNORECASE), "主力大单净流"),
-    (re.compile(r"\bspx_200dma_break\b", re.IGNORECASE), "SPX跌破200日线"),
-    (re.compile(r"\bvix_vix3m_ratio\b", re.IGNORECASE), "VIX/VIX3M比值"),
-    (re.compile(r"\bvix1d_vix_ratio\b", re.IGNORECASE), "VIX1D/VIX比值"),
-    (re.compile(r"\biv_curve_regime\b", re.IGNORECASE), "隐波期限结构"),
-    (re.compile(r"\brsp_spy_20d_pct\b", re.IGNORECASE), "等权相对20日强弱"),
-    (re.compile(r"\bmacro_catalysts\b", re.IGNORECASE), "宏观催化"),
-    (re.compile(r"\bflow_1d_pct_dv\b", re.IGNORECASE), "净流占成交额比"),
-    (re.compile(r"\bcredit_funding\b", re.IGNORECASE), "信用与融资"),
-    (re.compile(r"\bmacro_calendar\b", re.IGNORECASE), "宏观日历"),
-    (re.compile(r"\bwarning_events\b", re.IGNORECASE), "预警事件"),
-    (re.compile(r"\btheme_laggards\b", re.IGNORECASE), "主题领跌"),
-    (re.compile(r"\btheme_leaders\b", re.IGNORECASE), "主题领涨"),
-    (re.compile(r"\bpanic_washout\b", re.IGNORECASE), "恐慌抛售出清"),
-    (re.compile(r"\btrend_breadth\b", re.IGNORECASE), "趋势与广度"),
-    (re.compile(r"\bfunding_state\b", re.IGNORECASE), "流动性状态"),
-    (re.compile(r"\bdisplay_label\b", re.IGNORECASE), "板块名称"),
-    (re.compile(r"\bmacro_stress\b", re.IGNORECASE), "宏观四柱压力"),
-    (re.compile(r"\brisk_signals\b", re.IGNORECASE), "风险信号"),
-    (re.compile(r"\bshort_sample\b", re.IGNORECASE), "样本偏短"),
-    (re.compile(r"\brates_carry\b", re.IGNORECASE), "利率与套息"),
-    (re.compile(r"\bxl_laggards\b", re.IGNORECASE), "标准板块领跌"),
-    (re.compile(r"\bxl_leaders\b", re.IGNORECASE), "标准板块领涨"),
-    (re.compile(r"\bvol_tail\b", re.IGNORECASE), "波动尾部"),
-    (re.compile(r"\bbackwardation\b", re.IGNORECASE), "期限倒挂"),
-    (re.compile(r"\btightening\b", re.IGNORECASE), "流动性边际收紧"),
-    (re.compile(r"\bcontango\b", re.IGNORECASE), "正斜率升水"),
-    (re.compile(r"\bHY_OAS\b"), "高收益信用利差"),
-    (re.compile(r"\bBAA10Y\b"), "投资级信用利差"),
-    (re.compile(r"\bUS10Y\b"), "10年期美债收益率"),
-    (re.compile(r"\bRV20\b"), "20日实现波动率"),
-    (re.compile(r"\bGREEN\b"), "常态均衡"),
-    (re.compile(r"\bYELLOW\b"), "谨慎观察"),
-    (re.compile(r"\bRED\b"), "高压防御"),
-    (re.compile(r"\balert\b", re.IGNORECASE), "警戒观察"),
+    (_ascii_tok("cashification_signal_codes"), "现金化预警信号"),
+    (_ascii_tok("weekly_implied_move_pct"), "周度隐含波动幅"),
+    (_ascii_tok("breadth_above_50ma_pct"), "50日线广度占比"),
+    (_ascii_tok("top_breadth_divergence"), "高位广度背离"),
+    (_ascii_tok("breadth_washout_50ma"), "50日线广度冰点"),
+    (_ascii_tok("negative_amplifying"), "负Gamma放大波动"),
+    (_ascii_tok("credit_stress_spike"), "信用利差警报"),
+    (_ascii_tok("vol_term_hysteresis"), "波动期限滞后状态"),
+    (_ascii_tok("positive_dampening"), "正Gamma压波缓冲"),
+    (_ascii_tok("vix_inversion_exit"), "VIX 倒挂解除"),
+    (_ascii_tok("background_context"), "中期背景"),
+    (_ascii_tok("rel_1d_vs_spy_pct"), "当日相对标普超额"),
+    (_ascii_tok("flow_1d_large_net"), "主力大单净流"),
+    (_ascii_tok("spx_200dma_break"), "SPX跌破200日线"),
+    (_ascii_tok("collateral_state"), "抵押品状态"),
+    (_ascii_tok("descriptive_only"), "仅作描述"),
+    (_ascii_tok("expected_ranges"), "预期区间"),
+    (_ascii_tok("vix_vix3m_ratio"), "VIX/VIX3M比值"),
+    (_ascii_tok("vix1d_vix_ratio"), "VIX1D/VIX比值"),
+    (_ascii_tok("iv_curve_regime"), "隐波期限结构"),
+    (_ascii_tok("rsp_spy_20d_pct"), "等权相对20日强弱"),
+    (_ascii_tok("macro_catalysts"), "宏观催化"),
+    (_ascii_tok("flow_1d_pct_dv"), "净流占成交额比"),
+    (_ascii_tok("credit_funding"), "信用与融资"),
+    (_ascii_tok("macro_calendar"), "宏观日历"),
+    (_ascii_tok("warning_events"), "预警事件"),
+    (_ascii_tok("vix_term_state"), "波动期限状态"),
+    (_ascii_tok("market_summary"), "市场摘要"),
+    (_ascii_tok("theme_laggards"), "主题领跌"),
+    (_ascii_tok("theme_leaders"), "主题领涨"),
+    (_ascii_tok("panic_washout"), "恐慌抛售出清"),
+    (_ascii_tok("trend_breadth"), "趋势与广度"),
+    (_ascii_tok("funding_state"), "流动性状态"),
+    (_ascii_tok("display_label"), "板块名称"),
+    (_ascii_tok("daily_verdict"), "每日定调"),
+    (_ascii_tok("macro_stress"), "宏观四柱压力"),
+    (_ascii_tok("risk_signals"), "风险信号"),
+    (_ascii_tok("short_sample"), "样本偏短"),
+    (_ascii_tok("rates_carry"), "利率与套息"),
+    (_ascii_tok("xl_laggards"), "标准板块领跌"),
+    (_ascii_tok("xl_leaders"), "标准板块领涨"),
+    (_ascii_tok("latest_vrp"), "波动率风险溢价"),
+    (_ascii_tok("gex_regime"), "Gamma格局"),
+    (_ascii_tok("vol_tail"), "波动尾部"),
+    (_ascii_tok("spx_gex"), "标普Gamma敞口"),
+    (_ascii_tok("backwardation"), "期限倒挂"),
+    (_ascii_tok("unavailable"), "暂缺"),
+    (_ascii_tok("tightening"), "流动性边际收紧"),
+    (_ascii_tok("contango"), "正斜率升水"),
+    (_ascii_tok("stressed"), "承压"),
+    (_ascii_tok("ample"), "流动性充裕"),
+    (_ascii_tok("flat"), "走平"),
+    (_ascii_tok("HY_OAS", ignore_case=False), "高收益信用利差"),
+    (_ascii_tok("BAA10Y", ignore_case=False), "投资级信用利差"),
+    (_ascii_tok("US10Y", ignore_case=False), "10年期美债收益率"),
+    (_ascii_tok("RV20", ignore_case=False), "20日实现波动率"),
+    (_ascii_tok("UNKNOWN", ignore_case=False), "数据不足"),
+    (_ascii_tok("GREEN", ignore_case=False), "常态均衡"),
+    (_ascii_tok("YELLOW", ignore_case=False), "谨慎观察"),
+    (_ascii_tok("RED", ignore_case=False), "高压防御"),
+    (_ascii_tok("alert"), "警戒观察"),
 )
 
 _HUMAN_PILLAR_LABELS: dict[str, str] = {
@@ -360,6 +399,8 @@ _HUMAN_GAMMA_LABELS: dict[str, str] = {
     "positive_dampening": "正Gamma压波缓冲",
     "negative_amplifying": "负Gamma放大波动",
     "neutral": "中性Gamma",
+    "unavailable": "暂缺",
+    "unknown": "暂缺",
 }
 _HUMAN_EVENT_LABELS: dict[str, str] = {
     "panic_washout": "恐慌抛售出清",
@@ -389,8 +430,16 @@ _HUMAN_QUADRANT_LABELS: dict[str, str] = {
 }
 
 
+def _scrub_generic_snake_match(match: re.Match[str]) -> str:
+    token = match.group(1)
+    if token.lower() == "as_of":
+        return token
+    else:
+        return ""
+
+
 def _sanitize_brief_markdown(text: str) -> str:
-    """Strip hashes, trailing `as_of`, stray backticks, internal flags & leaked snake_case."""
+    """Strip hashes, trailing `as_of`, backticks, internal flags & leaked snake_case/enums."""
     cleaned = _BRIEF_HASH_TOKEN_RE.sub("", str(text or ""))
     while True:
         nxt = _BRIEF_TRAILING_AS_OF_RE.sub("", cleaned)
@@ -398,13 +447,22 @@ def _sanitize_brief_markdown(text: str) -> str:
             break
         else:
             cleaned = nxt
-    cleaned = _BRIEF_INLINE_BACKTICK_RE.sub(r"\1", cleaned)
+    cleaned = _BRIEF_FENCED_CODE_RE.sub("", cleaned)
+    cleaned = cleaned.replace("`", "")
     cleaned = _BRIEF_INTERNAL_FLAG_RE.sub("", cleaned)
     cleaned = _BRIEF_EMPTY_WARNING_EVENTS_RE.sub("", cleaned)
     cleaned = _BRIEF_BOOL_ASSIGN_RE.sub("", cleaned)
     for pat, repl in _BRIEF_SNAKE_REPLACEMENTS:
         cleaned = pat.sub(repl, cleaned)
+    cleaned = _BRIEF_GENERIC_SNAKE_RE.sub(_scrub_generic_snake_match, cleaned)
     cleaned = _BRIEF_EMPTY_PARENS_RE.sub("", cleaned)
+    cleaned = _BRIEF_CJK_EQ_RE.sub(r"\1：\2", cleaned)
+    cleaned = _BRIEF_ORPHAN_EQ_RE.sub("", cleaned)
+    cleaned = _BRIEF_ASCII_COMMA_BEFORE_CJK_PUNCT_RE.sub(r"\1", cleaned)
+    cleaned = _BRIEF_DUP_PUNCT_RE.sub(r"\1", cleaned)
+    cleaned = _BRIEF_PUNCT_BEFORE_END_RE.sub(r"\1", cleaned)
+    cleaned = _BRIEF_PUNCT_AFTER_OPEN_RE.sub(r"\1", cleaned)
+    cleaned = _BRIEF_PUNCT_BEFORE_CLOSE_RE.sub(r"\1", cleaned)
     lines: list[str] = []
     for raw_line in cleaned.replace("\r\n", "\n").split("\n"):
         line = _BRIEF_INLINE_SPACE_BEFORE_PUNCT_RE.sub(r"\1", raw_line)
@@ -956,7 +1014,10 @@ def _enrich_daily_brief_volatility(
     vix_vix3m_ratio: float | None = None
     ratios = iv_curve.get("ratios")
     for item in ratios if isinstance(ratios, list) else ():
-        if isinstance(item, Mapping) and str(item.get("key") or "").upper() == "VIX_VIX3M":
+        if (
+            isinstance(item, Mapping)
+            and str(item.get("key") or "").upper() == "VIX_VIX3M"
+        ):
             vix_vix3m_ratio = context_pack._finite_float(item.get("ratio"))
             break
         else:
@@ -1140,7 +1201,9 @@ def _fetch_daily_brief_screens(
 
 
 def _fmt_brief_sector_row_zh(item: Mapping[str, Any]) -> str:
-    label = str(item.get("display_label") or item.get("label") or item.get("symbol") or "未知")
+    label = str(
+        item.get("display_label") or item.get("label") or item.get("symbol") or "未知"
+    )
     parts: list[str] = [label]
     rel_1d = context_pack._finite_float(item.get("rel_1d_vs_spy_pct"))
     if rel_1d is not None:
@@ -1196,9 +1259,15 @@ def _format_daily_brief_human_facts(
 ) -> str:
     """Format deterministic brief facts into clean Chinese prose (zero raw snake_case/enums)."""
     lines: list[str] = [f"参考交易日：{as_of or '缺失'}"]
-    radar = facts_payload.get("radar") if isinstance(facts_payload.get("radar"), Mapping) else {}
+    radar = (
+        facts_payload.get("radar")
+        if isinstance(facts_payload.get("radar"), Mapping)
+        else {}
+    )
     sectors = (
-        facts_payload.get("sectors") if isinstance(facts_payload.get("sectors"), Mapping) else {}
+        facts_payload.get("sectors")
+        if isinstance(facts_payload.get("sectors"), Mapping)
+        else {}
     )
     vol = (
         facts_payload.get("volatility")
@@ -1217,7 +1286,11 @@ def _format_daily_brief_human_facts(
     )
 
     lines.append("\n### 一、宏观四柱压力与资金主线")
-    ms = radar.get("macro_stress") if isinstance(radar.get("macro_stress"), Mapping) else None
+    ms = (
+        radar.get("macro_stress")
+        if isinstance(radar.get("macro_stress"), Mapping)
+        else None
+    )
     if ms is not None:
         ms_lbl = str(
             ms.get("state_label")
@@ -1240,12 +1313,18 @@ def _format_daily_brief_human_facts(
     else:
         pass
 
-    dv = radar.get("daily_verdict") if isinstance(radar.get("daily_verdict"), Mapping) else {}
+    dv = (
+        radar.get("daily_verdict")
+        if isinstance(radar.get("daily_verdict"), Mapping)
+        else {}
+    )
     if dv:
         posture = str(dv.get("posture_label") or "").strip()
         headline = str(dv.get("headline") or "").strip()
         if posture or headline:
-            lines.append(f"- 盘面定调：{posture}{' · ' if posture and headline else ''}{headline}")
+            lines.append(
+                f"- 盘面定调：{posture}{' · ' if posture and headline else ''}{headline}"
+            )
         else:
             pass
     else:
@@ -1253,7 +1332,9 @@ def _format_daily_brief_human_facts(
 
     raw_funding = radar.get("funding_state")
     if isinstance(raw_funding, str) and raw_funding.strip():
-        f_zh = _HUMAN_FUNDING_LABELS.get(raw_funding.strip().lower(), raw_funding.strip())
+        f_zh = _HUMAN_FUNDING_LABELS.get(
+            raw_funding.strip().lower(), raw_funding.strip()
+        )
         lines.append(f"- 流动性状态：{f_zh}")
     else:
         pass
@@ -1307,7 +1388,11 @@ def _format_daily_brief_human_facts(
     else:
         pass
 
-    warn_ev = radar.get("warning_events") if isinstance(radar.get("warning_events"), list) else []
+    warn_ev = (
+        radar.get("warning_events")
+        if isinstance(radar.get("warning_events"), list)
+        else []
+    )
     if warn_ev:
         w_names = [
             str(it.get("name") or it.get("key") or "")
@@ -1330,7 +1415,9 @@ def _format_daily_brief_human_facts(
         if isinstance(hyst, Mapping):
             vr = context_pack._finite_float(hyst.get("ratio"))
             if iv_zh == "数据不足" and hyst.get("term_state"):
-                iv_zh = _HUMAN_TERM_LABELS.get(str(hyst.get("term_state")).lower(), "数据不足")
+                iv_zh = _HUMAN_TERM_LABELS.get(
+                    str(hyst.get("term_state")).lower(), "数据不足"
+                )
             else:
                 pass
         else:
@@ -1346,7 +1433,9 @@ def _format_daily_brief_human_facts(
     else:
         pass
 
-    latest_vrp = vol.get("latest_vrp") if isinstance(vol.get("latest_vrp"), Mapping) else None
+    latest_vrp = (
+        vol.get("latest_vrp") if isinstance(vol.get("latest_vrp"), Mapping) else None
+    )
     if latest_vrp is not None:
         v_lv = context_pack._finite_float(latest_vrp.get("vix"))
         rv20 = context_pack._finite_float(latest_vrp.get("rv20"))
@@ -1360,32 +1449,102 @@ def _format_daily_brief_human_facts(
     else:
         pass
 
-    gamma_raw = vol.get("gex_regime") or vol.get("dealer_gamma_regime")
+    spx_gex = vol.get("spx_gex") if isinstance(vol.get("spx_gex"), Mapping) else None
+    gamma_raw = (
+        spx_gex.get("gex_regime")
+        if spx_gex is not None
+        else (vol.get("gex_regime") or vol.get("dealer_gamma_regime"))
+    )
     if isinstance(gamma_raw, str) and gamma_raw.strip():
-        g_zh = _HUMAN_GAMMA_LABELS.get(gamma_raw.strip().lower(), gamma_raw.strip())
-        lines.append(f"- 交易商 Gamma 格局：{g_zh}")
+        g_zh = _HUMAN_GAMMA_LABELS.get(gamma_raw.strip().lower(), "暂缺")
+        g_extras: list[str] = []
+        if spx_gex is not None:
+            gex_bn = context_pack._finite_float(spx_gex.get("gex_bn"))
+            gex_pct = context_pack._finite_float(spx_gex.get("gex_pct_1y"))
+            dix_pct = context_pack._finite_float(spx_gex.get("dix_pct"))
+            if gex_bn is not None:
+                g_extras.append(f"净敞口 {gex_bn:+.2f}B")
+            else:
+                pass
+            if gex_pct is not None:
+                g_extras.append(f"1年分位 {gex_pct:.0f}%")
+            else:
+                pass
+            if dix_pct is not None:
+                g_extras.append(f"暗池买盘比 DIX {dix_pct:.1f}%")
+            else:
+                pass
+        else:
+            pass
+        g_extra_txt = f"（{'，'.join(g_extras)}）" if g_extras else ""
+        lines.append(f"- 交易商 Gamma 格局：{g_zh}{g_extra_txt}")
     else:
         pass
 
     exp_ranges = vol.get("expected_ranges")
+    er_bits: list[str] = []
     if isinstance(exp_ranges, Mapping) and exp_ranges:
-        er_bits: list[str] = []
-        for k_er, v_er in exp_ranges.items():
-            if isinstance(v_er, Mapping):
+        sym_map = (
+            exp_ranges.get("symbols")
+            if isinstance(exp_ranges.get("symbols"), Mapping)
+            else exp_ranges
+        )
+        for k_er, v_er in sym_map.items():
+            if not isinstance(v_er, Mapping):
+                continue
+            else:
+                pass
+            horizons = v_er.get("horizons")
+            if isinstance(horizons, Mapping):
+                h_parts: list[str] = []
+                for h_key, h_lbl in (("5d", "周度 ±1σ"), ("1d", "1日 ±1σ")):
+                    h_obj = horizons.get(h_key)
+                    if isinstance(h_obj, Mapping):
+                        lo = context_pack._finite_float(h_obj.get("low"))
+                        hi = context_pack._finite_float(h_obj.get("high"))
+                        sig = context_pack._finite_float(h_obj.get("raw_sigma_pct"))
+                        if lo is not None and hi is not None:
+                            sig_txt = f"（±{sig:.2f}%）" if sig is not None else ""
+                            h_parts.append(f"{h_lbl} {lo:.0f}–{hi:.0f}{sig_txt}")
+                        else:
+                            pass
+                    else:
+                        pass
+                if h_parts:
+                    er_bits.append(f"{k_er} {'，'.join(h_parts)}")
+                else:
+                    pass
+            else:
                 lo = context_pack._finite_float(v_er.get("low") or v_er.get("lower"))
                 hi = context_pack._finite_float(v_er.get("high") or v_er.get("upper"))
                 if lo is not None and hi is not None:
                     er_bits.append(f"{k_er} 预期区间 {lo:.0f}–{hi:.0f}")
                 else:
                     pass
-            else:
-                pass
-        if er_bits:
-            lines.append("- 期权隐含预期区间：" + "；".join(er_bits))
-        else:
-            pass
     else:
         pass
+    if er_bits:
+        lines.append("- 期权隐含预期区间：" + "；".join(er_bits))
+    else:
+        w_mv = vol.get("weekly_implied_move_pct")
+        if isinstance(w_mv, Mapping):
+            mv_bits: list[str] = []
+            spx_w = context_pack._finite_float(w_mv.get("spx_1w_pct"))
+            ndx_w = context_pack._finite_float(w_mv.get("ndx_1w_pct"))
+            if spx_w is not None:
+                mv_bits.append(f"SPX ±{spx_w:.2f}%")
+            else:
+                pass
+            if ndx_w is not None:
+                mv_bits.append(f"NDX ±{ndx_w:.2f}%")
+            else:
+                pass
+            if mv_bits:
+                lines.append("- 期权周度隐含波动幅：" + "，".join(mv_bits))
+            else:
+                pass
+        else:
+            pass
 
     if risk:
         r_code = str(risk.get("regime") or "UNKNOWN")
@@ -1427,7 +1586,9 @@ def _format_daily_brief_human_facts(
                     if wr20 is not None and med20 is not None
                     else ""
                 )
-                lines.append(f"  - {ev_name}【{st_zh}】：{rd_zh}；{ds_zh}{stat_txt}{ss_zh}")
+                lines.append(
+                    f"  - {ev_name}【{st_zh}】：{rd_zh}；{ds_zh}{stat_txt}{ss_zh}"
+                )
         else:
             lines.append("- 结构与拐点事件：当前 6 项事件均未触发或逼近。")
     else:
@@ -1436,22 +1597,34 @@ def _format_daily_brief_human_facts(
     lines.append("\n### 三、主线板块与主题轮动")
     spx_1d = context_pack._finite_float(sectors.get("spx_change_1d_pct"))
     if spx_1d is not None:
-        lines.append(f"- 标普当日基准涨跌：{spx_1d:+.2f}%（以下板块数值均为相对标普超额 pp）")
+        lines.append(
+            f"- 标普当日基准涨跌：{spx_1d:+.2f}%（以下板块数值均为相对标普超额 pp）"
+        )
     else:
         pass
 
-    xl_lead = sectors.get("xl_leaders") if isinstance(sectors.get("xl_leaders"), list) else []
-    xl_lag = sectors.get("xl_laggards") if isinstance(sectors.get("xl_laggards"), list) else []
+    xl_lead = (
+        sectors.get("xl_leaders") if isinstance(sectors.get("xl_leaders"), list) else []
+    )
+    xl_lag = (
+        sectors.get("xl_laggards")
+        if isinstance(sectors.get("xl_laggards"), list)
+        else []
+    )
     bg_xl_lead = (
         sectors.get("background_xl_leaders")
         if isinstance(sectors.get("background_xl_leaders"), list)
         else []
     )
     if xl_lead:
-        lines.append("- 标准 11 板块当日领涨：" + "；".join(_fmt_brief_sector_row_zh(x) for x in xl_lead))
+        lines.append(
+            "- 标准 11 板块当日领涨："
+            + "；".join(_fmt_brief_sector_row_zh(x) for x in xl_lead)
+        )
         if xl_lag:
             lines.append(
-                "- 标准 11 板块当日领跌：" + "；".join(_fmt_brief_sector_row_zh(x) for x in xl_lag)
+                "- 标准 11 板块当日领跌："
+                + "；".join(_fmt_brief_sector_row_zh(x) for x in xl_lag)
             )
         else:
             pass
@@ -1463,9 +1636,15 @@ def _format_daily_brief_human_facts(
     else:
         pass
 
-    th_lead = sectors.get("theme_leaders") if isinstance(sectors.get("theme_leaders"), list) else []
+    th_lead = (
+        sectors.get("theme_leaders")
+        if isinstance(sectors.get("theme_leaders"), list)
+        else []
+    )
     th_lag = (
-        sectors.get("theme_laggards") if isinstance(sectors.get("theme_laggards"), list) else []
+        sectors.get("theme_laggards")
+        if isinstance(sectors.get("theme_laggards"), list)
+        else []
     )
     bg_th_lead = (
         sectors.get("background_theme_leaders")
@@ -1473,10 +1652,14 @@ def _format_daily_brief_human_facts(
         else []
     )
     if th_lead:
-        lines.append("- 细分主题当日领涨：" + "；".join(_fmt_brief_sector_row_zh(x) for x in th_lead))
+        lines.append(
+            "- 细分主题当日领涨："
+            + "；".join(_fmt_brief_sector_row_zh(x) for x in th_lead)
+        )
         if th_lag:
             lines.append(
-                "- 细分主题当日领跌：" + "；".join(_fmt_brief_sector_row_zh(x) for x in th_lag)
+                "- 细分主题当日领跌："
+                + "；".join(_fmt_brief_sector_row_zh(x) for x in th_lag)
             )
         else:
             pass
@@ -1489,14 +1672,24 @@ def _format_daily_brief_human_facts(
         pass
 
     if not xl_lead and not th_lead:
-        all_lead = sectors.get("leaders") if isinstance(sectors.get("leaders"), list) else []
-        all_lag = sectors.get("laggards") if isinstance(sectors.get("laggards"), list) else []
+        all_lead = (
+            sectors.get("leaders") if isinstance(sectors.get("leaders"), list) else []
+        )
+        all_lag = (
+            sectors.get("laggards") if isinstance(sectors.get("laggards"), list) else []
+        )
         if all_lead:
-            lines.append("- 当日领涨板块：" + "；".join(_fmt_brief_sector_row_zh(x) for x in all_lead))
+            lines.append(
+                "- 当日领涨板块："
+                + "；".join(_fmt_brief_sector_row_zh(x) for x in all_lead)
+            )
         else:
             pass
         if all_lag:
-            lines.append("- 当日领跌板块：" + "；".join(_fmt_brief_sector_row_zh(x) for x in all_lag))
+            lines.append(
+                "- 当日领跌板块："
+                + "；".join(_fmt_brief_sector_row_zh(x) for x in all_lag)
+            )
         else:
             pass
     else:
