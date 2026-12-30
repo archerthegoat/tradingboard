@@ -1526,6 +1526,31 @@ _NODES: dict[str, Any] = {
         "scenario_paths:^spx_scenario_paths milestones:[^spx_milestone] "
         "scenario_method:s"
     ),
+    "cs_rank_row": _o(
+        "symbol:s asset_class:s sector:s raw:n? z_sector_neutral:n? rank_pct:n? decile:i?"
+    ),
+    "quant_ranks": _o(
+        "schema_version:s tier:s factor:s as_of:s? survivorship_status:s promotable:b "
+        "factors_included:[s] count:i rows:[^cs_rank_row]"
+    ),
+    "cs_factor_eval_item": _o(
+        "factor_id:s family:s? version:s? sha256:s? preregistered_at:s? protocol:s split:s "
+        "tier:s survivorship_status:s promotable:b n_dates:i median_n:n? ic_mean:n? ic_ir:n? "
+        "ic_hac_t:n? mono_rho:n? qspread_net_ann:n? qspread_hac_t:n? turnover:n? decay63:n? "
+        "max_corr:n? verdict:s fail_reasons:[s] data_sha:s denom_basis:s?"
+    ),
+    "quant_factors": _o(
+        "schema_version:s protocol:s oos_start:s embargo_sessions:i count:i "
+        "items:[^cs_factor_eval_item]"
+    ),
+    "quant_compute": _o(
+        "schema_version:s protocol:s engine_version:s dry_run:b oos_accessed:b as_of:s? "
+        "as_of_by_tier:o eval_count:i score_rows:i evals:[o]"
+    ),
+    "quant_freeze_tier_b": _o(
+        "schema_version:s idempotent_replay:b dry_run:b id:i? as_of:s tier:s factor_id:s "
+        "universe_count:i top_decile:[s] bottom_decile:[s] prev_row_hash:s? row_hash:s"
+    ),
 }
 
 _COMMAND_NODE: dict[str, str] = {
@@ -1560,6 +1585,10 @@ _COMMAND_NODE: dict[str, str] = {
     "math stationarity": "math_stationarity",
     "math regime-matrix": "math_regime_matrix",
     "math cross-asset": "math_cross_asset",
+    "quant ranks": "quant_ranks",
+    "quant factors": "quant_factors",
+    "quant compute": "quant_compute",
+    "quant freeze-tier-b": "quant_freeze_tier_b",
     "simulate run": "simulate_run",
     "simulate list": "simulate_list",
     "simulate get": "simulate_run",

@@ -3146,6 +3146,142 @@ MIGRATIONS = [
         END;
     END;
     """,
+    # 35: v23 Cross-Sectional Factor Engine (`cs_factor_defs`, `cs_scores`, `cs_factor_eval`,
+    # and append-only SHA-256 hash-chained `cs_forward_ledger` for Tier B forward OOS freeze).
+    # Zero mutation to existing `event_trials`, `strategy_trials`, or `strategies` rows/triggers.
+    """
+    CREATE TABLE IF NOT EXISTS cs_factor_defs (
+        id TEXT PRIMARY KEY CHECK (typeof(id) = 'text' AND length(trim(id)) > 0),
+        family TEXT NOT NULL CHECK (typeof(family) = 'text' AND length(trim(family)) > 0),
+        spec_json TEXT NOT NULL CHECK (
+            typeof(spec_json) = 'text'
+            AND json_valid(spec_json) = 1
+            AND json_type(spec_json) = 'object'
+        ),
+        tier TEXT NOT NULL CHECK (tier IN ('A', 'B', 'AB')),
+        version TEXT NOT NULL CHECK (typeof(version) = 'text' AND length(trim(version)) > 0),
+        sha256 TEXT NOT NULL CHECK (typeof(sha256) = 'text' AND length(sha256) = 64),
+        preregistered_at TEXT NOT NULL CHECK (
+            typeof(preregistered_at) = 'text' AND length(trim(preregistered_at)) > 0
+        )
+    );
+    CREATE TABLE IF NOT EXISTS cs_scores (
+        as_of TEXT NOT NULL CHECK (typeof(as_of) = 'text' AND length(as_of) = 10),
+        tier TEXT NOT NULL CHECK (tier IN ('A', 'B')),
+        symbol TEXT NOT NULL CHECK (typeof(symbol) = 'text' AND length(trim(symbol)) > 0),
+        factor_id TEXT NOT NULL CHECK (typeof(factor_id) = 'text' AND length(trim(factor_id)) > 0),
+        raw REAL CHECK (raw IS NULL OR typeof(raw) IN ('real', 'integer')),
+        z_sector_neutral REAL CHECK (
+            z_sector_neutral IS NULL OR typeof(z_sector_neutral) IN ('real', 'integer')
+        ),
+        rank_pct REAL CHECK (
+            rank_pct IS NULL OR (
+                typeof(rank_pct) IN ('real', 'integer')
+                AND rank_pct >= 0.0
+                AND rank_pct <= 1.0
+            )
+        ),
+        decile INTEGER CHECK (
+            decile IS NULL OR (typeof(decile) = 'integer' AND decile BETWEEN 1 AND 10)
+        ),
+        PRIMARY KEY (as_of, tier, symbol, factor_id)
+    );
+    CREATE INDEX IF NOT EXISTS idx_cs_scores_as_of_tier_factor
+        ON cs_scores (as_of, tier, factor_id);
+    CREATE INDEX IF NOT EXISTS idx_cs_scores_symbol_as_of
+        ON cs_scores (symbol, as_of);
+    CREATE TABLE IF NOT EXISTS cs_factor_eval (
+        factor_id TEXT NOT NULL CHECK (typeof(factor_id) = 'text' AND length(trim(factor_id)) > 0),
+        protocol TEXT NOT NULL CHECK (typeof(protocol) = 'text' AND length(trim(protocol)) > 0),
+        split TEXT NOT NULL DEFAULT 'dev' CHECK (split IN ('dev', 'forward_oos')),
+        tier TEXT NOT NULL DEFAULT 'A' CHECK (tier IN ('A', 'B')),
+        n_dates INTEGER NOT NULL CHECK (typeof(n_dates) = 'integer' AND n_dates >= 0),
+        median_n REAL CHECK (median_n IS NULL OR typeof(median_n) IN ('real', 'integer')),
+        ic_mean REAL CHECK (ic_mean IS NULL OR typeof(ic_mean) IN ('real', 'integer')),
+        ic_ir REAL CHECK (ic_ir IS NULL OR typeof(ic_ir) IN ('real', 'integer')),
+        ic_hac_t REAL CHECK (ic_hac_t IS NULL OR typeof(ic_hac_t) IN ('real', 'integer')),
+        mono_rho REAL CHECK (mono_rho IS NULL OR typeof(mono_rho) IN ('real', 'integer')),
+        qspread_net_ann REAL CHECK (
+            qspread_net_ann IS NULL OR typeof(qspread_net_ann) IN ('real', 'integer')
+        ),
+        qspread_hac_t REAL CHECK (
+            qspread_hac_t IS NULL OR typeof(qspread_hac_t) IN ('real', 'integer')
+        ),
+        turnover REAL CHECK (turnover IS NULL OR typeof(turnover) IN ('real', 'integer')),
+        decay63 REAL CHECK (decay63 IS NULL OR typeof(decay63) IN ('real', 'integer')),
+        max_corr REAL CHECK (max_corr IS NULL OR typeof(max_corr) IN ('real', 'integer')),
+        verdict TEXT NOT NULL CHECK (
+            verdict IN ('promoted', 'diagnostic_pass', 'fail', 'insufficient_data')
+        ),
+        fail_json TEXT NOT NULL CHECK (
+            typeof(fail_json) = 'text'
+            AND json_valid(fail_json) = 1
+            AND json_type(fail_json) = 'array'
+        ),
+        data_sha TEXT NOT NULL CHECK (typeof(data_sha) = 'text' AND length(data_sha) = 64),
+        denom_basis TEXT CHECK (denom_basis IS NULL OR typeof(denom_basis) = 'text'),
+        PRIMARY KEY (factor_id, protocol, split, tier),
+        CHECK (tier != 'B' OR verdict != 'promoted')
+    );
+    CREATE TABLE IF NOT EXISTS cs_forward_ledger (
+        id INTEGER PRIMARY KEY AUTOINCREMENT,
+        created_at TEXT NOT NULL CHECK (
+            typeof(created_at) = 'text' AND length(trim(created_at)) > 0
+        ),
+        as_of TEXT NOT NULL CHECK (typeof(as_of) = 'text' AND length(as_of) = 10),
+        tier TEXT NOT NULL CHECK (tier = 'B'),
+        factor_id TEXT NOT NULL CHECK (typeof(factor_id) = 'text' AND length(trim(factor_id)) > 0),
+        universe_count INTEGER NOT NULL CHECK (
+            typeof(universe_count) = 'integer' AND universe_count >= 0
+        ),
+        top_decile_json TEXT NOT NULL CHECK (
+            typeof(top_decile_json) = 'text'
+            AND json_valid(top_decile_json) = 1
+            AND json_type(top_decile_json) = 'array'
+        ),
+        bottom_decile_json TEXT NOT NULL CHECK (
+            typeof(bottom_decile_json) = 'text'
+            AND json_valid(bottom_decile_json) = 1
+            AND json_type(bottom_decile_json) = 'array'
+        ),
+        payload_json TEXT NOT NULL CHECK (
+            typeof(payload_json) = 'text'
+            AND json_valid(payload_json) = 1
+            AND json_type(payload_json) = 'object'
+        ),
+        prev_row_hash TEXT CHECK (prev_row_hash IS NULL OR typeof(prev_row_hash) = 'text'),
+        row_hash TEXT NOT NULL UNIQUE CHECK (
+            typeof(row_hash) = 'text' AND length(row_hash) = 64
+        ),
+        UNIQUE (as_of, tier, factor_id)
+    );
+    CREATE TRIGGER IF NOT EXISTS trg_cs_forward_ledger_no_update
+    BEFORE UPDATE ON cs_forward_ledger
+    BEGIN
+        SELECT RAISE(ABORT, 'cs_forward_ledger is append-only');
+    END;
+    CREATE TRIGGER IF NOT EXISTS trg_cs_forward_ledger_no_delete
+    BEFORE DELETE ON cs_forward_ledger
+    BEGIN
+        SELECT RAISE(ABORT, 'cs_forward_ledger is append-only');
+    END;
+    CREATE TRIGGER IF NOT EXISTS trg_cs_forward_ledger_append_only_insert
+    BEFORE INSERT ON cs_forward_ledger
+    BEGIN
+        SELECT CASE
+            WHEN EXISTS (SELECT 1 FROM cs_forward_ledger WHERE id = NEW.id)
+                THEN RAISE(ABORT, 'cs_forward_ledger is append-only: REPLACE is forbidden')
+            WHEN EXISTS (SELECT 1 FROM cs_forward_ledger WHERE row_hash = NEW.row_hash)
+                THEN RAISE(ABORT, 'cs_forward_ledger duplicate row_hash is forbidden')
+            WHEN NEW.id != -1
+                THEN RAISE(ABORT, 'cs_forward_ledger explicit id is forbidden')
+            WHEN NEW.prev_row_hash IS NOT (
+                SELECT row_hash FROM cs_forward_ledger ORDER BY id DESC LIMIT 1
+            )
+                THEN RAISE(ABORT, 'cs_forward_ledger hash chain mismatch on insert')
+        END;
+    END;
+    """,
 ]
 
 _INIT_LOCK = threading.Lock()

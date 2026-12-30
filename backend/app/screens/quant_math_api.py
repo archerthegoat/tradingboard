@@ -318,6 +318,10 @@ class FactorScreenResultModel(BaseModel):
     hac_alpha_p_value: float | None = None
     hac_alpha_net_t_stat: float | None = None
     mimic_turnover_ann: float | None = None
+    cs_ic_hac_t_stat: float | None = None
+    proto_v1_passed: bool = False
+    proto_v1_verdict: str | None = None
+    proto_v1_fail_reasons: list[str] = Field(default_factory=list)
     ols_r_squared: float | None = None
     ols_condition_number: float | None = None
     ols_valid: bool
