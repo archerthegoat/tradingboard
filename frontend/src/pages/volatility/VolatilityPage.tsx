@@ -35,14 +35,14 @@ import { OptionsStructureCard } from './OptionsStructureCard'
 type VolStageTab = 'vrp' | 'term'
 
 const VOL_STAGE_OPTIONS: readonly SegmentedOption<VolStageTab>[] = [
-  { value: 'vrp', label: 'VIX vs RV20 (VRP)' },
+  { value: 'vrp', label: 'VIX 与 20 日实际波动' },
   { value: 'term', label: 'VIX 期限结构' },
 ]
 
 const REGIME_STYLE: Record<VolatilityScreen['iv_curve']['regime'], { label: string; tone: StatusBadgeTone; stroke: string }> = {
-  contango: { label: '正向（Contango）', tone: 'pos', stroke: CHART_COLORS.pos },
-  flat: { label: '趋平（Flat）', tone: 'warn', stroke: CHART_COLORS.warn },
-  backwardation: { label: '倒挂（Backwardation）', tone: 'neg', stroke: CHART_COLORS.neg },
+  contango: { label: '正向升水', tone: 'pos', stroke: CHART_COLORS.pos },
+  flat: { label: '趋平', tone: 'warn', stroke: CHART_COLORS.warn },
+  backwardation: { label: '倒挂', tone: 'neg', stroke: CHART_COLORS.neg },
   unknown: { label: '数据不足', tone: 'neutral', stroke: CHART_COLORS.benchB },
 }
 const TERM_NODES = ['VIX9D', 'VIX', 'VIX3M', 'VIX6M'] as const
@@ -271,7 +271,7 @@ export function VolatilityPage({ embedded = false }: { embedded?: boolean } = {}
           <ModuleCard
             moduleId={`volatility:${stageTab}`}
             kind="volatility_chart"
-            title={stageTab === 'term' ? 'CBOE VIX 期限结构（VIX9D → VIX6M）' : 'VIX vs RV20 (VRP 恐慌溢价)'}
+            title={stageTab === 'term' ? 'CBOE VIX 期限结构（VIX9D → VIX6M）' : 'VIX 与 20 日已实现波动率（VRP 波动溢价）'}
             subtitle={`截至 ${data.as_of ?? '—'} · 区间 ${range}`}
             asOf={data.as_of ?? null}
             route="/market?tab=volatility"

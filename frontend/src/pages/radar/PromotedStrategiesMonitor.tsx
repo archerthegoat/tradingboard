@@ -181,11 +181,11 @@ export function PortfolioExposureAndPulse({
         </div>
 
         <Link
-          to="/quant?tab=strategies"
+          to="/quant/lab?mode=overlay"
           data-testid="view-strategy-traces-link"
           className="inline-flex items-center gap-1 whitespace-nowrap font-medium text-info transition-colors hover:text-primary"
         >
-          <span>查看策略信号轨迹</span>
+          <span>前往研究实验室</span>
           <ArrowRight className="h-3.5 w-3.5" aria-hidden="true" />
         </Link>
       </div>
@@ -237,7 +237,7 @@ export function PortfolioExposureAndPulse({
                     {sigErr && <span className="text-secondary">· {sigErr}</span>}
                   </div>
                   <Link
-                    to={`/quant?tab=strategies&skey=${encodeURIComponent(strategy.key)}&sv=${strategy.version}&stab=signal`}
+                    to="/quant/lab?mode=overlay"
                     className="shrink-0 whitespace-nowrap font-medium text-info hover:text-primary"
                   >
                     详情 →
@@ -263,7 +263,7 @@ export function PortfolioExposureAndPulse({
                       <span className="text-secondary">· {reasonText}</span>
                     </div>
                     <Link
-                      to={`/quant?tab=strategies&skey=${encodeURIComponent(strategy.key)}&sv=${strategy.version}&stab=signal`}
+                      to="/quant/lab?mode=overlay"
                       className="shrink-0 whitespace-nowrap font-medium text-info hover:text-primary"
                     >
                       详情 →

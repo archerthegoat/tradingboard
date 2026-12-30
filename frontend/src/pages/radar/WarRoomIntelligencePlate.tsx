@@ -63,7 +63,7 @@ export function WarRoomIntelligencePlate({
       {aiBrief}
 
       {/* Row 1 (6/6): SPX 5D Cone & Volume PCR | Sector & Theme Momentum */}
-      <div className="grid grid-cols-1 gap-5 lg:grid-cols-12 lg:items-stretch">
+      <div className="grid grid-cols-1 gap-5 lg:grid-cols-12 lg:items-start">
         <div className="tb-plate flex min-w-0 flex-col p-5 sm:p-6 lg:col-span-6">
           <RadarExpectedRangesSection
             volatility={volatility}

@@ -35,7 +35,7 @@ function decorateTextNode(text: string, onSelectSymbol?: (symbol: string) => voi
         <code
           key={`cit-${keyIdx++}`}
           data-testid="tb-citation-pill"
-          className="mx-0.5 inline-flex items-center rounded border border-info/25 bg-info/10 px-1.5 py-0.5 font-mono text-xs text-info"
+          className="mx-0.5 inline-flex items-center rounded border border-border bg-elevated/50 px-1 py-px font-mono text-xs text-muted opacity-75"
         >
           {token}
         </code>,

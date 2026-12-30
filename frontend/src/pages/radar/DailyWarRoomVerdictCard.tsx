@@ -78,13 +78,13 @@ function formatFedExpectation(fed: FedRatePathModel | null | undefined): {
   const title = fed.stance_label_zh || undefined
   if (bp >= 12.5) {
     return {
-      text: `降${Math.round(bp)}bp${steps != null ? `/${steps.toFixed(1)}次` : ''}`,
+      text: `降${Math.round(bp)}bp${steps != null ? ` (${Math.abs(steps).toFixed(1)}次)` : ''}`,
       title,
     }
   }
   if (bp <= -12.5) {
     return {
-      text: `加${Math.round(Math.abs(bp))}bp${steps != null ? `/${Math.abs(steps).toFixed(1)}次` : ''}`,
+      text: `加${Math.round(Math.abs(bp))}bp${steps != null ? ` (${Math.abs(steps).toFixed(1)}次)` : ''}`,
       title,
     }
   }
@@ -253,7 +253,7 @@ export function DailyWarRoomVerdictCard({
         const isFed = normKey === 'fed_12m' || normKey === 'fed'
         return {
           key: chip.key,
-          label: isVolTerm ? 'VIX/VIX3M 期限' : chip.label,
+          label: chip.label,
           value: resolvedValue,
           subtext: chipSubtext,
           title: chipTooltip ?? (isFed ? fedExpectation.title : undefined),
@@ -280,19 +280,19 @@ export function DailyWarRoomVerdictCard({
       },
       {
         key: 'vol_term',
-        label: 'VIX/VIX3M',
+        label: '波动期限',
         value: volTermText,
         testId: 'hero-vol-term',
       },
       {
         key: 'opex',
-        label: 'OPEX',
+        label: '期权到期',
         value: opexLabel,
         testId: 'ribbon-opex',
       },
       {
         key: 'fed_12m',
-        label: 'FED 12M',
+        label: '利率预期',
         value: fedExpectation.text,
         title: fedExpectation.title,
         testId: 'ribbon-fed-12m',
@@ -346,27 +346,29 @@ export function DailyWarRoomVerdictCard({
             )}
           </div>
 
-          {/* Prominent Scannable KPI Tile Grid (semantic tone ONLY on the state tile) */}
+          {/* Prominent Scannable KPI Tile Grid (max 6 cols so values never spill at lg/xl) */}
           <div
             data-testid="radar-kpi-tile-bar"
             className={cn(
-              'grid grid-cols-2 gap-2 sm:grid-cols-4',
-              kpiTiles.length >= 6
-                ? 'xl:grid-cols-7'
-                : kpiTiles.length === 5
-                  ? 'xl:grid-cols-6'
-                  : 'xl:grid-cols-5',
+              'grid grid-cols-2 gap-2 sm:grid-cols-3',
+              kpiTiles.length >= 5
+                ? 'xl:grid-cols-6'
+                : kpiTiles.length === 4
+                  ? 'xl:grid-cols-5'
+                  : kpiTiles.length === 3
+                    ? 'xl:grid-cols-4'
+                    : 'xl:grid-cols-3',
             )}
           >
             <div
               data-testid="radar-state-pill"
               className={cn(
-                'flex min-w-0 flex-col justify-between gap-1 rounded-xl border px-3 py-2',
+                'flex min-w-0 flex-col justify-between gap-1 overflow-hidden rounded-xl border px-3 py-2',
                 STATE_TILE_TONE_CLS[statePillTone],
               )}
             >
               <span className="truncate text-xs font-medium leading-none text-muted">市场状态</span>
-              <span className="text-sm font-semibold leading-snug tracking-tight xl:text-base">
+              <span className="truncate text-sm font-semibold leading-snug tracking-tight xl:text-base">
                 {statePillLabel}
               </span>
             </div>
@@ -376,7 +378,7 @@ export function DailyWarRoomVerdictCard({
                 key={tile.key}
                 data-testid={tile.testId}
                 title={tile.title}
-                className="flex min-w-0 flex-col justify-between gap-1 rounded-xl border border-border bg-elevated/75 px-3 py-2"
+                className="flex min-w-0 flex-col justify-between gap-1 overflow-hidden rounded-xl border border-border bg-elevated/75 px-3 py-2"
               >
                 <span className="truncate text-xs font-medium leading-none text-muted">
                   {tile.label}
@@ -384,7 +386,7 @@ export function DailyWarRoomVerdictCard({
                 <div className="flex min-w-0 flex-wrap items-baseline gap-x-1.5 gap-y-0.5">
                   <strong
                     data-testid={tile.valueTestId}
-                    className="font-mono text-sm font-semibold leading-snug text-primary tabular-nums whitespace-nowrap xl:text-[15px]"
+                    className="min-w-0 max-w-full truncate font-mono text-sm font-semibold leading-snug text-primary tabular-nums xl:text-[15px]"
                   >
                     {tile.odometer ? <OpticalOdometer value={tile.value} /> : tile.value}
                   </strong>

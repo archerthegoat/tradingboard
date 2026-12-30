@@ -969,6 +969,56 @@ export type RiskRegimeSummaryModel = S<'RiskRegimeSummaryModel'>
 export type RegimeForwardStatsModel = S<'RegimeForwardStatsModel'>
 export type RiskEventModel = S<'RiskEventModel'>
 export type SpxSeriesModel = S<'SpxSeriesModel'>
+export type RiskEventDetailScreen = S<'RiskEventDetailScreen'>
+export type EventTriggerEpisodeModel = S<'EventTriggerEpisodeModel'>
+export type EventStudyPathPointModel = S<'EventStudyPathPointModel'>
+export type ActiveEpisodePathModel = S<'ActiveEpisodePathModel'>
+export type IndicatorSubSeriesModel = S<'IndicatorSubSeriesModel'>
+export type RiskOverlayLabScreen = S<'RiskOverlayLabScreen'>
+export type OverlayMetricsModel = S<'OverlayMetricsModel'>
+export type OverlayEraRowModel = S<'OverlayEraRowModel'>
+export type OverlaySeriesModel = S<'OverlaySeriesModel'>
+
+export type RiskRangeKey = '5Y' | '10Y' | 'MAX'
+export type RiskCreditSource = 'baa10y' | 'hy_oas'
+export type RiskOverlayTarget = 'SPY' | 'QQQ'
+export type RiskOverlayRule =
+  | 'macro_red'
+  | 'macro_caution_or_red'
+  | 'spx_below_200dma'
+  | 'vix_backwardation'
+  | 'macro_red_or_spx200'
+  | 'spx200_and_vix_inv'
+export type RiskOverlayDefensiveExposure = 0 | 25 | 50 | 75
+
+export type RiskLabEventQueryParams = {
+  event_id: string
+  range?: RiskRangeKey
+  cooldown_days?: number
+  spx_5d_drop_pct?: number | null
+  vix_min?: number | null
+  breadth_max_pct?: number | null
+  ratio_max?: number | null
+  confirm_days?: number | null
+  chg_20d_bp?: number | null
+  pct_1y_min?: number | null
+  credit_source?: RiskCreditSource | null
+  below_days?: number | null
+  dist_52w_pct?: number | null
+  rsp_spy_20d_pct?: number | null
+  rsp_pct63_max?: number | null
+  as_of?: string | null
+}
+
+export type RiskLabOverlayQueryParams = {
+  target?: RiskOverlayTarget
+  rule?: RiskOverlayRule
+  defensive_exposure?: RiskOverlayDefensiveExposure
+  exit_confirm_days?: number
+  slippage_bps?: number
+  range?: RiskRangeKey
+  as_of?: string | null
+}
 
 export const riskSignalsQuery = queryOptions({
   queryKey: ['risk-signals'],
@@ -978,6 +1028,109 @@ export const riskSignalsQuery = queryOptions({
   queryFn: async ({ signal }): Promise<RiskSignalsScreen> =>
     unwrap(await api.GET('/api/screens/risk-signals', { signal }), '风险信号读取失败'),
 })
+
+export const riskEventDetailQuery = (eventId: string, range: RiskRangeKey = 'MAX') => {
+  const cleaned = eventId.trim()
+  return queryOptions({
+    queryKey: ['risk-event-detail', cleaned, range] as const,
+    staleTime: Infinity,
+    gcTime: PARAMETERIZED_GC_TIME_MS,
+    retry: false,
+    placeholderData: keepPreviousData,
+    queryFn: async ({ signal }): Promise<RiskEventDetailScreen> =>
+      unwrap(
+        await api.GET('/api/screens/risk-signals/events/{event_id}', {
+          params: { path: { event_id: cleaned }, query: { range } },
+          signal,
+        }),
+        '事件详情读取失败',
+      ),
+  })
+}
+
+export const riskLabEventQuery = (params: RiskLabEventQueryParams) => {
+  const eventId = params.event_id.trim()
+  const range = params.range ?? 'MAX'
+  const cooldownDays = params.cooldown_days ?? 20
+  const cleanQuery: Record<string, string | number> = {
+    event_id: eventId,
+    range,
+    cooldown_days: cooldownDays,
+  }
+  const optionalKeys = [
+    'spx_5d_drop_pct',
+    'vix_min',
+    'breadth_max_pct',
+    'ratio_max',
+    'confirm_days',
+    'chg_20d_bp',
+    'pct_1y_min',
+    'credit_source',
+    'below_days',
+    'dist_52w_pct',
+    'rsp_spy_20d_pct',
+    'rsp_pct63_max',
+    'as_of',
+  ] as const
+  for (const k of optionalKeys) {
+    const val = params[k]
+    if (val !== undefined && val !== null && val !== '') {
+      cleanQuery[k] = val
+    }
+  }
+  return queryOptions({
+    queryKey: ['risk-lab-event', cleanQuery] as const,
+    staleTime: 30_000,
+    gcTime: PARAMETERIZED_GC_TIME_MS,
+    retry: false,
+    placeholderData: keepPreviousData,
+    queryFn: async ({ signal }): Promise<RiskEventDetailScreen> =>
+      unwrap(
+        await api.GET('/api/screens/risk-signals/lab/event', {
+          params: {
+            query: cleanQuery as unknown as components['schemas'] extends never
+              ? never
+              : { event_id: string; range?: RiskRangeKey; cooldown_days?: number },
+          },
+          signal,
+        }),
+        '事件参数实验计算失败',
+      ),
+  })
+}
+
+export const riskLabOverlayQuery = (params: RiskLabOverlayQueryParams = {}) => {
+  const target: RiskOverlayTarget = params.target ?? 'SPY'
+  const rule: RiskOverlayRule = params.rule ?? 'macro_red'
+  const defensiveExposure: RiskOverlayDefensiveExposure = params.defensive_exposure ?? 0
+  const exitConfirmDays = params.exit_confirm_days ?? 3
+  const slippageBps = params.slippage_bps ?? 5
+  const range: RiskRangeKey = params.range ?? '10Y'
+  const queryObj = {
+    target,
+    rule,
+    defensive_exposure: defensiveExposure,
+    exit_confirm_days: exitConfirmDays,
+    slippage_bps: slippageBps,
+    range,
+    ...(params.as_of ? { as_of: params.as_of } : {}),
+  }
+  return queryOptions({
+    queryKey: ['risk-lab-overlay', queryObj] as const,
+    staleTime: 30_000,
+    gcTime: PARAMETERIZED_GC_TIME_MS,
+    retry: false,
+    placeholderData: keepPreviousData,
+    queryFn: async ({ signal }): Promise<RiskOverlayLabScreen> =>
+      unwrap(
+        await api.GET('/api/screens/risk-signals/lab/overlay', {
+          params: { query: queryObj },
+          signal,
+        }),
+        '风控叠加回测计算失败',
+      ),
+  })
+}
 
 export const productionSignalsQuery = queryOptions({
   queryKey: ['production-signals'],

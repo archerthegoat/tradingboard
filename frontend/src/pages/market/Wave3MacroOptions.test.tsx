@@ -123,7 +123,7 @@ describe('v17 OptionsStructureCard (Volume PCR & OPEX only, zero static GEX)', (
 
     renderWithProviders(<OptionsStructureCard optionsStructure={sample} />)
     const opexBox = screen.getByTestId('options-opex-context')
-    expect(within(opexBox).getByText('OPEX 当日')).toBeInTheDocument()
+    expect(within(opexBox).getByText('期权到期当日')).toBeInTheDocument()
     expect(within(opexBox).getByText('2027-01-15')).toBeInTheDocument()
     expect(within(opexBox).getByText(/D-28/)).toBeInTheDocument()
 

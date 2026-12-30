@@ -138,6 +138,7 @@ export function LightweightChartWrapper({
   visibleLogicalTail,
   visibleRange,
   visibleLogicalRange,
+  focusNonce,
   paneTitle,
   headerRight,
   showHudLegend = true,
@@ -171,6 +172,7 @@ export function LightweightChartWrapper({
   visibleLogicalTail?: number
   visibleRange?: { from: string; to: string } | null
   visibleLogicalRange?: { from: number; to: number } | null
+  focusNonce?: number
   paneTitle?: string
   headerRight?: ReactNode
   showHudLegend?: boolean
@@ -635,6 +637,7 @@ export function LightweightChartWrapper({
     }
   }, [
     allDates,
+    focusNonce,
     hasData,
     series,
     seriesByTime,
@@ -708,7 +711,7 @@ export function LightweightChartWrapper({
   const visibleLegendSeries = useMemo(() => series.filter((s) => !s.hideInLegend), [series])
   const displayDate = activeTime ?? allDates[allDates.length - 1] ?? null
   const showZoomReset = interactive && isZoomed
-  const showPaneTitle = Boolean(!frameless && paneTitle)
+  const showPaneTitle = Boolean(paneTitle)
   const showHeader = Boolean(
     (showHudLegend && (showPaneTitle || visibleLegendSeries.length > 0)) ||
       headerRight ||

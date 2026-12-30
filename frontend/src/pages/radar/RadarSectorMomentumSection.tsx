@@ -30,54 +30,64 @@ const SECTOR_SCOPE_OPTIONS = [
   { value: 'xl', label: '标准 11' },
 ] as const
 
-const TREEMAP_SHORT_LABELS: Readonly<Record<string, string>> = {
+const TREEMAP_FULL_LABELS: Readonly<Record<string, string>> = {
   XLK: '科技',
-  XLC: '通信',
-  XLY: '可选',
-  XLP: '必选',
+  XLC: '通信服务',
+  XLY: '可选消费',
+  XLP: '必选消费',
   XLE: '能源',
   XLF: '金融',
-  XLV: '医疗',
+  XLV: '医疗健康',
   XLI: '工业',
   XLB: '材料',
-  XLU: '公用',
+  XLU: '公用事业',
   XLRE: '地产',
   SMH: '半导体',
   SOXX: '半导体',
   IGV: '软件',
   SKYY: '云计算',
-  CIBR: '网络',
+  CIBR: '网络安全',
   XRT: '零售',
-  XME: '金属',
-  DTCR: '数据',
-  GRID: '电网',
-  ITA: '军工',
-  XBI: '生科',
+  XME: '金属矿业',
+  DTCR: '数据中心',
+  GRID: '电网设备',
+  ITA: '航空军工',
+  XBI: '生物科技',
   KRE: '区域银行',
-  MEM: '存储',
+  MEM: '存储芯片',
   OPTX: '光通信',
   SERV: '服务器',
   AIPOWER: 'AI电力',
-  AIDC: 'AI云',
-  QUANTUM: '量子',
-  ORBITAL: '航天',
+  AIDC: 'AI数据中心',
+  QUANTUM: '量子计算',
+  ORBITAL: '商业航天',
   ROBOTICS: '机器人',
   FINTECH: '金融科技',
-  DEFENSE_TECH: '国防',
-  CYBERSEC: '网安',
-  RETAIL: '零售',
+  DEFENSE_TECH: '国防科技',
+  CYBERSEC: '网络安全',
+  RETAIL: '零售消费',
 }
 
-function getTreemapShortLabel(symbol: string, fallback: string): string {
-  const mapped = TREEMAP_SHORT_LABELS[symbol.toUpperCase()]
+const TREEMAP_DISPLAY_CODES: Readonly<Record<string, string>> = {
+  DEFENSE_TECH: 'DEF',
+  CYBERSEC: 'CYBR',
+  FINTECH: 'FINT',
+  ROBOTICS: 'ROBO',
+  QUANTUM: 'QNTM',
+  ORBITAL: 'ORBT',
+  AIPOWER: 'AIPW',
+  RETAIL: 'RTL',
+}
+
+function getTreemapDisplayLabel(symbol: string, fallback: string): string {
+  const mapped = TREEMAP_FULL_LABELS[symbol.toUpperCase()]
   if (mapped) return mapped
-  const trimmed = fallback.trim()
-  if (trimmed.length <= 4) return trimmed
-  return trimmed.slice(0, 4)
+  return fallback.trim() || symbol
 }
 
-function tileFlexWeight(score: number): number {
-  return Math.min(4.2, Math.max(1.0, 0.9 + Math.abs(score) * 0.85))
+function getTreemapDisplayCode(symbol: string): string {
+  const upper = symbol.toUpperCase()
+  return TREEMAP_DISPLAY_CODES[upper] ?? upper.replace(/_/g, ' ')
 }
 
 const SECTOR_HORIZON_OPTIONS = [
@@ -157,15 +167,25 @@ function tileTintStyle(score: number, maxAbs: number): { backgroundColor: string
   }
 }
 
-/** Packs sectors into balanced rows proportional to relative magnitude (capped to prevent tiny unreadable tiles). */
-function buildTreemapRows(items: readonly RankedSectorItem[]): RankedSectorItem[][] {
-  if (items.length <= 4) return items.length > 0 ? [[...items]] : []
-  const perRow = items.length <= 6 ? 3 : items.length <= 12 ? 4 : 5
-  const rows: RankedSectorItem[][] = []
-  for (let i = 0; i < items.length; i += perRow) {
-    rows.push(items.slice(i, i + perRow))
+/** Balanced Top 8 leaders + Bottom 7 laggards (deduplicated, sorted descending) when >15 items. */
+function selectBalancedTreemapItems(
+  allSorted: readonly RankedSectorItem[],
+  scope: SectorRankScope,
+): RankedSectorItem[] {
+  if (scope === 'xl' || allSorted.length <= 15) {
+    return [...allSorted]
   }
-  return rows
+  const topLeaders = allSorted.slice(0, 8)
+  const bottomLaggards = allSorted.slice(-7)
+  const seen = new Set<string>()
+  const out: RankedSectorItem[] = []
+  for (const item of [...topLeaders, ...bottomLaggards]) {
+    if (seen.has(item.symbol)) continue
+    seen.add(item.symbol)
+    out.push(item)
+  }
+  out.sort((a, b) => b.score - a.score || a.symbol.localeCompare(b.symbol))
+  return out
 }
 
 function SectorRankRow({
@@ -279,14 +299,16 @@ export function RadarSectorMomentumSection({
 
   const viewOptions = useMemo(
     () => [
-      { value: 'treemap' as const, label: '热力树图' },
+      { value: 'treemap' as const, label: '热力网格' },
       { value: 'bars' as const, label: `${horizonLabel} 动量柱` },
     ],
     [horizonLabel],
   )
 
-  const treemapItems = useMemo(() => allSorted.slice(0, 15), [allSorted])
-  const treemapRows = useMemo(() => buildTreemapRows(treemapItems), [treemapItems])
+  const treemapItems = useMemo(
+    () => selectBalancedTreemapItems(allSorted, sectorScope),
+    [allSorted, sectorScope],
+  )
 
   const maxAbsBars = useMemo(() => {
     const visible = [...leaders, ...laggards]
@@ -371,88 +393,82 @@ export function RadarSectorMomentumSection({
         <div className="tb-porcelain flex flex-1 flex-col justify-between gap-2.5 p-3">
           {treemapItems.length > 0 ? (
             <>
+              <div className="flex items-center justify-between px-0.5 text-xs text-muted">
+                <span>
+                  {allSorted.length > 15 && sectorScope !== 'xl'
+                    ? `共 ${allSorted.length} 项 · 精选前 8 领涨与后 7 领跌`
+                    : `共 ${treemapItems.length} 项 · 相对 SPY (${horizonLabel})`}
+                </span>
+              </div>
               <div
                 role="group"
-                aria-label={`${horizonLabel} 相对 SPY 板块热力树图`}
+                aria-label={`${horizonLabel} 相对 SPY 板块热力网格`}
                 data-testid="sector-treemap-grid"
-                className="flex flex-col gap-1.5"
+                className="grid grid-cols-2 gap-2 sm:grid-cols-3"
               >
-                {treemapRows.map((row, rowIdx) => {
-                  const rowWeightSum = row.reduce((acc, item) => acc + tileFlexWeight(item.score), 0)
+                {treemapItems.map((sec) => {
+                  const displayLabel = getTreemapDisplayLabel(sec.symbol, sec.label)
+                  const displayCode = getTreemapDisplayCode(sec.symbol)
+                  const tint = tileTintStyle(sec.score, maxAbsMap)
+                  const isSelected = activeFooterItem?.symbol === sec.symbol
+                  const badgeLabel =
+                    sec.symbol === topLeaderSymbol
+                      ? '领涨'
+                      : sec.symbol === topLaggardSymbol && sec.symbol !== topLeaderSymbol
+                        ? '领跌'
+                        : null
                   return (
-                  <div key={rowIdx} className="flex gap-1.5">
-                    {row.map((sec) => {
-                      const flexWeight = tileFlexWeight(sec.score)
-                      const areaShare = flexWeight / Math.max(1, rowWeightSum)
-                      const shortLabel = getTreemapShortLabel(sec.symbol, sec.label)
-                      const symSizeCls = areaShare >= 0.34 ? 'text-sm' : 'text-xs'
-                      const labelSizeCls = 'text-xs'
-                      const tint = tileTintStyle(sec.score, maxAbsMap)
-                      const isSelected = activeFooterItem?.symbol === sec.symbol
-                      const badgeLabel =
-                        sec.symbol === topLeaderSymbol
-                          ? '领涨'
-                          : sec.symbol === topLaggardSymbol && sec.symbol !== topLeaderSymbol
-                            ? '领跌'
-                            : null
-                      return (
-                        <button
-                          key={sec.symbol}
-                          type="button"
-                          data-testid={`treemap-tile-${sec.symbol}`}
-                          data-badge={badgeLabel ?? undefined}
-                          title={`${sec.symbol} · ${sec.label}（${horizonLabel} vs SPY ${fmtSignedPp(sec.score, 2)}）`}
-                          aria-pressed={isSelected}
-                          onMouseEnter={() => setFocusedSymbol(sec.symbol)}
-                          onFocus={() => setFocusedSymbol(sec.symbol)}
-                          onClick={() => setFocusedSymbol(sec.symbol)}
-                          style={{
-                            flexGrow: flexWeight,
-                            flexBasis: 0,
-                            backgroundColor: tint.backgroundColor,
-                            borderColor: isSelected ? 'var(--tb-info)' : tint.borderColor,
-                          }}
+                    <button
+                      key={sec.symbol}
+                      type="button"
+                      data-testid={`treemap-tile-${sec.symbol}`}
+                      data-badge={badgeLabel ?? undefined}
+                      title={`${displayLabel} · ${sec.symbol}（${horizonLabel} vs SPY ${fmtSignedPp(sec.score, 2)}）`}
+                      aria-pressed={isSelected}
+                      onMouseEnter={() => setFocusedSymbol(sec.symbol)}
+                      onFocus={() => setFocusedSymbol(sec.symbol)}
+                      onClick={() => setFocusedSymbol(sec.symbol)}
+                      style={{
+                        backgroundColor: tint.backgroundColor,
+                        borderColor: isSelected ? 'var(--tb-info)' : tint.borderColor,
+                      }}
+                      className={cn(
+                        'flex min-h-[78px] min-w-0 flex-col justify-between gap-2 rounded-lg border px-3 py-2.5 text-left transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring',
+                        isSelected && 'ring-1 ring-info/40',
+                      )}
+                    >
+                      <div className="flex items-start justify-between gap-1.5">
+                        <span className="text-sm font-semibold leading-snug text-primary">
+                          {displayLabel}
+                        </span>
+                        {badgeLabel && (
+                          <span
+                            data-role="leader-badge"
+                            className={cn(
+                              'shrink-0 rounded px-1.5 py-0.5 text-xs font-medium leading-none',
+                              badgeLabel === '领涨'
+                                ? 'bg-pos/[0.14] text-pos'
+                                : 'bg-neg/[0.14] text-neg',
+                            )}
+                          >
+                            {badgeLabel}
+                          </span>
+                        )}
+                      </div>
+                      <div className="flex items-baseline justify-between gap-1.5 tabular-nums">
+                        <span className="font-mono text-xs text-muted">
+                          {displayCode}
+                        </span>
+                        <span
                           className={cn(
-                            'flex min-h-[82px] min-w-0 flex-col justify-between rounded-lg border px-2.5 py-2 text-left transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring',
-                            isSelected && 'ring-1 ring-info/40',
+                            'shrink-0 font-mono text-xs font-semibold leading-tight',
+                            sec.score >= 0 ? 'text-pos' : 'text-neg',
                           )}
                         >
-                          <div className="flex flex-wrap items-center justify-between gap-1">
-                            <span className={cn('font-mono font-semibold leading-tight text-primary whitespace-nowrap', symSizeCls)}>
-                              {sec.symbol}
-                            </span>
-                            {badgeLabel && (
-                              <span
-                                data-role="leader-badge"
-                                className={cn(
-                                  'shrink-0 rounded px-1.5 py-0.5 text-xs font-medium leading-none',
-                                  badgeLabel === '领涨'
-                                    ? 'bg-pos/[0.14] text-pos'
-                                    : 'bg-neg/[0.14] text-neg',
-                                )}
-                              >
-                                {badgeLabel}
-                              </span>
-                            )}
-                          </div>
-                          <div className="flex flex-wrap items-baseline justify-between gap-x-1 gap-y-0.5 tabular-nums">
-                            <span className={cn('leading-tight text-secondary whitespace-nowrap', labelSizeCls)}>
-                              {shortLabel}
-                            </span>
-                            <span
-                              className={cn(
-                                'shrink-0 font-mono font-semibold leading-tight whitespace-nowrap',
-                                labelSizeCls,
-                                sec.score >= 0 ? 'text-pos' : 'text-neg',
-                              )}
-                            >
-                              {fmtSignedPp(sec.score, 1)}
-                            </span>
-                          </div>
-                        </button>
-                      )
-                    })}
-                  </div>
+                          {fmtSignedPp(sec.score, 1)}
+                        </span>
+                      </div>
+                    </button>
                   )
                 })}
               </div>
@@ -464,8 +480,8 @@ export function RadarSectorMomentumSection({
                   className="mt-auto flex flex-wrap items-center justify-between gap-2 border-t border-border pt-2.5 text-xs tabular-nums"
                 >
                   <div className="flex min-w-0 flex-wrap items-center gap-x-2.5 gap-y-1">
-                    <span className="font-mono font-semibold text-primary">{activeFooterItem.symbol}</span>
-                    <span className="truncate text-secondary">{activeFooterItem.label}</span>
+                    <span className="font-mono font-semibold text-primary">{getTreemapDisplayCode(activeFooterItem.symbol)}</span>
+                    <span className="truncate text-secondary">{getTreemapDisplayLabel(activeFooterItem.symbol, activeFooterItem.label)}</span>
                     <span className="rounded border border-border bg-elevated px-1.5 py-0.5 text-xs text-muted">
                       {activeFooterItem.scopeTag}
                     </span>

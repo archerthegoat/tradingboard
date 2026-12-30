@@ -173,6 +173,10 @@ function decorateInlineTickers(text: string, onSelectSymbol: (symbol: string) =>
 const INLINE_BOLD_CODE_RE = /(\*\*[^*]+\*\*|`[^`]+`)/g
 const BRIEF_LIST_ITEM_RE = /^(?:[-*•]|\d+\.)\s+(.+)$/
 
+function stripStrayBackticks(text: string): string {
+  return text.includes('`') ? text.replace(/`/g, '') : text
+}
+
 function renderInlineBriefText(text: string, onSelectSymbol: (symbol: string) => void): ReactNode {
   const parts: ReactNode[] = []
   INLINE_BOLD_CODE_RE.lastIndex = 0
@@ -181,29 +185,41 @@ function renderInlineBriefText(text: string, onSelectSymbol: (symbol: string) =>
   let keyIdx = 0
   while (match !== null) {
     if (match.index > lastIdx) {
-      parts.push(<span key={`p-${keyIdx++}`}>{highlightSignedMoves(text.slice(lastIdx, match.index), onSelectSymbol)}</span>)
+      parts.push(
+        <span key={`p-${keyIdx++}`}>
+          {highlightSignedMoves(stripStrayBackticks(text.slice(lastIdx, match.index)), onSelectSymbol)}
+        </span>,
+      )
     }
     const token = match[0]
     if (token.startsWith('**') && token.endsWith('**')) {
       parts.push(
         <strong key={`b-${keyIdx++}`} className="font-semibold text-primary">
-          {highlightSignedMoves(token.slice(2, -2), onSelectSymbol)}
+          {highlightSignedMoves(stripStrayBackticks(token.slice(2, -2)), onSelectSymbol)}
         </strong>,
       )
     } else if (token.startsWith('`') && token.endsWith('`')) {
       parts.push(
-        <code key={`c-${keyIdx++}`} className="rounded bg-elevated px-1 py-px font-mono text-xs text-primary">
-          {token.slice(1, -1)}
-        </code>,
+        <span key={`c-${keyIdx++}`} className="font-medium text-primary">
+          {highlightSignedMoves(token.slice(1, -1), onSelectSymbol)}
+        </span>,
       )
     } else {
-      parts.push(<span key={`f-${keyIdx++}`}>{highlightSignedMoves(token, onSelectSymbol)}</span>)
+      parts.push(
+        <span key={`f-${keyIdx++}`}>
+          {highlightSignedMoves(stripStrayBackticks(token), onSelectSymbol)}
+        </span>,
+      )
     }
     lastIdx = INLINE_BOLD_CODE_RE.lastIndex
     match = INLINE_BOLD_CODE_RE.exec(text)
   }
   if (lastIdx < text.length) {
-    parts.push(<span key={`tail-${keyIdx++}`}>{highlightSignedMoves(text.slice(lastIdx), onSelectSymbol)}</span>)
+    parts.push(
+      <span key={`tail-${keyIdx++}`}>
+        {highlightSignedMoves(stripStrayBackticks(text.slice(lastIdx)), onSelectSymbol)}
+      </span>,
+    )
   }
   return parts.length === 1 ? parts[0] : parts
 }
@@ -223,9 +239,9 @@ function LightweightBriefMarkdown({
   const flushList = () => {
     if (listItems.length === 0) return
     blocks.push(
-      <ul key={`ul-${blockIdx++}`} className="my-1 list-disc space-y-1 pl-5">
+      <ul key={`ul-${blockIdx++}`} className="my-1.5 list-disc space-y-1.5 pl-5">
         {listItems.map((item, idx) => (
-          <li key={idx}>{renderInlineBriefText(item, onSelectSymbol)}</li>
+          <li key={idx} className="leading-[1.68]">{renderInlineBriefText(item, onSelectSymbol)}</li>
         ))}
       </ul>,
     )
@@ -571,12 +587,8 @@ export function DailyAiBriefStrip({
                             {sec.heading}
                           </h3>
                         </div>
-                        <div className="space-y-1.5 text-[13.5px] leading-[1.72] text-primary/90">
-                          {sec.body.split(/\n+/).map((para, pIdx) => (
-                            <p key={pIdx} className="m-0">
-                              {highlightSignedMoves(para.trim(), openQuickFact)}
-                            </p>
-                          ))}
+                        <div className="text-[13.5px] leading-[1.72] text-primary/90">
+                          <LightweightBriefMarkdown content={sec.body} onSelectSymbol={openQuickFact} />
                         </div>
                       </article>
                     )

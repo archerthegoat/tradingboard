@@ -479,7 +479,7 @@ test('v12.0 /radar renders pure deterministic WarRoomIntelligencePlate with ZERO
   expect(within(hud).getByTestId('hero-vol-term')).toHaveTextContent(/升水|趋平|倒挂/)
   expect(within(hud).getByTestId('ribbon-opex')).toBeInTheDocument()
   expect(within(hud).getByTestId('ribbon-fed-12m')).toBeInTheDocument()
-  expect(await within(hud).findByTestId('ribbon-fed-12m')).toHaveTextContent('降50bp/2.0次')
+  expect(await within(hud).findByTestId('ribbon-fed-12m')).toHaveTextContent('降50bp (2.0次)')
   expect(within(hud).queryByTestId('ribbon-pcr')).toBeNull()
   expect(within(hud).getByTestId('ribbon-opex')).toHaveTextContent('D-8')
 
@@ -677,7 +677,7 @@ test('v11.0 /radar surfaces urgent red-light exceptions (pending dossiers, fired
 
   const exposureBar = await screen.findByRole('region', { name: '已晋升策略实时暴露监控' })
   expect(exposureBar).toHaveTextContent('85.0%')
-  expect(within(exposureBar).getByTestId('view-strategy-traces-link')).toHaveAttribute('href', '/quant?tab=strategies')
+  expect(within(exposureBar).getByTestId('view-strategy-traces-link')).toHaveAttribute('href', '/quant/lab?mode=overlay')
   expect(within(exposureBar).queryByText('标普趋势暴露袖子')).toBeNull()
   expect(screen.queryByTestId('event-return-cone-vix_term_stress')).toBeNull()
   expect(screen.queryByRole('region', { name: '生效事件雷达' })).toBeNull()
@@ -783,7 +783,7 @@ test('Legacy 404 fallback surfaces per-strategy role=alert when /api/strategies/
   expect(errAlert).toHaveTextContent('信号服务超时')
   expect(within(errAlert).getByRole('link', { name: /详情/ })).toHaveAttribute(
     'href',
-    '/quant?tab=strategies&skey=fail_closed_sleeve&sv=1&stab=signal',
+    '/quant/lab?mode=overlay',
   )
 })
 

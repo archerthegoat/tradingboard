@@ -35,9 +35,9 @@ const EVENT_LABELS: Record<string, string> = {
   CPI: 'CPI',
   PCE: 'PCE',
   NFP: 'NFP',
-  OPEX: 'OpEx',
-  QUAD_OPEX: 'QuadOpEx',
-  QUADOPEX: 'QuadOpEx',
+  OPEX: '期权到期',
+  QUAD_OPEX: '四巫日',
+  QUADOPEX: '四巫日',
   EARLY_1300: '半日市',
 }
 
@@ -889,10 +889,12 @@ export function SpxPathConeCard({
   compact = true,
   dataOverride,
   compactSummary,
+  disableDragWrapper = false,
 }: {
   compact?: boolean
   dataOverride?: SpxWeeklyPriorsV2Response | null
   compactSummary?: SpxPathCompactSummaryModel | null
+  disableDragWrapper?: boolean
 }) {
   const query = useQuery({
     ...spxWeeklyPriorsQuery(5, 252),
@@ -1356,10 +1358,18 @@ export function SpxPathConeCard({
       )}
 
       <footer className="flex flex-wrap items-center justify-between gap-2 border-t border-border pt-2 text-xs text-muted">
-        <span>FHS 因果条件中位重采样 · 统计学波动推演，非支撑/阻力位</span>
+        <span>历史条件波动推演 · 仅供区间参考，非支撑/阻力位</span>
       </footer>
     </div>
   )
+
+  if (disableDragWrapper) {
+    return (
+      <div data-testid="spx-path-cone-compact" className="min-w-0">
+        {body}
+      </div>
+    )
+  }
 
   return (
     <DraggableContextBlock
