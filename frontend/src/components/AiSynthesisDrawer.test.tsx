@@ -216,11 +216,13 @@ describe('v8 Active DeepSeek Command Copilot Drawer (AiSynthesisDrawer + AiActio
     expect(contextTray).toHaveTextContent('NVDA')
     expect(contextTray).toHaveTextContent('图表：策略 #7 净值曲线')
 
-    // All 7 DSH v9.0 slash commands render in helper bar (/math & /inbox replace /research)
+    // All 7 DSH v9.0 slash commands render in helper bar (/val & /risk replace /combine & /mc)
     const slashBar = screen.getByLabelText('斜杠快捷指令')
-    for (const cmd of ['/alert', '/watch', '/combine', '/mc', '/math', '/inbox', '/explain']) {
+    for (const cmd of ['/alert', '/watch', '/val', '/risk', '/math', '/inbox', '/explain']) {
       expect(within(slashBar).getByText(cmd)).toBeInTheDocument()
     }
+    expect(within(slashBar).queryByText('/combine')).toBeNull()
+    expect(within(slashBar).queryByText('/mc')).toBeNull()
     expect(within(slashBar).queryByText('/research')).toBeNull()
     await userEvent.click(within(slashBar).getByRole('button', { name: /\/alert/ }))
     const textarea = screen.getByLabelText('向 DeepSeek Copilot 发送指令或提问')
@@ -228,7 +230,7 @@ describe('v8 Active DeepSeek Command Copilot Drawer (AiSynthesisDrawer + AiActio
     expect(requestedUrls.some((u) => u.includes('/ai/morning-brief'))).toBe(false)
 
     // Switch to deep mode and send Turn 1
-    await userEvent.click(screen.getByRole('button', { name: '深度推理 (deep)' }))
+    await userEvent.click(screen.getByRole('button', { name: '深度推理' }))
     await userEvent.clear(textarea)
     await userEvent.type(textarea, '分析 NVDA 估值与风险')
     await userEvent.click(screen.getByRole('button', { name: '发送' }))
@@ -584,15 +586,15 @@ describe('v8 Active DeepSeek Command Copilot Drawer (AiSynthesisDrawer + AiActio
     await userEvent.click(within(contextTray).getByRole('button', { name: '移除挂载图表：HY OAS 信用利差' }))
     expect(screen.queryByTestId('copilot-attached-chart-credit-spreads')).toBeNull()
 
-    // Clicking /combine uses combinerState template & typing /mc filters slash bar
+    // Clicking /val uses focusSymbol template & typing /risk filters slash bar
     const slashBar = screen.getByLabelText('斜杠快捷指令')
-    await userEvent.click(within(slashBar).getByRole('button', { name: /\/combine/ }))
-    expect(textarea).toHaveValue('/combine 试算并评估当前策略组合 [1,2,3] (inverse_vol, weekly)')
+    await userEvent.click(within(slashBar).getByRole('button', { name: /\/val/ }))
+    expect(textarea).toHaveValue('/val 深度拆解 NVDA 的业务驱动、估值与风险')
 
     await userEvent.clear(textarea)
-    await userEvent.type(textarea, '/mc')
+    await userEvent.type(textarea, '/risk')
     expect(within(slashBar).getAllByRole('button')).toHaveLength(1)
-    expect(within(slashBar).getByRole('button', { name: /\/mc/ })).toBeInTheDocument()
+    expect(within(slashBar).getByRole('button', { name: /\/risk/ })).toBeInTheDocument()
 
     // Submitting sends POST /ai/chat and displays SSE error cleanly
     await userEvent.click(screen.getByRole('button', { name: '发送' }))
@@ -690,12 +692,12 @@ describe('v8 Active DeepSeek Command Copilot Drawer (AiSynthesisDrawer + AiActio
     expect(textarea).toHaveValue('/watch 把 AVGO 加入 Plan 观察池')
 
     await userEvent.clear(textarea)
-    await userEvent.click(within(slashBar).getByRole('button', { name: /\/combine/ }))
-    expect(textarea).toHaveValue('/combine 试算并评估当前策略组合 [12,15] (inverse_vol, monthly)')
+    await userEvent.click(within(slashBar).getByRole('button', { name: /\/val/ }))
+    expect(textarea).toHaveValue('/val 深度拆解 AVGO 的业务驱动、估值与风险')
 
     await userEvent.clear(textarea)
-    await userEvent.click(within(slashBar).getByRole('button', { name: /\/mc/ }))
-    expect(textarea).toHaveValue('/mc 对策略 #12 运行 3Y 危机加权蒙特卡洛压测')
+    await userEvent.click(within(slashBar).getByRole('button', { name: /\/risk/ }))
+    expect(textarea).toHaveValue('/risk 解读当前系统性风险状态、宏观四柱压力与极端事件触发状态')
 
     await userEvent.clear(textarea)
     await userEvent.click(within(slashBar).getByRole('button', { name: /\/math/ }))

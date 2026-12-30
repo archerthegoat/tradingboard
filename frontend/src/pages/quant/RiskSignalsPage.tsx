@@ -1,7 +1,8 @@
 import { useQuery } from '@tanstack/react-query'
 import type { SeriesMarker, Time } from 'lightweight-charts'
-import { AlertTriangle, CheckCircle2, Info, ShieldAlert } from 'lucide-react'
+import { AlertTriangle, ArrowRight, CheckCircle2, Info, ShieldAlert } from 'lucide-react'
 import { useMemo, useState } from 'react'
+import { Link } from 'react-router'
 import {
   type MacroStressPillarModel,
   marketQuery,
@@ -20,15 +21,16 @@ import { ModuleCard } from '@/components/ModuleCard'
 import { MotionBand } from '@/components/motion'
 import { PageSkeleton, StatusBadge, type StatusBadgeTone } from '@/components/Primitives'
 import { cn } from '@/lib/utils'
+import { QuantSubNav } from './QuantSubNav'
 
 const REGIME_META: Record<
   RiskRegimeSummaryModel['regime'],
   { tone: StatusBadgeTone; shortLabel: string; dotCls: string; ringCls: string }
 > = {
-  GREEN: { tone: 'pos', shortLabel: 'GREEN · 常态', dotCls: 'bg-pos', ringCls: 'border-pos/30 bg-pos/[0.06]' },
-  YELLOW: { tone: 'warn', shortLabel: 'YELLOW · 警惕', dotCls: 'bg-warn', ringCls: 'border-warn/30 bg-warn/[0.07]' },
-  RED: { tone: 'neg', shortLabel: 'RED · 高压', dotCls: 'bg-neg', ringCls: 'border-neg/35 bg-neg/[0.08]' },
-  UNKNOWN: { tone: 'stale', shortLabel: 'UNKNOWN · 待核验', dotCls: 'bg-slate-400', ringCls: 'border-border bg-elevated/70' },
+  GREEN: { tone: 'pos', shortLabel: '常态均衡', dotCls: 'bg-pos', ringCls: 'border-pos/30 bg-pos/[0.06]' },
+  YELLOW: { tone: 'warn', shortLabel: '谨慎观察', dotCls: 'bg-warn', ringCls: 'border-warn/30 bg-warn/[0.07]' },
+  RED: { tone: 'neg', shortLabel: '高压防御', dotCls: 'bg-neg', ringCls: 'border-neg/35 bg-neg/[0.08]' },
+  UNKNOWN: { tone: 'stale', shortLabel: '待核验', dotCls: 'bg-slate-400', ringCls: 'border-border bg-elevated/70' },
 }
 
 const PILLAR_DEFAULT_ORDER = [
@@ -243,15 +245,18 @@ export function RiskSignalsPage() {
     <main className="min-h-0 flex-1 overflow-y-auto overscroll-y-contain pb-24 text-primary">
       <div className="mx-auto flex max-w-[1320px] flex-col gap-5 px-4 pt-5 sm:gap-6 sm:px-7 sm:pt-6">
         {/* Page Header */}
-        <div className="flex flex-wrap items-baseline justify-between gap-2 px-0.5">
-          <div className="flex flex-wrap items-center gap-2.5">
-            <ShieldAlert className="h-5 w-5 shrink-0 text-info" aria-hidden="true" />
-            <h1 className="tb-hero-metallic text-lg font-semibold tracking-tight">风险信号</h1>
-            <span data-testid="risk-regime-header-badge">
-              <StatusBadge tone={regimeMeta.tone}>
-                {summary.label_zh || regimeMeta.shortLabel}
-              </StatusBadge>
-            </span>
+        <div className="flex flex-wrap items-center justify-between gap-3 px-0.5">
+          <div className="flex flex-wrap items-center gap-3">
+            <div className="flex items-center gap-2.5">
+              <ShieldAlert className="h-5 w-5 shrink-0 text-info" aria-hidden="true" />
+              <h1 className="tb-hero-metallic text-lg font-semibold tracking-tight">风险信号</h1>
+              <span data-testid="risk-regime-header-badge">
+                <StatusBadge tone={regimeMeta.tone}>
+                  {summary.label_zh || regimeMeta.shortLabel}
+                </StatusBadge>
+              </span>
+            </div>
+            <QuantSubNav />
           </div>
           <div className="flex flex-wrap items-center gap-3 font-mono text-xs text-muted tabular-nums">
             <span>冷却期 {data.cooldown_days} 交易日</span>
@@ -274,12 +279,12 @@ export function RiskSignalsPage() {
           </div>
         )}
 
-        {/* Card 1: 系统性风险状态机（Risk Radar） */}
+        {/* Card 1: 系统性风险状态机 */}
         <MotionBand index={0}>
           <ModuleCard
             moduleId="quant:risk-radar"
             kind="risk_radar"
-            title="系统性风险状态机（Risk Radar）"
+            title="系统性风险状态机"
             subtitle={`样本期 ${sampleSpan} · 四柱压力 ${summary.stressed_pillar_count}/${summary.available_pillar_count}`}
             asOf={data.as_of ?? null}
             route="/quant"
@@ -474,7 +479,7 @@ export function RiskSignalsPage() {
             moduleId="quant:extreme-events-radar"
             kind="risk_events_radar"
             title="低频极端事件雷达"
-            subtitle={`共 ${events.length} 项客观规则 · 点击事件卡片联动高亮 SPX 历史触发点`}
+            subtitle={`共 ${events.length} 项客观规则 · 点击卡片查看完整历史走势与分布，或在下方切换总览图标记`}
             asOf={data.as_of ?? null}
             route="/quant"
             testId="risk-events-radar-card"
@@ -493,7 +498,7 @@ export function RiskSignalsPage() {
             }
           >
             <div className="flex flex-col gap-5">
-              {/* 6 Event Cards Grid */}
+              {/* 6 Event Cards Grid (direct Link to /quant/events/:eventId; ZERO nested buttons inside Link) */}
               <div
                 data-testid="risk-events-grid"
                 className="grid grid-cols-1 gap-3 md:grid-cols-2 xl:grid-cols-3"
@@ -506,16 +511,14 @@ export function RiskSignalsPage() {
                       ? `${ev.sample_start.slice(0, 4)}–${ev.sample_end.slice(0, 4)}`
                       : '—'
                   return (
-                    <button
+                    <Link
                       key={ev.id}
-                      type="button"
+                      to={`/quant/events/${encodeURIComponent(ev.id)}`}
                       data-testid={`risk-event-card-${ev.id}`}
-                      aria-pressed={selected}
-                      onClick={() => setSelectedEventId(ev.id)}
                       className={cn(
-                        'flex flex-col gap-2.5 rounded-xl border p-4 text-left text-xs transition-all tabular-nums',
+                        'group flex flex-col gap-2.5 rounded-xl border p-4 text-left text-xs transition-all tabular-nums focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring',
                         selected
-                          ? 'border-info bg-info/[0.06] ring-1 ring-info/45'
+                          ? 'border-info/70 bg-info/[0.04]'
                           : 'border-border bg-surface hover:border-border-strong hover:bg-hover/45',
                       )}
                     >
@@ -528,14 +531,14 @@ export function RiskSignalsPage() {
                           ) : (
                             <CheckCircle2 className="h-3.5 w-3.5 shrink-0 text-muted" aria-hidden="true" />
                           )}
-                          <span className="truncate text-sm font-semibold text-primary">{ev.name_zh}</span>
+                          <span className="truncate text-sm font-semibold text-primary group-hover:text-info">
+                            {ev.name_zh}
+                          </span>
                         </div>
                         <div className="flex shrink-0 flex-wrap items-center gap-1">
                           {ev.short_sample && (
                             <span data-testid={`risk-event-short-sample-${ev.id}`}>
-                              <StatusBadge tone="warn">
-                                short_sample
-                              </StatusBadge>
+                              <StatusBadge tone="warn">短样本</StatusBadge>
                             </span>
                           )}
                           <StatusBadge tone={st.tone}>{st.label}</StatusBadge>
@@ -545,12 +548,12 @@ export function RiskSignalsPage() {
                       <p className="m-0 text-xs leading-snug text-secondary">{ev.rule_zh}</p>
 
                       <div className="flex flex-col gap-1 rounded-lg border border-border bg-elevated/75 px-3 py-2 font-mono text-xs">
-                        <div className="flex items-center justify-between gap-2">
-                          <span className="font-sans text-muted">当前读数</span>
+                        <div className="flex items-start justify-between gap-2">
+                          <span className="shrink-0 whitespace-nowrap font-sans text-muted">当前读数</span>
                           <span className="text-right text-primary">{ev.live_reading_zh}</span>
                         </div>
-                        <div className="flex items-center justify-between gap-2">
-                          <span className="font-sans text-muted">距阈值</span>
+                        <div className="flex items-start justify-between gap-2">
+                          <span className="shrink-0 whitespace-nowrap font-sans text-muted">距阈值</span>
                           <span className="text-right text-secondary">{ev.distance_zh}</span>
                         </div>
                         {ev.missing_reason && (
@@ -581,22 +584,54 @@ export function RiskSignalsPage() {
                         </div>
                       </div>
 
-                      <div className="flex items-center justify-between gap-2 text-xs text-muted">
+                      <div className="mt-auto flex flex-wrap items-center justify-between gap-2 border-t border-border/60 pt-2 text-xs text-muted">
                         <span>
                           最差回撤：20D <strong className="font-mono text-neg">{fmtSignedPct(ev.worst_dd_20d)}</strong>
                           {' · '}60D <strong className="font-mono text-neg">{fmtSignedPct(ev.worst_dd_60d)}</strong>
                         </span>
-                        {ev.last_triggered_date && (
-                          <span className="font-mono">最近 {ev.last_triggered_date}</span>
-                        )}
+                        <span className="inline-flex shrink-0 items-center gap-1 font-medium whitespace-nowrap text-info group-hover:text-primary">
+                          <span>详情与历史走势</span>
+                          <ArrowRight className="h-3 w-3" aria-hidden="true" />
+                        </span>
                       </div>
-                    </button>
+                    </Link>
                   )
                 })}
               </div>
 
-              {/* Shared Interactive Zoomable SPX + 200DMA Trigger Chart */}
-              <div className="tb-porcelain flex flex-col gap-2 p-3.5">
+              {/* Separate Inline Event Selector Pill Row + Shared Interactive SPX Overview Chart */}
+              <div className="tb-porcelain flex flex-col gap-2.5 p-3.5">
+                {events.length > 0 && (
+                  <div
+                    role="group"
+                    aria-label="总览图触发标注切换"
+                    data-testid="risk-chart-event-selector"
+                    className="flex flex-wrap items-center gap-1.5 px-0.5"
+                  >
+                    <span className="mr-1 text-xs font-medium text-muted">总览图标记：</span>
+                    {events.map((ev) => {
+                      const active = ev.id === effectiveSelectedId
+                      return (
+                        <button
+                          key={`pill-${ev.id}`}
+                          type="button"
+                          data-testid={`risk-chart-pill-${ev.id}`}
+                          aria-pressed={active}
+                          onClick={() => setSelectedEventId(ev.id)}
+                          className={cn(
+                            'inline-flex items-center gap-1 rounded-full border px-2.5 py-1 text-xs font-medium whitespace-nowrap transition-colors',
+                            active
+                              ? 'border-info/60 bg-info/[0.1] text-info'
+                              : 'border-border bg-surface text-secondary hover:border-border-strong hover:text-primary',
+                          )}
+                        >
+                          <span>{ev.name_zh}</span>
+                          <span className="font-mono text-xs opacity-75">({ev.n_triggers})</span>
+                        </button>
+                      )
+                    })}
+                  </div>
+                )}
                 <LightweightChartWrapper
                   frameless
                   series={spxChartSeries}
@@ -611,7 +646,7 @@ export function RiskSignalsPage() {
                   testId="risk-signals-spx-chart"
                 />
                 <p className="m-0 px-1 text-xs text-muted">
-                  点击上方任意事件卡片切换标注；支持拖拽平移、⌘/Ctrl+滚轮缩放与右上角 [+] / [-] 缩放按钮。
+                  点击上方事件卡片进入详情页查看完整历史走势与分布，或在上方切换总览图标记；支持拖拽平移、⌘/Ctrl+滚轮缩放与右上角 [+] / [-] 缩放按钮。
                   仅作历史客观统计参考，不构成任何买卖建议。
                 </p>
               </div>

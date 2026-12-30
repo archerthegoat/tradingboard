@@ -46,9 +46,13 @@ const loadCommandPalette = () => import('@/components/CommandPalette')
 const loadAiSynthesisDrawer = () => import('@/components/AiSynthesisDrawer')
 const loadQuickFactDrawer = () => import('@/components/QuickFactDrawer')
 
+const loadEventDetailPage = () => import('@/pages/quant/EventDetailPage')
+const loadResearchLabPage = () => import('@/pages/quant/ResearchLabPage')
 const MarketPage = lazy(() => loadMarketPage().then((m) => ({ default: m.MarketPage })))
 const RadarPage = lazy(() => loadRadarPage().then((m) => ({ default: m.RadarPage })))
 const RiskSignalsPage = lazy(() => loadRiskSignalsPage().then((m) => ({ default: m.RiskSignalsPage })))
+const EventDetailPage = lazy(() => loadEventDetailPage().then((m) => ({ default: m.EventDetailPage })))
+const ResearchLabPage = lazy(() => loadResearchLabPage().then((m) => ({ default: m.ResearchLabPage })))
 const CommandPalette = lazy(() => loadCommandPalette().then((m) => ({ default: m.CommandPalette })))
 const ShortcutSheet = lazy(() => loadCommandPalette().then((m) => ({ default: m.ShortcutSheet })))
 const AiSynthesisDrawer = lazy(() => loadAiSynthesisDrawer().then((m) => ({ default: m.AiSynthesisDrawer })))
@@ -646,7 +650,22 @@ function AppShell() {
             <Route path="/valuation/:symbol" element={<Navigate to="/radar" replace />} />
             <Route path="/signals" element={<Navigate to="/quant" replace />} />
             <Route path="/quant" element={<QuantRoute />} />
-            <Route path="/quant/lab" element={<Navigate to="/quant" replace />} />
+            <Route
+              path="/quant/events/:eventId"
+              element={
+                <Suspense fallback={<PageSkeleton />}>
+                  <EventDetailPage />
+                </Suspense>
+              }
+            />
+            <Route
+              path="/quant/lab"
+              element={
+                <Suspense fallback={<PageSkeleton />}>
+                  <ResearchLabPage />
+                </Suspense>
+              }
+            />
             <Route path="/events" element={<EventsLegacyRedirect />} />
             <Route path="/events/*" element={<EventsLegacyRedirect />} />
             <Route path="*" element={<Navigate to="/radar" replace />} />

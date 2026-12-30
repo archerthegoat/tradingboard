@@ -388,7 +388,7 @@ function CommandPaletteDialog({ onClose }: { onClose: () => void }) {
           label: strat.title,
           subtitle: `策略 v${strat.version}`,
           badges: [strat.status === 'promoted' ? '已晋升策略' : '研究策略'],
-          defaultTo: `/quant?tab=strategies&skey=${encodeURIComponent(strat.key)}&sv=${strat.version}`,
+          defaultTo: '/quant/lab?mode=overlay',
         })
       }
 
@@ -400,7 +400,7 @@ function CommandPaletteDialog({ onClose }: { onClose: () => void }) {
           label: ev.name,
           subtitle: ev.target_symbol ? `事件 · ${ev.target_symbol}` : '宏观事件',
           badges: [ev.status === 'published' ? '已挂出事件' : '研究事件'],
-          defaultTo: `/quant?tab=events&key=${encodeURIComponent(ev.key)}&v=${ev.version}`,
+          defaultTo: '/quant',
         })
       }
 

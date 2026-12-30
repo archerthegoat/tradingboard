@@ -107,8 +107,8 @@ function denoiseMilestonePins(
 
 const TIMELINE_EXPLAINER: readonly string[] = [
   '曲线绘制标普 500（SPX）收盘轨迹，并按客观宏观体制实时着色：翡翠绿=常态平稳，琥珀黄=警戒，玫红=高压压力区；背景阴影标出压力持续段落。',
-  '曲线上的里程碑徽标自动去噪标注关键转折：体制切换、VIX≥30 恐慌脉冲、HY_OAS≥5% 信用承压、广度极端低位/推力与状态二同步抛售日。',
-  '点击任意里程碑、拖拽时间轴滑块或点「▶ 回放」，上方「八维宏观压力罗盘」将实时同步至该历史截面的八维状态。',
+  '曲线上的里程碑徽标自动去噪标注关键转折：体制切换、VIX≥30 恐慌脉冲、高收益利差≥5% 信用承压、广度极端低位/推力与状态二同步抛售日。',
+  '点击任意里程碑、拖拽时间轴滑块或点「▶ 回放」，上方「宏观四柱压力」将实时同步至该历史截面的四柱状态。',
 ]
 
 function filterBySpan<T extends { date: string }>(items: readonly T[], anchorDate: string | null, span: TimelineSpan): T[] {
@@ -438,9 +438,9 @@ export function MacroNarrativeTimeline({
     if (isScrubbed) {
       return pinLead
         ? `历史回放 ${activePoint.date}（${pinLead.label_zh}）：SPX ${activePoint.spx_close.toLocaleString('en-US', { maximumFractionDigits: 1 })} · ${pinLead.detail_zh}`
-        : `历史回放 ${activePoint.date}（${regimeStyle.label}）：SPX ${activePoint.spx_close.toLocaleString('en-US', { maximumFractionDigits: 1 })} · 上方八维罗盘已同步至当日截面`
+        : `历史回放 ${activePoint.date}（${regimeStyle.label}）：SPX ${activePoint.spx_close.toLocaleString('en-US', { maximumFractionDigits: 1 })} · 上方四柱状态已同步至当日截面`
     }
-    return `近 ${span} 共标注 ${visiblePins.length} 个关键周期里程碑与 ${visibleZones.length} 段压力区 · 点击任意节点或拖拽下方滑块实时回放八维罗盘`
+    return `近 ${span} 共标注 ${visiblePins.length} 个关键周期里程碑与 ${visibleZones.length} 段压力区 · 点击任意节点或拖拽下方滑块实时回放宏观四柱状态`
   }, [activePins, activePoint, isScrubbed, regimeStyle.label, span, visiblePins.length, visibleZones.length])
 
   const quickPins = useMemo(() => {

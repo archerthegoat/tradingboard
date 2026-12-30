@@ -96,8 +96,8 @@ const POSITIVE_INT_RE = /^[1-9]\d*$/
 const AI_DRAWER_ESC_PRIORITY = ESC_PRIORITY.INSPECTOR + 10
 
 const MODE_OPTIONS = [
-  { value: 'fast', label: '极速 (fast)' },
-  { value: 'deep', label: '深度推理 (deep)' },
+  { value: 'fast', label: '极速' },
+  { value: 'deep', label: '深度推理' },
 ] as const
 
 const SLASH_COMMANDS: readonly SlashCommandItem[] = [
@@ -114,22 +114,16 @@ const SLASH_COMMANDS: readonly SlashCommandItem[] = [
     buildTemplate: (ctx) => `/watch ${ctx.focusSymbol ? `把 ${ctx.focusSymbol} 加入 Plan 观察池` : ''}`,
   },
   {
-    cmd: '/combine',
-    label: '组合试算',
-    description: '试算或钉选多策略组合配方',
-    buildTemplate: (ctx) =>
-      ctx.combinerState?.ids?.length
-        ? `/combine 试算并评估当前策略组合 [${ctx.combinerState.ids.join(',')}] (${ctx.combinerState.weighting}, ${ctx.combinerState.rebalance})`
-        : '/combine ',
+    cmd: '/val',
+    label: '单票估值',
+    description: '深度拆解单票基本面与估值区间',
+    buildTemplate: (ctx) => `/val 深度拆解 ${ctx.focusSymbol ?? 'NVDA'} 的业务驱动、估值与风险`,
   },
   {
-    cmd: '/mc',
-    label: '跑蒙特卡洛',
-    description: '实时压测或保存蒙特卡洛快照',
-    buildTemplate: (ctx) =>
-      ctx.focusStrategy?.id
-        ? `/mc 对策略 #${ctx.focusStrategy.id} 运行 3Y 危机加权蒙特卡洛压测`
-        : '/mc ',
+    cmd: '/risk',
+    label: '风险信号',
+    description: '解读当前风险状态机与极端事件触发情况',
+    buildTemplate: () => '/risk 解读当前系统性风险状态、宏观四柱压力与极端事件触发状态',
   },
   {
     cmd: '/math',
@@ -272,6 +266,35 @@ function deriveRouteFallbackContext(
     }
   }
 
+  if (pathname.startsWith('/quant/events/')) {
+    const seg = pathname.slice('/quant/events/'.length).split('/')[0]?.trim() || null
+    return {
+      page: 'quant',
+      subTab: seg ? `event:${seg}` : 'event-detail',
+      timeRange: rawRange,
+      focusSymbol,
+      focusStrategy,
+      focusEvent: seg ? { id: null, key: seg, version: null } : focusEvent,
+      combinerState: null,
+      chartFocus: null,
+    }
+  }
+
+  if (pathname.startsWith('/quant/lab')) {
+    const modeParam = params.get('mode') === 'overlay' ? 'lab:overlay' : 'lab:event'
+    const labEventId = params.get('event_id')?.trim() || null
+    return {
+      page: 'quant',
+      subTab: modeParam,
+      timeRange: rawRange,
+      focusSymbol,
+      focusStrategy,
+      focusEvent: labEventId ? { id: null, key: labEventId, version: null } : focusEvent,
+      combinerState: null,
+      chartFocus: null,
+    }
+  }
+
   if (pathname.startsWith('/quant') || pathname.startsWith('/signals')) {
     return {
       page: 'quant',
@@ -387,10 +410,8 @@ function buildQuickChips(ctx: AiWorkspaceUiContext): readonly string[] {
         ? `策略 #${ctx.focusStrategy.id}`
         : `策略 ${ctx.focusStrategy.key}`
     return [
-      `诊断 ${stratTag} 的 Dev 样本内表现与潜在脆弱点`,
-      ctx.focusStrategy.id
-        ? `/mc 对策略 #${ctx.focusStrategy.id} 试跑 3Y 危机加权蒙特卡洛`
-        : `评估 ${stratTag} 在高波动分期的回撤与分散作用`,
+      `诊断 ${stratTag} 的样本内表现与潜在脆弱点`,
+      '解读当前系统性风险状态与极端事件触发情况',
       '评估当前策略组合分散度与现金缓冲空间',
     ]
   }
@@ -1476,7 +1497,7 @@ function AiCopilotDrawerPanel({
                   onKeyDown={handleTextareaKeyDown}
                   disabled={sidecarDegradedNoKey}
                   aria-label="向 DeepSeek Copilot 发送指令或提问"
-                  placeholder={`输入问题或 /alert /watch /combine /mc /math /inbox /explain（Enter 发送，Shift+Enter 换行）…`}
+                  placeholder={`输入问题或 /alert /watch /val /risk /math /inbox /explain（Enter 发送，Shift+Enter 换行）…`}
                   className="w-full resize-none rounded-lg border border-border-strong bg-surface px-3 py-2 text-table text-primary outline-none placeholder:text-muted focus:border-info/60"
                 />
                 <div className="flex items-center justify-between gap-2">

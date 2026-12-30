@@ -9,9 +9,9 @@ import { cn } from '@/lib/utils'
 import { isNum } from '@/pages/market/marketFormat'
 
 const OPEX_WINDOW_META: Record<OpexContextModel['opex_window'], { label: string; tone: StatusBadgeTone }> = {
-  opex_day: { label: 'OPEX 当日', tone: 'warn' },
-  opex_week: { label: 'OPEX 当周', tone: 'info' },
-  post_opex: { label: 'OPEX 后过渡期', tone: 'neutral' },
+  opex_day: { label: '期权到期当日', tone: 'warn' },
+  opex_week: { label: '期权到期当周', tone: 'info' },
+  post_opex: { label: '到期后过渡期', tone: 'neutral' },
   mid_cycle: { label: '周期中段', tone: 'neutral' },
 }
 
@@ -86,7 +86,7 @@ function VolumePcrCard({ row }: { row: OptionsVolumePcrRowModel }) {
       </div>
 
       <footer className="flex items-center justify-between gap-2 border-t border-border pt-1.5 text-xs text-muted">
-        <span>Volume PCR (Put ÷ Call)</span>
+        <span>成交量看跌/看涨比 (Put ÷ Call)</span>
         <span className="font-mono">{row.as_of ?? '—'}</span>
       </footer>
     </article>
@@ -126,7 +126,7 @@ export function OptionsStructureCard({
     <ModuleCard
       moduleId="volatility:pcr-opex"
       kind="options_pcr_opex"
-      title="Volume PCR & OPEX"
+      title="成交量 PCR 与期权到期"
       subtitle={subtitle}
       asOf={optionsStructure?.as_of ?? null}
       route="/market?tab=volatility"
@@ -159,7 +159,7 @@ export function OptionsStructureCard({
               </div>
               <div className="flex flex-wrap items-center gap-x-3 gap-y-1 text-secondary">
                 <span>
-                  下次月度 OPEX：
+                  下次月度期权到期：
                   <span className="ml-1 font-mono font-semibold text-primary">{opex.next_monthly_opex}</span>
                 </span>
                 <span className="text-muted">
@@ -170,7 +170,7 @@ export function OptionsStructureCard({
               </div>
             </>
           ) : (
-            <p className="text-muted">暂无 OPEX 月度到期日历上下文。</p>
+            <p className="text-muted">暂无月度期权到期日历上下文。</p>
           )}
         </div>
 

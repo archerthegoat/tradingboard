@@ -673,10 +673,10 @@ test('Round 2 /radar sectors & themes: merges xl + themes (incl. custom baskets)
 
   // Default 全部 + 1D Treemap includes BOTH custom baskets and XL (omits SYN_ETF lacking rel_1d)
   const mapGrid = within(rot).getByTestId('sector-treemap-grid')
-  expect(mapGrid).toHaveTextContent('SYN_BASKET')
-  expect(mapGrid).toHaveTextContent('SYN_WEAK')
-  expect(mapGrid).toHaveTextContent('XLK')
-  expect(mapGrid).not.toHaveTextContent('SYN_ETF')
+  expect(within(mapGrid).getByTestId('treemap-tile-SYN_BASKET')).toHaveTextContent('SYN BASKET')
+  expect(within(mapGrid).getByTestId('treemap-tile-SYN_WEAK')).toHaveTextContent('SYN WEAK')
+  expect(within(mapGrid).getByTestId('treemap-tile-XLK')).toHaveTextContent('XLK')
+  expect(within(mapGrid).queryByTestId('treemap-tile-SYN_ETF')).toBeNull()
 
   // Switch to `1D 动量柱` then `1W` -> includes SYN_ETF and verifies GPU scaleX bars
   await user.click(within(rot).getByRole('button', { name: '1D 动量柱' }))
@@ -1209,6 +1209,7 @@ test('WarRoomIntelligencePlate uses Row 1 (6/6) and Row 2 (7/5) with RadarMacroC
   const rows = plate.querySelectorAll('.lg\\:grid-cols-12')
   expect(rows).toHaveLength(2)
   const row1 = rows[0]!
+  expect(row1.className).toContain('lg:items-start')
   expect(row1.children[0]!.className).toContain('lg:col-span-6')
   expect(row1.children[1]!.className).toContain('lg:col-span-6')
   const row2 = rows[1]!
@@ -1216,4 +1217,95 @@ test('WarRoomIntelligencePlate uses Row 1 (6/6) and Row 2 (7/5) with RadarMacroC
   expect(row2.children[1]!.className).toContain('lg:col-span-5')
   expect(row2.children[0]!.contains(screen.getByTestId('radar-macro-catalysts-card'))).toBe(true)
   expect(row2.children[1]!.contains(screen.getByTestId('radar-breadth-card'))).toBe(true)
+})
+
+test('v25 DailyAiBriefStrip routes multi-section cards through LightweightBriefMarkdown without raw syntax or code boxes', async () => {
+  resetSidecarBaseCache()
+  const qc = new QueryClient({ defaultOptions: { queries: { retry: false } } })
+  vi.stubGlobal(
+    'fetch',
+    vi.fn(async (input: RequestInfo | URL) => {
+      const req = input instanceof Request ? input : new Request(String(input))
+      const url = new URL(req.url)
+      if (url.pathname === '/ai/daily-brief') {
+        return new Response(
+          JSON.stringify({
+            status: 'ready',
+            cached: true,
+            oos_accessed: false,
+            as_of: '2026-12-30',
+            summary_md:
+              '**盘面定调**\n- 当前处于 **谨慎观察** 阶段\n- 参考指标 `VIX期限` 仍处升水区间\n\n**板块轮动**\n- 科技 +1.2pp 领先\n- 能源 -1.5pp 承压',
+          }),
+          { status: 200, headers: { 'content-type': 'application/json' } },
+        )
+      }
+      return new Response('{}', { status: 404, headers: { 'content-type': 'application/json' } })
+    }),
+  )
+
+  render(
+    <QueryClientProvider client={qc}>
+      <MemoryRouter initialEntries={['/radar']}>
+        <AiWorkspaceProvider>
+          <QuickFactProvider>
+            <DailyAiBriefStrip asOf="2026-12-30" />
+          </QuickFactProvider>
+        </AiWorkspaceProvider>
+      </MemoryRouter>
+    </QueryClientProvider>,
+  )
+
+  const brief = await screen.findByTestId('daily-ai-brief-strip')
+  expect(brief.textContent).not.toContain('**')
+  expect(brief.textContent).not.toContain('`')
+  expect(brief.querySelector('code')).toBeNull()
+  expect(brief.querySelectorAll('ul li')).toHaveLength(4)
+  expect(within(brief).getByText('谨慎观察').closest('strong')).not.toBeNull()
+  expect(within(brief).getByText('+1.2pp').className).toContain('text-pos')
+  expect(within(brief).getByText('-1.5pp').className).toContain('text-neg')
+
+  vi.unstubAllGlobals()
+  resetSidecarBaseCache()
+})
+
+test('v25 RadarSectorMomentumSection keeps balanced Top 8 leaders and Bottom 7 laggards out of >15 live items', () => {
+  const qc = new QueryClient({ defaultOptions: { queries: { retry: false } } })
+  const rows = Array.from({ length: 20 }, (_, i) => ({
+    symbol: i === 19 ? 'MEM' : i === 0 ? 'DEFENSE_TECH' : `SEC${i}`,
+    label: i === 19 ? '存储芯片' : i === 0 ? '国防科技' : `板块${i}`,
+    short_label: i === 19 ? '存储芯片' : i === 0 ? '国防科技' : `板块${i}`,
+    asset_class: i === 0 ? 'basket' : 'etf',
+    rel_1d: Number((5.0 - i * 0.5).toFixed(2)),
+    rel_1w: null,
+    rel_1m: null,
+  }))
+  const manySectors = {
+    as_of: '2026-12-30',
+    groups: [{ key: 'themes', title: '主题', rows }],
+  } as unknown as Parameters<typeof WarRoomIntelligencePlate>[0]['sectors']
+
+  render(
+    <QueryClientProvider client={qc}>
+      <MemoryRouter initialEntries={['/radar']}>
+        <AiWorkspaceProvider>
+          <QuickFactProvider>
+            <WarRoomIntelligencePlate sectors={manySectors} />
+          </QuickFactProvider>
+        </AiWorkspaceProvider>
+      </MemoryRouter>
+    </QueryClientProvider>,
+  )
+
+  const grid = screen.getByTestId('sector-treemap-grid')
+  expect(within(grid).getAllByRole('button')).toHaveLength(15)
+  const topTile = within(grid).getByTestId('treemap-tile-DEFENSE_TECH')
+  expect(topTile).toHaveAttribute('data-badge', '领涨')
+  expect(topTile).toHaveTextContent('国防科技')
+  expect(topTile).toHaveTextContent('DEF')
+  expect(topTile).not.toHaveTextContent('DEFENSE_TECH')
+
+  const worstTile = within(grid).getByTestId('treemap-tile-MEM')
+  expect(worstTile).toHaveAttribute('data-badge', '领跌')
+  expect(worstTile).toHaveTextContent('-4.5pp')
 })

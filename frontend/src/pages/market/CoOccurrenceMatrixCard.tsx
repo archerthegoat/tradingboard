@@ -142,7 +142,7 @@ export function CoOccurrenceMatrixCard({
       },
       {
         id: 'snap',
-        header: 'VIX / HY_OAS',
+        header: 'VIX / 高收益利差',
         numeric: true,
         render: (r) => (
           <span className="whitespace-nowrap text-xs text-secondary">
@@ -172,8 +172,8 @@ export function CoOccurrenceMatrixCard({
     return (
       <section aria-label="历史四柱共现矩阵" className="flex flex-wrap items-center justify-between gap-2 p-4 text-table text-secondary">
         <span>当前暂无可对照的已发布事件；通过样本外验证并挂出事件后，此处自动展示历史四柱共现样本。</span>
-        <Link to="/quant?tab=events" className="text-xs font-medium text-info hover:underline">
-          前往事件验证 →
+        <Link to="/quant" className="text-xs font-medium text-info hover:underline">
+          前往风险信号 →
         </Link>
       </section>
     )
@@ -211,7 +211,7 @@ export function CoOccurrenceMatrixCard({
       <div className="flex flex-wrap items-center justify-between gap-2">
         <div className="flex flex-wrap items-center gap-2">
           <Link
-            to={`/quant?tab=events&key=${encodeURIComponent(data.event_key)}`}
+            to="/quant"
             className="rounded border border-sky-500/30 bg-sky-500/12 px-2 py-0.5 font-mono text-xs font-medium text-info hover:bg-sky-500/20"
           >
             #{data.event_id} · {data.title}
@@ -279,8 +279,8 @@ export function CoOccurrenceMatrixCard({
         </div>
         <div className="flex flex-wrap items-center gap-3 font-mono text-secondary">
           <span>VIX {today.metrics.vix != null ? today.metrics.vix.toFixed(1) : '—'}</span>
-          <span>HY_OAS {today.metrics.hy_oas != null ? `${today.metrics.hy_oas.toFixed(2)}%` : '—'}</span>
-          <span>REAL10Y {today.metrics.real10y != null ? `${today.metrics.real10y.toFixed(2)}%` : '—'}</span>
+          <span>高收益利差 {today.metrics.hy_oas != null ? `${today.metrics.hy_oas.toFixed(2)}%` : '—'}</span>
+          <span>10Y实际利率 {today.metrics.real10y != null ? `${today.metrics.real10y.toFixed(2)}%` : '—'}</span>
           <span>MOVE {today.metrics.move != null ? today.metrics.move.toFixed(1) : '—'}</span>
         </div>
       </div>

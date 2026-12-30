@@ -152,4 +152,35 @@ describe('LightweightChartWrapper v24 zoom & drag UX', () => {
     expect(ctrlWheel.defaultPrevented).toBe(true)
     expect(chart.setVisibleLogicalRange).toHaveBeenCalledTimes(1)
   })
+
+  test('renders paneTitle even when frameless and re-applies visibleLogicalRange when focusNonce increments', () => {
+    const { rerender } = render(
+      <LightweightChartWrapper
+        frameless
+        paneTitle="SPX & 200DMA 触发标注"
+        series={[{ id: 'spx', label: 'SPX', kind: 'line', data: points }]}
+        visibleLogicalRange={{ from: 2, to: 12 }}
+        focusNonce={1}
+        testId="frameless-focus-test"
+      />,
+    )
+
+    expect(screen.getByText('SPX & 200DMA 触发标注')).toBeInTheDocument()
+    const chart = mockCharts[0]!
+    expect(chart.setVisibleLogicalRange).toHaveBeenCalledWith({ from: 2, to: 12 })
+
+    // Simulate user panning away, then re-clicking same trigger row (same from/to, incremented focusNonce)
+    chart.setVisibleLogicalRange.mockClear()
+    rerender(
+      <LightweightChartWrapper
+        frameless
+        paneTitle="SPX & 200DMA 触发标注"
+        series={[{ id: 'spx', label: 'SPX', kind: 'line', data: points }]}
+        visibleLogicalRange={{ from: 2, to: 12 }}
+        focusNonce={2}
+        testId="frameless-focus-test"
+      />,
+    )
+    expect(chart.setVisibleLogicalRange).toHaveBeenCalledWith({ from: 2, to: 12 })
+  })
 })

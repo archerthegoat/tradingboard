@@ -573,7 +573,7 @@ test('legacy routes (/volatility, /volatility#cross-asset, /events*) redirect pr
     ['/events?view=review&sub=inbox', /^\/quant$/],
     ['/events?tab=trials', /^\/quant$/],
     ['/events?key=VIX_HIGH&v=1&tab=definition', /^\/quant$/],
-    ['/quant/lab?tab=strategies', /^\/quant$/],
+    ['/quant/lab', /^\/quant\/lab$/],
   ]
 
   for (const [from, expected] of cases) {

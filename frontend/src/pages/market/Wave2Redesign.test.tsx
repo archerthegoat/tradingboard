@@ -234,7 +234,7 @@ describe('v17 Wave 2 daylight components', () => {
     expect(screen.queryByTestId('fed-futures-curve-svg')).toBeNull()
 
     const optCard = screen.getByTestId('options-structure-card')
-    expect(optCard).toHaveTextContent('Volume PCR & OPEX')
+    expect(optCard).toHaveTextContent('成交量 PCR 与期权到期')
     expect(optCard).not.toHaveTextContent('Gamma Flip')
     expect(optCard).not.toHaveTextContent('Max Pain')
   })
