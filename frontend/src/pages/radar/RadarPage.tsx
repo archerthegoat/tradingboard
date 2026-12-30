@@ -210,14 +210,16 @@ function buildFallbackRotationPullbacks(cs: CockpitScalarsModel, asOf: string): 
 function buildFallbackProductionSignals(cs: CockpitScalarsModel, asOf: string): ProductionSignalsResponse | null {
   const pb = cs.production_brief
   if (!pb) return null
+  const descOnly = (pb as { descriptive_only?: boolean }).descriptive_only !== false
   return {
     as_of: asOf,
+    descriptive_only: descOnly,
     p1_tail_overlay:
       pb.p1_state != null || pb.p1_haircut != null
         ? {
             state: pb.p1_state ?? 'unknown',
             state_label: pb.p1_state_label ?? '',
-            haircut: pb.p1_haircut ?? null,
+            haircut: descOnly ? null : (pb.p1_haircut ?? null),
           }
         : null,
     p2_index_cta:
@@ -333,7 +335,7 @@ export function RadarPage() {
     [cockpitScalars, prodSignalsQ.data, resolvedAsOf],
   )
 
-  const activeEvents = desk.eventsRadar?.published_active ?? []
+  const activeEvents = desk.eventsRadar?.published_all?.filter((e) => e.triggered_today || e.recently_active) ?? []
   const activeCount = activeEvents.length
   const promotedCount = desk.promotedStrategies.length
   const hasPromoted = promotedCount > 0

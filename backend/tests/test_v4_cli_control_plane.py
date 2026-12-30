@@ -341,15 +341,11 @@ def test_ledger_verify_clean_vs_tampered_exits_21_and_dividend_sanity_exits_20(
                 json=(
                     {
                         "chain_valid": False,
-                        "chain_errors": ["缺少防篡改触发器：trg_event_trials_no_delete"],
+                        "chain_errors": ["缺少防篡改触发器：trg_strategy_trials_no_delete"],
                         "trials": [],
                     }
-                    if req.url.path == "/api/events/trials"
-                    else (
-                        {"chain_valid": True, "chain_errors": [], "trials": []}
-                        if req.url.path == "/api/strategies/trials"
-                        else {"generation": 1, "as_of": "2026-11-05"}
-                    )
+                    if req.url.path == "/api/strategies/trials"
+                    else {"generation": 1, "as_of": "2026-11-05"}
                 ),
             )
         ),
@@ -441,11 +437,6 @@ def test_uniform_write_token_across_all_mutating_http_routes(
         ("DELETE", "/api/watchlist/STOCK_SYNTH", None),
         ("POST", "/api/data/refresh", None),
         ("POST", "/api/data/refresh/symbols", {"symbols": ["STOCK_SYNTH"]}),
-        ("POST", "/api/events", {}),
-        ("POST", "/api/events/trials", {"hypothesis_family": "f"}),
-        ("POST", "/api/events/999/backtest", None),
-        ("POST", "/api/events/999/publish", None),
-        ("POST", "/api/events/999/unpublish", None),
         ("POST", "/api/strategies", {}),
         ("POST", "/api/strategies/trials", {}),
         ("POST", "/api/strategies/999/promote", None),
@@ -575,40 +566,14 @@ def test_api_transport_fails_closed_on_unsupported_commands_and_explicit_db_igno
 
     monkeypatch.setattr(cli_pkg, "_open", _spy_open)
 
-    # 1. Explicit --api on local-only event-backtest MUST fail closed with exit 10 and never open DB
-    spec_file = seeded_db.parent / "dummy_event.json"
-    spec_file.write_text("{}", encoding="utf-8")
-    rc_ev = cli_main(
-        ["event-backtest", "--spec", str(spec_file), "--api", "http://127.0.0.1:4299"], now=NOW
-    )
-    out_ev, err_ev = capsys.readouterr()
-    assert rc_ev == EXIT_VALIDATION and out_ev == ""
-    err_ev_obj = json.loads(err_ev)
-    assert err_ev_obj["schema_version"] == "tb.error/1"
-    assert err_ev_obj["error"]["code"] == "api_transport_unsupported"
-    assert opened == []
-
-    # 2. Explicit --api on local-only legacy check & schema MUST fail closed with exit 10
-    rc_leg = cli_main(["legacy", "check", "--api", "http://127.0.0.1:4299"], now=NOW)
-    out_leg, err_leg = capsys.readouterr()
-    assert rc_leg == EXIT_VALIDATION and out_leg == ""
-    assert json.loads(err_leg)["error"]["code"] == "api_transport_unsupported"
-
+    # 1. Explicit --api on local-only schema MUST fail closed with exit 10 and never open DB
     rc_schema = cli_main(["schema", "list", "--api", "http://127.0.0.1:4299"], now=NOW)
     out_schema, err_schema = capsys.readouterr()
     assert rc_schema == EXIT_VALIDATION and out_schema == ""
     assert json.loads(err_schema)["error"]["code"] == "api_transport_unsupported"
-
-    # 3. TRADINGBOARD_API_URL without TRADINGBOARD_DB / --db fails closed on local-only commands
-    monkeypatch.delenv("TRADINGBOARD_DB", raising=False)
-    monkeypatch.setenv("TRADINGBOARD_API_URL", "http://127.0.0.1:4299")
-    rc_env = cli_main(["event-backtest", "--spec", str(spec_file)], now=NOW)
-    out_env, err_env = capsys.readouterr()
-    assert rc_env == EXIT_VALIDATION and out_env == ""
-    assert json.loads(err_env)["error"]["code"] == "api_transport_unsupported"
     assert opened == []
 
-    # 4. Stray invalid TRADINGBOARD_API_URL env MUST NOT break explicit --db calls
+    # 2. Stray invalid TRADINGBOARD_API_URL env MUST NOT break explicit --db calls
     monkeypatch.setenv("TRADINGBOARD_API_URL", "not-a-valid-url")
     rc_db = cli_main(["data", "status", "--db", str(seeded_db)], now=NOW)
     out_db, err_db = capsys.readouterr()

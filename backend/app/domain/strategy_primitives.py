@@ -26,7 +26,7 @@ from datetime import date
 from typing import Literal
 
 from app.domain import calendar as cal
-from app.domain import events as ev
+from app.domain import series_core as ev
 from app.domain import strategy_spec as spec_mod
 from app.domain import total_return as tr
 from app.domain.bars import Bar

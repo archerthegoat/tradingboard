@@ -506,7 +506,18 @@ export type VolatilityScreenV17 = VolatilityScreen
 export type RadarScreenV17 = RadarScreenResponse
 export type MarketCard = S<'Card'>
 export type TrendBenchmark = S<'TrendBenchmark'>
-export type EventPrompt = S<'EventPrompt'>
+export type EventPrompt = {
+  id: number
+  event_id?: number
+  key?: string
+  name: string
+  prompt?: string
+  triggered: boolean
+  triggered_today?: boolean
+  recently_active?: boolean
+  direction?: string
+  [k: string]: unknown
+}
 export type RiskState = MarketCard['state']
 export type CotRow = S<'CotRow'>
 export type PlumbingSummary = S<'PlumbingSummaryModel'>
@@ -544,10 +555,43 @@ export type MacroChartsResponse = S<'MacroChartsResponse'>
 export type VolRegimeZoneModel = S<'VolRegimeZoneModel'>
 export type MacroVolDrilldownResponse = S<'MacroVolDrilldownResponse'>
 
-export type CoOccurrenceMetricsModel = S<'CoOccurrenceMetricsModel'>
-export type CoOccurrenceTodayModel = S<'CoOccurrenceTodayModel'>
-export type CoOccurrenceTriggerModel = S<'CoOccurrenceTriggerModel'>
-export type EventCoOccurrenceResponse = S<'EventCoOccurrenceResponse'>
+export type CoOccurrenceMetricsModel = {
+  vix: number | null
+  hy_oas: number | null
+  real10y: number | null
+  move: number | null
+}
+export type CoOccurrenceTodayModel = {
+  date: string | null
+  trend_breadth: PillarState
+  vol_tail: PillarState
+  credit_funding: PillarState
+  rates_carry: PillarState
+  metrics: CoOccurrenceMetricsModel
+}
+export type CoOccurrenceTriggerModel = {
+  trigger_date: string
+  split: 'dev' | 'oos'
+  trend_breadth: PillarState
+  vol_tail: PillarState
+  credit_funding: PillarState
+  rates_carry: PillarState
+  metrics: CoOccurrenceMetricsModel
+  fwd_63d_pct: number | null
+  fwd_126d_pct: number | null
+  fwd_252d_pct: number | null
+  similarity_score: number
+  outcome: 'win' | 'loss' | 'pending'
+}
+export type EventCoOccurrenceResponse = {
+  event_id: number
+  event_key: string
+  title: string
+  as_of: string | null
+  oos_redacted: boolean
+  today: CoOccurrenceTodayModel
+  historical_triggers: CoOccurrenceTriggerModel[]
+}
 
 export type QuickFactTechnicalsModel = S<'QuickFactTechnicalsModel'>
 export type QuickFactOhlcvModel = S<'QuickFactOhlcvModel'>
@@ -622,30 +666,30 @@ export type LiveTriggerEvalModel = S<'LiveTriggerEvalModel'>
 export type LivePeerRowModel = S<'LivePeerRowModel'>
 export type LiveFreshnessModel = S<'LiveFreshnessModel'>
 
-export type EventsListResponse = S<'EnrichedEventsListResponse'>
-export type EventRecordModel = S<'EnrichedEventRecordModel'>
-export type EventLineageRefModel = S<'EventLineageRefModel'>
-export type EventConditionSeriesModel = S<'EventConditionSeriesModel'>
+export type EventsListResponse = Record<string, unknown>
+export type EventRecordModel = Record<string, unknown>
+export type EventLineageRefModel = Record<string, unknown>
+export type EventConditionSeriesModel = Record<string, unknown>
 export type EpisodeForwardPathModel = S<'EpisodeForwardPathModel'>
-export type EventOosSnapshotModel = S<'EventOosSnapshotModel'>
-export type LegacyTrialSummaryModel = S<'LegacyTrialSummaryModel'>
-export type CatalogItem = S<'CatalogItem'>
-export type EventConditionModel = S<'EventConditionModel'>
-export type GateConfigModel = S<'GateConfigModel'>
-export type EventTrialModel = S<'EventTrialModel'>
-export type EventTrialFamilySummary = S<'EventTrialFamilySummary'>
-export type EventTrialsListResponse = S<'EventTrialsListResponse'>
-export type EventTimelineResponse = S<'EnrichedEventTimelineResponse'>
+export type EventOosSnapshotModel = Record<string, unknown>
+export type LegacyTrialSummaryModel = Record<string, unknown>
+export type CatalogItem = Record<string, unknown>
+export type EventConditionModel = Record<string, unknown>
+export type GateConfigModel = Record<string, unknown>
+export type EventTrialModel = Record<string, unknown>
+export type EventTrialFamilySummary = Record<string, unknown>
+export type EventTrialsListResponse = Record<string, unknown>
+export type EventTimelineResponse = Record<string, unknown>
 export type EventTimelinePoint = S<'EventTimelinePoint'>
-export type EventEpisodeRecord = S<'EventEpisodeRecord'>
+export type EventEpisodeRecord = Record<string, unknown>
 export type EventsRadarResponse = S<'EnrichedEventsRadarResponse'>
 export type PublishedRadarEventItem = S<'EnrichedPublishedRadarEventItem'>
-export type WatchPoolRadarItem = S<'WatchPoolRadarItem'>
-export type RadarHorizonImpact = S<'RadarHorizonImpact'>
-export type RadarHistoricalAnalog = S<'RadarHistoricalAnalog'>
-export type ConfluenceReportModel = S<'ConfluenceReportModel'>
-export type ConfluenceLivePolarityModel = S<'ConfluenceLivePolarityModel'>
-export type ConfluenceHorizonStatsModel = S<'ConfluenceHorizonStatsModel'>
+export type WatchPoolRadarItem = Record<string, unknown>
+export type RadarHorizonImpact = Record<string, unknown>
+export type RadarHistoricalAnalog = Record<string, unknown>
+export type ConfluenceReportModel = Record<string, unknown>
+export type ConfluenceLivePolarityModel = Record<string, unknown>
+export type ConfluenceHorizonStatsModel = Record<string, unknown>
 
 export type RadarPillarItemModel = S<'RadarPillarItemModel'>
 export type RadarMarketAnchorModel = S<'RadarMarketAnchorModel'>
@@ -830,7 +874,11 @@ export type PendingDossierListResponse = S<'PendingDossierListResponse'>
 export type PinnedCombinerPresetModel = S<'PinnedCombinerPresetModel'>
 export type PinnedCombinerPresetResponse = S<'PinnedCombinerPresetResponse'>
 
-export type MonteCarloPreviewResponse = S<'MonteCarloPreviewResponse'>
+export type MonteCarloPreviewResponse = {
+  method?: 'block_bootstrap' | 'regime_stress' | 'garch_fhs'
+  hist_source?: string
+  [k: string]: unknown
+}
 export type MonteCarloPreviewMethod = MonteCarloPreviewResponse['method']
 
 export type MonteCarloPreviewQueryParams = {
@@ -973,27 +1021,31 @@ export const rotationPullbacksQuery = queryOptions({
     ),
 })
 
+// Events stack retired in v23 PR 4: stubs return empty shapes without firing 404 requests.
 export const eventsQuery = queryOptions({
   queryKey: ['events'],
   staleTime: Infinity,
   gcTime: Infinity,
-  queryFn: async ({ signal }): Promise<EventsListResponse> => unwrap(await api.GET('/api/events', { signal }), '事件实验室读取失败'),
+  queryFn: async (): Promise<EventsListResponse> => ({ events: [] }),
 })
 
 export const eventTrialsQuery = queryOptions({
   queryKey: ['event-trials'],
   staleTime: Infinity,
   gcTime: Infinity,
-  queryFn: async ({ signal }): Promise<EventTrialsListResponse> =>
-    unwrap(await api.GET('/api/events/trials', { params: { query: { limit: 500 } }, signal }), '试验账本读取失败'),
+  queryFn: async (): Promise<EventTrialsListResponse> => ({ trials: [] }),
 })
 
 export const eventsRadarQuery = queryOptions({
   queryKey: ['events-radar'],
   staleTime: Infinity,
   gcTime: Infinity,
-  queryFn: async ({ signal }): Promise<EventsRadarResponse> =>
-    unwrap(await api.GET('/api/events/radar', { signal }), '生效事件雷达读取失败'),
+  queryFn: async (): Promise<EventsRadarResponse> => ({
+    as_of: null,
+    chain_valid: true,
+    published_all: [],
+    watch_pool: [],
+  }),
 })
 
 export const radarScreenQuery = queryOptions({
@@ -1117,8 +1169,7 @@ export const eventTimelineQuery = (eventId: number) =>
     staleTime: Infinity,
     gcTime: PARAMETERIZED_GC_TIME_MS,
     retry: false,
-    queryFn: async ({ signal }): Promise<EventTimelineResponse> =>
-      unwrap(await api.GET('/api/events/{event_id}/timeline', { params: { path: { event_id: eventId } }, signal }), '事件历史触发时间轴读取失败'),
+    queryFn: async (): Promise<EventTimelineResponse> => ({ event_id: eventId, price_series: [] }),
   })
 
 export const strategySignalQuery = (strategyId: number, asOf?: string | null) =>
@@ -1176,13 +1227,7 @@ export const eventCoOccurrenceQuery = (eventId: number | null | undefined) => {
     staleTime: Infinity,
     gcTime: PARAMETERIZED_GC_TIME_MS,
     retry: false,
-    queryFn: async ({ signal }): Promise<EventCoOccurrenceResponse | null> =>
-      validId > 0
-        ? unwrapOptional(
-            await api.GET('/api/events/{event_id}/co-occurrence', { params: { path: { event_id: validId } }, signal }),
-            '事件四柱历史共现矩阵读取失败',
-          )
-        : null,
+    queryFn: async (): Promise<EventCoOccurrenceResponse | null> => null,
   })
 }
 
@@ -1252,13 +1297,7 @@ export const simulationsQuery = (strategyId: number, limit = 20) =>
     staleTime: Infinity,
     gcTime: PARAMETERIZED_GC_TIME_MS,
     retry: false,
-    queryFn: async ({ signal }): Promise<SimulationsListResponse | null> =>
-      strategyId > 0
-        ? (unwrapOptional(
-            await api.GET('/api/simulations', { params: { query: { strategy_id: strategyId, limit } }, signal }),
-            '蒙特卡洛模拟快照读取失败',
-          ) as SimulationsListResponse | null)
-        : null,
+    queryFn: async (): Promise<SimulationsListResponse | null> => null,
   })
 
 export const strategyTearsheetQuery = (strategyId: number, split: QuantSplitMode = 'dev_only', freq: TearsheetFreq = 'daily') =>
@@ -1529,25 +1568,7 @@ export const monteCarloPreviewQuery = (params: MonteCarloPreviewQueryParams) => 
     staleTime: Infinity,
     gcTime: PARAMETERIZED_GC_TIME_MS,
     retry: false,
-    queryFn: async ({ signal }): Promise<MonteCarloPreviewResponse | null> =>
-      strategyId > 0
-        ? unwrapOptional(
-            await api.GET('/api/math/monte-carlo/preview', {
-              params: {
-                query: {
-                  strategy_id: strategyId,
-                  method,
-                  horizon_sessions: horizonSessions,
-                  n_paths: nPaths,
-                  vol_scale: volScale,
-                  seed,
-                },
-              },
-              signal,
-            }),
-            '蒙特卡洛实时预览计算失败',
-          )
-        : null,
+    queryFn: async (): Promise<MonteCarloPreviewResponse | null> => null,
   })
 }
 

@@ -71,14 +71,10 @@ RING0_ALLOWLIST: tuple[tuple[str, re.Pattern[str]], ...] = (
             r"/[0-9]+(?:/tearsheet|/signal)?)?$"
         ),
     ),
+    ("GET", re.compile(r"^/api/quant/(?:cross-section|factors)$")),
     (
         "GET",
-        re.compile(r"^/api/events(?:/trials|/radar|/[0-9]+(?:/timeline|/co-occurrence)?)?$"),
-    ),
-    ("GET", re.compile(r"^/api/simulations(?:/compare|/[0-9]+)?$")),
-    (
-        "GET",
-        re.compile(r"^/api/math/(?:monte-carlo/preview|cross-asset-profile|regime-matrix)$"),
+        re.compile(r"^/api/math/(?:cross-asset-profile|regime-matrix)$"),
     ),
     ("GET", re.compile(r"^/api/ledger/verify$")),
     ("GET", re.compile(r"^/api/news/briefs$")),
@@ -90,7 +86,9 @@ RING0_ALLOWLIST: tuple[tuple[str, re.Pattern[str]], ...] = (
     ("POST", re.compile(r"^/api/strategies/backtest$")),
     (
         "POST",
-        re.compile(r"^/api/math/(?:metrics|factors|vol|cov|pca|stationarity|regime-matrix)$"),
+        re.compile(
+            r"^/api/math/(?:metrics|factors|vol|cov|pca|stationarity|regime-matrix)$"
+        ),
     ),
 )
 
@@ -104,9 +102,6 @@ RING1_ALLOWLIST: tuple[tuple[str, re.Pattern[str]], ...] = (
     ("POST", re.compile(r"^/api/strategies$")),
     ("POST", re.compile(r"^/api/strategies/trials$")),
     ("POST", re.compile(r"^/api/strategies/[0-9]+/archive$")),
-    ("POST", re.compile(r"^/api/events$")),
-    ("POST", re.compile(r"^/api/events/trials$")),
-    ("POST", re.compile(r"^/api/simulations$")),
     ("POST", re.compile(r"^/api/news/briefs$")),
     ("PUT", re.compile(r"^/api/valuation/dossiers/[A-Za-z0-9._-]+$")),
     ("POST", re.compile(r"^/api/valuation/dossiers/[A-Za-z0-9._-]+/decide$")),
@@ -122,7 +117,7 @@ _DEV_SPLIT_REQUIRED_GET_PATTERNS: tuple[re.Pattern[str], ...] = (
 
 _PUT_DOSSIER_RE = re.compile(r"^/api/valuation/dossiers/[A-Za-z0-9._-]+$")
 _SIMULATIONS_POST_RE = re.compile(r"^/api/simulations$")
-_TRIALS_POST_RE = re.compile(r"^/api/(?:strategies|events)/trials$")
+_TRIALS_POST_RE = re.compile(r"^/api/strategies/trials$")
 _MATH_REGIME_POST_RE = re.compile(r"^/api/math/regime-matrix$")
 
 
@@ -165,7 +160,9 @@ def _matches_allowlist(
     return False
 
 
-def _scan_payload_for_forbidden(value: Any, *, field: str = "body", depth: int = 0) -> None:
+def _scan_payload_for_forbidden(
+    value: Any, *, field: str = "body", depth: int = 0
+) -> None:
     if depth > 12:
         raise context_pack.SidecarIsolationError(f"Payload nesting too deep at {field}")
     else:
@@ -174,7 +171,12 @@ def _scan_payload_for_forbidden(value: Any, *, field: str = "body", depth: int =
         return
     elif isinstance(value, str):
         lower = value.strip().lower()
-        for bad in ("full_unsealed", "promote_check", "tb_human_token", "tb_write_token"):
+        for bad in (
+            "full_unsealed",
+            "promote_check",
+            "tb_human_token",
+            "tb_write_token",
+        ):
             if bad in lower:
                 raise context_pack.SidecarIsolationError(
                     f"Sidecar payload firewall blocked forbidden value in {field} ({bad})"
@@ -232,8 +234,14 @@ def validate_and_normalize_core_request(
         pass
 
     raw_path = str(path or "").strip()
-    if not raw_path or raw_path.startswith("//") or _CONTROL_OR_SCHEME_RE.search(raw_path):
-        raise context_pack.SidecarIsolationError(f"Blocked malformed Core path: {path!r}")
+    if (
+        not raw_path
+        or raw_path.startswith("//")
+        or _CONTROL_OR_SCHEME_RE.search(raw_path)
+    ):
+        raise context_pack.SidecarIsolationError(
+            f"Blocked malformed Core path: {path!r}"
+        )
     else:
         pass
 
@@ -264,10 +272,15 @@ def validate_and_normalize_core_request(
     parsed_dec = urllib.parse.urlsplit(decoded_full)
     path_only = parsed_raw.path
     decoded_path_only = parsed_dec.path
-    if path_only != decoded_path_only and (".." in decoded_path_only or "/" in decoded_path_only):
+    if path_only != decoded_path_only and (
+        ".." in decoded_path_only or "/" in decoded_path_only
+    ):
         # Ensure percent-encoded slashes or dots never smuggle alternate routes.
-        if not _matches_allowlist(norm_method, decoded_path_only, RING0_ALLOWLIST) and not (
-            ring == 1 and _matches_allowlist(norm_method, decoded_path_only, RING1_ALLOWLIST)
+        if not _matches_allowlist(
+            norm_method, decoded_path_only, RING0_ALLOWLIST
+        ) and not (
+            ring == 1
+            and _matches_allowlist(norm_method, decoded_path_only, RING1_ALLOWLIST)
         ):
             raise context_pack.SidecarIsolationError(
                 f"Sidecar Core firewall blocked encoded path smuggling: {path!r}"
@@ -319,20 +332,26 @@ def validate_and_normalize_core_request(
         else:
             pass
     else:
-        raise context_pack.SidecarIsolationError(f"Unsupported execution ring: {ring!r}")
+        raise context_pack.SidecarIsolationError(
+            f"Unsupported execution ring: {ring!r}"
+        )
 
     # Enforce `split=dev_only` on strategy/regime GETs.
     if norm_method == "GET" and any(
         pat.fullmatch(path_only) is not None for pat in _DEV_SPLIT_REQUIRED_GET_PATTERNS
     ):
-        filtered_pairs = [(k, v) for k, v in query_pairs if k.strip().lower() != "split"]
+        filtered_pairs = [
+            (k, v) for k, v in query_pairs if k.strip().lower() != "split"
+        ]
         filtered_pairs.append(("split", "dev_only"))
         query_pairs = filtered_pairs
     else:
         pass
 
     # Scan & harden JSON body.
-    normalized_body: dict[str, Any] | None = dict(json_body) if json_body is not None else None
+    normalized_body: dict[str, Any] | None = (
+        dict(json_body) if json_body is not None else None
+    )
     if normalized_body is not None:
         _scan_payload_for_forbidden(normalized_body, field="body")
     else:
@@ -349,14 +368,18 @@ def validate_and_normalize_core_request(
 
     if norm_method == "POST" and _SIMULATIONS_POST_RE.fullmatch(path_only) is not None:
         if normalized_body is None:
-            raise context_pack.SidecarIsolationError("POST /api/simulations requires a JSON body")
+            raise context_pack.SidecarIsolationError(
+                "POST /api/simulations requires a JSON body"
+            )
         else:
             pass
         normalized_body["split"] = "dev_only"
         normalized_body["actor"] = "agent"
         raw_paths = normalized_body.get("n_paths", 2000)
         if isinstance(raw_paths, bool) or not isinstance(raw_paths, (int, float)):
-            raise context_pack.SidecarIsolationError("n_paths must be an integer <= 5000")
+            raise context_pack.SidecarIsolationError(
+                "n_paths must be an integer <= 5000"
+            )
         else:
             pass
         n_paths = int(raw_paths)
@@ -372,7 +395,9 @@ def validate_and_normalize_core_request(
 
     if norm_method == "POST" and _TRIALS_POST_RE.fullmatch(path_only) is not None:
         if normalized_body is None:
-            raise context_pack.SidecarIsolationError("Trial execution requires a JSON body")
+            raise context_pack.SidecarIsolationError(
+                "Trial execution requires a JSON body"
+            )
         else:
             pass
         normalized_body["mode"] = "explore"
@@ -382,7 +407,9 @@ def validate_and_normalize_core_request(
 
     if norm_method == "PUT" and _PUT_DOSSIER_RE.fullmatch(path_only) is not None:
         if normalized_body is None:
-            raise context_pack.SidecarIsolationError("PUT valuation dossier requires a JSON body")
+            raise context_pack.SidecarIsolationError(
+                "PUT valuation dossier requires a JSON body"
+            )
         else:
             pass
         # AI sidecar runs ALWAYS submit as pending_review; NEVER overwrite active directly!
@@ -457,7 +484,9 @@ class TradingBoardClient(context_pack.TradingBoardReadClient):
         else:
             pass
 
-        req = urllib.request.Request(url, data=data_bytes, headers=headers, method=norm_method)
+        req = urllib.request.Request(
+            url, data=data_bytes, headers=headers, method=norm_method
+        )
         eff_timeout = self.timeout if timeout is None else float(timeout)
         try:
             with self._opener(req, timeout=eff_timeout) as resp:

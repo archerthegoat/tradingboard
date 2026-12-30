@@ -489,206 +489,6 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
-    "/api/events": {
-        parameters: {
-            query?: never;
-            header?: never;
-            path?: never;
-            cookie?: never;
-        };
-        /** List Events Endpoint */
-        get: operations["listEvents"];
-        put?: never;
-        /** Create Event Endpoint */
-        post: operations["createEvent"];
-        delete?: never;
-        options?: never;
-        head?: never;
-        patch?: never;
-        trace?: never;
-    };
-    "/api/events/trials": {
-        parameters: {
-            query?: never;
-            header?: never;
-            path?: never;
-            cookie?: never;
-        };
-        /** List Event Trials Endpoint */
-        get: operations["listEventTrials"];
-        put?: never;
-        /** Run Event Trial Endpoint */
-        post: operations["runEventTrial"];
-        delete?: never;
-        options?: never;
-        head?: never;
-        patch?: never;
-        trace?: never;
-    };
-    "/api/events/radar": {
-        parameters: {
-            query?: never;
-            header?: never;
-            path?: never;
-            cookie?: never;
-        };
-        /**
-         * Get Events Radar Endpoint
-         * @description Three-layer Active Events Radar + Orthogonal Confluence + real episode paths (cached).
-         */
-        get: operations["getEventsRadar"];
-        put?: never;
-        post?: never;
-        delete?: never;
-        options?: never;
-        head?: never;
-        patch?: never;
-        trace?: never;
-    };
-    "/api/events/{event_id}/timeline": {
-        parameters: {
-            query?: never;
-            header?: never;
-            path?: never;
-            cookie?: never;
-        };
-        /**
-         * Get Event Timeline Endpoint
-         * @description Target-symbol historical price series, condition subchart, clustered markers & real paths.
-         *
-         *     Cached via `memo.cached_response` per database generation & event watermark with ETag/304.
-         *     Enforces strict anti-OOS-oracle protection: unpublished / non-promotable events are
-         *     truncated strictly to `< FINAL_OOS_START` so the timeline chart cannot leak sealed OOS data.
-         */
-        get: operations["getEventTimeline"];
-        put?: never;
-        post?: never;
-        delete?: never;
-        options?: never;
-        head?: never;
-        patch?: never;
-        trace?: never;
-    };
-    "/api/events/{event_id}/co-occurrence": {
-        parameters: {
-            query?: never;
-            header?: never;
-            path?: never;
-            cookie?: never;
-        };
-        /**
-         * Get Event Co Occurrence Endpoint
-         * @description Today's 4-pillar descriptive macro state alongside every point-in-time historical trigger.
-         *
-         *     Cached via `memo.cached_response` with DB watermark protection; strictly redacts OOS forward
-         *     returns for any unpromoted event.
-         */
-        get: operations["getEventCoOccurrence"];
-        put?: never;
-        post?: never;
-        delete?: never;
-        options?: never;
-        head?: never;
-        patch?: never;
-        trace?: never;
-    };
-    "/api/events/{event_id}/backtest": {
-        parameters: {
-            query?: never;
-            header?: never;
-            path?: never;
-            cookie?: never;
-        };
-        get?: never;
-        put?: never;
-        /**
-         * Backtest Event Endpoint
-         * @description Dev-only (`< FINAL_OOS_START`) descriptive backtest (no placebo, no OOS, no ledger write).
-         */
-        post: operations["backtestEvent"];
-        delete?: never;
-        options?: never;
-        head?: never;
-        patch?: never;
-        trace?: never;
-    };
-    "/api/events/{event_id}/publish": {
-        parameters: {
-            query?: never;
-            header?: never;
-            path?: never;
-            cookie?: never;
-        };
-        get?: never;
-        put?: never;
-        /**
-         * Publish Event Endpoint
-         * @description Publish to Overview ONLY if a matching Protocol v2.1 `promotable` ledger row exists.
-         */
-        post: operations["publishEvent"];
-        delete?: never;
-        options?: never;
-        head?: never;
-        patch?: never;
-        trace?: never;
-    };
-    "/api/events/{event_id}/unpublish": {
-        parameters: {
-            query?: never;
-            header?: never;
-            path?: never;
-            cookie?: never;
-        };
-        get?: never;
-        put?: never;
-        /** Unpublish Event Endpoint */
-        post: operations["unpublishEvent"];
-        delete?: never;
-        options?: never;
-        head?: never;
-        patch?: never;
-        trace?: never;
-    };
-    "/api/events/{event_id}": {
-        parameters: {
-            query?: never;
-            header?: never;
-            path?: never;
-            cookie?: never;
-        };
-        /**
-         * Get Event Endpoint
-         * @description Fetch a single event version with live FDR, OOS snapshot, lineage & promote eligibility.
-         */
-        get: operations["getEvent"];
-        put?: never;
-        post?: never;
-        delete?: never;
-        options?: never;
-        head?: never;
-        patch?: never;
-        trace?: never;
-    };
-    "/api/events/{event_id}/archive": {
-        parameters: {
-            query?: never;
-            header?: never;
-            path?: never;
-            cookie?: never;
-        };
-        get?: never;
-        put?: never;
-        /**
-         * Archive Event Endpoint
-         * @description Soft-archive a non-published event without deleting rows or touching `event_trials`.
-         */
-        post: operations["archiveEvent"];
-        delete?: never;
-        options?: never;
-        head?: never;
-        patch?: never;
-        trace?: never;
-    };
     "/api/screens/factor-lab": {
         parameters: {
             query?: never;
@@ -1153,7 +953,7 @@ export interface paths {
         };
         /**
          * Get Production Signals Endpoint
-         * @description Read-only 3-pillar production decision workbench payload (zero LLM, zero personal data).
+         * @description Read-only `tb.production_signals/2` payload (zero LLM, zero personal data).
          */
         get: operations["getProductionSignals"];
         put?: never;
@@ -1352,26 +1152,6 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
-    "/api/math/monte-carlo/preview": {
-        parameters: {
-            query?: never;
-            header?: never;
-            path?: never;
-            cookie?: never;
-        };
-        /**
-         * Preview Monte Carlo Endpoint
-         * @description Stateless read-only `<1s` interactive Monte Carlo preview (25 real paths, zero DB writes).
-         */
-        get: operations["previewMonteCarlo"];
-        put?: never;
-        post?: never;
-        delete?: never;
-        options?: never;
-        head?: never;
-        patch?: never;
-        trace?: never;
-    };
     "/api/math/regime-matrix": {
         parameters: {
             query?: never;
@@ -1390,70 +1170,6 @@ export interface paths {
          * @description Stateless read-only volatility-regime & cross-asset stability matrix calculator.
          */
         post: operations["computeMathRegimeMatrix"];
-        delete?: never;
-        options?: never;
-        head?: never;
-        patch?: never;
-        trace?: never;
-    };
-    "/api/simulations": {
-        parameters: {
-            query?: never;
-            header?: never;
-            path?: never;
-            cookie?: never;
-        };
-        /**
-         * List Simulations Endpoint
-         * @description List persisted Monte Carlo simulation snapshots (newest first, memo-cached).
-         */
-        get: operations["listSimulations"];
-        put?: never;
-        /**
-         * Run Simulation Endpoint
-         * @description Execute deterministic non-Gaussian Monte Carlo simulation (optional persistent save).
-         */
-        post: operations["runSimulation"];
-        delete?: never;
-        options?: never;
-        head?: never;
-        patch?: never;
-        trace?: never;
-    };
-    "/api/simulations/compare": {
-        parameters: {
-            query?: never;
-            header?: never;
-            path?: never;
-            cookie?: never;
-        };
-        /**
-         * Compare Simulations Endpoint
-         * @description Compare two persisted simulation runs (`deltas_b_minus_a`, memo-cached).
-         */
-        get: operations["compareSimulations"];
-        put?: never;
-        post?: never;
-        delete?: never;
-        options?: never;
-        head?: never;
-        patch?: never;
-        trace?: never;
-    };
-    "/api/simulations/{run_id}": {
-        parameters: {
-            query?: never;
-            header?: never;
-            path?: never;
-            cookie?: never;
-        };
-        /**
-         * Get Simulation Endpoint
-         * @description Fetch a single persisted Monte Carlo simulation snapshot by ID (memo-cached).
-         */
-        get: operations["getSimulation"];
-        put?: never;
-        post?: never;
         delete?: never;
         options?: never;
         head?: never;
@@ -2110,25 +1826,6 @@ export interface components {
             state_since: string | null;
             trend: components["schemas"]["TrendRow"];
         };
-        /** CatalogItem */
-        CatalogItem: {
-            /** Key */
-            key: string;
-            /** Label */
-            label: string;
-            /**
-             * Kind
-             * @enum {string}
-             */
-            kind: "series" | "state";
-            /** Group */
-            group: string;
-            /**
-             * Cadence
-             * @enum {string}
-             */
-            cadence: "daily" | "weekly" | "monthly";
-        };
         /** CftcTffPanelModel */
         CftcTffPanelModel: {
             /** As Of */
@@ -2162,89 +1859,6 @@ export interface components {
             state: "normal" | "alert" | "high" | "unknown";
             /** Readings */
             readings: string[];
-        };
-        /** CoOccurrenceMetricsModel */
-        CoOccurrenceMetricsModel: {
-            /** Vix */
-            vix?: number | null;
-            /** Hy Oas */
-            hy_oas?: number | null;
-            /** Real10Y */
-            real10y?: number | null;
-            /** Move */
-            move?: number | null;
-            /** Spx Dd 63D */
-            spx_dd_63d?: number | null;
-        };
-        /** CoOccurrenceTodayModel */
-        CoOccurrenceTodayModel: {
-            /** Date */
-            date?: string | null;
-            /**
-             * Trend Breadth
-             * @enum {string}
-             */
-            trend_breadth: "normal" | "alert" | "high" | "unknown";
-            /**
-             * Vol Tail
-             * @enum {string}
-             */
-            vol_tail: "normal" | "alert" | "high" | "unknown";
-            /**
-             * Credit Funding
-             * @enum {string}
-             */
-            credit_funding: "normal" | "alert" | "high" | "unknown";
-            /**
-             * Rates Carry
-             * @enum {string}
-             */
-            rates_carry: "normal" | "alert" | "high" | "unknown";
-            metrics: components["schemas"]["CoOccurrenceMetricsModel"];
-        };
-        /** CoOccurrenceTriggerModel */
-        CoOccurrenceTriggerModel: {
-            /** Trigger Date */
-            trigger_date: string;
-            /**
-             * Split
-             * @enum {string}
-             */
-            split: "dev" | "oos";
-            /**
-             * Trend Breadth
-             * @enum {string}
-             */
-            trend_breadth: "normal" | "alert" | "high" | "unknown";
-            /**
-             * Vol Tail
-             * @enum {string}
-             */
-            vol_tail: "normal" | "alert" | "high" | "unknown";
-            /**
-             * Credit Funding
-             * @enum {string}
-             */
-            credit_funding: "normal" | "alert" | "high" | "unknown";
-            /**
-             * Rates Carry
-             * @enum {string}
-             */
-            rates_carry: "normal" | "alert" | "high" | "unknown";
-            metrics: components["schemas"]["CoOccurrenceMetricsModel"];
-            /** Fwd 63D Pct */
-            fwd_63d_pct?: number | null;
-            /** Fwd 126D Pct */
-            fwd_126d_pct?: number | null;
-            /** Fwd 252D Pct */
-            fwd_252d_pct?: number | null;
-            /**
-             * Outcome
-             * @enum {string}
-             */
-            outcome: "win" | "loss" | "pending";
-            /** Similarity Score */
-            similarity_score: number;
         };
         /** CollateralStateModel */
         CollateralStateModel: {
@@ -2379,109 +1993,6 @@ export interface components {
             since: string | null;
             /** Duration Days */
             duration_days?: number | null;
-        };
-        /** ConfluenceHorizonStatsModel */
-        ConfluenceHorizonStatsModel: {
-            /** Horizon Days */
-            horizon_days: number;
-            /** Single Episodes */
-            single_episodes: number;
-            /** Single Median Return Pct */
-            single_median_return_pct?: number | null;
-            /** Single Win Rate Pct */
-            single_win_rate_pct?: number | null;
-            /** Single Max Drawdown Pct */
-            single_max_drawdown_pct?: number | null;
-            /** Single Max Runup Pct */
-            single_max_runup_pct?: number | null;
-            /** Single Descriptive Only */
-            single_descriptive_only: boolean;
-            /** Multi Episodes */
-            multi_episodes: number;
-            /** Multi Median Return Pct */
-            multi_median_return_pct?: number | null;
-            /** Multi Win Rate Pct */
-            multi_win_rate_pct?: number | null;
-            /** Multi Max Drawdown Pct */
-            multi_max_drawdown_pct?: number | null;
-            /** Multi Max Runup Pct */
-            multi_max_runup_pct?: number | null;
-            /** Multi Descriptive Only */
-            multi_descriptive_only: boolean;
-            /** Spread Median Return Pp */
-            spread_median_return_pp?: number | null;
-        };
-        /** ConfluenceLivePolarityModel */
-        ConfluenceLivePolarityModel: {
-            /**
-             * Direction
-             * @enum {string}
-             */
-            direction: "better" | "worse";
-            /** Active Event Count */
-            active_event_count: number;
-            /** Orthogonal Pillar Count */
-            orthogonal_pillar_count: number;
-            /** Resonance Active */
-            resonance_active: boolean;
-            /** Hits */
-            hits: components["schemas"]["ConfluencePillarHitModel"][];
-        };
-        /** ConfluencePillarHitModel */
-        ConfluencePillarHitModel: {
-            /** Event Id */
-            event_id: number;
-            /** Key */
-            key: string;
-            /** Name */
-            name: string;
-            /**
-             * Category
-             * @enum {string}
-             */
-            category: "macro_valuation" | "volatility_tail" | "credit_liquidity" | "sector_fundamental" | "breadth_rotation" | "custom";
-            /** Hypothesis Family */
-            hypothesis_family: string;
-            /**
-             * Direction
-             * @enum {string}
-             */
-            direction: "better" | "worse";
-            /** Reading Roots */
-            reading_roots: string[];
-            /** Trigger Date */
-            trigger_date: string;
-            /** Is Orthogonal Pillar */
-            is_orthogonal_pillar: boolean;
-        };
-        /** ConfluencePolarityHistoryModel */
-        ConfluencePolarityHistoryModel: {
-            /**
-             * Direction
-             * @enum {string}
-             */
-            direction: "better" | "worse";
-            /** Dev */
-            dev: components["schemas"]["ConfluenceHorizonStatsModel"][];
-            /** Oos */
-            oos: components["schemas"]["ConfluenceHorizonStatsModel"][];
-        };
-        /** ConfluenceReportModel */
-        ConfluenceReportModel: {
-            /** As Of */
-            as_of?: string | null;
-            /** Window Days */
-            window_days: number;
-            /** Benchmark Symbol */
-            benchmark_symbol: string;
-            /** Oos Start */
-            oos_start: string;
-            /** Conflicting */
-            conflicting: boolean;
-            live_risk_warning: components["schemas"]["ConfluenceLivePolarityModel"];
-            live_opportunity: components["schemas"]["ConfluenceLivePolarityModel"];
-            history_risk_warning: components["schemas"]["ConfluencePolarityHistoryModel"];
-            history_opportunity: components["schemas"]["ConfluencePolarityHistoryModel"];
         };
         /** CoreAnchorModel */
         CoreAnchorModel: {
@@ -3274,243 +2785,61 @@ export interface components {
             /** End */
             end: string;
         };
-        /**
-         * EnrichedEventRecordModel
-         * @description Additive v8 EventRecordModel with downstream Strategy lineage.
-         */
-        EnrichedEventRecordModel: {
-            /** Id */
-            id: number;
-            /** Key */
-            key: string;
-            /** Version */
-            version: number;
+        /** EnrichedEventsRadarResponse */
+        EnrichedEventsRadarResponse: {
+            /** As Of */
+            as_of?: string | null;
             /**
-             * Status
-             * @enum {string}
+             * Chain Valid
+             * @default true
              */
-            status: "draft" | "backtested" | "published" | "unpublished" | "archived";
-            /**
-             * Category
-             * @default custom
-             * @enum {string}
-             */
-            category: "macro_valuation" | "volatility_tail" | "credit_liquidity" | "sector_fundamental" | "breadth_rotation" | "custom";
-            /** Definition */
-            definition: {
-                [key: string]: unknown;
-            };
-            /** Report */
-            report: {
+            chain_valid: boolean;
+            /** Published All */
+            published_all?: components["schemas"]["EnrichedPublishedRadarEventItem"][];
+            /** Watch Pool */
+            watch_pool?: unknown[];
+            /** Confluence Summary */
+            confluence_summary?: {
                 [key: string]: unknown;
             } | null;
-            /** Updated At */
-            updated_at: string;
-            /** Spec Hash */
-            spec_hash?: string | null;
-            /** Protocol Version */
-            protocol_version?: string | null;
-            /** Hypothesis Family */
-            hypothesis_family?: string | null;
-            /** Promotable Trial Id */
-            promotable_trial_id?: number | null;
-            latest_trial?: components["schemas"]["EventTrialModel"] | null;
-            legacy_trial?: components["schemas"]["LegacyTrialSummaryModel"] | null;
-            oos_snapshot?: components["schemas"]["EventOosSnapshotModel"] | null;
-            /** Live Fdr Passed */
-            live_fdr_passed?: boolean | null;
-            /** Live Fdr Q */
-            live_fdr_q?: number | null;
+        };
+        /** EnrichedPublishedRadarEventItem */
+        EnrichedPublishedRadarEventItem: {
             /**
-             * Oos Peek Count
+             * Event Id
              * @default 0
              */
-            oos_peek_count: number;
+            event_id: number;
             /**
-             * Oos Peeks Remaining
-             * @default 3
+             * Key
+             * @default
              */
-            oos_peeks_remaining: number;
+            key: string;
             /**
-             * Promote Eligible
+             * Name
+             * @default
+             */
+            name: string;
+            /**
+             * Direction
+             * @default worse
+             */
+            direction: string;
+            /**
+             * Target Symbol
+             * @default SPX
+             */
+            target_symbol: string;
+            /**
+             * Triggered Today
              * @default false
              */
-            promote_eligible: boolean;
-            /** Promote Block Reason */
-            promote_block_reason?: string | null;
-            /** Promote Recheck After */
-            promote_recheck_after?: string | null;
-            /** Fdr Warning */
-            fdr_warning?: string | null;
-            /** Referenced By Strategies */
-            referenced_by_strategies?: components["schemas"]["EventLineageRefModel"][];
-        };
-        /**
-         * EnrichedEventTimelineResponse
-         * @description Additive v8 EventTimelineResponse with condition subchart & real episode forward paths.
-         */
-        EnrichedEventTimelineResponse: {
-            /** Event Id */
-            event_id: number;
-            /** Key */
-            key: string;
-            /** Version */
-            version: number;
-            /** Name */
-            name: string;
-            /**
-             * Category
-             * @default custom
-             * @enum {string}
-             */
-            category: "macro_valuation" | "volatility_tail" | "credit_liquidity" | "sector_fundamental" | "breadth_rotation" | "custom";
-            /** Target Symbol */
-            target_symbol: string;
-            /** Primary Horizon */
-            primary_horizon: number;
-            /**
-             * Direction
-             * @enum {string}
-             */
-            direction: "better" | "worse";
-            /**
-             * Metric
-             * @enum {string}
-             */
-            metric: "return" | "drawdown";
-            /** As Of */
-            as_of?: string | null;
-            /** Oos Start */
-            oos_start: string;
-            /** Oos Truncated */
-            oos_truncated: boolean;
-            /** Evaluated Days */
-            evaluated_days: number;
-            /** Triggered Days */
-            triggered_days: number;
-            /** Price Series */
-            price_series: components["schemas"]["EventTimelinePoint"][];
-            /** Episodes */
-            episodes: components["schemas"]["EventEpisodeRecord"][];
-            /** Episode Horizons Dev */
-            episode_horizons_dev?: components["schemas"]["RadarHorizonImpact"][];
-            /** Episode Horizons Oos */
-            episode_horizons_oos?: components["schemas"]["RadarHorizonImpact"][];
-            oos_snapshot?: components["schemas"]["EventOosSnapshotModel"] | null;
-            /** Headline Stat Obs Pp */
-            headline_stat_obs_pp?: number | null;
-            /** Headline Stat Basis */
-            headline_stat_basis?: string | null;
-            /** Condition Series */
-            condition_series?: components["schemas"]["EventConditionSeriesModel"][];
-            /** Episode Forward Paths */
-            episode_forward_paths?: components["schemas"]["EpisodeForwardPathModel"][];
-        };
-        /**
-         * EnrichedEventsListResponse
-         * @description Additive v8 EventsListResponse carrying `referenced_by_strategies` on each event.
-         */
-        EnrichedEventsListResponse: {
-            /** Events Version */
-            events_version: string;
-            /** Catalog */
-            catalog: components["schemas"]["CatalogItem"][];
-            /** Allowed Targets */
-            allowed_targets?: string[];
-            /** Events */
-            events: components["schemas"]["EnrichedEventRecordModel"][];
-        };
-        /**
-         * EnrichedEventsRadarResponse
-         * @description Additive v8 EventsRadarResponse carrying real historical episode forward paths.
-         */
-        EnrichedEventsRadarResponse: {
-            /** Events Version */
-            events_version: string;
-            /** As Of */
-            as_of?: string | null;
-            /**
-             * Recent Window Days
-             * @default 30
-             */
-            recent_window_days: number;
-            /** Oos Start */
-            oos_start: string;
-            /** Chain Valid */
-            chain_valid: boolean;
-            /** Published Active */
-            published_active: components["schemas"]["EnrichedPublishedRadarEventItem"][];
-            /** Published All */
-            published_all: components["schemas"]["EnrichedPublishedRadarEventItem"][];
-            /** Waiting Oos Pool */
-            waiting_oos_pool?: components["schemas"]["WatchPoolRadarItem"][];
-            /** Watch Pool */
-            watch_pool: components["schemas"]["WatchPoolRadarItem"][];
-            confluence: components["schemas"]["ConfluenceReportModel"];
-        };
-        /**
-         * EnrichedPublishedRadarEventItem
-         * @description Additive v8 PublishedRadarEventItem carrying real historical episode forward paths.
-         */
-        EnrichedPublishedRadarEventItem: {
-            /** Event Id */
-            event_id: number;
-            /** Key */
-            key: string;
-            /** Version */
-            version: number;
-            /** Name */
-            name: string;
-            /**
-             * Category
-             * @enum {string}
-             */
-            category: "macro_valuation" | "volatility_tail" | "credit_liquidity" | "sector_fundamental" | "breadth_rotation" | "custom";
-            /** Hypothesis Family */
-            hypothesis_family?: string | null;
-            /** Target Symbol */
-            target_symbol: string;
-            /**
-             * Direction
-             * @enum {string}
-             */
-            direction: "better" | "worse";
-            /** Primary Horizon */
-            primary_horizon: number;
-            /** Protocol Version */
-            protocol_version?: string | null;
-            /**
-             * Status
-             * @enum {string}
-             */
-            status: "triggered" | "not_triggered" | "data_incomplete";
-            /** Triggered Today */
             triggered_today: boolean;
-            /** Recently Active */
-            recently_active: boolean;
-            /** Current Episode Start */
-            current_episode_start?: string | null;
-            /** Last Triggered Date */
-            last_triggered_date?: string | null;
             /**
-             * Active Trading Days
-             * @default 0
+             * Recently Active
+             * @default false
              */
-            active_trading_days: number;
-            /** Days Since Activation */
-            days_since_activation?: number | null;
-            /** Prompt */
-            prompt: string;
-            /** Data As Of */
-            data_as_of?: string | null;
-            /** Lagging Readings */
-            lagging_readings?: string[];
-            /** Historical Impact */
-            historical_impact?: components["schemas"]["RadarHorizonImpact"][];
-            /** Recent Analogs */
-            recent_analogs?: components["schemas"]["RadarHistoricalAnalog"][];
-            /** Episode Forward Paths */
-            episode_forward_paths?: components["schemas"]["EpisodeForwardPathModel"][];
+            recently_active: boolean;
         };
         /** EnumItemModel */
         EnumItemModel: {
@@ -3537,28 +2866,15 @@ export interface components {
             /** Concentration */
             concentration: string;
         };
-        /**
-         * EpisodeForwardPathModel
-         * @description Real cumulative forward return trajectory (%) from an independent episode's onset close.
-         */
+        /** EpisodeForwardPathModel */
         EpisodeForwardPathModel: {
-            /** Episode Index */
-            episode_index: number;
-            /** Start Date */
-            start_date: string;
-            /** End Date */
-            end_date: string;
             /**
-             * Split
-             * @enum {string}
+             * Episode Start Date
+             * @default
              */
-            split: "dev" | "oos";
-            /** Entry Close */
-            entry_close: number;
-            /** Steps */
-            steps?: number[];
-            /** Returns Pct */
-            returns_pct?: (number | null)[];
+            episode_start_date: string;
+            /** Points */
+            points?: number[];
         };
         /** EpisodeHorizonStats */
         EpisodeHorizonStats: {
@@ -3713,182 +3029,6 @@ export interface components {
             /** Updated At */
             updated_at?: string | null;
         };
-        /** EventBacktestResponse */
-        EventBacktestResponse: {
-            event: components["schemas"]["EventRecordModel"];
-            /** Report */
-            report: {
-                [key: string]: unknown;
-            };
-        };
-        /** EventCoOccurrenceResponse */
-        EventCoOccurrenceResponse: {
-            /** Event Id */
-            event_id: number;
-            /** Event Key */
-            event_key: string;
-            /** Title */
-            title: string;
-            /** As Of */
-            as_of?: string | null;
-            /**
-             * Oos Redacted
-             * @default false
-             */
-            oos_redacted: boolean;
-            today: components["schemas"]["CoOccurrenceTodayModel"];
-            /** Historical Triggers */
-            historical_triggers: components["schemas"]["CoOccurrenceTriggerModel"][];
-        };
-        /** EventConditionModel */
-        EventConditionModel: {
-            /**
-             * Kind
-             * @enum {string}
-             */
-            kind: "percentile" | "change" | "drawdown_from_high" | "value" | "channel_state" | "event_ref";
-            /** Reading */
-            reading: string;
-            /** Op */
-            op: string;
-            /** Threshold */
-            threshold?: number | null;
-            /** Window */
-            window?: number | null;
-            /**
-             * Change Mode
-             * @default pct
-             * @enum {string}
-             */
-            change_mode: "pct" | "diff";
-            /** Target State */
-            target_state?: string | null;
-        };
-        /**
-         * EventConditionSeriesModel
-         * @description Point-in-time scalar indicator series aligned 1:1 with `price_series` dates.
-         */
-        EventConditionSeriesModel: {
-            /** Condition Index */
-            condition_index: number;
-            /** Kind */
-            kind: string;
-            /** Reading */
-            reading: string;
-            /** Label */
-            label: string;
-            /** Unit */
-            unit: string;
-            /** Op */
-            op: string;
-            /** Threshold */
-            threshold: number;
-            /** Thresholds */
-            thresholds?: components["schemas"]["EventConditionThresholdModel"][];
-            /** Window */
-            window?: number | null;
-            /** Change Mode */
-            change_mode?: string | null;
-            /** Dates */
-            dates?: string[];
-            /** Values */
-            values?: (number | null)[];
-        };
-        /**
-         * EventConditionThresholdModel
-         * @description Horizontal threshold line rendered on the Event triggering condition subchart.
-         */
-        EventConditionThresholdModel: {
-            /** Op */
-            op: string;
-            /** Value */
-            value: number;
-            /** Label */
-            label: string;
-        };
-        /** EventCreateRequest */
-        EventCreateRequest: {
-            /** Key */
-            key: string;
-            /** Name */
-            name: string;
-            /** Rationale */
-            rationale: string;
-            /** Conditions */
-            conditions: components["schemas"]["EventConditionModel"][];
-            gate?: components["schemas"]["GateConfigModel"];
-            /** Prompt Active */
-            prompt_active: string;
-            /** Prompt Inactive */
-            prompt_inactive: string;
-            /**
-             * Control Mode
-             * @default non_triggered
-             * @enum {string}
-             */
-            control_mode: "non_triggered" | "condition_subset";
-            /** Control Condition Index */
-            control_condition_index?: number | null;
-            /** Invalidation Conditions */
-            invalidation_conditions?: string[];
-            /**
-             * Target Symbol
-             * @default SPX
-             */
-            target_symbol: string;
-            /** Category */
-            category?: ("macro_valuation" | "volatility_tail" | "credit_liquidity" | "sector_fundamental" | "breadth_rotation" | "custom") | null;
-        };
-        /** EventEpisodeRecord */
-        EventEpisodeRecord: {
-            /** Episode Index */
-            episode_index: number;
-            /** Start Date */
-            start_date: string;
-            /** End Date */
-            end_date: string;
-            /** Active Days */
-            active_days: number;
-            /** Span Days */
-            span_days: number;
-            /** Entry Close */
-            entry_close: number;
-            /** Return 5D Pct */
-            return_5d_pct?: number | null;
-            /** Drawdown 5D Pct */
-            drawdown_5d_pct?: number | null;
-            /** Runup 5D Pct */
-            runup_5d_pct?: number | null;
-            /** Return 21D Pct */
-            return_21d_pct?: number | null;
-            /** Drawdown 21D Pct */
-            drawdown_21d_pct?: number | null;
-            /** Runup 21D Pct */
-            runup_21d_pct?: number | null;
-            /** Return 63D Pct */
-            return_63d_pct?: number | null;
-            /** Drawdown 63D Pct */
-            drawdown_63d_pct?: number | null;
-            /** Runup 63D Pct */
-            runup_63d_pct?: number | null;
-            /** Return 126D Pct */
-            return_126d_pct?: number | null;
-            /** Drawdown 126D Pct */
-            drawdown_126d_pct?: number | null;
-            /** Runup 126D Pct */
-            runup_126d_pct?: number | null;
-            /** Return 252D Pct */
-            return_252d_pct?: number | null;
-            /** Drawdown 252D Pct */
-            drawdown_252d_pct?: number | null;
-            /** Runup 252D Pct */
-            runup_252d_pct?: number | null;
-            /**
-             * Split
-             * @enum {string}
-             */
-            split: "dev" | "oos";
-        };
         /** EventExitRefInput */
         EventExitRefInput: {
             /** Event Key */
@@ -3900,325 +3040,22 @@ export interface components {
             /** Events Version */
             events_version: string;
         };
-        /**
-         * EventLineageRefModel
-         * @description Compact Strategy reference linked to an Event.
-         */
-        EventLineageRefModel: {
-            /** Id */
-            id: number;
-            /** Key */
-            key: string;
-            /** Name */
-            name: string;
-            /** Status */
-            status: string;
-        };
-        /**
-         * EventOosSnapshotModel
-         * @description Frozen OOS snapshot read strictly from an uncontaminated `promote_check` ledger row.
-         */
-        EventOosSnapshotModel: {
-            /** Trial Id */
-            trial_id: number;
-            /**
-             * Verdict
-             * @enum {string}
-             */
-            verdict: "promotable" | "insufficient_oos" | "fail_oos";
-            /** Oos Start */
-            oos_start: string;
-            /** Oos End */
-            oos_end?: string | null;
-            /** Evaluable Days */
-            evaluable_days: number;
-            /** N Episodes */
-            n_episodes: number;
-            /** Mean Excess Pp */
-            mean_excess_pp?: number | null;
-            /** Median Excess Pp */
-            median_excess_pp?: number | null;
-            /** Win Rate */
-            win_rate?: number | null;
-            /** Onset Dates */
-            onset_dates?: string[];
-            /** Onset Excess Pp */
-            onset_excess_pp?: number[];
-            /** Oos Peek Count */
-            oos_peek_count: number;
-            /** Recheck After */
-            recheck_after?: string | null;
-        };
-        /** EventPrompt */
-        EventPrompt: {
-            /** Id */
-            id: number;
-            /** Key */
-            key: string;
-            /** Version */
-            version: number;
-            /** Name */
-            name: string;
-            /**
-             * Status
-             * @enum {string}
-             */
-            status: "triggered" | "not_triggered" | "data_incomplete";
-            /** Triggered */
-            triggered: boolean;
-            /** Prompt */
-            prompt: string;
-            /** As Of */
-            as_of: string | null;
-            /** Data As Of */
-            data_as_of: string | null;
-            /** Lagging Readings */
-            lagging_readings: string[];
-            /** Sample 63 */
-            sample_63?: number | null;
-            /** Median Return 63 */
-            median_return_63?: number | null;
-            /** Median Drawdown 63 */
-            median_drawdown_63?: number | null;
-            /** Control Median Return 63 */
-            control_median_return_63?: number | null;
-            /** Control Median Drawdown 63 */
-            control_median_drawdown_63?: number | null;
-            /** Invalidation Conditions */
-            invalidation_conditions?: string[];
-        };
-        /** EventRecordModel */
-        EventRecordModel: {
-            /** Id */
-            id: number;
-            /** Key */
-            key: string;
-            /** Version */
-            version: number;
-            /**
-             * Status
-             * @enum {string}
-             */
-            status: "draft" | "backtested" | "published" | "unpublished" | "archived";
-            /**
-             * Category
-             * @default custom
-             * @enum {string}
-             */
-            category: "macro_valuation" | "volatility_tail" | "credit_liquidity" | "sector_fundamental" | "breadth_rotation" | "custom";
-            /** Definition */
-            definition: {
-                [key: string]: unknown;
-            };
-            /** Report */
-            report: {
-                [key: string]: unknown;
-            } | null;
-            /** Updated At */
-            updated_at: string;
-            /** Spec Hash */
-            spec_hash?: string | null;
-            /** Protocol Version */
-            protocol_version?: string | null;
-            /** Hypothesis Family */
-            hypothesis_family?: string | null;
-            /** Promotable Trial Id */
-            promotable_trial_id?: number | null;
-            latest_trial?: components["schemas"]["EventTrialModel"] | null;
-            legacy_trial?: components["schemas"]["LegacyTrialSummaryModel"] | null;
-            oos_snapshot?: components["schemas"]["EventOosSnapshotModel"] | null;
-            /** Live Fdr Passed */
-            live_fdr_passed?: boolean | null;
-            /** Live Fdr Q */
-            live_fdr_q?: number | null;
-            /**
-             * Oos Peek Count
-             * @default 0
-             */
-            oos_peek_count: number;
-            /**
-             * Oos Peeks Remaining
-             * @default 3
-             */
-            oos_peeks_remaining: number;
-            /**
-             * Promote Eligible
-             * @default false
-             */
-            promote_eligible: boolean;
-            /** Promote Block Reason */
-            promote_block_reason?: string | null;
-            /** Promote Recheck After */
-            promote_recheck_after?: string | null;
-            /** Fdr Warning */
-            fdr_warning?: string | null;
-        };
         /** EventTimelinePoint */
         EventTimelinePoint: {
             /** Date */
             date: string;
             /** Close */
             close: number;
-            /** Triggered */
+            /**
+             * Triggered
+             * @default false
+             */
             triggered: boolean;
-            /** Episode Start */
+            /**
+             * Episode Start
+             * @default false
+             */
             episode_start: boolean;
-        };
-        /**
-         * EventTrialCreateRequest
-         * @description Server-computed trial request. Any client-supplied stats/p_value are ignored.
-         */
-        EventTrialCreateRequest: {
-            spec?: components["schemas"]["EventCreateRequest"] | null;
-            /** Event Id */
-            event_id?: number | null;
-            /** Hypothesis Family */
-            hypothesis_family: string;
-            /**
-             * Mode
-             * @default explore
-             * @enum {string}
-             */
-            mode: "explore" | "promote_check";
-            /**
-             * Actor
-             * @default agent
-             * @enum {string}
-             */
-            actor: "human" | "agent";
-            /** Actor Id */
-            actor_id?: string | null;
-            /** Expected Peeks Used */
-            expected_peeks_used?: number | null;
-        };
-        /** EventTrialFamilySummary */
-        EventTrialFamilySummary: {
-            /** Hypothesis Family */
-            hypothesis_family: string;
-            /** N Specs */
-            n_specs: number;
-            /** Simes P */
-            simes_p: number;
-            /** Rank */
-            rank: number;
-            /** Bh Threshold */
-            bh_threshold: number;
-            /** Q Value */
-            q_value: number;
-            /** Passed */
-            passed: boolean;
-            /** Oos Peek Count */
-            oos_peek_count: number;
-            /** Oos Contaminated */
-            oos_contaminated: boolean;
-            /** Promoted Spec Hash */
-            promoted_spec_hash?: string | null;
-        };
-        /** EventTrialModel */
-        EventTrialModel: {
-            /** Id */
-            id: number;
-            /** Created At */
-            created_at: string;
-            /** Events Version */
-            events_version: string;
-            /** Spec Hash */
-            spec_hash: string;
-            /** Hypothesis Family */
-            hypothesis_family: string;
-            /**
-             * Mode
-             * @enum {string}
-             */
-            mode: "explore" | "promote_check";
-            /**
-             * Actor
-             * @enum {string}
-             */
-            actor: "human" | "agent";
-            /** Actor Id */
-            actor_id?: string | null;
-            /** Event Id */
-            event_id?: number | null;
-            /** Data Fingerprint */
-            data_fingerprint: string;
-            /** Dev Start */
-            dev_start?: string | null;
-            /** Dev End */
-            dev_end?: string | null;
-            /** Oos Start */
-            oos_start: string;
-            /** Oos End */
-            oos_end?: string | null;
-            /** Primary Horizon */
-            primary_horizon: number;
-            /** Direction */
-            direction: number;
-            /** N Episodes Dev */
-            n_episodes_dev?: number | null;
-            /** N Episodes Oos */
-            n_episodes_oos?: number | null;
-            /** Stat Obs */
-            stat_obs?: number | null;
-            /** P Value */
-            p_value?: number | null;
-            /** N Perm */
-            n_perm?: number | null;
-            /** Perm Seed */
-            perm_seed?: string | null;
-            /** Is First For Hash */
-            is_first_for_hash: boolean;
-            /** Fdr M */
-            fdr_m?: number | null;
-            /** Fdr Threshold */
-            fdr_threshold?: number | null;
-            /** Fdr Pass */
-            fdr_pass?: boolean | null;
-            /** Dev Pass */
-            dev_pass?: boolean | null;
-            /** Oos Pass */
-            oos_pass?: boolean | null;
-            /** Oos Peek Count */
-            oos_peek_count: number;
-            /** Verdict */
-            verdict: string;
-            /** Report */
-            report: {
-                [key: string]: unknown;
-            };
-            /** Prev Row Hash */
-            prev_row_hash?: string | null;
-            /** Row Hash */
-            row_hash: string;
-        };
-        /** EventTrialResponse */
-        EventTrialResponse: {
-            trial: components["schemas"]["EventTrialModel"];
-            event?: components["schemas"]["EventRecordModel"] | null;
-            /** Fdr M Families */
-            fdr_m_families: number;
-            /** Fdr Passing Families */
-            fdr_passing_families: number;
-            current_family_fdr?: components["schemas"]["EventTrialFamilySummary"] | null;
-        };
-        /** EventTrialsListResponse */
-        EventTrialsListResponse: {
-            /** Events Version */
-            events_version: string;
-            /** Oos Start */
-            oos_start: string;
-            /** Chain Valid */
-            chain_valid: boolean;
-            /** Chain Errors */
-            chain_errors: string[];
-            /** Fdr M Families */
-            fdr_m_families: number;
-            /** Fdr Passing Families */
-            fdr_passing_families: number;
-            /** Families */
-            families: components["schemas"]["EventTrialFamilySummary"][];
-            /** Trials */
-            trials: components["schemas"]["EventTrialModel"][];
         };
         /** EvidenceItemModel */
         EvidenceItemModel: {
@@ -4867,41 +3704,6 @@ export interface components {
             /** Last Error */
             last_error: string | null;
         };
-        /** GateConfigModel */
-        GateConfigModel: {
-            /**
-             * Metric
-             * @default return
-             * @enum {string}
-             */
-            metric: "return" | "drawdown";
-            /**
-             * Direction
-             * @default better
-             * @enum {string}
-             */
-            direction: "better" | "worse";
-            /**
-             * Primary Horizon
-             * @default 63
-             */
-            primary_horizon: number;
-            /**
-             * Min Samples
-             * @default 100
-             */
-            min_samples: number;
-            /**
-             * Min Spread Pp
-             * @default 1.5
-             */
-            min_spread_pp: number;
-            /**
-             * Min Independent Episodes
-             * @default 4
-             */
-            min_independent_episodes: number;
-        };
         /** GexSlot */
         GexSlot: {
             /**
@@ -4992,34 +3794,25 @@ export interface components {
              * @constant
              */
             primary_symbol: "SPX";
+            /**
+             * Descriptive Only
+             * @default true
+             */
+            descriptive_only: boolean;
+            /**
+             * Evidence Status
+             * @default candidate_unpromoted
+             * @enum {string}
+             */
+            evidence_status: "candidate_unpromoted" | "promoted";
             /** P1 Haircut */
             p1_haircut?: number | null;
             /** P2 Target Exposure */
             p2_target_exposure?: number | null;
             /** Effective Equity Budget */
             effective_equity_budget?: number | null;
-            /**
-             * P3 Is Shadow
-             * @default true
-             * @constant
-             */
-            p3_is_shadow: true;
-            /**
-             * P3 Allocated Weights
-             * @description Deprecated: P3 is a shadow baseline; use p3_sector_rotation.allocated_weights.
-             */
-            p3_allocated_weights?: {
-                [key: string]: number;
-            };
-            /** Defensive Asset */
-            defensive_asset?: string | null;
-            /** Defensive Weight */
-            defensive_weight?: number | null;
-            /**
-             * Cash Weight
-             * @description Deprecated: model unallocated residual, not a cash instruction.
-             */
-            cash_weight?: number | null;
+            /** Combined Exposure Pct */
+            combined_exposure_pct?: number | null;
         };
         /** HistoryPoint */
         HistoryPoint: {
@@ -5431,26 +4224,6 @@ export interface components {
             symbols: string[];
             /** Corr Matrix */
             corr_matrix: number[][];
-        };
-        /**
-         * LegacyTrialSummaryModel
-         * @description Read-only summary of an earlier protocol-version trial (e.g. v2.0 archive).
-         */
-        LegacyTrialSummaryModel: {
-            /** Events Version */
-            events_version: string;
-            /** Trial Id */
-            trial_id: number;
-            /** Hypothesis Family */
-            hypothesis_family: string;
-            /** Verdict */
-            verdict: string;
-            /** N Episodes Dev */
-            n_episodes_dev?: number | null;
-            /** P Value */
-            p_value?: number | null;
-            /** Failure Reasons */
-            failure_reasons?: string[];
         };
         /** LeverageLegendModel */
         LeverageLegendModel: {
@@ -5928,8 +4701,6 @@ export interface components {
             postclose_confirmation?: components["schemas"]["PostcloseConfirmationModel"] | null;
             narrative_timeline?: components["schemas"]["NarrativeTimelineModel"] | null;
             plumbing: components["schemas"]["PlumbingSummaryModel"];
-            /** Event Prompts */
-            event_prompts?: components["schemas"]["EventPrompt"][];
             /** Macro Catalysts */
             macro_catalysts?: components["schemas"]["NewsBriefItem"][];
             /** Groups */
@@ -6619,90 +5390,6 @@ export interface components {
             /** Candidates */
             candidates: components["schemas"]["MomentumCandidate"][];
         };
-        /**
-         * MonteCarloPreviewResponse
-         * @description Stateless read-only interactive Monte Carlo preview (`<1s`, zero SQLite writes).
-         */
-        MonteCarloPreviewResponse: {
-            /**
-             * Schema Version
-             * @default tb.math.mc_preview/1
-             * @constant
-             */
-            schema_version: "tb.math.mc_preview/1";
-            /** Strategy Id */
-            strategy_id: number;
-            /** Strategy Key */
-            strategy_key: string;
-            /** Strategy Name */
-            strategy_name: string;
-            /**
-             * Method
-             * @enum {string}
-             */
-            method: "block_bootstrap" | "regime_stress" | "garch_fhs";
-            /**
-             * Split
-             * @enum {string}
-             */
-            split: "dev_only" | "full_unsealed";
-            /**
-             * Oos Start
-             * @default 2022-12-01
-             */
-            oos_start: string;
-            /** Horizon Sessions */
-            horizon_sessions: number;
-            /** N Paths */
-            n_paths: number;
-            /** Vol Scale */
-            vol_scale: number;
-            /** Seed */
-            seed: number;
-            /** Mc Seed */
-            mc_seed: string;
-            /** N Obs Input */
-            n_obs_input: number;
-            /** Mean Block Length */
-            mean_block_length?: number | null;
-            /** Assumptions Note */
-            assumptions_note: string;
-            /**
-             * Hist Source
-             * @default empirical
-             * @enum {string}
-             */
-            hist_source: "empirical" | "synthetic_quantile";
-            /**
-             * Has Sample Paths
-             * @default true
-             */
-            has_sample_paths: boolean;
-            /** Equity Fan */
-            equity_fan?: {
-                [key: string]: unknown;
-            }[];
-            /** Drawdown Fan */
-            drawdown_fan?: {
-                [key: string]: unknown;
-            }[];
-            /** Sample Paths */
-            sample_paths?: number[][];
-            /** Sample Dd Paths */
-            sample_dd_paths?: number[][];
-            /** Sample Path Steps */
-            sample_path_steps?: number[];
-            /** Sample Path Tags */
-            sample_path_tags?: string[];
-            terminal_cagr_hist?: components["schemas"]["SimulationHistogramModel"] | null;
-            terminal_mdd_hist?: components["schemas"]["SimulationHistogramModel"] | null;
-            terminal_tuw_hist?: components["schemas"]["SimulationHistogramModel"] | null;
-            realized_curve?: components["schemas"]["RealizedComparisonCurveModel"] | null;
-            /** Report */
-            report: {
-                [key: string]: unknown;
-            };
-        };
         /** MultipleBandSeriesModel */
         MultipleBandSeriesModel: {
             /**
@@ -7254,7 +5941,7 @@ export interface components {
         P1TailOverlayModel: {
             /**
              * Version
-             * @default v1
+             * @default v2
              */
             version: string;
             /** As Of */
@@ -7326,12 +6013,12 @@ export interface components {
             summary_zh: string;
             /**
              * Evidence Status
-             * @default unvalidated_baseline
+             * @default candidate_unpromoted
              */
             evidence_status: string;
             /**
              * Evidence Label Zh
-             * @default 未过账本验真基线
+             * @default 候选未晋升 · 仅描述性体制
              */
             evidence_label_zh: string;
             /** Episodes */
@@ -7376,9 +6063,9 @@ export interface components {
             key: string;
             /**
              * Kind
-             * @enum {string}
+             * @constant
              */
-            kind: "event_washout" | "event_context" | "stretch_context";
+            kind: "stretch_context";
             /** Title */
             title: string;
             /** Detail */
@@ -7478,7 +6165,7 @@ export interface components {
         P2IndexCtaModel: {
             /**
              * Version
-             * @default v1
+             * @default v2
              */
             version: string;
             /** Lookbacks */
@@ -7490,12 +6177,12 @@ export interface components {
             vol_target: number;
             /**
              * Evidence Status
-             * @default unvalidated_baseline
+             * @default candidate_unpromoted
              */
             evidence_status: string;
             /**
              * Evidence Label Zh
-             * @default 未过账本验真基线
+             * @default 候选未晋升 · 仅描述性体制
              */
             evidence_label_zh: string;
             /** Items */
@@ -7530,7 +6217,7 @@ export interface components {
         };
         /**
          * P3OverlayEntryModel
-         * @description Compact per-SPDR P3 status overlay attached to `/api/screens/sectors`.
+         * @description Compact per-SPDR Tier A `F1_MOM + F2_LOW_RISK` overlay for `/api/screens/sectors`.
          */
         P3OverlayEntryModel: {
             /** Symbol */
@@ -7563,137 +6250,6 @@ export interface components {
             atr20_stop_ref?: number | null;
             /** As Of */
             as_of?: string | null;
-        };
-        /** P3RebalanceEventModel */
-        P3RebalanceEventModel: {
-            /** Date */
-            date: string;
-            /** Spy Above 200Dma */
-            spy_above_200dma: boolean;
-            /** Selected */
-            selected?: string[];
-            /** Defensive Asset */
-            defensive_asset?: string | null;
-            /** Entered */
-            entered?: string[];
-            /** Exited */
-            exited?: string[];
-        };
-        /** P3SectorItemModel */
-        P3SectorItemModel: {
-            /** Symbol */
-            symbol: string;
-            /** As Of */
-            as_of?: string | null;
-            /** Close */
-            close?: number | null;
-            /**
-             * Status
-             * @default idle
-             * @enum {string}
-             */
-            status: "held" | "entering" | "exiting" | "blocked_by_trend" | "idle";
-            /** Rank */
-            rank?: number | null;
-            /** Ret 126D Pct */
-            ret_126d_pct?: number | null;
-            /** Ret 252 Ex21D Pct */
-            ret_252_ex21d_pct?: number | null;
-            /** Composite Rs Pct */
-            composite_rs_pct?: number | null;
-            /** Vol 63D Pct */
-            vol_63d_pct?: number | null;
-            /**
-             * Sleeve Weight
-             * @default 0
-             */
-            sleeve_weight: number;
-            /**
-             * Allocated Weight
-             * @default 0
-             */
-            allocated_weight: number;
-            /**
-             * Delta Sleeve Weight 1W
-             * @default 0
-             */
-            delta_sleeve_weight_1w: number;
-            /**
-             * Delta Allocated Weight 1W
-             * @default 0
-             */
-            delta_allocated_weight_1w: number;
-            /** Atr20 */
-            atr20?: number | null;
-            /** Atr20 Stop Ref */
-            atr20_stop_ref?: number | null;
-        };
-        /** P3SectorRotationModel */
-        P3SectorRotationModel: {
-            /**
-             * Version
-             * @default v1
-             */
-            version: string;
-            /**
-             * Status
-             * @default insufficient_data
-             * @enum {string}
-             */
-            status: "ok" | "insufficient_data";
-            /** As Of */
-            as_of?: string | null;
-            /** Universe */
-            universe?: string[];
-            /**
-             * Top K
-             * @default 3
-             */
-            top_k: number;
-            /**
-             * Exit Rank Buffer
-             * @default 5
-             */
-            exit_rank_buffer: number;
-            /** Spy Close */
-            spy_close?: number | null;
-            /** Spy Sma200 */
-            spy_sma200?: number | null;
-            /** Spy Above 200Dma */
-            spy_above_200dma?: boolean | null;
-            /** Defensive Asset */
-            defensive_asset?: string | null;
-            /** Effective Equity Budget */
-            effective_equity_budget?: number | null;
-            /** Allocated Weights */
-            allocated_weights?: {
-                [key: string]: number;
-            };
-            /** Defensive Weight */
-            defensive_weight?: number | null;
-            /** Cash Weight */
-            cash_weight?: number | null;
-            /** Top Symbols */
-            top_symbols?: string[];
-            /** Items */
-            items?: components["schemas"]["P3SectorItemModel"][];
-            /** Recent Rebalances */
-            recent_rebalances?: components["schemas"]["P3RebalanceEventModel"][];
-            /**
-             * Summary Zh
-             * @default
-             */
-            summary_zh: string;
-            /**
-             * Evidence Status
-             * @default unvalidated_dev_negative_shadow
-             */
-            evidence_status: string;
-            /**
-             * Evidence Label Zh
-             * @default 影子 Dev 负超额 · 未验真基线
-             */
-            evidence_label_zh: string;
         };
         /** PcaVerdictModel */
         PcaVerdictModel: {
@@ -8196,7 +6752,7 @@ export interface components {
              * Source
              * @enum {string}
              */
-            source: "p1_macro" | "p2_cta" | "p3_sector" | "event_washout";
+            source: "p1_macro" | "p2_cta" | "sector_cs";
             /**
              * Severity
              * @enum {string}
@@ -8215,7 +6771,7 @@ export interface components {
              * Source
              * @enum {string}
              */
-            source: "p1_macro" | "p2_cta" | "p3_sector";
+            source: "p1_macro" | "p2_cta" | "sector_cs";
             /** Kind */
             kind: string;
             /** Title Zh */
@@ -8278,7 +6834,7 @@ export interface components {
             summary_zh: string;
             /**
              * Evidence Status
-             * @default unvalidated_baseline
+             * @default candidate_unpromoted
              */
             evidence_status: string;
             /**
@@ -8292,13 +6848,13 @@ export interface components {
         ProductionSignalsResponse: {
             /**
              * Schema Version
-             * @default tb.production_signals/1
+             * @default tb.production_signals/2
              * @constant
              */
-            schema_version: "tb.production_signals/1";
+            schema_version: "tb.production_signals/2";
             /**
              * Pillars Version
-             * @default v1
+             * @default v2
              */
             pillars_version: string;
             /** As Of */
@@ -8309,9 +6865,30 @@ export interface components {
              * @constant
              */
             contains_personal_positions: false;
+            /**
+             * Descriptive Only
+             * @default true
+             */
+            descriptive_only: boolean;
+            /**
+             * Evidence Status
+             * @default candidate_unpromoted
+             * @enum {string}
+             */
+            evidence_status: "candidate_unpromoted" | "promoted";
+            /**
+             * P1 Promoted
+             * @default false
+             */
+            p1_promoted: boolean;
+            /**
+             * P2 Promoted
+             * @default false
+             */
+            p2_promoted: boolean;
             p1_tail_overlay: components["schemas"]["P1TailOverlayModel"];
             p2_index_cta: components["schemas"]["P2IndexCtaModel"];
-            p3_sector_rotation: components["schemas"]["P3SectorRotationModel"];
+            sector_cs_ranks: components["schemas"]["SectorCsRanksModel"];
             composition: components["schemas"]["HierarchicalCompositionModel"];
             posture: components["schemas"]["ProductionPostureModel"];
             /** Changes */
@@ -8943,88 +7520,6 @@ export interface components {
             /** As Of */
             as_of?: string | null;
         };
-        /** RadarHistoricalAnalog */
-        RadarHistoricalAnalog: {
-            /** Start Date */
-            start_date: string;
-            /** End Date */
-            end_date: string;
-            /** Active Days */
-            active_days: number;
-            /**
-             * Split
-             * @enum {string}
-             */
-            split: "dev" | "oos";
-            /** Return 5D Pct */
-            return_5d_pct?: number | null;
-            /** Return 21D Pct */
-            return_21d_pct?: number | null;
-            /** Return 63D Pct */
-            return_63d_pct?: number | null;
-            /** Return 126D Pct */
-            return_126d_pct?: number | null;
-            /** Return 252D Pct */
-            return_252d_pct?: number | null;
-            /** Drawdown 63D Pct */
-            drawdown_63d_pct?: number | null;
-            /** Runup 63D Pct */
-            runup_63d_pct?: number | null;
-        };
-        /** RadarHorizonImpact */
-        RadarHorizonImpact: {
-            /** Horizon Days */
-            horizon_days: number;
-            /** N Episodes */
-            n_episodes: number;
-            /**
-             * Metric
-             * @default return
-             * @enum {string}
-             */
-            metric: "return" | "drawdown";
-            /** Win Rate Pct */
-            win_rate_pct?: number | null;
-            /** Median Return Pct */
-            median_return_pct?: number | null;
-            /** Mean Return Pct */
-            mean_return_pct?: number | null;
-            /** Unconditional Median Return Pct */
-            unconditional_median_return_pct?: number | null;
-            /** Unconditional Mean Return Pct */
-            unconditional_mean_return_pct?: number | null;
-            /** Excess Median Return Pp */
-            excess_median_return_pp?: number | null;
-            /** Excess Mean Return Pp */
-            excess_mean_return_pp?: number | null;
-            /** Median Drawdown Pct */
-            median_drawdown_pct?: number | null;
-            /** Max Drawdown Pct */
-            max_drawdown_pct?: number | null;
-            /** Unconditional Median Drawdown Pct */
-            unconditional_median_drawdown_pct?: number | null;
-            /** Unconditional Mean Drawdown Pct */
-            unconditional_mean_drawdown_pct?: number | null;
-            /** Excess Median Drawdown Pp */
-            excess_median_drawdown_pp?: number | null;
-            /** Excess Mean Drawdown Pp */
-            excess_mean_drawdown_pp?: number | null;
-            /** Primary Excess Pp */
-            primary_excess_pp?: number | null;
-            /**
-             * Stat Basis
-             * @default unconditional_median_return
-             */
-            stat_basis: string;
-            /** Median Runup Pct */
-            median_runup_pct?: number | null;
-            /** Max Runup Pct */
-            max_runup_pct?: number | null;
-            /** Payoff Ratio */
-            payoff_ratio?: number | null;
-            /** Profit Factor */
-            profit_factor?: number | null;
-        };
         /** RadarMarketAnchorModel */
         RadarMarketAnchorModel: {
             /** Key */
@@ -9167,6 +7662,17 @@ export interface components {
         /** RadarProductionBriefModel */
         RadarProductionBriefModel: {
             /**
+             * Descriptive Only
+             * @default true
+             */
+            descriptive_only: boolean;
+            /**
+             * Evidence Status
+             * @default candidate_unpromoted
+             * @enum {string}
+             */
+            evidence_status: "candidate_unpromoted" | "promoted";
+            /**
              * P1 State
              * @default unknown
              * @enum {string}
@@ -9219,6 +7725,17 @@ export interface components {
         };
         /** RadarProductionSummaryModel */
         RadarProductionSummaryModel: {
+            /**
+             * Descriptive Only
+             * @default true
+             */
+            descriptive_only: boolean;
+            /**
+             * Evidence Status
+             * @default candidate_unpromoted
+             * @enum {string}
+             */
+            evidence_status: "candidate_unpromoted" | "promoted";
             p1: components["schemas"]["RadarP1SummaryModel"];
             /** P2 */
             p2?: components["schemas"]["RadarP2ItemSummaryModel"][];
@@ -9614,34 +8131,6 @@ export interface components {
             midpoint: number;
             /** Probability Pct */
             probability_pct: number;
-        };
-        /**
-         * RealizedComparisonCurveModel
-         * @description Trailing recent realized strategy curve aligned to MC fan steps (never earliest slice).
-         */
-        RealizedComparisonCurveModel: {
-            /** Start Date */
-            start_date: string;
-            /** End Date */
-            end_date: string;
-            /** N Sessions */
-            n_sessions: number;
-            /** Window Label */
-            window_label: string;
-            /** Steps */
-            steps?: number[];
-            /** Dates */
-            dates?: string[];
-            /** Equity */
-            equity?: number[];
-            /** Drawdown Pct */
-            drawdown_pct?: number[];
-            /** Bench Equity */
-            bench_equity?: number[] | null;
-            /** Terminal Return Pct */
-            terminal_return_pct: number;
-            /** Max Drawdown Pct */
-            max_drawdown_pct: number;
         };
         /** ReferenceStopModel */
         ReferenceStopModel: {
@@ -10151,6 +8640,79 @@ export interface components {
             /** Change 1M */
             change_1m: number | null;
         };
+        /** SectorCsRankItemModel */
+        SectorCsRankItemModel: {
+            /** Symbol */
+            symbol: string;
+            /** As Of */
+            as_of?: string | null;
+            /** Rank */
+            rank?: number | null;
+            /**
+             * Status
+             * @default insufficient_data
+             * @enum {string}
+             */
+            status: "leader" | "middle" | "laggard" | "insufficient_data";
+            /** F1 Mom Z */
+            f1_mom_z?: number | null;
+            /** F2 Low Risk Z */
+            f2_low_risk_z?: number | null;
+            /** Combined Z */
+            combined_z?: number | null;
+            /** F1 Decile */
+            f1_decile?: number | null;
+            /** F2 Decile */
+            f2_decile?: number | null;
+        };
+        /** SectorCsRanksModel */
+        SectorCsRanksModel: {
+            /**
+             * Version
+             * @default v2
+             */
+            version: string;
+            /**
+             * Status
+             * @default insufficient_data
+             * @enum {string}
+             */
+            status: "ok" | "insufficient_data";
+            /** As Of */
+            as_of?: string | null;
+            /**
+             * Tier
+             * @default A
+             * @constant
+             */
+            tier: "A";
+            /** Factors */
+            factors?: string[];
+            /**
+             * Top K
+             * @default 3
+             */
+            top_k: number;
+            /** Top Symbols */
+            top_symbols?: string[];
+            /** Items */
+            items?: components["schemas"]["SectorCsRankItemModel"][];
+            /**
+             * Summary Zh
+             * @default
+             */
+            summary_zh: string;
+            /**
+             * Evidence Status
+             * @default tier_a_cs_descriptive
+             */
+            evidence_status: string;
+            /**
+             * Evidence Label Zh
+             * @default Tier A 截面 F1+F2 排序
+             */
+            evidence_label_zh: string;
+        };
         /** SectorDetail */
         SectorDetail: {
             /** Symbol */
@@ -10589,212 +9151,6 @@ export interface components {
             equity_rel?: number | null;
             /** Event */
             event?: ("entry" | "exit" | "stop_atr" | "stop_dd") | null;
-        };
-        /** SimulationCompareResponse */
-        SimulationCompareResponse: {
-            /**
-             * Schema Version
-             * @default tb.simulations.compare/1
-             * @constant
-             */
-            schema_version: "tb.simulations.compare/1";
-            run_a: components["schemas"]["SimulationRunItem"];
-            run_b: components["schemas"]["SimulationRunItem"];
-            /** Deltas B Minus A */
-            deltas_b_minus_a: {
-                [key: string]: number | null;
-            };
-        };
-        /** SimulationHistogramModel */
-        SimulationHistogramModel: {
-            /** Bin Edges */
-            bin_edges: number[];
-            /** Counts */
-            counts: number[];
-        };
-        /** SimulationRunItem */
-        SimulationRunItem: {
-            /** Id */
-            id: number | null;
-            /** Created At */
-            created_at: string;
-            /** Mc Version */
-            mc_version: string;
-            /**
-             * Engine
-             * @enum {string}
-             */
-            engine: "block_bootstrap" | "cbb" | "timing_jitter" | "regime_stress" | "garch_fhs" | "joint_param";
-            /** Scenario Id */
-            scenario_id: string;
-            /** Strategy Id */
-            strategy_id: number | null;
-            /** Event Id */
-            event_id: number | null;
-            /** Spec Hash */
-            spec_hash: string;
-            /** Data Fingerprint */
-            data_fingerprint: string;
-            /** Config Hash */
-            config_hash: string;
-            /** Mc Seed */
-            mc_seed: string;
-            /**
-             * Split
-             * @enum {string}
-             */
-            split: "dev_only" | "full_unsealed";
-            /** N Paths */
-            n_paths: number;
-            /** Horizon Sessions */
-            horizon_sessions: number;
-            /**
-             * Actor
-             * @enum {string}
-             */
-            actor: "human" | "agent";
-            /** Actor Id */
-            actor_id: string | null;
-            /**
-             * Saved
-             * @default true
-             */
-            saved: boolean;
-            /**
-             * Idempotent Replay
-             * @default false
-             */
-            idempotent_replay: boolean;
-            /**
-             * Hist Source
-             * @default empirical
-             * @enum {string}
-             */
-            hist_source: "empirical" | "synthetic_quantile";
-            /**
-             * Has Sample Paths
-             * @default false
-             */
-            has_sample_paths: boolean;
-            terminal_cagr_hist?: components["schemas"]["SimulationHistogramModel"] | null;
-            terminal_mdd_hist?: components["schemas"]["SimulationHistogramModel"] | null;
-            terminal_tuw_hist?: components["schemas"]["SimulationHistogramModel"] | null;
-            /** Report */
-            report: {
-                [key: string]: unknown;
-            };
-        };
-        /** SimulationRunRequest */
-        SimulationRunRequest: {
-            /** Strategy Id */
-            strategy_id?: number | null;
-            /** Event Id */
-            event_id?: number | null;
-            /** Strategy Returns */
-            strategy_returns?: number[] | null;
-            /** Benchmark Returns */
-            benchmark_returns?: number[] | null;
-            /** Dates */
-            dates?: string[] | null;
-            /** Target Weights */
-            target_weights?: number[][] | null;
-            /** Asset Tr Returns */
-            asset_tr_returns?: number[][] | null;
-            /** Cash Returns */
-            cash_returns?: number[] | null;
-            /** Spec Hash */
-            spec_hash?: string | null;
-            /**
-             * Method
-             * @default block_bootstrap
-             * @enum {string}
-             */
-            method: "block_bootstrap" | "cbb" | "timing_jitter" | "regime_stress" | "garch_fhs" | "joint_param";
-            /**
-             * Scenario
-             * @default empirical_markov
-             * @enum {string}
-             */
-            scenario: "empirical_markov" | "crisis_2x_overweight" | "vol_shock_onset";
-            /**
-             * Innovations
-             * @default empirical_fhs
-             * @enum {string}
-             */
-            innovations: "empirical_fhs" | "student_t";
-            /**
-             * Student T Df
-             * @default 4
-             */
-            student_t_df: number;
-            /**
-             * Vol Scale
-             * @default 1
-             */
-            vol_scale: number;
-            /** Mean Block Length */
-            mean_block_length?: number | null;
-            /**
-             * Base Friction Bps
-             * @default 6
-             */
-            base_friction_bps: number;
-            /**
-             * Perturbation Fraction
-             * @default 0.2
-             */
-            perturbation_fraction: number;
-            /** N Draws */
-            n_draws?: number | null;
-            /**
-             * N Paths
-             * @default 2000
-             */
-            n_paths: number;
-            /** Horizon Sessions */
-            horizon_sessions?: number | null;
-            /**
-             * Ruin Threshold Pct
-             * @default 50
-             */
-            ruin_threshold_pct: number;
-            /**
-             * Split
-             * @default dev_only
-             * @enum {string}
-             */
-            split: "dev_only" | "full_unsealed";
-            /** As Of */
-            as_of?: string | null;
-            /**
-             * Save
-             * @default false
-             */
-            save: boolean;
-            /**
-             * Force New
-             * @default false
-             */
-            force_new: boolean;
-            /**
-             * Actor
-             * @default agent
-             * @enum {string}
-             */
-            actor: "human" | "agent";
-            /** Actor Id */
-            actor_id?: string | null;
-        };
-        /** SimulationsListResponse */
-        SimulationsListResponse: {
-            /**
-             * Schema Version
-             * @default tb.simulations/1
-             * @constant
-             */
-            schema_version: "tb.simulations/1";
-            /** Items */
-            items: components["schemas"]["SimulationRunItem"][];
         };
         /** SizingSpecInput */
         SizingSpecInput: {
@@ -13110,70 +11466,6 @@ export interface components {
             /** Vrp */
             vrp: number;
         };
-        /**
-         * WatchPoolRadarItem
-         * @description Read-only watch pool item: near-30d trigger awareness ONLY, ZERO 2023+ live OOS leakage.
-         */
-        WatchPoolRadarItem: {
-            /** Event Id */
-            event_id: number;
-            /** Key */
-            key: string;
-            /** Version */
-            version: number;
-            /** Name */
-            name: string;
-            /**
-             * Category
-             * @enum {string}
-             */
-            category: "macro_valuation" | "volatility_tail" | "credit_liquidity" | "sector_fundamental" | "breadth_rotation" | "custom";
-            /** Hypothesis Family */
-            hypothesis_family?: string | null;
-            /** Target Symbol */
-            target_symbol: string;
-            /**
-             * Direction
-             * @enum {string}
-             */
-            direction: "better" | "worse";
-            /** Primary Horizon */
-            primary_horizon: number;
-            /**
-             * Status
-             * @enum {string}
-             */
-            status: "draft" | "backtested" | "published" | "unpublished" | "archived";
-            /** Latest Verdict */
-            latest_verdict?: string | null;
-            /** Promotable Trial Id */
-            promotable_trial_id?: number | null;
-            /**
-             * Dev Passed
-             * @default false
-             */
-            dev_passed: boolean;
-            /** Live Fdr Passed */
-            live_fdr_passed?: boolean | null;
-            /** Live Fdr Q */
-            live_fdr_q?: number | null;
-            /**
-             * Oos Peek Count
-             * @default 0
-             */
-            oos_peek_count: number;
-            oos_snapshot?: components["schemas"]["EventOosSnapshotModel"] | null;
-            /** Promote Recheck After */
-            promote_recheck_after?: string | null;
-            /** Legacy Version */
-            legacy_version?: string | null;
-            /** Triggered Today */
-            triggered_today: boolean;
-            /** Triggered Last 30D */
-            triggered_last_30d: boolean;
-            /** Recent Trigger Date */
-            recent_trigger_date?: string | null;
-        };
         /** Watchlist */
         Watchlist: {
             /**
@@ -14292,376 +12584,6 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["DecideDossierResponse"];
-                };
-            };
-            /** @description Validation Error */
-            422: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["HTTPValidationError"];
-                };
-            };
-        };
-    };
-    listEvents: {
-        parameters: {
-            query?: {
-                include_archived?: boolean;
-            };
-            header?: never;
-            path?: never;
-            cookie?: never;
-        };
-        requestBody?: never;
-        responses: {
-            /** @description Successful Response */
-            200: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["EnrichedEventsListResponse"];
-                };
-            };
-            /** @description Validation Error */
-            422: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["HTTPValidationError"];
-                };
-            };
-        };
-    };
-    createEvent: {
-        parameters: {
-            query?: never;
-            header?: never;
-            path?: never;
-            cookie?: never;
-        };
-        requestBody: {
-            content: {
-                "application/json": components["schemas"]["EventCreateRequest"];
-            };
-        };
-        responses: {
-            /** @description Successful Response */
-            200: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["EventRecordModel"];
-                };
-            };
-            /** @description Validation Error */
-            422: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["HTTPValidationError"];
-                };
-            };
-        };
-    };
-    listEventTrials: {
-        parameters: {
-            query?: {
-                spec_hash?: string | null;
-                hypothesis_family?: string | null;
-                events_version?: string | null;
-                limit?: number;
-            };
-            header?: never;
-            path?: never;
-            cookie?: never;
-        };
-        requestBody?: never;
-        responses: {
-            /** @description Successful Response */
-            200: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["EventTrialsListResponse"];
-                };
-            };
-            /** @description Validation Error */
-            422: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["HTTPValidationError"];
-                };
-            };
-        };
-    };
-    runEventTrial: {
-        parameters: {
-            query?: never;
-            header?: never;
-            path?: never;
-            cookie?: never;
-        };
-        requestBody: {
-            content: {
-                "application/json": components["schemas"]["EventTrialCreateRequest"];
-            };
-        };
-        responses: {
-            /** @description Successful Response */
-            200: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["EventTrialResponse"];
-                };
-            };
-            /** @description Validation Error */
-            422: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["HTTPValidationError"];
-                };
-            };
-        };
-    };
-    getEventsRadar: {
-        parameters: {
-            query?: never;
-            header?: never;
-            path?: never;
-            cookie?: never;
-        };
-        requestBody?: never;
-        responses: {
-            /** @description Successful Response */
-            200: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["EnrichedEventsRadarResponse"];
-                };
-            };
-        };
-    };
-    getEventTimeline: {
-        parameters: {
-            query?: never;
-            header?: never;
-            path: {
-                event_id: number;
-            };
-            cookie?: never;
-        };
-        requestBody?: never;
-        responses: {
-            /** @description Successful Response */
-            200: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["EnrichedEventTimelineResponse"];
-                };
-            };
-            /** @description Validation Error */
-            422: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["HTTPValidationError"];
-                };
-            };
-        };
-    };
-    getEventCoOccurrence: {
-        parameters: {
-            query?: never;
-            header?: never;
-            path: {
-                event_id: number;
-            };
-            cookie?: never;
-        };
-        requestBody?: never;
-        responses: {
-            /** @description Successful Response */
-            200: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["EventCoOccurrenceResponse"];
-                };
-            };
-            /** @description Validation Error */
-            422: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["HTTPValidationError"];
-                };
-            };
-        };
-    };
-    backtestEvent: {
-        parameters: {
-            query?: never;
-            header?: never;
-            path: {
-                event_id: number;
-            };
-            cookie?: never;
-        };
-        requestBody?: never;
-        responses: {
-            /** @description Successful Response */
-            200: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["EventBacktestResponse"];
-                };
-            };
-            /** @description Validation Error */
-            422: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["HTTPValidationError"];
-                };
-            };
-        };
-    };
-    publishEvent: {
-        parameters: {
-            query?: {
-                actor?: ("human" | "agent") | null;
-            };
-            header?: never;
-            path: {
-                event_id: number;
-            };
-            cookie?: never;
-        };
-        requestBody?: never;
-        responses: {
-            /** @description Successful Response */
-            200: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["EventRecordModel"];
-                };
-            };
-            /** @description Validation Error */
-            422: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["HTTPValidationError"];
-                };
-            };
-        };
-    };
-    unpublishEvent: {
-        parameters: {
-            query?: never;
-            header?: never;
-            path: {
-                event_id: number;
-            };
-            cookie?: never;
-        };
-        requestBody?: never;
-        responses: {
-            /** @description Successful Response */
-            200: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["EventRecordModel"];
-                };
-            };
-            /** @description Validation Error */
-            422: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["HTTPValidationError"];
-                };
-            };
-        };
-    };
-    getEvent: {
-        parameters: {
-            query?: never;
-            header?: never;
-            path: {
-                event_id: number;
-            };
-            cookie?: never;
-        };
-        requestBody?: never;
-        responses: {
-            /** @description Successful Response */
-            200: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["EnrichedEventRecordModel"];
-                };
-            };
-            /** @description Validation Error */
-            422: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["HTTPValidationError"];
-                };
-            };
-        };
-    };
-    archiveEvent: {
-        parameters: {
-            query?: never;
-            header?: never;
-            path: {
-                event_id: number;
-            };
-            cookie?: never;
-        };
-        requestBody?: never;
-        responses: {
-            /** @description Successful Response */
-            200: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["EventRecordModel"];
                 };
             };
             /** @description Validation Error */
@@ -15878,42 +13800,6 @@ export interface operations {
             };
         };
     };
-    previewMonteCarlo: {
-        parameters: {
-            query: {
-                strategy_id: number;
-                method?: "block_bootstrap" | "regime_stress" | "garch_fhs";
-                horizon_sessions?: number;
-                n_paths?: number;
-                vol_scale?: number;
-                seed?: number;
-            };
-            header?: never;
-            path?: never;
-            cookie?: never;
-        };
-        requestBody?: never;
-        responses: {
-            /** @description Successful Response */
-            200: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["MonteCarloPreviewResponse"];
-                };
-            };
-            /** @description Validation Error */
-            422: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["HTTPValidationError"];
-                };
-            };
-        };
-    };
     getMathRegimeMatrix: {
         parameters: {
             query?: {
@@ -15969,137 +13855,6 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["RegimeMatrixResponse"];
-                };
-            };
-            /** @description Validation Error */
-            422: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["HTTPValidationError"];
-                };
-            };
-        };
-    };
-    listSimulations: {
-        parameters: {
-            query?: {
-                strategy_id?: number | null;
-                event_id?: number | null;
-                spec_hash?: string | null;
-                engine?: ("block_bootstrap" | "cbb" | "timing_jitter" | "regime_stress" | "garch_fhs" | "joint_param") | null;
-                limit?: number;
-            };
-            header?: never;
-            path?: never;
-            cookie?: never;
-        };
-        requestBody?: never;
-        responses: {
-            /** @description Successful Response */
-            200: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["SimulationsListResponse"];
-                };
-            };
-            /** @description Validation Error */
-            422: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["HTTPValidationError"];
-                };
-            };
-        };
-    };
-    runSimulation: {
-        parameters: {
-            query?: never;
-            header?: never;
-            path?: never;
-            cookie?: never;
-        };
-        requestBody: {
-            content: {
-                "application/json": components["schemas"]["SimulationRunRequest"];
-            };
-        };
-        responses: {
-            /** @description Successful Response */
-            200: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["SimulationRunItem"];
-                };
-            };
-            /** @description Validation Error */
-            422: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["HTTPValidationError"];
-                };
-            };
-        };
-    };
-    compareSimulations: {
-        parameters: {
-            query: {
-                a: number;
-                b: number;
-            };
-            header?: never;
-            path?: never;
-            cookie?: never;
-        };
-        requestBody?: never;
-        responses: {
-            /** @description Successful Response */
-            200: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["SimulationCompareResponse"];
-                };
-            };
-            /** @description Validation Error */
-            422: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["HTTPValidationError"];
-                };
-            };
-        };
-    };
-    getSimulation: {
-        parameters: {
-            query?: never;
-            header?: never;
-            path: {
-                run_id: number;
-            };
-            cookie?: never;
-        };
-        requestBody?: never;
-        responses: {
-            /** @description Successful Response */
-            200: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["SimulationRunItem"];
                 };
             };
             /** @description Validation Error */

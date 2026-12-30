@@ -17,7 +17,7 @@ from collections.abc import Mapping, Sequence
 from dataclasses import dataclass
 from typing import Any, Literal
 
-from app.domain.events import FORBIDDEN_PROMPT_WORDS
+from app.domain.series_core import FORBIDDEN_PROMPT_WORDS
 
 SYNTHESIS_VERSION = "radar-synthesis-v1.0"
 

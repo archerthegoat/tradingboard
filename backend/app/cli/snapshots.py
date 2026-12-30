@@ -55,7 +55,7 @@ def _market_from_screen(screen: MarketScreen) -> Snapshot:
         "summary": screen.summary.model_dump(),
         "trend_benchmarks": [b.model_dump() for b in screen.trend_benchmarks],
         "plumbing": screen.plumbing.model_dump(),
-        "event_prompts": [p.model_dump() for p in screen.event_prompts],
+        "event_prompts": [],
         "groups": [
             {
                 "key": g.key,

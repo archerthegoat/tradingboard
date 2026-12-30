@@ -34,7 +34,6 @@ from app.domain.calendar import available_on
 from app.domain.market import ChangeMode, Series
 from app.screens import memo
 from app.screens import news as news_screen
-from app.screens.events import EventPrompt, evaluate_published_prompts
 from app.screens.memo import remember
 from app.screens.plumbing import PlumbingSummaryModel, load_plumbing_summary
 from app.screens.sectors import (
@@ -770,7 +769,6 @@ class MarketScreen(BaseModel):
     postclose_confirmation: PostcloseConfirmationModel | None = None
     narrative_timeline: NarrativeTimelineModel | None = None
     plumbing: PlumbingSummaryModel
-    event_prompts: list[EventPrompt] = Field(default_factory=list)
     macro_catalysts: list[news_screen.NewsBriefItem] = Field(default_factory=list)
     groups: list[Group]
     sectors: list[SectorCell]
@@ -2456,64 +2454,9 @@ def _event_registry_milestone_pins(
     eff_as_of: str,
     spx_close_by_date: Mapping[str, float],
 ) -> list[NarrativeMilestonePinModel]:
-    """Read-only overlay of published Event-registry occurrences onto SPX dates."""
-    if conn is None:
-        return []
-    else:
-        pass
-    try:
-        published_rows = store.list_published_events(conn)
-    except sqlite3.OperationalError:
-        return []
-    if not published_rows:
-        return []
-    else:
-        pass
-    from app.screens._events_routes import read_enriched_event_timeline
-
-    pins: list[NarrativeMilestonePinModel] = []
-    for row in published_rows:
-        ev_id = int(row["id"])
-        ev_key = str(row["key"])
-        try:
-            tl = read_enriched_event_timeline(conn, ev_id)
-        except (sqlite3.OperationalError, ValueError, KeyError, HTTPException):
-            continue
-        ev_name = ev_key
-        try:
-            ev_def = json.loads(str(row["definition"]))
-            if isinstance(ev_def, dict) and isinstance(ev_def.get("name"), str):
-                ev_name = ev_def["name"]
-            else:
-                pass
-        except (TypeError, ValueError):
-            pass
-        for pt in tl.price_series:
-            d_str = pt.date[:10]
-            if d_str > eff_as_of or (start_date is not None and d_str < start_date):
-                continue
-            else:
-                pass
-            if d_str not in spx_close_by_date:
-                continue
-            else:
-                pass
-            if pt.episode_start:
-                pins.append(
-                    NarrativeMilestonePinModel(
-                        date=d_str,
-                        kind="regime_switch",
-                        label_zh=ev_name[:12],
-                        detail_zh=(
-                            f"已发布事件 {ev_name} 触发（SPX {spx_close_by_date[d_str]:.0f}）"
-                        ),
-                        tone="warn",
-                        spx_close=spx_close_by_date[d_str],
-                    )
-                )
-            else:
-                pass
-    return pins
+    """Events stack retired in v23 PR 4; narrative pins come from objective macro regime shifts."""
+    del conn, start_date, eff_as_of, spx_close_by_date
+    return []
 
 
 def _build_narrative_timeline(
@@ -3319,7 +3262,6 @@ def _market_screen(conn: sqlite3.Connection, *, now: datetime | None = None) -> 
         postclose_confirmation=postclose_confirmation,
         narrative_timeline=narrative_timeline,
         plumbing=plumbing_summary,
-        event_prompts=evaluate_published_prompts(conn, screen_as_of),
         macro_catalysts=_load_market_macro_catalysts(conn, now=now),
         groups=groups,
         sectors=sectors,

@@ -33,14 +33,12 @@ _LAZY_SUBMODULES: frozenset[str] = frozenset(
         "dossier",
         "envelope",
         "errors",
-        "events",
         "math_cmd",
         "momentum",
         "ops_cmd",
         "qualify",
         "quant",
         "schemas",
-        "simulate_cmd",
         "snapshots",
         "strategies",
         "transport",
@@ -375,17 +373,6 @@ def _build_parser(
     else:
         pass
 
-    sim_parser = commands.add_parser(
-        "simulate",
-        help="确定性非高斯蒙特卡洛模拟与快照管理",
-        description="确定性非高斯蒙特卡洛模拟与快照管理",
-    )
-    if _expand("simulate"):
-        sim_actions = sim_parser.add_subparsers(dest="kind", required=True, metavar="<action>")
-        _mod("simulate_cmd").add_simulate_subcommands(sim_actions, _common)
-    else:
-        pass
-
     ledger_cmd = commands.add_parser(
         "ledger", help="不可篡改账本与数据完整性核验", description="不可篡改账本与数据完整性核验"
     )
@@ -488,20 +475,6 @@ def _build_parser(
     else:
         pass
 
-    events_cmd = commands.add_parser(
-        "events",
-        help="事件全生命周期管理（目录/列表/雷达/探索/受门控晋升检验/挂出/归档）",
-        description="事件全生命周期管理",
-    )
-    if _expand("events"):
-        events_actions = events_cmd.add_subparsers(dest="kind", required=True, metavar="<action>")
-        if not full_mode and only_subcommand == "qualify":
-            _mod("qualify").add_events_qualify_subcommand(events_actions, _common)
-        else:
-            _mod("ops_cmd").add_events_subcommands(events_actions, _common)
-    else:
-        pass
-
     strategies_cmd = commands.add_parser(
         "strategies",
         help="策略全生命周期管理（列表/创建/探索/受门控晋升检验/晋升/归档/信号）",
@@ -515,13 +488,6 @@ def _build_parser(
             _mod("qualify").add_strategies_qualify_subcommand(strategies_actions, _common)
         else:
             _mod("ops_cmd").add_strategies_subcommands(strategies_actions, _common)
-    else:
-        pass
-
-    sub_eb = commands.add_parser("event-backtest", help=EVENT_BACKTEST, description=EVENT_BACKTEST)
-    if _expand("event-backtest"):
-        _common(sub_eb)
-        _mod("events").add_backtest_arguments(sub_eb)
     else:
         pass
 
@@ -543,17 +509,6 @@ def _build_parser(
         )
         _common(sub_strat_sig)
         strat_mod.add_signal_arguments(sub_strat_sig)
-    else:
-        pass
-
-    leg = commands.add_parser(
-        "legacy", help="本地历史数据源只读校验", description="本地历史数据源只读校验"
-    )
-    if _expand("legacy"):
-        leg_actions = leg.add_subparsers(dest="kind", required=True, metavar="<action>")
-        sub_leg_check = leg_actions.add_parser("check", help=LEGACY_CHECK, description=LEGACY_CHECK)
-        _common(sub_leg_check)
-        _mod("events").add_legacy_check_arguments(sub_leg_check)
     else:
         pass
 
@@ -606,13 +561,10 @@ def _resolved_command_name(args: argparse.Namespace) -> str | None:
         "momentum",
         "valuation",
         "strategy",
-        "legacy",
         "math",
         "quant",
-        "simulate",
         "watchlist",
         "market",
-        "events",
         "strategies",
     ):
         kind = getattr(args, "kind", None)
@@ -718,10 +670,6 @@ _API_SUPPORTED_COMMANDS: frozenset[str] = frozenset(
         "math cross-asset",
         "quant ranks",
         "quant factors",
-        "simulate run",
-        "simulate list",
-        "simulate get",
-        "simulate compare",
         "watchlist list",
         "watchlist add",
         "watchlist star",
@@ -736,20 +684,6 @@ _API_SUPPORTED_COMMANDS: frozenset[str] = frozenset(
         "valuation dossier verify-grounding",
         "valuation dossier put",
         "valuation dossier archive",
-        "events catalog",
-        "events list",
-        "events get",
-        "events radar",
-        "events timeline",
-        "events create",
-        "events backtest",
-        "events explore",
-        "events promote-check",
-        "events publish",
-        "events unpublish",
-        "events archive",
-        "events trials",
-        "events qualify",
         "strategies list",
         "strategies get",
         "strategies create",
@@ -966,23 +900,6 @@ def _run(args: argparse.Namespace, runtime: CliRuntime, now: datetime) -> tuple[
     else:
         pass
 
-    if args.command == "legacy" and args.kind == "check":
-        if runtime.use_api():
-            _reject_unsupported_api_transport(cmd_label)
-        else:
-            pass
-        events = _mod("events")
-        as_of, data, warnings = events.run_legacy_check(args)
-        payload = envelope("legacy check", as_of, data, warnings, now)
-        out = (
-            events.legacy_check_markdown(payload)
-            if fmt == "md"
-            else to_json(payload, compact=compact) + "\n"
-        )
-        return out, err_mod.EXIT_OK
-    else:
-        pass
-
     if args.command == "math":
         math_cmd = _mod("math_cmd")
         conn_math: sqlite3.Connection | None = None
@@ -1026,51 +943,7 @@ def _run(args: argparse.Namespace, runtime: CliRuntime, now: datetime) -> tuple[
     else:
         pass
 
-    if args.command == "simulate":
-        simulate_cmd = _mod("simulate_cmd")
-        conn_sim: sqlite3.Connection | None = None
-        if not runtime.use_api():
-            needs_rw = simulate_cmd.simulate_needs_write(args.kind, args, runtime)
-            conn_sim = _open_rw(runtime.db_path) if needs_rw else _open(runtime.db_path)
-        else:
-            pass
-        try:
-            as_of, data, warnings, db_gen, replayed = simulate_cmd.run_simulate_command(
-                args.kind, runtime, args, now, conn=conn_sim
-            )
-        except sqlite3.Error as exc:
-            raise err_mod.data_or_sla_error(
-                f"无法访问数据库 {runtime.db_path or _db_mod().db_path()}：{exc}",
-                code="db_unreadable",
-                retryable=False,
-            ) from exc
-        finally:
-            if conn_sim is not None:
-                conn_sim.close()
-            else:
-                pass
-        payload = envelope(
-            f"simulate {args.kind}",
-            as_of,
-            data,
-            warnings,
-            now,
-            ok=True,
-            dry_run=runtime.dry_run,
-            idempotent_replay=replayed,
-            db_generation=db_gen,
-            actor=runtime.actor.to_dict(),
-        )
-        out = (
-            simulate_cmd.simulate_markdown(payload)
-            if fmt == "md"
-            else to_json(payload, compact=compact) + "\n"
-        )
-        return out, err_mod.EXIT_OK
-    else:
-        pass
-
-    if cmd_label in ("strategies qualify", "events qualify"):
+    if cmd_label == "strategies qualify":
         qualify_mod = _mod("qualify")
         conn_q: sqlite3.Connection | None = None
         if not runtime.use_api():
@@ -1082,14 +955,9 @@ def _run(args: argparse.Namespace, runtime: CliRuntime, now: datetime) -> tuple[
         else:
             pass
         try:
-            if cmd_label == "strategies qualify":
-                as_of, data, warnings, db_gen, replayed = qualify_mod.run_strategies_qualify(
-                    runtime, args, now, conn=conn_q
-                )
-            else:
-                as_of, data, warnings, db_gen, replayed = qualify_mod.run_events_qualify(
-                    runtime, args, now, conn=conn_q
-                )
+            as_of, data, warnings, db_gen, replayed = qualify_mod.run_strategies_qualify(
+                runtime, args, now, conn=conn_q
+            )
         except sqlite3.Error as exc:
             raise err_mod.data_or_sla_error(
                 f"无法访问数据库 {runtime.db_path or _db_mod().db_path()}：{exc}",
@@ -1231,7 +1099,7 @@ def _run(args: argparse.Namespace, runtime: CliRuntime, now: datetime) -> tuple[
 
     is_v4_ops = (
         (args.command == "data" and args.kind not in ("status", "stale"))
-        or args.command in ("watchlist", "market", "events", "strategies")
+        or args.command in ("watchlist", "market", "strategies")
         or (args.command == "valuation" and args.kind == "history")
         or (
             args.command == "valuation"
@@ -1274,10 +1142,6 @@ def _run(args: argparse.Namespace, runtime: CliRuntime, now: datetime) -> tuple[
                 as_of, data, warnings, db_gen, replayed = ops_cmd.run_dossier_archive(
                     runtime, args, now, conn=conn_ops
                 )
-            elif args.command == "events":
-                as_of, data, warnings, db_gen, replayed = ops_cmd.run_events_ops(
-                    args.kind, runtime, args, now, conn=conn_ops
-                )
             else:
                 as_of, data, warnings, db_gen, replayed = ops_cmd.run_strategies_ops(
                     args.kind, runtime, args, now, conn=conn_ops
@@ -1299,13 +1163,10 @@ def _run(args: argparse.Namespace, runtime: CliRuntime, now: datetime) -> tuple[
             "strategies compare": "tb.strategies.compare/1",
         }
         _privileged_ops = {
-            "events promote-check",
-            "events publish",
             "strategies promote-check",
             "strategies promote",
         }
         _agent_only_ops = {
-            "events qualify",
             "strategies qualify",
         }
         if cmd_label in _agent_only_ops:
@@ -1657,9 +1518,7 @@ def _run(args: argparse.Namespace, runtime: CliRuntime, now: datetime) -> tuple[
         pass
 
     if runtime.use_api():
-        if args.command == "event-backtest":
-            _reject_unsupported_api_transport(cmd_label)
-        elif args.command == "strategy" and args.kind == "backtest":
+        if args.command == "strategy" and args.kind == "backtest":
             strategies = _mod("strategies")
             try:
                 as_of, data, warnings = strategies.run_strategy_backtest_api(runtime, args)
@@ -1767,15 +1626,7 @@ def _run(args: argparse.Namespace, runtime: CliRuntime, now: datetime) -> tuple[
     else:
         conn = _open(runtime.db_path)
         try:
-            if args.command == "event-backtest":
-                events = _mod("events")
-                try:
-                    as_of, data, warnings = events.run_event_backtest(conn, args)
-                except ValueError as exc:
-                    raise err_mod.validation_error(f"参数无效：{exc}") from exc
-                render = events.event_backtest_markdown
-                cmd_name = "event-backtest"
-            elif args.command == "strategy" and args.kind == "backtest":
+            if args.command == "strategy" and args.kind == "backtest":
                 strategies = _mod("strategies")
                 try:
                     as_of, data, warnings = strategies.run_strategy_backtest_cmd(conn, args, now)

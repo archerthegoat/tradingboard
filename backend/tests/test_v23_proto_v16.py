@@ -43,7 +43,6 @@ from app.domain import strategy_validation as sv
 from app.domain import total_return as tr
 from app.domain import verify_core
 from app.domain.bars import Bar
-from app.screens import _events_v8
 from app.screens import radar as radar_screen
 
 NOW = datetime(2026, 12, 30, 12, 0, tzinfo=UTC)
@@ -1212,7 +1211,7 @@ def test_archived_legacy_protocol_cli_screens_filtering_and_promoted_keeper(
     listed_ids = {int(it["id"]) for it in json.loads(o_lst)["data"]["items"]}
     assert listed_ids == {int(r_draft["id"]), int(r_leg["id"])}
 
-    # Both radar search-index and _events_v8 lineage maps exclude archived_legacy_protocol rows.
+    # Radar search-index excludes archived_legacy_protocol rows (Events stack retired in v23 PR 4).
     conn_r = db.connect(db_path, readonly=True)
     try:
         idx = radar_screen._build_search_index_uncached(conn_r)
@@ -1220,9 +1219,6 @@ def test_archived_legacy_protocol_cli_screens_filtering_and_promoted_keeper(
         assert int(r_prom["id"]) in strat_ids_in_idx
         assert int(r_draft["id"]) not in strat_ids_in_idx
         assert int(r_leg["id"]) not in strat_ids_in_idx
-
-        by_kv, by_fb, _, _ = _events_v8._build_event_strategy_lineage_maps(conn_r)
-        assert by_kv.get((ev_key, 1), []) == []
-        assert by_fb.get(ev_key, []) == []
+        assert idx.events == []
     finally:
         conn_r.close()

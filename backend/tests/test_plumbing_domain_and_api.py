@@ -25,7 +25,6 @@ from app.domain import calendar as cal
 from app.domain import plumbing
 from app.domain.bars import Bar
 from app.main import app
-from app.screens import events as events_screen
 from app.screens import memo
 
 NOW = datetime(2026, 12, 4, 22, 0, tzinfo=UTC)  # Fri 2026-12-04 17:00 ET (session complete)
@@ -48,39 +47,6 @@ def _wednesdays(count: int, end_wed: date = date(2026, 12, 2)) -> list[str]:
 
 def _fridays(count: int, end_fri: date = date(2026, 11, 27)) -> list[str]:
     return [(end_fri - timedelta(days=7 * (count - 1 - i))).isoformat() for i in range(count)]
-
-
-def test_fred_registry_units_lags_eligibility_and_forbidden_exclusions():
-    required_plumbing = {
-        "SOFR": ("%", "daily", "t1", False),
-        "IORB": ("%", "daily", "t0", False),
-        "IOER": ("%", "daily", "t0", False),
-        "RPONTSYD": ("bn_usd", "daily", "t1", False),
-        "RRPONTSYD": ("bn_usd", "daily", "t1", False),
-        "WRESBAL": ("mn_usd", "weekly", "h41_wed_to_fri", False),
-        "WALCL": ("mn_usd", "weekly", "h41_wed_to_fri", False),
-        "WDTGAL": ("mn_usd", "weekly", "h41_wed_to_fri", False),
-        "BAA10Y": ("%", "daily", "t1", True),
-        "ANFCI": ("z_score", "weekly", "nfci_fri_to_wed", False),
-        "NFCILEVERAGE": ("z_score", "weekly", "nfci_fri_to_wed", False),
-    }
-    for key, (unit, cadence, avail_rule, eligible) in required_plumbing.items():
-        spec = fred.SPECS[key]
-        assert fred.SERIES[key] == key
-        assert spec.unit == unit
-        assert spec.cadence == cadence
-        assert spec.avail_rule == avail_rule
-        assert spec.events_eligible is eligible
-
-    # Explicitly rejected series must never enter FRED registry.
-    for forbidden in ("WTREGEN", "TEDRATE", "EFFR"):
-        assert forbidden not in fred.SPECS
-        assert forbidden not in fred.SERIES
-
-    # Contract: zero overlap between ineligible FRED keys and /events series allowlist.
-    eligible_catalog, _ = events_screen.catalog_keys()
-    assert fred.EVENTS_INELIGIBLE_KEYS.isdisjoint(eligible_catalog)
-    assert "BAA10Y" in eligible_catalog
 
 
 def test_fred_parse_csv_omits_dots_and_rejects_html():

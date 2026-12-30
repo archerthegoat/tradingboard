@@ -1550,7 +1550,6 @@ _COMMAND_NODE: dict[str, str] = {
     "valuation dossier history": "valuation_dossier_history",
     "valuation dossier validate": "valuation_dossier_validate",
     "valuation dossier verify-grounding": "valuation_dossier_verify_grounding",
-    "legacy check": "legacy_check",
     "warm": "warm",
     "momentum scan": "momentum_scan",
     "event-backtest": "event_backtest",

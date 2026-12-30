@@ -337,26 +337,8 @@ def test_bug1_extract_strategy_series_and_mc_match_canonical_benchmark_b(a2_env)
     ext_cagr_s = (eq_s ** (252.0 / len(scored_strat_rets)) - 1.0) * 100.0
     ext_cagr_b = (eq_b ** (252.0 / len(scored_bench_rets)) - 1.0) * 100.0
     assert abs((ext_cagr_s - ext_cagr_b) - dev_active_cagr_pp) <= 1e-9
-
-    mc_res = client.post(
-        "/api/simulations",
-        json={
-            "strategy_id": strat_id,
-            "method": "block_bootstrap",
-            "n_paths": 800,
-            "horizon_sessions": len(scored_strat_rets),
-            "as_of": report.dev_end,
-            "save": False,
-        },
-    )
-    assert mc_res.status_code == 200, mc_res.text
-    mc_rep = mc_res.json()["report"]
-    mc_active_p50 = mc_rep["active_cagr_pp"]["p50"]
-    assert mc_active_p50 is not None
-    # Stationary bootstrap median active CAGR tracks empirical Dev active CAGR tightly.
-    assert abs(mc_active_p50 - dev_active_cagr_pp) <= 2.5, (
-        f"MC p50 active CAGR ({mc_active_p50:.2f}pp) diverged from Dev ({dev_active_cagr_pp:.2f}pp)"
-    )
+    # Retired MC route stays 404/405.
+    assert client.post("/api/simulations", json={"strategy_id": strat_id}).status_code in (404, 405)
 
 
 # ---------------------------------------------------------------------------
@@ -1014,7 +996,7 @@ def test_perf_factors_memo_and_simulation_save_invalidates_memo(a2_env, monkeypa
     assert f2.json() == f1.json()
     assert ols_calls["n"] == 1
 
-    # Prime ledger verify cache, then save a simulation and verify generation increases cleanly.
+    # Prime ledger verify cache; retired /api/simulations returns 404/405 without mutating DB.
     v1 = client.get("/api/ledger/verify")
     assert v1.status_code == 200
     gen_before = v1.json()["generation"]
@@ -1029,9 +1011,8 @@ def test_perf_factors_memo_and_simulation_save_invalidates_memo(a2_env, monkeypa
             "save": True,
         },
     )
-    assert sim.status_code == 200, sim.text
-    assert sim.json()["saved"] is True
+    assert sim.status_code in (404, 405), sim.text
 
     v2 = client.get("/api/ledger/verify")
     assert v2.status_code == 200
-    assert v2.json()["generation"] > gen_before
+    assert v2.json()["generation"] == gen_before

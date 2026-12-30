@@ -442,7 +442,7 @@ def test_dossier_simulations_memo_cached_and_tb_warm_persists_snapshots(isolated
     paths = dict(warm_cli.WARM_ENDPOINTS)
     assert paths["macro_charts_max"] == "/api/screens/macro-charts?range=MAX"
     assert paths["dossiers"] == "/api/valuation/dossiers"
-    assert paths["simulations"] == "/api/simulations"
+    assert "simulations" not in paths
     assert names[-1] == "status"
 
     with TestClient(main_app) as tc:
@@ -455,11 +455,6 @@ def test_dossier_simulations_memo_cached_and_tb_warm_persists_snapshots(isolated
             "/api/valuation/dossiers", headers={"If-None-Match": r_dos.headers["etag"]}
         )
         assert r_dos_304.status_code == 304
-
-        r_sim = tc.get("/api/simulations")
-        assert r_sim.status_code == 200
-        assert r_sim.headers["cache-control"] == memo.SCREEN_CACHE_CONTROL
-        assert r_sim.headers.get("etag")
 
         # Run `tb warm --persist-snapshots` and verify `screen_snapshots` populated.
         ns = argparse.Namespace(

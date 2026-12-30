@@ -2043,526 +2043,6 @@
         }
       }
     },
-    "/api/events": {
-      "get": {
-        "summary": "List Events Endpoint",
-        "operationId": "listEvents",
-        "parameters": [
-          {
-            "name": "include_archived",
-            "in": "query",
-            "required": false,
-            "schema": {
-              "type": "boolean",
-              "default": false,
-              "title": "Include Archived"
-            }
-          }
-        ],
-        "responses": {
-          "200": {
-            "description": "Successful Response",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/EnrichedEventsListResponse"
-                }
-              }
-            }
-          },
-          "422": {
-            "description": "Validation Error",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/HTTPValidationError"
-                }
-              }
-            }
-          }
-        }
-      },
-      "post": {
-        "summary": "Create Event Endpoint",
-        "operationId": "createEvent",
-        "requestBody": {
-          "required": true,
-          "content": {
-            "application/json": {
-              "schema": {
-                "$ref": "#/components/schemas/EventCreateRequest"
-              }
-            }
-          }
-        },
-        "responses": {
-          "200": {
-            "description": "Successful Response",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/EventRecordModel"
-                }
-              }
-            }
-          },
-          "422": {
-            "description": "Validation Error",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/HTTPValidationError"
-                }
-              }
-            }
-          }
-        }
-      }
-    },
-    "/api/events/trials": {
-      "get": {
-        "summary": "List Event Trials Endpoint",
-        "operationId": "listEventTrials",
-        "parameters": [
-          {
-            "name": "spec_hash",
-            "in": "query",
-            "required": false,
-            "schema": {
-              "anyOf": [
-                {
-                  "type": "string"
-                },
-                {
-                  "type": "null"
-                }
-              ],
-              "title": "Spec Hash"
-            }
-          },
-          {
-            "name": "hypothesis_family",
-            "in": "query",
-            "required": false,
-            "schema": {
-              "anyOf": [
-                {
-                  "type": "string"
-                },
-                {
-                  "type": "null"
-                }
-              ],
-              "title": "Hypothesis Family"
-            }
-          },
-          {
-            "name": "events_version",
-            "in": "query",
-            "required": false,
-            "schema": {
-              "anyOf": [
-                {
-                  "type": "string"
-                },
-                {
-                  "type": "null"
-                }
-              ],
-              "title": "Events Version"
-            }
-          },
-          {
-            "name": "limit",
-            "in": "query",
-            "required": false,
-            "schema": {
-              "type": "integer",
-              "maximum": 500,
-              "minimum": 1,
-              "default": 100,
-              "title": "Limit"
-            }
-          }
-        ],
-        "responses": {
-          "200": {
-            "description": "Successful Response",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/EventTrialsListResponse"
-                }
-              }
-            }
-          },
-          "422": {
-            "description": "Validation Error",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/HTTPValidationError"
-                }
-              }
-            }
-          }
-        }
-      },
-      "post": {
-        "summary": "Run Event Trial Endpoint",
-        "operationId": "runEventTrial",
-        "requestBody": {
-          "required": true,
-          "content": {
-            "application/json": {
-              "schema": {
-                "$ref": "#/components/schemas/EventTrialCreateRequest"
-              }
-            }
-          }
-        },
-        "responses": {
-          "200": {
-            "description": "Successful Response",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/EventTrialResponse"
-                }
-              }
-            }
-          },
-          "422": {
-            "description": "Validation Error",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/HTTPValidationError"
-                }
-              }
-            }
-          }
-        }
-      }
-    },
-    "/api/events/radar": {
-      "get": {
-        "summary": "Get Events Radar Endpoint",
-        "description": "Three-layer Active Events Radar + Orthogonal Confluence + real episode paths (cached).",
-        "operationId": "getEventsRadar",
-        "responses": {
-          "200": {
-            "description": "Successful Response",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/EnrichedEventsRadarResponse"
-                }
-              }
-            }
-          }
-        }
-      }
-    },
-    "/api/events/{event_id}/timeline": {
-      "get": {
-        "summary": "Get Event Timeline Endpoint",
-        "description": "Target-symbol historical price series, condition subchart, clustered markers & real paths.\n\nCached via `memo.cached_response` per database generation & event watermark with ETag/304.\nEnforces strict anti-OOS-oracle protection: unpublished / non-promotable events are\ntruncated strictly to `< FINAL_OOS_START` so the timeline chart cannot leak sealed OOS data.",
-        "operationId": "getEventTimeline",
-        "parameters": [
-          {
-            "name": "event_id",
-            "in": "path",
-            "required": true,
-            "schema": {
-              "type": "integer",
-              "title": "Event Id"
-            }
-          }
-        ],
-        "responses": {
-          "200": {
-            "description": "Successful Response",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/EnrichedEventTimelineResponse"
-                }
-              }
-            }
-          },
-          "422": {
-            "description": "Validation Error",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/HTTPValidationError"
-                }
-              }
-            }
-          }
-        }
-      }
-    },
-    "/api/events/{event_id}/co-occurrence": {
-      "get": {
-        "summary": "Get Event Co Occurrence Endpoint",
-        "description": "Today's 4-pillar descriptive macro state alongside every point-in-time historical trigger.\n\nCached via `memo.cached_response` with DB watermark protection; strictly redacts OOS forward\nreturns for any unpromoted event.",
-        "operationId": "getEventCoOccurrence",
-        "parameters": [
-          {
-            "name": "event_id",
-            "in": "path",
-            "required": true,
-            "schema": {
-              "type": "integer",
-              "title": "Event Id"
-            }
-          }
-        ],
-        "responses": {
-          "200": {
-            "description": "Successful Response",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/EventCoOccurrenceResponse"
-                }
-              }
-            }
-          },
-          "422": {
-            "description": "Validation Error",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/HTTPValidationError"
-                }
-              }
-            }
-          }
-        }
-      }
-    },
-    "/api/events/{event_id}/backtest": {
-      "post": {
-        "summary": "Backtest Event Endpoint",
-        "description": "Dev-only (`< FINAL_OOS_START`) descriptive backtest (no placebo, no OOS, no ledger write).",
-        "operationId": "backtestEvent",
-        "parameters": [
-          {
-            "name": "event_id",
-            "in": "path",
-            "required": true,
-            "schema": {
-              "type": "integer",
-              "title": "Event Id"
-            }
-          }
-        ],
-        "responses": {
-          "200": {
-            "description": "Successful Response",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/EventBacktestResponse"
-                }
-              }
-            }
-          },
-          "422": {
-            "description": "Validation Error",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/HTTPValidationError"
-                }
-              }
-            }
-          }
-        }
-      }
-    },
-    "/api/events/{event_id}/publish": {
-      "post": {
-        "summary": "Publish Event Endpoint",
-        "description": "Publish to Overview ONLY if a matching Protocol v2.1 `promotable` ledger row exists.",
-        "operationId": "publishEvent",
-        "parameters": [
-          {
-            "name": "event_id",
-            "in": "path",
-            "required": true,
-            "schema": {
-              "type": "integer",
-              "title": "Event Id"
-            }
-          },
-          {
-            "name": "actor",
-            "in": "query",
-            "required": false,
-            "schema": {
-              "anyOf": [
-                {
-                  "enum": [
-                    "human",
-                    "agent"
-                  ],
-                  "type": "string"
-                },
-                {
-                  "type": "null"
-                }
-              ],
-              "title": "Actor"
-            }
-          }
-        ],
-        "responses": {
-          "200": {
-            "description": "Successful Response",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/EventRecordModel"
-                }
-              }
-            }
-          },
-          "422": {
-            "description": "Validation Error",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/HTTPValidationError"
-                }
-              }
-            }
-          }
-        }
-      }
-    },
-    "/api/events/{event_id}/unpublish": {
-      "post": {
-        "summary": "Unpublish Event Endpoint",
-        "operationId": "unpublishEvent",
-        "parameters": [
-          {
-            "name": "event_id",
-            "in": "path",
-            "required": true,
-            "schema": {
-              "type": "integer",
-              "title": "Event Id"
-            }
-          }
-        ],
-        "responses": {
-          "200": {
-            "description": "Successful Response",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/EventRecordModel"
-                }
-              }
-            }
-          },
-          "422": {
-            "description": "Validation Error",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/HTTPValidationError"
-                }
-              }
-            }
-          }
-        }
-      }
-    },
-    "/api/events/{event_id}": {
-      "get": {
-        "summary": "Get Event Endpoint",
-        "description": "Fetch a single event version with live FDR, OOS snapshot, lineage & promote eligibility.",
-        "operationId": "getEvent",
-        "parameters": [
-          {
-            "name": "event_id",
-            "in": "path",
-            "required": true,
-            "schema": {
-              "type": "integer",
-              "title": "Event Id"
-            }
-          }
-        ],
-        "responses": {
-          "200": {
-            "description": "Successful Response",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/EnrichedEventRecordModel"
-                }
-              }
-            }
-          },
-          "422": {
-            "description": "Validation Error",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/HTTPValidationError"
-                }
-              }
-            }
-          }
-        }
-      }
-    },
-    "/api/events/{event_id}/archive": {
-      "post": {
-        "summary": "Archive Event Endpoint",
-        "description": "Soft-archive a non-published event without deleting rows or touching `event_trials`.",
-        "operationId": "archiveEvent",
-        "parameters": [
-          {
-            "name": "event_id",
-            "in": "path",
-            "required": true,
-            "schema": {
-              "type": "integer",
-              "title": "Event Id"
-            }
-          }
-        ],
-        "responses": {
-          "200": {
-            "description": "Successful Response",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/EventRecordModel"
-                }
-              }
-            }
-          },
-          "422": {
-            "description": "Validation Error",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/HTTPValidationError"
-                }
-              }
-            }
-          }
-        }
-      }
-    },
     "/api/screens/factor-lab": {
       "get": {
         "summary": "Get Factor Lab",
@@ -3967,7 +3447,7 @@
     "/api/screens/production-signals": {
       "get": {
         "summary": "Get Production Signals Endpoint",
-        "description": "Read-only 3-pillar production decision workbench payload (zero LLM, zero personal data).",
+        "description": "Read-only `tb.production_signals/2` payload (zero LLM, zero personal data).",
         "operationId": "getProductionSignals",
         "responses": {
           "200": {
@@ -4493,110 +3973,6 @@
         }
       }
     },
-    "/api/math/monte-carlo/preview": {
-      "get": {
-        "summary": "Preview Monte Carlo Endpoint",
-        "description": "Stateless read-only `<1s` interactive Monte Carlo preview (25 real paths, zero DB writes).",
-        "operationId": "previewMonteCarlo",
-        "parameters": [
-          {
-            "name": "strategy_id",
-            "in": "query",
-            "required": true,
-            "schema": {
-              "type": "integer",
-              "minimum": 1,
-              "title": "Strategy Id"
-            }
-          },
-          {
-            "name": "method",
-            "in": "query",
-            "required": false,
-            "schema": {
-              "enum": [
-                "block_bootstrap",
-                "regime_stress",
-                "garch_fhs"
-              ],
-              "type": "string",
-              "default": "block_bootstrap",
-              "title": "Method"
-            }
-          },
-          {
-            "name": "horizon_sessions",
-            "in": "query",
-            "required": false,
-            "schema": {
-              "type": "integer",
-              "maximum": 1260,
-              "minimum": 63,
-              "default": 252,
-              "title": "Horizon Sessions"
-            }
-          },
-          {
-            "name": "n_paths",
-            "in": "query",
-            "required": false,
-            "schema": {
-              "type": "integer",
-              "maximum": 2000,
-              "minimum": 200,
-              "default": 1000,
-              "title": "N Paths"
-            }
-          },
-          {
-            "name": "vol_scale",
-            "in": "query",
-            "required": false,
-            "schema": {
-              "type": "number",
-              "maximum": 2.5,
-              "minimum": 0.5,
-              "default": 1.0,
-              "title": "Vol Scale"
-            }
-          },
-          {
-            "name": "seed",
-            "in": "query",
-            "required": false,
-            "schema": {
-              "type": "integer",
-              "maximum": 999999,
-              "minimum": 1,
-              "default": 42,
-              "title": "Seed"
-            }
-          }
-        ],
-        "responses": {
-          "200": {
-            "description": "Successful Response",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/MonteCarloPreviewResponse"
-                }
-              }
-            }
-          },
-          "422": {
-            "description": "Validation Error",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/HTTPValidationError"
-                }
-              }
-            }
-          }
-        }
-      }
-    },
     "/api/math/regime-matrix": {
       "get": {
         "summary": "Get Math Regime Matrix Endpoint",
@@ -4721,249 +4097,6 @@
               "application/json": {
                 "schema": {
                   "$ref": "#/components/schemas/RegimeMatrixResponse"
-                }
-              }
-            }
-          },
-          "422": {
-            "description": "Validation Error",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/HTTPValidationError"
-                }
-              }
-            }
-          }
-        }
-      }
-    },
-    "/api/simulations": {
-      "post": {
-        "summary": "Run Simulation Endpoint",
-        "description": "Execute deterministic non-Gaussian Monte Carlo simulation (optional persistent save).",
-        "operationId": "runSimulation",
-        "requestBody": {
-          "required": true,
-          "content": {
-            "application/json": {
-              "schema": {
-                "$ref": "#/components/schemas/SimulationRunRequest"
-              }
-            }
-          }
-        },
-        "responses": {
-          "200": {
-            "description": "Successful Response",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/SimulationRunItem"
-                }
-              }
-            }
-          },
-          "422": {
-            "description": "Validation Error",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/HTTPValidationError"
-                }
-              }
-            }
-          }
-        }
-      },
-      "get": {
-        "summary": "List Simulations Endpoint",
-        "description": "List persisted Monte Carlo simulation snapshots (newest first, memo-cached).",
-        "operationId": "listSimulations",
-        "parameters": [
-          {
-            "name": "strategy_id",
-            "in": "query",
-            "required": false,
-            "schema": {
-              "anyOf": [
-                {
-                  "type": "integer"
-                },
-                {
-                  "type": "null"
-                }
-              ],
-              "title": "Strategy Id"
-            }
-          },
-          {
-            "name": "event_id",
-            "in": "query",
-            "required": false,
-            "schema": {
-              "anyOf": [
-                {
-                  "type": "integer"
-                },
-                {
-                  "type": "null"
-                }
-              ],
-              "title": "Event Id"
-            }
-          },
-          {
-            "name": "spec_hash",
-            "in": "query",
-            "required": false,
-            "schema": {
-              "anyOf": [
-                {
-                  "type": "string"
-                },
-                {
-                  "type": "null"
-                }
-              ],
-              "title": "Spec Hash"
-            }
-          },
-          {
-            "name": "engine",
-            "in": "query",
-            "required": false,
-            "schema": {
-              "anyOf": [
-                {
-                  "enum": [
-                    "block_bootstrap",
-                    "cbb",
-                    "timing_jitter",
-                    "regime_stress",
-                    "garch_fhs",
-                    "joint_param"
-                  ],
-                  "type": "string"
-                },
-                {
-                  "type": "null"
-                }
-              ],
-              "title": "Engine"
-            }
-          },
-          {
-            "name": "limit",
-            "in": "query",
-            "required": false,
-            "schema": {
-              "type": "integer",
-              "maximum": 200,
-              "minimum": 1,
-              "default": 20,
-              "title": "Limit"
-            }
-          }
-        ],
-        "responses": {
-          "200": {
-            "description": "Successful Response",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/SimulationsListResponse"
-                }
-              }
-            }
-          },
-          "422": {
-            "description": "Validation Error",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/HTTPValidationError"
-                }
-              }
-            }
-          }
-        }
-      }
-    },
-    "/api/simulations/compare": {
-      "get": {
-        "summary": "Compare Simulations Endpoint",
-        "description": "Compare two persisted simulation runs (`deltas_b_minus_a`, memo-cached).",
-        "operationId": "compareSimulations",
-        "parameters": [
-          {
-            "name": "a",
-            "in": "query",
-            "required": true,
-            "schema": {
-              "type": "integer",
-              "minimum": 1,
-              "title": "A"
-            }
-          },
-          {
-            "name": "b",
-            "in": "query",
-            "required": true,
-            "schema": {
-              "type": "integer",
-              "minimum": 1,
-              "title": "B"
-            }
-          }
-        ],
-        "responses": {
-          "200": {
-            "description": "Successful Response",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/SimulationCompareResponse"
-                }
-              }
-            }
-          },
-          "422": {
-            "description": "Validation Error",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/HTTPValidationError"
-                }
-              }
-            }
-          }
-        }
-      }
-    },
-    "/api/simulations/{run_id}": {
-      "get": {
-        "summary": "Get Simulation Endpoint",
-        "description": "Fetch a single persisted Monte Carlo simulation snapshot by ID (memo-cached).",
-        "operationId": "getSimulation",
-        "parameters": [
-          {
-            "name": "run_id",
-            "in": "path",
-            "required": true,
-            "schema": {
-              "type": "integer",
-              "title": "Run Id"
-            }
-          }
-        ],
-        "responses": {
-          "200": {
-            "description": "Successful Response",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/SimulationRunItem"
                 }
               }
             }
@@ -6707,48 +5840,6 @@
         ],
         "title": "Card"
       },
-      "CatalogItem": {
-        "properties": {
-          "key": {
-            "type": "string",
-            "title": "Key"
-          },
-          "label": {
-            "type": "string",
-            "title": "Label"
-          },
-          "kind": {
-            "type": "string",
-            "enum": [
-              "series",
-              "state"
-            ],
-            "title": "Kind"
-          },
-          "group": {
-            "type": "string",
-            "title": "Group"
-          },
-          "cadence": {
-            "type": "string",
-            "enum": [
-              "daily",
-              "weekly",
-              "monthly"
-            ],
-            "title": "Cadence"
-          }
-        },
-        "type": "object",
-        "required": [
-          "key",
-          "label",
-          "kind",
-          "group",
-          "cadence"
-        ],
-        "title": "CatalogItem"
-      },
       "CftcTffPanelModel": {
         "properties": {
           "as_of": {
@@ -6824,252 +5915,6 @@
           "readings"
         ],
         "title": "ChannelState"
-      },
-      "CoOccurrenceMetricsModel": {
-        "properties": {
-          "vix": {
-            "anyOf": [
-              {
-                "type": "number"
-              },
-              {
-                "type": "null"
-              }
-            ],
-            "title": "Vix"
-          },
-          "hy_oas": {
-            "anyOf": [
-              {
-                "type": "number"
-              },
-              {
-                "type": "null"
-              }
-            ],
-            "title": "Hy Oas"
-          },
-          "real10y": {
-            "anyOf": [
-              {
-                "type": "number"
-              },
-              {
-                "type": "null"
-              }
-            ],
-            "title": "Real10Y"
-          },
-          "move": {
-            "anyOf": [
-              {
-                "type": "number"
-              },
-              {
-                "type": "null"
-              }
-            ],
-            "title": "Move"
-          },
-          "spx_dd_63d": {
-            "anyOf": [
-              {
-                "type": "number"
-              },
-              {
-                "type": "null"
-              }
-            ],
-            "title": "Spx Dd 63D"
-          }
-        },
-        "type": "object",
-        "title": "CoOccurrenceMetricsModel"
-      },
-      "CoOccurrenceTodayModel": {
-        "properties": {
-          "date": {
-            "anyOf": [
-              {
-                "type": "string"
-              },
-              {
-                "type": "null"
-              }
-            ],
-            "title": "Date"
-          },
-          "trend_breadth": {
-            "type": "string",
-            "enum": [
-              "normal",
-              "alert",
-              "high",
-              "unknown"
-            ],
-            "title": "Trend Breadth"
-          },
-          "vol_tail": {
-            "type": "string",
-            "enum": [
-              "normal",
-              "alert",
-              "high",
-              "unknown"
-            ],
-            "title": "Vol Tail"
-          },
-          "credit_funding": {
-            "type": "string",
-            "enum": [
-              "normal",
-              "alert",
-              "high",
-              "unknown"
-            ],
-            "title": "Credit Funding"
-          },
-          "rates_carry": {
-            "type": "string",
-            "enum": [
-              "normal",
-              "alert",
-              "high",
-              "unknown"
-            ],
-            "title": "Rates Carry"
-          },
-          "metrics": {
-            "$ref": "#/components/schemas/CoOccurrenceMetricsModel"
-          }
-        },
-        "type": "object",
-        "required": [
-          "trend_breadth",
-          "vol_tail",
-          "credit_funding",
-          "rates_carry",
-          "metrics"
-        ],
-        "title": "CoOccurrenceTodayModel"
-      },
-      "CoOccurrenceTriggerModel": {
-        "properties": {
-          "trigger_date": {
-            "type": "string",
-            "title": "Trigger Date"
-          },
-          "split": {
-            "type": "string",
-            "enum": [
-              "dev",
-              "oos"
-            ],
-            "title": "Split"
-          },
-          "trend_breadth": {
-            "type": "string",
-            "enum": [
-              "normal",
-              "alert",
-              "high",
-              "unknown"
-            ],
-            "title": "Trend Breadth"
-          },
-          "vol_tail": {
-            "type": "string",
-            "enum": [
-              "normal",
-              "alert",
-              "high",
-              "unknown"
-            ],
-            "title": "Vol Tail"
-          },
-          "credit_funding": {
-            "type": "string",
-            "enum": [
-              "normal",
-              "alert",
-              "high",
-              "unknown"
-            ],
-            "title": "Credit Funding"
-          },
-          "rates_carry": {
-            "type": "string",
-            "enum": [
-              "normal",
-              "alert",
-              "high",
-              "unknown"
-            ],
-            "title": "Rates Carry"
-          },
-          "metrics": {
-            "$ref": "#/components/schemas/CoOccurrenceMetricsModel"
-          },
-          "fwd_63d_pct": {
-            "anyOf": [
-              {
-                "type": "number"
-              },
-              {
-                "type": "null"
-              }
-            ],
-            "title": "Fwd 63D Pct"
-          },
-          "fwd_126d_pct": {
-            "anyOf": [
-              {
-                "type": "number"
-              },
-              {
-                "type": "null"
-              }
-            ],
-            "title": "Fwd 126D Pct"
-          },
-          "fwd_252d_pct": {
-            "anyOf": [
-              {
-                "type": "number"
-              },
-              {
-                "type": "null"
-              }
-            ],
-            "title": "Fwd 252D Pct"
-          },
-          "outcome": {
-            "type": "string",
-            "enum": [
-              "win",
-              "loss",
-              "pending"
-            ],
-            "title": "Outcome"
-          },
-          "similarity_score": {
-            "type": "number",
-            "title": "Similarity Score"
-          }
-        },
-        "type": "object",
-        "required": [
-          "trigger_date",
-          "split",
-          "trend_breadth",
-          "vol_tail",
-          "credit_funding",
-          "rates_carry",
-          "metrics",
-          "outcome",
-          "similarity_score"
-        ],
-        "title": "CoOccurrenceTriggerModel"
       },
       "CollateralStateModel": {
         "properties": {
@@ -7594,334 +6439,6 @@
           "since"
         ],
         "title": "Conclusion"
-      },
-      "ConfluenceHorizonStatsModel": {
-        "properties": {
-          "horizon_days": {
-            "type": "integer",
-            "title": "Horizon Days"
-          },
-          "single_episodes": {
-            "type": "integer",
-            "title": "Single Episodes"
-          },
-          "single_median_return_pct": {
-            "anyOf": [
-              {
-                "type": "number"
-              },
-              {
-                "type": "null"
-              }
-            ],
-            "title": "Single Median Return Pct"
-          },
-          "single_win_rate_pct": {
-            "anyOf": [
-              {
-                "type": "number"
-              },
-              {
-                "type": "null"
-              }
-            ],
-            "title": "Single Win Rate Pct"
-          },
-          "single_max_drawdown_pct": {
-            "anyOf": [
-              {
-                "type": "number"
-              },
-              {
-                "type": "null"
-              }
-            ],
-            "title": "Single Max Drawdown Pct"
-          },
-          "single_max_runup_pct": {
-            "anyOf": [
-              {
-                "type": "number"
-              },
-              {
-                "type": "null"
-              }
-            ],
-            "title": "Single Max Runup Pct"
-          },
-          "single_descriptive_only": {
-            "type": "boolean",
-            "title": "Single Descriptive Only"
-          },
-          "multi_episodes": {
-            "type": "integer",
-            "title": "Multi Episodes"
-          },
-          "multi_median_return_pct": {
-            "anyOf": [
-              {
-                "type": "number"
-              },
-              {
-                "type": "null"
-              }
-            ],
-            "title": "Multi Median Return Pct"
-          },
-          "multi_win_rate_pct": {
-            "anyOf": [
-              {
-                "type": "number"
-              },
-              {
-                "type": "null"
-              }
-            ],
-            "title": "Multi Win Rate Pct"
-          },
-          "multi_max_drawdown_pct": {
-            "anyOf": [
-              {
-                "type": "number"
-              },
-              {
-                "type": "null"
-              }
-            ],
-            "title": "Multi Max Drawdown Pct"
-          },
-          "multi_max_runup_pct": {
-            "anyOf": [
-              {
-                "type": "number"
-              },
-              {
-                "type": "null"
-              }
-            ],
-            "title": "Multi Max Runup Pct"
-          },
-          "multi_descriptive_only": {
-            "type": "boolean",
-            "title": "Multi Descriptive Only"
-          },
-          "spread_median_return_pp": {
-            "anyOf": [
-              {
-                "type": "number"
-              },
-              {
-                "type": "null"
-              }
-            ],
-            "title": "Spread Median Return Pp"
-          }
-        },
-        "type": "object",
-        "required": [
-          "horizon_days",
-          "single_episodes",
-          "single_descriptive_only",
-          "multi_episodes",
-          "multi_descriptive_only"
-        ],
-        "title": "ConfluenceHorizonStatsModel"
-      },
-      "ConfluenceLivePolarityModel": {
-        "properties": {
-          "direction": {
-            "type": "string",
-            "enum": [
-              "better",
-              "worse"
-            ],
-            "title": "Direction"
-          },
-          "active_event_count": {
-            "type": "integer",
-            "title": "Active Event Count"
-          },
-          "orthogonal_pillar_count": {
-            "type": "integer",
-            "title": "Orthogonal Pillar Count"
-          },
-          "resonance_active": {
-            "type": "boolean",
-            "title": "Resonance Active"
-          },
-          "hits": {
-            "items": {
-              "$ref": "#/components/schemas/ConfluencePillarHitModel"
-            },
-            "type": "array",
-            "title": "Hits"
-          }
-        },
-        "type": "object",
-        "required": [
-          "direction",
-          "active_event_count",
-          "orthogonal_pillar_count",
-          "resonance_active",
-          "hits"
-        ],
-        "title": "ConfluenceLivePolarityModel"
-      },
-      "ConfluencePillarHitModel": {
-        "properties": {
-          "event_id": {
-            "type": "integer",
-            "title": "Event Id"
-          },
-          "key": {
-            "type": "string",
-            "title": "Key"
-          },
-          "name": {
-            "type": "string",
-            "title": "Name"
-          },
-          "category": {
-            "type": "string",
-            "enum": [
-              "macro_valuation",
-              "volatility_tail",
-              "credit_liquidity",
-              "sector_fundamental",
-              "breadth_rotation",
-              "custom"
-            ],
-            "title": "Category"
-          },
-          "hypothesis_family": {
-            "type": "string",
-            "title": "Hypothesis Family"
-          },
-          "direction": {
-            "type": "string",
-            "enum": [
-              "better",
-              "worse"
-            ],
-            "title": "Direction"
-          },
-          "reading_roots": {
-            "items": {
-              "type": "string"
-            },
-            "type": "array",
-            "title": "Reading Roots"
-          },
-          "trigger_date": {
-            "type": "string",
-            "title": "Trigger Date"
-          },
-          "is_orthogonal_pillar": {
-            "type": "boolean",
-            "title": "Is Orthogonal Pillar"
-          }
-        },
-        "type": "object",
-        "required": [
-          "event_id",
-          "key",
-          "name",
-          "category",
-          "hypothesis_family",
-          "direction",
-          "reading_roots",
-          "trigger_date",
-          "is_orthogonal_pillar"
-        ],
-        "title": "ConfluencePillarHitModel"
-      },
-      "ConfluencePolarityHistoryModel": {
-        "properties": {
-          "direction": {
-            "type": "string",
-            "enum": [
-              "better",
-              "worse"
-            ],
-            "title": "Direction"
-          },
-          "dev": {
-            "items": {
-              "$ref": "#/components/schemas/ConfluenceHorizonStatsModel"
-            },
-            "type": "array",
-            "title": "Dev"
-          },
-          "oos": {
-            "items": {
-              "$ref": "#/components/schemas/ConfluenceHorizonStatsModel"
-            },
-            "type": "array",
-            "title": "Oos"
-          }
-        },
-        "type": "object",
-        "required": [
-          "direction",
-          "dev",
-          "oos"
-        ],
-        "title": "ConfluencePolarityHistoryModel"
-      },
-      "ConfluenceReportModel": {
-        "properties": {
-          "as_of": {
-            "anyOf": [
-              {
-                "type": "string"
-              },
-              {
-                "type": "null"
-              }
-            ],
-            "title": "As Of"
-          },
-          "window_days": {
-            "type": "integer",
-            "title": "Window Days"
-          },
-          "benchmark_symbol": {
-            "type": "string",
-            "title": "Benchmark Symbol"
-          },
-          "oos_start": {
-            "type": "string",
-            "title": "Oos Start"
-          },
-          "conflicting": {
-            "type": "boolean",
-            "title": "Conflicting"
-          },
-          "live_risk_warning": {
-            "$ref": "#/components/schemas/ConfluenceLivePolarityModel"
-          },
-          "live_opportunity": {
-            "$ref": "#/components/schemas/ConfluenceLivePolarityModel"
-          },
-          "history_risk_warning": {
-            "$ref": "#/components/schemas/ConfluencePolarityHistoryModel"
-          },
-          "history_opportunity": {
-            "$ref": "#/components/schemas/ConfluencePolarityHistoryModel"
-          }
-        },
-        "type": "object",
-        "required": [
-          "window_days",
-          "benchmark_symbol",
-          "oos_start",
-          "conflicting",
-          "live_risk_warning",
-          "live_opportunity",
-          "history_risk_warning",
-          "history_opportunity"
-        ],
-        "title": "ConfluenceReportModel"
       },
       "CoreAnchorModel": {
         "properties": {
@@ -10481,50 +8998,37 @@
         ],
         "title": "EarningsCoverage"
       },
-      "EnrichedEventRecordModel": {
+      "EnrichedEventsRadarResponse": {
         "properties": {
-          "id": {
-            "type": "integer",
-            "title": "Id"
-          },
-          "key": {
-            "type": "string",
-            "title": "Key"
-          },
-          "version": {
-            "type": "integer",
-            "title": "Version"
-          },
-          "status": {
-            "type": "string",
-            "enum": [
-              "draft",
-              "backtested",
-              "published",
-              "unpublished",
-              "archived"
+          "as_of": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
             ],
-            "title": "Status"
+            "title": "As Of"
           },
-          "category": {
-            "type": "string",
-            "enum": [
-              "macro_valuation",
-              "volatility_tail",
-              "credit_liquidity",
-              "sector_fundamental",
-              "breadth_rotation",
-              "custom"
-            ],
-            "title": "Category",
-            "default": "custom"
+          "chain_valid": {
+            "type": "boolean",
+            "title": "Chain Valid",
+            "default": true
           },
-          "definition": {
-            "additionalProperties": true,
-            "type": "object",
-            "title": "Definition"
+          "published_all": {
+            "items": {
+              "$ref": "#/components/schemas/EnrichedPublishedRadarEventItem"
+            },
+            "type": "array",
+            "title": "Published All"
           },
-          "report": {
+          "watch_pool": {
+            "items": {},
+            "type": "array",
+            "title": "Watch Pool"
+          },
+          "confluence_summary": {
             "anyOf": [
               {
                 "additionalProperties": true,
@@ -10534,650 +9038,52 @@
                 "type": "null"
               }
             ],
-            "title": "Report"
-          },
-          "updated_at": {
-            "type": "string",
-            "title": "Updated At"
-          },
-          "spec_hash": {
-            "anyOf": [
-              {
-                "type": "string"
-              },
-              {
-                "type": "null"
-              }
-            ],
-            "title": "Spec Hash"
-          },
-          "protocol_version": {
-            "anyOf": [
-              {
-                "type": "string"
-              },
-              {
-                "type": "null"
-              }
-            ],
-            "title": "Protocol Version"
-          },
-          "hypothesis_family": {
-            "anyOf": [
-              {
-                "type": "string"
-              },
-              {
-                "type": "null"
-              }
-            ],
-            "title": "Hypothesis Family"
-          },
-          "promotable_trial_id": {
-            "anyOf": [
-              {
-                "type": "integer"
-              },
-              {
-                "type": "null"
-              }
-            ],
-            "title": "Promotable Trial Id"
-          },
-          "latest_trial": {
-            "anyOf": [
-              {
-                "$ref": "#/components/schemas/EventTrialModel"
-              },
-              {
-                "type": "null"
-              }
-            ]
-          },
-          "legacy_trial": {
-            "anyOf": [
-              {
-                "$ref": "#/components/schemas/LegacyTrialSummaryModel"
-              },
-              {
-                "type": "null"
-              }
-            ]
-          },
-          "oos_snapshot": {
-            "anyOf": [
-              {
-                "$ref": "#/components/schemas/EventOosSnapshotModel"
-              },
-              {
-                "type": "null"
-              }
-            ]
-          },
-          "live_fdr_passed": {
-            "anyOf": [
-              {
-                "type": "boolean"
-              },
-              {
-                "type": "null"
-              }
-            ],
-            "title": "Live Fdr Passed"
-          },
-          "live_fdr_q": {
-            "anyOf": [
-              {
-                "type": "number"
-              },
-              {
-                "type": "null"
-              }
-            ],
-            "title": "Live Fdr Q"
-          },
-          "oos_peek_count": {
-            "type": "integer",
-            "title": "Oos Peek Count",
-            "default": 0
-          },
-          "oos_peeks_remaining": {
-            "type": "integer",
-            "title": "Oos Peeks Remaining",
-            "default": 3
-          },
-          "promote_eligible": {
-            "type": "boolean",
-            "title": "Promote Eligible",
-            "default": false
-          },
-          "promote_block_reason": {
-            "anyOf": [
-              {
-                "type": "string"
-              },
-              {
-                "type": "null"
-              }
-            ],
-            "title": "Promote Block Reason"
-          },
-          "promote_recheck_after": {
-            "anyOf": [
-              {
-                "type": "string"
-              },
-              {
-                "type": "null"
-              }
-            ],
-            "title": "Promote Recheck After"
-          },
-          "fdr_warning": {
-            "anyOf": [
-              {
-                "type": "string"
-              },
-              {
-                "type": "null"
-              }
-            ],
-            "title": "Fdr Warning"
-          },
-          "referenced_by_strategies": {
-            "items": {
-              "$ref": "#/components/schemas/EventLineageRefModel"
-            },
-            "type": "array",
-            "title": "Referenced By Strategies"
+            "title": "Confluence Summary"
           }
         },
         "type": "object",
-        "required": [
-          "id",
-          "key",
-          "version",
-          "status",
-          "definition",
-          "report",
-          "updated_at"
-        ],
-        "title": "EnrichedEventRecordModel",
-        "description": "Additive v8 EventRecordModel with downstream Strategy lineage."
-      },
-      "EnrichedEventTimelineResponse": {
-        "properties": {
-          "event_id": {
-            "type": "integer",
-            "title": "Event Id"
-          },
-          "key": {
-            "type": "string",
-            "title": "Key"
-          },
-          "version": {
-            "type": "integer",
-            "title": "Version"
-          },
-          "name": {
-            "type": "string",
-            "title": "Name"
-          },
-          "category": {
-            "type": "string",
-            "enum": [
-              "macro_valuation",
-              "volatility_tail",
-              "credit_liquidity",
-              "sector_fundamental",
-              "breadth_rotation",
-              "custom"
-            ],
-            "title": "Category",
-            "default": "custom"
-          },
-          "target_symbol": {
-            "type": "string",
-            "title": "Target Symbol"
-          },
-          "primary_horizon": {
-            "type": "integer",
-            "title": "Primary Horizon"
-          },
-          "direction": {
-            "type": "string",
-            "enum": [
-              "better",
-              "worse"
-            ],
-            "title": "Direction"
-          },
-          "metric": {
-            "type": "string",
-            "enum": [
-              "return",
-              "drawdown"
-            ],
-            "title": "Metric"
-          },
-          "as_of": {
-            "anyOf": [
-              {
-                "type": "string"
-              },
-              {
-                "type": "null"
-              }
-            ],
-            "title": "As Of"
-          },
-          "oos_start": {
-            "type": "string",
-            "title": "Oos Start"
-          },
-          "oos_truncated": {
-            "type": "boolean",
-            "title": "Oos Truncated"
-          },
-          "evaluated_days": {
-            "type": "integer",
-            "title": "Evaluated Days"
-          },
-          "triggered_days": {
-            "type": "integer",
-            "title": "Triggered Days"
-          },
-          "price_series": {
-            "items": {
-              "$ref": "#/components/schemas/EventTimelinePoint"
-            },
-            "type": "array",
-            "title": "Price Series"
-          },
-          "episodes": {
-            "items": {
-              "$ref": "#/components/schemas/EventEpisodeRecord"
-            },
-            "type": "array",
-            "title": "Episodes"
-          },
-          "episode_horizons_dev": {
-            "items": {
-              "$ref": "#/components/schemas/RadarHorizonImpact"
-            },
-            "type": "array",
-            "title": "Episode Horizons Dev"
-          },
-          "episode_horizons_oos": {
-            "items": {
-              "$ref": "#/components/schemas/RadarHorizonImpact"
-            },
-            "type": "array",
-            "title": "Episode Horizons Oos"
-          },
-          "oos_snapshot": {
-            "anyOf": [
-              {
-                "$ref": "#/components/schemas/EventOosSnapshotModel"
-              },
-              {
-                "type": "null"
-              }
-            ]
-          },
-          "headline_stat_obs_pp": {
-            "anyOf": [
-              {
-                "type": "number"
-              },
-              {
-                "type": "null"
-              }
-            ],
-            "title": "Headline Stat Obs Pp"
-          },
-          "headline_stat_basis": {
-            "anyOf": [
-              {
-                "type": "string"
-              },
-              {
-                "type": "null"
-              }
-            ],
-            "title": "Headline Stat Basis"
-          },
-          "condition_series": {
-            "items": {
-              "$ref": "#/components/schemas/EventConditionSeriesModel"
-            },
-            "type": "array",
-            "title": "Condition Series"
-          },
-          "episode_forward_paths": {
-            "items": {
-              "$ref": "#/components/schemas/EpisodeForwardPathModel"
-            },
-            "type": "array",
-            "title": "Episode Forward Paths"
-          }
-        },
-        "type": "object",
-        "required": [
-          "event_id",
-          "key",
-          "version",
-          "name",
-          "target_symbol",
-          "primary_horizon",
-          "direction",
-          "metric",
-          "oos_start",
-          "oos_truncated",
-          "evaluated_days",
-          "triggered_days",
-          "price_series",
-          "episodes"
-        ],
-        "title": "EnrichedEventTimelineResponse",
-        "description": "Additive v8 EventTimelineResponse with condition subchart & real episode forward paths."
-      },
-      "EnrichedEventsListResponse": {
-        "properties": {
-          "events_version": {
-            "type": "string",
-            "title": "Events Version"
-          },
-          "catalog": {
-            "items": {
-              "$ref": "#/components/schemas/CatalogItem"
-            },
-            "type": "array",
-            "title": "Catalog"
-          },
-          "allowed_targets": {
-            "items": {
-              "type": "string"
-            },
-            "type": "array",
-            "title": "Allowed Targets"
-          },
-          "events": {
-            "items": {
-              "$ref": "#/components/schemas/EnrichedEventRecordModel"
-            },
-            "type": "array",
-            "title": "Events"
-          }
-        },
-        "type": "object",
-        "required": [
-          "events_version",
-          "catalog",
-          "events"
-        ],
-        "title": "EnrichedEventsListResponse",
-        "description": "Additive v8 EventsListResponse carrying `referenced_by_strategies` on each event."
-      },
-      "EnrichedEventsRadarResponse": {
-        "properties": {
-          "events_version": {
-            "type": "string",
-            "title": "Events Version"
-          },
-          "as_of": {
-            "anyOf": [
-              {
-                "type": "string"
-              },
-              {
-                "type": "null"
-              }
-            ],
-            "title": "As Of"
-          },
-          "recent_window_days": {
-            "type": "integer",
-            "title": "Recent Window Days",
-            "default": 30
-          },
-          "oos_start": {
-            "type": "string",
-            "title": "Oos Start"
-          },
-          "chain_valid": {
-            "type": "boolean",
-            "title": "Chain Valid"
-          },
-          "published_active": {
-            "items": {
-              "$ref": "#/components/schemas/EnrichedPublishedRadarEventItem"
-            },
-            "type": "array",
-            "title": "Published Active"
-          },
-          "published_all": {
-            "items": {
-              "$ref": "#/components/schemas/EnrichedPublishedRadarEventItem"
-            },
-            "type": "array",
-            "title": "Published All"
-          },
-          "waiting_oos_pool": {
-            "items": {
-              "$ref": "#/components/schemas/WatchPoolRadarItem"
-            },
-            "type": "array",
-            "title": "Waiting Oos Pool"
-          },
-          "watch_pool": {
-            "items": {
-              "$ref": "#/components/schemas/WatchPoolRadarItem"
-            },
-            "type": "array",
-            "title": "Watch Pool"
-          },
-          "confluence": {
-            "$ref": "#/components/schemas/ConfluenceReportModel"
-          }
-        },
-        "type": "object",
-        "required": [
-          "events_version",
-          "oos_start",
-          "chain_valid",
-          "published_active",
-          "published_all",
-          "watch_pool",
-          "confluence"
-        ],
-        "title": "EnrichedEventsRadarResponse",
-        "description": "Additive v8 EventsRadarResponse carrying real historical episode forward paths."
+        "title": "EnrichedEventsRadarResponse"
       },
       "EnrichedPublishedRadarEventItem": {
         "properties": {
           "event_id": {
             "type": "integer",
-            "title": "Event Id"
+            "title": "Event Id",
+            "default": 0
           },
           "key": {
             "type": "string",
-            "title": "Key"
-          },
-          "version": {
-            "type": "integer",
-            "title": "Version"
+            "title": "Key",
+            "default": ""
           },
           "name": {
             "type": "string",
-            "title": "Name"
-          },
-          "category": {
-            "type": "string",
-            "enum": [
-              "macro_valuation",
-              "volatility_tail",
-              "credit_liquidity",
-              "sector_fundamental",
-              "breadth_rotation",
-              "custom"
-            ],
-            "title": "Category"
-          },
-          "hypothesis_family": {
-            "anyOf": [
-              {
-                "type": "string"
-              },
-              {
-                "type": "null"
-              }
-            ],
-            "title": "Hypothesis Family"
-          },
-          "target_symbol": {
-            "type": "string",
-            "title": "Target Symbol"
+            "title": "Name",
+            "default": ""
           },
           "direction": {
             "type": "string",
-            "enum": [
-              "better",
-              "worse"
-            ],
-            "title": "Direction"
+            "title": "Direction",
+            "default": "worse"
           },
-          "primary_horizon": {
-            "type": "integer",
-            "title": "Primary Horizon"
-          },
-          "protocol_version": {
-            "anyOf": [
-              {
-                "type": "string"
-              },
-              {
-                "type": "null"
-              }
-            ],
-            "title": "Protocol Version"
-          },
-          "status": {
+          "target_symbol": {
             "type": "string",
-            "enum": [
-              "triggered",
-              "not_triggered",
-              "data_incomplete"
-            ],
-            "title": "Status"
+            "title": "Target Symbol",
+            "default": "SPX"
           },
           "triggered_today": {
             "type": "boolean",
-            "title": "Triggered Today"
+            "title": "Triggered Today",
+            "default": false
           },
           "recently_active": {
             "type": "boolean",
-            "title": "Recently Active"
-          },
-          "current_episode_start": {
-            "anyOf": [
-              {
-                "type": "string"
-              },
-              {
-                "type": "null"
-              }
-            ],
-            "title": "Current Episode Start"
-          },
-          "last_triggered_date": {
-            "anyOf": [
-              {
-                "type": "string"
-              },
-              {
-                "type": "null"
-              }
-            ],
-            "title": "Last Triggered Date"
-          },
-          "active_trading_days": {
-            "type": "integer",
-            "title": "Active Trading Days",
-            "default": 0
-          },
-          "days_since_activation": {
-            "anyOf": [
-              {
-                "type": "integer"
-              },
-              {
-                "type": "null"
-              }
-            ],
-            "title": "Days Since Activation"
-          },
-          "prompt": {
-            "type": "string",
-            "title": "Prompt"
-          },
-          "data_as_of": {
-            "anyOf": [
-              {
-                "type": "string"
-              },
-              {
-                "type": "null"
-              }
-            ],
-            "title": "Data As Of"
-          },
-          "lagging_readings": {
-            "items": {
-              "type": "string"
-            },
-            "type": "array",
-            "title": "Lagging Readings"
-          },
-          "historical_impact": {
-            "items": {
-              "$ref": "#/components/schemas/RadarHorizonImpact"
-            },
-            "type": "array",
-            "title": "Historical Impact"
-          },
-          "recent_analogs": {
-            "items": {
-              "$ref": "#/components/schemas/RadarHistoricalAnalog"
-            },
-            "type": "array",
-            "title": "Recent Analogs"
-          },
-          "episode_forward_paths": {
-            "items": {
-              "$ref": "#/components/schemas/EpisodeForwardPathModel"
-            },
-            "type": "array",
-            "title": "Episode Forward Paths"
+            "title": "Recently Active",
+            "default": false
           }
         },
         "type": "object",
-        "required": [
-          "event_id",
-          "key",
-          "version",
-          "name",
-          "category",
-          "target_symbol",
-          "direction",
-          "primary_horizon",
-          "status",
-          "triggered_today",
-          "recently_active",
-          "prompt"
-        ],
-        "title": "EnrichedPublishedRadarEventItem",
-        "description": "Additive v8 PublishedRadarEventItem carrying real historical episode forward paths."
+        "title": "EnrichedPublishedRadarEventItem"
       },
       "EnumItemModel": {
         "properties": {
@@ -11255,62 +9161,21 @@
       },
       "EpisodeForwardPathModel": {
         "properties": {
-          "episode_index": {
-            "type": "integer",
-            "title": "Episode Index"
-          },
-          "start_date": {
+          "episode_start_date": {
             "type": "string",
-            "title": "Start Date"
+            "title": "Episode Start Date",
+            "default": ""
           },
-          "end_date": {
-            "type": "string",
-            "title": "End Date"
-          },
-          "split": {
-            "type": "string",
-            "enum": [
-              "dev",
-              "oos"
-            ],
-            "title": "Split"
-          },
-          "entry_close": {
-            "type": "number",
-            "title": "Entry Close"
-          },
-          "steps": {
+          "points": {
             "items": {
-              "type": "integer"
+              "type": "number"
             },
             "type": "array",
-            "title": "Steps"
-          },
-          "returns_pct": {
-            "items": {
-              "anyOf": [
-                {
-                  "type": "number"
-                },
-                {
-                  "type": "null"
-                }
-              ]
-            },
-            "type": "array",
-            "title": "Returns Pct"
+            "title": "Points"
           }
         },
         "type": "object",
-        "required": [
-          "episode_index",
-          "start_date",
-          "end_date",
-          "split",
-          "entry_close"
-        ],
-        "title": "EpisodeForwardPathModel",
-        "description": "Real cumulative forward return trajectory (%) from an independent episode's onset close."
+        "title": "EpisodeForwardPathModel"
       },
       "EpisodeHorizonStats": {
         "properties": {
@@ -11832,573 +9697,6 @@
         ],
         "title": "EvaluatedWatchlistTriggerModel"
       },
-      "EventBacktestResponse": {
-        "properties": {
-          "event": {
-            "$ref": "#/components/schemas/EventRecordModel"
-          },
-          "report": {
-            "additionalProperties": true,
-            "type": "object",
-            "title": "Report"
-          }
-        },
-        "type": "object",
-        "required": [
-          "event",
-          "report"
-        ],
-        "title": "EventBacktestResponse"
-      },
-      "EventCoOccurrenceResponse": {
-        "properties": {
-          "event_id": {
-            "type": "integer",
-            "title": "Event Id"
-          },
-          "event_key": {
-            "type": "string",
-            "title": "Event Key"
-          },
-          "title": {
-            "type": "string",
-            "title": "Title"
-          },
-          "as_of": {
-            "anyOf": [
-              {
-                "type": "string"
-              },
-              {
-                "type": "null"
-              }
-            ],
-            "title": "As Of"
-          },
-          "oos_redacted": {
-            "type": "boolean",
-            "title": "Oos Redacted",
-            "default": false
-          },
-          "today": {
-            "$ref": "#/components/schemas/CoOccurrenceTodayModel"
-          },
-          "historical_triggers": {
-            "items": {
-              "$ref": "#/components/schemas/CoOccurrenceTriggerModel"
-            },
-            "type": "array",
-            "title": "Historical Triggers"
-          }
-        },
-        "type": "object",
-        "required": [
-          "event_id",
-          "event_key",
-          "title",
-          "today",
-          "historical_triggers"
-        ],
-        "title": "EventCoOccurrenceResponse"
-      },
-      "EventConditionModel": {
-        "properties": {
-          "kind": {
-            "type": "string",
-            "enum": [
-              "percentile",
-              "change",
-              "drawdown_from_high",
-              "value",
-              "channel_state",
-              "event_ref"
-            ],
-            "title": "Kind"
-          },
-          "reading": {
-            "type": "string",
-            "title": "Reading"
-          },
-          "op": {
-            "type": "string",
-            "title": "Op"
-          },
-          "threshold": {
-            "anyOf": [
-              {
-                "type": "number"
-              },
-              {
-                "type": "null"
-              }
-            ],
-            "title": "Threshold"
-          },
-          "window": {
-            "anyOf": [
-              {
-                "type": "integer"
-              },
-              {
-                "type": "null"
-              }
-            ],
-            "title": "Window"
-          },
-          "change_mode": {
-            "type": "string",
-            "enum": [
-              "pct",
-              "diff"
-            ],
-            "title": "Change Mode",
-            "default": "pct"
-          },
-          "target_state": {
-            "anyOf": [
-              {
-                "type": "string"
-              },
-              {
-                "type": "null"
-              }
-            ],
-            "title": "Target State"
-          }
-        },
-        "type": "object",
-        "required": [
-          "kind",
-          "reading",
-          "op"
-        ],
-        "title": "EventConditionModel"
-      },
-      "EventConditionSeriesModel": {
-        "properties": {
-          "condition_index": {
-            "type": "integer",
-            "title": "Condition Index"
-          },
-          "kind": {
-            "type": "string",
-            "title": "Kind"
-          },
-          "reading": {
-            "type": "string",
-            "title": "Reading"
-          },
-          "label": {
-            "type": "string",
-            "title": "Label"
-          },
-          "unit": {
-            "type": "string",
-            "title": "Unit"
-          },
-          "op": {
-            "type": "string",
-            "title": "Op"
-          },
-          "threshold": {
-            "type": "number",
-            "title": "Threshold"
-          },
-          "thresholds": {
-            "items": {
-              "$ref": "#/components/schemas/EventConditionThresholdModel"
-            },
-            "type": "array",
-            "title": "Thresholds"
-          },
-          "window": {
-            "anyOf": [
-              {
-                "type": "integer"
-              },
-              {
-                "type": "null"
-              }
-            ],
-            "title": "Window"
-          },
-          "change_mode": {
-            "anyOf": [
-              {
-                "type": "string"
-              },
-              {
-                "type": "null"
-              }
-            ],
-            "title": "Change Mode"
-          },
-          "dates": {
-            "items": {
-              "type": "string"
-            },
-            "type": "array",
-            "title": "Dates"
-          },
-          "values": {
-            "items": {
-              "anyOf": [
-                {
-                  "type": "number"
-                },
-                {
-                  "type": "null"
-                }
-              ]
-            },
-            "type": "array",
-            "title": "Values"
-          }
-        },
-        "type": "object",
-        "required": [
-          "condition_index",
-          "kind",
-          "reading",
-          "label",
-          "unit",
-          "op",
-          "threshold"
-        ],
-        "title": "EventConditionSeriesModel",
-        "description": "Point-in-time scalar indicator series aligned 1:1 with `price_series` dates."
-      },
-      "EventConditionThresholdModel": {
-        "properties": {
-          "op": {
-            "type": "string",
-            "title": "Op"
-          },
-          "value": {
-            "type": "number",
-            "title": "Value"
-          },
-          "label": {
-            "type": "string",
-            "title": "Label"
-          }
-        },
-        "type": "object",
-        "required": [
-          "op",
-          "value",
-          "label"
-        ],
-        "title": "EventConditionThresholdModel",
-        "description": "Horizontal threshold line rendered on the Event triggering condition subchart."
-      },
-      "EventCreateRequest": {
-        "properties": {
-          "key": {
-            "type": "string",
-            "title": "Key"
-          },
-          "name": {
-            "type": "string",
-            "title": "Name"
-          },
-          "rationale": {
-            "type": "string",
-            "title": "Rationale"
-          },
-          "conditions": {
-            "items": {
-              "$ref": "#/components/schemas/EventConditionModel"
-            },
-            "type": "array",
-            "title": "Conditions"
-          },
-          "gate": {
-            "$ref": "#/components/schemas/GateConfigModel"
-          },
-          "prompt_active": {
-            "type": "string",
-            "title": "Prompt Active"
-          },
-          "prompt_inactive": {
-            "type": "string",
-            "title": "Prompt Inactive"
-          },
-          "control_mode": {
-            "type": "string",
-            "enum": [
-              "non_triggered",
-              "condition_subset"
-            ],
-            "title": "Control Mode",
-            "default": "non_triggered"
-          },
-          "control_condition_index": {
-            "anyOf": [
-              {
-                "type": "integer"
-              },
-              {
-                "type": "null"
-              }
-            ],
-            "title": "Control Condition Index"
-          },
-          "invalidation_conditions": {
-            "items": {
-              "type": "string"
-            },
-            "type": "array",
-            "title": "Invalidation Conditions"
-          },
-          "target_symbol": {
-            "type": "string",
-            "title": "Target Symbol",
-            "default": "SPX"
-          },
-          "category": {
-            "anyOf": [
-              {
-                "type": "string",
-                "enum": [
-                  "macro_valuation",
-                  "volatility_tail",
-                  "credit_liquidity",
-                  "sector_fundamental",
-                  "breadth_rotation",
-                  "custom"
-                ]
-              },
-              {
-                "type": "null"
-              }
-            ],
-            "title": "Category"
-          }
-        },
-        "type": "object",
-        "required": [
-          "key",
-          "name",
-          "rationale",
-          "conditions",
-          "prompt_active",
-          "prompt_inactive"
-        ],
-        "title": "EventCreateRequest"
-      },
-      "EventEpisodeRecord": {
-        "properties": {
-          "episode_index": {
-            "type": "integer",
-            "title": "Episode Index"
-          },
-          "start_date": {
-            "type": "string",
-            "title": "Start Date"
-          },
-          "end_date": {
-            "type": "string",
-            "title": "End Date"
-          },
-          "active_days": {
-            "type": "integer",
-            "title": "Active Days"
-          },
-          "span_days": {
-            "type": "integer",
-            "title": "Span Days"
-          },
-          "entry_close": {
-            "type": "number",
-            "title": "Entry Close"
-          },
-          "return_5d_pct": {
-            "anyOf": [
-              {
-                "type": "number"
-              },
-              {
-                "type": "null"
-              }
-            ],
-            "title": "Return 5D Pct"
-          },
-          "drawdown_5d_pct": {
-            "anyOf": [
-              {
-                "type": "number"
-              },
-              {
-                "type": "null"
-              }
-            ],
-            "title": "Drawdown 5D Pct"
-          },
-          "runup_5d_pct": {
-            "anyOf": [
-              {
-                "type": "number"
-              },
-              {
-                "type": "null"
-              }
-            ],
-            "title": "Runup 5D Pct"
-          },
-          "return_21d_pct": {
-            "anyOf": [
-              {
-                "type": "number"
-              },
-              {
-                "type": "null"
-              }
-            ],
-            "title": "Return 21D Pct"
-          },
-          "drawdown_21d_pct": {
-            "anyOf": [
-              {
-                "type": "number"
-              },
-              {
-                "type": "null"
-              }
-            ],
-            "title": "Drawdown 21D Pct"
-          },
-          "runup_21d_pct": {
-            "anyOf": [
-              {
-                "type": "number"
-              },
-              {
-                "type": "null"
-              }
-            ],
-            "title": "Runup 21D Pct"
-          },
-          "return_63d_pct": {
-            "anyOf": [
-              {
-                "type": "number"
-              },
-              {
-                "type": "null"
-              }
-            ],
-            "title": "Return 63D Pct"
-          },
-          "drawdown_63d_pct": {
-            "anyOf": [
-              {
-                "type": "number"
-              },
-              {
-                "type": "null"
-              }
-            ],
-            "title": "Drawdown 63D Pct"
-          },
-          "runup_63d_pct": {
-            "anyOf": [
-              {
-                "type": "number"
-              },
-              {
-                "type": "null"
-              }
-            ],
-            "title": "Runup 63D Pct"
-          },
-          "return_126d_pct": {
-            "anyOf": [
-              {
-                "type": "number"
-              },
-              {
-                "type": "null"
-              }
-            ],
-            "title": "Return 126D Pct"
-          },
-          "drawdown_126d_pct": {
-            "anyOf": [
-              {
-                "type": "number"
-              },
-              {
-                "type": "null"
-              }
-            ],
-            "title": "Drawdown 126D Pct"
-          },
-          "runup_126d_pct": {
-            "anyOf": [
-              {
-                "type": "number"
-              },
-              {
-                "type": "null"
-              }
-            ],
-            "title": "Runup 126D Pct"
-          },
-          "return_252d_pct": {
-            "anyOf": [
-              {
-                "type": "number"
-              },
-              {
-                "type": "null"
-              }
-            ],
-            "title": "Return 252D Pct"
-          },
-          "drawdown_252d_pct": {
-            "anyOf": [
-              {
-                "type": "number"
-              },
-              {
-                "type": "null"
-              }
-            ],
-            "title": "Drawdown 252D Pct"
-          },
-          "runup_252d_pct": {
-            "anyOf": [
-              {
-                "type": "number"
-              },
-              {
-                "type": "null"
-              }
-            ],
-            "title": "Runup 252D Pct"
-          },
-          "split": {
-            "type": "string",
-            "enum": [
-              "dev",
-              "oos"
-            ],
-            "title": "Split"
-          }
-        },
-        "type": "object",
-        "required": [
-          "episode_index",
-          "start_date",
-          "end_date",
-          "active_days",
-          "span_days",
-          "entry_close",
-          "split"
-        ],
-        "title": "EventEpisodeRecord"
-      },
       "EventExitRefInput": {
         "properties": {
           "event_key": {
@@ -12428,506 +9726,6 @@
         ],
         "title": "EventExitRefInput"
       },
-      "EventLineageRefModel": {
-        "properties": {
-          "id": {
-            "type": "integer",
-            "title": "Id"
-          },
-          "key": {
-            "type": "string",
-            "title": "Key"
-          },
-          "name": {
-            "type": "string",
-            "title": "Name"
-          },
-          "status": {
-            "type": "string",
-            "title": "Status"
-          }
-        },
-        "type": "object",
-        "required": [
-          "id",
-          "key",
-          "name",
-          "status"
-        ],
-        "title": "EventLineageRefModel",
-        "description": "Compact Strategy reference linked to an Event."
-      },
-      "EventOosSnapshotModel": {
-        "properties": {
-          "trial_id": {
-            "type": "integer",
-            "title": "Trial Id"
-          },
-          "verdict": {
-            "type": "string",
-            "enum": [
-              "promotable",
-              "insufficient_oos",
-              "fail_oos"
-            ],
-            "title": "Verdict"
-          },
-          "oos_start": {
-            "type": "string",
-            "title": "Oos Start"
-          },
-          "oos_end": {
-            "anyOf": [
-              {
-                "type": "string"
-              },
-              {
-                "type": "null"
-              }
-            ],
-            "title": "Oos End"
-          },
-          "evaluable_days": {
-            "type": "integer",
-            "title": "Evaluable Days"
-          },
-          "n_episodes": {
-            "type": "integer",
-            "title": "N Episodes"
-          },
-          "mean_excess_pp": {
-            "anyOf": [
-              {
-                "type": "number"
-              },
-              {
-                "type": "null"
-              }
-            ],
-            "title": "Mean Excess Pp"
-          },
-          "median_excess_pp": {
-            "anyOf": [
-              {
-                "type": "number"
-              },
-              {
-                "type": "null"
-              }
-            ],
-            "title": "Median Excess Pp"
-          },
-          "win_rate": {
-            "anyOf": [
-              {
-                "type": "number"
-              },
-              {
-                "type": "null"
-              }
-            ],
-            "title": "Win Rate"
-          },
-          "onset_dates": {
-            "items": {
-              "type": "string"
-            },
-            "type": "array",
-            "title": "Onset Dates"
-          },
-          "onset_excess_pp": {
-            "items": {
-              "type": "number"
-            },
-            "type": "array",
-            "title": "Onset Excess Pp"
-          },
-          "oos_peek_count": {
-            "type": "integer",
-            "title": "Oos Peek Count"
-          },
-          "recheck_after": {
-            "anyOf": [
-              {
-                "type": "string"
-              },
-              {
-                "type": "null"
-              }
-            ],
-            "title": "Recheck After"
-          }
-        },
-        "type": "object",
-        "required": [
-          "trial_id",
-          "verdict",
-          "oos_start",
-          "evaluable_days",
-          "n_episodes",
-          "oos_peek_count"
-        ],
-        "title": "EventOosSnapshotModel",
-        "description": "Frozen OOS snapshot read strictly from an uncontaminated `promote_check` ledger row."
-      },
-      "EventPrompt": {
-        "properties": {
-          "id": {
-            "type": "integer",
-            "title": "Id"
-          },
-          "key": {
-            "type": "string",
-            "title": "Key"
-          },
-          "version": {
-            "type": "integer",
-            "title": "Version"
-          },
-          "name": {
-            "type": "string",
-            "title": "Name"
-          },
-          "status": {
-            "type": "string",
-            "enum": [
-              "triggered",
-              "not_triggered",
-              "data_incomplete"
-            ],
-            "title": "Status"
-          },
-          "triggered": {
-            "type": "boolean",
-            "title": "Triggered"
-          },
-          "prompt": {
-            "type": "string",
-            "title": "Prompt"
-          },
-          "as_of": {
-            "anyOf": [
-              {
-                "type": "string"
-              },
-              {
-                "type": "null"
-              }
-            ],
-            "title": "As Of"
-          },
-          "data_as_of": {
-            "anyOf": [
-              {
-                "type": "string"
-              },
-              {
-                "type": "null"
-              }
-            ],
-            "title": "Data As Of"
-          },
-          "lagging_readings": {
-            "items": {
-              "type": "string"
-            },
-            "type": "array",
-            "title": "Lagging Readings"
-          },
-          "sample_63": {
-            "anyOf": [
-              {
-                "type": "integer"
-              },
-              {
-                "type": "null"
-              }
-            ],
-            "title": "Sample 63"
-          },
-          "median_return_63": {
-            "anyOf": [
-              {
-                "type": "number"
-              },
-              {
-                "type": "null"
-              }
-            ],
-            "title": "Median Return 63"
-          },
-          "median_drawdown_63": {
-            "anyOf": [
-              {
-                "type": "number"
-              },
-              {
-                "type": "null"
-              }
-            ],
-            "title": "Median Drawdown 63"
-          },
-          "control_median_return_63": {
-            "anyOf": [
-              {
-                "type": "number"
-              },
-              {
-                "type": "null"
-              }
-            ],
-            "title": "Control Median Return 63"
-          },
-          "control_median_drawdown_63": {
-            "anyOf": [
-              {
-                "type": "number"
-              },
-              {
-                "type": "null"
-              }
-            ],
-            "title": "Control Median Drawdown 63"
-          },
-          "invalidation_conditions": {
-            "items": {
-              "type": "string"
-            },
-            "type": "array",
-            "title": "Invalidation Conditions"
-          }
-        },
-        "type": "object",
-        "required": [
-          "id",
-          "key",
-          "version",
-          "name",
-          "status",
-          "triggered",
-          "prompt",
-          "as_of",
-          "data_as_of",
-          "lagging_readings"
-        ],
-        "title": "EventPrompt"
-      },
-      "EventRecordModel": {
-        "properties": {
-          "id": {
-            "type": "integer",
-            "title": "Id"
-          },
-          "key": {
-            "type": "string",
-            "title": "Key"
-          },
-          "version": {
-            "type": "integer",
-            "title": "Version"
-          },
-          "status": {
-            "type": "string",
-            "enum": [
-              "draft",
-              "backtested",
-              "published",
-              "unpublished",
-              "archived"
-            ],
-            "title": "Status"
-          },
-          "category": {
-            "type": "string",
-            "enum": [
-              "macro_valuation",
-              "volatility_tail",
-              "credit_liquidity",
-              "sector_fundamental",
-              "breadth_rotation",
-              "custom"
-            ],
-            "title": "Category",
-            "default": "custom"
-          },
-          "definition": {
-            "additionalProperties": true,
-            "type": "object",
-            "title": "Definition"
-          },
-          "report": {
-            "anyOf": [
-              {
-                "additionalProperties": true,
-                "type": "object"
-              },
-              {
-                "type": "null"
-              }
-            ],
-            "title": "Report"
-          },
-          "updated_at": {
-            "type": "string",
-            "title": "Updated At"
-          },
-          "spec_hash": {
-            "anyOf": [
-              {
-                "type": "string"
-              },
-              {
-                "type": "null"
-              }
-            ],
-            "title": "Spec Hash"
-          },
-          "protocol_version": {
-            "anyOf": [
-              {
-                "type": "string"
-              },
-              {
-                "type": "null"
-              }
-            ],
-            "title": "Protocol Version"
-          },
-          "hypothesis_family": {
-            "anyOf": [
-              {
-                "type": "string"
-              },
-              {
-                "type": "null"
-              }
-            ],
-            "title": "Hypothesis Family"
-          },
-          "promotable_trial_id": {
-            "anyOf": [
-              {
-                "type": "integer"
-              },
-              {
-                "type": "null"
-              }
-            ],
-            "title": "Promotable Trial Id"
-          },
-          "latest_trial": {
-            "anyOf": [
-              {
-                "$ref": "#/components/schemas/EventTrialModel"
-              },
-              {
-                "type": "null"
-              }
-            ]
-          },
-          "legacy_trial": {
-            "anyOf": [
-              {
-                "$ref": "#/components/schemas/LegacyTrialSummaryModel"
-              },
-              {
-                "type": "null"
-              }
-            ]
-          },
-          "oos_snapshot": {
-            "anyOf": [
-              {
-                "$ref": "#/components/schemas/EventOosSnapshotModel"
-              },
-              {
-                "type": "null"
-              }
-            ]
-          },
-          "live_fdr_passed": {
-            "anyOf": [
-              {
-                "type": "boolean"
-              },
-              {
-                "type": "null"
-              }
-            ],
-            "title": "Live Fdr Passed"
-          },
-          "live_fdr_q": {
-            "anyOf": [
-              {
-                "type": "number"
-              },
-              {
-                "type": "null"
-              }
-            ],
-            "title": "Live Fdr Q"
-          },
-          "oos_peek_count": {
-            "type": "integer",
-            "title": "Oos Peek Count",
-            "default": 0
-          },
-          "oos_peeks_remaining": {
-            "type": "integer",
-            "title": "Oos Peeks Remaining",
-            "default": 3
-          },
-          "promote_eligible": {
-            "type": "boolean",
-            "title": "Promote Eligible",
-            "default": false
-          },
-          "promote_block_reason": {
-            "anyOf": [
-              {
-                "type": "string"
-              },
-              {
-                "type": "null"
-              }
-            ],
-            "title": "Promote Block Reason"
-          },
-          "promote_recheck_after": {
-            "anyOf": [
-              {
-                "type": "string"
-              },
-              {
-                "type": "null"
-              }
-            ],
-            "title": "Promote Recheck After"
-          },
-          "fdr_warning": {
-            "anyOf": [
-              {
-                "type": "string"
-              },
-              {
-                "type": "null"
-              }
-            ],
-            "title": "Fdr Warning"
-          }
-        },
-        "type": "object",
-        "required": [
-          "id",
-          "key",
-          "version",
-          "status",
-          "definition",
-          "report",
-          "updated_at"
-        ],
-        "title": "EventRecordModel"
-      },
       "EventTimelinePoint": {
         "properties": {
           "date": {
@@ -12940,543 +9738,21 @@
           },
           "triggered": {
             "type": "boolean",
-            "title": "Triggered"
+            "title": "Triggered",
+            "default": false
           },
           "episode_start": {
             "type": "boolean",
-            "title": "Episode Start"
+            "title": "Episode Start",
+            "default": false
           }
         },
         "type": "object",
         "required": [
           "date",
-          "close",
-          "triggered",
-          "episode_start"
+          "close"
         ],
         "title": "EventTimelinePoint"
-      },
-      "EventTrialCreateRequest": {
-        "properties": {
-          "spec": {
-            "anyOf": [
-              {
-                "$ref": "#/components/schemas/EventCreateRequest"
-              },
-              {
-                "type": "null"
-              }
-            ]
-          },
-          "event_id": {
-            "anyOf": [
-              {
-                "type": "integer"
-              },
-              {
-                "type": "null"
-              }
-            ],
-            "title": "Event Id"
-          },
-          "hypothesis_family": {
-            "type": "string",
-            "title": "Hypothesis Family"
-          },
-          "mode": {
-            "type": "string",
-            "enum": [
-              "explore",
-              "promote_check"
-            ],
-            "title": "Mode",
-            "default": "explore"
-          },
-          "actor": {
-            "type": "string",
-            "enum": [
-              "human",
-              "agent"
-            ],
-            "title": "Actor",
-            "default": "agent"
-          },
-          "actor_id": {
-            "anyOf": [
-              {
-                "type": "string"
-              },
-              {
-                "type": "null"
-              }
-            ],
-            "title": "Actor Id"
-          },
-          "expected_peeks_used": {
-            "anyOf": [
-              {
-                "type": "integer"
-              },
-              {
-                "type": "null"
-              }
-            ],
-            "title": "Expected Peeks Used"
-          }
-        },
-        "type": "object",
-        "required": [
-          "hypothesis_family"
-        ],
-        "title": "EventTrialCreateRequest",
-        "description": "Server-computed trial request. Any client-supplied stats/p_value are ignored."
-      },
-      "EventTrialFamilySummary": {
-        "properties": {
-          "hypothesis_family": {
-            "type": "string",
-            "title": "Hypothesis Family"
-          },
-          "n_specs": {
-            "type": "integer",
-            "title": "N Specs"
-          },
-          "simes_p": {
-            "type": "number",
-            "title": "Simes P"
-          },
-          "rank": {
-            "type": "integer",
-            "title": "Rank"
-          },
-          "bh_threshold": {
-            "type": "number",
-            "title": "Bh Threshold"
-          },
-          "q_value": {
-            "type": "number",
-            "title": "Q Value"
-          },
-          "passed": {
-            "type": "boolean",
-            "title": "Passed"
-          },
-          "oos_peek_count": {
-            "type": "integer",
-            "title": "Oos Peek Count"
-          },
-          "oos_contaminated": {
-            "type": "boolean",
-            "title": "Oos Contaminated"
-          },
-          "promoted_spec_hash": {
-            "anyOf": [
-              {
-                "type": "string"
-              },
-              {
-                "type": "null"
-              }
-            ],
-            "title": "Promoted Spec Hash"
-          }
-        },
-        "type": "object",
-        "required": [
-          "hypothesis_family",
-          "n_specs",
-          "simes_p",
-          "rank",
-          "bh_threshold",
-          "q_value",
-          "passed",
-          "oos_peek_count",
-          "oos_contaminated"
-        ],
-        "title": "EventTrialFamilySummary"
-      },
-      "EventTrialModel": {
-        "properties": {
-          "id": {
-            "type": "integer",
-            "title": "Id"
-          },
-          "created_at": {
-            "type": "string",
-            "title": "Created At"
-          },
-          "events_version": {
-            "type": "string",
-            "title": "Events Version"
-          },
-          "spec_hash": {
-            "type": "string",
-            "title": "Spec Hash"
-          },
-          "hypothesis_family": {
-            "type": "string",
-            "title": "Hypothesis Family"
-          },
-          "mode": {
-            "type": "string",
-            "enum": [
-              "explore",
-              "promote_check"
-            ],
-            "title": "Mode"
-          },
-          "actor": {
-            "type": "string",
-            "enum": [
-              "human",
-              "agent"
-            ],
-            "title": "Actor"
-          },
-          "actor_id": {
-            "anyOf": [
-              {
-                "type": "string"
-              },
-              {
-                "type": "null"
-              }
-            ],
-            "title": "Actor Id"
-          },
-          "event_id": {
-            "anyOf": [
-              {
-                "type": "integer"
-              },
-              {
-                "type": "null"
-              }
-            ],
-            "title": "Event Id"
-          },
-          "data_fingerprint": {
-            "type": "string",
-            "title": "Data Fingerprint"
-          },
-          "dev_start": {
-            "anyOf": [
-              {
-                "type": "string"
-              },
-              {
-                "type": "null"
-              }
-            ],
-            "title": "Dev Start"
-          },
-          "dev_end": {
-            "anyOf": [
-              {
-                "type": "string"
-              },
-              {
-                "type": "null"
-              }
-            ],
-            "title": "Dev End"
-          },
-          "oos_start": {
-            "type": "string",
-            "title": "Oos Start"
-          },
-          "oos_end": {
-            "anyOf": [
-              {
-                "type": "string"
-              },
-              {
-                "type": "null"
-              }
-            ],
-            "title": "Oos End"
-          },
-          "primary_horizon": {
-            "type": "integer",
-            "title": "Primary Horizon"
-          },
-          "direction": {
-            "type": "integer",
-            "title": "Direction"
-          },
-          "n_episodes_dev": {
-            "anyOf": [
-              {
-                "type": "integer"
-              },
-              {
-                "type": "null"
-              }
-            ],
-            "title": "N Episodes Dev"
-          },
-          "n_episodes_oos": {
-            "anyOf": [
-              {
-                "type": "integer"
-              },
-              {
-                "type": "null"
-              }
-            ],
-            "title": "N Episodes Oos"
-          },
-          "stat_obs": {
-            "anyOf": [
-              {
-                "type": "number"
-              },
-              {
-                "type": "null"
-              }
-            ],
-            "title": "Stat Obs"
-          },
-          "p_value": {
-            "anyOf": [
-              {
-                "type": "number"
-              },
-              {
-                "type": "null"
-              }
-            ],
-            "title": "P Value"
-          },
-          "n_perm": {
-            "anyOf": [
-              {
-                "type": "integer"
-              },
-              {
-                "type": "null"
-              }
-            ],
-            "title": "N Perm"
-          },
-          "perm_seed": {
-            "anyOf": [
-              {
-                "type": "string"
-              },
-              {
-                "type": "null"
-              }
-            ],
-            "title": "Perm Seed"
-          },
-          "is_first_for_hash": {
-            "type": "boolean",
-            "title": "Is First For Hash"
-          },
-          "fdr_m": {
-            "anyOf": [
-              {
-                "type": "integer"
-              },
-              {
-                "type": "null"
-              }
-            ],
-            "title": "Fdr M"
-          },
-          "fdr_threshold": {
-            "anyOf": [
-              {
-                "type": "number"
-              },
-              {
-                "type": "null"
-              }
-            ],
-            "title": "Fdr Threshold"
-          },
-          "fdr_pass": {
-            "anyOf": [
-              {
-                "type": "boolean"
-              },
-              {
-                "type": "null"
-              }
-            ],
-            "title": "Fdr Pass"
-          },
-          "dev_pass": {
-            "anyOf": [
-              {
-                "type": "boolean"
-              },
-              {
-                "type": "null"
-              }
-            ],
-            "title": "Dev Pass"
-          },
-          "oos_pass": {
-            "anyOf": [
-              {
-                "type": "boolean"
-              },
-              {
-                "type": "null"
-              }
-            ],
-            "title": "Oos Pass"
-          },
-          "oos_peek_count": {
-            "type": "integer",
-            "title": "Oos Peek Count"
-          },
-          "verdict": {
-            "type": "string",
-            "title": "Verdict"
-          },
-          "report": {
-            "additionalProperties": true,
-            "type": "object",
-            "title": "Report"
-          },
-          "prev_row_hash": {
-            "anyOf": [
-              {
-                "type": "string"
-              },
-              {
-                "type": "null"
-              }
-            ],
-            "title": "Prev Row Hash"
-          },
-          "row_hash": {
-            "type": "string",
-            "title": "Row Hash"
-          }
-        },
-        "type": "object",
-        "required": [
-          "id",
-          "created_at",
-          "events_version",
-          "spec_hash",
-          "hypothesis_family",
-          "mode",
-          "actor",
-          "data_fingerprint",
-          "oos_start",
-          "primary_horizon",
-          "direction",
-          "is_first_for_hash",
-          "oos_peek_count",
-          "verdict",
-          "report",
-          "row_hash"
-        ],
-        "title": "EventTrialModel"
-      },
-      "EventTrialResponse": {
-        "properties": {
-          "trial": {
-            "$ref": "#/components/schemas/EventTrialModel"
-          },
-          "event": {
-            "anyOf": [
-              {
-                "$ref": "#/components/schemas/EventRecordModel"
-              },
-              {
-                "type": "null"
-              }
-            ]
-          },
-          "fdr_m_families": {
-            "type": "integer",
-            "title": "Fdr M Families"
-          },
-          "fdr_passing_families": {
-            "type": "integer",
-            "title": "Fdr Passing Families"
-          },
-          "current_family_fdr": {
-            "anyOf": [
-              {
-                "$ref": "#/components/schemas/EventTrialFamilySummary"
-              },
-              {
-                "type": "null"
-              }
-            ]
-          }
-        },
-        "type": "object",
-        "required": [
-          "trial",
-          "fdr_m_families",
-          "fdr_passing_families"
-        ],
-        "title": "EventTrialResponse"
-      },
-      "EventTrialsListResponse": {
-        "properties": {
-          "events_version": {
-            "type": "string",
-            "title": "Events Version"
-          },
-          "oos_start": {
-            "type": "string",
-            "title": "Oos Start"
-          },
-          "chain_valid": {
-            "type": "boolean",
-            "title": "Chain Valid"
-          },
-          "chain_errors": {
-            "items": {
-              "type": "string"
-            },
-            "type": "array",
-            "title": "Chain Errors"
-          },
-          "fdr_m_families": {
-            "type": "integer",
-            "title": "Fdr M Families"
-          },
-          "fdr_passing_families": {
-            "type": "integer",
-            "title": "Fdr Passing Families"
-          },
-          "families": {
-            "items": {
-              "$ref": "#/components/schemas/EventTrialFamilySummary"
-            },
-            "type": "array",
-            "title": "Families"
-          },
-          "trials": {
-            "items": {
-              "$ref": "#/components/schemas/EventTrialModel"
-            },
-            "type": "array",
-            "title": "Trials"
-          }
-        },
-        "type": "object",
-        "required": [
-          "events_version",
-          "oos_start",
-          "chain_valid",
-          "chain_errors",
-          "fdr_m_families",
-          "fdr_passing_families",
-          "families",
-          "trials"
-        ],
-        "title": "EventTrialsListResponse"
       },
       "EvidenceItemModel": {
         "properties": {
@@ -15698,50 +11974,6 @@
         ],
         "title": "FreshnessStaleModel"
       },
-      "GateConfigModel": {
-        "properties": {
-          "metric": {
-            "type": "string",
-            "enum": [
-              "return",
-              "drawdown"
-            ],
-            "title": "Metric",
-            "default": "return"
-          },
-          "direction": {
-            "type": "string",
-            "enum": [
-              "better",
-              "worse"
-            ],
-            "title": "Direction",
-            "default": "better"
-          },
-          "primary_horizon": {
-            "type": "integer",
-            "title": "Primary Horizon",
-            "default": 63
-          },
-          "min_samples": {
-            "type": "integer",
-            "title": "Min Samples",
-            "default": 100
-          },
-          "min_spread_pp": {
-            "type": "number",
-            "title": "Min Spread Pp",
-            "default": 1.5
-          },
-          "min_independent_episodes": {
-            "type": "integer",
-            "title": "Min Independent Episodes",
-            "default": 4
-          }
-        },
-        "type": "object",
-        "title": "GateConfigModel"
-      },
       "GexSlot": {
         "properties": {
           "available": {
@@ -15977,6 +12209,20 @@
             "title": "Primary Symbol",
             "default": "SPX"
           },
+          "descriptive_only": {
+            "type": "boolean",
+            "title": "Descriptive Only",
+            "default": true
+          },
+          "evidence_status": {
+            "type": "string",
+            "enum": [
+              "candidate_unpromoted",
+              "promoted"
+            ],
+            "title": "Evidence Status",
+            "default": "candidate_unpromoted"
+          },
           "p1_haircut": {
             "anyOf": [
               {
@@ -16010,32 +12256,7 @@
             ],
             "title": "Effective Equity Budget"
           },
-          "p3_is_shadow": {
-            "type": "boolean",
-            "const": true,
-            "title": "P3 Is Shadow",
-            "default": true
-          },
-          "p3_allocated_weights": {
-            "additionalProperties": {
-              "type": "number"
-            },
-            "type": "object",
-            "title": "P3 Allocated Weights",
-            "description": "Deprecated: P3 is a shadow baseline; use p3_sector_rotation.allocated_weights."
-          },
-          "defensive_asset": {
-            "anyOf": [
-              {
-                "type": "string"
-              },
-              {
-                "type": "null"
-              }
-            ],
-            "title": "Defensive Asset"
-          },
-          "defensive_weight": {
+          "combined_exposure_pct": {
             "anyOf": [
               {
                 "type": "number"
@@ -16044,19 +12265,7 @@
                 "type": "null"
               }
             ],
-            "title": "Defensive Weight"
-          },
-          "cash_weight": {
-            "anyOf": [
-              {
-                "type": "number"
-              },
-              {
-                "type": "null"
-              }
-            ],
-            "title": "Cash Weight",
-            "description": "Deprecated: model unallocated residual, not a cash instruction."
+            "title": "Combined Exposure Pct"
           }
         },
         "type": "object",
@@ -17692,64 +13901,6 @@
         ],
         "title": "LedoitWolfSummaryModel"
       },
-      "LegacyTrialSummaryModel": {
-        "properties": {
-          "events_version": {
-            "type": "string",
-            "title": "Events Version"
-          },
-          "trial_id": {
-            "type": "integer",
-            "title": "Trial Id"
-          },
-          "hypothesis_family": {
-            "type": "string",
-            "title": "Hypothesis Family"
-          },
-          "verdict": {
-            "type": "string",
-            "title": "Verdict"
-          },
-          "n_episodes_dev": {
-            "anyOf": [
-              {
-                "type": "integer"
-              },
-              {
-                "type": "null"
-              }
-            ],
-            "title": "N Episodes Dev"
-          },
-          "p_value": {
-            "anyOf": [
-              {
-                "type": "number"
-              },
-              {
-                "type": "null"
-              }
-            ],
-            "title": "P Value"
-          },
-          "failure_reasons": {
-            "items": {
-              "type": "string"
-            },
-            "type": "array",
-            "title": "Failure Reasons"
-          }
-        },
-        "type": "object",
-        "required": [
-          "events_version",
-          "trial_id",
-          "hypothesis_family",
-          "verdict"
-        ],
-        "title": "LegacyTrialSummaryModel",
-        "description": "Read-only summary of an earlier protocol-version trial (e.g. v2.0 archive)."
-      },
       "LeverageLegendModel": {
         "properties": {
           "series": {
@@ -19084,13 +15235,6 @@
           },
           "plumbing": {
             "$ref": "#/components/schemas/PlumbingSummaryModel"
-          },
-          "event_prompts": {
-            "items": {
-              "$ref": "#/components/schemas/EventPrompt"
-            },
-            "type": "array",
-            "title": "Event Prompts"
           },
           "macro_catalysts": {
             "items": {
@@ -21337,216 +17481,6 @@
         ],
         "title": "MomentumScreen"
       },
-      "MonteCarloPreviewResponse": {
-        "properties": {
-          "schema_version": {
-            "type": "string",
-            "const": "tb.math.mc_preview/1",
-            "title": "Schema Version",
-            "default": "tb.math.mc_preview/1"
-          },
-          "strategy_id": {
-            "type": "integer",
-            "title": "Strategy Id"
-          },
-          "strategy_key": {
-            "type": "string",
-            "title": "Strategy Key"
-          },
-          "strategy_name": {
-            "type": "string",
-            "title": "Strategy Name"
-          },
-          "method": {
-            "type": "string",
-            "enum": [
-              "block_bootstrap",
-              "regime_stress",
-              "garch_fhs"
-            ],
-            "title": "Method"
-          },
-          "split": {
-            "type": "string",
-            "enum": [
-              "dev_only",
-              "full_unsealed"
-            ],
-            "title": "Split"
-          },
-          "oos_start": {
-            "type": "string",
-            "title": "Oos Start",
-            "default": "2022-12-01"
-          },
-          "horizon_sessions": {
-            "type": "integer",
-            "title": "Horizon Sessions"
-          },
-          "n_paths": {
-            "type": "integer",
-            "title": "N Paths"
-          },
-          "vol_scale": {
-            "type": "number",
-            "title": "Vol Scale"
-          },
-          "seed": {
-            "type": "integer",
-            "title": "Seed"
-          },
-          "mc_seed": {
-            "type": "string",
-            "title": "Mc Seed"
-          },
-          "n_obs_input": {
-            "type": "integer",
-            "title": "N Obs Input"
-          },
-          "mean_block_length": {
-            "anyOf": [
-              {
-                "type": "integer"
-              },
-              {
-                "type": "null"
-              }
-            ],
-            "title": "Mean Block Length"
-          },
-          "assumptions_note": {
-            "type": "string",
-            "title": "Assumptions Note"
-          },
-          "hist_source": {
-            "type": "string",
-            "enum": [
-              "empirical",
-              "synthetic_quantile"
-            ],
-            "title": "Hist Source",
-            "default": "empirical"
-          },
-          "has_sample_paths": {
-            "type": "boolean",
-            "title": "Has Sample Paths",
-            "default": true
-          },
-          "equity_fan": {
-            "items": {
-              "additionalProperties": true,
-              "type": "object"
-            },
-            "type": "array",
-            "title": "Equity Fan"
-          },
-          "drawdown_fan": {
-            "items": {
-              "additionalProperties": true,
-              "type": "object"
-            },
-            "type": "array",
-            "title": "Drawdown Fan"
-          },
-          "sample_paths": {
-            "items": {
-              "items": {
-                "type": "number"
-              },
-              "type": "array"
-            },
-            "type": "array",
-            "title": "Sample Paths"
-          },
-          "sample_dd_paths": {
-            "items": {
-              "items": {
-                "type": "number"
-              },
-              "type": "array"
-            },
-            "type": "array",
-            "title": "Sample Dd Paths"
-          },
-          "sample_path_steps": {
-            "items": {
-              "type": "integer"
-            },
-            "type": "array",
-            "title": "Sample Path Steps"
-          },
-          "sample_path_tags": {
-            "items": {
-              "type": "string"
-            },
-            "type": "array",
-            "title": "Sample Path Tags"
-          },
-          "terminal_cagr_hist": {
-            "anyOf": [
-              {
-                "$ref": "#/components/schemas/SimulationHistogramModel"
-              },
-              {
-                "type": "null"
-              }
-            ]
-          },
-          "terminal_mdd_hist": {
-            "anyOf": [
-              {
-                "$ref": "#/components/schemas/SimulationHistogramModel"
-              },
-              {
-                "type": "null"
-              }
-            ]
-          },
-          "terminal_tuw_hist": {
-            "anyOf": [
-              {
-                "$ref": "#/components/schemas/SimulationHistogramModel"
-              },
-              {
-                "type": "null"
-              }
-            ]
-          },
-          "realized_curve": {
-            "anyOf": [
-              {
-                "$ref": "#/components/schemas/RealizedComparisonCurveModel"
-              },
-              {
-                "type": "null"
-              }
-            ]
-          },
-          "report": {
-            "additionalProperties": true,
-            "type": "object",
-            "title": "Report"
-          }
-        },
-        "type": "object",
-        "required": [
-          "strategy_id",
-          "strategy_key",
-          "strategy_name",
-          "method",
-          "split",
-          "horizon_sessions",
-          "n_paths",
-          "vol_scale",
-          "seed",
-          "mc_seed",
-          "n_obs_input",
-          "assumptions_note",
-          "report"
-        ],
-        "title": "MonteCarloPreviewResponse",
-        "description": "Stateless read-only interactive Monte Carlo preview (`<1s`, zero SQLite writes)."
-      },
       "MultipleBandSeriesModel": {
         "properties": {
           "metric": {
@@ -23387,7 +19321,7 @@
           "version": {
             "type": "string",
             "title": "Version",
-            "default": "v1"
+            "default": "v2"
           },
           "as_of": {
             "anyOf": [
@@ -23487,12 +19421,12 @@
           "evidence_status": {
             "type": "string",
             "title": "Evidence Status",
-            "default": "unvalidated_baseline"
+            "default": "candidate_unpromoted"
           },
           "evidence_label_zh": {
             "type": "string",
             "title": "Evidence Label Zh",
-            "default": "未过账本验真基线"
+            "default": "候选未晋升 · 仅描述性体制"
           },
           "episodes": {
             "items": {
@@ -23605,11 +19539,7 @@
           },
           "kind": {
             "type": "string",
-            "enum": [
-              "event_washout",
-              "event_context",
-              "stretch_context"
-            ],
+            "const": "stretch_context",
             "title": "Kind"
           },
           "title": {
@@ -23908,7 +19838,7 @@
           "version": {
             "type": "string",
             "title": "Version",
-            "default": "v1"
+            "default": "v2"
           },
           "lookbacks": {
             "items": {
@@ -23925,12 +19855,12 @@
           "evidence_status": {
             "type": "string",
             "title": "Evidence Status",
-            "default": "unvalidated_baseline"
+            "default": "candidate_unpromoted"
           },
           "evidence_label_zh": {
             "type": "string",
             "title": "Evidence Label Zh",
-            "default": "未过账本验真基线"
+            "default": "候选未晋升 · 仅描述性体制"
           },
           "items": {
             "items": {
@@ -24113,369 +20043,7 @@
           "status"
         ],
         "title": "P3OverlayEntryModel",
-        "description": "Compact per-SPDR P3 status overlay attached to `/api/screens/sectors`."
-      },
-      "P3RebalanceEventModel": {
-        "properties": {
-          "date": {
-            "type": "string",
-            "title": "Date"
-          },
-          "spy_above_200dma": {
-            "type": "boolean",
-            "title": "Spy Above 200Dma"
-          },
-          "selected": {
-            "items": {
-              "type": "string"
-            },
-            "type": "array",
-            "title": "Selected"
-          },
-          "defensive_asset": {
-            "anyOf": [
-              {
-                "type": "string"
-              },
-              {
-                "type": "null"
-              }
-            ],
-            "title": "Defensive Asset"
-          },
-          "entered": {
-            "items": {
-              "type": "string"
-            },
-            "type": "array",
-            "title": "Entered"
-          },
-          "exited": {
-            "items": {
-              "type": "string"
-            },
-            "type": "array",
-            "title": "Exited"
-          }
-        },
-        "type": "object",
-        "required": [
-          "date",
-          "spy_above_200dma"
-        ],
-        "title": "P3RebalanceEventModel"
-      },
-      "P3SectorItemModel": {
-        "properties": {
-          "symbol": {
-            "type": "string",
-            "title": "Symbol"
-          },
-          "as_of": {
-            "anyOf": [
-              {
-                "type": "string"
-              },
-              {
-                "type": "null"
-              }
-            ],
-            "title": "As Of"
-          },
-          "close": {
-            "anyOf": [
-              {
-                "type": "number"
-              },
-              {
-                "type": "null"
-              }
-            ],
-            "title": "Close"
-          },
-          "status": {
-            "type": "string",
-            "enum": [
-              "held",
-              "entering",
-              "exiting",
-              "blocked_by_trend",
-              "idle"
-            ],
-            "title": "Status",
-            "default": "idle"
-          },
-          "rank": {
-            "anyOf": [
-              {
-                "type": "integer"
-              },
-              {
-                "type": "null"
-              }
-            ],
-            "title": "Rank"
-          },
-          "ret_126d_pct": {
-            "anyOf": [
-              {
-                "type": "number"
-              },
-              {
-                "type": "null"
-              }
-            ],
-            "title": "Ret 126D Pct"
-          },
-          "ret_252_ex21d_pct": {
-            "anyOf": [
-              {
-                "type": "number"
-              },
-              {
-                "type": "null"
-              }
-            ],
-            "title": "Ret 252 Ex21D Pct"
-          },
-          "composite_rs_pct": {
-            "anyOf": [
-              {
-                "type": "number"
-              },
-              {
-                "type": "null"
-              }
-            ],
-            "title": "Composite Rs Pct"
-          },
-          "vol_63d_pct": {
-            "anyOf": [
-              {
-                "type": "number"
-              },
-              {
-                "type": "null"
-              }
-            ],
-            "title": "Vol 63D Pct"
-          },
-          "sleeve_weight": {
-            "type": "number",
-            "title": "Sleeve Weight",
-            "default": 0.0
-          },
-          "allocated_weight": {
-            "type": "number",
-            "title": "Allocated Weight",
-            "default": 0.0
-          },
-          "delta_sleeve_weight_1w": {
-            "type": "number",
-            "title": "Delta Sleeve Weight 1W",
-            "default": 0.0
-          },
-          "delta_allocated_weight_1w": {
-            "type": "number",
-            "title": "Delta Allocated Weight 1W",
-            "default": 0.0
-          },
-          "atr20": {
-            "anyOf": [
-              {
-                "type": "number"
-              },
-              {
-                "type": "null"
-              }
-            ],
-            "title": "Atr20"
-          },
-          "atr20_stop_ref": {
-            "anyOf": [
-              {
-                "type": "number"
-              },
-              {
-                "type": "null"
-              }
-            ],
-            "title": "Atr20 Stop Ref"
-          }
-        },
-        "type": "object",
-        "required": [
-          "symbol"
-        ],
-        "title": "P3SectorItemModel"
-      },
-      "P3SectorRotationModel": {
-        "properties": {
-          "version": {
-            "type": "string",
-            "title": "Version",
-            "default": "v1"
-          },
-          "status": {
-            "type": "string",
-            "enum": [
-              "ok",
-              "insufficient_data"
-            ],
-            "title": "Status",
-            "default": "insufficient_data"
-          },
-          "as_of": {
-            "anyOf": [
-              {
-                "type": "string"
-              },
-              {
-                "type": "null"
-              }
-            ],
-            "title": "As Of"
-          },
-          "universe": {
-            "items": {
-              "type": "string"
-            },
-            "type": "array",
-            "title": "Universe"
-          },
-          "top_k": {
-            "type": "integer",
-            "title": "Top K",
-            "default": 3
-          },
-          "exit_rank_buffer": {
-            "type": "integer",
-            "title": "Exit Rank Buffer",
-            "default": 5
-          },
-          "spy_close": {
-            "anyOf": [
-              {
-                "type": "number"
-              },
-              {
-                "type": "null"
-              }
-            ],
-            "title": "Spy Close"
-          },
-          "spy_sma200": {
-            "anyOf": [
-              {
-                "type": "number"
-              },
-              {
-                "type": "null"
-              }
-            ],
-            "title": "Spy Sma200"
-          },
-          "spy_above_200dma": {
-            "anyOf": [
-              {
-                "type": "boolean"
-              },
-              {
-                "type": "null"
-              }
-            ],
-            "title": "Spy Above 200Dma"
-          },
-          "defensive_asset": {
-            "anyOf": [
-              {
-                "type": "string"
-              },
-              {
-                "type": "null"
-              }
-            ],
-            "title": "Defensive Asset"
-          },
-          "effective_equity_budget": {
-            "anyOf": [
-              {
-                "type": "number"
-              },
-              {
-                "type": "null"
-              }
-            ],
-            "title": "Effective Equity Budget"
-          },
-          "allocated_weights": {
-            "additionalProperties": {
-              "type": "number"
-            },
-            "type": "object",
-            "title": "Allocated Weights"
-          },
-          "defensive_weight": {
-            "anyOf": [
-              {
-                "type": "number"
-              },
-              {
-                "type": "null"
-              }
-            ],
-            "title": "Defensive Weight"
-          },
-          "cash_weight": {
-            "anyOf": [
-              {
-                "type": "number"
-              },
-              {
-                "type": "null"
-              }
-            ],
-            "title": "Cash Weight"
-          },
-          "top_symbols": {
-            "items": {
-              "type": "string"
-            },
-            "type": "array",
-            "title": "Top Symbols"
-          },
-          "items": {
-            "items": {
-              "$ref": "#/components/schemas/P3SectorItemModel"
-            },
-            "type": "array",
-            "title": "Items"
-          },
-          "recent_rebalances": {
-            "items": {
-              "$ref": "#/components/schemas/P3RebalanceEventModel"
-            },
-            "type": "array",
-            "title": "Recent Rebalances"
-          },
-          "summary_zh": {
-            "type": "string",
-            "title": "Summary Zh",
-            "default": ""
-          },
-          "evidence_status": {
-            "type": "string",
-            "title": "Evidence Status",
-            "default": "unvalidated_dev_negative_shadow"
-          },
-          "evidence_label_zh": {
-            "type": "string",
-            "title": "Evidence Label Zh",
-            "default": "影子 Dev 负超额 · 未验真基线"
-          }
-        },
-        "type": "object",
-        "title": "P3SectorRotationModel"
+        "description": "Compact per-SPDR Tier A `F1_MOM + F2_LOW_RISK` overlay for `/api/screens/sectors`."
       },
       "PcaVerdictModel": {
         "properties": {
@@ -26137,8 +21705,7 @@
             "enum": [
               "p1_macro",
               "p2_cta",
-              "p3_sector",
-              "event_washout"
+              "sector_cs"
             ],
             "title": "Source"
           },
@@ -26188,7 +21755,7 @@
             "enum": [
               "p1_macro",
               "p2_cta",
-              "p3_sector"
+              "sector_cs"
             ],
             "title": "Source"
           },
@@ -26355,7 +21922,7 @@
           "evidence_status": {
             "type": "string",
             "title": "Evidence Status",
-            "default": "unvalidated_baseline"
+            "default": "candidate_unpromoted"
           },
           "affects_personal_holdings": {
             "type": "boolean",
@@ -26371,14 +21938,14 @@
         "properties": {
           "schema_version": {
             "type": "string",
-            "const": "tb.production_signals/1",
+            "const": "tb.production_signals/2",
             "title": "Schema Version",
-            "default": "tb.production_signals/1"
+            "default": "tb.production_signals/2"
           },
           "pillars_version": {
             "type": "string",
             "title": "Pillars Version",
-            "default": "v1"
+            "default": "v2"
           },
           "as_of": {
             "anyOf": [
@@ -26397,14 +21964,38 @@
             "title": "Contains Personal Positions",
             "default": false
           },
+          "descriptive_only": {
+            "type": "boolean",
+            "title": "Descriptive Only",
+            "default": true
+          },
+          "evidence_status": {
+            "type": "string",
+            "enum": [
+              "candidate_unpromoted",
+              "promoted"
+            ],
+            "title": "Evidence Status",
+            "default": "candidate_unpromoted"
+          },
+          "p1_promoted": {
+            "type": "boolean",
+            "title": "P1 Promoted",
+            "default": false
+          },
+          "p2_promoted": {
+            "type": "boolean",
+            "title": "P2 Promoted",
+            "default": false
+          },
           "p1_tail_overlay": {
             "$ref": "#/components/schemas/P1TailOverlayModel"
           },
           "p2_index_cta": {
             "$ref": "#/components/schemas/P2IndexCtaModel"
           },
-          "p3_sector_rotation": {
-            "$ref": "#/components/schemas/P3SectorRotationModel"
+          "sector_cs_ranks": {
+            "$ref": "#/components/schemas/SectorCsRanksModel"
           },
           "composition": {
             "$ref": "#/components/schemas/HierarchicalCompositionModel"
@@ -26438,7 +22029,7 @@
         "required": [
           "p1_tail_overlay",
           "p2_index_cta",
-          "p3_sector_rotation",
+          "sector_cs_ranks",
           "composition",
           "posture"
         ],
@@ -28514,345 +24105,6 @@
         ],
         "title": "RadarFxGoldItemModel"
       },
-      "RadarHistoricalAnalog": {
-        "properties": {
-          "start_date": {
-            "type": "string",
-            "title": "Start Date"
-          },
-          "end_date": {
-            "type": "string",
-            "title": "End Date"
-          },
-          "active_days": {
-            "type": "integer",
-            "title": "Active Days"
-          },
-          "split": {
-            "type": "string",
-            "enum": [
-              "dev",
-              "oos"
-            ],
-            "title": "Split"
-          },
-          "return_5d_pct": {
-            "anyOf": [
-              {
-                "type": "number"
-              },
-              {
-                "type": "null"
-              }
-            ],
-            "title": "Return 5D Pct"
-          },
-          "return_21d_pct": {
-            "anyOf": [
-              {
-                "type": "number"
-              },
-              {
-                "type": "null"
-              }
-            ],
-            "title": "Return 21D Pct"
-          },
-          "return_63d_pct": {
-            "anyOf": [
-              {
-                "type": "number"
-              },
-              {
-                "type": "null"
-              }
-            ],
-            "title": "Return 63D Pct"
-          },
-          "return_126d_pct": {
-            "anyOf": [
-              {
-                "type": "number"
-              },
-              {
-                "type": "null"
-              }
-            ],
-            "title": "Return 126D Pct"
-          },
-          "return_252d_pct": {
-            "anyOf": [
-              {
-                "type": "number"
-              },
-              {
-                "type": "null"
-              }
-            ],
-            "title": "Return 252D Pct"
-          },
-          "drawdown_63d_pct": {
-            "anyOf": [
-              {
-                "type": "number"
-              },
-              {
-                "type": "null"
-              }
-            ],
-            "title": "Drawdown 63D Pct"
-          },
-          "runup_63d_pct": {
-            "anyOf": [
-              {
-                "type": "number"
-              },
-              {
-                "type": "null"
-              }
-            ],
-            "title": "Runup 63D Pct"
-          }
-        },
-        "type": "object",
-        "required": [
-          "start_date",
-          "end_date",
-          "active_days",
-          "split"
-        ],
-        "title": "RadarHistoricalAnalog"
-      },
-      "RadarHorizonImpact": {
-        "properties": {
-          "horizon_days": {
-            "type": "integer",
-            "title": "Horizon Days"
-          },
-          "n_episodes": {
-            "type": "integer",
-            "title": "N Episodes"
-          },
-          "metric": {
-            "type": "string",
-            "enum": [
-              "return",
-              "drawdown"
-            ],
-            "title": "Metric",
-            "default": "return"
-          },
-          "win_rate_pct": {
-            "anyOf": [
-              {
-                "type": "number"
-              },
-              {
-                "type": "null"
-              }
-            ],
-            "title": "Win Rate Pct"
-          },
-          "median_return_pct": {
-            "anyOf": [
-              {
-                "type": "number"
-              },
-              {
-                "type": "null"
-              }
-            ],
-            "title": "Median Return Pct"
-          },
-          "mean_return_pct": {
-            "anyOf": [
-              {
-                "type": "number"
-              },
-              {
-                "type": "null"
-              }
-            ],
-            "title": "Mean Return Pct"
-          },
-          "unconditional_median_return_pct": {
-            "anyOf": [
-              {
-                "type": "number"
-              },
-              {
-                "type": "null"
-              }
-            ],
-            "title": "Unconditional Median Return Pct"
-          },
-          "unconditional_mean_return_pct": {
-            "anyOf": [
-              {
-                "type": "number"
-              },
-              {
-                "type": "null"
-              }
-            ],
-            "title": "Unconditional Mean Return Pct"
-          },
-          "excess_median_return_pp": {
-            "anyOf": [
-              {
-                "type": "number"
-              },
-              {
-                "type": "null"
-              }
-            ],
-            "title": "Excess Median Return Pp"
-          },
-          "excess_mean_return_pp": {
-            "anyOf": [
-              {
-                "type": "number"
-              },
-              {
-                "type": "null"
-              }
-            ],
-            "title": "Excess Mean Return Pp"
-          },
-          "median_drawdown_pct": {
-            "anyOf": [
-              {
-                "type": "number"
-              },
-              {
-                "type": "null"
-              }
-            ],
-            "title": "Median Drawdown Pct"
-          },
-          "max_drawdown_pct": {
-            "anyOf": [
-              {
-                "type": "number"
-              },
-              {
-                "type": "null"
-              }
-            ],
-            "title": "Max Drawdown Pct"
-          },
-          "unconditional_median_drawdown_pct": {
-            "anyOf": [
-              {
-                "type": "number"
-              },
-              {
-                "type": "null"
-              }
-            ],
-            "title": "Unconditional Median Drawdown Pct"
-          },
-          "unconditional_mean_drawdown_pct": {
-            "anyOf": [
-              {
-                "type": "number"
-              },
-              {
-                "type": "null"
-              }
-            ],
-            "title": "Unconditional Mean Drawdown Pct"
-          },
-          "excess_median_drawdown_pp": {
-            "anyOf": [
-              {
-                "type": "number"
-              },
-              {
-                "type": "null"
-              }
-            ],
-            "title": "Excess Median Drawdown Pp"
-          },
-          "excess_mean_drawdown_pp": {
-            "anyOf": [
-              {
-                "type": "number"
-              },
-              {
-                "type": "null"
-              }
-            ],
-            "title": "Excess Mean Drawdown Pp"
-          },
-          "primary_excess_pp": {
-            "anyOf": [
-              {
-                "type": "number"
-              },
-              {
-                "type": "null"
-              }
-            ],
-            "title": "Primary Excess Pp"
-          },
-          "stat_basis": {
-            "type": "string",
-            "title": "Stat Basis",
-            "default": "unconditional_median_return"
-          },
-          "median_runup_pct": {
-            "anyOf": [
-              {
-                "type": "number"
-              },
-              {
-                "type": "null"
-              }
-            ],
-            "title": "Median Runup Pct"
-          },
-          "max_runup_pct": {
-            "anyOf": [
-              {
-                "type": "number"
-              },
-              {
-                "type": "null"
-              }
-            ],
-            "title": "Max Runup Pct"
-          },
-          "payoff_ratio": {
-            "anyOf": [
-              {
-                "type": "number"
-              },
-              {
-                "type": "null"
-              }
-            ],
-            "title": "Payoff Ratio"
-          },
-          "profit_factor": {
-            "anyOf": [
-              {
-                "type": "number"
-              },
-              {
-                "type": "null"
-              }
-            ],
-            "title": "Profit Factor"
-          }
-        },
-        "type": "object",
-        "required": [
-          "horizon_days",
-          "n_episodes"
-        ],
-        "title": "RadarHorizonImpact"
-      },
       "RadarMarketAnchorModel": {
         "properties": {
           "key": {
@@ -29224,6 +24476,20 @@
       },
       "RadarProductionBriefModel": {
         "properties": {
+          "descriptive_only": {
+            "type": "boolean",
+            "title": "Descriptive Only",
+            "default": true
+          },
+          "evidence_status": {
+            "type": "string",
+            "enum": [
+              "candidate_unpromoted",
+              "promoted"
+            ],
+            "title": "Evidence Status",
+            "default": "candidate_unpromoted"
+          },
           "p1_state": {
             "type": "string",
             "enum": [
@@ -29410,6 +24676,20 @@
       },
       "RadarProductionSummaryModel": {
         "properties": {
+          "descriptive_only": {
+            "type": "boolean",
+            "title": "Descriptive Only",
+            "default": true
+          },
+          "evidence_status": {
+            "type": "string",
+            "enum": [
+              "candidate_unpromoted",
+              "promoted"
+            ],
+            "title": "Evidence Status",
+            "default": "candidate_unpromoted"
+          },
           "p1": {
             "$ref": "#/components/schemas/RadarP1SummaryModel"
           },
@@ -30525,87 +25805,6 @@
           "probability_pct"
         ],
         "title": "RateStepProbabilityModel"
-      },
-      "RealizedComparisonCurveModel": {
-        "properties": {
-          "start_date": {
-            "type": "string",
-            "title": "Start Date"
-          },
-          "end_date": {
-            "type": "string",
-            "title": "End Date"
-          },
-          "n_sessions": {
-            "type": "integer",
-            "title": "N Sessions"
-          },
-          "window_label": {
-            "type": "string",
-            "title": "Window Label"
-          },
-          "steps": {
-            "items": {
-              "type": "integer"
-            },
-            "type": "array",
-            "title": "Steps"
-          },
-          "dates": {
-            "items": {
-              "type": "string"
-            },
-            "type": "array",
-            "title": "Dates"
-          },
-          "equity": {
-            "items": {
-              "type": "number"
-            },
-            "type": "array",
-            "title": "Equity"
-          },
-          "drawdown_pct": {
-            "items": {
-              "type": "number"
-            },
-            "type": "array",
-            "title": "Drawdown Pct"
-          },
-          "bench_equity": {
-            "anyOf": [
-              {
-                "items": {
-                  "type": "number"
-                },
-                "type": "array"
-              },
-              {
-                "type": "null"
-              }
-            ],
-            "title": "Bench Equity"
-          },
-          "terminal_return_pct": {
-            "type": "number",
-            "title": "Terminal Return Pct"
-          },
-          "max_drawdown_pct": {
-            "type": "number",
-            "title": "Max Drawdown Pct"
-          }
-        },
-        "type": "object",
-        "required": [
-          "start_date",
-          "end_date",
-          "n_sessions",
-          "window_label",
-          "terminal_return_pct",
-          "max_drawdown_pct"
-        ],
-        "title": "RealizedComparisonCurveModel",
-        "description": "Trailing recent realized strategy curve aligned to MC fan steps (never earliest slice)."
       },
       "ReferenceStopModel": {
         "properties": {
@@ -32001,6 +27200,185 @@
           "change_1m"
         ],
         "title": "SectorCell"
+      },
+      "SectorCsRankItemModel": {
+        "properties": {
+          "symbol": {
+            "type": "string",
+            "title": "Symbol"
+          },
+          "as_of": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "As Of"
+          },
+          "rank": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Rank"
+          },
+          "status": {
+            "type": "string",
+            "enum": [
+              "leader",
+              "middle",
+              "laggard",
+              "insufficient_data"
+            ],
+            "title": "Status",
+            "default": "insufficient_data"
+          },
+          "f1_mom_z": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "F1 Mom Z"
+          },
+          "f2_low_risk_z": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "F2 Low Risk Z"
+          },
+          "combined_z": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Combined Z"
+          },
+          "f1_decile": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "F1 Decile"
+          },
+          "f2_decile": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "F2 Decile"
+          }
+        },
+        "type": "object",
+        "required": [
+          "symbol"
+        ],
+        "title": "SectorCsRankItemModel"
+      },
+      "SectorCsRanksModel": {
+        "properties": {
+          "version": {
+            "type": "string",
+            "title": "Version",
+            "default": "v2"
+          },
+          "status": {
+            "type": "string",
+            "enum": [
+              "ok",
+              "insufficient_data"
+            ],
+            "title": "Status",
+            "default": "insufficient_data"
+          },
+          "as_of": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "As Of"
+          },
+          "tier": {
+            "type": "string",
+            "const": "A",
+            "title": "Tier",
+            "default": "A"
+          },
+          "factors": {
+            "items": {
+              "type": "string"
+            },
+            "type": "array",
+            "title": "Factors"
+          },
+          "top_k": {
+            "type": "integer",
+            "title": "Top K",
+            "default": 3
+          },
+          "top_symbols": {
+            "items": {
+              "type": "string"
+            },
+            "type": "array",
+            "title": "Top Symbols"
+          },
+          "items": {
+            "items": {
+              "$ref": "#/components/schemas/SectorCsRankItemModel"
+            },
+            "type": "array",
+            "title": "Items"
+          },
+          "summary_zh": {
+            "type": "string",
+            "title": "Summary Zh",
+            "default": ""
+          },
+          "evidence_status": {
+            "type": "string",
+            "title": "Evidence Status",
+            "default": "tier_a_cs_descriptive"
+          },
+          "evidence_label_zh": {
+            "type": "string",
+            "title": "Evidence Label Zh",
+            "default": "Tier A 截面 F1+F2 排序"
+          }
+        },
+        "type": "object",
+        "title": "SectorCsRanksModel"
       },
       "SectorDetail": {
         "properties": {
@@ -33571,574 +28949,6 @@
           "exposure"
         ],
         "title": "SignalTracePointModel"
-      },
-      "SimulationCompareResponse": {
-        "properties": {
-          "schema_version": {
-            "type": "string",
-            "const": "tb.simulations.compare/1",
-            "title": "Schema Version",
-            "default": "tb.simulations.compare/1"
-          },
-          "run_a": {
-            "$ref": "#/components/schemas/SimulationRunItem"
-          },
-          "run_b": {
-            "$ref": "#/components/schemas/SimulationRunItem"
-          },
-          "deltas_b_minus_a": {
-            "additionalProperties": {
-              "anyOf": [
-                {
-                  "type": "number"
-                },
-                {
-                  "type": "null"
-                }
-              ]
-            },
-            "type": "object",
-            "title": "Deltas B Minus A"
-          }
-        },
-        "type": "object",
-        "required": [
-          "run_a",
-          "run_b",
-          "deltas_b_minus_a"
-        ],
-        "title": "SimulationCompareResponse"
-      },
-      "SimulationHistogramModel": {
-        "properties": {
-          "bin_edges": {
-            "items": {
-              "type": "number"
-            },
-            "type": "array",
-            "title": "Bin Edges"
-          },
-          "counts": {
-            "items": {
-              "type": "integer"
-            },
-            "type": "array",
-            "title": "Counts"
-          }
-        },
-        "type": "object",
-        "required": [
-          "bin_edges",
-          "counts"
-        ],
-        "title": "SimulationHistogramModel"
-      },
-      "SimulationRunItem": {
-        "properties": {
-          "id": {
-            "anyOf": [
-              {
-                "type": "integer"
-              },
-              {
-                "type": "null"
-              }
-            ],
-            "title": "Id"
-          },
-          "created_at": {
-            "type": "string",
-            "title": "Created At"
-          },
-          "mc_version": {
-            "type": "string",
-            "title": "Mc Version"
-          },
-          "engine": {
-            "type": "string",
-            "enum": [
-              "block_bootstrap",
-              "cbb",
-              "timing_jitter",
-              "regime_stress",
-              "garch_fhs",
-              "joint_param"
-            ],
-            "title": "Engine"
-          },
-          "scenario_id": {
-            "type": "string",
-            "title": "Scenario Id"
-          },
-          "strategy_id": {
-            "anyOf": [
-              {
-                "type": "integer"
-              },
-              {
-                "type": "null"
-              }
-            ],
-            "title": "Strategy Id"
-          },
-          "event_id": {
-            "anyOf": [
-              {
-                "type": "integer"
-              },
-              {
-                "type": "null"
-              }
-            ],
-            "title": "Event Id"
-          },
-          "spec_hash": {
-            "type": "string",
-            "title": "Spec Hash"
-          },
-          "data_fingerprint": {
-            "type": "string",
-            "title": "Data Fingerprint"
-          },
-          "config_hash": {
-            "type": "string",
-            "title": "Config Hash"
-          },
-          "mc_seed": {
-            "type": "string",
-            "title": "Mc Seed"
-          },
-          "split": {
-            "type": "string",
-            "enum": [
-              "dev_only",
-              "full_unsealed"
-            ],
-            "title": "Split"
-          },
-          "n_paths": {
-            "type": "integer",
-            "title": "N Paths"
-          },
-          "horizon_sessions": {
-            "type": "integer",
-            "title": "Horizon Sessions"
-          },
-          "actor": {
-            "type": "string",
-            "enum": [
-              "human",
-              "agent"
-            ],
-            "title": "Actor"
-          },
-          "actor_id": {
-            "anyOf": [
-              {
-                "type": "string"
-              },
-              {
-                "type": "null"
-              }
-            ],
-            "title": "Actor Id"
-          },
-          "saved": {
-            "type": "boolean",
-            "title": "Saved",
-            "default": true
-          },
-          "idempotent_replay": {
-            "type": "boolean",
-            "title": "Idempotent Replay",
-            "default": false
-          },
-          "hist_source": {
-            "type": "string",
-            "enum": [
-              "empirical",
-              "synthetic_quantile"
-            ],
-            "title": "Hist Source",
-            "default": "empirical"
-          },
-          "has_sample_paths": {
-            "type": "boolean",
-            "title": "Has Sample Paths",
-            "default": false
-          },
-          "terminal_cagr_hist": {
-            "anyOf": [
-              {
-                "$ref": "#/components/schemas/SimulationHistogramModel"
-              },
-              {
-                "type": "null"
-              }
-            ]
-          },
-          "terminal_mdd_hist": {
-            "anyOf": [
-              {
-                "$ref": "#/components/schemas/SimulationHistogramModel"
-              },
-              {
-                "type": "null"
-              }
-            ]
-          },
-          "terminal_tuw_hist": {
-            "anyOf": [
-              {
-                "$ref": "#/components/schemas/SimulationHistogramModel"
-              },
-              {
-                "type": "null"
-              }
-            ]
-          },
-          "report": {
-            "additionalProperties": true,
-            "type": "object",
-            "title": "Report"
-          }
-        },
-        "type": "object",
-        "required": [
-          "id",
-          "created_at",
-          "mc_version",
-          "engine",
-          "scenario_id",
-          "strategy_id",
-          "event_id",
-          "spec_hash",
-          "data_fingerprint",
-          "config_hash",
-          "mc_seed",
-          "split",
-          "n_paths",
-          "horizon_sessions",
-          "actor",
-          "actor_id",
-          "report"
-        ],
-        "title": "SimulationRunItem"
-      },
-      "SimulationRunRequest": {
-        "properties": {
-          "strategy_id": {
-            "anyOf": [
-              {
-                "type": "integer"
-              },
-              {
-                "type": "null"
-              }
-            ],
-            "title": "Strategy Id"
-          },
-          "event_id": {
-            "anyOf": [
-              {
-                "type": "integer"
-              },
-              {
-                "type": "null"
-              }
-            ],
-            "title": "Event Id"
-          },
-          "strategy_returns": {
-            "anyOf": [
-              {
-                "items": {
-                  "type": "number"
-                },
-                "type": "array"
-              },
-              {
-                "type": "null"
-              }
-            ],
-            "title": "Strategy Returns"
-          },
-          "benchmark_returns": {
-            "anyOf": [
-              {
-                "items": {
-                  "type": "number"
-                },
-                "type": "array"
-              },
-              {
-                "type": "null"
-              }
-            ],
-            "title": "Benchmark Returns"
-          },
-          "dates": {
-            "anyOf": [
-              {
-                "items": {
-                  "type": "string"
-                },
-                "type": "array"
-              },
-              {
-                "type": "null"
-              }
-            ],
-            "title": "Dates"
-          },
-          "target_weights": {
-            "anyOf": [
-              {
-                "items": {
-                  "items": {
-                    "type": "number"
-                  },
-                  "type": "array"
-                },
-                "type": "array"
-              },
-              {
-                "type": "null"
-              }
-            ],
-            "title": "Target Weights"
-          },
-          "asset_tr_returns": {
-            "anyOf": [
-              {
-                "items": {
-                  "items": {
-                    "type": "number"
-                  },
-                  "type": "array"
-                },
-                "type": "array"
-              },
-              {
-                "type": "null"
-              }
-            ],
-            "title": "Asset Tr Returns"
-          },
-          "cash_returns": {
-            "anyOf": [
-              {
-                "items": {
-                  "type": "number"
-                },
-                "type": "array"
-              },
-              {
-                "type": "null"
-              }
-            ],
-            "title": "Cash Returns"
-          },
-          "spec_hash": {
-            "anyOf": [
-              {
-                "type": "string"
-              },
-              {
-                "type": "null"
-              }
-            ],
-            "title": "Spec Hash"
-          },
-          "method": {
-            "type": "string",
-            "enum": [
-              "block_bootstrap",
-              "cbb",
-              "timing_jitter",
-              "regime_stress",
-              "garch_fhs",
-              "joint_param"
-            ],
-            "title": "Method",
-            "default": "block_bootstrap"
-          },
-          "scenario": {
-            "type": "string",
-            "enum": [
-              "empirical_markov",
-              "crisis_2x_overweight",
-              "vol_shock_onset"
-            ],
-            "title": "Scenario",
-            "default": "empirical_markov"
-          },
-          "innovations": {
-            "type": "string",
-            "enum": [
-              "empirical_fhs",
-              "student_t"
-            ],
-            "title": "Innovations",
-            "default": "empirical_fhs"
-          },
-          "student_t_df": {
-            "type": "number",
-            "maximum": 100.0,
-            "exclusiveMinimum": 2.0,
-            "title": "Student T Df",
-            "default": 4.0
-          },
-          "vol_scale": {
-            "type": "number",
-            "maximum": 10.0,
-            "exclusiveMinimum": 0.0,
-            "title": "Vol Scale",
-            "default": 1.0
-          },
-          "mean_block_length": {
-            "anyOf": [
-              {
-                "type": "integer",
-                "maximum": 252.0,
-                "minimum": 2.0
-              },
-              {
-                "type": "null"
-              }
-            ],
-            "title": "Mean Block Length"
-          },
-          "base_friction_bps": {
-            "type": "number",
-            "maximum": 200.0,
-            "minimum": 0.0,
-            "title": "Base Friction Bps",
-            "default": 6.0
-          },
-          "perturbation_fraction": {
-            "type": "number",
-            "exclusiveMaximum": 1.0,
-            "exclusiveMinimum": 0.0,
-            "title": "Perturbation Fraction",
-            "default": 0.2
-          },
-          "n_draws": {
-            "anyOf": [
-              {
-                "type": "integer",
-                "maximum": 512.0,
-                "minimum": 4.0
-              },
-              {
-                "type": "null"
-              }
-            ],
-            "title": "N Draws"
-          },
-          "n_paths": {
-            "type": "integer",
-            "maximum": 20000.0,
-            "minimum": 50.0,
-            "title": "N Paths",
-            "default": 2000
-          },
-          "horizon_sessions": {
-            "anyOf": [
-              {
-                "type": "integer",
-                "maximum": 2520.0,
-                "minimum": 5.0
-              },
-              {
-                "type": "null"
-              }
-            ],
-            "title": "Horizon Sessions"
-          },
-          "ruin_threshold_pct": {
-            "type": "number",
-            "maximum": 100.0,
-            "exclusiveMinimum": 0.0,
-            "title": "Ruin Threshold Pct",
-            "default": 50.0
-          },
-          "split": {
-            "type": "string",
-            "enum": [
-              "dev_only",
-              "full_unsealed"
-            ],
-            "title": "Split",
-            "default": "dev_only"
-          },
-          "as_of": {
-            "anyOf": [
-              {
-                "type": "string"
-              },
-              {
-                "type": "null"
-              }
-            ],
-            "title": "As Of"
-          },
-          "save": {
-            "type": "boolean",
-            "title": "Save",
-            "default": false
-          },
-          "force_new": {
-            "type": "boolean",
-            "title": "Force New",
-            "default": false
-          },
-          "actor": {
-            "type": "string",
-            "enum": [
-              "human",
-              "agent"
-            ],
-            "title": "Actor",
-            "default": "agent"
-          },
-          "actor_id": {
-            "anyOf": [
-              {
-                "type": "string"
-              },
-              {
-                "type": "null"
-              }
-            ],
-            "title": "Actor Id"
-          }
-        },
-        "additionalProperties": false,
-        "type": "object",
-        "title": "SimulationRunRequest"
-      },
-      "SimulationsListResponse": {
-        "properties": {
-          "schema_version": {
-            "type": "string",
-            "const": "tb.simulations/1",
-            "title": "Schema Version",
-            "default": "tb.simulations/1"
-          },
-          "items": {
-            "items": {
-              "$ref": "#/components/schemas/SimulationRunItem"
-            },
-            "type": "array",
-            "title": "Items"
-          }
-        },
-        "type": "object",
-        "required": [
-          "items"
-        ],
-        "title": "SimulationsListResponse"
       },
       "SizingSpecInput": {
         "properties": {
@@ -42145,197 +36955,6 @@
           "vrp"
         ],
         "title": "VrpPointModel"
-      },
-      "WatchPoolRadarItem": {
-        "properties": {
-          "event_id": {
-            "type": "integer",
-            "title": "Event Id"
-          },
-          "key": {
-            "type": "string",
-            "title": "Key"
-          },
-          "version": {
-            "type": "integer",
-            "title": "Version"
-          },
-          "name": {
-            "type": "string",
-            "title": "Name"
-          },
-          "category": {
-            "type": "string",
-            "enum": [
-              "macro_valuation",
-              "volatility_tail",
-              "credit_liquidity",
-              "sector_fundamental",
-              "breadth_rotation",
-              "custom"
-            ],
-            "title": "Category"
-          },
-          "hypothesis_family": {
-            "anyOf": [
-              {
-                "type": "string"
-              },
-              {
-                "type": "null"
-              }
-            ],
-            "title": "Hypothesis Family"
-          },
-          "target_symbol": {
-            "type": "string",
-            "title": "Target Symbol"
-          },
-          "direction": {
-            "type": "string",
-            "enum": [
-              "better",
-              "worse"
-            ],
-            "title": "Direction"
-          },
-          "primary_horizon": {
-            "type": "integer",
-            "title": "Primary Horizon"
-          },
-          "status": {
-            "type": "string",
-            "enum": [
-              "draft",
-              "backtested",
-              "published",
-              "unpublished",
-              "archived"
-            ],
-            "title": "Status"
-          },
-          "latest_verdict": {
-            "anyOf": [
-              {
-                "type": "string"
-              },
-              {
-                "type": "null"
-              }
-            ],
-            "title": "Latest Verdict"
-          },
-          "promotable_trial_id": {
-            "anyOf": [
-              {
-                "type": "integer"
-              },
-              {
-                "type": "null"
-              }
-            ],
-            "title": "Promotable Trial Id"
-          },
-          "dev_passed": {
-            "type": "boolean",
-            "title": "Dev Passed",
-            "default": false
-          },
-          "live_fdr_passed": {
-            "anyOf": [
-              {
-                "type": "boolean"
-              },
-              {
-                "type": "null"
-              }
-            ],
-            "title": "Live Fdr Passed"
-          },
-          "live_fdr_q": {
-            "anyOf": [
-              {
-                "type": "number"
-              },
-              {
-                "type": "null"
-              }
-            ],
-            "title": "Live Fdr Q"
-          },
-          "oos_peek_count": {
-            "type": "integer",
-            "title": "Oos Peek Count",
-            "default": 0
-          },
-          "oos_snapshot": {
-            "anyOf": [
-              {
-                "$ref": "#/components/schemas/EventOosSnapshotModel"
-              },
-              {
-                "type": "null"
-              }
-            ]
-          },
-          "promote_recheck_after": {
-            "anyOf": [
-              {
-                "type": "string"
-              },
-              {
-                "type": "null"
-              }
-            ],
-            "title": "Promote Recheck After"
-          },
-          "legacy_version": {
-            "anyOf": [
-              {
-                "type": "string"
-              },
-              {
-                "type": "null"
-              }
-            ],
-            "title": "Legacy Version"
-          },
-          "triggered_today": {
-            "type": "boolean",
-            "title": "Triggered Today"
-          },
-          "triggered_last_30d": {
-            "type": "boolean",
-            "title": "Triggered Last 30D"
-          },
-          "recent_trigger_date": {
-            "anyOf": [
-              {
-                "type": "string"
-              },
-              {
-                "type": "null"
-              }
-            ],
-            "title": "Recent Trigger Date"
-          }
-        },
-        "type": "object",
-        "required": [
-          "event_id",
-          "key",
-          "version",
-          "name",
-          "category",
-          "target_symbol",
-          "direction",
-          "primary_horizon",
-          "status",
-          "triggered_today",
-          "triggered_last_30d"
-        ],
-        "title": "WatchPoolRadarItem",
-        "description": "Read-only watch pool item: near-30d trigger awareness ONLY, ZERO 2023+ live OOS leakage."
       },
       "Watchlist": {
         "properties": {

@@ -43,18 +43,6 @@ from app.screens import rotation_pullbacks as rotation_pullbacks_screen
 from app.screens import sectors as sectors_screen
 from app.screens import valuation as valuation_screen
 from app.screens import volatility as volatility_screen
-from app.screens._events_eval import _events_db_watermark
-from app.screens._events_models import (
-    EventTimelinePoint,
-)
-from app.screens._events_routes import (
-    MAX_RADAR_EPISODE_PATHS,
-    EnrichedEventsRadarResponse,
-    EnrichedPublishedRadarEventItem,
-    EpisodeForwardPathModel,
-    _build_enriched_events_radar,
-    read_enriched_event_timeline,
-)
 from app.screens._strategies_bundle import (
     _check_upstream_events_not_drifted,
     _strategies_db_watermark,
@@ -150,6 +138,36 @@ class RadarMarketSummaryModel(BaseModel):
     funding_state: str = "unknown"
     pillars: list[RadarPillarItemModel] = Field(default_factory=list)
     anchors: list[RadarMarketAnchorModel] = Field(default_factory=list)
+
+
+class EventTimelinePoint(BaseModel):
+    date: str
+    close: float
+    triggered: bool = False
+    episode_start: bool = False
+
+
+class EpisodeForwardPathModel(BaseModel):
+    episode_start_date: str = ""
+    points: list[float] = Field(default_factory=list)
+
+
+class EnrichedPublishedRadarEventItem(BaseModel):
+    event_id: int = 0
+    key: str = ""
+    name: str = ""
+    direction: str = "worse"
+    target_symbol: str = "SPX"
+    triggered_today: bool = False
+    recently_active: bool = False
+
+
+class EnrichedEventsRadarResponse(BaseModel):
+    as_of: str | None = None
+    chain_valid: bool = True
+    published_all: list[EnrichedPublishedRadarEventItem] = Field(default_factory=list)
+    watch_pool: list[Any] = Field(default_factory=list)
+    confluence_summary: dict[str, Any] | None = None
 
 
 class RadarEventPriceSeriesModel(BaseModel):
@@ -299,7 +317,7 @@ class RadarP2ItemSummaryModel(BaseModel):
 
 
 class RadarP3SummaryModel(BaseModel):
-    status: pillars_screen.pp.P3State = "insufficient_data"
+    status: pillars_screen.pp.SectorCsState = "insufficient_data"
     spy_above_200dma: bool | None = None
     top_symbols: list[str] = Field(default_factory=list)
     defensive_asset: str | None = None
@@ -307,6 +325,8 @@ class RadarP3SummaryModel(BaseModel):
 
 
 class RadarProductionSummaryModel(BaseModel):
+    descriptive_only: bool = True
+    evidence_status: pillars_screen.EvidenceStatus = "candidate_unpromoted"
     p1: RadarP1SummaryModel
     p2: list[RadarP2ItemSummaryModel] = Field(default_factory=list)
     p3: RadarP3SummaryModel
@@ -455,6 +475,8 @@ class RadarSectorTileModel(BaseModel):
 
 
 class RadarProductionBriefModel(BaseModel):
+    descriptive_only: bool = True
+    evidence_status: pillars_screen.EvidenceStatus = "candidate_unpromoted"
     p1_state: pillars_screen.pp.P1State = "unknown"
     p1_state_label: str = "数据不足"
     p1_haircut: float | None = None
@@ -462,7 +484,7 @@ class RadarProductionBriefModel(BaseModel):
     p2_rung: float | None = None
     p2_rung_label: str | None = None
     p2_target_exposure: float | None = None
-    p3_status: pillars_screen.pp.P3State = "insufficient_data"
+    p3_status: pillars_screen.pp.SectorCsState = "insufficient_data"
     p3_spy_above_200dma: bool | None = None
     p3_top_symbols: list[str] = Field(default_factory=list)
     p3_defensive_asset: str | None = None
@@ -877,40 +899,9 @@ def build_event_recent_series(
     *,
     max_sessions: int = _EVENT_TRACE_SESSIONS,
 ) -> tuple[RadarEventPriceSeriesModel, list[str], list[str], list[EventTimelinePoint]]:
-    """Build trailing 1Y target price series & trigger dates for an event.
-
-    Delegates to `read_enriched_event_timeline`, sharing the warm `event-timeline:` memo cache
-    and physically truncating unpromoted events to `date <= dev_cutoff < FINAL_OOS_START`.
-    """
-    tl = read_enriched_event_timeline(conn, event_id)
-    tail = (
-        tl.price_series[-max_sessions:] if len(tl.price_series) > max_sessions else tl.price_series
-    )
-    dates: list[str] = []
-    closes: list[float] = []
-    trigger_dates: list[str] = []
-    episode_start_dates: list[str] = []
-    for pt in tail:
-        if not math.isfinite(pt.close):
-            continue
-        else:
-            pass
-        dates.append(pt.date)
-        closes.append(round(float(pt.close), 4))
-        if pt.triggered:
-            trigger_dates.append(pt.date)
-        else:
-            pass
-        if pt.episode_start:
-            episode_start_dates.append(pt.date)
-        else:
-            pass
-    return (
-        RadarEventPriceSeriesModel(dates=dates, closes=closes),
-        trigger_dates,
-        episode_start_dates,
-        list(tail),
-    )
+    """Events stack retired in v23 PR 4."""
+    del conn, event_id, max_sessions
+    return RadarEventPriceSeriesModel(), [], [], []
 
 
 def _build_recent_signal_trace_with_bt(
@@ -2009,12 +2000,15 @@ def _build_production_summary(
     production_signals: pillars_screen.ProductionSignalsResponse,
 ) -> RadarProductionSummaryModel:
     p1 = production_signals.p1_tail_overlay
-    p3 = production_signals.p3_sector_rotation
+    sec = production_signals.sector_cs_ranks
+    desc = production_signals.descriptive_only
     return RadarProductionSummaryModel(
+        descriptive_only=desc,
+        evidence_status=production_signals.evidence_status,
         p1=RadarP1SummaryModel(
             state=p1.state,
             state_label=p1.state_label,
-            haircut=p1.haircut,
+            haircut=(None if desc else p1.haircut),
             stressed_pillar_count=p1.stressed_pillar_count,
             available_pillar_count=p1.available_pillar_count,
             summary_zh=p1.summary_zh,
@@ -2024,19 +2018,19 @@ def _build_production_summary(
                 symbol=it.symbol,
                 votes_on=it.votes_on,
                 votes_total=it.votes_total,
-                rung=it.rung,
-                target_exposure=it.target_exposure,
-                effective_exposure=it.effective_exposure,
+                rung=(None if desc else it.rung),
+                target_exposure=(None if desc else it.target_exposure),
+                effective_exposure=(None if desc else it.effective_exposure),
                 status=it.status,
             )
             for it in production_signals.p2_index_cta.items
         ],
         p3=RadarP3SummaryModel(
-            status=p3.status,
-            spy_above_200dma=p3.spy_above_200dma,
-            top_symbols=list(p3.top_symbols),
-            defensive_asset=p3.defensive_asset,
-            effective_equity_budget=p3.effective_equity_budget,
+            status=sec.status,
+            spy_above_200dma=None,
+            top_symbols=list(sec.top_symbols),
+            defensive_asset=None,
+            effective_equity_budget=None,
         ),
     )
 
@@ -2271,7 +2265,15 @@ def _build_verdict_slot(
     else:
         stress_txt = "—"
 
-    p1_txt = f"{p1.haircut:.1f}×" if p1 is not None and p1.haircut is not None else "—"
+    if p1 is None:
+        p1_chip_label = "P1 体制"
+        p1_txt = "—"
+    elif p1.haircut is not None and not production_signals.descriptive_only:
+        p1_chip_label = "P1 系数"
+        p1_txt = f"{p1.haircut:.1f}×"
+    else:
+        p1_chip_label = "P1 体制"
+        p1_txt = p1.state_label
     vol_term_txt = _format_vol_term_chip(vol_term_hysteresis)
     opex_txt = _format_opex_chip(now, ms.as_of if ms is not None else market_summary.as_of)
     fed_path = ms.fed_rate_path if ms is not None else None
@@ -2318,7 +2320,7 @@ def _build_verdict_slot(
         ),
         RadarVerdictChipModel(
             key="p1_haircut",
-            label="P1 系数",
+            label=p1_chip_label,
             value=p1_txt,
             tone="neutral",
         ),
@@ -2557,28 +2559,35 @@ def _build_production_brief(
     else:
         pass
     p2_qqq = next((it for it in p2_items if it.symbol.upper() == "QQQ"), None)
-    p3 = production_signals.p3_sector_rotation
+    sec = production_signals.sector_cs_ranks
     comp = production_signals.composition
     posture = production_signals.posture
-    p1_hc = comp.p1_haircut if comp.p1_haircut is not None else p1.haircut
+    desc = production_signals.descriptive_only
+    p1_hc = None if desc else (comp.p1_haircut if comp.p1_haircut is not None else p1.haircut)
     return RadarProductionBriefModel(
+        descriptive_only=desc,
+        evidence_status=production_signals.evidence_status,
         p1_state=p1.state,
         p1_state_label=p1.state_label,
         p1_haircut=p1_hc,
         p2_primary_symbol=p2_prim.symbol if p2_prim is not None else None,
-        p2_rung=p2_prim.rung if p2_prim is not None else None,
+        p2_rung=None if desc else (p2_prim.rung if p2_prim is not None else None),
         p2_rung_label=p2_prim.rung_label if p2_prim is not None else None,
-        p2_target_exposure=p2_prim.target_exposure if p2_prim is not None else None,
-        p3_status=p3.status,
-        p3_spy_above_200dma=p3.spy_above_200dma,
-        p3_top_symbols=list(p3.top_symbols),
-        p3_defensive_asset=p3.defensive_asset,
-        effective_equity_budget=comp.effective_equity_budget,
-        defensive_weight=comp.defensive_weight,
-        cash_weight=comp.cash_weight,
+        p2_target_exposure=(
+            None if desc else (p2_prim.target_exposure if p2_prim is not None else None)
+        ),
+        p3_status=sec.status,
+        p3_spy_above_200dma=None,
+        p3_top_symbols=list(sec.top_symbols),
+        p3_defensive_asset=None,
+        effective_equity_budget=None if desc else comp.effective_equity_budget,
+        defensive_weight=None,
+        cash_weight=None,
         posture_code=posture.code if posture is not None else None,
         posture_label_zh=posture.label_zh if posture is not None else None,
-        p2_qqq_effective_exposure=p2_qqq.effective_exposure if p2_qqq is not None else None,
+        p2_qqq_effective_exposure=(
+            None if desc else (p2_qqq.effective_exposure if p2_qqq is not None else None)
+        ),
         today_change_count=len(production_signals.changes),
     )
 
@@ -2671,9 +2680,8 @@ def _build_cockpit_scalars(
 
 
 def _read_enriched_events_radar_cached(conn: sqlite3.Connection) -> EnrichedEventsRadarResponse:
-    ewm = _events_db_watermark(conn)
-    key = f"events_radar:obj:v1:e={ewm[0]}:{ewm[1]}:{ewm[2]}:{ewm[3]}:{ewm[4]}"
-    return memo.remember_obj(conn, key, lambda: _build_enriched_events_radar(conn))
+    del conn
+    return EnrichedEventsRadarResponse()
 
 
 def _build_radar_core_uncached(conn: sqlite3.Connection, now: datetime) -> RadarScreenResponse:
@@ -2698,35 +2706,6 @@ def _build_radar_core_uncached(conn: sqlite3.Connection, now: datetime) -> Radar
 
     active_events: list[RadarActiveEventItemModel] = []
     warning_events: list[RadarActiveEventItemModel] = []
-    for pub_ev in events_radar.published_all:
-        price_series, trigger_dates, episode_starts, price_trace = build_event_recent_series(
-            conn,
-            pub_ev.event_id,
-            max_sessions=_EVENT_TRACE_SESSIONS,
-        )
-        ev_item = RadarActiveEventItemModel(
-            event=pub_ev,
-            pattern_kind=_event_pattern_kind(pub_ev.direction),
-            price_series=price_series,
-            trigger_dates=trigger_dates,
-            episode_start_dates=episode_starts,
-            price_trace=price_trace,
-            episode_forward_paths=list(pub_ev.episode_forward_paths[:MAX_RADAR_EPISODE_PATHS]),
-        )
-        active_events.append(ev_item)
-        if pub_ev.triggered_today or pub_ev.recently_active:
-            # Deduplicate heavy arrays already present on `active_events` for the same event_id.
-            warning_events.append(
-                ev_item.model_copy(
-                    update={
-                        "price_series": RadarEventPriceSeriesModel(),
-                        "price_trace": [],
-                        "episode_forward_paths": [],
-                    }
-                )
-            )
-        else:
-            pass
 
     strat_list = _build_list_strategies(
         conn,
@@ -3185,26 +3164,21 @@ def _radar_extra_watermark(conn: sqlite3.Connection) -> str:
 
 def _radar_core_cache_key(conn: sqlite3.Connection) -> str:
     swm = _strategies_db_watermark(conn)
-    ewm = _events_db_watermark(conn)
     cwm = _radar_core_extra_watermark(conn)
-    return (
-        f"screen_radar:core:v12:s={swm[0]}:{swm[1]}:{swm[2]}:{swm[3]}:{swm[4]}:{swm[5]}"
-        f":e={ewm[0]}:{ewm[1]}:{ewm[2]}:{ewm[3]}:{ewm[4]}:c={cwm}"
-    )
+    return f"screen_radar:core:v13:s={swm[0]}:{swm[1]}:{swm[2]}:{swm[3]}:{swm[4]}:{swm[5]}:c={cwm}"
 
 
 def _radar_wl_cache_key(conn: sqlite3.Connection) -> str:
-    return f"screen_radar:wl:v13:w={_radar_wl_watermark(conn)}"
+    return f"screen_radar:wl:v14:w={_radar_wl_watermark(conn)}"
 
 
 def _radar_cache_key(conn: sqlite3.Connection) -> str:
     swm = _strategies_db_watermark(conn)
-    ewm = _events_db_watermark(conn)
     cwm = _radar_core_extra_watermark(conn)
     wwm = _radar_wl_watermark(conn)
     return (
-        f"screen_radar:wl:http:v13:s={swm[0]}:{swm[1]}:{swm[2]}:{swm[3]}:{swm[4]}:{swm[5]}"
-        f":e={ewm[0]}:{ewm[1]}:{ewm[2]}:{ewm[3]}:{ewm[4]}:c={cwm}:w={wwm}"
+        f"screen_radar:wl:http:v14:s={swm[0]}:{swm[1]}:{swm[2]}:{swm[3]}:{swm[4]}:{swm[5]}"
+        f":c={cwm}:w={wwm}"
     )
 
 
@@ -3390,51 +3364,6 @@ def _build_search_index_uncached(conn: sqlite3.Connection) -> SearchIndexRespons
         pass
 
     events: list[SearchIndexEventModel] = []
-    try:
-        e_rows = conn.execute(
-            "SELECT id, key, version, status, definition FROM events "
-            "WHERE status != 'archived' "
-            "ORDER BY key ASC, version DESC"
-        ).fetchall()
-        seen_ekeys: set[str] = set()
-        for er in e_rows:
-            ekey = str(er["key"])
-            if ekey in seen_ekeys:
-                continue
-            else:
-                pass
-            seen_ekeys.add(ekey)
-            ev_name = ekey
-            target_sym: str | None = "SPX"
-            try:
-                raw_edef = json.loads(str(er["definition"]))
-                if isinstance(raw_edef, dict):
-                    nm_e = raw_edef.get("name")
-                    if isinstance(nm_e, str) and nm_e.strip():
-                        ev_name = nm_e.strip()
-                    else:
-                        pass
-                    ts = raw_edef.get("target_symbol")
-                    if isinstance(ts, str) and ts.strip():
-                        target_sym = ts.strip().upper()
-                    else:
-                        pass
-                else:
-                    pass
-            except ValueError:
-                pass
-            events.append(
-                SearchIndexEventModel(
-                    id=int(er["id"]),
-                    key=ekey,
-                    version=int(er["version"]),
-                    name=ev_name,
-                    status=str(er["status"]),
-                    target_symbol=target_sym,
-                )
-            )
-    except sqlite3.OperationalError:
-        pass
 
     return SearchIndexResponse(
         as_of=as_of,
@@ -3447,8 +3376,7 @@ def _build_search_index_uncached(conn: sqlite3.Connection) -> SearchIndexRespons
 
 def _search_index_cache_key(conn: sqlite3.Connection) -> str:
     swm = _strategies_db_watermark(conn)
-    ewm = _events_db_watermark(conn)
-    return f"search_index:v1:s={swm[0]}:{swm[1]}:e={ewm[0]}:{ewm[1]}"
+    return f"search_index:v2:s={swm[0]}:{swm[1]}"
 
 
 def read_search_index(conn: sqlite3.Connection) -> SearchIndexResponse:

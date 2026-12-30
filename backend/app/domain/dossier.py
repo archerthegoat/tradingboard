@@ -19,7 +19,7 @@ from typing import Any, Literal
 from urllib.parse import urlparse
 
 from app.domain import valuation as v
-from app.domain.events import FORBIDDEN_PROMPT_WORDS
+from app.domain.series_core import FORBIDDEN_PROMPT_WORDS
 
 DOSSIER_VERSION = "v1.0"
 SCHEMA_VERSION = "dossier/1"

@@ -1,4 +1,9 @@
-# TradingBoard 2.0 / v3.0 / v4.0 / v5.0 / v6.0 / v7.0 / v8.0 工程治理与交付准则
+# TradingBoard v23 演进与工程治理准则
+
+> **v23 精简里程碑（Migration #36 `user_version = 36`）**：
+> - PR 1–2：扁平化 `/portfolio` 研究档案柜 + 截面因子引擎（`domain/cs_factors.py`，`GET /api/quant/{cross-section,factors}`，Tier A `clean` vs Tier B `live_rank_only`）。
+> - PR 3：`strategy-proto-v1.6` 严格 Dev 门禁（活动度、暴露匹配静态基准、`Calmar`/`MDD`/`UPI`、3.0× 成本容忍、无条件计入已归档遗留行的 `DSR M`）与 `strategies {retire-legacy,register-pillars,rerun-v16}` CLI。
+> - PR 4（本变更）：退役 Events 验证栈与 Monte Carlo 模拟栈（历史 SQLite 表 `events`/`event_trials`/`strategy_trials`/`strategies`/`cs_forward_ledger` 严格只读保留，零 `DROP TABLE`），将共享纯原语抽离至 `domain/series_core.py`，删除负超额 P3 影子并升级为 `tb.production_signals/2`（D2 Option A：未晋升仅输出描述性体制标签 + Tier A `F1_MOM + F2_LOW_RISK` 领跑板块），并将 `/quant` 重建为单页 4 卡工作台（`/quant/lab` 与 `/events` 重定向至 `/quant`）。
 
 本文档是 **`AGENTS.md` 与代码风格门控之外，独属于本仓库演进期的工程治理与交付总纲**。它管辖范围边界、模块化分层、PR 序列与分支编号、并发与 Worktree 规则、Gemini 执行与异构盲审政策，以及基于 `tier-map.yaml` 与 `make land` 的风险分层门控。
 

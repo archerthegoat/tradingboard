@@ -568,16 +568,8 @@ def test_b3_legacy_latest_trial_hydration_keeps_promotion_strictly_v1_2_and_cach
         assert len(r_tr_v12.json()["trials"]) == 1
         assert r_tr_v12.json()["trials"][0]["protocol_version"] == sp.STRATEGY_PROTOCOL_VERSION
 
-        # 5) GET /api/events/trials caches with ETag/304 cleanly too
-        r_ev_tr = client.get("/api/events/trials")
-        assert r_ev_tr.status_code == 200
-        assert "etag" in r_ev_tr.headers
-        assert (
-            client.get(
-                "/api/events/trials", headers={"If-None-Match": r_ev_tr.headers["etag"]}
-            ).status_code
-            == 304
-        )
+        # 5) Retired /api/events/trials returns 404.
+        assert client.get("/api/events/trials").status_code == 404
 
 
 # ---------------------------------------------------------------------------
@@ -1107,7 +1099,7 @@ def test_tb_warm_warms_trials_macro_charts_and_top_strategy_tearsheets(isolated_
     assert all_ok is True
     assert warnings == []
     names = {s["screen"] for s in data["screens"]}
-    assert "events_trials" in names
+    assert "events_trials" not in names
     assert "strategies_trials" in names
     assert "macro_charts" in names
     assert f"strategy_tearsheet_{sid}" in names

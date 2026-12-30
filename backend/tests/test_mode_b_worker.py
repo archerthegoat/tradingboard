@@ -1297,15 +1297,11 @@ def test_real_repo_scanner_top10_signal_and_exclusions():
     full_report = scanner.scan_repository(REPO_ROOT, limit=200, skip_oxlint=True)
     all_paths = {c["path"] for c in full_report["candidates"]}
     for must_exclude in (
-        "backend/app/screens/_events_models.py",
         "backend/app/screens/_strategies_models.py",
-        "backend/app/screens/_events_eval.py",
         "backend/app/screens/_strategies_bundle.py",
         "frontend/src/api/v4QuantTypes.ts",
         "backend/app/cli/__init__.py",
         "backend/app/cli/schemas.py",
-        "backend/app/cli/math_cmd.py",
-        "backend/app/cli/simulate_cmd.py",
     ):
         assert must_exclude not in all_paths, f"false positive still present: {must_exclude}"
 

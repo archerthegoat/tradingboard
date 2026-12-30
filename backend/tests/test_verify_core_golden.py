@@ -7,21 +7,17 @@ SQLite trigger definition, and `event_trials` ledger row digest byte for byte.
 
 from __future__ import annotations
 
-import hashlib
 import math
 import random
 from datetime import UTC, date, datetime, timedelta
 from pathlib import Path
 
 import pytest
-from fastapi.testclient import TestClient
 
 from app.data import store
 from app.db import connect
-from app.deps import get_now
-from app.domain import events_validation as ev_val
+from app.domain import verify_core as ev_val
 from app.domain.bars import Bar
-from app.main import app
 
 FROZEN_NOW = datetime(2026, 11, 30, 15, 0, tzinfo=UTC)
 
@@ -239,123 +235,3 @@ def test_golden_norm_dsr_bootstrap_and_fdr_exact_repr() -> None:
     assert fdr.specs["h1"].passed is True
     assert fdr.specs["h2"].passed is False
     assert repr(fdr.specs["h1"].within_family_threshold) == "0.016666666666666666"
-
-
-def test_golden_end_to_end_event_trials_ledger_byte_identical(
-    tmp_path: Path,
-    monkeypatch: pytest.MonkeyPatch,
-) -> None:
-    db_path = tmp_path / "golden_trials.sqlite"
-    _seed_golden_db(db_path)
-    monkeypatch.setenv("TRADINGBOARD_DB", str(db_path))
-    app.dependency_overrides[get_now] = lambda: FROZEN_NOW
-
-    spec_payload = {
-        "key": "golden_dxy_sig",
-        "name": "黄金基准美元信号",
-        "rationale": "验证 verify_core 抽离前后账本逐字节一致",
-        "conditions": [{"kind": "value", "reading": "DXY", "op": "ge", "threshold": 130.0}],
-        "gate": {
-            "metric": "return",
-            "direction": "better",
-            "primary_horizon": 63,
-            "min_samples": 100,
-            "min_spread_pp": 1.5,
-            "min_independent_episodes": 4,
-        },
-        "prompt_active": "美元高位结构当前成立",
-        "prompt_inactive": "美元高位结构当前未成立",
-        "control_mode": "non_triggered",
-        "control_condition_index": None,
-        "invalidation_conditions": ["样本外超额收益转负"],
-    }
-
-    human_tok = "golden-human-token"
-    monkeypatch.setenv("TB_HUMAN_TOKEN", human_tok)
-    try:
-        with TestClient(app, headers={"X-TB-Human-Token": human_tok}) as client:
-            c_res = client.post("/api/events", json=spec_payload)
-            assert c_res.status_code == 200
-            ev_id = c_res.json()["id"]
-
-            e_res = client.post(
-                "/api/events/trials",
-                json={
-                    "event_id": ev_id,
-                    "hypothesis_family": "golden_fx",
-                    "mode": "explore",
-                    "actor": "human",
-                },
-            )
-            assert e_res.status_code == 200
-
-            p_res = client.post(
-                "/api/events/trials",
-                json={
-                    "event_id": ev_id,
-                    "hypothesis_family": "golden_fx",
-                    "mode": "promote_check",
-                    "actor": "human",
-                },
-            )
-            assert p_res.status_code == 200
-
-            pub_res = client.post(f"/api/events/{ev_id}/publish")
-            assert pub_res.status_code == 200
-            assert pub_res.json()["status"] == "published"
-    finally:
-        app.dependency_overrides.clear()
-
-    conn = connect(db_path)
-    try:
-        assert store.verify_event_trial_chain(conn) == (True, [])
-        stored_triggers = {
-            str(row[0]): store._norm_trigger_sql(str(row[1] or ""))
-            for row in conn.execute(
-                "SELECT name, sql FROM sqlite_master "
-                "WHERE type = 'trigger' AND tbl_name = 'event_trials'"
-            )
-        }
-        for name, expected_sql in store.EVENT_TRIAL_TRIGGER_SQL.items():
-            assert stored_triggers[name] == store._norm_trigger_sql(expected_sql)
-
-        rows = [
-            dict(r) for r in conn.execute("SELECT * FROM event_trials ORDER BY id ASC").fetchall()
-        ]
-        assert len(rows) == 2
-
-        r1, r2 = rows
-        expected_spec = "9146aeb6b45699a44dd962dcfe2a5c58d8604a4440914e81cc45e359e9e5f481"
-        expected_fp = "45bdcc333ff5d005fa74b295e90afc05928ed756a45f72731ba1b4461e465ae5"
-        expected_r1_hash = "da74c78647a7361aff645b652b47285c5f5dac124cd7ec40eb38acfce1c4f9f7"
-        expected_r2_hash = "73d734515579a57cf7bf9a66f715eec5b003ed9877265699e3c62d5c0c77db7a"
-
-        assert r1["mode"] == "explore"
-        assert r1["verdict"] == "pass_dev"
-        assert r1["spec_hash"] == expected_spec
-        assert r1["data_fingerprint"] == expected_fp
-        assert r1["perm_seed"] == "d4fb62858ba349a1"
-        assert repr(r1["stat_obs"]) == "11.2058"
-        assert repr(r1["p_value"]) == "4.99975e-05"
-        assert r1["prev_row_hash"] is None
-        assert r1["row_hash"] == expected_r1_hash
-        assert (
-            hashlib.sha256(r1["report_json"].encode("utf-8")).hexdigest()
-            == "2b962a27ee852f50cea1388cfbd01b4601b56457ce12a260d4ae1586979c7e45"
-        )
-
-        assert r2["mode"] == "promote_check"
-        assert r2["verdict"] == "promotable"
-        assert r2["spec_hash"] == expected_spec
-        assert r2["data_fingerprint"] == expected_fp
-        assert r2["perm_seed"] == "d4fb62858ba349a1"
-        assert repr(r2["stat_obs"]) == "11.2058"
-        assert repr(r2["p_value"]) == "4.99975e-05"
-        assert r2["prev_row_hash"] == expected_r1_hash
-        assert r2["row_hash"] == expected_r2_hash
-        assert (
-            hashlib.sha256(r2["report_json"].encode("utf-8")).hexdigest()
-            == "747046cc5a294bc7fbc3988429fc3053eebef75ac341b044b0739d6e64179970"
-        )
-    finally:
-        conn.close()

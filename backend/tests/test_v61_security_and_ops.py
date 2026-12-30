@@ -54,7 +54,6 @@ from fastapi.testclient import TestClient
 from app import db, deps
 from app.cli import main as cli_main
 from app.data import store
-from app.domain import events_validation as ev_val
 from app.domain import strategy_spec as sp
 from app.domain import verify_core
 from app.domain.bars import Bar
@@ -631,83 +630,6 @@ def test_oos_oracle_1_strategy_signal_zero_leak_for_draft_and_open_for_promoted(
         memo.clear()
 
 
-def test_oos_oracle_2_event_co_occurrence_and_event_backtest_cli_zero_oos_leak(
-    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
-) -> None:
-    _clear_auth_env(monkeypatch)
-    db_clean = tmp_path / "ev_clean.sqlite"
-    db_mut = tmp_path / "ev_mut.sqlite"
-    days = _seed_oos_oracle_db(db_clean, oos_mut_mult=1.0)
-    _seed_oos_oracle_db(db_mut, oos_mut_mult=10.0)
-    oos_day_1 = next(d for d in days if d >= "2023-06-01")
-    oos_day_2 = next(d for d in days if d >= "2024-06-01")
-
-    spec = _event_spec_dict()
-    try:
-        c_clean = _client_for_db(db_clean)
-        ev_clean = c_clean.post("/api/events", json=spec).json()
-        co_clean = c_clean.get(f"/api/events/{ev_clean['id']}/co-occurrence").json()
-
-        c_mut = _client_for_db(db_mut)
-        ev_mut = c_mut.post("/api/events", json=spec).json()
-        co_mut = c_mut.get(f"/api/events/{ev_mut['id']}/co-occurrence").json()
-
-        assert co_clean["oos_redacted"] is True
-        assert co_mut["oos_redacted"] is True
-        assert len(co_clean["historical_triggers"]) > 0
-        assert all(t["split"] == "dev" for t in co_clean["historical_triggers"])
-        assert all(
-            t["trigger_date"] < ev_val.FINAL_OOS_START for t in co_clean["historical_triggers"]
-        )
-        assert all(t["split"] == "dev" for t in co_mut["historical_triggers"])
-        assert [t["trigger_date"] for t in co_clean["historical_triggers"]] == [
-            t["trigger_date"] for t in co_mut["historical_triggers"]
-        ]
-    finally:
-        app.dependency_overrides.clear()
-        memo.clear()
-
-    # CLI `tb event-backtest --as-of <OOS_DATE>` must cap `live` at Dev cutoff (0 OOS leak!).
-    spec_path = tmp_path / "draft_ev.json"
-    spec_path.write_text(json.dumps(spec, ensure_ascii=False), encoding="utf-8")
-
-    rc1 = cli_main(
-        ["event-backtest", "--spec", str(spec_path), "--as-of", oos_day_1, "--db", str(db_clean)],
-        now=NOW,
-    )
-    assert rc1 == 0
-    out1 = json.loads(capsys.readouterr().out)
-
-    rc2 = cli_main(
-        ["event-backtest", "--spec", str(spec_path), "--as-of", oos_day_2, "--db", str(db_clean)],
-        now=NOW,
-    )
-    assert rc2 == 0
-    out2 = json.loads(capsys.readouterr().out)
-
-    rc_mut = cli_main(
-        ["event-backtest", "--spec", str(spec_path), "--as-of", oos_day_2, "--db", str(db_mut)],
-        now=NOW,
-    )
-    assert rc_mut == 0
-    out_mut = json.loads(capsys.readouterr().out)
-
-    for payload in (out1, out2, out_mut):
-        live = payload["data"]["live"]
-        assert live["as_of"] is not None
-        assert live["as_of"] < ev_val.FINAL_OOS_START
-        assert live["data_as_of"] is not None
-        assert live["data_as_of"] < ev_val.FINAL_OOS_START
-    # Identical `live` despite 10x OOS DXY=240 spike AND across distinct OOS `--as-of` dates!
-    assert out1["data"]["live"] == out2["data"]["live"]
-    assert out2["data"]["live"] == out_mut["data"]["live"]
-
-
-# ---------------------------------------------------------------------------
-# 2. `tier-map.yaml` Governance Protection for Mode B & Auth-Critical T1 Files
-# ---------------------------------------------------------------------------
-
-
 def test_tier_map_classifies_mode_b_research_as_gate_infra_and_auth_screens_as_t1(
     tmp_path: Path,
 ) -> None:
@@ -868,9 +790,6 @@ def test_human_only_rejects_legacy_write_token_and_blocks_agent_unpublish_overwr
             ).status_code
             == 201
         )
-        ev_draft = client.post("/api/events", json=_event_spec_dict("v61_leg_ev"), headers=leg_hdr)
-        assert ev_draft.status_code == 200
-        ev_leg_id = int(ev_draft.json()["id"])
         st_draft = client.post(
             "/api/strategies",
             json={"key": "v61_leg_st", "spec": _strategy_spec_dict()},
@@ -879,8 +798,6 @@ def test_human_only_rejects_legacy_write_token_and_blocks_agent_unpublish_overwr
         assert st_draft.status_code == 201
         st_leg_id = int(st_draft.json()["id"])
 
-        assert client.post(f"/api/events/{ev_leg_id}/publish", headers=leg_hdr).status_code == 403
-        assert client.post(f"/api/events/{ev_leg_id}/unpublish", headers=leg_hdr).status_code == 403
         assert (
             client.post(f"/api/strategies/{st_leg_id}/promote", headers=leg_hdr).status_code == 403
         )
@@ -966,64 +883,6 @@ def test_human_only_rejects_legacy_write_token_and_blocks_agent_unpublish_overwr
         )
         assert r_st_v2.status_code == 201
         assert client.get(f"/api/strategies/{st_leg_id}").json()["status"] == "unpublished"
-
-        # Published event + published composite parent: agent CANNOT unpublish OR overwrite either!
-        child_ev = client.post(
-            "/api/events", json=_event_spec_dict("v61_child_ev", threshold=130.0), headers=agent_hdr
-        ).json()
-        parent_payload = _event_spec_dict("v61_parent_ev")
-        parent_payload["conditions"] = [
-            {"kind": "event_ref", "reading": "v61_child_ev", "op": "is_true"}
-        ]
-        parent_ev = client.post("/api/events", json=parent_payload, headers=agent_hdr).json()
-        conn2 = db.connect(db_path)
-        try:
-            conn2.execute(
-                "UPDATE events SET status = 'published' WHERE id IN (?, ?)",
-                (ev_leg_id, int(parent_ev["id"])),
-            )
-            conn2.commit()
-        finally:
-            conn2.close()
-        memo.clear()
-
-        assert (
-            client.post(f"/api/events/{ev_leg_id}/unpublish", headers=agent_hdr).status_code == 403
-        )
-        assert (
-            client.post(
-                "/api/events",
-                json=_event_spec_dict("v61_leg_ev", threshold=140.0),
-                headers=agent_hdr,
-            ).status_code
-            == 403
-        )
-        # Updating child of published parent composite event also fails 403 for agent!
-        assert (
-            client.post(
-                "/api/events",
-                json=_event_spec_dict("v61_child_ev", threshold=145.0),
-                headers=agent_hdr,
-            ).status_code
-            == 403
-        )
-        assert client.get(f"/api/events/{ev_leg_id}").json()["status"] == "published"
-        assert client.get(f"/api/events/{parent_ev['id']}").json()["status"] == "published"
-        assert int(child_ev["version"]) == 1
-
-        # Human CAN unpublish and overwrite published events.
-        assert (
-            client.post(f"/api/events/{ev_leg_id}/unpublish", headers=human_hdr).status_code == 200
-        )
-        assert (
-            client.post(
-                "/api/events",
-                json=_event_spec_dict("v61_child_ev", threshold=145.0),
-                headers=human_hdr,
-            ).status_code
-            == 200
-        )
-        assert client.get(f"/api/events/{parent_ev['id']}").json()["status"] == "unpublished"
     finally:
         app.dependency_overrides.clear()
         memo.clear()

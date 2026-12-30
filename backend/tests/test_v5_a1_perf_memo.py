@@ -6,7 +6,6 @@ tb warm expansion, and bit-exact parity of every fast path.
 
 from __future__ import annotations
 
-import argparse
 import math
 import sqlite3
 import threading
@@ -18,22 +17,19 @@ from pathlib import Path
 import pytest
 from fastapi.testclient import TestClient
 
-from app.cli import warm as warm_cli
 from app.data import baskets as data_baskets
 from app.data import longbridge, store
 from app.data.baskets import materialize_baskets
 from app.db import connect, init_db, reset_init_cache
 from app.deps import get_now
-from app.domain import sector_fundamentals as sec_fund
 from app.domain import strategy_validation as sv
 from app.domain.bars import Bar
 from app.domain.edgar_facts import FinancialFact
 from app.main import app
-from app.screens import events as events_screen
 from app.screens import memo
 from app.screens import sectors as sectors_screen
 from app.screens import strategies as strategies_screen
-from app.universe import BASKET_MEMBERS, INDUSTRY_PROXY_MEMBERS
+from app.universe import BASKET_MEMBERS
 
 NOW_THU_OPEN = datetime(2026, 11, 5, 15, 0, tzinfo=UTC)  # Thu 10:00 ET
 NOW_THU_CLOSED = datetime(2026, 11, 5, 21, 5, tzinfo=UTC)  # Thu 16:05 ET
@@ -129,7 +125,6 @@ def isolated_db(tmp_path: Path, monkeypatch) -> Path:
     reset_init_cache()
     memo.clear()
     sectors_screen._clear_tier_cache()
-    events_screen.clear_sector_fundamental_cache()
     strategies_screen.clear_strategy_dev_cache()
     app.dependency_overrides[get_now] = lambda: NOW_THU_OPEN
     init_db(db_file)
@@ -137,7 +132,6 @@ def isolated_db(tmp_path: Path, monkeypatch) -> Path:
     app.dependency_overrides.clear()
     memo.clear()
     sectors_screen._clear_tier_cache()
-    events_screen.clear_sector_fundamental_cache()
     strategies_screen.clear_strategy_dev_cache()
     reset_init_cache()
 
@@ -618,128 +612,9 @@ def test_precompute_diag_cache_historical_as_of_older_than_tier_bar_limit_matche
 # ---------------------------------------------------------------------------
 
 
-def test_events_caching_invalidation_and_radar_watch_only_skips_sector_fundamentals(
-    isolated_db: Path, monkeypatch
-):
-    days = _trading_days(260, start="2025-09-01")
-    as_of = days[-1]
-    conn = connect(isolated_db)
-    _seed_bars(conn, "SPX", days, [5000.0 + i for i in range(len(days))], kind="index")
-    _seed_bars(conn, "VIX", days, [16.0] * (len(days) - 3) + [35.0, 36.0, 37.0], kind="index")
-    for sym in INDUSTRY_PROXY_MEMBERS["SMH"][:4]:
-        _seed_bars(conn, sym, days, [120.0 + 0.1 * i for i in range(len(days))], kind="stock")
-        _seed_sec_facts(conn, sym, as_of)
-    store.bump_generation(conn)
-    conn.commit()
-    conn.close()
-
-    with TestClient(app) as client:
-        e_vix = client.post(
-            "/api/events",
-            json={
-                "key": "watch_vix_spike",
-                "name": "VIX 脉冲观察",
-                "rationale": "验证普通观察池事件照常计算",
-                "conditions": [{"kind": "value", "reading": "VIX", "op": "ge", "threshold": 30.0}],
-                "prompt_active": "VIX 偏高",
-                "prompt_inactive": "VIX 正常",
-            },
-        )
-        assert e_vix.status_code == 200
-        vix_id = e_vix.json()["id"]
-
-        e_sec = client.post(
-            "/api/events",
-            json={
-                "key": "watch_smh_pe_draft",
-                "name": "半导体 PE 观察草稿",
-                "rationale": "未发布草稿不应在雷达冷路径触发 500 股财报聚合",
-                "conditions": [
-                    {"kind": "value", "reading": "SECTOR_PE:SMH", "op": "ge", "threshold": 20.0}
-                ],
-                "prompt_active": "SMH PE 偏高",
-                "prompt_inactive": "SMH PE 正常",
-            },
-        )
-        assert e_sec.status_code == 200
-
-        # 1) GET /api/events and GET /api/events/{id} cache with ETag/304 & invalidate on writes.
-        ev_list = client.get("/api/events")
-        assert ev_list.status_code == 200
-        ev_etag = ev_list.headers.get("etag")
-        assert ev_etag is not None
-        assert client.get("/api/events", headers={"If-None-Match": ev_etag}).status_code == 304
-
-        ev_one = client.get(f"/api/events/{vix_id}")
-        assert ev_one.status_code == 200
-        one_etag = ev_one.headers.get("etag")
-        assert one_etag is not None
-        assert (
-            client.get(f"/api/events/{vix_id}", headers={"If-None-Match": one_etag}).status_code
-            == 304
-        )
-
-        # 2) Radar skips `compute_sector_fundamental_series` for unpromoted watch-only draft,
-        # while still evaluating normal VIX watch candidate accurately!
-        sec_fund_calls = 0
-
-        def fail_sec_fund(*args, **kwargs):
-            nonlocal sec_fund_calls
-            sec_fund_calls += 1
-            raise AssertionError("Watch-only draft must not trigger sector fundamental aggregation")
-
-        monkeypatch.setattr(sec_fund, "compute_sector_fundamental_series", fail_sec_fund)
-        memo.clear()
-        radar_res = client.get("/api/events/radar")
-        assert radar_res.status_code == 200
-        assert sec_fund_calls == 0
-        watch_by_key = {w["key"]: w for w in radar_res.json()["watch_pool"]}
-        assert watch_by_key["watch_vix_spike"]["triggered_today"] is True
-        assert watch_by_key["watch_vix_spike"]["triggered_last_30d"] is True
-        assert "watch_smh_pe_draft" in watch_by_key
-
-        # 3) Archiving an event invalidates cached `/api/events` & `/api/events/{id}` immediately!
-        arch = client.post(f"/api/events/{vix_id}/archive")
-        assert arch.status_code == 200
-        assert arch.json()["status"] == "archived"
-
-        ev_list_after = client.get("/api/events")
-        assert ev_list_after.status_code == 200
-        assert all(ev_item["id"] != vix_id for ev_item in ev_list_after.json()["events"])
-        assert client.get(f"/api/events/{vix_id}").json()["status"] == "archived"
-
-
 # ---------------------------------------------------------------------------
 # 5. Expanded `tb warm` Endpoint Order & Execution
 # ---------------------------------------------------------------------------
-
-
-def test_tb_warm_includes_events_strategies_cross_asset_in_smart_order(isolated_db: Path):
-    names = [name for name, _ in warm_cli.WARM_ENDPOINTS]
-    paths = dict(warm_cli.WARM_ENDPOINTS)
-    assert paths["events_radar"] == "/api/events/radar"
-    assert paths["events"] == "/api/events"
-    assert paths["strategies"] == "/api/strategies"
-    assert paths["cross_asset_profile"] == "/api/math/cross-asset-profile?window=252"
-    assert names.index("sectors") < names.index("momentum")
-    assert names.index("sectors") < names.index("momentum_default")
-    assert names[-1] == "status"
-
-    conn = connect(isolated_db)
-    days = _trading_days(60, start="2026-08-01")
-    _seed_bars(conn, "SPY", days, [100.0 + 0.1 * i for i in range(len(days))])
-    _seed_bars(conn, "XLK", days, [100.0 + 0.2 * i for i in range(len(days))])
-    conn.commit()
-    conn.close()
-
-    with TestClient(app) as tc:
-        ns = argparse.Namespace(base="http://testserver", timeout=30.0, format="json")
-        as_of, data, warnings, all_ok = warm_cli.run_warm(ns, client=tc)
-    assert all_ok is True
-    assert warnings == []
-    assert as_of is not None
-    assert len(data["screens"]) == len(warm_cli.WARM_ENDPOINTS)
-    assert all(s["ok"] for s in data["screens"])
 
 
 def test_tier_universe_snapshot_single_flight_and_bounded_facts_parity(

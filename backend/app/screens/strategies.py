@@ -41,7 +41,6 @@ from app.screens._strategies_bundle import (
     _latest_common_bar_date,
     _load_dev_vix_series,
     _oos_status_enum_dict,
-    _resolve_event_spec_and_meta,
     _strategies_db_watermark,
     _StrategyReadContext,
     _verdict_enum_dict,

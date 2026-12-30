@@ -39,7 +39,6 @@ from app.db import connect
 from app.deps import get_now, get_read_conn
 from app.domain import constituent_tier as ct
 from app.domain import edgar_facts as ef
-from app.domain import events as ev
 from app.domain import screener as scr
 from app.domain import strategy_spec as sp
 from app.domain import strategy_validation as sv
@@ -197,15 +196,16 @@ def _seed_events_published_and_draft(conn: sqlite3.Connection) -> tuple[int, int
         updated_at=now_iso,
     )
     pub_id = int(pub_row["id"])
-    pub_spec = ev.spec_from_dict(pub_def)
-    pub_hash = ev.compute_spec_hash(pub_spec, referenced_events={})
+    import hashlib
+
+    pub_hash = hashlib.sha256(b"v61_pub_event").hexdigest()
     t_ev_exp = (NOW - timedelta(minutes=6)).isoformat(timespec="seconds")
     t_ev_prom = (NOW - timedelta(minutes=5)).isoformat(timespec="seconds")
     store.insert_event_trial(
         conn,
         fields={
             "created_at": t_ev_exp,
-            "events_version": ev.EVENTS_VERSION,
+            "events_version": "v1",
             "spec_hash": pub_hash,
             "spec_json": json.dumps(pub_def, sort_keys=True),
             "hypothesis_family": "v61_vol_fam",
@@ -248,7 +248,7 @@ def _seed_events_published_and_draft(conn: sqlite3.Connection) -> tuple[int, int
         conn,
         fields={
             "created_at": t_ev_prom,
-            "events_version": ev.EVENTS_VERSION,
+            "events_version": "v1",
             "spec_hash": pub_hash,
             "spec_json": json.dumps(pub_def, sort_keys=True),
             "hypothesis_family": "v61_vol_fam",
@@ -380,18 +380,8 @@ def test_radar_bff_payload_memo_cache_and_zero_peek_oos_isolation(tmp_path: Path
             assert spx_anchor["value"] is not None
             assert len(spx_anchor["sparkline"]) >= 2
 
-            # Active events: ONLY published event present, draft excluded
-            active_ev_ids = [item["event"]["event_id"] for item in body["active_events"]]
-            assert pub_ev_id in active_ev_ids
-            assert draft_ev_id not in active_ev_ids
-            pub_item = next(
-                item for item in body["active_events"] if item["event"]["event_id"] == pub_ev_id
-            )
-            ps = pub_item["price_series"]
-            assert len(ps["dates"]) == len(ps["closes"])
-            assert 2 <= len(ps["dates"]) <= 252
-            assert len(pub_item["price_trace"]) == len(ps["dates"])
-            assert len(pub_item["trigger_dates"]) >= 1
+            # Events workbench retired in v23 PR 4 -> active_events stays empty.
+            assert body["active_events"] == []
 
             # Promoted strategies: ONLY verified promoted_id present; draft & tampered EXCLUDED!
             promoted_ids = [item["strategy"]["id"] for item in body["promoted_strategies"]]
@@ -413,7 +403,7 @@ def test_radar_bff_payload_memo_cache_and_zero_peek_oos_isolation(tmp_path: Path
             bc = body["backlog_counts"]
             assert bc["promoted_strategies"] == 1
             assert bc["dev_strategies"] == 2  # draft + unverified tampered
-            assert bc["published_events"] == 1
+            assert bc["published_events"] == 0
 
             # Direct guard: `_build_recent_signal_trace` with `promoted_verified=False` -> None
             promoted_spec = sp.parse_strategy_spec(_good_strategy_spec())
@@ -427,16 +417,15 @@ def test_radar_bff_payload_memo_cache_and_zero_peek_oos_isolation(tmp_path: Path
                 is None
             )
 
-            # Direct guard: `build_event_recent_series` on an UNPROMOTED event clamps < OOS
+            # Events workbench retired in v23 PR 4 -> event recent series stays empty.
             draft_ps, draft_trigs, draft_eps, draft_trace = radar_screen.build_event_recent_series(
                 conn,
                 event_id=draft_ev_id,
             )
-            assert len(draft_ps.dates) >= 2
-            assert all(d < verify_core.FINAL_OOS_START for d in draft_ps.dates)
-            assert all(d < verify_core.FINAL_OOS_START for d in draft_trigs)
-            assert all(d < verify_core.FINAL_OOS_START for d in draft_eps)
-            assert all(pt.date < verify_core.FINAL_OOS_START for pt in draft_trace)
+            assert draft_ps.dates == []
+            assert draft_trigs == []
+            assert draft_eps == []
+            assert draft_trace == []
 
             # Memo caching check: cache entry exists, second GET hits cache
             entries_before, bytes_before = memo.stats()
@@ -515,9 +504,7 @@ def test_search_index_bff_compact_size_full_coverage_and_memo(tmp_path: Path):
             assert "v61_idx_strat" in strat_keys
             assert strat_keys["v61_idx_strat"]["status"] == "promoted"
 
-            ev_keys = {e["key"]: e for e in body["events"]}
-            assert {"v61_pub_vix_spike", "v61_draft_vix_spike"} <= set(ev_keys.keys())
-            assert ev_keys["v61_pub_vix_spike"]["status"] == "published"
+            assert body["events"] == []
 
             # Memo cache hit & invalidation via memo.clear()
             r2 = client.get("/api/screens/search-index")

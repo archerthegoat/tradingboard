@@ -26,7 +26,7 @@ from app.data import store
 from app.db import connect
 from app.deps import get_now
 from app.domain import dossier as d
-from app.domain import events as ev_domain
+from app.domain import series_core as ev_domain
 from app.domain import share_basis as sb
 from app.domain import valuation as v
 from app.domain.bars import Bar

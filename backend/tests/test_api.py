@@ -165,7 +165,6 @@ def test_retired_legacy_v1_routes_are_absent_from_openapi(client):
         "/api/screens/search-index",
         "/api/screens/research-inbox",
         "/api/valuation/calc",
-        "/api/events",
         "/api/strategies/combine",
         "/api/news/briefs",
         "/api/news/metrics",

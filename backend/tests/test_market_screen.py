@@ -205,23 +205,3 @@ def test_mini_charts_cover_one_year(client):
     spx = charts["spx"]
     assert [line["name"] for line in spx["lines"]] == ["SPX", "200 日均线"]
     assert len(spx["lines"][0]["points"]) == 252
-
-
-def test_market_vix_ratio_prefers_cboe_vix3m_over_lagging_fred_vix3m(client):
-    from app.screens import events as events_screen
-
-    seed("VIX", [20.0] * 29 + [25.0])
-    # FRED VIX3M lags by 1 session (29 pts), while official CBOE_VIX3M is current (30 pts).
-    seed_series("VIX3M", [20.0] * 29)
-    seed_series("CBOE_VIX3M", [20.0] * 29 + [25.0])
-    by_key = cards(client.get("/api/screens/market").json())
-    assert by_key["VIX_RATIO"]["as_of"] == by_key["VIX"]["as_of"]
-    assert by_key["VIX_RATIO"]["value"] == pytest.approx(1.0)
-
-    # Events screen `VIX_RATIO` series matches MarketPage freshness preference.
-    conn = connect()
-    try:
-        ev_inputs = events_screen.load_event_inputs(conn, needed_readings=frozenset({"VIX_RATIO"}))
-    finally:
-        conn.close()
-    assert ev_inputs.series["VIX_RATIO"][-1] == (by_key["VIX"]["as_of"], pytest.approx(1.0))

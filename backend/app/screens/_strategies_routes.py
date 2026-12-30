@@ -25,17 +25,14 @@ from app.domain import portfolio_combiner as pc
 from app.domain import strategy_spec as sp
 from app.domain import strategy_validation as sv
 from app.domain import verify_core
-from app.screens import events as events_screen
 from app.screens import memo
 from app.screens._strategies_bundle import (
     _check_upstream_events_not_drifted,
-    _collect_spec_event_ref_tuples,
     _compute_dev_cutoff_from_bars,
     _compute_dev_sim_data_hash,
     _invalidate_strategy_caches,
     _latest_common_bar_date,
     _load_dev_vix_series,
-    _resolve_event_spec_and_meta,
     _strategies_db_watermark,
     _StrategyReadContext,
     build_target_exposure_signal,
@@ -424,30 +421,10 @@ def run_strategy_trial_endpoint(
             else:
                 pass
         if resolved_refs:
-            latest_ev_specs, _, ev_by_kv = events_screen._latest_specs_and_versions(conn)
-            for ek, ever_str, esh, evs_ver in _collect_spec_event_ref_tuples(validated_spec):
-                if (
-                    _resolve_event_spec_and_meta(
-                        conn,
-                        event_key=ek,
-                        event_version=ever_str,
-                        event_spec_hash=esh,
-                        events_version=evs_ver,
-                        latest_specs=latest_ev_specs,
-                        by_kv=ev_by_kv,
-                        require_ledger=True,
-                    )
-                    is None
-                ):
-                    raise HTTPException(
-                        status_code=409,
-                        detail=(
-                            f"上游引用事件 {ek}（{esh[:12]}）定义键不匹配或子事件哈希已漂移，"
-                            "禁止进入策略试验"
-                        ),
-                    )
-                else:
-                    pass
+            raise HTTPException(
+                status_code=422,
+                detail="事件验证栈已于 v23 PR 4 退役，不再支持创建依赖 event_ref 的新试验",
+            )
         else:
             pass
 

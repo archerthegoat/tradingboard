@@ -1047,27 +1047,16 @@ def test_registry_invariants_local_only_rejection_and_no_fallback_on_down_server
     ev_spec = d5a_env["tmp_path"] / "local_only_event.json"
     ev_spec.write_text("{}", encoding="utf-8")
 
-    # Explicit `--api` rejected on `schema`, `legacy check`, `event-backtest`
-    for argv in (
-        ["schema", "list", "--api", "http://testserver"],
-        ["legacy", "check", "--api", "http://testserver"],
-        ["event-backtest", "--spec", str(ev_spec), "--api", "http://testserver"],
-    ):
+    # Explicit `--api` rejected on `schema` (legacy check & event-backtest retired in v23 PR 4)
+    for argv in (["schema", "list", "--api", "http://testserver"],):
         rc, out, err = _run_cli(argv, capsys)
         assert rc == EXIT_VALIDATION and out == "", f"expected exit 10 for {argv}"
         assert json.loads(err)["error"]["code"] == "api_transport_unsupported"
     assert opened_db == []
 
-    # `TRADINGBOARD_API_URL` env rejects local-only commands while `schema` stays offline
+    # `TRADINGBOARD_API_URL` env keeps `schema` offline
     monkeypatch.delenv("TRADINGBOARD_DB", raising=False)
     monkeypatch.setenv("TRADINGBOARD_API_URL", "http://testserver")
-    for argv in (
-        ["legacy", "check"],
-        ["event-backtest", "--spec", str(ev_spec)],
-    ):
-        rc, out, err = _run_cli(argv, capsys)
-        assert rc == EXIT_VALIDATION and out == ""
-        assert json.loads(err)["error"]["code"] == "api_transport_unsupported"
 
     rc_sc, out_sc, err_sc = _run_cli(["schema", "list"], capsys)
     assert rc_sc == EXIT_OK and err_sc == ""

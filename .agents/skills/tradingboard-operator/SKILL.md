@@ -24,11 +24,13 @@ description: >-
   passive structured push APIs (`PUT /api/watchlist/sync`, `POST/GET /api/news/briefs`,
   `POST /api/news/metrics` Day-0 T+1 PIT `NEWS_*`), read-only `spx-weekly-priors`
   (`tb.spx_weekly_priors/1`), `/api/calendar/macro`, `rotation-pullbacks`,
-  `production-signals` (`tb.production_signals/1`), unified 5Y valuation percentiles &
-  reverse-DCF distortion guards, Event vs Strategy separation + Multi-Strategy Combiner
-  (`GET /api/strategies/combine`), health & ledger integrity checks, mandatory zero-LLM
-  `dossier/1` grounding verification (`tb valuation dossier verify-grounding`),
-  `tb math`, `tb simulate`, `strategy-proto-v1.5` (v1.4 frozen) & two-stage `qualify`,
+  `production-signals` (`tb.production_signals/2`, D2 Option A descriptive-only until
+  `strategy-proto-v1.6` promoted + Tier A `F1_MOM + F2_LOW_RISK` sector leadership;
+  P3 shadow retired), Migration #36 (`user_version=36`: `strategy-proto-v1.6`,
+  `archived_legacy_protocol`, `cs_factors`, `cs_scores`, `cs_factor_eval`,
+  `cs_forward_ledger`), `/api/quant/cross-section` & `/api/quant/factors`, clean-slate
+  4-card `/quant` desk (Events verification stack & Monte Carlo simulation stack retired
+  with historical SQLite tables kept strictly read-only),
   hardened 7x24 Loop (b) orchestration, the 3-role external multi-agent protocol, and
   the 10-code semantic exit-code playbook.
 ---
@@ -430,37 +432,22 @@ across `metrics`, `factors`, `vol`, `cov`, `pca`, `stationarity`, and
 
 ---
 
-## 5. Deterministic Non-Gaussian Monte Carlo Simulation (`tb simulate`)
+## 5. Cross-Sectional Factor Engine (`tb quant`) & Retired Monte Carlo / Events
 
-Five deterministic, seed-reproducible engines (no Gaussian i.i.d. assumptions),
-supporting both `--db` and `--api`:
-- `block_bootstrap`: Stationary Block Bootstrap (Politis-Romano geometric lengths)
-- `cbb`: Circular Block Bootstrap (fixed wrap-around blocks)
-- `timing_jitter`: Entry/exit timing lag + cost/friction sensitivity stress
-- `regime_stress`: Markov volatility-regime resampling (`empirical_markov`, `crisis_2x_overweight`, `vol_shock_onset`)
-- `garch_fhs`: GARCH(1,1) Filtered Historical Simulation (`empirical_fhs` or `student_t`)
-
-**Anti-OOS-Oracle Rule**: Non-promoted strategies/events are restricted to
-`--split dev_only` (requesting `full_unsealed` returns HTTP `409` / exit `12`).
-Saving (`--save`) deduplicates by `(spec_hash, data_fingerprint, config_hash)`
-unless `--force-new` is passed, and is suppressed under `--dry-run`.
+Monte Carlo simulation (`tb simulate`) and Events verification (`tb events`) were
+**retired in v23 PR 4** (historical SQLite tables `events`, `event_trials`,
+`strategy_trials`, `strategies`, and `cs_forward_ledger` remain strictly read-only).
+Cross-sectional factors (`factor-proto-v1`, Tier A `clean` vs Tier B `live_rank_only`)
+are exposed via `tb quant`:
 
 ```bash
-# Required 3 Dev MC runs for Wave D2 promote-check eligibility (run with TB_AGENT_TOKEN):
-tb simulate run --strategy 12 --method block_bootstrap --n-paths 2000 --horizon 252 --save --compact
-tb simulate run --strategy 12 --method timing_jitter --n-paths 2000 --horizon 252 --save --compact
-tb simulate run --strategy 12 --method regime_stress --scenario crisis_2x_overweight --n-paths 2000 --horizon 252 --save --compact
-
-# Additional GARCH-FHS fat-tail stress & saved-run inspection / diff (deltas = B - A)
-tb simulate run --strategy 12 --method garch_fhs --innovations student_t --student-t-df 4.0 --save --compact
-tb simulate list --strategy 12 --limit 20 --api http://127.0.0.1:4200 --compact
-tb simulate get 101 --compact
-tb simulate compare 101 102 --compact
+tb quant ranks --tier A --factor composite --api http://127.0.0.1:4200 --compact
+tb quant factors --tier A --api http://127.0.0.1:4200 --compact
 ```
 
 ---
 
-## 6. Research-to-Signal Pipeline, `strategy-proto-v1.3`, Two-Stage `qualify` & Starter Pack
+## 6. Research-to-Signal Pipeline, `strategy-proto-v1.6` & Two-Stage `qualify`
 
 ### 6.1 Starter Pack Benchmark & Defense Templates (`D3`: `examples/strategies/`)
 
@@ -548,46 +535,14 @@ tb strategies qualify \
   --min-sharpe 0.3 --max-dd-pct 35 --min-active-ratio 0.10 \
   --api http://127.0.0.1:4200 --compact
 
-# Stage 1 -> Stage 2 budget-capped full D2+MC qualification (TB_AGENT_TOKEN only)
+# Stage 1 -> Stage 2 budget-capped qualification (TB_AGENT_TOKEN only)
 tb strategies qualify \
   --spec examples/strategies/02_carver_ewmac_cross_asset_cov_vol.json \
   --commit --max-daily-trials 5 --budget-file /path/to/state/budget.json \
   --api http://127.0.0.1:4200 --format md
-
-# Two-stage Event qualification (Stage 1 episodes/excess -> Stage 2 explore)
-tb events qualify \
-  --spec candidate_event.json --family macro_credit_v1 \
-  --min-episodes 5 --min-excess-pp 1.0 \
-  --commit --max-daily-trials 5 --budget-file /path/to/state/budget.json \
-  --api http://127.0.0.1:4200 --compact
 ```
 
-### 6.4 Manual Events Pipeline (`TB_AGENT_TOKEN` for Dev · `TB_HUMAN_TOKEN` for OOS/Publish)
-
-```bash
-# --- Agent phase (TB_AGENT_TOKEN) ---
-tb events catalog --api http://127.0.0.1:4200 --compact
-tb events create --spec event_spec.json --compact
-tb events backtest 7 --compact
-tb events explore --family macro_credit_v1 --event 7 --compact
-tb events trials --family macro_credit_v1 --compact
-tb math regime-matrix --event 7 --compact
-tb simulate run --event 7 --method block_bootstrap --save --compact
-
-# --- Human-privileged phase (TB_HUMAN_TOKEN ONLY; agents receive 403 / exit 14) ---
-# Requires BOTH --confirm-oos-peek AND exact --expected-peeks-used <N>
-tb events promote-check --family macro_credit_v1 --event 7 \
-  --confirm-oos-peek --expected-peeks-used 0 --api http://127.0.0.1:4200 --compact
-tb events publish 7 --confirm-publish --api http://127.0.0.1:4200 --compact
-
-# --- Monitoring & non-destructive lifecycle hygiene ---
-tb events radar --compact
-tb events timeline 7 --compact
-tb events unpublish 7 --compact
-tb events archive 7 --compact                       # Soft archive only; trials remain immutable
-```
-
-### 6.5 Manual Strategies Pipeline & Signal Consumption
+### 6.4 Manual Strategies Pipeline & Signal Consumption
 
 ```bash
 # --- Agent phase (TB_AGENT_TOKEN) ---
@@ -598,12 +553,9 @@ tb strategies trials --family faber_spy_sma200 --compact
 tb strategies tearsheet 12 --api http://127.0.0.1:4200 --compact
 tb strategies compare 12,15 --compact
 
-# Mandatory Dev math & all 3 Dev MC runs (must pass P95 MaxDD <= max_tolerable_dd_pct)
+# Mandatory Dev math checks
 tb math metrics --strategy 12 --compact
 tb math regime-matrix --strategy 12 --include-cross-asset --compact
-tb simulate run --strategy 12 --method block_bootstrap --save --compact
-tb simulate run --strategy 12 --method timing_jitter --save --compact
-tb simulate run --strategy 12 --method regime_stress --scenario crisis_2x_overweight --save --compact
 
 # --- Human-privileged phase (TB_HUMAN_TOKEN ONLY; agents receive 403 / exit 14) ---
 tb strategies promote-check --strategy 12 \

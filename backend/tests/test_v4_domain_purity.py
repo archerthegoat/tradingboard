@@ -30,7 +30,7 @@ DOMAIN_DIR = REPO_ROOT / "backend" / "app" / "domain"
 FROZEN_V33_PURE_STDLIB_MODULES: tuple[str, ...] = (
     "verify_core.py",
     "total_return.py",
-    "events_validation.py",
+    "series_core.py",
     "strategy_spec.py",
     "strategy_primitives.py",
     "strategy_engine.py",
@@ -40,7 +40,6 @@ FROZEN_V33_PURE_STDLIB_MODULES: tuple[str, ...] = (
 V4_NUMERICAL_DOMAIN_MODULES: tuple[str, ...] = (
     "quant_math.py",
     "regime_stability.py",
-    "monte_carlo.py",
     "strategy_fast.py",
 )
 

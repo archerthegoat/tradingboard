@@ -19,6 +19,7 @@ import { useReportAiContext } from '@/components/AiWorkspaceContext'
 import { StatusBadge } from '@/components/Primitives'
 import { useQuickFact } from '@/components/QuickFactContext'
 import { cn } from '@/lib/utils'
+import { quantCrossSectionQuery } from '@/pages/quant/quantHelpers'
 import {
   buildCabinetEntries,
   buildCliSyncFallbackCommand,
@@ -108,6 +109,14 @@ export function PortfolioPage() {
   }, [watchlistOverview, watchOverview])
 
   const snapQ = useQuery(instrumentsSnapshotQuery(allSymbols))
+  const csQ = useQuery(quantCrossSectionQuery('B', 'composite'))
+  const csDecileBySymbol = useMemo(() => {
+    const map = new Map<string, number>()
+    for (const row of csQ.data?.rows ?? []) {
+      if (row.decile != null) map.set(row.symbol.trim().toUpperCase(), row.decile)
+    }
+    return map
+  }, [csQ.data?.rows])
   const snapshotBySymbol = useMemo(() => {
     const map = new Map<string, NonNullable<NonNullable<typeof snapQ.data>['items']>[number]>()
     for (const item of snapQ.data?.items ?? []) map.set(item.symbol.trim().toUpperCase(), item)
@@ -134,8 +143,9 @@ export function PortfolioPage() {
         dossiers,
         pendingDossiers,
         snapshotBySymbol,
+        csDecileBySymbol,
       }),
-    [watchlistOverview, watchOverview, watchlistAlerts, dossiers, pendingDossiers, snapshotBySymbol],
+    [watchlistOverview, watchOverview, watchlistAlerts, dossiers, pendingDossiers, snapshotBySymbol, csDecileBySymbol],
   )
 
   const showCsDecile = useMemo(() => allRows.some((r) => r.csDecile != null), [allRows])

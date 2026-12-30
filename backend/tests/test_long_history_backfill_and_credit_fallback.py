@@ -9,11 +9,9 @@ from pathlib import Path
 import httpx
 import pytest
 
-from app.actions import backfill, massive_refresh, refresh
+from app.actions import backfill, massive_refresh
 from app.data import fred, store
 from app.db import connect
-from app.domain import events as ev
-from app.domain import events_validation as ev_val
 from app.domain.bars import Bar
 
 NOW = datetime(2026, 12, 8, 15, 0, tzinfo=UTC)
@@ -215,37 +213,3 @@ def test_daily_fred_macro_refresh_force_preserves_pre_2010_backfilled_bars():
         assert next(b for b in stored if b.date == post_days[0]).close == pytest.approx(3.85)
     finally:
         conn.close()
-
-
-def test_baa10y_credit_fallback_is_strictly_t1_causal_and_preserves_post_2010_states():
-    """Pre-2010 BAA10Y credit fallback must apply T+1 availability shift, 5d staleness cap,
-    two-state {normal, high} mapping at 2.75%, and never modify already-known credit states."""
-    credit_hist = [
-        ("2008-10-03", "unknown"),  # Friday — Friday obs 3.50% is NOT available until Monday!
-        ("2008-10-06", "unknown"),  # Monday — Friday obs 3.50% becomes available (>= 2.75 -> high)
-        ("2008-10-15", "unknown"),  # 9 days after Monday avail -> stale (> 5d -> unknown)
-        (
-            "2010-06-01",
-            "normal",
-        ),  # Post-2010 known state -> MUST NOT be overwritten even if BAA10Y>=2.75
-    ]
-    baa10y = [
-        ("2008-10-02", 2.40),  # Thu -> avail Fri 2008-10-03 (< 2.75 -> normal)
-        ("2008-10-03", 3.50),  # Fri -> avail Mon 2008-10-06 (>= 2.75 -> high)
-        (
-            "2010-05-31",
-            4.10,
-        ),  # Mon -> avail Tue 2010-06-01 (ignored because credit already normal!)
-    ]
-    filled = ev.fill_credit_channel_with_baa10y(credit_hist, baa10y, avail_rule="t1")
-    assert filled == [
-        ("2008-10-03", "normal"),
-        ("2008-10-06", "high"),
-        ("2008-10-15", "unknown"),
-        ("2010-06-01", "normal"),
-    ]
-    assert any(name == "DOTCOM_2000" for name, _, _ in ev_val.CRISIS_WINDOWS)
-    assert fred.SPECS["US2Y"].history_start == "1986-01-01"
-    assert fred.SPECS["REAL10Y"].history_start == "2003-01-02"
-    assert "NDX" not in fred.MACRO_BAR_SERIES
-    assert {"SPX", "NDX", "DJI", "RUT", "VIX", "US10Y", "US3M"} <= refresh._NON_SPLIT_BAR_SYMBOLS
