@@ -418,7 +418,14 @@ def add_strategies_subcommands(st_actions: argparse._SubParsersAction, add_commo
     sub_list.add_argument("--key", default=None, help="按策略 key 过滤")
     sub_list.add_argument(
         "--status",
-        choices=("draft", "backtested", "promoted", "unpublished", "archived"),
+        choices=(
+            "draft",
+            "backtested",
+            "promoted",
+            "unpublished",
+            "archived",
+            "archived_legacy_protocol",
+        ),
         default=None,
     )
     sub_list.add_argument("--include-archived", action="store_true", help="包含已软归档策略")

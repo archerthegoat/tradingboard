@@ -644,7 +644,7 @@ function strategyGroupPriority(g: StrategyGroup): number {
   const rec = g.promotedVersion ?? g.latest
   if (g.promotedVersion != null || rec.status === 'promoted') return 0
   if (rec.status === 'unpublished') return 5
-  if (rec.status === 'archived') return 6
+  if (rec.status === 'archived' || rec.status === 'archived_legacy_protocol') return 6
   const v = resolveStrategyVerdict(rec)
   if (rec.promotable_trial_id != null || v === 'promotable') return 1
   if (v === 'pass_dev') return 2

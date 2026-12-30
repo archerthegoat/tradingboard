@@ -263,7 +263,7 @@ def _build_event_strategy_lineage_maps(
     try:
         strat_rows = conn.execute(
             "SELECT id, key, version, status, definition_json FROM strategies "
-            "WHERE status != 'archived' "
+            "WHERE status NOT IN ('archived', 'archived_legacy_protocol') "
             "ORDER BY key ASC, CASE status WHEN 'promoted' THEN 0 ELSE 1 END ASC, version DESC"
         ).fetchall()
     except sqlite3.OperationalError:

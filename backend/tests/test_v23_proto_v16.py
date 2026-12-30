@@ -24,6 +24,7 @@ from __future__ import annotations
 
 import json
 import math
+import random
 import sqlite3
 from datetime import UTC, date, datetime, timedelta
 from pathlib import Path
@@ -36,9 +37,14 @@ from app.cli import main as cli_main
 from app.cli import proto_v16 as proto_v16_cli
 from app.data import store
 from app.domain import calendar as cal
+from app.domain import strategy_engine as eng
 from app.domain import strategy_spec as sp
 from app.domain import strategy_validation as sv
+from app.domain import total_return as tr
 from app.domain import verify_core
+from app.domain.bars import Bar
+from app.screens import _events_v8
+from app.screens import radar as radar_screen
 
 NOW = datetime(2026, 12, 30, 12, 0, tzinfo=UTC)
 
@@ -927,3 +933,296 @@ def test_rerun_v16_22_dev_only_zero_oos_and_auto_archives(
         assert store.count_total_registered_strategy_trials(conn2) == 1
     finally:
         conn2.close()
+
+
+# ---------------------------------------------------------------------------
+# 5. Direct `validate_strategy` v1.5 vs v1.6 parity, costs, DSR, & status filters
+# ---------------------------------------------------------------------------
+
+
+def _build_dev_bundle(
+    n_days: int = 900,
+    *,
+    start_date: date = date(2019, 1, 2),
+) -> eng.MarketDataBundle:
+    days = _nyse_days(start_date, n_days)
+    spy_bars: list[Bar] = []
+    shy_bars: list[Bar] = []
+    px_spy = 100.0
+    px_shy = 82.0
+    rng = random.Random(42)
+    for i, d_str in enumerate(days):
+        ret_spy = 0.0002 + rng.gauss(0.0, 0.011)
+        op_s = max(1.0, px_spy * (1.0 + 0.25 * ret_spy))
+        cl_s = max(1.0, px_spy * (1.0 + ret_spy))
+        spy_bars.append(
+            Bar(
+                date=d_str,
+                open=round(op_s, 4),
+                high=round(max(op_s, cl_s) * 1.003, 4),
+                low=round(min(op_s, cl_s) * 0.997, 4),
+                close=round(cl_s, 4),
+                volume=1_000_000.0,
+            )
+        )
+        px_spy = cl_s
+
+        ret_shy = 0.0001 + 0.0002 * math.sin(i * 0.2)
+        op_b = max(1.0, px_shy * (1.0 + 0.2 * ret_shy))
+        cl_b = max(1.0, px_shy * (1.0 + ret_shy))
+        shy_bars.append(
+            Bar(
+                date=d_str,
+                open=round(op_b, 4),
+                high=round(max(op_b, cl_b) * 1.001, 4),
+                low=round(min(op_b, cl_b) * 0.999, 4),
+                close=round(cl_b, 4),
+                volume=1_000_000.0,
+            )
+        )
+        px_shy = cl_b
+
+    cov = tr.DividendCoverageWindow(synced_from=days[0], synced_to=days[-1])
+    return eng.MarketDataBundle(
+        bars_by_symbol={"SPY": tuple(spy_bars), "SHY": tuple(shy_bars)},
+        dividends_by_symbol={},
+        coverage_by_symbol={"SPY": cov, "SHY": cov},
+        us3m_fixings=tuple((d, 2.5) for d in days),
+        event_timelines={},
+        event_metadata={},
+        symbol_data_tiers={"SPY": "tradeable_etf", "SHY": "tradeable_etf"},
+    )
+
+
+def test_v15_omits_dev_gate_details_and_v16_enforces_breakeven_dsr_and_no_underpowered() -> None:
+    bundle = _build_dev_bundle(n_days=900)
+    spec = _make_single_spec("SPY", "Parity Check Spec", window=30, objective="risk_adjusted")
+
+    rep_v15 = sv.validate_strategy(
+        spec,
+        bundle,
+        mode="explore",
+        protocol_version=sp.STRATEGY_PROTOCOL_VERSION_V1_5,
+        n_trials_lineage=1,
+    )
+    assert "dev_gate_details" not in rep_v15.to_dict()
+
+    rep_v16 = sv.validate_strategy(
+        spec,
+        bundle,
+        mode="explore",
+        protocol_version=sp.STRATEGY_PROTOCOL_VERSION_V1_6,
+        n_trials_lineage=500,
+    )
+    d16 = rep_v16.to_dict()
+    assert "dev_gate_details" in d16
+    assert rep_v16.verdict == "fail_dev"
+    assert rep_v16.verdict != "inconclusive_underpowered"
+    assert "v16_dsr_below_095" in rep_v16.fail_reasons
+    assert d16["dev_gate_details"]["dsr"]["passed"] is False
+    assert d16["dev_gate_details"]["dsr"]["n_trials_lineage"] == 500
+    assert d16["dev_gate_details"]["costs"]["required_multiplier"] == 3.0
+
+    # High-friction spec triggers v16_breakeven_below_3x explicitly.
+    hi_cost_raw: dict[str, Any] = {
+        **sp.semantic_spec_dict(spec),
+        "name": "High Cost V16 Spec",
+        "description": "High transaction cost fixture to verify 3.0x breakeven gate.",
+    }
+    hi_cost_raw["execution"] = {
+        **hi_cost_raw["execution"],
+        "commission_bps": 120.0,
+        "spread_bps": 40.0,
+        "slippage_bps": 40.0,
+    }
+    hi_cost_spec = sp.parse_strategy_spec_json(json.dumps(hi_cost_raw))
+    rep_hi = sv.validate_strategy(
+        hi_cost_spec,
+        bundle,
+        mode="explore",
+        protocol_version=sp.STRATEGY_PROTOCOL_VERSION_V1_6,
+        n_trials_lineage=10,
+    )
+    assert "v16_breakeven_below_3x" in rep_hi.fail_reasons
+    hi_costs = rep_hi.to_dict()["dev_gate_details"]["costs"]
+    assert hi_costs["passed"] is False
+    assert hi_costs["required_multiplier"] == 3.0
+
+
+def test_archived_legacy_protocol_cli_screens_filtering_and_promoted_keeper(
+    tmp_path: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    db_path = tmp_path / "status_filters.sqlite"
+    conn = db.connect(db_path, readonly=False)
+    try:
+        # Insert an event so _events_v8 lineage maps have an active target.
+        ev_key = "v16_test_ev"
+        ev_def = json.dumps({"key": ev_key, "name": "Test Event", "conditions": []})
+        conn.execute(
+            "INSERT INTO events (key, version, status, definition, updated_at) "
+            "VALUES (?, 1, 'published', ?, '2026-12-01T00:00:00+00:00')",
+            (ev_key, ev_def),
+        )
+
+        # Older v1 of duplicate key is promoted (preceded by valid explore pass_dev row per G1).
+        s_prom = _make_single_spec("SPY", "Dup Promoted V1", window=35)
+        fam_prom = sv.derive_strategy_hypothesis_family(
+            s_prom, {}, protocol_version=sp.STRATEGY_PROTOCOL_VERSION
+        )
+        lin_prom_exp = {
+            "refs": [],
+            "event_trials_watermark_id": 0,
+            "event_trials_head_hash": None,
+            "event_families": [],
+            "strategy_family_trials_incl": 1,
+            "strategy_family_peeks_before": 0,
+            "n_trials_lineage": 1,
+            "lineage_peeks_before": 0,
+            "oos_scored_start": None,
+            "embargo_sessions": sp.effective_embargo_sessions(s_prom),
+        }
+        store.insert_strategy_trial(
+            conn,
+            fields=_trial_fields(
+                s_prom,
+                proto=sp.STRATEGY_PROTOCOL_VERSION,
+                fam=fam_prom,
+                created_at="2026-12-01T00:00:30+00:00",
+                lin=lin_prom_exp,
+                p_value=0.01,
+                mode="explore",
+                verdict="pass_dev",
+                dev_pass=1,
+                is_first=1,
+            ),
+        )
+        lin_prom = {
+            **lin_prom_exp,
+            "oos_scored_start": "2023-01-03",
+        }
+        prom_fields = _trial_fields(
+            s_prom,
+            proto=sp.STRATEGY_PROTOCOL_VERSION,
+            fam=fam_prom,
+            created_at="2026-12-01T00:01:00+00:00",
+            lin=lin_prom,
+            p_value=0.01,
+            mode="promote_check",
+            verdict="promotable",
+            dev_pass=1,
+            is_first=0,
+        )
+        prom_fields["fdr_m"] = 1
+        prom_fields["fdr_threshold"] = verify_core.FDR_ALPHA
+        prom_fields["fdr_pass"] = 1
+        prom_fields["oos_pass"] = 1
+        prom_fields["oos_end"] = "2025-12-31"
+        prom_fields["n_sessions_oos"] = 500
+        prom_fields["oos_peek_count"] = 1
+        prom_fields["evidence_grade"] = "dev_significant_oos_consistent"
+        prom_rep = json.loads(str(prom_fields["report_json"]))
+        prom_rep["fdr_pass"] = True
+        prom_rep["oos_pass"] = True
+        prom_rep["oos_peek_count"] = 1
+        prom_rep["evidence_grade"] = "dev_significant_oos_consistent"
+        prom_rep["oos"] = {
+            "status": "pass",
+            "oos_scored_start": "2023-01-03",
+            "oos_end": "2025-12-31",
+            "n_sessions": 500,
+        }
+        prom_fields["report_json"] = json.dumps(prom_rep, sort_keys=True)
+        store.insert_strategy_trial(conn, fields=prom_fields)
+
+        r_prom = store.create_strategy_version(
+            conn,
+            key="xasset8_tsmom_covvol_m_v2",
+            spec_hash=s_prom.spec_hash(),
+            definition_json=_spec_json(s_prom),
+            created_at="2026-12-01T00:02:00+00:00",
+            status="promoted",
+        )
+        # Newer v2 of the same duplicate key is draft -> MUST be archived while v1 stays promoted!
+        s_draft = _make_single_spec("SPY", "Dup Newer Draft V2", window=45)
+        r_draft = store.create_strategy_version(
+            conn,
+            key="xasset8_tsmom_covvol_m_v2",
+            spec_hash=s_draft.spec_hash(),
+            definition_json=_spec_json(s_draft),
+            created_at="2026-12-02T00:00:00+00:00",
+            status="draft",
+        )
+
+        # Retired legacy strategy referencing the event (to test _events_v8 filtering).
+        s_leg = _make_single_spec("QQQ", "Legacy Event Ref Strategy", window=60)
+        leg_def = json.loads(_spec_json(s_leg))
+        leg_def["regime"] = {
+            "mode": "signal",
+            "signal": {
+                "type": "primitive",
+                "kind": "event_ref",
+                "event_key": ev_key,
+                "event_version": "1",
+                "event_spec_hash": "a" * 64,
+                "events_version": "v2",
+                "hold_days": 21,
+            },
+            "exposure_ladder": [0.0, 1.0],
+        }
+        r_leg = store.create_strategy_version(
+            conn,
+            key="legacy_ev_strat",
+            spec_hash=sp.parse_strategy_spec_json(json.dumps(leg_def)).spec_hash(),
+            definition_json=json.dumps(leg_def, sort_keys=True),
+            created_at="2026-12-03T00:00:00+00:00",
+            status="backtested",
+        )
+        store.archive_strategy(
+            conn,
+            strategy_id=int(r_leg["id"]),
+            updated_at="2026-12-04T00:00:00+00:00",
+            target_status="archived_legacy_protocol",
+        )
+        conn.commit()
+    finally:
+        conn.close()
+
+    # Retire-legacy prefers promoted v1 as keeper and archives newer draft v2;
+    # v1 itself is flagged in skipped_promoted for human unpublish because its trial is v1.2.
+    c_ret, o_ret, e_ret = _run_cli(
+        capsys, ["strategies", "retire-legacy", "--db", str(db_path), "--apply"]
+    )
+    assert c_ret == 0, e_ret
+    d_ret = json.loads(o_ret)["data"]
+    assert d_ret["deduplicated_groups"] == [
+        {
+            "key": "xasset8_tsmom_covvol_m_v2",
+            "retained_id": int(r_prom["id"]),
+            "archived_ids": [int(r_draft["id"])],
+        }
+    ]
+    assert [int(s["id"]) for s in d_ret["skipped_promoted"]] == [int(r_prom["id"])]
+
+    # `tb strategies list --status archived_legacy_protocol` succeeds and lists ONLY retired rows.
+    c_lst, o_lst, e_lst = _run_cli(
+        capsys,
+        ["strategies", "list", "--db", str(db_path), "--status", "archived_legacy_protocol"],
+    )
+    assert c_lst == 0, e_lst
+    listed_ids = {int(it["id"]) for it in json.loads(o_lst)["data"]["items"]}
+    assert listed_ids == {int(r_draft["id"]), int(r_leg["id"])}
+
+    # Both radar search-index and _events_v8 lineage maps exclude archived_legacy_protocol rows.
+    conn_r = db.connect(db_path, readonly=True)
+    try:
+        idx = radar_screen._build_search_index_uncached(conn_r)
+        strat_ids_in_idx = {int(s.id) for s in idx.strategies}
+        assert int(r_prom["id"]) in strat_ids_in_idx
+        assert int(r_draft["id"]) not in strat_ids_in_idx
+        assert int(r_leg["id"]) not in strat_ids_in_idx
+
+        by_kv, by_fb, _, _ = _events_v8._build_event_strategy_lineage_maps(conn_r)
+        assert by_kv.get((ev_key, 1), []) == []
+        assert by_fb.get(ev_key, []) == []
+    finally:
+        conn_r.close()

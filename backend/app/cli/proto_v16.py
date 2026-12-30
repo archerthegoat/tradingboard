@@ -322,7 +322,11 @@ def _plan_retire_legacy(
 
     latest_proto = _latest_trial_proto_by_hash(conn)
     all_rows = list(
-        conn.execute("SELECT * FROM strategies ORDER BY key ASC, version DESC, id DESC")
+        conn.execute(
+            "SELECT * FROM strategies "
+            "ORDER BY key ASC, CASE WHEN status = 'promoted' THEN 0 ELSE 1 END ASC, "
+            "version DESC, id DESC"
+        )
     )
 
     by_key_active: dict[str, list[sqlite3.Row]] = {}
