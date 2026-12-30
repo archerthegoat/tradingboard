@@ -13,8 +13,18 @@ from dataclasses import dataclass, field
 from app.domain import strategy_engine as eng
 from app.domain import strategy_spec as sp
 from app.domain import total_return as tr
-from app.domain._sv_stats import _curve_drawdown_ulcer_cagr
-from app.domain._sv_types import WindowBenchmarkMetrics
+from app.domain._sv_stats import _curve_drawdown_ulcer_cagr, compute_hac_sharpe
+from app.domain._sv_types import (
+    V16_CALMAR_BENCH_MULT,
+    V16_CALMAR_FLOOR,
+    V16_MATCHED_ACTIVE_HAC_T_MIN,
+    V16_MATCHED_EX_IR_MIN,
+    V16_MAX_DEV_MDD_FRAC,
+    V16_UPI_BENCH_MULT,
+    ExposureMatchedBenchmarkResult,
+    HacSharpeResult,
+    WindowBenchmarkMetrics,
+)
 
 # ---------------------------------------------------------------------------
 # 4. Exact `math.sumprod` Stage A kernel + Warm-Started Benchmark B / A
@@ -666,4 +676,255 @@ def compute_window_benchmarks(
         selection_tilt_ann_stage_b_pp=tilt_pp,
         cagr_a_stage_b_pct=cagr_a_b,
         ulcer_a_stage_b_pct=ulcer_a_b,
+    )
+
+
+def compute_exposure_matched_benchmark_metrics(
+    r_strat: Sequence[float],
+    r_bench: Sequence[float],
+    r_cash: Sequence[float],
+    *,
+    e_bar: float,
+) -> ExposureMatchedBenchmarkResult:
+    """Evaluate `strategy-proto-v1.6` gates against `e_bar * r_bench + (1 - e_bar) * r_cash`.
+
+    Strictly pure, zero I/O, fail-closed (`None` + `missing_reason` on degenerate inputs).
+    """
+    n_obs = len(r_strat)
+    empty_hac = HacSharpeResult(
+        sr_ann=None,
+        sr_daily_hac=None,
+        sr_daily_raw=None,
+        mean_daily=None,
+        gamma_0=None,
+        eta=None,
+        lag_l=0,
+        n_obs=n_obs,
+        skewness=None,
+        kurtosis=None,
+        missing_reason="exposure_matched_invalid_input",
+    )
+    if (
+        n_obs == 0
+        or len(r_bench) != n_obs
+        or len(r_cash) != n_obs
+        or not math.isfinite(e_bar)
+        or e_bar < 0.0
+        or e_bar > 1.0
+    ):
+        return ExposureMatchedBenchmarkResult(
+            e_bar=float(e_bar) if math.isfinite(e_bar) else 0.0,
+            n_sessions=n_obs,
+            active_hac=empty_hac,
+            active_hac_t=None,
+            ex_ir_raw=None,
+            ex_ir_hac=None,
+            cagr_strat_pct=None,
+            mdd_strat_frac=None,
+            calmar_strat=None,
+            ulcer_strat_pct=None,
+            ann_excess_cash_strat_pct=None,
+            upi_strat=None,
+            cagr_matched_pct=None,
+            mdd_matched_frac=None,
+            calmar_matched=None,
+            ulcer_matched_pct=None,
+            ann_excess_cash_matched_pct=None,
+            upi_matched=None,
+            cagr_cash_pct=None,
+            calmar_required=None,
+            upi_required=None,
+            matched_active_pass=False,
+            calmar_pass=False,
+            mdd_pass=False,
+            upi_pass=False,
+            fail_codes=(
+                "v16_matched_active_degenerate",
+                "v16_calmar_missing_or_degenerate",
+                "v16_mdd_missing_or_degenerate",
+                "v16_upi_missing_or_degenerate",
+            ),
+            missing_reason="exposure_matched_invalid_input",
+        )
+    else:
+        pass
+
+    one_minus_e = 1.0 - e_bar
+    r_matched: list[float] = [0.0] * n_obs
+    active_rets: list[float] = [0.0] * n_obs
+    for idx in range(n_obs):
+        rs = float(r_strat[idx])
+        rb = float(r_bench[idx])
+        rc = float(r_cash[idx])
+        if not (math.isfinite(rs) and math.isfinite(rb) and math.isfinite(rc)):
+            return ExposureMatchedBenchmarkResult(
+                e_bar=e_bar,
+                n_sessions=n_obs,
+                active_hac=empty_hac,
+                active_hac_t=None,
+                ex_ir_raw=None,
+                ex_ir_hac=None,
+                cagr_strat_pct=None,
+                mdd_strat_frac=None,
+                calmar_strat=None,
+                ulcer_strat_pct=None,
+                ann_excess_cash_strat_pct=None,
+                upi_strat=None,
+                cagr_matched_pct=None,
+                mdd_matched_frac=None,
+                calmar_matched=None,
+                ulcer_matched_pct=None,
+                ann_excess_cash_matched_pct=None,
+                upi_matched=None,
+                cagr_cash_pct=None,
+                calmar_required=None,
+                upi_required=None,
+                matched_active_pass=False,
+                calmar_pass=False,
+                mdd_pass=False,
+                upi_pass=False,
+                fail_codes=(
+                    "v16_matched_active_degenerate",
+                    "v16_calmar_missing_or_degenerate",
+                    "v16_mdd_missing_or_degenerate",
+                    "v16_upi_missing_or_degenerate",
+                ),
+                missing_reason="non_finite_return_series",
+            )
+        else:
+            rm = e_bar * rb + one_minus_e * rc
+            r_matched[idx] = rm
+            active_rets[idx] = rs - rm
+
+    active_hac = compute_hac_sharpe(active_rets)
+    if (
+        active_hac.sr_daily_hac is not None
+        and active_hac.sr_daily_raw is not None
+        and active_hac.sr_ann is not None
+        and active_hac.n_obs > 0
+    ):
+        hac_t_raw = active_hac.sr_daily_hac * math.sqrt(float(active_hac.n_obs))
+        active_hac_t: float | None = hac_t_raw if math.isfinite(hac_t_raw) else None
+        ex_ir_raw_val = active_hac.sr_daily_raw * math.sqrt(252.0)
+        ex_ir_raw: float | None = ex_ir_raw_val if math.isfinite(ex_ir_raw_val) else None
+        ex_ir_hac: float | None = active_hac.sr_ann if math.isfinite(active_hac.sr_ann) else None
+    else:
+        active_hac_t = None
+        ex_ir_raw = None
+        ex_ir_hac = None
+
+    cagr_s, ulcer_s, mdd_s, _ = _curve_drawdown_ulcer_cagr(r_strat)
+    cagr_m, ulcer_m, mdd_m, _ = _curve_drawdown_ulcer_cagr(r_matched)
+    cagr_c, _, _, _ = _curve_drawdown_ulcer_cagr(r_cash)
+
+    calmar_s: float | None = (
+        (cagr_s / 100.0) / mdd_s if (cagr_s is not None and mdd_s > 1e-12) else None
+    )
+    calmar_m: float | None = (
+        (cagr_m / 100.0) / mdd_m if (cagr_m is not None and mdd_m > 1e-12) else None
+    )
+    calmar_req: float | None = (
+        max(V16_CALMAR_FLOOR, V16_CALMAR_BENCH_MULT * calmar_m) if calmar_m is not None else None
+    )
+
+    ann_ex_s: float | None = (
+        (cagr_s - cagr_c) if (cagr_s is not None and cagr_c is not None) else None
+    )
+    ann_ex_m: float | None = (
+        (cagr_m - cagr_c) if (cagr_m is not None and cagr_c is not None) else None
+    )
+    upi_s: float | None = (
+        ann_ex_s / ulcer_s
+        if (ann_ex_s is not None and ulcer_s is not None and ulcer_s > 1e-12)
+        else None
+    )
+    upi_m: float | None = (
+        ann_ex_m / ulcer_m
+        if (ann_ex_m is not None and ulcer_m is not None and ulcer_m > 1e-12)
+        else None
+    )
+    upi_req: float | None = (V16_UPI_BENCH_MULT * upi_m) if upi_m is not None else None
+
+    fail_codes: list[str] = []
+    if active_hac_t is None or ex_ir_raw is None:
+        matched_active_pass = False
+        fail_codes.append("v16_matched_active_degenerate")
+    else:
+        t_ok = active_hac_t >= V16_MATCHED_ACTIVE_HAC_T_MIN - 1e-12
+        ir_ok = ex_ir_raw >= V16_MATCHED_EX_IR_MIN - 1e-12
+        matched_active_pass = t_ok and ir_ok
+        if not t_ok:
+            fail_codes.append("v16_matched_hac_t_below_2")
+        else:
+            pass
+        if not ir_ok:
+            fail_codes.append("v16_matched_ex_ir_below_020")
+        else:
+            pass
+
+    if calmar_s is None or calmar_req is None:
+        calmar_pass = False
+        fail_codes.append("v16_calmar_missing_or_degenerate")
+    elif calmar_s < calmar_req - 1e-12:
+        calmar_pass = False
+        fail_codes.append("v16_calmar_below_threshold")
+    else:
+        calmar_pass = True
+
+    if cagr_s is None or not math.isfinite(mdd_s):
+        mdd_pass = False
+        fail_codes.append("v16_mdd_missing_or_degenerate")
+    elif mdd_s > V16_MAX_DEV_MDD_FRAC + 1e-12:
+        mdd_pass = False
+        fail_codes.append("v16_mdd_above_25pct")
+    else:
+        mdd_pass = True
+
+    if upi_s is None or upi_m is None or upi_req is None:
+        upi_pass = False
+        fail_codes.append("v16_upi_missing_or_degenerate")
+    elif (upi_m <= 0.0 and upi_s <= 0.0) or upi_s < upi_req - 1e-12:
+        upi_pass = False
+        fail_codes.append("v16_upi_below_threshold")
+    else:
+        upi_pass = True
+
+    missing_reason: str | None = None
+    if active_hac.missing_reason is not None:
+        missing_reason = active_hac.missing_reason
+    elif upi_s is None or upi_m is None:
+        missing_reason = "upi_ulcer_zero_or_missing"
+    elif calmar_s is None or calmar_req is None:
+        missing_reason = "calmar_mdd_zero_or_missing"
+    else:
+        pass
+
+    return ExposureMatchedBenchmarkResult(
+        e_bar=e_bar,
+        n_sessions=n_obs,
+        active_hac=active_hac,
+        active_hac_t=active_hac_t,
+        ex_ir_raw=ex_ir_raw,
+        ex_ir_hac=ex_ir_hac,
+        cagr_strat_pct=cagr_s,
+        mdd_strat_frac=mdd_s,
+        calmar_strat=calmar_s,
+        ulcer_strat_pct=ulcer_s,
+        ann_excess_cash_strat_pct=ann_ex_s,
+        upi_strat=upi_s,
+        cagr_matched_pct=cagr_m,
+        mdd_matched_frac=mdd_m,
+        calmar_matched=calmar_m,
+        ulcer_matched_pct=ulcer_m,
+        ann_excess_cash_matched_pct=ann_ex_m,
+        upi_matched=upi_m,
+        cagr_cash_pct=cagr_c,
+        calmar_required=calmar_req,
+        upi_required=upi_req,
+        matched_active_pass=matched_active_pass,
+        calmar_pass=calmar_pass,
+        mdd_pass=mdd_pass,
+        upi_pass=upi_pass,
+        fail_codes=tuple(fail_codes),
+        missing_reason=missing_reason,
     )

@@ -11497,7 +11497,7 @@ export interface components {
              * Status
              * @enum {string}
              */
-            status: "draft" | "backtested" | "promoted" | "unpublished" | "archived";
+            status: "draft" | "backtested" | "promoted" | "unpublished" | "archived" | "archived_legacy_protocol";
             /** Definition */
             definition: {
                 [key: string]: unknown;
@@ -11676,7 +11676,7 @@ export interface components {
              * @default strategy-proto-v1.2
              * @enum {string}
              */
-            protocol_version: "strategy-proto-v1.2" | "strategy-proto-v1.3" | "strategy-proto-v1.5";
+            protocol_version: "strategy-proto-v1.2" | "strategy-proto-v1.3" | "strategy-proto-v1.5" | "strategy-proto-v1.6";
         };
         /** StrategyTrialModel */
         StrategyTrialModel: {
@@ -14764,7 +14764,7 @@ export interface operations {
         parameters: {
             query?: {
                 key?: string | null;
-                status?: ("draft" | "backtested" | "promoted" | "unpublished" | "archived") | null;
+                status?: ("draft" | "backtested" | "promoted" | "unpublished" | "archived" | "archived_legacy_protocol") | null;
                 include_archived?: boolean;
                 limit?: number;
                 summary?: boolean;

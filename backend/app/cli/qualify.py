@@ -227,7 +227,10 @@ def add_strategies_qualify_subcommand(
         "--protocol-version",
         choices=sorted(sp.ACTIVE_WRITE_PROTOCOL_VERSIONS),
         default=None,
-        help=("可选策略协议版本（默认 strategy-proto-v1.3；支持显式传入 strategy-proto-v1.5）"),
+        help=(
+            "可选策略协议版本（默认 strategy-proto-v1.3；支持 strategy-proto-v1.5 / "
+            "strategy-proto-v1.6）"
+        ),
     )
 
 
@@ -1006,7 +1009,7 @@ def _find_existing_strategy_db(conn: sqlite3.Connection, spec_hash: str) -> sqli
     row = conn.execute(
         """
         SELECT * FROM strategies
-        WHERE spec_hash = ? AND status != 'archived'
+        WHERE spec_hash = ? AND status NOT IN ('archived', 'archived_legacy_protocol')
         ORDER BY CASE WHEN status = 'promoted' THEN 0 ELSE 1 END, version DESC, id DESC
         LIMIT 1
         """,

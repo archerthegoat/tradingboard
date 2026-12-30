@@ -3353,7 +3353,7 @@ def _build_search_index_uncached(conn: sqlite3.Connection) -> SearchIndexRespons
     try:
         s_rows = conn.execute(
             "SELECT id, key, version, status, definition_json FROM strategies "
-            "WHERE status != 'archived' "
+            "WHERE status NOT IN ('archived', 'archived_legacy_protocol') "
             "ORDER BY key ASC, version DESC"
         ).fetchall()
         seen_skeys: set[str] = set()

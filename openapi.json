@@ -2750,7 +2750,8 @@
                     "backtested",
                     "promoted",
                     "unpublished",
-                    "archived"
+                    "archived",
+                    "archived_legacy_protocol"
                   ],
                   "type": "string"
                 },
@@ -36189,7 +36190,8 @@
               "backtested",
               "promoted",
               "unpublished",
-              "archived"
+              "archived",
+              "archived_legacy_protocol"
             ],
             "title": "Status"
           },
@@ -36714,7 +36716,8 @@
             "enum": [
               "strategy-proto-v1.2",
               "strategy-proto-v1.3",
-              "strategy-proto-v1.5"
+              "strategy-proto-v1.5",
+              "strategy-proto-v1.6"
             ],
             "title": "Protocol Version",
             "default": "strategy-proto-v1.2"

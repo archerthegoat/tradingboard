@@ -12,7 +12,7 @@ import random
 import re
 from collections.abc import Mapping, Sequence
 from datetime import date
-from typing import Literal
+from typing import Any, Literal
 
 from app.domain import calendar as cal
 from app.domain import events as ev
@@ -35,6 +35,11 @@ from app.domain._sv_types import (
     MIN_HAC_SESSIONS,
     MIN_MULTI_ASSET_L1_DISPERSION,
     SCHMITT_DELTA,
+    V16_DEV_EXPOSURE_MIN,
+    V16_MIN_DEV_MATERIAL_REBALANCES,
+    V16_MIN_DEV_MATERIAL_REBALANCES_PER_YEAR,
+    V16_MIN_DEV_ROUND_TRIPS,
+    V16_MIN_DEV_ROUND_TRIPS_PER_YEAR,
     ZIGZAG_BEAR_THRESHOLD,
     HacSharpeResult,
     PolitisRomanoCiResult,
@@ -177,7 +182,7 @@ def derive_strategy_hypothesis_family(
     - `strategy-proto-v1.0..v1.3`: `strategy:{objective}:{'+'.join(sorted(roots))}` (frozen)
     Clients may never supply or override this string.
     """
-    is_v1_4_plus = protocol_version in sp.POOLED_V14_V15_PROTOCOL_VERSIONS
+    is_v1_4_plus = protocol_version in sp.POOLED_V14_PLUS_PROTOCOL_VERSIONS
 
     def _sym_tok(raw_sym: str) -> str:
         return canonical_v14_asset_bucket(raw_sym) if is_v1_4_plus else ev.reading_root(raw_sym)
@@ -376,7 +381,7 @@ def is_long_history_dev_tier_allowed(
     """
     if (
         data_tier != "untradeable_index"
-        or protocol_version not in sp.POOLED_V14_V15_PROTOCOL_VERSIONS
+        or protocol_version not in sp.POOLED_V14_PLUS_PROTOCOL_VERSIONS
     ):
         return False
     else:
@@ -1119,6 +1124,119 @@ def evaluate_dev_activity_gate(
         material_rebalances=mat_rebal,
         activity_mode=act_mode,
     )
+
+
+def evaluate_v16_dev_activity_gate(
+    exposures: Sequence[float],
+    *,
+    objective: sp.ObjectiveEnum,
+    weight_rows: Sequence[Sequence[float]] | None = None,
+) -> tuple[SchmittActivityResult, dict[str, Any]]:
+    """Strict `strategy-proto-v1.6` Dev exposure & activity gate (`e_bar >= 0.30`).
+
+    - Single-asset (`N == 1`): `round_trips >= 40` AND `round_trips_per_year >= 2.0`.
+    - Multi-asset (`N >= 2`): `material_rebalances >= 100` AND `>= 6.0 / year`.
+    - `dip_buy` additionally preserves `n_dip_episodes >= 10`.
+    """
+    n_sessions = len(exposures)
+    years = (float(n_sessions) / 252.0) if n_sessions > 0 else 0.0
+    e_bar, switches, _, _ = compute_schmitt_switches(exposures)
+    round_trips = switches // 2
+    rt_per_year = (float(round_trips) / years) if years > 0.0 else None
+
+    n_dip: int | None = None
+    if objective == "dip_buy":
+        _, eps = extract_dip_buy_episodes(exposures)
+        n_dip = len(eps)
+    else:
+        pass
+
+    n_assets = len(weight_rows[0]) if (weight_rows and len(weight_rows[0]) > 0) else 1
+    is_multi_asset = n_assets >= 2
+    max_exp = DEV_EXPOSURE_MAX_MULTI_ASSET if is_multi_asset else DEV_EXPOSURE_MAX
+
+    mean_l1_disp: float | None = None
+    mat_rebal: int | None = None
+    mat_rebal_per_year: float | None = None
+    if weight_rows is not None and len(weight_rows) > 0:
+        mean_l1_disp, mat_rebal = compute_weight_vector_activity(weight_rows)
+        mat_rebal_per_year = (float(mat_rebal) / years) if years > 0.0 else None
+    else:
+        pass
+
+    exposure_ok = (
+        math.isfinite(e_bar) and e_bar >= V16_DEV_EXPOSURE_MIN - 1e-12 and e_bar <= max_exp + 1e-12
+    )
+    if is_multi_asset:
+        activity_ok = (
+            years > 0.0
+            and mat_rebal is not None
+            and mat_rebal >= V16_MIN_DEV_MATERIAL_REBALANCES
+            and mat_rebal_per_year is not None
+            and mat_rebal_per_year >= V16_MIN_DEV_MATERIAL_REBALANCES_PER_YEAR - 1e-12
+        )
+        act_mode: Literal["scalar_schmitt", "multi_asset_rotation"] = "multi_asset_rotation"
+    else:
+        activity_ok = (
+            years > 0.0
+            and round_trips >= V16_MIN_DEV_ROUND_TRIPS
+            and rt_per_year is not None
+            and rt_per_year >= V16_MIN_DEV_ROUND_TRIPS_PER_YEAR - 1e-12
+        )
+        act_mode = "scalar_schmitt"
+
+    dip_ok = objective != "dip_buy" or (n_dip is not None and n_dip >= MIN_DIP_BUY_EPISODES)
+
+    fail_codes: list[str] = []
+    if not exposure_ok:
+        fail_codes.append("v16_exposure_out_of_band")
+    else:
+        pass
+    if not activity_ok or not dip_ok:
+        fail_codes.append("v16_activity_insufficient")
+    else:
+        pass
+
+    passed = len(fail_codes) == 0
+    block_code: str | None = fail_codes[0] if fail_codes else None
+    result = SchmittActivityResult(
+        e_bar=e_bar,
+        low_band=e_bar - SCHMITT_DELTA,
+        high_band=e_bar + SCHMITT_DELTA,
+        switches=switches,
+        round_trips=round_trips,
+        n_dip_episodes=n_dip,
+        passed=passed,
+        block_code=block_code,
+        n_assets=n_assets,
+        mean_l1_dispersion=mean_l1_disp,
+        material_rebalances=mat_rebal,
+        activity_mode=act_mode,
+    )
+    details: dict[str, Any] = {
+        "n_sessions": n_sessions,
+        "years": round(years, 6),
+        "n_assets": n_assets,
+        "is_multi_asset": is_multi_asset,
+        "e_bar": e_bar,
+        "exposure_min": V16_DEV_EXPOSURE_MIN,
+        "exposure_max": max_exp,
+        "exposure_pass": exposure_ok,
+        "round_trips": round_trips,
+        "round_trips_per_year": rt_per_year,
+        "min_round_trips": V16_MIN_DEV_ROUND_TRIPS,
+        "min_round_trips_per_year": V16_MIN_DEV_ROUND_TRIPS_PER_YEAR,
+        "material_rebalances": mat_rebal,
+        "material_rebalances_per_year": mat_rebal_per_year,
+        "min_material_rebalances": V16_MIN_DEV_MATERIAL_REBALANCES,
+        "min_material_rebalances_per_year": V16_MIN_DEV_MATERIAL_REBALANCES_PER_YEAR,
+        "mean_l1_dispersion": mean_l1_disp,
+        "dip_ok": dip_ok,
+        "activity_pass": activity_ok and dip_ok,
+        "passed": passed,
+        "fail_codes": fail_codes,
+    }
+    return result, details
 
 
 def _zigzag_bear_troughs(

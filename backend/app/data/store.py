@@ -3220,7 +3220,7 @@ STRATEGIES_TRIGGER_SQL: dict[str, str] = {
         "WHERE spec_hash = NEW.spec_hash "
         "AND protocol_version IN ('strategy-proto-v1.0', 'strategy-proto-v1.1', "
         "'strategy-proto-v1.2', 'strategy-proto-v1.3', 'strategy-proto-v1.4', "
-        "'strategy-proto-v1.5') "
+        "'strategy-proto-v1.5', 'strategy-proto-v1.6') "
         "AND oos_start = '2022-12-01' AND verdict = 'promotable' "
         "AND mode = 'promote_check' AND dev_pass = 1 AND fdr_pass = 1 AND oos_pass = 1 "
         "AND data_tier = 'tradeable_etf' AND survivorship_unverified = 0 "
@@ -3240,7 +3240,7 @@ STRATEGIES_TRIGGER_SQL: dict[str, str] = {
         "WHERE spec_hash = NEW.spec_hash "
         "AND protocol_version IN ('strategy-proto-v1.0', 'strategy-proto-v1.1', "
         "'strategy-proto-v1.2', 'strategy-proto-v1.3', 'strategy-proto-v1.4', "
-        "'strategy-proto-v1.5') "
+        "'strategy-proto-v1.5', 'strategy-proto-v1.6') "
         "AND oos_start = '2022-12-01' AND verdict = 'promotable' "
         "AND mode = 'promote_check' AND dev_pass = 1 AND fdr_pass = 1 AND oos_pass = 1 "
         "AND data_tier = 'tradeable_etf' AND survivorship_unverified = 0 "
@@ -3277,7 +3277,7 @@ STRATEGY_TRIAL_TRIGGER_SQL: dict[str, str] = {
         "THEN RAISE(ABORT, 'strategy_trials is append-only: explicit id is forbidden') "
         "WHEN NEW.protocol_version NOT IN ('strategy-proto-v1.0', 'strategy-proto-v1.1', "
         "'strategy-proto-v1.2', 'strategy-proto-v1.3', 'strategy-proto-v1.4', "
-        "'strategy-proto-v1.5') "
+        "'strategy-proto-v1.5', 'strategy-proto-v1.6') "
         "THEN RAISE(ABORT, 'strategy_trials unsupported protocol_version') "
         "WHEN NEW.is_first_for_hash = 1 AND EXISTS (SELECT 1 FROM strategy_trials "
         "WHERE spec_hash = NEW.spec_hash AND protocol_version = NEW.protocol_version "
@@ -3470,7 +3470,7 @@ def list_strategies(
         clauses.append("status = ?")
         params.append(status)
     elif not include_archived:
-        clauses.append("status != 'archived'")
+        clauses.append("status NOT IN ('archived', 'archived_legacy_protocol')")
     else:
         pass
     where_sql = f"WHERE {' AND '.join(clauses)}" if clauses else ""
@@ -3489,8 +3489,13 @@ def archive_strategy(
     *,
     strategy_id: int,
     updated_at: str,
+    target_status: str = "archived",
 ) -> sqlite3.Row | None:
     """Soft-archive a strategy row without deleting it (preserves `trg_strategies_no_delete`)."""
+    if target_status not in ("archived", "archived_legacy_protocol"):
+        raise ValueError(f"unsupported archive target_status: {target_status!r}")
+    else:
+        pass
     existing = get_strategy(conn, strategy_id)
     if existing is None:
         return None
@@ -3500,15 +3505,69 @@ def archive_strategy(
         raise ValueError("已晋升策略禁止直接归档，请先执行下线（unpublish）")
     else:
         pass
-    if str(existing["status"]) == "archived":
+    if str(existing["status"]) == target_status:
         return existing
     else:
         pass
     conn.execute(
-        "UPDATE strategies SET status = 'archived', updated_at = ? WHERE id = ?",
-        (updated_at, strategy_id),
+        "UPDATE strategies SET status = ?, updated_at = ? WHERE id = ?",
+        (target_status, updated_at, strategy_id),
     )
     return get_strategy(conn, strategy_id)
+
+
+def count_registered_strategy_breakdown(
+    conn: sqlite3.Connection,
+    *,
+    include_spec_hash: str | None = None,
+) -> dict[str, int]:
+    """Unconditionally count EVERY registered strategy/trial row for DSR `M` (no filters!).
+
+    Never excludes `archived`, `archived_legacy_protocol`, `unpublished`, or any legacy
+    `protocol_version` so retiring/archiving strategies can NEVER lower `M` or inflate DSR.
+    """
+    r_strat = conn.execute("SELECT COUNT(*) FROM strategies").fetchone()
+    total_strategies = int(r_strat[0]) if r_strat is not None else 0
+    r_trial = conn.execute("SELECT COUNT(DISTINCT spec_hash) FROM strategy_trials").fetchone()
+    total_trial_hashes = int(r_trial[0]) if r_trial is not None else 0
+    r_union = conn.execute(
+        "SELECT COUNT(*) FROM ("
+        "SELECT spec_hash FROM strategies UNION SELECT spec_hash FROM strategy_trials"
+        ")"
+    ).fetchone()
+    union_hashes = int(r_union[0]) if r_union is not None else 0
+    if include_spec_hash:
+        exists_row = conn.execute(
+            "SELECT 1 FROM strategies WHERE spec_hash = ? "
+            "UNION ALL "
+            "SELECT 1 FROM strategy_trials WHERE spec_hash = ? LIMIT 1",
+            (include_spec_hash, include_spec_hash),
+        ).fetchone()
+        if exists_row is None:
+            union_hashes += 1
+        else:
+            pass
+    else:
+        pass
+    dsr_m = max(1, union_hashes, total_strategies)
+    return {
+        "total_registered_strategies": total_strategies,
+        "total_registered_trial_hashes": total_trial_hashes,
+        "total_registered_union_hashes": union_hashes,
+        "dsr_m_total_registered": dsr_m,
+    }
+
+
+def count_total_registered_strategy_trials(
+    conn: sqlite3.Connection,
+    *,
+    include_spec_hash: str | None = None,
+) -> int:
+    """Return unconditional DSR `M` counting every registered strategy/trial row ever."""
+    return count_registered_strategy_breakdown(
+        conn,
+        include_spec_hash=include_spec_hash,
+    )["dsr_m_total_registered"]
 
 
 def update_strategy_status(
@@ -3605,16 +3664,20 @@ def list_strategy_trials(
 
 
 def _fdr_pool_protocols(protocol_version: str) -> tuple[str, ...]:
-    """Pool `v1.4` and `v1.5` together so protocol upgrades never reset FDR or lineage."""
-    if protocol_version in sp.POOLED_V14_V15_PROTOCOL_VERSIONS:
-        return (sp.STRATEGY_PROTOCOL_VERSION_V1_4, sp.STRATEGY_PROTOCOL_VERSION_V1_5)
+    """Pool `v1.4`, `v1.5`, and `v1.6` together so upgrades never reset FDR or lineage."""
+    if protocol_version in sp.POOLED_V14_PLUS_PROTOCOL_VERSIONS:
+        return (
+            sp.STRATEGY_PROTOCOL_VERSION_V1_4,
+            sp.STRATEGY_PROTOCOL_VERSION_V1_5,
+            sp.STRATEGY_PROTOCOL_VERSION_V1_6,
+        )
     else:
         return (protocol_version,)
 
 
 def _fdr_pool_key(protocol_version: str) -> str:
-    """Canonical FDR/lineage pool bucket key (`v1.4+v1.5` share one pool)."""
-    if protocol_version in sp.POOLED_V14_V15_PROTOCOL_VERSIONS:
+    """Canonical FDR/lineage pool bucket key (`v1.4+v1.5+v1.6` share one pool)."""
+    if protocol_version in sp.POOLED_V14_PLUS_PROTOCOL_VERSIONS:
         return "v1.4+v1.5"
     else:
         return protocol_version
@@ -4254,7 +4317,7 @@ def _derive_expected_family_from_resolved_refs(
     protocol_version: str = _DEFAULT_STRATEGY_PROTOCOL_VERSION,
 ) -> str:
     """Recompute canonical server-side `hypothesis_family` from parsed spec + resolved refs."""
-    is_v1_4_plus = protocol_version in sp.POOLED_V14_V15_PROTOCOL_VERSIONS
+    is_v1_4_plus = protocol_version in sp.POOLED_V14_PLUS_PROTOCOL_VERSIONS
 
     def _sym_tok(raw_sym: str) -> str:
         return sv.canonical_v14_asset_bucket(raw_sym) if is_v1_4_plus else ev.reading_root(raw_sym)
@@ -4560,7 +4623,40 @@ def compute_strategy_lineage_snapshot(
     strat_trials_incl = len(strat_fam_hashes) + (
         1 if is_new_first_for_hash and spec_hash not in strat_fam_hashes else 0
     )
-    if protocol_version == sp.STRATEGY_PROTOCOL_VERSION_V1_5:
+    if protocol_version == sp.STRATEGY_PROTOCOL_VERSION_V1_6:
+        factor_screen_trials = count_screening_audit(conn, kind="strategy", stage="factor_screen")
+        stage1_rejected_trials = count_screening_audit(
+            conn,
+            kind="strategy",
+            hypothesis_family=hypothesis_family,
+            stage="stage1_perf_rejected",
+        )
+        reg_counts = count_registered_strategy_breakdown(conn, include_spec_hash=spec_hash)
+        dsr_m_total = reg_counts["dsr_m_total_registered"]
+        return {
+            "refs": refs_sorted,
+            "event_trials_watermark_id": watermark_id,
+            "event_trials_head_hash": head_hash,
+            "event_families": ev_fams,
+            "strategy_family_trials_incl": strat_trials_incl,
+            "strategy_family_peeks_before": strat_fam_peeks_before,
+            "factor_screen_trials": factor_screen_trials,
+            "stage1_rejected_trials": stage1_rejected_trials,
+            "total_registered_strategies": reg_counts["total_registered_strategies"],
+            "total_registered_trial_hashes": reg_counts["total_registered_trial_hashes"],
+            "total_registered_union_hashes": reg_counts["total_registered_union_hashes"],
+            "dsr_m_total_registered": dsr_m_total,
+            "n_trials_lineage": (
+                max(strat_trials_incl, dsr_m_total)
+                + total_ev_trials
+                + factor_screen_trials
+                + stage1_rejected_trials
+            ),
+            "lineage_peeks_before": strat_fam_peeks_before + total_ev_peeks,
+            "oos_scored_start": eff_oos_scored_start,
+            "embargo_sessions": embargo_sessions,
+        }
+    elif protocol_version == sp.STRATEGY_PROTOCOL_VERSION_V1_5:
         factor_screen_trials = count_screening_audit(conn, kind="strategy", stage="factor_screen")
         stage1_rejected_trials = count_screening_audit(
             conn,
@@ -5275,6 +5371,7 @@ def verify_strategy_trial_chain(conn: sqlite3.Connection) -> tuple[bool, list[st
     seen_families: dict[tuple[str, str], str] = {}
     seen_first_hashes: set[tuple[str, str]] = set()
     strat_fam_first_by_proto: dict[tuple[str, str], set[str]] = {}
+    all_strat_trial_hashes_so_far: set[str] = set()
     registered_fdr_by_proto: dict[str, list[verify_core.FdrTrialInput]] = {}
     strat_family_peeks: dict[str, int] = {}
     strat_spec_peeks: dict[str, int] = {}
@@ -5403,6 +5500,7 @@ def verify_strategy_trial_chain(conn: sqlite3.Connection) -> tuple[bool, list[st
                 )
             else:
                 pass
+            all_strat_trial_hashes_so_far.add(sh)
 
             # Cross-table lineage & spec-derived refs replay
             raw_lin_json = row["lineage_json"]
@@ -5678,7 +5776,79 @@ def verify_strategy_trial_chain(conn: sqlite3.Connection) -> tuple[bool, list[st
                 + strat_spec_peeks.get(sh, 0)
                 - sum(strat_fam_spec_peeks.get((pf, sh), 0) for pf in peer_families)
             )
-            if proto_ver == sp.STRATEGY_PROTOCOL_VERSION_V1_5:
+            if proto_ver == sp.STRATEGY_PROTOCOL_VERSION_V1_6:
+                raw_fs_trials = lin_obj.get("factor_screen_trials", 0)
+                fs_trials_int = (
+                    raw_fs_trials
+                    if isinstance(raw_fs_trials, int)
+                    and not isinstance(raw_fs_trials, bool)
+                    and raw_fs_trials >= 0
+                    else 0
+                )
+                raw_s1_trials = lin_obj.get("stage1_rejected_trials", 0)
+                s1_trials_int = (
+                    raw_s1_trials
+                    if isinstance(raw_s1_trials, int)
+                    and not isinstance(raw_s1_trials, bool)
+                    and raw_s1_trials >= 0
+                    else 0
+                )
+                raw_tot_strats = lin_obj.get("total_registered_strategies")
+                raw_tot_th = lin_obj.get("total_registered_trial_hashes")
+                raw_tot_uh = lin_obj.get("total_registered_union_hashes")
+                raw_dsr_m = lin_obj.get("dsr_m_total_registered")
+                if not (
+                    isinstance(raw_tot_strats, int)
+                    and not isinstance(raw_tot_strats, bool)
+                    and raw_tot_strats >= 0
+                    and isinstance(raw_tot_th, int)
+                    and not isinstance(raw_tot_th, bool)
+                    and raw_tot_th >= 0
+                    and isinstance(raw_tot_uh, int)
+                    and not isinstance(raw_tot_uh, bool)
+                    and raw_tot_uh >= 0
+                    and isinstance(raw_dsr_m, int)
+                    and not isinstance(raw_dsr_m, bool)
+                    and raw_dsr_m >= 1
+                ):
+                    errors.append(
+                        f"strategy_trial #{row_id} v1.6 缺少合法 total_registered_* / "
+                        "dsr_m_total_registered 字段"
+                    )
+                    exp_n_trials_lineage = (
+                        exp_strat_trials_incl + tot_ev_t + fs_trials_int + s1_trials_int
+                    )
+                else:
+                    min_trial_hashes = len(all_strat_trial_hashes_so_far) - 1
+                    if raw_tot_th < min_trial_hashes:
+                        errors.append(
+                            f"strategy_trial #{row_id} total_registered_trial_hashes 低估账本"
+                            f"（实测 {raw_tot_th} < 历史至少 {min_trial_hashes}）"
+                        )
+                    else:
+                        pass
+                    if raw_tot_uh < len(all_strat_trial_hashes_so_far):
+                        errors.append(
+                            f"strategy_trial #{row_id} total_registered_union_hashes 低估并集"
+                            f"（实测 {raw_tot_uh} < 至少 {len(all_strat_trial_hashes_so_far)}）"
+                        )
+                    else:
+                        pass
+                    exp_dsr_m = max(1, raw_tot_uh, raw_tot_strats)
+                    if raw_dsr_m != exp_dsr_m:
+                        errors.append(
+                            f"strategy_trial #{row_id} dsr_m_total_registered 不匹配"
+                            f"（期望 {exp_dsr_m}，实测 {raw_dsr_m}）"
+                        )
+                    else:
+                        pass
+                    exp_n_trials_lineage = (
+                        max(exp_strat_trials_incl, exp_dsr_m)
+                        + tot_ev_t
+                        + fs_trials_int
+                        + s1_trials_int
+                    )
+            elif proto_ver == sp.STRATEGY_PROTOCOL_VERSION_V1_5:
                 raw_fs_trials = lin_obj.get("factor_screen_trials", 0)
                 fs_trials_int = (
                     raw_fs_trials

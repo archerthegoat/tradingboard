@@ -1521,6 +1521,18 @@ _NODES: dict[str, Any] = {
         "schema_version:s idempotent_replay:b dry_run:b id:i? as_of:s tier:s factor_id:s "
         "universe_count:i top_decile:[s] bottom_decile:[s] prev_row_hash:s? row_hash:s"
     ),
+    "strategies_retire_legacy": _o(
+        "applied:b target_status:s planned_count:i archived_count:i planned_rows:[o] "
+        "deduplicated_groups:[o] skipped_promoted:[o] dsr_m_before:i dsr_m_after:i "
+        "dsr_m_preserved:b ledger_chain_ok:b"
+    ),
+    "strategies_register_pillars": _o(
+        "applied:b target_protocol_version:s created_count:i pillars:[o] dsr_m_total_registered:i"
+    ),
+    "strategies_rerun_v16": _o(
+        "applied:b dev_only:b oos_accessed:b protocol_version:s strategy_id:i key:s "
+        "spec_hash:s previous_status:s new_status:s auto_archived:b dsr_m_total_registered:i"
+    ),
 }
 
 _COMMAND_NODE: dict[str, str] = {
@@ -1574,6 +1586,9 @@ _COMMAND_NODE: dict[str, str] = {
     "events qualify": "events_qualify",
     "strategies list": "strategies_list",
     "strategies qualify": "strategies_qualify",
+    "strategies retire-legacy": "strategies_retire_legacy",
+    "strategies register-pillars": "strategies_register_pillars",
+    "strategies rerun-v16": "strategies_rerun_v16",
     "schema": "schema",
 }
 

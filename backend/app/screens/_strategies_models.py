@@ -23,7 +23,9 @@ from app.domain import strategy_spec as sp
 from app.domain import total_return as tr
 from app.domain import verify_core
 
-StrategyStatus = Literal["draft", "backtested", "promoted", "unpublished", "archived"]
+StrategyStatus = Literal[
+    "draft", "backtested", "promoted", "unpublished", "archived", "archived_legacy_protocol"
+]
 
 
 StrategyTrialMode = Literal["explore", "promote_check"]
@@ -224,7 +226,10 @@ class StrategyTrialCreateRequest(BaseModel):
     actor_id: str | None = None
     expected_peeks_used: int | None = None
     protocol_version: Literal[
-        "strategy-proto-v1.2", "strategy-proto-v1.3", "strategy-proto-v1.5"
+        "strategy-proto-v1.2",
+        "strategy-proto-v1.3",
+        "strategy-proto-v1.5",
+        "strategy-proto-v1.6",
     ] = sp.STRATEGY_PROTOCOL_VERSION
 
 

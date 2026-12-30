@@ -70,6 +70,21 @@ LOCO_DRAWDOWN_MIN_CRISES_REDUCED = 2
 CRISIS_CONSISTENCY_MIN_FRAC = 0.60
 CRISIS_CONSISTENCY_MIN_COVERED = 1
 BREAKEVEN_MIN_MULTIPLIER = 2.0
+
+# Strict `strategy-proto-v1.6` Dev hard-gate thresholds (frozen v1.0..v1.5 constants untouched).
+V16_MIN_DEV_ROUND_TRIPS = 40
+V16_MIN_DEV_ROUND_TRIPS_PER_YEAR = 2.0
+V16_MIN_DEV_MATERIAL_REBALANCES = 100
+V16_MIN_DEV_MATERIAL_REBALANCES_PER_YEAR = 6.0
+V16_DEV_EXPOSURE_MIN = 0.30
+V16_MATCHED_ACTIVE_HAC_T_MIN = 2.0
+V16_MATCHED_EX_IR_MIN = 0.20
+V16_CALMAR_FLOOR = 0.50
+V16_CALMAR_BENCH_MULT = 1.25
+V16_MAX_DEV_MDD_FRAC = 0.25
+V16_UPI_BENCH_MULT = 1.20
+V16_BREAKEVEN_MIN_MULTIPLIER = 3.0
+V16_DSR_MIN = 0.95
 DEV_P_VALUE_THRESHOLD = verify_core.FDR_ALPHA
 OOS_SHARPE_Z_FLOOR = -1.645
 OOS_NET_ACTIVE_FLOOR = -0.005  # -0.5% annualized Stage B net active return
@@ -216,6 +231,70 @@ class SchmittActivityResult:
             "mean_l1_dispersion": self.mean_l1_dispersion,
             "material_rebalances": self.material_rebalances,
             "activity_mode": self.activity_mode,
+        }
+
+
+@dataclass(frozen=True)
+class ExposureMatchedBenchmarkResult:
+    """`strategy-proto-v1.6` exposure-matched benchmark (`e_bar*bench + (1-e_bar)*cash`)."""
+
+    e_bar: float
+    n_sessions: int
+    active_hac: HacSharpeResult
+    active_hac_t: float | None
+    ex_ir_raw: float | None
+    ex_ir_hac: float | None
+    cagr_strat_pct: float | None
+    mdd_strat_frac: float | None
+    calmar_strat: float | None
+    ulcer_strat_pct: float | None
+    ann_excess_cash_strat_pct: float | None
+    upi_strat: float | None
+    cagr_matched_pct: float | None
+    mdd_matched_frac: float | None
+    calmar_matched: float | None
+    ulcer_matched_pct: float | None
+    ann_excess_cash_matched_pct: float | None
+    upi_matched: float | None
+    cagr_cash_pct: float | None
+    calmar_required: float | None
+    upi_required: float | None
+    matched_active_pass: bool
+    calmar_pass: bool
+    mdd_pass: bool
+    upi_pass: bool
+    fail_codes: tuple[str, ...]
+    missing_reason: str | None = None
+
+    def to_dict(self) -> dict[str, Any]:
+        return {
+            "e_bar": self.e_bar,
+            "n_sessions": self.n_sessions,
+            "active_hac": self.active_hac.to_dict(),
+            "active_hac_t": self.active_hac_t,
+            "ex_ir_raw": self.ex_ir_raw,
+            "ex_ir_hac": self.ex_ir_hac,
+            "cagr_strat_pct": self.cagr_strat_pct,
+            "mdd_strat_frac": self.mdd_strat_frac,
+            "calmar_strat": self.calmar_strat,
+            "ulcer_strat_pct": self.ulcer_strat_pct,
+            "ann_excess_cash_strat_pct": self.ann_excess_cash_strat_pct,
+            "upi_strat": self.upi_strat,
+            "cagr_matched_pct": self.cagr_matched_pct,
+            "mdd_matched_frac": self.mdd_matched_frac,
+            "calmar_matched": self.calmar_matched,
+            "ulcer_matched_pct": self.ulcer_matched_pct,
+            "ann_excess_cash_matched_pct": self.ann_excess_cash_matched_pct,
+            "upi_matched": self.upi_matched,
+            "cagr_cash_pct": self.cagr_cash_pct,
+            "calmar_required": self.calmar_required,
+            "upi_required": self.upi_required,
+            "matched_active_pass": self.matched_active_pass,
+            "calmar_pass": self.calmar_pass,
+            "mdd_pass": self.mdd_pass,
+            "upi_pass": self.upi_pass,
+            "fail_codes": list(self.fail_codes),
+            "missing_reason": self.missing_reason,
         }
 
 
@@ -689,6 +768,7 @@ class StrategyValidationReport:
     max_tolerable_dd_pct: float = DEFAULT_MAX_TOLERABLE_DD_FRAC
     crisis_consistency: StrategyCrisisConsistencyResult | None = None
     dev_long_history_index_tier: bool = False
+    dev_gate_details: Mapping[str, Any] | None = None
 
     def to_dict(self) -> dict[str, Any]:
         """Serialize into a canonical-JSON-safe dictionary suitable for `report_json`."""
@@ -808,6 +888,10 @@ class StrategyValidationReport:
             pass
         if self.dev_long_history_index_tier:
             payload["dev_long_history_index_tier"] = True
+        else:
+            pass
+        if self.dev_gate_details is not None:
+            payload["dev_gate_details"] = dict(self.dev_gate_details)
         else:
             pass
         return payload
