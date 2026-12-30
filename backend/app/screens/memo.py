@@ -49,7 +49,7 @@ from app.domain.bars import DAILY_BAR_FINAL, MARKET_CLOSE, NEW_YORK
 
 MAX_ENTRIES = 512
 MAX_BYTES = 256 * 1024 * 1024
-SCREEN_CACHE_CONTROL = "private, max-age=60, stale-while-revalidate=3600"
+SCREEN_CACHE_CONTROL = "private, no-cache"
 
 Stamp = tuple[int, int, int]
 
@@ -722,7 +722,8 @@ def cached_response(
     etag_fn: Callable[[Any], str] | None = None,
     cache_control: str | None = None,
 ) -> Response:
-    """Serve pre-serialized / pre-gzipped JSON bytes with ETag, 304, and SWR Cache-Control."""
+    """Serve pre-serialized / pre-gzipped JSON bytes with ETag, 304, and revalidating
+    Cache-Control (ETag 304 without stale-while-revalidate ghosting)."""
     entry = remember_entry(
         conn,
         key,
