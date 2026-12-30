@@ -1,5 +1,5 @@
 import { type QueryClient, useQuery, useQueryClient } from '@tanstack/react-query'
-import { BarChart3, Bookmark, Compass, FlaskConical, GripVertical, type LucideIcon, Search, X } from 'lucide-react'
+import { BarChart3, Compass, GripVertical, type LucideIcon, Search, ShieldAlert, X } from 'lucide-react'
 import { m } from 'motion/react'
 import {
   type CSSProperties,
@@ -14,13 +14,11 @@ import {
 } from 'react'
 import { Navigate, NavLink, Route, Routes, useLocation, useNavigate } from 'react-router'
 import {
-  breadthQuery,
+  macroChartsQuery,
   marketQuery,
-  productionSignalsQuery,
   radarScreenQuery,
-  sectorsQuery,
+  riskSignalsQuery,
   useGenerationSync,
-  volatilityQuery,
 } from '@/api/queries'
 import { aiHealthQueryOptions } from '@/api/sidecar'
 import {
@@ -42,17 +40,15 @@ import { ESC_PRIORITY, isTypingTarget, useEscHandler, useHotkeys, useHotkeysCont
 import { cn } from '@/lib/utils'
 
 const loadMarketPage = () => import('@/pages/market/MarketPage')
-const loadPortfolioPage = () => import('@/pages/portfolio/PortfolioPage')
 const loadRadarPage = () => import('@/pages/radar/RadarPage')
-const loadQuantPage = () => import('@/pages/quant/QuantPage')
+const loadRiskSignalsPage = () => import('@/pages/quant/RiskSignalsPage')
 const loadCommandPalette = () => import('@/components/CommandPalette')
 const loadAiSynthesisDrawer = () => import('@/components/AiSynthesisDrawer')
 const loadQuickFactDrawer = () => import('@/components/QuickFactDrawer')
 
 const MarketPage = lazy(() => loadMarketPage().then((m) => ({ default: m.MarketPage })))
-const PortfolioPage = lazy(() => loadPortfolioPage().then((m) => ({ default: m.PortfolioPage })))
 const RadarPage = lazy(() => loadRadarPage().then((m) => ({ default: m.RadarPage })))
-const QuantPage = lazy(() => loadQuantPage().then((m) => ({ default: m.QuantPage })))
+const RiskSignalsPage = lazy(() => loadRiskSignalsPage().then((m) => ({ default: m.RiskSignalsPage })))
 const CommandPalette = lazy(() => loadCommandPalette().then((m) => ({ default: m.CommandPalette })))
 const ShortcutSheet = lazy(() => loadCommandPalette().then((m) => ({ default: m.ShortcutSheet })))
 const AiSynthesisDrawer = lazy(() => loadAiSynthesisDrawer().then((m) => ({ default: m.AiSynthesisDrawer })))
@@ -87,34 +83,24 @@ const WORKBENCHES: readonly WorkbenchNavItem[] = [
     prefetch: (qc) => void qc.prefetchQuery(radarScreenQuery),
   },
   {
-    to: '/portfolio',
-    label: '自选与档案',
-    hotkey: '2',
-    icon: Bookmark,
-    preloadChunk: () => void loadPortfolioPage().catch(() => undefined),
-    prefetch: (qc) => void qc.prefetchQuery(radarScreenQuery),
-  },
-  {
     to: '/market',
     label: '市场归因',
-    hotkey: '3',
+    hotkey: '2',
     icon: BarChart3,
     preloadChunk: () => void loadMarketPage().catch(() => undefined),
     prefetch: (qc) => {
       void qc.prefetchQuery(marketQuery)
-      void qc.prefetchQuery(breadthQuery)
-      void qc.prefetchQuery(sectorsQuery)
-      void qc.prefetchQuery(volatilityQuery)
+      void qc.prefetchQuery(macroChartsQuery('5Y'))
     },
   },
   {
     to: '/quant',
-    label: '量化信号',
-    hotkey: '4',
-    icon: FlaskConical,
-    preloadChunk: () => void loadQuantPage().catch(() => undefined),
+    label: '风险信号',
+    hotkey: '3',
+    icon: ShieldAlert,
+    preloadChunk: () => void loadRiskSignalsPage().catch(() => undefined),
     prefetch: (qc) => {
-      void qc.prefetchQuery(productionSignalsQuery)
+      void qc.prefetchQuery(riskSignalsQuery)
     },
   },
 ]
@@ -143,17 +129,12 @@ function LegacyRedirect({ toBase, defaultTab }: { toBase: string; defaultTab?: s
 function QuantRoute() {
   return (
     <Suspense fallback={<PageSkeleton />}>
-      <QuantPage />
+      <RiskSignalsPage />
     </Suspense>
   )
 }
 
 function EventsLegacyRedirect() {
-  const location = useLocation()
-  const existing = new URLSearchParams(location.search)
-  if (existing.get('view') === 'radar') {
-    return <Navigate to={`/radar${location.hash}`} replace />
-  }
   return <Navigate to="/quant" replace />
 }
 
@@ -583,7 +564,7 @@ function AppShell() {
         </div>
       </header>
       <div className="relative z-10 flex min-h-0 flex-1 overflow-hidden">
-        {/* Unified single-DOM 4-page dock: floating iOS bottom pill bar on <lg, vertical left frosted dock on lg+ */}
+        {/* Unified single-DOM 3-tab dock: floating iOS bottom pill bar on <lg, vertical left frosted dock on lg+ */}
         <nav
           aria-label="主导航"
           className="tb-quartz-bar fixed right-3 bottom-3 left-3 z-30 flex flex-row items-center justify-around gap-1 rounded-2xl p-1.5 lg:static lg:my-2.5 lg:ml-4 lg:w-[84px] lg:shrink-0 lg:flex-col lg:justify-start lg:gap-1.5 lg:self-start lg:rounded-[18px] lg:px-1.5 lg:py-2"
@@ -646,14 +627,7 @@ function AppShell() {
               }
             />
             <Route path="/options" element={<Navigate to="/market?tab=volatility" replace />} />
-            <Route
-              path="/portfolio"
-              element={
-                <Suspense fallback={<PageSkeleton />}>
-                  <PortfolioPage />
-                </Suspense>
-              }
-            />
+            <Route path="/portfolio" element={<Navigate to="/radar" replace />} />
             <Route
               path="/market"
               element={
@@ -668,11 +642,13 @@ function AppShell() {
             <Route path="/sectors" element={<LegacyRedirect toBase="/market" defaultTab="sectors" />} />
             <Route path="/screener" element={<Navigate to="/market" replace />} />
             <Route path="/momentum" element={<Navigate to="/market" replace />} />
-            <Route path="/valuation" element={<Navigate to="/portfolio" replace />} />
-            <Route path="/valuation/:symbol" element={<Navigate to="/portfolio" replace />} />
+            <Route path="/valuation" element={<Navigate to="/radar" replace />} />
+            <Route path="/valuation/:symbol" element={<Navigate to="/radar" replace />} />
+            <Route path="/signals" element={<Navigate to="/quant" replace />} />
             <Route path="/quant" element={<QuantRoute />} />
             <Route path="/quant/lab" element={<Navigate to="/quant" replace />} />
             <Route path="/events" element={<EventsLegacyRedirect />} />
+            <Route path="/events/*" element={<EventsLegacyRedirect />} />
             <Route path="*" element={<Navigate to="/radar" replace />} />
           </Routes>
         </div>

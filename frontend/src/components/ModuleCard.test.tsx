@@ -221,7 +221,7 @@ describe('v17 /max DailyAiBriefStrip hash sanitizer, Macro schedule localization
     )
 
     const card = screen.getByTestId('radar-macro-catalysts-card')
-    expect(card).toHaveTextContent('宏观重要日程与电报')
+    expect(card).toHaveTextContent('72h 宏观催化电报流')
     expect(card.textContent ?? '').not.toMatch(/\bCalendar\b/i)
     expect(card).toHaveTextContent('美东日程')
     expect(card).toHaveTextContent('长桥日程')

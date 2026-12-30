@@ -52,13 +52,12 @@ type PaletteEntry = {
 }
 
 const PAGES: readonly PaletteEntry[] = [
-  { id: 'page:/radar', kind: 'page', code: '1', label: '今日决策', subtitle: '今日决策概览、待审买方研报、生效事件与组合暴露', badges: ['工作台'], defaultTo: '/radar' },
-  { id: 'page:/portfolio', kind: 'page', code: '2', label: '自选与估值', subtitle: '自选观察清单、条件触发提醒与待审研报队列', badges: ['工作台'], defaultTo: '/portfolio' },
-  { id: 'page:/market', kind: 'page', code: '3', label: '市场归因 · 宏观压力', subtitle: '四柱因果压力面板 · SPX 周期 · 收益率曲线 · 隐含利率路径', badges: ['工作台'], defaultTo: '/market' },
+  { id: 'page:/radar', kind: 'page', code: '1', label: '今日决策', subtitle: 'AI 盘面简报、SPX 概率路径、板块动量、72h 催化与广度健康', badges: ['工作台'], defaultTo: '/radar' },
+  { id: 'page:/market', kind: 'page', code: '2', label: '市场归因 · 宏观压力', subtitle: '四柱因果压力面板 · SPX 周期 · 收益率曲线 · 隐含利率路径', badges: ['工作台'], defaultTo: '/market' },
   { id: 'page:/market?tab=sectors', kind: 'page', code: 'M2', label: '市场 · 板块轮动', subtitle: '11 GICS SPDR 周线 RRG v2 · 8 行跨资产矩阵 · 风格攻守', badges: ['市场视角'], defaultTo: '/market?tab=sectors' },
-  { id: 'page:/market?tab=volatility', kind: 'page', code: 'M3', label: '市场 · 波动与路径', subtitle: 'SPX 每日概率路径推演锥 · VRP 恐慌溢价 · Volume PCR 与 OPEX', badges: ['市场视角'], defaultTo: '/market?tab=volatility' },
+  { id: 'page:/market?tab=volatility', kind: 'page', code: 'M3', label: '市场 · 波动与期权', subtitle: 'VIX vs RV20 (VRP) · 期限结构 · Volume PCR 与 OPEX', badges: ['市场视角'], defaultTo: '/market?tab=volatility' },
   { id: 'page:/market?tab=macro#plumbing', kind: 'page', code: 'M4', label: '市场 · 流动性详情', subtitle: 'SOFR-IORB · SRF · ON RRP · 联储准备金与金融状况指数', badges: ['市场视角'], defaultTo: '/market?tab=macro#plumbing' },
-  { id: 'page:/quant', kind: 'page', code: '4', label: '量化工作台', subtitle: '信号台 · 截面雷达 · 因子报告 · 策略注册表（纯只读）', badges: ['工作台'], defaultTo: '/quant' },
+  { id: 'page:/quant', kind: 'page', code: '3', label: '风险信号', subtitle: '系统性风险状态机（四柱 + 20D/60D 统计）与 6 低频极端事件雷达', badges: ['工作台'], defaultTo: '/quant' },
 ]
 
 const GROUP_LABELS: Record<string, string> = { xl: '标准 11', themes: '科技细分', styles: '风格' }
@@ -756,7 +755,7 @@ const SHORTCUTS = [
   ['⌘K / Ctrl+K', '打开或关闭命令面板'],
   ['⌘I / Ctrl+I', '打开或关闭 DeepSeek AI Copilot 面板'],
   ['Shift+Enter', '在命令面板中直接打开标的速览'],
-  ['1 – 4', '直达工作台：1 今日决策 · 2 自选与估值 · 3 市场归因 · 4 量化信号'],
+  ['1 – 3', '直达工作台：1 今日决策 · 2 市场归因 · 3 风险信号'],
   ['/', '聚焦页内搜索（其他页打开命令面板）'],
   ['↑ / ↓ 或 j / k', '在主表中移动行光标（详情抽屉打开时联动切换）'],
   ['Enter', '打开当前光标行详情'],

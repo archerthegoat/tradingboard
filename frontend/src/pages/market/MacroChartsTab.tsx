@@ -1,4 +1,4 @@
-import { useQuery } from '@tanstack/react-query'
+import { keepPreviousData, useQuery } from '@tanstack/react-query'
 import { useEffect, useMemo, useState } from 'react'
 import { useLocation } from 'react-router'
 import {
@@ -93,7 +93,7 @@ export function MacroChartsTab({
 
   useReportAiContext({ page: 'market', subTab: `macro:${stageTab}`, timeRange: range })
 
-  const macroQuery = useQuery(macroChartsQuery('MAX'))
+  const macroQuery = useQuery({ ...macroChartsQuery(range), placeholderData: keepPreviousData })
   const mktQuery = useQuery({ ...marketQuery, enabled: marketDataOverride === undefined })
   const marketData = marketDataOverride !== undefined ? marketDataOverride : mktQuery.data
   void marketData
@@ -375,7 +375,7 @@ export function MacroChartsTab({
               label="口径"
               title="多年度因果宏观联动图口径"
               items={[
-                { label: '单画布四视角 · 0ms 本地切片', detail: '共用单次 range=MAX 查询，前端即时切换时间跨度与视角。' },
+                { label: '按需区间加载', detail: '默认拉取 5Y 区间降低首屏体积，切换区间时保留旧图平滑过渡。' },
                 { label: '信用利差压力线', detail: '3.5% 警戒线与 5.0% 高压线超出当前缩放视窗时自动显示离屏胶囊。' },
                 { label: '联储资产负债表分项', detail: '四大分项严格独立展示，严禁人为加减构造合成净流动性指标。' },
               ]}

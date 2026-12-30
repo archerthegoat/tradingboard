@@ -18,7 +18,7 @@ import {
   type SeriesType,
   type Time,
 } from 'lightweight-charts'
-import { RotateCcw } from 'lucide-react'
+import { Minus, Plus, RotateCcw } from 'lucide-react'
 import { type ReactNode, useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { cn } from '@/lib/utils'
 import {
@@ -216,6 +216,41 @@ export function LightweightChartWrapper({
     setIsZoomed(false)
   }, [])
 
+  const zoomByFactor = useCallback((factor: number, explicitAnchorRatio?: number) => {
+    const chart = chartRef.current
+    const ts = chart?.timeScale?.()
+    const count = leadCountRef.current
+    if (!ts || count <= 1 || typeof ts.getVisibleLogicalRange !== 'function' || typeof ts.setVisibleLogicalRange !== 'function') {
+      return
+    }
+    const current = ts.getVisibleLogicalRange()
+    const from = current ? current.from : 0
+    const to = current ? current.to : count - 1
+    const span = Math.max(1, to - from)
+    const minSpan = Math.min(5, Math.max(1, count - 1))
+    const maxSpan = Math.max(count + 4, 10)
+    const nextSpan = Math.max(minSpan, Math.min(maxSpan, span * factor))
+    if (nextSpan >= count - 1 && factor > 1) {
+      ts.fitContent?.()
+      setIsZoomed(false)
+      return
+    }
+    const anchorRatio =
+      explicitAnchorRatio !== undefined
+        ? Math.max(0, Math.min(1, explicitAnchorRatio))
+        : to >= count - 2
+          ? 1
+          : 0.5
+    const anchor = from + span * anchorRatio
+    const nextFrom = anchor - nextSpan * anchorRatio
+    const nextTo = nextFrom + nextSpan
+    ts.setVisibleLogicalRange({ from: nextFrom, to: nextTo })
+    setIsZoomed(nextSpan < count - 1.5 || nextFrom > 0.5 || nextTo < count - 1.5)
+  }, [])
+
+  const handleZoomIn = useCallback(() => zoomByFactor(0.75), [zoomByFactor])
+  const handleZoomOut = useCallback(() => zoomByFactor(1.25), [zoomByFactor])
+
   const resolvedScaleMode: 'normal' | 'logarithmic' =
     scaleMode !== undefined
       ? scaleMode
@@ -248,6 +283,23 @@ export function LightweightChartWrapper({
       .map((s) => `${s.id}:${s.kind}:${s.priceScaleId ?? 'right'}:${s.lineType ?? 'simple'}:${s.glow ? '1' : '0'}`)
       .join(',')}`
   }, [hasData, interactive, series, showTimeAxis, usesLeftAxis])
+
+  // Bind ⌘/Ctrl + Wheel zoom cleanly without intercepting normal vertical page scroll.
+  useEffect(() => {
+    const el = containerRef.current
+    if (!el || !interactive || !hasData) return
+    const onWheel = (e: WheelEvent) => {
+      if (!(e.metaKey || e.ctrlKey)) return
+      e.preventDefault()
+      const rect = el.getBoundingClientRect()
+      const ratio = rect.width > 0 ? (e.clientX - rect.left) / rect.width : 0.5
+      zoomByFactor(e.deltaY < 0 ? 0.75 : 1.25, ratio)
+    }
+    el.addEventListener('wheel', onWheel, { passive: false })
+    return () => {
+      el.removeEventListener('wheel', onWheel)
+    }
+  }, [hasData, interactive, structureKey, zoomByFactor])
 
   const allDates = useMemo(() => {
     const first = series.find((s) => (s.kind === 'candlestick' ? (s.candles?.length ?? 0) > 0 : s.data.length > 0))
@@ -661,7 +713,7 @@ export function LightweightChartWrapper({
     (showHudLegend && (showPaneTitle || visibleLegendSeries.length > 0)) ||
       headerRight ||
       showScaleToggle ||
-      showZoomReset,
+      interactive,
   )
 
   if (!hasData) {
@@ -731,7 +783,7 @@ export function LightweightChartWrapper({
                 )
               })}
           </div>
-          {(headerRight || showScaleToggle || showZoomReset) && (
+          {(headerRight || showScaleToggle || interactive) && (
             <div className="flex shrink-0 items-center gap-2">
               {showScaleToggle && (
                 <div
@@ -769,6 +821,30 @@ export function LightweightChartWrapper({
                 </div>
               )}
               {headerRight}
+              {interactive && (
+                <div role="group" aria-label="图表缩放控制" className="inline-flex items-center gap-1">
+                  <button
+                    type="button"
+                    aria-label="放大图表"
+                    data-testid={`${testId}-zoom-in`}
+                    title="放大图表（或按住 ⌘/Ctrl + 滚轮上滑）"
+                    onClick={handleZoomIn}
+                    className="inline-flex h-6 w-6 items-center justify-center rounded border border-border bg-elevated text-secondary transition-colors hover:border-border-strong hover:bg-hover hover:text-primary"
+                  >
+                    <Plus className="h-3.5 w-3.5 shrink-0" aria-hidden="true" />
+                  </button>
+                  <button
+                    type="button"
+                    aria-label="缩小图表"
+                    data-testid={`${testId}-zoom-out`}
+                    title="缩小图表（或按住 ⌘/Ctrl + 滚轮下滑）"
+                    onClick={handleZoomOut}
+                    className="inline-flex h-6 w-6 items-center justify-center rounded border border-border bg-elevated text-secondary transition-colors hover:border-border-strong hover:bg-hover hover:text-primary"
+                  >
+                    <Minus className="h-3.5 w-3.5 shrink-0" aria-hidden="true" />
+                  </button>
+                </div>
+              )}
               {showZoomReset && (
                 <button
                   type="button"
@@ -791,7 +867,11 @@ export function LightweightChartWrapper({
         ref={containerRef}
         data-testid={testId}
         style={{ height }}
-        className={cn('w-full', frameless ? 'rounded-xl bg-surface/65' : 'bg-surface')}
+        className={cn(
+          'w-full',
+          interactive && 'cursor-grab select-none active:cursor-grabbing',
+          frameless ? 'rounded-xl bg-surface/65' : 'bg-surface',
+        )}
       />
     </div>
   )

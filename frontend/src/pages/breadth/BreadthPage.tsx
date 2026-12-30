@@ -576,7 +576,7 @@ export function BreadthPage({ embedded = false }: { embedded?: boolean } = {}) {
   const headerNet52 = gatedLatest ? data.internal.net_new_high_52w : null
 
   const content = (
-    <div className={cn('flex flex-col gap-4', !embedded && 'mx-auto max-w-[1320px] px-5 pt-5 pb-24 sm:px-8')}>
+    <div className={cn('flex flex-col gap-4', !embedded && 'mx-auto max-w-[1320px] px-5 pt-5 pb-6 sm:px-8')}>
       <section aria-label="广度顶部" className="tb-plate flex flex-wrap items-center justify-between gap-2 px-5 py-3 text-xs">
         <div className="flex flex-wrap items-center gap-2.5">
           <Heading className="tb-hero-metallic text-heading font-semibold tracking-tight">市场广度与结构</Heading>
@@ -846,7 +846,7 @@ export function BreadthPage({ embedded = false }: { embedded?: boolean } = {}) {
     </div>
   )
 
-  return embedded ? content : <main className="min-h-0 flex-1 overflow-y-auto overscroll-y-contain">{content}</main>
+  return embedded ? content : <main className="min-h-0 flex-1 overflow-y-auto overscroll-y-contain pb-24">{content}</main>
 }
 
 function RatioTugOfWarCard({ row }: { row: UnifiedRatioRow }) {

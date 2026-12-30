@@ -945,14 +945,13 @@ describe('v8 Active DeepSeek Command Copilot Drawer (AiSynthesisDrawer + AiActio
     )
 
     const cases: ReadonlyArray<[string, string]> = [
-      ['holdings', '核心观察'],
-      ['watchlist', '待买与观察'],
-      ['dossiers', '研究档案柜'],
-      ['alerts', '条件提醒'],
+      ['macro', '宏观与流动性'],
+      ['sectors', '板块与广度'],
+      ['volatility', '波动与期权'],
     ]
     for (const [rawTab, zhLabel] of cases) {
-      const { unmount } = renderDrawer(`/portfolio?tab=${rawTab}`, {
-        initialContext: { page: 'portfolio', subTab: rawTab },
+      const { unmount } = renderDrawer(`/market?tab=${rawTab}`, {
+        initialContext: { page: 'market', subTab: rawTab },
       })
       const ribbon = await screen.findByLabelText('当前上下文')
       await waitFor(() => expect(ribbon).toHaveAttribute('data-model', 'deepseek-reasoner'))
@@ -962,5 +961,45 @@ describe('v8 Active DeepSeek Command Copilot Drawer (AiSynthesisDrawer + AiActio
       expect(ribbon).not.toHaveTextContent('deepseek-reasoner')
       unmount()
     }
+  })
+
+  test('v24: single-ticker deep-research quick bar sanitizes uppercase, guards IME composition, and submits structured valuation+technical prompt', async () => {
+    const sentMessages: string[] = []
+    vi.stubGlobal(
+      'fetch',
+      vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
+        const url = new URL(typeof input === 'string' ? input : input instanceof URL ? input.toString() : input.url)
+        if (url.pathname === '/ai/health') return json(ONLINE_HEALTH)
+        if (url.pathname === '/ai/chat') {
+          const body = init?.body ? JSON.parse(String(init.body)) : {}
+          sentMessages.push(String(body.message ?? ''))
+          return sseResponse([{ event: 'done', data: {} }])
+        }
+        return new Response('{}', { status: 404 })
+      }),
+    )
+
+    renderDrawer('/radar')
+    const bar = await screen.findByTestId('dsh-ticker-deep-research-bar')
+    expect(bar).toHaveTextContent('单票深研（估值+技术）')
+
+    const input = screen.getByTestId('dsh-deep-ticker-input')
+    const submitBtn = screen.getByTestId('dsh-deep-ticker-submit')
+    expect(submitBtn).toBeDisabled()
+
+    await userEvent.type(input, 'crwd!')
+    expect(input).toHaveValue('CRWD')
+    expect(submitBtn).toBeEnabled()
+
+    // IME composition Enter MUST NOT submit
+    input.dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter', isComposing: true, bubbles: true }))
+    expect(sentMessages).toHaveLength(0)
+
+    await userEvent.click(submitBtn)
+    await waitFor(() => expect(sentMessages).toHaveLength(1))
+    expect(sentMessages[0]).toContain('CRWD')
+    expect(sentMessages[0]).toContain('tb_get_ticker_valuation_bundle')
+    expect(sentMessages[0]).toContain('tb_calc_valuation_model')
+    expect(input).toHaveValue('')
   })
 })

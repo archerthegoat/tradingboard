@@ -12,11 +12,8 @@ import { RadarPage } from './RadarPage'
 import type {
   EnrichedPublishedRadarEventItem,
   RadarMacroCatalyst,
-  RadarWatchlistAlert,
-  RadarWatchlistOverviewItemModel,
 } from './radarContracts'
 import { WarRoomIntelligencePlate } from './WarRoomIntelligencePlate'
-import { WatchlistSymbolAlertsPanel } from './WatchlistSymbolAlertsPanel'
 
 vi.mock('@/pages/volatility/SpxPathConeCard', () => ({
   SpxPathConeCard: ({ compact }: { compact?: boolean }) => (
@@ -238,116 +235,63 @@ describe('v13 PR2 Tab 1 (/radar): 1-Line Event Banner, 1W|1M XL Top3, Polarity S
     expect(rot).not.toHaveTextContent('BASK')
   })
 
-  test('3. WatchlistSymbolAlertsPanel renames to 今日自选与行动, applies polarity coloring (+5% surge emerald, pos-only header green, red header ONLY on red items), and drops strategy/event duplicates', () => {
-    const posOverview: RadarWatchlistOverviewItemModel[] = [
-      {
-        symbol: 'NVDA',
-        name: 'NVIDIA Corp.',
-        kind: 'stock',
-        list_bucket: 'portfolio',
-        as_of: '2026-12-18',
-        price: 155,
-        ret_1d_pct: 5.4,
-        active_trigger_count: 0,
-        fired_trigger_count: 0,
-        has_active_dossier: false,
-        has_pending_dossier: false,
-      },
-    ]
-    const posCatalyst: RadarWatchlistAlert[] = [
-      {
-        symbol: 'MSFT',
-        name: 'Microsoft',
-        list_bucket: 'plan',
-        kind: 'ticker_catalyst',
-        severity: 'high',
-        sentiment: 1,
-        title: 'MSFT 催化：Azure AI 订单超预期',
-        detail: '云增速上调',
-        metric_value: 3,
-        as_of: '2026-12-18',
-      },
-    ]
-
-    const { rerender } = render(
+  test('3. RadarBreadthCard renders RSP/SPY, >20EMA/>50MA/>200MA, 52W net count, mini trend chart SVG, and link to /market?tab=sectors#breadth', () => {
+    render(
       <MemoryRouter initialEntries={['/radar']}>
-        <QuickFactProvider>
-          <WatchlistSymbolAlertsPanel alerts={posCatalyst} overview={posOverview} pendingDossierReviews={[]} />
-        </QuickFactProvider>
-      </MemoryRouter>,
-    )
-
-    const strip = screen.getByTestId('today-exception-action-strip')
-    expect(strip).toHaveAttribute('aria-label', '今日自选与行动')
-    expect(strip).toHaveTextContent('今日自选与行动')
-    expect(strip).not.toHaveTextContent('今日红灯异常行动条')
-    expect(strip).not.toHaveTextContent('已上线策略')
-    expect(strip).not.toHaveTextContent('历史特征触发')
-
-    // Pos-only -> header bell & count badge MUST be emerald (text-pos), NOT red (text-neg)!
-    expect(within(strip).getByTestId('watchlist-action-bell').getAttribute('class')).toContain('text-pos')
-    expect(within(strip).getByTestId('watchlist-action-count').className).toContain('text-pos')
-
-    const rows = within(strip).getAllByRole('listitem')
-    expect(rows).toHaveLength(2)
-    for (const row of rows) {
-      expect(row).toHaveAttribute('data-severity', 'pos')
-      expect(row.className).toContain('border-l-pos')
-    }
-
-    // Warn-only (neutral/low-severity negative catalyst, no red) -> header bell & count MUST be text-warn!
-    rerender(
-      <MemoryRouter initialEntries={['/radar']}>
-        <QuickFactProvider>
-          <WatchlistSymbolAlertsPanel
-            alerts={[
-              {
-                symbol: 'AAPL',
-                name: 'Apple',
-                list_bucket: 'portfolio',
-                kind: 'ticker_catalyst',
-                severity: 'info',
-                sentiment: -1,
-                title: 'AAPL 催化：供应链短期扰动',
-                detail: '关注出货节奏',
-                metric_value: 2,
+        <AiWorkspaceProvider>
+          <QuickFactProvider>
+            <WarRoomIntelligencePlate
+              breadth={{
                 as_of: '2026-12-18',
-              },
-            ]}
-            overview={[]}
-            pendingDossierReviews={[]}
-          />
-        </QuickFactProvider>
+                breadth_version: 'v2',
+                breadth_state: 'structural_narrowing',
+                breadth_state_label_zh: '结构收窄',
+                breadth_state_tone: 'warn',
+                breadth_state_explainer_zh: '权重股强于等权，注意内部分化。',
+                survivor_bias_warning: '',
+                internal: {
+                  as_of: '2026-12-18',
+                  above_ema20_pct: 41.2,
+                  above_ma50_pct: 47.8,
+                  above_ma200_pct: 61.5,
+                  net_new_high_52w: -18,
+                  coverage: { aligned: 495, total: 500, coverage_pct: 99, gate_pct: 95, gate_passed: true, gate_reason: null },
+                },
+                divergence_ratios: [
+                  {
+                    key: 'RSP_SPY',
+                    label: 'RSP ÷ SPY',
+                    value: 0.3012,
+                    change_1w: -1.1,
+                    change_1m: -2.4,
+                    pct_1y: 28,
+                    above_ma50: false,
+                    sparkline: [0.31, 0.305, 0.3012],
+                  },
+                ],
+                offense_defense: [],
+                history: [
+                  { date: '2026-12-10', gate_passed: true, above_ema20_pct: 48, above_ma50_pct: 55, above_ma200_pct: 64, rsp_spy_ratio: 0.309 },
+                  { date: '2026-12-14', gate_passed: true, above_ema20_pct: 44, above_ma50_pct: 51, above_ma200_pct: 63, rsp_spy_ratio: 0.305 },
+                  { date: '2026-12-18', gate_passed: true, above_ema20_pct: 41.2, above_ma50_pct: 47.8, above_ma200_pct: 61.5, rsp_spy_ratio: 0.3012 },
+                ],
+              } as never}
+            />
+          </QuickFactProvider>
+        </AiWorkspaceProvider>
       </MemoryRouter>,
     )
-    expect(within(strip).getByTestId('watchlist-action-bell').getAttribute('class')).toContain('text-warn')
-    expect(within(strip).getByTestId('watchlist-action-count').className).toContain('text-warn')
-    expect(within(strip).getByRole('listitem')).toHaveAttribute('data-severity', 'warn')
 
-    // Red item exists (-5.2% drop) -> header bell & count turn text-neg!
-    rerender(
-      <MemoryRouter initialEntries={['/radar']}>
-        <QuickFactProvider>
-          <WatchlistSymbolAlertsPanel
-            alerts={posCatalyst}
-            overview={[
-              {
-                ...posOverview[0]!,
-                symbol: 'AMD',
-                ret_1d_pct: -5.2,
-              },
-            ]}
-            pendingDossierReviews={[]}
-          />
-        </QuickFactProvider>
-      </MemoryRouter>,
-    )
-    expect(within(strip).getByTestId('watchlist-action-bell').getAttribute('class')).toContain('text-neg')
-    expect(within(strip).getByTestId('watchlist-action-count').className).toContain('text-neg')
-    const mixedRows = within(strip).getAllByRole('listitem')
-    expect(mixedRows[0]).toHaveAttribute('data-severity', 'red')
-    expect(mixedRows[0]).toHaveTextContent('单日异动 -5.2%')
-    expect(mixedRows[1]).toHaveAttribute('data-severity', 'pos')
+    const card = screen.getByTestId('radar-breadth-card')
+    expect(card).toHaveTextContent('市场广度与内部健康')
+    expect(within(card).getByTestId('radar-breadth-rsp-spy')).toHaveTextContent('0.3012')
+    expect(within(card).getByTestId('radar-breadth-net-52w')).toHaveTextContent('-18')
+    const bars = within(card).getByTestId('radar-breadth-ma-bars')
+    expect(bars).toHaveTextContent('41.2%')
+    expect(bars).toHaveTextContent('47.8%')
+    expect(bars).toHaveTextContent('61.5%')
+    expect(within(card).getByTestId('radar-breadth-mini-chart')).toBeInTheDocument()
+    expect(within(card).getByTestId('radar-breadth-detail-link')).toHaveAttribute('href', '/market?tab=sectors#breadth')
   })
 
   test('4. WarRoomIntelligencePlate distinguishes deterministic Macro Calendar items with crisp 宏观日历 badge (info for within_72h, neutral for upcoming) and renders countdown summary', () => {
@@ -531,8 +475,9 @@ describe('v13 PR2 Tab 1 (/radar): 1-Line Event Banner, 1W|1M XL Top3, Polarity S
     )
 
     expect(screen.queryByTestId('radar-quant-event-rail')).toBeNull()
-    const quantWell = await screen.findByTestId('radar-quant-signals-well')
-    expect(within(quantWell).getByRole('link', { name: /进入量化信号/ })).toHaveAttribute('href', '/quant')
+    expect(screen.queryByTestId('radar-quant-signals-well')).toBeNull()
+    const breadthCard = await screen.findByTestId('radar-breadth-card')
+    expect(within(breadthCard).getByTestId('radar-breadth-detail-link')).toHaveAttribute('href', '/market?tab=sectors#breadth')
     expect(screen.queryByRole('region', { name: '生效事件雷达' })).toBeNull()
   })
 })

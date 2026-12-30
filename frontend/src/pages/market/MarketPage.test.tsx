@@ -371,13 +371,16 @@ test('v18 /market renders 3 focused sub-tabs, MacroStressPanel hero, UnifiedRate
   const macroChartsCard = await screen.findByTestId('macro-charts-card')
   const macroCalls = () => fetchedPaths.filter((p) => p.startsWith('/api/screens/macro-charts'))
   await waitFor(() => expect(macroCalls().length).toBe(1))
-  expect(macroCalls()[0]).toContain('range=MAX')
+  expect(macroCalls()[0]).toContain('range=5Y')
 
+  // Switching to 1Y triggers on-demand fetch while keeping placeholder data smooth
   await userEvent.click(within(macroChartsCard).getByRole('button', { name: '1Y' }))
+  await waitFor(() => expect(macroCalls().some((p) => p.includes('range=1Y'))).toBe(true))
   await userEvent.click(within(macroChartsCard).getByRole('button', { name: '收益率曲线' }))
-  expect(macroCalls().length).toBe(1)
 
   expect(fetchedPaths.some((p) => p.startsWith('/api/screens/sectors'))).toBe(false)
+  expect(fetchedPaths.some((p) => p.startsWith('/api/screens/breadth'))).toBe(false)
+  expect(fetchedPaths.some((p) => p.startsWith('/api/screens/volatility'))).toBe(false)
 })
 
 test('v18 /market?tab=sectors mounts 8-row CrossAssetMatrixCard & 宏观与流动性 hosts collapsible core readings with stale desaturation', async () => {
@@ -548,8 +551,8 @@ test('v21.1 CrossAssetMatrixCard & MarketPage tables show lag_sessions badges an
   const us10yRow = document.querySelector('tr[data-key="US10Y"]')!
   expect(us10yRow).toHaveTextContent('滞后')
 
-  // CreditLiquidityTable WTI with lag_sessions=1 shows lag badge and dims 1D cell
-  const wtiBadge = screen.getByTestId('market-lag-badge-WTI')
+  // CreditLiquidityTable WTI with lag_sessions=1 loads on disclosure open, shows lag badge, and dims 1D cell
+  const wtiBadge = await screen.findByTestId('market-lag-badge-WTI')
   expect(wtiBadge).toHaveTextContent('T-1 · 12-24')
   const wtiRow = document.querySelector('tr[data-key="WTI"]')!
   expect(wtiRow.querySelectorAll('td')[2]!.className).toContain('text-muted')

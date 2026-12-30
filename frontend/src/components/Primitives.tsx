@@ -608,6 +608,7 @@ export function Disclosure({
   badge,
   openBadge,
   defaultOpen = false,
+  onOpenChange,
   children,
   className,
 }: {
@@ -618,6 +619,7 @@ export function Disclosure({
   badge?: ReactNode
   openBadge?: ReactNode
   defaultOpen?: boolean
+  onOpenChange?: (next: boolean) => void
   children: ReactNode
   className?: string
 }) {
@@ -629,7 +631,13 @@ export function Disclosure({
       <button
         type="button"
         aria-expanded={open}
-        onClick={() => setOpen((v) => !v)}
+        onClick={() =>
+          setOpen((v) => {
+            const next = !v
+            onOpenChange?.(next)
+            return next
+          })
+        }
         className="flex w-full items-center justify-between gap-3 px-4 py-2.5 text-left text-table transition-colors hover:bg-hover/70"
       >
         <div className="flex min-w-0 flex-1 items-center gap-2">

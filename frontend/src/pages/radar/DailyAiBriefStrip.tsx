@@ -264,8 +264,14 @@ function LightweightBriefMarkdown({
 }
 
 function sectionAccentClass(heading: string, idx: number): { border: string; dot: string } {
-  if (heading.includes('波动') || heading.includes('异动') || heading.includes('风险') || idx === 1) {
+  if (heading.includes('波动') || heading.includes('异动') || heading.includes('风险')) {
     return { border: 'border-l-warn/75', dot: 'bg-warn' }
+  }
+  if (heading.includes('板块') || heading.includes('轮动') || heading.includes('动量') || heading.includes('资金')) {
+    return { border: 'border-l-pos/75', dot: 'bg-pos' }
+  }
+  if (heading.includes('关注') || heading.includes('证伪') || heading.includes('触发') || heading.includes('情景') || idx === 3) {
+    return { border: 'border-l-slate-400', dot: 'bg-slate-500' }
   }
   return { border: 'border-l-info/75', dot: 'bg-info' }
 }
@@ -548,24 +554,24 @@ export function DailyAiBriefStrip({
           {!collapsed && (
             <div className="relative z-10 px-5 py-4">
               {sections.length >= 2 ? (
-                <div className="grid grid-cols-1 gap-3.5 lg:grid-cols-2">
+                <div className="grid grid-cols-1 gap-4 lg:grid-cols-2">
                   {sections.map((sec, idx) => {
                     const accent = sectionAccentClass(sec.heading, idx)
                     return (
                       <article
                         key={`${idx}-${sec.heading}`}
                         className={cn(
-                          'flex flex-col gap-2 rounded-xl border border-border/75 border-l-2 bg-canvas/75 px-4 py-3.5',
+                          'flex flex-col gap-2 rounded-xl border border-border/75 border-l-[3px] bg-canvas/75 px-4 py-3.5',
                           accent.border,
                         )}
                       >
                         <div className="flex items-center gap-2">
-                          <span className={cn('h-1.5 w-1.5 rounded-full', accent.dot)} aria-hidden="true" />
+                          <span className={cn('h-1.5 w-1.5 shrink-0 rounded-full', accent.dot)} aria-hidden="true" />
                           <h3 className="text-xs font-semibold tracking-wide text-primary">
                             {sec.heading}
                           </h3>
                         </div>
-                        <div className="space-y-1.5 text-[13.5px] leading-[1.7] text-primary/90">
+                        <div className="space-y-1.5 text-[13.5px] leading-[1.72] text-primary/90">
                           {sec.body.split(/\n+/).map((para, pIdx) => (
                             <p key={pIdx} className="m-0">
                               {highlightSignedMoves(para.trim(), openQuickFact)}

@@ -1,13 +1,18 @@
 ---
 name: tradingboard-operator
 description: >-
-  Authoritative v9.0 AI-Native operator contract for consuming and operating a local
+  Authoritative v24 AI-Native operator contract for consuming and operating a local
   TradingBoard Core (:4202 behind single-port loopback Caddy :4200, or direct :4200)
-  and slimmed DSH v9.0 Active DeepSeek Command Harness Sidecar (:4201) from an external
+  and slimmed DSH v24 Active DeepSeek Command Harness Sidecar (:4201) from an external
   trading assistant workspace. Covers single-port loopback Caddy topology (127.0.0.1:4200 ->
-  /ai/* :4201 unbuffered SSE + /* :4202 Core), 4-Tab Navigation (`今日决策` /radar,
-  `自选与提醒` /portfolio, `市场归因` /market, `量化验证` /quant; /valuation retired &
-  redirected to /radar + global Ticker Inspector Drawer), 3 Permission Rings (Ring 0: 13 auto
+  /ai/* :4201 unbuffered SSE + /* :4202 Core), 3-Tab Precision Terminal (`今日决策` /radar,
+  `市场归因` /market, `风险信号` /quant; /signals redirects to /quant; /portfolio, /valuation
+  & /valuation/:symbol redirect to /radar; /quant/lab & /events* redirect to /quant; global
+  QuickFactDrawer & FairValueDumbbell preserved for ⌘K search and saved TA dossier/1),
+  `tb.risk_signals/1` (`GET /api/screens/risk-signals`: systemic Risk Radar + 6 low-frequency
+  extreme events w/ SPX+200DMA trigger overlay), DSH Single-Ticker Deep-Research Analyst
+  (`tb_get_ticker_valuation_bundle` + `tb_calc_valuation_model`), retired `/portfolio` &
+  old `/quant` factor UI (ALL backend APIs & SQLite tables kept intact), 3 Permission Rings (Ring 0: 13 auto
   read/calc/math/inbox/explain tools incl. `tb_run_math`, `tb_get_research_inbox`, and
   `tb_explain_screen_or_symbol`; Ring 1: 7 1-Click Human Confirm Card tools via
   frontend/src/api/sidecar.ts -> TB_AGENT_TOKEN -> <200ms cache invalidation; Ring 2:
@@ -35,7 +40,7 @@ description: >-
   the 10-code semantic exit-code playbook.
 ---
 
-# TradingBoard Operator v9.0（Authoritative AI-Native Control Plane & Slimmed DSH v9.0 Sidecar Contract）
+# TradingBoard Operator v24（Authoritative AI-Native Control Plane & DSH Single-Ticker Analyst Contract）
 
 This skill defines the authoritative v9.0 contract between any external AI trading
 assistant workspace, a local TradingBoard Core instance (`127.0.0.1:4202` behind
@@ -52,12 +57,15 @@ is not enabled), and the slimmed DSH v9.0 Active DeepSeek Command Harness Sideca
 - **Deterministic Quant Core (`127.0.0.1:4202` / direct `:4200`)**: `0 LLM`,
   `0 personal holdings` (zero dollar/account/cost/share/PnL columns), browser-side
   `0 useMutation` / `0 /api/*` writes, and `0 built-in` news/social scrapers.
-  Hosts **4-Tab Decision-Funnel Navigation** (default `/` -> Tab 1 `今日决策` `/radar`
-  with pure deterministic `WarRoomIntelligencePlate` and zero `/ai/*` fetches on mount,
-  Tab 2 `自选与提醒` `/portfolio` with pure deterministic watchlist/triggers/dossiers
-  and zero Sidecar dependency, Tab 3 `市场归因` `/market`, Tab 4 `量化验证` `/quant`;
-  standalone `/valuation` stays retired and redirected to `/radar` + zero-blur docked
-  right rail `[Copilot | 标的检视]`). Exposes passive
+  Hosts **3-Tab Precision Terminal Navigation** (default `/` -> Tab 1 `今日决策` `/radar`
+  with 4-section `w24_deep_v1` AI brief, `SPX 5D` cone & Volume PCR, sector momentum, 72h macro
+  catalysts, and `RadarBreadthCard`; Tab 2 `市场归因` `/market` with lazy sub-tabs, default `5Y`
+  macro charts, `⌘/Ctrl+Wheel` + `[+]`/`[-]` chart zoom, and negative-VRP clarifier copy;
+  Tab 3 `风险信号` `/quant` consuming `GET /api/screens/risk-signals` `tb.risk_signals/1`;
+  `/portfolio`, `/valuation`, `/valuation/:symbol` redirect to `/radar`, `/signals`,
+  `/quant/lab`, `/events*` redirect to `/quant`; retired `/portfolio` and old `/quant` factor
+  FE UI removed while ALL backend APIs and SQLite tables remain strictly intact + global
+  `QuickFactDrawer` & `FairValueDumbbell` preserved for `⌘K` search & saved TA `dossier/1`). Exposes passive
   `TB_AGENT_TOKEN`-gated push/auxiliary APIs (`PUT /api/watchlist/sync`,
   `POST/PATCH/DELETE /api/watchlist/triggers*`, `POST /api/news/{briefs,metrics}`,
   `GET/PUT/POST /api/research/playbooks*`, `GET /api/valuation/dossiers/pending`,

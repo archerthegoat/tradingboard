@@ -146,9 +146,14 @@ export function MarketPage() {
     }
   }, [activeTab, location.hash, wantsPlumbingScroll])
 
+  const [plumbingRequested, setPlumbingRequested] = useState(false)
+
   useEffect(() => {
     if (activeTab === 'sectors' && location.hash === '#cross-asset') {
       document.getElementById('cross-asset')?.scrollIntoView?.({ behavior: 'smooth', block: 'start' })
+    }
+    if (activeTab === 'sectors' && location.hash === '#breadth') {
+      document.getElementById('breadth')?.scrollIntoView?.({ behavior: 'smooth', block: 'start' })
     }
   }, [activeTab, location.hash])
 
@@ -159,8 +164,11 @@ export function MarketPage() {
   })
 
   const query = useQuery(marketQuery)
-  const breadth = useQuery({ ...breadthQuery, enabled: activeTab === 'macro' || activeTab === 'sectors' })
-  const volQuery = useQuery({ ...volatilityQuery, enabled: activeTab === 'macro' || activeTab === 'volatility' })
+  const breadth = useQuery({ ...breadthQuery, enabled: activeTab === 'sectors' })
+  const volQuery = useQuery({
+    ...volatilityQuery,
+    enabled: activeTab === 'volatility' || wantsPlumbingScroll || plumbingRequested,
+  })
   const status = useQuery(statusQuery)
 
   const data = query.data as MarketScreenV17 | undefined
@@ -182,13 +190,13 @@ export function MarketPage() {
 
   const warmTab = (tab: MarketTab) => {
     if (tab === 'macro') {
-      void qc.prefetchQuery(macroChartsQuery('MAX'))
+      void qc.prefetchQuery(macroChartsQuery('5Y'))
       void loadPlumbing().catch(() => undefined)
-      void qc.prefetchQuery(volatilityQuery)
     } else if (tab === 'sectors') {
       void loadBreadth().catch(() => undefined)
       void loadSectors().catch(() => undefined)
       void qc.prefetchQuery(sectorsQuery)
+      void qc.prefetchQuery(breadthQuery)
     } else if (tab === 'volatility') {
       void loadVol().catch(() => undefined)
       void qc.prefetchQuery(volatilityQuery)
@@ -221,8 +229,8 @@ export function MarketPage() {
   const fundingMeta = data?.plumbing ? FUNDING_STATE_STYLE[data.plumbing.funding_state] : null
 
   return (
-    <main ref={mainRef} className="min-h-0 flex-1 overflow-y-auto overscroll-y-contain">
-      <div className="mx-auto flex max-w-[1320px] flex-col gap-5 px-5 pt-5 pb-24 sm:px-8">
+    <main ref={mainRef} className="min-h-0 flex-1 overflow-y-auto overscroll-y-contain pb-24">
+      <div className="mx-auto flex max-w-[1320px] flex-col gap-5 px-5 pt-5 pb-6 sm:px-8">
         {/* Sticky Daylight Market Sub-Tab Ribbon (ZERO redundant 期权专舱 / GEX / Collateral pills) */}
         <div className="sticky top-0 z-20 -mx-5 -mt-5 border-b border-border bg-surface/90 px-5 py-2.5 backdrop-blur-md sm:-mx-8 sm:px-8">
           <section
@@ -281,6 +289,7 @@ export function MarketPage() {
                     type="button"
                     onClick={() => {
                       if (activeTab === 'macro') {
+                        setPlumbingRequested(true)
                         document.getElementById('plumbing')?.scrollIntoView?.({ behavior: 'smooth', block: 'start' })
                       } else {
                         navigate('/market#plumbing')
@@ -317,7 +326,7 @@ export function MarketPage() {
 
             {/* Always-visible Liquidity Plumbing Section (#plumbing) */}
             <div data-section="plumbing" className="flex flex-col gap-3">
-              {volQuery.isPending ? (
+              {volQuery.isLoading ? (
                 <div id="plumbing" className="scroll-mt-16">
                   <PageSkeleton />
                 </div>
@@ -331,7 +340,8 @@ export function MarketPage() {
                   data-module-id="market:liquidity-plumbing"
                   className="tb-plate scroll-mt-16 p-6 text-center text-xs text-muted"
                 >
-                  <div className="mb-3 flex flex-wrap items-center justify-end gap-2">
+                  <div className="mb-3 flex flex-wrap items-center justify-between gap-2">
+                    <span className="text-sm font-semibold text-primary">联储隔夜资金管道</span>
                     <Segmented
                       ariaLabel="流动性图表区间"
                       value={liquidityRange}
@@ -340,7 +350,18 @@ export function MarketPage() {
                       size="xs"
                     />
                   </div>
-                  暂无联储隔夜资金管道数据，待宏观数据同步后展示。
+                  {volData ? (
+                    <p>暂无联储隔夜资金管道数据，待宏观数据同步后展示。</p>
+                  ) : (
+                    <button
+                      type="button"
+                      data-testid="load-plumbing-button"
+                      onClick={() => setPlumbingRequested(true)}
+                      className="inline-flex h-8 items-center rounded-lg border border-info/35 bg-info/[0.08] px-3 text-xs font-medium text-info transition-colors hover:bg-info/15 hover:text-primary"
+                    >
+                      按需加载资金管道明细
+                    </button>
+                  )}
                 </section>
               )}
             </div>
@@ -375,6 +396,9 @@ export function MarketPage() {
                 summary={`共 ${totalReadings} 项利率、利差与宏观锚`}
                 badge={<span className="font-mono text-xs text-muted tabular-nums">{totalReadings} 项</span>}
                 defaultOpen={false}
+                onOpenChange={(open) => {
+                  if (open) setPlumbingRequested(true)
+                }}
               >
                 <div className="flex flex-col gap-4 p-4">
                   {totalCoreReadings > 0 && (
@@ -407,9 +431,11 @@ export function MarketPage() {
             <div id="cross-asset" className="scroll-mt-16">
               <CrossAssetMatrixCard matrix={crossAssetMatrix} />
             </div>
-            <Suspense fallback={<PageSkeleton />}>
-              <BreadthPage embedded />
-            </Suspense>
+            <div id="breadth" className="scroll-mt-16">
+              <Suspense fallback={<PageSkeleton />}>
+                <BreadthPage embedded />
+              </Suspense>
+            </div>
           </div>
         )}
 

@@ -489,53 +489,34 @@ test('v12.0 /radar renders pure deterministic WarRoomIntelligencePlate with ZERO
   expect(intelPlate).not.toHaveTextContent('零 LLM 首屏直出')
   expect(intelPlate).not.toHaveTextContent('让 DSH 深度拆解今日盘面')
   expect(intelPlate.querySelector('.tb-plate-hairline')).toBeNull()
-  expect(within(intelPlate).getByTestId('war-room-fx-gold-pulse')).toHaveTextContent('104.20')
-  expect(within(intelPlate).getByTestId('war-room-fx-gold-pulse')).toHaveTextContent('2,680.5')
-  expect(within(intelPlate).getByTestId('war-room-fx-gold-pulse')).toHaveTextContent('152.30')
+  expect(within(intelPlate).queryByTestId('war-room-fx-gold-pulse')).toBeNull()
   expect(within(intelPlate).getByTestId('war-room-spx-path-pcr')).toHaveTextContent('SPX 5D 概率路径推演')
   expect(within(intelPlate).getByTestId('spx-cone-detail-link')).toHaveAttribute('href', '/market?tab=volatility')
   expect(within(intelPlate).getByTestId('radar-options-pcr-table')).toHaveTextContent('1.08')
   expect(within(intelPlate).queryByTestId('war-room-gex-expected-ranges')).toBeNull()
   expect(within(intelPlate).queryByTestId('ranges-options-link')).toBeNull()
-  expect(within(intelPlate).getByTestId('war-room-breadth-summary')).toHaveTextContent('50MA 64.5%')
-  expect(within(intelPlate).getByTestId('war-room-breadth-summary')).toHaveTextContent('200MA 71.2%')
-  expect(within(intelPlate).getByTestId('war-room-breadth-summary')).toHaveTextContent('健康扩散')
+  const breadthCard = within(intelPlate).getByTestId('radar-breadth-card')
+  expect(breadthCard).toHaveTextContent('市场广度与内部健康')
+  expect(breadthCard).toHaveTextContent('64.5%')
+  expect(breadthCard).toHaveTextContent('71.2%')
+  expect(breadthCard).toHaveTextContent('健康扩散')
+  expect(within(breadthCard).getByTestId('radar-breadth-detail-link')).toHaveAttribute('href', '/market?tab=sectors#breadth')
   // Default 1D Treemap mode
   expect(within(intelPlate).getByTestId('sector-treemap-grid')).toBeInTheDocument()
   expect(within(intelPlate).getByTestId('war-room-sector-rotation')).toHaveTextContent('XLU')
   expect(within(intelPlate).getByTestId('war-room-sector-rotation')).toHaveTextContent('+1.5pp')
-  const pbLine = await within(intelPlate).findByTestId('war-room-rotation-pullbacks-line')
-  expect(pbLine).toHaveTextContent('轮动回调：目标板块 2 · 健康回调 2（龙头缩量 1）· 过热 1')
-  expect(within(pbLine).getByRole('link', { name: /查看扫描/ })).toHaveAttribute('href', '/market?tab=sectors&view=pullbacks')
+  expect(within(intelPlate).queryByTestId('war-room-rotation-pullbacks-line')).toBeNull()
   expect(intelPlate).not.toHaveTextContent('SPEC_HIDDEN_TICKER')
   expect(intelPlate).not.toHaveTextContent('SECRET_CANDIDATE')
   expect(within(intelPlate).getByTestId('radar-macro-catalysts')).toHaveTextContent('美债拍卖需求强劲')
   expect(within(intelPlate).getByTestId('macro-wire-metrics-701')).toHaveTextContent('前值 4.35%')
   expect(within(intelPlate).queryByTestId('radar-deep-explain-btn')).toBeNull()
-  expect(intelPlate).toHaveTextContent('宏观重要日程与电报')
+  expect(intelPlate).toHaveTextContent('72h 宏观催化电报流')
 
-  // Watchlist KPI count strip auto-hides 待审研报 / 估值档案复核 chip when pendingCount === 0
-  expect(within(intelPlate).getByTestId('war-room-watchlist-kpis')).toHaveTextContent(
-    /核心 0\s*·\s*计划 0\s*·\s*触发 0\s*·\s*14D财报 0/,
-  )
-  expect(within(intelPlate).queryByTestId('pending-dossier-review-chip')).toBeNull()
-  expect(within(intelPlate).queryByTestId('kpi-pending-dossier-count')).toBeNull()
-  const exStrip = within(intelPlate).getByTestId('today-exception-action-strip')
-  expect(exStrip).toHaveAttribute('aria-label', '今日自选与行动')
-  expect(exStrip).not.toHaveTextContent('LEGACY_WATCH_SYM')
-  expect(within(exStrip).getByTestId('today-exceptions-all-clear')).toHaveTextContent('今日核心自选、触发条件与待审队列均无异常')
-  expect(within(exStrip).getAllByRole('link', { name: /自选与提醒/ })).toHaveLength(1)
-  expect(within(exStrip).getByRole('link', { name: /进入自选与提醒/ })).toHaveAttribute('href', '/portfolio')
-
-  // 3. Redundant bottom Band 3 rail removed; P1/P2 honest snapshot well (no live P3 badge) links directly to /quant
+  // Retired watchlist alerts & quant signals card removed in v24
+  expect(within(intelPlate).queryByTestId('war-room-watchlist-quant-card')).toBeNull()
+  expect(within(intelPlate).queryByTestId('radar-quant-signals-well')).toBeNull()
   expect(screen.queryByTestId('radar-quant-event-rail')).toBeNull()
-  const quantWell = screen.getByTestId('radar-quant-signals-well')
-  expect(within(quantWell).getByRole('link', { name: /进入量化信号/ })).toHaveAttribute('href', '/quant')
-  expect(quantWell).toHaveTextContent('P1')
-  expect(quantWell).toHaveTextContent('P2 SPX')
-  expect(quantWell).toHaveTextContent('0 实盘')
-  expect(quantWell).toHaveTextContent('仅描述性体制')
-  expect(quantWell).not.toHaveTextContent('P3')
   expect(screen.queryByTestId('zero-promoted-pipeline-bar')).toBeNull()
   expect(screen.queryByLabelText('宏观事件观察池雷达')).toBeNull()
 
@@ -688,35 +669,25 @@ test('v11.0 /radar surfaces urgent red-light exceptions (pending dossiers, fired
     </QueryClientProvider>,
   )
 
-  // Urgent red-light exceptions surface pending dossier, fired trigger, and >=4% move
-  const list = await screen.findByTestId('today-exceptions-list')
-  expect(list).toHaveTextContent('待审研报')
-  expect(list).toHaveTextContent('NVDA')
-  expect(list).toHaveTextContent('SMH')
-  expect(list).toHaveTextContent('单日异动 -4.8%')
-  expect(list).toHaveTextContent('AMD')
-
-  // Clicking ticker opens QuickFact drawer
-  await user.click(within(list).getByRole('button', { name: '打开 NVDA 标的速览' }))
-  expect(screen.getByTestId('radar-probe')).toHaveTextContent('page=radar')
-
-  // Redundant Band 3 rail removed; L0 exposure bar mounts WITHOUT per-strategy pulse charts, and duplicate RadarActiveEventsPanel is removed!
+  // v24: RadarPage replaces watchlist alerts with RadarBreadthCard, keeps L0 exposure bar when promoted > 0
+  expect(await screen.findByTestId('radar-breadth-card')).toBeInTheDocument()
+  expect(screen.queryByTestId('today-exceptions-list')).toBeNull()
+  expect(screen.queryByTestId('radar-quant-signals-well')).toBeNull()
   expect(screen.queryByTestId('radar-quant-event-rail')).toBeNull()
-  const quantWell = screen.getByTestId('radar-quant-signals-well')
-  expect(quantWell).toHaveTextContent('风险事件 1')
-  const exposureBar = screen.getByRole('region', { name: '已晋升策略实时暴露监控' })
+
+  const exposureBar = await screen.findByRole('region', { name: '已晋升策略实时暴露监控' })
   expect(exposureBar).toHaveTextContent('85.0%')
   expect(within(exposureBar).getByTestId('view-strategy-traces-link')).toHaveAttribute('href', '/quant?tab=strategies')
   expect(within(exposureBar).queryByText('标普趋势暴露袖子')).toBeNull()
   expect(screen.queryByTestId('event-return-cone-vix_term_stress')).toBeNull()
   expect(screen.queryByRole('region', { name: '生效事件雷达' })).toBeNull()
 
-  // Crisp 1-line triggered-event alert banner replaces the giant expandable 21D/63D table & analogs accordion
+  // Crisp 1-line triggered-event alert banner links cleanly to /quant (v24 风险信号)
   const eventBanner = screen.getByTestId('radar-event-alert-banner')
   expect(eventBanner).toHaveTextContent('风险预警模式触发（1 项）')
   expect(screen.queryByTestId('radar-event-banner-details')).toBeNull()
-  await user.click(within(eventBanner).getByRole('link', { name: /查看统计与图谱/ }))
-  expect(screen.getByTestId('radar-probe')).toHaveTextContent('/quant?tab=events')
+  await user.click(within(eventBanner).getByRole('link', { name: /查看风险信号/ }))
+  expect(screen.getByTestId('radar-probe')).toHaveTextContent('/quant')
 })
 
 test('Radar surfaces graceful error state when /api/screens/radar returns HTTP 500 without legacy 3-route storm', async () => {
@@ -778,7 +749,7 @@ test('Legacy 404 fallback on /api/screens/radar degrades cleanly without crashin
   const hud = await screen.findByTestId('radar-macro-hud-ribbon')
   await waitFor(() => expect(within(hud).getByTestId('daily-posture-badge')).toHaveTextContent('常态扩张'))
   expect(screen.queryByTestId('radar-quant-event-rail')).toBeNull()
-  expect(screen.getByTestId('radar-quant-signals-well')).toBeInTheDocument()
+  expect(screen.getByTestId('radar-breadth-card')).toBeInTheDocument()
 })
 
 test('Legacy 404 fallback surfaces per-strategy role=alert when /api/strategies/{id}/signal fails', async () => {
@@ -822,14 +793,13 @@ test('v11.0 Tab 1 static hygiene guard: ZERO Sparkles/✦, backdrop-blur, tb-gla
       './RadarPage.tsx',
       './DailyWarRoomVerdictCard.tsx',
       './WarRoomIntelligencePlate.tsx',
-      './WatchlistSymbolAlertsPanel.tsx',
-      './PendingDossierReviewStrip.tsx',
+      './RadarBreadthCard.tsx',
       './PromotedStrategiesMonitor.tsx',
       './radarContracts.ts',
     ],
     { query: '?raw', import: 'default', eager: true },
   )
-  expect(Object.keys(ownedSources)).toHaveLength(7)
+  expect(Object.keys(ownedSources)).toHaveLength(6)
 
   const violations: string[] = []
   for (const [path, code] of Object.entries(ownedSources)) {
@@ -949,21 +919,14 @@ test('RadarPage skips all 6 redundant API queries when cockpit_scalars is provid
   )
 
   await screen.findByTestId('treemap-tile-XLK')
-  expect(screen.getByTestId('war-room-fx-gold-pulse')).toHaveTextContent('103.50')
-  expect(screen.getByTestId('war-room-breadth-summary')).toHaveTextContent('50MA 62.5%')
-  expect(screen.getByTestId('war-room-rotation-pullbacks-line')).toHaveTextContent('目标板块 2 · 健康回调 3（龙头缩量 1）· 过热 1')
+  expect(screen.getByTestId('radar-breadth-card')).toHaveTextContent('62.5%')
   expect(screen.getByTestId('radar-options-pcr-table')).toHaveTextContent('1.05')
   expect(screen.getByTestId('ribbon-opex')).toHaveTextContent('D-19')
-  const quantWell = screen.getByTestId('radar-quant-signals-well')
-  expect(quantWell).toHaveTextContent('仅描述性体制')
-  expect(quantWell).toHaveTextContent('谨慎偏多')
-  expect(quantWell).toHaveTextContent('0 实盘')
-  expect(quantWell).not.toHaveTextContent('P3')
+  expect(screen.queryByTestId('radar-quant-signals-well')).toBeNull()
 
   for (const redundant of [
     '/api/screens/market',
     '/api/screens/volatility',
-    '/api/screens/breadth',
     '/api/screens/rotation-pullbacks',
     '/api/screens/sectors',
     '/api/screens/production-signals',
@@ -1056,8 +1019,6 @@ test('cockpit_scalars preserves GLD symbol label and forwards top-level spx_path
     </QueryClientProvider>,
   )
 
-  const fxLine = await screen.findByTestId('war-room-fx-gold-pulse')
-  expect(fxLine).toHaveTextContent('黄金 ETF (GLD)')
-  expect(fxLine).not.toHaveTextContent('现货黄金 XAU')
   expect(await screen.findByText(/6,012/)).toBeInTheDocument()
+  expect(screen.getByTestId('radar-breadth-card')).toBeInTheDocument()
 })

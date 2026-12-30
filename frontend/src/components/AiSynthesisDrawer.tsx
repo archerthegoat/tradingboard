@@ -169,6 +169,8 @@ const TOOL_LABEL_MAP: Record<string, string> = {
   tb_get_news_and_inbox: '读取外部新闻简报',
   tb_get_playbooks_and_pending_dossiers: '读取待审研究档案队列',
   tb_run_math: '执行确定性数学算子',
+  tb_get_ticker_valuation_bundle: '读取单票财报估值与技术面事实',
+  tb_calc_valuation_model: '计算 Bear/Base/Bull 三情景估值',
   tb_get_research_inbox: '读取夜间候选策略',
   tb_explain_screen_or_symbol: '一键拆解盘面或标的',
   propose_watchlist_trigger: '生成提醒规则提案',
@@ -189,19 +191,15 @@ const PAGE_LABELS: Record<string, string> = {
   liquidity: '流动性详情',
   sectors: '板块轮动',
   radar: '今日决策',
-  portfolio: '自选与档案',
-  quant: '量化信号',
-  strategies: '策略验证',
-  events: '事件验证',
+  quant: '风险信号',
+  strategies: '风险信号',
+  events: '风险信号',
 }
 
 const SUB_TAB_LABELS: Record<string, string> = {
-  holdings: '核心观察',
-  plan: '待买与观察',
-  watchlist: '待买与观察',
-  triggers: '条件提醒',
-  alerts: '条件提醒',
-  dossiers: '研究档案柜',
+  macro: '宏观与流动性',
+  sectors: '板块与广度',
+  volatility: '波动与期权',
 }
 
 const MODEL_LABELS: Record<string, string> = {
@@ -261,19 +259,6 @@ function deriveRouteFallbackContext(
     }
   }
 
-  if (pathname.startsWith('/portfolio')) {
-    return {
-      page: 'portfolio',
-      subTab: rawTab,
-      timeRange: rawRange,
-      focusSymbol,
-      focusStrategy,
-      focusEvent,
-      combinerState: null,
-      chartFocus: null,
-    }
-  }
-
   if (pathname.startsWith('/radar')) {
     return {
       page: 'radar',
@@ -287,10 +272,9 @@ function deriveRouteFallbackContext(
     }
   }
 
-  if (pathname.startsWith('/quant')) {
-    const page = rawTab === 'events' ? 'events' : rawTab === 'strategies' ? 'strategies' : 'quant'
+  if (pathname.startsWith('/quant') || pathname.startsWith('/signals')) {
     return {
-      page,
+      page: 'quant',
       subTab: rawTab,
       timeRange: rawRange,
       focusSymbol,
@@ -421,25 +405,18 @@ function buildQuickChips(ctx: AiWorkspaceUiContext): readonly string[] {
       `对比 ${evTag} 关联策略的收益回撤表现`,
     ]
   }
-  if (ctx.page === 'portfolio') {
-    return [
-      '梳理自选观察池已触发提醒与 14 日内财报窗口标的',
-      '总结待审估值档案队列及核心目标价变化',
-      '/math 计算核心观察池跨资产相关性',
-    ]
-  }
   if (ctx.page === 'radar') {
     return [
-      '深度拆解今日盘面（四柱、领涨/走弱板块 Top3 与事件风险波动）',
-      '/inbox 汇总近 7 天夜间候选策略与事件',
-      '梳理自选池已触发提醒与已上线策略目标暴露',
+      '深度拆解今日盘面（AI 简报、SPX 概率路径、领涨/走弱板块与广度背离）',
+      '分析当前 72h 宏观催化对利率、美元与成长股的潜在影响',
+      '评估 RSP÷SPY 与 50MA/200MA 广度是否出现结构性背离',
     ]
   }
   if (ctx.page === 'quant' || ctx.page === 'strategies' || ctx.page === 'events') {
     return [
-      '对比当前策略流水线中各候选策略的 Dev 风险收益特征',
-      '/combine 试算多策略组合分散度与回撤改善空间',
-      '梳理当前已挂出风险预警事件的共现信号与失效条件',
+      '解读当前系统性风险状态机（四柱状态）及历史 SPX 20D/60D 分布',
+      '逐一核查当前已触发或临近的低频极端事件与阈值距离',
+      '对比历史同状态回撤尾部与证伪观察条件',
     ]
   }
   return [
@@ -764,6 +741,7 @@ function AiCopilotDrawerPanel({
 
   const [mode, setMode] = useState<AiSynthesisMode>('deep')
   const [question, setQuestion] = useState('')
+  const [deepTicker, setDeepTicker] = useState('')
   const [turns, setTurns] = useState<ChatTurn[]>([])
   const [conversationId, setConversationId] = useState<string | null>(null)
   const [streaming, setStreaming] = useState(false)
@@ -1024,14 +1002,26 @@ function AiCopilotDrawerPanel({
     }
   }
 
+  const sidecarDegradedNoKey = healthState === 'online' && health !== null && !health.deepseek_configured
+
+  const normalizedDeepTicker = deepTicker.trim().toUpperCase().replace(/[^A-Z0-9._-]/g, '')
+  const canLaunchDeepResearch =
+    !streaming && !sidecarDegradedNoKey && normalizedDeepTicker.length > 0 && SYMBOL_RE.test(normalizedDeepTicker)
+
+  const handleTickerDeepResearch = useCallback(() => {
+    const sym = deepTicker.trim().toUpperCase().replace(/[^A-Z0-9._-]/g, '')
+    if (!sym || !SYMBOL_RE.test(sym) || streaming || sidecarDegradedNoKey) return
+    const prompt = `请对 ${sym} 执行完整的「基本面估值模型 + 技术面」深度分析：调用 tb_get_ticker_valuation_bundle 获取财报与技术面事实，并用 tb_calc_valuation_model 给出 Bear/Base/Bull 确定性三情景估值模型、技术面节奏与证伪风险。`
+    setDeepTicker('')
+    sendPrompt(prompt)
+  }, [deepTicker, sendPrompt, sidecarDegradedNoKey, streaming])
+
   const slashFilter = question.startsWith('/') ? question.split(/\s+/)[0]!.toLowerCase() : ''
   const visibleSlashCommands = useMemo(() => {
     if (!slashFilter || slashFilter === '/') return SLASH_COMMANDS
     const matched = SLASH_COMMANDS.filter((item) => item.cmd.startsWith(slashFilter))
     return matched.length > 0 ? matched : SLASH_COMMANDS
   }, [slashFilter])
-
-  const sidecarDegradedNoKey = healthState === 'online' && health !== null && !health.deepseek_configured
 
   const contextMetaParts: string[] = []
   if (uiContext.timeRange) contextMetaParts.push(uiContext.timeRange)
@@ -1409,6 +1399,43 @@ function AiCopilotDrawerPanel({
 
           {healthState === 'online' && (
             <>
+              <div
+                data-testid="dsh-ticker-deep-research-bar"
+                aria-label="单票深研（估值+技术）"
+                className="flex flex-wrap items-center gap-2 rounded-lg border border-info/25 bg-info/[0.05] px-2.5 py-2"
+              >
+                <span className="shrink-0 text-xs font-medium text-primary">
+                  单票深研（估值+技术）
+                </span>
+                <input
+                  type="text"
+                  data-testid="dsh-deep-ticker-input"
+                  aria-label="输入单票代码进行估值与技术面深研"
+                  placeholder="NVDA / CRWD"
+                  maxLength={12}
+                  disabled={streaming || sidecarDegradedNoKey}
+                  value={deepTicker}
+                  onChange={(e) => setDeepTicker(e.target.value.toUpperCase().replace(/[^A-Z0-9._-]/g, ''))}
+                  onKeyDown={(e) => {
+                    if (e.nativeEvent.isComposing || isImeComposingEvent(e.nativeEvent)) return
+                    if (e.key === 'Enter') {
+                      e.preventDefault()
+                      handleTickerDeepResearch()
+                    }
+                  }}
+                  className="h-7 w-28 min-w-0 flex-1 rounded-md border border-border-strong bg-surface px-2 font-mono text-xs uppercase text-primary outline-none placeholder:font-sans placeholder:normal-case placeholder:text-muted focus:border-info/60 disabled:opacity-50"
+                />
+                <button
+                  type="button"
+                  data-testid="dsh-deep-ticker-submit"
+                  disabled={!canLaunchDeepResearch}
+                  onClick={handleTickerDeepResearch}
+                  className="inline-flex h-7 shrink-0 items-center gap-1 rounded-md border border-info/35 bg-info/15 px-2.5 text-xs font-medium text-info transition-colors hover:bg-info/20 hover:text-primary disabled:opacity-45"
+                >
+                  <span>一键深研</span>
+                </button>
+              </div>
+
               <div
                 aria-label="斜杠快捷指令"
                 className="flex flex-wrap items-center gap-1.5"
