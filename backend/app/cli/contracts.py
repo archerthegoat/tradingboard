@@ -384,6 +384,13 @@ EXTENDED_COMMAND_LIST: tuple[CommandContract, ...] = (
         env=ENVELOPE_VERSION_V1_1,
     ),
     _c(
+        "snapshot risk-signals",
+        "确定性系统风险状态机（GREEN/YELLOW/RED）与 6 大结构/拐点事件（20D 冷却去重，实验契约）",
+        sv="tb.risk_signals/1",
+        aliases=("risk-signals", "snapshot risk-signals"),
+        env=ENVELOPE_VERSION_V1_1,
+    ),
+    _c(
         "quant ranks",
         "最新截面因子排名、行业中性 z 分数与十分位（Tier A 可晋升 / Tier B live_rank_only）",
         sv="tb.cs_ranks/1",

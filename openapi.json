@@ -4114,6 +4114,52 @@
         }
       }
     },
+    "/api/screens/risk-signals": {
+      "get": {
+        "summary": "Get Risk Signals Screen",
+        "operationId": "getRiskSignalsScreen",
+        "parameters": [
+          {
+            "name": "as_of",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "As Of"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/RiskSignalsScreen"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
     "/api/screens/watchlist": {
       "get": {
         "summary": "Watchlist Screen",
@@ -26153,6 +26199,111 @@
         "type": "object",
         "title": "RefreshWeeklyRequest"
       },
+      "RegimeForwardStatsModel": {
+        "properties": {
+          "regime": {
+            "type": "string",
+            "enum": [
+              "GREEN",
+              "YELLOW",
+              "RED",
+              "UNKNOWN"
+            ],
+            "title": "Regime"
+          },
+          "label_zh": {
+            "type": "string",
+            "title": "Label Zh"
+          },
+          "sample_count": {
+            "type": "integer",
+            "title": "Sample Count"
+          },
+          "sample_count_20d": {
+            "type": "integer",
+            "title": "Sample Count 20D"
+          },
+          "sample_count_60d": {
+            "type": "integer",
+            "title": "Sample Count 60D"
+          },
+          "win_rate_20d": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Win Rate 20D"
+          },
+          "win_rate_60d": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Win Rate 60D"
+          },
+          "median_ret_20d": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Median Ret 20D"
+          },
+          "median_ret_60d": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Median Ret 60D"
+          },
+          "worst_dd_20d": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Worst Dd 20D"
+          },
+          "worst_dd_60d": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Worst Dd 60D"
+          }
+        },
+        "type": "object",
+        "required": [
+          "regime",
+          "label_zh",
+          "sample_count",
+          "sample_count_20d",
+          "sample_count_60d"
+        ],
+        "title": "RegimeForwardStatsModel"
+      },
       "RegimeMatrixResponse": {
         "properties": {
           "schema_version": {
@@ -26596,6 +26747,494 @@
         },
         "type": "object",
         "title": "ResearchInboxResponse"
+      },
+      "RiskEventModel": {
+        "properties": {
+          "id": {
+            "type": "string",
+            "title": "Id"
+          },
+          "name_zh": {
+            "type": "string",
+            "title": "Name Zh"
+          },
+          "category": {
+            "type": "string",
+            "enum": [
+              "risk",
+              "inflection"
+            ],
+            "title": "Category"
+          },
+          "status": {
+            "type": "string",
+            "enum": [
+              "triggered",
+              "approaching",
+              "inactive"
+            ],
+            "title": "Status"
+          },
+          "rule_zh": {
+            "type": "string",
+            "title": "Rule Zh"
+          },
+          "live_reading_zh": {
+            "type": "string",
+            "title": "Live Reading Zh"
+          },
+          "distance_zh": {
+            "type": "string",
+            "title": "Distance Zh"
+          },
+          "missing_reason": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Missing Reason"
+          },
+          "source_used": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Source Used"
+          },
+          "n_triggers": {
+            "type": "integer",
+            "title": "N Triggers"
+          },
+          "sample_start": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Sample Start"
+          },
+          "sample_end": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Sample End"
+          },
+          "sample_obs": {
+            "type": "integer",
+            "title": "Sample Obs"
+          },
+          "short_sample": {
+            "type": "boolean",
+            "title": "Short Sample"
+          },
+          "cooldown_days": {
+            "type": "integer",
+            "title": "Cooldown Days"
+          },
+          "last_triggered_date": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Last Triggered Date"
+          },
+          "win_rate_10d": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Win Rate 10D"
+          },
+          "win_rate_20d": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Win Rate 20D"
+          },
+          "win_rate_60d": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Win Rate 60D"
+          },
+          "median_ret_10d": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Median Ret 10D"
+          },
+          "median_ret_20d": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Median Ret 20D"
+          },
+          "median_ret_60d": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Median Ret 60D"
+          },
+          "worst_dd_20d": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Worst Dd 20D"
+          },
+          "worst_dd_60d": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Worst Dd 60D"
+          },
+          "trigger_dates": {
+            "items": {
+              "type": "string"
+            },
+            "type": "array",
+            "title": "Trigger Dates"
+          }
+        },
+        "type": "object",
+        "required": [
+          "id",
+          "name_zh",
+          "category",
+          "status",
+          "rule_zh",
+          "live_reading_zh",
+          "distance_zh",
+          "n_triggers",
+          "sample_obs",
+          "short_sample",
+          "cooldown_days"
+        ],
+        "title": "RiskEventModel"
+      },
+      "RiskRegimeSummaryModel": {
+        "properties": {
+          "regime": {
+            "type": "string",
+            "enum": [
+              "GREEN",
+              "YELLOW",
+              "RED",
+              "UNKNOWN"
+            ],
+            "title": "Regime"
+          },
+          "label_zh": {
+            "type": "string",
+            "title": "Label Zh"
+          },
+          "macro_stress_state": {
+            "type": "string",
+            "enum": [
+              "normal",
+              "caution",
+              "high",
+              "unknown"
+            ],
+            "title": "Macro Stress State"
+          },
+          "stressed_pillar_count": {
+            "type": "integer",
+            "title": "Stressed Pillar Count"
+          },
+          "available_pillar_count": {
+            "type": "integer",
+            "title": "Available Pillar Count"
+          },
+          "hysteresis_active": {
+            "type": "boolean",
+            "title": "Hysteresis Active"
+          },
+          "calm_streak": {
+            "type": "integer",
+            "title": "Calm Streak"
+          },
+          "exit_required_days": {
+            "type": "integer",
+            "title": "Exit Required Days"
+          },
+          "summary_zh": {
+            "type": "string",
+            "title": "Summary Zh"
+          },
+          "spx_close": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Spx Close"
+          },
+          "spx_vs_200dma_pct": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Spx Vs 200Dma Pct"
+          },
+          "spx_above_200dma": {
+            "anyOf": [
+              {
+                "type": "boolean"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Spx Above 200Dma"
+          },
+          "rsp_spy_20d_pct": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Rsp Spy 20D Pct"
+          },
+          "rsp_spy_63d_pct_rank": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Rsp Spy 63D Pct Rank"
+          },
+          "vix_level": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Vix Level"
+          },
+          "vix_vix3m_ratio": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Vix Vix3M Ratio"
+          },
+          "vix_term_state": {
+            "type": "string",
+            "enum": [
+              "contango",
+              "flat",
+              "backwardation",
+              "unknown"
+            ],
+            "title": "Vix Term State"
+          },
+          "breadth_above_50ma_pct": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Breadth Above 50Ma Pct"
+          },
+          "sample_start": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Sample Start"
+          },
+          "sample_end": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Sample End"
+          },
+          "forward_stats": {
+            "items": {
+              "$ref": "#/components/schemas/RegimeForwardStatsModel"
+            },
+            "type": "array",
+            "title": "Forward Stats"
+          }
+        },
+        "type": "object",
+        "required": [
+          "regime",
+          "label_zh",
+          "macro_stress_state",
+          "stressed_pillar_count",
+          "available_pillar_count",
+          "hysteresis_active",
+          "calm_streak",
+          "exit_required_days",
+          "summary_zh",
+          "vix_term_state"
+        ],
+        "title": "RiskRegimeSummaryModel"
+      },
+      "RiskSignalsScreen": {
+        "properties": {
+          "version": {
+            "type": "string",
+            "title": "Version",
+            "default": "tb.risk_signals/1"
+          },
+          "as_of": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "As Of"
+          },
+          "cooldown_days": {
+            "type": "integer",
+            "title": "Cooldown Days",
+            "default": 20
+          },
+          "sample_start": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Sample Start"
+          },
+          "sample_end": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Sample End"
+          },
+          "summary": {
+            "$ref": "#/components/schemas/RiskRegimeSummaryModel"
+          },
+          "events": {
+            "items": {
+              "$ref": "#/components/schemas/RiskEventModel"
+            },
+            "type": "array",
+            "title": "Events"
+          },
+          "spx_series": {
+            "$ref": "#/components/schemas/SpxSeriesModel"
+          },
+          "warnings": {
+            "items": {
+              "type": "string"
+            },
+            "type": "array",
+            "title": "Warnings"
+          }
+        },
+        "type": "object",
+        "required": [
+          "summary",
+          "spx_series"
+        ],
+        "title": "RiskSignalsScreen"
       },
       "RmpVsQeModel": {
         "properties": {
@@ -29782,6 +30421,40 @@
         },
         "type": "object",
         "title": "SpxScenarioPathsModel"
+      },
+      "SpxSeriesModel": {
+        "properties": {
+          "dates": {
+            "items": {
+              "type": "string"
+            },
+            "type": "array",
+            "title": "Dates"
+          },
+          "closes": {
+            "items": {
+              "type": "number"
+            },
+            "type": "array",
+            "title": "Closes"
+          },
+          "sma200": {
+            "items": {
+              "anyOf": [
+                {
+                  "type": "number"
+                },
+                {
+                  "type": "null"
+                }
+              ]
+            },
+            "type": "array",
+            "title": "Sma200"
+          }
+        },
+        "type": "object",
+        "title": "SpxSeriesModel"
       },
       "SpxWeeklyPriorsResponse": {
         "properties": {

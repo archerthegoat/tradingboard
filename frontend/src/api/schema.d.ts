@@ -1176,6 +1176,23 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/screens/risk-signals": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Get Risk Signals Screen */
+        get: operations["getRiskSignalsScreen"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/screens/watchlist": {
         parameters: {
             query?: never;
@@ -8259,6 +8276,34 @@ export interface components {
             /** Dividend Symbols */
             dividend_symbols?: string[] | null;
         };
+        /** RegimeForwardStatsModel */
+        RegimeForwardStatsModel: {
+            /**
+             * Regime
+             * @enum {string}
+             */
+            regime: "GREEN" | "YELLOW" | "RED" | "UNKNOWN";
+            /** Label Zh */
+            label_zh: string;
+            /** Sample Count */
+            sample_count: number;
+            /** Sample Count 20D */
+            sample_count_20d: number;
+            /** Sample Count 60D */
+            sample_count_60d: number;
+            /** Win Rate 20D */
+            win_rate_20d?: number | null;
+            /** Win Rate 60D */
+            win_rate_60d?: number | null;
+            /** Median Ret 20D */
+            median_ret_20d?: number | null;
+            /** Median Ret 60D */
+            median_ret_60d?: number | null;
+            /** Worst Dd 20D */
+            worst_dd_20d?: number | null;
+            /** Worst Dd 60D */
+            worst_dd_60d?: number | null;
+        };
         /** RegimeMatrixResponse */
         RegimeMatrixResponse: {
             /**
@@ -8421,6 +8466,144 @@ export interface components {
             days?: components["schemas"]["ResearchInboxDayModel"][];
             /** Promote Ready Cards */
             promote_ready_cards?: components["schemas"]["ResearchInboxCardModel"][];
+        };
+        /** RiskEventModel */
+        RiskEventModel: {
+            /** Id */
+            id: string;
+            /** Name Zh */
+            name_zh: string;
+            /**
+             * Category
+             * @enum {string}
+             */
+            category: "risk" | "inflection";
+            /**
+             * Status
+             * @enum {string}
+             */
+            status: "triggered" | "approaching" | "inactive";
+            /** Rule Zh */
+            rule_zh: string;
+            /** Live Reading Zh */
+            live_reading_zh: string;
+            /** Distance Zh */
+            distance_zh: string;
+            /** Missing Reason */
+            missing_reason?: string | null;
+            /** Source Used */
+            source_used?: string | null;
+            /** N Triggers */
+            n_triggers: number;
+            /** Sample Start */
+            sample_start?: string | null;
+            /** Sample End */
+            sample_end?: string | null;
+            /** Sample Obs */
+            sample_obs: number;
+            /** Short Sample */
+            short_sample: boolean;
+            /** Cooldown Days */
+            cooldown_days: number;
+            /** Last Triggered Date */
+            last_triggered_date?: string | null;
+            /** Win Rate 10D */
+            win_rate_10d?: number | null;
+            /** Win Rate 20D */
+            win_rate_20d?: number | null;
+            /** Win Rate 60D */
+            win_rate_60d?: number | null;
+            /** Median Ret 10D */
+            median_ret_10d?: number | null;
+            /** Median Ret 20D */
+            median_ret_20d?: number | null;
+            /** Median Ret 60D */
+            median_ret_60d?: number | null;
+            /** Worst Dd 20D */
+            worst_dd_20d?: number | null;
+            /** Worst Dd 60D */
+            worst_dd_60d?: number | null;
+            /** Trigger Dates */
+            trigger_dates?: string[];
+        };
+        /** RiskRegimeSummaryModel */
+        RiskRegimeSummaryModel: {
+            /**
+             * Regime
+             * @enum {string}
+             */
+            regime: "GREEN" | "YELLOW" | "RED" | "UNKNOWN";
+            /** Label Zh */
+            label_zh: string;
+            /**
+             * Macro Stress State
+             * @enum {string}
+             */
+            macro_stress_state: "normal" | "caution" | "high" | "unknown";
+            /** Stressed Pillar Count */
+            stressed_pillar_count: number;
+            /** Available Pillar Count */
+            available_pillar_count: number;
+            /** Hysteresis Active */
+            hysteresis_active: boolean;
+            /** Calm Streak */
+            calm_streak: number;
+            /** Exit Required Days */
+            exit_required_days: number;
+            /** Summary Zh */
+            summary_zh: string;
+            /** Spx Close */
+            spx_close?: number | null;
+            /** Spx Vs 200Dma Pct */
+            spx_vs_200dma_pct?: number | null;
+            /** Spx Above 200Dma */
+            spx_above_200dma?: boolean | null;
+            /** Rsp Spy 20D Pct */
+            rsp_spy_20d_pct?: number | null;
+            /** Rsp Spy 63D Pct Rank */
+            rsp_spy_63d_pct_rank?: number | null;
+            /** Vix Level */
+            vix_level?: number | null;
+            /** Vix Vix3M Ratio */
+            vix_vix3m_ratio?: number | null;
+            /**
+             * Vix Term State
+             * @enum {string}
+             */
+            vix_term_state: "contango" | "flat" | "backwardation" | "unknown";
+            /** Breadth Above 50Ma Pct */
+            breadth_above_50ma_pct?: number | null;
+            /** Sample Start */
+            sample_start?: string | null;
+            /** Sample End */
+            sample_end?: string | null;
+            /** Forward Stats */
+            forward_stats?: components["schemas"]["RegimeForwardStatsModel"][];
+        };
+        /** RiskSignalsScreen */
+        RiskSignalsScreen: {
+            /**
+             * Version
+             * @default tb.risk_signals/1
+             */
+            version: string;
+            /** As Of */
+            as_of?: string | null;
+            /**
+             * Cooldown Days
+             * @default 20
+             */
+            cooldown_days: number;
+            /** Sample Start */
+            sample_start?: string | null;
+            /** Sample End */
+            sample_end?: string | null;
+            summary: components["schemas"]["RiskRegimeSummaryModel"];
+            /** Events */
+            events?: components["schemas"]["RiskEventModel"][];
+            spx_series: components["schemas"]["SpxSeriesModel"];
+            /** Warnings */
+            warnings?: string[];
         };
         /** RmpVsQeModel */
         RmpVsQeModel: {
@@ -9410,6 +9593,15 @@ export interface components {
             range?: number[];
             /** Bull */
             bull?: number[];
+        };
+        /** SpxSeriesModel */
+        SpxSeriesModel: {
+            /** Dates */
+            dates?: string[];
+            /** Closes */
+            closes?: number[];
+            /** Sma200 */
+            sma200?: (number | null)[];
         };
         /** SpxWeeklyPriorsResponse */
         SpxWeeklyPriorsResponse: {
@@ -13859,6 +14051,37 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["RegimeMatrixResponse"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    getRiskSignalsScreen: {
+        parameters: {
+            query?: {
+                as_of?: string | null;
+            };
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["RiskSignalsScreen"];
                 };
             };
             /** @description Validation Error */

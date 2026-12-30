@@ -193,7 +193,13 @@ def test_daily_brief_unified_macro_stress_and_p1_p2_p3_compaction():
 
     prompt = server._DAILY_BRIEF_SYSTEM_PROMPT
     assert "macro_stress" in prompt
-    assert "p1.haircut" in prompt
+    assert "p1.haircut" not in prompt
+    assert "p3.defensive_sleeve_status" not in prompt
+    assert "risk_signals" in prompt
+    assert "宏观与资金因果主线" in prompt
+    assert "波动结构与风险信号" in prompt
+    assert "主线板块与主题持续性" in prompt
+    assert "未来 72h 催化与观察锚点" in prompt
     assert "0-8" not in prompt
     assert "0-100" not in prompt
     assert "四柱压力计数" not in prompt

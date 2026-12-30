@@ -112,6 +112,7 @@ VALID_SCREENS: Mapping[str, str] = {
     "valuation": "/api/screens/valuation",
     "watchlist": "/api/screens/watchlist",
     "production_signals": "/api/screens/production-signals",
+    "risk_signals": "/api/screens/risk-signals",
     "spx_weekly_priors": "/api/screens/spx-weekly-priors",
     "factor_lab": "/api/screens/factor-lab",
 }
@@ -131,6 +132,8 @@ RING0_TOOL_NAMES: frozenset[str] = frozenset(
     {
         "tb_get_screen",
         "tb_get_ticker_facts",
+        "tb_get_ticker_valuation_bundle",
+        "tb_calc_valuation_model",
         "tb_list_triggers_and_watchlist",
         "tb_combine_strategies",
         "tb_get_strategy_or_event_detail",
@@ -237,6 +240,13 @@ _TOOL_ROWS: tuple[str, ...] = (
     "|screen:screen symbols:sa sector_key:s|screen",
     "tb_get_ticker_facts|[Ring 0 只读] 读取标的速览、估值、5Y 历史与生效档案。"
     "|symbol:s include_history:b include_dossier:b|symbol",
+    "tb_get_ticker_valuation_bundle|[Ring 0 只读] 单票深研聚合包"
+    "（facts/2 财报/增速/质检、5Y 历史倍数与 share_basis、quick-fact 技术面/"
+    "ATR14%/52W/财报倒计时与生效 TA dossier/1，null 保持 null）。"
+    "|symbol:s|symbol",
+    "tb_calc_valuation_model|[Ring 0 计算] 调用确定性 Core POST /api/valuation/calc "
+    "计算 Bear/Base/Bull 目标价、涨跌空间与隐含指标（无状态零写库）。"
+    "|spec:o|spec",
     "tb_list_triggers_and_watchlist|[Ring 0 只读] 列出观察池触发器与自选名单。"
     "|symbol:s active_only:b|",
     "tb_combine_strategies|[Ring 0 只读] 多策略组合分析与预设（2..5 策略）。"
@@ -500,6 +510,172 @@ def _execute_ring0_tool(
             bundle,
             f"已读取 {sym} 估值与速览事实",
             _build_ticker_rich_card(sym, qf, val_row, citation),
+        )
+
+    elif name == "tb_get_ticker_valuation_bundle":
+        sym = _validate_symbol(args.get("symbol"), required=True)
+        assert sym is not None
+        enc = urllib.parse.quote(sym, safe="")
+        val_raw = _safe_opt_get(client, f"/api/screens/valuation?symbols={enc}")
+        val_row = context_pack._extract_valuation_row(val_raw, sym)
+        hist_raw = _safe_opt_get(client, f"/api/valuation/history/{enc}")
+        qf_raw = _safe_opt_get(client, f"/api/screens/quick-fact/{enc}")
+        missing_notes: list[str] = []
+        if not val_row:
+            missing_notes.append(
+                "缺少 EDGAR 基本面/估值事实（可能为 ETF、指数或外币 ADR）"
+            )
+        else:
+            pass
+        hist_valid = isinstance(hist_raw, Mapping) and (
+            isinstance(hist_raw.get("series"), list) or bool(hist_raw.get("symbol"))
+        )
+        if not hist_valid:
+            missing_notes.append("缺少 5Y 历史估值倍数序列")
+        else:
+            pass
+        if not isinstance(qf_raw, Mapping):
+            missing_notes.append("缺少 quick-fact 技术面与财报倒计时快照")
+        else:
+            pass
+        hist_compact: dict[str, Any] | None = None
+        if hist_valid:
+            assert isinstance(hist_raw, Mapping)
+            series_stats: dict[str, Any] = {}
+            raw_series = hist_raw.get("series")
+            for item in raw_series if isinstance(raw_series, list) else ():
+                if isinstance(item, Mapping) and item.get("metric"):
+                    series_stats[str(item["metric"])] = {
+                        "label": item.get("label"),
+                        "stats": context_pack._compact_value(item.get("stats")),
+                    }
+                else:
+                    pass
+            hist_compact = {
+                "as_of": hist_raw.get("as_of"),
+                "symbol": hist_raw.get("symbol"),
+                "share_basis": context_pack._compact_value(hist_raw.get("share_basis")),
+                "metrics": series_stats,
+            }
+        else:
+            pass
+        active_dossier = (
+            context_pack._compact_value(qf_raw.get("active_dossier"))
+            if isinstance(qf_raw, Mapping) and qf_raw.get("active_dossier") is not None
+            else None
+        )
+        qf_compact = (
+            context_pack._compact_value(dict(qf_raw))
+            if isinstance(qf_raw, Mapping)
+            else None
+        )
+        bundle_out: dict[str, Any] = {
+            "symbol": sym,
+            "oos_accessed": False,
+            "has_fundamental_facts": bool(val_row),
+            "valuation_facts": context_pack._compact_value(val_row) if val_row else None,
+            "multiple_history": hist_compact,
+            "quick_fact": qf_compact,
+            "active_dossier": active_dossier,
+            "missing_notes": missing_notes,
+        }
+        return (
+            bundle_out,
+            f"已读取 {sym} 单票深研聚合包（facts/2 + 5Y 倍数 + 技术面）",
+            _build_ticker_rich_card(
+                sym,
+                qf_raw,
+                val_row,
+                citation,
+                card_id=f"card_val_bundle_{sym}",
+                title=f"{sym} 深研估值与技术面快照",
+            ),
+        )
+
+    elif name == "tb_calc_valuation_model":
+        raw_spec = args.get("spec")
+        _require(
+            isinstance(raw_spec, Mapping),
+            "spec object is required for tb_calc_valuation_model",
+        )
+        assert isinstance(raw_spec, Mapping)
+        method = str(raw_spec.get("method") or "").strip().lower()
+        allowed_methods = {"forward_pe", "ev_sales", "ev_ebitda", "pb", "faded_dcf"}
+        _require(
+            method in allowed_methods,
+            f"spec.method must be one of {sorted(allowed_methods)} (got {method!r})",
+        )
+        clean_spec: dict[str, Any] = {
+            "method": method,
+            "bear": _validate_finite_float(raw_spec.get("bear"), "spec.bear"),
+            "base": _validate_finite_float(raw_spec.get("base"), "spec.base"),
+            "bull": _validate_finite_float(raw_spec.get("bull"), "spec.bull"),
+        }
+        if raw_spec.get("symbol") is not None and str(raw_spec.get("symbol")).strip():
+            clean_spec["symbol"] = _validate_symbol(raw_spec.get("symbol"), required=True)
+        else:
+            pass
+        if raw_spec.get("as_of") is not None and str(raw_spec.get("as_of")).strip():
+            clean_spec["as_of"] = str(raw_spec.get("as_of")).strip()[:10]
+        else:
+            pass
+        for num_key in (
+            "price",
+            "eps",
+            "revenue",
+            "ebitda",
+            "book_value_per_share",
+            "fcf",
+            "net_debt",
+            "shares",
+            "discount_rate",
+            "terminal_growth",
+            "bear_fcf_haircut",
+        ):
+            if raw_spec.get(num_key) is not None:
+                clean_spec[num_key] = _validate_finite_float(
+                    raw_spec.get(num_key), f"spec.{num_key}"
+                )
+            else:
+                pass
+        if raw_spec.get("years") is not None:
+            clean_spec["years"] = _validate_positive_int(
+                raw_spec.get("years"), "spec.years"
+            )
+        else:
+            pass
+        calc_resp = client.request_json(
+            "POST", "/api/valuation/calc", json_body=clean_spec, ring=0
+        )
+        calc_d = calc_resp if isinstance(calc_resp, Mapping) else {}
+        calc_sym = str(calc_d.get("symbol") or clean_spec.get("symbol") or "MODEL")
+        metrics_card: list[dict[str, str]] = [
+            {"label": "方法 / 现价", "value": f"{method} / {_fmt_opt_num(calc_d.get('price'))}"}
+        ]
+        for sc in calc_d.get("scenarios") if isinstance(calc_d.get("scenarios"), list) else ():
+            if isinstance(sc, Mapping):
+                metrics_card.append(
+                    {
+                        "label": str(sc.get("label") or sc.get("case") or ""),
+                        "value": _fmt_opt_num(sc.get("target_price")),
+                        "delta": _fmt_opt_num(sc.get("upside_pct"), "%", digits=1),
+                    }
+                )
+            else:
+                pass
+        calc_out = dict(context_pack._compact_value(calc_d)) if isinstance(calc_d, Mapping) else {}
+        calc_out["oos_accessed"] = False
+        return (
+            calc_out,
+            f"已完成 {calc_sym} 确定性三情景估值测算（{method}）",
+            _metric_card(
+                f"card_val_calc_{calc_sym}_{method}",
+                f"{calc_sym} 确定性三情景估值（{method}）",
+                metrics_card[:4],
+                citation,
+                tone="violet",
+                symbol=calc_sym if calc_sym != "MODEL" else None,
+            ),
         )
 
     elif name == "tb_list_triggers_and_watchlist":

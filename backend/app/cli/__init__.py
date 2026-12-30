@@ -76,6 +76,9 @@ SNAPSHOTS = {
     "spx-weekly-priors": (
         "原生 SPX 未来 H 日波动路径扇形、三分支先验概率与 252D OOS 记分卡（只读、零个人仓位）"
     ),
+    "risk-signals": (
+        "确定性系统风险状态机（GREEN/YELLOW/RED）与 6 大结构/拐点事件（20D 冷却去重）"
+    ),
 }
 MOMENTUM_SCAN = (
     "v4 中期波段质量动量榜（63/126/252 对数斜率 × R² ÷ √下行波动）+ Stage-2 趋势与回调买点标记"
@@ -271,6 +274,12 @@ def _build_parser(
                     action="store_true",
                     default=False,
                     help="省略过热分流标的列表（overextended_leaders）",
+                )
+            elif name == "risk-signals":
+                sub_snap.add_argument(
+                    "--as-of",
+                    default=None,
+                    help="可选因果截断日期 YYYY-MM-DD（默认最新交易日）",
                 )
             elif name == "spx-weekly-priors":
                 sub_snap.add_argument(
@@ -639,6 +648,7 @@ _API_SUPPORTED_COMMANDS: frozenset[str] = frozenset(
         "snapshot holdings",
         "snapshot rotation-pullbacks",
         "snapshot spx-weekly-priors",
+        "snapshot risk-signals",
         "momentum scan",
         "valuation facts",
         "valuation calc",
@@ -1618,6 +1628,17 @@ def _run(args: argparse.Namespace, runtime: CliRuntime, now: datetime) -> tuple[
                 raise err_mod.validation_error(f"参数无效：{exc}") from exc
             render = snapshots.spx_weekly_priors_markdown
             cmd_name = f"{args.command} {args.kind}"
+        elif args.kind == "risk-signals":
+            snapshots = _mod("snapshots")
+            try:
+                as_of, data, warnings = snapshots.risk_signals_api(
+                    runtime,
+                    as_of=args.as_of,
+                )
+            except ValueError as exc:
+                raise err_mod.validation_error(f"参数无效：{exc}") from exc
+            render = snapshots.risk_signals_markdown
+            cmd_name = f"{args.command} {args.kind}"
         else:
             snapshots = _mod("snapshots")
             as_of, data, warnings = snapshots.sectors_api(runtime)
@@ -1723,6 +1744,17 @@ def _run(args: argparse.Namespace, runtime: CliRuntime, now: datetime) -> tuple[
                 except ValueError as exc:
                     raise err_mod.validation_error(f"参数无效：{exc}") from exc
                 render = snapshots.spx_weekly_priors_markdown
+                cmd_name = f"{args.command} {args.kind}"
+            elif args.kind == "risk-signals":
+                snapshots = _mod("snapshots")
+                try:
+                    as_of, data, warnings = snapshots.risk_signals(
+                        conn,
+                        as_of=args.as_of,
+                    )
+                except ValueError as exc:
+                    raise err_mod.validation_error(f"参数无效：{exc}") from exc
+                render = snapshots.risk_signals_markdown
                 cmd_name = f"{args.command} {args.kind}"
             else:
                 snapshots = _mod("snapshots")
