@@ -23,6 +23,7 @@ from app import deps
 from app.actions import refresh as refresh_act
 from app.actions import watchlist as watchlist_act
 from app.cli import dossier as dossier_cli
+from app.cli import proto_v16 as proto_v16_cli
 from app.cli import qualify as qualify_cli
 from app.cli import strategies as strat_cli
 from app.cli.envelope import markdown_header, markdown_warnings, num, table, text
@@ -517,6 +518,7 @@ def add_strategies_subcommands(st_actions: argparse._SubParsersAction, add_commo
     )
 
     qualify_cli.add_strategies_qualify_subcommand(st_actions, add_common)
+    proto_v16_cli.add_proto_v16_subcommands(st_actions, add_common)
 
 
 # ---------------------------------------------------------------------------
@@ -535,6 +537,12 @@ def command_needs_write(
         return False
     elif cmd_name in ("events qualify", "strategies qualify"):
         return bool(getattr(args, "commit", False))
+    elif cmd_name in (
+        "strategies retire-legacy",
+        "strategies register-pillars",
+        "strategies rerun-v16",
+    ):
+        return bool(getattr(args, "apply", False))
     else:
         pass
     write_cmds = {
@@ -1967,6 +1975,22 @@ def run_strategies_ops(
             runtime, args, now, conn=conn, api_client=api_client
         )
 
+    elif kind in ("retire-legacy", "register-pillars", "rerun-v16"):
+        if use_api:
+            raise validation_error(
+                f"参数无效：命令 `strategies {kind}` 暂不支持 `--api`，请改用 `--db`",
+                code="api_transport_unsupported",
+            )
+        else:
+            pass
+        assert conn is not None
+        if kind == "retire-legacy":
+            return proto_v16_cli.run_retire_legacy(conn, runtime, args, now)
+        elif kind == "register-pillars":
+            return proto_v16_cli.run_register_pillars(conn, runtime, args, now)
+        else:
+            return proto_v16_cli.run_rerun_v16(conn, runtime, args, now)
+
     else:
         if use_api:
             params = {"limit": args.limit}
@@ -2003,6 +2027,12 @@ def ops_markdown(payload: dict[str, Any]) -> str:
     cmd = payload.get("command", "ops")
     if cmd in ("events qualify", "strategies qualify"):
         return qualify_cli.qualify_markdown(payload)
+    elif cmd in (
+        "strategies retire-legacy",
+        "strategies register-pillars",
+        "strategies rerun-v16",
+    ):
+        return proto_v16_cli.proto_v16_markdown(payload)
     else:
         pass
     d = payload["data"]

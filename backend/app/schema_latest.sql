@@ -1,6 +1,6 @@
--- Canonical squashed TradingBoard SQLite schema at user_version = 34.
+-- Canonical squashed TradingBoard SQLite schema at user_version = 36.
 -- Used exclusively for fresh/empty DB initialization (zero migration replay).
--- Existing v0..v33 databases continue to upgrade step-by-step via db.MIGRATIONS.
+-- Existing v0..v35 databases continue to upgrade step-by-step via db.MIGRATIONS.
 
 BEGIN;
 
@@ -354,7 +354,10 @@ CREATE TABLE "strategies" (
         spec_hash TEXT NOT NULL CHECK (typeof(spec_hash) = 'text' AND length(spec_hash) = 64),
         status TEXT NOT NULL CHECK (
             typeof(status) = 'text'
-            AND status IN ('draft', 'backtested', 'promoted', 'unpublished', 'archived')
+            AND status IN (
+                'draft', 'backtested', 'promoted', 'unpublished',
+                'archived', 'archived_legacy_protocol'
+            )
         ),
         definition_json TEXT NOT NULL CHECK (
             typeof(definition_json) = 'text'
@@ -456,7 +459,8 @@ CREATE TABLE "strategy_trials" (
                 'strategy-proto-v1.2',
                 'strategy-proto-v1.3',
                 'strategy-proto-v1.4',
-                'strategy-proto-v1.5'
+                'strategy-proto-v1.5',
+                'strategy-proto-v1.6'
             )
         ),
         spec_hash TEXT NOT NULL CHECK (typeof(spec_hash) = 'text' AND length(spec_hash) = 64),
@@ -565,7 +569,8 @@ CREATE TABLE "strategy_trials" (
                     'strategy-proto-v1.2',
                     'strategy-proto-v1.3',
                     'strategy-proto-v1.4',
-                    'strategy-proto-v1.5'
+                    'strategy-proto-v1.5',
+                    'strategy-proto-v1.6'
                 )
                 AND oos_start IS '2022-12-01'
                 AND dev_pass IS 1
@@ -1001,7 +1006,8 @@ CREATE TRIGGER trg_strategy_trials_append_only_insert
                 'strategy-proto-v1.2',
                 'strategy-proto-v1.3',
                 'strategy-proto-v1.4',
-                'strategy-proto-v1.5'
+                'strategy-proto-v1.5',
+                'strategy-proto-v1.6'
             )
                 THEN RAISE(ABORT, 'strategy_trials unsupported protocol_version')
             WHEN NEW.is_first_for_hash = 1 AND EXISTS (
@@ -1031,7 +1037,8 @@ CREATE TRIGGER trg_strategies_promote_requires_trial_insert
               'strategy-proto-v1.2',
               'strategy-proto-v1.3',
               'strategy-proto-v1.4',
-              'strategy-proto-v1.5'
+              'strategy-proto-v1.5',
+              'strategy-proto-v1.6'
           )
           AND oos_start = '2022-12-01'
           AND verdict = 'promotable'
@@ -1066,7 +1073,8 @@ CREATE TRIGGER trg_strategies_promote_requires_trial_update
                       'strategy-proto-v1.2',
                       'strategy-proto-v1.3',
                       'strategy-proto-v1.4',
-                      'strategy-proto-v1.5'
+                      'strategy-proto-v1.5',
+                      'strategy-proto-v1.6'
                   )
                   AND oos_start = '2022-12-01'
                   AND verdict = 'promotable'
@@ -1252,5 +1260,5 @@ CREATE TRIGGER trg_cs_forward_ledger_append_only_insert
         END;
     END;
 
-PRAGMA user_version = 35;
+PRAGMA user_version = 36;
 COMMIT;

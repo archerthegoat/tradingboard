@@ -306,9 +306,9 @@ def test_migration_34_upgrades_from_v33_and_matches_schema_latest() -> None:
             c_mig.executescript(f"BEGIN; {stmt} PRAGMA user_version = {i}; COMMIT;")
         c_snap.executescript(db.SCHEMA_LATEST.read_text(encoding="utf-8"))
 
-        assert len(db.MIGRATIONS) == 35
-        assert c_mig.execute("PRAGMA user_version").fetchone()[0] == 35
-        assert c_snap.execute("PRAGMA user_version").fetchone()[0] == 35
+        assert len(db.MIGRATIONS) == 36
+        assert c_mig.execute("PRAGMA user_version").fetchone()[0] == 36
+        assert c_snap.execute("PRAGMA user_version").fetchone()[0] == 36
 
         q = (
             "SELECT type, name, tbl_name, sql FROM sqlite_master "
@@ -349,7 +349,7 @@ def test_migration_34_upgrades_from_v33_and_matches_schema_latest() -> None:
 
         db._ensure_schema(c_up, memory=True)
         db._ensure_schema(c_up, memory=True)
-        assert c_up.execute("PRAGMA user_version").fetchone()[0] == 35
+        assert c_up.execute("PRAGMA user_version").fetchone()[0] == 36
         assert c_up.execute("PRAGMA foreign_key_check").fetchall() == []
 
         post_rows = [

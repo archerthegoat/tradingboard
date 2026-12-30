@@ -433,7 +433,8 @@ def _strategy_row_to_model(
     latest_proto = str(latest_trial_row["protocol_version"]) if latest_trial_row is not None else ""
     row_proto = (
         latest_proto
-        if latest_proto in (sp.ACTIVE_WRITE_PROTOCOL_VERSIONS | sp.POOLED_V14_V15_PROTOCOL_VERSIONS)
+        if latest_proto
+        in (sp.ACTIVE_WRITE_PROTOCOL_VERSIONS | sp.POOLED_V14_PLUS_PROTOCOL_VERSIONS)
         else sp.STRATEGY_PROTOCOL_VERSION
     )
     latest_trial_model = (

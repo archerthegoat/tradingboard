@@ -21,6 +21,7 @@ from app.domain._sv_benchmarks import (
     _build_market_matrices,
     _PrecomputedMarketMatrices,
     _simulate_constant_benchmark_warm_started,
+    compute_exposure_matched_benchmark_metrics,
     compute_window_benchmarks,
 )
 from app.domain._sv_nulls import run_matched_nulls
@@ -45,6 +46,7 @@ from app.domain._sv_stats import (
     compute_weight_vector_activity,
     derive_strategy_hypothesis_family,
     evaluate_dev_activity_gate,
+    evaluate_v16_dev_activity_gate,
     is_long_history_dev_tier_allowed,
     resolve_dev_scored_cutoff,
     resolve_strategy_data_tier,
@@ -67,6 +69,20 @@ from app.domain._sv_types import (
     OOS_NET_ACTIVE_FLOOR,
     OOS_SHARPE_Z_FLOOR,
     OOS_TURNOVER_RATIO_CAP,
+    V16_BREAKEVEN_MIN_MULTIPLIER,
+    V16_CALMAR_BENCH_MULT,
+    V16_CALMAR_FLOOR,
+    V16_DEV_EXPOSURE_MIN,
+    V16_DSR_MIN,
+    V16_MATCHED_ACTIVE_HAC_T_MIN,
+    V16_MATCHED_EX_IR_MIN,
+    V16_MAX_DEV_MDD_FRAC,
+    V16_MIN_DEV_MATERIAL_REBALANCES,
+    V16_MIN_DEV_MATERIAL_REBALANCES_PER_YEAR,
+    V16_MIN_DEV_ROUND_TRIPS,
+    V16_MIN_DEV_ROUND_TRIPS_PER_YEAR,
+    V16_UPI_BENCH_MULT,
+    ExposureMatchedBenchmarkResult,
     StrategyCrisisConsistencyResult,
     StrategyLocoResult,
     StrategyOosResult,
@@ -501,7 +517,8 @@ def validate_strategy(
     else:
         pass
     is_v1_4_only = eff_protocol_version == sp.STRATEGY_PROTOCOL_VERSION_V1_4
-    is_v1_4_plus = eff_protocol_version in sp.POOLED_V14_V15_PROTOCOL_VERSIONS
+    is_v1_6 = eff_protocol_version == sp.STRATEGY_PROTOCOL_VERSION_V1_6
+    is_v1_4_plus = eff_protocol_version in sp.POOLED_V14_PLUS_PROTOCOL_VERSIONS
     if mode != "descriptive":
         if run_nulls is False or run_plateau is False:
             raise ValueError(
@@ -565,11 +582,19 @@ def validate_strategy(
     n_risky_dev = len(spec.universe.symbols)
     w_dev_risky = [row[:n_risky_dev] for row in w_dev]
     e_dev_risky = _applied_risky_exposures(dev_mats, dev_start_idx, dev_end_idx)
-    dev_activity = evaluate_dev_activity_gate(
-        e_dev_risky,
-        objective=spec.objective_enum,
-        weight_rows=w_dev_risky,
-    )
+    v16_activity_details: dict[str, Any] | None = None
+    if is_v1_6:
+        dev_activity, v16_activity_details = evaluate_v16_dev_activity_gate(
+            e_dev_risky,
+            objective=spec.objective_enum,
+            weight_rows=w_dev_risky,
+        )
+    else:
+        dev_activity = evaluate_dev_activity_gate(
+            e_dev_risky,
+            objective=spec.objective_enum,
+            weight_rows=w_dev_risky,
+        )
     dev_bench = compute_window_benchmarks(
         spec,
         dev_bundle,
@@ -664,13 +689,14 @@ def validate_strategy(
     else:
         dd_constraints_pass = True
 
-    # Break-even friction multiplier gate (>= 2.0x).
+    # Break-even friction multiplier gate (>= 2.0x; >= 3.0x under strategy-proto-v1.6).
+    eff_be_min = V16_BREAKEVEN_MIN_MULTIPLIER if is_v1_6 else BREAKEVEN_MIN_MULTIPLIER
     if spec.objective_enum == "drawdown":
         be_lin: eng.BreakEvenFrictionResult | None = None
         be_dd: eng.DrawdownBreakEvenGridResult | None = eng.scan_drawdown_breakeven_grid(
             r_a_dev, uc_dev, dev_bench.r_a_bench_b, dev_bench.unit_cost_bench_b
         )
-        be_pass = be_dd.lower_bound_multiplier >= BREAKEVEN_MIN_MULTIPLIER - 1e-12
+        be_pass = be_dd.lower_bound_multiplier >= eff_be_min - 1e-12
     else:
         be_dd = None
         be_lin = eng.compute_breakeven_friction_multiplier(
@@ -679,7 +705,7 @@ def validate_strategy(
         if be_lin.status == "unbounded_non_positive_net_cost":
             be_pass = True
         elif be_lin.status == "finite" and be_lin.multiplier is not None:
-            be_pass = be_lin.multiplier >= BREAKEVEN_MIN_MULTIPLIER - 1e-12
+            be_pass = be_lin.multiplier >= eff_be_min - 1e-12
         else:
             be_pass = False
 
@@ -748,12 +774,28 @@ def validate_strategy(
         if is_v1_4_plus
         else n_trials_lineage
     )
-    dsr_res = compute_strategy_dsr(
-        dev_hac_a,
-        n_trials_lineage=eff_n_trials_lineage,
-        empirical_sr_var=empirical_sr_var,
-        same_family_strategy_rows=same_family_strategy_rows,
-    )
+    v16_matched: ExposureMatchedBenchmarkResult | None = None
+    if is_v1_6:
+        dev_cash_dev = [dev_mats.c_on[dev_start_idx + i] for i in range(n_dev)]
+        v16_matched = compute_exposure_matched_benchmark_metrics(
+            r_b_dev,
+            dev_bench.r_b_bench_a,
+            dev_cash_dev,
+            e_bar=dev_activity.e_bar,
+        )
+        dsr_res = compute_strategy_dsr(
+            v16_matched.active_hac,
+            n_trials_lineage=eff_n_trials_lineage,
+            empirical_sr_var=empirical_sr_var,
+            same_family_strategy_rows=same_family_strategy_rows,
+        )
+    else:
+        dsr_res = compute_strategy_dsr(
+            dev_hac_a,
+            n_trials_lineage=eff_n_trials_lineage,
+            empirical_sr_var=empirical_sr_var,
+            same_family_strategy_rows=same_family_strategy_rows,
+        )
 
     # 3-fold Purged WF, 6-window Crisis Anatomy, LOCO (or v1.4+ crisis_consistency), ±20% Plateau.
     wf_res = evaluate_purged_walk_forward(
@@ -820,42 +862,149 @@ def validate_strategy(
             reason="descriptive 模式跳过参数高原",
         )
 
-    # Explicit `dev_pass` conjunction (docs/modules/strategies.md §3.4 item 0).
+    # Explicit `dev_pass` conjunction (docs/modules/strategies.md §3.4 item 0 + v1.6 hard gates).
     fail_reasons: list[str] = []
-    if not dev_activity.passed:
-        fail_reasons.append(dev_activity.block_code or "dev_activity_failed")
-    else:
-        pass
-    if p_family is None or p_family > DEV_P_VALUE_THRESHOLD + 1e-12:
-        fail_reasons.append("p_family_above_threshold")
-    else:
-        pass
-    if not wf_res.passed:
-        fail_reasons.append("walk_forward_failed")
-    else:
-        pass
-    if not loco_res.passed:
-        fail_reasons.append(
-            "crisis_consistency_failed" if crisis_consistency_res is not None else "loco_failed"
+    v16_gate_details: dict[str, Any] | None = None
+    if is_v1_6 and v16_activity_details is not None and v16_matched is not None:
+        v16_dsr_ok = bool(dsr_res.valid and dsr_res.dsr is not None and dsr_res.dsr >= V16_DSR_MIN)
+        for act_code in v16_activity_details["fail_codes"]:
+            fail_reasons.append(str(act_code))
+        for m_code in v16_matched.fail_codes:
+            fail_reasons.append(str(m_code))
+        if not be_pass:
+            fail_reasons.append("v16_breakeven_below_3x")
+        else:
+            pass
+        if not dsr_res.valid or dsr_res.dsr is None:
+            fail_reasons.append("v16_dsr_missing_or_degenerate")
+        elif dsr_res.dsr < V16_DSR_MIN - 1e-12:
+            fail_reasons.append("v16_dsr_below_095")
+        else:
+            pass
+        if p_family is None or p_family > DEV_P_VALUE_THRESHOLD + 1e-12:
+            fail_reasons.append("p_family_above_threshold")
+        else:
+            pass
+        if not wf_res.passed:
+            fail_reasons.append("walk_forward_failed")
+        else:
+            pass
+        if not loco_res.passed:
+            fail_reasons.append(
+                "crisis_consistency_failed" if crisis_consistency_res is not None else "loco_failed"
+            )
+        else:
+            pass
+        if plateau_res.status not in {"pass", "not_applicable"}:
+            fail_reasons.append("plateau_failed")
+        else:
+            pass
+        if stat_obs_b is None or stat_obs_b <= 0.0:
+            fail_reasons.append("stage_b_net_active_non_positive")
+        else:
+            pass
+        if not dd_constraints_pass:
+            fail_reasons.append("drawdown_constraints_failed")
+        else:
+            pass
+        v16_be_mult: float | None = (
+            be_dd.lower_bound_multiplier
+            if be_dd is not None
+            else (be_lin.multiplier if be_lin is not None else None)
         )
+        v16_be_status = (
+            "drawdown_grid"
+            if be_dd is not None
+            else (be_lin.status if be_lin is not None else "missing")
+        )
+        v16_gate_details = {
+            "protocol_version": eff_protocol_version,
+            "thresholds": {
+                "single_asset_min_round_trips": V16_MIN_DEV_ROUND_TRIPS,
+                "single_asset_min_round_trips_per_year": V16_MIN_DEV_ROUND_TRIPS_PER_YEAR,
+                "multi_asset_min_material_rebalances": V16_MIN_DEV_MATERIAL_REBALANCES,
+                "multi_asset_min_material_rebalances_per_year": (
+                    V16_MIN_DEV_MATERIAL_REBALANCES_PER_YEAR
+                ),
+                "exposure_min": V16_DEV_EXPOSURE_MIN,
+                "matched_active_hac_t_min": V16_MATCHED_ACTIVE_HAC_T_MIN,
+                "matched_ex_ir_min": V16_MATCHED_EX_IR_MIN,
+                "calmar_floor": V16_CALMAR_FLOOR,
+                "calmar_bench_mult": V16_CALMAR_BENCH_MULT,
+                "max_mdd_frac": V16_MAX_DEV_MDD_FRAC,
+                "upi_bench_mult": V16_UPI_BENCH_MULT,
+                "breakeven_min_multiplier": V16_BREAKEVEN_MIN_MULTIPLIER,
+                "dsr_min": V16_DSR_MIN,
+            },
+            "activity": v16_activity_details,
+            "exposure_matched": v16_matched.to_dict(),
+            "costs": {
+                "status": v16_be_status,
+                "multiplier": v16_be_mult,
+                "required_multiplier": V16_BREAKEVEN_MIN_MULTIPLIER,
+                "passed": be_pass,
+            },
+            "dsr": {
+                "dsr": dsr_res.dsr,
+                "dsr_min": V16_DSR_MIN,
+                "n_trials_lineage": dsr_res.n_trials_lineage,
+                "valid": dsr_res.valid,
+                "passed": v16_dsr_ok,
+                "reason": dsr_res.reason,
+            },
+            "gate_results": {
+                "exposure": bool(v16_activity_details["exposure_pass"]),
+                "activity": bool(v16_activity_details["activity_pass"]),
+                "matched_active": v16_matched.matched_active_pass,
+                "calmar": v16_matched.calmar_pass,
+                "mdd": v16_matched.mdd_pass,
+                "upi": v16_matched.upi_pass,
+                "breakeven_3x": be_pass,
+                "dsr_095": v16_dsr_ok,
+                "p_family": p_family is not None and p_family <= DEV_P_VALUE_THRESHOLD + 1e-12,
+                "walk_forward": wf_res.passed,
+                "crisis_or_loco": loco_res.passed,
+                "plateau": plateau_res.status in {"pass", "not_applicable"},
+                "stage_b_net_active": stat_obs_b is not None and stat_obs_b > 0.0,
+                "drawdown_constraints": dd_constraints_pass,
+            },
+            "fail_codes": list(fail_reasons),
+        }
     else:
-        pass
-    if plateau_res.status not in {"pass", "not_applicable"}:
-        fail_reasons.append("plateau_failed")
-    else:
-        pass
-    if stat_obs_b is None or stat_obs_b <= 0.0:
-        fail_reasons.append("stage_b_net_active_non_positive")
-    else:
-        pass
-    if not be_pass:
-        fail_reasons.append("breakeven_below_2x")
-    else:
-        pass
-    if not dd_constraints_pass:
-        fail_reasons.append("drawdown_constraints_failed")
-    else:
-        pass
+        if not dev_activity.passed:
+            fail_reasons.append(dev_activity.block_code or "dev_activity_failed")
+        else:
+            pass
+        if p_family is None or p_family > DEV_P_VALUE_THRESHOLD + 1e-12:
+            fail_reasons.append("p_family_above_threshold")
+        else:
+            pass
+        if not wf_res.passed:
+            fail_reasons.append("walk_forward_failed")
+        else:
+            pass
+        if not loco_res.passed:
+            fail_reasons.append(
+                "crisis_consistency_failed" if crisis_consistency_res is not None else "loco_failed"
+            )
+        else:
+            pass
+        if plateau_res.status not in {"pass", "not_applicable"}:
+            fail_reasons.append("plateau_failed")
+        else:
+            pass
+        if stat_obs_b is None or stat_obs_b <= 0.0:
+            fail_reasons.append("stage_b_net_active_non_positive")
+        else:
+            pass
+        if not be_pass:
+            fail_reasons.append("breakeven_below_2x")
+        else:
+            pass
+        if not dd_constraints_pass:
+            fail_reasons.append("drawdown_constraints_failed")
+        else:
+            pass
 
     dev_passed_bool = len(fail_reasons) == 0
 
@@ -867,7 +1016,8 @@ def validate_strategy(
     prom_blocked: str | None = None
 
     v14_underpowered = (
-        is_v1_4_plus
+        (not is_v1_6)
+        and is_v1_4_plus
         and mode != "descriptive"
         and dev_min_trl.reason == "track_record_shorter_than_min_trl"
         and dev_min_trl.min_trl_sessions is not None
@@ -1047,4 +1197,5 @@ def validate_strategy(
         max_tolerable_dd_pct=resolved_max_dd_frac,
         crisis_consistency=crisis_consistency_res,
         dev_long_history_index_tier=dev_long_history_index,
+        dev_gate_details=v16_gate_details,
     )

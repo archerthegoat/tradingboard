@@ -374,6 +374,27 @@ EXTENDED_COMMAND_LIST: tuple[CommandContract, ...] = (
         env="1.1",
     ),
     _c(
+        "strategies retire-legacy",
+        "非破坏性归档遗留 v1.0/v1.1/v1.2 策略并去重重复键（仅 --db，永不降 DSR M）",
+        sv="tb.strategies.retire_legacy/1",
+        aliases=("strategies retire-legacy",),
+        env=ENVELOPE_VERSION_V1_1,
+    ),
+    _c(
+        "strategies register-pillars",
+        "幂等注册规范 P1/P2 strategy/3 候选规格（仅 --db，目标 strategy-proto-v1.6）",
+        sv="tb.strategies.register_pillars/1",
+        aliases=("strategies register-pillars",),
+        env=ENVELOPE_VERSION_V1_1,
+    ),
+    _c(
+        "strategies rerun-v16",
+        "Dev-only 重跑单只策略（默认 #22）并按 strategy-proto-v1.6 门禁自动归档（仅 --db）",
+        sv="tb.strategies.rerun_v16/1",
+        aliases=("strategies rerun-v16",),
+        env=ENVELOPE_VERSION_V1_1,
+    ),
+    _c(
         "watchlist sync-tv",
         (
             "从 TradingView TXT/CSV 导出同步 plan 与 portfolio 观察池"

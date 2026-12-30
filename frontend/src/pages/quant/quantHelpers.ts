@@ -70,6 +70,7 @@ export const STRATEGY_STATUS_META: Record<StrategyStatus, { label: string; dot: 
   draft: { label: '草稿', dot: 'bg-slate-400', tone: 'neutral' },
   unpublished: { label: '已撤下', dot: 'bg-amber-400', tone: 'warn' },
   archived: { label: '已归档', dot: 'bg-slate-500', tone: 'stale' },
+  archived_legacy_protocol: { label: '旧协议归档', dot: 'bg-slate-500', tone: 'stale' },
 }
 
 export const STRATEGY_OBJECTIVE_META: Record<StrategyObjective, { label: string; shortLabel: string; statLabel: string; chip: string; tone: StatusBadgeTone }> = {
