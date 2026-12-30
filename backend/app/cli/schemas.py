@@ -1458,6 +1458,33 @@ _NODES: dict[str, Any] = {
         "scenario_paths:^spx_scenario_paths milestones:[^spx_milestone] "
         "scenario_method:s"
     ),
+    "risk_regime_forward_stats": _o(
+        "regime:s label_zh:s sample_count:i sample_count_20d:i sample_count_60d:i "
+        "win_rate_20d:n? win_rate_60d:n? median_ret_20d:n? median_ret_60d:n? "
+        "worst_dd_20d:n? worst_dd_60d:n?"
+    ),
+    "risk_regime_summary": _o(
+        "regime:s label_zh:s macro_stress_state:s stressed_pillar_count:i "
+        "available_pillar_count:i hysteresis_active:b calm_streak:i exit_required_days:i "
+        "summary_zh:s spx_close:n? spx_vs_200dma_pct:n? spx_above_200dma:b? "
+        "rsp_spy_20d_pct:n? rsp_spy_63d_pct_rank:n? vix_level:n? vix_vix3m_ratio:n? "
+        "vix_term_state:s breadth_above_50ma_pct:n? sample_start:s? sample_end:s? "
+        "forward_stats:[^risk_regime_forward_stats]"
+    ),
+    "risk_event_item": _o(
+        "id:s name_zh:s category:s status:s rule_zh:s live_reading_zh:s distance_zh:s "
+        "missing_reason:s? source_used:s? n_triggers:i sample_start:s? sample_end:s? "
+        "sample_obs:i short_sample:b cooldown_days:i last_triggered_date:s? "
+        "win_rate_10d:n? win_rate_20d:n? win_rate_60d:n? median_ret_10d:n? "
+        "median_ret_20d:n? median_ret_60d:n? worst_dd_20d:n? worst_dd_60d:n? "
+        "trigger_dates:[s]"
+    ),
+    "risk_spx_series": _o("dates:[s] closes:[n] sma200:[n?]"),
+    "snapshot_risk_signals": _o(
+        "version:s as_of:s? cooldown_days:i sample_start:s? sample_end:s? "
+        "summary:^risk_regime_summary events:[^risk_event_item] "
+        "spx_series:^risk_spx_series warnings:[s]"
+    ),
     "cs_rank_row": _o(
         "symbol:s asset_class:s sector:s raw:n? z_sector_neutral:n? rank_pct:n? decile:i?"
     ),
@@ -1505,6 +1532,7 @@ _COMMAND_NODE: dict[str, str] = {
     "snapshot holdings": "snapshot_holdings",
     "snapshot rotation-pullbacks": "snapshot_rotation_pullbacks",
     "snapshot spx-weekly-priors": "snapshot_spx_weekly_priors",
+    "snapshot risk-signals": "snapshot_risk_signals",
     "snapshot production-signals": "snapshot_production_signals",
     "valuation facts": "valuation_facts",
     "valuation calc": "valuation_calc",

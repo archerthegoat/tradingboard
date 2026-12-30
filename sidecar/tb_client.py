@@ -52,10 +52,11 @@ RING0_ALLOWLIST: tuple[tuple[str, re.Pattern[str]], ...] = (
         re.compile(
             r"^/api/screens/(?:radar|market|market-timeline|macro-charts|volatility|"
             r"breadth|sectors|sector|momentum|valuation|watchlist|research-inbox|"
-            r"production-signals|spx-weekly-priors|factor-lab|"
+            r"production-signals|risk-signals|spx-weekly-priors|factor-lab|"
             r"instruments/snapshot|quick-fact/[A-Za-z0-9._-]+)$"
         ),
     ),
+    ("GET", re.compile(r"^/api/calendar/macro$")),
     ("GET", re.compile(r"^/api/valuation/history/[A-Za-z0-9._-]+$")),
     (
         "GET",

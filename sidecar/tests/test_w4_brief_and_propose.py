@@ -462,7 +462,7 @@ def test_daily_brief_prompt_and_hash_version_salt_invalidate_stale_cache(
     assert new_hash != v1_hash
     assert new_hash != v2_hash
     assert new_hash != v3_hash
-    assert server._DAILY_BRIEF_PROMPT_VERSION == "v18_unified_macro_v4"
+    assert server._DAILY_BRIEF_PROMPT_VERSION == "w24_deep_v1"
 
     # Seed disk cache with a pre-w17 brief hash and verify POST /warm regenerates cleanly.
     cache_dir = tmp_path / "brief_cache"

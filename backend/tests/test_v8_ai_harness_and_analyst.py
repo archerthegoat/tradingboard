@@ -869,13 +869,15 @@ def test_harness_ring0_dual_stage_ring1_confirm_note_sanitization_and_csrf(
 
 
 def test_v9_tool_counts_and_ring0_superpowers():
-    assert len(tool_harness.RING0_TOOL_NAMES) == 11
+    assert len(tool_harness.RING0_TOOL_NAMES) == 13
     assert len(tool_harness.RING1_TOOL_NAMES) == 7
-    assert len(tool_harness.OPENAI_TOOLS) == 18
+    assert len(tool_harness.OPENAI_TOOLS) == 20
     assert {
         "tb_run_math",
         "tb_get_research_inbox",
         "tb_explain_screen_or_symbol",
+        "tb_get_ticker_valuation_bundle",
+        "tb_calc_valuation_model",
     } <= tool_harness.RING0_TOOL_NAMES
     assert "propose_decide_pending_dossier" in tool_harness.RING1_TOOL_NAMES
     assert "propose_theme_members_update" in tool_harness.RING1_TOOL_NAMES
@@ -884,6 +886,8 @@ def test_v9_tool_counts_and_ring0_superpowers():
     assert "tb_run_math" in context_pack.HARNESS_SYSTEM_PROMPT
     assert "tb_get_research_inbox" in context_pack.HARNESS_SYSTEM_PROMPT
     assert "tb_explain_screen_or_symbol" in context_pack.HARNESS_SYSTEM_PROMPT
+    assert "tb_get_ticker_valuation_bundle" in context_pack.HARNESS_SYSTEM_PROMPT
+    assert "tb_calc_valuation_model" in context_pack.HARNESS_SYSTEM_PROMPT
 
     calls: list[tuple[str, str, dict[str, Any] | None]] = []
     inbox_fail = {"on": False}

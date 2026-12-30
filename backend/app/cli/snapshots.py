@@ -19,6 +19,7 @@ from app.cli.transport import ApiClient, CliRuntime, build_read_api_client
 from app.screens.breadth import BreadthScreen, breadth_screen, validate_as_of
 from app.screens.holdings import HoldingsNotFoundError, HoldingsScreen, read_holdings_screen
 from app.screens.market import MarketScreen, market_screen
+from app.screens.risk_signals import RiskSignalsScreen, risk_signals_screen
 from app.screens.rotation_pullbacks import (
     RotationPullbacksScreen,
     parse_groups,
@@ -1311,6 +1312,79 @@ def spx_weekly_priors_markdown(payload: dict[str, Any]) -> str:
                     f"{row['band_90']['low']:.0f}–{row['band_90']['high']:.0f}",
                 ]
                 for row in d["days"]
+            ],
+        ),
+    ]
+    return "\n".join(lines + markdown_warnings(payload["warnings"])) + "\n"
+
+
+def _risk_signals_from_screen(screen: RiskSignalsScreen) -> Snapshot:
+    return screen.as_of, screen.model_dump(), list(screen.warnings)
+
+
+def risk_signals(conn: sqlite3.Connection, *, as_of: str | None = None) -> Snapshot:
+    return _risk_signals_from_screen(risk_signals_screen(conn, as_of=as_of))
+
+
+def risk_signals_api(
+    runtime: CliRuntime,
+    *,
+    as_of: str | None = None,
+    api_client: ApiClient | None = None,
+) -> Snapshot:
+    validated = validate_as_of(as_of)
+    params = {"as_of": validated} if validated is not None else None
+    raw = build_read_api_client(runtime, api_client).get_json(
+        "/api/screens/risk-signals",
+        params=params,
+    )
+    return _risk_signals_from_screen(RiskSignalsScreen.model_validate(raw))
+
+
+def risk_signals_markdown(payload: dict[str, Any]) -> str:
+    d = payload["data"]
+    sm = d["summary"]
+    lines = markdown_header("系统风险状态与拐点事件快照", payload)
+    lines += [
+        f"- 规则版本：`{d['version']}` · 冷却去重：{d['cooldown_days']} 交易日",
+        f"- 当前状态机：**{sm['regime']}** ({sm['label_zh']}) · "
+        f"四柱承压 {sm['stressed_pillar_count']}/{sm['available_pillar_count']}",
+        f"- {sm['summary_zh']}",
+        "",
+        "## 状态机前瞻 SPX 统计（严格因果）",
+        "",
+        *table(
+            ["状态", "样本日", "20D 胜率", "20D 中位", "20D 最差回撤", "60D 胜率", "60D 中位"],
+            [
+                [
+                    f"{fs['regime']} {fs['label_zh']}",
+                    str(fs["sample_count"]),
+                    num(fs.get("win_rate_20d"), 1, suffix="%"),
+                    num(fs.get("median_ret_20d"), 2, suffix="%"),
+                    num(fs.get("worst_dd_20d"), 2, suffix="%"),
+                    num(fs.get("win_rate_60d"), 1, suffix="%"),
+                    num(fs.get("median_ret_60d"), 2, suffix="%"),
+                ]
+                for fs in sm.get("forward_stats") or []
+            ],
+        ),
+        "",
+        "## 6 大结构与拐点事件（20D 冷却去重）",
+        "",
+        *table(
+            ["事件", "类别", "状态", "次数", "最近触发", "20D 胜率", "20D 中位", "短样本"],
+            [
+                [
+                    ev["name_zh"],
+                    ev["category"],
+                    ev["status"],
+                    str(ev["n_triggers"]),
+                    text(ev.get("last_triggered_date")),
+                    num(ev.get("win_rate_20d"), 1, suffix="%"),
+                    num(ev.get("median_ret_20d"), 2, suffix="%"),
+                    YES_NO.get(ev["short_sample"], "—"),
+                ]
+                for ev in d.get("events") or []
             ],
         ),
     ]

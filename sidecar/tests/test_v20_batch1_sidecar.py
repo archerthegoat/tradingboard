@@ -536,7 +536,9 @@ def test_daily_brief_defensive_sleeve_status_and_rel_1d_vs_spy_pct() -> None:
     assert "rel_1d" not in xlk
     assert "rel_1d_vs_spy_pct" in server._DAILY_BRIEF_SYSTEM_PROMPT
     assert "严禁表述为绝对涨跌" in server._DAILY_BRIEF_SYSTEM_PROMPT
-    assert "inactive_spy_above_200dma" in server._DAILY_BRIEF_SYSTEM_PROMPT
+    assert "inactive_spy_above_200dma" not in server._DAILY_BRIEF_SYSTEM_PROMPT
+    assert "p1.haircut" not in server._DAILY_BRIEF_SYSTEM_PROMPT
+    assert "p3.defensive_sleeve_status" not in server._DAILY_BRIEF_SYSTEM_PROMPT
 
 
 def test_daily_brief_max_tokens_700_length_uncached_and_force_cooldown(
@@ -613,7 +615,7 @@ def test_daily_brief_max_tokens_700_length_uncached_and_force_cooldown(
         d_trunc = r_trunc.json()
         assert d_trunc["status"] == "error"
         assert "finish_reason=length" in d_trunc["error"]
-        assert ds_calls[0]["max_tokens"] == 700
+        assert ds_calls[0]["max_tokens"] == 1100
         assert not (cache_dir / "daily_brief.json").exists()
 
         # 2. Clean response succeeds and populates cache.
