@@ -149,20 +149,20 @@ def test_panic_washout_cooldown_deduplication_and_forward_stats() -> None:
 
     # Cluster 1 around idx 120..123 (4 consecutive qualifying washout days -> MUST count as 1!)
     for k in range(116, 121):
-        spx_vals[k] = spx_vals[k - 1] * 0.985
+        spx_vals[k] = spx_vals[k - 1] * 0.980
         vix_vals[k] = 28.0 + (k - 116)
-    spx_vals[120] = spx_vals[119] * 1.008  # stabilization tick while 5D <= -4.5%
-    spx_vals[121] = spx_vals[120] * 1.005  # still 5D <= -4.5% & VIX >= 25
-    vix_vals[121] = 27.0
+    spx_vals[120] = spx_vals[119] * 1.008  # stabilization tick while 5D <= -6.0% & VIX >= 28
+    spx_vals[121] = spx_vals[120] * 1.005  # still 5D <= -6.0% & VIX >= 28
+    vix_vals[121] = 29.0
     spx_vals[122] = spx_vals[121] * 1.004
-    vix_vals[122] = 26.0
+    vix_vals[122] = 28.5
 
     # Second distinct episode at idx 160 (>= 20 trading days later -> MUST count as 2!)
     for k in range(156, 160):
-        spx_vals[k] = spx_vals[k - 1] * 0.982
-        vix_vals[k] = 29.0
+        spx_vals[k] = spx_vals[k - 1] * 0.980
+        vix_vals[k] = 30.0
     spx_vals[160] = spx_vals[159] * 1.01
-    vix_vals[160] = 27.0
+    vix_vals[160] = 29.0
 
     spx_mod = list(zip(days, spx_vals, strict=True))
     vix_mod = list(zip(days, vix_vals, strict=True))
@@ -198,21 +198,22 @@ def test_all_six_events_triggered_approaching_inactive_and_credit_fallback() -> 
     hy_v = [v for _, v in hy_oas]
 
     # Case A: trigger panic_washout, breadth_washout_50ma (short_sample!), vix_inversion_exit,
-    # credit_stress_spike (HY_OAS), and spx_200dma_break simultaneously on last bar.
+    # credit_stress_spike (long-sample BAA10Y default), and spx_200dma_break simultaneously.
+    baa_v_a = [v for _, v in baa10y]
     spx_v[-6] = 5200.0
     spx_v[-5] = 5100.0
     spx_v[-4] = 5000.0
     spx_v[-3] = 4850.0  # < 200DMA
     spx_v[-2] = 4780.0  # < 200DMA
-    spx_v[-1] = 4810.0  # < 200DMA (3rd day), 1D > 0, 5D <= -4.5%, dd20 >= 5%
+    spx_v[-1] = 4810.0  # < 200DMA (3rd day), 1D > 0, 5D <= -6.0%, dd20 >= 5%
     vix_v[-12] = 22.0
     vix3m_v[-12] = 20.0  # inverted >= 1.00 within prior 20 sessions
-    vix_v[-2] = 26.0
-    vix3m_v[-2] = 28.0  # 0.928 < 0.95 (day 1)
-    vix_v[-1] = 25.5
-    vix3m_v[-1] = 28.0  # 0.911 < 0.95 (day 2) AND VIX >= 25 & VIX 1D < 0
-    hy_v[-21] = 3.20
-    hy_v[-1] = 4.10  # +90bp in 20D & way above 252D mean + 1.5 sigma
+    vix_v[-2] = 29.0
+    vix3m_v[-2] = 31.0  # 0.935 < 0.95 (day 1)
+    vix_v[-1] = 28.5
+    vix3m_v[-1] = 31.0  # 0.919 < 0.95 (day 2) AND VIX >= 28 & VIX 1D < 0
+    baa_v_a[-21] = 1.60
+    baa_v_a[-1] = 2.40  # +80bp in 20D & >= 85th 1Y percentile
     short_breadth = [(days[-10 + i], 18.0 if i == 9 else 25.0) for i in range(10)]
 
     res_a = re_dom.evaluate_risk_events(
@@ -222,8 +223,8 @@ def test_all_six_events_triggered_approaching_inactive_and_credit_fallback() -> 
         spy=spy,
         rsp=rsp,
         breadth_above_50ma_pct=short_breadth,
-        hy_oas=list(zip(days, hy_v, strict=True)),
-        baa10y=baa10y,
+        hy_oas=hy_oas,
+        baa10y=list(zip(days, baa_v_a, strict=True)),
     )
     ev_a = _event_map(res_a)
     assert ev_a["panic_washout"].status == "triggered"
@@ -233,17 +234,19 @@ def test_all_six_events_triggered_approaching_inactive_and_credit_fallback() -> 
     assert ev_a["breadth_washout_50ma"].sample_start == days[-10]
     assert ev_a["vix_inversion_exit"].status == "triggered"
     assert ev_a["credit_stress_spike"].status == "triggered"
-    assert ev_a["credit_stress_spike"].source_used == "HY_OAS"
+    assert ev_a["credit_stress_spike"].source_used == "BAA10Y"
+    assert "HY_OAS" not in ev_a["credit_stress_spike"].live_reading_zh
+    assert "投资级信用利差 (BAA10Y)" in ev_a["credit_stress_spike"].live_reading_zh
+    assert "高收益利差" in ev_a["credit_stress_spike"].live_reading_zh
     assert ev_a["spx_200dma_break"].status == "triggered"
     assert ev_a["top_breadth_divergence"].status == "inactive"
 
-    # Case B: top_breadth_divergence triggered + credit fallback to BAA10Y when HY_OAS missing.
+    # Case B: top_breadth_divergence triggered + credit fallback to HY_OAS when BAA10Y missing.
     rsp_div = list(rsp_v)
     for k in range(len(days) - 20, len(days)):
         rsp_div[k] = rsp_div[k - 1] * 0.997  # steady relative underperformance
-    baa_v = [v for _, v in baa10y]
-    baa_v[-21] = 1.60
-    baa_v[-1] = 2.40  # +80bp in 20D & way above 252D mean + 1.5 sigma
+    hy_v[-21] = 3.20
+    hy_v[-1] = 4.10  # +90bp in 20D & >= 85th 1Y percentile
     res_b = re_dom.evaluate_risk_events(
         spx=spx,
         vix=vix,
@@ -251,15 +254,16 @@ def test_all_six_events_triggered_approaching_inactive_and_credit_fallback() -> 
         spy=spy,
         rsp=list(zip(days, rsp_div, strict=True)),
         breadth_above_50ma_pct=list(zip(days, b_v, strict=True)),
-        hy_oas=[],
-        baa10y=list(zip(days, baa_v, strict=True)),
+        hy_oas=list(zip(days, hy_v, strict=True)),
+        baa10y=[],
     )
     ev_b = _event_map(res_b)
     assert ev_b["top_breadth_divergence"].status == "triggered"
-    assert ev_b["credit_stress_spike"].source_used == "BAA10Y"
+    assert ev_b["credit_stress_spike"].source_used == "HY_OAS"
     assert ev_b["credit_stress_spike"].status == "triggered"
-    assert ev_b["breadth_washout_50ma"].short_sample is False
-    assert any("BAA10Y" in w for w in res_b.warnings)
+    assert ev_b["breadth_washout_50ma"].short_sample is True  # 320 obs < 756 gate
+    assert any("样本期偏短" in w for w in res_b.warnings)
+    assert all("short_sample" not in w for w in res_b.warnings)
 
     # Case C: approaching boundaries (non-triggered warning state).
     b_app = [(d, 25.0 if i == len(days) - 1 else 60.0) for i, d in enumerate(days)]
@@ -268,7 +272,7 @@ def test_all_six_events_triggered_approaching_inactive_and_credit_fallback() -> 
     vix_app[-1] = 27.0
     vix3m_app[-1] = 28.0  # 0.964 (< 0.98, after recent inversion)
     spx_app = [v for _, v in spx]
-    spx_app[-1] = spx_app[-6] * 0.965  # -3.5% in 5D (approaching -4.5%)
+    spx_app[-1] = spx_app[-6] * 0.955  # -4.5% in 5D (approaching -6.0% with VIX 27 >= 24)
     res_c = re_dom.evaluate_risk_events(
         spx=list(zip(days, spx_app, strict=True)),
         vix=list(zip(days, vix_app, strict=True)),

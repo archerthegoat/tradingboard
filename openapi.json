@@ -4160,6 +4160,509 @@
         }
       }
     },
+    "/api/screens/risk-signals/events/{event_id}": {
+      "get": {
+        "summary": "Get Risk Signal Event Detail",
+        "operationId": "getRiskSignalEventDetail",
+        "parameters": [
+          {
+            "name": "event_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "title": "Event Id"
+            }
+          },
+          {
+            "name": "range",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "enum": [
+                "5Y",
+                "10Y",
+                "MAX"
+              ],
+              "type": "string",
+              "default": "MAX",
+              "title": "Range"
+            }
+          },
+          {
+            "name": "as_of",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "As Of"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/RiskEventDetailScreen"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/screens/risk-signals/lab/event": {
+      "get": {
+        "summary": "Get Risk Signal Event Lab",
+        "operationId": "getRiskSignalEventLab",
+        "parameters": [
+          {
+            "name": "event_id",
+            "in": "query",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "title": "Event Id"
+            }
+          },
+          {
+            "name": "range",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "enum": [
+                "5Y",
+                "10Y",
+                "MAX"
+              ],
+              "type": "string",
+              "default": "MAX",
+              "title": "Range"
+            }
+          },
+          {
+            "name": "cooldown_days",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "integer",
+              "maximum": 60,
+              "minimum": 5,
+              "default": 20,
+              "title": "Cooldown Days"
+            }
+          },
+          {
+            "name": "spx_5d_drop_pct",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "number",
+                  "maximum": -3.0,
+                  "minimum": -12.0
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Spx 5D Drop Pct"
+            }
+          },
+          {
+            "name": "vix_min",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "number",
+                  "maximum": 45.0,
+                  "minimum": 18.0
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Vix Min"
+            }
+          },
+          {
+            "name": "breadth_max_pct",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "number",
+                  "maximum": 35.0,
+                  "minimum": 10.0
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Breadth Max Pct"
+            }
+          },
+          {
+            "name": "ratio_max",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "number",
+                  "maximum": 1.0,
+                  "minimum": 0.88
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Ratio Max"
+            }
+          },
+          {
+            "name": "confirm_days",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "integer",
+                  "maximum": 5,
+                  "minimum": 1
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Confirm Days"
+            }
+          },
+          {
+            "name": "chg_20d_bp",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "number",
+                  "maximum": 120.0,
+                  "minimum": 20.0
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Chg 20D Bp"
+            }
+          },
+          {
+            "name": "pct_1y_min",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "number",
+                  "maximum": 95.0,
+                  "minimum": 70.0
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Pct 1Y Min"
+            }
+          },
+          {
+            "name": "credit_source",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "enum": [
+                    "baa10y",
+                    "hy_oas"
+                  ],
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Credit Source"
+            }
+          },
+          {
+            "name": "below_days",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "integer",
+                  "maximum": 10,
+                  "minimum": 1
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Below Days"
+            }
+          },
+          {
+            "name": "dist_52w_pct",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "number",
+                  "maximum": 0.0,
+                  "minimum": -5.0
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Dist 52W Pct"
+            }
+          },
+          {
+            "name": "rsp_spy_20d_pct",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "number",
+                  "maximum": -1.0,
+                  "minimum": -6.0
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Rsp Spy 20D Pct"
+            }
+          },
+          {
+            "name": "rsp_pct63_max",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "number",
+                  "maximum": 25.0,
+                  "minimum": 5.0
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Rsp Pct63 Max"
+            }
+          },
+          {
+            "name": "as_of",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "As Of"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/RiskEventDetailScreen"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/screens/risk-signals/lab/overlay": {
+      "get": {
+        "summary": "Get Risk Overlay Lab",
+        "operationId": "getRiskOverlayLab",
+        "parameters": [
+          {
+            "name": "target",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "enum": [
+                "SPY",
+                "QQQ"
+              ],
+              "type": "string",
+              "default": "SPY",
+              "title": "Target"
+            }
+          },
+          {
+            "name": "rule",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "enum": [
+                "macro_red",
+                "macro_caution_or_red",
+                "spx_below_200dma",
+                "vix_backwardation",
+                "macro_red_or_spx200",
+                "spx200_and_vix_inv"
+              ],
+              "type": "string",
+              "default": "macro_red",
+              "title": "Rule"
+            }
+          },
+          {
+            "name": "defensive_exposure",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "enum": [
+                0,
+                25,
+                50,
+                75
+              ],
+              "type": "integer",
+              "default": 0,
+              "title": "Defensive Exposure"
+            }
+          },
+          {
+            "name": "exit_confirm_days",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "integer",
+              "maximum": 20,
+              "minimum": 1,
+              "default": 3,
+              "title": "Exit Confirm Days"
+            }
+          },
+          {
+            "name": "slippage_bps",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "number",
+              "maximum": 50.0,
+              "minimum": 0.0,
+              "default": 5.0,
+              "title": "Slippage Bps"
+            }
+          },
+          {
+            "name": "range",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "enum": [
+                "5Y",
+                "10Y",
+                "MAX"
+              ],
+              "type": "string",
+              "default": "10Y",
+              "title": "Range"
+            }
+          },
+          {
+            "name": "as_of",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "As Of"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/RiskOverlayLabScreen"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
     "/api/screens/watchlist": {
       "get": {
         "summary": "Watchlist Screen",
@@ -5078,6 +5581,44 @@
           "content_sha256"
         ],
         "title": "ActiveBaselineComparisonModel"
+      },
+      "ActiveEpisodePathModel": {
+        "properties": {
+          "trigger_date": {
+            "type": "string",
+            "title": "Trigger Date"
+          },
+          "points": {
+            "items": {
+              "$ref": "#/components/schemas/ActiveEpisodePointModel"
+            },
+            "type": "array",
+            "title": "Points"
+          }
+        },
+        "type": "object",
+        "required": [
+          "trigger_date"
+        ],
+        "title": "ActiveEpisodePathModel"
+      },
+      "ActiveEpisodePointModel": {
+        "properties": {
+          "day": {
+            "type": "integer",
+            "title": "Day"
+          },
+          "ret_pct": {
+            "type": "number",
+            "title": "Ret Pct"
+          }
+        },
+        "type": "object",
+        "required": [
+          "day",
+          "ret_pct"
+        ],
+        "title": "ActiveEpisodePointModel"
       },
       "AddRequest": {
         "properties": {
@@ -9772,6 +10313,39 @@
         ],
         "title": "EventExitRefInput"
       },
+      "EventStudyPathPointModel": {
+        "properties": {
+          "day": {
+            "type": "integer",
+            "title": "Day"
+          },
+          "median_pct": {
+            "type": "number",
+            "title": "Median Pct"
+          },
+          "p25_pct": {
+            "type": "number",
+            "title": "P25 Pct"
+          },
+          "p75_pct": {
+            "type": "number",
+            "title": "P75 Pct"
+          },
+          "worst_pct": {
+            "type": "number",
+            "title": "Worst Pct"
+          }
+        },
+        "type": "object",
+        "required": [
+          "day",
+          "median_pct",
+          "p25_pct",
+          "p75_pct",
+          "worst_pct"
+        ],
+        "title": "EventStudyPathPointModel"
+      },
       "EventTimelinePoint": {
         "properties": {
           "date": {
@@ -9799,6 +10373,111 @@
           "close"
         ],
         "title": "EventTimelinePoint"
+      },
+      "EventTriggerEpisodeModel": {
+        "properties": {
+          "date": {
+            "type": "string",
+            "title": "Date"
+          },
+          "spx_close": {
+            "type": "number",
+            "title": "Spx Close"
+          },
+          "indicator_value": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Indicator Value"
+          },
+          "indicator_label_zh": {
+            "type": "string",
+            "title": "Indicator Label Zh"
+          },
+          "ret_5d": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Ret 5D"
+          },
+          "ret_10d": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Ret 10D"
+          },
+          "ret_20d": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Ret 20D"
+          },
+          "ret_60d": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Ret 60D"
+          },
+          "max_dd_20d": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Max Dd 20D"
+          },
+          "max_dd_60d": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Max Dd 60D"
+          },
+          "is_complete_60d": {
+            "type": "boolean",
+            "title": "Is Complete 60D"
+          }
+        },
+        "type": "object",
+        "required": [
+          "date",
+          "spx_close",
+          "indicator_label_zh",
+          "is_complete_60d"
+        ],
+        "title": "EventTriggerEpisodeModel"
       },
       "EvidenceItemModel": {
         "properties": {
@@ -13140,6 +13819,56 @@
           "label"
         ],
         "title": "IndexStructureSeriesModel"
+      },
+      "IndicatorSubSeriesModel": {
+        "properties": {
+          "name_zh": {
+            "type": "string",
+            "title": "Name Zh"
+          },
+          "unit": {
+            "type": "string",
+            "title": "Unit"
+          },
+          "threshold": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Threshold"
+          },
+          "dates": {
+            "items": {
+              "type": "string"
+            },
+            "type": "array",
+            "title": "Dates"
+          },
+          "values": {
+            "items": {
+              "anyOf": [
+                {
+                  "type": "number"
+                },
+                {
+                  "type": "null"
+                }
+              ]
+            },
+            "type": "array",
+            "title": "Values"
+          }
+        },
+        "type": "object",
+        "required": [
+          "name_zh",
+          "unit"
+        ],
+        "title": "IndicatorSubSeriesModel"
       },
       "InstrumentSnapshotItemModel": {
         "properties": {
@@ -19195,6 +19924,269 @@
           "label"
         ],
         "title": "OptionsVolumePcrRowModel"
+      },
+      "OverlayEraRowModel": {
+        "properties": {
+          "key": {
+            "type": "string",
+            "enum": [
+              "early",
+              "mid",
+              "recent_5y"
+            ],
+            "title": "Key"
+          },
+          "label_zh": {
+            "type": "string",
+            "title": "Label Zh"
+          },
+          "start_date": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Start Date"
+          },
+          "end_date": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "End Date"
+          },
+          "n_days": {
+            "type": "integer",
+            "title": "N Days",
+            "default": 0
+          },
+          "overlay_cagr_pct": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Overlay Cagr Pct"
+          },
+          "benchmark_cagr_pct": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Benchmark Cagr Pct"
+          },
+          "overlay_max_dd_pct": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Overlay Max Dd Pct"
+          },
+          "benchmark_max_dd_pct": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Benchmark Max Dd Pct"
+          },
+          "overlay_excess_sharpe": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Overlay Excess Sharpe"
+          },
+          "benchmark_excess_sharpe": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Benchmark Excess Sharpe"
+          }
+        },
+        "type": "object",
+        "required": [
+          "key",
+          "label_zh"
+        ],
+        "title": "OverlayEraRowModel"
+      },
+      "OverlayMetricsModel": {
+        "properties": {
+          "cagr_pct": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Cagr Pct"
+          },
+          "max_dd_pct": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Max Dd Pct"
+          },
+          "calmar": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Calmar"
+          },
+          "excess_sharpe": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Excess Sharpe"
+          },
+          "avg_exposure_pct": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Avg Exposure Pct"
+          },
+          "switches": {
+            "type": "integer",
+            "title": "Switches",
+            "default": 0
+          },
+          "annualized_turnover": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Annualized Turnover"
+          },
+          "friction_drag_bps_yr": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Friction Drag Bps Yr"
+          },
+          "win_years_vs_bh_pct": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Win Years Vs Bh Pct"
+          }
+        },
+        "type": "object",
+        "title": "OverlayMetricsModel"
+      },
+      "OverlaySeriesModel": {
+        "properties": {
+          "dates": {
+            "items": {
+              "type": "string"
+            },
+            "type": "array",
+            "title": "Dates"
+          },
+          "overlay_nav": {
+            "items": {
+              "type": "number"
+            },
+            "type": "array",
+            "title": "Overlay Nav"
+          },
+          "benchmark_nav": {
+            "items": {
+              "type": "number"
+            },
+            "type": "array",
+            "title": "Benchmark Nav"
+          },
+          "overlay_dd_pct": {
+            "items": {
+              "type": "number"
+            },
+            "type": "array",
+            "title": "Overlay Dd Pct"
+          },
+          "benchmark_dd_pct": {
+            "items": {
+              "type": "number"
+            },
+            "type": "array",
+            "title": "Benchmark Dd Pct"
+          },
+          "exposure_pct": {
+            "items": {
+              "type": "number"
+            },
+            "type": "array",
+            "title": "Exposure Pct"
+          }
+        },
+        "type": "object",
+        "title": "OverlaySeriesModel"
       },
       "P1EpisodeModel": {
         "properties": {
@@ -26748,6 +27740,129 @@
         "type": "object",
         "title": "ResearchInboxResponse"
       },
+      "RiskEventDetailScreen": {
+        "properties": {
+          "version": {
+            "type": "string",
+            "title": "Version",
+            "default": "tb.risk_event_detail/1"
+          },
+          "as_of": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "As Of"
+          },
+          "range": {
+            "type": "string",
+            "enum": [
+              "5Y",
+              "10Y",
+              "MAX"
+            ],
+            "title": "Range"
+          },
+          "event": {
+            "$ref": "#/components/schemas/RiskEventModel"
+          },
+          "n_10d": {
+            "type": "integer",
+            "title": "N 10D"
+          },
+          "n_20d": {
+            "type": "integer",
+            "title": "N 20D"
+          },
+          "n_60d": {
+            "type": "integer",
+            "title": "N 60D"
+          },
+          "n_complete_60d": {
+            "type": "integer",
+            "title": "N Complete 60D"
+          },
+          "episodes": {
+            "items": {
+              "$ref": "#/components/schemas/EventTriggerEpisodeModel"
+            },
+            "type": "array",
+            "title": "Episodes"
+          },
+          "event_study_path": {
+            "items": {
+              "$ref": "#/components/schemas/EventStudyPathPointModel"
+            },
+            "type": "array",
+            "title": "Event Study Path"
+          },
+          "active_episode_path": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/ActiveEpisodePathModel"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "spx_series": {
+            "$ref": "#/components/schemas/SpxSeriesModel"
+          },
+          "indicator_series": {
+            "$ref": "#/components/schemas/IndicatorSubSeriesModel"
+          },
+          "default_params": {
+            "additionalProperties": true,
+            "type": "object",
+            "title": "Default Params"
+          },
+          "applied_params": {
+            "additionalProperties": true,
+            "type": "object",
+            "title": "Applied Params"
+          },
+          "exploratory_only": {
+            "type": "boolean",
+            "title": "Exploratory Only",
+            "default": false
+          },
+          "low_sample_warning": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Low Sample Warning"
+          },
+          "warnings": {
+            "items": {
+              "type": "string"
+            },
+            "type": "array",
+            "title": "Warnings"
+          }
+        },
+        "type": "object",
+        "required": [
+          "range",
+          "event",
+          "n_10d",
+          "n_20d",
+          "n_60d",
+          "n_complete_60d",
+          "spx_series",
+          "indicator_series"
+        ],
+        "title": "RiskEventDetailScreen"
+      },
       "RiskEventModel": {
         "properties": {
           "id": {
@@ -26969,6 +28084,206 @@
           "cooldown_days"
         ],
         "title": "RiskEventModel"
+      },
+      "RiskOverlayLabScreen": {
+        "properties": {
+          "version": {
+            "type": "string",
+            "title": "Version",
+            "default": "tb.risk_overlay_lab/1"
+          },
+          "as_of": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "As Of"
+          },
+          "target": {
+            "type": "string",
+            "enum": [
+              "SPY",
+              "QQQ"
+            ],
+            "title": "Target"
+          },
+          "rule": {
+            "type": "string",
+            "enum": [
+              "macro_red",
+              "macro_caution_or_red",
+              "spx_below_200dma",
+              "vix_backwardation",
+              "macro_red_or_spx200",
+              "spx200_and_vix_inv"
+            ],
+            "title": "Rule"
+          },
+          "rule_label_zh": {
+            "type": "string",
+            "title": "Rule Label Zh"
+          },
+          "rule_desc_zh": {
+            "type": "string",
+            "title": "Rule Desc Zh"
+          },
+          "defensive_exposure": {
+            "type": "integer",
+            "enum": [
+              0,
+              25,
+              50,
+              75
+            ],
+            "title": "Defensive Exposure"
+          },
+          "exit_confirm_days": {
+            "type": "integer",
+            "title": "Exit Confirm Days"
+          },
+          "slippage_bps": {
+            "type": "number",
+            "title": "Slippage Bps"
+          },
+          "range": {
+            "type": "string",
+            "enum": [
+              "5Y",
+              "10Y",
+              "MAX"
+            ],
+            "title": "Range"
+          },
+          "effective_start_date": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Effective Start Date"
+          },
+          "end_date": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "End Date"
+          },
+          "n_sessions": {
+            "type": "integer",
+            "title": "N Sessions",
+            "default": 0
+          },
+          "return_basis": {
+            "type": "string",
+            "enum": [
+              "total_return",
+              "price_return_only"
+            ],
+            "title": "Return Basis"
+          },
+          "cash_yield": {
+            "type": "string",
+            "enum": [
+              "US3M",
+              "none"
+            ],
+            "title": "Cash Yield"
+          },
+          "fill_convention_used": {
+            "type": "string",
+            "enum": [
+              "next_open",
+              "next_close"
+            ],
+            "title": "Fill Convention Used"
+          },
+          "degraded_to_price_only": {
+            "type": "boolean",
+            "title": "Degraded To Price Only",
+            "default": false
+          },
+          "overlay_metrics": {
+            "$ref": "#/components/schemas/OverlayMetricsModel"
+          },
+          "benchmark_metrics": {
+            "$ref": "#/components/schemas/OverlayMetricsModel"
+          },
+          "series": {
+            "$ref": "#/components/schemas/OverlaySeriesModel"
+          },
+          "era_breakdown": {
+            "items": {
+              "$ref": "#/components/schemas/OverlayEraRowModel"
+            },
+            "type": "array",
+            "title": "Era Breakdown"
+          },
+          "era_coverage_notes": {
+            "items": {
+              "type": "string"
+            },
+            "type": "array",
+            "title": "Era Coverage Notes"
+          },
+          "exploratory_only": {
+            "type": "boolean",
+            "title": "Exploratory Only",
+            "default": true
+          },
+          "exploratory_notice_zh": {
+            "type": "string",
+            "title": "Exploratory Notice Zh"
+          },
+          "low_sample_warning": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Low Sample Warning"
+          },
+          "warnings": {
+            "items": {
+              "type": "string"
+            },
+            "type": "array",
+            "title": "Warnings"
+          }
+        },
+        "type": "object",
+        "required": [
+          "target",
+          "rule",
+          "rule_label_zh",
+          "rule_desc_zh",
+          "defensive_exposure",
+          "exit_confirm_days",
+          "slippage_bps",
+          "range",
+          "return_basis",
+          "cash_yield",
+          "fill_convention_used",
+          "overlay_metrics",
+          "benchmark_metrics",
+          "series",
+          "exploratory_notice_zh"
+        ],
+        "title": "RiskOverlayLabScreen"
       },
       "RiskRegimeSummaryModel": {
         "properties": {

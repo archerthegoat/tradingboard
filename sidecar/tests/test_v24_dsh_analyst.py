@@ -46,6 +46,7 @@ class _FakeHTTPResponse:
 def test_ring0_allowlist_and_brief_prompt_v24_contract() -> None:
     for method, path in (
         ("GET", "/api/screens/risk-signals"),
+        ("GET", "/api/screens/risk-signals/events/panic_washout?range=MAX"),
         ("GET", "/api/calendar/macro?days_back=0&days_ahead=4"),
         ("GET", "/api/screens/valuation?symbols=SYNA"),
         ("GET", "/api/valuation/history/SYNA"),
@@ -59,20 +60,23 @@ def test_ring0_allowlist_and_brief_prompt_v24_contract() -> None:
         )
         assert got_m == method
 
-    assert server._DAILY_BRIEF_PROMPT_VERSION == "w24_deep_v1"
+    assert server._DAILY_BRIEF_PROMPT_VERSION == "w25_human_v1"
     brief_prompt = server._DAILY_BRIEF_SYSTEM_PROMPT
     assert "450–650 字" in brief_prompt
     for section in (
-        "宏观与资金因果主线",
+        "宏观与资金主线",
         "波动结构与风险信号",
-        "主线板块与主题持续性",
-        "未来 72h 催化与观察锚点",
+        "主线板块与主题轮动",
+        "未来 72h 催化与观察位",
     ):
         assert section in brief_prompt
     assert "p1.haircut" not in brief_prompt
     assert "p3.defensive_sleeve_status" not in brief_prompt
     assert "inactive_spy_above_200dma" not in brief_prompt
-    assert "RV20" in brief_prompt
+    assert "20日实现波动率" in brief_prompt
+    assert "行内代码反引号" in brief_prompt
+    for raw_id in ("xl_rel_1d_available", "theme_rel_1d_available", "flow_1d_large_net"):
+        assert raw_id not in brief_prompt
 
     harness_prompt = context_pack.HARNESS_SYSTEM_PROMPT
     assert "tb_get_ticker_valuation_bundle" in harness_prompt

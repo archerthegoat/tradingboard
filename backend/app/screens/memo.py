@@ -118,6 +118,7 @@ _PINNED_CORE_PREFIXES: tuple[str, ...] = (
     "news:briefs",
     "math:cross_asset",
     "rotation-pullbacks:v1:",
+    "risk_signals:",
 )
 
 

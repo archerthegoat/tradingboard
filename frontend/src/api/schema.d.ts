@@ -1193,6 +1193,57 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/screens/risk-signals/events/{event_id}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Get Risk Signal Event Detail */
+        get: operations["getRiskSignalEventDetail"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/screens/risk-signals/lab/event": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Get Risk Signal Event Lab */
+        get: operations["getRiskSignalEventLab"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/screens/risk-signals/lab/overlay": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Get Risk Overlay Lab */
+        get: operations["getRiskOverlayLab"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/screens/watchlist": {
         parameters: {
             query?: never;
@@ -1580,6 +1631,20 @@ export interface components {
             base_driver_value?: number | null;
             /** Content Sha256 */
             content_sha256: string;
+        };
+        /** ActiveEpisodePathModel */
+        ActiveEpisodePathModel: {
+            /** Trigger Date */
+            trigger_date: string;
+            /** Points */
+            points?: components["schemas"]["ActiveEpisodePointModel"][];
+        };
+        /** ActiveEpisodePointModel */
+        ActiveEpisodePointModel: {
+            /** Day */
+            day: number;
+            /** Ret Pct */
+            ret_pct: number;
         };
         /** AddRequest */
         AddRequest: {
@@ -3057,6 +3122,19 @@ export interface components {
             /** Events Version */
             events_version: string;
         };
+        /** EventStudyPathPointModel */
+        EventStudyPathPointModel: {
+            /** Day */
+            day: number;
+            /** Median Pct */
+            median_pct: number;
+            /** P25 Pct */
+            p25_pct: number;
+            /** P75 Pct */
+            p75_pct: number;
+            /** Worst Pct */
+            worst_pct: number;
+        };
         /** EventTimelinePoint */
         EventTimelinePoint: {
             /** Date */
@@ -3073,6 +3151,31 @@ export interface components {
              * @default false
              */
             episode_start: boolean;
+        };
+        /** EventTriggerEpisodeModel */
+        EventTriggerEpisodeModel: {
+            /** Date */
+            date: string;
+            /** Spx Close */
+            spx_close: number;
+            /** Indicator Value */
+            indicator_value?: number | null;
+            /** Indicator Label Zh */
+            indicator_label_zh: string;
+            /** Ret 5D */
+            ret_5d?: number | null;
+            /** Ret 10D */
+            ret_10d?: number | null;
+            /** Ret 20D */
+            ret_20d?: number | null;
+            /** Ret 60D */
+            ret_60d?: number | null;
+            /** Max Dd 20D */
+            max_dd_20d?: number | null;
+            /** Max Dd 60D */
+            max_dd_60d?: number | null;
+            /** Is Complete 60D */
+            is_complete_60d: boolean;
         };
         /** EvidenceItemModel */
         EvidenceItemModel: {
@@ -4024,6 +4127,19 @@ export interface components {
             /** Sma200 */
             sma200?: (number | null)[];
             key_levels?: components["schemas"]["IndexStructureKeyLevelsModel"];
+        };
+        /** IndicatorSubSeriesModel */
+        IndicatorSubSeriesModel: {
+            /** Name Zh */
+            name_zh: string;
+            /** Unit */
+            unit: string;
+            /** Threshold */
+            threshold?: number | null;
+            /** Dates */
+            dates?: string[];
+            /** Values */
+            values?: (number | null)[];
         };
         /**
          * InstrumentSnapshotItemModel
@@ -5908,6 +6024,76 @@ export interface components {
             volume_pcr?: number | null;
             /** Volume Pcr 1Y Pct */
             volume_pcr_1y_pct?: number | null;
+        };
+        /** OverlayEraRowModel */
+        OverlayEraRowModel: {
+            /**
+             * Key
+             * @enum {string}
+             */
+            key: "early" | "mid" | "recent_5y";
+            /** Label Zh */
+            label_zh: string;
+            /** Start Date */
+            start_date?: string | null;
+            /** End Date */
+            end_date?: string | null;
+            /**
+             * N Days
+             * @default 0
+             */
+            n_days: number;
+            /** Overlay Cagr Pct */
+            overlay_cagr_pct?: number | null;
+            /** Benchmark Cagr Pct */
+            benchmark_cagr_pct?: number | null;
+            /** Overlay Max Dd Pct */
+            overlay_max_dd_pct?: number | null;
+            /** Benchmark Max Dd Pct */
+            benchmark_max_dd_pct?: number | null;
+            /** Overlay Excess Sharpe */
+            overlay_excess_sharpe?: number | null;
+            /** Benchmark Excess Sharpe */
+            benchmark_excess_sharpe?: number | null;
+        };
+        /** OverlayMetricsModel */
+        OverlayMetricsModel: {
+            /** Cagr Pct */
+            cagr_pct?: number | null;
+            /** Max Dd Pct */
+            max_dd_pct?: number | null;
+            /** Calmar */
+            calmar?: number | null;
+            /** Excess Sharpe */
+            excess_sharpe?: number | null;
+            /** Avg Exposure Pct */
+            avg_exposure_pct?: number | null;
+            /**
+             * Switches
+             * @default 0
+             */
+            switches: number;
+            /** Annualized Turnover */
+            annualized_turnover?: number | null;
+            /** Friction Drag Bps Yr */
+            friction_drag_bps_yr?: number | null;
+            /** Win Years Vs Bh Pct */
+            win_years_vs_bh_pct?: number | null;
+        };
+        /** OverlaySeriesModel */
+        OverlaySeriesModel: {
+            /** Dates */
+            dates?: string[];
+            /** Overlay Nav */
+            overlay_nav?: number[];
+            /** Benchmark Nav */
+            benchmark_nav?: number[];
+            /** Overlay Dd Pct */
+            overlay_dd_pct?: number[];
+            /** Benchmark Dd Pct */
+            benchmark_dd_pct?: number[];
+            /** Exposure Pct */
+            exposure_pct?: number[];
         };
         /** P1EpisodeModel */
         P1EpisodeModel: {
@@ -8467,6 +8653,54 @@ export interface components {
             /** Promote Ready Cards */
             promote_ready_cards?: components["schemas"]["ResearchInboxCardModel"][];
         };
+        /** RiskEventDetailScreen */
+        RiskEventDetailScreen: {
+            /**
+             * Version
+             * @default tb.risk_event_detail/1
+             */
+            version: string;
+            /** As Of */
+            as_of?: string | null;
+            /**
+             * Range
+             * @enum {string}
+             */
+            range: "5Y" | "10Y" | "MAX";
+            event: components["schemas"]["RiskEventModel"];
+            /** N 10D */
+            n_10d: number;
+            /** N 20D */
+            n_20d: number;
+            /** N 60D */
+            n_60d: number;
+            /** N Complete 60D */
+            n_complete_60d: number;
+            /** Episodes */
+            episodes?: components["schemas"]["EventTriggerEpisodeModel"][];
+            /** Event Study Path */
+            event_study_path?: components["schemas"]["EventStudyPathPointModel"][];
+            active_episode_path?: components["schemas"]["ActiveEpisodePathModel"] | null;
+            spx_series: components["schemas"]["SpxSeriesModel"];
+            indicator_series: components["schemas"]["IndicatorSubSeriesModel"];
+            /** Default Params */
+            default_params?: {
+                [key: string]: unknown;
+            };
+            /** Applied Params */
+            applied_params?: {
+                [key: string]: unknown;
+            };
+            /**
+             * Exploratory Only
+             * @default false
+             */
+            exploratory_only: boolean;
+            /** Low Sample Warning */
+            low_sample_warning?: string | null;
+            /** Warnings */
+            warnings?: string[];
+        };
         /** RiskEventModel */
         RiskEventModel: {
             /** Id */
@@ -8525,6 +8759,91 @@ export interface components {
             worst_dd_60d?: number | null;
             /** Trigger Dates */
             trigger_dates?: string[];
+        };
+        /** RiskOverlayLabScreen */
+        RiskOverlayLabScreen: {
+            /**
+             * Version
+             * @default tb.risk_overlay_lab/1
+             */
+            version: string;
+            /** As Of */
+            as_of?: string | null;
+            /**
+             * Target
+             * @enum {string}
+             */
+            target: "SPY" | "QQQ";
+            /**
+             * Rule
+             * @enum {string}
+             */
+            rule: "macro_red" | "macro_caution_or_red" | "spx_below_200dma" | "vix_backwardation" | "macro_red_or_spx200" | "spx200_and_vix_inv";
+            /** Rule Label Zh */
+            rule_label_zh: string;
+            /** Rule Desc Zh */
+            rule_desc_zh: string;
+            /**
+             * Defensive Exposure
+             * @enum {integer}
+             */
+            defensive_exposure: 0 | 25 | 50 | 75;
+            /** Exit Confirm Days */
+            exit_confirm_days: number;
+            /** Slippage Bps */
+            slippage_bps: number;
+            /**
+             * Range
+             * @enum {string}
+             */
+            range: "5Y" | "10Y" | "MAX";
+            /** Effective Start Date */
+            effective_start_date?: string | null;
+            /** End Date */
+            end_date?: string | null;
+            /**
+             * N Sessions
+             * @default 0
+             */
+            n_sessions: number;
+            /**
+             * Return Basis
+             * @enum {string}
+             */
+            return_basis: "total_return" | "price_return_only";
+            /**
+             * Cash Yield
+             * @enum {string}
+             */
+            cash_yield: "US3M" | "none";
+            /**
+             * Fill Convention Used
+             * @enum {string}
+             */
+            fill_convention_used: "next_open" | "next_close";
+            /**
+             * Degraded To Price Only
+             * @default false
+             */
+            degraded_to_price_only: boolean;
+            overlay_metrics: components["schemas"]["OverlayMetricsModel"];
+            benchmark_metrics: components["schemas"]["OverlayMetricsModel"];
+            series: components["schemas"]["OverlaySeriesModel"];
+            /** Era Breakdown */
+            era_breakdown?: components["schemas"]["OverlayEraRowModel"][];
+            /** Era Coverage Notes */
+            era_coverage_notes?: string[];
+            /**
+             * Exploratory Only
+             * @default true
+             */
+            exploratory_only: boolean;
+            /** Exploratory Notice Zh */
+            exploratory_notice_zh: string;
+            /** Low Sample Warning */
+            low_sample_warning?: string | null;
+            /** Warnings */
+            warnings?: string[];
         };
         /** RiskRegimeSummaryModel */
         RiskRegimeSummaryModel: {
@@ -14082,6 +14401,123 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["RiskSignalsScreen"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    getRiskSignalEventDetail: {
+        parameters: {
+            query?: {
+                range?: "5Y" | "10Y" | "MAX";
+                as_of?: string | null;
+            };
+            header?: never;
+            path: {
+                event_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["RiskEventDetailScreen"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    getRiskSignalEventLab: {
+        parameters: {
+            query: {
+                event_id: string;
+                range?: "5Y" | "10Y" | "MAX";
+                cooldown_days?: number;
+                spx_5d_drop_pct?: number | null;
+                vix_min?: number | null;
+                breadth_max_pct?: number | null;
+                ratio_max?: number | null;
+                confirm_days?: number | null;
+                chg_20d_bp?: number | null;
+                pct_1y_min?: number | null;
+                credit_source?: ("baa10y" | "hy_oas") | null;
+                below_days?: number | null;
+                dist_52w_pct?: number | null;
+                rsp_spy_20d_pct?: number | null;
+                rsp_pct63_max?: number | null;
+                as_of?: string | null;
+            };
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["RiskEventDetailScreen"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    getRiskOverlayLab: {
+        parameters: {
+            query?: {
+                target?: "SPY" | "QQQ";
+                rule?: "macro_red" | "macro_caution_or_red" | "spx_below_200dma" | "vix_backwardation" | "macro_red_or_spx200" | "spx200_and_vix_inv";
+                defensive_exposure?: 0 | 25 | 50 | 75;
+                exit_confirm_days?: number;
+                slippage_bps?: number;
+                range?: "5Y" | "10Y" | "MAX";
+                as_of?: string | null;
+            };
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["RiskOverlayLabScreen"];
                 };
             };
             /** @description Validation Error */

@@ -495,8 +495,8 @@ def test_radar_fed_12m_sign_chip_metadata_and_no_future_news() -> None:
         pricing_source="ff_futures",
     )
     flat_model = market_screen.FedRatePathModel(priced_cuts_12m_bp=0.0, priced_cuts_12m_steps=0.0)
-    assert radar_screen._format_fed_12m_chip(hike_model) == "加62bp/2.5次"
-    assert radar_screen._format_fed_12m_chip(cut_model) == "降62bp/2.5次"
+    assert radar_screen._format_fed_12m_chip(hike_model) == "加62bp (2.5次)"
+    assert radar_screen._format_fed_12m_chip(cut_model) == "降62bp (2.5次)"
     assert radar_screen._format_fed_12m_chip(flat_model) == "持平 0bp"
 
     summary = radar_screen.RadarMarketSummaryModel(

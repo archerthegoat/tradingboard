@@ -229,7 +229,14 @@ def test_compact_daily_brief_sectors_preserves_themes_and_asset_class() -> None:
         "groups": [
             {
                 "key": "xl",
-                "rows": [{"symbol": "XL_SYN", "label": "Std", "asset_class": "etf", "rel_1d": 0.9}],
+                "rows": [
+                    {
+                        "symbol": "XL_SYN",
+                        "label": "Std",
+                        "asset_class": "etf",
+                        "rel_1d": 0.9,
+                    }
+                ],
             },
             {
                 "key": "themes",
@@ -258,7 +265,10 @@ def test_compact_daily_brief_sectors_preserves_themes_and_asset_class() -> None:
     assert out_bg["theme_rel_1d_available"] is False
     assert out_bg["theme_leaders"] == []
     assert out_bg["theme_laggards"] == []
-    assert [r["symbol"] for r in out_bg["background_theme_leaders"]] == ["THM_A", "THM_B"]
+    assert [r["symbol"] for r in out_bg["background_theme_leaders"]] == [
+        "THM_A",
+        "THM_B",
+    ]
     assert out_bg["background_theme_leaders"][0]["rel_1d_vs_spy_pct"] is None
     assert out_bg["background_theme_leaders"][0]["group_key"] == "themes"
     assert out_bg["background_theme_leaders"][0]["asset_class"] == "basket"
@@ -270,8 +280,18 @@ def test_compact_daily_brief_sectors_missing_1d_never_masquerades_as_daily() -> 
             {
                 "key": "xl",
                 "rows": [
-                    {"symbol": "SYN1", "label": "Syn One", "rel_1w": 3.2, "rel_1m": 6.4},
-                    {"symbol": "SYN2", "label": "Syn Two", "rel_1w": -2.5, "rel_1m": -5.1},
+                    {
+                        "symbol": "SYN1",
+                        "label": "Syn One",
+                        "rel_1w": 3.2,
+                        "rel_1m": 6.4,
+                    },
+                    {
+                        "symbol": "SYN2",
+                        "label": "Syn Two",
+                        "rel_1w": -2.5,
+                        "rel_1m": -5.1,
+                    },
                 ],
             }
         ]
@@ -295,19 +315,87 @@ def test_compact_daily_brief_sectors_missing_1d_never_masquerades_as_daily() -> 
     }
 
 
-def test_compact_daily_brief_sectors_exposes_all_11_xl_even_when_themes_dominate() -> None:
+def test_compact_daily_brief_sectors_exposes_all_11_xl_even_when_themes_dominate() -> (
+    None
+):
     xl_rows = [
-        {"symbol": "XLI", "label": "工业", "asset_class": "etf", "rel_1d": 0.5, "rel_1w": 1.1},
-        {"symbol": "XLK", "label": "科技", "asset_class": "etf", "rel_1d": 0.5, "rel_1w": 1.8},
-        {"symbol": "XLF", "label": "金融", "asset_class": "etf", "rel_1d": 0.3, "rel_1w": 0.2},
-        {"symbol": "XLC", "label": "通信", "asset_class": "etf", "rel_1d": 0.2, "rel_1w": 0.1},
-        {"symbol": "XLY", "label": "可选消费", "asset_class": "etf", "rel_1d": 0.1, "rel_1w": 0.0},
-        {"symbol": "XLV", "label": "医疗", "asset_class": "etf", "rel_1d": 0.0, "rel_1w": -0.2},
-        {"symbol": "XLB", "label": "材料", "asset_class": "etf", "rel_1d": -0.1, "rel_1w": -0.3},
-        {"symbol": "XLE", "label": "能源", "asset_class": "etf", "rel_1d": -0.2, "rel_1w": -0.5},
-        {"symbol": "XLP", "label": "必选", "asset_class": "etf", "rel_1d": -0.3, "rel_1w": -0.6},
-        {"symbol": "XLRE", "label": "地产", "asset_class": "etf", "rel_1d": -0.4, "rel_1w": -0.7},
-        {"symbol": "XLU", "label": "公用", "asset_class": "etf", "rel_1d": -0.6, "rel_1w": -1.1},
+        {
+            "symbol": "XLI",
+            "label": "工业",
+            "asset_class": "etf",
+            "rel_1d": 0.5,
+            "rel_1w": 1.1,
+        },
+        {
+            "symbol": "XLK",
+            "label": "科技",
+            "asset_class": "etf",
+            "rel_1d": 0.5,
+            "rel_1w": 1.8,
+        },
+        {
+            "symbol": "XLF",
+            "label": "金融",
+            "asset_class": "etf",
+            "rel_1d": 0.3,
+            "rel_1w": 0.2,
+        },
+        {
+            "symbol": "XLC",
+            "label": "通信",
+            "asset_class": "etf",
+            "rel_1d": 0.2,
+            "rel_1w": 0.1,
+        },
+        {
+            "symbol": "XLY",
+            "label": "可选消费",
+            "asset_class": "etf",
+            "rel_1d": 0.1,
+            "rel_1w": 0.0,
+        },
+        {
+            "symbol": "XLV",
+            "label": "医疗",
+            "asset_class": "etf",
+            "rel_1d": 0.0,
+            "rel_1w": -0.2,
+        },
+        {
+            "symbol": "XLB",
+            "label": "材料",
+            "asset_class": "etf",
+            "rel_1d": -0.1,
+            "rel_1w": -0.3,
+        },
+        {
+            "symbol": "XLE",
+            "label": "能源",
+            "asset_class": "etf",
+            "rel_1d": -0.2,
+            "rel_1w": -0.5,
+        },
+        {
+            "symbol": "XLP",
+            "label": "必选",
+            "asset_class": "etf",
+            "rel_1d": -0.3,
+            "rel_1w": -0.6,
+        },
+        {
+            "symbol": "XLRE",
+            "label": "地产",
+            "asset_class": "etf",
+            "rel_1d": -0.4,
+            "rel_1w": -0.7,
+        },
+        {
+            "symbol": "XLU",
+            "label": "公用",
+            "asset_class": "etf",
+            "rel_1d": -0.6,
+            "rel_1w": -1.1,
+        },
     ]
     theme_rows = [
         {
@@ -410,32 +498,226 @@ def test_sanitize_brief_markdown_strips_hashes_and_trailing_as_of() -> None:
     assert "截至 as_of 2026-12-24 盘中波动收敛。" in cleaned_mid
     assert not cleaned_mid.endswith("as_of 2026-12-24")
 
+    # v25: Deterministically scrub leaked snake_case, internal flags, enums & stray backticks.
+    leaked = (
+        "**宏观与资金主线**：`macro_stress` 显示 `trend_breadth`、`vol_tail`、`credit_funding`、"
+        "`rates_carry` 中 1 柱承压，`funding_state`=`tightening`，`HY_OAS` 走阔，`US10Y` 上行。\n"
+        "**波动结构与风险信号**：`iv_curve_regime` 为 `contango`，`vix_vix3m_ratio` 0.85，"
+        "`vix1d_vix_ratio` 0.90，`positive_dampening` 压波，`negative_amplifying` 未现，"
+        "`risk_signals` 状态 `YELLOW`（非 `GREEN`/`RED`），`vix_inversion_exit`（`short_sample=true`），"
+        "`breadth_above_50ma_pct` 45%，`rsp_spy_20d_pct` -1.2%，`RV20` 18.5。\n"
+        "**主线板块与主题轮动**：XLK 领涨（xl_rel_1d_available=true, theme_rel_1d_available=false），"
+        "`flow_1d_large_net` 为正，`flow_1d_pct_dv` +2.1%，warning_events=[]。\n"
+        "**未来 72h 催化与观察位**：关注 `macro_calendar` 与 `macro_catalysts`。"
+    )
+    scrubbed = server._sanitize_brief_markdown(leaked)
+    for bad in (
+        "`",
+        "macro_stress",
+        "trend_breadth",
+        "vol_tail",
+        "credit_funding",
+        "rates_carry",
+        "funding_state",
+        "vix_vix3m_ratio",
+        "vix1d_vix_ratio",
+        "iv_curve_regime",
+        "risk_signals",
+        "vix_inversion_exit",
+        "breadth_above_50ma_pct",
+        "rsp_spy_20d_pct",
+        "warning_events",
+        "xl_rel_1d_available",
+        "theme_rel_1d_available",
+        "flow_1d_large_net",
+        "flow_1d_pct_dv",
+        "macro_calendar",
+        "macro_catalysts",
+        "positive_dampening",
+        "negative_amplifying",
+        "short_sample",
+        "tightening",
+        "contango",
+        "YELLOW",
+        "GREEN",
+        "RED",
+        "=true",
+        "=false",
+        "HY_OAS",
+        "US10Y",
+        "RV20",
+    ):
+        assert bad not in scrubbed, f"leaked token {bad!r} still present in: {scrubbed}"
+    for good in (
+        "宏观四柱压力",
+        "趋势与广度",
+        "波动尾部",
+        "信用与融资",
+        "利率与套息",
+        "流动性边际收紧",
+        "高收益信用利差",
+        "10年期美债收益率",
+        "正斜率升水",
+        "正Gamma压波缓冲",
+        "负Gamma放大波动",
+        "VIX 倒挂解除",
+        "主力大单净流",
+        "净流占成交额比",
+        "20日实现波动率",
+    ):
+        assert good in scrubbed
+    assert ",，" not in scrubbed
+    assert "，。" not in scrubbed
+    assert "流动性状态=" not in scrubbed
+    assert "流动性状态：流动性边际收紧" in scrubbed
+
+
+def test_sanitize_brief_markdown_cjk_adjacent_backticks_enums_and_generic_snake() -> (
+    None
+):
+    cjk_cases = (
+        ("当前macro_stress承压", "macro_stress", "当前宏观四柱压力承压"),
+        ("呈现tightening态势", "tightening", "呈现流动性边际收紧态势"),
+        ("风险状态YELLOW", "YELLOW", "风险状态谨慎观察"),
+        ("处于alert警戒", "alert", "处于警戒观察警戒"),
+        (
+            "正处于positive_dampening效应",
+            "positive_dampening",
+            "正处于正Gamma压波缓冲效应",
+        ),
+        ("样本short_sample", "short_sample", "样本偏短"),
+        ("HY_OAS走阔", "HY_OAS", "高收益信用利差走阔"),
+        ("RV20偏高", "RV20", "20日实现波动率偏高"),
+        ("触发=true状态", "=true", "触发状态"),
+        ("资金面ample且利差flat", "ample", "流动性充裕"),
+        ("融资stressed且状态UNKNOWN", "UNKNOWN", "数据不足"),
+        ("敞口unavailable暂缺", "unavailable", "暂缺"),
+    )
+    for raw, banned, expected in cjk_cases:
+        out = server._sanitize_brief_markdown(raw)
+        assert banned not in out, f"CJK-adjacent token {banned!r} leaked: {out!r}"
+        assert expected in out, f"Expected {expected!r} in {out!r}"
+
+    # Double backticks, fenced blocks, unmatched backtick, generic snake_case & ticker preservation.
+    messy = (
+        "```markdown\n"
+        "SPX 与 QQQ 走强，``VIX`` 维持低位，`unmatched_tick\n"
+        "关注 custom_internal_metric 与 some_weird_flag_2 变动（xl_rel_1d_available=true, "
+        "theme_rel_1d_available=false），SPX 保持多头结构。\n"
+        "```"
+    )
+    cleaned = server._sanitize_brief_markdown(messy)
+    assert "`" not in cleaned
+    assert "unmatched_tick" not in cleaned
+    assert "custom_internal_metric" not in cleaned
+    assert "some_weird_flag_2" not in cleaned
+    assert "xl_rel_1d_available" not in cleaned
+    assert ",，" not in cleaned
+    assert "，。" not in cleaned
+    for ticker in ("SPX", "QQQ", "VIX"):
+        assert ticker in cleaned
+
+
+def test_format_daily_brief_human_facts_extracts_real_vol_expected_ranges_and_spx_gex() -> (
+    None
+):
+    radar_raw = {"as_of": "2026-12-29", "daily_verdict": {"posture_label": "中性"}}
+    sectors_raw = {"as_of": "2026-12-29", "groups": []}
+    vol_raw = {
+        "as_of": "2026-12-29",
+        "iv_curve": {
+            "regime": "contango",
+            "ratios": [{"key": "VIX_VIX3M", "ratio": 0.86}],
+        },
+        "gex": {
+            "available": True,
+            "value": 3.45,
+            "regime": "positive_dampening",
+            "pct_1y": 72.0,
+            "dix_pct": 46.2,
+        },
+        "expected_ranges": {
+            "basis": "gex_calibrated_statistical_dispersion_not_sr_wall",
+            "symbols": [
+                {
+                    "symbol": "SPX",
+                    "as_of": "2026-12-29",
+                    "close": 6000.0,
+                    "iv_key": "VIX",
+                    "gex_regime": "positive_dampening",
+                    "horizons": [
+                        {
+                            "horizon_days": 5,
+                            "calibrated": True,
+                            "gex_band_68": {"low": 5860.0, "high": 6140.0},
+                            "raw_sigma_pct": 2.33,
+                        },
+                        {
+                            "horizon_days": 1,
+                            "calibrated": False,
+                            "raw_1sigma": {"low": 5940.0, "high": 6060.0},
+                            "raw_sigma_pct": 1.0,
+                        },
+                    ],
+                }
+            ],
+        },
+    }
+    as_of, facts, _h = server._build_daily_brief_facts(radar_raw, sectors_raw, vol_raw)
+    text = server._format_daily_brief_human_facts(facts, as_of=as_of)
+    assert "正Gamma压波缓冲" in text
+    assert "+3.45B" in text
+    assert "5860–6140" in text
+    assert "5940–6060" in text
+    assert "positive_dampening" not in text
+    assert "expected_ranges" not in text
+
+    # When GEX regime is `unavailable`, map cleanly to Chinese `暂缺` (never leak `unavailable`).
+    vol_unavail = {
+        "as_of": "2026-12-29",
+        "gex": {"available": True, "value": None, "regime": "unavailable"},
+    }
+    as_of2, facts2, _h2 = server._build_daily_brief_facts(
+        radar_raw, sectors_raw, vol_unavail
+    )
+    text2 = server._format_daily_brief_human_facts(facts2, as_of=as_of2)
+    assert "交易商 Gamma 格局：暂缺" in text2
+    assert "unavailable" not in text2
+
 
 def test_daily_brief_prompt_and_hash_version_salt_invalidate_stale_cache(
     tmp_path: Path, monkeypatch: Any
 ) -> None:
     _clean_env(monkeypatch)
     prompt = server._DAILY_BRIEF_SYSTEM_PROMPT
-    assert "1D" in prompt
-    assert "rel_1d" in prompt
-    assert "themes" in prompt
-    assert "theme_leaders" in prompt
-    assert "xl_leaders" in prompt
-    assert "xl_rel_1d_available" in prompt
-    assert "display_label" in prompt
-    assert "background_context" in prompt
-    assert "1W" in prompt and "1M" in prompt
+    assert "450–650 字" in prompt
+    assert "宏观与资金主线" in prompt
+    assert "波动结构与风险信号" in prompt
+    assert "主线板块与主题轮动" in prompt
+    assert "未来 72h 催化与观察位" in prompt
+    assert "1W/1M" in prompt
+    assert "严禁表述为绝对涨跌" in prompt
+    assert "20日实现波动率" in prompt
+    assert "行内代码反引号" in prompt
     assert "今日关键证伪点" not in prompt
 
-    radar_raw = {"as_of": "2026-12-22", "daily_verdict": {"posture_label": "中性"}}
+    radar_raw = {
+        "as_of": "2026-12-22",
+        "daily_verdict": {"posture_label": "中性"},
+        "market_summary": {"funding_state": "tightening"},
+    }
     sectors_raw = {
         "as_of": "2026-12-22",
         "rows": [{"symbol": "SYN1", "label": "Syn", "rel_1d": 1.2, "rel_1w": -0.8}],
     }
     vol_raw = {"as_of": "2026-12-22", "vix1d": {"value": 13.0}}
 
-    _as_of, facts, new_hash = server._build_daily_brief_facts(radar_raw, sectors_raw, vol_raw)
-    legacy_canon = json.dumps(facts, ensure_ascii=False, sort_keys=True, separators=(",", ":"))
+    _as_of, facts, new_hash = server._build_daily_brief_facts(
+        radar_raw, sectors_raw, vol_raw
+    )
+    legacy_canon = json.dumps(
+        facts, ensure_ascii=False, sort_keys=True, separators=(",", ":")
+    )
     legacy_hash = hashlib.sha256(legacy_canon.encode("utf-8")).hexdigest()[:12]
     v1_canon = json.dumps(
         {"prompt_version": "w4_1d_first_v1", "facts": facts},
@@ -458,11 +740,19 @@ def test_daily_brief_prompt_and_hash_version_salt_invalidate_stale_cache(
         separators=(",", ":"),
     )
     v3_hash = hashlib.sha256(v3_canon.encode("utf-8")).hexdigest()[:12]
+    v24_canon = json.dumps(
+        {"prompt_version": "w24_deep_v1", "facts": facts},
+        ensure_ascii=False,
+        sort_keys=True,
+        separators=(",", ":"),
+    )
+    v24_hash = hashlib.sha256(v24_canon.encode("utf-8")).hexdigest()[:12]
     assert new_hash != legacy_hash
     assert new_hash != v1_hash
     assert new_hash != v2_hash
     assert new_hash != v3_hash
-    assert server._DAILY_BRIEF_PROMPT_VERSION == "w24_deep_v1"
+    assert new_hash != v24_hash
+    assert server._DAILY_BRIEF_PROMPT_VERSION == "w25_human_v1"
 
     # Seed disk cache with a pre-w17 brief hash and verify POST /warm regenerates cleanly.
     cache_dir = tmp_path / "brief_cache"
@@ -516,7 +806,9 @@ def test_daily_brief_prompt_and_hash_version_salt_invalidate_stale_cache(
         )
 
     rt = server.SidecarRuntime(
-        tb_client=tb_client.TradingBoardClient(base_url="http://127.0.0.1:4200", opener=_tb_opener),
+        tb_client=tb_client.TradingBoardClient(
+            base_url="http://127.0.0.1:4200", opener=_tb_opener
+        ),
         ds_client=deepseek_client.DeepSeekClient(
             deepseek_client.DeepSeekConfig(
                 api_base="https://api.deepseek.com",
@@ -540,9 +832,15 @@ def test_daily_brief_prompt_and_hash_version_salt_invalidate_stale_cache(
         assert "[tb_data_hash:" not in body["summary_md"]
         assert "as_of" not in body["summary_md"]
         assert len(ds_calls) == 1
-        assert "rel_1d" in ds_calls[0]["messages"][0]["content"]
-        assert "今日关键证伪点" not in ds_calls[0]["messages"][1]["content"]
-        assert "background_context" in ds_calls[0]["messages"][1]["content"]
+        sys_msg = ds_calls[0]["messages"][0]["content"]
+        usr_msg = ds_calls[0]["messages"][1]["content"]
+        assert "宏观与资金主线" in sys_msg
+        assert "今日关键证伪点" not in usr_msg
+        assert "流动性边际收紧" in usr_msg
+        assert "中期背景" in usr_msg
+        assert "funding_state" not in usr_msg
+        assert "xl_rel_1d_available" not in usr_msg
+        assert "warning_events" not in usr_msg
 
 
 # ---------------------------------------------------------------------------
@@ -589,7 +887,9 @@ def test_propose_endpoint_creates_pending_proposal_with_zero_writes_and_zero_llm
         raise AssertionError("POST /ai/actions/propose MUST NEVER invoke DeepSeek LLM")
 
     rt = server.SidecarRuntime(
-        tb_client=tb_client.TradingBoardClient(base_url="http://127.0.0.1:4200", opener=_tb_opener),
+        tb_client=tb_client.TradingBoardClient(
+            base_url="http://127.0.0.1:4200", opener=_tb_opener
+        ),
         ds_client=deepseek_client.DeepSeekClient(
             deepseek_client.DeepSeekConfig(
                 api_base="https://api.deepseek.com",
@@ -756,7 +1056,11 @@ def test_propose_endpoint_creates_pending_proposal_with_zero_writes_and_zero_llm
             "/ai/actions/propose",
             json={
                 "tool_name": "propose_save_monte_carlo",
-                "args": {"strategy_id": 1, "method": "block_bootstrap", "n_paths": 999999},
+                "args": {
+                    "strategy_id": 1,
+                    "method": "block_bootstrap",
+                    "n_paths": 999999,
+                },
             },
         )
         assert r_mc_ret.status_code == 403, r_mc_ret.text
@@ -777,13 +1081,18 @@ def test_propose_watchlist_sync_rejects_weights_shares_and_non_string_symbols(
                 "lists": [
                     {"key": "portfolio", "rows": [{"symbol": "SYN_P"}]},
                     {"key": "plan", "rows": [{"symbol": "SYN_A"}]},
-                    {"key": "watch", "rows": [{"symbol": "SYN_W1"}, {"symbol": "SYN_W2"}]},
+                    {
+                        "key": "watch",
+                        "rows": [{"symbol": "SYN_W1"}, {"symbol": "SYN_W2"}],
+                    },
                 ]
             }
         )
 
     rt = server.SidecarRuntime(
-        tb_client=tb_client.TradingBoardClient(base_url="http://127.0.0.1:4200", opener=_tb_opener),
+        tb_client=tb_client.TradingBoardClient(
+            base_url="http://127.0.0.1:4200", opener=_tb_opener
+        ),
         cache_dir=tmp_path / "wl_guard",
     )
     with TestClient(server.create_app(rt, enforce_isolation=True)) as tc:
@@ -856,7 +1165,12 @@ def test_attached_modules_caps_whitelists_and_wraps_untrusted() -> None:
         },
         # Duplicate id must be ignored.
         {"module_id": "mod_1", "kind": "dup", "title": "duplicate"},
-        {"module_id": "mod_2", "kind": "sectors", "title": "S2", "data": {"big": "x" * 3000}},
+        {
+            "module_id": "mod_2",
+            "kind": "sectors",
+            "title": "S2",
+            "data": {"big": "x" * 3000},
+        },
         {
             "module_id": "mod_3",
             "kind": "huge",
@@ -873,7 +1187,16 @@ def test_attached_modules_caps_whitelists_and_wraps_untrusted() -> None:
     norm_list = context_pack.normalize_attached_modules(raw_modules)
     assert len(norm_list) == context_pack.MAX_ATTACHED_MODULES == 8
     ids = [m["module_id"] for m in norm_list]
-    assert ids == ["mod_1", "mod_2", "mod_3", "mod_4", "mod_5", "mod_6", "mod_7", "mod_8"]
+    assert ids == [
+        "mod_1",
+        "mod_2",
+        "mod_3",
+        "mod_4",
+        "mod_5",
+        "mod_6",
+        "mod_7",
+        "mod_8",
+    ]
 
     m1 = norm_list[0]
     assert m1["as_of"] == "2026-12-24"
@@ -937,7 +1260,9 @@ def test_chat_endpoint_forwards_top_level_attached_modules_isolated(
             yield {"type": "done", "finish_reason": "stop", "usage": {}}
 
     rt = server.SidecarRuntime(
-        tb_client=tb_client.TradingBoardClient(base_url="http://127.0.0.1:4200", opener=_tb_opener),
+        tb_client=tb_client.TradingBoardClient(
+            base_url="http://127.0.0.1:4200", opener=_tb_opener
+        ),
         ds_client=_MockDS(),  # type: ignore[arg-type]
         cache_dir=tmp_path / "chat_mod",
     )
@@ -997,7 +1322,9 @@ def test_chat_defaults_to_deep_reasoning_and_raised_limits(
             max_tokens: int = 8192,
             **_kwargs: Any,
         ) -> deepseek_client.DeepSeekResponse:
-            seen_calls.append({"stage": "tool", "model": model, "max_tokens": max_tokens})
+            seen_calls.append(
+                {"stage": "tool", "model": model, "max_tokens": max_tokens}
+            )
             return deepseek_client.DeepSeekResponse(
                 model=model or "deepseek-chat",
                 content="",
@@ -1015,13 +1342,17 @@ def test_chat_defaults_to_deep_reasoning_and_raised_limits(
             max_tokens: int = 8192,
             **_kwargs: Any,
         ) -> Any:
-            seen_calls.append({"stage": "stream", "model": model, "max_tokens": max_tokens})
+            seen_calls.append(
+                {"stage": "stream", "model": model, "max_tokens": max_tokens}
+            )
             yield {"type": "reasoning", "text": "先分析"}
             yield {"type": "delta", "text": "结论"}
             yield {"type": "done", "finish_reason": "stop", "usage": {}}
 
     rt = server.SidecarRuntime(
-        tb_client=tb_client.TradingBoardClient(base_url="http://127.0.0.1:4200", opener=_tb_opener),
+        tb_client=tb_client.TradingBoardClient(
+            base_url="http://127.0.0.1:4200", opener=_tb_opener
+        ),
         ds_client=_MockDS(),  # type: ignore[arg-type]
         cache_dir=tmp_path / "chat_deep",
     )

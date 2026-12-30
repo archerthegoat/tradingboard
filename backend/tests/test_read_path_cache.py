@@ -88,6 +88,10 @@ def test_read_connection_enforces_query_only_and_get_routes_never_write(env_db):
             "/api/screens/momentum?sector_scope=all&only_pullback=false&top_n=0",
             "/api/screens/valuation",
             "/api/screens/watchlist",
+            "/api/screens/risk-signals",
+            "/api/screens/risk-signals/events/panic_washout",
+            "/api/screens/risk-signals/lab/event?event_id=panic_washout",
+            "/api/screens/risk-signals/lab/overlay?target=SPY&rule=macro_red",
             "/api/quant/cross-section?tier=A",
             "/api/quant/factors?tier=A",
         ):
