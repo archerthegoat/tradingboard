@@ -620,12 +620,12 @@ def test_daily_brief_max_tokens_700_length_uncached_and_force_cooldown(
 
         # 2. Clean response succeeds and populates cache.
         ds_behavior["finish_reason"] = "stop"
-        ds_behavior["label"] = "first_good"
+        ds_behavior["label"] = "首次简报"
         r1 = tc.post("/ai/daily-brief/warm", json={})
         assert r1.status_code == 200
         assert r1.json()["status"] == "ready"
         assert r1.json()["cached"] is False
-        assert "first_good" in r1.json()["summary_md"]
+        assert "首次简报" in r1.json()["summary_md"]
         assert len(ds_calls) == 2
 
         # 3. Default warm (`force=False`) hits cache.
@@ -634,32 +634,32 @@ def test_daily_brief_max_tokens_700_length_uncached_and_force_cooldown(
         assert len(ds_calls) == 2
 
         # 4. First `force=true` bypasses cache and starts 15s cooldown.
-        ds_behavior["label"] = "forced_v2"
+        ds_behavior["label"] = "强刷二版"
         r_f1 = tc.post("/ai/daily-brief/warm?force=true", json={})
         assert r_f1.status_code == 200
         assert r_f1.json()["status"] == "ready"
         assert r_f1.json()["cached"] is False
-        assert "forced_v2" in r_f1.json()["summary_md"]
+        assert "强刷二版" in r_f1.json()["summary_md"]
         assert len(ds_calls) == 3
 
         # 5. Immediate spam click within 15s returns cached brief without burning quota.
         fake_now["t"] += 5.0
-        ds_behavior["label"] = "should_not_run"
+        ds_behavior["label"] = "不应执行"
         r_cool = tc.post("/ai/daily-brief/warm?force=true", json={})
         assert r_cool.status_code == 200
         assert r_cool.json()["cached"] is True
-        assert "forced_v2" in r_cool.json()["summary_md"]
+        assert "强刷二版" in r_cool.json()["summary_md"]
         assert len(ds_calls) == 3
 
         # 6. Once >=15s elapses, `force=true` regenerates again (and preserves stale on error).
         fake_now["t"] += 11.0
         ds_behavior["finish_reason"] = "length"
-        ds_behavior["label"] = "clipped_after_force"
+        ds_behavior["label"] = "强刷截断"
         r_f_err = tc.post("/ai/daily-brief/warm?force=true", json={})
         assert r_f_err.status_code == 200
         assert r_f_err.json()["status"] == "error"
         assert r_f_err.json()["stale_brief"] is not None
-        assert "forced_v2" in r_f_err.json()["stale_brief"]["summary_md"]
+        assert "强刷二版" in r_f_err.json()["stale_brief"]["summary_md"]
         assert len(ds_calls) == 4
 
 
