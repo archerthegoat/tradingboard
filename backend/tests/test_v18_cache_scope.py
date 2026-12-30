@@ -247,6 +247,7 @@ def test_static_guard_screens_using_watchlist_are_wl_scoped() -> None:
             "instruments_snapshot:",
         ),
         "valuation.py": ("valuation_row:", "valuation:"),
+        "quick_fact.py": ("valuation:quick-fact:v3:",),
     }
     checked_modules: list[str] = []
     for path in sorted(SCREENS_DIR.glob("*.py")):

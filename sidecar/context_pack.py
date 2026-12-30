@@ -707,7 +707,6 @@ def build_context_pack(
     targets: list[tuple[str, str]] = [
         ("radar", "/api/screens/radar"),
         ("market", "/api/screens/market"),
-        ("valuation", "/api/screens/valuation"),
     ]
     if clean_symbol is not None:
         targets.append(

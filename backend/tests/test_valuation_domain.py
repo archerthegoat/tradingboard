@@ -71,115 +71,6 @@ def test_capm_dcf_fade_and_reverse_dcf():
     assert v.reverse_dcf(1e9, 100.0, 10.0, 200.0, 4.0) is None
 
 
-def test_classify_four_business_models_objectively():
-    m_growth, _ = v.classify_business_model(
-        listed_days=1000,
-        eps_ttm=4.0,
-        eps_fy1=5.0,
-        eps_fy2=6.0,
-        revenue_yoy_pct=12.0,
-        capex_to_revenue_pct=5.0,
-        sector="Technology",
-        industry="Consumer Electronics",
-    )
-    assert m_growth == "growth"
-
-    m_cycle_sec, _ = v.classify_business_model(
-        listed_days=1000,
-        eps_ttm=8.0,
-        eps_fy1=9.0,
-        eps_fy2=7.0,
-        revenue_yoy_pct=25.0,
-        capex_to_revenue_pct=10.0,
-        sector="Energy",
-        industry="Oil & Gas Integrated",
-    )
-    assert m_cycle_sec == "cycle"
-
-    m_cycle_mem, _ = v.classify_business_model(
-        listed_days=1000,
-        eps_ttm=6.0,
-        eps_fy1=10.0,
-        eps_fy2=8.0,
-        revenue_yoy_pct=30.0,
-        capex_to_revenue_pct=20.0,
-        sector="Technology",
-        industry="Semiconductor Memory",
-    )
-    assert m_cycle_mem == "cycle"
-
-    m_saas, _ = v.classify_business_model(
-        listed_days=1000,
-        eps_ttm=1.0,
-        eps_fy1=1.5,
-        eps_fy2=2.2,
-        revenue_yoy_pct=28.0,
-        capex_to_revenue_pct=6.0,
-        sector="Technology",
-        industry="Software - Infrastructure",
-    )
-    assert m_saas == "saas_capex"
-
-    m_new_ipo, _ = v.classify_business_model(
-        listed_days=200,
-        eps_ttm=2.0,
-        eps_fy1=3.0,
-        eps_fy2=4.0,
-        revenue_yoy_pct=40.0,
-        capex_to_revenue_pct=4.0,
-        sector="Technology",
-        industry="Software",
-    )
-    assert m_new_ipo == "new"
-
-    m_unprof, _ = v.classify_business_model(
-        listed_days=1000,
-        eps_ttm=-1.0,
-        eps_fy1=-0.5,
-        eps_fy2=-0.1,
-        revenue_yoy_pct=35.0,
-        capex_to_revenue_pct=5.0,
-        sector="Technology",
-        industry="Software",
-    )
-    assert m_unprof == "new"
-
-
-def test_peak_low_pe_trap_flags_cycle_peak_and_clears_trough():
-    flagged, reason = v.detect_peak_low_pe_trap(
-        pb_5y_pct=88.0,
-        gross_margin_5y_pct=91.0,
-        pe_5y_pct=18.0,
-        forward_pe_fy1=7.5,
-        ttm_pe=9.0,
-        normalized_pe=18.0,
-    )
-    assert flagged is True
-    assert reason is not None and "高峰低 PE 陷阱警示" in reason and "88.0%" in reason
-
-    # Cycle trough (low PB, low margin, high PE) must NOT trigger peak trap.
-    trough_flag, trough_reason = v.detect_peak_low_pe_trap(
-        pb_5y_pct=15.0,
-        gross_margin_5y_pct=20.0,
-        pe_5y_pct=85.0,
-        forward_pe_fy1=32.0,
-        ttm_pe=40.0,
-        normalized_pe=16.0,
-    )
-    assert trough_flag is False and trough_reason is None
-
-    # High PB + high PE (expensive, not an optically low-PE trap) must NOT trigger.
-    exp_flag, _ = v.detect_peak_low_pe_trap(
-        pb_5y_pct=90.0,
-        gross_margin_5y_pct=80.0,
-        pe_5y_pct=82.0,
-        forward_pe_fy1=24.0,
-        ttm_pe=26.0,
-        normalized_pe=20.0,
-    )
-    assert exp_flag is False
-
-
 def test_eps_revisions_30d_and_90d_and_honest_missing():
     snaps = [
         {"fiscal_year_end": "2026-12-31", "snapshot_date": "2026-08-01", "eps_avg": 5.0},
@@ -345,7 +236,6 @@ def test_analyze_symbol_is_strictly_point_in_time_with_anti_lookahead():
         as_of=as_of,
     )
     assert r1 == r2
-    assert r1.active_model == "growth"
     assert r1.forward_pe_fy1 == pytest.approx(120.0 / 7.0, abs=0.05)
     assert r1.fcf_yield_pct == pytest.approx(20e9 / 120e9 * 100.0, abs=0.05)
     assert r1.sbc_to_mcap_pct == pytest.approx(2e9 / 120e9 * 100.0, abs=0.05)

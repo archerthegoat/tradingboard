@@ -314,9 +314,6 @@ function CommandPaletteDialog({ onClose }: { onClose: () => void }) {
     if (!queryClient.getQueryData(momentumQuery.queryKey)) {
       missing.push(queryClient.ensureQueryData(momentumQuery).catch(() => undefined))
     }
-    if (!queryClient.getQueryData(valuationQuery().queryKey)) {
-      missing.push(queryClient.ensureQueryData(valuationQuery()).catch(() => undefined))
-    }
     if (queryClient.getQueryData(crossAssetOpts.queryKey) === undefined) {
       missing.push(queryClient.ensureQueryData(crossAssetOpts).catch(() => undefined))
     }

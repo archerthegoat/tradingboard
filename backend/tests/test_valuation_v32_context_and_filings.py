@@ -15,7 +15,7 @@ from __future__ import annotations
 
 import json
 import sqlite3
-from datetime import UTC, date, datetime
+from datetime import UTC, date, datetime, timedelta
 from pathlib import Path
 
 import pytest
@@ -34,12 +34,158 @@ from app.main import app
 from app.screens import memo
 from tests.test_valuation_multiple_history import _weekdays
 from tests.test_valuation_screen import _seed_symbol, _synthetic_fundamentals
-from tests.test_valuation_v32_price_bands import (
-    EXTRA_BANNED_TERMS_ZH,
-    _bars,
-    _build_quarterly_fundamentals,
-    _collect_strings,
+
+EXTRA_BANNED_TERMS_ZH = (
+    "买点",
+    "卖点",
+    "加仓",
+    "减仓",
+    "建仓",
+    "清仓",
+    "抄底",
+    "逃顶",
+    "止损",
+    "止盈",
+    "目标仓位",
 )
+
+
+def _bars(dates: list[str], closes: list[float]) -> list[Bar]:
+    return [Bar(day, c, c, c, c, 2_000_000.0) for day, c in zip(dates, closes, strict=True)]
+
+
+def _collect_strings(obj: object) -> list[str]:
+    if isinstance(obj, str):
+        return [obj]
+    if isinstance(obj, dict):
+        out: list[str] = []
+        for val in obj.values():
+            out.extend(_collect_strings(val))
+        return out
+    if isinstance(obj, (list, tuple)):
+        out = []
+        for item in obj:
+            out.extend(_collect_strings(item))
+        return out
+    return []
+
+
+def _build_quarterly_fundamentals(
+    *,
+    sector: str = "Technology",
+    industry: str = "Consumer Electronics",
+    q_count: int = 20,
+    start_year: int = 2021,
+    shares: float = 1e9,
+    rev_q_start: float = 18e9,
+    rev_q_end: float = 26e9,
+    gm_start: float = 0.44,
+    gm_end: float = 0.48,
+    net_margins: list[float] | None = None,
+    fcf_q: float = 1.25e9,
+    ocf_q: float = 2.0e9,
+    sbc_q: float = 0.25e9,
+    capex_q: float = -1.0e9,
+    equity: float = 40e9,
+    net_debt: float | None = -5e9,
+    cash: float | None = 15e9,
+    total_debt: float | None = 10e9,
+    eps_fy: tuple[float, float] = (6.0, 7.0),
+) -> dict:
+    ends = ((3, 31), (6, 30), (9, 30), (12, 31))
+    inc = []
+    cf = []
+    bs = []
+    for i in range(q_count):
+        yr = start_year + i // 4
+        q_i = i % 4
+        em, ed = ends[q_i]
+        end_dt = date(yr, em, ed)
+        if q_i == 0:
+            start_dt = date(yr, 1, 1)
+        else:
+            pm, pd = ends[q_i - 1]
+            start_dt = date(yr, pm, pd) + timedelta(days=1)
+        filed_dt = end_dt + timedelta(days=25)
+        frac = i / max(1, q_count - 1)
+        rev = rev_q_start + (rev_q_end - rev_q_start) * frac
+        gm = gm_start + (gm_end - gm_start) * frac
+        nm = net_margins[i] if net_margins is not None else (0.18 + 0.04 * frac)
+        ni = rev * nm
+        inc.append(
+            {
+                "date": end_dt.isoformat(),
+                "periodStart": start_dt.isoformat(),
+                "filingDate": filed_dt.isoformat(),
+                "period": f"Q{q_i + 1}",
+                "revenue": rev,
+                "grossProfit": rev * gm,
+                "ebitda": rev * (max(nm, 0.0) + 0.08),
+                "netIncome": ni,
+                "epsDiluted": ni / shares,
+                "weightedAverageShsOutDil": shares,
+                "reportedCurrency": "USD",
+            }
+        )
+        cf.append(
+            {
+                "date": end_dt.isoformat(),
+                "periodStart": start_dt.isoformat(),
+                "filingDate": filed_dt.isoformat(),
+                "freeCashFlow": fcf_q,
+                "operatingCashFlow": ocf_q,
+                "stockBasedCompensation": sbc_q,
+                "capitalExpenditure": capex_q,
+            }
+        )
+        bs_row: dict[str, object] = {
+            "date": end_dt.isoformat(),
+            "filingDate": filed_dt.isoformat(),
+            "totalStockholdersEquity": equity,
+            "netReceivables": rev * 0.12,
+        }
+        if net_debt is not None:
+            bs_row["netDebt"] = net_debt
+        if total_debt is not None:
+            bs_row["totalDebt"] = total_debt
+        if cash is not None:
+            bs_row["cashAndShortTermInvestments"] = cash
+        bs.append(bs_row)
+
+    last_end = date.fromisoformat(inc[-1]["date"])
+    return {
+        "income_quarter": inc,
+        "cashflow_quarter": cf,
+        "balance_quarter": bs,
+        "profile": [
+            {
+                "companyName": "Synthetic B1 Corp",
+                "sector": sector,
+                "industry": industry,
+                "beta": 1.0,
+                "currency": "USD",
+                "isAdr": False,
+                "price": 120.0,
+                "marketCap": 120.0 * shares,
+            }
+        ],
+        "estimates": [
+            {
+                "date": (last_end + timedelta(days=180)).isoformat(),
+                "epsAvg": eps_fy[0],
+                "revenueAvg": rev_q_end * 4.2,
+                "numAnalystsEps": 16,
+            },
+            {
+                "date": (last_end + timedelta(days=545)).isoformat(),
+                "epsAvg": eps_fy[1],
+                "revenueAvg": rev_q_end * 4.8,
+                "numAnalystsEps": 14,
+            },
+        ],
+        "price_target": [{"targetLow": 100.0, "targetMedian": 135.0, "targetHigh": 170.0}],
+    }
+
 
 NOW = datetime(2026, 12, 9, 15, 0, tzinfo=UTC)
 
@@ -567,9 +713,6 @@ def test_version_derived_timeline_summary_across_v1_v2_v3(client, db_path):
 
 
 def test_b1_audit_consider_edge_cases(tmp_path: Path, capsys):
-    # 1. Sub-half-cent multiple_to_price() returns None (never 0.0).
-    assert v.multiple_to_price("pe", 1.0, shares=1e9, ni_ttm=1e6) is None  # raw_px = 0.001
-
     # 2. share_basis.status == 'conflict' skips undated profile marketCap/price fallback.
     dates = _weekdays(date(2021, 1, 4), 1260)
     bars = _bars(dates, [100.0 + 0.02 * i for i in range(1260)])
@@ -591,47 +734,6 @@ def test_b1_audit_consider_edge_cases(tmp_path: Path, capsys):
         share_basis=conflict_basis,
     )
     assert res_conf.shares is None
-    assert res_conf.price_bands.primary_metric is None
-
-    # 3. >210d stale filing yields honest None primary price band.
-    stale_bars = _bars(_weekdays(date(2021, 1, 4), 1500), [110.0] * 1500)
-    res_stale = v.analyze_symbol(
-        symbol="STOCK_GROWTH",
-        name="Stale Corp",
-        bars=stale_bars,
-        fundamentals=f_basic,  # ends 2025-12-31, stale_bars extends >210d past end!
-        risk_free=4.2,
-        as_of=stale_bars[-1].date,
-    )
-    assert res_stale.price_bands.primary_metric is None
-
-    # 4. Growth missing net_debt note does NOT mention EV/Sales band; saas_capex DOES.
-    f_g_no_nd = _build_quarterly_fundamentals(net_debt=None, total_debt=None, cash=None)
-    res_g_no_nd = v.analyze_symbol(
-        symbol="STOCK_GROWTH",
-        name="Growth No ND",
-        bars=bars,
-        fundamentals=f_g_no_nd,
-        risk_free=4.2,
-        as_of=dates[-1],
-    )
-    assert any(
-        "反向 DCF 暂不出数" in lim and "EV/Sales" not in lim for lim in res_g_no_nd.limitations
-    )
-
-    # 5. Negative or missing sbc_ttm yields None SBC-adjusted fields.
-    r_neg_sbc = v.compute_reverse_dcf_range(
-        active_model="growth",
-        price=120.0,
-        fcf_ttm=4.5e9,
-        net_debt=-10e9,
-        shares=1e9,
-        sbc_ttm=-1e8,
-        revenue_cagr_3y_pct=12.0,
-    )
-    assert r_neg_sbc.eligible is True
-    assert r_neg_sbc.sbc_adjusted_fcf_ttm is None
-    assert r_neg_sbc.sbc_adjusted_implied_growth_pct is None
 
     # 6. CLI `tb valuation calc` omitting net_debt on ev_sales exits with semantic code 10.
     bad_spec = tmp_path / "missing_nd.json"

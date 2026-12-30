@@ -116,9 +116,11 @@ COMMAND_LIST: tuple[CommandContract, ...] = (
     ),
     _c(
         "valuation facts",
-        "无状态观察池估值事实、4 类商业模式倍数分位、财务质检与 EPS 修正",
+        "无状态观察池原始估值事实（EDGAR TTM、5Y 倍数统计、财务质检与 EPS 修正）",
+        sv="tb.valuation.facts/2",
         stable=True,
         aliases=("valuation facts", "facts"),
+        fix="tb.valuation.facts.v2.schema.json",
     ),
     _c(
         "valuation calc",
@@ -905,20 +907,6 @@ def _enrich_valuation_facts(data: dict[str, Any]) -> dict[str, Any]:
                 "margin_trend", row["quality_4q"]["gross_margin_trend"]
             ),
         }
-        pb_raw = dict(row["price_bands"])
-        pb_enriched = {
-            **pb_raw,
-            "primary_metric_enum": coded("price_band_metric", pb_raw["primary_metric"]),
-            "primary_position_zone_enum": coded("price_band_zone", pb_raw["primary_position_zone"]),
-            "bands": [
-                {
-                    **band,
-                    "metric_enum": coded("price_band_metric", band["metric"]),
-                    "position_zone_enum": coded("price_band_zone", band["position_zone"]),
-                }
-                for band in pb_raw["bands"]
-            ],
-        }
         sec_ctx = dict(row["sector_context"])
         sec_ctx_enriched = {
             **sec_ctx,
@@ -927,12 +915,9 @@ def _enrich_valuation_facts(data: dict[str, Any]) -> dict[str, Any]:
         rows.append(
             {
                 **row,
-                "suggested_model_enum": coded("business_model", row["suggested_model"]),
-                "active_model_enum": coded("business_model", row["active_model"]),
                 "earnings_status_enum": coded("earnings_status", row["earnings_status"]),
                 "eps_revisions": revs,
                 "quality_4q": q4,
-                "price_bands": pb_enriched,
                 "sector_context": sec_ctx_enriched,
             }
         )

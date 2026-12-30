@@ -38,6 +38,7 @@ from app.screens import memo
 from app.screens import news as news_screen
 from app.screens import options as options_screen
 from app.screens import pillars as pillars_screen
+from app.screens import quick_fact as quick_fact_screen
 from app.screens import rotation_pullbacks as rotation_pullbacks_screen
 from app.screens import sectors as sectors_screen
 from app.screens import valuation as valuation_screen
@@ -219,17 +220,15 @@ class RadarWatchlistOverviewItemModel(BaseModel):
     ret_1m_pct: float | None = None
     ma200_pct: float | None = None
     ma200_dist_pct: float | None = None
+    vs_ema20_pct: float | None = None
+    atr14_pct: float | None = None
     dd_52w_pct: float | None = None
-    primary_multiple_rule: valuation_screen.PrimaryMultipleRule | None = None
-    primary_multiple_value: float | None = None
     pe_pct_5y: float | None = None
-    primary_pct_5y: float | None = None
     earnings_countdown_days: int | None = None
     active_trigger_count: int = 0
     fired_trigger_count: int = 0
     has_active_dossier: bool = False
     has_pending_dossier: bool = False
-    val_lite: valuation_screen.ValLiteModel | None = None
 
 
 class InstrumentSnapshotItemModel(BaseModel):
@@ -246,6 +245,8 @@ class InstrumentSnapshotItemModel(BaseModel):
     ret_1m_pct: float | None = None
     ma200_pct: float | None = None
     ma200_dist_pct: float | None = None
+    vs_ema20_pct: float | None = None
+    atr14_pct: float | None = None
     dd_52w_pct: float | None = None
 
 
@@ -331,8 +332,6 @@ class RadarDevWatchlistItemModel(BaseModel):
 
 WatchlistAlertKind = Literal[
     "trigger_hit",
-    "valuation_extreme_low",
-    "valuation_extreme_high",
     "earnings_soon",
     "ticker_catalyst",
 ]
@@ -518,7 +517,7 @@ class RadarScreenResponse(BaseModel):
     watch_overview: list[RadarWatchlistOverviewItemModel] = Field(default_factory=list)
     core_pool_empty: bool = False
     legacy_watch_count: int = 0
-    pending_dossier_reviews: list[valuation_screen.QuickFactPendingDossierReviewModel] = Field(
+    pending_dossier_reviews: list[quick_fact_screen.QuickFactPendingDossierReviewModel] = Field(
         default_factory=list
     )
     backlog_counts: RadarBacklogCountsModel
@@ -1378,28 +1377,10 @@ def _combine_promoted_exposure(
     return exp_pct, prev_pct, ordered_w, cash_w
 
 
-def _resolve_primary_multiple_value(row: valuation_screen.ValuationFactsRow) -> float | None:
-    if row.primary_multiple_rule == "PB":
-        raw = row.pb_now
-    elif row.primary_multiple_rule == "PE":
-        raw = row.forward_pe_fy1 if row.forward_pe_fy1 is not None else row.ttm_pe
-    else:
-        raw = row.ev_ntm_sales if row.ev_ntm_sales is not None else row.ev_sales_ttm
-    if raw is None and row.val_lite is not None and row.val_lite.primary_multiple is not None:
-        raw = row.val_lite.primary_multiple
-    else:
-        pass
-    if raw is None or not math.isfinite(float(raw)):
-        return None
-    else:
-        return round(float(raw), 2)
-
-
 def _stock_row_to_overview_item(
     row: valuation_screen.ValuationFactsRow,
     *,
     bucket: Literal["plan", "portfolio", "watch"],
-    pct_5y: float | None,
     fired_count: int,
     active_dossier_syms: set[str],
     pending_dossier_syms: set[str],
@@ -1417,30 +1398,15 @@ def _stock_row_to_overview_item(
         ret_1m_pct=row.ret_1m_pct,
         ma200_pct=row.ma200_pct,
         ma200_dist_pct=row.ma200_pct,
+        vs_ema20_pct=row.vs_ema20_pct,
+        atr14_pct=row.atr14_pct,
         dd_52w_pct=row.dd_52w_pct,
-        primary_multiple_rule=row.primary_multiple_rule,
-        primary_multiple_value=_resolve_primary_multiple_value(row),
         pe_pct_5y=row.pe_5y.percentile_5y,
-        primary_pct_5y=round(float(pct_5y), 1)
-        if pct_5y is not None and math.isfinite(pct_5y)
-        else None,
         earnings_countdown_days=row.days_to_earnings,
         active_trigger_count=len(row.active_triggers),
         fired_trigger_count=fired_count,
         has_active_dossier=sym_up in active_dossier_syms,
         has_pending_dossier=sym_up in pending_dossier_syms,
-        val_lite=row.val_lite,
-    )
-
-
-def _resolve_row_pct_5y(row: valuation_screen.ValuationFactsRow) -> float | None:
-    return valuation_screen.resolve_aligned_pct_5y(
-        primary_multiple_rule=row.primary_multiple_rule,
-        price_bands_pct_5y=row.price_bands.primary_percentile_5y,
-        pe_pct_5y=row.pe_5y.percentile_5y,
-        pb_pct_5y=row.pb_5y.percentile_5y,
-        ps_pct_5y=row.ps_5y.percentile_5y,
-        val_lite=row.val_lite,
     )
 
 
@@ -1474,10 +1440,11 @@ def _enrich_etf_rows_overview(
         ]
         etf_as_of = valid_bars[-1].date if valid_bars else None
         etf_close = round(float(valid_bars[-1].close), 4) if valid_bars else None
-        ret_1d_val, ret_1m_val, ma200_val, dd_52w_val = valuation_screen._compute_bar_technicals(
+        ret_1d_val, ret_1m_val, ma200_val, dd_52w_val = quick_fact_screen._compute_bar_technicals(
             valid_bars, None
         )
-        eval_triggers = valuation_screen.evaluate_watchlist_triggers(
+        vs_ema20_val, atr14_pct_val = quick_fact_screen._compute_ema20_atr_pct(valid_bars, None)
+        eval_triggers = quick_fact_screen.evaluate_watchlist_triggers(
             triggers_by_sym.get(sym_up, []),
             None,
             price_fallback=etf_close,
@@ -1498,17 +1465,15 @@ def _enrich_etf_rows_overview(
             ret_1m_pct=ret_1m_val,
             ma200_pct=ma200_val,
             ma200_dist_pct=ma200_val,
+            vs_ema20_pct=vs_ema20_val,
+            atr14_pct=atr14_pct_val,
             dd_52w_pct=dd_52w_val,
-            primary_multiple_rule=None,
-            primary_multiple_value=None,
             pe_pct_5y=None,
-            primary_pct_5y=None,
             earnings_countdown_days=None,
             active_trigger_count=len(eval_triggers),
             fired_trigger_count=fired_count,
             has_active_dossier=sym_up in active_dossier_syms,
             has_pending_dossier=sym_up in pending_dossier_syms,
-            val_lite=valuation_screen.build_etf_val_lite(as_of=etf_as_of),
         )
         enriched.append((item, eval_triggers, etf_as_of))
     return enriched
@@ -1550,13 +1515,11 @@ def _build_watch_overview(
     if watch_stock_syms:
         val_rows = valuation_screen.read_valuation_facts(conn, now, symbols=watch_stock_syms).rows
         for row in val_rows:
-            pct_5y = _resolve_row_pct_5y(row)
             fired_count = sum(1 for trig in row.active_triggers if trig.triggered)
             out.append(
                 _stock_row_to_overview_item(
                     row,
                     bucket="watch",
-                    pct_5y=pct_5y,
                     fired_count=fired_count,
                     active_dossier_syms=active_dossier_syms,
                     pending_dossier_syms=pending_dossier_syms,
@@ -1655,7 +1618,7 @@ def _build_layer3_watchlist_alerts_and_overview(
         for trig in row.active_triggers:
             if trig.triggered:
                 fired_count += 1
-                title, detail = valuation_screen.format_trigger_alert_text(row.symbol, trig)
+                title, detail = quick_fact_screen.format_trigger_alert_text(row.symbol, trig)
                 alerts.append(
                     RadarWatchlistAlertModel(
                         symbol=row.symbol,
@@ -1672,42 +1635,7 @@ def _build_layer3_watchlist_alerts_and_overview(
             else:
                 pass
 
-        pct_5y = _resolve_row_pct_5y(row)
-        if pct_5y is not None and math.isfinite(pct_5y):
-            if pct_5y < 20.0:
-                alerts.append(
-                    RadarWatchlistAlertModel(
-                        symbol=row.symbol,
-                        name=row.name,
-                        list_bucket=bucket,
-                        kind="valuation_extreme_low",
-                        severity="medium",
-                        title=f"{row.symbol} 5年估值分位低于 P20（P{pct_5y:.0f}）",
-                        detail=f"主口径 {row.primary_multiple_rule} 处于近 5 年 {pct_5y:.1f}% 分位",
-                        metric_value=round(float(pct_5y), 1),
-                        as_of=row.as_of,
-                    )
-                )
-            elif pct_5y > 80.0:
-                alerts.append(
-                    RadarWatchlistAlertModel(
-                        symbol=row.symbol,
-                        name=row.name,
-                        list_bucket=bucket,
-                        kind="valuation_extreme_high",
-                        severity="medium",
-                        title=f"{row.symbol} 5年估值分位高于 P80（P{pct_5y:.0f}）",
-                        detail=f"主口径 {row.primary_multiple_rule} 处于近 5 年 {pct_5y:.1f}% 分位",
-                        metric_value=round(float(pct_5y), 1),
-                        as_of=row.as_of,
-                    )
-                )
-            else:
-                pass
-        else:
-            pass
-
-        earn_sev = valuation_screen.classify_earnings_soon_severity(row.days_to_earnings)
+        earn_sev = quick_fact_screen.classify_earnings_soon_severity(row.days_to_earnings)
         if earn_sev is not None and row.days_to_earnings is not None:
             alerts.append(
                 RadarWatchlistAlertModel(
@@ -1751,7 +1679,6 @@ def _build_layer3_watchlist_alerts_and_overview(
             _stock_row_to_overview_item(
                 row,
                 bucket=bucket,
-                pct_5y=pct_5y,
                 fired_count=fired_count,
                 active_dossier_syms=active_dossier_syms,
                 pending_dossier_syms=pending_dossier_syms,
@@ -1764,7 +1691,7 @@ def _build_layer3_watchlist_alerts_and_overview(
             if triggers_by_sym is not None
             else _load_active_triggers_by_symbol(conn)
         )
-        briefs_by_etf = valuation_screen._recent_ticker_briefs_map(conn, now)
+        briefs_by_etf = quick_fact_screen._recent_ticker_briefs_map(conn, now)
         etf_bucket_map: dict[str, Literal["plan", "portfolio", "watch"]] = {
             k: v for k, v in core_bucket_by_sym.items()
         }
@@ -1781,7 +1708,7 @@ def _build_layer3_watchlist_alerts_and_overview(
             etf_name = item.name
             for trig in eval_triggers:
                 if trig.triggered:
-                    title, detail = valuation_screen.format_trigger_alert_text(sym_up, trig)
+                    title, detail = quick_fact_screen.format_trigger_alert_text(sym_up, trig)
                     alerts.append(
                         RadarWatchlistAlertModel(
                             symbol=sym_up,
@@ -1863,9 +1790,9 @@ def _build_pending_dossier_reviews(
     pending_rows: list[sqlite3.Row],
     *,
     val_rows_by_sym: dict[str, valuation_screen.ValuationFactsRow],
-) -> list[valuation_screen.QuickFactPendingDossierReviewModel]:
+) -> list[quick_fact_screen.QuickFactPendingDossierReviewModel]:
     """Build 10-second Human Secondary Review strip cards from `pending_review` dossiers."""
-    out: list[valuation_screen.QuickFactPendingDossierReviewModel] = []
+    out: list[quick_fact_screen.QuickFactPendingDossierReviewModel] = []
     for p_row in pending_rows:
         sym = str(p_row["symbol"]).upper()
         active_row = store.get_active_dossier(conn, sym)
@@ -1876,7 +1803,7 @@ def _build_pending_dossier_reviews(
             last_c = store.last_closes(conn, sym, n=1)
             cur_px = float(last_c[-1][1]) if last_c else None
         out.append(
-            valuation_screen.build_pending_dossier_review_model(
+            quick_fact_screen.build_pending_dossier_review_model(
                 p_row,
                 active_row=active_row,
                 current_price=cur_px,
@@ -2431,7 +2358,7 @@ class _RadarWlOverlay(BaseModel):
     watch_overview: list[RadarWatchlistOverviewItemModel] = Field(default_factory=list)
     core_pool_empty: bool = True
     legacy_watch_count: int = 0
-    pending_dossier_reviews: list[valuation_screen.QuickFactPendingDossierReviewModel] = Field(
+    pending_dossier_reviews: list[quick_fact_screen.QuickFactPendingDossierReviewModel] = Field(
         default_factory=list
     )
     watchlist_updated_at: str | None = None
@@ -3584,11 +3511,12 @@ def _build_instruments_snapshot_uncached(
         else:
             pass
         px = round(float(valid_bars[-1].close), 4) if valid_bars else None
-        ret_1d_val, ret_1m_val, ma200_val, dd_52w_val = valuation_screen._compute_bar_technicals(
+        ret_1d_val, ret_1m_val, ma200_val, dd_52w_val = quick_fact_screen._compute_bar_technicals(
             valid_bars, None
         )
+        vs_ema20_val, atr14_pct_val = quick_fact_screen._compute_ema20_atr_pct(valid_bars, None)
         inst_kind, inst_name = inst_map.get(sym, ("", None))
-        known_kind = valuation_screen._KNOWN_KINDS.get(sym)
+        known_kind = quick_fact_screen._KNOWN_KINDS.get(sym)
         if known_kind is not None:
             resolved_kind = known_kind
         elif inst_kind:
@@ -3609,6 +3537,8 @@ def _build_instruments_snapshot_uncached(
                 ret_1m_pct=ret_1m_val,
                 ma200_pct=ma200_val,
                 ma200_dist_pct=ma200_val,
+                vs_ema20_pct=vs_ema20_val,
+                atr14_pct=atr14_pct_val,
                 dd_52w_pct=dd_52w_val,
             )
         )
@@ -3637,7 +3567,7 @@ def get_instruments_snapshot(
         else:
             pass
         try:
-            valid = valuation_screen._validate_history_symbol(cleaned)
+            valid = quick_fact_screen._validate_history_symbol(cleaned)
         except ValueError as exc:
             raise HTTPException(422, str(exc)) from exc
         if valid not in seen:
