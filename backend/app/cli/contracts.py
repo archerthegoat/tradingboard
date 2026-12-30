@@ -152,23 +152,11 @@ COMMAND_LIST: tuple[CommandContract, ...] = (
         stable=True,
         aliases=("valuation dossier validate", "dossier validate"),
     ),
-    _c(
-        "legacy check",
-        "严格只读（mode=ro）核查本地可选历史数据源覆盖率与重叠一致性",
-        stable=True,
-        aliases=("legacy check", "legacy"),
-    ),
     _c("warm", "通过本机回环 HTTP 串行预热全站页面与状态缓存", stable=True),
     _c(
         "momentum scan",
         "v4/v5 质量动量榜、机构卫生过滤与周度增量发现（实验契约）",
         aliases=("momentum", "momentum scan"),
-    ),
-    _c(
-        "event-backtest",
-        "声明式点时事件流前瞻回测与实时判定（实验契约）",
-        sv="tb.event_backtest/1",
-        aliases=("event-backtest", "events"),
     ),
     _c(
         "strategy backtest",
@@ -223,12 +211,6 @@ COMMAND_LIST: tuple[CommandContract, ...] = (
         sv="tb.math.cross_asset/1",
         env="1.1",
     ),
-    _c(
-        "simulate run", "运行确定性非高斯蒙特卡洛模拟（支持 5 引擎与 --save 去重持久化）", env="1.1"
-    ),
-    _c("simulate list", "列出已持久化的蒙特卡洛模拟快照（simulation_runs）", env="1.1"),
-    _c("simulate get", "读取单条蒙特卡洛模拟快照详情", env="1.1"),
-    _c("simulate compare", "对比两条蒙特卡洛模拟快照的分位数与尾险差异（B - A）", env="1.1"),
     _c(
         "data refresh",
         "刷新核心跟踪标的、宏观、IV 与持仓数据（支持 --dry-run 与双通道）",
@@ -288,24 +270,6 @@ COMMAND_LIST: tuple[CommandContract, ...] = (
         aliases=("valuation dossier archive", "dossier archive"),
         env="1.1",
     ),
-    _c("events catalog", "列出声明式事件可用读数、状态与目标标的目录", env="1.1"),
-    _c("events list", "列出事件版本与实时 FDR / 晋升门控状态（默认隐藏 archived）", env="1.1"),
-    _c("events get", "读取单个事件版本详情与实时 OOS 检验状态", env="1.1"),
-    _c("events radar", "读取三层事件雷达与正交共振面板", env="1.1"),
-    _c("events timeline", "读取事件历史时间线与周期统计", env="1.1"),
-    _c("events create", "创建新声明式事件草稿版本", env="1.1"),
-    _c("events backtest", "对已存事件运行 Dev 描述性回测并写入报告快照", env="1.1"),
-    _c("events explore", "运行事件 Protocol v2 Dev 探索试验并入账 event_trials", env="1.1"),
-    _c(
-        "events promote-check",
-        "执行受门控的事件 OOS 晋升检验（需 --confirm-oos-peek 与 --expected-peeks-used）",
-        sv="tb.events.promote_check/1",
-        env="1.1",
-    ),
-    _c("events publish", "将通过晋升检验的事件挂出至总览（需 --confirm-publish）", env="1.1"),
-    _c("events unpublish", "下线已挂出事件", env="1.1"),
-    _c("events archive", "软归档非挂出态事件（保留不可篡改账本，绝不删行）", env="1.1"),
-    _c("events trials", "查询 event_trials 不可篡改账本与实时 BH-FDR 汇总", env="1.1"),
     _c("strategies list", "列出策略版本与实时晋升门控状态（默认隐藏 archived）", env="1.1"),
     _c("strategies get", "读取单个策略版本详情与 OOS 检验状态", env="1.1"),
     _c("strategies create", "创建新 strategy/1 策略草稿版本", env="1.1"),
@@ -348,6 +312,13 @@ COMMANDS: dict[str, CommandContract] = {c.command: c for c in COMMAND_LIST}
 # resolution while preserving the locked 73-command `COMMAND_LIST` golden catalog.
 EXTENDED_COMMAND_LIST: tuple[CommandContract, ...] = (
     _c(
+        "snapshot production-signals",
+        "只读生产信号台 v2（描述性 P1/P2 体制与 Tier A F1+F2 板块排名，零个人仓位）",
+        sv="tb.production_signals/2",
+        aliases=("production-signals", "snapshot production-signals"),
+        env="1.1",
+    ),
+    _c(
         "valuation dossier verify-grounding",
         (
             "无状态确定性核验 dossier/1 事实容差、tb_data_hash、非空证据与 PIT 截断"
@@ -362,14 +333,8 @@ EXTENDED_COMMAND_LIST: tuple[CommandContract, ...] = (
         env="1.1",
     ),
     _c(
-        "events qualify",
-        "两阶段事件 Dev 预筛与预算受限资格核验（仅 TB_AGENT_TOKEN，零 OOS 访问，实验契约）",
-        aliases=("events qualify", "event qualify"),
-        env="1.1",
-    ),
-    _c(
         "strategies qualify",
-        "两阶段策略 Dev 预筛与预算受限 D2+MC 资格核验（仅 TB_AGENT_TOKEN，零 OOS 访问，实验契约）",
+        "两阶段策略 Dev 预筛与预算受限 D2 资格核验（仅 TB_AGENT_TOKEN，零 OOS 访问，实验契约）",
         aliases=("strategies qualify", "strategy qualify"),
         env="1.1",
     ),
@@ -1175,22 +1140,6 @@ def _enrich_momentum_scan(data: dict[str, Any]) -> dict[str, Any]:
     }
 
 
-def _enrich_event_backtest(data: dict[str, Any]) -> dict[str, Any]:
-    rep = dict(data["report"])
-    rep["control_mode_enum"] = coded("event_control_mode", rep["control_mode"])
-    gate = dict(rep["gate"])
-    gate["metric_enum"] = coded("event_gate_metric", gate["metric"])
-    gate["direction_enum"] = coded("event_gate_direction", gate["direction"])
-    gate["status_enum"] = coded("event_gate_status", "passed" if gate["passed"] else "failed")
-    rep["gate"] = gate
-
-    live = {
-        **data["live"],
-        "status_enum": coded("event_prompt_status", data["live"]["status"]),
-    }
-    return {**data, "report": rep, "live": live}
-
-
 def _enrich_strategy_backtest(data: dict[str, Any]) -> dict[str, Any]:
     return {
         **data,
@@ -1323,10 +1272,8 @@ _EXPLICIT_ENRICHERS: dict[str, Callable[[dict[str, Any]], dict[str, Any]]] = {
     "valuation dossier get": _enrich_dossier_get,
     "valuation dossier history": _enrich_dossier_history,
     "valuation dossier validate": _enrich_dossier_validate,
-    "legacy check": _enrich_legacy_check,
     "warm": _enrich_warm,
     "momentum scan": _enrich_momentum_scan,
-    "event-backtest": _enrich_event_backtest,
     "strategy backtest": _enrich_strategy_backtest,
     "strategy signal": _enrich_strategy_signal,
     "data status": _enrich_data_status,

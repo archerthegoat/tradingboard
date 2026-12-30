@@ -28,7 +28,13 @@ MAX_MODULE_CONTEXT_BYTES = 8192
 FORBIDDEN_SIDECAR_ENV_KEYS: frozenset[str] = frozenset(
     {"TB_HUMAN_TOKEN", "TB_WRITE_TOKEN", "GITHUB_TOKEN", "GH_TOKEN"}
 )
-_FORBIDDEN_PATH_TOKENS: tuple[str, ...] = ("promote", "publish", "unseal", "full_unsealed", "..")
+_FORBIDDEN_PATH_TOKENS: tuple[str, ...] = (
+    "promote",
+    "publish",
+    "unseal",
+    "full_unsealed",
+    "..",
+)
 _SYMBOL_RE = re.compile(r"^[A-Z0-9][A-Z0-9._\-]{0,23}$")
 _CONTROL_CHAR_RE = re.compile(r"[\x00-\x08\x0b\x0c\x0e-\x1f\x7f\u200b-\u200f\ufeff]")
 _LOCAL_PATH_RE = re.compile(
@@ -71,7 +77,10 @@ _SERIES_ROWS = (
 _COMPACT_SERIES_KEYS = frozenset(k for row in _SERIES_ROWS for k in row.split())
 VALID_PAGES = frozenset(
     k
-    for row in ("radar portfolio market volatility sectors", "valuation quant strategies events")
+    for row in (
+        "radar portfolio market volatility sectors",
+        "valuation quant strategies",
+    )
     for k in row.split()
 )
 
@@ -177,7 +186,8 @@ def _extract_valuation_row(payload: Any, symbol: str) -> dict[str, Any]:
             (
                 r
                 for r in rows
-                if isinstance(r, dict) and str(r.get("symbol") or "").strip().upper() == sym
+                if isinstance(r, dict)
+                and str(r.get("symbol") or "").strip().upper() == sym
             ),
             rows[0],
         )
@@ -190,7 +200,11 @@ def _extract_calc_targets(calc_resp: Any) -> dict[str, float | None]:
     out: dict[str, float | None] = {"bear": None, "base": None, "bull": None}
     scenarios = calc_resp.get("scenarios") if isinstance(calc_resp, dict) else None
     for item in scenarios if isinstance(scenarios, list) else ():
-        case = str(item.get("case") or "").strip().lower() if isinstance(item, dict) else ""
+        case = (
+            str(item.get("case") or "").strip().lower()
+            if isinstance(item, dict)
+            else ""
+        )
         if case in out:
             out[case] = _finite_float(item.get("target_price"))
         else:
@@ -201,7 +215,9 @@ def _extract_calc_targets(calc_resp: Any) -> dict[str, float | None]:
 def validate_sidecar_environment(environ: Mapping[str, str] | None = None) -> None:
     """Fail-closed boot check rejecting human/write/VCS tokens in sidecar process env."""
     env = os.environ if environ is None else environ
-    found = [k for k in sorted(FORBIDDEN_SIDECAR_ENV_KEYS) if str(env.get(k) or "").strip()]
+    found = [
+        k for k in sorted(FORBIDDEN_SIDECAR_ENV_KEYS) if str(env.get(k) or "").strip()
+    ]
     if found:
         raise SidecarIsolationError(
             f"Sidecar refuses to boot with forbidden privileged env var(s): {', '.join(found)}"
@@ -225,11 +241,18 @@ def _validate_readonly_path(path: str) -> str:
         nxt = urllib.parse.unquote(decoded)
         decoded = nxt if nxt != decoded else decoded
     if not path.startswith("/api/") or not decoded.startswith("/api/"):
-        raise SidecarIsolationError(f"Sidecar read client only allows /api/* paths (got {path!r})")
+        raise SidecarIsolationError(
+            f"Sidecar read client only allows /api/* paths (got {path!r})"
+        )
     else:
         pass
     hit = next(
-        (b for b in _FORBIDDEN_PATH_TOKENS if b in path.lower() or b in decoded.lower()), None
+        (
+            b
+            for b in _FORBIDDEN_PATH_TOKENS
+            if b in path.lower() or b in decoded.lower()
+        ),
+        None,
     )
     if hit is not None:
         raise SidecarIsolationError(
@@ -256,7 +279,9 @@ class TradingBoardReadClient:
             else str(os.environ.get("TB_API_URL") or DEFAULT_TB_API_URL)
         )
         raw_tok = (
-            agent_token if agent_token is not None else str(os.environ.get("TB_AGENT_TOKEN") or "")
+            agent_token
+            if agent_token is not None
+            else str(os.environ.get("TB_AGENT_TOKEN") or "")
         )
         self._agent_token = raw_tok.strip()
         self.timeout = float(timeout)
@@ -274,28 +299,42 @@ class TradingBoardReadClient:
             headers["X-TB-Agent-Token"] = self._agent_token
         else:
             pass
-        req = urllib.request.Request(f"{self.base_url}{safe_path}", headers=headers, method="GET")
+        req = urllib.request.Request(
+            f"{self.base_url}{safe_path}", headers=headers, method="GET"
+        )
         try:
             with self._opener(req, timeout=self.timeout) as resp:
                 raw_bytes = resp.read()
                 hdrs = getattr(resp, "headers", None)
-                enc = str(hdrs.get("Content-Encoding") or "").lower() if hdrs is not None else ""
+                enc = (
+                    str(hdrs.get("Content-Encoding") or "").lower()
+                    if hdrs is not None
+                    else ""
+                )
         except urllib.error.HTTPError as exc:
             msg = exc.read().decode("utf-8", "replace")[:240]
-            raise TradingBoardReadError(f"TB GET {safe_path} -> HTTP {exc.code}: {msg}") from exc
+            raise TradingBoardReadError(
+                f"TB GET {safe_path} -> HTTP {exc.code}: {msg}"
+            ) from exc
         except (urllib.error.URLError, OSError, TimeoutError) as exc:
-            raise TradingBoardReadError(f"TB GET {safe_path} transport error: {exc}") from exc
+            raise TradingBoardReadError(
+                f"TB GET {safe_path} transport error: {exc}"
+            ) from exc
         if "gzip" in enc or raw_bytes[:2] == b"\x1f\x8b":
             try:
                 raw_bytes = gzip.decompress(raw_bytes)
             except OSError as exc:
-                raise TradingBoardReadError(f"TB GET {safe_path} gzip decode error: {exc}") from exc
+                raise TradingBoardReadError(
+                    f"TB GET {safe_path} gzip decode error: {exc}"
+                ) from exc
         else:
             pass
         try:
             return json.loads(raw_bytes.decode("utf-8"))
         except ValueError as exc:
-            raise TradingBoardReadError(f"TB GET {safe_path} invalid JSON: {exc}") from exc
+            raise TradingBoardReadError(
+                f"TB GET {safe_path} invalid JSON: {exc}"
+            ) from exc
 
 
 def _clean_text(value: Any, *, max_len: int = MAX_STRING_LEN) -> str:
@@ -311,13 +350,17 @@ def _numeric_series_stats(items: list[Any]) -> dict[str, Any] | None:
         return None
     else:
         pass
-    finite_items = [item for item in items if item is not None and math.isfinite(float(item))]
+    finite_items = [
+        item for item in items if item is not None and math.isfinite(float(item))
+    ]
     if not finite_items:
         return None
     else:
         pass
     raw_last = items[-1]
-    safe_last = raw_last if (raw_last is None or math.isfinite(float(raw_last))) else None
+    safe_last = (
+        raw_last if (raw_last is None or math.isfinite(float(raw_last))) else None
+    )
     return {
         "first_non_null": finite_items[0],
         "last": safe_last,
@@ -369,12 +412,17 @@ def _compact_value(value: Any, *, key_name: str = "", depth: int = 0) -> Any:
                     else MAX_LIST_ELEMENTS
                 )
                 out = [_compact_value(item, depth=depth + 1) for item in value[:limit]]
-                return out + [{"_omitted_count": len(value) - limit}] if len(value) > limit else out
+                return (
+                    out + [{"_omitted_count": len(value) - limit}]
+                    if len(value) > limit
+                    else out
+                )
         else:
             return [_compact_value(item, depth=depth + 1) for item in value]
     elif isinstance(value, dict):
         return {
-            str(k): _compact_value(v, key_name=str(k), depth=depth + 1) for k, v in value.items()
+            str(k): _compact_value(v, key_name=str(k), depth=depth + 1)
+            for k, v in value.items()
         }
     else:
         return _clean_text(value, max_len=120)
@@ -394,7 +442,8 @@ def format_ui_context_block(ui_context: Mapping[str, Any] | None) -> str:
 def _normalize_status_freshness_labels(status_obj: Any) -> Any:
     groups = (
         status_obj.get("freshness", {}).get("groups")
-        if isinstance(status_obj, dict) and isinstance(status_obj.get("freshness"), dict)
+        if isinstance(status_obj, dict)
+        and isinstance(status_obj.get("freshness"), dict)
         else None
     )
     for grp in groups if isinstance(groups, list) else ():
@@ -413,7 +462,11 @@ def _extract_generation_and_as_of(status_payload: Any) -> tuple[int | None, str 
     if not isinstance(status_payload, dict):
         return None, None
     else:
-        meta = status_payload.get("meta") if isinstance(status_payload.get("meta"), dict) else {}
+        meta = (
+            status_payload.get("meta")
+            if isinstance(status_payload.get("meta"), dict)
+            else {}
+        )
         rg = (
             status_payload.get("generation")
             if status_payload.get("generation") is not None
@@ -437,7 +490,9 @@ def _normalize_news_items(raw_news: Any) -> list[dict[str, Any]]:
         items_raw = (
             raw_news.get("briefs")
             if isinstance(raw_news.get("briefs"), list)
-            else (raw_news.get("items") if isinstance(raw_news.get("items"), list) else [])
+            else (
+                raw_news.get("items") if isinstance(raw_news.get("items"), list) else []
+            )
         )
     else:
         items_raw = []
@@ -453,7 +508,9 @@ def _normalize_news_items(raw_news: Any) -> list[dict[str, Any]]:
             "summary": _clean_text(it.get("summary"), max_len=400),
             "tags": [
                 _clean_text(t, max_len=32)
-                for t in (it.get("tags") if isinstance(it.get("tags"), list) else ())[:8]
+                for t in (it.get("tags") if isinstance(it.get("tags"), list) else ())[
+                    :8
+                ]
             ],
             "source_name": _clean_text(it.get("source_name"), max_len=64),
             "published_at": _clean_text(it.get("published_at"), max_len=32),
@@ -471,7 +528,9 @@ def wrap_untrusted_news_data(news_items: list[dict[str, Any]]) -> str:
 
 def _json_byte_len(obj: Any) -> int:
     return len(
-        json.dumps(obj, ensure_ascii=False, sort_keys=True, separators=(",", ":")).encode("utf-8")
+        json.dumps(
+            obj, ensure_ascii=False, sort_keys=True, separators=(",", ":")
+        ).encode("utf-8")
     )
 
 
@@ -490,7 +549,11 @@ def _fit_module_byte_budget(module: dict[str, Any], max_bytes: int) -> dict[str,
     if isinstance(raw_data, Mapping) and raw_data:
         kept_data: dict[str, Any] = {}
         for k in sorted(raw_data.keys()):
-            candidate = {**fitted, "data": {**kept_data, k: raw_data[k]}, "_truncated": True}
+            candidate = {
+                **fitted,
+                "data": {**kept_data, k: raw_data[k]},
+                "_truncated": True,
+            }
             if _json_byte_len(candidate) <= max_bytes:
                 kept_data[k] = raw_data[k]
             else:
@@ -710,20 +773,28 @@ def build_context_pack(
     ]
     if clean_symbol is not None:
         targets.append(
-            ("quick_fact", f"/api/screens/quick-fact/{urllib.parse.quote(clean_symbol, safe='')}")
+            (
+                "quick_fact",
+                f"/api/screens/quick-fact/{urllib.parse.quote(clean_symbol, safe='')}",
+            )
         )
     else:
         pass
     if clean_sid is not None:
         targets.append(
-            ("strategy_tearsheet_dev", f"/api/strategies/{clean_sid}/tearsheet?split=dev_only")
+            (
+                "strategy_tearsheet_dev",
+                f"/api/strategies/{clean_sid}/tearsheet?split=dev_only",
+            )
         )
     else:
         pass
     for key, path in targets:
         raw = _fetch(key, path)
         facts.update({key: _compact_value(raw)} if raw is not None else {})
-    news_items = _normalize_news_items(_fetch("news_briefs", f"/api/news/briefs?hours={hours}"))
+    news_items = _normalize_news_items(
+        _fetch("news_briefs", f"/api/news/briefs?hours={hours}")
+    )
     news_block = wrap_untrusted_news_data(news_items)
 
     def _serialize() -> str:
@@ -735,7 +806,9 @@ def build_context_pack(
             "facts": facts,
             "news_items": news_items,
         }
-        return json.dumps(body, sort_keys=True, ensure_ascii=False, separators=(",", ":"))
+        return json.dumps(
+            body, sort_keys=True, ensure_ascii=False, separators=(",", ":")
+        )
 
     canon = _serialize()
     for trim_k in ("valuation", "market"):

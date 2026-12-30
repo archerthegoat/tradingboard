@@ -689,8 +689,8 @@ def test_http_api_isolation_openapi_and_cli_contract(
     db_file = tmp_path / "synth.sqlite"
     _seed_minimal_db(db_file)
 
-    # 1. Locked 73-command golden catalog stays untouched; extended contract resolves cleanly.
-    assert len(COMMAND_LIST) == 73
+    # 1. Retired Events/MC/legacy commands removed in v23 PR 4 (73 -> 54).
+    assert len(COMMAND_LIST) == 54
     contract = get_contract("snapshot rotation-pullbacks")
     assert contract.schema_version == "tb.rotation_pullbacks/1"
     assert contract.envelope_version == "1.1"

@@ -713,7 +713,7 @@ def test_control_tb_isolation_guards_paths_abbreviations_base_url_env_and_wal_di
         control_tb._extract_db_args(["snapshot", "market", "--", "--db", str(iso_file)])
 
     # 2. Prefix abbreviations of PATH_OPTIONS are rejected; full known flags & isolated paths pass.
-    for abbrev in ("--d", "--fi", "--sp", "--pa", "--wo", "--legacy-p", "--symbols-f"):
+    for abbrev in ("--d", "--fi", "--sp", "--pa", "--symbols-f"):
         with pytest.raises(ValueError, match="abbreviated path option"):
             control_tb._extract_db_args([abbrev, str(iso_file)])
 

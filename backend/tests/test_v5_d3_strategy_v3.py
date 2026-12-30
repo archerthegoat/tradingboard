@@ -41,7 +41,7 @@ from app.data import store
 from app.db import connect, get_conn, get_read_conn
 from app.deps import get_now
 from app.domain import calendar as cal
-from app.domain import events as ev
+from app.domain import series_core as ev
 from app.domain import strategy_engine as eng
 from app.domain import strategy_primitives as prim
 from app.domain import strategy_spec as sp

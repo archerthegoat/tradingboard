@@ -282,12 +282,10 @@ def test_tb_client_ring2_iron_wall_and_allowlist_enforcement(monkeypatch):
     client.request_json("GET", "/api/strategies/7/tearsheet", ring=0)
     assert seen[-1][1].endswith("/api/strategies/7/tearsheet?split=dev_only")
 
-    client.request_json(
-        "POST", "/api/simulations", json_body={"strategy_id": 7, "n_paths": 1500}, ring=1
-    )
-    assert seen[-1][3] is not None
-    assert seen[-1][3]["split"] == "dev_only"
-    assert seen[-1][3]["actor"] == "agent"
+    with pytest.raises(context_pack.SidecarIsolationError):
+        client.request_json(
+            "POST", "/api/simulations", json_body={"strategy_id": 7, "n_paths": 1500}, ring=1
+        )
 
     client.request_json(
         "PUT",
@@ -847,21 +845,13 @@ def test_harness_ring0_dual_stage_ring1_confirm_note_sanitization_and_csrf(
         exp_job = _wait_for_job(tc, exp_job_id)
         assert exp_job["status"] == "succeeded"
 
-        p_mc = tool_harness._propose_ring1_tool(
-            "propose_save_monte_carlo",
-            {"strategy_id": 7, "method": "block_bootstrap", "n_paths": 2500},
-            client=rt.get_core_client(),
-            store=store,
-        )
-        r_mc = tc.post(
-            f"/ai/actions/{p_mc.proposal_id}/confirm",
-            json={"confirm_nonce": p_mc.confirm_nonce},
-        )
-        assert r_mc.status_code == 200
-        mc_job_id = r_mc.json()["job_id"]
-        assert mc_job_id is not None
-        mc_job = _wait_for_job(tc, mc_job_id)
-        assert mc_job["status"] == "succeeded"
+        with pytest.raises(ValueError, match="retired"):
+            tool_harness._propose_ring1_tool(
+                "propose_save_monte_carlo",
+                {"strategy_id": 7, "method": "block_bootstrap", "n_paths": 2500},
+                client=rt.get_core_client(),
+                store=store,
+            )
 
         # Cut Ring-1 tools MUST fail closed.
         for cut_tool in ("propose_run_equity_or_sector_research", "propose_send_digest_email"):
@@ -879,9 +869,9 @@ def test_harness_ring0_dual_stage_ring1_confirm_note_sanitization_and_csrf(
 
 
 def test_v9_tool_counts_and_ring0_superpowers():
-    assert len(tool_harness.RING0_TOOL_NAMES) == 12
-    assert len(tool_harness.RING1_TOOL_NAMES) == 8
-    assert len(tool_harness.OPENAI_TOOLS) == 20
+    assert len(tool_harness.RING0_TOOL_NAMES) == 11
+    assert len(tool_harness.RING1_TOOL_NAMES) == 7
+    assert len(tool_harness.OPENAI_TOOLS) == 18
     assert {
         "tb_run_math",
         "tb_get_research_inbox",
@@ -1301,10 +1291,6 @@ def test_all_ring0_and_ring1_tools_fast_mode_and_sse_error_path_scrubbing(
             )
         elif path == "/api/strategies/combine/preset":
             return _FakeHTTPResponse({"preset_key": "radar_default", "strategy_ids": [1, 2]})
-        elif path == "/api/math/monte-carlo/preview":
-            return _FakeHTTPResponse(
-                {"report": {"cagr_pct": {"p50": 12.1}, "max_drawdown_pct": {"p95": 18.5}}}
-            )
         elif path == "/api/valuation/calc":
             return _FakeHTTPResponse(
                 {
@@ -1354,15 +1340,13 @@ def test_all_ring0_and_ring1_tools_fast_mode_and_sse_error_path_scrubbing(
         base_url="http://127.0.0.1:4200", agent_token="agent-tok", opener=_tb_opener
     )
 
-    # Exercise ALL 10 Ring 0 tools directly and verify summaries & rich cards!
+    # Exercise active Ring 0 tools directly and verify summaries & rich cards!
     ring0_invocations: list[tuple[str, dict[str, Any]]] = [
         ("tb_get_screen", {"screen": "radar"}),
         ("tb_get_ticker_facts", {"symbol": "NVDA", "include_history": True}),
         ("tb_list_triggers_and_watchlist", {"symbol": "NVDA"}),
         ("tb_combine_strategies", {"ids": [1, 2], "weighting": "erc"}),
         ("tb_get_strategy_or_event_detail", {"kind": "strategy", "item_id": 7}),
-        ("tb_get_strategy_or_event_detail", {"kind": "event", "item_id": 3}),
-        ("tb_preview_monte_carlo", {"strategy_id": 7, "method": "garch_fhs", "n_paths": 500}),
         (
             "tb_preview_strategy_backtest",
             {"spec": {"schema_version": "strategy/3", "name": "Test"}},
@@ -1380,6 +1364,19 @@ def test_all_ring0_and_ring1_tools_fast_mode_and_sse_error_path_scrubbing(
         )
         assert payload is not None
         assert isinstance(summary, str) and len(summary) > 0
+
+    for retired_name, retired_args in (
+        ("tb_get_strategy_or_event_detail", {"kind": "event", "item_id": 3}),
+        ("tb_preview_monte_carlo", {"strategy_id": 7, "method": "garch_fhs", "n_paths": 500}),
+    ):
+        with pytest.raises(ValueError, match="retired"):
+            tool_harness._execute_ring0_tool(
+                retired_name,
+                retired_args,
+                client=client,
+                inbox_reader=lambda d: {"days": [], "days_requested": d},
+                citation="[tb_data_hash:1234567890ab]",
+            )
 
     # Exercise remaining Ring 1 tools: batch/patch/delete triggers (incl. dd_52w_pct & ret_1d_pct),
     # sync MC save (<=1000), push catalyst note, strategy archive, event explore, decide dossier.
@@ -1426,11 +1423,6 @@ def test_all_ring0_and_ring1_tools_fast_mode_and_sse_error_path_scrubbing(
             "propose_watchlist_trigger",
             {"action": "delete", "trigger_id": 5, "symbol": "NVDA"},
             "triggers:NVDA",
-        ),
-        (
-            "propose_save_monte_carlo",
-            {"strategy_id": 7, "method": "block_bootstrap", "n_paths": 500},
-            "simulations",
         ),
         (
             "propose_push_catalyst_note",

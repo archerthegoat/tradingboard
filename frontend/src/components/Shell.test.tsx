@@ -566,15 +566,16 @@ test('legacy routes (/volatility, /volatility#cross-asset, /events*) redirect pr
     ['/momentum?sector=XLI', /^\/market$/],
     ['/screener?preset=garp&sector=XLK', /^\/market$/],
     ['/valuation', /^\/portfolio$/],
-    ['/events', /^\/quant\/lab\?tab=events$/],
+    ['/events', /^\/quant$/],
     ['/events?view=radar', /^\/radar$/],
-    ['/events?view=strategies&skey=foo&sv=2&stab=signal', /^\/quant\/lab\?tab=strategies&skey=foo&sv=2&stab=signal$/],
-    ['/events?view=lab&key=VIX_HIGH', /^\/quant\/lab\?tab=events&key=VIX_HIGH$/],
-    ['/events?view=review&key=VIX_HIGH', /^\/quant\/lab\?tab=events&sub=review&key=VIX_HIGH$/],
-    ['/events?view=inbox', /^\/quant\/lab\?tab=ledger$/],
-    ['/events?view=review&sub=inbox', /^\/quant\/lab\?tab=ledger$/],
-    ['/events?tab=trials', /^\/quant\/lab\?tab=ledger$/],
-    ['/events?key=VIX_HIGH&v=1&tab=definition', /^\/quant\/lab\?tab=events&key=VIX_HIGH&v=1&etab=definition$/],
+    ['/events?view=strategies&skey=foo&sv=2&stab=signal', /^\/quant$/],
+    ['/events?view=lab&key=VIX_HIGH', /^\/quant$/],
+    ['/events?view=review&key=VIX_HIGH', /^\/quant$/],
+    ['/events?view=inbox', /^\/quant$/],
+    ['/events?view=review&sub=inbox', /^\/quant$/],
+    ['/events?tab=trials', /^\/quant$/],
+    ['/events?key=VIX_HIGH&v=1&tab=definition', /^\/quant$/],
+    ['/quant/lab?tab=strategies', /^\/quant$/],
   ]
 
   for (const [from, expected] of cases) {
@@ -1145,7 +1146,7 @@ test('Cache hygiene + B4 + B8: no boot prefetch storm, generation sync invalidat
     qc.fetchQuery(eventCoOccurrenceQuery(17)),
     qc.fetchQuery(quickFactQuery('NVDA')),
   ])
-  expect([macroCalls, volDrillCalls, coOccCalls, quickFactCalls]).toEqual([1, 1, 1, 1])
+  expect([macroCalls, volDrillCalls, coOccCalls, quickFactCalls]).toEqual([1, 1, 0, 1])
 
   // Verify eventTimelineQuery removes placeholderData (eliminates 5-8s silent Event #17 freeze)
   expect(eventTimelineQuery(17).placeholderData).toBeUndefined()
@@ -1546,7 +1547,7 @@ test('v7.0: quickFactQuery staleTime/placeholderData fix and new read-only GET q
   const mc = await qc.fetchQuery(
     monteCarloPreviewQuery({ strategyId: 7, method: 'regime_stress', horizonSessions: 756, nPaths: 1000, volScale: 1.5, seed: 99 }),
   )
-  expect(mc?.hist_source).toBe('empirical')
+  expect(mc).toBeNull()
 
   expect(requests).toEqual([
     { method: 'GET', url: '/api/strategies/combine?ids=1%2C3&weighting=inverse_vol&rebalance=weekly' },
@@ -1557,7 +1558,6 @@ test('v7.0: quickFactQuery staleTime/placeholderData fix and new read-only GET q
     { method: 'GET', url: '/api/screens/market-timeline?range=3Y' },
     { method: 'GET', url: '/api/valuation/dossiers/pending' },
     { method: 'GET', url: '/api/strategies/combine/preset?preset_key=radar_default' },
-    { method: 'GET', url: '/api/math/monte-carlo/preview?strategy_id=7&method=regime_stress&horizon_sessions=756&n_paths=1000&vol_scale=1.5&seed=99' },
   ])
 })
 
@@ -1880,35 +1880,9 @@ test('v21 Daylight Layered shell removes dark data-theme, mounts frosted top bar
       unreviewed_dev_ready: 0,
     },
     events_radar: {
-      events_version: 'v2.1',
-      recent_window_days: 30,
-      oos_start: '2022-12-01',
       chain_valid: true,
-      published_active: [],
       published_all: [],
       watch_pool: [],
-      confluence: {
-        window_days: 30,
-        benchmark_symbol: 'SPX',
-        oos_start: '2022-12-01',
-        conflicting: false,
-        live_risk_warning: {
-          direction: 'worse',
-          active_event_count: 0,
-          orthogonal_pillar_count: 0,
-          resonance_active: false,
-          hits: [],
-        },
-        live_opportunity: {
-          direction: 'better',
-          active_event_count: 0,
-          orthogonal_pillar_count: 0,
-          resonance_active: false,
-          hits: [],
-        },
-        history_risk_warning: { direction: 'worse', dev: [], oos: [] },
-        history_opportunity: { direction: 'better', dev: [], oos: [] },
-      },
     },
   }
   act(() => {

@@ -116,7 +116,9 @@ def _enforce_post_csrf_guard(request: Request) -> None:
     """Strict CSRF / Origin / Content-Type guard for all `POST /ai/*` endpoints."""
     sec_fetch_site = (request.headers.get("sec-fetch-site") or "").strip().lower()
     if sec_fetch_site == "cross-site":
-        raise HTTPException(status_code=403, detail="Cross-site POST request blocked by CSRF guard")
+        raise HTTPException(
+            status_code=403, detail="Cross-site POST request blocked by CSRF guard"
+        )
     else:
         pass
     content_type = (request.headers.get("content-type") or "").strip().lower()
@@ -131,7 +133,9 @@ def _enforce_post_csrf_guard(request: Request) -> None:
     origin = (request.headers.get("origin") or "").strip()
     if origin:
         if not _is_loopback_origin(origin, req_host):
-            raise HTTPException(status_code=403, detail="Origin not allowed by Sidecar CSRF guard")
+            raise HTTPException(
+                status_code=403, detail="Origin not allowed by Sidecar CSRF guard"
+            )
         else:
             pass
     else:
@@ -171,7 +175,9 @@ class SidecarRuntime:
             if proposals is not None
             else action_store.ActionStore(cache_dir=self.get_cache_dir())
         )
-        self._job_queue = job_queue if job_queue is not None else action_store.SingleSlotJobQueue()
+        self._job_queue = (
+            job_queue if job_queue is not None else action_store.SingleSlotJobQueue()
+        )
         self._brief_lock = threading.Lock()
         self._brief_mem_cache: dict[str, Any] | None = None
         self._brief_inflight: dict[tuple[str | None, str], threading.Event] = {}
@@ -179,7 +185,11 @@ class SidecarRuntime:
         self._brief_force_last_mono: dict[str, float] = {}
 
     def get_tb_client(self) -> context_pack.TradingBoardReadClient:
-        return self.tb_client if self.tb_client is not None else tb_client.TradingBoardClient()
+        return (
+            self.tb_client
+            if self.tb_client is not None
+            else tb_client.TradingBoardClient()
+        )
 
     def get_core_client(self) -> tb_client.TradingBoardClient:
         """Return a Ring 0/1 allowlisted `TradingBoardClient` (wrapping read clients)."""
@@ -196,7 +206,11 @@ class SidecarRuntime:
             return tb_client.TradingBoardClient()
 
     def get_ds_client(self) -> deepseek_client.DeepSeekClient:
-        return self.ds_client if self.ds_client is not None else deepseek_client.DeepSeekClient()
+        return (
+            self.ds_client
+            if self.ds_client is not None
+            else deepseek_client.DeepSeekClient()
+        )
 
     def get_action_store(self) -> action_store.ActionStore:
         return self._action_store
@@ -217,9 +231,7 @@ class SidecarRuntime:
 
 
 def _format_sse(event: str, data: dict[str, Any]) -> str:
-    return (
-        f"event: {event}\ndata: {json.dumps(data, ensure_ascii=False, separators=(',', ':'))}\n\n"
-    )
+    return f"event: {event}\ndata: {json.dumps(data, ensure_ascii=False, separators=(',', ':'))}\n\n"
 
 
 def _proxy_research_inbox(
@@ -507,7 +519,9 @@ def _compact_daily_brief_sectors(sectors_raw: Any) -> dict[str, Any]:
         out["theme_leaders"] = []
         out["theme_laggards"] = []
         out["background_theme_leaders"] = [it[1] for it in scored_themes_bg[:3]]
-        out["background_theme_laggards"] = [it[1] for it in reversed(scored_themes_bg[-3:])]
+        out["background_theme_laggards"] = [
+            it[1] for it in reversed(scored_themes_bg[-3:])
+        ]
     else:
         pass
     return out
@@ -548,16 +562,24 @@ def _compact_production_signals(
     list[dict[str, Any]] | None,
     dict[str, Any] | None,
 ]:
-    prod = rd.get("production_summary") if isinstance(rd.get("production_summary"), Mapping) else {}
+    prod = (
+        rd.get("production_summary")
+        if isinstance(rd.get("production_summary"), Mapping)
+        else {}
+    )
     p1_src = prod.get("p1") if isinstance(prod.get("p1"), Mapping) else rd.get("p1")
     p2_src = prod.get("p2") if isinstance(prod.get("p2"), list) else rd.get("p2")
     p3_src = prod.get("p3") if isinstance(prod.get("p3"), Mapping) else rd.get("p3")
 
+    desc_only = bool(prod.get("descriptive_only", rd.get("descriptive_only", True)))
     if isinstance(p1_src, Mapping):
         p1_out: dict[str, Any] | None = {
             "state": p1_src.get("state"),
             "state_label": p1_src.get("state_label"),
-            "haircut": context_pack._finite_float(p1_src.get("haircut")),
+            "haircut": None
+            if desc_only
+            else context_pack._finite_float(p1_src.get("haircut")),
+            "descriptive_only": desc_only,
         }
     else:
         p1_out = None
@@ -571,10 +593,20 @@ def _compact_production_signals(
                         "symbol": item.get("symbol"),
                         "votes_on": item.get("votes_on"),
                         "votes_total": item.get("votes_total"),
-                        "rung": context_pack._finite_float(item.get("rung")),
-                        "target_exposure": context_pack._finite_float(item.get("target_exposure")),
-                        "effective_exposure": context_pack._finite_float(
-                            item.get("effective_exposure")
+                        "rung": None
+                        if desc_only
+                        else context_pack._finite_float(item.get("rung")),
+                        "target_exposure": (
+                            None
+                            if desc_only
+                            else context_pack._finite_float(item.get("target_exposure"))
+                        ),
+                        "effective_exposure": (
+                            None
+                            if desc_only
+                            else context_pack._finite_float(
+                                item.get("effective_exposure")
+                            )
                         ),
                     }
                 )
@@ -586,25 +618,10 @@ def _compact_production_signals(
 
     if isinstance(p3_src, Mapping):
         raw_tops = p3_src.get("top_symbols")
-        spy_above = p3_src.get("spy_above_200dma")
-        def_asset = p3_src.get("defensive_asset")
         p3_out: dict[str, Any] | None = {
             "status": p3_src.get("status"),
-            "spy_above_200dma": spy_above,
             "top_symbols": list(raw_tops) if isinstance(raw_tops, list) else [],
-            "defensive_sleeve_status": (
-                "active"
-                if def_asset
-                else ("inactive_spy_above_200dma" if spy_above is True else "inactive")
-            ),
-            "effective_equity_budget": context_pack._finite_float(
-                p3_src.get("effective_equity_budget")
-            ),
         }
-        if def_asset is not None:
-            p3_out["defensive_asset"] = def_asset
-        else:
-            pass
     else:
         p3_out = None
 
@@ -614,7 +631,9 @@ def _compact_production_signals(
 def _compact_daily_brief_radar(radar_raw: Any) -> dict[str, Any]:
     """Extract deterministic unified macro_stress + P1/P2/P3 radar facts (zero watchlist)."""
     rd = radar_raw if isinstance(radar_raw, Mapping) else {}
-    dv_raw = rd.get("daily_verdict") if isinstance(rd.get("daily_verdict"), Mapping) else {}
+    dv_raw = (
+        rd.get("daily_verdict") if isinstance(rd.get("daily_verdict"), Mapping) else {}
+    )
     verdict: dict[str, Any] = {}
     for k in (
         "posture_code",
@@ -629,7 +648,11 @@ def _compact_daily_brief_radar(radar_raw: Any) -> dict[str, Any]:
             verdict[k] = context_pack._compact_value(dv_raw[k], key_name=k)
         else:
             pass
-    ms_raw = rd.get("market_summary") if isinstance(rd.get("market_summary"), Mapping) else {}
+    ms_raw = (
+        rd.get("market_summary")
+        if isinstance(rd.get("market_summary"), Mapping)
+        else {}
+    )
     macro_stress_out = _compact_macro_stress(rd.get("macro_stress"))
     p1_out, p2_out, p3_out = _compact_production_signals(rd)
 
@@ -651,12 +674,16 @@ def _compact_daily_brief_radar(radar_raw: Any) -> dict[str, Any]:
     warnings_src = (
         rd.get("warning_events")
         if isinstance(rd.get("warning_events"), list)
-        else (rd.get("active_events") if isinstance(rd.get("active_events"), list) else [])
+        else (
+            rd.get("active_events") if isinstance(rd.get("active_events"), list) else []
+        )
     )
     warnings_out: list[dict[str, Any]] = []
     for item in warnings_src[:6]:
         if isinstance(item, Mapping):
-            ev_obj = item.get("event") if isinstance(item.get("event"), Mapping) else item
+            ev_obj = (
+                item.get("event") if isinstance(item.get("event"), Mapping) else item
+            )
             warnings_out.append(
                 {
                     "pattern_kind": item.get("pattern_kind"),
@@ -668,9 +695,15 @@ def _compact_daily_brief_radar(radar_raw: Any) -> dict[str, Any]:
             )
         else:
             pass
-    coll_raw = rd.get("collateral_state") if isinstance(rd.get("collateral_state"), Mapping) else {}
+    coll_raw = (
+        rd.get("collateral_state")
+        if isinstance(rd.get("collateral_state"), Mapping)
+        else {}
+    )
     vol_hyst = (
-        rd.get("vol_term_hysteresis") if isinstance(rd.get("vol_term_hysteresis"), Mapping) else {}
+        rd.get("vol_term_hysteresis")
+        if isinstance(rd.get("vol_term_hysteresis"), Mapping)
+        else {}
     )
     catalysts = context_pack._normalize_news_items(rd.get("macro_catalysts"))[:8]
     out: dict[str, Any] = {
@@ -685,7 +718,9 @@ def _compact_daily_brief_radar(radar_raw: Any) -> dict[str, Any]:
             {
                 "state_code": coll_raw.get("state_code"),
                 "label_zh": coll_raw.get("label_zh"),
-                "cashification_signal_codes": coll_raw.get("cashification_signal_codes"),
+                "cashification_signal_codes": coll_raw.get(
+                    "cashification_signal_codes"
+                ),
             }
             if coll_raw
             else None
@@ -722,7 +757,11 @@ def _build_daily_brief_facts(
 ) -> tuple[str | None, dict[str, Any], str]:
     """Compute `(as_of, structured_facts, brief_fact_hash_12)` deterministically."""
     rd = radar_raw if isinstance(radar_raw, Mapping) else {}
-    ms = rd.get("market_summary") if isinstance(rd.get("market_summary"), Mapping) else {}
+    ms = (
+        rd.get("market_summary")
+        if isinstance(rd.get("market_summary"), Mapping)
+        else {}
+    )
     vd = vol_raw if isinstance(vol_raw, Mapping) else {}
     sd = sectors_raw if isinstance(sectors_raw, Mapping) else {}
     raw_as_of = rd.get("as_of") or ms.get("as_of") or vd.get("as_of") or sd.get("as_of")
@@ -754,7 +793,9 @@ def _build_daily_brief_facts(
         "prompt_version": _DAILY_BRIEF_PROMPT_VERSION,
         "facts": facts_payload,
     }
-    canon = json.dumps(hash_input, ensure_ascii=False, sort_keys=True, separators=(",", ":"))
+    canon = json.dumps(
+        hash_input, ensure_ascii=False, sort_keys=True, separators=(",", ":")
+    )
     fact_hash = hashlib.sha256(canon.encode("utf-8")).hexdigest()[:12]
     return as_of, facts_payload, fact_hash
 
@@ -863,7 +904,9 @@ def _generate_daily_brief_markdown(
         return _sanitize_brief_markdown(resp.content)
 
 
-def create_app(runtime: SidecarRuntime | None = None, *, enforce_isolation: bool = True) -> FastAPI:
+def create_app(
+    runtime: SidecarRuntime | None = None, *, enforce_isolation: bool = True
+) -> FastAPI:
     rt = SidecarRuntime() if runtime is None else runtime
 
     @asynccontextmanager
@@ -888,7 +931,9 @@ def create_app(runtime: SidecarRuntime | None = None, *, enforce_isolation: bool
             try:
                 _enforce_post_csrf_guard(request)
             except HTTPException as exc:
-                return JSONResponse(status_code=exc.status_code, content={"detail": exc.detail})
+                return JSONResponse(
+                    status_code=exc.status_code, content={"detail": exc.detail}
+                )
         else:
             pass
         return await call_next(request)
@@ -924,11 +969,15 @@ def create_app(runtime: SidecarRuntime | None = None, *, enforce_isolation: bool
             raise HTTPException(
                 status_code=503,
                 detail=_safe_http_detail(
-                    "DeepSeek configuration error", exc, sensitive_paths=_sensitive_paths()
+                    "DeepSeek configuration error",
+                    exc,
+                    sensitive_paths=_sensitive_paths(),
                 ),
             ) from exc
         if not ds.is_configured():
-            raise HTTPException(status_code=503, detail="DeepSeek API key not configured")
+            raise HTTPException(
+                status_code=503, detail="DeepSeek API key not configured"
+            )
         else:
             return ds
 
@@ -991,11 +1040,15 @@ def create_app(runtime: SidecarRuntime | None = None, *, enforce_isolation: bool
             raise HTTPException(
                 status_code=400,
                 detail=_safe_http_detail(
-                    "Invalid synthesis query parameter", exc, sensitive_paths=_sensitive_paths()
+                    "Invalid synthesis query parameter",
+                    exc,
+                    sensitive_paths=_sensitive_paths(),
                 ),
             ) from exc
         chosen_model = (
-            ds_client.config.deep_model if mode == "deep" else ds_client.config.fast_model
+            ds_client.config.deep_model
+            if mode == "deep"
+            else ds_client.config.fast_model
         )
         messages = context_pack.build_llm_messages(pack, question=q, mode=mode)
 
@@ -1022,9 +1075,13 @@ def create_app(runtime: SidecarRuntime | None = None, *, enforce_isolation: bool
                 ):
                     ctype = str(chunk.get("type") or "")
                     if ctype == "reasoning":
-                        yield _format_sse("reasoning", {"text": str(chunk.get("text") or "")})
+                        yield _format_sse(
+                            "reasoning", {"text": str(chunk.get("text") or "")}
+                        )
                     elif ctype == "delta":
-                        yield _format_sse("delta", {"text": str(chunk.get("text") or "")})
+                        yield _format_sse(
+                            "delta", {"text": str(chunk.get("text") or "")}
+                        )
                     elif ctype == "done":
                         yield _format_sse(
                             "done",
@@ -1037,7 +1094,10 @@ def create_app(runtime: SidecarRuntime | None = None, *, enforce_isolation: bool
                         )
                     else:
                         pass
-            except (deepseek_client.DeepSeekAPIError, deepseek_client.DeepSeekConfigError) as exc:
+            except (
+                deepseek_client.DeepSeekAPIError,
+                deepseek_client.DeepSeekConfigError,
+            ) as exc:
                 yield _format_sse(
                     "error",
                     {
@@ -1050,7 +1110,9 @@ def create_app(runtime: SidecarRuntime | None = None, *, enforce_isolation: bool
                 )
 
         return StreamingResponse(
-            _event_stream(), media_type="text/event-stream", headers=_sse_stream_headers()
+            _event_stream(),
+            media_type="text/event-stream",
+            headers=_sse_stream_headers(),
         )
 
     @api.get("/ai/research-inbox")
@@ -1111,7 +1173,9 @@ def create_app(runtime: SidecarRuntime | None = None, *, enforce_isolation: bool
         else:
             pass
 
-    def _ready_brief_payload(entry: Mapping[str, Any], *, cached: bool) -> dict[str, Any]:
+    def _ready_brief_payload(
+        entry: Mapping[str, Any], *, cached: bool
+    ) -> dict[str, Any]:
         h = str(entry.get("tb_data_hash") or "")
         return {
             "status": "ready",
@@ -1126,13 +1190,17 @@ def create_app(runtime: SidecarRuntime | None = None, *, enforce_isolation: bool
 
     def _resolve_best_effort_as_of() -> str | None:
         try:
-            st = rt.get_core_client().request_json("GET", "/api/status", ring=0, timeout=5.0)
+            st = rt.get_core_client().request_json(
+                "GET", "/api/status", ring=0, timeout=5.0
+            )
             _, st_as_of = context_pack._extract_generation_and_as_of(st)
             return st_as_of
         except (tb_client.TradingBoardClientError, context_pack.SidecarIsolationError):
             return None
 
-    def _handle_daily_brief(*, synchronous: bool, force: bool = False) -> dict[str, Any]:
+    def _handle_daily_brief(
+        *, synchronous: bool, force: bool = False
+    ) -> dict[str, Any]:
         ds = _try_get_configured_ds()
         if ds is None:
             return {
@@ -1146,7 +1214,9 @@ def create_app(runtime: SidecarRuntime | None = None, *, enforce_isolation: bool
             pass
 
         core_client = rt.get_core_client()
-        radar_raw, sectors_raw, vol_raw, core_ok = _fetch_daily_brief_screens(core_client)
+        radar_raw, sectors_raw, vol_raw, core_ok = _fetch_daily_brief_screens(
+            core_client
+        )
         if not core_ok:
             with rt._brief_lock:
                 _, prior = _load_brief_cache_locked(None, "")
@@ -1164,7 +1234,9 @@ def create_app(runtime: SidecarRuntime | None = None, *, enforce_isolation: bool
         else:
             pass
 
-        as_of, facts_payload, fact_hash = _build_daily_brief_facts(radar_raw, sectors_raw, vol_raw)
+        as_of, facts_payload, fact_hash = _build_daily_brief_facts(
+            radar_raw, sectors_raw, vol_raw
+        )
         citation = f"[tb_data_hash:{fact_hash}]"
         flight_key = (as_of, fact_hash)
         wait_event: threading.Event | None = None
@@ -1223,7 +1295,9 @@ def create_app(runtime: SidecarRuntime | None = None, *, enforce_isolation: bool
                 Exception,
             ) as exc:
                 err_msg = _safe_http_detail(
-                    "Daily brief generation failed", exc, sensitive_paths=_sensitive_paths()
+                    "Daily brief generation failed",
+                    exc,
+                    sensitive_paths=_sensitive_paths(),
                 )
             finally:
                 with rt._brief_lock:
@@ -1232,7 +1306,9 @@ def create_app(runtime: SidecarRuntime | None = None, *, enforce_isolation: bool
                     elif err_msg is not None:
                         rt._brief_inflight_errors[flight_key] = err_msg
                     else:
-                        rt._brief_inflight_errors[flight_key] = "Empty daily brief response"
+                        rt._brief_inflight_errors[flight_key] = (
+                            "Empty daily brief response"
+                        )
                     ev_done = rt._brief_inflight.pop(flight_key, None)
                     if ev_done is not None:
                         ev_done.set()
@@ -1387,13 +1463,17 @@ def create_app(runtime: SidecarRuntime | None = None, *, enforce_isolation: bool
                 _enqueue(None)
 
         async def _chat_stream() -> AsyncIterator[str]:
-            worker = threading.Thread(target=_producer, name="tb-sidecar-chat", daemon=True)
+            worker = threading.Thread(
+                target=_producer, name="tb-sidecar-chat", daemon=True
+            )
             worker.start()
             keepalive_interval = max(0.01, float(_CHAT_SSE_KEEPALIVE_SECONDS))
             try:
                 while True:
                     try:
-                        item = await asyncio.to_thread(frame_queue.get, True, keepalive_interval)
+                        item = await asyncio.to_thread(
+                            frame_queue.get, True, keepalive_interval
+                        )
                     except queue.Empty:
                         if await request.is_disconnected():
                             cancel_event.set()
@@ -1409,18 +1489,26 @@ def create_app(runtime: SidecarRuntime | None = None, *, enforce_isolation: bool
                 cancel_event.set()
 
         return StreamingResponse(
-            _chat_stream(), media_type="text/event-stream", headers=_sse_stream_headers()
+            _chat_stream(),
+            media_type="text/event-stream",
+            headers=_sse_stream_headers(),
         )
 
     def _map_store_err(exc: Exception, verb: str) -> HTTPException:
         if isinstance(exc, action_store.ProposalNotFoundError):
-            return HTTPException(404, _safe_http_detail("Action proposal not found", exc))
+            return HTTPException(
+                404, _safe_http_detail("Action proposal not found", exc)
+            )
         elif isinstance(exc, action_store.ProposalExpiredError):
-            return HTTPException(410, _safe_http_detail("Action proposal has expired", exc))
+            return HTTPException(
+                410, _safe_http_detail("Action proposal has expired", exc)
+            )
         elif isinstance(exc, action_store.ProposalNonceError):
             return HTTPException(403, _safe_http_detail("Invalid confirm_nonce", exc))
         else:
-            return HTTPException(409, _safe_http_detail(f"Action proposal cannot be {verb}", exc))
+            return HTTPException(
+                409, _safe_http_detail(f"Action proposal cannot be {verb}", exc)
+            )
 
     def _check_id(raw: str, label: str) -> str:
         cleaned = raw.strip()
@@ -1435,7 +1523,9 @@ def create_app(runtime: SidecarRuntime | None = None, *, enforce_isolation: bool
         )
 
     @api.post("/ai/actions/propose")
-    def ai_action_propose(body: ActionProposeRequest, request: Request) -> dict[str, Any]:
+    def ai_action_propose(
+        body: ActionProposeRequest, request: Request
+    ) -> dict[str, Any]:
         _enforce_post_csrf_guard(request)
         tool_name = body.tool_name.strip()
         if not tool_name:
@@ -1460,11 +1550,15 @@ def create_app(runtime: SidecarRuntime | None = None, *, enforce_isolation: bool
                 store=rt.get_action_store(),
             )
         except context_pack.SidecarIsolationError as exc:
-            raise _err_resp(403, "Blocked by Sidecar Ring 2 isolation wall", exc) from exc
+            raise _err_resp(
+                403, "Blocked by Sidecar Ring 2 isolation wall", exc
+            ) from exc
         except ValueError as exc:
             raise _err_resp(422, "Invalid Ring 1 proposal arguments", exc) from exc
         except tb_client.TradingBoardClientError as exc:
-            code = exc.status_code if exc.status_code in (400, 404, 409, 412, 422) else 502
+            code = (
+                exc.status_code if exc.status_code in (400, 404, 409, 412, 422) else 502
+            )
             raise _err_resp(
                 code, "TradingBoard Core read failed while building proposal", exc
             ) from exc
@@ -1505,11 +1599,17 @@ def create_app(runtime: SidecarRuntime | None = None, *, enforce_isolation: bool
             )
         except context_pack.SidecarIsolationError as exc:
             store.mark_failed(proposal.proposal_id)
-            raise _err_resp(403, "Blocked by Sidecar Ring 2 isolation wall", exc) from exc
+            raise _err_resp(
+                403, "Blocked by Sidecar Ring 2 isolation wall", exc
+            ) from exc
         except tb_client.TradingBoardClientError as exc:
             store.mark_failed(proposal.proposal_id)
-            code = exc.status_code if exc.status_code in (400, 404, 409, 412, 422) else 502
-            raise _err_resp(code, "TradingBoard Core rejected confirmed action", exc) from exc
+            code = (
+                exc.status_code if exc.status_code in (400, 404, 409, 412, 422) else 502
+            )
+            raise _err_resp(
+                code, "TradingBoard Core rejected confirmed action", exc
+            ) from exc
         except Exception as exc:
             store.mark_failed(proposal.proposal_id)
             raise _err_resp(500, "Failed to execute confirmed action", exc) from exc
@@ -1538,7 +1638,11 @@ def create_app(runtime: SidecarRuntime | None = None, *, enforce_isolation: bool
             action_store.ProposalStateError,
         ) as exc:
             raise _map_store_err(exc, "cancelled") from exc
-        return {"ok": True, "proposal_id": cancelled.proposal_id, "status": cancelled.status}
+        return {
+            "ok": True,
+            "proposal_id": cancelled.proposal_id,
+            "status": cancelled.status,
+        }
 
     @api.get("/ai/jobs/{job_id}")
     def ai_job_status(job_id: str) -> dict[str, Any]:

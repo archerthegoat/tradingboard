@@ -208,7 +208,6 @@ const market: MarketScreenV17 = {
       { symbol: 'TLT', label_zh: '长期美债', ret_1m: 2.3, ret_3m: 4.1, ret_12m_ex1m: -1.0, above_200dma: true, corr_spy_63d: -0.35, lag_sessions: 0 },
     ],
   },
-  event_prompts: [],
   groups: [
     { key: 'equity', title: '股市', cards: [card({ state: 'alert', state_since: '2026-10-30' }), card({ key: 'NDX', label: '纳斯达克100', value: 28004, change_1d: -0.001, change_1m: 1.2, state: 'normal' })] },
     {

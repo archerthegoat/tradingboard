@@ -282,19 +282,8 @@ def test_radar_core_reuses_market_collateral_vol_term_and_caches_events_radar(
         monkeypatch.setattr(radar_screen, "_build_collateral_state", _fail_collateral)
         monkeypatch.setattr(radar_screen, "_build_vol_term_hysteresis", _fail_vol_term)
 
-        ev_calls = 0
-        orig_build_ev = radar_screen._build_enriched_events_radar
-
-        def _counting_ev(c):
-            nonlocal ev_calls
-            ev_calls += 1
-            return orig_build_ev(c)
-
-        monkeypatch.setattr(radar_screen, "_build_enriched_events_radar", _counting_ev)
-
         res1 = radar_screen._build_radar_core_uncached(conn, NOW)
         res2 = radar_screen._build_radar_core_uncached(conn, NOW)
-        assert ev_calls == 1
         assert res1.collateral_state.state_code == ms.collateral_state.state_code
         assert res1.vol_term_hysteresis.term_state == ms.vol_term_hysteresis.term_state
         assert res2.as_of == res1.as_of

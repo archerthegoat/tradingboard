@@ -413,6 +413,8 @@ class StrategyRecordModel(BaseModel):
     max_dd_pct: float | None = None
     total_sharpe_b: float | None = None
     excess_ir_b: float | None = None
+    latest_dsr: float | None = None
+    dsr_m_total_registered: int | None = None
     referenced_events: list[StrategyLineageEventRefModel] = Field(default_factory=list)
     created_at: str
     updated_at: str

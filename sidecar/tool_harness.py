@@ -46,7 +46,9 @@ VALID_TRIGGER_METRICS: frozenset[str] = frozenset(
     }
 )
 VALID_TRIGGER_OPS: frozenset[str] = frozenset({"lt", "le", "gt", "ge"})
-VALID_COMBINER_WEIGHTINGS: frozenset[str] = frozenset({"equal_weight", "inverse_vol", "erc"})
+VALID_COMBINER_WEIGHTINGS: frozenset[str] = frozenset(
+    {"equal_weight", "inverse_vol", "erc"}
+)
 COMBINER_WEIGHTING_ALIASES: Mapping[str, str] = {"inv_vol": "inverse_vol"}
 VALID_COMBINER_REBALANCES: frozenset[str] = frozenset({"monthly", "weekly", "daily"})
 VALID_PRESET_REBALANCES: frozenset[str] = frozenset({"monthly", "weekly"})
@@ -132,7 +134,6 @@ RING0_TOOL_NAMES: frozenset[str] = frozenset(
         "tb_list_triggers_and_watchlist",
         "tb_combine_strategies",
         "tb_get_strategy_or_event_detail",
-        "tb_preview_monte_carlo",
         "tb_preview_strategy_backtest",
         "tb_get_news_and_inbox",
         "tb_get_playbooks_and_pending_dossiers",
@@ -147,7 +148,6 @@ RING1_TOOL_NAMES: frozenset[str] = frozenset(
         "propose_watchlist_sync",
         "propose_pin_combiner_preset",
         "propose_strategy_or_event_explore",
-        "propose_save_monte_carlo",
         "propose_push_catalyst_note",
         "propose_decide_pending_dossier",
         "propose_theme_members_update",
@@ -171,18 +171,24 @@ _ENUM_MAP: Mapping[str, dict[str, Any]] = {
     "comb_w": {"type": "string", "enum": sorted(VALID_COMBINER_WEIGHTINGS)},
     "comb_r": {"type": "string", "enum": sorted(VALID_COMBINER_REBALANCES)},
     "preset_r": {"type": "string", "enum": sorted(VALID_PRESET_REBALANCES)},
-    "item_k": {"type": "string", "enum": ["event", "strategy"]},
-    "mc_m": {"type": "string", "enum": ["block_bootstrap", "garch_fhs", "regime_stress"]},
-    "mc_sm": {
+    "item_k": {"type": "string", "enum": ["strategy"]},
+    "val_m": {
         "type": "string",
-        "enum": ["block_bootstrap", "cbb", "garch_fhs", "regime_stress", "timing_jitter"],
+        "enum": ["ev_ebitda", "ev_sales", "faded_dcf", "forward_pe", "pb"],
     },
-    "val_m": {"type": "string", "enum": ["ev_ebitda", "ev_sales", "faded_dcf", "forward_pe", "pb"]},
     "scope": {"type": "string", "enum": ["macro", "sector", "ticker"]},
     "pillar": {"type": "string", "enum": ["credit", "cross", "rates", "trend", "vol"]},
     "cat": {
         "type": "string",
-        "enum": ["earnings", "geopolitics", "guidance", "macro", "policy", "risk", "sector"],
+        "enum": [
+            "earnings",
+            "geopolitics",
+            "guidance",
+            "macro",
+            "policy",
+            "risk",
+            "sector",
+        ],
     },
     "math_op": {"type": "string", "enum": sorted(VALID_MATH_OPERATIONS)},
     "tgt_k": {"type": "string", "enum": ["screen", "symbol"]},
@@ -216,7 +222,11 @@ def _mk_tool(name: str, desc: str, spec: str, req: str = "") -> dict[str, Any]:
         "function": {
             "name": name,
             "description": desc,
-            "parameters": {"type": "object", "properties": props, "required": req.split()},
+            "parameters": {
+                "type": "object",
+                "properties": props,
+                "required": req.split(),
+            },
         },
     }
 
@@ -231,10 +241,8 @@ _TOOL_ROWS: tuple[str, ...] = (
     "|symbol:s active_only:b|",
     "tb_combine_strategies|[Ring 0 只读] 多策略组合分析与预设（2..5 策略）。"
     "|ids:ia weighting:comb_w rebalance:comb_r cov_window:cw_20|ids",
-    "tb_get_strategy_or_event_detail|[Ring 0 只读] 读取策略(Dev)或事件详情。"
+    "tb_get_strategy_or_event_detail|[Ring 0 只读] 读取策略(Dev)详情（Events 已退役）。"
     "|kind:item_k item_id:i include_tearsheet:b include_timeline:b|kind item_id",
-    "tb_preview_monte_carlo|[Ring 0 只读] 无状态 MC 压力预览(Dev)。"
-    "|strategy_id:i method:mc_m horizon_sessions:i n_paths:i vol_scale:n seed:i|strategy_id",
     "tb_preview_strategy_backtest|[Ring 0 只读] Dev-only 描述性回测预览。|spec:o as_of:s|spec",
     "tb_get_news_and_inbox|[Ring 0 只读] GrokBot 新闻(防注入)及收件箱。"
     "|scope:scope symbol:s pillar:pillar hours:i min_importance:i include_research_inbox:b|",
@@ -256,12 +264,9 @@ _TOOL_ROWS: tuple[str, ...] = (
     "propose_pin_combiner_preset|[Ring 1 提案] 钉选组合配方到 /radar 卡片。"
     "|strategy_ids:ia weighting:comb_w rebalance:preset_r cov_window:cw_60 "
     "preset_key:s|strategy_ids",
-    "propose_strategy_or_event_explore|[Ring 1 提案] Dev 试验/新建/归档卡片。"
+    "propose_strategy_or_event_explore|[Ring 1 提案] Dev 策略试验/新建/归档卡片（Events 已退役）。"
     "|kind:item_k action:exp_a strategy_id:i event_id:i key:s "
     "hypothesis_family:s spec:o|kind action",
-    "propose_save_monte_carlo|[Ring 1 提案] 保存 Dev MC 快照卡片(<=5000)。"
-    "|strategy_id:i event_id:i method:mc_sm scenario:s n_paths:i "
-    "horizon_sessions:i vol_scale:n ruin_threshold_pct:n|method",
     "propose_push_catalyst_note|[Ring 1 提案] 推送催化笔记到 /api/news/briefs。"
     "|scope:scope symbol:s pillar:pillar catalyst_type:cat sentiment:sent importance:i "
     "title:s summary:s tags:sa source_name:s source_url:s published_at:s"
@@ -272,7 +277,9 @@ _TOOL_ROWS: tuple[str, ...] = (
     "（pure_play/supply_chain/ecosystem_giant，pure_play 全局互斥）。"
     "|theme_symbol:s add_members:oa remove_members:sa note:s|theme_symbol",
 )
-OPENAI_TOOLS: tuple[dict[str, Any], ...] = tuple(_mk_tool(*row.split("|", 3)) for row in _TOOL_ROWS)
+OPENAI_TOOLS: tuple[dict[str, Any], ...] = tuple(
+    _mk_tool(*row.split("|", 3)) for row in _TOOL_ROWS
+)
 
 
 def _require(cond: bool, msg: str) -> None:
@@ -346,7 +353,11 @@ def _safe_tool_error(exc: Exception) -> str:
 
 
 def _fmt_opt_num(val: Any, suffix: str = "", digits: int = 2) -> str:
-    if isinstance(val, bool) or not isinstance(val, (int, float)) or not math.isfinite(float(val)):
+    if (
+        isinstance(val, bool)
+        or not isinstance(val, (int, float))
+        or not math.isfinite(float(val))
+    ):
         return "缺失"
     else:
         return f"{float(val):.{digits}f}{suffix}"
@@ -399,12 +410,18 @@ def _build_ticker_rich_card(
             "value": _fmt_opt_num(qf_d.get("price", val_row.get("price"))),
             "delta": _fmt_opt_num(qf_d.get("ret_1d_pct"), "%"),
         },
-        {"label": "5Y PE 分位", "value": _fmt_opt_num(pe_5y.get("percentile_5y"), "%", digits=1)},
+        {
+            "label": "5Y PE 分位",
+            "value": _fmt_opt_num(pe_5y.get("percentile_5y"), "%", digits=1),
+        },
         {
             "label": "Forward PE",
             "value": _fmt_opt_num(val_row.get("forward_pe_fy1"), "x", digits=1),
         },
-        {"label": "Rule of 40", "value": _fmt_opt_num(val_row.get("rule_of_40"), "", digits=1)},
+        {
+            "label": "Rule of 40",
+            "value": _fmt_opt_num(val_row.get("rule_of_40"), "", digits=1),
+        },
     ]
     return _metric_card(
         card_id or f"card_ticker_{symbol}",
@@ -430,7 +447,11 @@ def _execute_ring0_tool(
         _require(base_path is not None, f"Unsupported screen: {screen!r}")
         raw_syms = args.get("symbols")
         syms = (
-            [s for s in (_validate_symbol(x, required=False) for x in raw_syms[:25]) if s]
+            [
+                s
+                for s in (_validate_symbol(x, required=False) for x in raw_syms[:25])
+                if s
+            ]
             if isinstance(raw_syms, list)
             else []
         )
@@ -439,8 +460,14 @@ def _execute_ring0_tool(
             if screen == "sector" and args.get("sector_key")
             else []
         )
-        full_path = f"{base_path}?{urllib.parse.urlencode(params)}" if params else str(base_path)
-        data = context_pack._compact_value(client.request_json("GET", full_path, ring=0))
+        full_path = (
+            f"{base_path}?{urllib.parse.urlencode(params)}"
+            if params
+            else str(base_path)
+        )
+        data = context_pack._compact_value(
+            client.request_json("GET", full_path, ring=0)
+        )
         return data, f"已读取屏幕 {screen}", None
 
     elif name == "tb_get_ticker_facts":
@@ -449,7 +476,8 @@ def _execute_ring0_tool(
         enc = urllib.parse.quote(sym, safe="")
         qf = client.request_json("GET", f"/api/screens/quick-fact/{enc}", ring=0)
         val_row = context_pack._extract_valuation_row(
-            client.request_json("GET", f"/api/screens/valuation?symbols={enc}", ring=0), sym
+            client.request_json("GET", f"/api/screens/valuation?symbols={enc}", ring=0),
+            sym,
         )
         bundle: dict[str, Any] = {
             "symbol": sym,
@@ -476,7 +504,9 @@ def _execute_ring0_tool(
 
     elif name == "tb_list_triggers_and_watchlist":
         sym = _validate_symbol(args.get("symbol"), required=False)
-        qs_pairs = [("active_only", "true" if args.get("active_only", True) else "false")]
+        qs_pairs = [
+            ("active_only", "true" if args.get("active_only", True) else "false")
+        ]
         qs_pairs.extend([("symbol", sym)] if sym is not None else [])
         triggers_raw = client.request_json(
             "GET", f"/api/watchlist/triggers?{urllib.parse.urlencode(qs_pairs)}", ring=0
@@ -484,7 +514,8 @@ def _execute_ring0_tool(
         wl_raw = client.request_json("GET", "/api/screens/watchlist", ring=0)
         items = (
             triggers_raw.get("items")
-            if isinstance(triggers_raw, dict) and isinstance(triggers_raw.get("items"), list)
+            if isinstance(triggers_raw, dict)
+            and isinstance(triggers_raw.get("items"), list)
             else []
         )
         bullets = [
@@ -551,8 +582,14 @@ def _execute_ring0_tool(
             f"多策略组合分析（{len(ids_clean)} 策略 · {weighting}）",
             [
                 {"label": "组合夏普", "value": _fmt_opt_num(stats_d.get("sharpe"))},
-                {"label": "最大回撤", "value": _fmt_opt_num(stats_d.get("max_dd_pct"), "%")},
-                {"label": "年化收益", "value": _fmt_opt_num(stats_d.get("cagr_pct"), "%")},
+                {
+                    "label": "最大回撤",
+                    "value": _fmt_opt_num(stats_d.get("max_dd_pct"), "%"),
+                },
+                {
+                    "label": "年化收益",
+                    "value": _fmt_opt_num(stats_d.get("cagr_pct"), "%"),
+                },
                 {"label": "权重方案", "value": weighting},
             ],
             citation,
@@ -581,79 +618,35 @@ def _execute_ring0_tool(
             }
             if args.get("include_tearsheet", True):
                 out["tearsheet_dev"] = context_pack._compact_value(
-                    _safe_opt_get(client, f"/api/strategies/{item_id}/tearsheet?split=dev_only")
+                    _safe_opt_get(
+                        client, f"/api/strategies/{item_id}/tearsheet?split=dev_only"
+                    )
                 )
             else:
                 pass
             return out, f"已读取策略 #{item_id}（Dev 样本）详情", None
         elif kind == "event":
-            out_ev: dict[str, Any] = {
-                "event": context_pack._compact_value(
-                    client.request_json("GET", f"/api/events/{item_id}", ring=0)
-                )
-            }
-            if args.get("include_timeline", True):
-                out_ev["timeline"] = context_pack._compact_value(
-                    _safe_opt_get(client, f"/api/events/{item_id}/timeline")
-                )
-            else:
-                pass
-            return out_ev, f"已读取事件 #{item_id} 详情与时间线", None
+            raise ValueError("Events verification stack retired in v23 PR 4")
         else:
-            raise ValueError(f"kind must be 'strategy' or 'event' (got {kind!r})")
+            raise ValueError(f"kind must be 'strategy' (got {kind!r})")
 
     elif name == "tb_preview_monte_carlo":
-        sid = _validate_positive_int(args.get("strategy_id"), "strategy_id")
-        method = str(args.get("method") or "block_bootstrap").strip().lower()
-        method = method if method in _ENUM_MAP["mc_m"]["enum"] else "block_bootstrap"
-        horizon = max(63, min(1260, int(args.get("horizon_sessions") or 252)))
-        n_paths = max(200, min(2000, int(args.get("n_paths") or 1000)))
-        vol_scale = max(0.5, min(2.5, float(args.get("vol_scale") or 1.0)))
-        seed = max(1, min(999999, int(args.get("seed") or 42)))
-        qs = urllib.parse.urlencode(
-            {
-                "strategy_id": sid,
-                "method": method,
-                "horizon_sessions": horizon,
-                "n_paths": n_paths,
-                "vol_scale": vol_scale,
-                "seed": seed,
-            }
-        )
-        preview = client.request_json("GET", f"/api/math/monte-carlo/preview?{qs}", ring=0)
-        rep = preview.get("report", preview) if isinstance(preview, dict) else {}
-        rep_d = rep if isinstance(rep, Mapping) else {}
-        mdd = (
-            rep_d.get("max_drawdown_pct")
-            if isinstance(rep_d.get("max_drawdown_pct"), Mapping)
-            else {}
-        )
-        cagr = rep_d.get("cagr_pct") if isinstance(rep_d.get("cagr_pct"), Mapping) else {}
-        card = _metric_card(
-            f"card_mc_preview_{sid}_{method}",
-            f"策略 #{sid} 蒙特卡洛预览（{method} · {n_paths} 路径）",
-            [
-                {"label": "P50 年化", "value": _fmt_opt_num(cagr.get("p50"), "%")},
-                {"label": "P95 回撤", "value": _fmt_opt_num(mdd.get("p95"), "%")},
-                {"label": "波动缩放", "value": f"{vol_scale:.2f}x"},
-                {"label": "样本拆分", "value": "dev_only"},
-            ],
-            citation,
-            tone="warn",
-        )
-        return context_pack._compact_value(preview), f"已完成策略 #{sid} MC 压力预览", card
+        raise ValueError("Monte Carlo stack retired in v23 PR 4")
 
     elif name == "tb_preview_strategy_backtest":
         spec = args.get("spec")
         _require(
-            isinstance(spec, Mapping), "spec object is required for tb_preview_strategy_backtest"
+            isinstance(spec, Mapping),
+            "spec object is required for tb_preview_strategy_backtest",
         )
         assert isinstance(spec, Mapping)
         body: dict[str, Any] = {"spec": dict(spec)}
         body.update({"as_of": str(args["as_of"]).strip()} if args.get("as_of") else {})
         return (
             context_pack._compact_value(
-                client.request_json("POST", "/api/strategies/backtest", json_body=body, ring=0)
+                client.request_json(
+                    "POST", "/api/strategies/backtest", json_body=body, ring=0
+                )
             ),
             "已完成无状态 Dev-only 回测预览",
             None,
@@ -672,7 +665,10 @@ def _execute_ring0_tool(
         ]
         qs_pairs.append(("hours", str(max(1, min(720, int(args.get("hours") or 72))))))
         qs_pairs.append(
-            ("min_importance", str(max(1, min(3, int(args.get("min_importance") or 1)))))
+            (
+                "min_importance",
+                str(max(1, min(3, int(args.get("min_importance") or 1)))),
+            )
         )
         news_items = context_pack._normalize_news_items(
             client.request_json(
@@ -692,7 +688,9 @@ def _execute_ring0_tool(
     elif name == "tb_get_playbooks_and_pending_dossiers":
         sym = _validate_symbol(args.get("symbol"), required=False)
         pqs = f"?symbol={urllib.parse.quote(sym, safe='')}" if sym else ""
-        pending = client.request_json("GET", f"/api/valuation/dossiers/pending{pqs}", ring=0)
+        pending = client.request_json(
+            "GET", f"/api/valuation/dossiers/pending{pqs}", ring=0
+        )
         items = (
             pending.get("items")
             if isinstance(pending, dict) and isinstance(pending.get("items"), list)
@@ -704,7 +702,9 @@ def _execute_ring0_tool(
                 ds = it.get("delta_summary")
                 verd = ds.get("verdict", "new") if isinstance(ds, dict) else "new"
                 base_t = _fmt_opt_num(it.get("base_target"))
-                bullets.append(f"{it.get('symbol')} v{it.get('version')}: Base={base_t} ({verd})")
+                bullets.append(
+                    f"{it.get('symbol')} v{it.get('version')}: Base={base_t} ({verd})"
+                )
             else:
                 pass
         card_pb = (
@@ -733,7 +733,9 @@ def _execute_ring0_tool(
             args, client=client, inbox_reader=inbox_reader, citation=citation
         )
     elif name == "tb_explain_screen_or_symbol":
-        return _execute_tb_explain_screen_or_symbol(args, client=client, citation=citation)
+        return _execute_tb_explain_screen_or_symbol(
+            args, client=client, citation=citation
+        )
     else:
         raise ValueError(f"Unknown Ring 0 tool: {name!r}")
 
@@ -812,7 +814,9 @@ def _execute_tb_run_math(
         op in VALID_MATH_OPERATIONS,
         f"Unsupported math operation {op!r}; allowed: {sorted(VALID_MATH_OPERATIONS)}",
     )
-    body: dict[str, Any] = dict(args["params"]) if isinstance(args.get("params"), Mapping) else {}
+    body: dict[str, Any] = (
+        dict(args["params"]) if isinstance(args.get("params"), Mapping) else {}
+    )
     for opt_k in (
         "symbol",
         "series_key",
@@ -824,7 +828,9 @@ def _execute_tb_run_math(
         "basis",
     ):
         body.update(
-            {opt_k: args[opt_k]} if opt_k not in body and args.get(opt_k) is not None else {}
+            {opt_k: args[opt_k]}
+            if opt_k not in body and args.get(opt_k) is not None
+            else {}
         )
     if op != "stationarity" and "series_key" in body:
         sk_val = body.pop("series_key")
@@ -846,7 +852,11 @@ def _execute_tb_run_math(
             pass
         raw_syms = body.get("symbols")
         if isinstance(raw_syms, list) and raw_syms:
-            syms = [s for s in (_validate_symbol(x, required=False) for x in raw_syms[:30]) if s]
+            syms = [
+                s
+                for s in (_validate_symbol(x, required=False) for x in raw_syms[:30])
+                if s
+            ]
             qs_pairs.extend([("symbols", ",".join(syms))] if syms else [])
         elif isinstance(raw_syms, str) and raw_syms.strip():
             qs_pairs.append(("symbols", raw_syms.strip().upper()))
@@ -877,7 +887,11 @@ def _execute_tb_run_math(
         subtitle="Core /api/math/*（严禁心算 · dev_only）",
     )
     return (
-        {"operation": op, "oos_accessed": False, "result": context_pack._compact_value(res)},
+        {
+            "operation": op,
+            "oos_accessed": False,
+            "result": context_pack._compact_value(res),
+        },
         f"已执行确定性算子 {op}",
         card,
     )
@@ -895,18 +909,26 @@ def _execute_tb_get_research_inbox(
     days = max(1, min(30, int(raw_days if raw_days is not None else 7)))
     source = "core_api"
     try:
-        payload = client.request_json("GET", f"/api/screens/research-inbox?days={days}", ring=0)
+        payload = client.request_json(
+            "GET", f"/api/screens/research-inbox?days={days}", ring=0
+        )
     except tb_client.TradingBoardClientError:
         if inbox_reader is not None:
             payload = inbox_reader(days)
             source = "local_inbox_fallback"
         else:
             raise
-    out = dict(payload) if isinstance(payload, Mapping) else {"days": [], "promote_ready_cards": []}
+    out = (
+        dict(payload)
+        if isinstance(payload, Mapping)
+        else {"days": [], "promote_ready_cards": []}
+    )
     out["oos_accessed"] = False
     out["source"] = source
     cards = (
-        out.get("promote_ready_cards") if isinstance(out.get("promote_ready_cards"), list) else []
+        out.get("promote_ready_cards")
+        if isinstance(out.get("promote_ready_cards"), list)
+        else []
     )
     bullets = [
         f"{c.get('name', 'unnamed')} ({c.get('kind', 'strategy')}) · "
@@ -1020,7 +1042,9 @@ def _extract_expected_ranges(vol_raw: Mapping[str, Any]) -> dict[str, Any] | Non
         else:
             pass
         horizons_out: dict[str, dict[str, Any]] = {}
-        raw_horizons = item.get("horizons") if isinstance(item.get("horizons"), list) else []
+        raw_horizons = (
+            item.get("horizons") if isinstance(item.get("horizons"), list) else []
+        )
         for h_item in raw_horizons:
             if not isinstance(h_item, Mapping):
                 continue
@@ -1040,7 +1064,9 @@ def _extract_expected_ranges(vol_raw: Mapping[str, Any]) -> dict[str, Any] | Non
                 else None
             )
             raw_1s = (
-                h_item.get("raw_1sigma") if isinstance(h_item.get("raw_1sigma"), Mapping) else None
+                h_item.get("raw_1sigma")
+                if isinstance(h_item.get("raw_1sigma"), Mapping)
+                else None
             )
             if calibrated and band_68 is not None:
                 band_source = "gex_band_68"
@@ -1055,10 +1081,15 @@ def _extract_expected_ranges(vol_raw: Mapping[str, Any]) -> dict[str, Any] | Non
                 "band_source": band_source,
                 "low": context_pack._finite_float(chosen.get("low")),
                 "high": context_pack._finite_float(chosen.get("high")),
-                "raw_sigma_pct": context_pack._finite_float(h_item.get("raw_sigma_pct")),
+                "raw_sigma_pct": context_pack._finite_float(
+                    h_item.get("raw_sigma_pct")
+                ),
                 "regime_obs_count": h_item.get("regime_obs_count"),
             }
-            if h_item.get("event_1d_iv_key") and h_item.get("event_1d_sigma_pct") is not None:
+            if (
+                h_item.get("event_1d_iv_key")
+                and h_item.get("event_1d_sigma_pct") is not None
+            ):
                 h_entry["event_1d_iv_key"] = str(h_item.get("event_1d_iv_key"))
                 h_entry["event_1d_sigma_pct"] = context_pack._finite_float(
                     h_item.get("event_1d_sigma_pct")
@@ -1097,7 +1128,9 @@ def _extract_expected_ranges(vol_raw: Mapping[str, Any]) -> dict[str, Any] | Non
         return None
     else:
         return {
-            "basis": str(er.get("basis") or "gex_calibrated_statistical_dispersion_not_sr_wall"),
+            "basis": str(
+                er.get("basis") or "gex_calibrated_statistical_dispersion_not_sr_wall"
+            ),
             "symbols": symbols_out,
         }
 
@@ -1106,7 +1139,11 @@ def _extract_vol_event_risk(vol_raw: Any) -> dict[str, Any]:
     vd = vol_raw if isinstance(vol_raw, Mapping) else {}
     v1d = vd.get("vix1d") if isinstance(vd.get("vix1d"), Mapping) else {}
     vvix = vd.get("vvix") if isinstance(vd.get("vvix"), Mapping) else {}
-    ratio = vd.get("vix1d_vix_ratio") if isinstance(vd.get("vix1d_vix_ratio"), Mapping) else {}
+    ratio = (
+        vd.get("vix1d_vix_ratio")
+        if isinstance(vd.get("vix1d_vix_ratio"), Mapping)
+        else {}
+    )
     mv = (
         vd.get("weekly_implied_move_pct")
         if isinstance(vd.get("weekly_implied_move_pct"), Mapping)
@@ -1163,10 +1200,14 @@ def _execute_tb_explain_sector(
 ) -> tuple[Any, str, dict[str, Any]]:
     enc = urllib.parse.quote(sym, safe="")
     with ThreadPoolExecutor(max_workers=3) as pool:
-        f_sec = pool.submit(_safe_opt_get, client, f"/api/screens/sector?symbol={enc}&period=day")
+        f_sec = pool.submit(
+            _safe_opt_get, client, f"/api/screens/sector?symbol={enc}&period=day"
+        )
         f_news = (
             pool.submit(
-                _safe_opt_get, client, f"/api/news/briefs?scope=sector&symbol={enc}&hours=72"
+                _safe_opt_get,
+                client,
+                f"/api/news/briefs?scope=sector&symbol={enc}&hours=72",
             )
             if include_news
             else None
@@ -1267,7 +1308,11 @@ def _extract_screen_metrics(
 
     if screen == "macro_charts":
         subtitle = "信用利差 · 收益率曲线 · 汇率套息最新观测"
-        cs = sd.get("credit_spreads") if isinstance(sd.get("credit_spreads"), Mapping) else {}
+        cs = (
+            sd.get("credit_spreads")
+            if isinstance(sd.get("credit_spreads"), Mapping)
+            else {}
+        )
         yc = sd.get("yield_curve") if isinstance(sd.get("yield_curve"), Mapping) else {}
         baa_p = (
             sd.get("baa10y_percentiles")
@@ -1288,7 +1333,11 @@ def _extract_screen_metrics(
                 else {}
             )
         )
-        jpy = fpc.get("jpy_carry_alert") if isinstance(fpc.get("jpy_carry_alert"), Mapping) else {}
+        jpy = (
+            fpc.get("jpy_carry_alert")
+            if isinstance(fpc.get("jpy_carry_alert"), Mapping)
+            else {}
+        )
         hy_val = _latest_finite_num(cs.get("hy_oas"))
         baa_val = _latest_finite_num(cs.get("baa10y"))
         if baa_val is None:
@@ -1319,9 +1368,13 @@ def _extract_screen_metrics(
         else:
             pass
         if sp_2s10s is not None:
-            metrics.append({"label": "2s10s 利差", "value": _fmt_opt_num(sp_2s10s, "%", 2)})
+            metrics.append(
+                {"label": "2s10s 利差", "value": _fmt_opt_num(sp_2s10s, "%", 2)}
+            )
         elif sp_2s10s_bp is not None:
-            metrics.append({"label": "2s10s 利差", "value": _fmt_opt_num(sp_2s10s_bp, "bp", 0)})
+            metrics.append(
+                {"label": "2s10s 利差", "value": _fmt_opt_num(sp_2s10s_bp, "bp", 0)}
+            )
         else:
             pass
         if usdjpy is not None:
@@ -1331,20 +1384,35 @@ def _extract_screen_metrics(
 
     elif screen == "market":
         subtitle = "四柱因果压力 · 抵押品三态 · 核心宏观锚点"
-        ms_stress = sd.get("macro_stress") if isinstance(sd.get("macro_stress"), Mapping) else {}
+        ms_stress = (
+            sd.get("macro_stress")
+            if isinstance(sd.get("macro_stress"), Mapping)
+            else {}
+        )
         summary_d = sd.get("summary") if isinstance(sd.get("summary"), Mapping) else {}
         concl = (
-            summary_d.get("conclusion") if isinstance(summary_d.get("conclusion"), Mapping) else {}
+            summary_d.get("conclusion")
+            if isinstance(summary_d.get("conclusion"), Mapping)
+            else {}
         )
         today_d = sd.get("today") if isinstance(sd.get("today"), Mapping) else {}
         env_d = (
-            today_d.get("environment") if isinstance(today_d.get("environment"), Mapping) else {}
+            today_d.get("environment")
+            if isinstance(today_d.get("environment"), Mapping)
+            else {}
         )
-        coll = sd.get("collateral_state") if isinstance(sd.get("collateral_state"), Mapping) else {}
+        coll = (
+            sd.get("collateral_state")
+            if isinstance(sd.get("collateral_state"), Mapping)
+            else {}
+        )
         stressed_cnt = ms_stress.get("stressed_pillar_count")
         avail_cnt = ms_stress.get("available_pillar_count")
         regime_lbl = str(
-            ms_stress.get("state_label") or concl.get("name") or env_d.get("conclusion") or ""
+            ms_stress.get("state_label")
+            or concl.get("name")
+            or env_d.get("conclusion")
+            or ""
         ).strip()
         coll_lbl = str(coll.get("label_zh") or coll.get("state_code") or "").strip()
         if coll_lbl.lower() == "unknown":
@@ -1378,7 +1446,9 @@ def _extract_screen_metrics(
             and not isinstance(avail_cnt, bool)
             and avail_cnt > 0
         ):
-            metrics.append({"label": "宏观压力", "value": f"{stressed_cnt}/{avail_cnt}"})
+            metrics.append(
+                {"label": "宏观压力", "value": f"{stressed_cnt}/{avail_cnt}"}
+            )
         else:
             pass
         if regime_lbl:
@@ -1407,14 +1477,21 @@ def _extract_screen_metrics(
         subtitle = "隐含波动期限结构 · 事件风险波动"
         iv_curve = sd.get("iv_curve") if isinstance(sd.get("iv_curve"), Mapping) else {}
         vix_val: float | None = None
-        for pt in iv_curve.get("points") if isinstance(iv_curve.get("points"), list) else ():
-            if isinstance(pt, Mapping) and str(pt.get("key") or "").strip().upper() == "VIX":
+        for pt in (
+            iv_curve.get("points") if isinstance(iv_curve.get("points"), list) else ()
+        ):
+            if (
+                isinstance(pt, Mapping)
+                and str(pt.get("key") or "").strip().upper() == "VIX"
+            ):
                 vix_val = context_pack._finite_float(pt.get("value"))
                 break
             else:
                 pass
         ratio_val: float | None = None
-        for r_it in iv_curve.get("ratios") if isinstance(iv_curve.get("ratios"), list) else ():
+        for r_it in (
+            iv_curve.get("ratios") if isinstance(iv_curve.get("ratios"), list) else ()
+        ):
             if (
                 isinstance(r_it, Mapping)
                 and str(r_it.get("key") or "").strip().upper() == "VIX_VIX3M"
@@ -1424,19 +1501,25 @@ def _extract_screen_metrics(
             else:
                 pass
         if ratio_val is None and isinstance(sd.get("vol_term_hysteresis"), Mapping):
-            ratio_val = context_pack._finite_float(sd["vol_term_hysteresis"].get("ratio"))
+            ratio_val = context_pack._finite_float(
+                sd["vol_term_hysteresis"].get("ratio")
+            )
         else:
             pass
         vol_s = _extract_vol_event_risk(sd)
         v1d_val = context_pack._finite_float(vol_s.get("vix1d"))
         vvix_val = context_pack._finite_float(vol_s.get("vvix"))
-        spx_1w = context_pack._finite_float(vol_s["weekly_implied_move_pct"].get("spx_1w_pct"))
+        spx_1w = context_pack._finite_float(
+            vol_s["weekly_implied_move_pct"].get("spx_1w_pct")
+        )
         if vix_val is not None:
             metrics.append({"label": "VIX", "value": _fmt_opt_num(vix_val, "", 2)})
         else:
             pass
         if ratio_val is not None:
-            metrics.append({"label": "VIX/VIX3M", "value": _fmt_opt_num(ratio_val, "", 2)})
+            metrics.append(
+                {"label": "VIX/VIX3M", "value": _fmt_opt_num(ratio_val, "", 2)}
+            )
         else:
             pass
         if v1d_val is not None or vvix_val is not None:
@@ -1449,7 +1532,9 @@ def _extract_screen_metrics(
         else:
             pass
         if spx_1w is not None:
-            metrics.append({"label": "SPX 周度 ±1σ", "value": _fmt_opt_num(spx_1w, "%", 2)})
+            metrics.append(
+                {"label": "SPX 周度 ±1σ", "value": _fmt_opt_num(spx_1w, "%", 2)}
+            )
         else:
             pass
         spx_gex = vol_s.get("spx_gex")
@@ -1459,11 +1544,15 @@ def _extract_screen_metrics(
             g_lbl = _GEX_REGIME_LABELS.get(g_reg, g_reg)
             dix_val = context_pack._finite_float(spx_gex.get("dix_pct"))
             if g_val is not None:
-                metrics.append({"label": "SPX GEX", "value": f"{g_val:+.2f}B · {g_lbl}"})
+                metrics.append(
+                    {"label": "SPX GEX", "value": f"{g_val:+.2f}B · {g_lbl}"}
+                )
             else:
                 pass
             if dix_val is not None:
-                metrics.append({"label": "SPX DIX", "value": _fmt_opt_num(dix_val, "%", 1)})
+                metrics.append(
+                    {"label": "SPX DIX", "value": _fmt_opt_num(dix_val, "%", 1)}
+                )
             else:
                 pass
         else:
@@ -1472,7 +1561,9 @@ def _extract_screen_metrics(
         if isinstance(er_summary, Mapping):
             extra["expected_ranges"] = er_summary
             er_syms = (
-                er_summary.get("symbols") if isinstance(er_summary.get("symbols"), Mapping) else {}
+                er_summary.get("symbols")
+                if isinstance(er_summary.get("symbols"), Mapping)
+                else {}
             )
             for sym in ("SPX", "QQQ"):
                 s_entry = er_syms.get(sym)
@@ -1481,10 +1572,16 @@ def _extract_screen_metrics(
                 else:
                     pass
                 h_map = (
-                    s_entry.get("horizons") if isinstance(s_entry.get("horizons"), Mapping) else {}
+                    s_entry.get("horizons")
+                    if isinstance(s_entry.get("horizons"), Mapping)
+                    else {}
                 )
                 h1 = h_map.get("1d") if isinstance(h_map.get("1d"), Mapping) else None
-                if h1 is not None and h1.get("low") is not None and h1.get("high") is not None:
+                if (
+                    h1 is not None
+                    and h1.get("low") is not None
+                    and h1.get("high") is not None
+                ):
                     tag = "校准" if h1.get("calibrated") is True else "纯IV"
                     metrics.append(
                         {
@@ -1496,10 +1593,14 @@ def _extract_screen_metrics(
                     pass
                 prior = s_entry.get("prior_1d_check")
                 if sym == "SPX" and isinstance(prior, Mapping) and prior.get("status"):
-                    p_lbl = _PRIOR_CHECK_LABELS.get(str(prior["status"]), str(prior["status"]))
+                    p_lbl = _PRIOR_CHECK_LABELS.get(
+                        str(prior["status"]), str(prior["status"])
+                    )
                     rz = context_pack._finite_float(prior.get("realized_z"))
                     rz_txt = f" ({rz:+.2f}σ)" if rz is not None else ""
-                    metrics.append({"label": "SPX 昨日检验", "value": f"{p_lbl}{rz_txt}"})
+                    metrics.append(
+                        {"label": "SPX 昨日检验", "value": f"{p_lbl}{rz_txt}"}
+                    )
                 else:
                     pass
         else:
@@ -1512,7 +1613,8 @@ def _extract_screen_metrics(
         ma200 = context_pack._finite_float(internal.get("above_ma200_pct"))
         raw_st = str(sd.get("breadth_state") or "").strip()
         state_lbl = str(
-            sd.get("breadth_state_label_zh") or ("" if raw_st.lower() == "unknown" else raw_st)
+            sd.get("breadth_state_label_zh")
+            or ("" if raw_st.lower() == "unknown" else raw_st)
         ).strip()
         net_hl = internal.get("net_new_high_52w")
         if ma50 is not None:
@@ -1520,7 +1622,9 @@ def _extract_screen_metrics(
         else:
             pass
         if ma200 is not None:
-            metrics.append({"label": "MA200 广度", "value": _fmt_opt_num(ma200, "%", 1)})
+            metrics.append(
+                {"label": "MA200 广度", "value": _fmt_opt_num(ma200, "%", 1)}
+            )
         else:
             pass
         if state_lbl:
@@ -1595,7 +1699,9 @@ def _extract_screen_metrics(
         trig_raw = _safe_opt_get(client, "/api/watchlist/triggers?active_only=true")
         if isinstance(trig_raw, Mapping) and isinstance(trig_raw.get("items"), list):
             extra["active_triggers_count"] = len(trig_raw["items"])
-            metrics.append({"label": "生效触发器", "value": str(len(trig_raw["items"]))})
+            metrics.append(
+                {"label": "生效触发器", "value": str(len(trig_raw["items"]))}
+            )
         else:
             pass
 
@@ -1623,9 +1729,13 @@ def _execute_tb_explain_screen_or_symbol(
         enc = urllib.parse.quote(sym, safe="")
         with ThreadPoolExecutor(max_workers=6) as pool:
             f_qf = pool.submit(_safe_opt_get, client, f"/api/screens/quick-fact/{enc}")
-            f_val = pool.submit(_safe_opt_get, client, f"/api/screens/valuation?symbols={enc}")
+            f_val = pool.submit(
+                _safe_opt_get, client, f"/api/screens/valuation?symbols={enc}"
+            )
             f_trig = pool.submit(
-                _safe_opt_get, client, f"/api/watchlist/triggers?active_only=true&symbol={enc}"
+                _safe_opt_get,
+                client,
+                f"/api/watchlist/triggers?active_only=true&symbol={enc}",
             )
             f_act = pool.submit(_safe_opt_get, client, f"/api/valuation/dossiers/{enc}")
             f_pend = pool.submit(
@@ -1633,12 +1743,16 @@ def _execute_tb_explain_screen_or_symbol(
             )
             f_news = (
                 pool.submit(
-                    _safe_opt_get, client, f"/api/news/briefs?scope=ticker&symbol={enc}&hours=72"
+                    _safe_opt_get,
+                    client,
+                    f"/api/news/briefs?scope=ticker&symbol={enc}&hours=72",
                 )
                 if include_news
                 else None
             )
-            f_math = pool.submit(_safe_vol_math_post, client, sym) if include_math else None
+            f_math = (
+                pool.submit(_safe_vol_math_post, client, sym) if include_math else None
+            )
             qf = f_qf.result()
             val_raw = f_val.result()
             trig_raw = f_trig.result()
@@ -1695,12 +1809,18 @@ def _execute_tb_explain_screen_or_symbol(
         }
         if screen == "radar":
             sd = screen_raw if isinstance(screen_raw, Mapping) else {}
-            dv = sd.get("daily_verdict") if isinstance(sd.get("daily_verdict"), Mapping) else {}
+            dv = (
+                sd.get("daily_verdict")
+                if isinstance(sd.get("daily_verdict"), Mapping)
+                else {}
+            )
             with ThreadPoolExecutor(max_workers=3) as pool:
                 f_sec = pool.submit(_safe_opt_get, client, "/api/screens/sectors")
                 f_vol = pool.submit(_safe_opt_get, client, "/api/screens/volatility")
                 f_news = (
-                    pool.submit(_safe_opt_get, client, "/api/news/briefs?scope=macro&hours=72")
+                    pool.submit(
+                        _safe_opt_get, client, "/api/news/briefs?scope=macro&hours=72"
+                    )
                     if include_news
                     else None
                 )
@@ -1712,13 +1832,17 @@ def _execute_tb_explain_screen_or_symbol(
             bundle_sc["sectors_summary"] = sec_s
             bundle_sc["volatility"] = vol_s
             if include_news:
-                bundle_sc["untrusted_news_data"] = context_pack.wrap_untrusted_news_data(
-                    context_pack._normalize_news_items(macro_news_raw)
+                bundle_sc["untrusted_news_data"] = (
+                    context_pack.wrap_untrusted_news_data(
+                        context_pack._normalize_news_items(macro_news_raw)
+                    )
                 )
             else:
                 pass
             ms_stress = (
-                sd.get("macro_stress") if isinstance(sd.get("macro_stress"), Mapping) else {}
+                sd.get("macro_stress")
+                if isinstance(sd.get("macro_stress"), Mapping)
+                else {}
             )
             prod = (
                 sd.get("production_summary")
@@ -1735,7 +1859,11 @@ def _execute_tb_explain_screen_or_symbol(
             metrics = [
                 {
                     "label": "宏观状态",
-                    "value": str(ms_stress.get("state_label") or dv.get("posture_label") or "缺失"),
+                    "value": str(
+                        ms_stress.get("state_label")
+                        or dv.get("posture_label")
+                        or "缺失"
+                    ),
                 },
             ]
             if (
@@ -1745,13 +1873,17 @@ def _execute_tb_explain_screen_or_symbol(
                 and not isinstance(avail_c, bool)
                 and avail_c > 0
             ):
-                metrics.append({"label": "宏观压力", "value": f"{stressed_c}/{avail_c}"})
+                metrics.append(
+                    {"label": "宏观压力", "value": f"{stressed_c}/{avail_c}"}
+                )
             else:
                 pass
             if p1_hc is not None:
                 metrics.append({"label": "P1 系数", "value": f"{p1_hc:.1f}×"})
             elif comb_exp is not None:
-                metrics.append({"label": "目标暴露", "value": _fmt_opt_num(comb_exp, "%", 1)})
+                metrics.append(
+                    {"label": "目标暴露", "value": _fmt_opt_num(comb_exp, "%", 1)}
+                )
             else:
                 pass
             metrics.extend(
@@ -1784,9 +1916,13 @@ def _execute_tb_explain_screen_or_symbol(
             )
             bundle_sc.update(extra_fields)
             if include_news:
-                bundle_sc["untrusted_news_data"] = context_pack.wrap_untrusted_news_data(
-                    context_pack._normalize_news_items(
-                        _safe_opt_get(client, "/api/news/briefs?scope=macro&hours=72")
+                bundle_sc["untrusted_news_data"] = (
+                    context_pack.wrap_untrusted_news_data(
+                        context_pack._normalize_news_items(
+                            _safe_opt_get(
+                                client, "/api/news/briefs?scope=macro&hours=72"
+                            )
+                        )
                     )
                 )
             else:
@@ -1803,7 +1939,9 @@ def _execute_tb_explain_screen_or_symbol(
                 card_sc = None
         return bundle_sc, f"已完成 {screen} 盘面一键拆解", card_sc
     else:
-        raise ValueError(f"target_kind must be 'symbol' or 'screen' (got {target_kind!r})")
+        raise ValueError(
+            f"target_kind must be 'symbol' or 'screen' (got {target_kind!r})"
+        )
 
 
 _TV_TICKER_RE = re.compile(r"^[A-Z][A-Z0-9._\-]{0,23}$")
@@ -1984,11 +2122,15 @@ def _norm_sym_list(raw_list: Any, fallback: list[str]) -> list[str]:
     if raw_list is None:
         return list(fallback)
     else:
-        _require(isinstance(raw_list, list), "plan and portfolio must be arrays of ticker symbols")
+        _require(
+            isinstance(raw_list, list),
+            "plan and portfolio must be arrays of ticker symbols",
+        )
         out: list[str] = []
         for item in raw_list:
             _require(
-                isinstance(item, str), "plan and portfolio items must be ticker symbol strings"
+                isinstance(item, str),
+                "plan and portfolio items must be ticker symbol strings",
             )
             s = _validate_symbol(item, required=False)
             if s is not None and s not in out:
@@ -2008,7 +2150,8 @@ def _validate_trigger_entry(raw: Mapping[str, Any], prefix: str = "") -> dict[st
         f"{prefix}metric invalid: {metric!r}; allowed: {sorted(VALID_TRIGGER_METRICS)}",
     )
     _require(
-        op in VALID_TRIGGER_OPS, f"{prefix}op invalid: {op!r}; allowed: {sorted(VALID_TRIGGER_OPS)}"
+        op in VALID_TRIGGER_OPS,
+        f"{prefix}op invalid: {op!r}; allowed: {sorted(VALID_TRIGGER_OPS)}",
     )
     val = _validate_finite_float(raw.get("value"), f"{prefix}value")
     return {
@@ -2034,14 +2177,21 @@ def _propose_ring1_tool(
             body = _validate_trigger_entry(args)
             sym, op_sym = body["symbol"], _OP_SYMBOLS[body["op"]]
             diff = [f"+ 新增触发器: {sym} {body['metric']} {op_sym} {body['value']}"]
-            diff.extend([f"+ 备注（已自动规范化）: {body['note']}"] if body["note"] else [])
+            diff.extend(
+                [f"+ 备注（已自动规范化）: {body['note']}"] if body["note"] else []
+            )
             return store.create_proposal(
                 tool_name=name,
                 title=f"新增 {sym} 观察触发器",
                 summary=f"{sym} {body['metric']} {op_sym} {body['value']}",
                 diff_lines=diff,
                 payload={"kind": "trigger_create", "body": body, "symbol": sym},
-                invalidate_scopes=["watchlist_triggers", "watchlist", "radar", f"triggers:{sym}"],
+                invalidate_scopes=[
+                    "watchlist_triggers",
+                    "watchlist",
+                    "radar",
+                    f"triggers:{sym}",
+                ],
             )
         elif action == "patch":
             tid = _validate_positive_int(args.get("trigger_id"), "trigger_id")
@@ -2164,7 +2314,12 @@ def _propose_ring1_tool(
         prune = bool(args.get("prune", False))
         prune_watch = bool(args.get("prune_watch", False))
         # Fail closed when an omitted bucket requires current Core state (prevents accidental wipe).
-        if not port_supplied or not plan_supplied or prune or explicit_prune_buckets is not None:
+        if (
+            not port_supplied
+            or not plan_supplied
+            or prune
+            or explicit_prune_buckets is not None
+        ):
             wl_screen = client.request_json("GET", "/api/screens/watchlist", ring=0)
         else:
             wl_screen = _safe_opt_get(client, "/api/screens/watchlist")
@@ -2179,7 +2334,11 @@ def _propose_ring1_tool(
             else:
                 pass
             b_key = str(bucket_obj.get("key") or "").strip().lower()
-            b_rows = bucket_obj.get("rows") if isinstance(bucket_obj.get("rows"), list) else []
+            b_rows = (
+                bucket_obj.get("rows")
+                if isinstance(bucket_obj.get("rows"), list)
+                else []
+            )
             for row in b_rows:
                 if not isinstance(row, dict):
                     continue
@@ -2221,7 +2380,9 @@ def _propose_ring1_tool(
         else:
             cand_plan = list(cur_plan)
 
-        cand_watch = _norm_sym_list(args.get("watch"), []) if watch_supplied else list(cur_watch)
+        cand_watch = (
+            _norm_sym_list(args.get("watch"), []) if watch_supplied else list(cur_watch)
+        )
 
         new_port_set = set(new_port)
         new_plan = [s for s in cand_plan if s not in new_port_set]
@@ -2251,8 +2412,12 @@ def _propose_ring1_tool(
             pass
         added_port = [s for s in new_port if s not in cur_port]
         added_plan = [s for s in new_plan if s not in cur_plan]
-        added_watch = [s for s in new_watch if s not in cur_watch] if watch_supplied else []
-        kept_union = (port_or_plan_set | set(new_watch)) if watch_supplied else port_or_plan_set
+        added_watch = (
+            [s for s in new_watch if s not in cur_watch] if watch_supplied else []
+        )
+        kept_union = (
+            (port_or_plan_set | set(new_watch)) if watch_supplied else port_or_plan_set
+        )
         if prune_buckets is not None:
             pool_map = {"portfolio": cur_port, "plan": cur_plan, "watch": cur_watch}
             scoped_cur: set[str] = set()
@@ -2260,10 +2425,14 @@ def _propose_ring1_tool(
                 scoped_cur.update(pool_map.get(bk, []))
             pruned = sorted(scoped_cur - kept_union)
         elif prune:
-            pruned = sorted((set(cur_plan) | set(cur_port) | set(cur_watch)) - kept_union)
+            pruned = sorted(
+                (set(cur_plan) | set(cur_port) | set(cur_watch)) - kept_union
+            )
         else:
             pruned = []
-        pruned_watch = sorted(set(cur_watch) - kept_union) if (not prune and prune_watch) else []
+        pruned_watch = (
+            sorted(set(cur_watch) - kept_union) if (not prune and prune_watch) else []
+        )
         diff = (
             ([f"+ 加入 portfolio: {', '.join(added_port)}"] if added_port else [])
             + ([f"+ 加入 plan: {', '.join(added_plan)}"] if added_plan else [])
@@ -2329,7 +2498,9 @@ def _propose_ring1_tool(
             if raw_cw is None
             else max(MIN_PRESET_COV_WINDOW, min(MAX_PRESET_COV_WINDOW, int(raw_cw)))
         )
-        preset_key = str(args.get("preset_key") or "radar_default").strip() or "radar_default"
+        preset_key = (
+            str(args.get("preset_key") or "radar_default").strip() or "radar_default"
+        )
         body = {
             "preset_key": preset_key,
             "strategy_ids": ids_clean,
@@ -2356,9 +2527,7 @@ def _propose_ring1_tool(
             str(args.get("kind") or "strategy").strip().lower(),
             str(args.get("action") or "explore").strip().lower(),
         )
-        _require(
-            kind in ("strategy", "event"), f"kind must be 'strategy' or 'event' (got {kind!r})"
-        )
+        _require(kind == "strategy", "Events verification stack retired in v23 PR 4")
         if action == "archive":
             _require(kind == "strategy", "Only strategies support archive via Sidecar")
             sid = _validate_positive_int(args.get("strategy_id"), "strategy_id")
@@ -2373,122 +2542,69 @@ def _propose_ring1_tool(
             )
         elif action == "create":
             spec = args.get("spec")
-            _require(isinstance(spec, Mapping), "spec object is required when action='create'")
+            _require(
+                isinstance(spec, Mapping),
+                "spec object is required when action='create'",
+            )
             assert isinstance(spec, Mapping)
-            if kind == "strategy":
-                key = str(args.get("key") or "").strip()
-                _require(bool(key), "key is required for strategy creation")
-                return store.create_proposal(
-                    tool_name=name,
-                    title=f"保存新策略草稿：{key}",
-                    summary=f"创建策略草稿 {key}（status=draft）",
-                    diff_lines=[f"+ POST /api/strategies (key={key})"],
-                    payload={"kind": "strategy_create", "body": {"key": key, "spec": dict(spec)}},
-                    invalidate_scopes=["strategies", "radar"],
-                )
-            else:
-                ev_k = spec.get("key", "event")
-                return store.create_proposal(
-                    tool_name=name,
-                    title=f"保存新事件草稿：{ev_k}",
-                    summary=f"创建事件草稿 {ev_k}",
-                    diff_lines=[f"+ POST /api/events (key={ev_k})"],
-                    payload={"kind": "event_create", "body": dict(spec)},
-                    invalidate_scopes=["events", "radar"],
-                )
+            key = str(args.get("key") or "").strip()
+            _require(bool(key), "key is required for strategy creation")
+            return store.create_proposal(
+                tool_name=name,
+                title=f"保存新策略草稿：{key}",
+                summary=f"创建策略草稿 {key}（status=draft）",
+                diff_lines=[f"+ POST /api/strategies (key={key})"],
+                payload={
+                    "kind": "strategy_create",
+                    "body": {"key": key, "spec": dict(spec)},
+                },
+                invalidate_scopes=["strategies", "radar"],
+            )
         elif action == "explore":
             warn = (
                 "⚠️ 不可逆账本提醒：运行 explore 试验将写入不可篡改的 SHA-256 哈希链账本"
                 "并计入多假设检验 FDR 分母（严格 Dev-only，不消耗 OOS 配额）。"
             )
-            id_key, trial_tbl = (
-                ("strategy_id", "strategy_trials")
-                if kind == "strategy"
-                else ("event_id", "event_trials")
-            )
             item_id = (
-                _validate_positive_int(args.get(id_key), id_key)
-                if args.get(id_key) is not None
+                _validate_positive_int(args.get("strategy_id"), "strategy_id")
+                if args.get("strategy_id") is not None
                 else None
             )
             spec = dict(args["spec"]) if isinstance(args.get("spec"), Mapping) else None
             _require(
-                item_id is not None or spec is not None, f"{kind} explore requires {id_key} or spec"
+                item_id is not None or spec is not None,
+                "strategy explore requires strategy_id or spec",
             )
             body_ex: dict[str, Any] = {"mode": "explore", "actor": "agent"}
-            body_ex.update({id_key: item_id} if item_id is not None else {})
+            body_ex.update({"strategy_id": item_id} if item_id is not None else {})
             body_ex.update({"spec": spec} if spec is not None else {})
-            if kind == "event":
-                fam = str(args.get("hypothesis_family") or "custom").strip() or "custom"
-                body_ex["hypothesis_family"] = fam
-                diff_line = (
-                    f"+ POST /api/events/trials (mode=explore, event_id={item_id}, family={fam})"
-                )
-            else:
-                diff_line = f"+ POST /api/strategies/trials (mode=explore, strategy_id={item_id})"
-            kind_zh = "策略" if kind == "strategy" else "事件"
+            diff_line = f"+ POST /api/strategies/trials (mode=explore, strategy_id={item_id})"
             return store.create_proposal(
                 tool_name=name,
-                title=f"运行{kind_zh} Dev Explore 试验（#{item_id or 'draft'}）",
-                summary=f"写入 {trial_tbl} 账本（后台队列执行，严格 Dev-only）",
+                title=f"运行策略 Dev Explore 试验（#{item_id or 'draft'}）",
+                summary="写入 strategy_trials 账本（后台队列执行，严格 Dev-only）",
                 diff_lines=[diff_line, "! 严格 Dev-only，零 OOS 解封"],
-                payload={"kind": f"{kind}_explore", "body": body_ex},
-                invalidate_scopes=[f"{kind}s" if kind == "event" else "strategies", "radar"],
+                payload={"kind": "strategy_explore", "body": body_ex},
+                invalidate_scopes=[
+                    f"{kind}s" if kind == "event" else "strategies",
+                    "radar",
+                ],
                 ledger_warning=warn,
             )
         else:
-            raise ValueError(f"Unsupported action {action!r} (allowed: explore/create/archive)")
+            raise ValueError(
+                f"Unsupported action {action!r} (allowed: explore/create/archive)"
+            )
 
     elif name == "propose_save_monte_carlo":
-        sid = (
-            _validate_positive_int(args.get("strategy_id"), "strategy_id")
-            if args.get("strategy_id") is not None
-            else None
-        )
-        eid = (
-            _validate_positive_int(args.get("event_id"), "event_id")
-            if args.get("event_id") is not None
-            else None
-        )
-        _require(
-            sid is not None or eid is not None,
-            "propose_save_monte_carlo requires strategy_id or event_id",
-        )
-        method = str(args.get("method") or "block_bootstrap").strip().lower()
-        n_paths = int(args.get("n_paths") or 2000)
-        _require(
-            50 <= n_paths <= tb_client.MAX_SIMULATION_PATHS,
-            f"n_paths must be in 50..{tb_client.MAX_SIMULATION_PATHS}",
-        )
-        body_mc: dict[str, Any] = {
-            "method": method,
-            "n_paths": n_paths,
-            "split": "dev_only",
-            "save": True,
-            "actor": "agent",
-        }
-        for opt_k, opt_v in (("strategy_id", sid), ("event_id", eid)):
-            body_mc.update({opt_k: opt_v} if opt_v is not None else {})
-        for opt_k in ("scenario", "horizon_sessions", "vol_scale", "ruin_threshold_pct"):
-            body_mc.update({opt_k: args[opt_k]} if args.get(opt_k) is not None else {})
-        is_async = n_paths > 1000
-        mode_note = "（将进入后台 1-slot 队列执行）" if is_async else "（同步快速执行）"
-        return store.create_proposal(
-            tool_name=name,
-            title=f"持久化保存蒙特卡洛压力快照（{method}）",
-            summary=f"目标 #{sid or eid} · {n_paths} 路径 · dev_only {mode_note}",
-            diff_lines=[
-                f"+ POST /api/simulations (method={method}, n_paths={n_paths}, "
-                "split=dev_only, save=true)"
-            ],
-            payload={"kind": "save_monte_carlo", "body": body_mc, "async": is_async},
-            invalidate_scopes=["simulations", "strategies"],
-        )
+        raise ValueError("Monte Carlo stack retired in v23 PR 4")
 
     elif name == "propose_push_catalyst_note":
         scope = str(args.get("scope") or "macro").strip().lower()
         _require(scope in _ENUM_MAP["scope"]["enum"], f"Invalid scope: {scope!r}")
-        sym = _validate_symbol(args.get("symbol"), required=(scope in ("sector", "ticker")))
+        sym = _validate_symbol(
+            args.get("symbol"), required=(scope in ("sector", "ticker"))
+        )
         sentiment = int(args.get("sentiment") or 0)
         _require(sentiment in (-1, 0, 1), "sentiment must be -1, 0, or 1")
         importance = max(1, min(3, int(args.get("importance") or 2)))
@@ -2501,7 +2617,9 @@ def _propose_ring1_tool(
         _require(bool(title and summary), "title and summary are required")
         clean_tags = [
             t
-            for raw_t in (args.get("tags") if isinstance(args.get("tags"), list) else [])[:10]
+            for raw_t in (
+                args.get("tags") if isinstance(args.get("tags"), list) else []
+            )[:10]
             if (
                 t := context_pack.sanitize_research_text(
                     raw_t, strict_action_words=True, max_len=36
@@ -2524,11 +2642,14 @@ def _propose_ring1_tool(
             )
             or "sidecar-analyst",
             "source_url": str(src_raw).strip()
-            if isinstance(src_raw, str) and str(src_raw).strip().lower().startswith("https://")
+            if isinstance(src_raw, str)
+            and str(src_raw).strip().lower().startswith("https://")
             else None,
             "published_at": str(
                 args.get("published_at")
-                or datetime.now(UTC).isoformat(timespec="seconds").replace("+00:00", "Z")
+                or datetime.now(UTC)
+                .isoformat(timespec="seconds")
+                .replace("+00:00", "Z")
             ),
         }
         scopes = ["news", "radar"] + ([f"quick_fact:{sym}"] if sym else [])
@@ -2551,7 +2672,8 @@ def _propose_ring1_tool(
         ver = _validate_positive_int(args.get("version"), "version")
         act = str(args.get("action") or "").strip().lower()
         _require(
-            act in ("approve", "reject", "ignore"), "action must be approve, reject, or ignore"
+            act in ("approve", "reject", "ignore"),
+            "action must be approve, reject, or ignore",
         )
         note = context_pack.sanitize_research_text(
             args.get("note") or "", strict_action_words=True, max_len=400
@@ -2593,7 +2715,9 @@ def _propose_ring1_tool(
         add_list: list[dict[str, Any]] = []
         add_seen: set[str] = set()
         for idx, entry in enumerate(raw_add if isinstance(raw_add, list) else ()):
-            _require(isinstance(entry, Mapping), f"add_members[{idx}] must be an object")
+            _require(
+                isinstance(entry, Mapping), f"add_members[{idx}] must be an object"
+            )
             assert isinstance(entry, Mapping)
             m_sym = str(entry.get("symbol") or "").strip().upper()
             _require(
@@ -2637,7 +2761,8 @@ def _propose_ring1_tool(
         themes_raw = client.request_json("GET", "/api/themes", ring=0)
         themes_list = (
             themes_raw.get("themes")
-            if isinstance(themes_raw, Mapping) and isinstance(themes_raw.get("themes"), list)
+            if isinstance(themes_raw, Mapping)
+            and isinstance(themes_raw.get("themes"), list)
             else None
         )
         _require(
@@ -2676,7 +2801,9 @@ def _propose_ring1_tool(
                 else:
                     pass
 
-        _require(target_theme is not None, f"Theme {theme_sym} not found in active themes")
+        _require(
+            target_theme is not None, f"Theme {theme_sym} not found in active themes"
+        )
         assert target_theme is not None
         _require(
             str(target_theme.get("asset_class") or "").strip().lower() == "basket",
@@ -2686,7 +2813,9 @@ def _propose_ring1_tool(
         cur_members: list[dict[str, Any]] = []
         old_role_by_sym: dict[str, str] = {}
         for mem in (
-            target_theme.get("members") if isinstance(target_theme.get("members"), list) else ()
+            target_theme.get("members")
+            if isinstance(target_theme.get("members"), list)
+            else ()
         ):
             if not isinstance(mem, Mapping):
                 continue
@@ -2717,7 +2846,9 @@ def _propose_ring1_tool(
                     {
                         "symbol": esym,
                         "role": upd["role"],
-                        "note": upd["note"] if upd["note"] is not None else existing["note"],
+                        "note": upd["note"]
+                        if upd["note"] is not None
+                        else existing["note"],
                     }
                 )
             else:
@@ -2731,7 +2862,9 @@ def _propose_ring1_tool(
             else:
                 pass
 
-        index_count = sum(1 for m in result_members if m["role"] in ("pure_play", "supply_chain"))
+        index_count = sum(
+            1 for m in result_members if m["role"] in ("pure_play", "supply_chain")
+        )
         _require(
             len(result_members) >= 1 and index_count >= 1,
             f"{theme_sym} must retain at least 1 pure_play or supply_chain index member",
@@ -2824,7 +2957,9 @@ def propose_ring1_action(
     return _propose_ring1_tool(cleaned_name, args, client=client, store=store)
 
 
-def _extract_generation(result: Any, client: tb_client.TradingBoardClient) -> int | None:
+def _extract_generation(
+    result: Any, client: tb_client.TradingBoardClient
+) -> int | None:
     if isinstance(result, dict):
         rg = result.get("generation", result.get("new_generation"))
         if isinstance(rg, int) and not isinstance(rg, bool):
@@ -2833,7 +2968,9 @@ def _extract_generation(result: Any, client: tb_client.TradingBoardClient) -> in
             pass
     else:
         pass
-    gen, _ = context_pack._extract_generation_and_as_of(_safe_opt_get(client, "/api/status"))
+    gen, _ = context_pack._extract_generation_and_as_of(
+        _safe_opt_get(client, "/api/status")
+    )
     return gen
 
 
@@ -2843,7 +2980,6 @@ _SIMPLE_RING1_DISPATCH: Mapping[str, tuple[str, str]] = {
     "watchlist_sync": ("PUT", "/api/watchlist/sync"),
     "pin_combiner_preset": ("PUT", "/api/strategies/combine/preset"),
     "strategy_create": ("POST", "/api/strategies"),
-    "event_create": ("POST", "/api/events"),
     "push_catalyst_note": ("POST", "/api/news/briefs"),
 }
 
@@ -2899,7 +3035,9 @@ def execute_confirmed_proposal(
     if kind in _SIMPLE_RING1_DISPATCH:
         method, path = _SIMPLE_RING1_DISPATCH[kind]
         return _sync_result(
-            client.request_json(method, path, json_body=p["body"], ring=1), client, scopes
+            client.request_json(method, path, json_body=p["body"], ring=1),
+            client,
+            scopes,
         )
     elif kind == "trigger_patch":
         return _sync_result(
@@ -2922,7 +3060,9 @@ def execute_confirmed_proposal(
         )
     elif kind == "strategy_archive":
         return _sync_result(
-            client.request_json("POST", f"/api/strategies/{int(p['strategy_id'])}/archive", ring=1),
+            client.request_json(
+                "POST", f"/api/strategies/{int(p['strategy_id'])}/archive", ring=1
+            ),
             client,
             scopes,
         )
@@ -2930,7 +3070,10 @@ def execute_confirmed_proposal(
         sym = urllib.parse.quote(str(p["symbol"]), safe="")
         return _sync_result(
             client.request_json(
-                "POST", f"/api/valuation/dossiers/{sym}/decide", json_body=p["body"], ring=1
+                "POST",
+                f"/api/valuation/dossiers/{sym}/decide",
+                json_body=p["body"],
+                ring=1,
             ),
             client,
             scopes,
@@ -2942,7 +3085,8 @@ def execute_confirmed_proposal(
         )
         raw_added = (
             put_res.get("added_symbols")
-            if isinstance(put_res, Mapping) and isinstance(put_res.get("added_symbols"), list)
+            if isinstance(put_res, Mapping)
+            and isinstance(put_res.get("added_symbols"), list)
             else p.get("added_symbols")
         )
         to_refresh: list[str] = []
@@ -2969,7 +3113,10 @@ def execute_confirmed_proposal(
                     timeout=30.0,
                 )
                 refresh_chunks.append(ref_resp)
-            except (tb_client.TradingBoardClientError, context_pack.SidecarIsolationError) as exc:
+            except (
+                tb_client.TradingBoardClientError,
+                context_pack.SidecarIsolationError,
+            ) as exc:
                 refresh_warnings.append(_safe_tool_error(exc))
         out_res: dict[str, Any] = (
             dict(put_res) if isinstance(put_res, Mapping) else {"update": put_res}
@@ -2983,14 +3130,16 @@ def execute_confirmed_proposal(
         else:
             pass
         return _sync_result(out_res, client, scopes)
-    elif kind in ("strategy_explore", "event_explore"):
+    elif kind == "strategy_explore":
         target_path, body = (
-            ("/api/strategies/trials" if kind == "strategy_explore" else "/api/events/trials"),
+            "/api/strategies/trials",
             dict(p["body"]),
         )
 
         def _run_explore(progress: action_store.JobProgressCallback) -> dict[str, Any]:
-            progress(20, "running_explore_trial", "正在核心引擎执行 Dev-only 试验并写入账本")
+            progress(
+                20, "running_explore_trial", "正在核心引擎执行 Dev-only 试验并写入账本"
+            )
             res_exp = client.request_json(
                 "POST", target_path, json_body=body, ring=1, timeout=120.0
             )
@@ -3007,7 +3156,9 @@ def execute_confirmed_proposal(
         if p.get("async"):
 
             def _run_mc(progress: action_store.JobProgressCallback) -> dict[str, Any]:
-                progress(20, "running_monte_carlo", "正在运行蒙特卡洛压力仿真并保存快照")
+                progress(
+                    20, "running_monte_carlo", "正在运行蒙特卡洛压力仿真并保存快照"
+                )
                 res_mc = client.request_json(
                     "POST", "/api/simulations", json_body=body_mc, ring=1, timeout=120.0
                 )
@@ -3021,7 +3172,9 @@ def execute_confirmed_proposal(
             return _enqueue_job(job_queue, proposal, scopes, _run_mc)
         else:
             return _sync_result(
-                client.request_json("POST", "/api/simulations", json_body=body_mc, ring=1),
+                client.request_json(
+                    "POST", "/api/simulations", json_body=body_mc, ring=1
+                ),
                 client,
                 scopes,
             )
@@ -3053,7 +3206,9 @@ def _sanitize_history(
             kept_rev.append(msg)
             used += msg_len
         elif not kept_rev and max_total_chars > 0:
-            kept_rev.append({"role": msg["role"], "content": msg["content"][-max_total_chars:]})
+            kept_rev.append(
+                {"role": msg["role"], "content": msg["content"][-max_total_chars:]}
+            )
             used = max_total_chars
             break
         else:
@@ -3141,7 +3296,9 @@ def _compact_digest_json(
         orig_len = orig_sizes.setdefault(best_idx, best_len)
         excess = len(raw) - max_chars
         cur_data = items[best_idx]["data"]
-        already_trunc = isinstance(cur_data, Mapping) and cur_data.get("_truncated") is True
+        already_trunc = (
+            isinstance(cur_data, Mapping) and cur_data.get("_truncated") is True
+        )
         if already_trunc:
             next_keep = best_len // 2 if best_len > 64 else 0
         else:
@@ -3262,7 +3419,9 @@ def _normalize_ui_context(
                 sym = context_pack._clean_text(ch.get("symbol") or "", max_len=32)
                 skeys = ch.get("seriesKeys")
                 sk_str = (
-                    ", ".join(context_pack._clean_text(k, max_len=32) for k in skeys[:6] if k)
+                    ", ".join(
+                        context_pack._clean_text(k, max_len=32) for k in skeys[:6] if k
+                    )
                     if isinstance(skeys, list)
                     else ""
                 )
@@ -3279,7 +3438,9 @@ def _normalize_ui_context(
                 smetrics = ch.get("summaryMetrics")
                 if smetrics:
                     compact_m = json.dumps(
-                        context_pack._compact_value(smetrics, key_name="summaryMetrics"),
+                        context_pack._compact_value(
+                            smetrics, key_name="summaryMetrics"
+                        ),
                         ensure_ascii=False,
                         sort_keys=True,
                     )
@@ -3350,7 +3511,12 @@ def stream_harness_chat(
         else "radar"
     )
     hash_inputs: list[Any] = [
-        {"generation": generation, "as_of": as_of, "page": page_val, "status": status_snapshot}
+        {
+            "generation": generation,
+            "as_of": as_of,
+            "page": page_val,
+            "status": status_snapshot,
+        }
     ]
 
     def _cur_hash() -> tuple[str, str]:
@@ -3371,13 +3537,19 @@ def stream_harness_chat(
             "generation": generation,
             "page": page_val,
             "mode": mode,
-            "model": ds_client.config.deep_model if mode == "deep" else ds_client.config.fast_model,
+            "model": ds_client.config.deep_model
+            if mode == "deep"
+            else ds_client.config.fast_model,
             "oos_accessed": False,
             "conversation_id": conversation_id,
         },
     )
     ui_context_for_block = (
-        {k: v for k, v in norm_ui_ctx.items() if k not in ("attachedModules", "attached_modules")}
+        {
+            k: v
+            for k, v in norm_ui_ctx.items()
+            if k not in ("attachedModules", "attached_modules")
+        }
         if isinstance(norm_ui_ctx, Mapping)
         else None
     )
@@ -3454,7 +3626,11 @@ def stream_harness_chat(
                         pass
                 elif ctype == "done":
                     round_finish_reason = str(chunk.get("finish_reason") or "stop")
-                    round_usage = chunk.get("usage") if isinstance(chunk.get("usage"), dict) else {}
+                    round_usage = (
+                        chunk.get("usage")
+                        if isinstance(chunk.get("usage"), dict)
+                        else {}
+                    )
                 else:
                     pass
             resp = deepseek_client.DeepSeekResponse(
@@ -3518,7 +3694,11 @@ def stream_harness_chat(
             "content": resp.content,
             "tool_calls": [tc.to_openai_dict() for tc in resp.tool_calls],
         }
-        amsg.update({"reasoning_content": resp.reasoning_content} if resp.reasoning_content else {})
+        amsg.update(
+            {"reasoning_content": resp.reasoning_content}
+            if resp.reasoning_content
+            else {}
+        )
         messages.append(amsg)
         for tc in resp.tool_calls:
             if _is_cancelled():
@@ -3527,8 +3707,12 @@ def stream_harness_chat(
                 pass
             ring: Literal[0, 1] = 1 if tc.name in RING1_TOOL_NAMES else 0
             if total_tool_calls >= MAX_TOOL_CALLS:
-                err_b = f"Tool call budget reached (max {MAX_TOOL_CALLS} calls per turn)"
-                digest.append({"tool": tc.name, "ring": ring, "status": "error", "error": err_b})
+                err_b = (
+                    f"Tool call budget reached (max {MAX_TOOL_CALLS} calls per turn)"
+                )
+                digest.append(
+                    {"tool": tc.name, "ring": ring, "status": "error", "error": err_b}
+                )
                 messages.append(
                     {
                         "role": "tool",
@@ -3543,7 +3727,9 @@ def stream_harness_chat(
                 parsed_args = tc.parsed_arguments()
             except ValueError as exc:
                 err = _safe_tool_error(exc)
-                digest.append({"tool": tc.name, "ring": ring, "status": "error", "error": err})
+                digest.append(
+                    {"tool": tc.name, "ring": ring, "status": "error", "error": err}
+                )
                 yield (
                     "tool_trace",
                     {
@@ -3592,16 +3778,37 @@ def stream_harness_chat(
                     else:
                         pass
                     dur = int((time.monotonic() - t0) * 1000)
-                    tr = {"call_id": tc.id, "tool_name": tc.name, "ring": 0, "status": "ok"}
+                    tr = {
+                        "call_id": tc.id,
+                        "tool_name": tc.name,
+                        "ring": 0,
+                        "status": "ok",
+                    }
                     yield ("tool_trace", {**tr, "summary": summary, "duration_ms": dur})
-                    digest.append({"tool": tc.name, "ring": 0, "summary": summary, "data": payload})
+                    digest.append(
+                        {
+                            "tool": tc.name,
+                            "ring": 0,
+                            "summary": summary,
+                            "data": payload,
+                        }
+                    )
                     raw_out = json.dumps(payload, ensure_ascii=False)
-                    messages.append({"role": "tool", "tool_call_id": tc.id, "content": raw_out})
+                    messages.append(
+                        {"role": "tool", "tool_call_id": tc.id, "content": raw_out}
+                    )
                 elif tc.name in RING1_TOOL_NAMES:
-                    prop = _propose_ring1_tool(tc.name, parsed_args, client=client, store=store)
+                    prop = _propose_ring1_tool(
+                        tc.name, parsed_args, client=client, store=store
+                    )
                     dur = int((time.monotonic() - t0) * 1000)
                     yield ("action_proposal", prop.to_public_dict())
-                    tr1 = {"call_id": tc.id, "tool_name": tc.name, "ring": 1, "status": "proposed"}
+                    tr1 = {
+                        "call_id": tc.id,
+                        "tool_name": tc.name,
+                        "ring": 1,
+                        "status": "proposed",
+                    }
                     summ = f"已生成确认卡片：{prop.title}"
                     yield ("tool_trace", {**tr1, "summary": summ, "duration_ms": dur})
                     info = {
@@ -3612,7 +3819,10 @@ def stream_harness_chat(
                         "diff_lines": prop.diff_lines,
                     }
                     digest.append({"tool": tc.name, "ring": 1, **info})
-                    msg_d = {**info, "instruction": "请告知用户点击确认卡片执行，切勿宣称已写入。"}
+                    msg_d = {
+                        **info,
+                        "instruction": "请告知用户点击确认卡片执行，切勿宣称已写入。",
+                    }
                     messages.append(
                         {
                             "role": "tool",
@@ -3621,14 +3831,25 @@ def stream_harness_chat(
                         }
                     )
                 else:
-                    raise context_pack.SidecarIsolationError(f"Blocked unknown tool: {tc.name!r}")
+                    raise context_pack.SidecarIsolationError(
+                        f"Blocked unknown tool: {tc.name!r}"
+                    )
             except Exception as exc:
                 err, dur = _safe_tool_error(exc), int((time.monotonic() - t0) * 1000)
-                digest.append({"tool": tc.name, "ring": ring, "status": "error", "error": err})
-                tr_e = {"call_id": tc.id, "tool_name": tc.name, "ring": ring, "status": "error"}
+                digest.append(
+                    {"tool": tc.name, "ring": ring, "status": "error", "error": err}
+                )
+                tr_e = {
+                    "call_id": tc.id,
+                    "tool_name": tc.name,
+                    "ring": ring,
+                    "status": "error",
+                }
                 yield ("tool_trace", {**tr_e, "error": err, "duration_ms": dur})
                 err_j = json.dumps({"error": err}, ensure_ascii=False)
-                messages.append({"role": "tool", "tool_call_id": tc.id, "content": err_j})
+                messages.append(
+                    {"role": "tool", "tool_call_id": tc.id, "content": err_j}
+                )
 
     if _is_cancelled():
         return
@@ -3669,7 +3890,10 @@ def stream_harness_chat(
         if final_fast.content:
             txt = (
                 final_fast.content
-                if (final_citation in final_fast.content or "[tb_data_hash:" in final_fast.content)
+                if (
+                    final_citation in final_fast.content
+                    or "[tb_data_hash:" in final_fast.content
+                )
                 else f"{final_fast.content.rstrip()}\n\n{final_citation}"
             )
             yield ("delta", {"text": txt})

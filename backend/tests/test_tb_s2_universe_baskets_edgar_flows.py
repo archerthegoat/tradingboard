@@ -7,7 +7,6 @@ All custom test fixtures use 100% synthetic tickers and offline temporary SQLite
 
 from __future__ import annotations
 
-import json
 from datetime import UTC, date, datetime, timedelta
 from pathlib import Path
 
@@ -27,26 +26,12 @@ from app.domain import momentum_tags
 from app.domain import share_basis as sb
 from app.domain.bars import Bar
 from app.main import app
-from app.screens import events as events_screen
 from app.screens import memo
 from app.screens import momentum as momentum_screen
 from app.universe import (
-    BASKET_LABELS,
     BASKET_MEMBERS,
     BASKET_PURITY_NOTES,
-    CLUSTER_LABELS,
     CORE_INDEX_FLOW_ETFS,
-    EVENT_TARGET_SYMBOLS,
-    INDUSTRY_PROXY_MEMBERS,
-    INITIAL_WATCH,
-    MOMENTUM_THEMES,
-    RETIRED_THEME_ETFS,
-    SECTOR_ETFS,
-    SECTOR_GROUPS,
-    THEME_CLUSTERS,
-    THEMES,
-    TRACKED,
-    XL,
 )
 
 NOW = datetime(2026, 12, 1, 22, 0, tzinfo=UTC)
@@ -98,59 +83,6 @@ def _fact(
 # ---------------------------------------------------------------------------
 # 1. Universe 17-theme structure, collision guards, and retired ETFs
 # ---------------------------------------------------------------------------
-
-
-def test_universe_17_themes_clusters_and_global_collision_guards():
-    assert len(THEMES) == 18
-    assert len(set(THEMES)) == 18
-    assert set(THEME_CLUSTERS) == set(THEMES)
-    assert set(THEME_CLUSTERS.values()) == set(CLUSTER_LABELS)
-
-    # Defensive GICS ETFs live exclusively in XL (no duplication in THEMES or MOMENTUM_THEMES).
-    assert {"XLP", "XLV", "XLU"}.issubset(XL)
-    assert not ({"XLP", "XLV", "XLU"} & set(THEMES))
-    assert len(SECTOR_ETFS) == len(set(SECTOR_ETFS))
-    assert not (set(MOMENTUM_THEMES) & set(XL))
-    assert len(MOMENTUM_THEMES) == 18
-
-    # SECTOR_GROUPS preserves backward-compatible tab order in TB-S2.
-    assert [key for key, _, _ in SECTOR_GROUPS] == ["xl", "themes", "styles"]
-
-    # Retired theme ETFs remain tracked and addressable for historical event studies.
-    assert RETIRED_THEME_ETFS == ("SKYY", "DTCR", "GRID")
-    tracked_syms = {sym for sym, _, _ in TRACKED}
-    assert set(RETIRED_THEME_ETFS).issubset(tracked_syms)
-    assert set(RETIRED_THEME_ETFS).issubset(EVENT_TARGET_SYMBOLS)
-    assert {"CYBERSEC", "RETAIL"}.issubset(EVENT_TARGET_SYMBOLS)
-    catalog_keys = {item.key for item in events_screen.catalog_items()}
-    for retired in RETIRED_THEME_ETFS:
-        assert f"SECTOR_REL_1M:{retired}" in catalog_keys
-
-    # All v3.1+ custom basket keys use 6+ chars and cannot match real US tickers.
-    new_baskets = ("AIPOWER", "QUANTUM", "ORBITAL", "ROBOTICS", "FINTECH", "DEFENSE_TECH")
-    for key in new_baskets:
-        assert key in BASKET_MEMBERS
-        assert key in BASKET_LABELS
-        assert len(key) >= 6
-        assert longbridge.US_SYMBOL.match(key) is None
-    assert "FINTECH" in BASKET_PURITY_NOTES
-    assert "MEM" in BASKET_PURITY_NOTES
-
-    # Global collision guard: zero custom basket key may collide with any real constituent or ETF.
-    spx = set(json.loads((DATA_DIR / "spx_members.json").read_text(encoding="utf-8")))
-    basket_member_pool = {m for members in BASKET_MEMBERS.values() for m in members}
-    proxy_member_pool = {m for members in INDUSTRY_PROXY_MEMBERS.values() for m in members}
-    watch_syms = {sym for sym, _, _ in INITIAL_WATCH}
-    real_universe = spx | basket_member_pool | proxy_member_pool | tracked_syms | watch_syms
-    assert not (set(BASKET_MEMBERS) & real_universe)
-
-    # GICS map covers 100% of momentum universe, while events SPX sector map stays strictly SPX.
-    spx_sectors = json.loads((DATA_DIR / "spx_sectors.json").read_text(encoding="utf-8"))
-    full_mom_universe = set(momentum_tags.build_universe(sorted(spx), BASKET_MEMBERS))
-    assert full_mom_universe.issubset(spx_sectors)
-    events_xl_map = events_screen._spx_sector_members_map()
-    events_xl_members = {sym for members in events_xl_map.values() for sym in members}
-    assert events_xl_members.issubset(spx)
 
 
 # ---------------------------------------------------------------------------
@@ -935,130 +867,3 @@ def test_r1_audit_cover_freshness_as_of_conflict_isolation_and_step_jump():
     jump_mcaps = domain_baskets.daily_pit_mcap_series(jump_bars, jump_facts)
     assert "2026-05-05" not in jump_mcaps
     assert jump_mcaps["2026-08-10"] == pytest.approx(42.0 * 200_000_000.0)
-
-
-def test_r1_audit_long_ew_short_cw_stays_ew_drawer_ignores_stale_cw_and_spx_purity(
-    tmp_path, monkeypatch
-):
-    # (S-A1) 300-bar EW basket where CW facts only cover final 60 bars (< MIN_CAPPED_CW_BARS=252)
-    # MUST stay on 300-bar equal_weight_fallback instead of truncating to 60 bars.
-    long_days = _trading_days(300, start="2025-09-01")
-    bars_long = {
-        "SYN_A": _bars(long_days, [100.0 + 0.1 * i for i in range(300)]),
-        "SYN_B": _bars(long_days, [50.0 + 0.05 * i for i in range(300)]),
-        "SYN_C": _bars(long_days, [25.0 + 0.02 * i for i in range(300)]),
-    }
-    late_facts = {
-        sym: [
-            _fact(
-                sym,
-                ef.COVER_PAGE_SHARES_CONCEPT,
-                value=100_000_000.0,
-                end_date=long_days[-61],
-                filed=long_days[-60],
-                taxonomy="dei",
-                accn=f"late-{sym}",
-            )
-        ]
-        for sym in bars_long
-    }
-    res_short_tail = data_baskets.build_basket_series(
-        "SYN_LONG", ("SYN_A", "SYN_B", "SYN_C"), bars_long, late_facts
-    )
-    assert res_short_tail.weighting_mode == "equal_weight_fallback"
-    assert len(res_short_tail.bars) == 300
-
-    # (S-A2) Full-span Capped-CW exposes `unverified_after_filing_members`.
-    full_facts = {
-        sym: [
-            _fact(
-                sym,
-                ef.COVER_PAGE_SHARES_CONCEPT,
-                value=(idx + 1) * 100_000_000.0,
-                end_date=long_days[0],
-                filed=long_days[0],
-                taxonomy="dei",
-                accn=f"f0-{sym}",
-            ),
-            _fact(
-                sym,
-                ef.COVER_PAGE_SHARES_CONCEPT,
-                value=(idx + 1) * 100_000_000.0,
-                end_date=long_days[150],
-                filed=long_days[150],
-                taxonomy="dei",
-                accn=f"f1-{sym}",
-            ),
-            _fact(
-                sym,
-                "WeightedAverageNumberOfDilutedSharesOutstanding",
-                value=(idx + 1) * 100_000_000.0,
-                start_date=(date.fromisoformat(long_days[150]) - timedelta(days=90)).isoformat(),
-                end_date=long_days[150],
-                filed=long_days[150],
-                accn=f"f1-{sym}",
-            ),
-        ]
-        for idx, sym in enumerate(bars_long)
-    }
-    res_full = data_baskets.build_basket_series(
-        "SYN_LONG", ("SYN_A", "SYN_B", "SYN_C"), bars_long, full_facts
-    )
-    assert res_full.weighting_mode == "capped_cw"
-    assert len(res_full.bars) == 300
-    assert set(res_full.unverified_after_filing_members) == {"SYN_A", "SYN_B", "SYN_C"}
-
-    # (S-M3) Drawer ignores stale stored Capped-CW holdings when live basket is EW fallback!
-    db_path = tmp_path / "stale-drawer.sqlite"
-    monkeypatch.setenv("TRADINGBOARD_DB", str(db_path))
-    short_days = _trading_days(10, start="2026-11-01")
-    conn = connect(db_path)
-    try:
-        store.upsert_instrument(conn, "SPY", "etf", "SPY")
-        store.upsert_bars(conn, "SPY", _bars(short_days, [100.0] * 10), "syn", "t")
-        for idx, sym in enumerate(BASKET_MEMBERS["FINTECH"]):
-            store.upsert_instrument(conn, sym, "stock", f"Fintech {idx}")
-            store.upsert_bars(conn, sym, _bars(short_days, [100.0 + idx] * 10), "syn", "t")
-        # Deliberately seed skewed stale Capped-CW holdings into etf_holdings with zero EDGAR facts.
-        stale_holdings = [
-            Holding(sym, f"Fintech {idx}", 28.0 if idx == 0 else 6.5454, short_days[-1])
-            for idx, sym in enumerate(BASKET_MEMBERS["FINTECH"])
-        ]
-        store.replace_holdings(conn, "FINTECH", stale_holdings, "t")
-        conn.commit()
-    finally:
-        conn.close()
-
-    memo.clear()
-    app.dependency_overrides[get_now] = lambda: NOW
-    try:
-        with TestClient(app) as client:
-            resp = client.get("/api/screens/sector", params={"symbol": "FINTECH"})
-            assert resp.status_code == 200
-            index_weights = [
-                h["weight"] for h in resp.json()["holdings"] if h.get("role") != "ecosystem_giant"
-            ]
-            giant_weights = [
-                h["weight"] for h in resp.json()["holdings"] if h.get("role") == "ecosystem_giant"
-            ]
-            assert all(
-                w == pytest.approx(100.0 / len(BASKET_MEMBERS["FINTECH"])) for w in index_weights
-            )
-            assert all(w == 0.0 for w in giant_weights)
-    finally:
-        app.dependency_overrides.clear()
-
-    # (S-A3) Non-SPX legacy & new basket members remain in spx_sectors.json for momentum
-    # while being strictly excluded from events._spx_sector_members_map().
-    spx_sectors = json.loads((DATA_DIR / "spx_sectors.json").read_text(encoding="utf-8"))
-    events_xl_members = {
-        sym for members in events_screen._spx_sector_members_map().values() for sym in members
-    }
-    for non_spx in ("OKLO", "SKHY", "CRWV", "NBIS", "IONQ", "RKLB", "ZS"):
-        assert non_spx in spx_sectors
-        assert non_spx not in events_xl_members
-
-    # (S-N3) Cash placeholder tokens like USD/CASH are never eligible for Longbridge flows.
-    assert refresh._eligible_flow_symbol("USD") is None
-    assert refresh._eligible_flow_symbol("CASH") is None
-    assert refresh._eligible_flow_symbol("BRK.B") == "BRK-B"

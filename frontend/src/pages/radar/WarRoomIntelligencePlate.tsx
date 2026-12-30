@@ -159,17 +159,22 @@ export function WarRoomIntelligencePlate({
   const p1 = productionSignals?.p1_tail_overlay ?? null
   const p2 = productionSignals?.p2_index_cta ?? null
   const comp = productionSignals?.composition ?? null
-  const p1Haircut = typeof comp?.p1_haircut === 'number' && Number.isFinite(comp.p1_haircut)
-    ? comp.p1_haircut
-    : typeof p1?.haircut === 'number' && Number.isFinite(p1.haircut)
-      ? p1.haircut
-      : null
+  const descOnly =
+    (productionSignals as (ProductionSignalsResponse & { descriptive_only?: boolean }) | null)
+      ?.descriptive_only !== false
+  const p1Haircut =
+    !descOnly && typeof comp?.p1_haircut === 'number' && Number.isFinite(comp.p1_haircut)
+      ? comp.p1_haircut
+      : !descOnly && typeof p1?.haircut === 'number' && Number.isFinite(p1.haircut)
+        ? p1.haircut
+        : null
   const p1Tone: StatusBadgeTone =
     p1?.state === 'red' ? 'neg' : p1?.state === 'caution' ? 'warn' : p1?.state === 'normal' ? 'pos' : 'neutral'
   const p2PrimaryItem = (p2?.items ?? []).find((it) => it.symbol.toUpperCase() === 'SPX') ?? (p2?.items ?? [])[0] ?? null
   const p2PrimaryLabel = p2PrimaryItem?.symbol?.trim().toUpperCase() || 'SPX'
-  const spxRefExposure =
-    typeof p2PrimaryItem?.effective_exposure === 'number' && Number.isFinite(p2PrimaryItem.effective_exposure)
+  const spxRefExposure = descOnly
+    ? null
+    : typeof p2PrimaryItem?.effective_exposure === 'number' && Number.isFinite(p2PrimaryItem.effective_exposure)
       ? p2PrimaryItem.effective_exposure
       : typeof comp?.effective_equity_budget === 'number' && Number.isFinite(comp.effective_equity_budget)
         ? comp.effective_equity_budget
@@ -220,9 +225,9 @@ export function WarRoomIntelligencePlate({
       route: '/quant',
       data: {
         p1_state: p1?.state ?? 'unknown',
-        p1_haircut: p1Haircut,
-        p2_spx_exposure: p2PrimaryItem?.target_exposure ?? null,
-        spx_ref_exposure: spxRefExposure,
+        p1_haircut: descOnly ? null : p1Haircut,
+        p2_spx_exposure: descOnly ? null : (p2PrimaryItem?.target_exposure ?? null),
+        spx_ref_exposure: descOnly ? null : spxRefExposure,
         posture_code: postureCode,
         today_change_count: todayChangeCount,
         promoted_count: promotedCount,
@@ -230,7 +235,7 @@ export function WarRoomIntelligencePlate({
         pinned_weighting: pinnedCombinerPreset?.weighting ?? null,
       },
     }),
-    [activeEventCount, p1?.state, p1Haircut, p2PrimaryItem?.target_exposure, pinnedCombinerPreset, postureCode, promotedCount, spxRefExposure, todayChangeCount],
+    [activeEventCount, descOnly, p1?.state, p1Haircut, p2PrimaryItem?.target_exposure, pinnedCombinerPreset, postureCode, promotedCount, spxRefExposure, todayChangeCount],
   )
 
   const watchlistDragProps = useDshDrag(resolveWatchlistPayload, {
@@ -363,17 +368,23 @@ export function WarRoomIntelligencePlate({
                 <span>{promotedCount > 0 ? `${promotedCount} 实盘` : '0 实盘'}</span>
               </StatusBadge>
               <span className="ml-auto font-mono text-xs text-secondary">
-                {p2PrimaryLabel} 参考敞口{' '}
-                <strong className={cn('font-semibold', spxRefExposure !== null ? 'text-primary' : 'text-muted')}>
-                  {spxRefExposure !== null ? `${Math.round(spxRefExposure * 100)}%` : '—'}
-                </strong>
+                {descOnly ? (
+                  <strong className="font-medium text-muted">仅描述性体制</strong>
+                ) : (
+                  <>
+                    {p2PrimaryLabel} 参考敞口{' '}
+                    <strong className={cn('font-semibold', spxRefExposure !== null ? 'text-primary' : 'text-muted')}>
+                      {spxRefExposure !== null ? `${Math.round(spxRefExposure * 100)}%` : '—'}
+                    </strong>
+                  </>
+                )}
               </span>
             </div>
             {(unreviewedDevReadyCount > 0 || activeEventCount > 0 || chainValid === false) && (
               <div className="flex flex-wrap items-center gap-x-2.5 gap-y-1 text-xs text-muted">
                 {activeEventCount > 0 && <span>风险事件 {activeEventCount}</span>}
                 {unreviewedDevReadyCount > 0 && (
-                  <Link to="/quant/lab?tab=strategies" className="text-info hover:underline">
+                  <Link to="/quant" className="text-info hover:underline">
                     待解封 OOS {unreviewedDevReadyCount}
                   </Link>
                 )}

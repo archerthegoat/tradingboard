@@ -35,8 +35,8 @@ from app.deps import get_now
 from app.domain import breadth as breadth_domain
 from app.domain import calendar as cal
 from app.domain import dossier as dossier_domain
-from app.domain import events as events_domain
 from app.domain import quant_math as qm
+from app.domain import series_core as events_domain
 from app.domain.bars import Bar
 from app.main import app
 from app.screens import breadth as breadth_screen_mod

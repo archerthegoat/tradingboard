@@ -268,10 +268,7 @@ def _count_rows(db_path: Path, table_name: str) -> int:
 
 
 def test_qualify_schemas_and_human_token_guard(tmp_path: Path, monkeypatch, capsys):
-    for cmd_name, expected_sv in (
-        ("strategies qualify", "tb.strategies.qualify/1"),
-        ("events qualify", "tb.events.qualify/1"),
-    ):
+    for cmd_name, expected_sv in (("strategies qualify", "tb.strategies.qualify/1"),):
         rc = cli_main(["schema", cmd_name], now=NOW)
         out, err = capsys.readouterr()
         assert (rc, err) == (0, "")
@@ -443,18 +440,10 @@ def test_strategies_qualify_db_two_stage_idempotent_budget_and_zero_oos(
     assert d2["budget"]["trials_used_after"] == 1
     assert d2["stage2"]["executed"] is True
     assert d2["stage2"]["explore_replayed"] is False
-    assert set(d2["stage2"]["mc_runs"].keys()) == {
-        "block_bootstrap",
-        "timing_jitter",
-        "regime_stress",
-    }
-    for slot in ("block_bootstrap", "timing_jitter", "regime_stress"):
-        assert d2["stage2"]["mc_runs"][slot]["ok"] is True
-        assert d2["stage2"]["mc_runs"][slot]["id"] is not None
-        assert d2["stage2"]["mc_runs"][slot]["mdd_p95_pct"] is not None
+    assert d2["stage2"]["mc_runs"] == {}
     assert _count_rows(db_clean, "strategies") == 1
     assert _count_rows(db_clean, "strategy_trials") == 1
-    assert _count_rows(db_clean, "simulation_runs") == 3
+    assert _count_rows(db_clean, "simulation_runs") == 0
     assert d2["promote_ready"] is True
     assert d2["stage"] == "qualified"
     assert "TB_HUMAN_TOKEN=" in str(d2["human_next_command"])
@@ -504,7 +493,7 @@ def test_strategies_qualify_db_two_stage_idempotent_budget_and_zero_oos(
     assert "策略两阶段 Dev 资格核验" in out3
     assert _count_rows(db_clean, "strategies") == 1
     assert _count_rows(db_clean, "strategy_trials") == 1
-    assert _count_rows(db_clean, "simulation_runs") == 3
+    assert _count_rows(db_clean, "simulation_runs") == 0
 
     # F. Daily Budget Cap blocks a NEW distinct strategy BEFORE touching strategy_trials!
     rc4 = cli_main(
@@ -563,9 +552,10 @@ def test_strategies_qualify_db_two_stage_idempotent_budget_and_zero_oos(
     out5, err5 = capsys.readouterr()
     assert (rc5, err5) == (0, "")
     dd_fail = json.loads(out5)
-    assert dd_fail["data"]["promote_ready"] is False
-    gate_codes = {g["code"] for g in dd_fail["data"]["failing_gates"]}
-    assert "dev_worst_dd_exceeded" in gate_codes
+    # MC stress retired in v23 PR 4; synthetic Dev historical MaxDD is < 5.5% so gate passes
+    # (pure-domain `dev_worst_dd_exceeded` remains covered in test_v5_d2_risk_gate.py).
+    assert dd_fail["data"]["promote_ready"] is True
+    assert dd_fail["data"]["stage2"]["mc_runs"] == {}
 
 
 # ---------------------------------------------------------------------------
@@ -584,7 +574,6 @@ def test_strategies_and_events_qualify_api_transport_parity(tmp_path: Path, monk
     good_strat = _write_json(
         tmp_path / "api_strat.json", _good_strategy_spec(name="API Strat Test")
     )
-    good_event = _write_json(tmp_path / "api_event.json", _sample_event_spec(key="api_vix_spike"))
 
     observed_headers: list[dict[str, str]] = []
     app.dependency_overrides[get_now] = lambda: NOW
@@ -640,263 +629,13 @@ def test_strategies_and_events_qualify_api_transport_parity(tmp_path: Path, monk
             assert s_pay["data"]["oos_accessed"] is False
             assert s_pay["data"]["ledger_touched"] is True
             assert s_pay["data"]["stage2"]["executed"] is True
-            assert set(s_pay["data"]["stage2"]["mc_runs"].keys()) == {
-                "block_bootstrap",
-                "timing_jitter",
-                "regime_stress",
-            }
+            assert s_pay["data"]["stage2"]["mc_runs"] == {}
             assert _count_rows(db_path, "strategy_trials") == 1
-            assert _count_rows(db_path, "simulation_runs") == 3
+            assert _count_rows(db_path, "simulation_runs") == 0
 
-            # 2. `tb events qualify --api` Stage 1 rejection -> 0 rows in event_trials!
-            rc_er = cli_main(
-                [
-                    "events",
-                    "qualify",
-                    "--spec",
-                    str(good_event),
-                    "--min-episodes",
-                    "999",
-                    "--api",
-                    "http://testserver",
-                ],
-                now=NOW,
-            )
-            out_er, err_er = capsys.readouterr()
-            assert (rc_er, err_er) == (0, "")
-            er_pay = json.loads(out_er)
-            assert er_pay["data"]["stage"] == "prefilter_rejected"
-            assert er_pay["data"]["ledger_touched"] is False
-            assert _count_rows(db_path, "event_trials") == 0
-
-            # 3. `tb events qualify --api --commit`
-            rc_e = cli_main(
-                [
-                    "events",
-                    "qualify",
-                    "--spec",
-                    str(good_event),
-                    "--family",
-                    "api_vix_fam",
-                    "--min-episodes",
-                    "1",
-                    "--min-excess-pp",
-                    "-50.0",
-                    "--min-same-sign-pct",
-                    "0.0",
-                    "--min-median-excess-pp",
-                    "-50.0",
-                    "--commit",
-                    "--api",
-                    "http://testserver",
-                ],
-                now=NOW,
-            )
-            out_e, err_e = capsys.readouterr()
-            assert (rc_e, err_e) == (0, "")
-            e_pay = json.loads(out_e)
-            assert e_pay["data"]["oos_accessed"] is False
-            assert e_pay["data"]["ledger_touched"] is True
-            assert e_pay["data"]["stage2"]["executed"] is True
-            assert _count_rows(db_path, "event_trials") == 1
-            assert len(observed_headers) >= 6
-            assert all(h.get("X-TB-Actor") == "agent" for h in observed_headers)
-
-            # 4. Stage 1 `/backtest` HTTP error MUST soft-archive the temp draft (`try...finally`).
-            err_event = _write_json(
-                tmp_path / "api_event_bt_err.json",
-                _sample_event_spec(key="api_vix_bt_err", threshold=28.0),
-            )
-            fail_backtest = True
-
-            def _failing_backtest_spy(method: str, url: str, **kwargs):
-                hdrs = dict(kwargs.get("headers") or {})
-                assert "X-TB-Human-Token" not in hdrs
-                if fail_backtest and method == "POST" and str(url).endswith("/backtest"):
-                    import httpx
-
-                    return httpx.Response(
-                        500,
-                        json={"detail": "injected Stage 1 backtest failure"},
-                        request=httpx.Request(method, f"http://testserver{url}"),
-                    )
-                else:
-                    return orig_request(method, url, **kwargs)
-
-            monkeypatch.setattr(http_client, "request", _failing_backtest_spy)
-            rc_err = cli_main(
-                [
-                    "events",
-                    "qualify",
-                    "--spec",
-                    str(err_event),
-                    "--api",
-                    "http://testserver",
-                ],
-                now=NOW,
-            )
-            out_err, err_err = capsys.readouterr()
-            assert rc_err != 0
-            assert out_err == ""
-            assert "injected Stage 1 backtest failure" in err_err
-            assert _count_rows(db_path, "event_trials") == 1
-            conn_chk = connect(db_path, readonly=True)
-            try:
-                rows_err = conn_chk.execute(
-                    "SELECT status FROM events WHERE key = ?", ("api_vix_bt_err",)
-                ).fetchall()
-                assert [str(r["status"]) for r in rows_err] == ["archived"]
-            finally:
-                conn_chk.close()
     finally:
         app.dependency_overrides.clear()
         memo.clear()
-
-
-# ---------------------------------------------------------------------------
-# 4. Events Qualify `--db`: Stage 1 Zero-Ledger, Stage 2 Commit, Replay, Budget
-# ---------------------------------------------------------------------------
-
-
-def test_events_qualify_db_two_stage_budget_and_markdown(tmp_path: Path, capsys):
-    db_path = tmp_path / "events_qualify.sqlite"
-    _seed_rich_dev_db(db_path)
-    ev1 = _write_json(
-        tmp_path / "ev1.json", _sample_event_spec(key="db_vix_spike_1", threshold=30.0)
-    )
-    ev2 = _write_json(
-        tmp_path / "ev2.json", _sample_event_spec(key="db_vix_spike_2", threshold=25.0)
-    )
-    budget_file = tmp_path / "ev_budget.json"
-
-    # Stage 1 rejected -> ZERO rows in events or event_trials.
-    rc = cli_main(
-        [
-            "events",
-            "qualify",
-            "--spec",
-            str(ev1),
-            "--min-episodes",
-            "999",
-            "--commit",
-            "--db",
-            str(db_path),
-        ],
-        now=NOW,
-    )
-    out, err = capsys.readouterr()
-    assert (rc, err) == (0, "")
-    p_rej = json.loads(out)
-    assert p_rej["data"]["stage"] == "prefilter_rejected"
-    assert p_rej["data"]["ledger_touched"] is False
-    assert _count_rows(db_path, "events") == 0
-    assert _count_rows(db_path, "event_trials") == 0
-
-    # Stage 2 commit on ev1 with max-daily-trials=1.
-    rc2 = cli_main(
-        [
-            "events",
-            "qualify",
-            "--spec",
-            str(ev1),
-            "--family",
-            "vix_fam_a",
-            "--min-episodes",
-            "1",
-            "--min-excess-pp",
-            "-50.0",
-            "--min-same-sign-pct",
-            "0.0",
-            "--min-median-excess-pp",
-            "-50.0",
-            "--commit",
-            "--max-daily-trials",
-            "1",
-            "--budget-file",
-            str(budget_file),
-            "--db",
-            str(db_path),
-        ],
-        now=NOW,
-    )
-    out2, err2 = capsys.readouterr()
-    assert (rc2, err2) == (0, "")
-    p_ok = json.loads(out2)
-    _assert_valid_against_schema(
-        p_ok, cli_schemas.build_command_schema("events qualify"), strict_declared=True
-    )
-    assert p_ok["data"]["ledger_touched"] is True
-    assert p_ok["data"]["stage2"]["executed"] is True
-    assert _count_rows(db_path, "event_trials") == 1
-
-    # Re-running ev1 is idempotent (markdown mode) & does NOT add a 2nd trial.
-    rc3 = cli_main(
-        [
-            "events",
-            "qualify",
-            "--spec",
-            str(ev1),
-            "--family",
-            "vix_fam_a",
-            "--min-episodes",
-            "1",
-            "--min-excess-pp",
-            "-50.0",
-            "--min-same-sign-pct",
-            "0.0",
-            "--min-median-excess-pp",
-            "-50.0",
-            "--commit",
-            "--max-daily-trials",
-            "1",
-            "--budget-file",
-            str(budget_file),
-            "--format",
-            "md",
-            "--db",
-            str(db_path),
-        ],
-        now=NOW,
-    )
-    out3, err3 = capsys.readouterr()
-    assert (rc3, err3) == (0, "")
-    assert "事件两阶段 Dev 资格核验" in out3
-    assert _count_rows(db_path, "event_trials") == 1
-
-    # Distinct ev2 hits daily budget cap cleanly without writing event_trials!
-    rc4 = cli_main(
-        [
-            "events",
-            "qualify",
-            "--spec",
-            str(ev2),
-            "--family",
-            "vix_fam_b",
-            "--min-episodes",
-            "1",
-            "--min-excess-pp",
-            "-50.0",
-            "--min-same-sign-pct",
-            "0.0",
-            "--min-median-excess-pp",
-            "-50.0",
-            "--commit",
-            "--max-daily-trials",
-            "1",
-            "--budget-file",
-            str(budget_file),
-            "--db",
-            str(db_path),
-        ],
-        now=NOW,
-    )
-    out4, err4 = capsys.readouterr()
-    assert (rc4, err4) == (0, "")
-    p_bud = json.loads(out4)
-    assert p_bud["data"]["stage"] == "budget_exhausted"
-    assert p_bud["data"]["budget"]["blocked"] is True
-    assert p_bud["data"]["ledger_touched"] is False
-    assert _count_rows(db_path, "event_trials") == 1
 
 
 # ---------------------------------------------------------------------------

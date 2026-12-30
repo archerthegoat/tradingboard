@@ -43,9 +43,6 @@ from app.domain import (
     dossier as dossier_domain,
 )
 from app.domain import (
-    events as events_domain,
-)
-from app.domain import (
     market as market_domain,
 )
 from app.domain import (
@@ -68,6 +65,9 @@ from app.domain import (
 )
 from app.domain import (
     sectors as sectors_domain,
+)
+from app.domain import (
+    series_core as events_domain,
 )
 from app.domain import (
     valuation as valuation_domain,
@@ -188,7 +188,6 @@ def test_market_screen_downstream_contract(contract_env):
         "risk_version",
         "today",
         "summary",
-        "event_prompts",
         "groups",
         "sectors",
         "charts",
@@ -1113,7 +1112,7 @@ def test_tb_schema_cli_offline_catalog_aliases_and_markdown(tmp_path: Path, monk
         "code": "experimental",
         "label": "实验契约",
     }
-    assert by_cmd["event-backtest"]["stability"] == "experimental"
+    assert "event-backtest" not in by_cmd
     assert by_cmd["snapshot market"]["stability"] == "stable"
     assert by_cmd["snapshot market"]["stability_enum"] == {"code": "stable", "label": "稳定契约"}
 
@@ -1131,7 +1130,6 @@ def test_tb_schema_cli_offline_catalog_aliases_and_markdown(tmp_path: Path, monk
             ["schema", "valuation dossier list"],
         ),
         (["schema", "momentum"], ["schema", "momentum", "scan"], ["schema", "tb.momentum.scan/1"]),
-        (["schema", "events"], ["schema", "event-backtest"]),
         (["schema", "schema"], ["schema", "tb.schema/1"]),
     )
     for group in alias_groups:
@@ -1174,7 +1172,8 @@ def test_tb_schema_cli_offline_catalog_aliases_and_markdown(tmp_path: Path, monk
 def test_stable_cli_schemas_match_committed_golden_fixtures(capsys):
     """Every `stable` command's `tb schema <cmd>` MUST match its golden fixture byte-for-byte."""
     stable_contracts = [c for c in cli_contracts.COMMAND_LIST if c.stability == "stable"]
-    assert len(stable_contracts) == 14
+    # `legacy check` retired in v23 PR 4 (14 -> 13 stable contracts).
+    assert len(stable_contracts) == 13
 
     expected_files = {c.fixture_name for c in stable_contracts}
     actual_files = {p.name for p in CLI_FIXTURES_DIR.glob("*.schema.json")}
@@ -1297,9 +1296,6 @@ def test_all_domain_and_screen_enums_map_deterministically_without_fallback():
         ("earnings_status", get_args(momentum_domain.EarningsStatus)),
         ("weekly_status", get_args(momentum_domain.WeeklyStatus)),
         ("drop_reason", get_args(screener_domain.DropReason)),
-        ("event_prompt_status", get_args(events_domain.LiveStatus)),
-        ("event_control_mode", get_args(events_domain.ControlMode)),
-        ("event_gate_metric", get_args(events_domain.GateMetric)),
         ("event_gate_direction", get_args(events_domain.GateDirection)),
     )
     for reg_name, values in literal_checks:
@@ -1447,7 +1443,6 @@ def test_all_16_tb_commands_conform_to_emitted_json_schemas_and_subprocess_parit
         ),
         encoding="utf-8",
     )
-    absent_legacy = tmp_path / "absent-legacy"
 
     tb_bin = str(Path(sys.executable).with_name("tb"))
     sub_env = {**os.environ, "TRADINGBOARD_DB": str(db_path.with_name("unused.sqlite"))}
@@ -1476,9 +1471,7 @@ def test_all_16_tb_commands_conform_to_emitted_json_schemas_and_subprocess_parit
             "valuation dossier validate",
             ["valuation", "dossier", "validate", "--file", str(dossier_file), "--db", str(db_path)],
         ),
-        ("legacy check", ["legacy", "check", "--dir", str(absent_legacy)]),
         ("momentum scan", ["momentum", "scan", "--db", str(db_path)]),
-        ("event-backtest", ["event-backtest", "--spec", str(event_file), "--db", str(db_path)]),
         (
             "strategy backtest",
             ["strategy", "backtest", "--spec", str(strategy_file), "--db", str(db_path)],
@@ -1576,11 +1569,6 @@ def test_all_16_tb_commands_conform_to_emitted_json_schemas_and_subprocess_parit
         validated_commands.add(cmd_name)
         return payload
 
-    ev_created = _run_v4_cli(
-        "events create",
-        ["events", "create", "--spec", str(event_file), "--db", str(v4_db)],
-    )
-    ev_id = int(ev_created["data"]["id"])
     st_created = _run_v4_cli(
         "strategies create",
         [
@@ -1595,45 +1583,6 @@ def test_all_16_tb_commands_conform_to_emitted_json_schemas_and_subprocess_parit
         ],
     )
     st_id = int(st_created["data"]["id"])
-
-    sim_a = _run_v4_cli(
-        "simulate run",
-        [
-            "simulate",
-            "run",
-            "--strategy",
-            str(st_id),
-            "--method",
-            "block_bootstrap",
-            "--n-paths",
-            "128",
-            "--horizon",
-            "63",
-            "--save",
-            "--db",
-            str(v4_db),
-        ],
-    )
-    sim_b = _run_v4_cli(
-        "simulate run",
-        [
-            "simulate",
-            "run",
-            "--strategy",
-            str(st_id),
-            "--method",
-            "cbb",
-            "--n-paths",
-            "128",
-            "--horizon",
-            "63",
-            "--save",
-            "--db",
-            str(v4_db),
-        ],
-    )
-    run_a = int(sim_a["data"]["id"])
-    run_b = int(sim_b["data"]["id"])
 
     v4_cases: tuple[tuple[str, list[str]], ...] = (
         ("math metrics", ["math", "metrics", "--symbol", "SPY", "--db", str(v4_db)]),
@@ -1653,9 +1602,6 @@ def test_all_16_tb_commands_conform_to_emitted_json_schemas_and_subprocess_parit
             ["math", "regime-matrix", "--strategy", str(st_id), "--db", str(v4_db)],
         ),
         ("math cross-asset", ["math", "cross-asset", "--window", "126", "--db", str(v4_db)]),
-        ("simulate list", ["simulate", "list", "--strategy", str(st_id), "--db", str(v4_db)]),
-        ("simulate get", ["simulate", "get", str(run_a), "--db", str(v4_db)]),
-        ("simulate compare", ["simulate", "compare", str(run_a), str(run_b), "--db", str(v4_db)]),
         ("data refresh", ["data", "refresh", "--dry-run", "--db", str(v4_db)]),
         (
             "data sync-symbols",
@@ -1705,58 +1651,6 @@ def test_all_16_tb_commands_conform_to_emitted_json_schemas_and_subprocess_parit
                 str(v4_db),
             ],
         ),
-        ("events catalog", ["events", "catalog", "--db", str(v4_db)]),
-        ("events list", ["events", "list", "--db", str(v4_db)]),
-        ("events get", ["events", "get", str(ev_id), "--db", str(v4_db)]),
-        ("events radar", ["events", "radar", "--db", str(v4_db)]),
-        ("events timeline", ["events", "timeline", str(ev_id), "--db", str(v4_db)]),
-        ("events backtest", ["events", "backtest", str(ev_id), "--dry-run", "--db", str(v4_db)]),
-        (
-            "events explore",
-            [
-                "events",
-                "explore",
-                "--family",
-                "contract_fam",
-                "--event",
-                str(ev_id),
-                "--dry-run",
-                "--db",
-                str(v4_db),
-            ],
-        ),
-        (
-            "events promote-check",
-            [
-                "events",
-                "promote-check",
-                "--family",
-                "contract_fam",
-                "--event",
-                str(ev_id),
-                "--confirm-oos-peek",
-                "--expected-peeks-used",
-                "0",
-                "--dry-run",
-                "--db",
-                str(v4_db),
-            ],
-        ),
-        (
-            "events publish",
-            [
-                "events",
-                "publish",
-                str(ev_id),
-                "--confirm-publish",
-                "--dry-run",
-                "--db",
-                str(v4_db),
-            ],
-        ),
-        ("events unpublish", ["events", "unpublish", str(ev_id), "--dry-run", "--db", str(v4_db)]),
-        ("events archive", ["events", "archive", str(ev_id), "--dry-run", "--db", str(v4_db)]),
-        ("events trials", ["events", "trials", "--db", str(v4_db)]),
         ("strategies list", ["strategies", "list", "--db", str(v4_db)]),
         ("strategies get", ["strategies", "get", str(st_id), "--db", str(v4_db)]),
         (

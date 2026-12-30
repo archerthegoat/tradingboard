@@ -185,7 +185,6 @@ function makeBaseMarket(overrides: Partial<MarketScreenWithPillars> = {}): Marke
       missing_inputs: [],
       stale_inputs: [],
     },
-    event_prompts: [],
     groups: [
       { key: 'equity', title: '股市', cards: [makeCard({ key: 'SPX', value: 6050.5 })] },
       {

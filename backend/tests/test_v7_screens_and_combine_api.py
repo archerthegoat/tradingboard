@@ -33,7 +33,6 @@ from app import db
 from app import main as main_mod
 from app.data import fmp, longbridge, store
 from app.deps import get_now, get_read_conn
-from app.domain import events as ev_domain
 from app.domain import quant_math as qm
 from app.domain import strategy_spec as sp
 from app.domain import strategy_validation as sv
@@ -905,8 +904,9 @@ def _seed_published_warning_events(conn: sqlite3.Connection) -> tuple[int, int]:
             updated_at=now_iso,
         )
         ev_id = int(ev_row["id"])
-        ev_spec = ev_domain.spec_from_dict(definition)
-        ev_hash = ev_domain.compute_spec_hash(ev_spec, referenced_events={})
+        import hashlib
+
+        ev_hash = hashlib.sha256(key.encode("utf-8")).hexdigest()
         t_base = NOW - timedelta(minutes=20) + timedelta(minutes=seq_idx * 4)
         t_exp = t_base.isoformat(timespec="seconds")
         t_pro = (t_base + timedelta(minutes=1)).isoformat(timespec="seconds")
@@ -916,7 +916,7 @@ def _seed_published_warning_events(conn: sqlite3.Connection) -> tuple[int, int]:
             conn,
             fields={
                 "created_at": t_exp,
-                "events_version": ev_domain.EVENTS_VERSION,
+                "events_version": "v1",
                 "spec_hash": ev_hash,
                 "spec_json": json.dumps(definition, sort_keys=True, ensure_ascii=False),
                 "hypothesis_family": fam,
@@ -959,7 +959,7 @@ def _seed_published_warning_events(conn: sqlite3.Connection) -> tuple[int, int]:
             conn,
             fields={
                 "created_at": t_pro,
-                "events_version": ev_domain.EVENTS_VERSION,
+                "events_version": "v1",
                 "spec_hash": ev_hash,
                 "spec_json": json.dumps(definition, sort_keys=True, ensure_ascii=False),
                 "hypothesis_family": fam,
@@ -1034,141 +1034,6 @@ def _seed_published_warning_events(conn: sqlite3.Connection) -> tuple[int, int]:
         seq_idx=1,
     )
     return warn_id, bot_id
-
-
-def test_combine_signal_memo_and_zero_peek_oos_enforcement(tmp_path: Path):
-    memo.clear()
-    db_path = tmp_path / "combine_oos.sqlite"
-    _seed_rich_dev_db(db_path)
-
-    conn = db.connect(db_path, readonly=False)
-    try:
-        sid_p1 = _create_strategy(
-            conn, key="v7_prom_a", window=20, promote=True, seq_idx=0, objective="risk_adjusted"
-        )
-        sid_p2 = _create_strategy(
-            conn, key="v7_prom_b", window=45, promote=True, seq_idx=1, objective="drawdown"
-        )
-        sid_dev = _create_strategy(
-            conn,
-            key="v7_dev_c",
-            window=30,
-            promote=False,
-            with_pass_dev_trial=True,
-            seq_idx=2,
-            objective="dip_buy",
-        )
-        store.bump_generation(conn)
-        conn.commit()
-
-        app.dependency_overrides[get_read_conn] = lambda: conn
-        app.dependency_overrides[get_now] = lambda: NOW
-        try:
-            client = TestClient(app)
-
-            # 1. Signal endpoint memo + ETag/304 + 0-peek clamp for unpromoted strategy
-            sig_prom = client.get(f"/api/strategies/{sid_p1}/signal")
-            assert sig_prom.status_code == 200, sig_prom.text
-            assert "etag" in sig_prom.headers
-            sig_prom_304 = client.get(
-                f"/api/strategies/{sid_p1}/signal",
-                headers={"If-None-Match": sig_prom.headers["etag"]},
-            )
-            assert sig_prom_304.status_code == 304
-
-            sig_dev = client.get(f"/api/strategies/{sid_dev}/signal")
-            assert sig_dev.status_code == 200
-            assert sig_dev.json()["data_as_of"] < verify_core.FINAL_OOS_START
-
-            # 2. Combine input validation
-            assert (
-                client.get("/api/strategies/combine", params={"ids": str(sid_p1)}).status_code
-                == 422
-            )
-            assert (
-                client.get(
-                    "/api/strategies/combine",
-                    params={"ids": f"{sid_p1},{sid_p1}"},
-                ).status_code
-                == 422
-            )
-            assert (
-                client.get(
-                    "/api/strategies/combine",
-                    params={"ids": f"{sid_p1},999999"},
-                ).status_code
-                == 404
-            )
-
-            # 3. Combine 2 promoted_verified strategies -> full_unsealed across all 3 modes
-            for weighting in ("equal_weight", "inverse_vol", "erc"):
-                comb_res = client.get(
-                    "/api/strategies/combine",
-                    params={
-                        "ids": f"{sid_p1},{sid_p2}",
-                        "weighting": weighting,
-                        "rebalance": "monthly",
-                    },
-                )
-                assert comb_res.status_code == 200, comb_res.text
-                body = comb_res.json()
-                assert body["schema_version"] == "tb.strategies.combine/1"
-                assert body["split"] == "full_unsealed"
-                assert body["all_promoted_verified"] is True
-                assert body["weighting"] == weighting
-                assert body["common_end"] >= verify_core.FINAL_OOS_START
-                assert len(body["dates"]) == body["n_common_sessions"] >= 200
-                assert abs(sum(body["latest_weights"].values()) - 1.0) < 1e-3
-                assert 0.0 <= body["cash_weight"] <= 1.0
-                if weighting == "equal_weight":
-                    assert "etag" in comb_res.headers
-                    r304 = client.get(
-                        "/api/strategies/combine",
-                        params={
-                            "ids": f"{sid_p1},{sid_p2}",
-                            "weighting": "equal_weight",
-                            "rebalance": "monthly",
-                        },
-                        headers={"If-None-Match": comb_res.headers["etag"]},
-                    )
-                    assert r304.status_code == 304
-                else:
-                    pass
-
-            # 4. ZERO-PEEK OOS ENFORCEMENT: combining 1 promoted + 1 dev strategy MUST force
-            #    `split == "dev_only"` (`< 2022-12-01`) and stay BIT-FOR-BIT INVARIANT when all
-            #    2023+ OOS bars are shocked by 10x!
-            mixed_before = client.get(
-                "/api/strategies/combine",
-                params={"ids": f"{sid_p1},{sid_dev}", "weighting": "erc", "rebalance": "weekly"},
-            )
-            assert mixed_before.status_code == 200, mixed_before.text
-            mb_json = mixed_before.json()
-            assert mb_json["split"] == "dev_only"
-            assert mb_json["all_promoted_verified"] is False
-            assert mb_json["common_end"] < verify_core.FINAL_OOS_START
-            assert all(d < verify_core.FINAL_OOS_START for d in mb_json["dates"])
-
-            # Shock ALL post-OOS bars by 10x and invalidate cache
-            conn.execute(
-                "UPDATE daily_bars SET open = open * 10, high = high * 10, "
-                "low = low * 10, close = close * 10 WHERE date >= ?",
-                (verify_core.FINAL_OOS_START,),
-            )
-            store.bump_generation(conn)
-            conn.commit()
-            memo.clear()
-
-            mixed_after = client.get(
-                "/api/strategies/combine",
-                params={"ids": f"{sid_p1},{sid_dev}", "weighting": "erc", "rebalance": "weekly"},
-            )
-            assert mixed_after.status_code == 200
-            assert mixed_after.json() == mb_json
-        finally:
-            app.dependency_overrides.clear()
-    finally:
-        conn.close()
 
 
 def test_research_inbox_graceful_empty_parsing_and_symlink_escape_block(
@@ -1400,10 +1265,8 @@ def test_three_layer_radar_verdict_combiner_dev_watchlist_zero_peek_and_alerts(t
             for forbidden in ("买入", "卖出", "清仓", "满仓", "建议加仓", "建议减仓"):
                 assert forbidden not in verdict["headline"]
 
-            # Warning events carry pattern_kind (risk_warning vs bottom_fishing)
-            we_by_id = {w["event"]["event_id"]: w for w in body["warning_events"]}
-            assert we_by_id[warn_ev_id]["pattern_kind"] == "risk_warning"
-            assert we_by_id[bot_ev_id]["pattern_kind"] == "bottom_fishing"
+            # Events workbench retired in v23 PR 4 -> warning_events stays empty.
+            assert body["warning_events"] == []
 
             # Layer 2: Promoted combiner across >= 2 promoted strategies
             assert len(body["promoted_strategies"]) == 2

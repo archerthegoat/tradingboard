@@ -181,20 +181,6 @@
         }
       },
       {
-        "command": "legacy check",
-        "schema_version": "tb.legacy.check/1",
-        "stability": "stable",
-        "aliases": [
-          "legacy check",
-          "legacy"
-        ],
-        "summary": "严格只读（mode=ro）核查本地可选历史数据源覆盖率与重叠一致性",
-        "stability_enum": {
-          "code": "stable",
-          "label": "稳定契约"
-        }
-      },
-      {
         "command": "warm",
         "schema_version": "tb.warm/1",
         "stability": "stable",
@@ -216,20 +202,6 @@
           "momentum scan"
         ],
         "summary": "v4/v5 质量动量榜、机构卫生过滤与周度增量发现（实验契约）",
-        "stability_enum": {
-          "code": "experimental",
-          "label": "实验契约"
-        }
-      },
-      {
-        "command": "event-backtest",
-        "schema_version": "tb.event_backtest/1",
-        "stability": "experimental",
-        "aliases": [
-          "event-backtest",
-          "events"
-        ],
-        "summary": "声明式点时事件流前瞻回测与实时判定（实验契约）",
         "stability_enum": {
           "code": "experimental",
           "label": "实验契约"
@@ -404,58 +376,6 @@
           "math cross-asset"
         ],
         "summary": "计算跨资产 ETF 的 PCA、Ledoit-Wolf 相关矩阵与因果波动率面板",
-        "stability_enum": {
-          "code": "experimental",
-          "label": "实验契约"
-        }
-      },
-      {
-        "command": "simulate run",
-        "schema_version": "tb.simulate.run/1",
-        "stability": "experimental",
-        "aliases": [
-          "simulate run"
-        ],
-        "summary": "运行确定性非高斯蒙特卡洛模拟（支持 5 引擎与 --save 去重持久化）",
-        "stability_enum": {
-          "code": "experimental",
-          "label": "实验契约"
-        }
-      },
-      {
-        "command": "simulate list",
-        "schema_version": "tb.simulate.list/1",
-        "stability": "experimental",
-        "aliases": [
-          "simulate list"
-        ],
-        "summary": "列出已持久化的蒙特卡洛模拟快照（simulation_runs）",
-        "stability_enum": {
-          "code": "experimental",
-          "label": "实验契约"
-        }
-      },
-      {
-        "command": "simulate get",
-        "schema_version": "tb.simulate.get/1",
-        "stability": "experimental",
-        "aliases": [
-          "simulate get"
-        ],
-        "summary": "读取单条蒙特卡洛模拟快照详情",
-        "stability_enum": {
-          "code": "experimental",
-          "label": "实验契约"
-        }
-      },
-      {
-        "command": "simulate compare",
-        "schema_version": "tb.simulate.compare/1",
-        "stability": "experimental",
-        "aliases": [
-          "simulate compare"
-        ],
-        "summary": "对比两条蒙特卡洛模拟快照的分位数与尾险差异（B - A）",
         "stability_enum": {
           "code": "experimental",
           "label": "实验契约"
@@ -666,175 +586,6 @@
           "dossier archive"
         ],
         "summary": "软归档个股估值研究档案（物理清除需 --purge --confirm-purge）",
-        "stability_enum": {
-          "code": "experimental",
-          "label": "实验契约"
-        }
-      },
-      {
-        "command": "events catalog",
-        "schema_version": "tb.events.catalog/1",
-        "stability": "experimental",
-        "aliases": [
-          "events catalog"
-        ],
-        "summary": "列出声明式事件可用读数、状态与目标标的目录",
-        "stability_enum": {
-          "code": "experimental",
-          "label": "实验契约"
-        }
-      },
-      {
-        "command": "events list",
-        "schema_version": "tb.events.list/1",
-        "stability": "experimental",
-        "aliases": [
-          "events list"
-        ],
-        "summary": "列出事件版本与实时 FDR / 晋升门控状态（默认隐藏 archived）",
-        "stability_enum": {
-          "code": "experimental",
-          "label": "实验契约"
-        }
-      },
-      {
-        "command": "events get",
-        "schema_version": "tb.events.get/1",
-        "stability": "experimental",
-        "aliases": [
-          "events get"
-        ],
-        "summary": "读取单个事件版本详情与实时 OOS 检验状态",
-        "stability_enum": {
-          "code": "experimental",
-          "label": "实验契约"
-        }
-      },
-      {
-        "command": "events radar",
-        "schema_version": "tb.events.radar/1",
-        "stability": "experimental",
-        "aliases": [
-          "events radar"
-        ],
-        "summary": "读取三层事件雷达与正交共振面板",
-        "stability_enum": {
-          "code": "experimental",
-          "label": "实验契约"
-        }
-      },
-      {
-        "command": "events timeline",
-        "schema_version": "tb.events.timeline/1",
-        "stability": "experimental",
-        "aliases": [
-          "events timeline"
-        ],
-        "summary": "读取事件历史时间线与周期统计",
-        "stability_enum": {
-          "code": "experimental",
-          "label": "实验契约"
-        }
-      },
-      {
-        "command": "events create",
-        "schema_version": "tb.events.create/1",
-        "stability": "experimental",
-        "aliases": [
-          "events create"
-        ],
-        "summary": "创建新声明式事件草稿版本",
-        "stability_enum": {
-          "code": "experimental",
-          "label": "实验契约"
-        }
-      },
-      {
-        "command": "events backtest",
-        "schema_version": "tb.events.backtest/1",
-        "stability": "experimental",
-        "aliases": [
-          "events backtest"
-        ],
-        "summary": "对已存事件运行 Dev 描述性回测并写入报告快照",
-        "stability_enum": {
-          "code": "experimental",
-          "label": "实验契约"
-        }
-      },
-      {
-        "command": "events explore",
-        "schema_version": "tb.events.explore/1",
-        "stability": "experimental",
-        "aliases": [
-          "events explore"
-        ],
-        "summary": "运行事件 Protocol v2 Dev 探索试验并入账 event_trials",
-        "stability_enum": {
-          "code": "experimental",
-          "label": "实验契约"
-        }
-      },
-      {
-        "command": "events promote-check",
-        "schema_version": "tb.events.promote_check/1",
-        "stability": "experimental",
-        "aliases": [
-          "events promote-check"
-        ],
-        "summary": "执行受门控的事件 OOS 晋升检验（需 --confirm-oos-peek 与 --expected-peeks-used）",
-        "stability_enum": {
-          "code": "experimental",
-          "label": "实验契约"
-        }
-      },
-      {
-        "command": "events publish",
-        "schema_version": "tb.events.publish/1",
-        "stability": "experimental",
-        "aliases": [
-          "events publish"
-        ],
-        "summary": "将通过晋升检验的事件挂出至总览（需 --confirm-publish）",
-        "stability_enum": {
-          "code": "experimental",
-          "label": "实验契约"
-        }
-      },
-      {
-        "command": "events unpublish",
-        "schema_version": "tb.events.unpublish/1",
-        "stability": "experimental",
-        "aliases": [
-          "events unpublish"
-        ],
-        "summary": "下线已挂出事件",
-        "stability_enum": {
-          "code": "experimental",
-          "label": "实验契约"
-        }
-      },
-      {
-        "command": "events archive",
-        "schema_version": "tb.events.archive/1",
-        "stability": "experimental",
-        "aliases": [
-          "events archive"
-        ],
-        "summary": "软归档非挂出态事件（保留不可篡改账本，绝不删行）",
-        "stability_enum": {
-          "code": "experimental",
-          "label": "实验契约"
-        }
-      },
-      {
-        "command": "events trials",
-        "schema_version": "tb.events.trials/1",
-        "stability": "experimental",
-        "aliases": [
-          "events trials"
-        ],
-        "summary": "查询 event_trials 不可篡改账本与实时 BH-FDR 汇总",
         "stability_enum": {
           "code": "experimental",
           "label": "实验契约"

@@ -5,8 +5,8 @@ from __future__ import annotations
 import ast
 from pathlib import Path
 
-from app.domain import events_validation as ev_val
 from app.domain import verify_core
+from app.domain import verify_core as ev_val
 
 ALLOWED_STDLIB_IMPORTS = frozenset(
     {

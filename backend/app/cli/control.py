@@ -364,17 +364,15 @@ def run_ledger_verify(
             schema_user_version = int(raw_uv) if raw_uv is not None else None
             transport = "api"
         else:
-            ev_resp = client.get_json("/api/events/trials", params={"limit": 1})
             st_resp = client.get_json("/api/strategies/trials", params={"limit": 1})
             status_resp = client.get_json("/api/status")
 
-            ev_trials = ev_resp.get("trials") or []
             st_trials = st_resp.get("trials") or []
-            ev_head = ev_trials[0] if ev_trials else None
+            ev_head = None
             st_head = st_trials[0] if st_trials else None
-            ev_ok = bool(ev_resp.get("chain_valid", False))
+            ev_ok = True
             st_ok = bool(st_resp.get("chain_valid", False))
-            ev_errors = list(ev_resp.get("chain_errors") or [])
+            ev_errors = []
             st_errors = list(st_resp.get("chain_errors") or [])
 
             event_section = {

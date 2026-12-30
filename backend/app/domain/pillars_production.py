@@ -1,20 +1,21 @@
-"""Pure zero-I/O Production 3-Pillar Signal Engine (`pillars-production-v1`).
+"""Pure zero-I/O Production Signal Engine (`pillars-production-v2`).
 
-Implements the three orthogonal, low-DOF production decision pillars:
+Implements the two low-DOF regime pillars plus Tier A cross-sectional sector leadership:
 - **P1 (`compute_p1_tail_overlay`)**: Ultra-low-frequency macro tail-risk overlay built directly
   on `macro_stress.evaluate_macro_stress_series` (`BAA10Y` long-history credit leg; `VIX/VIX3M` and
   `SOFR-IORB` explicitly tagged as `live_only_modifiers`). `RED` activates after `macro_stress`
   reaches `high` (`>=3/4` stressed) for 3 consecutive trading days (exit with 2-day hysteresis to
   `<=1` stressed); `CAUTION` activates on `caution` (`2/4` stressed) or unconfirmed `high`.
-  Haircut multiplier: `1.0` (normal), `0.5` (caution), `0.0` (confirmed `RED`), `None` (unknown).
-- **P2 (`compute_p2_index_cta`)**: Fixed low-DOF index CTA timing model on `SPX` and `QQQ`
-  (`TSMOM` 21/63/252 trading-day votes -> `0 / 1/3 / 2/3 / 1` discrete rung * `min(1, 0.15/EWMA)`
-  * `P1 haircut`) with exact deterministic distance-to-flip prices and a read-only `annotations`
-  slot (`affects_sizing = False`).
-- **P3 (`compute_p3_sector_rotation`)**: Fixed weekly Top-3 inverse-vol sector rotation strictly
-  over the 11 liquid GICS SPDR ETFs (`XLK..XLC`, never custom themes) with `EXIT_RANK_BUFFER = 5`,
-  `SPY > 200DMA` trend filter (rotating equity sleeve into `IEF`/`SHY` by 63D return when false),
-  Wilder ATR20 reference stop, delta vs prior week, and per-SPDR live overlay state.
+- **P2 (`compute_p2_index_cta`)**: Fixed low-DOF index TSMOM regime gauge on `SPX` and `QQQ`
+  (21/63/252 trading-day votes -> `0 / 1/3 / 2/3 / 1` discrete rung) with deterministic
+  distance-to-flip prices and a read-only `annotations` slot (`affects_sizing = False`).
+- **Sector CS Leadership (`rank_tier_a_sectors_f1_f2`)**: Replaces the retired dev-negative P3
+  shadow baseline with Tier A cross-sectional `F1_MOM + F2_LOW_RISK` sector ETF ranks.
+
+D2 Option A (`tb.production_signals/2`):
+- Until P1/P2 hold `status == 'promoted'` under `strategy-proto-v1.6`, synthesis helpers run with
+  `descriptive_only=True`: regime labels, pillar counts, votes, and flip prices are emitted, with
+  ZERO unvalidated `%` exposure recommendation strings.
 
 Hard invariants:
 - Strictly pure Python (stdlib + `app.domain.{bars,macro_stress}` only, zero I/O, zero Pydantic,
@@ -27,20 +28,19 @@ from __future__ import annotations
 import math
 from collections.abc import Mapping, Sequence
 from dataclasses import dataclass
-from datetime import date
 from typing import Any, Literal
 
 from app.domain import macro_stress as ms
 from app.domain.bars import Bar
 
-PILLARS_VERSION = "v1"
+PILLARS_VERSION = "v2"
 ALERT_BUDGET_PER_YEAR = 3.0
-P1_EVIDENCE_STATUS = "unvalidated_baseline"
-P1_EVIDENCE_LABEL_ZH = "未过账本验真基线"
-P2_EVIDENCE_STATUS = "unvalidated_baseline"
-P2_EVIDENCE_LABEL_ZH = "未过账本验真基线"
-P3_EVIDENCE_STATUS = "unvalidated_dev_negative_shadow"
-P3_EVIDENCE_LABEL_ZH = "影子 Dev 负超额 · 未验真基线"
+P1_EVIDENCE_STATUS = "candidate_unpromoted"
+P1_EVIDENCE_LABEL_ZH = "候选未晋升 · 仅描述性体制"
+P2_EVIDENCE_STATUS = "candidate_unpromoted"
+P2_EVIDENCE_LABEL_ZH = "候选未晋升 · 仅描述性体制"
+SECTOR_CS_EVIDENCE_STATUS = "tier_a_cs_descriptive"
+SECTOR_CS_EVIDENCE_LABEL_ZH = "Tier A 截面 F1+F2 排序"
 
 P1_ENTER_DAYS = 3
 P1_EXIT_DAYS = 2
@@ -68,21 +68,13 @@ SPDR_11: tuple[str, ...] = (
     "XLRE",
     "XLC",
 )
-P3_TOP_K = 3
-P3_EXIT_RANK_BUFFER = 5
-P3_RS_MID_WINDOW = 126
-P3_RS_LONG_WINDOW = 252
-P3_RS_SKIP_WINDOW = 21
-P3_VOL_WINDOW = 63
-P3_TREND_SMA_WINDOW = 200
-P3_DEFENSIVE_MOM_WINDOW = 63
-P3_ATR_WINDOW = 20
-P3_ATR_STOP_MULT = 2.0
+SECTOR_CS_TOP_K = 3
+SECTOR_CS_FACTORS: tuple[str, ...] = ("F1_MOM", "F2_LOW_RISK")
 
 P1State = Literal["normal", "caution", "red", "unknown"]
 PostureCode = Literal["full", "reduced", "neutral", "defensive", "off", "unknown"]
-P3OverlayStatus = Literal["held", "entering", "exiting", "blocked_by_trend", "idle"]
-P3State = Literal["ok", "insufficient_data"]
+SectorCsState = Literal["ok", "insufficient_data"]
+SectorLeaderStatus = Literal["leader", "middle", "laggard", "insufficient_data"]
 
 
 # ---------------------------------------------------------------------------
@@ -445,114 +437,59 @@ class P2IndexCtaResult:
 
 
 @dataclass(frozen=True, slots=True)
-class P3SectorItem:
+class SectorCsRankItem:
     symbol: str
     as_of: str | None
-    close: float | None
-    status: P3OverlayStatus
     rank: int | None
-    ret_126d_pct: float | None
-    ret_252_ex21d_pct: float | None
-    composite_rs_pct: float | None
-    vol_63d_pct: float | None
-    sleeve_weight: float
-    allocated_weight: float
-    delta_sleeve_weight_1w: float
-    delta_allocated_weight_1w: float
-    atr20: float | None
-    atr20_stop_ref: float | None
+    status: SectorLeaderStatus
+    f1_mom_z: float | None
+    f2_low_risk_z: float | None
+    combined_z: float | None
+    f1_decile: int | None
+    f2_decile: int | None
 
     def to_dict(self) -> dict[str, Any]:
         return {
             "symbol": self.symbol,
             "as_of": self.as_of,
-            "close": self.close,
-            "status": self.status,
             "rank": self.rank,
-            "ret_126d_pct": self.ret_126d_pct,
-            "ret_252_ex21d_pct": self.ret_252_ex21d_pct,
-            "composite_rs_pct": self.composite_rs_pct,
-            "vol_63d_pct": self.vol_63d_pct,
-            "sleeve_weight": self.sleeve_weight,
-            "allocated_weight": self.allocated_weight,
-            "delta_sleeve_weight_1w": self.delta_sleeve_weight_1w,
-            "delta_allocated_weight_1w": self.delta_allocated_weight_1w,
-            "atr20": self.atr20,
-            "atr20_stop_ref": self.atr20_stop_ref,
+            "status": self.status,
+            "f1_mom_z": self.f1_mom_z,
+            "f2_low_risk_z": self.f2_low_risk_z,
+            "combined_z": self.combined_z,
+            "f1_decile": self.f1_decile,
+            "f2_decile": self.f2_decile,
         }
 
 
 @dataclass(frozen=True, slots=True)
-class P3RebalanceEvent:
-    date: str
-    spy_above_200dma: bool
-    selected: tuple[str, ...]
-    defensive_asset: str | None
-    entered: tuple[str, ...]
-    exited: tuple[str, ...]
-
-    def to_dict(self) -> dict[str, Any]:
-        return {
-            "date": self.date,
-            "spy_above_200dma": self.spy_above_200dma,
-            "selected": list(self.selected),
-            "defensive_asset": self.defensive_asset,
-            "entered": list(self.entered),
-            "exited": list(self.exited),
-        }
-
-
-@dataclass(frozen=True, slots=True)
-class P3SectorRotationResult:
+class SectorCsRanksResult:
     version: str
-    status: P3State
+    status: SectorCsState
     as_of: str | None
-    universe: tuple[str, ...]
+    tier: Literal["A"]
+    factors: tuple[str, ...]
     top_k: int
-    exit_rank_buffer: int
-    spy_close: float | None
-    spy_sma200: float | None
-    spy_above_200dma: bool | None
-    defensive_asset: str | None
-    effective_equity_budget: float | None
-    allocated_weights: Mapping[str, float]
-    defensive_weight: float | None
-    cash_weight: float | None
     top_symbols: tuple[str, ...]
-    items: tuple[P3SectorItem, ...]
-    recent_rebalances: tuple[P3RebalanceEvent, ...]
+    items: tuple[SectorCsRankItem, ...]
     summary_zh: str
-    evidence_status: str = P3_EVIDENCE_STATUS
-    evidence_label_zh: str = P3_EVIDENCE_LABEL_ZH
+    evidence_status: str = SECTOR_CS_EVIDENCE_STATUS
+    evidence_label_zh: str = SECTOR_CS_EVIDENCE_LABEL_ZH
 
     def to_dict(self) -> dict[str, Any]:
         return {
             "version": self.version,
             "status": self.status,
             "as_of": self.as_of,
-            "universe": list(self.universe),
+            "tier": self.tier,
+            "factors": list(self.factors),
             "top_k": self.top_k,
-            "exit_rank_buffer": self.exit_rank_buffer,
-            "spy_close": self.spy_close,
-            "spy_sma200": self.spy_sma200,
-            "spy_above_200dma": self.spy_above_200dma,
-            "defensive_asset": self.defensive_asset,
-            "effective_equity_budget": self.effective_equity_budget,
-            "allocated_weights": dict(self.allocated_weights),
-            "defensive_weight": self.defensive_weight,
-            "cash_weight": self.cash_weight,
             "top_symbols": list(self.top_symbols),
             "items": [it.to_dict() for it in self.items],
-            "recent_rebalances": [rb.to_dict() for rb in self.recent_rebalances],
             "summary_zh": self.summary_zh,
             "evidence_status": self.evidence_status,
             "evidence_label_zh": self.evidence_label_zh,
         }
-
-
-# ---------------------------------------------------------------------------
-# Internal Helpers
-# ---------------------------------------------------------------------------
 
 
 _P1_STATE_LABELS: dict[P1State, str] = {
@@ -1274,522 +1211,107 @@ def compute_p2_index_cta(
 
 
 # ---------------------------------------------------------------------------
-# Pillar 3: Weekly SPDR 11 Sector Rotation (Top-3 Inverse-Vol, Buffer=5)
+# Tier A Cross-Sectional Sector Leadership (`F1_MOM + F2_LOW_RISK`)
 # ---------------------------------------------------------------------------
 
 
-def _clean_ohlc_bars(bars: Sequence[Bar] | None, as_of: str | None = None) -> list[Bar]:
-    if not bars:
-        return []
-    else:
-        pass
-    cutoff = as_of[:10] if as_of is not None else None
-    dedup: dict[str, Bar] = {}
-    for b in bars:
-        day = b.date[:10]
-        if cutoff is not None and day > cutoff:
-            continue
-        else:
-            pass
-        if (
-            math.isfinite(b.close)
-            and b.close > 0.0
-            and math.isfinite(b.high)
-            and math.isfinite(b.low)
-        ):
-            dedup[day] = b
-        else:
-            pass
-    return [dedup[d] for d in sorted(dedup)]
-
-
-def _wilder_atr(bars: Sequence[Bar], period: int = P3_ATR_WINDOW) -> float | None:
-    if len(bars) < period + 1:
+def _finite_or_none(val: float | None) -> float | None:
+    if val is None or isinstance(val, bool) or not math.isfinite(val):
         return None
     else:
-        pass
-    trs: list[float] = []
-    for idx in range(1, len(bars)):
-        hi = bars[idx].high
-        lo = bars[idx].low
-        prev_c = bars[idx - 1].close
-        tr = max(hi - lo, abs(hi - prev_c), abs(lo - prev_c))
-        if not math.isfinite(tr):
-            return None
-        else:
-            trs.append(max(0.0, tr))
-    atr = math.fsum(trs[:period]) / float(period)
-    for tr in trs[period:]:
-        atr = (atr * (period - 1) + tr) / float(period)
-    return atr if math.isfinite(atr) and atr >= 0.0 else None
+        return round(float(val), 4)
 
 
-def _realized_vol_ann(
-    closes: Sequence[float], end_idx: int, window: int = P3_VOL_WINDOW
-) -> float | None:
-    if end_idx < window:
-        return None
-    else:
-        pass
-    rets: list[float] = []
-    for i in range(end_idx - window + 1, end_idx + 1):
-        prev = closes[i - 1]
-        cur = closes[i]
-        if prev <= 0.0 or cur <= 0.0:
-            return None
-        else:
-            rets.append(cur / prev - 1.0)
-    mean = math.fsum(rets) / float(window)
-    var = math.fsum((r - mean) * (r - mean) for r in rets) / float(max(1, window - 1))
-    if not math.isfinite(var) or var <= 0.0:
-        return None
-    else:
-        return math.sqrt(var * 252.0)
-
-
-def _select_top_with_buffer(
-    ranked_symbols: Sequence[str],
-    prev_held: Sequence[str],
+def rank_tier_a_sectors_f1_f2(
     *,
-    top_k: int = P3_TOP_K,
-    exit_buffer: int = P3_EXIT_RANK_BUFFER,
-) -> list[str]:
-    rank_of = {sym: idx + 1 for idx, sym in enumerate(ranked_symbols)}
-    kept = [sym for sym in prev_held if sym in rank_of and rank_of[sym] <= exit_buffer]
-    kept.sort(key=lambda s: rank_of[s])
-    selected = kept[:top_k]
-    for sym in ranked_symbols:
-        if len(selected) >= top_k:
-            break
-        elif sym not in selected:
-            selected.append(sym)
+    f1_scores: Mapping[str, tuple[float | None, int | None]],
+    f2_scores: Mapping[str, tuple[float | None, int | None]],
+    as_of: str | None,
+    universe: Sequence[str] = SPDR_11,
+    top_k: int = SECTOR_CS_TOP_K,
+) -> SectorCsRanksResult:
+    """Rank SPDR sectors using precomputed Tier A `F1_MOM` + `F2_LOW_RISK` z-scores."""
+    scored: list[tuple[float, str, float | None, float | None, int | None, int | None]] = []
+    missing_items: list[SectorCsRankItem] = []
+    for raw_sym in universe:
+        sym = raw_sym.upper()
+        f1_z_raw, f1_dec = f1_scores.get(sym, (None, None))
+        f2_z_raw, f2_dec = f2_scores.get(sym, (None, None))
+        f1_z = _finite_or_none(f1_z_raw)
+        f2_z = _finite_or_none(f2_z_raw)
+        if f1_z is not None and f2_z is not None:
+            comb = round((f1_z + f2_z) / 2.0, 4)
+            scored.append((comb, sym, f1_z, f2_z, f1_dec, f2_dec))
         else:
-            pass
-    return selected
-
-
-def _week_end_indices(dates: Sequence[str]) -> list[int]:
-    if not dates:
-        return []
-    else:
-        pass
-    out: list[int] = []
-    prev_wk: tuple[int, int] | None = None
-    for idx, d_str in enumerate(dates):
-        iso = date.fromisoformat(d_str[:10]).isocalendar()
-        wk = (iso.year, iso.week)
-        if prev_wk is not None and wk != prev_wk:
-            out.append(idx - 1)
-        else:
-            pass
-        prev_wk = wk
-    out.append(len(dates) - 1)
-    return out
-
-
-def _choose_defensive_asset(
-    ief_map: Mapping[str, float],
-    shy_map: Mapping[str, float],
-    ief_dates: Sequence[str],
-    shy_dates: Sequence[str],
-    day: str,
-) -> str:
-    def _ret_63d(d_list: Sequence[str], p_map: Mapping[str, float]) -> float | None:
-        eligible = [d for d in d_list if d <= day]
-        if len(eligible) <= P3_DEFENSIVE_MOM_WINDOW:
-            return None
-        else:
-            pass
-        c_now = p_map[eligible[-1]]
-        c_prev = p_map[eligible[-1 - P3_DEFENSIVE_MOM_WINDOW]]
-        if c_prev <= 0.0:
-            return None
-        else:
-            return c_now / c_prev - 1.0
-
-    r_ief = _ret_63d(ief_dates, ief_map) if ief_dates else None
-    r_shy = _ret_63d(shy_dates, shy_map) if shy_dates else None
-    if r_ief is not None and r_shy is not None:
-        return "IEF" if r_ief >= r_shy else "SHY"
-    elif r_ief is not None:
-        return "IEF"
-    elif r_shy is not None:
-        return "SHY"
-    else:
-        return "CASH"
-
-
-def _score_spdr_at_date(
-    day: str,
-    sym_dates: Mapping[str, list[str]],
-    sym_closes: Mapping[str, list[float]],
-    sym_date_pos: Mapping[str, Mapping[str, int]],
-) -> tuple[
-    list[tuple[str, float, float, float, float | None]],
-    dict[str, tuple[float, float, float, float | None]],
-]:
-    """Return `(ranked_rows_desc, metrics_by_symbol)` strictly using bars `<= day`."""
-    ranked: list[tuple[str, float, float, float, float | None]] = []
-    metrics: dict[str, tuple[float, float, float, float | None]] = {}
-    for sym in SPDR_11:
-        dates = sym_dates.get(sym)
-        closes = sym_closes.get(sym)
-        if not dates or not closes:
-            continue
-        else:
-            pass
-        pos_map = sym_date_pos[sym]
-        idx = pos_map.get(day)
-        if idx is None:
-            # Find last observation strictly <= day (only if not stale).
-            eligible_idx = -1
-            for k in range(len(dates) - 1, -1, -1):
-                if dates[k] <= day:
-                    eligible_idx = k
-                    break
-                else:
-                    pass
-            idx = eligible_idx
-        else:
-            pass
-        if idx < P3_RS_LONG_WINDOW:
-            continue
-        else:
-            pass
-        c_now = closes[idx]
-        c_126 = closes[idx - P3_RS_MID_WINDOW]
-        c_21 = closes[idx - P3_RS_SKIP_WINDOW]
-        c_252 = closes[idx - P3_RS_LONG_WINDOW]
-        if c_126 <= 0.0 or c_252 <= 0.0 or c_21 <= 0.0:
-            continue
-        else:
-            pass
-        r126 = c_now / c_126 - 1.0
-        r252_ex21 = c_21 / c_252 - 1.0
-        comp_rs = 0.5 * r126 + 0.5 * r252_ex21
-        vol63 = _realized_vol_ann(closes, idx, P3_VOL_WINDOW)
-        ranked.append((sym, r126, r252_ex21, comp_rs, vol63))
-        metrics[sym] = (r126, r252_ex21, comp_rs, vol63)
-    ranked.sort(key=lambda row: (-row[3], row[0]))
-    return ranked, metrics
-
-
-def _inv_vol_weights(
-    selected: Sequence[str],
-    metrics: Mapping[str, tuple[float, float, float, float | None]],
-) -> dict[str, float]:
-    if not selected:
-        return {}
-    else:
-        pass
-    raw: dict[str, float] = {}
-    for sym in selected:
-        vol = metrics[sym][3] if sym in metrics else None
-        if vol is not None and math.isfinite(vol) and vol > 1e-4:
-            raw[sym] = 1.0 / vol
-        else:
-            raw[sym] = 1.0
-    total = math.fsum(raw.values())
-    if total <= 0.0:
-        eq = 1.0 / float(len(selected))
-        return {sym: eq for sym in selected}
-    else:
-        return {sym: val / total for sym, val in raw.items()}
-
-
-def compute_p3_sector_rotation(
-    *,
-    spdr_bars: Mapping[str, Sequence[Bar]],
-    spy_bars: Sequence[Bar] | None,
-    ief_bars: Sequence[Bar] | None = None,
-    shy_bars: Sequence[Bar] | None = None,
-    effective_equity_budget: float | None = None,
-    as_of: str | None = None,
-) -> P3SectorRotationResult:
-    """Compute fixed weekly Top-3 inverse-vol SPDR 11 sector rotation with SPY>200DMA filter."""
-    spy_clean = _clean_ohlc_bars(spy_bars, as_of=as_of)
-    eff_as_of = (
-        as_of[:10] if as_of is not None else (spy_clean[-1].date[:10] if spy_clean else None)
-    )
-    clean_spdr: dict[str, list[Bar]] = {
-        sym: _clean_ohlc_bars(spdr_bars.get(sym), as_of=eff_as_of) for sym in SPDR_11
-    }
-    sym_dates = {sym: [b.date[:10] for b in bars] for sym, bars in clean_spdr.items()}
-    sym_closes = {sym: [float(b.close) for b in bars] for sym, bars in clean_spdr.items()}
-    sym_date_pos = {sym: {d: i for i, d in enumerate(ds)} for sym, ds in sym_dates.items()}
-
-    ief_clean = _clean_ohlc_bars(ief_bars, as_of=eff_as_of)
-    shy_clean = _clean_ohlc_bars(shy_bars, as_of=eff_as_of)
-    ief_dates = [b.date[:10] for b in ief_clean]
-    shy_dates = [b.date[:10] for b in shy_clean]
-    ief_map = {b.date[:10]: float(b.close) for b in ief_clean}
-    shy_map = {b.date[:10]: float(b.close) for b in shy_clean}
-
-    spy_dates = [b.date[:10] for b in spy_clean]
-    spy_closes = [float(b.close) for b in spy_clean]
-    wk_indices = _week_end_indices(spy_dates)
-
-    if len(spy_closes) < P3_TREND_SMA_WINDOW or not wk_indices:
-        empty_items = tuple(
-            P3SectorItem(
-                symbol=sym,
-                as_of=sym_dates[sym][-1] if sym_dates[sym] else None,
-                close=round(sym_closes[sym][-1], 2) if sym_closes[sym] else None,
-                status="idle",
-                rank=None,
-                ret_126d_pct=None,
-                ret_252_ex21d_pct=None,
-                composite_rs_pct=None,
-                vol_63d_pct=None,
-                sleeve_weight=0.0,
-                allocated_weight=0.0,
-                delta_sleeve_weight_1w=0.0,
-                delta_allocated_weight_1w=0.0,
-                atr20=None,
-                atr20_stop_ref=None,
-            )
-            for sym in SPDR_11
-        )
-        return P3SectorRotationResult(
-            version=PILLARS_VERSION,
-            status="insufficient_data",
-            as_of=eff_as_of,
-            universe=SPDR_11,
-            top_k=P3_TOP_K,
-            exit_rank_buffer=P3_EXIT_RANK_BUFFER,
-            spy_close=round(spy_closes[-1], 2) if spy_closes else None,
-            spy_sma200=None,
-            spy_above_200dma=None,
-            defensive_asset=None,
-            effective_equity_budget=effective_equity_budget,
-            allocated_weights={},
-            defensive_weight=None,
-            cash_weight=None,
-            top_symbols=(),
-            items=empty_items,
-            recent_rebalances=(),
-            summary_zh="SPY 或 SPDR 板块日线不足（需 ≥253 日），P3 暂置 insufficient_data。",
-        )
-    else:
-        pass
-
-    prev_held: list[str] = []
-    prev_sleeve_w: dict[str, float] = {}
-    last_sleeve_w: dict[str, float] = {}
-    last_selected: list[str] = []
-    last_metrics: dict[str, tuple[float, float, float, float | None]] = {}
-    last_rank_map: dict[str, int] = {}
-    last_spy_above: bool | None = None
-    last_defensive: str | None = None
-    rebalances: list[P3RebalanceEvent] = []
-    last_prior_held: list[str] = []
-
-    scan_wk_indices = wk_indices[-56:] if len(wk_indices) > 56 else wk_indices
-    for w_idx in scan_wk_indices:
-        if w_idx < P3_TREND_SMA_WINDOW - 1:
-            continue
-        else:
-            pass
-        w_day = spy_dates[w_idx]
-        sma200 = math.fsum(spy_closes[w_idx - P3_TREND_SMA_WINDOW + 1 : w_idx + 1]) / float(
-            P3_TREND_SMA_WINDOW
-        )
-        spy_above = spy_closes[w_idx] > sma200
-        ranked, metrics = _score_spdr_at_date(w_day, sym_dates, sym_closes, sym_date_pos)
-        if len(ranked) < P3_TOP_K:
-            continue
-        else:
-            pass
-        ranked_syms = [r[0] for r in ranked]
-        selected = _select_top_with_buffer(
-            ranked_syms, prev_held, top_k=P3_TOP_K, exit_buffer=P3_EXIT_RANK_BUFFER
-        )
-        if spy_above:
-            cur_sleeve_w = _inv_vol_weights(selected, metrics)
-            cur_held = list(selected)
-            def_asset: str | None = None
-        else:
-            cur_sleeve_w = {}
-            cur_held = []
-            def_asset = _choose_defensive_asset(ief_map, shy_map, ief_dates, shy_dates, w_day)
-
-        entered = tuple(s for s in cur_held if s not in prev_held)
-        exited = tuple(s for s in prev_held if s not in cur_held)
-        if entered or exited or (last_spy_above is not None and spy_above != last_spy_above):
-            rebalances.append(
-                P3RebalanceEvent(
-                    date=w_day,
-                    spy_above_200dma=spy_above,
-                    selected=tuple(selected),
-                    defensive_asset=def_asset,
-                    entered=entered,
-                    exited=exited,
+            missing_items.append(
+                SectorCsRankItem(
+                    symbol=sym,
+                    as_of=as_of,
+                    rank=None,
+                    status="insufficient_data",
+                    f1_mom_z=f1_z,
+                    f2_low_risk_z=f2_z,
+                    combined_z=None,
+                    f1_decile=f1_dec,
+                    f2_decile=f2_dec,
                 )
             )
-        else:
-            pass
 
-        last_prior_held = list(prev_held)
-        prev_sleeve_w = dict(last_sleeve_w)
-        last_sleeve_w = dict(cur_sleeve_w)
-        prev_held = cur_held
-        last_selected = selected
-        last_metrics = metrics
-        last_rank_map = {s: i + 1 for i, s in enumerate(ranked_syms)}
-        last_spy_above = spy_above
-        last_defensive = def_asset
-
-    spy_latest_idx = len(spy_closes) - 1
-    spy_latest_close = round(spy_closes[spy_latest_idx], 2)
-    spy_latest_sma200 = round(
-        math.fsum(spy_closes[-P3_TREND_SMA_WINDOW:]) / float(P3_TREND_SMA_WINDOW), 2
-    )
-    if not last_rank_map:
-        empty_items = tuple(
-            P3SectorItem(
-                symbol=sym,
-                as_of=sym_dates[sym][-1] if sym_dates[sym] else None,
-                close=round(sym_closes[sym][-1], 2) if sym_closes[sym] else None,
-                status="idle",
-                rank=None,
-                ret_126d_pct=None,
-                ret_252_ex21d_pct=None,
-                composite_rs_pct=None,
-                vol_63d_pct=None,
-                sleeve_weight=0.0,
-                allocated_weight=0.0,
-                delta_sleeve_weight_1w=0.0,
-                delta_allocated_weight_1w=0.0,
-                atr20=None,
-                atr20_stop_ref=None,
-            )
-            for sym in SPDR_11
-        )
-        return P3SectorRotationResult(
+    if not scored:
+        return SectorCsRanksResult(
             version=PILLARS_VERSION,
             status="insufficient_data",
-            as_of=eff_as_of,
-            universe=SPDR_11,
-            top_k=P3_TOP_K,
-            exit_rank_buffer=P3_EXIT_RANK_BUFFER,
-            spy_close=spy_latest_close,
-            spy_sma200=spy_latest_sma200,
-            spy_above_200dma=(spy_closes[spy_latest_idx] > spy_latest_sma200),
-            defensive_asset=None,
-            effective_equity_budget=effective_equity_budget,
-            allocated_weights={},
-            defensive_weight=None,
-            cash_weight=None,
+            as_of=as_of,
+            tier="A",
+            factors=SECTOR_CS_FACTORS,
+            top_k=top_k,
             top_symbols=(),
-            items=empty_items,
-            recent_rebalances=(),
-            summary_zh="满足 ≥253 日历史的 SPDR 板块 ETF 不足 3 只，P3 暂置 insufficient_data。",
+            items=tuple(missing_items),
+            summary_zh="Tier A cs_scores 尚无 F1_MOM + F2_LOW_RISK 板块快照。",
         )
     else:
         pass
 
-    budget = effective_equity_budget if effective_equity_budget is not None else 0.0
-    has_budget = effective_equity_budget is not None
-    allocated_weights: dict[str, float] = {}
-    if last_spy_above and has_budget:
-        for sym, w_s in sorted(last_sleeve_w.items()):
-            allocated_weights[sym] = round(w_s * budget, 6)
-        def_weight: float | None = 0.0
-        cash_weight: float | None = round(max(0.0, 1.0 - math.fsum(allocated_weights.values())), 6)
-    elif has_budget and last_defensive is not None:
-        if last_defensive == "CASH":
-            def_weight = 0.0
-            cash_weight = 1.0
+    scored.sort(key=lambda row: (-row[0], row[1]))
+    n_scored = len(scored)
+    ranked_items: list[SectorCsRankItem] = []
+    top_syms: list[str] = []
+    laggard_start = max(top_k + 1, n_scored - top_k + 1)
+    for idx, (comb, sym, f1_z, f2_z, f1_dec, f2_dec) in enumerate(scored, start=1):
+        if idx <= top_k:
+            st: SectorLeaderStatus = "leader"
+            top_syms.append(sym)
+        elif idx >= laggard_start:
+            st = "laggard"
         else:
-            def_weight = round(budget, 6)
-            cash_weight = round(max(0.0, 1.0 - budget), 6)
-    else:
-        def_weight = None
-        cash_weight = None
-
-    items: list[P3SectorItem] = []
-    for sym in SPDR_11:
-        bars = clean_spdr[sym]
-        last_close = round(float(bars[-1].close), 2) if bars else None
-        last_day = bars[-1].date[:10] if bars else None
-        atr20 = _wilder_atr(bars, P3_ATR_WINDOW) if bars else None
-        stop_ref = (
-            round(max(0.0, float(bars[-1].close) - P3_ATR_STOP_MULT * atr20), 2)
-            if bars and atr20 is not None
-            else None
-        )
-        m = last_metrics.get(sym)
-        sw = round(last_sleeve_w.get(sym, 0.0), 6)
-        prev_sw = prev_sleeve_w.get(sym, 0.0)
-        aw = round(allocated_weights.get(sym, 0.0), 6)
-        prev_aw = prev_sw * budget if (has_budget and last_spy_above) else 0.0
-
-        if not last_spy_above:
-            if sym in last_selected:
-                ov_status: P3OverlayStatus = "blocked_by_trend"
-            elif sym in last_prior_held:
-                ov_status = "exiting"
-            else:
-                ov_status = "idle"
-        elif sym in last_selected and sym in last_prior_held:
-            ov_status = "held"
-        elif sym in last_selected:
-            ov_status = "entering"
-        elif sym in last_prior_held:
-            ov_status = "exiting"
-        else:
-            ov_status = "idle"
-
-        items.append(
-            P3SectorItem(
+            st = "middle"
+        ranked_items.append(
+            SectorCsRankItem(
                 symbol=sym,
-                as_of=last_day,
-                close=last_close,
-                status=ov_status,
-                rank=last_rank_map.get(sym),
-                ret_126d_pct=round(m[0] * 100.0, 2) if m is not None else None,
-                ret_252_ex21d_pct=round(m[1] * 100.0, 2) if m is not None else None,
-                composite_rs_pct=round(m[2] * 100.0, 2) if m is not None else None,
-                vol_63d_pct=round(m[3] * 100.0, 2)
-                if (m is not None and m[3] is not None)
-                else None,
-                sleeve_weight=sw,
-                allocated_weight=aw,
-                delta_sleeve_weight_1w=round(sw - prev_sw, 6),
-                delta_allocated_weight_1w=round(aw - prev_aw, 6) if has_budget else 0.0,
-                atr20=round(atr20, 4) if atr20 is not None else None,
-                atr20_stop_ref=stop_ref,
+                as_of=as_of,
+                rank=idx,
+                status=st,
+                f1_mom_z=f1_z,
+                f2_low_risk_z=f2_z,
+                combined_z=comb,
+                f1_decile=f1_dec,
+                f2_decile=f2_dec,
             )
         )
-
-    if last_spy_above:
-        top_txt = " / ".join(last_selected)
-        summary_zh = (
-            f"SPY 高于 200 日线，P3 周频动量持有 Top-3：{top_txt}"
-            f"（缓冲带 #{P3_EXIT_RANK_BUFFER}）。"
-        )
-    else:
-        def_label = last_defensive or "CASH"
-        summary_zh = f"SPY 低于 200 日线，P3 趋势滤波启动，股票袖套切换至防御资产 {def_label}。"
-
-    return P3SectorRotationResult(
+    ranked_items.extend(missing_items)
+    summary_zh = (
+        f"Tier A F1_MOM + F2_LOW_RISK 领跑板块：{' / '.join(top_syms)}"
+        f"（共 {n_scored}/{len(universe)} 只板块完成截面打分）。"
+    )
+    return SectorCsRanksResult(
         version=PILLARS_VERSION,
         status="ok",
-        as_of=eff_as_of,
-        universe=SPDR_11,
-        top_k=P3_TOP_K,
-        exit_rank_buffer=P3_EXIT_RANK_BUFFER,
-        spy_close=spy_latest_close,
-        spy_sma200=spy_latest_sma200,
-        spy_above_200dma=bool(last_spy_above),
-        defensive_asset=last_defensive,
-        effective_equity_budget=round(budget, 6) if has_budget else None,
-        allocated_weights=allocated_weights,
-        defensive_weight=def_weight,
-        cash_weight=cash_weight,
-        top_symbols=tuple(last_selected),
-        items=tuple(items),
-        recent_rebalances=tuple(rebalances[-12:]),
+        as_of=as_of,
+        tier="A",
+        factors=SECTOR_CS_FACTORS,
+        top_k=top_k,
+        top_symbols=tuple(top_syms),
+        items=tuple(ranked_items),
         summary_zh=summary_zh,
     )
 
@@ -1799,11 +1321,11 @@ def compute_p3_sector_rotation(
 # ---------------------------------------------------------------------------
 
 _POSTURE_LABELS_ZH: dict[PostureCode, str] = {
-    "full": "顺势满档参考",
-    "neutral": "中性修复参考",
-    "reduced": "谨慎降档参考",
-    "defensive": "防御低配参考",
-    "off": "防御空仓参考",
+    "full": "顺势扩张体制",
+    "neutral": "中性修复体制",
+    "reduced": "谨慎承压体制",
+    "defensive": "防御偏弱体制",
+    "off": "尾部避险体制",
     "unknown": "数据不足",
 }
 
@@ -1811,15 +1333,17 @@ _POSTURE_LABELS_ZH: dict[PostureCode, str] = {
 def compute_production_posture(
     p1: P1TailOverlayResult,
     p2: P2IndexCtaResult,
+    *,
+    descriptive_only: bool = True,
 ) -> ProductionPosture:
-    """Map P1 macro tail state and SPX P2 trend votes to a deterministic reference posture."""
+    """Map P1 macro tail state and SPX P2 trend votes to a deterministic regime label."""
     spx = next((it for it in p2.items if it.symbol.upper() == "SPX"), None)
     if p1.state == "unknown" or spx is None or spx.status != "ok" or spx.votes_on is None:
         return ProductionPosture(
             code="unknown",
             label_zh=_POSTURE_LABELS_ZH["unknown"],
-            summary_zh="P1 宏观或 SPX 趋势数据不足，暂无法判定参考姿态。",
-            evidence_status=p1.evidence_status,
+            summary_zh="P1 宏观或 SPX 趋势数据不足，暂无法判定市场体制。",
+            evidence_status=("candidate_unpromoted" if descriptive_only else "promoted"),
             affects_personal_holdings=False,
         )
     else:
@@ -1837,18 +1361,26 @@ def compute_production_posture(
     else:
         code = "full"
 
-    exp_txt = (
-        f"{spx.effective_exposure * 100.0:.0f}%" if spx.effective_exposure is not None else "—"
-    )
-    summary_zh = (
-        f"P1={p1.state_label} · SPX {votes_on}/{spx.votes_total} 票，"
-        f"模型参考净多敞口 {exp_txt}（仅供市场参考，不直接映射个人持仓）。"
-    )
+    if descriptive_only:
+        summary_zh = (
+            f"P1={p1.state_label} · SPX 趋势 {votes_on}/{spx.votes_total} 票"
+            "（候选未晋升，仅作客观市场体制描述，不输出未验证仓位百分比）。"
+        )
+        ev_status = "candidate_unpromoted"
+    else:
+        exp_txt = (
+            f"{spx.effective_exposure * 100.0:.0f}%" if spx.effective_exposure is not None else "—"
+        )
+        summary_zh = (
+            f"P1={p1.state_label} · SPX {votes_on}/{spx.votes_total} 票，"
+            f"已晋升模型净多敞口 {exp_txt}（不直接映射个人持仓）。"
+        )
+        ev_status = "promoted"
     return ProductionPosture(
         code=code,
         label_zh=_POSTURE_LABELS_ZH[code],
         summary_zh=summary_zh,
-        evidence_status=p1.evidence_status,
+        evidence_status=ev_status,
         affects_personal_holdings=False,
     )
 
@@ -1857,9 +1389,10 @@ def compute_production_changes(
     as_of: str | None,
     p1: P1TailOverlayResult,
     p2: P2IndexCtaResult,
-    p3: P3SectorRotationResult,
+    *,
+    descriptive_only: bool = True,
 ) -> tuple[ProductionChangeItem, ...]:
-    """Emit strictly causal session-over-session deltas matching `as_of`."""
+    """Emit strictly causal session-over-session regime deltas matching `as_of`."""
     target_day = as_of[:10] if as_of is not None else None
     if target_day is None:
         return ()
@@ -1873,16 +1406,20 @@ def compute_production_changes(
             continue
         else:
             pass
-        hc_txt = f"{tr.haircut:.1f}×" if tr.haircut is not None else "—"
+        if descriptive_only:
+            detail_zh = f"{tr.available_pillar_count} 支柱中 {tr.stressed_pillar_count} 项承压"
+        else:
+            hc_txt = f"{tr.haircut:.1f}×" if tr.haircut is not None else "—"
+            detail_zh = (
+                f"{tr.available_pillar_count} 支柱中 {tr.stressed_pillar_count} 项承压，"
+                f"风险系数 {hc_txt}"
+            )
         changes.append(
             ProductionChangeItem(
                 source="p1_macro",
                 kind="state_transition",
                 title_zh=f"P1 宏观风险灯切换：{tr.from_state} → {tr.to_state}",
-                detail_zh=(
-                    f"{tr.available_pillar_count} 支柱中 {tr.stressed_pillar_count} 项承压，"
-                    f"风险系数 {hc_txt}"
-                ),
+                detail_zh=detail_zh,
                 delta_pp=None,
                 symbol="SPX",
                 is_shadow=False,
@@ -1895,20 +1432,28 @@ def compute_production_changes(
         else:
             pass
         today_flips = [fl for fl in cta.recent_flips if fl.date[:10] == target_day]
-        if cta.effective_exposure is not None and cta.prev_effective_exposure is not None:
+        if (
+            not descriptive_only
+            and cta.effective_exposure is not None
+            and cta.prev_effective_exposure is not None
+        ):
             delta_pp: float | None = round(
                 (cta.effective_exposure - cta.prev_effective_exposure) * 100.0, 2
             )
         else:
             delta_pp = None
         if today_flips:
-            exp_txt = (
-                f"{cta.effective_exposure * 100.0:.1f}%"
-                if cta.effective_exposure is not None
-                else "—"
-            )
-            d_txt = f"（{delta_pp:+.1f}pp）" if delta_pp is not None else ""
             for fl in today_flips:
+                if descriptive_only:
+                    detail_zh = f"收盘 {fl.close:,.2f}（候选未晋升，仅记录票档变化）"
+                else:
+                    exp_txt = (
+                        f"{cta.effective_exposure * 100.0:.1f}%"
+                        if cta.effective_exposure is not None
+                        else "—"
+                    )
+                    d_txt = f"（{delta_pp:+.1f}pp）" if delta_pp is not None else ""
+                    detail_zh = f"收盘 {fl.close:,.2f}，模型净多敞口 {exp_txt}{d_txt}"
                 changes.append(
                     ProductionChangeItem(
                         source="p2_cta",
@@ -1918,13 +1463,13 @@ def compute_production_changes(
                             f"{fl.from_votes_on}/{cta.votes_total} → "
                             f"{fl.to_votes_on}/{cta.votes_total}"
                         ),
-                        detail_zh=f"收盘 {fl.close:,.2f}，参考净多敞口 {exp_txt}{d_txt}",
+                        detail_zh=detail_zh,
                         delta_pp=delta_pp,
                         symbol=cta.symbol,
                         is_shadow=False,
                     )
                 )
-        elif delta_pp is not None and abs(delta_pp) >= 1.0:
+        elif not descriptive_only and delta_pp is not None and abs(delta_pp) >= 1.0:
             prev_txt = (
                 f"{cta.prev_effective_exposure * 100.0:.1f}%"
                 if cta.prev_effective_exposure is not None
@@ -1941,7 +1486,7 @@ def compute_production_changes(
                     kind="exposure_delta",
                     title_zh=f"P2 {cta.symbol} 敞口变化：{delta_pp:+.1f}pp",
                     detail_zh=(
-                        f"受波动率缩放或 P1 风险系数影响，参考净多敞口由 {prev_txt} 调至 {cur_txt}"
+                        f"受波动率缩放或 P1 风险系数影响，模型净多敞口由 {prev_txt} 调至 {cur_txt}"
                     ),
                     delta_pp=delta_pp,
                     symbol=cta.symbol,
@@ -1951,31 +1496,6 @@ def compute_production_changes(
         else:
             pass
 
-    for rb in p3.recent_rebalances:
-        if rb.date[:10] != target_day:
-            continue
-        else:
-            pass
-        if rb.spy_above_200dma:
-            detail_zh = (
-                f"影子 Top-3：{'/'.join(rb.selected)}"
-                f"{' · 入: ' + ','.join(rb.entered) if rb.entered else ''}"
-                f"{' · 出: ' + ','.join(rb.exited) if rb.exited else ''}"
-            )
-        else:
-            detail_zh = f"SPY 低于 200DMA，影子袖套切换至防御资产 {rb.defensive_asset or 'CASH'}"
-        changes.append(
-            ProductionChangeItem(
-                source="p3_sector",
-                kind="shadow_rebalance",
-                title_zh="P3 影子板块轮动调仓",
-                detail_zh=detail_zh,
-                delta_pp=None,
-                symbol=None,
-                is_shadow=True,
-            )
-        )
-
     return tuple(changes)
 
 
@@ -1983,8 +1503,10 @@ def compute_production_next_triggers(
     as_of: str | None,
     p1: P1TailOverlayResult,
     p2: P2IndexCtaResult,
+    *,
+    descriptive_only: bool = True,
 ) -> tuple[ProductionNextTriggerItem, ...]:
-    """Emit nearest causal up/down vote-flip triggers for each ready P2 index."""
+    """Emit nearest causal up/down vote-flip price triggers for each ready P2 index."""
     total = len(P2_LOOKBACKS)
     session_day = as_of[:10] if as_of is not None else None
     triggers: list[ProductionNextTriggerItem] = []
@@ -2025,11 +1547,19 @@ def compute_production_next_triggers(
                 verb = "站上"
                 move_verb = "升至"
             next_rung_label = f"{next_votes}/{total} 票"
-            if cta.vol_target_mult is not None and p1.haircut is not None:
+            if descriptive_only:
+                next_eff: float | None = None
+                outcome_txt = f"趋势票档{move_verb} {next_rung_label}"
+            elif cta.vol_target_mult is not None and p1.haircut is not None:
                 raw_next = (next_votes / float(total)) * cta.vol_target_mult * p1.haircut
-                next_eff: float | None = round(min(1.0, max(0.0, raw_next)), 4)
+                next_eff = round(min(1.0, max(0.0, raw_next)), 4)
+                if p1.haircut == 0.0 and next_eff == 0.0:
+                    outcome_txt = "模型敞口仍受 P1 红灯封顶 0%"
+                else:
+                    outcome_txt = f"模型敞口{move_verb} {round(next_eff * 100.0):.0f}%"
             else:
                 next_eff = None
+                outcome_txt = f"趋势票档{move_verb} {next_rung_label}"
 
             move_pct = (flip_px / cta.close - 1.0) * 100.0
             if vote.distance_sigma is not None:
@@ -2039,13 +1569,6 @@ def compute_production_next_triggers(
                 sigma_txt = f" / {signed_sigma:+.1f}σ(21d)"
             else:
                 sigma_txt = ""
-            if next_eff is not None:
-                if p1.haircut == 0.0 and next_eff == 0.0:
-                    outcome_txt = "参考敞口仍受 P1 红灯封顶 0%"
-                else:
-                    outcome_txt = f"参考敞口{move_verb} {round(next_eff * 100.0):.0f}%"
-            else:
-                outcome_txt = "参考敞口待确认"
             condition_zh = (
                 f"若 {cta.symbol} 收盘{verb} {flip_px:,.2f}"
                 f"（{move_pct:+.1f}%{sigma_txt}）→ {outcome_txt}"
@@ -2080,11 +1603,11 @@ __all__ = [
     "P2_EVIDENCE_STATUS",
     "P2_LOOKBACKS",
     "P2_VOL_TARGET",
-    "P3_EVIDENCE_LABEL_ZH",
-    "P3_EVIDENCE_STATUS",
-    "P3_EXIT_RANK_BUFFER",
-    "P3_TOP_K",
     "PILLARS_VERSION",
+    "SECTOR_CS_EVIDENCE_LABEL_ZH",
+    "SECTOR_CS_EVIDENCE_STATUS",
+    "SECTOR_CS_FACTORS",
+    "SECTOR_CS_TOP_K",
     "SPDR_11",
     "P1Episode",
     "P1Stats",
@@ -2097,18 +1620,18 @@ __all__ = [
     "P2IndexCtaResult",
     "P2PricePoint",
     "P2VoteDetail",
-    "P3OverlayStatus",
-    "P3RebalanceEvent",
-    "P3SectorItem",
-    "P3SectorRotationResult",
     "PostureCode",
     "ProductionChangeItem",
     "ProductionNextTriggerItem",
     "ProductionPosture",
+    "SectorCsRankItem",
+    "SectorCsRanksResult",
+    "SectorCsState",
+    "SectorLeaderStatus",
     "compute_p1_tail_overlay",
     "compute_p2_index_cta",
-    "compute_p3_sector_rotation",
     "compute_production_changes",
     "compute_production_next_triggers",
     "compute_production_posture",
+    "rank_tier_a_sectors_f1_f2",
 ]

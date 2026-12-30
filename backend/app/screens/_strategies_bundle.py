@@ -7,21 +7,20 @@ import math
 import sqlite3
 import threading
 from collections import OrderedDict
-from collections.abc import Mapping, Sequence
+from collections.abc import Sequence
 from dataclasses import dataclass, field
 from datetime import UTC, date, datetime, timedelta
 from typing import Any, Literal
 
 from app.data import store
 from app.domain import calendar as cal
-from app.domain import events as ev
+from app.domain import market as market_domain
 from app.domain import strategy_engine as eng
 from app.domain import strategy_spec as sp
 from app.domain import strategy_validation as sv
 from app.domain import total_return as tr
 from app.domain import verify_core
 from app.domain.bars import Bar
-from app.screens import events as events_screen
 from app.screens import memo
 from app.screens._strategies_models import (
     OOS_STATUS_ENUMS,
@@ -109,9 +108,6 @@ class _StrategyReadContext:
     us3m_series: list[tuple[str, float]] | None = None
     us3m_bars: list[Bar] | None = None
     event_watermark_id: int | None = None
-    latest_event_specs: (
-        tuple[dict[str, ev.EventSpec], dict[str, int], dict[tuple[str, int], ev.EventSpec]] | None
-    ) = None
     latest_trials_by_hash: dict[str, sqlite3.Row | None] | None = None
     promotable_trials_by_hash: dict[str, sqlite3.Row | None] | None = None
 
@@ -252,15 +248,6 @@ class _StrategyReadContext:
             pass
         return self.event_watermark_id
 
-    def get_latest_event_specs(
-        self, conn: sqlite3.Connection
-    ) -> tuple[dict[str, ev.EventSpec], dict[str, int], dict[tuple[str, int], ev.EventSpec]]:
-        if self.latest_event_specs is None:
-            self.latest_event_specs = events_screen._latest_specs_and_versions(conn)
-        else:
-            pass
-        return self.latest_event_specs
-
     def preload_strategy_trials(
         self,
         conn: sqlite3.Connection,
@@ -374,118 +361,117 @@ def _collect_spec_event_ref_tuples(spec: sp.StrategySpec) -> list[tuple[str, str
     return sorted(raw_refs.keys())
 
 
-def _resolve_event_spec_and_meta(
+def _load_macro_series_map(
     conn: sqlite3.Connection,
-    *,
-    event_key: str,
-    event_version: str,
-    event_spec_hash: str,
-    events_version: str,
-    latest_specs: Mapping[str, ev.EventSpec],
-    by_kv: Mapping[tuple[str, int], ev.EventSpec],
-    require_ledger: bool,
-) -> tuple[ev.EventSpec, dict[str, ev.EventSpec], sp.EventOrthogonalityMeta] | None:
-    """Resolve pinned upstream event definition + orthogonality metadata from ledger/store."""
-    trial_row = conn.execute(
-        "SELECT spec_json, hypothesis_family FROM event_trials "
-        "WHERE events_version = ? AND spec_hash = ? ORDER BY id ASC LIMIT 1",
-        (events_version, event_spec_hash),
-    ).fetchone()
+    keys: Sequence[str],
+) -> dict[str, list[tuple[str, float]]]:
+    """Minimal causal macro-series loader for `strategy/3` `series_*` primitives."""
+    bar_cache: dict[str, list[Bar]] = {}
+    fred_cache: dict[str, list[tuple[str, float]]] = {}
 
-    ev_spec: ev.EventSpec | None = None
-    fam_name: str | None = None
-    if trial_row is not None:
-        fam_name = str(trial_row["hypothesis_family"])
-        try:
-            parsed = ev.spec_from_dict(json.loads(str(trial_row["spec_json"])))
-        except (ValueError, json.JSONDecodeError):
-            parsed = None
-        if parsed is not None and parsed.key == event_key:
-            ev_spec = parsed
-        else:
-            return None
-    elif not require_ledger:
-        cand = by_kv.get((event_key, int(event_version))) if event_version.isdigit() else None
-        if cand is None:
-            cand = latest_specs.get(event_key)
+    def closes(sym: str) -> list[tuple[str, float]]:
+        if sym not in bar_cache:
+            bar_cache[sym] = store.get_bars(conn, sym)
         else:
             pass
-        if cand is None:
-            return None
+        return [(b.date, b.close) for b in bar_cache[sym]]
+
+    def fred(k: str) -> list[tuple[str, float]]:
+        if k not in fred_cache:
+            fred_cache[k] = store.get_series(conn, k)
         else:
-            ev_spec = cand
-            fam_name = f"unregistered:{cand.key}"
-    else:
-        return None
+            pass
+        return fred_cache[k]
 
-    # Resolve transitive sub-event definitions (if any) and verify hash matches pinned hash.
-    sub_refs: dict[str, ev.EventSpec] = dict(latest_specs)
-    try:
-        actual_hash = ev.compute_spec_hash(ev_spec, referenced_events=sub_refs)
-    except ValueError:
-        return None
-    if actual_hash != event_spec_hash:
-        return None
-    else:
-        pass
+    def cboe(cboe_key: str, fb_key: str) -> list[tuple[str, float]]:
+        pts = fred(cboe_key)
+        return pts if pts else fred(fb_key)
 
-    roots = ev.spec_reading_roots(ev_spec, referenced_events=sub_refs)
-    cat = ev_spec.category or ev.infer_event_category(ev_spec.conditions)
-    meta = sp.EventOrthogonalityMeta(
-        event_key=ev_spec.key,
-        category=cat,
-        hypothesis_family=fam_name or f"unregistered:{ev_spec.key}",
-        reading_roots=roots,
-    )
-    return ev_spec, sub_refs, meta
+    def _vix_ratio() -> list[tuple[str, float]]:
+        vix_s = closes("VIX")
+        vix3m_fred = fred("VIX3M")
+        vix3m_cboe = cboe("CBOE_VIX3M", "VIX3M")
+        if vix3m_cboe and (not vix3m_fred or vix3m_cboe[-1][0] >= vix3m_fred[-1][0]):
+            vix3m_use = vix3m_cboe
+        else:
+            vix3m_use = vix3m_fred
+        return market_domain.ratio(vix_s, vix3m_use)
+
+    def _spx_erp() -> list[tuple[str, float]]:
+        cape = fred("SPX_CAPE")
+        real10 = fred("REAL10Y")
+        if not cape or not real10:
+            return []
+        else:
+            pass
+        r_map = dict(real10)
+        out: list[tuple[str, float]] = []
+        r_dates = sorted(r_map.keys())
+        idx = 0
+        last_r: float | None = None
+        for d, c_val in cape:
+            if c_val <= 0.0:
+                continue
+            else:
+                pass
+            while idx < len(r_dates) and r_dates[idx] <= d:
+                last_r = r_map[r_dates[idx]]
+                idx += 1
+            if last_r is not None:
+                out.append((d, (100.0 / c_val) - last_r))
+            else:
+                pass
+        return out
+
+    builders: dict[str, Any] = {
+        "VIX": lambda: closes("VIX"),
+        "VIX_RATIO": _vix_ratio,
+        "VIX9D": lambda: cboe("CBOE_VIX9D", "VIX9D"),
+        "VIX3M": lambda: cboe("CBOE_VIX3M", "VIX3M"),
+        "VIX6M": lambda: cboe("CBOE_VIX6M", "VIX6M"),
+        "VXN": lambda: cboe("CBOE_VXN", "VXN"),
+        "SKEW": lambda: cboe("CBOE_SKEW", "SKEW"),
+        "MOVE": lambda: closes("MOVE"),
+        "HY_OAS": lambda: fred("HY_OAS"),
+        "BAA10Y": lambda: fred("BAA10Y"),
+        "AAA10Y": lambda: fred("AAA10Y"),
+        "BAA_AAA": lambda: market_domain.spread(fred("BAA10Y"), fred("AAA10Y")),
+        "HYG_IEF": lambda: market_domain.ratio(closes("HYG"), closes("IEF")),
+        "SPX_CAPE": lambda: fred("SPX_CAPE"),
+        "SPX_ERP": _spx_erp,
+        "REAL10Y": lambda: fred("REAL10Y"),
+        "US3M": lambda: closes("US3M"),
+        "US2Y": lambda: fred("US2Y"),
+        "US10Y": lambda: closes("US10Y"),
+        "US30Y": lambda: closes("US30Y"),
+        "CURVE": lambda: market_domain.spread(closes("US10Y"), closes("US3M")),
+        "CURVE_2Y": lambda: market_domain.spread(closes("US10Y"), fred("US2Y")),
+        "DXY": lambda: closes("DXY"),
+        "USDJPY": lambda: closes("USDJPY"),
+        "GOLD": lambda: closes("GOLD"),
+        "SILVER": lambda: closes("SILVER"),
+        "COPPER": lambda: closes("COPPER"),
+        "WTI": lambda: closes("WTI"),
+    }
+    out_map: dict[str, list[tuple[str, float]]] = {}
+    for mk in keys:
+        fn = builders.get(mk)
+        pts = fn() if fn is not None else fred(mk)
+        out_map[mk] = pts if pts else fred(mk)
+    return out_map
 
 
 def _check_upstream_events_not_drifted(
     conn: sqlite3.Connection,
     spec: sp.StrategySpec,
 ) -> tuple[bool, str | None]:
-    """Verify pinned `event_ref`s exist in `event_trials`, pass Dev+FDR, and have not drifted."""
+    """Fail closed for legacy `event_ref` strategies now that the Events stack is retired."""
+    del conn
     ref_tuples = _collect_spec_event_ref_tuples(spec)
     if not ref_tuples:
         return True, None
     else:
-        pass
-    tail = conn.execute("SELECT id FROM event_trials ORDER BY id DESC LIMIT 1").fetchone()
-    wm_id = int(tail["id"]) if tail is not None else 0
-    latest_specs, latest_versions, by_kv = events_screen._latest_specs_and_versions(conn)
-    for ek, ever_str, esh, evs_ver in ref_tuples:
-        resolved = _resolve_event_spec_and_meta(
-            conn,
-            event_key=ek,
-            event_version=ever_str,
-            event_spec_hash=esh,
-            events_version=evs_ver,
-            latest_specs=latest_specs,
-            by_kv=by_kv,
-            require_ledger=True,
-        )
-        if resolved is None:
-            return False, f"上游引用事件 {ek}（{esh[:12]}）缺少匹配账本定义或哈希漂移"
-        else:
-            pass
-        if not store._upstream_event_has_verified_dev_fdr(
-            conn,
-            event_spec_hash=esh,
-            events_version=evs_ver,
-            watermark_id=wm_id,
-        ):
-            return False, f"上游引用事件 {ek}（{esh[:12]}）未通过 Dev + FDR 校验"
-        else:
-            pass
-        latest_ver = latest_versions.get(ek)
-        if latest_ver is not None and str(latest_ver) != str(ever_str):
-            return (
-                False,
-                f"上游引用事件 {ek} 版本已漂移（锁定 v{ever_str}，库内最新 v{latest_ver}）",
-            )
-        else:
-            pass
-    return True, None
+        return False, "事件验证栈已于 v23 PR 4 退役，历史 event_ref 策略不可重新晋升"
 
 
 def load_strategy_market_bundle(
@@ -599,92 +585,8 @@ def load_strategy_market_bundle(
     # Resolve & causally evaluate any referenced upstream events strictly <= effective cutoff.
     event_timelines: dict[str, dict[str, str | None]] = {}
     event_metadata: dict[str, sp.EventOrthogonalityMeta] = {}
-    ref_tuples = _collect_spec_event_ref_tuples(spec)
-    if ref_tuples:
-        common_dates_set: set[str] | None = None
-        for sym in req_syms:
-            s_dates = {b.date for b in bars_by_sym.get(sym, ())}
-            if common_dates_set is None:
-                common_dates_set = s_dates
-            else:
-                common_dates_set &= s_dates
-        eval_cal = sorted(common_dates_set) if common_dates_set else []
-        eff_ev_cut = event_cutoff if event_cutoff is not None else as_of
-        if eff_ev_cut is not None:
-            eval_cal = [d for d in eval_cal if d <= eff_ev_cut]
-        else:
-            pass
-
-        latest_specs, _, by_kv = (
-            ctx.get_latest_event_specs(conn)
-            if ctx is not None
-            else events_screen._latest_specs_and_versions(conn)
-        )
-        resolved_entries: list[
-            tuple[str, ev.EventSpec, dict[str, ev.EventSpec], sp.EventOrthogonalityMeta]
-        ] = []
-        needed_readings: set[str] = set()
-        for ek, ever_str, esh, evs_ver in ref_tuples:
-            res = _resolve_event_spec_and_meta(
-                conn,
-                event_key=ek,
-                event_version=ever_str,
-                event_spec_hash=esh,
-                events_version=evs_ver,
-                latest_specs=latest_specs,
-                by_kv=by_kv,
-                require_ledger=require_event_ledger,
-            )
-            if res is None:
-                continue
-            else:
-                ev_spec, sub_refs, meta = res
-                event_metadata[ek] = meta
-                resolved_entries.append((ek, ev_spec, sub_refs, meta))
-                needed_readings.update(events_screen._collect_needed_readings(ev_spec, sub_refs))
-
-        if resolved_entries and eval_cal:
-            series_keys, _ = events_screen.catalog_keys()
-            ev_inputs = events_screen.load_event_inputs(
-                conn,
-                needed_readings=frozenset(needed_readings),
-                include_regime_channels=False,
-            )
-            # Physically truncate all upstream series & states strictly <= eff_ev_cut.
-            if eff_ev_cut is not None:
-                cut_series = {
-                    k: [(d, v) for d, v in pts if d <= eff_ev_cut]
-                    for k, pts in ev_inputs.series.items()
-                }
-                cut_states = {
-                    k: [(d, st) for d, st in pts if d <= eff_ev_cut]
-                    for k, pts in ev_inputs.states.items()
-                }
-            else:
-                cut_series = ev_inputs.series
-                cut_states = ev_inputs.states
-
-            for ek, ev_spec, sub_refs, _ in resolved_entries:
-                try:
-                    statuses, _ = ev.evaluate_event_series(
-                        ev_spec,
-                        calendar=eval_cal,
-                        series=cut_series,
-                        states=cut_states,
-                        cadences=ev_inputs.cadences,
-                        avail_rules=ev_inputs.avail_rules,
-                        eligible_series=series_keys,
-                        state_members=ev_inputs.state_members,
-                        referenced_events=sub_refs,
-                        as_of=eff_ev_cut or eval_cal[-1],
-                    )
-                except ValueError:
-                    continue
-                event_timelines[ek] = {d: st for d, st in statuses}
-        else:
-            pass
-    else:
-        pass
+    # Events verification stack retired in v23 PR 4; `event_ref` nodes evaluate against empty maps.
+    _ = event_cutoff, require_event_ledger
 
     # Load strictly causal macro series ONLY when `strategy/3` references `series_*` primitives.
     req_macro = sp.referenced_macro_series(spec)
@@ -692,17 +594,13 @@ def load_strategy_market_bundle(
     macro_avail_rules: dict[str, cal.AvailRule] = {}
     macro_cadences: dict[str, Literal["daily", "weekly", "monthly"]] = {}
     if req_macro:
-        macro_inputs = events_screen.load_event_inputs(
-            conn,
-            needed_readings=frozenset(req_macro),
-            include_regime_channels=False,
-        )
+        macro_map = _load_macro_series_map(conn, req_macro)
         for mk in req_macro:
             rule = sp.MACRO_SERIES_DEFAULT_AVAIL_RULES[mk]
             cad = sp.MACRO_SERIES_DEFAULT_CADENCES[mk]
             macro_avail_rules[mk] = rule
             macro_cadences[mk] = cad
-            raw_pts = macro_inputs.series.get(mk, [])
+            raw_pts = macro_map.get(mk, [])
             if not raw_pts:
                 raw_pts = store.get_series(conn, mk)
             else:

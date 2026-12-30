@@ -608,6 +608,7 @@ def evaluate_dev_risk_hard_gate(
     max_tolerable_dd_frac: float = DEFAULT_MAX_TOLERABLE_DD_FRAC,
     expected_spec_hash: str | None = None,
     accepted_data_fingerprints: Sequence[str] | None = None,
+    require_mc: bool = True,
 ) -> tuple[bool, str | None, str | None, dict[str, Any]]:
     """Pure-domain pre-OOS Dev risk hard gate (`strategy-proto-v1.2`, zero I/O).
 
@@ -917,7 +918,7 @@ def evaluate_dev_risk_hard_gate(
 
     details["matched_mc_runs"] = matched
     details["missing_mc_runs"] = missing_labels
-    if missing_labels:
+    if require_mc and missing_labels:
         mc_reason = (
             f"缺少必需的 Dev 蒙特卡洛压力测试记录：{', '.join(missing_labels)}"
             "（需在 Dev 区间完成全部 3 项有效模拟后方可进入 OOS 晋升检查）"
@@ -950,7 +951,10 @@ def evaluate_dev_risk_hard_gate(
         pass
 
     for slot in REQUIRED_PROMOTE_MC_ENGINES:
-        run_info = matched[slot]
+        if slot not in matched:
+            continue
+        else:
+            run_info = matched[slot]
         p95_frac = float(run_info["mdd_p95_frac"])
         p95_pct = float(run_info["mdd_p95_pct"])
         if worst_run is None or p95_frac > float(worst_run["mdd_p95_frac"]):

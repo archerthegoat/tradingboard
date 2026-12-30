@@ -37,12 +37,8 @@ WARM_ENDPOINTS: tuple[tuple[str, str], ...] = (
     ("dossiers", "/api/valuation/dossiers"),
     ("radar", "/api/screens/radar"),
     ("search_index", "/api/screens/search-index"),
-    ("events_radar", "/api/events/radar"),
-    ("events", "/api/events"),
-    ("events_trials", "/api/events/trials?limit=500"),
     ("strategies", "/api/strategies"),
     ("strategies_trials", "/api/strategies/trials?limit=500"),
-    ("simulations", "/api/simulations"),
     ("cross_asset_profile", "/api/math/cross-asset-profile?window=252"),
     ("status", "/api/status"),
 )
@@ -188,33 +184,6 @@ def run_warm(
                     body = resp.json()
                     as_of = body.get("as_of")
                     generation = body.get("generation")
-                elif ok and name == "events_radar":
-                    body = resp.json()
-                    pub_all = body.get("published_all") if isinstance(body, dict) else None
-                    if isinstance(pub_all, list):
-                        seen_eids: set[int] = set()
-                        for rec in pub_all:
-                            if not isinstance(rec, dict):
-                                continue
-                            else:
-                                pass
-                            eid = rec.get("event_id")
-                            if (
-                                isinstance(eid, int)
-                                and not isinstance(eid, bool)
-                                and eid > 0
-                                and eid not in seen_eids
-                            ):
-                                seen_eids.add(eid)
-                                event_timeline_ids.append(eid)
-                                if len(event_timeline_ids) >= MAX_WARM_EVENT_TIMELINES:
-                                    break
-                                else:
-                                    pass
-                            else:
-                                pass
-                    else:
-                        pass
                 elif ok and name == "strategies":
                     body = resp.json()
                     raw_items = body.get("items") if isinstance(body, dict) else None

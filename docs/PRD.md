@@ -22,11 +22,11 @@
 1. **统一四柱因果宏观压力模型（`domain/macro_stress.py`，`macro-stress-v1`）**：收敛为 `trend_breadth`、`vol_tail`、`credit_funding`、`rates_carry`（每柱 2 项客观指标，因果扩展中位分位 + 滞回状态机），替代冗长 OR 规则清单。
 2. **原生每日 SPX 情景路径推演（`domain/spx_path.py`，`spx-path-v1`）**：`GET /api/screens/spx-weekly-priors`（`tb.spx_weekly_priors/1`，CLI `tb snapshot spx-weekly-priors`）融合宏观日程（FOMC/CPI/PCE/NFP）、OpEx/QuadOpEx、NYSE 节假日/早收、`0.75×VIX9D + 0.25×VIX` 与 `0.5×EWMA + 0.5×Yang-Zhang` 波动率，零个人点位阈值。
 3. **RRG v2 与 8 行跨资产矩阵（`domain/rrg.py` `v2`）**：4 周平滑 RS-Momentum 降低周度噪音；跨资产面板收敛为紧凑 **8 行矩阵**，配合清爽广度视图与 `1D/5D` 板块资金流对比（诚实标注盘中大单代理口径）。
-4. **策略验证协议 `strategy-proto-v1.4` 与 P1/P2/P3 三支柱生产信号台（`domain/pillars_production.py`，`pillars-production-v1`）**：
-   - **P1 尾部风控覆盖层**：基于因果 4 柱 `macro_stress`（3 日进 `RED` / 2 日退滞回），输出 `1.0× / 0.5× / 0.0×` 客观系数；
-   - **P2 指数 CTA 趋势**：`SPX` / `QQQ` 固定低自由度 `TSMOM`（21/63/252 日投票 → `0 / 1/3 / 2/3 / 1` 档位）；
-   - **P3 板块轮动**：相对强弱领先篮子与 200DMA 防御切换；
-   - `/api/screens/production-signals`（`tb.production_signals/1`）直驱 `/radar` 顶部客观定调槽与 `/quant` 实盘信号台，保留全部冻结 `v1.0..v1.3` 账本 SHA-256 连续性。
+4. **策略验证协议 `strategy-proto-v1.6`、`cs_factors` 与 `tb.production_signals/2`（D2 Option A）**：
+   - **P1 尾部风险体制**：基于因果 4 柱 `macro_stress`（3 日进 `RED` / 2 日退滞回）；在 `strategy-proto-v1.6` 晋升前仅输出描述性体制标签（`descriptive_only=true`，不输出未验证 `%` 仓位）；
+   - **P2 指数趋势票档**：`SPX` / `QQQ` 固定低自由度 `TSMOM`（21/63/252 日票档）；晋升前同样仅输出客观票档与翻票价；
+   - **Tier A 板块截面领跑（替代已退役 P3 影子）**：基于 `cs_scores` 的 `F1_MOM + F2_LOW_RISK` 行业中性打分排名；
+   - `/api/screens/production-signals`（`tb.production_signals/2`）直驱 `/radar` 顶部定调槽与 `/quant` 信号台；Events 验证栈与 Monte Carlo 已退役，保留全部历史 SQLite 表与 `v1.0..v1.5` 冻结账本 SHA-256 连续性（`Migration #36`）。
 5. **纯 EDGAR + 宏观轻量估值引擎 `val-lite`（`domain/val_lite.py`，`v1`）**：
    - 统一单主倍数（TTM 稀释 EPS `> 0` → `pe`，否则 `ev_sales`），零 LLM、零关键词商业模式分类；
    - 7 项指标：`primary_multiple` + 5Y PIT 分位（`filed <= as_of`）、归一化 `E/P%` 与利润率周期分位、扣 SBC `owner_fcf_yield_pct`、相对 `REAL10Y` & `SPX_CAPE` 的 `macro_rel_excess_yield_pct`、Reverse-DCF 隐含增速差 `priced_in_gap_pct`、基本面动量（营收 YoY + 毛利率 4QΔ）、净债/EBITDA（或 EBITDA `<= 0` 时的现金跑道季度数）；
@@ -40,7 +40,7 @@
 | **1. 今日决策** | `/` → `/radar` | 宏观定调槽 `f(P1, P2, P3)` + 精简 DSH 日报 + 异常优先触发告警 + 催化简报 + 观察池摘要 + 待审档案 |
 | **2. 自选与估值** | `/portfolio`（兼容 `/valuation` 重定向） | 0-LLM 手动自选管理（`portfolio`/`plan`/`watch` 增删改与粘贴 Diff 预览）+ `val-lite` 7 指标横向总表 + 统一中文触发器编排器 + `QuickFactDrawer` 检视 |
 | **3. 市场归因** | `/market`（兼容 `/options`、`/overview`、`/breadth`、`/volatility`、`/sectors` 重定向） | 四子视图：**宏观压力**（`macro_stress` + 8 行跨资产矩阵） / **板块轮动**（RRG v2 + `1D/5D` 资金流 + 广度） / **波动与路径**（`spx-path-v1` + 期权 IV 期限结构） / **流动性详情** |
-| **4. 量化信号** | `/quant`（实盘信号台） + `/quant/lab`（研究实验室） | `/quant` 聚焦 P1/P2/P3 三支柱实时信号与已晋升策略；`/quant/lab` 隔离策略流水线、多策略组合、事件回测、MC 模拟与 OOS 账本审阅 |
+| **4. 量化工作台** | `/quant`（单页 4 卡，`/quant/lab` 与 `/events` 重定向至 `/quant`） | **信号台**（已过 `v1.6` 实盘 + Tier A `F1+F2` 领跑板块 + 仅描述性 P1/P2 体制）· **截面雷达**（Tier A `clean` vs Tier B `live_rank_only`）· **因子报告**（`factor-proto-v1`）· **策略注册表**（`strategy-proto-v1.6` 候选 + 折叠旧协议归档，永久计入 DSR `M`）；Events 验证栈与 Monte Carlo 已在 v23 PR 4 退役（历史 SQLite 表只读保留） |
 
 ## 明确不做与隐私铁律
 

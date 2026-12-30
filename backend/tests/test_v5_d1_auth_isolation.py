@@ -45,7 +45,7 @@ from app.cli.errors import EXIT_AUTH_REQUIRED, EXIT_OK, CliError
 from app.cli.transport import ActorContext, ApiClient, CliRuntime
 from app.data import store
 from app.domain.bars import Bar
-from app.domain.events_validation import FINAL_OOS_START
+from app.domain.verify_core import FINAL_OOS_START
 from app.main import app
 from app.screens import memo
 
@@ -533,10 +533,6 @@ def test_http_agent_token_writes_pass_but_privileged_routes_permanently_403(
     r_dos_del = client.delete("/api/valuation/dossiers/STOCK_D1", headers=agent_hdr)
     assert r_dos_del.status_code == 204
 
-    r_ev = client.post("/api/events", json=_event_spec(), headers=agent_hdr)
-    assert r_ev.status_code == 200, r_ev.text
-    ev_id = int(r_ev.json()["id"])
-
     r_st = client.post(
         "/api/strategies",
         json={"key": "d1_iso_strat", "spec": _strategy_spec()},
@@ -545,34 +541,7 @@ def test_http_agent_token_writes_pass_but_privileged_routes_permanently_403(
     assert r_st.status_code == 201, r_st.text
     st_id = int(r_st.json()["id"])
 
-    r_sim = client.post(
-        "/api/simulations",
-        json={
-            "strategy_id": st_id,
-            "method": "block_bootstrap",
-            "n_paths": 128,
-            "horizon_sessions": 63,
-            "save": True,
-        },
-        headers=agent_hdr,
-    )
-    assert r_sim.status_code in (200, 201), r_sim.text
-
     # Explore with agent token SUCCEEDS and forces actor=="agent" even if body spoofs human.
-    r_ev_exp = client.post(
-        "/api/events/trials",
-        json={
-            "event_id": ev_id,
-            "hypothesis_family": "d1_ev_fam",
-            "mode": "explore",
-            "actor": "human",
-        },
-        headers={**agent_hdr, "X-TB-Actor": "human"},
-    )
-    assert r_ev_exp.status_code == 200, r_ev_exp.text
-    assert r_ev_exp.json()["trial"]["verdict"] == "pass_dev"
-    assert r_ev_exp.json()["trial"]["actor"] == "agent"
-
     r_st_exp = client.post(
         "/api/strategies/trials",
         json={"strategy_id": st_id, "mode": "explore", "actor": "human"},
@@ -594,28 +563,6 @@ def test_http_agent_token_writes_pass_but_privileged_routes_permanently_403(
     for policy in ("human_only", "confirm"):
         monkeypatch.setenv(deps.OOS_PEEK_POLICY_ENV, policy)
         for hdrs in spoof_variants:
-            r1 = client.post(
-                "/api/events/trials",
-                json={
-                    "event_id": ev_id,
-                    "hypothesis_family": "d1_ev_fam",
-                    "mode": "promote_check",
-                    "actor": "human",
-                    "expected_peeks_used": 0,
-                },
-                headers=hdrs,
-            )
-            assert r1.status_code == 403, (
-                f"events promote_check leaked under {policy} {hdrs}: {r1.text}"
-            )
-
-            r2 = client.post(
-                f"/api/events/{ev_id}/publish",
-                params={"actor": "human"},
-                headers=hdrs,
-            )
-            assert r2.status_code == 403, f"events publish leaked under {policy} {hdrs}: {r2.text}"
-
             r3 = client.post(
                 "/api/strategies/trials",
                 json={
@@ -644,56 +591,22 @@ def test_http_agent_token_writes_pass_but_privileged_routes_permanently_403(
     monkeypatch.setenv(deps.HUMAN_TOKEN_ENV, AGENT_SECRET)
     assert (
         client.post(
-            "/api/events/trials",
-            json={
-                "event_id": ev_id,
-                "hypothesis_family": "d1_ev_fam",
-                "mode": "promote_check",
-                "expected_peeks_used": 0,
-            },
+            "/api/strategies/trials",
+            json={"strategy_id": st_id, "mode": "promote_check", "expected_peeks_used": 0},
             headers={"X-TB-Human-Token": AGENT_SECRET},
         ).status_code
         == 403
     )
-
-    # Valid distinct TB_HUMAN_TOKEN SUCCEEDS without X-TB-Actor and proves actor="human"!
+    # Valid distinct TB_HUMAN_TOKEN enables privileged strategy checks (non-401/403)!
     monkeypatch.setenv(deps.HUMAN_TOKEN_ENV, HUMAN_SECRET)
-    # Explicit X-TB-Actor: agent still blocks even with valid TB_HUMAN_TOKEN!
     assert (
         client.post(
-            "/api/events/trials",
-            json={
-                "event_id": ev_id,
-                "hypothesis_family": "d1_ev_fam",
-                "mode": "promote_check",
-                "expected_peeks_used": 0,
-            },
+            "/api/strategies/trials",
+            json={"strategy_id": st_id, "mode": "promote_check", "expected_peeks_used": 0},
             headers={**human_hdr, "X-TB-Actor": "agent"},
         ).status_code
         == 403
     )
-
-    r_ev_prom = client.post(
-        "/api/events/trials",
-        json={
-            "event_id": ev_id,
-            "hypothesis_family": "d1_ev_fam",
-            "mode": "promote_check",
-            "expected_peeks_used": 0,
-        },
-        headers=human_hdr,
-    )
-    assert r_ev_prom.status_code == 200, r_ev_prom.text
-    assert r_ev_prom.json()["trial"]["actor"] == "human"
-    assert r_ev_prom.json()["trial"]["verdict"] == "promotable"
-
-    # Authorization: Bearer <TB_HUMAN_TOKEN> also authorizes privileged publish.
-    r_ev_pub = client.post(
-        f"/api/events/{ev_id}/publish",
-        headers={"Authorization": f"Bearer {HUMAN_SECRET}"},
-    )
-    assert r_ev_pub.status_code == 200, r_ev_pub.text
-    assert r_ev_pub.json()["status"] == "published"
 
     # Strategy promote-check with valid human token reaches quant gate (200 or 409, never 401/403).
     r_st_prom = client.post(
@@ -710,9 +623,6 @@ def test_http_agent_token_writes_pass_but_privileged_routes_permanently_403(
     assert r_st_pub.status_code in (200, 409), r_st_pub.text
 
     # Unpublish is a privileged human action (agent -> 403; human -> 200); archive stays agent-ok.
-    assert client.post(f"/api/events/{ev_id}/unpublish", headers=agent_hdr).status_code == 403
-    assert client.post(f"/api/events/{ev_id}/unpublish", headers=human_hdr).status_code == 200
-    assert client.post(f"/api/events/{ev_id}/archive", headers=agent_hdr).status_code == 200
     assert client.post(f"/api/strategies/{st_id}/archive", headers=agent_hdr).status_code == 200
 
 
@@ -721,42 +631,12 @@ def test_http_missing_human_token_fails_closed_by_default_and_agent_only_server_
 ) -> None:
     client, _ = d1_env
     # No tokens configured at all -> standard writes open locally, privileged routes MUST 403!
-    ev_id = int(client.post("/api/events", json=_event_spec("d1_no_tok_ev")).json()["id"])
     st_id = int(
         client.post(
             "/api/strategies", json={"key": "d1_no_tok_st", "spec": _strategy_spec()}
         ).json()["id"]
     )
-    assert (
-        client.post(
-            "/api/events/trials",
-            json={"event_id": ev_id, "hypothesis_family": "d1_nt", "mode": "explore"},
-        ).status_code
-        == 200
-    )
-
     spoof_human_hdr = {"X-TB-Actor": "human"}
-    assert (
-        client.post(
-            "/api/events/trials",
-            json={
-                "event_id": ev_id,
-                "hypothesis_family": "d1_nt",
-                "mode": "promote_check",
-                "actor": "human",
-            },
-            headers=spoof_human_hdr,
-        ).status_code
-        == 403
-    )
-    assert (
-        client.post(
-            f"/api/events/{ev_id}/publish",
-            params={"actor": "human"},
-            headers=spoof_human_hdr,
-        ).status_code
-        == 403
-    )
     assert (
         client.post(
             "/api/strategies/trials",
@@ -776,16 +656,11 @@ def test_http_missing_human_token_fails_closed_by_default_and_agent_only_server_
 
     # Explicit TB_OOS_PEEK_POLICY=confirm without tokens still requires explicit actor="human".
     monkeypatch.setenv(deps.OOS_PEEK_POLICY_ENV, "confirm")
-    assert (
-        client.post(
-            f"/api/events/{ev_id}/publish",
-        ).status_code
-        == 403
-    )
+    assert client.post(f"/api/strategies/{st_id}/promote").status_code == 403
     # Explicit actor="human" under confirm (no tokens) passes auth gate -> hits 409 quant gate.
     assert (
         client.post(
-            f"/api/events/{ev_id}/publish",
+            f"/api/strategies/{st_id}/promote",
             params={"actor": "human"},
             headers=spoof_human_hdr,
         ).status_code
@@ -796,7 +671,7 @@ def test_http_missing_human_token_fails_closed_by_default_and_agent_only_server_
     monkeypatch.setenv(deps.AGENT_TOKEN_ENV, AGENT_SECRET)
     assert (
         client.post(
-            f"/api/events/{ev_id}/publish",
+            f"/api/strategies/{st_id}/promote",
             params={"actor": "human"},
             headers={"X-TB-Agent-Token": AGENT_SECRET, "X-TB-Actor": "human"},
         ).status_code
@@ -813,46 +688,12 @@ def test_local_db_cli_blocks_bare_actor_human_and_agent_only_and_allows_human_to
     d1_env, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
 ) -> None:
     client, db_path = d1_env
-    ev_id = int(client.post("/api/events", json=_event_spec("d1_cli_ev")).json()["id"])
     st_id = int(
         client.post("/api/strategies", json={"key": "d1_cli_st", "spec": _strategy_spec()}).json()[
             "id"
         ]
     )
-    assert (
-        client.post(
-            "/api/events/trials",
-            json={"event_id": ev_id, "hypothesis_family": "d1_cli_fam", "mode": "explore"},
-        ).status_code
-        == 200
-    )
-
     priv_cmds = [
-        [
-            "events",
-            "promote-check",
-            "--family",
-            "d1_cli_fam",
-            "--event",
-            str(ev_id),
-            "--confirm-oos-peek",
-            "--expected-peeks-used",
-            "0",
-            "--actor",
-            "human",
-            "--db",
-            str(db_path),
-        ],
-        [
-            "events",
-            "publish",
-            str(ev_id),
-            "--confirm-publish",
-            "--actor",
-            "human",
-            "--db",
-            str(db_path),
-        ],
         [
             "strategies",
             "promote-check",
@@ -909,12 +750,10 @@ def test_local_db_cli_blocks_bare_actor_human_and_agent_only_and_allows_human_to
     monkeypatch.setenv(deps.HUMAN_TOKEN_ENV, HUMAN_SECRET)
     rc_exp_agent = cli_main(
         [
-            "events",
+            "strategies",
             "promote-check",
-            "--family",
-            "d1_cli_fam",
-            "--event",
-            str(ev_id),
+            "--strategy",
+            str(st_id),
             "--confirm-oos-peek",
             "--expected-peeks-used",
             "0",
@@ -929,48 +768,7 @@ def test_local_db_cli_blocks_bare_actor_human_and_agent_only_and_allows_human_to
     assert rc_exp_agent == EXIT_AUTH_REQUIRED and out_ea == ""
     assert json.loads(err_ea)["error"]["http_status"] == 403
 
-    # 7. Valid distinct TB_HUMAN_TOKEN SUCCEEDS (even omitting --actor!) and records actor="human"!
-    rc_prom = cli_main(
-        [
-            "events",
-            "promote-check",
-            "--family",
-            "d1_cli_fam",
-            "--event",
-            str(ev_id),
-            "--confirm-oos-peek",
-            "--expected-peeks-used",
-            "0",
-            "--db",
-            str(db_path),
-        ],
-        now=NOW,
-    )
-    out_p, err_p = capsys.readouterr()
-    assert rc_prom == EXIT_OK, err_p
-    prom_payload = json.loads(out_p)
-    assert prom_payload["actor"]["type"] == "human"
-    assert prom_payload["data"]["trial"]["actor"] == "human"
-    assert prom_payload["data"]["trial"]["verdict"] == "promotable"
-
-    rc_pub = cli_main(
-        [
-            "events",
-            "publish",
-            str(ev_id),
-            "--confirm-publish",
-            "--db",
-            str(db_path),
-        ],
-        now=NOW,
-    )
-    out_pub, err_pub = capsys.readouterr()
-    assert rc_pub == EXIT_OK, err_pub
-    pub_payload = json.loads(out_pub)
-    assert pub_payload["actor"]["type"] == "human"
-    assert pub_payload["data"]["status"] == "published"
-
-    # Strategies promote-check & promote also pass privilege gate with valid TB_HUMAN_TOKEN.
+    # 7. Strategies promote-check & promote pass privilege gate with valid TB_HUMAN_TOKEN.
     rc_st_prom_dry = cli_main(
         [
             "strategies",
@@ -1057,9 +855,11 @@ def test_cli_api_transport_token_routing_and_403_exit_14(
 
     # End-to-end HTTP via ApiClient: agent token succeeds on explore, gets exit 14 on promote-check!
     monkeypatch.setenv(deps.HUMAN_TOKEN_ENV, HUMAN_SECRET)
-    ev_id = int(
+    st_id = int(
         client.post(
-            "/api/events", json=_event_spec("d1_api_ev"), headers={"X-TB-Agent-Token": AGENT_SECRET}
+            "/api/strategies",
+            json={"key": "d1_api_st", "spec": _strategy_spec()},
+            headers={"X-TB-Agent-Token": AGENT_SECRET},
         ).json()["id"]
     )
     agent_api = ApiClient(
@@ -1068,38 +868,38 @@ def test_cli_api_transport_token_routing_and_403_exit_14(
         actor="agent",
         client=client,
     )
-    ns_exp = SimpleNamespace(family="d1_api_fam", event=ev_id, spec=None)
-    _, exp_data, _, _, _ = ops_cmd.run_events_ops(
+    ns_exp = SimpleNamespace(strategy=st_id, spec=None)
+    _, exp_data, _, _, _ = ops_cmd.run_strategies_ops(
         "explore", rt_default, ns_exp, NOW, api_client=agent_api
     )
-    assert exp_data["trial"]["verdict"] == "pass_dev"
     assert exp_data["trial"]["actor"] == "agent"
 
     # Agent ApiClient calling promote-check hits HTTP 403 -> CliError(exit_code=14)!
     ns_prom = SimpleNamespace(
-        family="d1_api_fam",
-        event=ev_id,
+        strategy=st_id,
         spec=None,
         confirm_oos_peek=True,
         expected_peeks_used=0,
     )
     with pytest.raises(CliError) as exc_info:
-        ops_cmd.run_events_ops("promote-check", rt_default, ns_prom, NOW, api_client=agent_api)
+        ops_cmd.run_strategies_ops("promote-check", rt_default, ns_prom, NOW, api_client=agent_api)
     assert exc_info.value.exit_code == EXIT_AUTH_REQUIRED
     assert exc_info.value.http_status == 403
 
-    # Human ApiClient calling promote-check succeeds with actor="human"!
+    # Human ApiClient reaches quant gate (200 or 409, never 401/403)!
     human_api = ApiClient(
         "http://testserver",
         human_token=HUMAN_SECRET,
         actor="human",
         client=client,
     )
-    _, prom_data, _, _, _ = ops_cmd.run_events_ops(
-        "promote-check", rt_default, ns_prom, NOW, api_client=human_api
-    )
-    assert prom_data["trial"]["verdict"] == "promotable"
-    assert prom_data["trial"]["actor"] == "human"
+    try:
+        _, prom_data, _, _, _ = ops_cmd.run_strategies_ops(
+            "promote-check", rt_default, ns_prom, NOW, api_client=human_api
+        )
+        assert prom_data["trial"]["actor"] == "human"
+    except CliError as gate_exc:
+        assert gate_exc.http_status == 409
 
 
 # ---------------------------------------------------------------------------
@@ -1138,16 +938,16 @@ def test_legacy_write_token_logs_deprecation_warning_and_yields_to_dual_tokens(
     assert len(dep_warnings) == 1
 
     # Privileged route under legacy TB_WRITE_TOKEN requires explicit actor="human".
-    ev_id = int(
+    st_id = int(
         client.post(
-            "/api/events",
-            json=_event_spec("d1_leg_ev"),
+            "/api/strategies",
+            json={"key": "d1_leg_st", "spec": _strategy_spec()},
             headers={"X-TB-Write-Token": LEGACY_SECRET},
         ).json()["id"]
     )
     assert (
         client.post(
-            f"/api/events/{ev_id}/publish",
+            f"/api/strategies/{st_id}/promote",
             headers={"X-TB-Write-Token": LEGACY_SECRET},
         ).status_code
         == 403
@@ -1155,7 +955,7 @@ def test_legacy_write_token_logs_deprecation_warning_and_yields_to_dual_tokens(
     # Under default `human_only`, legacy TB_WRITE_TOKEN is REJECTED (403) even with actor=human.
     assert (
         client.post(
-            f"/api/events/{ev_id}/publish",
+            f"/api/strategies/{st_id}/promote",
             headers={"X-TB-Write-Token": LEGACY_SECRET, "X-TB-Actor": "human"},
         ).status_code
         == 403
@@ -1164,7 +964,7 @@ def test_legacy_write_token_logs_deprecation_warning_and_yields_to_dual_tokens(
     monkeypatch.setenv(deps.OOS_PEEK_POLICY_ENV, "confirm")
     assert (
         client.post(
-            f"/api/events/{ev_id}/publish",
+            f"/api/strategies/{st_id}/promote",
             headers={"X-TB-Write-Token": LEGACY_SECRET, "X-TB-Actor": "human"},
         ).status_code
         == 409

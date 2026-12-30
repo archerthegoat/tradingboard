@@ -1,7 +1,13 @@
-"""Production 3-Pillar live signals HTTP screen: `GET /api/screens/production-signals`.
+"""Production regime signals HTTP screen: `GET /api/screens/production-signals`.
 
-Strictly read-only (`ReadConn`), `memo`-cached, zero LLM, zero personal positions, fails closed
-with `None` / `"unknown"` / `"insufficient_data"` when history is incomplete.
+D2 Option A (`tb.production_signals/2`):
+- Strictly read-only (`ReadConn`), `memo`-cached, zero LLM, zero personal positions.
+- Deletes the dev-negative P3 shadow baseline and replaces it with Tier A `F1_MOM + F2_LOW_RISK`
+  cross-sectional sector ranks read from `cs_scores` (honest `insufficient_data` if empty).
+- Checks `strategies` + `strategy_trials` for canonical P1 (`p1_macro_4pillar_overlay`) and
+  P2 (`p2_spx_qqq_tsmom`) rows promoted under `strategy-proto-v1.6`. Until promoted, emits
+  descriptive regime labels ONLY (`descriptive_only=True`, `evidence_status="candidate_unpromoted"`,
+  exposure fields set to `None`).
 """
 
 from __future__ import annotations
@@ -19,8 +25,13 @@ from app.screens import memo
 
 router = APIRouter()
 
-AlertSource = Literal["p1_macro", "p2_cta", "p3_sector", "event_washout"]
+P1_PILLAR_KEY = "p1_macro_4pillar_overlay"
+P2_PILLAR_KEY = "p2_spx_qqq_tsmom"
+PROTO_V16 = "strategy-proto-v1.6"
+
+AlertSource = Literal["p1_macro", "p2_cta", "sector_cs"]
 AlertSeverity = Literal["info", "caution", "red"]
+EvidenceStatus = Literal["candidate_unpromoted", "promoted"]
 
 
 class P1EpisodeModel(BaseModel):
@@ -109,7 +120,7 @@ class ProductionPostureModel(BaseModel):
 
 
 class ProductionChangeModel(BaseModel):
-    source: Literal["p1_macro", "p2_cta", "p3_sector"]
+    source: Literal["p1_macro", "p2_cta", "sector_cs"]
     kind: str
     title_zh: str
     detail_zh: str
@@ -143,7 +154,7 @@ class P2FlipEventModel(BaseModel):
 
 class P2AnnotationModel(BaseModel):
     key: str
-    kind: Literal["event_washout", "event_context", "stretch_context"]
+    kind: Literal["stretch_context"]
     title: str
     detail: str
     as_of: str | None = None
@@ -186,61 +197,37 @@ class P2IndexCtaModel(BaseModel):
     annotations: list[P2AnnotationModel] = Field(default_factory=list)
 
 
-class P3SectorItemModel(BaseModel):
+class SectorCsRankItemModel(BaseModel):
     symbol: str
     as_of: str | None = None
-    close: float | None = None
-    status: pp.P3OverlayStatus = "idle"
     rank: int | None = None
-    ret_126d_pct: float | None = None
-    ret_252_ex21d_pct: float | None = None
-    composite_rs_pct: float | None = None
-    vol_63d_pct: float | None = None
-    sleeve_weight: float = 0.0
-    allocated_weight: float = 0.0
-    delta_sleeve_weight_1w: float = 0.0
-    delta_allocated_weight_1w: float = 0.0
-    atr20: float | None = None
-    atr20_stop_ref: float | None = None
+    status: pp.SectorLeaderStatus = "insufficient_data"
+    f1_mom_z: float | None = None
+    f2_low_risk_z: float | None = None
+    combined_z: float | None = None
+    f1_decile: int | None = None
+    f2_decile: int | None = None
 
 
-class P3RebalanceEventModel(BaseModel):
-    date: str
-    spy_above_200dma: bool
-    selected: list[str] = Field(default_factory=list)
-    defensive_asset: str | None = None
-    entered: list[str] = Field(default_factory=list)
-    exited: list[str] = Field(default_factory=list)
-
-
-class P3SectorRotationModel(BaseModel):
+class SectorCsRanksModel(BaseModel):
     version: str = pp.PILLARS_VERSION
-    status: pp.P3State = "insufficient_data"
+    status: pp.SectorCsState = "insufficient_data"
     as_of: str | None = None
-    universe: list[str] = Field(default_factory=lambda: list(pp.SPDR_11))
-    top_k: int = pp.P3_TOP_K
-    exit_rank_buffer: int = pp.P3_EXIT_RANK_BUFFER
-    spy_close: float | None = None
-    spy_sma200: float | None = None
-    spy_above_200dma: bool | None = None
-    defensive_asset: str | None = None
-    effective_equity_budget: float | None = None
-    allocated_weights: dict[str, float] = Field(default_factory=dict)
-    defensive_weight: float | None = None
-    cash_weight: float | None = None
+    tier: Literal["A"] = "A"
+    factors: list[str] = Field(default_factory=lambda: list(pp.SECTOR_CS_FACTORS))
+    top_k: int = pp.SECTOR_CS_TOP_K
     top_symbols: list[str] = Field(default_factory=list)
-    items: list[P3SectorItemModel] = Field(default_factory=list)
-    recent_rebalances: list[P3RebalanceEventModel] = Field(default_factory=list)
+    items: list[SectorCsRankItemModel] = Field(default_factory=list)
     summary_zh: str = ""
-    evidence_status: str = pp.P3_EVIDENCE_STATUS
-    evidence_label_zh: str = pp.P3_EVIDENCE_LABEL_ZH
+    evidence_status: str = pp.SECTOR_CS_EVIDENCE_STATUS
+    evidence_label_zh: str = pp.SECTOR_CS_EVIDENCE_LABEL_ZH
 
 
 class P3OverlayEntryModel(BaseModel):
-    """Compact per-SPDR P3 status overlay attached to `/api/screens/sectors`."""
+    """Compact per-SPDR Tier A `F1_MOM + F2_LOW_RISK` overlay for `/api/screens/sectors`."""
 
     symbol: str
-    status: pp.P3OverlayStatus
+    status: Literal["held", "entering", "exiting", "blocked_by_trend", "idle"]
     rank: int | None = None
     composite_rs_pct: float | None = None
     sleeve_weight: float = 0.0
@@ -261,32 +248,26 @@ class ProductionAlertLogItemModel(BaseModel):
 
 class HierarchicalCompositionModel(BaseModel):
     primary_symbol: Literal["SPX"] = "SPX"
+    descriptive_only: bool = True
+    evidence_status: EvidenceStatus = "candidate_unpromoted"
     p1_haircut: float | None = None
     p2_target_exposure: float | None = None
     effective_equity_budget: float | None = None
-    p3_is_shadow: Literal[True] = True
-    p3_allocated_weights: dict[str, float] = Field(
-        default_factory=dict,
-        description=(
-            "Deprecated: P3 is a shadow baseline; use p3_sector_rotation.allocated_weights."
-        ),
-    )
-    defensive_asset: str | None = None
-    defensive_weight: float | None = None
-    cash_weight: float | None = Field(
-        default=None,
-        description="Deprecated: model unallocated residual, not a cash instruction.",
-    )
+    combined_exposure_pct: float | None = None
 
 
 class ProductionSignalsResponse(BaseModel):
-    schema_version: Literal["tb.production_signals/1"] = "tb.production_signals/1"
+    schema_version: Literal["tb.production_signals/2"] = "tb.production_signals/2"
     pillars_version: str = pp.PILLARS_VERSION
     as_of: str | None = None
     contains_personal_positions: Literal[False] = False
+    descriptive_only: bool = True
+    evidence_status: EvidenceStatus = "candidate_unpromoted"
+    p1_promoted: bool = False
+    p2_promoted: bool = False
     p1_tail_overlay: P1TailOverlayModel
     p2_index_cta: P2IndexCtaModel
-    p3_sector_rotation: P3SectorRotationModel
+    sector_cs_ranks: SectorCsRanksModel
     composition: HierarchicalCompositionModel
     posture: ProductionPostureModel
     changes: list[ProductionChangeModel] = Field(default_factory=list)
@@ -302,83 +283,154 @@ _P1_HAIRCUT_BY_STATE: dict[pp.P1State, float | None] = {
 }
 
 
-def _build_p2_annotations_and_event_alerts(
-    conn: sqlite3.Connection,
-) -> tuple[list[pp.P2Annotation], list[ProductionAlertLogItemModel]]:
-    annotations: list[pp.P2Annotation] = []
-    event_alerts: list[ProductionAlertLogItemModel] = []
+def _is_pillar_promoted_v16(conn: sqlite3.Connection, key: str) -> bool:
+    """Return True iff `key` is `promoted` with a promotable `strategy-proto-v1.6` trial."""
     try:
-        from app.screens._events_routes import _build_enriched_events_radar
+        row = conn.execute(
+            "SELECT COUNT(*) FROM strategies AS s "
+            "INNER JOIN strategy_trials AS t ON t.spec_hash = s.spec_hash "
+            "WHERE s.key = ? AND s.status = 'promoted' "
+            "AND t.protocol_version = ? AND t.verdict = 'promotable'",
+            (key, PROTO_V16),
+        ).fetchone()
+    except sqlite3.OperationalError:
+        return False
+    return bool(row is not None and int(row[0]) > 0)
 
-        ev_radar = _build_enriched_events_radar(conn)
-    except Exception:
-        return annotations, event_alerts
 
-    for pub_ev in ev_radar.published_all:
-        is_washout = pub_ev.direction == "better"
-        if not (pub_ev.triggered_today or pub_ev.recently_active or is_washout):
-            continue
+def _pillars_watermark(conn: sqlite3.Connection) -> str:
+    try:
+        row = conn.execute(
+            "SELECT "
+            "(SELECT COALESCE(MAX(as_of), '') FROM cs_scores WHERE tier = 'A'), "
+            "(SELECT COUNT(*) FROM cs_scores WHERE tier = 'A'), "
+            "(SELECT COALESCE(MAX(updated_at), '') FROM strategies), "
+            "(SELECT COUNT(*) FROM strategies WHERE status = 'promoted'), "
+            "(SELECT COALESCE(MAX(id), 0) FROM strategy_trials)"
+        ).fetchone()
+    except sqlite3.OperationalError:
+        return "0"
+    if row is None:
+        return "0"
+    else:
+        return f"{row[0]}:{row[1]}:{row[2]}:{row[3]}:{row[4]}"
+
+
+def _load_tier_a_sector_cs_scores(
+    conn: sqlite3.Connection,
+    *,
+    as_of: str | None = None,
+) -> pp.SectorCsRanksResult:
+    try:
+        if as_of is not None:
+            dt_row = conn.execute(
+                "SELECT MAX(as_of) FROM cs_scores "
+                "WHERE tier = 'A' AND factor_id IN ('F1_MOM', 'F2_LOW_RISK') AND as_of <= ?",
+                (as_of[:10],),
+            ).fetchone()
+        else:
+            dt_row = conn.execute(
+                "SELECT MAX(as_of) FROM cs_scores "
+                "WHERE tier = 'A' AND factor_id IN ('F1_MOM', 'F2_LOW_RISK')"
+            ).fetchone()
+    except sqlite3.OperationalError:
+        return pp.rank_tier_a_sectors_f1_f2(f1_scores={}, f2_scores={}, as_of=None)
+
+    eff_dt = str(dt_row[0]) if dt_row is not None and dt_row[0] is not None else None
+    if eff_dt is None:
+        return pp.rank_tier_a_sectors_f1_f2(f1_scores={}, f2_scores={}, as_of=None)
+    else:
+        pass
+
+    placeholders = ",".join("?" for _ in pp.SPDR_11)
+    rows = conn.execute(
+        "SELECT symbol, factor_id, z_sector_neutral, decile FROM cs_scores "
+        f"WHERE tier = 'A' AND as_of = ? AND factor_id IN ('F1_MOM', 'F2_LOW_RISK') "
+        f"AND symbol IN ({placeholders})",
+        (eff_dt, *pp.SPDR_11),
+    ).fetchall()
+    f1_map: dict[str, tuple[float | None, int | None]] = {}
+    f2_map: dict[str, tuple[float | None, int | None]] = {}
+    for sym_raw, fid_raw, z_raw, dec_raw in rows:
+        sym = str(sym_raw).upper()
+        fid = str(fid_raw)
+        z_val = float(z_raw) if z_raw is not None else None
+        dec_val = int(dec_raw) if dec_raw is not None else None
+        if fid == "F1_MOM":
+            f1_map[sym] = (z_val, dec_val)
+        elif fid == "F2_LOW_RISK":
+            f2_map[sym] = (z_val, dec_val)
         else:
             pass
-        kind: Literal["event_washout", "event_context"] = (
-            "event_washout" if is_washout else "event_context"
+
+    return pp.rank_tier_a_sectors_f1_f2(
+        f1_scores=f1_map,
+        f2_scores=f2_map,
+        as_of=eff_dt,
+    )
+
+
+def _build_stretch_annotations(spx_bars: list) -> list[pp.P2Annotation]:
+    """Emit objective descriptive SPX stretch annotations (zero event-washout dependency)."""
+    if len(spx_bars) < 200:
+        return []
+    else:
+        pass
+    closes = [float(b.close) for b in spx_bars if b.close is not None and b.close > 0.0]
+    if len(closes) < 200:
+        return []
+    else:
+        pass
+    last_close = closes[-1]
+    sma200 = sum(closes[-200:]) / 200.0
+    if sma200 <= 0.0:
+        return []
+    else:
+        pass
+    dist_pct = (last_close / sma200 - 1.0) * 100.0
+    as_of_day = spx_bars[-1].date[:10]
+    return [
+        pp.P2Annotation(
+            key="spx_sma200_stretch",
+            kind="stretch_context",
+            title="SPX 距 200DMA 偏离",
+            detail=(
+                f"SPX 收盘 {last_close:,.2f}，距 200DMA（{sma200:,.2f}）偏离 "
+                f"{dist_pct:+.1f}%（纯描述性标注）。"
+            ),
+            as_of=as_of_day,
+            active=abs(dist_pct) >= 10.0,
+            affects_sizing=False,
         )
-        if pub_ev.triggered_today:
-            status_txt = "今日触发"
-        elif pub_ev.recently_active:
-            status_txt = "近期活跃"
-        else:
-            status_txt = "常态未触发"
-        detail = f"目标 {pub_ev.target_symbol} · {status_txt}（仅供标注参考，不影响仓位缩放）"
-        annotations.append(
-            pp.P2Annotation(
-                key=pub_ev.key,
-                kind=kind,
-                title=pub_ev.name,
-                detail=detail,
-                as_of=pub_ev.last_triggered_date or ev_radar.as_of,
-                active=bool(pub_ev.triggered_today or pub_ev.recently_active),
-                affects_sizing=False,
-            )
-        )
-        if pub_ev.triggered_today or pub_ev.recently_active:
-            event_alerts.append(
-                ProductionAlertLogItemModel(
-                    date=pub_ev.last_triggered_date or (ev_radar.as_of or ""),
-                    source="event_washout",
-                    severity="info" if is_washout else "caution",
-                    title=f"事件标注 · {pub_ev.name}",
-                    detail=detail,
-                    symbol=pub_ev.target_symbol,
-                )
-            )
-        else:
-            pass
-    return annotations[:12], event_alerts[:20]
+    ]
 
 
 def _build_alert_log(
     p1: pp.P1TailOverlayResult,
     p2: pp.P2IndexCtaResult,
-    p3: pp.P3SectorRotationResult,
-    event_alerts: list[ProductionAlertLogItemModel],
+    *,
+    descriptive_only: bool,
 ) -> list[ProductionAlertLogItemModel]:
     items: list[ProductionAlertLogItemModel] = []
     for tr in p1.transitions:
         sev: AlertSeverity = (
             "red" if tr.to_state == "red" else ("caution" if tr.to_state == "caution" else "info")
         )
-        hc_txt = f"{tr.haircut:.1f}×" if tr.haircut is not None else "—"
+        if descriptive_only:
+            detail = f"{tr.available_pillar_count} 支柱中 {tr.stressed_pillar_count} 项承压"
+        else:
+            hc_txt = f"{tr.haircut:.1f}×" if tr.haircut is not None else "—"
+            detail = (
+                f"{tr.available_pillar_count} 支柱中 {tr.stressed_pillar_count} 项承压，"
+                f"风险系数 {hc_txt}"
+            )
         items.append(
             ProductionAlertLogItemModel(
                 date=tr.date,
                 source="p1_macro",
                 severity=sev,
                 title=f"P1 尾部预警：{tr.from_state} → {tr.to_state}",
-                detail=(
-                    f"{tr.available_pillar_count} 支柱中 {tr.stressed_pillar_count} 项承压，"
-                    f"风险系数 {hc_txt}"
-                ),
+                detail=detail,
                 symbol="SPX",
             )
         )
@@ -390,34 +442,51 @@ def _build_alert_log(
                     source="p2_cta",
                     severity="info",
                     title=f"P2 {fl.symbol} 档位切换：{fl.from_votes_on}/3 → {fl.to_votes_on}/3",
-                    detail=f"收盘 {fl.close:,.2f}，票档 {fl.to_rung:.2f}",
+                    detail=f"收盘 {fl.close:,.2f}",
                     symbol=fl.symbol,
                 )
             )
-    for rb in p3.recent_rebalances:
-        if rb.spy_above_200dma:
-            detail = (
-                f"Top-3: {'/'.join(rb.selected)}"
-                f"{' · 入: ' + ','.join(rb.entered) if rb.entered else ''}"
-                f"{' · 出: ' + ','.join(rb.exited) if rb.exited else ''}"
-            )
-            sev_p3: AlertSeverity = "info"
-        else:
-            detail = f"SPY 低于 200DMA，切换防御资产 {rb.defensive_asset or 'CASH'}"
-            sev_p3 = "caution"
-        items.append(
-            ProductionAlertLogItemModel(
-                date=rb.date,
-                source="p3_sector",
-                severity=sev_p3,
-                title="P3 板块轮动周频调仓",
-                detail=detail,
-                symbol=None,
-            )
-        )
-    items.extend(event_alerts)
     items.sort(key=lambda row: row.date, reverse=True)
     return items[:40]
+
+
+def _redact_p1_for_descriptive(model: P1TailOverlayModel) -> P1TailOverlayModel:
+    redacted_tr = [t.model_copy(update={"haircut": None}) for t in model.transitions]
+    return model.model_copy(
+        update={
+            "haircut": None,
+            "evidence_status": "candidate_unpromoted",
+            "evidence_label_zh": pp.P1_EVIDENCE_LABEL_ZH,
+            "summary_zh": (
+                f"{model.state_label} · {model.stressed_pillar_count}/"
+                f"{model.available_pillar_count} 支柱承压（候选未晋升，仅作体制描述）。"
+            ),
+            "transitions": redacted_tr,
+        }
+    )
+
+
+def _redact_p2_for_descriptive(model: P2IndexCtaModel) -> P2IndexCtaModel:
+    redacted_items = [
+        it.model_copy(
+            update={
+                "rung": None,
+                "target_exposure": None,
+                "p1_haircut": None,
+                "effective_exposure": None,
+                "prev_effective_exposure": None,
+                "vol_target_mult": None,
+            }
+        )
+        for it in model.items
+    ]
+    return model.model_copy(
+        update={
+            "evidence_status": "candidate_unpromoted",
+            "evidence_label_zh": pp.P2_EVIDENCE_LABEL_ZH,
+            "items": redacted_items,
+        }
+    )
 
 
 def build_production_signals(
@@ -425,21 +494,21 @@ def build_production_signals(
     *,
     as_of: str | None = None,
 ) -> ProductionSignalsResponse:
-    """Compute memo-cached 3-pillar production signals response."""
+    """Compute memo-cached `tb.production_signals/2` response."""
     from app.screens import market as market_screen
-    from app.screens._events_eval import _events_db_watermark
 
-    wm = _events_db_watermark(conn)
-    key = f"production_signals:v3:{as_of or 'live'}:ewm={wm[0]}:{wm[1]}:{wm[2]}:{wm[3]}:{wm[4]}"
+    wm = _pillars_watermark(conn)
+    key = f"production_signals:v2:{as_of or 'live'}:wm={wm}"
 
     def _compute() -> ProductionSignalsResponse:
+        p1_promoted = _is_pillar_promoted_v16(conn, P1_PILLAR_KEY)
+        p2_promoted = _is_pillar_promoted_v16(conn, P2_PILLAR_KEY)
+        both_promoted = p1_promoted and p2_promoted
+        descriptive_only = not both_promoted
+        ev_status: EvidenceStatus = "promoted" if both_promoted else "candidate_unpromoted"
+
         spx_bars = store.get_bars(conn, "SPX")
         qqq_bars = store.get_bars(conn, "QQQ")
-        spy_bars = store.get_bars(conn, "SPY")
-        ief_bars = store.get_bars(conn, "IEF")
-        shy_bars = store.get_bars(conn, "SHY")
-        spdr_bars = {sym: store.get_bars(conn, sym) for sym in pp.SPDR_11}
-
         stress_inputs = market_screen.load_macro_stress_inputs(conn, as_of=as_of)
         eff_as_of = stress_inputs.as_of
 
@@ -462,7 +531,8 @@ def build_production_signals(
             prev_p1_haircut = _P1_HAIRCUT_BY_STATE[last_tr.from_state]
         else:
             prev_p1_haircut = p1_res.haircut
-        annotations, event_alerts = _build_p2_annotations_and_event_alerts(conn)
+
+        annotations = _build_stretch_annotations(spx_bars)
         p2_res = pp.compute_p2_index_cta(
             spx_bars=spx_bars,
             qqq_bars=qqq_bars,
@@ -472,36 +542,67 @@ def build_production_signals(
             as_of=eff_as_of,
         )
         spx_cta = p2_res.items[0]
-        eff_budget = spx_cta.effective_exposure
-        p3_res = pp.compute_p3_sector_rotation(
-            spdr_bars=spdr_bars,
-            spy_bars=spy_bars,
-            ief_bars=ief_bars,
-            shy_bars=shy_bars,
-            effective_equity_budget=eff_budget,
-            as_of=eff_as_of,
+        sector_cs = _load_tier_a_sector_cs_scores(conn, as_of=eff_as_of)
+        sig_as_of = eff_as_of or spx_cta.as_of or sector_cs.as_of
+
+        posture_res = pp.compute_production_posture(
+            p1_res, p2_res, descriptive_only=descriptive_only
         )
-        sig_as_of = eff_as_of or p3_res.as_of or spx_cta.as_of
-        posture_res = pp.compute_production_posture(p1_res, p2_res)
-        changes_res = pp.compute_production_changes(sig_as_of, p1_res, p2_res, p3_res)
-        next_triggers_res = pp.compute_production_next_triggers(sig_as_of, p1_res, p2_res)
-        alert_log = _build_alert_log(p1_res, p2_res, p3_res, event_alerts)
-        composition = HierarchicalCompositionModel(
-            primary_symbol="SPX",
-            p1_haircut=p1_res.haircut,
-            p2_target_exposure=spx_cta.target_exposure,
-            effective_equity_budget=eff_budget,
-            p3_is_shadow=True,
-            p3_allocated_weights=dict(p3_res.allocated_weights),
-            defensive_asset=p3_res.defensive_asset,
-            defensive_weight=p3_res.defensive_weight,
-            cash_weight=p3_res.cash_weight,
+        changes_res = pp.compute_production_changes(
+            sig_as_of, p1_res, p2_res, descriptive_only=descriptive_only
         )
+        next_triggers_res = pp.compute_production_next_triggers(
+            sig_as_of, p1_res, p2_res, descriptive_only=descriptive_only
+        )
+        alert_log = _build_alert_log(p1_res, p2_res, descriptive_only=descriptive_only)
+
+        p1_model = P1TailOverlayModel.model_validate(p1_res.to_dict())
+        p2_model = P2IndexCtaModel.model_validate(p2_res.to_dict())
+        if not p1_promoted:
+            p1_model = _redact_p1_for_descriptive(p1_model)
+        else:
+            p1_model = p1_model.model_copy(
+                update={"evidence_status": "promoted", "evidence_label_zh": "已过 v1.6 晋升"}
+            )
+        if not p2_promoted:
+            p2_model = _redact_p2_for_descriptive(p2_model)
+        else:
+            p2_model = p2_model.model_copy(
+                update={"evidence_status": "promoted", "evidence_label_zh": "已过 v1.6 晋升"}
+            )
+
+        if both_promoted:
+            eff_exp = spx_cta.effective_exposure
+            comb_pct = round(eff_exp * 100.0, 1) if eff_exp is not None else None
+            composition = HierarchicalCompositionModel(
+                primary_symbol="SPX",
+                descriptive_only=False,
+                evidence_status="promoted",
+                p1_haircut=p1_res.haircut,
+                p2_target_exposure=spx_cta.target_exposure,
+                effective_equity_budget=eff_exp,
+                combined_exposure_pct=comb_pct,
+            )
+        else:
+            composition = HierarchicalCompositionModel(
+                primary_symbol="SPX",
+                descriptive_only=True,
+                evidence_status="candidate_unpromoted",
+                p1_haircut=None,
+                p2_target_exposure=None,
+                effective_equity_budget=None,
+                combined_exposure_pct=None,
+            )
+
         return ProductionSignalsResponse(
             as_of=sig_as_of,
-            p1_tail_overlay=P1TailOverlayModel.model_validate(p1_res.to_dict()),
-            p2_index_cta=P2IndexCtaModel.model_validate(p2_res.to_dict()),
-            p3_sector_rotation=P3SectorRotationModel.model_validate(p3_res.to_dict()),
+            descriptive_only=descriptive_only,
+            evidence_status=ev_status,
+            p1_promoted=p1_promoted,
+            p2_promoted=p2_promoted,
+            p1_tail_overlay=p1_model,
+            p2_index_cta=p2_model,
+            sector_cs_ranks=SectorCsRanksModel.model_validate(sector_cs.to_dict()),
             composition=composition,
             posture=ProductionPostureModel.model_validate(posture_res.to_dict()),
             changes=[ProductionChangeModel.model_validate(c.to_dict()) for c in changes_res],
@@ -519,22 +620,23 @@ def build_p3_overlay_map(
     *,
     as_of: str | None = None,
 ) -> dict[str, P3OverlayEntryModel]:
-    """Return `{symbol: P3OverlayEntryModel}` for additive `/api/screens/sectors` overlay."""
-    sig = build_production_signals(conn, as_of=as_of)
-    return {
-        item.symbol: P3OverlayEntryModel(
+    """Return `{symbol: P3OverlayEntryModel}` derived from Tier A `F1_MOM + F2_LOW_RISK` ranks."""
+    sector_cs = _load_tier_a_sector_cs_scores(conn, as_of=as_of)
+    out: dict[str, P3OverlayEntryModel] = {}
+    for item in sector_cs.items:
+        ov_status: Literal["held", "idle"] = "held" if item.status == "leader" else "idle"
+        out[item.symbol] = P3OverlayEntryModel(
             symbol=item.symbol,
-            status=item.status,
+            status=ov_status,
             rank=item.rank,
-            composite_rs_pct=item.composite_rs_pct,
-            sleeve_weight=item.sleeve_weight,
-            allocated_weight=item.allocated_weight,
-            delta_weight_1w=item.delta_allocated_weight_1w,
-            atr20_stop_ref=item.atr20_stop_ref,
+            composite_rs_pct=item.combined_z,
+            sleeve_weight=0.0,
+            allocated_weight=0.0,
+            delta_weight_1w=0.0,
+            atr20_stop_ref=None,
             as_of=item.as_of,
         )
-        for item in sig.p3_sector_rotation.items
-    }
+    return out
 
 
 @router.get(
@@ -546,11 +648,9 @@ def get_production_signals_endpoint(
     conn: ReadConn,
     request: Request,
 ) -> Response:
-    """Read-only 3-pillar production decision workbench payload (zero LLM, zero personal data)."""
-    from app.screens._events_eval import _events_db_watermark
-
-    wm = _events_db_watermark(conn)
-    key = f"production_signals:http:v2:ewm={wm[0]}:{wm[1]}:{wm[2]}:{wm[3]}:{wm[4]}"
+    """Read-only `tb.production_signals/2` payload (zero LLM, zero personal data)."""
+    wm = _pillars_watermark(conn)
+    key = f"production_signals:http:v2:wm={wm}"
     return memo.cached_response(
         request,
         conn,

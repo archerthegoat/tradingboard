@@ -504,7 +504,7 @@ export function useRadarBattleDeskData() {
     const map: Record<number, readonly EpisodeForwardPathModel[]> = {}
     for (const item of [...(bff?.active_events ?? []), ...(bff?.warning_events ?? [])]) {
       const evId = item.event?.event_id
-      const paths = item.episode_forward_paths ?? item.event?.episode_forward_paths
+      const paths = item.episode_forward_paths
       if (typeof evId === 'number' && paths && paths.length > 0) {
         map[evId] = paths
       }
@@ -559,7 +559,7 @@ export function useRadarBattleDeskData() {
       legacyCompatNeeded && legacyStratQuery.error instanceof Error ? legacyStratQuery.error.message : undefined,
     topError: bffError ?? legacyTopError,
     asOf: bff?.as_of ?? eventsRadar?.as_of ?? null,
-    oosStart: eventsRadar?.oos_start ?? bff?.oos_start ?? '2022-12-01',
+    oosStart: bff?.oos_start ?? '2022-12-01',
     chainValid: bff ? bff.chain_valid : legacyStratQuery.data?.chain_valid,
     chainErrors: bff ? bff.chain_errors : legacyStratQuery.data?.chain_errors,
     marketVerdict,

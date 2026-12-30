@@ -88,7 +88,8 @@ def test_read_connection_enforces_query_only_and_get_routes_never_write(env_db):
             "/api/screens/momentum?sector_scope=all&only_pullback=false&top_n=0",
             "/api/screens/valuation",
             "/api/screens/watchlist",
-            "/api/events",
+            "/api/quant/cross-section?tier=A",
+            "/api/quant/factors?tier=A",
         ):
             r = client.get(url)
             assert r.status_code == 200, f"{url} returned {r.status_code}: {r.text}"

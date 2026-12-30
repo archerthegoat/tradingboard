@@ -210,32 +210,34 @@ function buildFallbackRotationPullbacks(cs: CockpitScalarsModel, asOf: string): 
 function buildFallbackProductionSignals(cs: CockpitScalarsModel, asOf: string): ProductionSignalsResponse | null {
   const pb = cs.production_brief
   if (!pb) return null
+  const descOnly = (pb as { descriptive_only?: boolean }).descriptive_only !== false
   return {
     as_of: asOf,
+    descriptive_only: descOnly,
     p1_tail_overlay:
       pb.p1_state != null || pb.p1_haircut != null
         ? {
             state: pb.p1_state ?? 'unknown',
             state_label: pb.p1_state_label ?? '',
-            haircut: pb.p1_haircut ?? null,
+            haircut: descOnly ? null : (pb.p1_haircut ?? null),
           }
         : null,
     p2_index_cta:
-      pb.p2_rung_label != null || pb.p2_target_exposure != null || pb.p2_qqq_effective_exposure != null
+      pb.p2_rung_label != null || (!descOnly && (pb.p2_target_exposure != null || pb.p2_qqq_effective_exposure != null))
         ? {
             items: [
-              ...(pb.p2_rung_label != null || pb.p2_target_exposure != null
+              ...(pb.p2_rung_label != null || (!descOnly && pb.p2_target_exposure != null)
                 ? [
                     {
                       symbol: pb.p2_primary_symbol ?? 'SPX',
-                      rung: pb.p2_rung ?? null,
+                      rung: descOnly ? null : (pb.p2_rung ?? null),
                       rung_label: pb.p2_rung_label ?? '',
-                      target_exposure: pb.p2_target_exposure ?? null,
-                      effective_exposure: pb.effective_equity_budget ?? null,
+                      target_exposure: descOnly ? null : (pb.p2_target_exposure ?? null),
+                      effective_exposure: descOnly ? null : (pb.effective_equity_budget ?? null),
                     },
                   ]
                 : []),
-              ...(pb.p2_qqq_effective_exposure != null
+              ...(!descOnly && pb.p2_qqq_effective_exposure != null
                 ? [
                     {
                       symbol: 'QQQ',
@@ -251,7 +253,7 @@ function buildFallbackProductionSignals(cs: CockpitScalarsModel, asOf: string): 
         : null,
     posture_code: pb.posture_code ?? null,
     posture_label_zh: pb.posture_label_zh ?? null,
-    p2_qqq_effective_exposure: pb.p2_qqq_effective_exposure ?? null,
+    p2_qqq_effective_exposure: descOnly ? null : (pb.p2_qqq_effective_exposure ?? null),
     today_change_count: pb.today_change_count ?? 0,
     p3_sector_rotation:
       pb.p3_spy_above_200dma != null || pb.p3_status != null
@@ -260,17 +262,19 @@ function buildFallbackProductionSignals(cs: CockpitScalarsModel, asOf: string): 
             spy_above_200dma: pb.p3_spy_above_200dma ?? null,
             top_symbols: pb.p3_top_symbols ?? [],
             defensive_asset: pb.p3_defensive_asset ?? null,
-            defensive_weight: pb.defensive_weight ?? null,
-            cash_weight: pb.cash_weight ?? null,
+            defensive_weight: descOnly ? null : (pb.defensive_weight ?? null),
+            cash_weight: descOnly ? null : (pb.cash_weight ?? null),
           }
         : null,
-    composition: {
-      p1_haircut: pb.p1_haircut ?? null,
-      p2_target_exposure: pb.p2_target_exposure ?? null,
-      effective_equity_budget: pb.effective_equity_budget ?? null,
-      defensive_weight: pb.defensive_weight ?? null,
-      cash_weight: pb.cash_weight ?? null,
-    },
+    composition: descOnly
+      ? null
+      : {
+          p1_haircut: pb.p1_haircut ?? null,
+          p2_target_exposure: pb.p2_target_exposure ?? null,
+          effective_equity_budget: pb.effective_equity_budget ?? null,
+          defensive_weight: pb.defensive_weight ?? null,
+          cash_weight: pb.cash_weight ?? null,
+        },
   } as unknown as ProductionSignalsResponse
 }
 
@@ -333,7 +337,7 @@ export function RadarPage() {
     [cockpitScalars, prodSignalsQ.data, resolvedAsOf],
   )
 
-  const activeEvents = desk.eventsRadar?.published_active ?? []
+  const activeEvents = desk.eventsRadar?.published_all?.filter((e) => e.triggered_today || e.recently_active) ?? []
   const activeCount = activeEvents.length
   const promotedCount = desk.promotedStrategies.length
   const hasPromoted = promotedCount > 0

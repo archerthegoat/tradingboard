@@ -288,9 +288,7 @@ def test_uniform_write_token_guard_on_all_new_mutating_routes(ops_env, monkeypat
         ("POST", "/api/data/refresh/fundamentals", {}),
         ("POST", "/api/data/refresh/dividends", {}),
         ("POST", "/api/data/refresh/flows", {}),
-        ("POST", "/api/events/1/archive", None),
         ("POST", "/api/strategies/1/archive", None),
-        ("POST", "/api/simulations", {"strategy_id": 1, "method": "block_bootstrap"}),
     )
     for method, path, body in mutating_endpoints:
         res_missing = client.request(method, path, json=body)
@@ -306,8 +304,7 @@ def test_gated_oos_peek_policy_and_atomic_expected_peeks_used(ops_env, monkeypat
     and TB_OOS_PEEK_POLICY (confirm vs human_only -> 403/exit 14 for agent)."""
     client, db_path = ops_env
 
-    # Seed 1 event and 1 strategy.
-    ev_id = int(client.post("/api/events", json=_sample_event_spec()).json()["id"])
+    # Seed 1 strategy.
     st_id = int(
         client.post(
             "/api/strategies", json={"key": "ops_oos_strat", "spec": _sample_strategy_spec()}
@@ -315,24 +312,6 @@ def test_gated_oos_peek_policy_and_atomic_expected_peeks_used(ops_env, monkeypat
     )
 
     # 1. Missing --confirm-oos-peek -> exit 10
-    rc_no_conf = cli_main(
-        [
-            "events",
-            "promote-check",
-            "--family",
-            "ops_fam",
-            "--event",
-            str(ev_id),
-            "--expected-peeks-used",
-            "0",
-            "--db",
-            str(db_path),
-        ],
-        now=NOW,
-    )
-    assert rc_no_conf == EXIT_VALIDATION
-    assert json.loads(capsys.readouterr().err)["error"]["code"] == "confirm_oos_peek_required"
-
     rc_st_no_conf = cli_main(
         [
             "strategies",
@@ -370,18 +349,6 @@ def test_gated_oos_peek_policy_and_atomic_expected_peeks_used(ops_env, monkeypat
     human_tok = "ops-human-secret"
     monkeypatch.setenv("TB_HUMAN_TOKEN", human_tok)
     human_hdr = {"X-TB-Human-Token": human_tok}
-    ev_mismatch_http = client.post(
-        "/api/events/trials",
-        json={
-            "event_id": ev_id,
-            "hypothesis_family": "ops_fam",
-            "mode": "promote_check",
-            "expected_peeks_used": 99,
-            "actor": "human",
-        },
-        headers=human_hdr,
-    )
-    assert ev_mismatch_http.status_code == 409
 
     st_mismatch_http = client.post(
         "/api/strategies/trials",
@@ -416,11 +383,6 @@ def test_gated_oos_peek_policy_and_atomic_expected_peeks_used(ops_env, monkeypat
 
     # 4. Missing --confirm-publish -> exit 10
     assert (
-        cli_main(["events", "publish", str(ev_id), "--db", str(db_path)], now=NOW)
-        == EXIT_VALIDATION
-    )
-    capsys.readouterr()
-    assert (
         cli_main(["strategies", "promote", str(st_id), "--db", str(db_path)], now=NOW)
         == EXIT_VALIDATION
     )
@@ -429,45 +391,6 @@ def test_gated_oos_peek_policy_and_atomic_expected_peeks_used(ops_env, monkeypat
     # 5. TB_OOS_PEEK_POLICY=human_only rejects actor=agent with HTTP 403 / CLI exit 14!
     monkeypatch.setenv("TB_OOS_PEEK_POLICY", "human_only")
 
-    assert (
-        client.post(
-            "/api/events/trials",
-            json={
-                "event_id": ev_id,
-                "hypothesis_family": "ops_fam",
-                "mode": "promote_check",
-                "expected_peeks_used": 0,
-                "actor": "agent",
-            },
-        ).status_code
-        == 403
-    )
-    # Header X-TB-Actor: agent MUST also block even when body omits `actor` or sends `human`!
-    assert (
-        client.post(
-            "/api/events/trials",
-            json={
-                "event_id": ev_id,
-                "hypothesis_family": "ops_fam",
-                "mode": "promote_check",
-            },
-            headers={"X-TB-Actor": "agent"},
-        ).status_code
-        == 403
-    )
-    assert (
-        client.post(
-            "/api/events/trials",
-            json={
-                "event_id": ev_id,
-                "hypothesis_family": "ops_fam",
-                "mode": "promote_check",
-                "actor": "human",
-            },
-            headers={"X-TB-Actor": "agent"},
-        ).status_code
-        == 403
-    )
     assert (
         client.post(
             "/api/strategies/trials",
@@ -504,15 +427,6 @@ def test_gated_oos_peek_policy_and_atomic_expected_peeks_used(ops_env, monkeypat
         == 403
     )
     # Explore trials with X-TB-Actor: agent (body omitting actor) MUST persist actor="agent".
-    ev_exp_hdr = client.post(
-        "/api/events/trials",
-        json={"event_id": ev_id, "hypothesis_family": "ops_fam", "mode": "explore"},
-        headers={"X-TB-Actor": "agent", "X-TB-Actor-Id": "hdr-bot-1"},
-    )
-    assert ev_exp_hdr.status_code == 200, ev_exp_hdr.text
-    assert ev_exp_hdr.json()["trial"]["actor"] == "agent"
-    assert ev_exp_hdr.json()["trial"]["actor_id"] == "hdr-bot-1"
-
     st_exp_hdr = client.post(
         "/api/strategies/trials",
         json={"strategy_id": st_id, "mode": "explore"},
@@ -521,10 +435,6 @@ def test_gated_oos_peek_policy_and_atomic_expected_peeks_used(ops_env, monkeypat
     assert st_exp_hdr.status_code == 200, st_exp_hdr.text
     assert st_exp_hdr.json()["trial"]["actor"] == "agent"
     assert st_exp_hdr.json()["trial"]["actor_id"] == "hdr-bot-2"
-    assert (
-        client.post(f"/api/events/{ev_id}/publish", headers={"X-TB-Actor": "agent"}).status_code
-        == 403
-    )
     assert (
         client.post(f"/api/strategies/{st_id}/promote", headers={"X-TB-Actor": "agent"}).status_code
         == 403
@@ -896,52 +806,11 @@ def test_watchlist_sector_valuation_dossier_and_momentum_cli(
     mom_out = json.loads(capsys.readouterr().out)
     assert mom_out["schema_version"] == "tb.momentum.scan/1"
 
-    # 6. Events & Strategies full non-dry-run lifecycle via CLI
-    ev_spec_path = tmp_path / "ops_ev.json"
-    ev_spec_path.write_text(
-        json.dumps(_sample_event_spec("ops_cli_ev"), ensure_ascii=False), encoding="utf-8"
-    )
+    # 6. Strategies full non-dry-run lifecycle via CLI (Events stack retired in v23 PR 4)
     st_spec_path = tmp_path / "ops_st.json"
     st_spec_path.write_text(
         json.dumps(_sample_strategy_spec(), ensure_ascii=False), encoding="utf-8"
     )
-
-    assert cli_main(["events", "catalog", "--db", str(db_path)], now=NOW) == EXIT_OK
-    capsys.readouterr()
-    assert (
-        cli_main(["events", "create", "--spec", str(ev_spec_path), "--db", str(db_path)], now=NOW)
-        == EXIT_OK
-    )
-    ev_id = int(json.loads(capsys.readouterr().out)["data"]["id"])
-    assert cli_main(["events", "get", str(ev_id), "--db", str(db_path)], now=NOW) == EXIT_OK
-    capsys.readouterr()
-    assert cli_main(["events", "backtest", str(ev_id), "--db", str(db_path)], now=NOW) == EXIT_OK
-    capsys.readouterr()
-    assert (
-        cli_main(
-            [
-                "events",
-                "explore",
-                "--family",
-                "ops_cli_fam",
-                "--event",
-                str(ev_id),
-                "--db",
-                str(db_path),
-            ],
-            now=NOW,
-        )
-        == EXIT_OK
-    )
-    capsys.readouterr()
-    assert cli_main(["events", "trials", "--db", str(db_path)], now=NOW) == EXIT_OK
-    assert len(json.loads(capsys.readouterr().out)["data"]["trials"]) >= 1
-    assert cli_main(["events", "radar", "--db", str(db_path)], now=NOW) == EXIT_OK
-    capsys.readouterr()
-    assert cli_main(["events", "timeline", str(ev_id), "--db", str(db_path)], now=NOW) == EXIT_OK
-    capsys.readouterr()
-    assert cli_main(["events", "archive", str(ev_id), "--db", str(db_path)], now=NOW) == EXIT_OK
-    assert json.loads(capsys.readouterr().out)["data"]["status"] == "archived"
 
     assert (
         cli_main(
@@ -1010,17 +879,12 @@ def test_openapi_json_exact_parity_and_v4_routes():
         "/api/math/cov",
         "/api/math/pca",
         "/api/math/stationarity",
-        "/api/simulations",
-        "/api/simulations/compare",
-        "/api/simulations/{run_id}",
         "/api/data/refresh/spx",
         "/api/data/refresh/catchup",
         "/api/data/refresh/weekly",
         "/api/data/refresh/fundamentals",
         "/api/data/refresh/dividends",
         "/api/data/refresh/flows",
-        "/api/events/{event_id}",
-        "/api/events/{event_id}/archive",
         "/api/strategies/{strategy_id}",
         "/api/strategies/{strategy_id}/archive",
     }
@@ -1048,4 +912,4 @@ def test_operator_skill_markdown_cli_examples_all_parse():
                 parsed_count += 1
             else:
                 pass
-    assert parsed_count >= 50
+    assert parsed_count >= 35

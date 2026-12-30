@@ -35,8 +35,8 @@ from typing import Any
 import pytest
 
 from app.domain import dossier as dossier_domain
-from app.domain import events as events_domain
 from app.domain import macro_dimensions as md
+from app.domain import series_core as events_domain
 from tests.test_v4_domain_purity import check_v4_numerical_domain_ast
 
 DOMAIN_DIR = Path(__file__).resolve().parents[1] / "app" / "domain"

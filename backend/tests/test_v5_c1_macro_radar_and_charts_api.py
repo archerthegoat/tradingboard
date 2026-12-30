@@ -26,14 +26,13 @@ from app.db import connect, init_db, reset_init_cache
 from app.deps import get_now
 from app.domain import breadth as breadth_domain
 from app.domain import calendar as cal
-from app.domain import events_validation as ev_val
 from app.domain import market as market_domain
 from app.domain import quant_math as qm
+from app.domain import verify_core as ev_val
 from app.domain.bars import Bar
 from app.domain.edgar_facts import FinancialFact
 from app.main import app
 from app.screens import breadth as breadth_screen_mod
-from app.screens import events as events_screen
 from app.screens import market as market_screen_mod
 from app.screens import memo
 
@@ -145,14 +144,12 @@ def isolated_env(tmp_path: Path, monkeypatch: pytest.MonkeyPatch):
     monkeypatch.setenv("TRADINGBOARD_DB", str(db_path))
     reset_init_cache()
     memo.clear()
-    events_screen.clear_sector_fundamental_cache()
     app.dependency_overrides[get_now] = lambda: NOW
     init_db(db_path)
     with TestClient(app) as client:
         yield client, db_path
     app.dependency_overrides.clear()
     memo.clear()
-    events_screen.clear_sector_fundamental_cache()
     reset_init_cache()
 
 
@@ -663,150 +660,6 @@ def _co_occurrence_event_spec(key: str) -> dict[str, object]:
         "control_mode": "non_triggered",
         "invalidation_conditions": ["DXY 回落"],
     }
-
-
-def test_event_co_occurrence_pit_macro_state_similarity_and_oos_redaction(
-    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
-) -> None:
-    db_clean = tmp_path / "co_clean.sqlite"
-    db_mut = tmp_path / "co_mut.sqlite"
-    _seed_co_occurrence_db(db_clean, oos_mut_mult=1.0)
-    _seed_co_occurrence_db(db_mut, oos_mut_mult=10.0)
-
-    def _run_draft(db_file: Path) -> tuple[dict, int]:
-        monkeypatch.setenv("TRADINGBOARD_DB", str(db_file))
-        reset_init_cache()
-        memo.clear()
-        app.dependency_overrides[get_now] = lambda: NOW
-        with TestClient(app) as client:
-            assert client.get("/api/events/999999/co-occurrence").status_code == 404
-            r_create = client.post("/api/events", json=_co_occurrence_event_spec("dxy_co_test"))
-            assert r_create.status_code == 200
-            ev_id = r_create.json()["id"]
-            r_co = client.get(f"/api/events/{ev_id}/co-occurrence")
-            assert r_co.status_code == 200
-            assert "etag" in r_co.headers
-            assert (
-                client.get(
-                    f"/api/events/{ev_id}/co-occurrence",
-                    headers={"If-None-Match": r_co.headers["etag"]},
-                ).status_code
-                == 304
-            )
-            return r_co.json(), ev_id
-
-    try:
-        draft_clean, ev_id = _run_draft(db_clean)
-        draft_mut, _ = _run_draft(db_mut)
-    finally:
-        app.dependency_overrides.clear()
-
-    assert draft_clean["event_key"] == "dxy_co_test"
-    assert draft_clean["oos_redacted"] is True
-    assert draft_clean["today"]["vol_tail"] == "normal"
-    assert draft_clean["today"]["metrics"]["vix"] == pytest.approx(14.0)
-    assert draft_clean["today"]["metrics"]["real10y"] == pytest.approx(1.2)
-
-    dev_clean = [t for t in draft_clean["historical_triggers"] if t["split"] == "dev"]
-    oos_clean = [t for t in draft_clean["historical_triggers"] if t["split"] == "oos"]
-    dev_mut = [t for t in draft_mut["historical_triggers"] if t["split"] == "dev"]
-    oos_mut = [t for t in draft_mut["historical_triggers"] if t["split"] == "oos"]
-    assert len(dev_clean) == 12
-    assert draft_mut["oos_redacted"] is True
-    # Zero-OOS-oracle physical truncation: unpromoted drafts MUST emit ZERO OOS trigger dates!
-    assert oos_clean == []
-    assert oos_mut == []
-    assert all(t["split"] == "dev" for t in draft_clean["historical_triggers"])
-    assert all(t["split"] == "dev" for t in draft_mut["historical_triggers"])
-    assert all(
-        t["trigger_date"] < ev_val.FINAL_OOS_START for t in draft_clean["historical_triggers"]
-    )
-    assert all(t["trigger_date"] < ev_val.FINAL_OOS_START for t in draft_mut["historical_triggers"])
-
-    # Dev triggers bitwise invariant to 10x OOS target price mutation!
-    assert [
-        (t["trigger_date"], t["fwd_63d_pct"], t["fwd_126d_pct"], t["fwd_252d_pct"], t["outcome"])
-        for t in dev_clean
-    ] == [
-        (t["trigger_date"], t["fwd_63d_pct"], t["fwd_126d_pct"], t["fwd_252d_pct"], t["outcome"])
-        for t in dev_mut
-    ]
-
-    # Calm-era trigger has higher similarity to calm today than stress-era trigger!
-    calm_tr = dev_clean[0]
-    stress_tr = next(t for t in dev_clean if t["vol_tail"] == "high")
-    assert 0.0 <= stress_tr["similarity_score"] < calm_tr["similarity_score"] <= 1.0
-    assert stress_tr["metrics"]["vix"] == pytest.approx(30.0)
-    assert stress_tr["metrics"]["hy_oas"] == pytest.approx(5.6)
-    assert stress_tr["metrics"]["move"] == pytest.approx(140.0)
-
-    # Promote the event -> OOS forward returns now disclosed!
-    monkeypatch.setenv("TRADINGBOARD_DB", str(db_clean))
-    human_tok = "c1-co-occ-human-token"
-    monkeypatch.setenv("TB_HUMAN_TOKEN", human_tok)
-    reset_init_cache()
-    memo.clear()
-    app.dependency_overrides[get_now] = lambda: NOW
-    try:
-        with TestClient(app, headers={"X-TB-Human-Token": human_tok}) as client:
-            r_exp = client.post(
-                "/api/events/trials",
-                json={
-                    "event_id": ev_id,
-                    "hypothesis_family": "co_occ_fam",
-                    "mode": "explore",
-                    "actor": "agent",
-                    "actor_id": "unit",
-                },
-            )
-            assert r_exp.status_code == 200
-            assert r_exp.json()["trial"]["verdict"] == "pass_dev"
-            r_pro = client.post(
-                "/api/events/trials",
-                json={
-                    "event_id": ev_id,
-                    "hypothesis_family": "co_occ_fam",
-                    "mode": "promote_check",
-                    "actor": "human",
-                    "actor_id": "unit",
-                },
-            )
-            assert r_pro.status_code == 200
-            assert r_pro.json()["trial"]["verdict"] == "promotable"
-
-            promoted = client.get(f"/api/events/{ev_id}/co-occurrence").json()
-    finally:
-        app.dependency_overrides.clear()
-
-    assert promoted["oos_redacted"] is False
-    oos_promo = [t for t in promoted["historical_triggers"] if t["split"] == "oos"]
-    assert len(oos_promo) == 4
-    assert any(t["fwd_63d_pct"] is not None for t in oos_promo)
-    assert any(t["outcome"] in {"win", "loss"} for t in oos_promo)
-
-    # Point-in-time macro zero-lookahead check: corrupting macro series AFTER calm_tr date
-    # leaves calm_tr's historical 4-pillar states & metrics bit-exact!
-    first_trig_date = calm_tr["trigger_date"]
-    conn = connect(db_clean)
-    try:
-        macro_idx_before, _ = events_screen._load_macro_index_for_co_occurrence(conn)
-        pit_before = macro_idx_before.evaluate(first_trig_date)
-        conn.execute(
-            "UPDATE daily_bars SET close = close * 10.0 "
-            "WHERE symbol IN ('VIX', 'MOVE') AND date > ?",
-            (first_trig_date,),
-        )
-        conn.execute(
-            "UPDATE series_points SET value = value * 10.0 "
-            "WHERE series IN ('HY_OAS', 'REAL10Y') AND date > ?",
-            (first_trig_date,),
-        )
-        conn.commit()
-        macro_idx_after, _ = events_screen._load_macro_index_for_co_occurrence(conn)
-        pit_after = macro_idx_after.evaluate(first_trig_date)
-    finally:
-        conn.close()
-    assert pit_before == pit_after
 
 
 # ---------------------------------------------------------------------------

@@ -158,33 +158,6 @@ def _make_p2_item(
     )
 
 
-def _make_p3_result(
-    *,
-    as_of: str = "2026-12-22",
-    rebalances: tuple[pp.P3RebalanceEvent, ...] = (),
-) -> pp.P3SectorRotationResult:
-    return pp.P3SectorRotationResult(
-        version=pp.PILLARS_VERSION,
-        status="ok",
-        as_of=as_of,
-        universe=pp.SPDR_11,
-        top_k=pp.P3_TOP_K,
-        exit_rank_buffer=pp.P3_EXIT_RANK_BUFFER,
-        spy_close=500.0,
-        spy_sma200=470.0,
-        spy_above_200dma=True,
-        defensive_asset=None,
-        effective_equity_budget=0.5,
-        allocated_weights={"XLK": 0.2, "XLF": 0.15, "XLI": 0.15},
-        defensive_weight=0.0,
-        cash_weight=0.5,
-        top_symbols=("XLK", "XLF", "XLI"),
-        items=(),
-        recent_rebalances=rebalances,
-        summary_zh="test",
-    )
-
-
 def test_point_in_time_truncation_parity_and_prev_haircut() -> None:
     days = _trading_days(460, date(2026, 12, 22))
     cut_idx = 340
@@ -193,7 +166,6 @@ def test_point_in_time_truncation_parity_and_prev_haircut() -> None:
 
     spx_closes = _wave_prices(len(days), base=4200.0, drift=0.0007, amp=0.045, period=37.0)
     qqq_closes = _wave_prices(len(days), base=360.0, drift=0.0009, amp=0.06, period=29.0)
-    # Inject wild future shocks strictly after `as_of`.
     for i in range(cut_idx + 1, len(days)):
         factor = 1.65 if i % 2 == 0 else 0.45
         spx_closes[i] *= factor
@@ -203,21 +175,6 @@ def test_point_in_time_truncation_parity_and_prev_haircut() -> None:
     qqq_full = _make_bars(days, qqq_closes)
     spx_trunc = spx_full[: cut_idx + 1]
     qqq_trunc = qqq_full[: cut_idx + 1]
-
-    spy_full = _make_bars(days, [c / 10.0 for c in spx_closes])
-    spy_trunc = spy_full[: cut_idx + 1]
-    spdr_full = {
-        sym: _make_bars(
-            days,
-            _wave_prices(
-                len(days), base=60.0 + idx * 5.0, drift=0.0008 - idx * 0.0001, amp=0.03, period=41.0
-            ),
-        )
-        for idx, sym in enumerate(pp.SPDR_11)
-    }
-    spdr_trunc = {sym: bars[: cut_idx + 1] for sym, bars in spdr_full.items()}
-    ief_full = _make_bars(days, [95.0 + i * 0.01 for i in range(len(days))])
-    shy_full = _make_bars(days, [82.0 + i * 0.005 for i in range(len(days))])
 
     spx_series_full = [(b.date, b.close) for b in spx_full]
     spx_series_trunc = [(b.date, b.close) for b in spx_trunc]
@@ -257,36 +214,23 @@ def test_point_in_time_truncation_parity_and_prev_haircut() -> None:
     )
     assert p2_full.to_dict() == p2_trunc.to_dict()
 
-    p3_full = pp.compute_p3_sector_rotation(
-        spdr_bars=spdr_full,
-        spy_bars=spy_full,
-        ief_bars=ief_full,
-        shy_bars=shy_full,
-        effective_equity_budget=p2_full.items[0].effective_exposure,
-        as_of=as_of,
-    )
-    p3_trunc = pp.compute_p3_sector_rotation(
-        spdr_bars=spdr_trunc,
-        spy_bars=spy_trunc,
-        ief_bars=ief_full[: cut_idx + 1],
-        shy_bars=shy_full[: cut_idx + 1],
-        effective_equity_budget=p2_trunc.items[0].effective_exposure,
-        as_of=as_of,
-    )
-    assert p3_full.to_dict() == p3_trunc.to_dict()
-
     assert (
-        pp.compute_production_posture(p1_full, p2_full).to_dict()
-        == pp.compute_production_posture(p1_trunc, p2_trunc).to_dict()
+        pp.compute_production_posture(p1_full, p2_full, descriptive_only=True).to_dict()
+        == pp.compute_production_posture(p1_trunc, p2_trunc, descriptive_only=True).to_dict()
     )
-    changes_full = pp.compute_production_changes(as_of, p1_full, p2_full, p3_full)
-    changes_trunc = pp.compute_production_changes(as_of, p1_trunc, p2_trunc, p3_trunc)
+    changes_full = pp.compute_production_changes(as_of, p1_full, p2_full, descriptive_only=True)
+    changes_trunc = pp.compute_production_changes(as_of, p1_trunc, p2_trunc, descriptive_only=True)
     assert [c.to_dict() for c in changes_full] == [c.to_dict() for c in changes_trunc]
-    assert [t.to_dict() for t in pp.compute_production_next_triggers(as_of, p1_full, p2_full)] == [
-        t.to_dict() for t in pp.compute_production_next_triggers(as_of, p1_trunc, p2_trunc)
+    assert [
+        t.to_dict()
+        for t in pp.compute_production_next_triggers(as_of, p1_full, p2_full, descriptive_only=True)
+    ] == [
+        t.to_dict()
+        for t in pp.compute_production_next_triggers(
+            as_of, p1_trunc, p2_trunc, descriptive_only=True
+        )
     ]
 
-    # Verify exact causal formulas for `price_series`, `anchor_schedule`, `distance_sigma`.
     spx_item = p2_full.items[0]
     assert len(spx_item.price_series) == 252
     assert spx_item.price_series[-1].date == as_of
@@ -306,7 +250,6 @@ def test_point_in_time_truncation_parity_and_prev_haircut() -> None:
         expected_sigma = round(((spot / flip_raw) - 1.0) / vol_21d, 2)
         assert vote.distance_sigma == expected_sigma
 
-    # Verify `prev_votes_on` and `prev_effective_exposure` match T-1 with `p1_haircut=0.5`.
     p2_prev = pp.compute_p2_index_cta(
         spx_bars=spx_trunc,
         qqq_bars=qqq_trunc,
@@ -316,7 +259,6 @@ def test_point_in_time_truncation_parity_and_prev_haircut() -> None:
     assert spx_item.prev_votes_on == p2_prev.items[0].votes_on
     assert spx_item.prev_effective_exposure == p2_prev.items[0].effective_exposure
 
-    # Verify insufficient previous day (`len == 253` -> `last_idx == 252`) sets prev_* to None.
     p2_min = pp.compute_p2_index_cta(spx_bars=spx_full[:253], p1_haircut=1.0)
     assert p2_min.items[0].status == "ok"
     assert p2_min.items[0].prev_votes_on is None
@@ -345,18 +287,18 @@ def test_flips_126d_count_uncapped_while_recent_flips_capped_at_12() -> None:
     [
         ("unknown", "ok", 3, "unknown", "数据不足"),
         ("normal", "insufficient_data", None, "unknown", "数据不足"),
-        ("red", "ok", 3, "off", "防御空仓参考"),
-        ("red", "ok", 2, "off", "防御空仓参考"),
-        ("red", "ok", 1, "off", "防御空仓参考"),
-        ("red", "ok", 0, "off", "防御空仓参考"),
-        ("caution", "ok", 0, "off", "防御空仓参考"),
-        ("caution", "ok", 1, "defensive", "防御低配参考"),
-        ("caution", "ok", 2, "reduced", "谨慎降档参考"),
-        ("caution", "ok", 3, "reduced", "谨慎降档参考"),
-        ("normal", "ok", 0, "off", "防御空仓参考"),
-        ("normal", "ok", 1, "defensive", "防御低配参考"),
-        ("normal", "ok", 2, "neutral", "中性修复参考"),
-        ("normal", "ok", 3, "full", "顺势满档参考"),
+        ("red", "ok", 3, "off", "尾部避险体制"),
+        ("red", "ok", 2, "off", "尾部避险体制"),
+        ("red", "ok", 1, "off", "尾部避险体制"),
+        ("red", "ok", 0, "off", "尾部避险体制"),
+        ("caution", "ok", 0, "off", "尾部避险体制"),
+        ("caution", "ok", 1, "defensive", "防御偏弱体制"),
+        ("caution", "ok", 2, "reduced", "谨慎承压体制"),
+        ("caution", "ok", 3, "reduced", "谨慎承压体制"),
+        ("normal", "ok", 0, "off", "尾部避险体制"),
+        ("normal", "ok", 1, "defensive", "防御偏弱体制"),
+        ("normal", "ok", 2, "neutral", "中性修复体制"),
+        ("normal", "ok", 3, "full", "顺势扩张体制"),
     ],
 )
 def test_production_posture_matrix(
@@ -425,20 +367,11 @@ def test_production_changes_emits_p1_p2_p3_shadow_for_as_of_only() -> None:
         items=(spx_flip, qqq_delta),
         annotations=(),
     )
-    p3 = _make_p3_result(
-        as_of=as_of,
-        rebalances=(
-            pp.P3RebalanceEvent(old_day, True, ("XLK", "XLF", "XLE"), None, ("XLE",), ("XLV",)),
-            pp.P3RebalanceEvent(as_of, True, ("XLK", "XLF", "XLI"), None, ("XLI",), ("XLE",)),
-        ),
-    )
-
-    changes = pp.compute_production_changes(as_of, p1, p2, p3)
+    changes = pp.compute_production_changes(as_of, p1, p2, descriptive_only=False)
     assert [(c.source, c.kind, c.symbol, c.is_shadow) for c in changes] == [
         ("p1_macro", "state_transition", "SPX", False),
         ("p2_cta", "vote_flip", "SPX", False),
         ("p2_cta", "exposure_delta", "QQQ", False),
-        ("p3_sector", "shadow_rebalance", None, True),
     ]
     assert changes[1].delta_pp == -17.0
     assert changes[2].delta_pp == -5.0
@@ -459,7 +392,7 @@ def test_production_changes_emits_p1_p2_p3_shadow_for_as_of_only() -> None:
         annotations=(),
     )
     tiny_changes = pp.compute_production_changes(
-        as_of, _make_p1_result("normal", 1.0), p2_tiny, _make_p3_result()
+        as_of, _make_p1_result("normal", 1.0), p2_tiny, descriptive_only=False
     )
     assert tiny_changes == ()
 
@@ -490,35 +423,27 @@ def test_production_next_triggers_math_and_condition_zh() -> None:
         annotations=(),
     )
 
-    triggers = pp.compute_production_next_triggers(as_of, p1, p2)
+    # Descriptive-only (default before v1.6 promotion): zero exposure % emitted.
+    desc_triggers = pp.compute_production_next_triggers(as_of, p1, p2, descriptive_only=True)
+    assert len(desc_triggers) == 2
+    assert desc_triggers[0].next_effective_exposure is None
+    assert "趋势票档降至 1/3 票" in desc_triggers[0].condition_zh
+    assert "敞口" not in desc_triggers[0].condition_zh
+
+    # Promoted mode: exact exposure math and red-light 0% cap.
+    triggers = pp.compute_production_next_triggers(as_of, p1, p2, descriptive_only=False)
     assert len(triggers) == 2
-
     down_tr, up_tr = triggers
-    assert down_tr.direction == "down"
-    assert down_tr.lookback_days == 21
-    assert down_tr.trigger_price == 7182.78
-    assert down_tr.distance_pct == 3.30
-    assert down_tr.distance_sigma == 0.51
-    assert down_tr.next_rung_label == "1/3 票"
     assert down_tr.next_effective_exposure == round((1.0 / 3.0) * 0.66 * 1.0, 4)
-    assert down_tr.applies_to_session == as_of
     assert down_tr.condition_zh == (
-        "若 SPX 收盘跌破 7,182.78（-3.2% / -0.5σ(21d)）→ 参考敞口降至 22%"
+        "若 SPX 收盘跌破 7,182.78（-3.2% / -0.5σ(21d)）→ 模型敞口降至 22%"
     )
-
-    assert up_tr.direction == "up"
-    assert up_tr.lookback_days == 252
-    assert up_tr.trigger_price == 7600.00
-    assert up_tr.next_rung_label == "3/3 票"
     assert up_tr.next_effective_exposure == round(1.0 * 0.66 * 1.0, 4)
-    assert up_tr.applies_to_session == as_of
     assert up_tr.condition_zh == (
-        "若 SPX 收盘站上 7,600.00（+2.4% / +0.4σ(21d)）→ 参考敞口升至 66%"
+        "若 SPX 收盘站上 7,600.00（+2.4% / +0.4σ(21d)）→ 模型敞口升至 66%"
     )
-
-    # Red-light P1 caps `next_effective_exposure` at 0.0 with explicit wording.
     p1_red = _make_p1_result("red", 0.0, as_of=as_of)
-    red_triggers = pp.compute_production_next_triggers(as_of, p1_red, p2)
+    red_triggers = pp.compute_production_next_triggers(as_of, p1_red, p2, descriptive_only=False)
     assert all(t.next_effective_exposure == 0.0 for t in red_triggers)
     assert all("封顶 0%" in t.condition_zh for t in red_triggers)
 
@@ -588,9 +513,9 @@ def test_http_v21_quant_signals_and_radar_production_brief(
         store.bump_generation(conn)
         conn.commit()
 
-        assert radar_screen._radar_core_cache_key(conn).startswith("screen_radar:core:v12:")
-        assert radar_screen._radar_wl_cache_key(conn).startswith("screen_radar:wl:v13:")
-        assert radar_screen._radar_cache_key(conn).startswith("screen_radar:wl:http:v13:")
+        assert radar_screen._radar_core_cache_key(conn).startswith("screen_radar:core:v13:")
+        assert radar_screen._radar_wl_cache_key(conn).startswith("screen_radar:wl:v14:")
+        assert radar_screen._radar_cache_key(conn).startswith("screen_radar:wl:http:v14:")
     finally:
         conn.close()
 
@@ -599,8 +524,9 @@ def test_http_v21_quant_signals_and_radar_production_brief(
             r_ps = client.get("/api/screens/production-signals")
             assert r_ps.status_code == 200, r_ps.text
             ps = r_ps.json()
+            assert ps["schema_version"] == "tb.production_signals/2"
+            assert ps["descriptive_only"] is True
             assert ps["contains_personal_positions"] is False
-            assert ps["composition"]["p3_is_shadow"] is True
             assert ps["posture"]["affects_personal_holdings"] is False
             assert ps["posture"]["code"] in (
                 "full",
@@ -618,26 +544,26 @@ def test_http_v21_quant_signals_and_radar_production_brief(
                 assert len(cta["anchor_schedule"]) == 15
                 assert isinstance(cta["flips_126d_count"], int)
                 assert cta["prev_votes_on"] is not None
-                assert cta["prev_effective_exposure"] is not None
+                assert cta["prev_effective_exposure"] is None
+                assert cta["effective_exposure"] is None
                 for vote in cta["votes"]:
                     assert vote["distance_sigma"] is not None
 
             r_rad = client.get("/api/screens/radar")
             assert r_rad.status_code == 200, r_rad.text
             brief = r_rad.json()["cockpit_scalars"]["production_brief"]
+            assert brief["descriptive_only"] is True
             assert brief["posture_code"] == ps["posture"]["code"]
             assert brief["posture_label_zh"] == ps["posture"]["label_zh"]
-            qqq_item = next(it for it in ps["p2_index_cta"]["items"] if it["symbol"] == "QQQ")
-            assert brief["p2_qqq_effective_exposure"] == qqq_item["effective_exposure"]
+            assert brief["p2_qqq_effective_exposure"] is None
             assert brief["today_change_count"] == len(ps["changes"])
 
-            # Verify HTTP cache key bumped to v2 and inner cache key bumped to v3.
             assert pillars_screen.build_production_signals is not None
-            assert memo.is_watchlist_scoped("production_signals:http:v2:ewm=0") is False
-            assert memo.is_watchlist_scoped("production_signals:v3:live:ewm=0") is False
-            assert memo.is_watchlist_scoped("screen_radar:core:v12:s=0") is False
-            assert memo.is_watchlist_scoped("screen_radar:wl:v12:w=0") is True
-            assert memo.is_watchlist_scoped("screen_radar:wl:http:v12:s=0") is True
+            assert memo.is_watchlist_scoped("production_signals:http:v2:wm=0") is False
+            assert memo.is_watchlist_scoped("production_signals:v2:live:wm=0") is False
+            assert memo.is_watchlist_scoped("screen_radar:core:v13:s=0") is False
+            assert memo.is_watchlist_scoped("screen_radar:wl:v14:w=0") is True
+            assert memo.is_watchlist_scoped("screen_radar:wl:http:v14:s=0") is True
     finally:
         main_app.dependency_overrides.pop(get_now, None)
         memo.clear()

@@ -19,8 +19,7 @@ from app.domain.bars import Bar
 from app.domain.edgar_facts import FinancialFact
 
 if TYPE_CHECKING:
-    from app.domain import events as ev
-    from app.domain import events_validation as ev_val
+    from app.domain import series_core as ev
     from app.domain import strategy_spec as sp
     from app.domain import strategy_validation as sv
     from app.domain import verify_core
@@ -44,8 +43,7 @@ else:
                 pass
             return getattr(mod, attr)
 
-    ev: Any = _LazyModule("app.domain.events")
-    ev_val: Any = _LazyModule("app.domain.events_validation")
+    ev: Any = _LazyModule("app.domain.series_core")
     sp: Any = _LazyModule("app.domain.strategy_spec")
     sv: Any = _LazyModule("app.domain.strategy_validation")
     verify_core: Any = _LazyModule("app.domain.verify_core")
@@ -2087,7 +2085,7 @@ def verify_event_trial_chain(conn: sqlite3.Connection) -> tuple[bool, list[str]]
     expected_prev: str | None = None
     seen_families: dict[str, str] = {}
     seen_first_hashes: set[tuple[str, str]] = set()
-    registered_fdr_by_ver: dict[str, list[ev_val.FdrTrialInput]] = {}
+    registered_fdr_by_ver: dict[str, list[verify_core.FdrTrialInput]] = {}
     family_peeks: dict[str, int] = {}
     promoted_by_family_ver: dict[tuple[str, str], str] = {}
 
@@ -2184,7 +2182,7 @@ def verify_event_trial_chain(conn: sqlite3.Connection) -> tuple[bool, list[str]]
             if actual_first == 1 and p_valid and p_val is not None:
                 seen_first_hashes.add(first_key)
                 registered_fdr_by_ver.setdefault(ev_ver, []).append(
-                    ev_val.FdrTrialInput(
+                    verify_core.FdrTrialInput(
                         spec_hash=sh,
                         hypothesis_family=fam,
                         p_value=p_val,
@@ -2206,8 +2204,8 @@ def verify_event_trial_chain(conn: sqlite3.Connection) -> tuple[bool, list[str]]
             prev_peeks = family_peeks.get(fam, 0)
 
             if mode == "promote_check" and dev_pass_raw == 1 and p_valid:
-                fdr_table = ev_val.evaluate_simes_bh_fdr(
-                    registered_fdr_by_ver.get(ev_ver, []), alpha=ev_val.FDR_ALPHA
+                fdr_table = verify_core.evaluate_simes_bh_fdr(
+                    registered_fdr_by_ver.get(ev_ver, []), alpha=verify_core.FDR_ALPHA
                 )
                 spec_fdr = fdr_table.specs.get(sh)
                 if spec_fdr is None:
@@ -2254,7 +2252,7 @@ def verify_event_trial_chain(conn: sqlite3.Connection) -> tuple[bool, list[str]]
                     or fdr_pass_raw != 1
                     or oos_pass_raw != 1
                     or not p_valid
-                    or not (1 <= actual_peeks <= ev_val.MAX_OOS_PEEKS_UNCONTAMINATED)
+                    or not (1 <= actual_peeks <= verify_core.MAX_OOS_PEEKS_UNCONTAMINATED)
                 ):
                     errors.append(f"trial #{row_id} verdict=promotable 与前置状态/查看次数矛盾")
                 else:
@@ -5264,6 +5262,8 @@ def evaluate_strategy_promote_eligibility(
         max_tolerable_dd_frac=max_dd_frac,
         expected_spec_hash=spec_hash,
         accepted_data_fingerprints=accepted_fps,
+        # Monte Carlo stress stack retired in v23 PR 4; retain MinTRL, regime collapse & Dev MaxDD.
+        require_mc=False,
     )
     if not risk_ok:
         return StrategyPromoteEligibility(

@@ -436,7 +436,9 @@ def test_http_parity_between_market_pillars_and_radar_and_legacy_removed(
             assert ms_mkt["stressed_pillar_count"] == p1["stressed_pillar_count"]
             assert ms_mkt["available_pillar_count"] == p1["available_pillar_count"] == 4
             assert p1["state"] == "normal"
-            assert p1["haircut"] == 1.0
+            assert ps["schema_version"] == "tb.production_signals/2"
+            assert ps["descriptive_only"] is True
+            assert p1["haircut"] is None
             assert p1["credit_source_active"] == "BAA10Y"
 
             # Verify SP500_BREADTH was wired identically into trend_breadth!
@@ -445,12 +447,12 @@ def test_http_parity_between_market_pillars_and_radar_and_legacy_removed(
             assert br_m["raw_value"] == pytest.approx(80.0, abs=0.5)
             assert br_m["percentile"] is not None
 
-            # P2 and P3 remain active when P1 haircut == 1.0!
+            # D2 Option A: unpromoted P2 emits descriptive votes only (haircut/exposure=None).
             for cta in ps["p2_index_cta"]["items"]:
-                assert cta["p1_haircut"] == 1.0
-                assert cta["effective_exposure"] is not None and cta["effective_exposure"] > 0.0
-            assert ps["p3_sector_rotation"]["status"] == "ok"
-            assert len(ps["p3_sector_rotation"]["top_symbols"]) == 3
+                assert cta["p1_haircut"] is None
+                assert cta["target_exposure"] is None
+                assert cta["effective_exposure"] is None
+            assert ps["sector_cs_ranks"]["status"] == "insufficient_data"
 
             # 2. Legacy stress fields completely eliminated from API responses & domain!
             assert "four_pillars" not in mkt
@@ -484,17 +486,18 @@ def test_http_parity_between_market_pillars_and_radar_and_legacy_removed(
             assert by_chip["macro_stress"] == (
                 f"{ms_mkt['stressed_pillar_count']}/{ms_mkt['available_pillar_count']}"
             )
-            assert by_chip["p1_haircut"] == "1.0×"
+            assert by_chip["p1_haircut"] == "常态运行"
             assert by_chip["vol_term"] == "0.79 升水"
             assert "/" not in by_chip["vol_term"]
             assert by_chip["opex"].startswith("D-") or by_chip["opex"] == "当日"
             assert by_chip["fed_12m"] == "降50bp/2.0次"
 
-            # Radar carries unified macro_stress & production_summary for Sidecar Daily Brief.
+            # Radar carries unified macro_stress & descriptive-only production_summary (v2).
             assert rad["macro_stress"]["state"] == ms_mkt["state"]
-            assert rad["production_summary"]["p1"]["haircut"] == 1.0
+            assert rad["production_summary"]["descriptive_only"] is True
+            assert rad["production_summary"]["p1"]["haircut"] is None
             assert len(rad["production_summary"]["p2"]) == 2
-            assert rad["production_summary"]["p3"]["status"] == "ok"
+            assert rad["production_summary"]["p3"]["status"] in ("ok", "insufficient_data")
     finally:
         main_app.dependency_overrides.clear()
         memo.clear()

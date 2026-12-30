@@ -15,7 +15,7 @@ from datetime import date
 from typing import Any, Literal
 
 from app.domain import calendar as cal
-from app.domain import events as ev
+from app.domain import series_core as ev
 from app.domain import strategy_engine as eng
 from app.domain import strategy_spec as sp
 from app.domain import total_return as tr

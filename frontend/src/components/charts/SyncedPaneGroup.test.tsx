@@ -1,9 +1,7 @@
 import { fireEvent, render, screen } from '@testing-library/react'
 import type { IChartApi, ISeriesApi, SeriesAttachedParameter, SeriesType, Time } from 'lightweight-charts'
 import { afterEach, beforeEach, describe, expect, test, vi } from 'vitest'
-import type { EventTimelineResponse } from '@/api/queries'
 import { filterPointsByRange } from '@/lib/chartRange'
-import { EventTimelineChart } from '@/pages/quant/EventTimelineChart'
 import { BeaconMarkersPrimitive, HorizontalThresholdPrimitive } from './chartPrimitives'
 import { CHART_COLORS, getDarkChartOptions, LWC_LINE_TYPE_STEPS, LWC_PRICE_SCALE_LOG } from './chartTheme'
 import { LightweightChartWrapper } from './LightweightChartWrapper'
@@ -321,43 +319,6 @@ describe('B1 & B2: SyncedPaneGroup TimeRange sync, whitespace alignment, and min
     // Crosshair sync remains active even when zoom is independent
     pane0!.crosshairCallbacks[0]?.({ time: '2026-12-10' })
     expect(pane1!.setCrosshairPosition).toHaveBeenCalledWith(20, '2026-12-10', expect.anything())
-  })
-
-  test('EventTimelineChart uses minBarSpacing 0.05 and invokes fitContent when transitioning from pending to ready canvas', () => {
-    const sampleTimeline: EventTimelineResponse = {
-      event_id: 7,
-      key: 'vix_spike',
-      version: 1,
-      name: 'VIX 脉冲事件',
-      category: 'volatility_tail',
-      target_symbol: 'SPX',
-      primary_horizon: 63,
-      direction: 'better',
-      metric: 'return',
-      as_of: '2026-12-10',
-      oos_start: '2022-12-01',
-      oos_truncated: false,
-      evaluated_days: 9000,
-      triggered_days: 120,
-      price_series: [
-        { date: '1990-01-02', close: 359.69, triggered: false, episode_start: false },
-        { date: '2008-10-15', close: 907.84, triggered: true, episode_start: true },
-        { date: '2026-12-10', close: 6050.0, triggered: false, episode_start: false },
-      ],
-      episodes: [],
-      oos_snapshot: null,
-    }
-
-    // Start pending (hasCanvas === false), then transition to loaded (hasCanvas === true)
-    const { rerender } = render(
-      <EventTimelineChart timeline={undefined} isPending={true} isError={false} />,
-    )
-    expect(mockInstances).toHaveLength(0)
-
-    rerender(<EventTimelineChart timeline={sampleTimeline} isPending={false} isError={false} />)
-    expect(mockInstances).toHaveLength(1)
-    expect(mockInstances[0]!.options.timeScale).toMatchObject({ minBarSpacing: 0.05 })
-    expect(mockInstances[0]!.fitContent).toHaveBeenCalled()
   })
 
   test('v6.1 War-Room LightweightChartWrapper supports step lines, glow, null whitespace gaps, beacons, thresholds, and Log/Linear toggle', () => {

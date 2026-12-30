@@ -27,7 +27,6 @@ import pytest
 from app import db
 from app.data import store
 from app.domain import baskets, edgar_facts, momentum
-from app.domain import monte_carlo as mc
 from app.domain import quant_math as qm
 from app.domain import sector_fundamentals as sec_fund
 from app.domain import sectors as sectors_dom
@@ -623,61 +622,3 @@ def test_rolling_ledoit_wolf_exact_equivalence_reanchor_and_nan_recovery() -> No
     assert (
         float(np.max(np.abs(np.asarray(recovered.cov_ann) - np.asarray(ref_rec.cov_ann)))) < 1e-10
     )
-
-
-def test_mc_microbatch_odd_chunk_size_bitwise_invariance() -> None:
-    """Vectorized MC engines stay 100% byte-identical across odd chunk sizes."""
-    rng = np.random.Generator(np.random.PCG64(601))
-    n_obs = 400
-    strat = rng.normal(0.0004, 0.011, size=n_obs)
-    bench = rng.normal(0.0003, 0.012, size=n_obs)
-    regimes = ["low_vol"] * 120 + ["normal_vol"] * 140 + ["high_vol"] * 80 + ["crisis"] * 60
-
-    for c1, c2 in ((73, 311), (137, 600)):
-        r_bb1 = mc.run_block_bootstrap_mc(
-            strat, benchmark_returns=bench, n_paths=550, horizon_sessions=126, chunk_size=c1
-        )
-        r_bb2 = mc.run_block_bootstrap_mc(
-            strat, benchmark_returns=bench, n_paths=550, horizon_sessions=126, chunk_size=c2
-        )
-        assert json.dumps(r_bb1.to_dict()) == json.dumps(r_bb2.to_dict())
-
-        r_vs1 = mc.run_vol_stress_mc(
-            strat,
-            regimes,
-            benchmark_returns=bench,
-            scenario="vol_shock_onset",
-            onset_crisis_sessions=42,
-            n_paths=550,
-            horizon_sessions=126,
-            chunk_size=c1,
-        )
-        r_vs2 = mc.run_vol_stress_mc(
-            strat,
-            regimes,
-            benchmark_returns=bench,
-            scenario="vol_shock_onset",
-            onset_crisis_sessions=42,
-            n_paths=550,
-            horizon_sessions=126,
-            chunk_size=c2,
-        )
-        assert json.dumps(r_vs1.to_dict()) == json.dumps(r_vs2.to_dict())
-
-        r_gf1 = mc.run_garch_fhs_stress_mc(
-            strat,
-            benchmark_returns=bench,
-            innovations="empirical_fhs",
-            n_paths=550,
-            horizon_sessions=126,
-            chunk_size=c1,
-        )
-        r_gf2 = mc.run_garch_fhs_stress_mc(
-            strat,
-            benchmark_returns=bench,
-            innovations="empirical_fhs",
-            n_paths=550,
-            horizon_sessions=126,
-            chunk_size=c2,
-        )
-        assert json.dumps(r_gf1.to_dict()) == json.dumps(r_gf2.to_dict())

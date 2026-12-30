@@ -27,9 +27,9 @@ from pathlib import Path
 import numpy as np
 import pytest
 
-from app.domain import events as ev_domain
 from app.domain import portfolio_combiner as pc
 from app.domain import radar_synthesis as rs
+from app.domain import series_core as ev_domain
 from tests.test_v4_domain_purity import check_v4_numerical_domain_ast
 
 DOMAIN_DIR = Path(__file__).resolve().parents[1] / "app" / "domain"

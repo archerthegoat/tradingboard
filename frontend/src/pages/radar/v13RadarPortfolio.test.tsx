@@ -39,22 +39,11 @@ describe('v13 PR2 Tab 1 (/radar): 1-Line Event Banner, 1W|1M XL Top3, Polarity S
     const bottomEvent: EnrichedPublishedRadarEventItem = {
       event_id: 42,
       key: 'hy_oas_capitulation',
-      version: 2,
       name: '高收益债利差极端冲高回落',
-      category: 'credit_liquidity',
-      hypothesis_family: 'credit_mean_reversion',
-      target_symbol: 'SPY',
       direction: 'better',
-      primary_horizon: 63,
-      protocol_version: 'v2.1',
-      status: 'triggered',
+      target_symbol: 'SPY',
       triggered_today: true,
       recently_active: true,
-      current_episode_start: '2026-12-16',
-      active_trading_days: 3,
-      prompt: 'HY OAS 突破 5 年 P90 后 5 日回落超过 30bp。',
-      historical_impact: [],
-      recent_analogs: [],
     }
 
     render(

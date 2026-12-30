@@ -8,7 +8,7 @@ from datetime import date, timedelta
 
 import pytest
 
-from app.domain import events as ev
+from app.domain import series_core as ev
 from app.domain import strategy_primitives as prim
 from app.domain import total_return as tr
 from app.domain.bars import Bar
