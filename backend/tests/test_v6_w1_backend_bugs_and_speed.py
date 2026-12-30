@@ -652,84 +652,17 @@ def test_b5_quick_fact_skips_peer_analyze_symbol_and_matches_exact_multiples(
         r = client.get("/api/screens/quick-fact/AAPL")
         assert r.status_code == 200
         body = r.json()
-        assert analyze_calls == ["AAPL"]
-        assert len(body["checkup_chips"]) == 4
-        assert any(c["status"] == "pass" for c in body["checkup_chips"])
-        peers_by_sym = {p["symbol"]: p for p in body["auto_peers"]}
-        assert "MSFT" in peers_by_sym
-        assert peers_by_sym["MSFT"]["pe"] == pytest.approx(round(full.ttm_pe or 0.0, 2))
-        assert peers_by_sym["MSFT"]["ev_sales"] == pytest.approx(round(full.ev_sales_ttm or 0.0, 2))
+        assert analyze_calls == []
+        assert "checkup_chips" not in body
+        assert "auto_peers" not in body
+        assert "valuation_band" not in body
+        assert "reverse_dcf" not in body
+        assert body["symbol"] == "AAPL"
 
 
 # ---------------------------------------------------------------------------
 # 4. B6 — Mature stocks with missing EPS must NOT be misclassified as "new"
 # ---------------------------------------------------------------------------
-
-
-def test_b6_classify_business_model_distinguishes_missing_eps_from_unprofitable() -> None:
-    # Mature stock with all-None EPS falls through cleanly to growth / cycle / saas_capex
-    m_growth, reason_g = dom_val.classify_business_model(
-        listed_days=1000,
-        eps_ttm=None,
-        eps_fy1=None,
-        eps_fy2=None,
-        revenue_yoy_pct=None,
-        capex_to_revenue_pct=None,
-        sector="Technology",
-        industry="Consumer Electronics",
-    )
-    assert m_growth == "growth"
-    assert "暂缺" in reason_g
-
-    m_cycle, _ = dom_val.classify_business_model(
-        listed_days=1000,
-        eps_ttm=None,
-        eps_fy1=None,
-        eps_fy2=None,
-        revenue_yoy_pct=None,
-        capex_to_revenue_pct=None,
-        sector="Energy",
-        industry="Oil & Gas Integrated",
-    )
-    assert m_cycle == "cycle"
-
-    m_saas, _ = dom_val.classify_business_model(
-        listed_days=1000,
-        eps_ttm=None,
-        eps_fy1=None,
-        eps_fy2=None,
-        revenue_yoy_pct=25.0,
-        capex_to_revenue_pct=6.0,
-        sector="Technology",
-        industry="Software - Infrastructure",
-    )
-    assert m_saas == "saas_capex"
-
-    # Genuinely unprofitable mature stock (known EPS <= 0) STILL classifies as "new"
-    m_loss, _ = dom_val.classify_business_model(
-        listed_days=1000,
-        eps_ttm=-0.5,
-        eps_fy1=None,
-        eps_fy2=None,
-        revenue_yoy_pct=10.0,
-        capex_to_revenue_pct=5.0,
-        sector="Technology",
-        industry="Software",
-    )
-    assert m_loss == "new"
-
-    # Newly listed (< 2y) STILL classifies as "new" even when EPS is missing
-    m_ipo, _ = dom_val.classify_business_model(
-        listed_days=200,
-        eps_ttm=None,
-        eps_fy1=None,
-        eps_fy2=None,
-        revenue_yoy_pct=None,
-        capex_to_revenue_pct=None,
-        sector="Technology",
-        industry="Consumer Electronics",
-    )
-    assert m_ipo == "new"
 
 
 # ---------------------------------------------------------------------------

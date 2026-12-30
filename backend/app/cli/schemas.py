@@ -543,32 +543,6 @@ _NODES: dict[str, Any] = {
         "gross_margin_trend_enum:@margin_trend? ttm_cfo_to_net_income:n? "
         "cfo_quality_warning:b ar_outpacing_revenue_warning:b notes:[s]"
     ),
-    "bands_item": _o(
-        "metric:=price_band_metric metric_enum:@price_band_metric label:s "
-        "is_primary:b current_multiple:n? p20_multiple:n? median_multiple:n? "
-        "p80_multiple:n? percentile_5y:n? p20_price:n? median_price:n? "
-        "p80_price:n? band_position_pct:n? position_zone:=price_band_zone? "
-        "position_zone_enum:@price_band_zone? position_label:s? "
-        "independent_quarters:i sample_days:i na_ratio_pct:n? suppressed:b "
-        "suppression_reason:s? basis_note:s?"
-    ),
-    "price_bands": _o(
-        "primary_metric:=price_band_metric? "
-        "primary_metric_enum:@price_band_metric? primary_label:s? "
-        "primary_p20_price:n? primary_median_price:n? primary_p80_price:n? "
-        "primary_percentile_5y:n? primary_position_zone:=price_band_zone? "
-        "primary_position_zone_enum:@price_band_zone? primary_position_label:s? "
-        "primary_independent_quarters:i? bands:[^bands_item] reference_note:s"
-    ),
-    "grid_item": _o("discount_rate_pct:n terminal_growth_pct:n implied_start_growth_pct:n?"),
-    "reverse_dcf_range": _o(
-        "eligible:b ineligible_reason:s? base_discount_rate_pct:n "
-        "base_terminal_growth_pct:n base_implied_growth_pct:n? "
-        "min_implied_growth_pct:n? max_implied_growth_pct:n? "
-        "sbc_adjusted_fcf_ttm:n? sbc_adjusted_implied_growth_pct:n? "
-        "revenue_cagr_3y_pct:n? expectation_gap_pp:n? grid:[^grid_item] "
-        "horizon_note:s"
-    ),
     "mapping_source": {
         "type": ["string", "null"],
         "enum": ["spx_constituent", "gics_sector", None],
@@ -580,27 +554,23 @@ _NODES: dict[str, Any] = {
     ),
     "rows_item_4": _o(
         "symbol:s name:s? sector:s? industry:s? as_of:s? data_date:s? currency:s? "
-        "adr_note:s? suggested_model:=business_model "
-        "suggested_model_enum:@business_model active_model:=business_model "
-        "active_model_enum:@business_model model_label:s model_reason:s "
-        "model_overridden:b price:n? market_cap:n? enterprise_value:n? shares:n? "
+        "adr_note:s? price:n? market_cap:n? enterprise_value:n? shares:n? "
         "net_debt:n? net_cash:n? fiscal_years:[s] eps_ttm:n? eps_fy1:n? "
         "eps_fy2:n? revenue_ttm:n? revenue_fy1:n? revenue_fy2:n? analysts_eps:i? "
         "analyst_target_low:n? analyst_target_median:n? analyst_target_high:n? "
         "eps_revisions:^eps_revisions next_earnings:s? days_to_earnings:i? "
         "earnings_status:=earnings_status earnings_status_enum:@earnings_status "
         "ttm_pe:n? forward_pe_fy1:n? forward_pe_fy2:n? pe_5y:^pe_5y "
-        "reverse_dcf_growth_pct:n? discount_rate_pct:n? fcf_ttm:n? "
+        "discount_rate_pct:n? fcf_ttm:n? "
         "fcf_yield_pct:n? sbc_ttm:n? sbc_to_mcap_pct:n? sbc_to_fcf_pct:n? "
         "pb_now:n? book_value_per_share:n? pb_5y:^pe_5y ps_now:n? ps_5y:^pe_5y "
         "gross_margin_ttm_pct:n? gross_margin_5y_pct:n? "
-        "normalized_net_margin_pct:n? normalized_pe:n? peak_low_pe_trap:b "
-        "peak_low_pe_trap_reason:s? ev_ntm_sales:n? ev_sales_ttm:n? "
-        "revenue_yoy_pct:n? fcf_margin_pct:n? rule_of_40:n? ebitda_ttm:n? "
+        "normalized_net_margin_pct:n? normalized_pe:n? "
+        "ev_ntm_sales:n? ev_sales_ttm:n? "
+        "revenue_yoy_pct:n? revenue_cagr_3y_pct:n? fcf_margin_pct:n? rule_of_40:n? ebitda_ttm:n? "
         "ev_ebitda_ttm:n? ocf_ttm:n? p_ocf_ttm:n? capex_to_revenue_pct:n? "
         "cash_and_st_investments:n? cash_runway_quarters:n? cash_runway_months:n? "
-        "cash_runway_note:s? quality_4q:^quality_4q price_bands:^price_bands "
-        "reverse_dcf_range:^reverse_dcf_range sector_context:^sector_context "
+        "cash_runway_note:s? quality_4q:^quality_4q sector_context:^sector_context "
         "limitations:[s] facts_source:s? estimates_source:s?"
     ),
     "valuation_facts": _o(

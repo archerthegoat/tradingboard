@@ -298,17 +298,6 @@ def test_tb_client_ring2_iron_wall_and_allowlist_enforcement(monkeypatch):
     assert "submit_as_pending=true" in seen[-1][1]
     assert seen[-1][3] is not None and seen[-1][3]["submit_as_pending"] is True
 
-    # PUT /api/research/playbooks/* MUST ALWAYS coerce status to "pending_review"!
-    client.request_json(
-        "PUT",
-        "/api/research/playbooks/SMH",
-        json_body={"title": "Semi Playbook", "status": "active"},
-        ring=1,
-    )
-    assert seen[-1][0] == "PUT"
-    assert seen[-1][1].endswith("/api/research/playbooks/SMH")
-    assert seen[-1][3] is not None and seen[-1][3]["status"] == "pending_review"
-
     for _m, _u, hdrs, _b in seen:
         assert hdrs.get("x-tb-agent-token") == "agent-token-xyz"
         assert hdrs.get("x-tb-actor") == "agent"
@@ -890,9 +879,9 @@ def test_harness_ring0_dual_stage_ring1_confirm_note_sanitization_and_csrf(
 
 
 def test_v9_tool_counts_and_ring0_superpowers():
-    assert len(tool_harness.RING0_TOOL_NAMES) == 13
+    assert len(tool_harness.RING0_TOOL_NAMES) == 12
     assert len(tool_harness.RING1_TOOL_NAMES) == 8
-    assert len(tool_harness.OPENAI_TOOLS) == 21
+    assert len(tool_harness.OPENAI_TOOLS) == 20
     assert {
         "tb_run_math",
         "tb_get_research_inbox",
@@ -1374,17 +1363,6 @@ def test_all_ring0_and_ring1_tools_fast_mode_and_sse_error_path_scrubbing(
         ("tb_get_strategy_or_event_detail", {"kind": "strategy", "item_id": 7}),
         ("tb_get_strategy_or_event_detail", {"kind": "event", "item_id": 3}),
         ("tb_preview_monte_carlo", {"strategy_id": 7, "method": "garch_fhs", "n_paths": 500}),
-        (
-            "tb_calc_valuation_scenarios",
-            {
-                "symbol": "NVDA",
-                "method": "forward_pe",
-                "bear": 20,
-                "base": 26,
-                "bull": 32,
-                "eps": 5,
-            },
-        ),
         (
             "tb_preview_strategy_backtest",
             {"spec": {"schema_version": "strategy/3", "name": "Test"}},

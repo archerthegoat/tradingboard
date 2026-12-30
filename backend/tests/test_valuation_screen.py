@@ -310,7 +310,6 @@ def test_stateless_valuation_screen_four_models_and_zero_legacy_personal_fields(
 
     # 1. STOCK_GROWTH
     g = by["STOCK_GROWTH"]
-    assert g["active_model"] == "growth" and g["suggested_model"] == "growth"
     assert g["forward_pe_fy1"] is not None and g["pe_5y"]["median"] is not None
     assert g["fcf_yield_pct"] is not None and g["sbc_to_mcap_pct"] is not None
     assert g["eps_revisions"]["rev_30d"]["direction"] == "上修"
@@ -319,26 +318,17 @@ def test_stateless_valuation_screen_four_models_and_zero_legacy_personal_fields(
 
     # 2. STOCK_CYCLE -> Peak Low-PE Trap MUST be flagged red!
     cyc = by["STOCK_CYCLE"]
-    assert cyc["active_model"] == "cycle"
     assert cyc["pb_5y"]["percentile_5y"] is not None and cyc["pb_5y"]["percentile_5y"] >= 75.0
     assert cyc["gross_margin_5y_pct"] is not None and cyc["gross_margin_5y_pct"] >= 75.0
     assert cyc["normalized_pe"] is not None
-    assert cyc["peak_low_pe_trap"] is True
-    assert (
-        cyc["peak_low_pe_trap_reason"] is not None
-        and "高峰低 PE 陷阱" in cyc["peak_low_pe_trap_reason"]
-    )
 
     # 3. STOCK_SAAS -> EV/NTM Sales & Rule of 40
     saas = by["STOCK_SAAS"]
-    assert saas["active_model"] == "saas_capex"
     assert saas["ev_ntm_sales"] is not None and saas["rule_of_40"] is not None
     assert saas["ev_ebitda_ttm"] is not None and saas["p_ocf_ttm"] is not None
 
     # 4. STOCK_NEW -> cash runway computed, meaningless PE suppressed
     new = by["STOCK_NEW"]
-    assert new["active_model"] == "new"
-    assert new["ttm_pe"] is None and new["forward_pe_fy1"] is None
     assert new["cash_runway_quarters"] == pytest.approx(12.0)
     assert new["cash_runway_months"] == pytest.approx(36.0)
 
@@ -347,28 +337,6 @@ def test_stateless_valuation_screen_four_models_and_zero_legacy_personal_fields(
     # Legacy rebuild route is removed from OpenAPI and rejected on POST.
     assert "/api/valuation/rebuild" not in app.openapi()["paths"]
     assert client.post("/api/valuation/rebuild").status_code in {404, 405}
-
-
-def test_query_symbols_model_overrides_and_validation_errors(client, db_path):
-    _seed_four_archetypes(db_path)
-    resp = client.get(
-        "/api/screens/valuation",
-        params={"symbols": "STOCK_GROWTH,STOCK_NEW", "model_overrides": "STOCK_GROWTH=cycle"},
-    )
-    assert resp.status_code == 200
-    rows = resp.json()["rows"]
-    assert [r["symbol"] for r in rows] == ["STOCK_GROWTH", "STOCK_NEW"]
-    assert rows[0]["suggested_model"] == "growth"
-    assert rows[0]["active_model"] == "cycle"
-    assert rows[0]["model_overridden"] is True
-
-    assert client.get("/api/screens/valuation", params={"as_of": "2026-1-1"}).status_code == 422
-    assert (
-        client.get(
-            "/api/screens/valuation", params={"model_overrides": "STOCK_GROWTH=bogus"}
-        ).status_code
-        == 422
-    )
 
 
 def test_generic_adr_fx_conversion_and_unexplained_scale_guard(client, db_path):
@@ -484,7 +452,7 @@ def test_cli_valuation_facts_and_calc_json_markdown_symbols_file_and_no_db(
     )
     out_md, err_md = capsys.readouterr()
     assert (code_md, err_md) == (0, "")
-    assert "# 无状态估值事实表" in out_md and "高峰低 PE 陷阱警示" in out_md
+    assert "# 无状态估值事实表（facts/2）" in out_md
 
     # 2. `tb valuation calc --spec` hydrated from DB (read-only)
     spec_db = tmp_path / "calc_db.json"

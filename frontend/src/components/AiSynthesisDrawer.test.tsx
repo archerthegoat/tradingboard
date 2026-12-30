@@ -947,7 +947,7 @@ describe('v8 Active DeepSeek Command Copilot Drawer (AiSynthesisDrawer + AiActio
     const cases: ReadonlyArray<[string, string]> = [
       ['holdings', '核心观察'],
       ['watchlist', '待买与观察'],
-      ['val_lite', '估值总表'],
+      ['dossiers', '研究档案柜'],
       ['alerts', '条件提醒'],
     ]
     for (const [rawTab, zhLabel] of cases) {

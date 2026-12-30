@@ -174,8 +174,6 @@ const PILLAR_ZH_LABELS: Record<string, string> = {
 
 const ALERT_KIND_LABELS: Record<string, string> = {
   trigger_hit: '条件触发',
-  valuation_extreme_low: '5Y 估值低位',
-  valuation_extreme_high: '5Y 估值高位',
   earnings_soon: '财报临近',
   ticker_catalyst: '个股催化',
   valuation_trigger: '估值条件触发',

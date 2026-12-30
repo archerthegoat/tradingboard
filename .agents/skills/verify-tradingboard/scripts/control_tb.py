@@ -163,7 +163,6 @@ KNOWN_FULL_FLAGS: frozenset[str] = frozenset(
         "--min-same-sign-pct",
         "--min-sharpe",
         "--min-ttm-revenue",
-        "--model-override",
         "--n-paths",
         "--no-fit-mle",
         "--no-hac",

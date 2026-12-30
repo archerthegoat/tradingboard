@@ -98,13 +98,13 @@
       },
       {
         "command": "valuation facts",
-        "schema_version": "tb.valuation.facts/1",
+        "schema_version": "tb.valuation.facts/2",
         "stability": "stable",
         "aliases": [
           "valuation facts",
           "facts"
         ],
-        "summary": "无状态观察池估值事实、4 类商业模式倍数分位、财务质检与 EPS 修正",
+        "summary": "无状态观察池原始估值事实（EDGAR TTM、5Y 倍数统计、财务质检与 EPS 修正）",
         "stability_enum": {
           "code": "stable",
           "label": "稳定契约"

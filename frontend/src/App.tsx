@@ -40,7 +40,6 @@ import { QuickFactProvider, useQuickFact } from '@/components/QuickFactContext'
 import { HotkeysProvider } from '@/lib/hotkeys'
 import { ESC_PRIORITY, isTypingTarget, useEscHandler, useHotkeys, useHotkeysContext } from '@/lib/hotkeysStore'
 import { cn } from '@/lib/utils'
-import { ValuationPage } from '@/pages/valuation/ValuationPage'
 
 const loadMarketPage = () => import('@/pages/market/MarketPage')
 const loadPortfolioPage = () => import('@/pages/portfolio/PortfolioPage')
@@ -89,7 +88,7 @@ const WORKBENCHES: readonly WorkbenchNavItem[] = [
   },
   {
     to: '/portfolio',
-    label: '自选与估值',
+    label: '自选与档案',
     hotkey: '2',
     icon: Bookmark,
     preloadChunk: () => void loadPortfolioPage().catch(() => undefined),
@@ -725,8 +724,8 @@ function AppShell() {
             <Route path="/sectors" element={<LegacyRedirect toBase="/market" defaultTab="sectors" />} />
             <Route path="/screener" element={<Navigate to="/market" replace />} />
             <Route path="/momentum" element={<Navigate to="/market" replace />} />
-            <Route path="/valuation" element={<ValuationPage />} />
-            <Route path="/valuation/:symbol" element={<ValuationPage />} />
+            <Route path="/valuation" element={<Navigate to="/portfolio" replace />} />
+            <Route path="/valuation/:symbol" element={<Navigate to="/portfolio" replace />} />
             <Route path="/quant" element={<QuantRoute />} />
             <Route
               path="/quant/lab"

@@ -30,17 +30,12 @@ from app.data import store
 from app.deps import get_now
 from app.domain import events as ev
 from app.domain import strategy_spec as sp
-from app.domain import val_lite as vl
-from app.domain import valuation as v
 from app.domain import verify_core
 from app.main import app as main_app
 from app.screens import _events_views, memo
-from app.screens import valuation as valuation_screen
 from app.screens._strategies_models import spec_to_full_dict
 from tests.test_v17_wave4_backend import (
     _make_bars,
-    _make_quarterly_fundamentals,
-    _seed_edgar_stock,
     _trading_days,
 )
 
@@ -203,132 +198,6 @@ def _insert_strategy_trial_row(
 # ---------------------------------------------------------------------------
 # 1. Valuation: margin_peak guard, clamped percentile_5y, reverse DCF gap parity
 # ---------------------------------------------------------------------------
-
-
-def test_val_lite_loss_making_never_flags_margin_peak() -> None:
-    days = _trading_days(1300)
-    bars = _make_bars(days, [25.0] * len(days))
-
-    # Loss-making company improving from -120% to -20% margins -> P90 rank, MUST NOT flag peak!
-    f_improving_loss = _make_quarterly_fundamentals(
-        num_quarters=20,
-        nm_fn=lambda i: -0.20 if i >= 16 else -1.20,
-        om_fn=lambda i: -0.15 if i >= 16 else -1.10,
-        cfo_mult=-0.5,
-        capex_abs=1.0,
-        cash=500.0,
-        total_debt=0.0,
-    )
-    r_loss = vl.compute_val_lite(bars=bars, fundamentals=f_improving_loss, as_of=days[-1])
-    assert r_loss.margin_cycle_pct_5y is not None and r_loss.margin_cycle_pct_5y >= 80.0
-    assert r_loss.op_margin_pct_5y is not None and r_loss.op_margin_pct_5y >= 80.0
-    assert all(fl.code != "margin_peak" for fl in r_loss.red_flags)
-
-    # Mixed case: positive TTM operating margin at P90, negative TTM net margin at P90.
-    f_mixed = _make_quarterly_fundamentals(
-        num_quarters=20,
-        nm_fn=lambda i: -0.05 if i >= 16 else -0.50,
-        om_fn=lambda i: 0.12 if i >= 16 else -0.20,
-        cfo_mult=0.8,
-        capex_abs=1.0,
-        cash=500.0,
-        total_debt=0.0,
-    )
-    r_mixed = vl.compute_val_lite(bars=bars, fundamentals=f_mixed, as_of=days[-1])
-    peak_flags = [fl for fl in r_mixed.red_flags if fl.code == "margin_peak"]
-    assert len(peak_flags) == 1
-    assert "营业利润率" in peak_flags[0].detail
-    assert "净利率" not in peak_flags[0].detail
-
-    # Positive TTM margins at P90 MUST still trigger margin_peak.
-    f_pos_peak = _make_quarterly_fundamentals(
-        num_quarters=20,
-        nm_fn=lambda i: 0.30 if i >= 16 else 0.10,
-        om_fn=lambda i: 0.35 if i >= 16 else 0.12,
-    )
-    r_pos = vl.compute_val_lite(bars=bars, fundamentals=f_pos_peak, as_of=days[-1])
-    assert any(fl.code == "margin_peak" for fl in r_pos.red_flags)
-
-
-def test_quick_fact_clamped_percentile_and_reverse_dcf_gap_parity(
-    tmp_path: Path,
-    monkeypatch: pytest.MonkeyPatch,
-) -> None:
-    days = _trading_days(1350)
-    # Growing revenue -> exact fractional 3Y CAGR where 1dp vs 2dp subtraction can drift.
-    closes = [100.0 + i * 0.01 for i in range(len(days))]
-    # Drop final price sharply so band_position_pct < 0 (below P20).
-    closes[-1] = 28.0
-    bars = _make_bars(days, closes)
-    fundamentals = _make_quarterly_fundamentals(
-        num_quarters=20,
-        rev_fn=lambda i: 100.0 * (1.0325**i),
-        nm_fn=lambda _i: 0.22,
-        om_fn=lambda _i: 0.26,
-        cfo_mult=1.2,
-        capex_abs=1.0,
-        cash=50.0,
-        total_debt=10.0,
-        shares=20.0,
-    )
-
-    # At US10Y = 5.0%, val_lite discount rate = clamp(5.0 + 5.0, 8.0, 12.0) = 10.0%
-    # which equals valuation.REVERSE_DCF_BASE_DISCOUNT_RATE (10.0%).
-    vl_res = vl.compute_val_lite(
-        bars=bars,
-        fundamentals=fundamentals,
-        as_of=days[-1],
-        us10y_pct=5.0,
-    )
-    facts = v.analyze_symbol(
-        symbol="SYN_GAP",
-        name="Synthetic Gap",
-        bars=bars,
-        fundamentals=fundamentals,
-        risk_free=5.0,
-        as_of=days[-1],
-    )
-    if (
-        vl_res.priced_in_gap_pct is not None
-        and facts.reverse_dcf_range.expectation_gap_pp is not None
-    ):
-        assert vl_res.priced_in_gap_pct == facts.reverse_dcf_range.expectation_gap_pp
-    else:
-        pass
-
-    db_file = tmp_path / "qf_b2.sqlite"
-    monkeypatch.setenv("TRADINGBOARD_DB", str(db_file))
-    memo.clear()
-    main_app.dependency_overrides[get_now] = lambda: NOW
-    stamp = NOW.isoformat(timespec="seconds")
-    conn = db.connect(db_file)
-    try:
-        store.upsert_instrument(conn, "US10Y", "rate", "US10Y")
-        store.upsert_bars(conn, "US10Y", _make_bars(days, [5.0] * len(days)), "yahoo", stamp)
-        store.upsert_instrument(conn, "STK_GAP", "stock", "Gap Stock")
-        store.upsert_bars(conn, "STK_GAP", bars, "yahoo", stamp)
-        _seed_edgar_stock(conn, "STK_GAP")
-        store.bump_generation(conn)
-        conn.commit()
-    finally:
-        conn.close()
-
-    try:
-        qf = valuation_screen.build_quick_fact(db.connect(db_file, readonly=True), NOW, "STK_GAP")
-        assert qf.valuation_band is not None
-        assert qf.valuation_band.percentile_5y is not None
-        assert 0.0 <= qf.valuation_band.percentile_5y <= 100.0
-        assert qf.reverse_dcf is not None
-        if qf.reverse_dcf.expectation_gap_pp is not None:
-            assert qf.reverse_dcf.implied_growth_pct is not None
-            assert qf.reverse_dcf.rev_cagr_3y_pct is not None
-            assert qf.reverse_dcf.expectation_gap_pp == pytest.approx(
-                round(qf.reverse_dcf.implied_growth_pct - qf.reverse_dcf.rev_cagr_3y_pct, 2)
-            )
-        else:
-            pass
-    finally:
-        main_app.dependency_overrides.clear()
 
 
 # ---------------------------------------------------------------------------

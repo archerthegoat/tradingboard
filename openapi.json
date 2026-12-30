@@ -1139,22 +1139,6 @@
             }
           },
           {
-            "name": "model_overrides",
-            "in": "query",
-            "required": false,
-            "schema": {
-              "anyOf": [
-                {
-                  "type": "string"
-                },
-                {
-                  "type": "null"
-                }
-              ],
-              "title": "Model Overrides"
-            }
-          },
-          {
             "name": "as_of",
             "in": "query",
             "required": false,
@@ -1291,7 +1275,7 @@
     "/api/screens/quick-fact/{symbol}": {
       "get": {
         "summary": "Get Quick Fact",
-        "description": "Zero-404 global Quick Fact card for any symbol in `daily_bars` (stocks, ETFs, baskets).",
+        "description": "Zero-404 lean Quick Fact card for any symbol in `daily_bars` (stocks, ETFs, baskets).",
         "operationId": "getQuickFact",
         "parameters": [
           {
@@ -2042,270 +2026,6 @@
               "application/json": {
                 "schema": {
                   "$ref": "#/components/schemas/DecideDossierResponse"
-                }
-              }
-            }
-          },
-          "422": {
-            "description": "Validation Error",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/HTTPValidationError"
-                }
-              }
-            }
-          }
-        }
-      }
-    },
-    "/api/research/playbooks": {
-      "get": {
-        "summary": "List Sector Playbooks Endpoint",
-        "description": "List persisted buy-side sector playbooks.",
-        "operationId": "listSectorPlaybooks",
-        "parameters": [
-          {
-            "name": "status",
-            "in": "query",
-            "required": false,
-            "schema": {
-              "anyOf": [
-                {
-                  "enum": [
-                    "pending_review",
-                    "active",
-                    "archived"
-                  ],
-                  "type": "string"
-                },
-                {
-                  "type": "null"
-                }
-              ],
-              "title": "Status"
-            }
-          },
-          {
-            "name": "include_archived",
-            "in": "query",
-            "required": false,
-            "schema": {
-              "type": "boolean",
-              "default": false,
-              "title": "Include Archived"
-            }
-          }
-        ],
-        "responses": {
-          "200": {
-            "description": "Successful Response",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/SectorPlaybookListResponse"
-                }
-              }
-            }
-          },
-          "422": {
-            "description": "Validation Error",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/HTTPValidationError"
-                }
-              }
-            }
-          }
-        }
-      }
-    },
-    "/api/research/playbooks/{sector_key}": {
-      "get": {
-        "summary": "Get Sector Playbook Endpoint",
-        "description": "Fetch a single sector playbook by `sector_key`.",
-        "operationId": "getSectorPlaybook",
-        "parameters": [
-          {
-            "name": "sector_key",
-            "in": "path",
-            "required": true,
-            "schema": {
-              "type": "string",
-              "title": "Sector Key"
-            }
-          }
-        ],
-        "responses": {
-          "200": {
-            "description": "Successful Response",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/SectorPlaybookItem"
-                }
-              }
-            }
-          },
-          "422": {
-            "description": "Validation Error",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/HTTPValidationError"
-                }
-              }
-            }
-          }
-        }
-      },
-      "put": {
-        "summary": "Put Sector Playbook Endpoint",
-        "description": "Create or update a buy-side sector research playbook (token-gated, privacy-linted).",
-        "operationId": "upsertSectorPlaybook",
-        "parameters": [
-          {
-            "name": "sector_key",
-            "in": "path",
-            "required": true,
-            "schema": {
-              "type": "string",
-              "title": "Sector Key"
-            }
-          },
-          {
-            "name": "X-TB-Write-Token",
-            "in": "header",
-            "required": false,
-            "schema": {
-              "anyOf": [
-                {
-                  "type": "string"
-                },
-                {
-                  "type": "null"
-                }
-              ],
-              "title": "X-Tb-Write-Token"
-            }
-          },
-          {
-            "name": "Authorization",
-            "in": "header",
-            "required": false,
-            "schema": {
-              "anyOf": [
-                {
-                  "type": "string"
-                },
-                {
-                  "type": "null"
-                }
-              ],
-              "title": "Authorization"
-            }
-          }
-        ],
-        "requestBody": {
-          "required": true,
-          "content": {
-            "application/json": {
-              "schema": {
-                "$ref": "#/components/schemas/PutSectorPlaybookRequest"
-              }
-            }
-          }
-        },
-        "responses": {
-          "200": {
-            "description": "Successful Response",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/SectorPlaybookItem"
-                }
-              }
-            }
-          },
-          "422": {
-            "description": "Validation Error",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/HTTPValidationError"
-                }
-              }
-            }
-          }
-        }
-      }
-    },
-    "/api/research/playbooks/{sector_key}/decide": {
-      "post": {
-        "summary": "Decide Sector Playbook Endpoint",
-        "description": "Approve (`active`) or reject/archive (`archived`) a sector research playbook.",
-        "operationId": "decideSectorPlaybook",
-        "parameters": [
-          {
-            "name": "sector_key",
-            "in": "path",
-            "required": true,
-            "schema": {
-              "type": "string",
-              "title": "Sector Key"
-            }
-          },
-          {
-            "name": "X-TB-Write-Token",
-            "in": "header",
-            "required": false,
-            "schema": {
-              "anyOf": [
-                {
-                  "type": "string"
-                },
-                {
-                  "type": "null"
-                }
-              ],
-              "title": "X-Tb-Write-Token"
-            }
-          },
-          {
-            "name": "Authorization",
-            "in": "header",
-            "required": false,
-            "schema": {
-              "anyOf": [
-                {
-                  "type": "string"
-                },
-                {
-                  "type": "null"
-                }
-              ],
-              "title": "Authorization"
-            }
-          }
-        ],
-        "requestBody": {
-          "required": true,
-          "content": {
-            "application/json": {
-              "schema": {
-                "$ref": "#/components/schemas/DecideSectorPlaybookRequest"
-              }
-            }
-          }
-        },
-        "responses": {
-          "200": {
-            "description": "Successful Response",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/DecideSectorPlaybookResponse"
                 }
               }
             }
@@ -9641,63 +9361,6 @@
         ],
         "title": "DecideDossierResponse"
       },
-      "DecideSectorPlaybookRequest": {
-        "properties": {
-          "action": {
-            "type": "string",
-            "enum": [
-              "approve",
-              "archive",
-              "reject"
-            ],
-            "title": "Action"
-          },
-          "actor": {
-            "anyOf": [
-              {
-                "type": "string"
-              },
-              {
-                "type": "null"
-              }
-            ],
-            "title": "Actor"
-          }
-        },
-        "additionalProperties": false,
-        "type": "object",
-        "required": [
-          "action"
-        ],
-        "title": "DecideSectorPlaybookRequest"
-      },
-      "DecideSectorPlaybookResponse": {
-        "properties": {
-          "playbook": {
-            "$ref": "#/components/schemas/SectorPlaybookItem"
-          },
-          "action": {
-            "type": "string",
-            "enum": [
-              "approve",
-              "archive",
-              "reject"
-            ],
-            "title": "Action"
-          },
-          "generation": {
-            "type": "integer",
-            "title": "Generation"
-          }
-        },
-        "type": "object",
-        "required": [
-          "playbook",
-          "action",
-          "generation"
-        ],
-        "title": "DecideSectorPlaybookResponse"
-      },
       "DefensiveAllocationOutput": {
         "properties": {
           "symbol": {
@@ -12166,8 +11829,7 @@
           "op",
           "value"
         ],
-        "title": "EvaluatedWatchlistTriggerModel",
-        "description": "Live point-in-time evaluation of a persisted `watchlist_triggers` rule."
+        "title": "EvaluatedWatchlistTriggerModel"
       },
       "EventBacktestResponse": {
         "properties": {
@@ -17337,6 +16999,28 @@
               }
             ],
             "title": "Ma200 Dist Pct"
+          },
+          "vs_ema20_pct": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Vs Ema20 Pct"
+          },
+          "atr14_pct": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Atr14 Pct"
           },
           "dd_52w_pct": {
             "anyOf": [
@@ -26075,225 +25759,6 @@
         ],
         "title": "PostcloseConfirmationModel"
       },
-      "PriceBandItemModel": {
-        "properties": {
-          "metric": {
-            "type": "string",
-            "enum": [
-              "pe",
-              "pb",
-              "ps",
-              "ev_sales",
-              "normalized_pe"
-            ],
-            "title": "Metric"
-          },
-          "label": {
-            "type": "string",
-            "title": "Label"
-          },
-          "is_primary": {
-            "type": "boolean",
-            "title": "Is Primary"
-          },
-          "current_multiple": {
-            "anyOf": [
-              {
-                "type": "number"
-              },
-              {
-                "type": "null"
-              }
-            ],
-            "title": "Current Multiple"
-          },
-          "p20_multiple": {
-            "anyOf": [
-              {
-                "type": "number"
-              },
-              {
-                "type": "null"
-              }
-            ],
-            "title": "P20 Multiple"
-          },
-          "median_multiple": {
-            "anyOf": [
-              {
-                "type": "number"
-              },
-              {
-                "type": "null"
-              }
-            ],
-            "title": "Median Multiple"
-          },
-          "p80_multiple": {
-            "anyOf": [
-              {
-                "type": "number"
-              },
-              {
-                "type": "null"
-              }
-            ],
-            "title": "P80 Multiple"
-          },
-          "percentile_5y": {
-            "anyOf": [
-              {
-                "type": "number"
-              },
-              {
-                "type": "null"
-              }
-            ],
-            "title": "Percentile 5Y"
-          },
-          "p20_price": {
-            "anyOf": [
-              {
-                "type": "number"
-              },
-              {
-                "type": "null"
-              }
-            ],
-            "title": "P20 Price"
-          },
-          "median_price": {
-            "anyOf": [
-              {
-                "type": "number"
-              },
-              {
-                "type": "null"
-              }
-            ],
-            "title": "Median Price"
-          },
-          "p80_price": {
-            "anyOf": [
-              {
-                "type": "number"
-              },
-              {
-                "type": "null"
-              }
-            ],
-            "title": "P80 Price"
-          },
-          "band_position_pct": {
-            "anyOf": [
-              {
-                "type": "number"
-              },
-              {
-                "type": "null"
-              }
-            ],
-            "title": "Band Position Pct"
-          },
-          "position_zone": {
-            "anyOf": [
-              {
-                "type": "string",
-                "enum": [
-                  "below_p20",
-                  "p20_to_p50",
-                  "p50_to_p80",
-                  "above_p80"
-                ]
-              },
-              {
-                "type": "null"
-              }
-            ],
-            "title": "Position Zone"
-          },
-          "position_label": {
-            "anyOf": [
-              {
-                "type": "string"
-              },
-              {
-                "type": "null"
-              }
-            ],
-            "title": "Position Label"
-          },
-          "independent_quarters": {
-            "type": "integer",
-            "title": "Independent Quarters"
-          },
-          "sample_days": {
-            "type": "integer",
-            "title": "Sample Days"
-          },
-          "na_ratio_pct": {
-            "anyOf": [
-              {
-                "type": "number"
-              },
-              {
-                "type": "null"
-              }
-            ],
-            "title": "Na Ratio Pct"
-          },
-          "suppressed": {
-            "type": "boolean",
-            "title": "Suppressed"
-          },
-          "suppression_reason": {
-            "anyOf": [
-              {
-                "type": "string"
-              },
-              {
-                "type": "null"
-              }
-            ],
-            "title": "Suppression Reason"
-          },
-          "basis_note": {
-            "anyOf": [
-              {
-                "type": "string"
-              },
-              {
-                "type": "null"
-              }
-            ],
-            "title": "Basis Note"
-          }
-        },
-        "type": "object",
-        "required": [
-          "metric",
-          "label",
-          "is_primary",
-          "current_multiple",
-          "p20_multiple",
-          "median_multiple",
-          "p80_multiple",
-          "percentile_5y",
-          "p20_price",
-          "median_price",
-          "p80_price",
-          "band_position_pct",
-          "position_zone",
-          "position_label",
-          "independent_quarters",
-          "sample_days",
-          "na_ratio_pct",
-          "suppressed",
-          "suppression_reason",
-          "basis_note"
-        ],
-        "title": "PriceBandItemModel"
-      },
       "PrimitiveNodeInput": {
         "properties": {
           "type": {
@@ -27453,77 +26918,6 @@
         "title": "PutDossierRequest",
         "description": "Strict `PUT /api/valuation/dossiers/{symbol}` payload extending `dossier/1`."
       },
-      "PutSectorPlaybookRequest": {
-        "properties": {
-          "title": {
-            "type": "string",
-            "title": "Title"
-          },
-          "primary_multiple": {
-            "type": "string",
-            "title": "Primary Multiple"
-          },
-          "secondary_drivers": {
-            "items": {
-              "type": "string"
-            },
-            "type": "array",
-            "title": "Secondary Drivers"
-          },
-          "peer_symbols": {
-            "items": {
-              "type": "string"
-            },
-            "type": "array",
-            "title": "Peer Symbols"
-          },
-          "thesis_md": {
-            "type": "string",
-            "title": "Thesis Md"
-          },
-          "three_proofs": {
-            "anyOf": [
-              {
-                "additionalProperties": true,
-                "type": "object"
-              },
-              {
-                "items": {},
-                "type": "array"
-              }
-            ],
-            "title": "Three Proofs"
-          },
-          "status": {
-            "type": "string",
-            "enum": [
-              "pending_review",
-              "active"
-            ],
-            "title": "Status",
-            "default": "pending_review"
-          },
-          "actor": {
-            "anyOf": [
-              {
-                "type": "string"
-              },
-              {
-                "type": "null"
-              }
-            ],
-            "title": "Actor"
-          }
-        },
-        "additionalProperties": false,
-        "type": "object",
-        "required": [
-          "title",
-          "primary_multiple",
-          "thesis_md"
-        ],
-        "title": "PutSectorPlaybookRequest"
-      },
       "QuarterMarkModel": {
         "properties": {
           "date": {
@@ -27793,8 +27187,7 @@
           "research_as_of",
           "published_at"
         ],
-        "title": "QuickFactActiveDossierSummaryModel",
-        "description": "Compact active `dossier/1` valuation summary embedded in Quick Fact Drawer."
+        "title": "QuickFactActiveDossierSummaryModel"
       },
       "QuickFactAlertModel": {
         "properties": {
@@ -27802,8 +27195,6 @@
             "type": "string",
             "enum": [
               "trigger_hit",
-              "valuation_extreme_low",
-              "valuation_extreme_high",
               "earnings_soon",
               "ticker_catalyst"
             ],
@@ -27856,109 +27247,51 @@
           "title",
           "detail"
         ],
-        "title": "QuickFactAlertModel",
-        "description": "Active system/valuation/trigger/catalyst alert matching `/api/screens/radar` semantics."
+        "title": "QuickFactAlertModel"
       },
-      "QuickFactCheckupChipModel": {
+      "QuickFactOhlcvModel": {
         "properties": {
-          "key": {
+          "date": {
             "type": "string",
-            "title": "Key"
+            "title": "Date"
           },
-          "label": {
-            "type": "string",
-            "title": "Label"
+          "open": {
+            "type": "number",
+            "title": "Open"
           },
-          "status": {
-            "type": "string",
-            "enum": [
-              "pass",
-              "warn",
-              "na"
+          "high": {
+            "type": "number",
+            "title": "High"
+          },
+          "low": {
+            "type": "number",
+            "title": "Low"
+          },
+          "close": {
+            "type": "number",
+            "title": "Close"
+          },
+          "volume": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
             ],
-            "title": "Status"
-          },
-          "summary": {
-            "type": "string",
-            "title": "Summary"
+            "title": "Volume"
           }
         },
         "type": "object",
         "required": [
-          "key",
-          "label",
-          "status",
-          "summary"
+          "date",
+          "open",
+          "high",
+          "low",
+          "close"
         ],
-        "title": "QuickFactCheckupChipModel"
-      },
-      "QuickFactPeerModel": {
-        "properties": {
-          "symbol": {
-            "type": "string",
-            "title": "Symbol"
-          },
-          "name": {
-            "anyOf": [
-              {
-                "type": "string"
-              },
-              {
-                "type": "null"
-              }
-            ],
-            "title": "Name"
-          },
-          "price": {
-            "anyOf": [
-              {
-                "type": "number"
-              },
-              {
-                "type": "null"
-              }
-            ],
-            "title": "Price"
-          },
-          "ret_1m_pct": {
-            "anyOf": [
-              {
-                "type": "number"
-              },
-              {
-                "type": "null"
-              }
-            ],
-            "title": "Ret 1M Pct"
-          },
-          "pe": {
-            "anyOf": [
-              {
-                "type": "number"
-              },
-              {
-                "type": "null"
-              }
-            ],
-            "title": "Pe"
-          },
-          "ev_sales": {
-            "anyOf": [
-              {
-                "type": "number"
-              },
-              {
-                "type": "null"
-              }
-            ],
-            "title": "Ev Sales"
-          }
-        },
-        "type": "object",
-        "required": [
-          "symbol"
-        ],
-        "title": "QuickFactPeerModel"
+        "title": "QuickFactOhlcvModel"
       },
       "QuickFactPendingDossierReviewModel": {
         "properties": {
@@ -28083,18 +27416,23 @@
             "title": "Current Price"
           },
           "updated_at": {
-            "type": "string",
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
             "title": "Updated At"
           }
         },
         "type": "object",
         "required": [
           "symbol",
-          "version",
-          "updated_at"
+          "version"
         ],
-        "title": "QuickFactPendingDossierReviewModel",
-        "description": "Compact `pending_review` incremental re-valuation card for Human Secondary Review."
+        "title": "QuickFactPendingDossierReviewModel"
       },
       "QuickFactResponse": {
         "properties": {
@@ -28133,22 +27471,6 @@
             ],
             "title": "List Bucket"
           },
-          "primary_multiple_rule": {
-            "anyOf": [
-              {
-                "type": "string",
-                "enum": [
-                  "PE",
-                  "PB",
-                  "EV/Sales"
-                ]
-              },
-              {
-                "type": "null"
-              }
-            ],
-            "title": "Primary Multiple Rule"
-          },
           "as_of": {
             "anyOf": [
               {
@@ -28170,6 +27492,17 @@
               }
             ],
             "title": "Price"
+          },
+          "close": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Close"
           },
           "ret_1d_pct": {
             "anyOf": [
@@ -28215,8 +27548,29 @@
             ],
             "title": "Sector Etf"
           },
+          "ohlcv": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/QuickFactOhlcvModel"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
           "technicals": {
             "$ref": "#/components/schemas/QuickFactTechnicalsModel"
+          },
+          "next_earnings": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Next Earnings"
           },
           "earnings_countdown_days": {
             "anyOf": [
@@ -28233,40 +27587,6 @@
             "type": "boolean",
             "title": "Has Dossier",
             "default": false
-          },
-          "checkup_chips": {
-            "items": {
-              "$ref": "#/components/schemas/QuickFactCheckupChipModel"
-            },
-            "type": "array",
-            "title": "Checkup Chips"
-          },
-          "valuation_band": {
-            "anyOf": [
-              {
-                "$ref": "#/components/schemas/QuickFactValuationBandModel"
-              },
-              {
-                "type": "null"
-              }
-            ]
-          },
-          "reverse_dcf": {
-            "anyOf": [
-              {
-                "$ref": "#/components/schemas/QuickFactReverseDcfModel"
-              },
-              {
-                "type": "null"
-              }
-            ]
-          },
-          "auto_peers": {
-            "items": {
-              "$ref": "#/components/schemas/QuickFactPeerModel"
-            },
-            "type": "array",
-            "title": "Auto Peers"
           },
           "active_triggers": {
             "items": {
@@ -28308,16 +27628,6 @@
                 "type": "null"
               }
             ]
-          },
-          "sector_playbook_summary": {
-            "anyOf": [
-              {
-                "$ref": "#/components/schemas/QuickFactSectorPlaybookSummaryModel"
-              },
-              {
-                "type": "null"
-              }
-            ]
           }
         },
         "type": "object",
@@ -28327,108 +27637,6 @@
           "technicals"
         ],
         "title": "QuickFactResponse"
-      },
-      "QuickFactReverseDcfModel": {
-        "properties": {
-          "implied_growth_pct": {
-            "anyOf": [
-              {
-                "type": "number"
-              },
-              {
-                "type": "null"
-              }
-            ],
-            "title": "Implied Growth Pct"
-          },
-          "rev_cagr_3y_pct": {
-            "anyOf": [
-              {
-                "type": "number"
-              },
-              {
-                "type": "null"
-              }
-            ],
-            "title": "Rev Cagr 3Y Pct"
-          },
-          "expectation_gap_pp": {
-            "anyOf": [
-              {
-                "type": "number"
-              },
-              {
-                "type": "null"
-              }
-            ],
-            "title": "Expectation Gap Pp"
-          }
-        },
-        "type": "object",
-        "title": "QuickFactReverseDcfModel"
-      },
-      "QuickFactSectorPlaybookSummaryModel": {
-        "properties": {
-          "sector_key": {
-            "type": "string",
-            "title": "Sector Key"
-          },
-          "title": {
-            "type": "string",
-            "title": "Title"
-          },
-          "primary_multiple": {
-            "type": "string",
-            "title": "Primary Multiple"
-          },
-          "secondary_drivers": {
-            "items": {
-              "type": "string"
-            },
-            "type": "array",
-            "title": "Secondary Drivers"
-          },
-          "peer_symbols": {
-            "items": {
-              "type": "string"
-            },
-            "type": "array",
-            "title": "Peer Symbols"
-          },
-          "thesis_excerpt": {
-            "type": "string",
-            "title": "Thesis Excerpt",
-            "default": ""
-          },
-          "three_proofs": {
-            "items": {},
-            "type": "array",
-            "title": "Three Proofs"
-          },
-          "status": {
-            "type": "string",
-            "title": "Status"
-          },
-          "version": {
-            "type": "integer",
-            "title": "Version"
-          },
-          "updated_at": {
-            "type": "string",
-            "title": "Updated At"
-          }
-        },
-        "type": "object",
-        "required": [
-          "sector_key",
-          "title",
-          "primary_multiple",
-          "status",
-          "version",
-          "updated_at"
-        ],
-        "title": "QuickFactSectorPlaybookSummaryModel",
-        "description": "Compact buy-side sector playbook context attached when symbol belongs to a playbook."
       },
       "QuickFactTechnicalsModel": {
         "properties": {
@@ -28476,6 +27684,17 @@
             ],
             "title": "Ma200 Pct"
           },
+          "atr14": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Atr14"
+          },
           "atr14_pct": {
             "anyOf": [
               {
@@ -28486,6 +27705,28 @@
               }
             ],
             "title": "Atr14 Pct"
+          },
+          "high_52w": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "High 52W"
+          },
+          "low_52w": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Low 52W"
           },
           "dd_52w_pct": {
             "anyOf": [
@@ -28512,85 +27753,6 @@
         },
         "type": "object",
         "title": "QuickFactTechnicalsModel"
-      },
-      "QuickFactValuationBandModel": {
-        "properties": {
-          "metric": {
-            "type": "string",
-            "title": "Metric"
-          },
-          "current": {
-            "anyOf": [
-              {
-                "type": "number"
-              },
-              {
-                "type": "null"
-              }
-            ],
-            "title": "Current"
-          },
-          "p20": {
-            "anyOf": [
-              {
-                "type": "number"
-              },
-              {
-                "type": "null"
-              }
-            ],
-            "title": "P20"
-          },
-          "p50": {
-            "anyOf": [
-              {
-                "type": "number"
-              },
-              {
-                "type": "null"
-              }
-            ],
-            "title": "P50"
-          },
-          "p80": {
-            "anyOf": [
-              {
-                "type": "number"
-              },
-              {
-                "type": "null"
-              }
-            ],
-            "title": "P80"
-          },
-          "band_pct": {
-            "anyOf": [
-              {
-                "type": "number"
-              },
-              {
-                "type": "null"
-              }
-            ],
-            "title": "Band Pct"
-          },
-          "percentile_5y": {
-            "anyOf": [
-              {
-                "type": "number"
-              },
-              {
-                "type": "null"
-              }
-            ],
-            "title": "Percentile 5Y"
-          }
-        },
-        "type": "object",
-        "required": [
-          "metric"
-        ],
-        "title": "QuickFactValuationBandModel"
       },
       "RadarActiveEventItemModel": {
         "properties": {
@@ -30950,8 +30112,6 @@
             "type": "string",
             "enum": [
               "trigger_hit",
-              "valuation_extreme_low",
-              "valuation_extreme_high",
               "earnings_soon",
               "ticker_catalyst"
             ],
@@ -31180,6 +30340,28 @@
             ],
             "title": "Ma200 Dist Pct"
           },
+          "vs_ema20_pct": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Vs Ema20 Pct"
+          },
+          "atr14_pct": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Atr14 Pct"
+          },
           "dd_52w_pct": {
             "anyOf": [
               {
@@ -31191,33 +30373,6 @@
             ],
             "title": "Dd 52W Pct"
           },
-          "primary_multiple_rule": {
-            "anyOf": [
-              {
-                "type": "string",
-                "enum": [
-                  "PE",
-                  "PB",
-                  "EV/Sales"
-                ]
-              },
-              {
-                "type": "null"
-              }
-            ],
-            "title": "Primary Multiple Rule"
-          },
-          "primary_multiple_value": {
-            "anyOf": [
-              {
-                "type": "number"
-              },
-              {
-                "type": "null"
-              }
-            ],
-            "title": "Primary Multiple Value"
-          },
           "pe_pct_5y": {
             "anyOf": [
               {
@@ -31228,17 +30383,6 @@
               }
             ],
             "title": "Pe Pct 5Y"
-          },
-          "primary_pct_5y": {
-            "anyOf": [
-              {
-                "type": "number"
-              },
-              {
-                "type": "null"
-              }
-            ],
-            "title": "Primary Pct 5Y"
           },
           "earnings_countdown_days": {
             "anyOf": [
@@ -31270,16 +30414,6 @@
             "type": "boolean",
             "title": "Has Pending Dossier",
             "default": false
-          },
-          "val_lite": {
-            "anyOf": [
-              {
-                "$ref": "#/components/schemas/ValLiteModel"
-              },
-              {
-                "type": "null"
-              }
-            ]
           }
         },
         "type": "object",
@@ -32263,168 +31397,6 @@
         "type": "object",
         "title": "ResearchInboxResponse"
       },
-      "ReverseDcfCellModel": {
-        "properties": {
-          "discount_rate_pct": {
-            "type": "number",
-            "title": "Discount Rate Pct"
-          },
-          "terminal_growth_pct": {
-            "type": "number",
-            "title": "Terminal Growth Pct"
-          },
-          "implied_start_growth_pct": {
-            "anyOf": [
-              {
-                "type": "number"
-              },
-              {
-                "type": "null"
-              }
-            ],
-            "title": "Implied Start Growth Pct"
-          }
-        },
-        "type": "object",
-        "required": [
-          "discount_rate_pct",
-          "terminal_growth_pct",
-          "implied_start_growth_pct"
-        ],
-        "title": "ReverseDcfCellModel"
-      },
-      "ReverseDcfRangeModel": {
-        "properties": {
-          "eligible": {
-            "type": "boolean",
-            "title": "Eligible"
-          },
-          "ineligible_reason": {
-            "anyOf": [
-              {
-                "type": "string"
-              },
-              {
-                "type": "null"
-              }
-            ],
-            "title": "Ineligible Reason"
-          },
-          "base_discount_rate_pct": {
-            "type": "number",
-            "title": "Base Discount Rate Pct"
-          },
-          "base_terminal_growth_pct": {
-            "type": "number",
-            "title": "Base Terminal Growth Pct"
-          },
-          "base_implied_growth_pct": {
-            "anyOf": [
-              {
-                "type": "number"
-              },
-              {
-                "type": "null"
-              }
-            ],
-            "title": "Base Implied Growth Pct"
-          },
-          "min_implied_growth_pct": {
-            "anyOf": [
-              {
-                "type": "number"
-              },
-              {
-                "type": "null"
-              }
-            ],
-            "title": "Min Implied Growth Pct"
-          },
-          "max_implied_growth_pct": {
-            "anyOf": [
-              {
-                "type": "number"
-              },
-              {
-                "type": "null"
-              }
-            ],
-            "title": "Max Implied Growth Pct"
-          },
-          "sbc_adjusted_fcf_ttm": {
-            "anyOf": [
-              {
-                "type": "number"
-              },
-              {
-                "type": "null"
-              }
-            ],
-            "title": "Sbc Adjusted Fcf Ttm"
-          },
-          "sbc_adjusted_implied_growth_pct": {
-            "anyOf": [
-              {
-                "type": "number"
-              },
-              {
-                "type": "null"
-              }
-            ],
-            "title": "Sbc Adjusted Implied Growth Pct"
-          },
-          "revenue_cagr_3y_pct": {
-            "anyOf": [
-              {
-                "type": "number"
-              },
-              {
-                "type": "null"
-              }
-            ],
-            "title": "Revenue Cagr 3Y Pct"
-          },
-          "expectation_gap_pp": {
-            "anyOf": [
-              {
-                "type": "number"
-              },
-              {
-                "type": "null"
-              }
-            ],
-            "title": "Expectation Gap Pp"
-          },
-          "grid": {
-            "items": {
-              "$ref": "#/components/schemas/ReverseDcfCellModel"
-            },
-            "type": "array",
-            "title": "Grid"
-          },
-          "horizon_note": {
-            "type": "string",
-            "title": "Horizon Note"
-          }
-        },
-        "type": "object",
-        "required": [
-          "eligible",
-          "ineligible_reason",
-          "base_discount_rate_pct",
-          "base_terminal_growth_pct",
-          "base_implied_growth_pct",
-          "min_implied_growth_pct",
-          "max_implied_growth_pct",
-          "sbc_adjusted_fcf_ttm",
-          "sbc_adjusted_implied_growth_pct",
-          "revenue_cagr_3y_pct",
-          "expectation_gap_pp",
-          "grid",
-          "horizon_note"
-        ],
-        "title": "ReverseDcfRangeModel"
-      },
       "RmpVsQeModel": {
         "properties": {
           "code": {
@@ -32696,6 +31668,11 @@
         "properties": {
           "case": {
             "type": "string",
+            "enum": [
+              "bear",
+              "base",
+              "bull"
+            ],
             "title": "Case"
           },
           "label": {
@@ -33377,110 +32354,6 @@
           "rows"
         ],
         "title": "SectorGroup"
-      },
-      "SectorPlaybookItem": {
-        "properties": {
-          "sector_key": {
-            "type": "string",
-            "title": "Sector Key"
-          },
-          "title": {
-            "type": "string",
-            "title": "Title"
-          },
-          "primary_multiple": {
-            "type": "string",
-            "title": "Primary Multiple"
-          },
-          "secondary_drivers": {
-            "items": {
-              "type": "string"
-            },
-            "type": "array",
-            "title": "Secondary Drivers"
-          },
-          "peer_symbols": {
-            "items": {
-              "type": "string"
-            },
-            "type": "array",
-            "title": "Peer Symbols"
-          },
-          "thesis_md": {
-            "type": "string",
-            "title": "Thesis Md"
-          },
-          "three_proofs": {
-            "anyOf": [
-              {
-                "additionalProperties": true,
-                "type": "object"
-              },
-              {
-                "items": {},
-                "type": "array"
-              }
-            ],
-            "title": "Three Proofs"
-          },
-          "status": {
-            "type": "string",
-            "enum": [
-              "pending_review",
-              "active",
-              "archived"
-            ],
-            "title": "Status"
-          },
-          "version": {
-            "type": "integer",
-            "title": "Version"
-          },
-          "actor": {
-            "type": "string",
-            "title": "Actor"
-          },
-          "updated_at": {
-            "type": "string",
-            "title": "Updated At"
-          }
-        },
-        "type": "object",
-        "required": [
-          "sector_key",
-          "title",
-          "primary_multiple",
-          "secondary_drivers",
-          "peer_symbols",
-          "thesis_md",
-          "three_proofs",
-          "status",
-          "version",
-          "actor",
-          "updated_at"
-        ],
-        "title": "SectorPlaybookItem"
-      },
-      "SectorPlaybookListResponse": {
-        "properties": {
-          "count": {
-            "type": "integer",
-            "title": "Count"
-          },
-          "items": {
-            "items": {
-              "$ref": "#/components/schemas/SectorPlaybookItem"
-            },
-            "type": "array",
-            "title": "Items"
-          }
-        },
-        "type": "object",
-        "required": [
-          "count",
-          "items"
-        ],
-        "title": "SectorPlaybookListResponse"
       },
       "SectorRow": {
         "properties": {
@@ -40911,350 +39784,6 @@
         "title": "UpdateTriggerRequest",
         "description": "Strict partial-update payload for `PATCH /api/watchlist/triggers/{trigger_id}`."
       },
-      "ValLiteModel": {
-        "properties": {
-          "version": {
-            "type": "string",
-            "title": "Version",
-            "default": "v1"
-          },
-          "status": {
-            "type": "string",
-            "enum": [
-              "ok",
-              "na"
-            ],
-            "title": "Status"
-          },
-          "na_reason": {
-            "anyOf": [
-              {
-                "type": "string"
-              },
-              {
-                "type": "null"
-              }
-            ],
-            "title": "Na Reason"
-          },
-          "as_of": {
-            "anyOf": [
-              {
-                "type": "string"
-              },
-              {
-                "type": "null"
-              }
-            ],
-            "title": "As Of"
-          },
-          "latest_filing_date": {
-            "anyOf": [
-              {
-                "type": "string"
-              },
-              {
-                "type": "null"
-              }
-            ],
-            "title": "Latest Filing Date"
-          },
-          "filing_age_days": {
-            "anyOf": [
-              {
-                "type": "integer"
-              },
-              {
-                "type": "null"
-              }
-            ],
-            "title": "Filing Age Days"
-          },
-          "primary_multiple_key": {
-            "anyOf": [
-              {
-                "type": "string",
-                "enum": [
-                  "pe",
-                  "ev_sales"
-                ]
-              },
-              {
-                "type": "null"
-              }
-            ],
-            "title": "Primary Multiple Key"
-          },
-          "primary_multiple": {
-            "anyOf": [
-              {
-                "type": "number"
-              },
-              {
-                "type": "null"
-              }
-            ],
-            "title": "Primary Multiple"
-          },
-          "primary_multiple_pct_5y": {
-            "anyOf": [
-              {
-                "type": "number"
-              },
-              {
-                "type": "null"
-              }
-            ],
-            "title": "Primary Multiple Pct 5Y"
-          },
-          "normalized_ep_pct": {
-            "anyOf": [
-              {
-                "type": "number"
-              },
-              {
-                "type": "null"
-              }
-            ],
-            "title": "Normalized Ep Pct"
-          },
-          "margin_cycle_pct_5y": {
-            "anyOf": [
-              {
-                "type": "number"
-              },
-              {
-                "type": "null"
-              }
-            ],
-            "title": "Margin Cycle Pct 5Y"
-          },
-          "op_margin_pct_5y": {
-            "anyOf": [
-              {
-                "type": "number"
-              },
-              {
-                "type": "null"
-              }
-            ],
-            "title": "Op Margin Pct 5Y"
-          },
-          "owner_fcf_yield_pct": {
-            "anyOf": [
-              {
-                "type": "number"
-              },
-              {
-                "type": "null"
-              }
-            ],
-            "title": "Owner Fcf Yield Pct"
-          },
-          "macro_rel_excess_yield_pct": {
-            "anyOf": [
-              {
-                "type": "number"
-              },
-              {
-                "type": "null"
-              }
-            ],
-            "title": "Macro Rel Excess Yield Pct"
-          },
-          "real10y_pct": {
-            "anyOf": [
-              {
-                "type": "number"
-              },
-              {
-                "type": "null"
-              }
-            ],
-            "title": "Real10Y Pct"
-          },
-          "spx_excess_cape_yield_pct": {
-            "anyOf": [
-              {
-                "type": "number"
-              },
-              {
-                "type": "null"
-              }
-            ],
-            "title": "Spx Excess Cape Yield Pct"
-          },
-          "priced_in_gap_pct": {
-            "anyOf": [
-              {
-                "type": "number"
-              },
-              {
-                "type": "null"
-              }
-            ],
-            "title": "Priced In Gap Pct"
-          },
-          "implied_growth_pct": {
-            "anyOf": [
-              {
-                "type": "number"
-              },
-              {
-                "type": "null"
-              }
-            ],
-            "title": "Implied Growth Pct"
-          },
-          "rev_cagr_3y_pct": {
-            "anyOf": [
-              {
-                "type": "number"
-              },
-              {
-                "type": "null"
-              }
-            ],
-            "title": "Rev Cagr 3Y Pct"
-          },
-          "discount_rate_pct": {
-            "anyOf": [
-              {
-                "type": "number"
-              },
-              {
-                "type": "null"
-              }
-            ],
-            "title": "Discount Rate Pct"
-          },
-          "rev_yoy_pct": {
-            "anyOf": [
-              {
-                "type": "number"
-              },
-              {
-                "type": "null"
-              }
-            ],
-            "title": "Rev Yoy Pct"
-          },
-          "gm_delta_4q_pp": {
-            "anyOf": [
-              {
-                "type": "number"
-              },
-              {
-                "type": "null"
-              }
-            ],
-            "title": "Gm Delta 4Q Pp"
-          },
-          "net_debt_ebitda": {
-            "anyOf": [
-              {
-                "type": "number"
-              },
-              {
-                "type": "null"
-              }
-            ],
-            "title": "Net Debt Ebitda"
-          },
-          "cash_runway_quarters": {
-            "anyOf": [
-              {
-                "type": "number"
-              },
-              {
-                "type": "null"
-              }
-            ],
-            "title": "Cash Runway Quarters"
-          },
-          "forward_eps": {
-            "anyOf": [
-              {
-                "type": "number"
-              },
-              {
-                "type": "null"
-              }
-            ],
-            "title": "Forward Eps"
-          },
-          "forward_pe": {
-            "anyOf": [
-              {
-                "type": "number"
-              },
-              {
-                "type": "null"
-              }
-            ],
-            "title": "Forward Pe"
-          },
-          "verdict": {
-            "type": "string",
-            "enum": [
-              "cheap",
-              "fair",
-              "rich",
-              "mixed",
-              "na"
-            ],
-            "title": "Verdict"
-          },
-          "verdict_label_zh": {
-            "type": "string",
-            "title": "Verdict Label Zh"
-          },
-          "red_flags": {
-            "items": {
-              "$ref": "#/components/schemas/ValLiteRedFlagModel"
-            },
-            "type": "array",
-            "title": "Red Flags"
-          }
-        },
-        "type": "object",
-        "required": [
-          "status",
-          "verdict",
-          "verdict_label_zh"
-        ],
-        "title": "ValLiteModel",
-        "description": "Pure EDGAR + Macro 7-metric valuation summary (`val-lite` v1)."
-      },
-      "ValLiteRedFlagModel": {
-        "properties": {
-          "code": {
-            "type": "string",
-            "enum": [
-              "margin_peak",
-              "high_leverage",
-              "neg_momentum",
-              "sbc_heavy"
-            ],
-            "title": "Code"
-          },
-          "label_zh": {
-            "type": "string",
-            "title": "Label Zh"
-          },
-          "detail": {
-            "type": "string",
-            "title": "Detail"
-          }
-        },
-        "type": "object",
-        "required": [
-          "code",
-          "label_zh",
-          "detail"
-        ],
-        "title": "ValLiteRedFlagModel"
-      },
       "ValidationError": {
         "properties": {
           "loc": {
@@ -41546,6 +40075,18 @@
             ],
             "title": "Method"
           },
+          "bear": {
+            "type": "number",
+            "title": "Bear"
+          },
+          "base": {
+            "type": "number",
+            "title": "Base"
+          },
+          "bull": {
+            "type": "number",
+            "title": "Bull"
+          },
           "symbol": {
             "anyOf": [
               {
@@ -41578,18 +40119,6 @@
               }
             ],
             "title": "Price"
-          },
-          "bear": {
-            "type": "number",
-            "title": "Bear"
-          },
-          "base": {
-            "type": "number",
-            "title": "Base"
-          },
-          "bull": {
-            "type": "number",
-            "title": "Bull"
           },
           "eps": {
             "anyOf": [
@@ -41692,7 +40221,7 @@
           "bear_fcf_haircut": {
             "type": "number",
             "title": "Bear Fcf Haircut",
-            "default": 0.85
+            "default": 0.0
           }
         },
         "type": "object",
@@ -41910,54 +40439,6 @@
             ],
             "title": "Adr Note"
           },
-          "suggested_model": {
-            "type": "string",
-            "enum": [
-              "growth",
-              "cycle",
-              "saas_capex",
-              "new"
-            ],
-            "title": "Suggested Model"
-          },
-          "active_model": {
-            "type": "string",
-            "enum": [
-              "growth",
-              "cycle",
-              "saas_capex",
-              "new"
-            ],
-            "title": "Active Model"
-          },
-          "primary_multiple_rule": {
-            "anyOf": [
-              {
-                "type": "string",
-                "enum": [
-                  "PE",
-                  "PB",
-                  "EV/Sales"
-                ]
-              },
-              {
-                "type": "null"
-              }
-            ],
-            "title": "Primary Multiple Rule"
-          },
-          "model_label": {
-            "type": "string",
-            "title": "Model Label"
-          },
-          "model_reason": {
-            "type": "string",
-            "title": "Model Reason"
-          },
-          "model_overridden": {
-            "type": "boolean",
-            "title": "Model Overridden"
-          },
           "price": {
             "anyOf": [
               {
@@ -42001,6 +40482,28 @@
               }
             ],
             "title": "Ma200 Pct"
+          },
+          "vs_ema20_pct": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Vs Ema20 Pct"
+          },
+          "atr14_pct": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Atr14 Pct"
           },
           "dd_52w_pct": {
             "anyOf": [
@@ -42255,17 +40758,6 @@
           "pe_5y": {
             "$ref": "#/components/schemas/HistoryStatsModel"
           },
-          "reverse_dcf_growth_pct": {
-            "anyOf": [
-              {
-                "type": "number"
-              },
-              {
-                "type": "null"
-              }
-            ],
-            "title": "Reverse Dcf Growth Pct"
-          },
           "discount_rate_pct": {
             "anyOf": [
               {
@@ -42415,21 +40907,6 @@
             ],
             "title": "Normalized Pe"
           },
-          "peak_low_pe_trap": {
-            "type": "boolean",
-            "title": "Peak Low Pe Trap"
-          },
-          "peak_low_pe_trap_reason": {
-            "anyOf": [
-              {
-                "type": "string"
-              },
-              {
-                "type": "null"
-              }
-            ],
-            "title": "Peak Low Pe Trap Reason"
-          },
           "ev_ntm_sales": {
             "anyOf": [
               {
@@ -42462,6 +40939,17 @@
               }
             ],
             "title": "Revenue Yoy Pct"
+          },
+          "revenue_cagr_3y_pct": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Revenue Cagr 3Y Pct"
           },
           "fcf_margin_pct": {
             "anyOf": [
@@ -42587,24 +41075,8 @@
           "quality_4q": {
             "$ref": "#/components/schemas/FinancialQualitySummaryModel"
           },
-          "price_bands": {
-            "$ref": "#/components/schemas/ValuationPriceBandsModel"
-          },
-          "reverse_dcf_range": {
-            "$ref": "#/components/schemas/ReverseDcfRangeModel"
-          },
           "sector_context": {
             "$ref": "#/components/schemas/ValuationSectorContextModel"
-          },
-          "val_lite": {
-            "anyOf": [
-              {
-                "$ref": "#/components/schemas/ValLiteModel"
-              },
-              {
-                "type": "null"
-              }
-            ]
           },
           "active_triggers": {
             "items": {
@@ -42660,11 +41132,6 @@
           "data_date",
           "currency",
           "adr_note",
-          "suggested_model",
-          "active_model",
-          "model_label",
-          "model_reason",
-          "model_overridden",
           "price",
           "market_cap",
           "enterprise_value",
@@ -42690,7 +41157,6 @@
           "forward_pe_fy1",
           "forward_pe_fy2",
           "pe_5y",
-          "reverse_dcf_growth_pct",
           "discount_rate_pct",
           "fcf_ttm",
           "fcf_yield_pct",
@@ -42706,8 +41172,6 @@
           "gross_margin_5y_pct",
           "normalized_net_margin_pct",
           "normalized_pe",
-          "peak_low_pe_trap",
-          "peak_low_pe_trap_reason",
           "ev_ntm_sales",
           "ev_sales_ttm",
           "revenue_yoy_pct",
@@ -42723,8 +41187,6 @@
           "cash_runway_months",
           "cash_runway_note",
           "quality_4q",
-          "price_bands",
-          "reverse_dcf_range",
           "sector_context",
           "limitations"
         ],
@@ -42822,8 +41284,7 @@
           "risk_level",
           "risk_duration_days"
         ],
-        "title": "ValuationMacroContextModel",
-        "description": "Strictly objective point-in-time macro & risk regime readings (no subjective labels)."
+        "title": "ValuationMacroContextModel"
       },
       "ValuationMultipleHistoryResponse": {
         "properties": {
@@ -42977,148 +41438,6 @@
           "limitations"
         ],
         "title": "ValuationMultipleHistoryResponse"
-      },
-      "ValuationPriceBandsModel": {
-        "properties": {
-          "primary_metric": {
-            "anyOf": [
-              {
-                "type": "string",
-                "enum": [
-                  "pe",
-                  "pb",
-                  "ps",
-                  "ev_sales",
-                  "normalized_pe"
-                ]
-              },
-              {
-                "type": "null"
-              }
-            ],
-            "title": "Primary Metric"
-          },
-          "primary_label": {
-            "anyOf": [
-              {
-                "type": "string"
-              },
-              {
-                "type": "null"
-              }
-            ],
-            "title": "Primary Label"
-          },
-          "primary_p20_price": {
-            "anyOf": [
-              {
-                "type": "number"
-              },
-              {
-                "type": "null"
-              }
-            ],
-            "title": "Primary P20 Price"
-          },
-          "primary_median_price": {
-            "anyOf": [
-              {
-                "type": "number"
-              },
-              {
-                "type": "null"
-              }
-            ],
-            "title": "Primary Median Price"
-          },
-          "primary_p80_price": {
-            "anyOf": [
-              {
-                "type": "number"
-              },
-              {
-                "type": "null"
-              }
-            ],
-            "title": "Primary P80 Price"
-          },
-          "primary_percentile_5y": {
-            "anyOf": [
-              {
-                "type": "number"
-              },
-              {
-                "type": "null"
-              }
-            ],
-            "title": "Primary Percentile 5Y"
-          },
-          "primary_position_zone": {
-            "anyOf": [
-              {
-                "type": "string",
-                "enum": [
-                  "below_p20",
-                  "p20_to_p50",
-                  "p50_to_p80",
-                  "above_p80"
-                ]
-              },
-              {
-                "type": "null"
-              }
-            ],
-            "title": "Primary Position Zone"
-          },
-          "primary_position_label": {
-            "anyOf": [
-              {
-                "type": "string"
-              },
-              {
-                "type": "null"
-              }
-            ],
-            "title": "Primary Position Label"
-          },
-          "primary_independent_quarters": {
-            "anyOf": [
-              {
-                "type": "integer"
-              },
-              {
-                "type": "null"
-              }
-            ],
-            "title": "Primary Independent Quarters"
-          },
-          "bands": {
-            "items": {
-              "$ref": "#/components/schemas/PriceBandItemModel"
-            },
-            "type": "array",
-            "title": "Bands"
-          },
-          "reference_note": {
-            "type": "string",
-            "title": "Reference Note"
-          }
-        },
-        "type": "object",
-        "required": [
-          "primary_metric",
-          "primary_label",
-          "primary_p20_price",
-          "primary_median_price",
-          "primary_p80_price",
-          "primary_percentile_5y",
-          "primary_position_zone",
-          "primary_position_label",
-          "primary_independent_quarters",
-          "bands",
-          "reference_note"
-        ],
-        "title": "ValuationPriceBandsModel"
       },
       "ValuationScreen": {
         "properties": {
@@ -43312,8 +41631,7 @@
           "rel_1m_pct",
           "rel_3m_pct"
         ],
-        "title": "ValuationSectorContextModel",
-        "description": "Strictly objective point-in-time sector ETF RRG & relative-strength readings."
+        "title": "ValuationSectorContextModel"
       },
       "VolRecentPointModel": {
         "properties": {
