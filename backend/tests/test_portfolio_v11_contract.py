@@ -619,7 +619,6 @@ def test_v11_quick_fact_latency_kind_and_contradiction_free_system_alerts(
     assert qf["kind"] == "stock"
     assert qf["list_bucket"] == "portfolio"
     alert_kinds = {a["kind"] for a in qf["system_alerts"]}
-    assert "valuation_extreme_low" in alert_kinds
     assert "earnings_soon" in alert_kinds
     assert "ticker_catalyst" in alert_kinds
 

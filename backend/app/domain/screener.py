@@ -1359,6 +1359,104 @@ def _pit_estimates_from_snapshots(
     ]
 
 
+CYCLE_SECTORS = frozenset({"Energy", "Basic Materials", "Materials", "Industrials"})
+CYCLE_INDUSTRY_KEYWORDS = (
+    "memory",
+    "oil",
+    "gas",
+    "mining",
+    "steel",
+    "copper",
+    "chemical",
+    "coal",
+    "agriculture",
+    "shipping",
+    "marine",
+    "airline",
+    "auto manufacturers",
+    "aluminum",
+    "metals",
+    "fertilizer",
+)
+SAAS_INDUSTRY_KEYWORDS = (
+    "software",
+    "cloud",
+    "internet",
+    "saas",
+    "cybersecurity",
+    "data center",
+    "information technology services",
+)
+
+
+def _classify_brief_model(
+    *,
+    listed_days: int,
+    eps_ttm: float | None,
+    eps_fy1: float | None,
+    eps_fy2: float | None,
+    revenue_yoy_pct: float | None,
+    capex_to_revenue_pct: float | None,
+    sector: str | None,
+    industry: str | None,
+) -> val.BusinessModel:
+    if listed_days < 2 * 252:
+        return "new"
+    else:
+        pass
+    eps_values = [x for x in (eps_ttm, eps_fy1, eps_fy2) if x is not None]
+    if eps_values and not any(x > 0.0 for x in eps_values):
+        return "new"
+    else:
+        pass
+    ind_low = (industry or "").strip().lower()
+    if (sector or "").strip() in CYCLE_SECTORS or any(
+        kw in ind_low for kw in CYCLE_INDUSTRY_KEYWORDS
+    ):
+        return "cycle"
+    else:
+        pass
+    is_saas_ind = any(kw in ind_low for kw in SAAS_INDUSTRY_KEYWORDS)
+    high_growth = revenue_yoy_pct is not None and revenue_yoy_pct >= 15.0
+    high_capex = capex_to_revenue_pct is not None and capex_to_revenue_pct >= 18.0
+    if (is_saas_ind and (high_growth or (capex_to_revenue_pct or 0.0) >= 12.0)) or (
+        high_capex and high_growth
+    ):
+        return "saas_capex"
+    else:
+        return "growth"
+
+
+def _detect_brief_trap(
+    *,
+    model: val.BusinessModel,
+    pb_5y_pct: float | None,
+    gross_margin_5y_pct: float | None,
+    pe_5y_pct: float | None,
+    forward_pe_fy1: float | None,
+    ttm_pe: float | None,
+    normalized_pe: float | None,
+) -> bool:
+    if model != "cycle":
+        return False
+    else:
+        pass
+    peak = (pb_5y_pct is not None and pb_5y_pct >= 75.0) or (
+        gross_margin_5y_pct is not None and gross_margin_5y_pct >= 75.0
+    )
+    if not peak:
+        return False
+    else:
+        pass
+    active_pe = forward_pe_fy1 if forward_pe_fy1 is not None else ttm_pe
+    return (pe_5y_pct is not None and pe_5y_pct <= 35.0) or (
+        active_pe is not None
+        and normalized_pe is not None
+        and normalized_pe > 0.0
+        and active_pe <= normalized_pe * 0.75
+    )
+
+
 def _build_valuation_brief(
     *,
     symbol: str,
@@ -1424,8 +1522,30 @@ def _build_valuation_brief(
         brief_mcap = None
         brief_mcap_source = None
 
+    brief_model = _classify_brief_model(
+        listed_days=len([b for b in bars if b.date <= as_of]),
+        eps_ttm=facts.eps_ttm,
+        eps_fy1=facts.eps_fy1,
+        eps_fy2=facts.eps_fy2,
+        revenue_yoy_pct=facts.revenue_yoy_pct,
+        capex_to_revenue_pct=facts.capex_to_revenue_pct,
+        sector=facts.sector,
+        industry=facts.industry,
+    )
+    brief_trap = _detect_brief_trap(
+        model=brief_model,
+        pb_5y_pct=facts.pb_5y.percentile_5y,
+        gross_margin_5y_pct=facts.gross_margin_5y_pct,
+        pe_5y_pct=facts.pe_5y.percentile_5y,
+        forward_pe_fy1=facts.forward_pe_fy1,
+        ttm_pe=facts.ttm_pe,
+        normalized_pe=facts.normalized_pe,
+    )
+    shown_ttm_pe = None if brief_model == "new" else facts.ttm_pe
+    shown_fwd_pe_fy1 = None if brief_model == "new" else facts.forward_pe_fy1
+
     return ValuationBrief(
-        business_model=facts.active_model,
+        business_model=brief_model,
         market_cap=brief_mcap,
         mcap_source=brief_mcap_source,
         revenue_ttm=pit.ttm_revenue if pit.ttm_revenue is not None else facts.revenue_ttm,
@@ -1434,14 +1554,14 @@ def _build_valuation_brief(
         ocf_ttm=pit.ttm_ocf if pit.ttm_ocf is not None else facts.ocf_ttm,
         fcf_ttm=facts.fcf_ttm,
         fcf_yield_pct=facts.fcf_yield_pct,
-        ttm_pe=facts.ttm_pe,
-        forward_pe_fy1=facts.forward_pe_fy1,
+        ttm_pe=shown_ttm_pe,
+        forward_pe_fy1=shown_fwd_pe_fy1,
         pe_5y_pct=facts.pe_5y.percentile_5y,
         pb_now=facts.pb_now,
         ps_now=facts.ps_now,
         ev_sales_ttm=facts.ev_sales_ttm,
         ev_ebitda_ttm=facts.ev_ebitda_ttm,
-        peak_low_pe_trap=facts.peak_low_pe_trap,
+        peak_low_pe_trap=brief_trap,
         cfo_quality_warning=facts.quality_4q.cfo_quality_warning,
         ar_outpacing_revenue_warning=facts.quality_4q.ar_outpacing_revenue_warning,
         facts_source=facts_source,

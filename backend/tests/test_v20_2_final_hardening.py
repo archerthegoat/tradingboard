@@ -38,14 +38,12 @@ from app.actions import watchlist as watchlist_act
 from app.actions.pipeline import bars as bars_pipeline
 from app.data import freshness, squeezemetrics, store, yahoo
 from app.deps import get_now
-from app.domain import val_lite as vl
 from app.main import app as main_app
 from app.screens import market as market_screen
 from app.screens import memo
 from app.screens import radar as radar_screen
 from tests.test_v17_wave4_backend import (
     _make_bars,
-    _make_quarterly_fundamentals,
     _trading_days,
 )
 
@@ -189,74 +187,6 @@ def test_radar_opex_summary_gex_matches_volatility(
 # ---------------------------------------------------------------------------
 
 
-def test_val_lite_margin_peak_suppresses_operating_loss_warrant_swing_keeps_bank() -> None:
-    days = _trading_days(1300)
-    bars = _make_bars(days, [25.0] * len(days))
-
-    # IONQ-like: severe operating loss (-334%), warrant revaluation lifts TTM net margin to +67%.
-    f_ionq = _make_quarterly_fundamentals(
-        num_quarters=20,
-        nm_fn=lambda i: 0.67 if i >= 16 else -0.80,
-        om_fn=lambda i: -3.34 if i >= 16 else -4.50,
-        cfo_mult=-2.5,
-        capex_abs=1.0,
-        cash=500.0,
-        total_debt=0.0,
-    )
-    r_ionq = vl.compute_val_lite(bars=bars, fundamentals=f_ionq, as_of=days[-1])
-    assert r_ionq.margin_cycle_pct_5y is not None and r_ionq.margin_cycle_pct_5y >= 80.0
-    assert all(fl.code != "margin_peak" for fl in r_ionq.red_flags)
-
-    # SOFI-like bank/fintech: operatingIncome absent (ttm_op_margin_pct=None), positive net margin.
-    f_sofi = _make_quarterly_fundamentals(
-        num_quarters=20,
-        nm_fn=lambda i: 0.156 if i >= 16 else 0.02,
-        om_fn=lambda i: 0.0,
-    )
-    cleaned_income: list[dict[str, object]] = []
-    for row in f_sofi["income_quarter"]:
-        d = dict(row)
-        d.pop("operatingIncome", None)
-        cleaned_income.append(d)
-    f_sofi["income_quarter"] = cleaned_income
-    r_sofi = vl.compute_val_lite(bars=bars, fundamentals=f_sofi, as_of=days[-1])
-    assert r_sofi.op_margin_pct_5y is None
-    assert r_sofi.margin_cycle_pct_5y is not None and r_sofi.margin_cycle_pct_5y >= 80.0
-    sofi_peaks = [fl for fl in r_sofi.red_flags if fl.code == "margin_peak"]
-    assert len(sofi_peaks) == 1
-    assert "净利率" in sofi_peaks[0].detail
-
-    # Direct boundary check on _compute_red_flags.
-    assert (
-        vl._compute_red_flags(
-            margin_cycle_pct_5y=90.0,
-            op_margin_pct_5y=90.0,
-            ttm_net_margin_pct=15.0,
-            ttm_op_margin_pct=0.0,
-            net_debt_ebitda=None,
-            cash_runway_quarters=None,
-            rev_yoy_pct=None,
-            gm_delta_4q_pp=None,
-            fcf_ttm=None,
-            sbc_ttm=None,
-        )
-        == ()
-    )
-    pos_flags = vl._compute_red_flags(
-        margin_cycle_pct_5y=90.0,
-        op_margin_pct_5y=None,
-        ttm_net_margin_pct=15.6,
-        ttm_op_margin_pct=None,
-        net_debt_ebitda=None,
-        cash_runway_quarters=None,
-        rev_yoy_pct=None,
-        gm_delta_4q_pp=None,
-        fcf_ttm=None,
-        sbc_ttm=None,
-    )
-    assert len(pos_flags) == 1 and pos_flags[0].code == "margin_peak"
-
-
 # ---------------------------------------------------------------------------
 # 3. USDJPY >= 160 state parity & _resolve_primary_multiple_value fallback
 # ---------------------------------------------------------------------------
@@ -323,59 +253,6 @@ def test_radar_fx_gold_usdjpy_state_reflects_jpy_carry_alert(
         col_dummy,
     )
     assert items_off[2].state == "normal"
-
-
-def test_resolve_primary_multiple_value_falls_back_to_val_lite() -> None:
-    def _fake_row(
-        *,
-        rule: str,
-        pb_now: float | None = None,
-        forward_pe_fy1: float | None = None,
-        ttm_pe: float | None = None,
-        ev_ntm_sales: float | None = None,
-        ev_sales_ttm: float | None = None,
-        val_lite_mult: float | None = None,
-    ):
-        vl_obj = (
-            SimpleNamespace(primary_multiple=val_lite_mult) if val_lite_mult is not None else None
-        )
-        return SimpleNamespace(
-            primary_multiple_rule=rule,
-            pb_now=pb_now,
-            forward_pe_fy1=forward_pe_fy1,
-            ttm_pe=ttm_pe,
-            ev_ntm_sales=ev_ntm_sales,
-            ev_sales_ttm=ev_sales_ttm,
-            val_lite=vl_obj,
-        )
-
-    # SOFI-like: forward_pe_fy1 & ttm_pe both None -> falls back to val_lite.primary_multiple.
-    assert (
-        radar_screen._resolve_primary_multiple_value(
-            _fake_row(rule="PE", val_lite_mult=24.594)  # type: ignore[arg-type]
-        )
-        == 24.59
-    )
-    # Explicit primary multiple takes precedence over val_lite fallback.
-    assert (
-        radar_screen._resolve_primary_multiple_value(
-            _fake_row(rule="PE", ttm_pe=18.25, val_lite_mult=24.59)  # type: ignore[arg-type]
-        )
-        == 18.25
-    )
-    # Non-finite fallback stays None.
-    assert (
-        radar_screen._resolve_primary_multiple_value(
-            _fake_row(rule="PE", val_lite_mult=float("nan"))  # type: ignore[arg-type]
-        )
-        is None
-    )
-    assert (
-        radar_screen._resolve_primary_multiple_value(
-            _fake_row(rule="EV_SALES", val_lite_mult=float("inf"))  # type: ignore[arg-type]
-        )
-        is None
-    )
 
 
 # ---------------------------------------------------------------------------

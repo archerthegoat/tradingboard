@@ -13,7 +13,6 @@
 from __future__ import annotations
 
 import json
-import math
 import random
 import sqlite3
 from datetime import UTC, date, datetime, timedelta
@@ -897,18 +896,14 @@ def test_quick_fact_zero_404_for_stock_etf_unseeded_and_auto_peers_fallback(
         tech[k] is not None
         for k in ("ema20", "ma50", "ma200", "atr14_pct", "dd_52w_pct", "vs_ema20_pct")
     )
-    assert len(aapl["checkup_chips"]) == 4
-    assert any(c["status"] == "pass" for c in aapl["checkup_chips"])
-    assert aapl["valuation_band"] is not None
-    assert aapl["valuation_band"]["current"] is not None
-    assert aapl["reverse_dcf"] is not None
-    assert aapl["reverse_dcf"]["implied_growth_pct"] is not None
-    peer_syms = [p["symbol"] for p in aapl["auto_peers"]]
-    assert "AAPL" not in peer_syms
-    assert {"MSFT", "NVDA", "AVGO"} <= set(peer_syms)
-    msft_peer = next(p for p in aapl["auto_peers"] if p["symbol"] == "MSFT")
-    assert msft_peer["price"] is not None and msft_peer["ret_1m_pct"] is not None
-    assert msft_peer["pe"] is not None and msft_peer["pe"] > 0.0
+    for dropped in (
+        "checkup_chips",
+        "valuation_band",
+        "reverse_dcf",
+        "auto_peers",
+        "primary_multiple_rule",
+    ):
+        assert dropped not in aapl
 
     # Memo ETag 304 check
     assert (
@@ -925,14 +920,10 @@ def test_quick_fact_zero_404_for_stock_etf_unseeded_and_auto_peers_fallback(
     assert spy["symbol"] == "SPY"
     assert spy["kind"] == "etf"
     assert spy["has_dossier"] is False
-    assert spy["valuation_band"] is None
-    assert spy["reverse_dcf"] is None
     assert spy["technicals"]["ema20"] is not None
     assert spy["technicals"]["ma200"] is not None
-    assert any(
-        c["key"] == "trend_structure" and c["status"] == "pass" for c in spy["checkup_chips"]
-    )
-    assert {"QQQ", "IWM"} <= {p["symbol"] for p in spy["auto_peers"]}
+    for dropped in ("checkup_chips", "valuation_band", "reverse_dcf", "auto_peers"):
+        assert dropped not in spy
 
     # Case C: Unseeded valid ticker -> STILL 200 (NEVER 404!)
     r_unseeded = client.get("/api/screens/quick-fact/ZZZZ")
@@ -941,9 +932,8 @@ def test_quick_fact_zero_404_for_stock_etf_unseeded_and_auto_peers_fallback(
     assert u["symbol"] == "ZZZZ"
     assert u["price"] is None
     assert u["has_dossier"] is False
-    assert u["valuation_band"] is None
-    assert u["reverse_dcf"] is None
-    assert u["auto_peers"] == []
+    for dropped in ("valuation_band", "reverse_dcf", "auto_peers"):
+        assert dropped not in u
 
     # Case D: Invalid symbol syntax -> 422
     assert client.get("/api/screens/quick-fact/bad!ticker").status_code == 422
@@ -977,5 +967,4 @@ def test_quick_fact_zero_404_for_stock_etf_unseeded_and_auto_peers_fallback(
     assert r_aapl_dossier.status_code == 200
     aapl_d = r_aapl_dossier.json()
     assert aapl_d["has_dossier"] is True
-    assert [p["symbol"] for p in aapl_d["auto_peers"]] == ["MSFT"]
-    assert math.isfinite(aapl_d["auto_peers"][0]["price"])
+    assert "auto_peers" not in aapl_d

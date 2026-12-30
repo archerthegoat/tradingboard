@@ -334,7 +334,7 @@ export interface paths {
         };
         /**
          * Get Quick Fact
-         * @description Zero-404 global Quick Fact card for any symbol in `daily_bars` (stocks, ETFs, baskets).
+         * @description Zero-404 lean Quick Fact card for any symbol in `daily_bars` (stocks, ETFs, baskets).
          */
         get: operations["getQuickFact"];
         put?: never;
@@ -483,70 +483,6 @@ export interface paths {
          * @description Approve or reject/ignore a `pending_review` dossier version atomically.
          */
         post: operations["decideValuationDossier"];
-        delete?: never;
-        options?: never;
-        head?: never;
-        patch?: never;
-        trace?: never;
-    };
-    "/api/research/playbooks": {
-        parameters: {
-            query?: never;
-            header?: never;
-            path?: never;
-            cookie?: never;
-        };
-        /**
-         * List Sector Playbooks Endpoint
-         * @description List persisted buy-side sector playbooks.
-         */
-        get: operations["listSectorPlaybooks"];
-        put?: never;
-        post?: never;
-        delete?: never;
-        options?: never;
-        head?: never;
-        patch?: never;
-        trace?: never;
-    };
-    "/api/research/playbooks/{sector_key}": {
-        parameters: {
-            query?: never;
-            header?: never;
-            path?: never;
-            cookie?: never;
-        };
-        /**
-         * Get Sector Playbook Endpoint
-         * @description Fetch a single sector playbook by `sector_key`.
-         */
-        get: operations["getSectorPlaybook"];
-        /**
-         * Put Sector Playbook Endpoint
-         * @description Create or update a buy-side sector research playbook (token-gated, privacy-linted).
-         */
-        put: operations["upsertSectorPlaybook"];
-        post?: never;
-        delete?: never;
-        options?: never;
-        head?: never;
-        patch?: never;
-        trace?: never;
-    };
-    "/api/research/playbooks/{sector_key}/decide": {
-        parameters: {
-            query?: never;
-            header?: never;
-            path?: never;
-            cookie?: never;
-        };
-        get?: never;
-        put?: never;
-        /**
-         * Decide Sector Playbook Endpoint
-         * @description Approve (`active`) or reject/archive (`archived`) a sector research playbook.
-         */
-        post: operations["decideSectorPlaybook"];
         delete?: never;
         options?: never;
         head?: never;
@@ -2803,27 +2739,6 @@ export interface components {
             generation: number;
             dossier: components["schemas"]["StoredDossierMeta"];
         };
-        /** DecideSectorPlaybookRequest */
-        DecideSectorPlaybookRequest: {
-            /**
-             * Action
-             * @enum {string}
-             */
-            action: "approve" | "archive" | "reject";
-            /** Actor */
-            actor?: string | null;
-        };
-        /** DecideSectorPlaybookResponse */
-        DecideSectorPlaybookResponse: {
-            playbook: components["schemas"]["SectorPlaybookItem"];
-            /**
-             * Action
-             * @enum {string}
-             */
-            action: "approve" | "archive" | "reject";
-            /** Generation */
-            generation: number;
-        };
         /** DefensiveAllocationOutput */
         DefensiveAllocationOutput: {
             /** Symbol */
@@ -3590,10 +3505,7 @@ export interface components {
             /** Holdings */
             holdings: components["schemas"]["HoldingConstituentModel"][];
         };
-        /**
-         * EvaluatedWatchlistTriggerModel
-         * @description Live point-in-time evaluation of a persisted `watchlist_triggers` rule.
-         */
+        /** EvaluatedWatchlistTriggerModel */
         EvaluatedWatchlistTriggerModel: {
             /** Id */
             id: number;
@@ -5144,6 +5056,10 @@ export interface components {
             ma200_pct?: number | null;
             /** Ma200 Dist Pct */
             ma200_dist_pct?: number | null;
+            /** Vs Ema20 Pct */
+            vs_ema20_pct?: number | null;
+            /** Atr14 Pct */
+            atr14_pct?: number | null;
             /** Dd 52W Pct */
             dd_52w_pct?: number | null;
         };
@@ -7998,52 +7914,6 @@ export interface components {
              */
             tone: "pos" | "neutral" | "warn" | "neg";
         };
-        /** PriceBandItemModel */
-        PriceBandItemModel: {
-            /**
-             * Metric
-             * @enum {string}
-             */
-            metric: "pe" | "pb" | "ps" | "ev_sales" | "normalized_pe";
-            /** Label */
-            label: string;
-            /** Is Primary */
-            is_primary: boolean;
-            /** Current Multiple */
-            current_multiple: number | null;
-            /** P20 Multiple */
-            p20_multiple: number | null;
-            /** Median Multiple */
-            median_multiple: number | null;
-            /** P80 Multiple */
-            p80_multiple: number | null;
-            /** Percentile 5Y */
-            percentile_5y: number | null;
-            /** P20 Price */
-            p20_price: number | null;
-            /** Median Price */
-            median_price: number | null;
-            /** P80 Price */
-            p80_price: number | null;
-            /** Band Position Pct */
-            band_position_pct: number | null;
-            /** Position Zone */
-            position_zone: ("below_p20" | "p20_to_p50" | "p50_to_p80" | "above_p80") | null;
-            /** Position Label */
-            position_label: string | null;
-            /** Independent Quarters */
-            independent_quarters: number;
-            /** Sample Days */
-            sample_days: number;
-            /** Na Ratio Pct */
-            na_ratio_pct: number | null;
-            /** Suppressed */
-            suppressed: boolean;
-            /** Suppression Reason */
-            suppression_reason: string | null;
-            /** Basis Note */
-            basis_note: string | null;
-        };
         /** PrimitiveNodeInput */
         PrimitiveNodeInput: {
             /**
@@ -8429,31 +8299,6 @@ export interface components {
             /** Trigger Reason */
             trigger_reason?: string | null;
         };
-        /** PutSectorPlaybookRequest */
-        PutSectorPlaybookRequest: {
-            /** Title */
-            title: string;
-            /** Primary Multiple */
-            primary_multiple: string;
-            /** Secondary Drivers */
-            secondary_drivers?: string[];
-            /** Peer Symbols */
-            peer_symbols?: string[];
-            /** Thesis Md */
-            thesis_md: string;
-            /** Three Proofs */
-            three_proofs?: {
-                [key: string]: unknown;
-            } | unknown[];
-            /**
-             * Status
-             * @default pending_review
-             * @enum {string}
-             */
-            status: "pending_review" | "active";
-            /** Actor */
-            actor?: string | null;
-        };
         /** QuarterMarkModel */
         QuarterMarkModel: {
             /** Date */
@@ -8486,10 +8331,7 @@ export interface components {
             /** Ar Yoy Pct */
             ar_yoy_pct: number | null;
         };
-        /**
-         * QuickFactActiveDossierSummaryModel
-         * @description Compact active `dossier/1` valuation summary embedded in Quick Fact Drawer.
-         */
+        /** QuickFactActiveDossierSummaryModel */
         QuickFactActiveDossierSummaryModel: {
             /** Symbol */
             symbol: string;
@@ -8520,16 +8362,13 @@ export interface components {
             /** Published At */
             published_at: string;
         };
-        /**
-         * QuickFactAlertModel
-         * @description Active system/valuation/trigger/catalyst alert matching `/api/screens/radar` semantics.
-         */
+        /** QuickFactAlertModel */
         QuickFactAlertModel: {
             /**
              * Kind
              * @enum {string}
              */
-            kind: "trigger_hit" | "valuation_extreme_low" | "valuation_extreme_high" | "earnings_soon" | "ticker_catalyst";
+            kind: "trigger_hit" | "earnings_soon" | "ticker_catalyst";
             /**
              * Severity
              * @enum {string}
@@ -8544,39 +8383,22 @@ export interface components {
             /** As Of */
             as_of?: string | null;
         };
-        /** QuickFactCheckupChipModel */
-        QuickFactCheckupChipModel: {
-            /** Key */
-            key: string;
-            /** Label */
-            label: string;
-            /**
-             * Status
-             * @enum {string}
-             */
-            status: "pass" | "warn" | "na";
-            /** Summary */
-            summary: string;
+        /** QuickFactOhlcvModel */
+        QuickFactOhlcvModel: {
+            /** Date */
+            date: string;
+            /** Open */
+            open: number;
+            /** High */
+            high: number;
+            /** Low */
+            low: number;
+            /** Close */
+            close: number;
+            /** Volume */
+            volume?: number | null;
         };
-        /** QuickFactPeerModel */
-        QuickFactPeerModel: {
-            /** Symbol */
-            symbol: string;
-            /** Name */
-            name?: string | null;
-            /** Price */
-            price?: number | null;
-            /** Ret 1M Pct */
-            ret_1m_pct?: number | null;
-            /** Pe */
-            pe?: number | null;
-            /** Ev Sales */
-            ev_sales?: number | null;
-        };
-        /**
-         * QuickFactPendingDossierReviewModel
-         * @description Compact `pending_review` incremental re-valuation card for Human Secondary Review.
-         */
+        /** QuickFactPendingDossierReviewModel */
         QuickFactPendingDossierReviewModel: {
             /** Symbol */
             symbol: string;
@@ -8607,7 +8429,7 @@ export interface components {
             /** Current Price */
             current_price?: number | null;
             /** Updated At */
-            updated_at: string;
+            updated_at?: string | null;
         };
         /** QuickFactResponse */
         QuickFactResponse: {
@@ -8619,12 +8441,12 @@ export interface components {
             kind: string;
             /** List Bucket */
             list_bucket?: ("plan" | "portfolio" | "watch") | null;
-            /** Primary Multiple Rule */
-            primary_multiple_rule?: ("PE" | "PB" | "EV/Sales") | null;
             /** As Of */
             as_of?: string | null;
             /** Price */
             price?: number | null;
+            /** Close */
+            close?: number | null;
             /** Ret 1D Pct */
             ret_1d_pct?: number | null;
             /** Ret 1M Pct */
@@ -8633,7 +8455,10 @@ export interface components {
             ret_3m_pct?: number | null;
             /** Sector Etf */
             sector_etf?: string | null;
+            ohlcv?: components["schemas"]["QuickFactOhlcvModel"] | null;
             technicals: components["schemas"]["QuickFactTechnicalsModel"];
+            /** Next Earnings */
+            next_earnings?: string | null;
             /** Earnings Countdown Days */
             earnings_countdown_days?: number | null;
             /**
@@ -8641,12 +8466,6 @@ export interface components {
              * @default false
              */
             has_dossier: boolean;
-            /** Checkup Chips */
-            checkup_chips?: components["schemas"]["QuickFactCheckupChipModel"][];
-            valuation_band?: components["schemas"]["QuickFactValuationBandModel"] | null;
-            reverse_dcf?: components["schemas"]["QuickFactReverseDcfModel"] | null;
-            /** Auto Peers */
-            auto_peers?: components["schemas"]["QuickFactPeerModel"][];
             /** Active Triggers */
             active_triggers?: components["schemas"]["EvaluatedWatchlistTriggerModel"][];
             /** System Alerts */
@@ -8655,45 +8474,6 @@ export interface components {
             recent_briefs?: components["schemas"]["NewsBriefItem"][];
             active_dossier_summary?: components["schemas"]["QuickFactActiveDossierSummaryModel"] | null;
             pending_dossier_review?: components["schemas"]["QuickFactPendingDossierReviewModel"] | null;
-            sector_playbook_summary?: components["schemas"]["QuickFactSectorPlaybookSummaryModel"] | null;
-        };
-        /** QuickFactReverseDcfModel */
-        QuickFactReverseDcfModel: {
-            /** Implied Growth Pct */
-            implied_growth_pct?: number | null;
-            /** Rev Cagr 3Y Pct */
-            rev_cagr_3y_pct?: number | null;
-            /** Expectation Gap Pp */
-            expectation_gap_pp?: number | null;
-        };
-        /**
-         * QuickFactSectorPlaybookSummaryModel
-         * @description Compact buy-side sector playbook context attached when symbol belongs to a playbook.
-         */
-        QuickFactSectorPlaybookSummaryModel: {
-            /** Sector Key */
-            sector_key: string;
-            /** Title */
-            title: string;
-            /** Primary Multiple */
-            primary_multiple: string;
-            /** Secondary Drivers */
-            secondary_drivers?: string[];
-            /** Peer Symbols */
-            peer_symbols?: string[];
-            /**
-             * Thesis Excerpt
-             * @default
-             */
-            thesis_excerpt: string;
-            /** Three Proofs */
-            three_proofs?: unknown[];
-            /** Status */
-            status: string;
-            /** Version */
-            version: number;
-            /** Updated At */
-            updated_at: string;
         };
         /** QuickFactTechnicalsModel */
         QuickFactTechnicalsModel: {
@@ -8705,29 +8485,18 @@ export interface components {
             ma200?: number | null;
             /** Ma200 Pct */
             ma200_pct?: number | null;
+            /** Atr14 */
+            atr14?: number | null;
             /** Atr14 Pct */
             atr14_pct?: number | null;
+            /** High 52W */
+            high_52w?: number | null;
+            /** Low 52W */
+            low_52w?: number | null;
             /** Dd 52W Pct */
             dd_52w_pct?: number | null;
             /** Vs Ema20 Pct */
             vs_ema20_pct?: number | null;
-        };
-        /** QuickFactValuationBandModel */
-        QuickFactValuationBandModel: {
-            /** Metric */
-            metric: string;
-            /** Current */
-            current?: number | null;
-            /** P20 */
-            p20?: number | null;
-            /** P50 */
-            p50?: number | null;
-            /** P80 */
-            p80?: number | null;
-            /** Band Pct */
-            band_pct?: number | null;
-            /** Percentile 5Y */
-            percentile_5y?: number | null;
         };
         /** RadarActiveEventItemModel */
         RadarActiveEventItemModel: {
@@ -9535,7 +9304,7 @@ export interface components {
              * Kind
              * @enum {string}
              */
-            kind: "trigger_hit" | "valuation_extreme_low" | "valuation_extreme_high" | "earnings_soon" | "ticker_catalyst";
+            kind: "trigger_hit" | "earnings_soon" | "ticker_catalyst";
             /**
              * Severity
              * @enum {string}
@@ -9594,16 +9363,14 @@ export interface components {
             ma200_pct?: number | null;
             /** Ma200 Dist Pct */
             ma200_dist_pct?: number | null;
+            /** Vs Ema20 Pct */
+            vs_ema20_pct?: number | null;
+            /** Atr14 Pct */
+            atr14_pct?: number | null;
             /** Dd 52W Pct */
             dd_52w_pct?: number | null;
-            /** Primary Multiple Rule */
-            primary_multiple_rule?: ("PE" | "PB" | "EV/Sales") | null;
-            /** Primary Multiple Value */
-            primary_multiple_value?: number | null;
             /** Pe Pct 5Y */
             pe_pct_5y?: number | null;
-            /** Primary Pct 5Y */
-            primary_pct_5y?: number | null;
             /** Earnings Countdown Days */
             earnings_countdown_days?: number | null;
             /**
@@ -9626,7 +9393,6 @@ export interface components {
              * @default false
              */
             has_pending_dossier: boolean;
-            val_lite?: components["schemas"]["ValLiteModel"] | null;
         };
         /** RangeBandModel */
         RangeBandModel: {
@@ -9981,44 +9747,6 @@ export interface components {
             /** Promote Ready Cards */
             promote_ready_cards?: components["schemas"]["ResearchInboxCardModel"][];
         };
-        /** ReverseDcfCellModel */
-        ReverseDcfCellModel: {
-            /** Discount Rate Pct */
-            discount_rate_pct: number;
-            /** Terminal Growth Pct */
-            terminal_growth_pct: number;
-            /** Implied Start Growth Pct */
-            implied_start_growth_pct: number | null;
-        };
-        /** ReverseDcfRangeModel */
-        ReverseDcfRangeModel: {
-            /** Eligible */
-            eligible: boolean;
-            /** Ineligible Reason */
-            ineligible_reason: string | null;
-            /** Base Discount Rate Pct */
-            base_discount_rate_pct: number;
-            /** Base Terminal Growth Pct */
-            base_terminal_growth_pct: number;
-            /** Base Implied Growth Pct */
-            base_implied_growth_pct: number | null;
-            /** Min Implied Growth Pct */
-            min_implied_growth_pct: number | null;
-            /** Max Implied Growth Pct */
-            max_implied_growth_pct: number | null;
-            /** Sbc Adjusted Fcf Ttm */
-            sbc_adjusted_fcf_ttm: number | null;
-            /** Sbc Adjusted Implied Growth Pct */
-            sbc_adjusted_implied_growth_pct: number | null;
-            /** Revenue Cagr 3Y Pct */
-            revenue_cagr_3y_pct: number | null;
-            /** Expectation Gap Pp */
-            expectation_gap_pp: number | null;
-            /** Grid */
-            grid: components["schemas"]["ReverseDcfCellModel"][];
-            /** Horizon Note */
-            horizon_note: string;
-        };
         /** RmpVsQeModel */
         RmpVsQeModel: {
             /**
@@ -10121,8 +9849,11 @@ export interface components {
         };
         /** ScenarioOutputModel */
         ScenarioOutputModel: {
-            /** Case */
-            case: string;
+            /**
+             * Case
+             * @enum {string}
+             */
+            case: "bear" | "base" | "bull";
             /** Label */
             label: string;
             /** Assumption */
@@ -10350,43 +10081,6 @@ export interface components {
             computed: number;
             /** Rows */
             rows: components["schemas"]["SectorRow"][];
-        };
-        /** SectorPlaybookItem */
-        SectorPlaybookItem: {
-            /** Sector Key */
-            sector_key: string;
-            /** Title */
-            title: string;
-            /** Primary Multiple */
-            primary_multiple: string;
-            /** Secondary Drivers */
-            secondary_drivers: string[];
-            /** Peer Symbols */
-            peer_symbols: string[];
-            /** Thesis Md */
-            thesis_md: string;
-            /** Three Proofs */
-            three_proofs: {
-                [key: string]: unknown;
-            } | unknown[];
-            /**
-             * Status
-             * @enum {string}
-             */
-            status: "pending_review" | "active" | "archived";
-            /** Version */
-            version: number;
-            /** Actor */
-            actor: string;
-            /** Updated At */
-            updated_at: string;
-        };
-        /** SectorPlaybookListResponse */
-        SectorPlaybookListResponse: {
-            /** Count */
-            count: number;
-            /** Items */
-            items: components["schemas"]["SectorPlaybookItem"][];
         };
         /** SectorRow */
         SectorRow: {
@@ -12702,91 +12396,6 @@ export interface components {
             /** Active */
             active?: boolean | null;
         };
-        /**
-         * ValLiteModel
-         * @description Pure EDGAR + Macro 7-metric valuation summary (`val-lite` v1).
-         */
-        ValLiteModel: {
-            /**
-             * Version
-             * @default v1
-             */
-            version: string;
-            /**
-             * Status
-             * @enum {string}
-             */
-            status: "ok" | "na";
-            /** Na Reason */
-            na_reason?: string | null;
-            /** As Of */
-            as_of?: string | null;
-            /** Latest Filing Date */
-            latest_filing_date?: string | null;
-            /** Filing Age Days */
-            filing_age_days?: number | null;
-            /** Primary Multiple Key */
-            primary_multiple_key?: ("pe" | "ev_sales") | null;
-            /** Primary Multiple */
-            primary_multiple?: number | null;
-            /** Primary Multiple Pct 5Y */
-            primary_multiple_pct_5y?: number | null;
-            /** Normalized Ep Pct */
-            normalized_ep_pct?: number | null;
-            /** Margin Cycle Pct 5Y */
-            margin_cycle_pct_5y?: number | null;
-            /** Op Margin Pct 5Y */
-            op_margin_pct_5y?: number | null;
-            /** Owner Fcf Yield Pct */
-            owner_fcf_yield_pct?: number | null;
-            /** Macro Rel Excess Yield Pct */
-            macro_rel_excess_yield_pct?: number | null;
-            /** Real10Y Pct */
-            real10y_pct?: number | null;
-            /** Spx Excess Cape Yield Pct */
-            spx_excess_cape_yield_pct?: number | null;
-            /** Priced In Gap Pct */
-            priced_in_gap_pct?: number | null;
-            /** Implied Growth Pct */
-            implied_growth_pct?: number | null;
-            /** Rev Cagr 3Y Pct */
-            rev_cagr_3y_pct?: number | null;
-            /** Discount Rate Pct */
-            discount_rate_pct?: number | null;
-            /** Rev Yoy Pct */
-            rev_yoy_pct?: number | null;
-            /** Gm Delta 4Q Pp */
-            gm_delta_4q_pp?: number | null;
-            /** Net Debt Ebitda */
-            net_debt_ebitda?: number | null;
-            /** Cash Runway Quarters */
-            cash_runway_quarters?: number | null;
-            /** Forward Eps */
-            forward_eps?: number | null;
-            /** Forward Pe */
-            forward_pe?: number | null;
-            /**
-             * Verdict
-             * @enum {string}
-             */
-            verdict: "cheap" | "fair" | "rich" | "mixed" | "na";
-            /** Verdict Label Zh */
-            verdict_label_zh: string;
-            /** Red Flags */
-            red_flags?: components["schemas"]["ValLiteRedFlagModel"][];
-        };
-        /** ValLiteRedFlagModel */
-        ValLiteRedFlagModel: {
-            /**
-             * Code
-             * @enum {string}
-             */
-            code: "margin_peak" | "high_leverage" | "neg_momentum" | "sbc_heavy";
-            /** Label Zh */
-            label_zh: string;
-            /** Detail */
-            detail: string;
-        };
         /** ValidationError */
         ValidationError: {
             /** Location */
@@ -12855,18 +12464,18 @@ export interface components {
              * @enum {string}
              */
             method: "forward_pe" | "ev_sales" | "ev_ebitda" | "pb" | "faded_dcf";
-            /** Symbol */
-            symbol?: string | null;
-            /** As Of */
-            as_of?: string | null;
-            /** Price */
-            price?: number | null;
             /** Bear */
             bear: number;
             /** Base */
             base: number;
             /** Bull */
             bull: number;
+            /** Symbol */
+            symbol?: string | null;
+            /** As Of */
+            as_of?: string | null;
+            /** Price */
+            price?: number | null;
             /** Eps */
             eps?: number | null;
             /** Revenue */
@@ -12895,7 +12504,7 @@ export interface components {
             years: number;
             /**
              * Bear Fcf Haircut
-             * @default 0.85
+             * @default 0
              */
             bear_fcf_haircut: number;
         };
@@ -12951,24 +12560,6 @@ export interface components {
             currency: string | null;
             /** Adr Note */
             adr_note: string | null;
-            /**
-             * Suggested Model
-             * @enum {string}
-             */
-            suggested_model: "growth" | "cycle" | "saas_capex" | "new";
-            /**
-             * Active Model
-             * @enum {string}
-             */
-            active_model: "growth" | "cycle" | "saas_capex" | "new";
-            /** Primary Multiple Rule */
-            primary_multiple_rule?: ("PE" | "PB" | "EV/Sales") | null;
-            /** Model Label */
-            model_label: string;
-            /** Model Reason */
-            model_reason: string;
-            /** Model Overridden */
-            model_overridden: boolean;
             /** Price */
             price: number | null;
             /** Ret 1D Pct */
@@ -12977,6 +12568,10 @@ export interface components {
             ret_1m_pct?: number | null;
             /** Ma200 Pct */
             ma200_pct?: number | null;
+            /** Vs Ema20 Pct */
+            vs_ema20_pct?: number | null;
+            /** Atr14 Pct */
+            atr14_pct?: number | null;
             /** Dd 52W Pct */
             dd_52w_pct?: number | null;
             /** Market Cap */
@@ -13028,8 +12623,6 @@ export interface components {
             /** Forward Pe Fy2 */
             forward_pe_fy2: number | null;
             pe_5y: components["schemas"]["HistoryStatsModel"];
-            /** Reverse Dcf Growth Pct */
-            reverse_dcf_growth_pct: number | null;
             /** Discount Rate Pct */
             discount_rate_pct: number | null;
             /** Fcf Ttm */
@@ -13058,16 +12651,14 @@ export interface components {
             normalized_net_margin_pct: number | null;
             /** Normalized Pe */
             normalized_pe: number | null;
-            /** Peak Low Pe Trap */
-            peak_low_pe_trap: boolean;
-            /** Peak Low Pe Trap Reason */
-            peak_low_pe_trap_reason: string | null;
             /** Ev Ntm Sales */
             ev_ntm_sales: number | null;
             /** Ev Sales Ttm */
             ev_sales_ttm: number | null;
             /** Revenue Yoy Pct */
             revenue_yoy_pct: number | null;
+            /** Revenue Cagr 3Y Pct */
+            revenue_cagr_3y_pct?: number | null;
             /** Fcf Margin Pct */
             fcf_margin_pct: number | null;
             /** Rule Of 40 */
@@ -13091,10 +12682,7 @@ export interface components {
             /** Cash Runway Note */
             cash_runway_note: string | null;
             quality_4q: components["schemas"]["FinancialQualitySummaryModel"];
-            price_bands: components["schemas"]["ValuationPriceBandsModel"];
-            reverse_dcf_range: components["schemas"]["ReverseDcfRangeModel"];
             sector_context: components["schemas"]["ValuationSectorContextModel"];
-            val_lite?: components["schemas"]["ValLiteModel"] | null;
             /** Active Triggers */
             active_triggers?: components["schemas"]["EvaluatedWatchlistTriggerModel"][];
             /** Recent Briefs */
@@ -13106,10 +12694,7 @@ export interface components {
             /** Estimates Source */
             estimates_source?: string | null;
         };
-        /**
-         * ValuationMacroContextModel
-         * @description Strictly objective point-in-time macro & risk regime readings (no subjective labels).
-         */
+        /** ValuationMacroContextModel */
         ValuationMacroContextModel: {
             /** As Of */
             as_of: string | null;
@@ -13167,31 +12752,6 @@ export interface components {
             /** Limitations */
             limitations: string[];
         };
-        /** ValuationPriceBandsModel */
-        ValuationPriceBandsModel: {
-            /** Primary Metric */
-            primary_metric: ("pe" | "pb" | "ps" | "ev_sales" | "normalized_pe") | null;
-            /** Primary Label */
-            primary_label: string | null;
-            /** Primary P20 Price */
-            primary_p20_price: number | null;
-            /** Primary Median Price */
-            primary_median_price: number | null;
-            /** Primary P80 Price */
-            primary_p80_price: number | null;
-            /** Primary Percentile 5Y */
-            primary_percentile_5y: number | null;
-            /** Primary Position Zone */
-            primary_position_zone: ("below_p20" | "p20_to_p50" | "p50_to_p80" | "above_p80") | null;
-            /** Primary Position Label */
-            primary_position_label: string | null;
-            /** Primary Independent Quarters */
-            primary_independent_quarters: number | null;
-            /** Bands */
-            bands: components["schemas"]["PriceBandItemModel"][];
-            /** Reference Note */
-            reference_note: string;
-        };
         /** ValuationScreen */
         ValuationScreen: {
             /** Version */
@@ -13207,10 +12767,7 @@ export interface components {
             /** Rows */
             rows: components["schemas"]["ValuationFactsRow"][];
         };
-        /**
-         * ValuationSectorContextModel
-         * @description Strictly objective point-in-time sector ETF RRG & relative-strength readings.
-         */
+        /** ValuationSectorContextModel */
         ValuationSectorContextModel: {
             /** Sector Etf */
             sector_etf: string | null;
@@ -14084,7 +13641,6 @@ export interface operations {
         parameters: {
             query?: {
                 symbols?: string | null;
-                model_overrides?: string | null;
                 as_of?: string | null;
             };
             header?: never;
@@ -14550,145 +14106,6 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["DecideDossierResponse"];
-                };
-            };
-            /** @description Validation Error */
-            422: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["HTTPValidationError"];
-                };
-            };
-        };
-    };
-    listSectorPlaybooks: {
-        parameters: {
-            query?: {
-                status?: ("pending_review" | "active" | "archived") | null;
-                include_archived?: boolean;
-            };
-            header?: never;
-            path?: never;
-            cookie?: never;
-        };
-        requestBody?: never;
-        responses: {
-            /** @description Successful Response */
-            200: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["SectorPlaybookListResponse"];
-                };
-            };
-            /** @description Validation Error */
-            422: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["HTTPValidationError"];
-                };
-            };
-        };
-    };
-    getSectorPlaybook: {
-        parameters: {
-            query?: never;
-            header?: never;
-            path: {
-                sector_key: string;
-            };
-            cookie?: never;
-        };
-        requestBody?: never;
-        responses: {
-            /** @description Successful Response */
-            200: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["SectorPlaybookItem"];
-                };
-            };
-            /** @description Validation Error */
-            422: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["HTTPValidationError"];
-                };
-            };
-        };
-    };
-    upsertSectorPlaybook: {
-        parameters: {
-            query?: never;
-            header?: {
-                "X-TB-Write-Token"?: string | null;
-                Authorization?: string | null;
-            };
-            path: {
-                sector_key: string;
-            };
-            cookie?: never;
-        };
-        requestBody: {
-            content: {
-                "application/json": components["schemas"]["PutSectorPlaybookRequest"];
-            };
-        };
-        responses: {
-            /** @description Successful Response */
-            200: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["SectorPlaybookItem"];
-                };
-            };
-            /** @description Validation Error */
-            422: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["HTTPValidationError"];
-                };
-            };
-        };
-    };
-    decideSectorPlaybook: {
-        parameters: {
-            query?: never;
-            header?: {
-                "X-TB-Write-Token"?: string | null;
-                Authorization?: string | null;
-            };
-            path: {
-                sector_key: string;
-            };
-            cookie?: never;
-        };
-        requestBody: {
-            content: {
-                "application/json": components["schemas"]["DecideSectorPlaybookRequest"];
-            };
-        };
-        responses: {
-            /** @description Successful Response */
-            200: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["DecideSectorPlaybookResponse"];
                 };
             };
             /** @description Validation Error */

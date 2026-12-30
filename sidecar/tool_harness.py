@@ -133,7 +133,6 @@ RING0_TOOL_NAMES: frozenset[str] = frozenset(
         "tb_combine_strategies",
         "tb_get_strategy_or_event_detail",
         "tb_preview_monte_carlo",
-        "tb_calc_valuation_scenarios",
         "tb_preview_strategy_backtest",
         "tb_get_news_and_inbox",
         "tb_get_playbooks_and_pending_dossiers",
@@ -236,14 +235,10 @@ _TOOL_ROWS: tuple[str, ...] = (
     "|kind:item_k item_id:i include_tearsheet:b include_timeline:b|kind item_id",
     "tb_preview_monte_carlo|[Ring 0 只读] 无状态 MC 压力预览(Dev)。"
     "|strategy_id:i method:mc_m horizon_sessions:i n_paths:i vol_scale:n seed:i|strategy_id",
-    "tb_calc_valuation_scenarios|[Ring 0 只读] Bear/Base/Bull 估值测算。"
-    "|method:val_m symbol:s bear:n base:n bull:n price:n eps:n revenue:n ebitda:n "
-    "book_value_per_share:n fcf:n net_debt:n shares:n discount_rate:n|method bear base bull",
     "tb_preview_strategy_backtest|[Ring 0 只读] Dev-only 描述性回测预览。|spec:o as_of:s|spec",
     "tb_get_news_and_inbox|[Ring 0 只读] GrokBot 新闻(防注入)及收件箱。"
     "|scope:scope symbol:s pillar:pillar hours:i min_importance:i include_research_inbox:b|",
-    "tb_get_playbooks_and_pending_dossiers|[Ring 0 只读] 行业手册与待审档案队列。"
-    "|sector_key:s symbol:s|",
+    "tb_get_playbooks_and_pending_dossiers|[Ring 0 只读] 待审档案队列。|symbol:s|",
     "tb_run_math|[Ring 0 算子] 全部 8 个 /api/math/*"
     "（regime_matrix 强制 dev_only，支持 symbol/series_key）。"
     "|operation:math_op params:o symbol:s series_key:s symbols:sa strategy_id:i event_id:i "
@@ -648,46 +643,6 @@ def _execute_ring0_tool(
         )
         return context_pack._compact_value(preview), f"已完成策略 #{sid} MC 压力预览", card
 
-    elif name == "tb_calc_valuation_scenarios":
-        method = str(args.get("method") or "forward_pe").strip().lower()
-        req_body: dict[str, Any] = {
-            "method": method,
-            "bear": _validate_finite_float(args.get("bear"), "bear"),
-            "base": _validate_finite_float(args.get("base"), "base"),
-            "bull": _validate_finite_float(args.get("bull"), "bull"),
-        }
-        sym = _validate_symbol(args.get("symbol"), required=False)
-        req_body.update({"symbol": sym} if sym is not None else {})
-        for k in (
-            "price",
-            "eps",
-            "revenue",
-            "ebitda",
-            "book_value_per_share",
-            "fcf",
-            "net_debt",
-            "shares",
-            "discount_rate",
-            "terminal_growth",
-            "years",
-            "as_of",
-        ):
-            req_body.update({k: args[k]} if args.get(k) is not None else {})
-        calc = client.request_json("POST", "/api/valuation/calc", json_body=req_body, ring=0)
-        targets = context_pack._extract_calc_targets(calc)
-        card = _metric_card(
-            f"card_calc_{sym or 'custom'}",
-            f"{sym or '标的'} 三情景估值测算（{method}）",
-            [
-                {"label": "Bear 目标价", "value": _fmt_opt_num(targets.get("bear"))},
-                {"label": "Base 目标价", "value": _fmt_opt_num(targets.get("base"))},
-                {"label": "Bull 目标价", "value": _fmt_opt_num(targets.get("bull"))},
-            ],
-            citation,
-            symbol=sym,
-        )
-        return context_pack._compact_value(calc), f"已完成 {sym or '目标'} 三情景确定性计算", card
-
     elif name == "tb_preview_strategy_backtest":
         spec = args.get("spec")
         _require(
@@ -735,13 +690,7 @@ def _execute_ring0_tool(
         return out_news, f"已读取 {len(news_items)} 条外部催化（已防注入隔离）", None
 
     elif name == "tb_get_playbooks_and_pending_dossiers":
-        skey = str(args.get("sector_key") or "").strip().upper()
         sym = _validate_symbol(args.get("symbol"), required=False)
-        playbooks = (
-            _safe_opt_get(client, f"/api/research/playbooks/{urllib.parse.quote(skey, safe='')}")
-            if skey
-            else client.request_json("GET", "/api/research/playbooks", ring=0)
-        )
         pqs = f"?symbol={urllib.parse.quote(sym, safe='')}" if sym else ""
         pending = client.request_json("GET", f"/api/valuation/dossiers/pending{pqs}", ring=0)
         items = (
@@ -772,11 +721,8 @@ def _execute_ring0_tool(
             else None
         )
         return (
-            {
-                "playbooks": context_pack._compact_value(playbooks),
-                "pending_dossiers": context_pack._compact_value(pending),
-            },
-            f"已读取行业框架与 {len(items)} 份待审阅档案",
+            {"pending_dossiers": context_pack._compact_value(pending)},
+            f"已读取 {len(items)} 份待审阅档案",
             card_pb,
         )
 
@@ -1216,9 +1162,8 @@ def _execute_tb_explain_sector(
     citation: str,
 ) -> tuple[Any, str, dict[str, Any]]:
     enc = urllib.parse.quote(sym, safe="")
-    with ThreadPoolExecutor(max_workers=4) as pool:
+    with ThreadPoolExecutor(max_workers=3) as pool:
         f_sec = pool.submit(_safe_opt_get, client, f"/api/screens/sector?symbol={enc}&period=day")
-        f_pb = pool.submit(_safe_opt_get, client, f"/api/research/playbooks/{enc}")
         f_news = (
             pool.submit(
                 _safe_opt_get, client, f"/api/news/briefs?scope=sector&symbol={enc}&hours=72"
@@ -1227,7 +1172,6 @@ def _execute_tb_explain_sector(
             else None
         )
         sec_raw = f_sec.result()
-        pb_raw = f_pb.result()
         news_raw = f_news.result() if f_news is not None else None
 
     sd = sec_raw if isinstance(sec_raw, Mapping) else {}
@@ -1260,7 +1204,6 @@ def _execute_tb_explain_sector(
         "symbol": sym,
         "oos_accessed": False,
         "sector_detail": compact_detail,
-        "playbook": context_pack._compact_value(pb_raw),
     }
     if include_news:
         bundle["untrusted_news_data"] = context_pack.wrap_untrusted_news_data(

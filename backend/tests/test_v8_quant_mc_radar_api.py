@@ -1483,22 +1483,6 @@ def test_valuation_ret1m_technical_triggers_quick_fact_and_radar_v8_upgrades(
     )
     assert r_d2.status_code in (200, 201), r_d2.text
 
-    # Upsert an active sector playbook covering STOCK_V8
-    r_pb = client.put(
-        "/api/research/playbooks/ai_semi",
-        headers=HUMAN_HEADERS,
-        json={
-            "title": "AI 半导体买方估值剧本",
-            "primary_multiple": "NTM P/E",
-            "secondary_drivers": ["数据中心资本开支", "毛利率趋势"],
-            "peer_symbols": ["STOCK_V8", "NVDA"],
-            "thesis_md": "算力需求周期叠加软件生态护城河支撑估值中枢。",
-            "three_proofs": [{"label": "产能利用率", "detail": "先进封装满载"}],
-            "status": "active",
-        },
-    )
-    assert r_pb.status_code in (200, 201), r_pb.text
-
     # 1. Verify /api/screens/valuation populates real ret_1m_pct + fires all 3 technical triggers
     r_val = client.get("/api/screens/valuation", params={"symbols": "STOCK_V8"})
     assert r_val.status_code == 200, r_val.text
@@ -1514,7 +1498,7 @@ def test_valuation_ret1m_technical_triggers_quick_fact_and_radar_v8_upgrades(
         assert trig_by_m[m_key]["current_value"] is not None
         assert trig_by_m[m_key]["triggered"] is True
 
-    # 2. Verify /api/screens/quick-fact/STOCK_V8 attaches active dossier, pending review & playbook
+    # 2. Verify /api/screens/quick-fact/STOCK_V8 attaches active dossier & pending review
     r_qf = client.get("/api/screens/quick-fact/STOCK_V8")
     assert r_qf.status_code == 200, r_qf.text
     qf = r_qf.json()
@@ -1536,15 +1520,6 @@ def test_valuation_ret1m_technical_triggers_quick_fact_and_radar_v8_upgrades(
     assert pdr["new_base_target"] == pytest.approx(185.0, abs=0.1)
     assert pdr["delta_summary"]["key_change"] == "上调前瞻估值倍数至 23.1x"
     assert "PASS_WITH_NOTES" in (pdr["critic_summary"] or "")
-
-    assert qf["sector_playbook_summary"] is not None
-    sps = qf["sector_playbook_summary"]
-    assert sps["sector_key"] == "ai_semi"
-    assert sps["primary_multiple"] == "NTM P/E"
-    assert "STOCK_V8" in sps["peer_symbols"]
-
-    qf_trigs = {t["metric"]: t for t in qf["active_triggers"]}
-    assert all(qf_trigs[m]["triggered"] is True for m in ("ma200_pct", "dd_52w_pct", "ret_1d_pct"))
 
     # 3. Verify /api/screens/radar carries collateral_state, vol_term_hysteresis,
     #    pending_dossier_reviews, and watchlist_overview with real ret_1m_pct!

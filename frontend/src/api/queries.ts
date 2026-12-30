@@ -550,13 +550,9 @@ export type CoOccurrenceTriggerModel = S<'CoOccurrenceTriggerModel'>
 export type EventCoOccurrenceResponse = S<'EventCoOccurrenceResponse'>
 
 export type QuickFactTechnicalsModel = S<'QuickFactTechnicalsModel'>
-export type QuickFactCheckupChipModel = S<'QuickFactCheckupChipModel'>
-export type QuickFactValuationBandModel = S<'QuickFactValuationBandModel'>
-export type QuickFactReverseDcfModel = S<'QuickFactReverseDcfModel'>
-export type QuickFactPeerModel = S<'QuickFactPeerModel'>
+export type QuickFactOhlcvModel = S<'QuickFactOhlcvModel'>
 export type QuickFactActiveDossierSummaryModel = S<'QuickFactActiveDossierSummaryModel'>
 export type QuickFactPendingDossierReviewModel = S<'QuickFactPendingDossierReviewModel'>
-export type QuickFactSectorPlaybookSummaryModel = S<'QuickFactSectorPlaybookSummaryModel'>
 export type QuickFactResponse = S<'QuickFactResponse'>
 
 export type BreadthScreen = S<'BreadthScreen'>
@@ -604,11 +600,6 @@ export type ValuationScreen = S<'ValuationScreen'>
 export type ValuationFactsRow = S<'ValuationFactsRow'>
 export type ValuationMacroContextModel = S<'ValuationMacroContextModel'>
 export type ValuationSectorContextModel = S<'ValuationSectorContextModel'>
-export type ValuationPriceBandsModel = S<'ValuationPriceBandsModel'>
-export type PriceBandItemModel = S<'PriceBandItemModel'>
-export type ReverseDcfRangeModel = S<'ReverseDcfRangeModel'>
-export type ReverseDcfCellModel = S<'ReverseDcfCellModel'>
-export type BusinessModel = ValuationFactsRow['active_model']
 export type CalcMethod = S<'DossierValuationModel'>['method']
 export type HistoryStats = S<'HistoryStatsModel'>
 export type QuarterQuality = S<'QuarterQualityModel'>
@@ -836,66 +827,12 @@ export type PendingDossierItem = S<'PendingDossierItem'>
 export type PendingDossierTargetDeltaModel = S<'PendingDossierTargetDeltaModel'>
 export type PendingDossierListResponse = S<'PendingDossierListResponse'>
 
-export type SectorPlaybookItem = S<'SectorPlaybookItem'>
-export type SectorPlaybookStatus = SectorPlaybookItem['status']
-export type SectorPlaybookListResponse = S<'SectorPlaybookListResponse'>
-export type SectorPlaybooksQueryParams = {
-  status?: SectorPlaybookStatus | null
-  includeArchived?: boolean
-  include_archived?: boolean
-}
-
 export type PinnedCombinerPresetModel = S<'PinnedCombinerPresetModel'>
 export type PinnedCombinerPresetResponse = S<'PinnedCombinerPresetResponse'>
 
 export type MonteCarloPreviewResponse = S<'MonteCarloPreviewResponse'>
 export type MonteCarloPreviewMethod = MonteCarloPreviewResponse['method']
 
-// ---------------------------------------------------------------------------
-// Wave 4 Additive Contract: val-lite 7-Metric Valuation (local types until `make api`)
-// ---------------------------------------------------------------------------
-
-export type ValLiteRedFlagCode = 'margin_peak' | 'high_leverage' | 'neg_momentum' | 'sbc_heavy'
-
-export type ValLiteRedFlag = {
-  code: ValLiteRedFlagCode
-  label_zh: string
-  detail: string
-}
-
-export type ValLiteVerdict = 'cheap' | 'fair' | 'rich' | 'mixed' | 'na'
-
-export type ValLiteModel = {
-  version: string
-  status: 'ok' | 'na'
-  na_reason: string | null
-  as_of: string | null
-  latest_filing_date: string | null
-  filing_age_days: number | null
-  primary_multiple_key: 'pe' | 'ev_sales' | null
-  primary_multiple: number | null
-  primary_multiple_pct_5y: number | null
-  normalized_ep_pct: number | null
-  margin_cycle_pct_5y: number | null
-  op_margin_pct_5y: number | null
-  owner_fcf_yield_pct: number | null
-  macro_rel_excess_yield_pct: number | null
-  real10y_pct: number | null
-  spx_excess_cape_yield_pct: number | null
-  priced_in_gap_pct: number | null
-  implied_growth_pct: number | null
-  rev_cagr_3y_pct: number | null
-  discount_rate_pct: number | null
-  rev_yoy_pct: number | null
-  gm_delta_4q_pp: number | null
-  net_debt_ebitda: number | null
-  cash_runway_quarters: number | null
-  forward_eps: number | null
-  forward_pe: number | null
-  verdict: ValLiteVerdict
-  verdict_label_zh: string
-  red_flags: ValLiteRedFlag[]
-}
 export type MonteCarloPreviewQueryParams = {
   strategyId?: number
   strategy_id?: number
@@ -1552,30 +1489,6 @@ export const pendingDossiersQuery = (asOf?: string | null) => {
           signal,
         }),
         '待审增量重估档案列表读取失败',
-      ),
-  })
-}
-
-export const sectorPlaybooksQuery = (params: SectorPlaybooksQueryParams = {}) => {
-  const status = params.status ?? null
-  const includeArchived = params.includeArchived ?? params.include_archived ?? false
-  return queryOptions({
-    queryKey: ['sector-playbooks', status ?? 'all', includeArchived ? 'with-archived' : 'active-only'],
-    staleTime: Infinity,
-    gcTime: PARAMETERIZED_GC_TIME_MS,
-    retry: false,
-    queryFn: async ({ signal }): Promise<SectorPlaybookListResponse | null> =>
-      unwrapOptional(
-        await api.GET('/api/research/playbooks', {
-          params: {
-            query: {
-              ...(status ? { status } : {}),
-              ...(includeArchived ? { include_archived: true } : {}),
-            },
-          },
-          signal,
-        }),
-        '买方行业研究手册列表读取失败',
       ),
   })
 }

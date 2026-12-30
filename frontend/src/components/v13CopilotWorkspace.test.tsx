@@ -11,7 +11,6 @@ import {
   TB_CHART_FOCUS_MIME,
   useAiWorkspace,
 } from '@/components/AiWorkspaceContext'
-import { QuickFactDrawer } from '@/components/QuickFactDrawer'
 import { QuickFactProvider } from '@/components/QuickFactProvider'
 import { TelemetryPlate } from '@/components/TelemetryPlate'
 import { HotkeysProvider } from '@/lib/hotkeys'
@@ -479,8 +478,6 @@ describe('v13 Contextual 标的速览 tab & ETF Tab 2 auto-hide fallback', () =>
             as_of: '2026-12-21',
             price: 145.0,
             technicals: {},
-            checkup_chips: [],
-            auto_peers: [],
             active_triggers: [],
             recent_briefs: [],
           })
@@ -527,78 +524,6 @@ describe('v13 Contextual 标的速览 tab & ETF Tab 2 auto-hide fallback', () =>
     expect(await within(rail2).findByRole('dialog', { name: 'DeepSeek AI Copilot 抽屉' })).toBeInTheDocument()
   })
 
-  test('QuickFactDrawer falls back to Tab 1 (速览) and hides Tab 2 when switching from Stock on Tab 2 to ETF without dossiers', async () => {
-    vi.stubGlobal(
-      'fetch',
-      vi.fn(async (input: RequestInfo | URL) => {
-        const url = new URL(typeof input === 'string' ? input : input instanceof URL ? input.toString() : input.url)
-        if (url.pathname === '/api/screens/quick-fact/NVDA') {
-          return json({
-            symbol: 'NVDA',
-            name: 'NVIDIA Corp.',
-            kind: 'stock',
-            as_of: '2026-12-21',
-            price: 145.0,
-            technicals: {},
-            checkup_chips: [],
-            auto_peers: [],
-            active_triggers: [],
-            recent_briefs: [],
-          })
-        }
-        if (url.pathname === '/api/screens/quick-fact/TLT') {
-          return json({
-            symbol: 'TLT',
-            name: '20+ Year Treasury ETF',
-            kind: 'etf',
-            as_of: '2026-12-21',
-            price: 92.0,
-            technicals: {},
-            checkup_chips: [],
-            auto_peers: [],
-            active_triggers: [],
-            recent_briefs: [],
-          })
-        }
-        return json({}, 404)
-      }),
-    )
-
-    const qc = new QueryClient({ defaultOptions: { queries: { retry: false } } })
-    const { rerender } = render(
-      <QueryClientProvider client={qc}>
-        <MemoryRouter>
-          <HotkeysProvider>
-            <AiWorkspaceProvider>
-              <QuickFactDrawer symbol="NVDA" docked onClose={() => {}} />
-            </AiWorkspaceProvider>
-          </HotkeysProvider>
-        </MemoryRouter>
-      </QueryClientProvider>,
-    )
-
-    await screen.findByText(/NVIDIA Corp\./)
-    const tablist = screen.getByRole('tablist', { name: '标的速览标签' })
-    await userEvent.click(within(tablist).getByRole('tab', { name: '估值与研报' }))
-    expect(screen.getByRole('tabpanel', { name: '估值与研报' })).toBeInTheDocument()
-
-    // Switch symbol to TLT (ETF without dossiers) -> Tab 2 hides and falls back cleanly to Tab 1 (速览)
-    rerender(
-      <QueryClientProvider client={qc}>
-        <MemoryRouter>
-          <HotkeysProvider>
-            <AiWorkspaceProvider>
-              <QuickFactDrawer symbol="TLT" docked onClose={() => {}} />
-            </AiWorkspaceProvider>
-          </HotkeysProvider>
-        </MemoryRouter>
-      </QueryClientProvider>,
-    )
-
-    await screen.findByText(/20\+ Year Treasury ETF/)
-    expect(screen.queryByRole('tablist', { name: '标的速览标签' })).toBeNull()
-    expect(screen.getByRole('tabpanel', { name: '速览' })).toBeInTheDocument()
-  })
 })
 
 describe('v13 ToolTraceList collapsed summary pill', () => {

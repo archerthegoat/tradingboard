@@ -23,7 +23,6 @@ import {
   researchInboxQuery,
   searchIndexQuery,
   type SectorDetail,
-  sectorPlaybooksQuery,
   type SectorsScreen,
   sectorQuery,
   simulationsQuery,
@@ -472,7 +471,7 @@ test('v21 5-tab Daylight Layered dock exposes 1-5 hotkeys, removes READ-ONLY & /
   const nav = screen.getByRole('navigation', { name: '主导航' })
   const navLinks = within(nav).getAllByRole('link')
   expect(navLinks).toHaveLength(4)
-  expect(navLinks.map((l) => l.textContent)).toEqual(['今日决策', '自选与估值', '市场归因', '量化信号'])
+  expect(navLinks.map((l) => l.textContent)).toEqual(['今日决策', '自选与档案', '市场归因', '量化信号'])
   for (const link of navLinks) {
     expect(link.textContent ?? '').not.toMatch(/^[1-7]\b/)
   }
@@ -482,9 +481,9 @@ test('v21 5-tab Daylight Layered dock exposes 1-5 hotkeys, removes READ-ONLY & /
   const radarLink = within(nav).getByRole('link', { name: '今日决策' })
   expect(radarLink).toHaveAttribute('aria-keyshortcuts', '1')
   expect(radarLink).toHaveAttribute('title', '今日决策 · 1')
-  const portfolioLink = within(nav).getByRole('link', { name: '自选与估值' })
+  const portfolioLink = within(nav).getByRole('link', { name: '自选与档案' })
   expect(portfolioLink).toHaveAttribute('aria-keyshortcuts', '2')
-  expect(portfolioLink).toHaveAttribute('title', '自选与估值 · 2')
+  expect(portfolioLink).toHaveAttribute('title', '自选与档案 · 2')
   const marketLink = within(nav).getByRole('link', { name: '市场归因' })
   expect(marketLink).toHaveAttribute('aria-keyshortcuts', '3')
   expect(marketLink).toHaveAttribute('title', '市场归因 · 3')
@@ -566,7 +565,7 @@ test('legacy routes (/volatility, /volatility#cross-asset, /events*) redirect pr
     ['/volatility#cross-asset', /^\/market\?tab=sectors$/],
     ['/momentum?sector=XLI', /^\/market$/],
     ['/screener?preset=garp&sector=XLK', /^\/market$/],
-    ['/valuation', /^\/radar$/],
+    ['/valuation', /^\/portfolio$/],
     ['/events', /^\/quant\/lab\?tab=events$/],
     ['/events?view=radar', /^\/radar$/],
     ['/events?view=strategies&skey=foo&sv=2&stab=signal', /^\/quant\/lab\?tab=strategies&skey=foo&sv=2&stab=signal$/],
@@ -1168,7 +1167,6 @@ test('Cache hygiene + B4 + B8: no boot prefetch storm, generation sync invalidat
     quickFactQuery('NVDA'),
     marketTimelineQuery('5Y'),
     pendingDossiersQuery(),
-    sectorPlaybooksQuery(),
     combinerPresetQuery(),
     monteCarloPreviewQuery({ strategyId: 7 }),
   ]
@@ -1490,9 +1488,6 @@ test('v7.0: quickFactQuery staleTime/placeholderData fix and new read-only GET q
       if (u.pathname === '/api/valuation/dossiers/pending') {
         return json({ dossier_version: 'v1.0', as_of: '2026-11-06', count: 0, items: [] })
       }
-      if (u.pathname === '/api/research/playbooks') {
-        return json({ count: 0, items: [] })
-      }
       if (u.pathname === '/api/strategies/combine/preset') {
         return json({ preset_key: 'radar_default', configured: false, preset: null })
       }
@@ -1546,8 +1541,6 @@ test('v7.0: quickFactQuery staleTime/placeholderData fix and new read-only GET q
   expect(timeline?.range).toBe('3Y')
   const pending = await qc.fetchQuery(pendingDossiersQuery())
   expect(pending?.count).toBe(0)
-  const playbooks = await qc.fetchQuery(sectorPlaybooksQuery({ status: 'active' }))
-  expect(playbooks?.count).toBe(0)
   const preset = await qc.fetchQuery(combinerPresetQuery())
   expect(preset?.preset_key).toBe('radar_default')
   const mc = await qc.fetchQuery(
@@ -1563,7 +1556,6 @@ test('v7.0: quickFactQuery staleTime/placeholderData fix and new read-only GET q
     { method: 'GET', url: '/api/watchlist/triggers?symbol=NVDA&active_only=false' },
     { method: 'GET', url: '/api/screens/market-timeline?range=3Y' },
     { method: 'GET', url: '/api/valuation/dossiers/pending' },
-    { method: 'GET', url: '/api/research/playbooks?status=active' },
     { method: 'GET', url: '/api/strategies/combine/preset?preset_key=radar_default' },
     { method: 'GET', url: '/api/math/monte-carlo/preview?strategy_id=7&method=regime_stress&horizon_sessions=756&n_paths=1000&vol_scale=1.5&seed=99' },
   ])
@@ -1751,8 +1743,8 @@ test('v11.0: keep-alive Copilot preserves turns across $NVDA tab switch & ⌘I c
   const reopenedRail = await screen.findByTestId('docked-right-rail')
   const reopenedCopilot = await within(reopenedRail).findByRole('dialog', { name: 'DeepSeek AI Copilot 抽屉' })
   expect(reopenedCopilot).toHaveTextContent('建议跟踪 200DMA 支撑')
-  // Context page reflects /portfolio ('自选与估值') and stale NVDA focusSymbol was cleared on close!
-  expect(within(reopenedCopilot).getByLabelText('当前上下文')).toHaveTextContent('自选与估值')
+  // Context page reflects /portfolio ('自选与档案') and stale NVDA focusSymbol was cleared on close!
+  expect(within(reopenedCopilot).getByLabelText('当前上下文')).toHaveTextContent('自选与档案')
   expect(within(reopenedCopilot).queryByTestId('copilot-focus-symbol-chip')).toBeNull()
 })
 

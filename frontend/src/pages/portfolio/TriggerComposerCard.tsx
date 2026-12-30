@@ -1,437 +1,211 @@
-import { Loader2, PlusCircle } from 'lucide-react'
-import { type FormEvent, useId, useMemo, useRef, useState } from 'react'
-import type { WatchlistTriggerMetric, WatchlistTriggerOp } from '@/api/queries'
-import {
-  proposeSidecarAction,
-  type SidecarActionProposal,
-  SidecarApiError,
-} from '@/api/sidecar'
-import { type AiActionCardResolution, AiActionConfirmCard } from '@/components/AiActionConfirmCard'
+import { Loader2, Plus, Trash2 } from 'lucide-react'
+import { type FormEvent, useState } from 'react'
+import type { WatchlistTriggerItem, WatchlistTriggerMetric, WatchlistTriggerOp } from '@/api/queries'
+import { proposeSidecarAction, type SidecarActionProposal, SidecarApiError } from '@/api/sidecar'
+import { AiActionConfirmCard } from '@/components/AiActionConfirmCard'
 import { StatusBadge } from '@/components/Primitives'
-import { cn } from '@/lib/utils'
 import {
+  formatTriggerRule,
   TRIGGER_METRIC_LABELS,
   TRIGGER_METRICS,
   TRIGGER_OP_LABELS,
   TRIGGER_OPS,
 } from './portfolioData'
 
-type ComposerPreset = {
-  id: string
-  label: string
-  metric: WatchlistTriggerMetric
-  op: WatchlistTriggerOp
-  value: string
-  note: string
-}
-
-const COMPOSER_PRESETS: readonly ComposerPreset[] = [
-  {
-    id: 'pe-5y-low',
-    label: 'PE 5Y 分位 ≤ 20%',
-    metric: 'pe_pct_5y',
-    op: 'le',
-    value: '20',
-    note: '5Y 低估分位提醒',
-  },
-  {
-    id: 'ma200-break',
-    label: '200DMA 偏离 < 0%',
-    metric: 'ma200_pct',
-    op: 'lt',
-    value: '0',
-    note: '跌破 200 日均线提醒',
-  },
-  {
-    id: 'earnings-5d',
-    label: '财报倒计时 ≤ 5 天',
-    metric: 'days_to_earnings',
-    op: 'le',
-    value: '5',
-    note: '财报前 5 天提醒',
-  },
-]
-
-const VALID_SYMBOL_RE = /^[A-Z][A-Z0-9.-]{0,9}$/
-
-function formatMetricOptionLabel(metric: WatchlistTriggerMetric): string {
-  const meta = TRIGGER_METRIC_LABELS[metric]
-  const unit = meta.prefix ? ` (${meta.prefix})` : meta.suffix ? ` (${meta.suffix})` : ''
-  return `${meta.label}${unit}`
-}
-
-function parseStrictFiniteThreshold(raw: string): number | null {
-  const trimmed = raw.trim()
-  if (trimmed.length === 0) return null
-  const num = Number(trimmed)
-  if (!Number.isFinite(num)) return null
-  return num
-}
-
 /**
- * 0-LLM Visual Condition Alert Composer (`新建条件提醒`).
- * - Pure Daylight Porcelain inner well (`.tb-porcelain`, zero nested backdrop-filter).
- * - Validates symbol + strict finite numeric threshold (never coerces blank/whitespace/NaN to 0).
- * - Calls `proposeSidecarAction('propose_watchlist_trigger', ...)` and renders inline `<AiActionConfirmCard />`.
- * - Editing any input or clicking any preset immediately clears stale pending proposals without losing focus.
+ * Compact inline Ring-1 trigger editor mounted inside an expanded Watchlist row.
+ * Zero direct Core writes — every add/delete proposes via Sidecar `:4201` 0-LLM Ring 1.
  */
-export function TriggerComposerCard({
-  availableSymbols,
+export function InlineTriggerEditor({
+  symbol,
+  triggers,
+  sidecarOnline,
 }: {
-  availableSymbols: readonly string[]
+  symbol: string
+  triggers: readonly WatchlistTriggerItem[]
+  sidecarOnline: boolean
 }) {
-  const datalistId = useId()
-  const symbolInputId = useId()
-  const metricSelectId = useId()
-  const opSelectId = useId()
-  const valueInputId = useId()
-  const noteInputId = useId()
-
-  const normalizedSymbols = useMemo(
-    () =>
-      Array.from(
-        new Set(
-          availableSymbols
-            .map((s) => s.trim().toUpperCase())
-            .filter((s) => s.length > 0),
-        ),
-      ).sort(),
-    [availableSymbols],
-  )
-
-  const [symbol, setSymbol] = useState('')
-  const [metric, setMetric] = useState<WatchlistTriggerMetric>('pe_pct_5y')
+  const [metric, setMetric] = useState<WatchlistTriggerMetric>('price')
   const [op, setOp] = useState<WatchlistTriggerOp>('le')
-  const [valueText, setValueText] = useState('')
-  const [note, setNote] = useState('')
-  const [validationError, setValidationError] = useState<string | null>(null)
-  const [submitError, setSubmitError] = useState<string | null>(null)
-  const [isProposing, setIsProposing] = useState(false)
-  const [pendingProposal, setPendingProposal] = useState<SidecarActionProposal | null>(null)
+  const [valueInput, setValueInput] = useState('')
+  const [noteInput, setNoteInput] = useState('')
+  const [busy, setBusy] = useState(false)
+  const [error, setError] = useState<string | null>(null)
+  const [proposal, setProposal] = useState<SidecarActionProposal | null>(null)
 
-  const requestSeqRef = useRef(0)
-
-  const invalidateProposal = () => {
-    requestSeqRef.current += 1
-    setIsProposing(false)
-    setSubmitError(null)
-    setValidationError(null)
-    setPendingProposal((prev) => (prev === null ? prev : null))
-  }
-
-  const handleApplyPreset = (preset: ComposerPreset) => {
-    invalidateProposal()
-    setMetric(preset.metric)
-    setOp(preset.op)
-    setValueText(preset.value)
-    setNote(preset.note)
-  }
-
-  const handleResolved = (update: AiActionCardResolution) => {
-    if (update.status === 'cancelled' || update.status === 'expired') {
-      setPendingProposal((prev) =>
-        prev && prev.proposal_id === update.proposalId
-          ? { ...prev, status: update.status as SidecarActionProposal['status'] }
-          : prev,
-      )
-    } else if (update.status === 'confirmed' || update.status === 'job_succeeded') {
-      setValueText('')
-      setNote('')
-      setPendingProposal((prev) =>
-        prev && prev.proposal_id === update.proposalId
-          ? { ...prev, status: 'confirmed' }
-          : prev,
-      )
-    } else {
-      setPendingProposal((prev) =>
-        prev && prev.proposal_id === update.proposalId ? { ...prev } : prev,
-      )
-    }
-  }
-
-  const handleSubmit = async (event: FormEvent<HTMLFormElement>) => {
-    event.preventDefault()
-    const cleanSymbol = symbol.trim().toUpperCase()
-    if (!cleanSymbol) {
-      setValidationError('请填写或选择标的代码（例如 NVDA、SPY）')
-      setPendingProposal(null)
+  async function submitCreate(e: FormEvent) {
+    e.preventDefault()
+    const trimmed = valueInput.trim()
+    const num = Number(trimmed)
+    if (!trimmed || !Number.isFinite(num)) {
+      setError('请输入有效数字阈值')
       return
     }
-    if (!VALID_SYMBOL_RE.test(cleanSymbol)) {
-      setValidationError('标的代码格式无效（仅支持字母、数字、点或短横线，如 BRK.B）')
-      setPendingProposal(null)
-      return
-    }
-
-    const parsedValue = parseStrictFiniteThreshold(valueText)
-    if (parsedValue === null) {
-      setValidationError('请输入有效的有限数字阈值（不能为空白或 NaN）')
-      setPendingProposal(null)
-      return
-    }
-
-    const trimmedNote = note.trim()
-    const args: Record<string, unknown> = {
-      action: 'create',
-      symbol: cleanSymbol,
-      metric,
-      op,
-      value: parsedValue,
-    }
-    if (trimmedNote.length > 0) {
-      args.note = trimmedNote
-    } else {
-      // Optional note omitted when blank.
-    }
-
-    const seq = requestSeqRef.current + 1
-    requestSeqRef.current = seq
-    setValidationError(null)
-    setSubmitError(null)
-    setIsProposing(true)
-    setPendingProposal(null)
-
+    setBusy(true)
+    setError(null)
     try {
-      const proposal = await proposeSidecarAction('propose_watchlist_trigger', args)
-      if (requestSeqRef.current !== seq) return
-      setPendingProposal(proposal)
+      const created = await proposeSidecarAction('propose_watchlist_trigger', {
+        action: 'create',
+        symbol,
+        metric,
+        op,
+        value: num,
+        note: noteInput.trim() || undefined,
+      })
+      setProposal(created)
     } catch (err) {
-      if (requestSeqRef.current !== seq) return
-      const detail =
-        err instanceof SidecarApiError
-          ? err.detail
+      setError(
+        err instanceof SidecarApiError && err.status === 0
+          ? `Sidecar 离线，可改用 CLI：tb watchlist trigger add ${symbol} --metric ${metric} --op ${op} --value ${num}`
           : err instanceof Error
             ? err.message
-            : '生成确认提案失败，请确认 Sidecar 服务在线'
-      setSubmitError(detail)
+            : '生成触发器提案失败',
+      )
     } finally {
-      if (requestSeqRef.current === seq) {
-        setIsProposing(false)
-      }
+      setBusy(false)
     }
   }
 
-  const activeMetricMeta = TRIGGER_METRIC_LABELS[metric]
-  const unitHint = activeMetricMeta.prefix || activeMetricMeta.suffix || ''
-  const valuePlaceholder =
-    unitHint === '$'
-      ? '如 150.00'
-      : unitHint === 'x'
-        ? '如 12.5'
-        : unitHint === '天'
-          ? '如 5'
-          : unitHint === '%'
-            ? '如 20'
-            : '输入数字'
+  async function submitDelete(triggerId: number) {
+    setBusy(true)
+    setError(null)
+    try {
+      const created = await proposeSidecarAction('propose_watchlist_trigger', {
+        action: 'delete',
+        symbol,
+        trigger_id: triggerId,
+      })
+      setProposal(created)
+    } catch (err) {
+      setError(
+        err instanceof SidecarApiError && err.status === 0
+          ? `Sidecar 离线，可改用 CLI：tb watchlist trigger delete ${triggerId}`
+          : err instanceof Error
+            ? err.message
+            : '生成删除提案失败',
+      )
+    } finally {
+      setBusy(false)
+    }
+  }
 
   return (
-    <section
-      aria-label="新建条件提醒"
-      data-testid="trigger-composer-card"
-      className="tb-plate flex flex-col gap-4 p-5 text-xs"
+    <div
+      data-testid={`inline-trigger-editor-${symbol}`}
+      className="space-y-2.5 border-t border-border/70 bg-canvas/60 px-4 py-3 text-xs"
     >
       <div className="flex flex-wrap items-center justify-between gap-2">
-        <div className="flex flex-wrap items-center gap-2">
-          <PlusCircle className="h-4 w-4 text-info" aria-hidden="true" />
-          <h2 className="text-table font-semibold text-primary">新建条件提醒</h2>
-          <StatusBadge tone="info">直连确认提案</StatusBadge>
-          <StatusBadge tone="neutral">需人工一键确认</StatusBadge>
-        </div>
-        <div className="flex flex-wrap items-center gap-1.5" role="group" aria-label="快捷预设填充">
-          <span className="text-xs text-muted">快捷填充：</span>
-          {COMPOSER_PRESETS.map((preset) => (
-            <button
-              key={preset.id}
-              type="button"
-              data-testid={`trigger-preset-${preset.id}`}
-              onClick={() => handleApplyPreset(preset)}
-              className="rounded-full border border-border bg-elevated px-2.5 py-1 text-xs font-medium text-secondary transition-colors hover:border-info/45 hover:bg-hover hover:text-primary"
-            >
-              {preset.label}
-            </button>
-          ))}
-        </div>
+        <span className="font-semibold text-primary">
+          {symbol} 条件提醒（{triggers.length} 条）
+        </span>
+        {!sidecarOnline && (
+          <StatusBadge tone="warn">Sidecar 离线 · 只读模式（可使用 tb watchlist trigger CLI）</StatusBadge>
+        )}
       </div>
 
-      <form
-        noValidate
-        onSubmit={(e) => void handleSubmit(e)}
-        className="tb-porcelain flex flex-col gap-3.5 p-4"
-      >
-        <div className="grid gap-3 md:grid-cols-12">
-          <div className="flex flex-col gap-1.5 md:col-span-2">
-            <label htmlFor={symbolInputId} className="text-xs font-medium text-secondary">
-              标的
-            </label>
-            <input
-              id={symbolInputId}
-              list={datalistId}
-              type="text"
-              autoComplete="off"
-              spellCheck={false}
-              value={symbol}
-              onChange={(e) => {
-                invalidateProposal()
-                setSymbol(e.target.value)
-              }}
-              placeholder="如 NVDA"
-              className="h-9 w-full rounded-lg border border-border-strong bg-surface px-3 font-mono text-xs uppercase text-primary placeholder:normal-case placeholder:text-muted focus:border-info focus:outline-none"
-            />
-            <datalist id={datalistId}>
-              {normalizedSymbols.map((sym) => (
-                <option key={sym} value={sym} />
-              ))}
-            </datalist>
-          </div>
+      {triggers.length === 0 ? (
+        <div className="text-muted">暂无条件提醒。</div>
+      ) : (
+        <ul className="divide-y divide-border/60 rounded-md border border-border bg-surface">
+          {triggers.map((t) => (
+            <li key={t.id} className="flex items-center justify-between gap-3 px-3 py-1.5">
+              <div className="min-w-0 flex items-center gap-2">
+                <span className="font-mono text-primary">{formatTriggerRule(t.metric, t.op, t.value)}</span>
+                {t.note && <span className="truncate text-secondary">{t.note}</span>}
+              </div>
+              <button
+                type="button"
+                disabled={busy || !sidecarOnline}
+                onClick={() => void submitDelete(t.id)}
+                aria-label={`删除 ${symbol} 提醒 #${t.id}`}
+                className="inline-flex h-6 items-center gap-1 rounded border border-border-strong px-2 text-muted transition-colors hover:border-neg/40 hover:text-neg disabled:opacity-45"
+              >
+                <Trash2 className="h-3 w-3" aria-hidden="true" />
+                <span>删除</span>
+              </button>
+            </li>
+          ))}
+        </ul>
+      )}
 
-          <div className="flex flex-col gap-1.5 md:col-span-3">
-            <label htmlFor={metricSelectId} className="text-xs font-medium text-secondary">
-              指标
-            </label>
-            <select
-              id={metricSelectId}
-              value={metric}
-              onChange={(e) => {
-                invalidateProposal()
-                setMetric(e.target.value as WatchlistTriggerMetric)
-              }}
-              className="h-9 w-full rounded-lg border border-border-strong bg-surface px-2.5 text-xs text-primary focus:border-info focus:outline-none"
-            >
-              {TRIGGER_METRICS.map((m) => (
-                <option key={m} value={m}>
-                  {formatMetricOptionLabel(m)}
-                </option>
-              ))}
-            </select>
-          </div>
-
-          <div className="flex flex-col gap-1.5 md:col-span-2">
-            <label htmlFor={opSelectId} className="text-xs font-medium text-secondary">
-              比较符
-            </label>
-            <select
-              id={opSelectId}
-              value={op}
-              onChange={(e) => {
-                invalidateProposal()
-                setOp(e.target.value as WatchlistTriggerOp)
-              }}
-              className="h-9 w-full rounded-lg border border-border-strong bg-surface px-2.5 text-xs text-primary focus:border-info focus:outline-none"
-            >
-              {TRIGGER_OPS.map((item) => (
-                <option key={item} value={item}>
-                  {TRIGGER_OP_LABELS[item]}
-                </option>
-              ))}
-            </select>
-          </div>
-
-          <div className="flex flex-col gap-1.5 md:col-span-2">
-            <label htmlFor={valueInputId} className="text-xs font-medium text-secondary">
-              阈值{unitHint ? ` (${unitHint})` : ''}
-            </label>
-            <input
-              id={valueInputId}
-              data-unit={unitHint || undefined}
-              type="text"
-              inputMode="decimal"
-              value={valueText}
-              onChange={(e) => {
-                invalidateProposal()
-                setValueText(e.target.value)
-              }}
-              placeholder={valuePlaceholder}
-              className="h-9 w-full rounded-lg border border-border-strong bg-surface px-3 font-mono text-xs text-primary placeholder:text-muted focus:border-info focus:outline-none"
-            />
-          </div>
-
-          <div className="flex flex-col gap-1.5 md:col-span-3">
-            <label htmlFor={noteInputId} className="text-xs font-medium text-secondary">
-              备注（可选）
-            </label>
-            <input
-              id={noteInputId}
-              type="text"
-              maxLength={120}
-              value={note}
-              onChange={(e) => {
-                invalidateProposal()
-                setNote(e.target.value)
-              }}
-              placeholder="如：关注估值回归区间"
-              className="h-9 w-full rounded-lg border border-border-strong bg-surface px-3 text-xs text-primary placeholder:text-muted focus:border-info focus:outline-none"
-            />
-          </div>
-        </div>
-
-        <div className="flex flex-wrap items-center justify-between gap-2.5">
-          {normalizedSymbols.length > 0 ? (
-            <div className="flex flex-wrap items-center gap-1.5">
-              <span className="text-xs text-muted">快速选标：</span>
-              {normalizedSymbols.slice(0, 8).map((sym) => (
-                <button
-                  key={sym}
-                  type="button"
-                  onClick={() => {
-                    invalidateProposal()
-                    setSymbol(sym)
-                  }}
-                  className={cn(
-                    'rounded-md border px-2 py-0.5 font-mono text-xs transition-colors',
-                    symbol.trim().toUpperCase() === sym
-                      ? 'border-info/50 bg-info/10 font-semibold text-info'
-                      : 'border-border bg-elevated text-secondary hover:bg-hover hover:text-primary',
-                  )}
-                >
-                  {sym}
-                </button>
-              ))}
-            </div>
-          ) : (
-            <span className="text-xs text-muted">可手动输入任意美股或 ETF 代码</span>
-          )}
-
-          <button
-            type="submit"
-            disabled={isProposing}
-            data-testid="trigger-composer-submit-btn"
-            className="tb-btn-ivory inline-flex h-9 shrink-0 items-center gap-1.5 rounded-lg px-4 text-xs font-medium transition-opacity disabled:opacity-55"
-          >
-            {isProposing ? (
-              <Loader2 className="h-3.5 w-3.5 animate-spin text-current" aria-hidden="true" />
-            ) : (
-              <PlusCircle className="h-3.5 w-3.5 text-current" aria-hidden="true" />
-            )}
-            <span>{isProposing ? '生成确认卡…' : '生成确认提案'}</span>
-          </button>
-        </div>
-
-        {validationError && (
-          <div
-            role="alert"
-            data-testid="trigger-composer-validation-error"
-            className="rounded-lg border border-neg/30 bg-neg/[0.08] px-3 py-2 text-xs text-neg"
-          >
-            {validationError}
-          </div>
-        )}
-
-        {submitError && (
-          <div
-            role="alert"
-            data-testid="trigger-composer-submit-error"
-            className="rounded-lg border border-neg/30 bg-neg/[0.08] px-3 py-2 text-xs text-neg"
-          >
-            提案生成失败：{submitError}
-          </div>
-        )}
+      <form onSubmit={(e) => void submitCreate(e)} className="flex flex-wrap items-center gap-2">
+        <select
+          aria-label={`${symbol} 提醒指标`}
+          value={metric}
+          onChange={(e) => {
+            setMetric(e.target.value as WatchlistTriggerMetric)
+            setProposal(null)
+          }}
+          className="h-7 rounded border border-border-strong bg-surface px-2 text-xs text-primary"
+        >
+          {TRIGGER_METRICS.map((m) => (
+            <option key={m} value={m}>
+              {TRIGGER_METRIC_LABELS[m].label}
+            </option>
+          ))}
+        </select>
+        <select
+          aria-label={`${symbol} 提醒比较符`}
+          value={op}
+          onChange={(e) => {
+            setOp(e.target.value as WatchlistTriggerOp)
+            setProposal(null)
+          }}
+          className="h-7 rounded border border-border-strong bg-surface px-2 text-xs text-primary"
+        >
+          {TRIGGER_OPS.map((o) => (
+            <option key={o} value={o}>
+              {TRIGGER_OP_LABELS[o]}
+            </option>
+          ))}
+        </select>
+        <input
+          type="number"
+          step="any"
+          inputMode="decimal"
+          aria-label={`${symbol} 提醒阈值`}
+          placeholder="阈值"
+          value={valueInput}
+          onChange={(e) => {
+            setValueInput(e.target.value)
+            setProposal(null)
+          }}
+          className="h-7 w-24 rounded border border-border-strong bg-surface px-2 font-mono text-xs text-primary"
+        />
+        <input
+          type="text"
+          maxLength={80}
+          aria-label={`${symbol} 提醒备注`}
+          placeholder="备注（可选）"
+          value={noteInput}
+          onChange={(e) => setNoteInput(e.target.value)}
+          className="h-7 w-40 rounded border border-border-strong bg-surface px-2 text-xs text-primary"
+        />
+        <button
+          type="submit"
+          disabled={busy || !sidecarOnline}
+          className="inline-flex h-7 items-center gap-1 rounded border border-info/40 bg-info/10 px-2.5 text-xs font-medium text-info transition-colors hover:bg-info/20 disabled:opacity-45"
+        >
+          {busy ? <Loader2 className="h-3 w-3 animate-spin" aria-hidden="true" /> : <Plus className="h-3 w-3" aria-hidden="true" />}
+          <span>预览添加</span>
+        </button>
       </form>
 
-      {pendingProposal && (
-        <div data-testid="trigger-composer-confirm-slot" className="tb-porcelain p-2">
-          <AiActionConfirmCard proposal={pendingProposal} onResolved={handleResolved} />
-        </div>
+      {error && <div className="text-neg">{error}</div>}
+      {proposal && (
+        <AiActionConfirmCard
+          proposal={proposal}
+          onResolved={(res) => {
+            if (res.status === 'confirmed' || res.status === 'cancelled') {
+              setProposal(null)
+              if (res.status === 'confirmed') {
+                setValueInput('')
+                setNoteInput('')
+              }
+            }
+          }}
+        />
       )}
-    </section>
+    </div>
   )
 }

@@ -9,13 +9,12 @@ to pure `app.domain.dossier`.
 from __future__ import annotations
 
 import json
-import re
 import sqlite3
 from datetime import datetime
 from typing import Any, Literal
 
 from fastapi import APIRouter, Depends, Header, HTTPException, Request, Response
-from pydantic import BaseModel, ConfigDict, Field, field_validator, model_serializer
+from pydantic import BaseModel, ConfigDict, Field, model_serializer
 
 from app.data import store
 from app.deps import (
@@ -29,25 +28,20 @@ from app.deps import (
     enforce_cli_human_privilege,
     require_human_privilege,
     require_write_token,
-    resolve_request_actor,
 )
 from app.domain import dossier as d
 from app.domain import valuation as v
 from app.screens import memo
-from app.screens.valuation import ValuationFactsRow, _validate_iso_day, read_valuation_facts
+from app.screens.quick_fact import _validate_iso_day
+from app.screens.valuation import ValuationFactsRow, read_valuation_facts
 from app.universe import NON_STOCK_UNIVERSE
 
 router = APIRouter()
 
 VALID_STATE_FILTERS = frozenset({"fired", "review_due", "stale", "fresh", "unknown"})
 MAX_RESEARCH_META_BYTES = 32 * 1024
-MAX_PLAYBOOK_THESIS_CHARS = 24_000
-MAX_PLAYBOOK_PROOFS_BYTES = 16 * 1024
-SECTOR_KEY_RE = re.compile(r"^[A-Za-z0-9][A-Za-z0-9_.\-]{0,63}$")
 
 DossierDecideAction = Literal["approve", "reject", "ignore"]
-PlaybookStatus = Literal["pending_review", "active", "archived"]
-PlaybookDecideAction = Literal["approve", "archive", "reject"]
 
 
 class _StrictModel(BaseModel):
@@ -484,111 +478,6 @@ class DecideDossierResponse(BaseModel):
     dossier: StoredDossierMeta
 
 
-class PutSectorPlaybookRequest(_StrictModel):
-    title: str
-    primary_multiple: str
-    secondary_drivers: list[str] = Field(default_factory=list)
-    peer_symbols: list[str] = Field(default_factory=list)
-    thesis_md: str
-    three_proofs: dict[str, Any] | list[Any] = Field(default_factory=dict)
-    status: Literal["pending_review", "active"] = "pending_review"
-    actor: str | None = None
-
-    @field_validator("title")
-    @classmethod
-    def validate_title(cls, value: str) -> str:
-        return d.lint_research_text(value, "title", max_len=200)
-
-    @field_validator("primary_multiple")
-    @classmethod
-    def validate_primary_multiple(cls, value: str) -> str:
-        return d.lint_research_text(value, "primary_multiple", max_len=80)
-
-    @field_validator("secondary_drivers")
-    @classmethod
-    def validate_secondary_drivers(cls, items: list[str]) -> list[str]:
-        if len(items) > 20:
-            raise ValueError("secondary_drivers 最多允许 20 项")
-        else:
-            pass
-        out: list[str] = []
-        for idx, raw in enumerate(items):
-            cleaned = d.lint_research_text(raw, f"secondary_drivers[{idx}]", max_len=120)
-            out.append(cleaned)
-        return out
-
-    @field_validator("peer_symbols")
-    @classmethod
-    def validate_peer_symbols(cls, items: list[str]) -> list[str]:
-        if len(items) > 30:
-            raise ValueError("peer_symbols 最多允许 30 个代码")
-        else:
-            pass
-        out: list[str] = []
-        seen: set[str] = set()
-        for raw in items:
-            sym = raw.strip().upper()
-            if not sym:
-                continue
-            else:
-                pass
-            if d.SYMBOL_RE.fullmatch(sym) is None:
-                raise ValueError(f"peer_symbols 包含无效代码：{raw!r}")
-            else:
-                pass
-            if sym not in seen:
-                seen.add(sym)
-                out.append(sym)
-            else:
-                pass
-        return out
-
-    @field_validator("thesis_md")
-    @classmethod
-    def validate_thesis_md(cls, value: str) -> str:
-        return d.lint_research_text(value, "thesis_md", max_len=MAX_PLAYBOOK_THESIS_CHARS)
-
-    @field_validator("three_proofs")
-    @classmethod
-    def validate_three_proofs(cls, value: dict[str, Any] | list[Any]) -> dict[str, Any] | list[Any]:
-        d.lint_research_json_value(value, "three_proofs")
-        encoded = json.dumps(value, ensure_ascii=False, separators=(",", ":")).encode("utf-8")
-        if len(encoded) > MAX_PLAYBOOK_PROOFS_BYTES:
-            raise ValueError(f"three_proofs JSON 体积超过上限 {MAX_PLAYBOOK_PROOFS_BYTES} 字节")
-        else:
-            return value
-
-
-class SectorPlaybookItem(BaseModel):
-    sector_key: str
-    title: str
-    primary_multiple: str
-    secondary_drivers: list[str]
-    peer_symbols: list[str]
-    thesis_md: str
-    three_proofs: dict[str, Any] | list[Any]
-    status: PlaybookStatus
-    version: int
-    actor: str
-    updated_at: str
-
-
-class SectorPlaybookListResponse(BaseModel):
-    count: int
-    items: list[SectorPlaybookItem]
-
-
-class DecideSectorPlaybookRequest(_StrictModel):
-    action: PlaybookDecideAction
-    actor: str | None = None
-
-
-class DecideSectorPlaybookResponse(BaseModel):
-    playbook: SectorPlaybookItem
-    action: PlaybookDecideAction
-    generation: int
-
-
 def _check_write_token(
     x_tb_write_token: str | None,
     authorization: str | None,
@@ -688,16 +577,6 @@ def _serialize_optional_research_dict(
         return serialized
 
 
-def _validate_sector_key(raw: str) -> str:
-    cleaned = raw.strip()
-    if not cleaned or SECTOR_KEY_RE.fullmatch(cleaned) is None:
-        raise HTTPException(
-            422, f"sector_key 格式无效：{raw!r}（仅允许字母/数字/下划线/短横线/点，最长 64 字符）"
-        )
-    else:
-        return cleaned
-
-
 def _row_to_stored_meta(row: sqlite3.Row, content: d.DossierContent) -> StoredDossierMeta:
     return StoredDossierMeta(
         **d.canonical_content_dict(content),
@@ -729,25 +608,6 @@ def _row_to_stored_meta(row: sqlite3.Row, content: d.DossierContent) -> StoredDo
             if _row_field(row, "review_note") is not None
             else None
         ),
-    )
-
-
-def _row_to_playbook_item(row: sqlite3.Row) -> SectorPlaybookItem:
-    drivers_raw = json.loads(str(row["secondary_drivers_json"]))
-    peers_raw = json.loads(str(row["peer_symbols_json"]))
-    proofs_raw = json.loads(str(row["three_proofs_json"]))
-    return SectorPlaybookItem(
-        sector_key=str(row["sector_key"]),
-        title=str(row["title"]),
-        primary_multiple=str(row["primary_multiple"]),
-        secondary_drivers=[str(x) for x in drivers_raw] if isinstance(drivers_raw, list) else [],
-        peer_symbols=[str(x) for x in peers_raw] if isinstance(peers_raw, list) else [],
-        thesis_md=str(row["thesis_md"]),
-        three_proofs=proofs_raw if isinstance(proofs_raw, (dict, list)) else {},
-        status=row["status"],
-        version=int(row["version"]),
-        actor=str(row["actor"]),
-        updated_at=str(row["updated_at"]),
     )
 
 
@@ -786,7 +646,7 @@ def _facts_snapshot(row: ValuationFactsRow) -> d.LiveFactsSnapshot:
         eps_ttm=row.eps_ttm,
         revenue_ttm=row.revenue_ttm,
         capex_to_revenue_pct=row.capex_to_revenue_pct,
-        revenue_cagr_3y_pct=row.reverse_dcf_range.revenue_cagr_3y_pct,
+        revenue_cagr_3y_pct=row.revenue_cagr_3y_pct,
     )
 
 
@@ -1962,181 +1822,3 @@ def delete_dossier(
     else:
         pass
     return Response(status_code=204)
-
-
-@router.get(
-    "/api/research/playbooks",
-    operation_id="listSectorPlaybooks",
-    response_model=SectorPlaybookListResponse,
-)
-def list_sector_playbooks_endpoint(
-    conn: ReadConn,
-    status: PlaybookStatus | None = None,
-    include_archived: bool = False,
-    request: Request = None,  # type: ignore[assignment]
-) -> Any:
-    """List persisted buy-side sector playbooks."""
-    cache_key = f"research:playbooks:st={status or ''}:arch={int(include_archived)}"
-
-    def _build() -> SectorPlaybookListResponse:
-        rows = store.list_sector_playbooks(conn, status=status, include_archived=include_archived)
-        items = [_row_to_playbook_item(r) for r in rows]
-        return SectorPlaybookListResponse(count=len(items), items=items)
-
-    if request is not None:
-        return memo.cached_response(request, conn, cache_key, _build)
-    else:
-        return memo.remember(conn, cache_key, _build)
-
-
-@router.get(
-    "/api/research/playbooks/{sector_key}",
-    operation_id="getSectorPlaybook",
-    response_model=SectorPlaybookItem,
-)
-def get_sector_playbook_endpoint(
-    sector_key: str,
-    conn: ReadConn,
-    request: Request = None,  # type: ignore[assignment]
-) -> Any:
-    """Fetch a single sector playbook by `sector_key`."""
-    key = _validate_sector_key(sector_key)
-    cache_key = f"research:playbook:{key}"
-
-    def _build() -> SectorPlaybookItem:
-        row = store.get_sector_playbook(conn, key)
-        if row is None:
-            raise HTTPException(404, f"未找到行业研究框架 {key!r}")
-        else:
-            return _row_to_playbook_item(row)
-
-    if request is not None:
-        return memo.cached_response(request, conn, cache_key, _build)
-    else:
-        return memo.remember(conn, cache_key, _build)
-
-
-@router.put(
-    "/api/research/playbooks/{sector_key}",
-    operation_id="upsertSectorPlaybook",
-    response_model=SectorPlaybookItem,
-    dependencies=[Depends(require_write_token)],
-)
-def put_sector_playbook_endpoint(
-    sector_key: str,
-    body: PutSectorPlaybookRequest,
-    conn: Conn,
-    now: Now,
-    x_tb_write_token: str | None = Header(default=None, alias="X-TB-Write-Token"),
-    authorization: str | None = Header(default=None, alias="Authorization"),
-    request: Request = None,  # type: ignore[assignment]
-) -> SectorPlaybookItem:
-    """Create or update a buy-side sector research playbook (token-gated, privacy-linted)."""
-    _check_write_token(x_tb_write_token, authorization)
-    key = _validate_sector_key(sector_key)
-    if body.status == "active" and _is_agent_caller(request):
-        raise HTTPException(
-            status_code=403,
-            detail=(
-                "禁止 agent / TB_AGENT_TOKEN 直接将行业研究框架设为 active，"
-                "必须提交为 pending_review 并经人工审阅"
-            ),
-        )
-    else:
-        pass
-    eff_actor = resolve_request_actor(request, explicit_actor=body.actor, default="agent")
-    updated_at = now.isoformat().replace("+00:00", "Z")
-    drivers_json = json.dumps(body.secondary_drivers, ensure_ascii=False, separators=(",", ":"))
-    peers_json = json.dumps(body.peer_symbols, ensure_ascii=False, separators=(",", ":"))
-    proofs_json = json.dumps(
-        body.three_proofs, ensure_ascii=False, sort_keys=True, separators=(",", ":")
-    )
-
-    if not conn.in_transaction:
-        conn.execute("BEGIN IMMEDIATE")
-    else:
-        pass
-    try:
-        saved = store.upsert_sector_playbook(
-            conn,
-            sector_key=key,
-            title=body.title,
-            primary_multiple=body.primary_multiple,
-            secondary_drivers_json=drivers_json,
-            peer_symbols_json=peers_json,
-            thesis_md=body.thesis_md,
-            three_proofs_json=proofs_json,
-            status=body.status,
-            actor=eff_actor,
-            updated_at=updated_at,
-        )
-        store.bump_generation(conn)
-        conn.commit()
-    except Exception:
-        conn.rollback()
-        raise
-
-    memo.invalidate(conn, "research")
-    memo.invalidate(conn, "dossier")
-    memo.invalidate(conn, "valuation")
-    memo.invalidate(conn, "screen_radar")
-    memo.invalidate(conn, "status")
-    return _row_to_playbook_item(saved)
-
-
-@router.post(
-    "/api/research/playbooks/{sector_key}/decide",
-    operation_id="decideSectorPlaybook",
-    response_model=DecideSectorPlaybookResponse,
-    dependencies=[Depends(require_write_token)],
-)
-def decide_sector_playbook_endpoint(
-    sector_key: str,
-    body: DecideSectorPlaybookRequest,
-    conn: Conn,
-    now: Now,
-    x_tb_write_token: str | None = Header(default=None, alias="X-TB-Write-Token"),
-    authorization: str | None = Header(default=None, alias="Authorization"),
-    request: Request = None,  # type: ignore[assignment]
-) -> DecideSectorPlaybookResponse:
-    """Approve (`active`) or reject/archive (`archived`) a sector research playbook."""
-    _check_write_token(x_tb_write_token, authorization)
-    key = _validate_sector_key(sector_key)
-    eff_actor = resolve_request_actor(request, explicit_actor=body.actor, default="human")
-    updated_at = now.isoformat().replace("+00:00", "Z")
-
-    if not conn.in_transaction:
-        conn.execute("BEGIN IMMEDIATE")
-    else:
-        pass
-    try:
-        updated = store.decide_sector_playbook(
-            conn,
-            key,
-            action=body.action,
-            actor=eff_actor,
-            updated_at=updated_at,
-        )
-        if updated is None:
-            raise HTTPException(404, f"未找到行业研究框架 {key!r}")
-        else:
-            pass
-        gen = store.bump_generation(conn)
-        conn.commit()
-    except HTTPException:
-        conn.rollback()
-        raise
-    except Exception:
-        conn.rollback()
-        raise
-
-    memo.invalidate(conn, "research")
-    memo.invalidate(conn, "dossier")
-    memo.invalidate(conn, "valuation")
-    memo.invalidate(conn, "screen_radar")
-    memo.invalidate(conn, "status")
-    return DecideSectorPlaybookResponse(
-        playbook=_row_to_playbook_item(updated),
-        action=body.action,
-        generation=gen,
-    )

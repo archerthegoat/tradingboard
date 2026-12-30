@@ -166,10 +166,9 @@ const TOOL_LABEL_MAP: Record<string, string> = {
   tb_combine_strategies: '试算多策略组合',
   tb_get_strategy_or_event_detail: '读取策略/事件详情',
   tb_preview_monte_carlo: '试跑实时蒙特卡洛',
-  tb_calc_valuation_scenarios: '计算 Bear/Base/Bull 估值',
   tb_preview_strategy_backtest: '试跑 Dev 描述性回测',
   tb_get_news_and_inbox: '读取外部新闻简报',
-  tb_get_playbooks_and_pending_dossiers: '读取行业手册与待审队列',
+  tb_get_playbooks_and_pending_dossiers: '读取待审研究档案队列',
   tb_run_math: '执行确定性数学算子',
   tb_get_research_inbox: '读取夜间候选策略',
   tb_explain_screen_or_symbol: '一键拆解盘面或标的',
@@ -192,7 +191,7 @@ const PAGE_LABELS: Record<string, string> = {
   liquidity: '流动性详情',
   sectors: '板块轮动',
   radar: '今日决策',
-  portfolio: '自选与估值',
+  portfolio: '自选与档案',
   quant: '量化信号',
   strategies: '策略验证',
   events: '事件验证',
@@ -202,10 +201,9 @@ const SUB_TAB_LABELS: Record<string, string> = {
   holdings: '核心观察',
   plan: '待买与观察',
   watchlist: '待买与观察',
-  val_lite: '估值总表',
   triggers: '条件提醒',
   alerts: '条件提醒',
-  dossiers: '估值档案复核',
+  dossiers: '研究档案柜',
 }
 
 const MODEL_LABELS: Record<string, string> = {

@@ -697,9 +697,7 @@ def test_valuation_plan_portfolio_scoping_triggers_briefs_and_multiple_rule(
     rows = {r["symbol"]: r for r in val_res.json()["rows"]}
     assert set(rows.keys()) == {"VAL_PROF", "VAL_UNPROF"}
     assert rows["VAL_PROF"]["list_bucket"] == "plan"
-    assert rows["VAL_PROF"]["primary_multiple_rule"] == "PE"
     assert rows["VAL_UNPROF"]["list_bucket"] == "portfolio"
-    assert rows["VAL_UNPROF"]["primary_multiple_rule"] == "EV/Sales"
 
     # Triggers evaluated live
     trigs = rows["VAL_PROF"]["active_triggers"]
@@ -719,7 +717,6 @@ def test_valuation_plan_portfolio_scoping_triggers_briefs_and_multiple_rule(
     assert qf_res.status_code == 200, qf_res.text
     qf = qf_res.json()
     assert qf["list_bucket"] == "plan"
-    assert qf["primary_multiple_rule"] == "PE"
     assert len(qf["active_triggers"]) == 2
     assert len(qf["recent_briefs"]) == 1
 
@@ -728,7 +725,6 @@ def test_valuation_plan_portfolio_scoping_triggers_briefs_and_multiple_rule(
     assert cyc_res.status_code == 200
     cyc_row = cyc_res.json()["rows"][0]
     assert cyc_row["list_bucket"] == "watch"
-    assert cyc_row["primary_multiple_rule"] == "PB"
 
     # When `plan` & `portfolio` are empty, `/api/screens/valuation` falls back to `'watch'`
     conn = db.connect(db_file, readonly=False)
