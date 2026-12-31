@@ -128,6 +128,23 @@ def test_tsr_negative_return_sign_flip_and_attribution_modes() -> None:
     assert vh._is_multiple_led_froth_window(w_offset_pos) is True
     assert vh._is_multiple_led_froth_window(w_offset_neg) is False
 
+    # 2b) Exact flat fundamentals (0.0%) with +50% pure multiple rally MUST also flag froth!
+    w_flat_fund = vh.compute_log_tsr_decomposition(
+        horizon="1Y",
+        price_start=100.0,
+        price_end=150.0,
+        mult_start=10.0,
+        mult_end=15.0,
+        multiple_key="ps",
+    )
+    assert w_flat_fund.total_return_pct == pytest.approx(50.0, abs=0.05)
+    assert w_flat_fund.fundamental_change_pct == pytest.approx(0.0, abs=1e-6)
+    assert w_flat_fund.multiple_change_pct == pytest.approx(50.0, abs=0.05)
+    assert w_flat_fund.fundamental_share_pct is None
+    assert w_flat_fund.multiple_expansion_share_pct is None
+    assert w_flat_fund.attribution_mode == "offsetting"
+    assert vh._is_multiple_led_froth_window(w_flat_fund) is True
+
     # 3) Exact flat total return (0.0%) from +100% fundamentals offset by -50% multiple
     w_flat = vh.compute_log_tsr_decomposition(
         horizon="1Y",
@@ -288,7 +305,7 @@ def test_low_percentile_cyclical_base_rate_only_is_elevated_and_discloses_35pct_
     assert "拔估值" not in bub.bubble_headline
     assert "泡沫化" not in bub.bubble_headline
 
-    # Overriding margin_term to 66.5% (>= TTM 66.1%): note clears cleanly (`None`)
+    # Overriding margin_term to 65.0% (< TTM 66.1%): emits custom-override disclosure note
     res_high_ovr = vh.build_valuation_harness(
         symbol="SYN_CHIP",
         name="Synthetic Fabless Leader",
@@ -302,6 +319,69 @@ def test_low_percentile_cyclical_base_rate_only_is_elevated_and_discloses_35pct_
     )
     assert res_high_ovr.dcf_harness.steady_state_margin_note is not None
     assert "自定义调参假设 65.0%" in res_high_ovr.dcf_harness.steady_state_margin_note
+
+    # fade_fcff_10y steady_state_margin_note: blended-below-cap vs strictly capped at ceiling
+    mat_blended_stmts = _synthetic_statements(
+        rev_q_growth=0.035,
+        gm_pct=82.0,  # gm_ceiling = 39.36 -> cap_ceiling_pct = min(38.0, 39.36) = 38.0
+        op_margin_pct=40.0,  # 0.5 * 40 + 0.5 * 24 = 32.0 (< 38.0 cap!)
+        ni_margin_pct=32.0,
+        ocf_margin_pct=42.0,
+        capex_pct_rev=4.0,
+        sbc_pct_rev=3.0,
+    )
+    res_blended = vh.build_valuation_harness(
+        symbol="SYN_MAT_BLEND",
+        name="Synthetic Mature Blended",
+        bars=_bars(dates, [100.0] * len(dates)),
+        spx_bars=spx_bars,
+        us10y_bars=us10y_bars,
+        fundamentals=mat_blended_stmts,
+        xl_sector="XLK",
+    )
+    assert res_blended.dcf_harness.model_family == "fade_fcff_10y"
+    assert res_blended.dcf_harness.steady_state_margin_or_roe_pct == 32.0
+    note_blend = res_blended.dcf_harness.steady_state_margin_note
+    assert note_blend is not None
+    assert "按分型稳态行业锚均值回归假设收敛" in note_blend
+    assert "受分型稳态收敛上限" not in note_blend
+
+    # Overriding margin_term >= TTM (45.0% >= 40.0%) clears steady_state_margin_note to None
+    res_blend_above = vh.build_valuation_harness(
+        symbol="SYN_MAT_BLEND",
+        name="Synthetic Mature Blended",
+        bars=_bars(dates, [100.0] * len(dates)),
+        spx_bars=spx_bars,
+        us10y_bars=us10y_bars,
+        fundamentals=mat_blended_stmts,
+        xl_sector="XLK",
+        overrides=vh.HarnessOverrides(margin_term=45.0),
+    )
+    assert res_blend_above.dcf_harness.steady_state_margin_note is None
+
+    mat_capped_stmts = _synthetic_statements(
+        rev_q_growth=0.035,
+        gm_pct=82.0,  # cap_ceiling_pct = 38.0
+        op_margin_pct=56.0,  # 0.5 * 56 + 0.5 * 24 = 40.0 -> clamped at 38.0!
+        ni_margin_pct=44.0,
+        ocf_margin_pct=55.0,
+        capex_pct_rev=4.0,
+        sbc_pct_rev=3.0,
+    )
+    res_capped = vh.build_valuation_harness(
+        symbol="SYN_MAT_CAP",
+        name="Synthetic Mature Capped",
+        bars=_bars(dates, [100.0] * len(dates)),
+        spx_bars=spx_bars,
+        us10y_bars=us10y_bars,
+        fundamentals=mat_capped_stmts,
+        xl_sector="XLK",
+    )
+    assert res_capped.dcf_harness.model_family == "fade_fcff_10y"
+    assert res_capped.dcf_harness.steady_state_margin_or_roe_pct == 38.0
+    note_cap = res_capped.dcf_harness.steady_state_margin_note
+    assert note_cap is not None
+    assert "受分型稳态收敛上限 38.0% 约束" in note_cap
 
     _assert_clean_payload(asdict(res), check_words=True)
 

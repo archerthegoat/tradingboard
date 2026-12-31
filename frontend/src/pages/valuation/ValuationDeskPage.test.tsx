@@ -17,7 +17,7 @@ import { FairValueDumbbell } from '@/components/FairValueDumbbell'
 import { QuickFactProvider } from '@/components/QuickFactContext'
 import { QuickFactDrawer } from '@/components/QuickFactDrawer'
 import { ValuationDeskPage } from './ValuationDeskPage'
-import { resolveBubbleVerdictBadge } from './valuationDeskUtils'
+import { formatTsrOffsettingTakeaway, resolveBubbleVerdictBadge } from './valuationDeskUtils'
 
 function json(body: unknown, status = 200) {
   return new Response(JSON.stringify(body), {
@@ -1222,6 +1222,8 @@ describe('ValuationDeskPage (/valuation/:symbol)', () => {
     expect(screen.getByTestId('tsr-offsetting-note-1Y')).toHaveTextContent(
       '基本面 +95.7% 被估值倍数变动 -62.8% 抵消',
     )
+    expect(formatTsrOffsettingTakeaway(0.0, 50.0, 50.0)).toContain('单边变动接近 0%')
+    expect(formatTsrOffsettingTakeaway(0.0, 50.0, 50.0)).not.toContain('反向抵消')
     // Positive multiple change in 3Y window gets positive color (never fixed orange!)
     expect(screen.getByTestId('tsr-mult-val-3Y')).toHaveClass('text-pos')
 

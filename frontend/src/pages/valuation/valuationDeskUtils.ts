@@ -144,14 +144,20 @@ export function formatTsrOffsettingTakeaway(
   if (!isFinNum(fundamentalChangePct) || !isFinNum(multipleChangePct)) return null
   const fundTxt = fmtSignedPctVal(fundamentalChangePct, 1)
   const multTxt = fmtSignedPctVal(multipleChangePct, 1)
+  if (isFinNum(totalReturnPct) && Math.abs(totalReturnPct) < 0.05) {
+    if (Math.abs(fundamentalChangePct) < 0.05 && Math.abs(multipleChangePct) < 0.05) {
+      return '基本面与估值倍数变动均接近 0%（区间接近平盘）'
+    }
+    return `基本面 ${fundTxt} 与估值倍数变动 ${multTxt} 相抵接近平盘`
+  }
+  if (Math.abs(fundamentalChangePct) < 0.05 || Math.abs(multipleChangePct) < 0.05) {
+    return `基本面 ${fundTxt} · 估值倍数变动 ${multTxt}（单边变动接近 0%，不拆分同向占比）`
+  }
   if (fundamentalChangePct > 0 && multipleChangePct < 0) {
     return `基本面 ${fundTxt} 被估值倍数变动 ${multTxt} 抵消`
   }
   if (multipleChangePct > 0 && fundamentalChangePct < 0) {
     return `估值倍数变动 ${multTxt} 抵消了基本面 ${fundTxt} 回落`
-  }
-  if (isFinNum(totalReturnPct) && Math.abs(totalReturnPct) < 0.05) {
-    return `基本面 ${fundTxt} 与估值倍数变动 ${multTxt} 相抵接近平盘`
   }
   return `基本面 ${fundTxt} 与估值倍数变动 ${multTxt} 反向抵消（不拆分同向占比）`
 }

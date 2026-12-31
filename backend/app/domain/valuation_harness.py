@@ -1700,10 +1700,16 @@ def _build_steady_state_margin_note(
         else:
             return None
     elif m_term_base < op_margin_ttm_pct - 1e-6:
-        return (
-            f"稳态营业利润率假设 {m_term_base:.1f}%（低于当前 TTM {op_margin_ttm_pct:.1f}%，"
-            f"受分型稳态收敛上限 {cap_ceiling_pct:.1f}% 约束，可在参数沙箱自行调高试算）"
-        )
+        if m_term_base >= cap_ceiling_pct - 1e-6:
+            return (
+                f"稳态营业利润率假设 {m_term_base:.1f}%（低于当前 TTM {op_margin_ttm_pct:.1f}%，"
+                f"受分型稳态收敛上限 {cap_ceiling_pct:.1f}% 约束，可在参数沙箱自行调高试算）"
+            )
+        else:
+            return (
+                f"稳态营业利润率假设 {m_term_base:.1f}%（低于当前 TTM {op_margin_ttm_pct:.1f}%，"
+                "按分型稳态行业锚均值回归假设收敛，可在参数沙箱自行调高试算）"
+            )
     else:
         return None
 
@@ -1717,8 +1723,9 @@ def _is_multiple_led_froth_window(w: LogTsrWindow) -> bool:
             or (
                 w.attribution_mode == "offsetting"
                 and w.multiple_change_pct is not None
-                and w.multiple_change_pct > w.total_return_pct
-                and (w.fundamental_change_pct or 0.0) <= 0.0
+                and w.multiple_change_pct >= w.total_return_pct - 1e-6
+                and w.fundamental_change_pct is not None
+                and w.fundamental_change_pct <= 0.0
             )
         )
 
@@ -2919,11 +2926,21 @@ def _build_bubble_diagnostics(
         and active_tsr.fundamental_change_pct is not None
         and active_tsr.multiple_change_pct is not None
     ):
-        bullets.append(
-            f"{active_tsr.horizon} 对数回报归因：累计涨跌 {active_tsr.total_return_pct:+.1f}%"
-            f"（每股基本面变动 {active_tsr.fundamental_change_pct:+.1f}% 与估值倍数变动 "
-            f"{active_tsr.multiple_change_pct:+.1f}% 方向反向抵消，不拆分同向占比）。"
-        )
+        if (
+            abs(active_tsr.fundamental_change_pct) < 0.05
+            or abs(active_tsr.multiple_change_pct) < 0.05
+        ):
+            bullets.append(
+                f"{active_tsr.horizon} 对数回报归因：累计涨跌 {active_tsr.total_return_pct:+.1f}%"
+                f"（每股基本面变动 {active_tsr.fundamental_change_pct:+.1f}%，估值倍数变动 "
+                f"{active_tsr.multiple_change_pct:+.1f}%，单边变动接近 0%，不拆分同向占比）。"
+            )
+        else:
+            bullets.append(
+                f"{active_tsr.horizon} 对数回报归因：累计涨跌 {active_tsr.total_return_pct:+.1f}%"
+                f"（每股基本面变动 {active_tsr.fundamental_change_pct:+.1f}% 与估值倍数变动 "
+                f"{active_tsr.multiple_change_pct:+.1f}% 方向反向抵消，不拆分同向占比）。"
+            )
     else:
         pass
     if (
