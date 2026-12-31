@@ -9,7 +9,7 @@ import type {
   ValuationHarnessResponse,
   ValuationMultipleHistoryResponse,
 } from '@/api/queries'
-import { resetSidecarBaseCache } from '@/api/sidecar'
+import { invalidateScopesOnQueryClient, resetSidecarBaseCache } from '@/api/sidecar'
 import { AiWorkspaceProvider, TB_MODULE_MIME } from '@/components/AiWorkspaceContext'
 import { AiSynthesisDrawer } from '@/components/AiSynthesisDrawer'
 import { CommandPalette } from '@/components/CommandPalette'
@@ -690,6 +690,19 @@ describe('ValuationDeskPage (/valuation/:symbol)', () => {
       expect(screen.queryByTestId('valuation-override-error')).toBeNull()
     })
 
+    // Editing `市场远期 P/E (×)` from valid `170` (`fwdEps="2"`) to invalid `0` clears `fwdEps` and blocks stale submission
+    await userEvent.type(screen.getByTestId('override-fwd-pe-input'), '170')
+    expect(screen.getByTestId('override-fwd-eps-input')).toHaveValue('2')
+    await userEvent.clear(screen.getByTestId('override-fwd-pe-input'))
+    await userEvent.type(screen.getByTestId('override-fwd-pe-input'), '0')
+    expect(screen.getByTestId('override-fwd-eps-input')).toHaveValue('')
+    const countBeforeInvalidPe = observedRequests.length
+    await userEvent.click(screen.getByTestId('override-apply-btn'))
+    expect(await screen.findByTestId('valuation-override-error')).toHaveTextContent(
+      '市场远期 P/E 必须为大于 0 的有效倍数',
+    )
+    expect(observedRequests.length).toBe(countBeforeInvalidPe)
+
     // Strictly ZERO non-GET requests issued
     expect(observedRequests.length).toBeGreaterThanOrEqual(3)
     expect(observedRequests.every((r) => r.method === 'GET')).toBe(true)
@@ -741,14 +754,26 @@ describe('ValuationDeskPage (/valuation/:symbol)', () => {
       },
     }
 
+    const fetchedHistoryPaths: string[] = []
+    let releaseAnet!: () => void
+    const anetGate = new Promise<void>((resolve) => {
+      releaseAnet = resolve
+    })
+
     vi.stubGlobal(
       'fetch',
       vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
         const req = input instanceof Request ? input : new Request(input, init)
         const url = new URL(req.url)
+        if (url.pathname.startsWith('/api/valuation/history/')) {
+          fetchedHistoryPaths.push(url.pathname)
+        }
         if (url.pathname === '/api/valuation/harness/JPM') return json(finFixture)
         if (url.pathname === '/api/valuation/history/JPM') return json(buildHistoryFixture('JPM'))
-        if (url.pathname === '/api/valuation/harness/ANET') return json(unhydratedFixture)
+        if (url.pathname === '/api/valuation/harness/ANET') {
+          await anetGate
+          return json(unhydratedFixture)
+        }
         if (url.pathname === '/ai/health') {
           return json({
             status: 'ok',
@@ -780,13 +805,40 @@ describe('ValuationDeskPage (/valuation/:symbol)', () => {
       '金融负债属经营端（不适用 EV）',
     )
 
-    // Switch inline to unhydrated ticker ANET
+    // Switching FINANCIAL 5Y History tab to `EV/Sales` suppresses both chart AND summary KPIs + drag context
+    const histSection = screen.getByTestId('valuation-history-section')
+    await waitFor(() => expect(histSection).toHaveTextContent('25.20×'))
+    await userEvent.click(within(histSection).getByRole('button', { name: 'EV/Sales' }))
+    expect(histSection).toHaveTextContent('金融机构不适用 企业价值/营收 (EV/Sales) 序列')
+    expect(histSection).not.toHaveTextContent('18.90×')
+    expect(histSection).not.toHaveTextContent('13.50×')
+    const histDragStore = new Map<string, string>()
+    fireEvent.pointerDown(histSection, { button: 0, pointerType: 'mouse' })
+    fireEvent.dragStart(histSection, {
+      dataTransfer: {
+        setData: (k: string, v: string) => histDragStore.set(k, v),
+        getData: (k: string) => histDragStore.get(k) ?? '',
+        effectAllowed: 'all',
+      },
+    })
+    const parsedHistDrag = JSON.parse(histDragStore.get(TB_MODULE_MIME) ?? '{}') as {
+      data?: Record<string, unknown>
+    }
+    expect(parsedHistDrag.data?.current ?? null).toBeNull()
+    expect(parsedHistDrag.data?.median_5y ?? null).toBeNull()
+
+    // Switch inline to delayed unhydrated ticker ANET -> must NOT flash JPMorgan Chase or fire /history/ANET!
     const switcher = screen.getByTestId('valuation-ticker-input')
     await userEvent.clear(switcher)
     await userEvent.type(switcher, 'anet{Enter}')
 
+    expect(screen.queryByText(/JPMorgan Chase & Co\./)).toBeNull()
+    expect(fetchedHistoryPaths).not.toContain('/api/valuation/history/ANET')
+
+    releaseAnet()
     const unhydratedCard = await screen.findByTestId('valuation-unhydrated-card')
     expect(unhydratedCard).toHaveTextContent('ANET 当前缺少本地 SEC EDGAR 公司财报事实')
+    expect(fetchedHistoryPaths).not.toContain('/api/valuation/history/ANET')
     expect(screen.getByTestId('valuation-cli-hydrate-hint')).toHaveTextContent(
       'tb data sync-symbols ANET --scopes bars,edgar,calendar,news',
     )
@@ -1003,5 +1055,12 @@ describe('ValuationDeskPage (/valuation/:symbol)', () => {
     await userEvent.click(screen.getByRole('button', { name: '发送' }))
     const richCardLink = await screen.findByRole('link', { name: '打开 SNOW 估值体检台' })
     expect(richCardLink).toHaveAttribute('href', '/valuation/SNOW')
+
+    // Verify Sidecar Ring-1 scope invalidation marks active `['valuation-harness', 'SNOW']` stale
+    const invSpy = vi.spyOn(qc, 'invalidateQueries')
+    await invalidateScopesOnQueryClient(qc, ['valuation:SNOW', 'watchlist'])
+    const invalidatedKeys = invSpy.mock.calls.map((c) => c[0]?.queryKey)
+    expect(invalidatedKeys).toContainEqual(['valuation-harness', 'SNOW'])
+    expect(invalidatedKeys).toContainEqual(['valuation-harness'])
   })
 })

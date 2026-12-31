@@ -1316,6 +1316,13 @@ export const valuationQuery = (symbols?: string) =>
       unwrap(await api.GET('/api/screens/valuation', { params: { query: symbols ? { symbols } : {} }, signal }), '估值研究台读取失败'),
   })
 
+function keepSameSymbolData(expectedSymbol: string): typeof keepPreviousData {
+  return <T>(previousData: T | undefined): T | undefined => {
+    const sym = (previousData as { symbol?: unknown } | undefined)?.symbol
+    return sym === expectedSymbol ? previousData : undefined
+  }
+}
+
 export const valuationHarnessQuery = (
   rawSymbol: string,
   overrides: ValuationHarnessOverrides = {},
@@ -1341,13 +1348,11 @@ export const valuationHarnessQuery = (
   }
   const hasQuery = Object.keys(cleanQuery).length > 0
   return queryOptions({
-    queryKey: hasQuery
-      ? (['valuation-harness', cleaned, cleanQuery] as const)
-      : (['valuation-harness', cleaned] as const),
+    queryKey: ['valuation-harness', cleaned, ...(hasQuery ? [cleanQuery] : [])] as const,
     staleTime: Infinity,
     gcTime: PARAMETERIZED_GC_TIME_MS,
     retry: false,
-    placeholderData: keepPreviousData,
+    placeholderData: keepSameSymbolData(cleaned),
     queryFn: async ({ signal }): Promise<ValuationHarnessResponse> =>
       unwrap(
         await api.GET('/api/valuation/harness/{symbol}', {
@@ -1366,11 +1371,11 @@ export const valuationHistoryQuery = (symbol: string, asOf?: string | null) => {
   const cleaned = symbol.trim().toUpperCase()
   const cleanedAsOf = asOf?.trim() || ''
   return queryOptions({
-    queryKey: cleanedAsOf ? ['valuation-history', cleaned, cleanedAsOf] : ['valuation-history', cleaned],
+    queryKey: ['valuation-history', cleaned, ...(cleanedAsOf ? [cleanedAsOf] : [])] as const,
     staleTime: Infinity,
     gcTime: PARAMETERIZED_GC_TIME_MS,
     retry: false,
-    placeholderData: keepPreviousData,
+    placeholderData: keepSameSymbolData(cleaned),
     queryFn: async ({ signal }): Promise<ValuationMultipleHistoryResponse> =>
       unwrap(
         await api.GET('/api/valuation/history/{symbol}', {

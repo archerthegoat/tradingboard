@@ -95,25 +95,30 @@ export function ValuationDeskPage() {
     data: ValuationHarnessResponse
   } | null>(null)
 
-  if (harnessQ.data && harnessQ.data.symbol === symbol && lastValidBySym?.data !== harnessQ.data) {
-    setLastValidBySym({ symbol, data: harnessQ.data })
+  const currentHarnessData =
+    harnessQ.data && harnessQ.data.symbol === symbol ? harnessQ.data : null
+
+  if (currentHarnessData && lastValidBySym?.data !== currentHarnessData) {
+    setLastValidBySym({ symbol, data: currentHarnessData })
   }
 
   const cachedBaseData = queryClient.getQueryData<ValuationHarnessResponse>(
     valuationHarnessQuery(symbol).queryKey,
   )
   const activeData: ValuationHarnessResponse | null =
-    harnessQ.data ??
+    currentHarnessData ??
     (lastValidBySym?.symbol === symbol ? lastValidBySym.data : null) ??
-    cachedBaseData ??
+    (cachedBaseData?.symbol === symbol ? cachedBaseData : null) ??
     null
 
   const isUnhydrated = Boolean(activeData && activeData.valuation_facts === null)
 
   const historyQ = useQuery({
     ...valuationHistoryQuery(symbol, committedOverrides.as_of),
-    enabled: Boolean(symbol) && Boolean(activeData) && !isUnhydrated,
+    enabled: Boolean(symbol) && Boolean(activeData) && activeData?.symbol === symbol && !isUnhydrated,
   })
+  const currentHistoryData =
+    historyQ.data && historyQ.data.symbol === symbol ? historyQ.data : null
 
   const sidecarHealthQ = useQuery(aiHealthQueryOptions)
   const sidecarOnline = Boolean(
@@ -232,7 +237,7 @@ export function ValuationDeskPage() {
 
   const inlineOverrideError = clientFormError ?? backend422Message
 
-  if (harnessQ.isPending && !activeData) {
+  if ((harnessQ.isPending || harnessQ.isFetching) && !activeData) {
     return (
       <main className="min-h-0 flex-1 overflow-y-auto overscroll-y-contain pb-24">
         <div className="mx-auto max-w-[1360px] px-4 pt-5 sm:px-7 sm:pt-6">
@@ -570,7 +575,8 @@ export function ValuationDeskPage() {
               </div>
             ) : (
               <p className="m-0 text-xs text-muted">
-                当前 DSH 辅助侧车离线；请在终端执行上方 `tb data sync-symbols` 命令补拉后刷新本页。
+                当前 DSH 辅助侧车离线；请在终端执行上方{' '}
+                <code className="font-mono text-secondary">tb data sync-symbols</code> 命令补拉后刷新本页。
               </p>
             )}
           </section>
@@ -616,8 +622,8 @@ export function ValuationDeskPage() {
               asOf={activeData.as_of ?? null}
               route={currentRoute}
               data={activeData}
-              historyData={historyQ.data ?? null}
-              historyLoading={historyQ.isPending}
+              historyData={currentHistoryData}
+              historyLoading={historyQ.isPending || (historyQ.isFetching && !currentHistoryData)}
               selectedMetric={selectedHistoryMetric}
               onSelectMetric={(next) => setMetricChoice({ symbol, metric: next })}
               onAskCatalystDsh={handleAskCatalystDsh}

@@ -238,10 +238,13 @@ export const SHARE_BASIS_STATUS_META_ZH: Readonly<
 }
 
 export const MISSING_INPUT_LABELS_ZH: Readonly<Record<string, string>> = {
+  fundamentals: '法定财报基础数据',
   revenue_ttm: '过去12个月营收',
   op_margin_ttm: '过去12个月营业利润率',
   net_debt: '净负债 / 现金及有息债务明细',
   ocf_or_dividends: '正经营现金流或现金分红记录',
+  book_value_per_share: '每股净资产',
+  roe_ttm: '过去12个月净资产收益率',
   book_value_or_roe: '每股净资产或净资产收益率',
   shares: '稀释总股本',
   price: '最新收盘价',

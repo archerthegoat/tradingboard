@@ -838,18 +838,16 @@ export function DcfAndOverridesSection({
     onDraftChange({
       ...draft,
       fwdPeHelper: rawPe,
-      fwdEps: rawPe.trim() === '' ? '' : convertedEps !== null ? formatTrimmedNumber(convertedEps, 4) : draft.fwdEps,
+      fwdEps: convertedEps !== null ? formatTrimmedNumber(convertedEps, 4) : '',
     })
   }
 
   const handleFwdEpsChange = (rawEps: string) => {
     const parsed = Number(rawEps.trim())
     const syncedPe =
-      rawEps.trim() === ''
-        ? ''
-        : Number.isFinite(parsed) && parsed > 0
-          ? convertEpsToFwdPe(data.price, parsed)
-          : draft.fwdPeHelper
+      rawEps.trim() !== '' && Number.isFinite(parsed) && parsed > 0
+        ? convertEpsToFwdPe(data.price, parsed)
+        : ''
     onDraftChange({
       ...draft,
       fwdEps: rawEps,
@@ -1010,7 +1008,9 @@ export function DcfAndOverridesSection({
 
           <div className="flex flex-wrap items-center justify-between gap-2 pt-0.5">
             <span className="text-xs text-secondary">
-              提示：输入「市场远期 P/E (×)」（如 170）可按现价自动换算 `远期 EPS = 现价 ÷ 远期 P/E`，点击「应用重算」即通过 URL 查询重算全套泡沫与 DCF 指标。
+              提示：输入「市场远期 P/E (×)」（如 170）可按现价自动换算{' '}
+              <code className="font-mono text-primary">远期 EPS = 现价 ÷ 远期 P/E</code>
+              ，点击「应用重算」即通过 URL 查询重算全套泡沫与 DCF 指标。
             </span>
             <div className="flex shrink-0 items-center gap-2">
               <button
@@ -1131,9 +1131,13 @@ export function DcfAndOverridesSection({
                 {(dcf.missing_inputs?.length ?? 0) > 0 && (
                   <p className="mt-1 mb-0 text-warn">
                     缺少关键财务输入：
-                    {(dcf.missing_inputs ?? [])
-                      .map((k) => MISSING_INPUT_LABELS_ZH[k] ?? '关键财报科目')
-                      .join('、')}
+                    {Array.from(
+                      new Set(
+                        (dcf.missing_inputs ?? []).map(
+                          (k) => MISSING_INPUT_LABELS_ZH[k] ?? '关键财报科目',
+                        ),
+                      ),
+                    ).join('、')}
                     （严格遵循缺失不补零原则）。
                   </p>
                 )}
@@ -1240,7 +1244,7 @@ export function DcfAndOverridesSection({
                           row.high_col_fair_value,
                         ]
                         return (
-                          <tr key={row.wacc_label}>
+                          <tr key={`${row.wacc_label}-${rIdx}`}>
                             <td className="py-2 pr-2 font-mono font-medium text-secondary">
                               {row.wacc_label}
                             </td>
@@ -1312,10 +1316,10 @@ export function HistoryAndCatalystsSection({
   const activeSeriesModel = historyData ? historyData[selectedMetric] : null
   const rawDates = historyData?.dates
   const rawValues = activeSeriesModel?.values
-  const stats = activeSeriesModel?.stats ?? null
 
   const financialEvSuppressed =
     isFinancial && (selectedMetric === 'ev_sales' || selectedMetric === 'ps')
+  const stats = financialEvSuppressed ? null : (activeSeriesModel?.stats ?? null)
 
   const chartSeries = useMemo<ChartSeriesConfig[]>(() => {
     const dates = rawDates ?? []
