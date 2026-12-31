@@ -39,7 +39,7 @@ _SHARE_CLASS_DOT_RE = re.compile(r"^([A-Z]{1,4})\.([A-C])$")
 
 # Cash indices and non-US equities that Massive Stocks Basic does not serve.
 INDEX_SYMBOLS: frozenset[str] = frozenset({"SPX", "NDX", "DJI", "VIX", "RUT"})
-NON_US_EXPLICIT_SYMBOLS: frozenset[str] = frozenset({"YCA.L", "SKHY"})
+NON_US_EXPLICIT_SYMBOLS: frozenset[str] = frozenset({"YCA.L"})
 NON_STOCK_SYMBOLS: frozenset[str] = (
     INDEX_SYMBOLS | NON_US_EXPLICIT_SYMBOLS | yahoo.MACRO_BAR_SYMBOLS
 )
@@ -56,9 +56,7 @@ FX_ALL_SYMBOLS: frozenset[str] = frozenset(FX_PAIR_MAP) | FX_DERIVED_SYMBOLS
 
 # Symbols not covered by Massive Stocks/FX Basic, Longbridge, or FRED (refreshed via CBOE/CNBC
 # when available, with Yahoo best-effort non-blocking fallback).
-YAHOO_ONLY_PROPRIETARY_SYMBOLS: frozenset[str] = frozenset(
-    {"RUT", "MOVE", "COPPER", "YCA.L", "SKHY"}
-)
+YAHOO_ONLY_PROPRIETARY_SYMBOLS: frozenset[str] = frozenset({"RUT", "MOVE", "COPPER", "YCA.L"})
 
 
 class MassiveConfigError(RuntimeError):
@@ -139,7 +137,7 @@ def is_stock_symbol(symbol: str) -> bool:
 def canonical_stock_symbol(symbol: str) -> str:
     """Normalize US share-class dot tickers (`BRK.B`/`BF.B`) to canonical hyphen (`BRK-B`).
 
-    Explicit non-US/index/macro symbols (e.g. `YCA.L`, `SKHY`) and non-share-class exchange
+    Explicit non-US/index/macro symbols (e.g. `YCA.L`) and non-share-class exchange
     suffixes (e.g. `CCO.TO`, `000660.KS`) are preserved unchanged.
     """
     upper = symbol.strip().upper()

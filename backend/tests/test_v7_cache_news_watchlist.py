@@ -1007,14 +1007,12 @@ def test_daily_flow_plan_promotes_all_us_custom_basket_members_into_core(isolate
         ordered, tail = pipeline_datasets.daily_flow_plan(conn, max_symbols=250, ssga_top_n=10)
         ordered_set = set(ordered)
 
-        us_basket_members = {
-            m for members in BASKET_MEMBERS.values() for m in members if m != "SKHY"
-        }
+        us_basket_members = {m for members in BASKET_MEMBERS.values() for m in members}
         assert len(us_basket_members) == 83
-        # Every US custom sector basket member MUST be in Core (never in tail, never dropped!).
+        # Every US custom sector basket member (incl. SKHY Nasdaq ADR) MUST be in Core.
         assert us_basket_members <= ordered_set
         assert (us_basket_members & tail) == set()
-        assert "SKHY" not in ordered_set
+        assert "SKHY" in ordered_set
         for core_etf in (*CORE_INDEX_FLOW_ETFS, *SECTOR_ETFS):
             if core_etf not in BASKET_MEMBERS:
                 assert core_etf in ordered_set and core_etf not in tail

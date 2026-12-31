@@ -1668,7 +1668,7 @@
             "breadth_sma50_pct": null,
             "leader_count": null,
             "spec_count": null,
-            "flow_coverage": "0/8",
+            "flow_coverage": "0/7",
             "trend_enum": {
               "code": "insufficient_history",
               "label": "历史不足"
