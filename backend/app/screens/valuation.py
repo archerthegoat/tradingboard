@@ -293,7 +293,7 @@ class ValuationCalcRequest(BaseModel):
     discount_rate: float | None = None
     terminal_growth: float = v.TERMINAL_GROWTH
     years: int = 5
-    bear_fcf_haircut: float = 0.0
+    bear_fcf_haircut: float = 0.85
 
 
 class ScenarioOutputModel(BaseModel):

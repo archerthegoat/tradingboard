@@ -54,7 +54,10 @@ def test_ring0_allowlist_and_brief_prompt_v24_contract() -> None:
         ("GET", "/api/screens/quick-fact/SYNA"),
     ):
         got_m, _got_p, _ = tb_client.validate_and_normalize_core_request(
-            method, path, ring=0, json_body={"method": "forward_pe", "bear": 15, "base": 20, "bull": 25}
+            method,
+            path,
+            ring=0,
+            json_body={"method": "forward_pe", "bear": 15, "base": 20, "bull": 25}
             if method == "POST"
             else None,
         )
@@ -75,7 +78,11 @@ def test_ring0_allowlist_and_brief_prompt_v24_contract() -> None:
     assert "inactive_spy_above_200dma" not in brief_prompt
     assert "20日实现波动率" in brief_prompt
     assert "行内代码反引号" in brief_prompt
-    for raw_id in ("xl_rel_1d_available", "theme_rel_1d_available", "flow_1d_large_net"):
+    for raw_id in (
+        "xl_rel_1d_available",
+        "theme_rel_1d_available",
+        "flow_1d_large_net",
+    ):
         assert raw_id not in brief_prompt
 
     harness_prompt = context_pack.HARNESS_SYSTEM_PROMPT
@@ -203,15 +210,56 @@ def test_tb_get_ticker_valuation_bundle_full_and_missing_etf() -> None:
         elif path == "/api/valuation/history/SYNA":
             return _FakeHTTPResponse(
                 {
+                    "version": "valuation_history/1",
                     "symbol": "SYNA",
+                    "as_of": "2026-12-29",
+                    "share_basis": {"status": "verified", "events": []},
+                    "pe": {
+                        "metric": "pe",
+                        "label": "PE (TTM 总额口径)",
+                        "stats": {
+                            "current": 22.0,
+                            "median": 20.0,
+                            "percentile_5y": 64.0,
+                        },
+                        "values": [19.0, 20.0, 22.0],
+                    },
+                    "pb": {
+                        "metric": "pb",
+                        "label": "PB (市净率)",
+                        "stats": {"current": 5.2, "median": 4.8, "percentile_5y": 58.0},
+                        "values": [4.5, 4.8, 5.2],
+                    },
+                    "ps": {
+                        "metric": "ps",
+                        "label": "PS (市销率)",
+                        "stats": {"current": 8.4, "median": 7.5, "percentile_5y": 70.0},
+                        "values": [7.0, 7.5, 8.4],
+                    },
+                    "ev_sales": {
+                        "metric": "ev_sales",
+                        "label": "EV / Sales",
+                        "stats": {"current": 8.0, "median": 7.1, "percentile_5y": 69.0},
+                        "values": [6.6, 7.1, 8.0],
+                    },
+                }
+            )
+        elif path == "/api/valuation/history/SYNB":
+            return _FakeHTTPResponse(
+                {
+                    "symbol": "SYNB",
                     "as_of": "2026-12-29",
                     "share_basis": {"status": "verified", "events": []},
                     "series": [
                         {
                             "metric": "pe",
                             "label": "PE",
-                            "stats": {"current": 22.0, "median": 20.0, "percentile_5y": 64.0},
-                            "values": [19.0, 20.0, 22.0],
+                            "stats": {
+                                "current": 15.0,
+                                "median": 14.0,
+                                "percentile_5y": 55.0,
+                            },
+                            "values": [13.0, 14.0, 15.0],
                         }
                     ],
                 }
@@ -223,7 +271,12 @@ def test_tb_get_ticker_valuation_bundle_full_and_missing_etf() -> None:
                     "name": "Synth Corp",
                     "price": 120.5,
                     "ret_1d_pct": 1.25,
-                    "technicals": {"ema20": 118.0, "ma50": 112.0, "ma200": 100.0, "atr14_pct": 2.4},
+                    "technicals": {
+                        "ema20": 118.0,
+                        "ma50": 112.0,
+                        "ma200": 100.0,
+                        "atr14_pct": 2.4,
+                    },
                     "recent_briefs": [
                         {
                             "scope": "ticker",
@@ -231,7 +284,11 @@ def test_tb_get_ticker_valuation_bundle_full_and_missing_etf() -> None:
                             "summary": "Synth earnings beat.",
                         }
                     ],
-                    "active_dossier_summary": {"symbol": "SYNA", "version": 2, "status": "active"},
+                    "active_dossier_summary": {
+                        "symbol": "SYNA",
+                        "version": 2,
+                        "status": "active",
+                    },
                     "pending_dossier_review": {"symbol": "SYNA", "version": 3},
                 }
             )
@@ -255,7 +312,9 @@ def test_tb_get_ticker_valuation_bundle_full_and_missing_etf() -> None:
                 fp=io.BytesIO(json.dumps({"detail": "not found"}).encode("utf-8")),
             )
 
-    client = tb_client.TradingBoardClient(base_url="http://127.0.0.1:4200", opener=_opener)
+    client = tb_client.TradingBoardClient(
+        base_url="http://127.0.0.1:4200", opener=_opener
+    )
     cit = "[tb_data_hash:abcdef123456]"
 
     out_full, _sum_full, card_full = tool_harness._execute_ring0_tool(
@@ -269,7 +328,21 @@ def test_tb_get_ticker_valuation_bundle_full_and_missing_etf() -> None:
     assert out_full["oos_accessed"] is False
     assert out_full["valuation_facts"]["revenue_yoy_pct"] is None
     assert out_full["multiple_history"]["share_basis"]["status"] == "verified"
+    assert set(out_full["multiple_history"]["metrics"]) == {
+        "pe",
+        "pb",
+        "ps",
+        "ev_sales",
+    }
     assert out_full["multiple_history"]["metrics"]["pe"]["stats"]["median"] == 20.0
+    assert out_full["multiple_history"]["metrics"]["pb"]["stats"]["current"] == 5.2
+    assert (
+        out_full["multiple_history"]["metrics"]["ps"]["stats"]["percentile_5y"] == 70.0
+    )
+    assert (
+        out_full["multiple_history"]["metrics"]["ev_sales"]["stats"]["current"] == 8.0
+    )
+    assert "values" not in out_full["multiple_history"]["metrics"]["pe"]
     assert out_full["active_dossier_summary"]["version"] == 2
     assert out_full["pending_dossier_review"]["version"] == 3
     assert "recent_briefs" not in out_full["quick_fact"]
@@ -278,6 +351,16 @@ def test_tb_get_ticker_valuation_bundle_full_and_missing_etf() -> None:
     assert out_full["missing_notes"] == []
     assert card_full is not None
     assert all(m == "GET" for m, _ in seen)
+
+    # Legacy `series`-array mock compatibility still resolves `metrics`.
+    out_legacy, _sum_leg, _card_leg = tool_harness._execute_ring0_tool(
+        "tb_get_ticker_valuation_bundle",
+        {"symbol": "SYNB"},
+        client=client,
+        inbox_reader=None,
+        citation=cit,
+    )
+    assert out_legacy["multiple_history"]["metrics"]["pe"]["stats"]["median"] == 14.0
 
     # ETF / missing-EDGAR case stays honest with null (never zero-filled).
     out_etf, _sum_etf, _card_etf = tool_harness._execute_ring0_tool(
@@ -293,7 +376,9 @@ def test_tb_get_ticker_valuation_bundle_full_and_missing_etf() -> None:
     assert len(out_etf["missing_notes"]) == 2
 
 
-def test_tb_calc_valuation_model_proxies_deterministically_and_blocks_bad_specs() -> None:
+def test_tb_calc_valuation_model_proxies_deterministically_and_blocks_bad_specs() -> (
+    None
+):
     seen: list[tuple[str, str, dict[str, Any]]] = []
 
     def _opener(req: Any, timeout: float = 20.0) -> _FakeHTTPResponse:
@@ -342,7 +427,9 @@ def test_tb_calc_valuation_model_proxies_deterministically_and_blocks_bad_specs(
             }
         )
 
-    client = tb_client.TradingBoardClient(base_url="http://127.0.0.1:4200", opener=_opener)
+    client = tb_client.TradingBoardClient(
+        base_url="http://127.0.0.1:4200", opener=_opener
+    )
     cit = "[tb_data_hash:abcdef123456]"
     out, _summary, card = tool_harness._execute_ring0_tool(
         "tb_calc_valuation_model",

@@ -48,13 +48,14 @@ from app.universe import (
     XL,
     SectorAssetClass,
     ThemeMemberRole,
+    load_spx_sectors,
     sector_asset_class,
 )
 
 router = APIRouter()
 
 SPX_MEMBERS = Path(__file__).resolve().parents[1] / "data" / "spx_members.json"
-SPX_SECTORS = Path(__file__).resolve().parents[1] / "data" / "spx_sectors.json"
+_spx_sectors = load_spx_sectors
 
 LABELS = {s: label for s, label, _ in TRACKED}
 LABELS.update(BASKET_LABELS)
@@ -473,14 +474,6 @@ def _large_net_from_books(
 def _spx_members() -> list[str]:
     loaded = json.loads(SPX_MEMBERS.read_text()) if SPX_MEMBERS.is_file() else []
     return [symbol for symbol in loaded if isinstance(symbol, str)]
-
-
-def _spx_sectors() -> dict[str, str]:
-    loaded = json.loads(SPX_SECTORS.read_text()) if SPX_SECTORS.is_file() else {}
-    if not isinstance(loaded, dict):
-        return {}
-    else:
-        return {k: v for k, v in loaded.items() if isinstance(k, str) and isinstance(v, str)}
 
 
 def _spx_sector_members_map() -> dict[str, tuple[str, ...]]:

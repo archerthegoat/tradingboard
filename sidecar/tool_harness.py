@@ -545,13 +545,45 @@ def _execute_ring0_tool(
         if hist_valid:
             assert isinstance(hist_raw, Mapping)
             series_stats: dict[str, Any] = {}
-            raw_series = hist_raw.get("series")
-            for item in raw_series if isinstance(raw_series, list) else ():
-                if isinstance(item, Mapping) and item.get("metric"):
-                    series_stats[str(item["metric"])] = {
+            for k in ("pe", "pb", "ps", "ev_sales"):
+                item = hist_raw.get(k)
+                if isinstance(item, Mapping) and isinstance(item.get("stats"), Mapping):
+                    metric_key = str(item.get("metric") or k)
+                    series_stats[metric_key] = {
                         "label": item.get("label"),
                         "stats": context_pack._compact_value(item.get("stats")),
                     }
+                else:
+                    pass
+            for k, item in hist_raw.items():
+                if (
+                    k not in series_stats
+                    and k not in {"pe", "pb", "ps", "ev_sales"}
+                    and isinstance(item, Mapping)
+                    and isinstance(item.get("stats"), Mapping)
+                    and ("label" in item or "metric" in item)
+                ):
+                    metric_key = str(item.get("metric") or k)
+                    if metric_key not in series_stats:
+                        series_stats[metric_key] = {
+                            "label": item.get("label"),
+                            "stats": context_pack._compact_value(item.get("stats")),
+                        }
+                    else:
+                        pass
+                else:
+                    pass
+            raw_series = hist_raw.get("series")
+            for item in raw_series if isinstance(raw_series, list) else ():
+                if isinstance(item, Mapping) and item.get("metric"):
+                    metric_key = str(item["metric"])
+                    if metric_key not in series_stats:
+                        series_stats[metric_key] = {
+                            "label": item.get("label"),
+                            "stats": context_pack._compact_value(item.get("stats")),
+                        }
+                    else:
+                        pass
                 else:
                     pass
             hist_compact = {

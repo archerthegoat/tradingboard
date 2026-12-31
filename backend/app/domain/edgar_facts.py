@@ -71,6 +71,23 @@ FINANCIAL_INDICATOR_CONCEPTS: frozenset[str] = frozenset(
         "InsuranceServicesRevenue",
     }
 )
+FINANCIAL_BALANCE_CONCEPTS: frozenset[str] = frozenset(
+    {
+        "Deposits",
+        "InterestBearingDepositLiabilities",
+        "NoninterestBearingDepositLiabilities",
+        "InterestBearingDepositLiabilitiesDomestic",
+        "NoninterestBearingDepositLiabilitiesDomestic",
+        "InterestAndFeeIncomeLoansAndLeases",
+        "InterestExpenseDeposits",
+        "LoansAndLeasesReceivableNetReportedAmount",
+        "ProvisionForLoanAndLeaseLosses",
+        "ProvisionForLoanLossesExpensed",
+        "PolicyholderBenefitsAndClaimsIncurredNet",
+        "LiabilityForFuturePolicyBenefits",
+        "UnearnedPremiums",
+    }
+)
 # Composite revenue fallbacks for banks/insurers that omit a single total revenue tag.
 REVENUE_COMPOSITE_PAIRS: tuple[tuple[str, str], ...] = (
     ("InterestIncomeExpenseNet", "NoninterestIncome"),
@@ -146,25 +163,54 @@ RECEIVABLES_CONCEPTS: tuple[str, ...] = (
     "ReceivablesNetCurrent",
     "AccountsNotesAndLoansReceivableNetCurrent",
 )
-LT_DEBT_NONCURRENT_CONCEPTS: tuple[str, ...] = ("LongTermDebtNoncurrent",)
+LIABILITIES_CONCEPTS: tuple[str, ...] = (
+    "Liabilities",
+    "LiabilitiesAndStockholdersEquity",
+)
+LT_DEBT_NONCURRENT_CONCEPTS: tuple[str, ...] = (
+    "LongTermDebtNoncurrent",
+    "ConvertibleDebtNoncurrent",
+    "ConvertibleLongTermNotesPayable",
+    "LongTermNotesPayable",
+    "SeniorLongTermNotes",
+    "OtherLongTermDebtNoncurrent",
+)
 LT_DEBT_TOTAL_CONCEPTS: tuple[str, ...] = (
     "LongTermDebt",
     "LongTermDebtAndCapitalLeaseObligations",
+    "ConvertibleDebt",
+    "ConvertibleNotesPayable",
+    "OtherLongTermDebt",
 )
 DEBT_CURRENT_CONCEPTS: tuple[str, ...] = ("DebtCurrent",)
-LT_DEBT_CURRENT_CONCEPTS: tuple[str, ...] = ("LongTermDebtCurrent",)
-ST_DEBT_CONCEPTS: tuple[str, ...] = (
-    "DebtCurrent",
+LT_DEBT_CURRENT_CONCEPTS: tuple[str, ...] = (
     "LongTermDebtCurrent",
-    "ShortTermBorrowings",
-    "CommercialPaper",
+    "LongTermDebtAndCapitalLeaseObligationsCurrent",
+    "ConvertibleDebtCurrent",
+    "ConvertibleNotesPayableCurrent",
 )
-# Used when combined `LongTermDebt` is present or to sum alongside `LongTermDebtCurrent`.
+# Used when combined `LongTermDebt` is present or to sum alongside `LT_DEBT_CURRENT_CONCEPTS`.
 ST_ONLY_DEBT_CONCEPTS: tuple[str, ...] = (
     "ShortTermBorrowings",
     "CommercialPaper",
+    "NotesPayableCurrent",
+    "OtherShortTermBorrowings",
+)
+ST_DEBT_CONCEPTS: tuple[str, ...] = (
+    *DEBT_CURRENT_CONCEPTS,
+    *LT_DEBT_CURRENT_CONCEPTS,
+    *ST_ONLY_DEBT_CONCEPTS,
 )
 TOTAL_DEBT_FALLBACK_CONCEPTS: tuple[str, ...] = ("DebtAndCapitalLeaseObligations",)
+DEBT_ZERO_VERIFIED_CONCEPT = "DebtZeroVerified"
+CURATED_DEBT_CONCEPTS: frozenset[str] = frozenset(
+    {
+        *LT_DEBT_NONCURRENT_CONCEPTS,
+        *LT_DEBT_TOTAL_CONCEPTS,
+        *ST_DEBT_CONCEPTS,
+        *TOTAL_DEBT_FALLBACK_CONCEPTS,
+    }
+)
 COVER_PAGE_SHARES_CONCEPT = "EntityCommonStockSharesOutstanding"
 DEI_CONCEPTS: frozenset[str] = frozenset({COVER_PAGE_SHARES_CONCEPT})
 
@@ -184,6 +230,7 @@ CURATED_CONCEPTS: frozenset[str] = frozenset(
         *CAPEX_CONCEPTS,
         *SBC_CONCEPTS,
         *EQUITY_CONCEPTS,
+        *LIABILITIES_CONCEPTS,
         *CASH_AND_ST_CONCEPTS,
         *CASH_CONCEPTS,
         *ST_INVESTMENTS_CONCEPTS,
@@ -192,6 +239,7 @@ CURATED_CONCEPTS: frozenset[str] = frozenset(
         *LT_DEBT_TOTAL_CONCEPTS,
         *ST_DEBT_CONCEPTS,
         *TOTAL_DEBT_FALLBACK_CONCEPTS,
+        DEBT_ZERO_VERIFIED_CONCEPT,
         *DEI_CONCEPTS,
     }
 )
@@ -238,6 +286,7 @@ SECTOR_FUNDAMENTAL_CONCEPTS: frozenset[str] = frozenset(
         *DILUTED_SHARES_CONCEPTS,
         *DILUTED_EPS_CONCEPTS,
         *EQUITY_CONCEPTS,
+        *LIABILITIES_CONCEPTS,
         *CASH_AND_ST_CONCEPTS,
         *CASH_CONCEPTS,
         *ST_INVESTMENTS_CONCEPTS,
@@ -245,6 +294,7 @@ SECTOR_FUNDAMENTAL_CONCEPTS: frozenset[str] = frozenset(
         *LT_DEBT_TOTAL_CONCEPTS,
         *ST_DEBT_CONCEPTS,
         *TOTAL_DEBT_FALLBACK_CONCEPTS,
+        DEBT_ZERO_VERIFIED_CONCEPT,
         COVER_PAGE_SHARES_CONCEPT,
     }
 )
@@ -915,7 +965,8 @@ def _is_financial_filer(
     else:
         pass
     return any(
-        concept in FINANCIAL_INDICATOR_CONCEPTS and bool(bucket)
+        (concept in FINANCIAL_INDICATOR_CONCEPTS or concept in FINANCIAL_BALANCE_CONCEPTS)
+        and bool(bucket)
         for (concept, _), bucket in by_concept_unit.items()
     )
 
@@ -957,6 +1008,7 @@ def facts_to_valuation_from_resolved(
 
     ic = iso_cache if iso_cache is not None else {}
     dc = dur_cache if dur_cache is not None else {}
+    is_financial = _is_financial_filer(by_concept_unit, submission)
 
     rev_q: dict[date, _DurationPoint] = {}
     cost_q: dict[date, _DurationPoint] = {}
@@ -979,7 +1031,7 @@ def facts_to_valuation_from_resolved(
         rev_last = _select_duration_series(
             by_concept_unit, first_filed_map, REVENUE_LAST_RESORT_CONCEPTS, "USD", ic, dc
         )
-        if _is_financial_filer(by_concept_unit, submission):
+        if is_financial:
             rev_raw = _select_duration_series(
                 by_concept_unit, first_filed_map, FINANCIAL_REVENUE_CONCEPTS, "USD", ic, dc
             )
@@ -1071,6 +1123,7 @@ def facts_to_valuation_from_resolved(
         pass
 
     equity_bs: dict[date, _InstantPoint] = {}
+    liab_bs: dict[date, _InstantPoint] = {}
     cash_st_bs: dict[date, _InstantPoint] = {}
     cash_bs: dict[date, _InstantPoint] = {}
     st_inv_bs: dict[date, _InstantPoint] = {}
@@ -1081,9 +1134,13 @@ def facts_to_valuation_from_resolved(
     lt_cur_bs: dict[date, _InstantPoint] = {}
     st_only_bs: dict[date, _InstantPoint] = {}
     tot_debt_bs: dict[date, _InstantPoint] = {}
+    debt_zero_bs: dict[date, _InstantPoint] = {}
     if include_balance:
         equity_bs = _select_instant_series(
             by_concept_unit, first_filed_map, EQUITY_CONCEPTS, "USD", ic
+        )
+        liab_bs = _select_instant_series(
+            by_concept_unit, first_filed_map, LIABILITIES_CONCEPTS, "USD", ic
         )
         cash_st_bs = _select_instant_series(
             by_concept_unit, first_filed_map, CASH_AND_ST_CONCEPTS, "USD", ic
@@ -1113,6 +1170,9 @@ def facts_to_valuation_from_resolved(
         tot_debt_bs = _select_instant_series(
             by_concept_unit, first_filed_map, TOTAL_DEBT_FALLBACK_CONCEPTS, "USD", ic
         )
+        debt_zero_bs = _select_instant_series(
+            by_concept_unit, first_filed_map, (DEBT_ZERO_VERIFIED_CONCEPT,), "USD", ic
+        )
     else:
         pass
 
@@ -1128,7 +1188,17 @@ def facts_to_valuation_from_resolved(
     )
     bs_dates = (
         _canonical_dates(
-            [list(equity_bs), list(cash_st_bs), list(cash_bs), list(lt_nc_bs), list(lt_tot_bs)]
+            [
+                list(equity_bs),
+                list(cash_st_bs),
+                list(cash_bs),
+                list(lt_nc_bs),
+                list(lt_tot_bs),
+                list(debt_cur_bs),
+                list(lt_cur_bs),
+                list(st_only_bs),
+                list(tot_debt_bs),
+            ]
         )
         if include_balance
         else []
@@ -1277,6 +1347,7 @@ def facts_to_valuation_from_resolved(
     if bs_dates:
         bs_iter = bs_dates[-1:] if latest_balance_only else bs_dates
         eq_k = sorted(equity_bs)
+        liab_k = sorted(liab_bs)
         cst_k = sorted(cash_st_bs)
         ca_k = sorted(cash_bs)
         sti_k = sorted(st_inv_bs)
@@ -1287,8 +1358,10 @@ def facts_to_valuation_from_resolved(
         lt_cur_k = sorted(lt_cur_bs)
         st_only_k = sorted(st_only_bs)
         tot_debt_k = sorted(tot_debt_bs)
+        debt_zero_k = sorted(debt_zero_bs)
         for d in bs_iter:
             eq_pt = _nearest_instant(equity_bs, eq_k, d)
+            liab_pt = _nearest_instant(liab_bs, liab_k, d)
             cst_pt = _nearest_instant(cash_st_bs, cst_k, d)
             ca_pt = _nearest_instant(cash_bs, ca_k, d)
             sti_pt = _nearest_instant(st_inv_bs, sti_k, d)
@@ -1299,6 +1372,7 @@ def facts_to_valuation_from_resolved(
             lt_cur_pt = _nearest_instant(lt_cur_bs, lt_cur_k, d)
             st_only_pt = _nearest_instant(st_only_bs, st_only_k, d)
             tot_d_pt = _nearest_instant(tot_debt_bs, tot_debt_k, d)
+            debt_zero_pt = _nearest_instant(debt_zero_bs, debt_zero_k, d)
 
             # Resolve current debt without omitting CommercialPaper/ShortTermBorrowings alongside
             # LongTermDebtCurrent when combined `DebtCurrent` is absent.
@@ -1323,6 +1397,7 @@ def facts_to_valuation_from_resolved(
             else:
                 pass
 
+            used_debt_zero = False
             total_debt: float | None = None
             if lt_nc_pt is not None:
                 total_debt = lt_nc_pt.value + (
@@ -1336,6 +1411,15 @@ def facts_to_valuation_from_resolved(
                 total_debt = tot_d_pt.value
             elif current_debt_val is not None:
                 total_debt = current_debt_val
+            elif (
+                debt_zero_pt is not None
+                and not is_financial
+                and eq_pt is not None
+                and liab_pt is not None
+                and cash_and_st is not None
+            ):
+                total_debt = 0.0
+                used_debt_zero = True
             else:
                 pass
 
@@ -1359,6 +1443,7 @@ def facts_to_valuation_from_resolved(
                     lt_cur_pt,
                     st_only_pt,
                     tot_d_pt,
+                    debt_zero_pt if used_debt_zero else None,
                 )
                 if pt is not None
             ]

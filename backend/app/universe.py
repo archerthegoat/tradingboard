@@ -1,7 +1,10 @@
 """Instruments fixed in code: the index list, symbols tracked for the dashboard and sector pages,
 and the first-run watch list."""
 
+import json
 from dataclasses import dataclass
+from functools import lru_cache
+from pathlib import Path
 from typing import Literal
 
 SectorAssetClass = Literal["etf", "basket"]
@@ -75,6 +78,32 @@ TRACKED = [
 ]
 
 XL = ["XLK", "XLC", "XLY", "XLP", "XLE", "XLF", "XLV", "XLI", "XLB", "XLU", "XLRE"]
+_XL_SET: frozenset[str] = frozenset(XL)
+SPX_SECTORS_PATH: Path = Path(__file__).resolve().parent / "data" / "spx_sectors.json"
+
+
+@lru_cache(maxsize=4)
+def _cached_spx_sectors(path: Path) -> tuple[tuple[str, str], ...]:
+    try:
+        raw = json.loads(path.read_text(encoding="utf-8"))
+    except (OSError, ValueError):
+        return ()
+    if not isinstance(raw, dict):
+        return ()
+    else:
+        return tuple(
+            (str(sym).strip().upper(), str(etf).strip().upper())
+            for sym, etf in raw.items()
+            if isinstance(sym, str)
+            and isinstance(etf, str)
+            and str(sym).strip()
+            and str(etf).strip().upper() in _XL_SET
+        )
+
+
+def load_spx_sectors() -> dict[str, str]:
+    """Load curated static GICS 11-sector (`XL*`) mapping from `app/data/spx_sectors.json`."""
+    return dict(_cached_spx_sectors(SPX_SECTORS_PATH))
 
 
 @dataclass(frozen=True, slots=True)

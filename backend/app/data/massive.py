@@ -270,8 +270,7 @@ def _bar_from_agg(
         if ts_ms is None:
             return None
         else:
-            day = datetime.fromtimestamp(ts_ms / 1000.0, tz=UTC).astimezone(NEW_YORK).date()
-            day = day.isoformat()
+            day = datetime.fromtimestamp(ts_ms / 1000.0, tz=UTC).date().isoformat()
 
     vol: float | None = None
     if include_volume:

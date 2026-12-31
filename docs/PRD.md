@@ -2,7 +2,7 @@
 
 ## 定位
 
-**100% 开源纯净、AI-Native 的美股宏观与量化决策终端 + 确定性 CLI / HTTP API 控制面 + 物理隔离的 DeepSeek Harness（`sidecar/` DSH）**：定位为个人中低频宏观压力监控、公开事实底座、三支柱生产信号台、轻量 `val-lite` 估值与低自由度策略/事件统计证伪工作台——**绝非黑盒 ML Alpha 工厂、券商自动下单平台或个人持仓账本**。
+**100% 开源纯净、AI-Native 的美股宏观与量化决策终端 + 确定性 CLI / HTTP API 控制面 + 物理隔离的 DeepSeek Harness（`sidecar/` DSH）**：定位为个人中低频宏观压力监控、公开事实底座、三支柱生产信号台、无状态点时基本面估值（`domain/valuation.py`）与低自由度策略/事件统计证伪工作台——**绝非黑盒 ML Alpha 工厂、券商自动下单平台或个人持仓账本**。
 
 **单口回环 Caddy + 双平面物理隔离架构：**
 - **单口回环反代（`tb-caddy-proxy.service`，`127.0.0.1:4200`）**：`auto_https off`、零公网端口、零注入 Token；将 `/ai/*` 无缓冲 SSE（`flush_interval -1`）反代至 Sidecar `:4201`，其余 `/*` 反代至 Core `:4202`（未部署 Caddy 时 Core 仍向后兼容直绑 `:4200`）。
@@ -26,10 +26,10 @@
    - **系统性风险状态机（Risk Radar）**：融合因果 4 柱 `macro_stress`（`趋势广度` / `波动尾部` / `信用融资` / `利率套息`）与滞回缓冲，输出 `GREEN / YELLOW / RED / UNKNOWN` 体制与条件历史 SPX `20D/60D` 胜率、中位收益与最差回撤统计；
    - **低频极端事件雷达（6 项客观规则）**：覆盖 `恐慌抛售出清`、`50MA 广度冰点`、`VIX 倒挂解除`、`信用利差警报`、`SPX 跌破 200DMA`、`高位广度背离`（支持 `short_sample` 标注），点击联动高亮 SPX + 200DMA 历史触发点；
    - **后端历史表与 API 100% 保留**：旧 `/quant` 4 卡因子/策略 UI 与 `/portfolio` FE UI 已在 v24 退役，所有后端 API、SQLite 表与 `v1.0..v1.6` 冻结账本 SHA-256 连续性严格保持只读完整。
-5. **纯 EDGAR + 宏观轻量估值引擎 `val-lite`（`domain/val_lite.py`，`v1`）**：
-   - 统一单主倍数（TTM 稀释 EPS `> 0` → `pe`，否则 `ev_sales`），零 LLM、零关键词商业模式分类；
-   - 7 项指标：`primary_multiple` + 5Y PIT 分位（`filed <= as_of`）、归一化 `E/P%` 与利润率周期分位、扣 SBC `owner_fcf_yield_pct`、相对 `REAL10Y` & `SPX_CAPE` 的 `macro_rel_excess_yield_pct`、Reverse-DCF 隐含增速差 `priced_in_gap_pct`、基本面动量（营收 YoY + 毛利率 4QΔ）、净债/EBITDA（或 EBITDA `<= 0` 时的现金跑道季度数）；
-   - 客观结论（`cheap` / `fair` / `rich` / `mixed` / `na`）+ 4 项红旗（`margin_peak` / `high_leverage` / `neg_momentum` / `sbc_heavy`）；ETF、`20-F/IFRS` ADR 与超 `210` 天过期财报诚实返回 `status="na"` 与 `na_reason`。
+5. **无状态点时基本面估值底座（`domain/valuation.py` + `domain/edgar_facts.py` + `domain/share_basis.py`）**：
+   - 单一 PIT 事实与历史序列引擎：统一输出 `tb.valuation.facts/2`（`GET /api/screens/valuation`）、总额口径 5 年历史估值倍数带 `valuation_history/1`（`GET /api/valuation/history/{symbol}`：`pe` / `pb` / `ps` / `ev_sales`）与无状态三情景计算器 `POST /api/valuation/calc`；
+   - 完整覆盖可转债/票据 XBRL 债务链与非金融零负债验证（`DebtZeroVerified`，对银行/金融与残缺资产负债表严格 fail-closed）、经净利润重述校准的 ASC 260 拆股股本交叉核验（零容差放宽）、近 4 季财务含金量质检（`quality_4q`）与 30/90 天一致预期修正；
+   - 零 LLM `verify-grounding` 确定性核验事实容差与已存 `dossier/1` 研究档案实时重算，ETF、未核验拆股或超 `210` 天过期财报诚实留空并说明原因。
 6. **统一自选告警语义**：`/api/screens/radar` 与 `/api/screens/quick-fact/{symbol}` 共用单一规则：财报倒计时 `<= 7d` 为 `high`、`8..14d` 为 `info`、`> 14d` 不报；触发器标题全中文化（如 `NVDA MA200 偏离 < -5%`，杜绝 `ma200_pct lt -5` 机器码）。
 
 ## 3-Tab 导航全景（v24）

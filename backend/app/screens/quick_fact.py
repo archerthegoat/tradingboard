@@ -14,8 +14,6 @@ import re
 import sqlite3
 from collections.abc import Callable, Mapping, Sequence
 from datetime import UTC, date, datetime, timedelta
-from functools import lru_cache
-from pathlib import Path
 from typing import Any, Literal
 
 from fastapi import APIRouter, HTTPException, Request, Response
@@ -32,7 +30,15 @@ from app.domain.bars import Bar, ema
 from app.screens import memo
 from app.screens import news as news_screen
 from app.screens.news import NewsBriefItem
-from app.universe import BASKET_LABELS, BASKET_MEMBERS, INDEX, NON_STOCK_UNIVERSE, TRACKED, XL
+from app.universe import (
+    BASKET_LABELS,
+    BASKET_MEMBERS,
+    INDEX,
+    NON_STOCK_UNIVERSE,
+    TRACKED,
+    XL,
+    load_spx_sectors,
+)
 
 router = APIRouter()
 
@@ -43,7 +49,6 @@ EARNINGS_SOON_HIGH_DAYS = 7
 EARNINGS_SOON_INFO_DAYS = 14
 
 _HISTORY_SYMBOL_RE = re.compile(r"^[A-Z0-9][A-Z0-9._\-]{0,23}$")
-_SPX_SECTORS_PATH = Path(__file__).resolve().parents[1] / "data" / "spx_sectors.json"
 _XL_SET = frozenset(XL)
 _XL_LABELS: dict[str, str] = {sym: label for sym, label, _ in TRACKED if sym in _XL_SET}
 _KNOWN_LABELS: dict[str, str] = {
@@ -230,29 +235,12 @@ def _validate_history_symbol(value: str) -> str:
         return cleaned
 
 
-@lru_cache(maxsize=1)
-def _load_spx_sector_etfs() -> dict[str, str]:
-    if not _SPX_SECTORS_PATH.is_file():
-        return {}
-    else:
-        pass
-    raw = json.loads(_SPX_SECTORS_PATH.read_text(encoding="utf-8"))
-    if not isinstance(raw, dict):
-        return {}
-    else:
-        return {
-            str(sym).strip().upper(): str(etf).strip().upper()
-            for sym, etf in raw.items()
-            if isinstance(sym, str) and isinstance(etf, str) and str(etf).strip().upper() in _XL_SET
-        }
-
-
 def _resolve_sector_etf(
     symbol: str,
     sector: str | None,
 ) -> tuple[str | None, Literal["spx_constituent", "gics_sector"] | None]:
     sym_up = symbol.strip().upper()
-    spx_map = _load_spx_sector_etfs()
+    spx_map = load_spx_sectors()
     if sym_up in spx_map:
         return spx_map[sym_up], "spx_constituent"
     elif sector:
