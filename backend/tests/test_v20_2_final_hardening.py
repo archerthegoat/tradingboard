@@ -440,7 +440,7 @@ def test_yahoo_429_and_breaker_non_blocking_for_proprietary_keys_only_blocking_f
             # Proprietary tail symbols stay non-blocking on direct Yahoo 429 AND open breaker.
             open_breaker = yahoo.YahooCircuitBreaker(max_consecutive=1)
             open_breaker.record_rate_limit()
-            prop_syms = ["RUT", "MOVE", "COPPER", "SKHY", "YCA.L"]
+            prop_syms = ["RUT", "MOVE", "COPPER", "YCA.L"]
             direct_res = bars_pipeline.refresh_symbols(
                 conn,
                 None,

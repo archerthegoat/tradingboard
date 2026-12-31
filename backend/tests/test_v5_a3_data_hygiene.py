@@ -301,9 +301,11 @@ def test_split_heal_immediately_resyncs_dividends_and_warns_gracefully_on_error(
 # ---------------------------------------------------------------------------
 
 
-def test_skhy_non_us_routing_and_brk_share_class_normalization():
-    assert "SKHY" in massive.NON_US_EXPLICIT_SYMBOLS
-    assert massive.is_stock_symbol("SKHY") is False
+def test_skhy_adr_routing_and_brk_share_class_normalization():
+    assert "SKHY" not in massive.NON_US_EXPLICIT_SYMBOLS
+    assert "YCA.L" in massive.NON_US_EXPLICIT_SYMBOLS
+    assert massive.is_stock_symbol("SKHY") is True
+    assert massive.is_stock_symbol("YCA.L") is False
     assert massive.canonical_stock_symbol("BRK.B") == "BRK-B"
     assert massive.canonical_stock_symbol("BRK-B") == "BRK-B"
     assert massive.canonical_stock_symbol("BF.B") == "BF-B"
@@ -313,18 +315,18 @@ def test_skhy_non_us_routing_and_brk_share_class_normalization():
     assert massive.to_stock_ticker("BRK-B") == "BRK.B"
 
 
-def test_skhy_yahoo_429_is_non_blocking_and_refresh_exits_zero(
+def test_non_us_yahoo_429_is_non_blocking_and_refresh_exits_zero(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ):
     from app.actions.pipeline import bars as bars_pipeline
     from scripts import refresh as refresh_script
 
-    assert yahoo.provider_symbol("SKHY") == "SKHY"
+    assert yahoo.provider_symbol("YCA.L") == "YCA.L"
     conn = db.connect(":memory:")
     try:
         _seed_bars(
             conn,
-            "SKHY",
+            "YCA.L",
             [Bar("2026-11-30", 100.0, 102.0, 99.0, 101.0, 1000.0)],
             kind="stock",
             source="yahoo",
@@ -338,14 +340,14 @@ def test_skhy_yahoo_429_is_non_blocking_and_refresh_exits_zero(
             res, _ = bars_pipeline._yahoo_refresh_one(
                 conn,
                 y_429,
-                "SKHY",
+                "YCA.L",
                 NOW,
                 limiter=FAST_YAHOO_LIMITER,
                 breaker=yahoo.YahooCircuitBreaker(max_consecutive=5),
                 allow_longbridge_fallback=False,
                 backoff_seconds=(0.0,),
             )
-            assert res.symbol == "SKHY"
+            assert res.symbol == "YCA.L"
             assert res.status == "failed"
             assert res.non_blocking is True
             assert refresh.has_blocking_failure([res]) is False
@@ -374,14 +376,14 @@ def test_skhy_yahoo_429_is_non_blocking_and_refresh_exits_zero(
             tail_res = bars_pipeline.refresh_symbols_massive(
                 conn,
                 m_dummy,
-                ["SKHY"],
+                ["YCA.L"],
                 NOW,
                 yahoo_http=y_tail_429,
                 yahoo_limiter=FAST_YAHOO_LIMITER,
                 yahoo_breaker=yahoo.YahooCircuitBreaker(max_consecutive=5),
             )
             assert seen_backoffs == [(2.0, 6.0, 15.0)]
-            assert tail_res[0].symbol == "SKHY"
+            assert tail_res[0].symbol == "YCA.L"
             assert tail_res[0].non_blocking is True
             assert refresh.has_blocking_failure(tail_res) is False
         finally:
@@ -390,13 +392,13 @@ def test_skhy_yahoo_429_is_non_blocking_and_refresh_exits_zero(
     finally:
         conn.close()
 
-    # End-to-end `scripts.refresh.main(["SKHY", "--source", "yahoo"])` exits 0 on 429.
-    db_file = tmp_path / "skhy_429.sqlite"
+    # End-to-end `scripts.refresh.main(["YCA.L", "--source", "yahoo"])` exits 0 on 429.
+    db_file = tmp_path / "yca_429.sqlite"
     c_init = db.connect(db_file)
     try:
         _seed_bars(
             c_init,
-            "SKHY",
+            "YCA.L",
             [Bar("2026-12-01", 100.0, 102.0, 99.0, 101.0, 1000.0)],
             kind="stock",
             source="yahoo",
@@ -417,7 +419,7 @@ def test_skhy_yahoo_429_is_non_blocking_and_refresh_exits_zero(
             transport=httpx.MockTransport(lambda req: httpx.Response(429, request=req)),
         ),
     )
-    assert refresh_script.main(["SKHY", "--source", "yahoo"]) == 0
+    assert refresh_script.main(["YCA.L", "--source", "yahoo"]) == 0
 
 
 def _raise_rate_limit(*args, **kwargs):
