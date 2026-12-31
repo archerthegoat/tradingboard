@@ -52,15 +52,14 @@
 | `rrg.py` | `v2` | 4 周平滑 RS-Momentum 轮动轨迹 |
 | `pillars_production.py` | `pillars-production-v1` | P1 尾部覆盖层（`1.0×/0.5×/0.0×`）、P2 `SPX`/`QQQ` CTA（`TSMOM`）、P3 板块轮动与 200DMA 切换 |
 | `strategy_spec.py` / `strategy_validation.py` | `strategy-proto-v1.0..v1.4` | 冻结纯 stdlib 账本连续性 + 扩展 v1.4 验证门禁（保留 `v1.0..v1.3` 哈希链逐字节兼容） |
-| `val_lite.py` | `v1` | 纯 EDGAR + `REAL10Y`/`SPX_CAPE` 7 指标轻量估值（单主倍数 `pe`/`ev_sales`、4 客观红旗、ETF/20-F ADR/>210d 过期诚实 `na_reason`） |
-| `valuation.py` / `dossier.py` / `edgar_facts.py` | `v2.0` / `dossier/1` | 完整 5Y 倍数带、Reverse-DCF、无状态情景计算与零 LLM `verify-grounding` 校验 |
+| `valuation.py` / `dossier.py` / `edgar_facts.py` / `share_basis.py` | `v2.0` / `dossier/1` | 单一 PIT 基本面事实底座（`tb.valuation.facts/2`）、5Y 倍数带、Reverse-DCF、无状态情景计算、可转债/零负债核验、拆股股本对齐与零 LLM `verify-grounding` 校验 |
 | `macro_dimensions.py` / `quant_math.py` / `monte_carlo.py` / `portfolio_combiner.py` / `rotation_pullbacks.py` | — | 五维观察、统计诊断、向量化 MC、多策略组合合成与轮动回调结构 |
 
 ## 关键接口与 CLI 契约
 
 - **核心只读屏幕 BFF**：
-  - `GET /api/screens/radar`（含 `verdict_slot` `f(P1, P2, P3)`、`spx_path`、`watchlist_overview`/`watch_overview` 加法 `val_lite` 字段及统一中文 `watchlist_alerts`）
-  - `GET /api/screens/valuation`（加法 `val_lite` 字段，100% 向后兼容 `tb.valuation.facts/1`）
+  - `GET /api/screens/radar`（含 `verdict_slot` `f(P1, P2, P3)`、`spx_path`、`watchlist_overview`/`watch_overview` 及统一中文 `watchlist_alerts`）
+  - `GET /api/screens/valuation`（点时基本面估值事实 `tb.valuation.facts/2`，配合 `GET /api/valuation/history/{symbol}` 与无状态 `POST /api/valuation/calc`）
   - `GET /api/screens/quick-fact/{symbol}`（与 `/radar` 共享中文触发器标题与 `<= 7d high` / `8..14d info` 财报阈值）
   - `GET /api/screens/production-signals`（`tb.production_signals/1`）
   - `GET /api/screens/spx-weekly-priors`（`tb.spx_weekly_priors/1`，CLI `tb snapshot spx-weekly-priors`）
@@ -77,7 +76,7 @@
 ## 目录概览
 
 ```text
-backend/app/domain/      纯计算零 I/O（val_lite.py、macro_stress.py、spx_path.py、pillars_production.py 等）
+backend/app/domain/      纯计算零 I/O（valuation.py、macro_stress.py、spx_path.py、pillars_production.py 等）
 backend/app/data/        SQLite store.py（Migration #33）与零 FMP 免费公开源适配器
 backend/app/screens/     只读 BFF（radar/valuation/pillars/volatility/market/sectors/holdings/news/rotation_pullbacks 等）
 backend/app/actions/     token 门控受控写（watchlist.py、pipeline/、backfill.py）

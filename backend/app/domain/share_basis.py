@@ -35,8 +35,14 @@ EPS_CONCEPTS: tuple[str, ...] = (
     "EarningsPerShareBasicAndDiluted",
     "EarningsPerShareBasic",
 )
+NET_INCOME_CONCEPTS: tuple[str, ...] = (
+    "NetIncomeLoss",
+    "NetIncomeLossAvailableToCommonStockholdersBasic",
+    "ProfitLoss",
+)
 _SHARE_CONCEPT_SET: frozenset[str] = frozenset(SHARE_CONCEPTS)
 _EPS_RANK_MAP: dict[str, int] = {name: idx for idx, name in enumerate(EPS_CONCEPTS)}
+_NI_RANK_MAP: dict[str, int] = {name: idx for idx, name in enumerate(NET_INCOME_CONCEPTS)}
 
 # Duration bounds matching `domain/edgar_facts.py` (Q, 6M YTD, 9M YTD, FY).
 _VALID_DURATION_RANGES: tuple[tuple[int, int], ...] = (
@@ -298,23 +304,25 @@ def is_filing_blocked_by_conflict(
         return shares_filed[:10] <= cutoff
 
 
-def _extract_eps_index(
+def _extract_ranked_duration_index(
     facts: Sequence[object],
+    rank_map: Mapping[str, int],
+    expected_unit: str,
     *,
     iso_cache: dict[str, date | None] | None = None,
     dur_cache: dict[tuple[str, str], bool] | None = None,
 ) -> dict[tuple[str, str, str], float]:
-    """Index diluted EPS by `(start_date, end_date, accn)` for reciprocal split verification."""
+    """Index duration facts in `rank_map` (`expected_unit`) by `(start_date, end_date, accn)`."""
     ic = iso_cache if iso_cache is not None else {}
     dc = dur_cache if dur_cache is not None else {}
-    best: dict[tuple[str, str, str], tuple[int, float]] = {}
+    best: dict[tuple[str, str, str], tuple[int, str, float]] = {}
     for fact in facts:
         concept = getattr(fact, "concept", "")
-        if concept not in _EPS_RANK_MAP:
+        if concept not in rank_map:
             continue
         else:
             pass
-        if getattr(fact, "unit", "") != "USD/shares" or getattr(fact, "form", "") not in SEC_FORMS:
+        if getattr(fact, "unit", "") != expected_unit or getattr(fact, "form", "") not in SEC_FORMS:
             continue
         else:
             pass
@@ -325,19 +333,44 @@ def _extract_eps_index(
             pass
         start = str(getattr(fact, "start_date", ""))
         end = str(getattr(fact, "end_date", ""))
+        filed = str(getattr(fact, "filed", ""))[:10]
         accn = str(getattr(fact, "accn", ""))
         if not accn or not _is_valid_duration_cached(start, end, ic, dc):
             continue
         else:
             pass
         key = (start, end, accn)
-        rank = _EPS_RANK_MAP[str(concept)]
+        rank = rank_map[str(concept)]
         prev = best.get(key)
-        if prev is None or rank < prev[0]:
-            best[key] = (rank, val)
+        if prev is None or rank < prev[0] or (rank == prev[0] and filed > prev[1]):
+            best[key] = (rank, filed, val)
         else:
             pass
-    return {k: v[1] for k, v in best.items()}
+    return {k: v[2] for k, v in best.items()}
+
+
+def _extract_eps_index(
+    facts: Sequence[object],
+    *,
+    iso_cache: dict[str, date | None] | None = None,
+    dur_cache: dict[tuple[str, str], bool] | None = None,
+) -> dict[tuple[str, str, str], float]:
+    """Index diluted EPS by `(start_date, end_date, accn)` for reciprocal split verification."""
+    return _extract_ranked_duration_index(
+        facts, _EPS_RANK_MAP, "USD/shares", iso_cache=iso_cache, dur_cache=dur_cache
+    )
+
+
+def _extract_ni_index(
+    facts: Sequence[object],
+    *,
+    iso_cache: dict[str, date | None] | None = None,
+    dur_cache: dict[tuple[str, str], bool] | None = None,
+) -> dict[tuple[str, str, str], float]:
+    """Index NetIncomeLoss by `(start_date, end_date, accn)` for NI-restatement split checks."""
+    return _extract_ranked_duration_index(
+        facts, _NI_RANK_MAP, "USD", iso_cache=iso_cache, dur_cache=dur_cache
+    )
 
 
 def infer_share_basis(
@@ -353,6 +386,7 @@ def infer_share_basis(
     """
     grouped: dict[tuple[str, str, str], dict[str, tuple[str, float]]] = {}
     eps_facts: list[object] = []
+    ni_facts: list[object] = []
     iso_cache: dict[str, date | None] = {}
     dur_cache: dict[tuple[str, str], bool] = {}
     last_share_filed: str | None = None
@@ -397,6 +431,11 @@ def infer_share_basis(
                 eps_facts.append(fact)
             else:
                 pass
+        elif concept in _NI_RANK_MAP:
+            if getattr(fact, "unit", "") == "USD" and getattr(fact, "form", "") in SEC_FORMS:
+                ni_facts.append(fact)
+            else:
+                pass
         else:
             pass
 
@@ -411,6 +450,7 @@ def infer_share_basis(
         pass
 
     eps_by_period_accn: dict[tuple[str, str, str], float] | None = None
+    ni_by_period_accn: dict[tuple[str, str, str], float] | None = None
     obs_by_accn: dict[str, list[_RestatementObs]] = {}
     conflict_accns: dict[str, str] = {}
     conflict_dates: list[str] = []
@@ -452,6 +492,12 @@ def infer_share_basis(
                 )
             else:
                 pass
+            if ni_by_period_accn is None:
+                ni_by_period_accn = _extract_ni_index(
+                    ni_facts, iso_cache=iso_cache, dur_cache=dur_cache
+                )
+            else:
+                pass
             p, q = snapped
             expected_ratio = p / q
             eps_old = eps_by_period_accn.get((start, end, old_accn))
@@ -464,7 +510,26 @@ def infer_share_basis(
                 and abs(eps_new) >= EPS_MIN_ABS
             ):
                 if eps_old * eps_new > 0.0:
-                    if _eps_confirms_ratio(eps_old, eps_new, expected_ratio):
+                    ni_old = ni_by_period_accn.get((start, end, old_accn))
+                    ni_new = ni_by_period_accn.get((start, end, new_accn))
+                    if ni_old is not None and ni_new is not None:
+                        if ni_old * ni_new <= 0.0:
+                            conflict_dates.append(new_filed)
+                            conflict_accns.setdefault(
+                                new_accn,
+                                f"申报 {new_filed} ({new_accn}) 股本重述 {p}:{q} "
+                                "期间净利润符号翻转或为零",
+                            )
+                            continue
+                        else:
+                            eps_old_eval = eps_old * (ni_new / ni_old)
+                            unsplit_pooling = _eps_confirms_ratio(eps_old, eps_new, 1.0)
+                    else:
+                        eps_old_eval = eps_old
+                        unsplit_pooling = False
+                    if not unsplit_pooling and _eps_confirms_ratio(
+                        eps_old_eval, eps_new, expected_ratio
+                    ):
                         eps_confirmed = True
                     else:
                         eps_ratio = eps_old / eps_new

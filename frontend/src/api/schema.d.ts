@@ -11561,7 +11561,7 @@ export interface components {
             years: number;
             /**
              * Bear Fcf Haircut
-             * @default 0
+             * @default 0.85
              */
             bear_fcf_haircut: number;
         };

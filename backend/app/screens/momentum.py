@@ -41,12 +41,19 @@ from app.domain.momentum import (
     WeeklyStatus,
 )
 from app.screens import memo, sectors
-from app.universe import BASKET_MEMBERS, MOMENTUM_THEMES, XL
+from app.universe import (
+    BASKET_MEMBERS,
+    MOMENTUM_THEMES,
+    SPX_SECTORS_PATH,
+    XL,
+    load_spx_sectors,
+)
 
 router = APIRouter()
 
 SPX_MEMBERS = Path(__file__).resolve().parents[1] / "data" / "spx_members.json"
-SPX_SECTORS = Path(__file__).resolve().parents[1] / "data" / "spx_sectors.json"
+SPX_SECTORS = SPX_SECTORS_PATH
+_spx_sectors = load_spx_sectors
 BENCHMARK = "SPY"
 # Minimum 300 sessions; scales automatically when a caller requests a longer streak_window.
 BARS_LIMIT = 300
@@ -329,14 +336,6 @@ def build_params(
 def _spx_members() -> list[str]:
     loaded = json.loads(SPX_MEMBERS.read_text()) if SPX_MEMBERS.is_file() else []
     return [symbol for symbol in loaded if isinstance(symbol, str)]
-
-
-def _spx_sectors() -> dict[str, str]:
-    loaded = json.loads(SPX_SECTORS.read_text()) if SPX_SECTORS.is_file() else {}
-    if not isinstance(loaded, dict):
-        return {}
-    else:
-        return {k: v for k, v in loaded.items() if isinstance(k, str) and isinstance(v, str)}
 
 
 def _iso_day(value: str, label: str) -> date:

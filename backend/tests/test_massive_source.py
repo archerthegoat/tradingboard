@@ -2405,3 +2405,45 @@ def test_cnbc_cutover_refuses_stale_regression_partial_seed_history_and_us2y_for
     assert store.last_source(conn_empty, "US30Y") == "cnbc"
     assert store.full_history_at(conn_empty, "US30Y") is None
     conn_empty.close()
+
+
+def test_massive_agg_timestamps_preserve_utc_session_date_across_00z_02z_04z_and_05z() -> None:
+    """Massive stamps daily aggs at 00:00Z (FX), 02:00Z (24/5 stocks), and 04:00Z/05:00Z (00:00 ET).
+
+    All four must resolve to their exact UTC session calendar date without shifting -1 day into
+    prior-evening EST/EDT (which previously manufactured Sunday bars & false scale-break alarms).
+    """
+    payload = {
+        "status": "OK",
+        "results": [
+            # 2026-12-01T05:00:00Z (00:00 EST legacy stock bar)
+            {"o": 100.0, "h": 102.0, "l": 99.0, "c": 101.0, "v": 5000, "t": 1796101200000},
+            # 2026-07-15T04:00:00Z (00:00 EDT summer stock bar)
+            {
+                "o": 95.0,
+                "h": 97.0,
+                "l": 94.0,
+                "c": 96.0,
+                "v": 4000,
+                "t": int(datetime(2026, 7, 15, 4, 0, tzinfo=UTC).timestamp() * 1000),
+            },
+            # 2026-12-29T00:00:00Z (00:00 UTC FX daily bar)
+            {
+                "o": 154.0,
+                "h": 155.0,
+                "l": 153.5,
+                "c": 154.5,
+                "v": 1000,
+                "t": int(datetime(2026, 12, 29, 0, 0, tzinfo=UTC).timestamp() * 1000),
+            },
+            # 2026-12-30T02:00:00Z (24/5 stock daily bar; 21:00 EST prior evening)
+            {"o": 130.0, "h": 133.0, "l": 129.0, "c": 132.0, "v": 6000, "t": 1798596000000},
+        ],
+    }
+    bars = massive.parse_ticker_aggs(payload, include_volume=True)
+    assert [(b.date, b.close) for b in bars] == [
+        ("2026-07-15", 96.0),
+        ("2026-12-01", 101.0),
+        ("2026-12-29", 154.5),
+        ("2026-12-30", 132.0),
+    ]

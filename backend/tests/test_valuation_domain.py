@@ -28,19 +28,14 @@ def test_legacy_personal_strategy_presets_are_completely_removed():
         assert not hasattr(v, forbidden)
 
 
-def test_percentiles_and_history_stats():
+def test_percentiles_and_percentile_rank():
     assert v.percentile([5.0, 1.0, 3.0, 2.0, 4.0], 0.2) == pytest.approx(1.8)
     hist = [10.0] * 100 + [20.0] * 100 + [30.0] * 50
-    stats = v.history_stats(hist, current=25.0)
-    assert stats.current == 25.0
-    assert stats.p20 == pytest.approx(10.0)
-    assert stats.median == pytest.approx(20.0)
-    assert stats.p80 == pytest.approx(25.0, abs=5.1)
-    assert stats.percentile_5y == pytest.approx(80.0)
-    assert stats.sample_days == 250
-
-    short = v.history_stats([15.0] * 150, current=15.0)
-    assert short.median is None and short.percentile_5y is None and short.sample_days == 150
+    assert v.percentile(hist, 0.2) == pytest.approx(10.0)
+    assert v.percentile(hist, 0.5) == pytest.approx(20.0)
+    assert v.percentile(hist, 0.8) == pytest.approx(25.0, abs=5.1)
+    assert v.percentile_rank(hist, 25.0) == pytest.approx(80.0)
+    assert v.percentile_rank([15.0] * 150, 15.0) is None
     assert v.percentile_rank(hist, None) is None
     assert v.percentile_rank(hist, -5.0) is None
 
@@ -59,11 +54,10 @@ def test_capm_dcf_fade_and_reverse_dcf():
     assert v.discount_rate(4.84, 1.0) == pytest.approx(9.34)
     assert v.discount_rate(4.84, 2.37) == 12.0
     assert v.discount_rate(4.0, 0.5) == 8.0
-    assert v.cash_flow_path(100.0, 10.0) == pytest.approx([110, 121, 133.1, 146.41, 161.051])
     assert v.growth_fade(60.0, 1) == pytest.approx(60.0)
     assert v.growth_fade(60.0, 5) == pytest.approx(v.TERMINAL_GROWTH)
-    assert v.dcf_per_share(100.0, 0.0, 10.0, 0.0, 1.0, terminal=0.0) == pytest.approx(1000.0)
-    assert v.dcf_per_share(100.0, 0.0, 10.0, 200.0, 4.0, terminal=0.0) == pytest.approx(200.0)
+    assert v.dcf_faded_per_share(100.0, 0.0, 10.0, 0.0, 1.0, terminal=0.0) == pytest.approx(1000.0)
+    assert v.dcf_faded_per_share(100.0, 0.0, 10.0, 200.0, 4.0, terminal=0.0) == pytest.approx(200.0)
 
     px = v.dcf_faded_per_share(100.0, 12.0, 10.0, 200.0, 4.0)
     assert v.reverse_dcf(px, 100.0, 10.0, 200.0, 4.0) == pytest.approx(12.0, abs=0.1)

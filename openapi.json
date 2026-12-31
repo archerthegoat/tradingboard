@@ -37044,7 +37044,7 @@
           "bear_fcf_haircut": {
             "type": "number",
             "title": "Bear Fcf Haircut",
-            "default": 0.0
+            "default": 0.85
           }
         },
         "type": "object",

@@ -27,7 +27,7 @@ from app.data import store
 from app.deps import ReadConn
 from app.domain import cs_factors as csf
 from app.domain import verify_core
-from app.universe import LEGACY_THEME_BASKETS, THEME_BASKET_SPECS
+from app.universe import LEGACY_THEME_BASKETS, THEME_BASKET_SPECS, load_spx_sectors
 
 router = APIRouter()
 
@@ -721,7 +721,6 @@ def get_factor_lab(conn: ReadConn) -> FactorLabResponse:
 # v23 Cross-Sectional Factor Engine: DB Loaders, Compute, Forward Ledger & APIs
 # ---------------------------------------------------------------------------
 
-_SPX_SECTORS_PATH = Path(__file__).resolve().parents[1] / "data" / "spx_sectors.json"
 _CS_LEDGER_TRIGGERS: tuple[str, ...] = (
     "trg_cs_forward_ledger_no_update",
     "trg_cs_forward_ledger_no_delete",
@@ -786,17 +785,6 @@ class CsFactorEvalResponse(BaseModel):
     embargo_sessions: int = csf.EMBARGO_SESSIONS
     count: int
     items: list[CsFactorEvalItemModel]
-
-
-def _load_spx_sectors() -> dict[str, str]:
-    try:
-        raw = json.loads(_SPX_SECTORS_PATH.read_text(encoding="utf-8"))
-    except (OSError, ValueError):
-        return {}
-    if isinstance(raw, dict):
-        return {str(k).strip().upper(): str(v).strip().upper() for k, v in raw.items() if k and v}
-    else:
-        return {}
 
 
 def _configured_basket_symbols(conn: sqlite3.Connection) -> tuple[str, ...]:
@@ -989,7 +977,7 @@ def _eval_and_score_tier(
     as_of: str | None = None,
 ) -> tuple[list[csf.CsFactorEvalResult], list[csf.CsScoreRow], str | None]:
     """Compute Dev-only `factor-proto-v1` evals + latest live cross-section scores for a tier."""
-    sector_map = _load_spx_sectors()
+    sector_map = load_spx_sectors()
     if tier == "A":
         req_syms = list(csf.TIER_A_ETFS)
         dates, eff_syms, prices = _load_close_panel(conn, req_syms, as_of=as_of)
@@ -1481,7 +1469,7 @@ def read_cross_section_ranks(
     else:
         pass
 
-    sector_map = _load_spx_sectors()
+    sector_map = load_spx_sectors()
     basket_set = set(_configured_basket_symbols(conn))
     raw_rows = conn.execute(
         "SELECT symbol, raw, z_sector_neutral, rank_pct, decile FROM cs_scores "

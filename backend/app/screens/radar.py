@@ -13,7 +13,6 @@ import os
 import re
 import sqlite3
 from datetime import UTC, date, datetime, timedelta
-from functools import lru_cache
 from pathlib import Path
 from typing import Annotated, Any, Literal
 
@@ -58,7 +57,7 @@ from app.screens._strategies_models import (
 )
 from app.screens._strategies_routes import _pinned_preset_row_to_model
 from app.screens.news import NewsBriefItem
-from app.universe import BASKET_LABELS, SECTOR_GROUPS, TRACKED
+from app.universe import BASKET_LABELS, SECTOR_GROUPS, TRACKED, load_spx_sectors
 
 router = APIRouter()
 
@@ -68,7 +67,6 @@ _MAX_DEV_WATCHLIST_ITEMS = 5
 _MACRO_CATALYST_HOURS = 72
 _TICKER_ALERT_CATALYST_HOURS = 72
 
-_SPX_SECTORS_PATH = Path(__file__).resolve().parents[1] / "data" / "spx_sectors.json"
 _TRACKED_LABELS: dict[str, str] = {sym: label for sym, label, _ in TRACKED}
 _TRACKED_LABELS.update(BASKET_LABELS)
 
@@ -643,18 +641,6 @@ class SearchIndexResponse(BaseModel):
 # ---------------------------------------------------------------------------
 # Internal Helpers
 # ---------------------------------------------------------------------------
-
-
-@lru_cache(maxsize=1)
-def _load_spx_sector_map() -> dict[str, str]:
-    try:
-        raw = json.loads(_SPX_SECTORS_PATH.read_text(encoding="utf-8"))
-    except (OSError, ValueError):
-        return {}
-    if not isinstance(raw, dict):
-        return {}
-    else:
-        return {str(k).upper(): str(v) for k, v in raw.items() if k and v}
 
 
 def _finite_list(values: list[float], limit: int) -> list[float]:
@@ -3203,7 +3189,7 @@ def read_radar_screen(conn: sqlite3.Connection, now: datetime) -> RadarScreenRes
 
 
 def _build_search_index_uncached(conn: sqlite3.Connection) -> SearchIndexResponse:
-    spx_sector_map = _load_spx_sector_map()
+    spx_sector_map = load_spx_sectors()
     spy_latest = store.last_closes(conn, "SPY", 1)
     as_of = spy_latest[0][0] if spy_latest else None
 

@@ -18,10 +18,18 @@ from dataclasses import dataclass
 import httpx
 
 from app.domain.edgar_facts import (
+    CASH_AND_ST_CONCEPTS,
+    CASH_CONCEPTS,
     COVER_PAGE_SHARES_CONCEPT,
     CURATED_CONCEPTS,
+    CURATED_DEBT_CONCEPTS,
+    DEBT_ZERO_VERIFIED_CONCEPT,
     DEI_CONCEPTS,
+    EQUITY_CONCEPTS,
+    FINANCIAL_BALANCE_CONCEPTS,
+    FINANCIAL_INDICATOR_CONCEPTS,
     IFRS_20F_FORMS,
+    LIABILITIES_CONCEPTS,
     SEC_FORMS,
     FinancialFact,
 )
@@ -34,6 +42,59 @@ ALL_SEC_FORMS: frozenset[str] = SEC_FORMS | IFRS_20F_FORMS
 COMMON_SHARES_FALLBACK_CONCEPT = "CommonStockSharesOutstanding"
 NON_SEC_CIK = "NON_SEC"
 NOT_APPLICABLE_FORM = "NOT_APPLICABLE"
+_RAW_FINANCIAL_FILER_CONCEPTS: frozenset[str] = (
+    FINANCIAL_INDICATOR_CONCEPTS | FINANCIAL_BALANCE_CONCEPTS
+)
+_RAW_CASH_ANCHOR_CONCEPTS: frozenset[str] = frozenset({*CASH_AND_ST_CONCEPTS, *CASH_CONCEPTS})
+# Uncurated US-GAAP financial-debt/note/credit-line/finance-lease balance-sheet liabilities that
+# fail-closed suppress `DebtZeroVerified = 0.0` (excludes ASC 842 operating lease liabilities,
+# marketable debt-security investment assets, and undrawn credit-facility capacity disclosures).
+_UNCURATED_DEBT_CONCEPTS: frozenset[str] = frozenset(
+    {
+        "DebtLongtermAndShorttermCombinedAmount",
+        "NotesPayable",
+        "NotesAndLoansPayable",
+        "NotesAndLoansPayableCurrent",
+        "NotesAndLoansPayableNoncurrent",
+        "LoansPayable",
+        "LoansPayableCurrent",
+        "LoansPayableToBank",
+        "LoansPayableToBankCurrent",
+        "LongTermLoansFromBank",
+        "LinesOfCreditCurrent",
+        "LineOfCredit",
+        "LongTermLineOfCredit",
+        "RevolvingCreditFacility",
+        "SecuredDebt",
+        "SecuredDebtCurrent",
+        "SecuredLongTermDebt",
+        "UnsecuredDebt",
+        "UnsecuredDebtCurrent",
+        "UnsecuredLongTermDebt",
+        "SubordinatedDebt",
+        "SubordinatedLongTermDebt",
+        "JuniorSubordinatedNotes",
+        "JuniorSubordinatedDebentureOwedToUnconsolidatedSubsidiaryTrust",
+        "SeniorNotes",
+        "SeniorNotesCurrent",
+        "MediumTermNotes",
+        "ConvertibleSubordinatedDebt",
+        "ConvertibleSubordinatedDebtCurrent",
+        "ConvertibleSubordinatedDebtNoncurrent",
+        "DebtInstrumentCarryingAmount",
+        "LongTermDebtFairValue",
+        "FinanceLeaseLiability",
+        "FinanceLeaseLiabilityCurrent",
+        "FinanceLeaseLiabilityNoncurrent",
+        "CapitalLeaseObligations",
+        "CapitalLeaseObligationsCurrent",
+        "CapitalLeaseObligationsNoncurrent",
+        "OtherBorrowings",
+        "FederalHomeLoanBankAdvancesLongTerm",
+        "FederalFundsPurchasedAndSecuritiesSoldUnderAgreementsToRepurchase",
+        "SecuritiesSoldUnderAgreementsToRepurchase",
+    }
+)
 
 # Ordered (priority-descending) `ifrs-full` tag -> canonical concept mapping (USD/shares only).
 # Lower priority index wins if a filing reports multiple aliases on the same period & accession.
@@ -482,6 +543,208 @@ def _extract_taxonomy_facts(
         return [item[1] for item in best_by_pk.values()]
 
 
+def _has_valid_sec_numeric_entry(node: object) -> bool:
+    if not isinstance(node, dict):
+        return False
+    else:
+        pass
+    units = node.get("units") if isinstance(node.get("units"), dict) else {}
+    for unit, rows in units.items():
+        if unit not in ALLOWED_UNITS or not isinstance(rows, list):
+            continue
+        else:
+            pass
+        for entry in rows:
+            if not isinstance(entry, dict):
+                continue
+            else:
+                pass
+            form = str(entry.get("form") or "").strip().upper()
+            if form not in ALL_SEC_FORMS:
+                continue
+            else:
+                pass
+            raw_val = entry.get("val")
+            if isinstance(raw_val, bool) or not isinstance(raw_val, (int, float)):
+                continue
+            else:
+                pass
+            if math.isfinite(float(raw_val)):
+                return True
+            else:
+                pass
+    return False
+
+
+def _iter_instant_usd_sec_rows(
+    node: object,
+) -> list[tuple[str, str, float, str, str]]:
+    """Yield `(end_date, accn, value, form, filed)` for valid US-GAAP instant USD rows."""
+    if not isinstance(node, dict):
+        return []
+    else:
+        pass
+    units = node.get("units") if isinstance(node.get("units"), dict) else {}
+    rows = units.get("USD")
+    if not isinstance(rows, list):
+        return []
+    else:
+        pass
+    parsed: list[tuple[str, str, float, str, str]] = []
+    for entry in rows:
+        if not isinstance(entry, dict):
+            continue
+        else:
+            pass
+        form = str(entry.get("form") or "").strip().upper()
+        if form not in SEC_FORMS:
+            continue
+        else:
+            pass
+        raw_val = entry.get("val")
+        if isinstance(raw_val, bool) or not isinstance(raw_val, (int, float)):
+            continue
+        else:
+            pass
+        val = float(raw_val)
+        if not math.isfinite(val):
+            continue
+        else:
+            pass
+        start_raw = str(entry.get("start") or "").strip()[:10]
+        if len(start_raw) == 10:
+            continue
+        else:
+            pass
+        end_raw = str(entry.get("end") or "").strip()[:10]
+        filed_raw = str(entry.get("filed") or "").strip()[:10]
+        accn_raw = str(entry.get("accn") or "").strip()
+        if len(end_raw) != 10 or len(filed_raw) != 10 or not accn_raw or end_raw > filed_raw:
+            continue
+        else:
+            pass
+        parsed.append((end_raw, accn_raw, val, form, filed_raw))
+    return parsed
+
+
+def _emit_verified_zero_debt_facts(
+    sym_upper: str,
+    cik10: str,
+    us_gaap: dict[str, object],
+    *,
+    concepts: frozenset[str],
+) -> list[FinancialFact]:
+    """Emit `DebtZeroVerified = 0.0` strictly for complete non-financial zero-debt balance sheets.
+
+    Fail-closed guards:
+    - Never emits for financial/bank/insurer filers (`_RAW_FINANCIAL_FILER_CONCEPTS`).
+    - Requires instant USD Equity + Liabilities + Cash on the exact same `(end_date, accn)`.
+    - Never emits when any curated debt concept (extracted directly) or non-zero uncurated
+      financial-debt/borrowing/note/finance-lease concept exists on `(end_date, accn)`.
+      Operating lease liabilities (`OperatingLeaseLiability*`) are intentionally excluded.
+    """
+    if DEBT_ZERO_VERIFIED_CONCEPT not in concepts or not us_gaap:
+        return []
+    else:
+        pass
+    if any(_has_valid_sec_numeric_entry(us_gaap.get(tag)) for tag in _RAW_FINANCIAL_FILER_CONCEPTS):
+        return []
+    else:
+        pass
+
+    equity_buckets: dict[tuple[str, str], tuple[str, str]] = {}
+    for tag in EQUITY_CONCEPTS:
+        for end_raw, accn_raw, _val, form, filed_raw in _iter_instant_usd_sec_rows(
+            us_gaap.get(tag)
+        ):
+            key = (end_raw, accn_raw)
+            cand = (filed_raw, form)
+            prev = equity_buckets.get(key)
+            if prev is None or cand > prev:
+                equity_buckets[key] = cand
+            else:
+                pass
+
+    liab_buckets: dict[tuple[str, str], tuple[str, str]] = {}
+    for tag in LIABILITIES_CONCEPTS:
+        for end_raw, accn_raw, val, form, filed_raw in _iter_instant_usd_sec_rows(us_gaap.get(tag)):
+            if val < 0.0:
+                continue
+            else:
+                pass
+            key = (end_raw, accn_raw)
+            cand = (filed_raw, form)
+            prev = liab_buckets.get(key)
+            if prev is None or cand > prev:
+                liab_buckets[key] = cand
+            else:
+                pass
+
+    cash_buckets: dict[tuple[str, str], tuple[str, str]] = {}
+    for tag in _RAW_CASH_ANCHOR_CONCEPTS:
+        for end_raw, accn_raw, val, form, filed_raw in _iter_instant_usd_sec_rows(us_gaap.get(tag)):
+            if val < 0.0:
+                continue
+            else:
+                pass
+            key = (end_raw, accn_raw)
+            cand = (filed_raw, form)
+            prev = cash_buckets.get(key)
+            if prev is None or cand > prev:
+                cash_buckets[key] = cand
+            else:
+                pass
+
+    complete_keys = equity_buckets.keys() & liab_buckets.keys() & cash_buckets.keys()
+    if not complete_keys:
+        return []
+    else:
+        pass
+
+    debt_blocked: set[tuple[str, str]] = set()
+    for tag in CURATED_DEBT_CONCEPTS:
+        for end_raw, accn_raw, val, _form, _filed_raw in _iter_instant_usd_sec_rows(
+            us_gaap.get(tag)
+        ):
+            if tag in concepts or val != 0.0:
+                debt_blocked.add((end_raw, accn_raw))
+            else:
+                pass
+    for tag in _UNCURATED_DEBT_CONCEPTS:
+        for end_raw, accn_raw, val, _form, _filed_raw in _iter_instant_usd_sec_rows(
+            us_gaap.get(tag)
+        ):
+            if val != 0.0:
+                debt_blocked.add((end_raw, accn_raw))
+            else:
+                pass
+
+    verified: list[FinancialFact] = []
+    for key in sorted(complete_keys):
+        if key in debt_blocked:
+            continue
+        else:
+            pass
+        end_raw, accn_raw = key
+        best_filed, best_form = max(equity_buckets[key], liab_buckets[key], cash_buckets[key])
+        verified.append(
+            FinancialFact(
+                symbol=sym_upper,
+                cik=cik10,
+                taxonomy="us-gaap",
+                concept=DEBT_ZERO_VERIFIED_CONCEPT,
+                start_date="",
+                end_date=end_raw,
+                value=0.0,
+                unit="USD",
+                form=best_form,
+                accn=accn_raw,
+                filed=best_filed,
+            )
+        )
+    return verified
+
+
 def parse_company_facts(
     symbol: str,
     cik: str,
@@ -509,6 +772,7 @@ def parse_company_facts(
     out: list[FinancialFact] = _extract_taxonomy_facts(
         sym_upper, cik10, "us-gaap", us_gaap, concepts=concepts
     )
+    out.extend(_emit_verified_zero_debt_facts(sym_upper, cik10, us_gaap, concepts=concepts))
     if ifrs_full:
         out.extend(
             _extract_taxonomy_facts(

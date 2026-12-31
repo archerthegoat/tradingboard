@@ -602,7 +602,7 @@ def test_b5_quick_fact_skips_peer_analyze_symbol_and_matches_exact_multiples(
         store.bump_generation(conn)
         conn.commit()
 
-        # Verify exact parity between compute_quick_multiples and analyze_symbol for MSFT
+        # Verify exact parity between build_multiple_history and analyze_symbol for MSFT
         msft_bars = store.get_bars(conn, "MSFT")
         msft_facts = store.get_financial_facts(conn, "MSFT")
         msft_sub = store.get_edgar_submission(conn, "MSFT")
@@ -620,14 +620,15 @@ def test_b5_quick_fact_skips_peer_analyze_symbol_and_matches_exact_multiples(
             fundamentals=bundle.fundamentals,
             share_basis=basis,
         )
-        fast_pe, fast_ev_sales = dom_val.compute_quick_multiples(
-            latest_bar=msft_bars[-1],
-            listed_days=len(msft_bars),
+        hist = dom_val.build_multiple_history(
+            symbol="MSFT",
+            name="MSFT Inc.",
+            bars=msft_bars,
             fundamentals=bundle.fundamentals,
             share_basis=basis,
         )
-        assert fast_pe == full.ttm_pe
-        assert fast_ev_sales == full.ev_sales_ttm
+        assert hist.pe.stats.current == full.ttm_pe
+        assert hist.ev_sales.stats.current == full.ev_sales_ttm
     finally:
         conn.close()
 

@@ -433,38 +433,6 @@ def percentile_rank(
     return round(max(0.0, min(100.0, rank)), 1)
 
 
-def history_stats(
-    history: Sequence[float],
-    current: float | None,
-    min_points: int = MIN_HISTORY_POINTS,
-) -> HistoryStats:
-    usable = [v for v in history if math.isfinite(v) and v > 0.0]
-    cur_val = (
-        round(current, 2)
-        if current is not None and math.isfinite(current) and current > 0.0
-        else None
-    )
-    if len(usable) < min_points:
-        return HistoryStats(
-            current=cur_val,
-            p20=None,
-            median=None,
-            p80=None,
-            percentile_5y=None,
-            sample_days=len(usable),
-        )
-    else:
-        pass
-    return HistoryStats(
-        current=cur_val,
-        p20=round(percentile(usable, 0.2), 2),
-        median=round(percentile(usable, 0.5), 2),
-        p80=round(percentile(usable, 0.8), 2),
-        percentile_5y=percentile_rank(usable, current, min_points=min_points),
-        sample_days=len(usable),
-    )
-
-
 def listed_shares(market_cap: float | None, price: float | None) -> float | None:
     if market_cap is None or price is None or price <= 0.0 or market_cap <= 0.0:
         return None
@@ -509,49 +477,6 @@ def growth_fade(
         return terminal
     else:
         return start + (terminal - start) * (year - 1) / (years - 1)
-
-
-def cash_flow_path(fcf0: float, growth: float, years: int = 5) -> list[float]:
-    fcf = fcf0
-    path: list[float] = []
-    for _ in range(years):
-        fcf *= 1.0 + growth / 100.0
-        path.append(fcf)
-    return path
-
-
-def cash_flow_path_faded(
-    fcf0: float, start: float, years: int = 5, terminal: float = TERMINAL_GROWTH
-) -> list[float]:
-    fcf = fcf0
-    path: list[float] = []
-    for year in range(1, years + 1):
-        fcf *= 1.0 + growth_fade(start, year, years, terminal) / 100.0
-        path.append(fcf)
-    return path
-
-
-def dcf_per_share(
-    fcf0: float,
-    growth: float,
-    rate: float,
-    net_debt: float,
-    shares: float,
-    years: int = 5,
-    terminal: float = TERMINAL_GROWTH,
-) -> float:
-    if shares <= 0.0 or rate <= terminal:
-        raise ValueError("shares must be > 0 and discount_rate must exceed terminal_growth")
-    else:
-        pass
-    r = rate / 100.0
-    t_g = terminal / 100.0
-    fcf, pv = fcf0, 0.0
-    for t in range(1, years + 1):
-        fcf *= 1.0 + growth / 100.0
-        pv += fcf / (1.0 + r) ** t
-    pv += fcf * (1.0 + t_g) / (r - t_g) / (1.0 + r) ** years
-    return (pv - net_debt) / shares
 
 
 def dcf_faded_per_share(
@@ -904,6 +829,19 @@ def _evaluate_earnings(
         return next_earn, days_to, "clear"
     else:
         return next_earn, days_to, "unknown"
+
+
+def _resolve_statement_currency(
+    income: Sequence[Mapping[str, object]],
+    profile: Mapping[str, object],
+) -> tuple[str | None, bool]:
+    is_adr = bool(profile.get("isAdr"))
+    if income and isinstance(income[-1].get("reportedCurrency"), str):
+        return str(income[-1]["reportedCurrency"]).upper(), is_adr
+    elif isinstance(profile.get("currency"), str):
+        return str(profile["currency"]).upper(), is_adr
+    else:
+        return None, is_adr
 
 
 def _fx_on(fx_bars: Sequence[Bar], day: str) -> float | None:
@@ -1647,7 +1585,6 @@ def analyze_symbol(
     sector = str(profile.get("sector")) if profile.get("sector") else None
     industry = str(profile.get("industry")) if profile.get("industry") else None
     beta = _finite_float(profile.get("beta"))
-    is_adr = bool(profile.get("isAdr"))
 
     cutoff = effective_as_of or "9999-12-31"
     income = _sorted_rows_as_of(fundamentals.get("income_quarter") or (), cutoff)
@@ -1658,13 +1595,7 @@ def analyze_symbol(
         key=lambda e: str(e.get("date"))[:10],
     )
 
-    currency: str | None = None
-    if income and isinstance(income[-1].get("reportedCurrency"), str):
-        currency = str(income[-1]["reportedCurrency"]).upper()
-    elif isinstance(profile.get("currency"), str):
-        currency = str(profile["currency"]).upper()
-    else:
-        pass
+    currency, is_adr = _resolve_statement_currency(income, profile)
 
     adr_note: str | None = None
     foreign_blocked = False
@@ -2032,82 +1963,6 @@ def analyze_symbol(
     )
 
 
-def compute_quick_multiples(
-    *,
-    latest_bar: Bar,
-    listed_days: int,
-    fundamentals: Mapping[str, Sequence[Mapping[str, object]]],
-    fx_bars_by_pair: Mapping[str, Sequence[Bar]] = {},
-    share_basis: ShareBasisReport | None = None,
-) -> tuple[float | None, float | None]:
-    """Fast current `(ttm_pe, ev_sales_ttm)` on latest bar only (skips 5Y bands & Reverse DCF)."""
-    if not math.isfinite(latest_bar.close) or latest_bar.close <= 0.0:
-        return None, None
-    else:
-        pass
-    effective_as_of = latest_bar.date
-    profile_list = fundamentals.get("profile") or ()
-    profile = dict(profile_list[0]) if profile_list else {}
-    is_adr = bool(profile.get("isAdr"))
-
-    income = _sorted_rows_as_of(fundamentals.get("income_quarter") or (), effective_as_of)
-    balance = _sorted_rows_as_of(fundamentals.get("balance_quarter") or (), effective_as_of)
-
-    currency: str | None = None
-    if income and isinstance(income[-1].get("reportedCurrency"), str):
-        currency = str(income[-1]["reportedCurrency"]).upper()
-    elif isinstance(profile.get("currency"), str):
-        currency = str(profile["currency"]).upper()
-    else:
-        pass
-
-    foreign_blocked = False
-    if currency is not None and currency != "USD":
-        fx_pair = FX_PAIR_BY_CURRENCY.get(currency)
-        if fx_pair is None or not is_adr:
-            foreign_blocked = True
-        else:
-            fx_bars = _checked_bars(fx_bars_by_pair.get(fx_pair, ()), effective_as_of)
-            stmt_shares = _pos_float(income[-1].get("weightedAverageShsOutDil")) if income else None
-            listed_sh = listed_shares(
-                _pos_float(profile.get("marketCap")), _pos_float(profile.get("price"))
-            )
-            scale = (
-                infer_adr_share_scale(stmt_shares, listed_sh)
-                if stmt_shares is not None and listed_sh is not None
-                else None
-            )
-            if not fx_bars or scale is None:
-                foreign_blocked = True
-            else:
-                converted = _convert_adr_statements(income, [], balance, [], fx_bars, scale)
-                if converted is None:
-                    foreign_blocked = True
-                else:
-                    income, _, balance, _ = converted
-    else:
-        pass
-
-    if foreign_blocked:
-        return None, None
-    else:
-        pass
-
-    basis = (
-        share_basis if share_basis is not None else ShareBasisReport("no_edgar_facts", (), None, ())
-    )
-    series_core = _build_multiple_series_core(
-        [latest_bar],
-        income,
-        balance,
-        share_basis=basis,
-    )
-    eps_ttm = _sum_last_4(income, "epsDiluted")
-    hide_pe = listed_days < 2 * 252 or (eps_ttm is not None and eps_ttm <= 0.0)
-    shown_ttm_pe = None if hide_pe else series_core.pe.stats.current
-    return shown_ttm_pe, series_core.ev_sales.stats.current
-
-
 def build_multiple_history(
     *,
     symbol: str,
@@ -2129,19 +1984,12 @@ def build_multiple_history(
 
     profile_list = fundamentals.get("profile") or ()
     profile = dict(profile_list[0]) if profile_list else {}
-    is_adr = bool(profile.get("isAdr"))
 
     cutoff = effective_as_of or "9999-12-31"
     income = _sorted_rows_as_of(fundamentals.get("income_quarter") or (), cutoff)
     balance = _sorted_rows_as_of(fundamentals.get("balance_quarter") or (), cutoff)
 
-    currency: str | None = None
-    if income and isinstance(income[-1].get("reportedCurrency"), str):
-        currency = str(income[-1]["reportedCurrency"]).upper()
-    elif isinstance(profile.get("currency"), str):
-        currency = str(profile["currency"]).upper()
-    else:
-        pass
+    currency, is_adr = _resolve_statement_currency(income, profile)
 
     block_reason: str | None = None
     if is_adr or (currency is not None and currency != "USD"):
