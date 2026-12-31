@@ -733,9 +733,16 @@ export async function fetchSidecarJob(
 }
 
 const SCOPE_TO_QUERY_KEYS: Record<string, readonly (readonly string[])[]> = {
-  watchlist: [['watchlist-triggers'], ['radar-screen'], ['valuation'], ['quick-fact'], ['search-index']],
-  watchlist_triggers: [['watchlist-triggers'], ['radar-screen'], ['valuation'], ['quick-fact']],
-  triggers: [['watchlist-triggers'], ['radar-screen'], ['valuation'], ['quick-fact']],
+  watchlist: [
+    ['watchlist-triggers'],
+    ['radar-screen'],
+    ['valuation'],
+    ['valuation-harness'],
+    ['quick-fact'],
+    ['search-index'],
+  ],
+  watchlist_triggers: [['watchlist-triggers'], ['radar-screen'], ['valuation'], ['valuation-harness'], ['quick-fact']],
+  triggers: [['watchlist-triggers'], ['radar-screen'], ['valuation'], ['valuation-harness'], ['quick-fact']],
   radar: [
     ['radar-screen'],
     ['events-radar'],
@@ -746,7 +753,14 @@ const SCOPE_TO_QUERY_KEYS: Record<string, readonly (readonly string[])[]> = {
     ['pinned-portfolio-preset'],
   ],
   radar_screen: [['radar-screen'], ['events-radar'], ['watchlist-triggers']],
-  valuation: [['valuation'], ['valuation-history'], ['quick-fact'], ['watchlist-triggers'], ['radar-screen']],
+  valuation: [
+    ['valuation'],
+    ['valuation-harness'],
+    ['valuation-history'],
+    ['quick-fact'],
+    ['watchlist-triggers'],
+    ['radar-screen'],
+  ],
   quick_fact: [['quick-fact']],
   'quick-fact': [['quick-fact']],
   dossier: [
@@ -757,6 +771,7 @@ const SCOPE_TO_QUERY_KEYS: Record<string, readonly (readonly string[])[]> = {
     ['dossiers-pending'],
     ['quick-fact'],
     ['valuation'],
+    ['valuation-harness'],
     ['radar-screen'],
   ],
   dossiers: [
@@ -767,12 +782,13 @@ const SCOPE_TO_QUERY_KEYS: Record<string, readonly (readonly string[])[]> = {
     ['dossiers-pending'],
     ['quick-fact'],
     ['valuation'],
+    ['valuation-harness'],
     ['radar-screen'],
   ],
   dossiers_pending: [['dossiers-pending'], ['dossiers'], ['radar-screen']],
   pending_dossiers: [['dossiers-pending'], ['dossiers'], ['radar-screen']],
-  news: [['news-briefs'], ['radar-screen'], ['quick-fact'], ['valuation']],
-  news_briefs: [['news-briefs'], ['radar-screen'], ['quick-fact'], ['valuation']],
+  news: [['news-briefs'], ['radar-screen'], ['quick-fact'], ['valuation'], ['valuation-harness']],
+  news_briefs: [['news-briefs'], ['radar-screen'], ['quick-fact'], ['valuation'], ['valuation-harness']],
   briefs: [['news-briefs'], ['radar-screen'], ['quick-fact']],
   strategies: [
     ['strategies'],
@@ -886,12 +902,14 @@ export async function invalidateScopesOnQueryClient(
           addKey(['dossier-versions', target])
           addKey(['dossiers'])
           addKey(['dossiers-pending'])
+          addKey(['valuation-harness', target])
           addKey(['quick-fact', target])
           addKey(['radar-screen'])
           continue
         }
         if (prefix === 'valuation') {
           addKey(['valuation'])
+          addKey(['valuation-harness', target])
           addKey(['valuation-history', target])
           addKey(['quick-fact', target])
           addKey(['radar-screen'])

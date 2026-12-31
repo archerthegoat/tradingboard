@@ -1,5 +1,6 @@
 import { useQuery } from '@tanstack/react-query'
 import { AlertTriangle, Bell, FileText, Newspaper, Target, X } from 'lucide-react'
+import { useNavigate } from 'react-router'
 import {
   type EvaluatedWatchlistTriggerModel,
   type QuickFactActiveDossierSummaryModel,
@@ -176,6 +177,7 @@ export function QuickFactDrawer({
 }) {
   useEscHandler(ESC_PRIORITY.INSPECTOR, Boolean(symbol), onClose)
   useReportAiContext(symbol ? { focusSymbol: symbol } : {})
+  const navigate = useNavigate()
   void onSelectSymbol
 
   const q = useQuery({
@@ -220,6 +222,19 @@ export function QuickFactDrawer({
                 20D {fmtPct(fact?.ret_1m_pct)}
               </span>
               {fact?.as_of && <span className="font-mono text-xs text-muted">{fact.as_of}</span>}
+            </div>
+            <div className="pt-1">
+              <button
+                type="button"
+                data-testid="quick-fact-open-valuation-desk"
+                onClick={() => {
+                  onClose()
+                  void navigate(`/valuation/${encodeURIComponent(symbol)}`)
+                }}
+                className="inline-flex items-center gap-1 rounded-md border border-info/35 bg-info/[0.08] px-2.5 py-1 text-xs font-medium text-info transition-colors hover:bg-info/15 hover:text-primary"
+              >
+                <span>打开估值体检台 →</span>
+              </button>
             </div>
           </div>
             <button
