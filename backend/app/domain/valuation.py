@@ -892,6 +892,7 @@ def _convert_adr_statements(
                 "epsDiluted": _per_adr(_finite_float(row.get("epsDiluted")), fx),
                 "revenue": _scaled_amt(_finite_float(row.get("revenue")), fx),
                 "grossProfit": _scaled_amt(_finite_float(row.get("grossProfit")), fx),
+                "operatingIncome": _scaled_amt(_finite_float(row.get("operatingIncome")), fx),
                 "ebitda": _scaled_amt(_finite_float(row.get("ebitda")), fx),
                 "netIncome": _scaled_amt(_finite_float(row.get("netIncome")), fx),
                 "weightedAverageShsOutDil": shares if scale == 1.0 else shares / scale,

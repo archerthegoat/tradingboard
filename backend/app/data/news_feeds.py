@@ -854,6 +854,124 @@ def fetch_longbridge_market_news(
     return [entry.brief for entry in prepared]
 
 
+_TICKER_EARNINGS_RE = re.compile(
+    r"\b(?:earnings?|eps|revenue|q[1-4]|quarter(?:ly)?|results?|beat|miss)\b|财报|业绩|营收|利润",
+    re.IGNORECASE,
+)
+_TICKER_GUIDANCE_RE = re.compile(
+    r"\b(?:guidance|outlook|forecast|raises?|cuts?|backlog|rpo|contract|deal|partnership)\b|指引|展望|订单|协议",
+    re.IGNORECASE,
+)
+_TICKER_RISK_RE = re.compile(
+    r"\b(?:sec|doj|ftc|probe|lawsuit|antitrust|tariff|downgrade|recall|breach|layoffs?|restructur\w*)\b|调查|诉讼|反垄断|下调|裁员",
+    re.IGNORECASE,
+)
+
+
+def _classify_ticker_news_catalyst(text: str) -> tuple[NewsCatalystType, int]:
+    if _TICKER_EARNINGS_RE.search(text) is not None:
+        return "earnings", 2
+    elif _TICKER_GUIDANCE_RE.search(text) is not None:
+        return "guidance", 2
+    elif _TICKER_RISK_RE.search(text) is not None:
+        return "risk", 2
+    else:
+        return "sector", 1
+
+
+def fetch_longbridge_ticker_news_prepared(
+    symbol: str,
+    now: datetime,
+    *,
+    run: Callable[[list[str]], str] | None = None,
+    limit: int = 8,
+    window_hours: int = 24 * 30,
+) -> list[PreparedNewsBrief]:
+    """Fetch recent single-ticker headlines via `longbridge news <SYM>.US --format json`."""
+    sym_clean = symbol.strip().upper()
+    if not sym_clean or limit <= 0:
+        return []
+    else:
+        pass
+    runner = run_cli if run is None else run
+    now_utc = now.replace(tzinfo=UTC) if now.tzinfo is None else now.astimezone(UTC)
+    cutoff_utc = now_utc - timedelta(hours=window_hours)
+    lb_ticker = f"{sym_clean.replace('-', '.')}.US"
+    raw_text = runner(["news", lb_ticker, "--format", "json"])
+    decoded = _decode_cli_json(raw_text)
+    if not isinstance(decoded, list):
+        raise ValueError(f"Longbridge news {sym_clean} 返回结构无效（期望 JSON 数组）")
+    else:
+        pass
+
+    out: list[PreparedNewsBrief] = []
+    seen_hashes: set[str] = set()
+    for row in decoded:
+        if len(out) >= limit:
+            break
+        elif not isinstance(row, dict):
+            continue
+        else:
+            pass
+        orig_title = _truncate(_clean_untrusted(row.get("title")), MAX_TITLE_LEN)
+        if not orig_title:
+            continue
+        else:
+            pass
+        pub_dt = _parse_datetime_any(row.get("published_at"))
+        if pub_dt is None or pub_dt < cutoff_utc or pub_dt > now_utc + timedelta(minutes=5):
+            continue
+        else:
+            pass
+        clamped_pub = min(pub_dt, now_utc)
+        pub_iso = _to_utc_iso(clamped_pub)
+        dedup_hash = news_screen.compute_brief_dedup_hash("ticker", sym_clean, pub_iso, orig_title)
+        if dedup_hash in seen_hashes:
+            continue
+        else:
+            seen_hashes.add(dedup_hash)
+        safe_url = _safe_https_url(row.get("url"))
+        raw_desc = _clean_untrusted(row.get("summary") or row.get("description") or "")
+        summary = _truncate(
+            raw_desc if raw_desc else f"{sym_clean} 个股快讯：{orig_title}",
+            MAX_SUMMARY_LEN,
+        )
+        cat_type, importance = _classify_ticker_news_catalyst(f"{orig_title} {raw_desc}")
+        tags = ["longbridge", "ticker-news", sym_clean.lower()]
+        try:
+            brief = NewsBriefInput(
+                scope="ticker",
+                symbol=sym_clean,
+                pillar=None,
+                catalyst_type=cat_type,
+                sentiment=0,
+                importance=importance,
+                title=orig_title,
+                summary=summary,
+                tags=tags,
+                source_name="Longbridge News",
+                source_url=safe_url,
+                published_at=pub_iso,
+                dedup_hash=dedup_hash,
+                provenance="mixed",
+            )
+        except ValidationError:
+            continue
+        is_zh = macro_zh.has_cjk(orig_title)
+        out.append(
+            PreparedNewsBrief(
+                brief=brief,
+                dedup_hash=dedup_hash,
+                title_en=None if is_zh else orig_title,
+                summary_en=None if is_zh else summary,
+                lang="zh" if is_zh else "en",
+                translated_at=None,
+                dict_covered=False,
+            )
+        )
+    return out
+
+
 def _read_rss_bytes_limited(http: httpx.Client, url: str, max_bytes: int = MAX_RSS_BYTES) -> bytes:
     with http.stream("GET", url) as resp:
         resp.raise_for_status()

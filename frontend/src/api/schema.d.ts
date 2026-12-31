@@ -325,6 +325,23 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/valuation/harness/{symbol}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Valuation Harness Endpoint */
+        get: operations["getValuationHarness"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/screens/quick-fact/{symbol}": {
         parameters: {
             query?: never;
@@ -1675,6 +1692,38 @@ export interface components {
             /** Has Bars */
             has_bars: boolean;
         };
+        /** ArchetypeClassificationModel */
+        ArchetypeClassificationModel: {
+            /**
+             * Archetype
+             * @enum {string}
+             */
+            archetype: "FINANCIAL" | "REIT_UTILITY" | "CYCLICAL_CAPEX" | "HYPER_GROWTH_UNPROFITABLE" | "INFLECTION_COMPOUNDER" | "MATURE_COMPOUNDER" | "INSUFFICIENT_DATA";
+            /** Archetype Label */
+            archetype_label: string;
+            /** Archetype Summary */
+            archetype_summary: string;
+            /**
+             * Model Family
+             * @enum {string}
+             */
+            model_family: "excess_return_10y" | "payout_ocf_2stage" | "normalized_fcff_10y" | "fade_fcff_10y" | "unavailable";
+            /** Capex Profile */
+            capex_profile?: ("fabless" | "balanced" | "foundry_idm") | null;
+            /** Xl Sector */
+            xl_sector?: string | null;
+            /** Theme Memberships */
+            theme_memberships?: string[];
+            /**
+             * Is Financial Filer
+             * @default false
+             */
+            is_financial_filer: boolean;
+            /** Rev Yoy Std 5Y Pp */
+            rev_yoy_std_5y_pp?: number | null;
+            /** Gm Range 5Y Pp */
+            gm_range_5y_pp?: number | null;
+        };
         /** AuthoredMetricModel */
         AuthoredMetricModel: {
             /** Value */
@@ -1845,6 +1894,24 @@ export interface components {
             divergence_ratios: components["schemas"]["StructureRatioModel"][];
             /** Offense Defense */
             offense_defense: components["schemas"]["StructureRatioModel"][];
+        };
+        /** BubbleDiagnosticsModel */
+        BubbleDiagnosticsModel: {
+            /**
+             * Bubble Verdict
+             * @enum {string}
+             */
+            bubble_verdict: "normal" | "elevated" | "frothy" | "extreme_bubble" | "insufficient_data";
+            /** Active Flags */
+            active_flags?: string[];
+            /** Bubble Headline */
+            bubble_headline: string;
+            /** Bubble Bullets */
+            bubble_bullets?: string[];
+            self_5y_expansion: components["schemas"]["Self5YExpansionPillarModel"];
+            log_tsr: components["schemas"]["LogTsrPillarModel"];
+            expectations_base_rate: components["schemas"]["ExpectationsBaseRatePillarModel"];
+            sbc_dilution: components["schemas"]["SbcDilutionPillarModel"];
         };
         /** Candle */
         Candle: {
@@ -2469,6 +2536,77 @@ export interface components {
             /** Points */
             points: components["schemas"]["HistoryPoint"][];
         };
+        /** DcfHarnessResultModel */
+        DcfHarnessResultModel: {
+            /**
+             * Model Family
+             * @enum {string}
+             */
+            model_family: "excess_return_10y" | "payout_ocf_2stage" | "normalized_fcff_10y" | "fade_fcff_10y" | "unavailable";
+            /** Model Label */
+            model_label: string;
+            /** Sbc Treatment */
+            sbc_treatment: string;
+            /** Wacc Pct */
+            wacc_pct: number;
+            /** G Term Pct */
+            g_term_pct: number;
+            /** Starting Margin Or Roe Pct */
+            starting_margin_or_roe_pct?: number | null;
+            /** Steady State Margin Or Roe Pct */
+            steady_state_margin_or_roe_pct?: number | null;
+            /** Sales To Capital Ratio */
+            sales_to_capital_ratio?: number | null;
+            /** Reverse Dcf Implied 10Y Cagr Pct */
+            reverse_dcf_implied_10y_cagr_pct?: number | null;
+            /** Reverse Dcf Implied Yr1 Growth Pct */
+            reverse_dcf_implied_yr1_growth_pct?: number | null;
+            /** Scenarios */
+            scenarios?: components["schemas"]["DcfScenarioCaseModel"][];
+            /** Sensitivity Col Axis */
+            sensitivity_col_axis: string;
+            /** Sensitivity Col Headers */
+            sensitivity_col_headers?: string[];
+            /** Sensitivity Grid */
+            sensitivity_grid?: components["schemas"]["DcfSensitivityRowModel"][];
+            /** Missing Inputs */
+            missing_inputs?: string[];
+            /** Notes */
+            notes?: string[];
+        };
+        /** DcfScenarioCaseModel */
+        DcfScenarioCaseModel: {
+            /**
+             * Case
+             * @enum {string}
+             */
+            case: "bear" | "base" | "bull";
+            /** Label */
+            label: string;
+            /** Yr1 Growth Pct */
+            yr1_growth_pct: number;
+            /** Implied 10Y Cagr Pct */
+            implied_10y_cagr_pct: number;
+            /** Target Margin Or Roe Pct */
+            target_margin_or_roe_pct: number;
+            /** Fair Value Per Share */
+            fair_value_per_share: number;
+            /** Upside Pct */
+            upside_pct: number;
+        };
+        /** DcfSensitivityRowModel */
+        DcfSensitivityRowModel: {
+            /** Wacc Label */
+            wacc_label: string;
+            /** Wacc Pct */
+            wacc_pct: number;
+            /** Low Col Fair Value */
+            low_col_fair_value: number;
+            /** Base Col Fair Value */
+            base_col_fair_value: number;
+            /** High Col Fair Value */
+            high_col_fair_value: number;
+        };
         /** DecideDossierRequest */
         DecideDossierRequest: {
             /** Version */
@@ -3008,6 +3146,26 @@ export interface components {
             /** Direction */
             direction: ("上修" | "持平" | "下修") | null;
         };
+        /** EstimatesStatusModel */
+        EstimatesStatusModel: {
+            /**
+             * Status
+             * @enum {string}
+             */
+            status: "consensus_available" | "user_override" | "missing_consensus";
+            /** Has Consensus */
+            has_consensus: boolean;
+            /** Has Override */
+            has_override: boolean;
+            /** Estimates Source */
+            estimates_source?: string | null;
+            /** Eps Fy1 */
+            eps_fy1?: number | null;
+            /** Revenue Fy1 */
+            revenue_fy1?: number | null;
+            /** Disclosure Zh */
+            disclosure_zh: string;
+        };
         /** EtfFlowProxyPanel */
         EtfFlowProxyPanel: {
             /**
@@ -3282,6 +3440,25 @@ export interface components {
             rebalance_band?: number | null;
             /** Defensive Asset */
             defensive_asset?: string | null;
+        };
+        /** ExpectationsBaseRatePillarModel */
+        ExpectationsBaseRatePillarModel: {
+            /** Revenue Scale Bucket */
+            revenue_scale_bucket?: ("<$0.5B" | "$0.5B-$2B" | "$2B-$10B" | "$10B-$50B" | ">=$50B") | null;
+            /** Implied 10Y Rev Cagr Pct */
+            implied_10y_rev_cagr_pct?: number | null;
+            /** Implied Yr1 Rev Growth Pct */
+            implied_yr1_rev_growth_pct?: number | null;
+            /** Historical Survival Prob Pct */
+            historical_survival_prob_pct?: number | null;
+            forward_pe_compression?: components["schemas"]["ForwardPeCompressionStressModel"] | null;
+            /**
+             * Flagged
+             * @default false
+             */
+            flagged: boolean;
+            /** Flag Code */
+            flag_code?: "BASE_RATE_EXTREME" | null;
         };
         /** ExpectedRangeHorizonModel */
         ExpectedRangeHorizonModel: {
@@ -3741,6 +3918,30 @@ export interface components {
             /** Horizon Distributions */
             horizon_distributions?: components["schemas"]["FedHorizonDistributionModel"][];
         };
+        /** FinancialQualityHarnessModel */
+        FinancialQualityHarnessModel: {
+            /** Gross Margin Trend */
+            gross_margin_trend?: ("改善" | "稳定" | "承压") | null;
+            /** Ttm Cfo To Net Income */
+            ttm_cfo_to_net_income?: number | null;
+            /**
+             * Cfo Quality Warning
+             * @default false
+             */
+            cfo_quality_warning: boolean;
+            /**
+             * Cfo Warning Suppressed
+             * @default false
+             */
+            cfo_warning_suppressed: boolean;
+            /**
+             * Ar Outpacing Revenue Warning
+             * @default false
+             */
+            ar_outpacing_revenue_warning: boolean;
+            /** Notes */
+            notes?: string[];
+        };
         /** FinancialQualitySummaryModel */
         FinancialQualitySummaryModel: {
             /** Quarters */
@@ -3755,6 +3956,19 @@ export interface components {
             ar_outpacing_revenue_warning: boolean;
             /** Notes */
             notes: string[];
+        };
+        /** ForwardPeCompressionStressModel */
+        ForwardPeCompressionStressModel: {
+            /** Forward Pe */
+            forward_pe: number;
+            /** Target Exit Pe */
+            target_exit_pe: number;
+            /** Required 5Y Eps Cagr Flat At 25X Pct */
+            required_5y_eps_cagr_flat_at_25x_pct: number;
+            /** Required 5Y Eps Cagr 10Pct Tsr At 25X Pct */
+            required_5y_eps_cagr_10pct_tsr_at_25x_pct: number;
+            /** Required 10Y Eps Cagr Flat At 25X Pct */
+            required_10y_eps_cagr_flat_at_25x_pct: number;
         };
         /** FreshnessGroupModel */
         FreshnessGroupModel: {
@@ -3905,6 +4119,77 @@ export interface components {
         HTTPValidationError: {
             /** Detail */
             detail?: components["schemas"]["ValidationError"][];
+        };
+        /** HarnessFactsSummaryModel */
+        HarnessFactsSummaryModel: {
+            /** Symbol */
+            symbol: string;
+            /** Name */
+            name?: string | null;
+            /** As Of */
+            as_of?: string | null;
+            /** Data Date */
+            data_date?: string | null;
+            /** Facts Source */
+            facts_source?: string | null;
+            /** Price */
+            price?: number | null;
+            /** Market Cap */
+            market_cap?: number | null;
+            /** Enterprise Value */
+            enterprise_value?: number | null;
+            /** Shares */
+            shares?: number | null;
+            /** Net Debt */
+            net_debt?: number | null;
+            /** Eps Ttm */
+            eps_ttm?: number | null;
+            /** Eps Fy1 */
+            eps_fy1?: number | null;
+            /** Eps Fy2 */
+            eps_fy2?: number | null;
+            /** Revenue Ttm */
+            revenue_ttm?: number | null;
+            /** Revenue Fy1 */
+            revenue_fy1?: number | null;
+            /** Revenue Fy2 */
+            revenue_fy2?: number | null;
+            /** Revenue Yoy Pct */
+            revenue_yoy_pct?: number | null;
+            /** Revenue Cagr 3Y Pct */
+            revenue_cagr_3y_pct?: number | null;
+            /** Gross Margin Ttm Pct */
+            gross_margin_ttm_pct?: number | null;
+            /** Fcf Ttm */
+            fcf_ttm?: number | null;
+            /** Fcf Margin Pct */
+            fcf_margin_pct?: number | null;
+            /** Ocf Ttm */
+            ocf_ttm?: number | null;
+            /** Sbc Ttm */
+            sbc_ttm?: number | null;
+            /** Ebitda Ttm */
+            ebitda_ttm?: number | null;
+            /** Book Value Per Share */
+            book_value_per_share?: number | null;
+            /** Capex To Revenue Pct */
+            capex_to_revenue_pct?: number | null;
+            /** Rule Of 40 */
+            rule_of_40?: number | null;
+            /** Forward Pe Fy1 */
+            forward_pe_fy1?: number | null;
+            pe_5y: components["schemas"]["HistoryStatsModel"];
+            pb_5y: components["schemas"]["HistoryStatsModel"];
+            ps_5y: components["schemas"]["HistoryStatsModel"];
+            /** Next Earnings */
+            next_earnings?: string | null;
+            /** Days To Earnings */
+            days_to_earnings?: number | null;
+            /**
+             * Earnings Status
+             * @enum {string}
+             */
+            earnings_status: "clear" | "blackout" | "unknown";
         };
         /** HierarchicalCompositionModel */
         HierarchicalCompositionModel: {
@@ -4518,6 +4803,42 @@ export interface components {
             observed: number | string | null;
             /** Observed As Of */
             observed_as_of: string | null;
+        };
+        /** LogTsrPillarModel */
+        LogTsrPillarModel: {
+            window_1y: components["schemas"]["LogTsrWindowModel"];
+            window_3y: components["schemas"]["LogTsrWindowModel"];
+            /**
+             * Flagged
+             * @default false
+             */
+            flagged: boolean;
+            /** Flag Code */
+            flag_code?: "MULTIPLE_LED_FROTH" | null;
+        };
+        /** LogTsrWindowModel */
+        LogTsrWindowModel: {
+            /**
+             * Horizon
+             * @enum {string}
+             */
+            horizon: "1Y" | "3Y";
+            /** Start Date */
+            start_date?: string | null;
+            /** End Date */
+            end_date?: string | null;
+            /** Multiple Key */
+            multiple_key?: string | null;
+            /** Total Return Pct */
+            total_return_pct?: number | null;
+            /** Fundamental Change Pct */
+            fundamental_change_pct?: number | null;
+            /** Multiple Change Pct */
+            multiple_change_pct?: number | null;
+            /** Fundamental Share Pct */
+            fundamental_share_pct?: number | null;
+            /** Multiple Expansion Share Pct */
+            multiple_expansion_share_pct?: number | null;
         };
         /**
          * MacroCalendarItemModel
@@ -5149,6 +5470,56 @@ export interface components {
              */
             tail_points: number;
         };
+        /** MetricScorecardModel */
+        MetricScorecardModel: {
+            /** Op Margin Ttm Pct */
+            op_margin_ttm_pct?: number | null;
+            /** Sbc Adj Fcf Ttm */
+            sbc_adj_fcf_ttm?: number | null;
+            /** Sbc Adj Fcf Margin Pct */
+            sbc_adj_fcf_margin_pct?: number | null;
+            /** Ev To Sbc Adj Fcf */
+            ev_to_sbc_adj_fcf?: number | null;
+            /** Sbc Adj Fcf Yield Pct */
+            sbc_adj_fcf_yield_pct?: number | null;
+            /** Ev To Gp */
+            ev_to_gp?: number | null;
+            /** Rule Of X */
+            rule_of_x?: number | null;
+            /** Div Yield Pct */
+            div_yield_pct?: number | null;
+            /** Roe Ttm Pct */
+            roe_ttm_pct?: number | null;
+            /** Justified Pb */
+            justified_pb?: number | null;
+            /** Pb */
+            pb?: number | null;
+            /** Ps */
+            ps?: number | null;
+            /** Ev Sales */
+            ev_sales?: number | null;
+            /** Ev Ntm Sales */
+            ev_ntm_sales?: number | null;
+            /** Ttm Pe */
+            ttm_pe?: number | null;
+            /** Forward Pe */
+            forward_pe?: number | null;
+            /** Normalized Pe */
+            normalized_pe?: number | null;
+            /** Peg */
+            peg?: number | null;
+            /** Peg Growth Used Pct */
+            peg_growth_used_pct?: number | null;
+            /** Peg Suppressed Reason */
+            peg_suppressed_reason?: string | null;
+            /** Ev Ebitda */
+            ev_ebitda?: number | null;
+            /** Sbc To Rev Pct */
+            sbc_to_rev_pct?: number | null;
+            /** Metrics */
+            metrics?: components["schemas"]["ScorecardMetricModel"][];
+            quality: components["schemas"]["FinancialQualityHarnessModel"];
+        };
         /** MetricTriggerCheckModel */
         MetricTriggerCheckModel: {
             /**
@@ -5555,6 +5926,24 @@ export interface components {
             /** Na Days */
             na_days: number;
             na_reasons: components["schemas"]["NaReasonCountsModel"];
+        };
+        /** MultipleHistoryMetricSummaryModel */
+        MultipleHistoryMetricSummaryModel: {
+            /** Label */
+            label: string;
+            stats: components["schemas"]["MultipleBandStatsModel"];
+        };
+        /** MultipleHistorySummaryModel */
+        MultipleHistorySummaryModel: {
+            /** As Of */
+            as_of?: string | null;
+            /** Symbol */
+            symbol: string;
+            share_basis: components["schemas"]["ShareBasisReportModel"];
+            /** Metrics */
+            metrics?: {
+                [key: string]: components["schemas"]["MultipleHistoryMetricSummaryModel"];
+            };
         };
         /** NaReasonCountsModel */
         NaReasonCountsModel: {
@@ -9024,6 +9413,24 @@ export interface components {
             /** Evidence */
             evidence?: string[];
         };
+        /** SbcDilutionPillarModel */
+        SbcDilutionPillarModel: {
+            /** Sbc To Rev Pct */
+            sbc_to_rev_pct?: number | null;
+            /** Sbc To Ocf Pct */
+            sbc_to_ocf_pct?: number | null;
+            /** Sbc To Fcf Pct */
+            sbc_to_fcf_pct?: number | null;
+            /** Net Diluted Share Yoy Pct */
+            net_diluted_share_yoy_pct?: number | null;
+            /**
+             * Flagged
+             * @default false
+             */
+            flagged: boolean;
+            /** Flag Code */
+            flag_code?: "DILUTION_DRAG" | null;
+        };
         /** ScenarioOutputModel */
         ScenarioOutputModel: {
             /**
@@ -9056,6 +9463,30 @@ export interface components {
             narrative: string;
             /** Declared Target */
             declared_target?: number | null;
+        };
+        /** ScorecardMetricModel */
+        ScorecardMetricModel: {
+            /** Key */
+            key: string;
+            /** Label */
+            label: string;
+            /** Value */
+            value?: number | null;
+            /** Unit */
+            unit: string;
+            /**
+             * Role
+             * @enum {string}
+             */
+            role: "primary" | "secondary" | "suppressed";
+            /** Usage Note */
+            usage_note: string;
+            /** Percentile 5Y */
+            percentile_5y?: number | null;
+            /** Median 5Y */
+            median_5y?: number | null;
+            /** Warning Code */
+            warning_code?: ("BREAKEVEN_SINGULARITY" | "BANK_EV_DISTORTION" | "PEAK_CYCLE_TRAP" | "SBC_ILLUSION" | "PEG_OUT_OF_REGIME") | null;
         };
         /** SearchIndexEtfModel */
         SearchIndexEtfModel: {
@@ -9602,6 +10033,45 @@ export interface components {
             top_k?: number | null;
             /** Exit Rank Buffer */
             exit_rank_buffer?: number | null;
+        };
+        /** Self5YExpansionPillarModel */
+        Self5YExpansionPillarModel: {
+            /** Multiple Key */
+            multiple_key?: string | null;
+            /** Multiple Label */
+            multiple_label?: string | null;
+            /** Current */
+            current?: number | null;
+            /** Median 5Y */
+            median_5y?: number | null;
+            /** Min 5Y */
+            min_5y?: number | null;
+            /** P80 5Y */
+            p80_5y?: number | null;
+            /** P90 5Y */
+            p90_5y?: number | null;
+            /** P95 5Y */
+            p95_5y?: number | null;
+            /** Percentile 5Y */
+            percentile_5y?: number | null;
+            /** Log Z Score */
+            log_z_score?: number | null;
+            /** Expansion Vs Median Ratio */
+            expansion_vs_median_ratio?: number | null;
+            /** Trough To Now Ratio */
+            trough_to_now_ratio?: number | null;
+            /**
+             * Sample Days
+             * @default 0
+             */
+            sample_days: number;
+            /**
+             * Flagged
+             * @default false
+             */
+            flagged: boolean;
+            /** Flag Code */
+            flag_code?: "STRETCHED" | null;
         };
         /** SensitivityRowModel */
         SensitivityRowModel: {
@@ -10828,6 +11298,17 @@ export interface components {
              * @default 0
              */
             edgar_facts: number;
+            /**
+             * News Status
+             * @default skipped
+             * @enum {string}
+             */
+            news_status: "updated" | "unchanged" | "revised" | "skipped" | "failed";
+            /**
+             * News Count
+             * @default 0
+             */
+            news_count: number;
             /** Message */
             message?: string | null;
         };
@@ -10836,7 +11317,7 @@ export interface components {
             /** Symbols */
             symbols: string[];
             /** Scopes */
-            scopes?: ("bars" | "edgar" | "calendar")[];
+            scopes?: ("bars" | "edgar" | "calendar" | "news")[];
             /**
              * Validate Stock
              * @default true
@@ -11751,6 +12232,58 @@ export interface components {
             /** Estimates Source */
             estimates_source?: string | null;
         };
+        /** ValuationHarnessResponse */
+        ValuationHarnessResponse: {
+            /**
+             * Schema Version
+             * @default tb.valuation_harness/1
+             * @constant
+             */
+            schema_version: "tb.valuation_harness/1";
+            /** Symbol */
+            symbol: string;
+            /** Name */
+            name?: string | null;
+            /** As Of */
+            as_of?: string | null;
+            /** Data Date */
+            data_date?: string | null;
+            /** Facts Source */
+            facts_source?: string | null;
+            /** Currency */
+            currency?: string | null;
+            /** Price */
+            price?: number | null;
+            /** Market Cap */
+            market_cap?: number | null;
+            /** Enterprise Value */
+            enterprise_value?: number | null;
+            /** Shares */
+            shares?: number | null;
+            /** Net Debt */
+            net_debt?: number | null;
+            archetype: components["schemas"]["ArchetypeClassificationModel"];
+            scorecard: components["schemas"]["MetricScorecardModel"];
+            wacc_duration: components["schemas"]["WaccAndDurationModel"];
+            bubble_diagnostics: components["schemas"]["BubbleDiagnosticsModel"];
+            dcf_harness: components["schemas"]["DcfHarnessResultModel"];
+            estimates_status: components["schemas"]["EstimatesStatusModel"];
+            valuation_facts?: components["schemas"]["HarnessFactsSummaryModel"] | null;
+            multiple_history?: components["schemas"]["MultipleHistorySummaryModel"] | null;
+            /** Recent Catalysts */
+            recent_catalysts?: components["schemas"]["NewsBriefItem"][];
+            /** Applied Overrides */
+            applied_overrides?: {
+                [key: string]: number;
+            };
+            /** Limitations */
+            limitations?: string[];
+            /**
+             * Stateless Notice
+             * @default 纯函数无状态计算结果，未写入数据库或个人策略配置
+             */
+            stateless_notice: string;
+        };
         /** ValuationMacroContextModel */
         ValuationMacroContextModel: {
             /** As Of */
@@ -11980,6 +12513,51 @@ export interface components {
             rv20: number;
             /** Vrp */
             vrp: number;
+        };
+        /** WaccAndDurationModel */
+        WaccAndDurationModel: {
+            /** Beta Raw */
+            beta_raw?: number | null;
+            /** Beta Blume */
+            beta_blume: number;
+            /**
+             * Beta Source
+             * @enum {string}
+             */
+            beta_source: "ols_blume_2y" | "ols_blume_1y" | "default_1.0";
+            /** Beta Aligned Days */
+            beta_aligned_days: number;
+            /** Rf Pct */
+            rf_pct: number;
+            /**
+             * Rf Source
+             * @enum {string}
+             */
+            rf_source: "us10y_pit" | "fallback_4.25";
+            /** Erp Pct */
+            erp_pct: number;
+            /** Ke Pct */
+            ke_pct: number;
+            /** Kd After Tax Pct */
+            kd_after_tax_pct: number;
+            /** Equity Weight Pct */
+            equity_weight_pct: number;
+            /** Debt Weight Pct */
+            debt_weight_pct: number;
+            /** Wacc Pct */
+            wacc_pct: number;
+            /** G Term Pct */
+            g_term_pct: number;
+            /** Modified Duration Years */
+            modified_duration_years?: number | null;
+            /** Macaulay Duration Years */
+            macaulay_duration_years?: number | null;
+            /** Terminal Value Share Pct */
+            terminal_value_share_pct?: number | null;
+            /** Rate Shock Plus 100Bp Pct */
+            rate_shock_plus_100bp_pct?: number | null;
+            /** Rate Shock Minus 100Bp Pct */
+            rate_shock_minus_100bp_pct?: number | null;
         };
         /** Watchlist */
         Watchlist: {
@@ -12715,6 +13293,45 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["ValuationCalcResponse"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    getValuationHarness: {
+        parameters: {
+            query?: {
+                as_of?: string | null;
+                fwd_eps?: number | null;
+                fwd_rev?: number | null;
+                rev_g_base?: number | null;
+                margin_term?: number | null;
+                wacc?: number | null;
+                g_term?: number | null;
+            };
+            header?: never;
+            path: {
+                symbol: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ValuationHarnessResponse"];
                 };
             };
             /** @description Validation Error */

@@ -1272,6 +1272,157 @@
         }
       }
     },
+    "/api/valuation/harness/{symbol}": {
+      "get": {
+        "summary": "Valuation Harness Endpoint",
+        "operationId": "getValuationHarness",
+        "parameters": [
+          {
+            "name": "symbol",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "title": "Symbol"
+            }
+          },
+          {
+            "name": "as_of",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "As Of"
+            }
+          },
+          {
+            "name": "fwd_eps",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "number"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Fwd Eps"
+            }
+          },
+          {
+            "name": "fwd_rev",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "number"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Fwd Rev"
+            }
+          },
+          {
+            "name": "rev_g_base",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "number"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Rev G Base"
+            }
+          },
+          {
+            "name": "margin_term",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "number"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Margin Term"
+            }
+          },
+          {
+            "name": "wacc",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "number"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Wacc"
+            }
+          },
+          {
+            "name": "g_term",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "number"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "G Term"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ValuationHarnessResponse"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
     "/api/screens/quick-fact/{symbol}": {
       "get": {
         "summary": "Get Quick Fact",
@@ -5675,6 +5826,111 @@
         ],
         "title": "AddResult"
       },
+      "ArchetypeClassificationModel": {
+        "properties": {
+          "archetype": {
+            "type": "string",
+            "enum": [
+              "FINANCIAL",
+              "REIT_UTILITY",
+              "CYCLICAL_CAPEX",
+              "HYPER_GROWTH_UNPROFITABLE",
+              "INFLECTION_COMPOUNDER",
+              "MATURE_COMPOUNDER",
+              "INSUFFICIENT_DATA"
+            ],
+            "title": "Archetype"
+          },
+          "archetype_label": {
+            "type": "string",
+            "title": "Archetype Label"
+          },
+          "archetype_summary": {
+            "type": "string",
+            "title": "Archetype Summary"
+          },
+          "model_family": {
+            "type": "string",
+            "enum": [
+              "excess_return_10y",
+              "payout_ocf_2stage",
+              "normalized_fcff_10y",
+              "fade_fcff_10y",
+              "unavailable"
+            ],
+            "title": "Model Family"
+          },
+          "capex_profile": {
+            "anyOf": [
+              {
+                "type": "string",
+                "enum": [
+                  "fabless",
+                  "balanced",
+                  "foundry_idm"
+                ]
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Capex Profile"
+          },
+          "xl_sector": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Xl Sector"
+          },
+          "theme_memberships": {
+            "items": {
+              "type": "string"
+            },
+            "type": "array",
+            "title": "Theme Memberships"
+          },
+          "is_financial_filer": {
+            "type": "boolean",
+            "title": "Is Financial Filer",
+            "default": false
+          },
+          "rev_yoy_std_5y_pp": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Rev Yoy Std 5Y Pp"
+          },
+          "gm_range_5y_pp": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Gm Range 5Y Pp"
+          }
+        },
+        "type": "object",
+        "required": [
+          "archetype",
+          "archetype_label",
+          "archetype_summary",
+          "model_family"
+        ],
+        "title": "ArchetypeClassificationModel"
+      },
       "AuthoredMetricModel": {
         "properties": {
           "value": {
@@ -6219,6 +6475,61 @@
           "offense_defense"
         ],
         "title": "BreadthScreen"
+      },
+      "BubbleDiagnosticsModel": {
+        "properties": {
+          "bubble_verdict": {
+            "type": "string",
+            "enum": [
+              "normal",
+              "elevated",
+              "frothy",
+              "extreme_bubble",
+              "insufficient_data"
+            ],
+            "title": "Bubble Verdict"
+          },
+          "active_flags": {
+            "items": {
+              "type": "string"
+            },
+            "type": "array",
+            "title": "Active Flags"
+          },
+          "bubble_headline": {
+            "type": "string",
+            "title": "Bubble Headline"
+          },
+          "bubble_bullets": {
+            "items": {
+              "type": "string"
+            },
+            "type": "array",
+            "title": "Bubble Bullets"
+          },
+          "self_5y_expansion": {
+            "$ref": "#/components/schemas/Self5YExpansionPillarModel"
+          },
+          "log_tsr": {
+            "$ref": "#/components/schemas/LogTsrPillarModel"
+          },
+          "expectations_base_rate": {
+            "$ref": "#/components/schemas/ExpectationsBaseRatePillarModel"
+          },
+          "sbc_dilution": {
+            "$ref": "#/components/schemas/SbcDilutionPillarModel"
+          }
+        },
+        "type": "object",
+        "required": [
+          "bubble_verdict",
+          "bubble_headline",
+          "self_5y_expansion",
+          "log_tsr",
+          "expectations_base_rate",
+          "sbc_dilution"
+        ],
+        "title": "BubbleDiagnosticsModel"
       },
       "Candle": {
         "properties": {
@@ -8354,6 +8665,222 @@
         ],
         "title": "CurveHistorySeries"
       },
+      "DcfHarnessResultModel": {
+        "properties": {
+          "model_family": {
+            "type": "string",
+            "enum": [
+              "excess_return_10y",
+              "payout_ocf_2stage",
+              "normalized_fcff_10y",
+              "fade_fcff_10y",
+              "unavailable"
+            ],
+            "title": "Model Family"
+          },
+          "model_label": {
+            "type": "string",
+            "title": "Model Label"
+          },
+          "sbc_treatment": {
+            "type": "string",
+            "title": "Sbc Treatment"
+          },
+          "wacc_pct": {
+            "type": "number",
+            "title": "Wacc Pct"
+          },
+          "g_term_pct": {
+            "type": "number",
+            "title": "G Term Pct"
+          },
+          "starting_margin_or_roe_pct": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Starting Margin Or Roe Pct"
+          },
+          "steady_state_margin_or_roe_pct": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Steady State Margin Or Roe Pct"
+          },
+          "sales_to_capital_ratio": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Sales To Capital Ratio"
+          },
+          "reverse_dcf_implied_10y_cagr_pct": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Reverse Dcf Implied 10Y Cagr Pct"
+          },
+          "reverse_dcf_implied_yr1_growth_pct": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Reverse Dcf Implied Yr1 Growth Pct"
+          },
+          "scenarios": {
+            "items": {
+              "$ref": "#/components/schemas/DcfScenarioCaseModel"
+            },
+            "type": "array",
+            "title": "Scenarios"
+          },
+          "sensitivity_col_axis": {
+            "type": "string",
+            "title": "Sensitivity Col Axis"
+          },
+          "sensitivity_col_headers": {
+            "items": {
+              "type": "string"
+            },
+            "type": "array",
+            "title": "Sensitivity Col Headers"
+          },
+          "sensitivity_grid": {
+            "items": {
+              "$ref": "#/components/schemas/DcfSensitivityRowModel"
+            },
+            "type": "array",
+            "title": "Sensitivity Grid"
+          },
+          "missing_inputs": {
+            "items": {
+              "type": "string"
+            },
+            "type": "array",
+            "title": "Missing Inputs"
+          },
+          "notes": {
+            "items": {
+              "type": "string"
+            },
+            "type": "array",
+            "title": "Notes"
+          }
+        },
+        "type": "object",
+        "required": [
+          "model_family",
+          "model_label",
+          "sbc_treatment",
+          "wacc_pct",
+          "g_term_pct",
+          "sensitivity_col_axis"
+        ],
+        "title": "DcfHarnessResultModel"
+      },
+      "DcfScenarioCaseModel": {
+        "properties": {
+          "case": {
+            "type": "string",
+            "enum": [
+              "bear",
+              "base",
+              "bull"
+            ],
+            "title": "Case"
+          },
+          "label": {
+            "type": "string",
+            "title": "Label"
+          },
+          "yr1_growth_pct": {
+            "type": "number",
+            "title": "Yr1 Growth Pct"
+          },
+          "implied_10y_cagr_pct": {
+            "type": "number",
+            "title": "Implied 10Y Cagr Pct"
+          },
+          "target_margin_or_roe_pct": {
+            "type": "number",
+            "title": "Target Margin Or Roe Pct"
+          },
+          "fair_value_per_share": {
+            "type": "number",
+            "title": "Fair Value Per Share"
+          },
+          "upside_pct": {
+            "type": "number",
+            "title": "Upside Pct"
+          }
+        },
+        "type": "object",
+        "required": [
+          "case",
+          "label",
+          "yr1_growth_pct",
+          "implied_10y_cagr_pct",
+          "target_margin_or_roe_pct",
+          "fair_value_per_share",
+          "upside_pct"
+        ],
+        "title": "DcfScenarioCaseModel"
+      },
+      "DcfSensitivityRowModel": {
+        "properties": {
+          "wacc_label": {
+            "type": "string",
+            "title": "Wacc Label"
+          },
+          "wacc_pct": {
+            "type": "number",
+            "title": "Wacc Pct"
+          },
+          "low_col_fair_value": {
+            "type": "number",
+            "title": "Low Col Fair Value"
+          },
+          "base_col_fair_value": {
+            "type": "number",
+            "title": "Base Col Fair Value"
+          },
+          "high_col_fair_value": {
+            "type": "number",
+            "title": "High Col Fair Value"
+          }
+        },
+        "type": "object",
+        "required": [
+          "wacc_label",
+          "wacc_pct",
+          "low_col_fair_value",
+          "base_col_fair_value",
+          "high_col_fair_value"
+        ],
+        "title": "DcfSensitivityRowModel"
+      },
       "DecideDossierRequest": {
         "properties": {
           "version": {
@@ -9987,6 +10514,72 @@
         ],
         "title": "EpsRevisionWindowModel"
       },
+      "EstimatesStatusModel": {
+        "properties": {
+          "status": {
+            "type": "string",
+            "enum": [
+              "consensus_available",
+              "user_override",
+              "missing_consensus"
+            ],
+            "title": "Status"
+          },
+          "has_consensus": {
+            "type": "boolean",
+            "title": "Has Consensus"
+          },
+          "has_override": {
+            "type": "boolean",
+            "title": "Has Override"
+          },
+          "estimates_source": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Estimates Source"
+          },
+          "eps_fy1": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Eps Fy1"
+          },
+          "revenue_fy1": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Revenue Fy1"
+          },
+          "disclosure_zh": {
+            "type": "string",
+            "title": "Disclosure Zh"
+          }
+        },
+        "type": "object",
+        "required": [
+          "status",
+          "has_consensus",
+          "has_override",
+          "disclosure_zh"
+        ],
+        "title": "EstimatesStatusModel"
+      },
       "EtfFlowProxyPanel": {
         "properties": {
           "flow_kind": {
@@ -10868,6 +11461,90 @@
         "additionalProperties": false,
         "type": "object",
         "title": "ExecutionSpecInput"
+      },
+      "ExpectationsBaseRatePillarModel": {
+        "properties": {
+          "revenue_scale_bucket": {
+            "anyOf": [
+              {
+                "type": "string",
+                "enum": [
+                  "<$0.5B",
+                  "$0.5B-$2B",
+                  "$2B-$10B",
+                  "$10B-$50B",
+                  ">=$50B"
+                ]
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Revenue Scale Bucket"
+          },
+          "implied_10y_rev_cagr_pct": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Implied 10Y Rev Cagr Pct"
+          },
+          "implied_yr1_rev_growth_pct": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Implied Yr1 Rev Growth Pct"
+          },
+          "historical_survival_prob_pct": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Historical Survival Prob Pct"
+          },
+          "forward_pe_compression": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/ForwardPeCompressionStressModel"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "flagged": {
+            "type": "boolean",
+            "title": "Flagged",
+            "default": false
+          },
+          "flag_code": {
+            "anyOf": [
+              {
+                "type": "string",
+                "const": "BASE_RATE_EXTREME"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Flag Code"
+          }
+        },
+        "type": "object",
+        "title": "ExpectationsBaseRatePillarModel"
       },
       "ExpectedRangeHorizonModel": {
         "properties": {
@@ -12460,6 +13137,61 @@
         "type": "object",
         "title": "FedRatePathModel"
       },
+      "FinancialQualityHarnessModel": {
+        "properties": {
+          "gross_margin_trend": {
+            "anyOf": [
+              {
+                "type": "string",
+                "enum": [
+                  "改善",
+                  "稳定",
+                  "承压"
+                ]
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Gross Margin Trend"
+          },
+          "ttm_cfo_to_net_income": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Ttm Cfo To Net Income"
+          },
+          "cfo_quality_warning": {
+            "type": "boolean",
+            "title": "Cfo Quality Warning",
+            "default": false
+          },
+          "cfo_warning_suppressed": {
+            "type": "boolean",
+            "title": "Cfo Warning Suppressed",
+            "default": false
+          },
+          "ar_outpacing_revenue_warning": {
+            "type": "boolean",
+            "title": "Ar Outpacing Revenue Warning",
+            "default": false
+          },
+          "notes": {
+            "items": {
+              "type": "string"
+            },
+            "type": "array",
+            "title": "Notes"
+          }
+        },
+        "type": "object",
+        "title": "FinancialQualityHarnessModel"
+      },
       "FinancialQualitySummaryModel": {
         "properties": {
           "quarters": {
@@ -12522,6 +13254,39 @@
           "notes"
         ],
         "title": "FinancialQualitySummaryModel"
+      },
+      "ForwardPeCompressionStressModel": {
+        "properties": {
+          "forward_pe": {
+            "type": "number",
+            "title": "Forward Pe"
+          },
+          "target_exit_pe": {
+            "type": "number",
+            "title": "Target Exit Pe"
+          },
+          "required_5y_eps_cagr_flat_at_25x_pct": {
+            "type": "number",
+            "title": "Required 5Y Eps Cagr Flat At 25X Pct"
+          },
+          "required_5y_eps_cagr_10pct_tsr_at_25x_pct": {
+            "type": "number",
+            "title": "Required 5Y Eps Cagr 10Pct Tsr At 25X Pct"
+          },
+          "required_10y_eps_cagr_flat_at_25x_pct": {
+            "type": "number",
+            "title": "Required 10Y Eps Cagr Flat At 25X Pct"
+          }
+        },
+        "type": "object",
+        "required": [
+          "forward_pe",
+          "target_exit_pe",
+          "required_5y_eps_cagr_flat_at_25x_pct",
+          "required_5y_eps_cagr_10pct_tsr_at_25x_pct",
+          "required_10y_eps_cagr_flat_at_25x_pct"
+        ],
+        "title": "ForwardPeCompressionStressModel"
       },
       "FreshnessGroupModel": {
         "properties": {
@@ -12925,6 +13690,360 @@
         },
         "type": "object",
         "title": "HTTPValidationError"
+      },
+      "HarnessFactsSummaryModel": {
+        "properties": {
+          "symbol": {
+            "type": "string",
+            "title": "Symbol"
+          },
+          "name": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Name"
+          },
+          "as_of": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "As Of"
+          },
+          "data_date": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Data Date"
+          },
+          "facts_source": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Facts Source"
+          },
+          "price": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Price"
+          },
+          "market_cap": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Market Cap"
+          },
+          "enterprise_value": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Enterprise Value"
+          },
+          "shares": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Shares"
+          },
+          "net_debt": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Net Debt"
+          },
+          "eps_ttm": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Eps Ttm"
+          },
+          "eps_fy1": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Eps Fy1"
+          },
+          "eps_fy2": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Eps Fy2"
+          },
+          "revenue_ttm": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Revenue Ttm"
+          },
+          "revenue_fy1": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Revenue Fy1"
+          },
+          "revenue_fy2": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Revenue Fy2"
+          },
+          "revenue_yoy_pct": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Revenue Yoy Pct"
+          },
+          "revenue_cagr_3y_pct": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Revenue Cagr 3Y Pct"
+          },
+          "gross_margin_ttm_pct": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Gross Margin Ttm Pct"
+          },
+          "fcf_ttm": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Fcf Ttm"
+          },
+          "fcf_margin_pct": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Fcf Margin Pct"
+          },
+          "ocf_ttm": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Ocf Ttm"
+          },
+          "sbc_ttm": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Sbc Ttm"
+          },
+          "ebitda_ttm": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Ebitda Ttm"
+          },
+          "book_value_per_share": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Book Value Per Share"
+          },
+          "capex_to_revenue_pct": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Capex To Revenue Pct"
+          },
+          "rule_of_40": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Rule Of 40"
+          },
+          "forward_pe_fy1": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Forward Pe Fy1"
+          },
+          "pe_5y": {
+            "$ref": "#/components/schemas/HistoryStatsModel"
+          },
+          "pb_5y": {
+            "$ref": "#/components/schemas/HistoryStatsModel"
+          },
+          "ps_5y": {
+            "$ref": "#/components/schemas/HistoryStatsModel"
+          },
+          "next_earnings": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Next Earnings"
+          },
+          "days_to_earnings": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Days To Earnings"
+          },
+          "earnings_status": {
+            "type": "string",
+            "enum": [
+              "clear",
+              "blackout",
+              "unknown"
+            ],
+            "title": "Earnings Status"
+          }
+        },
+        "type": "object",
+        "required": [
+          "symbol",
+          "pe_5y",
+          "pb_5y",
+          "ps_5y",
+          "earnings_status"
+        ],
+        "title": "HarnessFactsSummaryModel"
       },
       "HierarchicalCompositionModel": {
         "properties": {
@@ -15145,6 +16264,144 @@
         ],
         "title": "LiveTriggerEvalModel"
       },
+      "LogTsrPillarModel": {
+        "properties": {
+          "window_1y": {
+            "$ref": "#/components/schemas/LogTsrWindowModel"
+          },
+          "window_3y": {
+            "$ref": "#/components/schemas/LogTsrWindowModel"
+          },
+          "flagged": {
+            "type": "boolean",
+            "title": "Flagged",
+            "default": false
+          },
+          "flag_code": {
+            "anyOf": [
+              {
+                "type": "string",
+                "const": "MULTIPLE_LED_FROTH"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Flag Code"
+          }
+        },
+        "type": "object",
+        "required": [
+          "window_1y",
+          "window_3y"
+        ],
+        "title": "LogTsrPillarModel"
+      },
+      "LogTsrWindowModel": {
+        "properties": {
+          "horizon": {
+            "type": "string",
+            "enum": [
+              "1Y",
+              "3Y"
+            ],
+            "title": "Horizon"
+          },
+          "start_date": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Start Date"
+          },
+          "end_date": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "End Date"
+          },
+          "multiple_key": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Multiple Key"
+          },
+          "total_return_pct": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Total Return Pct"
+          },
+          "fundamental_change_pct": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Fundamental Change Pct"
+          },
+          "multiple_change_pct": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Multiple Change Pct"
+          },
+          "fundamental_share_pct": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Fundamental Share Pct"
+          },
+          "multiple_expansion_share_pct": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Multiple Expansion Share Pct"
+          }
+        },
+        "type": "object",
+        "required": [
+          "horizon"
+        ],
+        "title": "LogTsrWindowModel"
+      },
       "MacroCalendarItemModel": {
         "properties": {
           "date": {
@@ -17039,6 +18296,267 @@
         "type": "object",
         "title": "MathVolRequest"
       },
+      "MetricScorecardModel": {
+        "properties": {
+          "op_margin_ttm_pct": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Op Margin Ttm Pct"
+          },
+          "sbc_adj_fcf_ttm": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Sbc Adj Fcf Ttm"
+          },
+          "sbc_adj_fcf_margin_pct": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Sbc Adj Fcf Margin Pct"
+          },
+          "ev_to_sbc_adj_fcf": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Ev To Sbc Adj Fcf"
+          },
+          "sbc_adj_fcf_yield_pct": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Sbc Adj Fcf Yield Pct"
+          },
+          "ev_to_gp": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Ev To Gp"
+          },
+          "rule_of_x": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Rule Of X"
+          },
+          "div_yield_pct": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Div Yield Pct"
+          },
+          "roe_ttm_pct": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Roe Ttm Pct"
+          },
+          "justified_pb": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Justified Pb"
+          },
+          "pb": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Pb"
+          },
+          "ps": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Ps"
+          },
+          "ev_sales": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Ev Sales"
+          },
+          "ev_ntm_sales": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Ev Ntm Sales"
+          },
+          "ttm_pe": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Ttm Pe"
+          },
+          "forward_pe": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Forward Pe"
+          },
+          "normalized_pe": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Normalized Pe"
+          },
+          "peg": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Peg"
+          },
+          "peg_growth_used_pct": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Peg Growth Used Pct"
+          },
+          "peg_suppressed_reason": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Peg Suppressed Reason"
+          },
+          "ev_ebitda": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Ev Ebitda"
+          },
+          "sbc_to_rev_pct": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Sbc To Rev Pct"
+          },
+          "metrics": {
+            "items": {
+              "$ref": "#/components/schemas/ScorecardMetricModel"
+            },
+            "type": "array",
+            "title": "Metrics"
+          },
+          "quality": {
+            "$ref": "#/components/schemas/FinancialQualityHarnessModel"
+          }
+        },
+        "type": "object",
+        "required": [
+          "quality"
+        ],
+        "title": "MetricScorecardModel"
+      },
       "MetricTriggerCheckModel": {
         "properties": {
           "kind": {
@@ -18385,6 +19903,58 @@
           "na_reasons"
         ],
         "title": "MultipleBandStatsModel"
+      },
+      "MultipleHistoryMetricSummaryModel": {
+        "properties": {
+          "label": {
+            "type": "string",
+            "title": "Label"
+          },
+          "stats": {
+            "$ref": "#/components/schemas/MultipleBandStatsModel"
+          }
+        },
+        "type": "object",
+        "required": [
+          "label",
+          "stats"
+        ],
+        "title": "MultipleHistoryMetricSummaryModel"
+      },
+      "MultipleHistorySummaryModel": {
+        "properties": {
+          "as_of": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "As Of"
+          },
+          "symbol": {
+            "type": "string",
+            "title": "Symbol"
+          },
+          "share_basis": {
+            "$ref": "#/components/schemas/ShareBasisReportModel"
+          },
+          "metrics": {
+            "additionalProperties": {
+              "$ref": "#/components/schemas/MultipleHistoryMetricSummaryModel"
+            },
+            "type": "object",
+            "title": "Metrics"
+          }
+        },
+        "type": "object",
+        "required": [
+          "symbol",
+          "share_basis"
+        ],
+        "title": "MultipleHistorySummaryModel"
       },
       "NaReasonCountsModel": {
         "properties": {
@@ -28818,6 +30388,73 @@
         ],
         "title": "RunwayDriverModel"
       },
+      "SbcDilutionPillarModel": {
+        "properties": {
+          "sbc_to_rev_pct": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Sbc To Rev Pct"
+          },
+          "sbc_to_ocf_pct": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Sbc To Ocf Pct"
+          },
+          "sbc_to_fcf_pct": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Sbc To Fcf Pct"
+          },
+          "net_diluted_share_yoy_pct": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Net Diluted Share Yoy Pct"
+          },
+          "flagged": {
+            "type": "boolean",
+            "title": "Flagged",
+            "default": false
+          },
+          "flag_code": {
+            "anyOf": [
+              {
+                "type": "string",
+                "const": "DILUTION_DRAG"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Flag Code"
+          }
+        },
+        "type": "object",
+        "title": "SbcDilutionPillarModel"
+      },
       "ScenarioOutputModel": {
         "properties": {
           "case": {
@@ -28905,6 +30542,95 @@
           "narrative"
         ],
         "title": "ScenarioSpecModel"
+      },
+      "ScorecardMetricModel": {
+        "properties": {
+          "key": {
+            "type": "string",
+            "title": "Key"
+          },
+          "label": {
+            "type": "string",
+            "title": "Label"
+          },
+          "value": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Value"
+          },
+          "unit": {
+            "type": "string",
+            "title": "Unit"
+          },
+          "role": {
+            "type": "string",
+            "enum": [
+              "primary",
+              "secondary",
+              "suppressed"
+            ],
+            "title": "Role"
+          },
+          "usage_note": {
+            "type": "string",
+            "title": "Usage Note"
+          },
+          "percentile_5y": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Percentile 5Y"
+          },
+          "median_5y": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Median 5Y"
+          },
+          "warning_code": {
+            "anyOf": [
+              {
+                "type": "string",
+                "enum": [
+                  "BREAKEVEN_SINGULARITY",
+                  "BANK_EV_DISTORTION",
+                  "PEAK_CYCLE_TRAP",
+                  "SBC_ILLUSION",
+                  "PEG_OUT_OF_REGIME"
+                ]
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Warning Code"
+          }
+        },
+        "type": "object",
+        "required": [
+          "key",
+          "label",
+          "unit",
+          "role",
+          "usage_note"
+        ],
+        "title": "ScorecardMetricModel"
       },
       "SearchIndexEtfModel": {
         "properties": {
@@ -30730,6 +32456,166 @@
         "additionalProperties": false,
         "type": "object",
         "title": "SelectionSpecInput"
+      },
+      "Self5YExpansionPillarModel": {
+        "properties": {
+          "multiple_key": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Multiple Key"
+          },
+          "multiple_label": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Multiple Label"
+          },
+          "current": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Current"
+          },
+          "median_5y": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Median 5Y"
+          },
+          "min_5y": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Min 5Y"
+          },
+          "p80_5y": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "P80 5Y"
+          },
+          "p90_5y": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "P90 5Y"
+          },
+          "p95_5y": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "P95 5Y"
+          },
+          "percentile_5y": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Percentile 5Y"
+          },
+          "log_z_score": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Log Z Score"
+          },
+          "expansion_vs_median_ratio": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Expansion Vs Median Ratio"
+          },
+          "trough_to_now_ratio": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Trough To Now Ratio"
+          },
+          "sample_days": {
+            "type": "integer",
+            "title": "Sample Days",
+            "default": 0
+          },
+          "flagged": {
+            "type": "boolean",
+            "title": "Flagged",
+            "default": false
+          },
+          "flag_code": {
+            "anyOf": [
+              {
+                "type": "string",
+                "const": "STRETCHED"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Flag Code"
+          }
+        },
+        "type": "object",
+        "title": "Self5YExpansionPillarModel"
       },
       "SensitivityRowModel": {
         "properties": {
@@ -34534,6 +36420,23 @@
             "title": "Edgar Facts",
             "default": 0
           },
+          "news_status": {
+            "type": "string",
+            "enum": [
+              "updated",
+              "unchanged",
+              "revised",
+              "skipped",
+              "failed"
+            ],
+            "title": "News Status",
+            "default": "skipped"
+          },
+          "news_count": {
+            "type": "integer",
+            "title": "News Count",
+            "default": 0
+          },
           "message": {
             "anyOf": [
               {
@@ -34572,7 +36475,8 @@
               "enum": [
                 "bars",
                 "edgar",
-                "calendar"
+                "calendar",
+                "news"
               ]
             },
             "type": "array",
@@ -38015,6 +39919,205 @@
         ],
         "title": "ValuationFactsRow"
       },
+      "ValuationHarnessResponse": {
+        "properties": {
+          "schema_version": {
+            "type": "string",
+            "const": "tb.valuation_harness/1",
+            "title": "Schema Version",
+            "default": "tb.valuation_harness/1"
+          },
+          "symbol": {
+            "type": "string",
+            "title": "Symbol"
+          },
+          "name": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Name"
+          },
+          "as_of": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "As Of"
+          },
+          "data_date": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Data Date"
+          },
+          "facts_source": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Facts Source"
+          },
+          "currency": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Currency"
+          },
+          "price": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Price"
+          },
+          "market_cap": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Market Cap"
+          },
+          "enterprise_value": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Enterprise Value"
+          },
+          "shares": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Shares"
+          },
+          "net_debt": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Net Debt"
+          },
+          "archetype": {
+            "$ref": "#/components/schemas/ArchetypeClassificationModel"
+          },
+          "scorecard": {
+            "$ref": "#/components/schemas/MetricScorecardModel"
+          },
+          "wacc_duration": {
+            "$ref": "#/components/schemas/WaccAndDurationModel"
+          },
+          "bubble_diagnostics": {
+            "$ref": "#/components/schemas/BubbleDiagnosticsModel"
+          },
+          "dcf_harness": {
+            "$ref": "#/components/schemas/DcfHarnessResultModel"
+          },
+          "estimates_status": {
+            "$ref": "#/components/schemas/EstimatesStatusModel"
+          },
+          "valuation_facts": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/HarnessFactsSummaryModel"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "multiple_history": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/MultipleHistorySummaryModel"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "recent_catalysts": {
+            "items": {
+              "$ref": "#/components/schemas/NewsBriefItem"
+            },
+            "type": "array",
+            "title": "Recent Catalysts"
+          },
+          "applied_overrides": {
+            "additionalProperties": {
+              "type": "number"
+            },
+            "type": "object",
+            "title": "Applied Overrides"
+          },
+          "limitations": {
+            "items": {
+              "type": "string"
+            },
+            "type": "array",
+            "title": "Limitations"
+          },
+          "stateless_notice": {
+            "type": "string",
+            "title": "Stateless Notice",
+            "default": "纯函数无状态计算结果，未写入数据库或个人策略配置"
+          }
+        },
+        "type": "object",
+        "required": [
+          "symbol",
+          "archetype",
+          "scorecard",
+          "wacc_duration",
+          "bubble_diagnostics",
+          "dcf_harness",
+          "estimates_status"
+        ],
+        "title": "ValuationHarnessResponse"
+      },
       "ValuationMacroContextModel": {
         "properties": {
           "as_of": {
@@ -38965,6 +41068,149 @@
           "vrp"
         ],
         "title": "VrpPointModel"
+      },
+      "WaccAndDurationModel": {
+        "properties": {
+          "beta_raw": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Beta Raw"
+          },
+          "beta_blume": {
+            "type": "number",
+            "title": "Beta Blume"
+          },
+          "beta_source": {
+            "type": "string",
+            "enum": [
+              "ols_blume_2y",
+              "ols_blume_1y",
+              "default_1.0"
+            ],
+            "title": "Beta Source"
+          },
+          "beta_aligned_days": {
+            "type": "integer",
+            "title": "Beta Aligned Days"
+          },
+          "rf_pct": {
+            "type": "number",
+            "title": "Rf Pct"
+          },
+          "rf_source": {
+            "type": "string",
+            "enum": [
+              "us10y_pit",
+              "fallback_4.25"
+            ],
+            "title": "Rf Source"
+          },
+          "erp_pct": {
+            "type": "number",
+            "title": "Erp Pct"
+          },
+          "ke_pct": {
+            "type": "number",
+            "title": "Ke Pct"
+          },
+          "kd_after_tax_pct": {
+            "type": "number",
+            "title": "Kd After Tax Pct"
+          },
+          "equity_weight_pct": {
+            "type": "number",
+            "title": "Equity Weight Pct"
+          },
+          "debt_weight_pct": {
+            "type": "number",
+            "title": "Debt Weight Pct"
+          },
+          "wacc_pct": {
+            "type": "number",
+            "title": "Wacc Pct"
+          },
+          "g_term_pct": {
+            "type": "number",
+            "title": "G Term Pct"
+          },
+          "modified_duration_years": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Modified Duration Years"
+          },
+          "macaulay_duration_years": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Macaulay Duration Years"
+          },
+          "terminal_value_share_pct": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Terminal Value Share Pct"
+          },
+          "rate_shock_plus_100bp_pct": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Rate Shock Plus 100Bp Pct"
+          },
+          "rate_shock_minus_100bp_pct": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Rate Shock Minus 100Bp Pct"
+          }
+        },
+        "type": "object",
+        "required": [
+          "beta_blume",
+          "beta_source",
+          "beta_aligned_days",
+          "rf_pct",
+          "rf_source",
+          "erp_pct",
+          "ke_pct",
+          "kd_after_tax_pct",
+          "equity_weight_pct",
+          "debt_weight_pct",
+          "wacc_pct",
+          "g_term_pct"
+        ],
+        "title": "WaccAndDurationModel"
       },
       "Watchlist": {
         "properties": {

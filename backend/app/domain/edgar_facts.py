@@ -345,6 +345,7 @@ class EdgarValuationBundle:
     facts_source_label: str | None
     limitations: tuple[str, ...]
     share_basis: ShareBasisReport | None = None
+    is_financial_filer: bool = False
 
 
 @dataclass(frozen=True)
@@ -1527,6 +1528,7 @@ def facts_to_valuation_from_resolved(
         facts_source_label=source_label,
         limitations=tuple(limitations),
         share_basis=basis,
+        is_financial_filer=is_financial,
     )
 
 

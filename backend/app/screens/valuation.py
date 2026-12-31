@@ -11,7 +11,7 @@ from __future__ import annotations
 import math
 import sqlite3
 from dataclasses import asdict, dataclass
-from datetime import date, datetime, time
+from datetime import UTC, date, datetime, time, timedelta
 from typing import Literal
 
 from fastapi import APIRouter, HTTPException, Request, Response
@@ -24,12 +24,15 @@ from app.domain import risk, rrg
 from app.domain import sectors as sectors_domain
 from app.domain import share_basis as sb
 from app.domain import valuation as v
+from app.domain import valuation_harness as vh
 from app.domain.bars import Bar, to_weekly
 from app.screens import market as market_screen
 from app.screens import memo
+from app.screens import news as news_screen
 from app.screens.momentum import EarningsCoverage, earnings_coverage
 from app.screens.news import NewsBriefItem
 from app.screens.quick_fact import (
+    _GICS_SECTOR_TO_XL,
     _XL_LABELS,
     EvaluatedWatchlistTriggerModel,
     WatchlistBucket,
@@ -41,6 +44,7 @@ from app.screens.quick_fact import (
     _validate_iso_day,
     evaluate_watchlist_triggers,
 )
+from app.universe import INDUSTRY_PROXY_MEMBERS, THEME_BASKET_SPECS, load_spx_sectors
 
 router = APIRouter()
 MAX_CACHED_VALUATION_SYMBOLS = 30
@@ -545,7 +549,7 @@ def _estimates_from_snapshots(
 
 
 _VALUATION_EDGAR_CONCEPTS: frozenset[str] = frozenset(
-    ef.CURATED_CONCEPTS | ef.FINANCIAL_INDICATOR_CONCEPTS
+    ef.CURATED_CONCEPTS | ef.FINANCIAL_INDICATOR_CONCEPTS | ef.FINANCIAL_BALANCE_CONCEPTS
 )
 
 
@@ -1220,5 +1224,783 @@ def valuation_multiple_history(
 def calc_valuation(req: ValuationCalcRequest, conn: ReadConn, now: Now) -> ValuationCalcResponse:
     try:
         return run_stateless_calc(req, conn=conn, now=now)
+    except ValueError as exc:
+        raise HTTPException(422, str(exc)) from exc
+
+
+# ---------------------------------------------------------------------------
+# Deterministic Valuation & Bubble Harness (`GET /api/valuation/harness/{symbol}`)
+# ---------------------------------------------------------------------------
+
+HARNESS_CATALYST_WINDOW_DAYS = 185
+MAX_HARNESS_CATALYSTS = 20
+
+
+class ArchetypeClassificationModel(BaseModel):
+    archetype: vh.ArchetypeKey
+    archetype_label: str
+    archetype_summary: str
+    model_family: vh.ModelFamily
+    capex_profile: vh.CapexProfile | None = None
+    xl_sector: str | None = None
+    theme_memberships: list[str] = Field(default_factory=list)
+    is_financial_filer: bool = False
+    rev_yoy_std_5y_pp: float | None = None
+    gm_range_5y_pp: float | None = None
+
+
+class ScorecardMetricModel(BaseModel):
+    key: str
+    label: str
+    value: float | None = None
+    unit: str
+    role: vh.MetricRole
+    usage_note: str
+    percentile_5y: float | None = None
+    median_5y: float | None = None
+    warning_code: vh.WarningCode | None = None
+
+
+class FinancialQualityHarnessModel(BaseModel):
+    gross_margin_trend: v.MarginTrend | None = None
+    ttm_cfo_to_net_income: float | None = None
+    cfo_quality_warning: bool = False
+    cfo_warning_suppressed: bool = False
+    ar_outpacing_revenue_warning: bool = False
+    notes: list[str] = Field(default_factory=list)
+
+
+class MetricScorecardModel(BaseModel):
+    op_margin_ttm_pct: float | None = None
+    sbc_adj_fcf_ttm: float | None = None
+    sbc_adj_fcf_margin_pct: float | None = None
+    ev_to_sbc_adj_fcf: float | None = None
+    sbc_adj_fcf_yield_pct: float | None = None
+    ev_to_gp: float | None = None
+    rule_of_x: float | None = None
+    div_yield_pct: float | None = None
+    roe_ttm_pct: float | None = None
+    justified_pb: float | None = None
+    pb: float | None = None
+    ps: float | None = None
+    ev_sales: float | None = None
+    ev_ntm_sales: float | None = None
+    ttm_pe: float | None = None
+    forward_pe: float | None = None
+    normalized_pe: float | None = None
+    peg: float | None = None
+    peg_growth_used_pct: float | None = None
+    peg_suppressed_reason: str | None = None
+    ev_ebitda: float | None = None
+    sbc_to_rev_pct: float | None = None
+    metrics: list[ScorecardMetricModel] = Field(default_factory=list)
+    quality: FinancialQualityHarnessModel
+
+
+class WaccAndDurationModel(BaseModel):
+    beta_raw: float | None = None
+    beta_blume: float
+    beta_source: vh.BetaSource
+    beta_aligned_days: int
+    rf_pct: float
+    rf_source: vh.RfSource
+    erp_pct: float
+    ke_pct: float
+    kd_after_tax_pct: float
+    equity_weight_pct: float
+    debt_weight_pct: float
+    wacc_pct: float
+    g_term_pct: float
+    modified_duration_years: float | None = None
+    macaulay_duration_years: float | None = None
+    terminal_value_share_pct: float | None = None
+    rate_shock_plus_100bp_pct: float | None = None
+    rate_shock_minus_100bp_pct: float | None = None
+
+
+class Self5YExpansionPillarModel(BaseModel):
+    multiple_key: str | None = None
+    multiple_label: str | None = None
+    current: float | None = None
+    median_5y: float | None = None
+    min_5y: float | None = None
+    p80_5y: float | None = None
+    p90_5y: float | None = None
+    p95_5y: float | None = None
+    percentile_5y: float | None = None
+    log_z_score: float | None = None
+    expansion_vs_median_ratio: float | None = None
+    trough_to_now_ratio: float | None = None
+    sample_days: int = 0
+    flagged: bool = False
+    flag_code: Literal["STRETCHED"] | None = None
+
+
+class LogTsrWindowModel(BaseModel):
+    horizon: Literal["1Y", "3Y"]
+    start_date: str | None = None
+    end_date: str | None = None
+    multiple_key: str | None = None
+    total_return_pct: float | None = None
+    fundamental_change_pct: float | None = None
+    multiple_change_pct: float | None = None
+    fundamental_share_pct: float | None = None
+    multiple_expansion_share_pct: float | None = None
+
+
+class LogTsrPillarModel(BaseModel):
+    window_1y: LogTsrWindowModel
+    window_3y: LogTsrWindowModel
+    flagged: bool = False
+    flag_code: Literal["MULTIPLE_LED_FROTH"] | None = None
+
+
+class ForwardPeCompressionStressModel(BaseModel):
+    forward_pe: float
+    target_exit_pe: float
+    required_5y_eps_cagr_flat_at_25x_pct: float
+    required_5y_eps_cagr_10pct_tsr_at_25x_pct: float
+    required_10y_eps_cagr_flat_at_25x_pct: float
+
+
+class ExpectationsBaseRatePillarModel(BaseModel):
+    revenue_scale_bucket: vh.RevenueScaleBucket | None = None
+    implied_10y_rev_cagr_pct: float | None = None
+    implied_yr1_rev_growth_pct: float | None = None
+    historical_survival_prob_pct: float | None = None
+    forward_pe_compression: ForwardPeCompressionStressModel | None = None
+    flagged: bool = False
+    flag_code: Literal["BASE_RATE_EXTREME"] | None = None
+
+
+class SbcDilutionPillarModel(BaseModel):
+    sbc_to_rev_pct: float | None = None
+    sbc_to_ocf_pct: float | None = None
+    sbc_to_fcf_pct: float | None = None
+    net_diluted_share_yoy_pct: float | None = None
+    flagged: bool = False
+    flag_code: Literal["DILUTION_DRAG"] | None = None
+
+
+class BubbleDiagnosticsModel(BaseModel):
+    bubble_verdict: vh.BubbleVerdict
+    active_flags: list[str] = Field(default_factory=list)
+    bubble_headline: str
+    bubble_bullets: list[str] = Field(default_factory=list)
+    self_5y_expansion: Self5YExpansionPillarModel
+    log_tsr: LogTsrPillarModel
+    expectations_base_rate: ExpectationsBaseRatePillarModel
+    sbc_dilution: SbcDilutionPillarModel
+
+
+class DcfScenarioCaseModel(BaseModel):
+    case: Literal["bear", "base", "bull"]
+    label: str
+    yr1_growth_pct: float
+    implied_10y_cagr_pct: float
+    target_margin_or_roe_pct: float
+    fair_value_per_share: float
+    upside_pct: float
+
+
+class DcfSensitivityRowModel(BaseModel):
+    wacc_label: str
+    wacc_pct: float
+    low_col_fair_value: float
+    base_col_fair_value: float
+    high_col_fair_value: float
+
+
+class DcfHarnessResultModel(BaseModel):
+    model_family: vh.ModelFamily
+    model_label: str
+    sbc_treatment: str
+    wacc_pct: float
+    g_term_pct: float
+    starting_margin_or_roe_pct: float | None = None
+    steady_state_margin_or_roe_pct: float | None = None
+    sales_to_capital_ratio: float | None = None
+    reverse_dcf_implied_10y_cagr_pct: float | None = None
+    reverse_dcf_implied_yr1_growth_pct: float | None = None
+    scenarios: list[DcfScenarioCaseModel] = Field(default_factory=list)
+    sensitivity_col_axis: str
+    sensitivity_col_headers: list[str] = Field(default_factory=list)
+    sensitivity_grid: list[DcfSensitivityRowModel] = Field(default_factory=list)
+    missing_inputs: list[str] = Field(default_factory=list)
+    notes: list[str] = Field(default_factory=list)
+
+
+class EstimatesStatusModel(BaseModel):
+    status: Literal["consensus_available", "user_override", "missing_consensus"]
+    has_consensus: bool
+    has_override: bool
+    estimates_source: str | None = None
+    eps_fy1: float | None = None
+    revenue_fy1: float | None = None
+    disclosure_zh: str
+
+
+class MultipleHistoryMetricSummaryModel(BaseModel):
+    label: str
+    stats: MultipleBandStatsModel
+
+
+class MultipleHistorySummaryModel(BaseModel):
+    as_of: str | None = None
+    symbol: str
+    share_basis: ShareBasisReportModel
+    metrics: dict[str, MultipleHistoryMetricSummaryModel] = Field(default_factory=dict)
+
+
+class HarnessFactsSummaryModel(BaseModel):
+    symbol: str
+    name: str | None = None
+    as_of: str | None = None
+    data_date: str | None = None
+    facts_source: str | None = None
+    price: float | None = None
+    market_cap: float | None = None
+    enterprise_value: float | None = None
+    shares: float | None = None
+    net_debt: float | None = None
+    eps_ttm: float | None = None
+    eps_fy1: float | None = None
+    eps_fy2: float | None = None
+    revenue_ttm: float | None = None
+    revenue_fy1: float | None = None
+    revenue_fy2: float | None = None
+    revenue_yoy_pct: float | None = None
+    revenue_cagr_3y_pct: float | None = None
+    gross_margin_ttm_pct: float | None = None
+    fcf_ttm: float | None = None
+    fcf_margin_pct: float | None = None
+    ocf_ttm: float | None = None
+    sbc_ttm: float | None = None
+    ebitda_ttm: float | None = None
+    book_value_per_share: float | None = None
+    capex_to_revenue_pct: float | None = None
+    rule_of_40: float | None = None
+    forward_pe_fy1: float | None = None
+    pe_5y: HistoryStatsModel
+    pb_5y: HistoryStatsModel
+    ps_5y: HistoryStatsModel
+    next_earnings: str | None = None
+    days_to_earnings: int | None = None
+    earnings_status: v.EarningsStatus
+
+
+class ValuationHarnessResponse(BaseModel):
+    schema_version: Literal["tb.valuation_harness/1"] = "tb.valuation_harness/1"
+    symbol: str
+    name: str | None = None
+    as_of: str | None = None
+    data_date: str | None = None
+    facts_source: str | None = None
+    currency: str | None = None
+    price: float | None = None
+    market_cap: float | None = None
+    enterprise_value: float | None = None
+    shares: float | None = None
+    net_debt: float | None = None
+    archetype: ArchetypeClassificationModel
+    scorecard: MetricScorecardModel
+    wacc_duration: WaccAndDurationModel
+    bubble_diagnostics: BubbleDiagnosticsModel
+    dcf_harness: DcfHarnessResultModel
+    estimates_status: EstimatesStatusModel
+    valuation_facts: HarnessFactsSummaryModel | None = None
+    multiple_history: MultipleHistorySummaryModel | None = None
+    recent_catalysts: list[NewsBriefItem] = Field(default_factory=list)
+    applied_overrides: dict[str, float] = Field(default_factory=dict)
+    limitations: list[str] = Field(default_factory=list)
+    stateless_notice: str = v.STATELESS_NOTICE
+
+
+def _resolve_curated_harness_classification_context(
+    sym: str,
+    *,
+    legacy_fundamentals: dict | None,
+) -> tuple[str | None, tuple[str, ...]]:
+    """Resolve curated GICS `xl_sector` and theme/proxy memberships (NEVER raw EDGAR SIC text)."""
+    sym_up = sym.strip().upper()
+    spx_map = load_spx_sectors()
+    xl_sector: str | None = spx_map.get(sym_up)
+    if xl_sector is None and legacy_fundamentals:
+        prof_list = legacy_fundamentals.get("profile") or ()
+        if prof_list and isinstance(prof_list[0], dict):
+            raw_sec = str(prof_list[0].get("sector") or "").strip().lower()
+            xl_sector = _GICS_SECTOR_TO_XL.get(raw_sec)
+        else:
+            pass
+    else:
+        pass
+
+    memberships: list[str] = []
+    for proxy_key, members in INDUSTRY_PROXY_MEMBERS.items():
+        if sym_up in members:
+            memberships.append(proxy_key)
+        else:
+            pass
+    for spec in THEME_BASKET_SPECS:
+        if sym_up in spec.index_members and spec.symbol not in memberships:
+            memberships.append(spec.symbol)
+        else:
+            pass
+    return xl_sector, tuple(memberships)
+
+
+def _load_pit_ticker_catalysts(
+    conn: sqlite3.Connection,
+    sym: str,
+    *,
+    now: datetime,
+    cutoff: str | None,
+    effective_as_of: str | None,
+) -> list[NewsBriefItem]:
+    del effective_as_of
+    now_utc = now.replace(tzinfo=UTC) if now.tzinfo is None else now.astimezone(UTC)
+    if cutoff is not None:
+        anchor_utc = datetime.combine(date.fromisoformat(cutoff), time(23, 59, 59), tzinfo=UTC)
+        until_iso = f"{cutoff}T23:59:59Z"
+    else:
+        anchor_utc = now_utc
+        until_iso = now_utc.isoformat(timespec="seconds").replace("+00:00", "Z")
+    since_iso = (
+        (anchor_utc - timedelta(days=HARNESS_CATALYST_WINDOW_DAYS))
+        .isoformat(timespec="seconds")
+        .replace("+00:00", "Z")
+    )
+    rows = store.list_news_briefs(
+        conn,
+        scope="ticker",
+        symbol=sym,
+        since_iso=since_iso,
+        until_iso=until_iso,
+        limit=MAX_HARNESS_CATALYSTS,
+    )
+    return [news_screen._row_to_brief_item(row) for row in rows]
+
+
+def _build_valuation_harness_uncached(
+    conn: sqlite3.Connection,
+    now: datetime,
+    *,
+    sym: str,
+    cutoff: str | None,
+    overrides: vh.HarnessOverrides,
+) -> ValuationHarnessResponse:
+    inst = store.instrument(conn, sym)
+    wl_names = {r["symbol"]: r["name"] for r in store.watchlist_rows(conn)}
+    display_name = wl_names.get(sym) or (inst["name"] if inst is not None else None)
+
+    all_bars = store.get_bars(conn, sym)
+    sym_bars = [b for b in all_bars if cutoff is None or b.date <= cutoff]
+    effective_as_of = sym_bars[-1].date if sym_bars else cutoff
+
+    all_edgar_rows = store.list_financial_facts_for_symbols(
+        conn, [sym], concepts=_VALUATION_EDGAR_CONCEPTS
+    ).get(sym, [])
+    edgar_rows = [r for r in all_edgar_rows if cutoff is None or r.filed <= cutoff]
+    if cutoff is None:
+        basis = sb.infer_share_basis(all_edgar_rows, latest_bar_date=effective_as_of)
+    else:
+        pit_basis = sb.infer_share_basis(edgar_rows, latest_bar_date=effective_as_of)
+        all_basis = sb.infer_share_basis(all_edgar_rows, latest_bar_date=effective_as_of)
+        if all_basis.events == pit_basis.events:
+            basis = pit_basis
+        else:
+            basis = sb.ShareBasisReport(
+                status=pit_basis.status,
+                events=all_basis.events,
+                last_share_filed=pit_basis.last_share_filed,
+                conflict_notes=pit_basis.conflict_notes,
+                conflict_cutoff_filed=pit_basis.conflict_cutoff_filed,
+            )
+    submission = store.get_edgar_submission(conn, sym)
+    legacy_f = store.get_fundamentals(conn, sym)
+    snaps = store.get_estimate_snapshots(conn, sym, as_of=effective_as_of or cutoff)
+    snap_estimates, estimates_source = _estimates_from_snapshots(snaps)
+
+    facts_source: str | None = None
+    extra_lims: list[str] = []
+    is_fin_filer = False
+    missing_f = False
+
+    if edgar_rows:
+        bundle = ef.facts_to_valuation_fundamentals(
+            edgar_rows,
+            as_of=effective_as_of or cutoff,
+            submission=dict(submission) if submission is not None else None,
+            legacy_profile=legacy_f.get("profile") if legacy_f else None,
+            estimates=snap_estimates,
+            price_target=legacy_f.get("price_target") if legacy_f else None,
+            share_basis=basis,
+        )
+        fundamentals: dict = bundle.fundamentals
+        facts_source = bundle.facts_source_label
+        is_fin_filer = bundle.is_financial_filer
+        extra_lims.extend(bundle.limitations)
+    elif submission is not None and bool(submission["is_ifrs_20f"]):
+        extra_lims.append(
+            "该标的为外国私募发行人（SEC 20-F / IFRS 财报），暂不支持自动解析 XBRL 财报事实"
+        )
+        if legacy_f:
+            fundamentals = dict(legacy_f)
+            facts_source = "FMP 历史快照（SEC 20-F IFRS 暂不支持）"
+            if estimates_source is None and legacy_f.get("estimates"):
+                estimates_source = "fmp · 历史快照"
+            else:
+                pass
+        else:
+            fundamentals = {}
+            facts_source = "20-F · IFRS（暂不支持）"
+            missing_f = True
+    elif legacy_f:
+        fundamentals = dict(legacy_f)
+        facts_source = "FMP 历史快照"
+        if snap_estimates and estimates_source == "yahoo · 非官方":
+            fundamentals["estimates"] = snap_estimates
+        elif estimates_source is None and legacy_f.get("estimates"):
+            estimates_source = "fmp · 历史快照"
+        else:
+            pass
+    else:
+        fundamentals = {}
+        missing_f = True
+
+    pit_bar_cutoff = effective_as_of or cutoff
+    spx_bars = [
+        b for b in store.get_bars(conn, "SPX") if pit_bar_cutoff is None or b.date <= pit_bar_cutoff
+    ]
+    us10y_bars = [
+        b
+        for b in store.get_bars(conn, "US10Y")
+        if pit_bar_cutoff is None or b.date <= pit_bar_cutoff
+    ]
+    dividends = store.get_dividends(conn, sym, end_date=pit_bar_cutoff)
+    div_cov = store.get_dividend_coverage(conn, sym)
+    has_div_cov = False
+    if div_cov is not None and effective_as_of is not None:
+        start_365 = (date.fromisoformat(effective_as_of) - timedelta(days=364)).isoformat()
+        has_div_cov = bool(div_cov[0] <= start_365 and div_cov[1] >= effective_as_of)
+    else:
+        pass
+
+    earn_rows, fetched_at = store.earnings_with_fetched_at(conn)
+    sym_earn = [day for s_code, day in earn_rows if s_code == sym]
+    earn_cov = earnings_coverage(earn_rows, fetched_at)
+    fx_bars = (
+        {
+            pair: [
+                b
+                for b in store.get_bars(conn, pair)
+                if pit_bar_cutoff is None or b.date <= pit_bar_cutoff
+            ]
+            for pair in sorted(set(v.FX_PAIR_BY_CURRENCY.values()))
+        }
+        if _needs_fx_conversion(fundamentals)
+        else {}
+    )
+    xl_sec, theme_mems = _resolve_curated_harness_classification_context(
+        sym, legacy_fundamentals=legacy_f if legacy_f else None
+    )
+    sic_code = (
+        str(submission["sic"]).strip() if (submission is not None and submission["sic"]) else None
+    )
+
+    res = vh.build_valuation_harness(
+        symbol=sym,
+        name=display_name,
+        bars=sym_bars,
+        spx_bars=spx_bars,
+        us10y_bars=us10y_bars,
+        fundamentals=fundamentals,
+        estimate_snapshots=snaps,
+        dividends=dividends,
+        has_dividend_coverage=has_div_cov,
+        fx_bars_by_pair=fx_bars,
+        earnings_dates=sym_earn,
+        earnings_coverage=earn_cov,
+        xl_sector=xl_sec,
+        theme_memberships=theme_mems,
+        is_financial_filer=is_fin_filer,
+        sic_code=sic_code,
+        as_of=cutoff,
+        share_basis=basis,
+        overrides=overrides,
+    )
+
+    rf_for_facts = res.wacc_duration.rf_pct
+    raw_facts = v.analyze_symbol(
+        symbol=sym,
+        name=display_name,
+        bars=sym_bars,
+        fundamentals=fundamentals,
+        estimate_snapshots=snaps,
+        risk_free=rf_for_facts,
+        fx_bars_by_pair=fx_bars,
+        earnings_dates=sym_earn,
+        earnings_coverage=earn_cov,
+        as_of=effective_as_of,
+        share_basis=basis,
+    )
+    raw_hist = v.build_multiple_history(
+        symbol=sym,
+        name=display_name,
+        bars=sym_bars,
+        fundamentals=fundamentals,
+        as_of=effective_as_of,
+        share_basis=basis,
+    )
+
+    has_consensus = bool(raw_facts.eps_fy1 is not None or raw_facts.revenue_fy1 is not None)
+    has_est_override = bool(overrides.fwd_eps is not None or overrides.fwd_rev is not None)
+    eff_eps_fy1 = overrides.fwd_eps if overrides.fwd_eps is not None else raw_facts.eps_fy1
+    eff_rev_fy1 = overrides.fwd_rev if overrides.fwd_rev is not None else raw_facts.revenue_fy1
+    if has_est_override:
+        est_status = EstimatesStatusModel(
+            status="user_override",
+            has_consensus=has_consensus,
+            has_override=True,
+            estimates_source="stateless_override",
+            eps_fy1=eff_eps_fy1,
+            revenue_fy1=eff_rev_fy1,
+            disclosure_zh="当前前瞻倍数与 DCF 锚点采用查询参数无状态覆盖假设（未写入数据库）。",
+        )
+    elif has_consensus:
+        est_status = EstimatesStatusModel(
+            status="consensus_available",
+            has_consensus=True,
+            has_override=False,
+            estimates_source=estimates_source,
+            eps_fy1=eff_eps_fy1,
+            revenue_fy1=eff_rev_fy1,
+            disclosure_zh=(
+                f"前瞻一致预期来自 {estimates_source or '历史预期快照'}"
+                "（非 SEC 法定财报事实，仅供参考）。"
+            ),
+        )
+    else:
+        est_status = EstimatesStatusModel(
+            status="missing_consensus",
+            has_consensus=False,
+            has_override=False,
+            estimates_source=None,
+            eps_fy1=None,
+            revenue_fy1=None,
+            disclosure_zh=(
+                "当前无可用市场一致预期（SEC EDGAR 不含一致预期，且未启用或受限于非官方预期源）；"
+                "前瞻倍数诚实置空，DCF 模型锚定 PIT 历史财务事实，"
+                "可通过 ?fwd_eps= / ?fwd_rev= 传入无状态情景假设。"
+            ),
+        )
+
+    lims = list(res.limitations)
+    for note in extra_lims:
+        if note not in lims:
+            lims.append(note)
+        else:
+            pass
+
+    if not missing_f and (
+        fundamentals.get("income_quarter") or fundamentals.get("balance_quarter")
+    ):
+        facts_summary: HarnessFactsSummaryModel | None = HarnessFactsSummaryModel(
+            symbol=sym,
+            name=raw_facts.name,
+            as_of=raw_facts.as_of,
+            data_date=raw_facts.data_date,
+            facts_source=facts_source,
+            price=raw_facts.price,
+            market_cap=raw_facts.market_cap,
+            enterprise_value=res.enterprise_value,
+            shares=raw_facts.shares,
+            net_debt=res.net_debt,
+            eps_ttm=raw_facts.eps_ttm,
+            eps_fy1=eff_eps_fy1,
+            eps_fy2=raw_facts.eps_fy2,
+            revenue_ttm=raw_facts.revenue_ttm,
+            revenue_fy1=eff_rev_fy1,
+            revenue_fy2=raw_facts.revenue_fy2,
+            revenue_yoy_pct=raw_facts.revenue_yoy_pct,
+            revenue_cagr_3y_pct=raw_facts.revenue_cagr_3y_pct,
+            gross_margin_ttm_pct=raw_facts.gross_margin_ttm_pct,
+            fcf_ttm=raw_facts.fcf_ttm,
+            fcf_margin_pct=raw_facts.fcf_margin_pct,
+            ocf_ttm=raw_facts.ocf_ttm,
+            sbc_ttm=raw_facts.sbc_ttm,
+            ebitda_ttm=raw_facts.ebitda_ttm,
+            book_value_per_share=raw_facts.book_value_per_share,
+            capex_to_revenue_pct=raw_facts.capex_to_revenue_pct,
+            rule_of_40=raw_facts.rule_of_40,
+            forward_pe_fy1=res.scorecard.forward_pe,
+            pe_5y=HistoryStatsModel(**asdict(raw_facts.pe_5y)),
+            pb_5y=HistoryStatsModel(**asdict(raw_facts.pb_5y)),
+            ps_5y=HistoryStatsModel(**asdict(raw_facts.ps_5y)),
+            next_earnings=raw_facts.next_earnings,
+            days_to_earnings=raw_facts.days_to_earnings,
+            earnings_status=raw_facts.earnings_status,
+        )
+        hist_summary: MultipleHistorySummaryModel | None = MultipleHistorySummaryModel(
+            as_of=raw_hist.as_of,
+            symbol=sym,
+            share_basis=ShareBasisReportModel(
+                status=raw_hist.share_basis.status,
+                events=[
+                    SplitBasisEventModel(
+                        known_from=e.known_from,
+                        ratio=e.ratio,
+                        ratio_label=e.ratio_label,
+                        supporting_periods=e.supporting_periods,
+                    )
+                    for e in raw_hist.share_basis.events
+                ],
+                last_share_filed=raw_hist.share_basis.last_share_filed,
+                conflict_notes=list(raw_hist.share_basis.conflict_notes),
+                conflict_cutoff_filed=raw_hist.share_basis.conflict_cutoff_filed,
+            ),
+            metrics={
+                ser.metric: MultipleHistoryMetricSummaryModel(
+                    label=ser.label,
+                    stats=_series_to_model(ser).stats,
+                )
+                for ser in (raw_hist.pe, raw_hist.pb, raw_hist.ps, raw_hist.ev_sales)
+            },
+        )
+    else:
+        facts_summary = None
+        hist_summary = None
+
+    catalysts = _load_pit_ticker_catalysts(
+        conn, sym, now=now, cutoff=cutoff, effective_as_of=effective_as_of
+    )
+
+    arch_d = asdict(res.archetype)
+    arch_d["theme_memberships"] = list(res.archetype.theme_memberships)
+    sc_d = asdict(res.scorecard)
+    sc_d["metrics"] = [ScorecardMetricModel(**asdict(m)) for m in res.scorecard.metrics]
+    sc_d["quality"] = FinancialQualityHarnessModel(
+        gross_margin_trend=res.scorecard.quality.gross_margin_trend,
+        ttm_cfo_to_net_income=res.scorecard.quality.ttm_cfo_to_net_income,
+        cfo_quality_warning=res.scorecard.quality.cfo_quality_warning,
+        cfo_warning_suppressed=res.scorecard.quality.cfo_warning_suppressed,
+        ar_outpacing_revenue_warning=res.scorecard.quality.ar_outpacing_revenue_warning,
+        notes=list(res.scorecard.quality.notes),
+    )
+    bub_d = asdict(res.bubble_diagnostics)
+    bub_d["active_flags"] = list(res.bubble_diagnostics.active_flags)
+    bub_d["bubble_bullets"] = list(res.bubble_diagnostics.bubble_bullets)
+    dcf_d = asdict(res.dcf_harness)
+    dcf_d["scenarios"] = [DcfScenarioCaseModel(**asdict(c)) for c in res.dcf_harness.scenarios]
+    dcf_d["sensitivity_col_headers"] = list(res.dcf_harness.sensitivity_col_headers)
+    dcf_d["sensitivity_grid"] = [
+        DcfSensitivityRowModel(**asdict(r)) for r in res.dcf_harness.sensitivity_grid
+    ]
+    dcf_d["missing_inputs"] = list(res.dcf_harness.missing_inputs)
+    dcf_d["notes"] = list(res.dcf_harness.notes)
+
+    return ValuationHarnessResponse(
+        schema_version="tb.valuation_harness/1",
+        symbol=res.symbol,
+        name=res.name,
+        as_of=res.as_of,
+        data_date=res.data_date,
+        facts_source=facts_source,
+        currency=res.currency,
+        price=res.price,
+        market_cap=res.market_cap,
+        enterprise_value=res.enterprise_value,
+        shares=res.shares,
+        net_debt=res.net_debt,
+        archetype=ArchetypeClassificationModel(**arch_d),
+        scorecard=MetricScorecardModel(**sc_d),
+        wacc_duration=WaccAndDurationModel(**asdict(res.wacc_duration)),
+        bubble_diagnostics=BubbleDiagnosticsModel(**bub_d),
+        dcf_harness=DcfHarnessResultModel(**dcf_d),
+        estimates_status=est_status,
+        valuation_facts=facts_summary,
+        multiple_history=hist_summary,
+        recent_catalysts=catalysts,
+        applied_overrides=dict(res.applied_overrides),
+        limitations=lims,
+        stateless_notice=v.STATELESS_NOTICE,
+    )
+
+
+def read_valuation_harness(
+    conn: sqlite3.Connection,
+    now: datetime,
+    *,
+    symbol: str,
+    as_of: str | None = None,
+    fwd_eps: float | None = None,
+    fwd_rev: float | None = None,
+    rev_g_base: float | None = None,
+    margin_term: float | None = None,
+    wacc: float | None = None,
+    g_term: float | None = None,
+) -> ValuationHarnessResponse:
+    """Strictly read-only deterministic valuation & bubble harness (0 SQLite writes)."""
+    sym = _validate_history_symbol(symbol)
+    cutoff = _validate_iso_day(as_of)
+    if cutoff is not None:
+        yr = date.fromisoformat(cutoff).year
+        if yr < 1970 or yr > 2100:
+            raise ValueError(f"无效截断日期 {as_of!r}：年份超出允许区间")
+        else:
+            pass
+    else:
+        pass
+    ovr = vh.HarnessOverrides(
+        fwd_eps=fwd_eps,
+        fwd_rev=fwd_rev,
+        rev_g_base=rev_g_base,
+        margin_term=margin_term,
+        wacc=wacc,
+        g_term=g_term,
+    )
+    if not ovr.has_any():
+        return memo.remember_obj(
+            conn,
+            f"valuation:harness:v1:{sym}:a={cutoff or ''}",
+            lambda: _build_valuation_harness_uncached(
+                conn, now, sym=sym, cutoff=cutoff, overrides=ovr
+            ),
+            session_day=memo.ny_session_day(now),
+        )
+    else:
+        return _build_valuation_harness_uncached(conn, now, sym=sym, cutoff=cutoff, overrides=ovr)
+
+
+@router.get(
+    "/api/valuation/harness/{symbol}",
+    operation_id="getValuationHarness",
+    response_model=ValuationHarnessResponse,
+)
+def valuation_harness_endpoint(
+    symbol: str,
+    conn: ReadConn,
+    now: Now,
+    as_of: str | None = None,
+    fwd_eps: float | None = None,
+    fwd_rev: float | None = None,
+    rev_g_base: float | None = None,
+    margin_term: float | None = None,
+    wacc: float | None = None,
+    g_term: float | None = None,
+) -> ValuationHarnessResponse:
+    try:
+        return read_valuation_harness(
+            conn,
+            now,
+            symbol=symbol,
+            as_of=as_of,
+            fwd_eps=fwd_eps,
+            fwd_rev=fwd_rev,
+            rev_g_base=rev_g_base,
+            margin_term=margin_term,
+            wacc=wacc,
+            g_term=g_term,
+        )
     except ValueError as exc:
         raise HTTPException(422, str(exc)) from exc
