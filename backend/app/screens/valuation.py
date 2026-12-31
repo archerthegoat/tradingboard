@@ -1557,18 +1557,16 @@ def _load_pit_ticker_catalysts(
     cutoff: str | None,
     effective_as_of: str | None,
 ) -> list[NewsBriefItem]:
-    pit_day = cutoff if cutoff is not None else effective_as_of
-    if pit_day is not None:
-        anchor_utc = datetime.combine(date.fromisoformat(pit_day), time(23, 59, 59), tzinfo=UTC)
+    del effective_as_of
+    now_utc = now.replace(tzinfo=UTC) if now.tzinfo is None else now.astimezone(UTC)
+    if cutoff is not None:
+        anchor_utc = datetime.combine(date.fromisoformat(cutoff), time(23, 59, 59), tzinfo=UTC)
+        until_iso = f"{cutoff}T23:59:59Z"
     else:
-        anchor_utc = now.replace(tzinfo=UTC) if now.tzinfo is None else now.astimezone(UTC)
+        anchor_utc = now_utc
+        until_iso = now_utc.isoformat(timespec="seconds").replace("+00:00", "Z")
     since_iso = (
         (anchor_utc - timedelta(days=HARNESS_CATALYST_WINDOW_DAYS))
-        .isoformat(timespec="seconds")
-        .replace("+00:00", "Z")
-    )
-    now_iso = (
-        (now.replace(tzinfo=UTC) if now.tzinfo is None else now.astimezone(UTC))
         .isoformat(timespec="seconds")
         .replace("+00:00", "Z")
     )
@@ -1577,28 +1575,10 @@ def _load_pit_ticker_catalysts(
         scope="ticker",
         symbol=sym,
         since_iso=since_iso,
-        limit=60,
+        until_iso=until_iso,
+        limit=MAX_HARNESS_CATALYSTS,
     )
-    out: list[NewsBriefItem] = []
-    for row in rows:
-        item = news_screen._row_to_brief_item(row)
-        after_cutoff = cutoff is not None and item.published_at[:10] > cutoff
-        after_live_day = (
-            cutoff is None
-            and pit_day is not None
-            and item.published_at > now_iso
-            and item.published_at[:10] > pit_day
-        )
-        after_live_now = cutoff is None and pit_day is None and item.published_at > now_iso
-        if after_cutoff or after_live_day or after_live_now:
-            continue
-        else:
-            out.append(item)
-            if len(out) >= MAX_HARNESS_CATALYSTS:
-                break
-            else:
-                pass
-    return out
+    return [news_screen._row_to_brief_item(row) for row in rows]
 
 
 def _build_valuation_harness_uncached(

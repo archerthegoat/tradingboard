@@ -7545,6 +7545,7 @@ def list_news_briefs(
     pillar: str | None = None,
     min_importance: int = 1,
     since_iso: str | None = None,
+    until_iso: str | None = None,
     limit: int = 50,
 ) -> list[sqlite3.Row]:
     """Query `news_briefs` ordered newest-first using Migration #27 indexes."""
@@ -7568,6 +7569,11 @@ def list_news_briefs(
     if since_iso is not None:
         clauses.append("published_at >= ?")
         params.append(since_iso)
+    else:
+        pass
+    if until_iso is not None:
+        clauses.append("published_at <= ?")
+        params.append(until_iso)
     else:
         pass
     where_sql = " AND ".join(clauses)

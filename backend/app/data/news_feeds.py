@@ -896,7 +896,8 @@ def fetch_longbridge_ticker_news_prepared(
     runner = run_cli if run is None else run
     now_utc = now.replace(tzinfo=UTC) if now.tzinfo is None else now.astimezone(UTC)
     cutoff_utc = now_utc - timedelta(hours=window_hours)
-    raw_text = runner(["news", f"{sym_clean}.US", "--format", "json"])
+    lb_ticker = f"{sym_clean.replace('-', '.')}.US"
+    raw_text = runner(["news", lb_ticker, "--format", "json"])
     decoded = _decode_cli_json(raw_text)
     if not isinstance(decoded, list):
         raise ValueError(f"Longbridge news {sym_clean} 返回结构无效（期望 JSON 数组）")

@@ -1552,29 +1552,72 @@ def _solve_bisection_g1(
     lo: float = -45.0,
     hi: float = 160.0,
 ) -> tuple[float | None, float | None]:
-    """Solve `eval_pv_and_cagr(g_1)[0] == target_pv` via 64-step bisection."""
-    if not math.isfinite(target_pv) or target_pv <= 0.0:
+    """Solve `eval_pv_and_cagr(g_1)[0] == target_pv` on genuinely value-accretive curves.
+
+    Fails closed `(None, None)` when growth destroys value (`pv_hi <= pv_lo` or `pv_hi <= 0`)
+    or when non-monotone curves fail to bracket/converge to `target_pv`.
+    """
+    if not math.isfinite(target_pv) or target_pv <= 0.0 or hi <= lo:
         return None, None
     else:
         pass
-    pv_lo, cagr_lo = eval_pv_and_cagr(lo)
-    pv_hi, cagr_hi = eval_pv_and_cagr(hi)
-    if target_pv <= pv_lo:
-        return round(lo, 2), round(cagr_lo, 2)
+    steps = 40
+    grid_g = [lo + (hi - lo) * (idx / steps) for idx in range(steps + 1)]
+    grid_eval = [eval_pv_and_cagr(g) for g in grid_g]
+    pvs = [pt[0] for pt in grid_eval]
+    if any(not math.isfinite(pv) for pv in pvs):
+        return None, None
+    else:
+        pass
+    pv_lo, cagr_lo = grid_eval[0]
+    pv_hi, cagr_hi = grid_eval[-1]
+    mid_idx = steps // 2
+    strictly_increasing = all(pvs[idx + 1] > pvs[idx] for idx in range(steps))
+    upper_increasing = (
+        all(pvs[idx + 1] > pvs[idx] for idx in range(mid_idx, steps))
+        and pv_hi > pvs[mid_idx]
+        and pv_hi > pv_lo
+        and pv_hi >= max(pvs)
+    )
+    if pv_hi <= 0.0 or not upper_increasing:
+        return None, None
+    else:
+        pass
+    if strictly_increasing and target_pv <= pv_lo:
+        if pv_lo <= 0.0:
+            return None, None
+        else:
+            return round(lo, 2), round(cagr_lo, 2)
     elif target_pv >= pv_hi:
         return round(hi, 2), round(cagr_hi, 2)
     else:
-        a_lo, a_hi = lo, hi
+        pass
+
+    bracket: tuple[float, float] | None = None
+    for idx in range(steps - 1, -1, -1):
+        if pvs[idx] <= target_pv <= pvs[idx + 1] and pvs[idx + 1] > pvs[idx]:
+            bracket = (grid_g[idx], grid_g[idx + 1])
+            break
+        else:
+            pass
+    if bracket is None:
+        return None, None
+    else:
+        a_lo, a_hi = bracket
         mid = 0.5 * (a_lo + a_hi)
-        cagr_mid = 0.0
-        for _ in range(64):
+        pv_mid, cagr_mid = eval_pv_and_cagr(mid)
+        for _ in range(56):
             mid = 0.5 * (a_lo + a_hi)
             pv_mid, cagr_mid = eval_pv_and_cagr(mid)
             if pv_mid < target_pv:
                 a_lo = mid
             else:
                 a_hi = mid
-        return round(mid, 2), round(cagr_mid, 2)
+        tol = max(1e-3 * target_pv, 1e-4)
+        if not math.isfinite(pv_mid) or abs(pv_mid - target_pv) > tol:
+            return None, None
+        else:
+            return round(mid, 2), round(cagr_mid, 2)
 
 
 def _run_dcf_harness(
@@ -1709,36 +1752,75 @@ def _run_dcf_harness(
                 g_t = (g1_val + ((t - 1) / 9.0) * (g_term_pct - g1_val)) / 100.0
                 roe_t = (roe_0_clamped + (t / 10.0) * (roe_term_val - roe_0_clamped)) / 100.0
                 cfs.append((roe_t - ke_dec) * bv_cur)
-                bv_cur = max(0.01, bv_cur * (1.0 + g_t))
+                bv_cur = bv_cur * (1.0 + g_t)
             cagr_bv = ((bv_cur / bvps_0) ** 0.1 - 1.0) * 100.0
             roe_term_dec = roe_term_val / 100.0
             term_excess_11 = (roe_term_dec - ke_dec) * bv_cur
             return cfs, term_excess_11, cagr_bv
 
-        def _excess_px(g1_val: float, roe_term_val: float, disc_pct: float) -> tuple[float, float]:
+        def _excess_fcfe_stream(
+            g1_val: float, roe_term_val: float
+        ) -> tuple[list[float], float, float]:
+            """Clean-surplus FCFE (`(ROE_t - g_t) * BV_{t-1}`) independent of `k_e` for duration."""
+            bv_cur = bvps_0
+            fcfe_cfs: list[float] = []
+            for t in range(1, 11):
+                g_t = (g1_val + ((t - 1) / 9.0) * (g_term_pct - g1_val)) / 100.0
+                roe_t = (roe_0_clamped + (t / 10.0) * (roe_term_val - roe_0_clamped)) / 100.0
+                fcfe_cfs.append((roe_t - g_t) * bv_cur)
+                bv_cur = bv_cur * (1.0 + g_t)
+            cagr_bv = ((bv_cur / bvps_0) ** 0.1 - 1.0) * 100.0
+            fcfe_11 = ((roe_term_val - g_term_pct) / 100.0) * bv_cur
+            return fcfe_cfs, fcfe_11, cagr_bv
+
+        def _excess_raw_pv(
+            g1_val: float, roe_term_val: float, disc_pct: float
+        ) -> tuple[float, float]:
             cfs, term_11, cagr_bv = _excess_stream(g1_val, roe_term_val, disc_pct)
             pv = _pv_of_stream(cfs, term_11, disc_pct, g_term_pct, initial_anchor=bvps_0)
+            return pv, cagr_bv
+
+        def _excess_px(g1_val: float, roe_term_val: float, disc_pct: float) -> tuple[float, float]:
+            pv, cagr_bv = _excess_raw_pv(g1_val, roe_term_val, disc_pct)
             return max(0.0, pv), cagr_bv
 
-        g_bear = min(g_base, max(0.0, round(g_base - 3.0, 2)))
-        g_bull = max(g_base, min(20.0, round(g_base + 3.0, 2)))
-        roe_bear = max(5.0, round(roe_term_base - 2.5, 2))
-        roe_bull = min(30.0, round(roe_term_base + 2.5, 2))
+        roe_bear = round(min(roe_term_base, max(1.0, roe_term_base - 2.5)), 2)
+        roe_bull = round(max(roe_term_base, min(65.0, roe_term_base + 2.5)), 2)
+        g_bear_cand = round(min(g_base, max(-50.0, g_base - 3.0)), 2)
+        g_bull_cand = round(max(g_base, min(120.0, g_base + 3.0)), 2)
+
+        raw_pv_base, cagr_base = _excess_raw_pv(g_base, roe_term_base, wacc_pct)
+        px_base = max(0.0, raw_pv_base)
+        g_bear = (
+            g_base
+            if _excess_raw_pv(g_bear_cand, roe_bear, wacc_pct)[0]
+            > _excess_raw_pv(g_base, roe_bear, wacc_pct)[0] + 1e-6
+            else g_bear_cand
+        )
+        g_bull = (
+            g_base
+            if _excess_raw_pv(g_bull_cand, roe_bull, wacc_pct)[0] + 1e-6
+            < _excess_raw_pv(g_base, roe_bull, wacc_pct)[0]
+            else g_bull_cand
+        )
 
         px_bear, cagr_bear = _excess_px(g_bear, roe_bear, wacc_pct)
-        px_base, cagr_base = _excess_px(g_base, roe_term_base, wacc_pct)
         px_bull, cagr_bull = _excess_px(g_bull, roe_bull, wacc_pct)
         imp_g1, imp_cagr = _solve_bisection_g1(
-            price, lambda g1: _excess_px(g1, roe_term_base, wacc_pct), lo=-20.0, hi=60.0
+            price, lambda g1: _excess_raw_pv(g1, roe_term_base, wacc_pct), lo=-20.0, hi=60.0
         )
 
         dur_g1 = imp_g1 if imp_g1 is not None else g_base
-        dur_cfs, dur_term11, _ = _excess_stream(dur_g1, roe_term_base, wacc_pct)
+        dur_cfs, dur_fcfe11, _ = _excess_fcfe_stream(dur_g1, roe_term_base)
         dur = compute_cashflow_duration(
-            dur_cfs, dur_term11, wacc_pct, g_term_pct, initial_anchor=bvps_0
+            dur_cfs, dur_fcfe11, wacc_pct, g_term_pct, initial_anchor=0.0
         )
 
-        col_roes = (max(4.0, roe_term_base - 2.0), roe_term_base, min(35.0, roe_term_base + 2.0))
+        col_roes = (
+            round(min(roe_term_base, max(1.0, roe_term_base - 2.0)), 1),
+            round(roe_term_base, 1),
+            round(max(roe_term_base, min(65.0, roe_term_base + 2.0)), 1),
+        )
         grid_fin: list[DcfSensitivityRow] = []
         for delta_r in (-1.0, 0.0, 1.0):
             r_row = max(g_term_pct + 0.6, round(wacc_pct + delta_r, 2))
@@ -1877,8 +1959,8 @@ def _run_dcf_harness(
             cfs, cf_11, cagr_10 = _payout_stream(g1_val, gt_val)
             return max(0.0, _pv_of_stream(cfs, cf_11, disc_pct, gt_val)), cagr_10
 
-        g_bear_r = min(g_base_reit, max(-2.0, round(g_base_reit - 2.5, 2)))
-        g_bull_r = max(g_base_reit, min(15.0, round(g_base_reit + 2.5, 2)))
+        g_bear_r = round(min(g_base_reit, max(-50.0, g_base_reit - 2.5)), 2)
+        g_bull_r = round(max(g_base_reit, min(120.0, g_base_reit + 2.5)), 2)
         px_bear, cagr_bear = _payout_px(g_bear_r, g_term_pct, wacc_pct)
         px_base, cagr_base = _payout_px(g_base_reit, g_term_pct, wacc_pct)
         px_bull, cagr_bull = _payout_px(g_bull_r, g_term_pct, wacc_pct)
@@ -1891,18 +1973,11 @@ def _run_dcf_harness(
         dur = compute_cashflow_duration(dur_cfs, dur_cf11, wacc_pct, g_term_pct)
 
         gt_hi_cap = min(rf_pct, MAX_TERMINAL_GROWTH_CAP_PCT, wacc_pct - 0.6)
-        if g_term_pct + 0.25 > gt_hi_cap:
-            gt_cols = (
-                round(max(0.0, gt_hi_cap - 1.0), 2),
-                round(max(0.0, gt_hi_cap - 0.5), 2),
-                round(gt_hi_cap, 2),
-            )
-        else:
-            gt_cols = (
-                round(max(0.0, g_term_pct - 0.5), 2),
-                round(g_term_pct, 2),
-                round(min(gt_hi_cap, g_term_pct + 0.5), 2),
-            )
+        gt_cols = (
+            round(min(g_term_pct, max(-2.0, g_term_pct - 0.5)), 2),
+            round(g_term_pct, 2),
+            round(max(g_term_pct, min(gt_hi_cap, g_term_pct + 0.5)), 2),
+        )
         grid_reit: list[DcfSensitivityRow] = []
         for delta_r in (-1.0, 0.0, 1.0):
             r_row = max(gt_cols[2] + 0.6, round(wacc_pct + delta_r, 2))
@@ -2128,13 +2203,35 @@ def _run_dcf_harness(
         eq_val = max(0.0, ev_val - net_debt)
         return eq_val / shares, cagr_10
 
-    g_bear_f = min(g_base_fcff, round(max(g_term_pct - 3.0, g_base_fcff * 0.60 - 2.0), 2))
-    g_bull_f = max(g_base_fcff, round(min(60.0, max(g_base_fcff + 4.0, g_base_fcff * 1.28)), 2))
-    m_bear_f = round(max(4.0, m_term_base - 4.0), 2)
-    m_bull_f = round(min(48.0, m_term_base + 4.0), 2)
+    m_bear_f = round(min(m_term_base, max(1.0, m_term_base - 4.0)), 2)
+    m_bull_f = round(max(m_term_base, min(65.0, m_term_base + 4.0)), 2)
+    cand_g_bear = (
+        max(g_term_pct - 3.0, g_base_fcff * 0.60 - 2.0)
+        if g_base_fcff >= 0.0
+        else max(-50.0, g_base_fcff - 3.0)
+    )
+    g_bear_cand = round(min(g_base_fcff, max(-50.0, cand_g_bear)), 2)
+    cand_g_bull = (
+        max(g_base_fcff + 4.0, g_base_fcff * 1.28) if g_base_fcff >= 0.0 else g_base_fcff + 4.0
+    )
+    g_bull_cand = round(max(g_base_fcff, min(120.0, cand_g_bull)), 2)
+
+    ev_base_model, cagr_base = _fcff_ev_and_cagr(g_base_fcff, m_term_base, wacc_pct)
+    px_base = max(0.0, ev_base_model - net_debt) / shares
+    g_bear_f = (
+        g_base_fcff
+        if _fcff_ev_and_cagr(g_bear_cand, m_bear_f, wacc_pct)[0]
+        > _fcff_ev_and_cagr(g_base_fcff, m_bear_f, wacc_pct)[0] + 1e-6
+        else g_bear_cand
+    )
+    g_bull_f = (
+        g_base_fcff
+        if _fcff_ev_and_cagr(g_bull_cand, m_bull_f, wacc_pct)[0] + 1e-6
+        < _fcff_ev_and_cagr(g_base_fcff, m_bull_f, wacc_pct)[0]
+        else g_bull_cand
+    )
 
     px_bear, cagr_bear = _fcff_px_and_cagr(g_bear_f, m_bear_f, wacc_pct)
-    px_base, cagr_base = _fcff_px_and_cagr(g_base_fcff, m_term_base, wacc_pct)
     px_bull, cagr_bull = _fcff_px_and_cagr(g_bull_f, m_bull_f, wacc_pct)
 
     ev_market = price * shares + net_debt
@@ -2162,9 +2259,9 @@ def _run_dcf_harness(
     dur = compute_cashflow_duration(dur_cfs, dur_fcff11, wacc_pct, g_term_pct)
 
     col_margins = (
-        max(4.0, round(m_term_base - 3.0, 1)),
+        round(min(m_term_base, max(1.0, m_term_base - 3.0)), 1),
         round(m_term_base, 1),
-        min(50.0, round(m_term_base + 3.0, 1)),
+        round(max(m_term_base, min(65.0, m_term_base + 3.0)), 1),
     )
     grid_fcff: list[DcfSensitivityRow] = []
     for delta_r in (-1.0, 0.0, 1.0):
@@ -2257,7 +2354,12 @@ def _select_primary_history_series(
 
     for series in candidates:
         usable = [x for x in series.values if x is not None and math.isfinite(x) and x > 0.0]
-        if len(usable) >= v.MIN_HISTORY_POINTS and series.values and series.values[-1] is not None:
+        if (
+            len(usable) >= v.MIN_HISTORY_POINTS
+            and series.stats.independent_quarters >= v.MIN_HISTORY_QUARTERS
+            and series.values
+            and series.values[-1] is not None
+        ):
             return series
         else:
             pass
@@ -2366,6 +2468,7 @@ def _build_bubble_diagnostics(
         and cur_val is not None
         and cur_val > 0.0
         and len(usable) >= v.MIN_HISTORY_POINTS
+        and prim_series.stats.independent_quarters >= v.MIN_HISTORY_QUARTERS
     ):
         med_5y = v.percentile(usable, 0.5)
         min_5y = min(usable)

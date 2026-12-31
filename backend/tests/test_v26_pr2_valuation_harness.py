@@ -343,6 +343,7 @@ def test_pr2_domain_stdlib_purity_zero_migration_and_bare_if_gate() -> None:
         REPO_ROOT / "backend" / "app" / "screens" / "valuation.py",
         REPO_ROOT / "backend" / "app" / "data" / "edgar.py",
         REPO_ROOT / "backend" / "app" / "data" / "news_feeds.py",
+        REPO_ROOT / "backend" / "app" / "data" / "store.py",
         REPO_ROOT / "backend" / "app" / "actions" / "pipeline" / "datasets.py",
         REPO_ROOT / "backend" / "app" / "actions" / "pipeline" / "orchestrator.py",
         REPO_ROOT / "sidecar" / "tb_client.py",
@@ -758,6 +759,225 @@ def test_all_six_archetypes_dcf_models_and_scorecard_gating() -> None:
     assert res_empty.bubble_diagnostics.bubble_verdict == "insufficient_data"
 
 
+def test_financial_fcfe_duration_reverse_dcf_guards_and_override_ordering_invariants() -> None:
+    dates = _weekdays(date(2021, 1, 4), 1340)
+    spx_bars = _bars(dates, [3800.0 + 1.5 * i for i in range(len(dates))])
+    us10y_bars = _bars(dates, [4.20] * len(dates))
+    bank_bars = _bars(dates, [100.0] * len(dates))
+
+    # Defect 1 & Defect 2 (A): FINANCIAL (`BVPS_0 = 100, ke = 10%, g = 2.5%`) across
+    # ROE = 14% (> ke), ROE = 10% (== ke), and ROE = 8% (< ke, value-destructive growth).
+    for target_roe in (14.0, 10.0, 8.0):
+        # Set final quarter equity = 100 * shares ($10B on 100M shares => BVPS_0 = $100)
+        # and TTM NI = target_roe% * $10B => exact ROE_0 = target_roe%.
+        fin_stmts = _synthetic_statements(
+            rev_q_base=1_000_000_000.0,
+            rev_q_growth=0.0,
+            op_margin_pct=target_roe * 3.0,
+            ni_margin_pct=target_roe * 2.5,  # 4Q rev = $4B => NI_ttm = target_roe% * $10B
+            ocf_margin_pct=-10.0,
+            shares=100_000_000.0,
+            total_debt=40_000_000_000.0,
+            equity=10_000_000_000.0,
+        )
+        for bs_row in fin_stmts["balance_quarter"]:
+            bs_row["totalStockholdersEquity"] = 10_000_000_000.0
+        res_bank = vh.build_valuation_harness(
+            symbol="SYN_FIN_DUR",
+            name="Synthetic Bank Duration Check",
+            bars=bank_bars,
+            spx_bars=spx_bars,
+            us10y_bars=us10y_bars,
+            fundamentals=fin_stmts,
+            xl_sector="XLF",
+            overrides=vh.HarnessOverrides(
+                wacc=10.0,
+                g_term=2.5,
+                rev_g_base=2.5,
+                margin_term=target_roe,
+            ),
+        )
+        assert res_bank.archetype.archetype == "FINANCIAL"
+        assert res_bank.scorecard.roe_ttm_pct == pytest.approx(target_roe, abs=0.05)
+
+        # True constant-growth FCFE duration = 1 / (0.10 - 0.025) = 13.33y,
+        # +100bp shock = -11.76%, -100bp shock = +15.38%, matching sensitivity_grid!
+        if target_roe <= 10.0:
+            # Value-neutral (ROE == ke) or value-destructive (ROE < ke): Reverse DCF fails closed!
+            assert res_bank.dcf_harness.reverse_dcf_implied_yr1_growth_pct is None
+            assert res_bank.dcf_harness.reverse_dcf_implied_10y_cagr_pct is None
+            assert res_bank.wacc_duration.modified_duration_years == pytest.approx(13.33, abs=0.05)
+            assert res_bank.wacc_duration.rate_shock_plus_100bp_pct == pytest.approx(
+                -11.76, abs=0.05
+            )
+            assert res_bank.wacc_duration.rate_shock_minus_100bp_pct == pytest.approx(
+                15.38, abs=0.05
+            )
+        else:
+            # At ROE = 14% and price = $153.33 (= exact base FV so dur_g1 == 2.5%), check GGM match
+            res_bank_at_fv = vh.build_valuation_harness(
+                symbol="SYN_FIN_DUR",
+                name="Synthetic Bank Duration Check",
+                bars=_bars(dates, [153.3333] * len(dates)),
+                spx_bars=spx_bars,
+                us10y_bars=us10y_bars,
+                fundamentals=fin_stmts,
+                xl_sector="XLF",
+                overrides=vh.HarnessOverrides(
+                    wacc=10.0,
+                    g_term=2.5,
+                    rev_g_base=2.5,
+                    margin_term=target_roe,
+                ),
+            )
+            assert res_bank_at_fv.wacc_duration.modified_duration_years == pytest.approx(
+                13.33, abs=0.05
+            )
+            assert res_bank_at_fv.wacc_duration.rate_shock_plus_100bp_pct == pytest.approx(
+                -11.76, abs=0.05
+            )
+            assert res_bank_at_fv.wacc_duration.rate_shock_minus_100bp_pct == pytest.approx(
+                15.38, abs=0.05
+            )
+            grid = res_bank_at_fv.dcf_harness.sensitivity_grid
+            fv_minus = grid[0].base_col_fair_value
+            fv_base = grid[1].base_col_fair_value
+            fv_plus = grid[2].base_col_fair_value
+            assert (fv_plus / fv_base - 1.0) * 100.0 == pytest.approx(
+                res_bank_at_fv.wacc_duration.rate_shock_plus_100bp_pct or 0.0, abs=0.05
+            )
+            assert (fv_minus / fv_base - 1.0) * 100.0 == pytest.approx(
+                res_bank_at_fv.wacc_duration.rate_shock_minus_100bp_pct or 0.0, abs=0.05
+            )
+
+    # Defect 2 (B): Value-destructive growth on foundry_idm (`S2C=1.2`, `margin_term=2.0` or `8.0`)
+    # MUST fail closed `(None, None)` instead of saturating to `+160%` / `+73.9%`.
+    idm_stmts = _synthetic_statements(
+        rev_q_growth=0.04,
+        gm_pct=50.0,
+        op_margin_pct=20.0,
+        ni_margin_pct=15.0,
+        capex_pct_rev=22.0,
+        sbc_pct_rev=2.0,
+    )
+    for bad_m_term in (2.0, 8.0):
+        res_bad_idm = vh.build_valuation_harness(
+            symbol="SYN_IDM_DESTRUCT",
+            name="Synthetic IDM Value Destructive Check",
+            bars=_bars(dates, [85.0] * len(dates)),
+            spx_bars=spx_bars,
+            us10y_bars=us10y_bars,
+            fundamentals=idm_stmts,
+            xl_sector="XLK",
+            theme_memberships=("MEM", "SMH"),
+            overrides=vh.HarnessOverrides(margin_term=bad_m_term, wacc=11.0, g_term=2.5),
+        )
+        assert res_bad_idm.dcf_harness.reverse_dcf_implied_yr1_growth_pct is None
+        assert res_bad_idm.dcf_harness.reverse_dcf_implied_10y_cagr_pct is None
+
+    # Accretive ultra-bubble unprofitable hyper-growth (`m_0 = -35%`, `m_term = 24%`) MUST
+    # saturate cleanly at `160%` when market EV exceeds `PV(160%)`.
+    deep_loss_stmts = _synthetic_statements(
+        rev_q_growth=0.08,
+        gm_pct=78.0,
+        op_margin_pct=-35.0,
+        ni_margin_pct=-36.0,
+        ocf_margin_pct=-10.0,
+        capex_pct_rev=4.0,
+        sbc_pct_rev=22.0,
+        total_debt=0.0,
+    )
+    res_ultra = vh.build_valuation_harness(
+        symbol="SYN_ULTRA_BUBBLE",
+        name="Synthetic Ultra Bubble",
+        bars=_bars(dates, [15_000.0] * len(dates)),
+        spx_bars=spx_bars,
+        us10y_bars=us10y_bars,
+        fundamentals=deep_loss_stmts,
+        xl_sector="XLK",
+        overrides=vh.HarnessOverrides(wacc=11.0),
+    )
+    assert res_ultra.dcf_harness.reverse_dcf_implied_yr1_growth_pct == 160.0
+    assert "BASE_RATE_EXTREME" in res_ultra.bubble_diagnostics.active_flags
+
+    # Defect 4: Extreme valid overrides MUST preserve `bear <= base <= bull` and
+    # `low_col <= base_col <= high_col` across ALL 4 DCF model families.
+    std_bars = _bars(dates, [60.0] * len(dates))
+    mat_stmts = _synthetic_statements(op_margin_pct=22.0, ni_margin_pct=18.0, total_debt=0.0)
+    for m_ovr in (1.0, 2.0, 6.0, 55.0, 65.0):
+        for g_ovr in (-40.0, 0.0, 25.0, 110.0):
+            for sym_case, stmts_case, xl_case, themes_case in (
+                ("SYN_FADE_OVR", mat_stmts, "XLK", ()),
+                ("SYN_NORM_OVR", idm_stmts, "XLK", ("MEM",)),
+                ("SYN_BANK_OVR", _synthetic_statements(equity=4e9), "XLF", ()),
+            ):
+                res_ovr = vh.build_valuation_harness(
+                    symbol=sym_case,
+                    name=sym_case,
+                    bars=std_bars,
+                    spx_bars=spx_bars,
+                    us10y_bars=us10y_bars,
+                    fundamentals=stmts_case,
+                    xl_sector=xl_case,
+                    theme_memberships=themes_case,
+                    overrides=vh.HarnessOverrides(
+                        margin_term=m_ovr,
+                        rev_g_base=g_ovr,
+                        wacc=11.0,
+                        g_term=2.5,
+                    ),
+                )
+                sc0, sc1, sc2 = res_ovr.dcf_harness.scenarios
+                assert (
+                    sc0.fair_value_per_share <= sc1.fair_value_per_share <= sc2.fair_value_per_share
+                ), f"{sym_case} m={m_ovr} g={g_ovr}: {res_ovr.dcf_harness.scenarios}"
+                assert (
+                    sc0.target_margin_or_roe_pct
+                    <= sc1.target_margin_or_roe_pct
+                    <= sc2.target_margin_or_roe_pct
+                )
+                assert sc0.yr1_growth_pct <= sc1.yr1_growth_pct <= sc2.yr1_growth_pct
+                for row in res_ovr.dcf_harness.sensitivity_grid:
+                    assert (
+                        row.low_col_fair_value <= row.base_col_fair_value <= row.high_col_fair_value
+                    ), f"{sym_case} m={m_ovr} g={g_ovr} grid row: {row}"
+
+    reit_stmts = _synthetic_statements(
+        op_margin_pct=16.0, ni_margin_pct=8.0, ocf_margin_pct=36.0, capex_pct_rev=26.0
+    )
+    for gt_ovr in (-2.0, -1.5, -0.3, 0.0, 2.8):
+        res_reit_ovr = vh.build_valuation_harness(
+            symbol="SYN_REIT_OVR",
+            name="Synthetic REIT Override Check",
+            bars=std_bars,
+            spx_bars=spx_bars,
+            us10y_bars=us10y_bars,
+            fundamentals=reit_stmts,
+            xl_sector="XLRE",
+            overrides=vh.HarnessOverrides(g_term=gt_ovr, wacc=9.0, rev_g_base=-35.0),
+        )
+        r0, r1, r2 = res_reit_ovr.dcf_harness.scenarios
+        assert r0.fair_value_per_share <= r1.fair_value_per_share <= r2.fair_value_per_share
+        for row in res_reit_ovr.dcf_harness.sensitivity_grid:
+            assert row.low_col_fair_value <= row.base_col_fair_value <= row.high_col_fair_value
+
+    # Minor Polish (a): `< 8` independent quarters (`quarters=5`) with `>= 300` daily bars
+    # MUST keep Pillar 1 `self_5y` unflagged (`median_5y=None`) to match `MultipleBandStats`.
+    short_q_stmts = _synthetic_statements(quarters=5, start_year=2025, total_debt=0.0)
+    res_short_q = vh.build_valuation_harness(
+        symbol="SYN_SHORT_Q",
+        name="Synthetic 5Q IPO",
+        bars=_bars(dates[-320:], [30.0 + 0.5 * i for i in range(320)]),
+        spx_bars=spx_bars[-320:],
+        us10y_bars=us10y_bars[-320:],
+        fundamentals=short_q_stmts,
+        xl_sector="XLK",
+    )
+    assert res_short_q.bubble_diagnostics.self_5y_expansion.flagged is False
+    assert res_short_q.bubble_diagnostics.self_5y_expansion.median_5y is None
+    assert res_short_q.bubble_diagnostics.self_5y_expansion.percentile_5y is None
+
+
 # ---------------------------------------------------------------------------
 # 4. HTTP Endpoint: Pure GET, 0 SQLite Writes, 422 Validation, Strict PIT `<= as_of`
 # ---------------------------------------------------------------------------
@@ -1000,32 +1220,62 @@ def test_valuation_harness_api_zero_writes_422_overrides_and_strict_pit_causalit
                     "2026-11-06T00:00:00Z",
                     source="yahoo",
                 )
-                store.upsert_news_briefs(
-                    conn2,
-                    [
-                        {
-                            "dedup_hash": "b" * 64,
-                            "scope": "ticker",
-                            "symbol": "SYN_PIT",
-                            "pillar": None,
-                            "catalyst_type": "guidance",
-                            "sentiment": 0,
-                            "importance": 2,
-                            "title": "FUTURE 8-K MUST NOT LEAK",
-                            "summary": "Future filing.",
-                            "tags_json": '["sec-8k"]',
-                            "source_name": "SEC 8-K",
-                            "source_url": "https://www.sec.gov/Archives/edgar/data/999001/0002/index.htm",
-                            "published_at": f"{future_dates[3]}T00:00:00Z",
-                            "ingested_at": f"{future_dates[3]}T01:00:00Z",
-                            "expires_at": "2027-06-01T00:00:00Z",
-                            "title_en": None,
-                            "summary_en": None,
-                            "lang": "zh",
-                            "translated_at": f"{future_dates[3]}T01:00:00Z",
-                        }
-                    ],
+                # Defect 3 regression: insert 70 (> 60!) future ticker news briefs PLUS a
+                # same-day future timestamp (`2026-11-06T23:30:00Z` > `NOW = 15:00:00Z`).
+                # SQL `until_iso` filtering MUST preserve historical `recent_catalysts` (len == 1)
+                # and MUST prevent future same-day timestamps from leaking in live mode!
+                future_briefs = [
+                    {
+                        "dedup_hash": f"{idx:064x}",
+                        "scope": "ticker",
+                        "symbol": "SYN_PIT",
+                        "pillar": None,
+                        "catalyst_type": "guidance",
+                        "sentiment": 0,
+                        "importance": 2,
+                        "title": f"FUTURE 8-K #{idx} MUST NOT LEAK",
+                        "summary": "Future filing.",
+                        "tags_json": '["sec-8k"]',
+                        "source_name": "SEC 8-K",
+                        "source_url": (
+                            f"https://www.sec.gov/Archives/edgar/data/999001/{idx:04d}/index.htm"
+                        ),
+                        "published_at": (
+                            f"{future_dates[idx % len(future_dates)]}T{idx % 20:02d}:00:00Z"
+                        ),
+                        "ingested_at": f"{future_dates[idx % len(future_dates)]}T21:00:00Z",
+                        "expires_at": "2027-06-01T00:00:00Z",
+                        "title_en": None,
+                        "summary_en": None,
+                        "lang": "zh",
+                        "translated_at": f"{future_dates[idx % len(future_dates)]}T21:00:00Z",
+                    }
+                    for idx in range(1, 71)
+                ]
+                future_briefs.append(
+                    {
+                        "dedup_hash": "f" * 64,
+                        "scope": "ticker",
+                        "symbol": "SYN_PIT",
+                        "pillar": None,
+                        "catalyst_type": "sector",
+                        "sentiment": 0,
+                        "importance": 3,
+                        "title": "SAME-DAY FUTURE TIMESTAMP MUST NOT LEAK",
+                        "summary": "Published at 23:30Z > NOW 15:00Z.",
+                        "tags_json": '["longbridge-news"]',
+                        "source_name": "Longbridge",
+                        "source_url": "https://example.com/future-same-day",
+                        "published_at": "2026-11-06T23:30:00Z",
+                        "ingested_at": "2026-11-06T23:31:00Z",
+                        "expires_at": "2027-06-01T00:00:00Z",
+                        "title_en": None,
+                        "summary_en": None,
+                        "lang": "zh",
+                        "translated_at": "2026-11-06T23:31:00Z",
+                    }
                 )
+                store.upsert_news_briefs(conn2, future_briefs)
                 store.bump_generation(conn2)
                 conn2.commit()
             finally:
@@ -1035,6 +1285,13 @@ def test_valuation_harness_api_zero_writes_422_overrides_and_strict_pit_causalit
             r_pit_after = client.get(f"/api/valuation/harness/SYN_PIT?as_of={pit_as_of}")
             assert r_pit_after.status_code == 200
             assert r_pit_after.json() == body_before
+            assert len(r_pit_after.json()["recent_catalysts"]) == 1
+
+            # Live mode (`NOW = 2026-11-06T15:00:00Z`) must exclude `2026-11-06T23:30:00Z`!
+            r_live = client.get("/api/valuation/harness/SYN_PIT")
+            assert r_live.status_code == 200
+            live_titles = [c["title"] for c in r_live.json()["recent_catalysts"]]
+            assert "SAME-DAY FUTURE TIMESTAMP MUST NOT LEAK" not in live_titles
     finally:
         app.dependency_overrides.clear()
         memo.clear()
@@ -1206,6 +1463,26 @@ def test_sec_8k_item_extractor_and_opt_in_longbridge_ticker_news(
         )
         assert r_news_ttl.results[0].news_status == "unchanged"
         assert len(lb_calls) == 1
+
+        # Minor Polish (b): Hyphen share-class tickers (`BRK-B`) normalize to `BRK.B.US`!
+        store.upsert_instrument(conn, "BRK-B", "stock", "Berkshire Hathaway Class B")
+        store.upsert_bars(
+            conn,
+            "BRK-B",
+            _bars(["2026-11-04", "2026-11-05"], [450.0, 452.0]),
+            "synthetic",
+            "2026-11-05T00:00:00Z",
+        )
+        conn.commit()
+        r_brkb = refresh_single_symbols(
+            conn,
+            ["BRK-B"],
+            NOW,
+            scopes=("news",),
+            lb_news_runner=_fake_lb_cli,
+        )
+        assert r_brkb.results[0].news_status == "updated"
+        assert lb_calls[-1] == ["news", "BRK.B.US", "--format", "json"]
 
         # CLI offline (raises OSError) -> graceful non-fatal fallback (`skipped`, never `failed`)!
         def _offline_lb_cli(_cmd: list[str]) -> str:
