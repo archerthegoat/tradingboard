@@ -241,9 +241,10 @@ _TOOL_ROWS: tuple[str, ...] = (
     "tb_get_ticker_facts|[Ring 0 只读] 读取标的速览、估值、5Y 历史与生效档案。"
     "|symbol:s include_history:b include_dossier:b|symbol",
     "tb_get_ticker_valuation_bundle|[Ring 0 只读] 单票深研聚合包"
-    "（facts/2 财报/增速/质检、5Y 历史倍数与 share_basis、quick-fact 技术面/"
-    "ATR14%/52W/财报倒计时与生效 TA dossier/1，null 保持 null）。"
-    "|symbol:s|symbol",
+    "（tb.valuation_harness/1 六大商业模式分型/记分卡/四维泡沫体检/3情景收敛DCF与反向DCF、"
+    "5Y 历史倍数、quick-fact 技术面、SEC 8-K/快讯与生效 TA dossier/1，null 保持 null；"
+    "可选传 fwd_eps / fwd_rev / as_of 无状态覆盖）。"
+    "|symbol:s fwd_eps:n fwd_rev:n as_of:s|symbol",
     "tb_calc_valuation_model|[Ring 0 计算] 调用确定性 Core POST /api/valuation/calc "
     "计算 Bear/Base/Bull 目标价、涨跌空间与隐含指标（无状态零写库）。"
     "spec 必填: method(forward_pe/ev_sales/ev_ebitda/pb/faded_dcf), bear, base, bull；"
@@ -519,10 +520,118 @@ def _execute_ring0_tool(
         sym = _validate_symbol(args.get("symbol"), required=True)
         assert sym is not None
         enc = urllib.parse.quote(sym, safe="")
-        val_raw = _safe_opt_get(client, f"/api/screens/valuation?symbols={enc}")
-        val_row = context_pack._extract_valuation_row(val_raw, sym)
-        hist_raw = _safe_opt_get(client, f"/api/valuation/history/{enc}")
+        query_params: list[tuple[str, str]] = []
+        if args.get("as_of") is not None and str(args.get("as_of")).strip():
+            raw_as_of = str(args.get("as_of")).strip()[:10]
+            query_params.append(("as_of", raw_as_of))
+        else:
+            pass
+        for ovr_k in ("fwd_eps", "fwd_rev"):
+            if args.get(ovr_k) is not None:
+                ovr_v = _validate_finite_float(args.get(ovr_k), ovr_k)
+                _require(ovr_v > 0.0, f"{ovr_k} must be > 0")
+                query_params.append((ovr_k, str(ovr_v)))
+            else:
+                pass
+        harness_path = (
+            f"/api/valuation/harness/{enc}?{urllib.parse.urlencode(query_params)}"
+            if query_params
+            else f"/api/valuation/harness/{enc}"
+        )
+        harness_raw = _safe_opt_get(client, harness_path)
         qf_raw = _safe_opt_get(client, f"/api/screens/quick-fact/{enc}")
+
+        harness_compact: dict[str, Any] | None = None
+        harness_catalysts: list[Any] = []
+        val_row: dict[str, Any] = {}
+        hist_compact: dict[str, Any] | None = None
+
+        if (
+            isinstance(harness_raw, Mapping)
+            and harness_raw.get("schema_version") == "tb.valuation_harness/1"
+        ):
+            h_copy = dict(harness_raw)
+            raw_cats = h_copy.pop("recent_catalysts", None)
+            if isinstance(raw_cats, list):
+                harness_catalysts.extend(raw_cats)
+            else:
+                pass
+            vf = h_copy.pop("valuation_facts", None)
+            if isinstance(vf, Mapping):
+                val_row = dict(vf)
+            else:
+                pass
+            mh = h_copy.pop("multiple_history", None)
+            if isinstance(mh, Mapping):
+                hist_compact = context_pack._compact_value(dict(mh))
+            else:
+                pass
+            harness_compact = context_pack._compact_value(h_copy)
+        else:
+            # Backward-compatible fallback when running against legacy Core/mock without `/harness`.
+            val_raw = _safe_opt_get(client, f"/api/screens/valuation?symbols={enc}")
+            val_row = context_pack._extract_valuation_row(val_raw, sym)
+            hist_raw = _safe_opt_get(client, f"/api/valuation/history/{enc}")
+            hist_valid = isinstance(hist_raw, Mapping) and (
+                isinstance(hist_raw.get("series"), list) or bool(hist_raw.get("symbol"))
+            )
+            if hist_valid:
+                assert isinstance(hist_raw, Mapping)
+                series_stats: dict[str, Any] = {}
+                for k in ("pe", "pb", "ps", "ev_sales"):
+                    item = hist_raw.get(k)
+                    if isinstance(item, Mapping) and isinstance(
+                        item.get("stats"), Mapping
+                    ):
+                        metric_key = str(item.get("metric") or k)
+                        series_stats[metric_key] = {
+                            "label": item.get("label"),
+                            "stats": context_pack._compact_value(item.get("stats")),
+                        }
+                    else:
+                        pass
+                for k, item in hist_raw.items():
+                    if (
+                        k not in series_stats
+                        and k not in {"pe", "pb", "ps", "ev_sales"}
+                        and isinstance(item, Mapping)
+                        and isinstance(item.get("stats"), Mapping)
+                        and ("label" in item or "metric" in item)
+                    ):
+                        metric_key = str(item.get("metric") or k)
+                        if metric_key not in series_stats:
+                            series_stats[metric_key] = {
+                                "label": item.get("label"),
+                                "stats": context_pack._compact_value(item.get("stats")),
+                            }
+                        else:
+                            pass
+                    else:
+                        pass
+                raw_series = hist_raw.get("series")
+                for item in raw_series if isinstance(raw_series, list) else ():
+                    if isinstance(item, Mapping) and item.get("metric"):
+                        metric_key = str(item["metric"])
+                        if metric_key not in series_stats:
+                            series_stats[metric_key] = {
+                                "label": item.get("label"),
+                                "stats": context_pack._compact_value(item.get("stats")),
+                            }
+                        else:
+                            pass
+                    else:
+                        pass
+                hist_compact = {
+                    "as_of": hist_raw.get("as_of"),
+                    "symbol": hist_raw.get("symbol"),
+                    "share_basis": context_pack._compact_value(
+                        hist_raw.get("share_basis")
+                    ),
+                    "metrics": series_stats,
+                }
+            else:
+                pass
+
         missing_notes: list[str] = []
         if not val_row:
             missing_notes.append(
@@ -530,10 +639,7 @@ def _execute_ring0_tool(
             )
         else:
             pass
-        hist_valid = isinstance(hist_raw, Mapping) and (
-            isinstance(hist_raw.get("series"), list) or bool(hist_raw.get("symbol"))
-        )
-        if not hist_valid:
+        if hist_compact is None:
             missing_notes.append("缺少 5Y 历史估值倍数序列")
         else:
             pass
@@ -541,70 +647,34 @@ def _execute_ring0_tool(
             missing_notes.append("缺少 quick-fact 技术面与财报倒计时快照")
         else:
             pass
-        hist_compact: dict[str, Any] | None = None
-        if hist_valid:
-            assert isinstance(hist_raw, Mapping)
-            series_stats: dict[str, Any] = {}
-            for k in ("pe", "pb", "ps", "ev_sales"):
-                item = hist_raw.get(k)
-                if isinstance(item, Mapping) and isinstance(item.get("stats"), Mapping):
-                    metric_key = str(item.get("metric") or k)
-                    series_stats[metric_key] = {
-                        "label": item.get("label"),
-                        "stats": context_pack._compact_value(item.get("stats")),
-                    }
-                else:
-                    pass
-            for k, item in hist_raw.items():
-                if (
-                    k not in series_stats
-                    and k not in {"pe", "pb", "ps", "ev_sales"}
-                    and isinstance(item, Mapping)
-                    and isinstance(item.get("stats"), Mapping)
-                    and ("label" in item or "metric" in item)
-                ):
-                    metric_key = str(item.get("metric") or k)
-                    if metric_key not in series_stats:
-                        series_stats[metric_key] = {
-                            "label": item.get("label"),
-                            "stats": context_pack._compact_value(item.get("stats")),
-                        }
-                    else:
-                        pass
-                else:
-                    pass
-            raw_series = hist_raw.get("series")
-            for item in raw_series if isinstance(raw_series, list) else ():
-                if isinstance(item, Mapping) and item.get("metric"):
-                    metric_key = str(item["metric"])
-                    if metric_key not in series_stats:
-                        series_stats[metric_key] = {
-                            "label": item.get("label"),
-                            "stats": context_pack._compact_value(item.get("stats")),
-                        }
-                    else:
-                        pass
-                else:
-                    pass
-            hist_compact = {
-                "as_of": hist_raw.get("as_of"),
-                "symbol": hist_raw.get("symbol"),
-                "share_basis": context_pack._compact_value(hist_raw.get("share_basis")),
-                "metrics": series_stats,
-            }
-        else:
-            pass
+
         active_dossier: Any = None
         pending_dossier_review: Any = None
-        untrusted_briefs_block: str | None = None
+        combined_briefs: list[Any] = list(harness_catalysts)
         qf_compact: dict[str, Any] | None = None
         if isinstance(qf_raw, Mapping):
             qf_copy = dict(qf_raw)
             raw_briefs = qf_copy.pop("recent_briefs", None)
             if isinstance(raw_briefs, list) and raw_briefs:
-                untrusted_briefs_block = context_pack.wrap_untrusted_news_data(
-                    context_pack._normalize_news_items(raw_briefs)
-                )
+                seen_dh = {
+                    str(b.get("dedup_hash"))
+                    for b in combined_briefs
+                    if isinstance(b, Mapping) and b.get("dedup_hash")
+                }
+                for br in raw_briefs:
+                    dh = (
+                        str(br.get("dedup_hash") or "")
+                        if isinstance(br, Mapping)
+                        else ""
+                    )
+                    if not dh or dh not in seen_dh:
+                        if dh:
+                            seen_dh.add(dh)
+                        else:
+                            pass
+                        combined_briefs.append(br)
+                    else:
+                        pass
             else:
                 pass
             if qf_copy.get("active_dossier_summary") is not None:
@@ -624,11 +694,23 @@ def _execute_ring0_tool(
             qf_compact = context_pack._compact_value(qf_copy)
         else:
             pass
+
+        untrusted_briefs_block: str | None = None
+        if combined_briefs:
+            untrusted_briefs_block = context_pack.wrap_untrusted_news_data(
+                context_pack._normalize_news_items(combined_briefs)
+            )
+        else:
+            pass
+
         bundle_out: dict[str, Any] = {
             "symbol": sym,
             "oos_accessed": False,
             "has_fundamental_facts": bool(val_row),
-            "valuation_facts": context_pack._compact_value(val_row) if val_row else None,
+            "valuation_harness": harness_compact,
+            "valuation_facts": context_pack._compact_value(val_row)
+            if val_row
+            else None,
             "multiple_history": hist_compact,
             "quick_fact": qf_compact,
             "active_dossier_summary": active_dossier,
@@ -638,7 +720,7 @@ def _execute_ring0_tool(
         }
         return (
             bundle_out,
-            f"已读取 {sym} 单票深研聚合包（facts/2 + 5Y 倍数 + 技术面）",
+            f"已读取 {sym} 单票深研聚合包（valuation_harness/1 + 5Y 倍数 + 技术面）",
             _build_ticker_rich_card(
                 sym,
                 qf_raw,
@@ -669,7 +751,9 @@ def _execute_ring0_tool(
             "bull": _validate_finite_float(raw_spec.get("bull"), "spec.bull"),
         }
         if raw_spec.get("symbol") is not None and str(raw_spec.get("symbol")).strip():
-            clean_spec["symbol"] = _validate_symbol(raw_spec.get("symbol"), required=True)
+            clean_spec["symbol"] = _validate_symbol(
+                raw_spec.get("symbol"), required=True
+            )
         else:
             pass
         if raw_spec.get("as_of") is not None and str(raw_spec.get("as_of")).strip():
@@ -707,9 +791,14 @@ def _execute_ring0_tool(
         calc_d = calc_resp if isinstance(calc_resp, Mapping) else {}
         calc_sym = str(calc_d.get("symbol") or clean_spec.get("symbol") or "MODEL")
         metrics_card: list[dict[str, str]] = [
-            {"label": "方法 / 现价", "value": f"{method} / {_fmt_opt_num(calc_d.get('price'))}"}
+            {
+                "label": "方法 / 现价",
+                "value": f"{method} / {_fmt_opt_num(calc_d.get('price'))}",
+            }
         ]
-        for sc in calc_d.get("scenarios") if isinstance(calc_d.get("scenarios"), list) else ():
+        for sc in (
+            calc_d.get("scenarios") if isinstance(calc_d.get("scenarios"), list) else ()
+        ):
             if isinstance(sc, Mapping):
                 metrics_card.append(
                     {
@@ -720,7 +809,11 @@ def _execute_ring0_tool(
                 )
             else:
                 pass
-        calc_out = dict(context_pack._compact_value(calc_d)) if isinstance(calc_d, Mapping) else {}
+        calc_out = (
+            dict(context_pack._compact_value(calc_d))
+            if isinstance(calc_d, Mapping)
+            else {}
+        )
         calc_out["oos_accessed"] = False
         return (
             calc_out,
@@ -2811,7 +2904,9 @@ def _propose_ring1_tool(
             body_ex: dict[str, Any] = {"mode": "explore", "actor": "agent"}
             body_ex.update({"strategy_id": item_id} if item_id is not None else {})
             body_ex.update({"spec": spec} if spec is not None else {})
-            diff_line = f"+ POST /api/strategies/trials (mode=explore, strategy_id={item_id})"
+            diff_line = (
+                f"+ POST /api/strategies/trials (mode=explore, strategy_id={item_id})"
+            )
             return store.create_proposal(
                 tool_name=name,
                 title=f"运行策略 Dev Explore 试验（#{item_id or 'draft'}）",

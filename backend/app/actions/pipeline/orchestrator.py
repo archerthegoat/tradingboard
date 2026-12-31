@@ -2,11 +2,12 @@
 
 from __future__ import annotations
 
+import json
 import sqlite3
 import time
 from collections.abc import Callable
 from contextlib import ExitStack
-from datetime import UTC, datetime
+from datetime import UTC, datetime, timedelta
 from typing import Literal
 
 import httpx
@@ -66,7 +67,8 @@ from app.screens import memo
 from app.universe import NON_STOCK_UNIVERSE
 
 MAX_SINGLE_REFRESH_SYMBOLS = 5
-SymbolRefreshScope = Literal["bars", "edgar", "calendar"]
+TICKER_NEWS_TTL_SECONDS = 4 * 3600
+SymbolRefreshScope = Literal["bars", "edgar", "calendar", "news"]
 SymbolRefreshStatus = Literal["updated", "unchanged", "revised", "rejected", "failed"]
 ScopeStatus = Literal["updated", "unchanged", "revised", "skipped", "failed"]
 
@@ -107,7 +109,7 @@ class SymbolRefreshRequest(BaseModel):
     def normalize_scopes(cls, value: list[SymbolRefreshScope]) -> list[SymbolRefreshScope]:
         ordered = list(dict.fromkeys(value))
         if not ordered:
-            raise ValueError("至少需要选择一个补拉范围（bars / edgar / calendar）")
+            raise ValueError("至少需要选择一个补拉范围（bars / edgar / calendar / news）")
         else:
             return ordered
 
@@ -123,6 +125,8 @@ class SymbolRefreshItem(BaseModel):
     bars_status: ScopeStatus = "skipped"
     edgar_status: ScopeStatus = "skipped"
     edgar_facts: int = 0
+    news_status: ScopeStatus = "skipped"
+    news_count: int = 0
     message: str | None = None
 
 
@@ -965,6 +969,7 @@ def _combine_symbol_status(
     bars_status: ScopeStatus,
     edgar_status: ScopeStatus,
     calendar_status: ScopeStatus,
+    news_status: ScopeStatus = "skipped",
 ) -> SymbolRefreshStatus:
     primary_failed = (
         (want_bars and bars_status == "failed")
@@ -975,10 +980,107 @@ def _combine_symbol_status(
         return "failed"
     elif bars_status == "revised" or edgar_status == "revised":
         return "revised"
-    elif bars_status == "updated" or edgar_status == "updated" or calendar_status == "updated":
+    elif (
+        bars_status == "updated"
+        or edgar_status == "updated"
+        or calendar_status == "updated"
+        or news_status == "updated"
+    ):
         return "updated"
     else:
         return "unchanged"
+
+
+def _refresh_symbol_lb_news(
+    conn: sqlite3.Connection,
+    sym: str,
+    now: datetime,
+    *,
+    force: bool,
+    lb_news_runner: Callable[[list[str]], str] | None = None,
+) -> tuple[ScopeStatus, int, str | None, bool]:
+    """Fetch & upsert Longbridge ticker news with 4h TTL dedup and non-fatal offline fallback."""
+    from app.data import news_feeds
+    from app.screens.news import MAX_TTL_DAYS
+
+    now_utc = now.replace(tzinfo=UTC) if now.tzinfo is None else now.astimezone(UTC)
+    if not force:
+        row = conn.execute(
+            "SELECT MAX(ingested_at) FROM news_briefs "
+            "WHERE scope = 'ticker' AND symbol = ? AND source_name = 'Longbridge News'",
+            (sym,),
+        ).fetchone()
+        latest_ing = str(row[0]).strip() if row is not None and row[0] else ""
+        if latest_ing:
+            iso_cand = latest_ing[:-1] + "+00:00" if latest_ing.endswith(("Z", "z")) else latest_ing
+            try:
+                ing_dt = datetime.fromisoformat(iso_cand)
+                ing_utc = (
+                    ing_dt.replace(tzinfo=UTC) if ing_dt.tzinfo is None else ing_dt.astimezone(UTC)
+                )
+                age_sec = (now_utc - ing_utc).total_seconds()
+                if 0.0 <= age_sec < TICKER_NEWS_TTL_SECONDS:
+                    return "unchanged", 0, "4h 内已缓存 Longbridge 个股快讯", False
+                else:
+                    pass
+            except ValueError:
+                pass
+        else:
+            pass
+    else:
+        pass
+
+    try:
+        prepared = news_feeds.fetch_longbridge_ticker_news_prepared(
+            sym, now_utc, run=lb_news_runner
+        )
+    except Exception as exc:
+        return (
+            "skipped",
+            0,
+            f"Longbridge 个股快讯暂不可用（已优雅跳过）：{_safe_error(exc)}",
+            False,
+        )
+
+    if not prepared:
+        return "unchanged", 0, None, False
+    else:
+        pass
+
+    ingested_iso = now_utc.isoformat(timespec="seconds").replace("+00:00", "Z")
+    expires_iso = (
+        (now_utc + timedelta(days=MAX_TTL_DAYS))
+        .isoformat(timespec="seconds")
+        .replace("+00:00", "Z")
+    )
+    db_rows = [
+        {
+            "dedup_hash": entry.dedup_hash,
+            "scope": entry.brief.scope,
+            "symbol": entry.brief.symbol,
+            "pillar": entry.brief.pillar,
+            "catalyst_type": entry.brief.catalyst_type,
+            "sentiment": int(entry.brief.sentiment),
+            "importance": int(entry.brief.importance),
+            "title": entry.brief.title,
+            "summary": entry.brief.summary,
+            "tags_json": json.dumps(entry.brief.tags, ensure_ascii=False, separators=(",", ":")),
+            "source_name": entry.brief.source_name,
+            "source_url": entry.brief.source_url,
+            "published_at": entry.brief.published_at,
+            "ingested_at": ingested_iso,
+            "expires_at": expires_iso,
+            "title_en": entry.title_en,
+            "summary_en": entry.summary_en,
+            "lang": entry.lang,
+            "translated_at": entry.translated_at,
+        }
+        for entry in prepared
+    ]
+    inserted, _updated, _ = store.upsert_news_briefs(conn, db_rows)
+    conn.commit()
+    status_out: ScopeStatus = "updated" if inserted > 0 else "unchanged"
+    return status_out, len(db_rows), f"个股快讯 {len(db_rows)} 条", True
 
 
 def _rejected_item(
@@ -1025,6 +1127,7 @@ def refresh_single_symbols(
     yahoo_backoff_seconds: tuple[float, ...] | None = (1.0,),
     edgar_limiter: edgar.EdgarRateLimiter | None = None,
     nasdaq_limiter: nasdaq.NasdaqRateLimiter | None = None,
+    lb_news_runner: Callable[[list[str]], str] | None = None,
 ) -> SymbolRefreshResponse:
     """Validate and refresh 1..5 individual stock symbols on demand."""
     ordered = list(
@@ -1042,6 +1145,7 @@ def refresh_single_symbols(
     want_bars = "bars" in scope_set
     want_edgar = "edgar" in scope_set
     want_calendar = "calendar" in scope_set
+    want_news = "news" in scope_set
 
     active_yahoo_breaker = (
         yahoo.YahooCircuitBreaker(max_consecutive=2) if yahoo_breaker is None else yahoo_breaker
@@ -1212,6 +1316,7 @@ def refresh_single_symbols(
 
     bar_by_sym: dict[str, SymbolResult] = {}
     edgar_by_sym: dict[str, SymbolResult] = {}
+    news_by_sym: dict[str, tuple[ScopeStatus, int, str | None]] = {}
     tracked_results: list[SymbolResult] = []
     calendar_status: ScopeStatus = "skipped"
     calendar_count = 0
@@ -1273,6 +1378,15 @@ def refresh_single_symbols(
                 calendar_message = "未提供 Nasdaq 客户端，已跳过财报日历刷新"
         else:
             pass
+        if want_news:
+            for sym in valid_symbols:
+                n_st, n_cnt, n_msg, n_mut = _refresh_symbol_lb_news(
+                    conn, sym, now, force=force, lb_news_runner=lb_news_runner
+                )
+                news_by_sym[sym] = (n_st, n_cnt, n_msg)
+                mutated_any = mutated_any or n_mut
+        else:
+            pass
     else:
         pass
 
@@ -1284,6 +1398,7 @@ def refresh_single_symbols(
         edgar_res = edgar_by_sym.get(sym)
         edgar_status: ScopeStatus = edgar_res.status if edgar_res is not None else "skipped"
         edgar_facts_count = edgar_res.new_bars if edgar_res is not None else 0
+        news_st, news_cnt, news_msg = news_by_sym.get(sym, ("skipped", 0, None))
 
         msg_parts: list[str] = []
         if bar_res is not None and bar_res.message:
@@ -1297,6 +1412,10 @@ def refresh_single_symbols(
             msg_parts.append("未配置 SEC_USER_AGENT，已跳过 EDGAR 财报拉取")
         else:
             pass
+        if news_msg:
+            msg_parts.append(news_msg)
+        else:
+            pass
 
         overall = _combine_symbol_status(
             want_bars=want_bars,
@@ -1305,6 +1424,7 @@ def refresh_single_symbols(
             bars_status=bars_status,
             edgar_status=edgar_status,
             calendar_status=calendar_status,
+            news_status=news_st,
         )
         items[sym] = SymbolRefreshItem(
             symbol=sym,
@@ -1317,6 +1437,8 @@ def refresh_single_symbols(
             bars_status=bars_status,
             edgar_status=edgar_status,
             edgar_facts=edgar_facts_count,
+            news_status=news_st,
+            news_count=news_cnt,
             message="；".join(msg_parts) if msg_parts else None,
         )
 
@@ -1333,6 +1455,8 @@ def refresh_single_symbols(
         memo.invalidate(conn, "valuation")
         memo.invalidate(conn, "watchlist")
         memo.invalidate(conn, "status")
+        memo.invalidate(conn, "news")
+        memo.invalidate(conn, "quick-fact")
     else:
         pass
 

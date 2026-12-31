@@ -9,7 +9,7 @@ import time
 from collections.abc import Callable
 from collections.abc import Set as AbstractSet
 from concurrent.futures import ThreadPoolExecutor
-from datetime import date, datetime, timedelta
+from datetime import UTC, date, datetime, timedelta
 
 import httpx
 
@@ -1501,6 +1501,8 @@ def refresh_fundamentals_edgar(
                     continue
                 sub_cache[cik] = sub
 
+            n_8k = _upsert_sec_8k_briefs_for_symbol(conn, sym, sub, now=now, today=today)
+
             already_synced = (
                 not force
                 and existing is not None
@@ -1676,8 +1678,14 @@ def refresh_fundamentals_edgar(
             else:
                 pass
 
+            eight_k_note = f" + 8-K {n_8k} 条" if n_8k > 0 else ""
             results.append(
-                SymbolResult(f"FUND_{sym}", facts_status, facts_written, facts_msg + est_note)
+                SymbolResult(
+                    f"FUND_{sym}",
+                    facts_status,
+                    facts_written,
+                    facts_msg + eight_k_note + est_note,
+                )
             )
     finally:
         if owned_yahoo is not None:
@@ -1686,6 +1694,95 @@ def refresh_fundamentals_edgar(
             pass
 
     return results
+
+
+def _upsert_sec_8k_briefs_for_symbol(
+    conn: sqlite3.Connection,
+    symbol: str,
+    submission: edgar.SubmissionSummary,
+    *,
+    now: datetime,
+    today: date,
+) -> int:
+    """Validate & upsert last-180d official SEC `8-K` catalysts into `news_briefs` (`fact`)."""
+    import json
+
+    from pydantic import ValidationError
+
+    from app.screens import memo
+    from app.screens.news import NewsBriefInput
+
+    catalysts = edgar.extract_recent_8k_catalysts(
+        symbol, submission, as_of_date=today, window_days=edgar.SEC_8K_WINDOW_DAYS
+    )
+    if not catalysts:
+        return 0
+    else:
+        pass
+    now_utc = now.replace(tzinfo=UTC) if now.tzinfo is None else now.astimezone(UTC)
+    ingested_iso = now_utc.isoformat(timespec="seconds").replace("+00:00", "Z")
+    expires_iso = (
+        (now_utc + timedelta(days=edgar.SEC_8K_WINDOW_DAYS + 5))
+        .isoformat(timespec="seconds")
+        .replace("+00:00", "Z")
+    )
+    db_rows: list[dict[str, object]] = []
+    for cat in catalysts:
+        try:
+            validated = NewsBriefInput(
+                scope="ticker",
+                symbol=cat.symbol,
+                pillar=None,
+                catalyst_type=cat.catalyst_type,  # type: ignore[arg-type]
+                sentiment=0,
+                importance=cat.importance,
+                title=cat.title,
+                summary=cat.summary,
+                tags=list(cat.tags),
+                source_name="SEC 8-K",
+                source_url=cat.source_url,
+                published_at=cat.published_at,
+                dedup_hash=cat.dedup_hash,
+                provenance="fact",
+            )
+        except ValidationError:
+            continue
+        db_rows.append(
+            {
+                "dedup_hash": validated.dedup_hash or cat.dedup_hash,
+                "scope": "ticker",
+                "symbol": validated.symbol,
+                "pillar": None,
+                "catalyst_type": validated.catalyst_type,
+                "sentiment": 0,
+                "importance": int(validated.importance),
+                "title": validated.title,
+                "summary": validated.summary,
+                "tags_json": json.dumps(validated.tags, ensure_ascii=False, separators=(",", ":")),
+                "source_name": "SEC 8-K",
+                "source_url": validated.source_url,
+                "published_at": validated.published_at,
+                "ingested_at": ingested_iso,
+                "expires_at": expires_iso,
+                "title_en": None,
+                "summary_en": None,
+                "lang": "zh",
+                "translated_at": ingested_iso,
+            }
+        )
+    if not db_rows:
+        return 0
+    else:
+        inserted, _updated, _ = store.upsert_news_briefs(conn, db_rows)
+        if inserted > 0:
+            store.bump_generation(conn)
+        else:
+            pass
+        conn.commit()
+        memo.invalidate(conn, "news")
+        memo.invalidate(conn, "quick-fact")
+        memo.invalidate(conn, "valuation")
+        return len(db_rows)
 
 
 def reconcile_edgar_symbols(

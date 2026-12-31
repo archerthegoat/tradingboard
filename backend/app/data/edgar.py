@@ -8,12 +8,15 @@ Fair-access compliance:
 
 from __future__ import annotations
 
+import hashlib
 import math
 import os
+import re
 import threading
 import time
 from collections.abc import Callable
 from dataclasses import dataclass
+from datetime import date
 
 import httpx
 
@@ -137,6 +140,58 @@ class SecConfigError(RuntimeError):
     """Raised when `SEC_USER_AGENT` is missing or invalid."""
 
 
+SEC_8K_FORMS: frozenset[str] = frozenset({"8-K", "8-K/A"})
+SEC_8K_WINDOW_DAYS = 180
+_SEC_8K_ITEM_CODE_RE = re.compile(r"\b([1-9]\.\d{2})\b")
+_SAFE_PRIMARY_DOC_RE = re.compile(r"^[A-Za-z0-9][A-Za-z0-9._-]{0,127}$")
+SEC_8K_ITEM_SPECS: dict[str, tuple[str, str, int]] = {
+    "2.02": ("财报业绩", "earnings", 3),
+    "1.01": ("重大协议", "guidance", 2),
+    "2.01": ("并购/资产处置", "sector", 2),
+    "2.05": ("重组/减值", "risk", 2),
+    "2.06": ("重组/减值", "risk", 2),
+    "5.02": ("高管变动", "risk", 2),
+    "7.01": ("Reg FD 指引", "guidance", 2),
+    "8.01": ("重大披露", "guidance", 1),
+}
+_SEC_8K_PRIORITY_ORDER: tuple[str, ...] = (
+    "2.02",
+    "7.01",
+    "1.01",
+    "2.01",
+    "2.05",
+    "2.06",
+    "5.02",
+    "8.01",
+)
+
+
+@dataclass(frozen=True, slots=True)
+class Sec8KFiling:
+    form: str
+    accn: str
+    filed: str
+    items: tuple[str, ...]
+    primary_doc: str | None = None
+
+
+@dataclass(frozen=True, slots=True)
+class Sec8KCatalyst:
+    symbol: str
+    dedup_hash: str
+    catalyst_type: str
+    importance: int
+    title: str
+    summary: str
+    tags: tuple[str, ...]
+    source_name: str
+    source_url: str
+    published_at: str
+    filed_date: str
+    accn: str
+    items: tuple[str, ...]
+
+
 @dataclass(frozen=True)
 class SubmissionSummary:
     cik: str
@@ -147,6 +202,25 @@ class SubmissionSummary:
     latest_accn: str | None
     latest_filed: str | None
     is_ifrs_20f: bool
+    recent_8k_filings: tuple[Sec8KFiling, ...] = ()
+
+
+def _parse_8k_item_codes(raw_entry: object) -> tuple[str, ...]:
+    if isinstance(raw_entry, (list, tuple)):
+        joined = ",".join(str(x) for x in raw_entry if x is not None)
+    elif isinstance(raw_entry, str):
+        joined = raw_entry
+    else:
+        return ()
+    seen: set[str] = set()
+    codes: list[str] = []
+    for match in _SEC_8K_ITEM_CODE_RE.findall(joined):
+        if match not in seen:
+            seen.add(match)
+            codes.append(match)
+        else:
+            pass
+    return tuple(codes)
 
 
 def user_agent() -> str:
@@ -314,10 +388,16 @@ def parse_submissions(payload: object, *, fallback_cik: str | None = None) -> Su
     forms = recent.get("form") if isinstance(recent.get("form"), list) else []
     accns = recent.get("accessionNumber") if isinstance(recent.get("accessionNumber"), list) else []
     filed_dates = recent.get("filingDate") if isinstance(recent.get("filingDate"), list) else []
+    raw_items = recent.get("items") if isinstance(recent.get("items"), list) else []
+    primary_docs = (
+        recent.get("primaryDocument") if isinstance(recent.get("primaryDocument"), list) else []
+    )
 
     count = min(len(forms), len(accns), len(filed_dates))
     latest_us: tuple[str, str, str] | None = None
     latest_foreign: tuple[str, str, str] | None = None
+    eight_k_rows: list[Sec8KFiling] = []
+    seen_8k_accns: set[str] = set()
     for idx in range(count):
         form = str(forms[idx]).strip().upper()
         accn = str(accns[idx]).strip()
@@ -341,8 +421,29 @@ def parse_submissions(payload: object, *, fallback_cik: str | None = None) -> Su
                 latest_foreign = cand
             else:
                 pass
+        elif form in SEC_8K_FORMS and accn not in seen_8k_accns:
+            seen_8k_accns.add(accn)
+            item_codes = _parse_8k_item_codes(raw_items[idx] if idx < len(raw_items) else None)
+            raw_doc = (
+                str(primary_docs[idx]).strip()
+                if idx < len(primary_docs) and primary_docs[idx]
+                else ""
+            )
+            safe_doc = raw_doc if _SAFE_PRIMARY_DOC_RE.fullmatch(raw_doc) is not None else None
+            eight_k_rows.append(
+                Sec8KFiling(
+                    form=form,
+                    accn=accn,
+                    filed=filed,
+                    items=item_codes,
+                    primary_doc=safe_doc,
+                )
+            )
         else:
             pass
+
+    eight_k_rows.sort(key=lambda f: (f.filed, f.accn), reverse=True)
+    recent_8ks = tuple(eight_k_rows)
 
     if latest_us is not None:
         return SubmissionSummary(
@@ -354,6 +455,7 @@ def parse_submissions(payload: object, *, fallback_cik: str | None = None) -> Su
             latest_accn=latest_us[1],
             latest_filed=latest_us[0],
             is_ifrs_20f=False,
+            recent_8k_filings=recent_8ks,
         )
     else:
         return SubmissionSummary(
@@ -365,7 +467,93 @@ def parse_submissions(payload: object, *, fallback_cik: str | None = None) -> Su
             latest_accn=latest_foreign[1] if latest_foreign is not None else None,
             latest_filed=latest_foreign[0] if latest_foreign is not None else None,
             is_ifrs_20f=latest_foreign is not None,
+            recent_8k_filings=recent_8ks,
         )
+
+
+def extract_recent_8k_catalysts(
+    symbol: str,
+    submission: SubmissionSummary,
+    *,
+    as_of_date: date,
+    window_days: int = SEC_8K_WINDOW_DAYS,
+) -> list[Sec8KCatalyst]:
+    """Extract official last-180d SEC `8-K` / `8-K/A` item disclosures (zero scraping)."""
+    sym = symbol.strip().upper()
+    if not sym or not submission.recent_8k_filings:
+        return []
+    else:
+        pass
+    cik_num = (
+        str(int(submission.cik)) if submission.cik.isdigit() else submission.cik.lstrip("0") or "0"
+    )
+    entity_label = submission.entity_name or sym
+    out: list[Sec8KCatalyst] = []
+    for filing in submission.recent_8k_filings:
+        try:
+            filed_dt = date.fromisoformat(filing.filed[:10])
+        except ValueError:
+            continue
+        age_days = (as_of_date - filed_dt).days
+        if age_days < 0 or age_days > window_days:
+            continue
+        else:
+            pass
+        item_set = set(filing.items)
+        matched = [code for code in _SEC_8K_PRIORITY_ORDER if code in item_set]
+        if not matched:
+            continue
+        else:
+            pass
+        primary_code = matched[0]
+        _, cat_type, _ = SEC_8K_ITEM_SPECS[primary_code]
+        importance = max(SEC_8K_ITEM_SPECS[c][2] for c in matched)
+        label_parts: list[str] = []
+        for code in matched:
+            zh_label = SEC_8K_ITEM_SPECS[code][0]
+            label_parts.append(f"Item {code} {zh_label}")
+        items_desc = " / ".join(label_parts)
+        title = f"{sym} SEC {filing.form}：{items_desc}"[:195]
+        summary = (
+            f"{entity_label}（{sym}）于 {filing.filed} 向 SEC 提交 {filing.form} 法定临时报告"
+            f"（{items_desc}，申报号 {filing.accn}）。"
+        )[:580]
+        accn_nodash = "".join(ch for ch in filing.accn if ch.isalnum())
+        if filing.primary_doc:
+            source_url = f"https://www.sec.gov/Archives/edgar/data/{cik_num}/{accn_nodash}/{filing.primary_doc}"
+        else:
+            safe_accn = "".join(ch for ch in filing.accn if ch.isalnum() or ch == "-")
+            source_url = f"https://www.sec.gov/Archives/edgar/data/{cik_num}/{accn_nodash}/{safe_accn}-index.htm"
+        tags = tuple(
+            dict.fromkeys(
+                [
+                    "sec-8k",
+                    filing.form.lower().replace("/", "-"),
+                    *(f"item-{code}" for code in matched),
+                ]
+            )
+        )
+        dedup_hash = hashlib.sha256(
+            f"ticker|{sym}|{filing.filed}|sec-8k|{filing.accn}".encode()
+        ).hexdigest()
+        out.append(
+            Sec8KCatalyst(
+                symbol=sym,
+                dedup_hash=dedup_hash,
+                catalyst_type=cat_type,
+                importance=importance,
+                title=title,
+                summary=summary,
+                tags=tags,
+                source_name="SEC 8-K",
+                source_url=source_url[:500],
+                published_at=f"{filing.filed}T00:00:00Z",
+                filed_date=filing.filed,
+                accn=filing.accn,
+                items=tuple(matched),
+            )
+        )
+    return out
 
 
 def fetch_submissions(

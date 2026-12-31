@@ -59,6 +59,7 @@ RING0_ALLOWLIST: tuple[tuple[str, re.Pattern[str]], ...] = (
     ("GET", re.compile(r"^/api/screens/risk-signals/events/[a-z0-9_]+$")),
     ("GET", re.compile(r"^/api/calendar/macro$")),
     ("GET", re.compile(r"^/api/valuation/history/[A-Za-z0-9._-]+$")),
+    ("GET", re.compile(r"^/api/valuation/harness/[A-Za-z0-9][A-Za-z0-9._-]{0,23}$")),
     (
         "GET",
         re.compile(
