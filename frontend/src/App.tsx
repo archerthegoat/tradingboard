@@ -48,11 +48,15 @@ const loadQuickFactDrawer = () => import('@/components/QuickFactDrawer')
 
 const loadEventDetailPage = () => import('@/pages/quant/EventDetailPage')
 const loadResearchLabPage = () => import('@/pages/quant/ResearchLabPage')
+const loadValuationDeskPage = () => import('@/pages/valuation/ValuationDeskPage')
 const MarketPage = lazy(() => loadMarketPage().then((m) => ({ default: m.MarketPage })))
 const RadarPage = lazy(() => loadRadarPage().then((m) => ({ default: m.RadarPage })))
 const RiskSignalsPage = lazy(() => loadRiskSignalsPage().then((m) => ({ default: m.RiskSignalsPage })))
 const EventDetailPage = lazy(() => loadEventDetailPage().then((m) => ({ default: m.EventDetailPage })))
 const ResearchLabPage = lazy(() => loadResearchLabPage().then((m) => ({ default: m.ResearchLabPage })))
+const ValuationDeskPage = lazy(() =>
+  loadValuationDeskPage().then((m) => ({ default: m.ValuationDeskPage })),
+)
 const CommandPalette = lazy(() => loadCommandPalette().then((m) => ({ default: m.CommandPalette })))
 const ShortcutSheet = lazy(() => loadCommandPalette().then((m) => ({ default: m.ShortcutSheet })))
 const AiSynthesisDrawer = lazy(() => loadAiSynthesisDrawer().then((m) => ({ default: m.AiSynthesisDrawer })))
@@ -647,7 +651,14 @@ function AppShell() {
             <Route path="/screener" element={<Navigate to="/market" replace />} />
             <Route path="/momentum" element={<Navigate to="/market" replace />} />
             <Route path="/valuation" element={<Navigate to="/radar" replace />} />
-            <Route path="/valuation/:symbol" element={<Navigate to="/radar" replace />} />
+            <Route
+              path="/valuation/:symbol"
+              element={
+                <Suspense fallback={<PageSkeleton />}>
+                  <ValuationDeskPage />
+                </Suspense>
+              }
+            />
             <Route path="/signals" element={<Navigate to="/quant" replace />} />
             <Route path="/quant" element={<QuantRoute />} />
             <Route

@@ -561,7 +561,7 @@ test('legacy routes (/volatility, /volatility#cross-asset, /events*) redirect pr
     ['/screener?preset=garp&sector=XLK', /^\/market$/],
     ['/portfolio', /^\/radar$/],
     ['/valuation', /^\/radar$/],
-    ['/valuation/NVDA', /^\/radar$/],
+    ['/valuation/NVDA', /^\/valuation\/NVDA$/],
     ['/signals', /^\/quant$/],
     ['/events', /^\/quant$/],
     ['/events/123', /^\/quant$/],

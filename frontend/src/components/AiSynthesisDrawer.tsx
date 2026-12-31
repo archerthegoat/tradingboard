@@ -26,7 +26,7 @@ import {
   useRef,
   useState,
 } from 'react'
-import { useLocation } from 'react-router'
+import { Link, useLocation } from 'react-router'
 import {
   aiHealthQueryOptions,
   resetSidecarBaseCache,
@@ -92,6 +92,7 @@ type SlashCommandItem = {
 }
 
 const SYMBOL_RE = /^[A-Z0-9][A-Z0-9._-]{0,23}$/
+const US_VALUATION_SYMBOL_RE = /^[A-Za-z]{1,6}([.-][A-Za-z])?$/
 const POSITIVE_INT_RE = /^[1-9]\d*$/
 const AI_DRAWER_ESC_PRIORITY = ESC_PRIORITY.INSPECTOR + 10
 
@@ -185,6 +186,7 @@ const PAGE_LABELS: Record<string, string> = {
   liquidity: '流动性详情',
   sectors: '板块轮动',
   radar: '今日决策',
+  valuation: '估值体检台',
   quant: '风险信号',
   strategies: '风险信号',
   events: '风险信号',
@@ -246,6 +248,20 @@ function deriveRouteFallbackContext(
       subTab: rawTab,
       timeRange: rawRange,
       focusSymbol,
+      focusStrategy,
+      focusEvent,
+      combinerState: null,
+      chartFocus: null,
+    }
+  }
+
+  if (pathname.startsWith('/valuation/')) {
+    const valSeg = cleanSymbolParam(pathname.slice('/valuation/'.length).split('/')[0])
+    return {
+      page: 'valuation',
+      subTab: null,
+      timeRange: rawRange,
+      focusSymbol: focusSymbol ?? valSeg,
       focusStrategy,
       focusEvent,
       combinerState: null,
@@ -605,14 +621,25 @@ function RichCardView({
           <div className="flex flex-wrap items-center gap-1.5">
             <span className="text-table font-semibold text-primary">{card.title}</span>
             {card.symbol && (
-              <button
-                type="button"
-                onClick={() => onInspectSymbol(card.symbol!)}
-                className="inline-flex items-center gap-0.5 rounded border border-info/25 bg-info/10 px-1.5 py-0.5 font-mono text-xs text-info transition-colors hover:bg-info/15"
-              >
-                <span>{card.symbol}</span>
-                <ArrowUpRight className="h-3 w-3" aria-hidden="true" />
-              </button>
+              <>
+                <button
+                  type="button"
+                  onClick={() => onInspectSymbol(card.symbol!)}
+                  className="inline-flex items-center gap-0.5 rounded border border-info/25 bg-info/10 px-1.5 py-0.5 font-mono text-xs text-info transition-colors hover:bg-info/15"
+                >
+                  <span>{card.symbol}</span>
+                  <ArrowUpRight className="h-3 w-3" aria-hidden="true" />
+                </button>
+                {US_VALUATION_SYMBOL_RE.test(card.symbol.trim()) && (
+                  <Link
+                    to={`/valuation/${encodeURIComponent(card.symbol.trim().toUpperCase())}`}
+                    aria-label={`打开 ${card.symbol.trim().toUpperCase()} 估值体检台`}
+                    className="inline-flex items-center gap-0.5 rounded border border-accent-violet/35 bg-accent-violet/[0.08] px-1.5 py-0.5 text-xs font-medium text-primary transition-colors hover:bg-accent-violet/20"
+                  >
+                    <span>估值体检台 →</span>
+                  </Link>
+                )}
+              </>
             )}
           </div>
           {card.subtitle && <p className="text-xs text-secondary">{card.subtitle}</p>}

@@ -26,17 +26,17 @@
    - **系统性风险状态机（Risk Radar）**：融合因果 4 柱 `macro_stress`（`趋势广度` / `波动尾部` / `信用融资` / `利率套息`）与滞回缓冲，输出 `GREEN / YELLOW / RED / UNKNOWN` 体制与条件历史 SPX `20D/60D` 胜率、中位收益与最差回撤统计；
    - **低频极端事件雷达（6 项客观规则）**：覆盖 `恐慌抛售出清`、`50MA 广度冰点`、`VIX 倒挂解除`、`信用利差警报`、`SPX 跌破 200DMA`、`高位广度背离`（支持 `short_sample` 标注），点击联动高亮 SPX + 200DMA 历史触发点；
    - **后端历史表与 API 100% 保留**：旧 `/quant` 4 卡因子/策略 UI 与 `/portfolio` FE UI 已在 v24 退役，所有后端 API、SQLite 表与 `v1.0..v1.6` 冻结账本 SHA-256 连续性严格保持只读完整。
-5. **无状态点时基本面估值底座（`domain/valuation.py` + `domain/edgar_facts.py` + `domain/share_basis.py`）**：
-   - 单一 PIT 事实与历史序列引擎：统一输出 `tb.valuation.facts/2`（`GET /api/screens/valuation`）、总额口径 5 年历史估值倍数带 `valuation_history/1`（`GET /api/valuation/history/{symbol}`：`pe` / `pb` / `ps` / `ev_sales`）与无状态三情景计算器 `POST /api/valuation/calc`；
-   - 完整覆盖可转债/票据 XBRL 债务链与非金融零负债验证（`DebtZeroVerified`，对银行/金融与残缺资产负债表严格 fail-closed）、经净利润重述校准的 ASC 260 拆股股本交叉核验（零容差放宽）、近 4 季财务含金量质检（`quality_4q`）与 30/90 天一致预期修正；
-   - 零 LLM `verify-grounding` 确定性核验事实容差与已存 `dossier/1` 研究档案实时重算，ETF、未核验拆股或超 `210` 天过期财报诚实留空并说明原因。
+5. **无状态点时基本面估值与泡沫体检底座（`domain/valuation.py` + `domain/valuation_harness.py` + `domain/edgar_facts.py` + `domain/share_basis.py`）**：
+   - 单一 PIT 事实、历史走廊与预期透支体检引擎：统一输出 `tb.valuation.facts/2`（`GET /api/screens/valuation`）、总额口径 5 年历史估值倍数带 `valuation_history/1`（`GET /api/valuation/history/{symbol}`：`pe` / `pb` / `ps` / `ev_sales`）、确定性估值与泡沫体检契约 `tb.valuation_harness/1`（`GET /api/valuation/harness/{symbol}`：6 大商业分型、分阶段指标与避坑计分卡、Blume Beta / WACC / 股权久期与 `±100bp` 利率弹性、四维泡沫与 `>=40×` 远期市盈率回归消化压测、固定三情景 DCF 及纯 GET 查询参数无状态调参）与无状态三情景计算器 `POST /api/valuation/calc`；
+   - 完整覆盖可转债/票据 XBRL 债务链与非金融零负债验证（`DebtZeroVerified`，对银行/金融与残缺资产负债表严格 fail-closed）、经净利润重述校准的 ASC 260 拆股股本交叉核验（零容差放宽）、近 4 季财务含金量质检（`quality_4q`）、SEC `8-K` 重大事项提取与 30/90 天一致预期修正；
+   - 零 LLM `verify-grounding` 确定性核验事实容差与已存 `dossier/1` 研究档案实时重算，ETF、未核验拆股或超 `210` 天过期财报诚实留空并说明原因；前端提供按需钻取路由 **`/valuation/:symbol` 估值与泡沫体检台**（顶部 3-Tab 主导航保持不变，裸 `/valuation` 继续重定向 `/radar`；支持 `⌘K` 输入任意美股代码零自选直达、`QuickFactDrawer` 与 DSH 单票卡片一键跳转，所有调参 100% 走 URL 查询参数纯 GET）。
 6. **统一自选告警语义**：`/api/screens/radar` 与 `/api/screens/quick-fact/{symbol}` 共用单一规则：财报倒计时 `<= 7d` 为 `high`、`8..14d` 为 `info`、`> 14d` 不报；触发器标题全中文化（如 `NVDA MA200 偏离 < -5%`，杜绝 `ma200_pct lt -5` 机器码）。
 
 ## 3-Tab 导航全景（v24）
 
 | Tab | 路由（兼容重定向） | 核心定位与能力 |
 | --- | --- | --- |
-| **1. 今日决策** | `/` → `/radar`（兼容 `/portfolio`、`/valuation` 重定向） | 4 段式 `w24_deep_v1` AI 盘面简报 + Row 1 `6/6`（`SPX 5D 概率路径 & Volume PCR` \| `板块与细分主题动量`）+ Row 2 `7/5`（`72h 宏观催化电报流` \| `市场广度与内部健康` `RadarBreadthCard`）；`⌘K` 与标的点击仍唤起 `QuickFactDrawer` 展示技术面与已存 `dossier/1` |
+| **1. 今日决策** | `/` → `/radar`（兼容 `/portfolio`、裸 `/valuation` 重定向；`/valuation/:symbol` 直达按需估值与泡沫体检台） | 4 段式 `w24_deep_v1` AI 盘面简报 + Row 1 `6/6`（`SPX 5D 概率路径 & Volume PCR` \| `板块与细分主题动量`）+ Row 2 `7/5`（`72h 宏观催化电报流` \| `市场广度与内部健康` `RadarBreadthCard`）；`⌘K` 支持任意美股代码直达 `/valuation/:symbol` 零自选估值体检或唤起 `QuickFactDrawer` 展示技术面与已存 `dossier/1` |
 | **2. 市场归因** | `/market`（兼容 `/options`、`/overview`、`/breadth`、`/volatility`、`/sectors` 重定向） | 三子视图按需懒加载：**宏观与流动性**（默认拉取 `5Y` 区间、按需加载资金管道）/ **板块与广度**（RRG v2 + `1D/5D` 资金流 + 广度 `#breadth`）/ **波动与期权**（VIX vs RV20 负 VRP 准确口径 + 期限结构 + Volume PCR & OPEX）；全图支持拖拽平移、`⌘/Ctrl+滚轮` 与 `[+]`/`[-]` 缩放 |
 | **3. 风险信号** | `/quant`（`/signals`、`/quant/lab`、`/events*` 均重定向至 `/quant`） | `tb.risk_signals/1` 双卡决策台：**系统性风险状态机（Risk Radar）**（四柱状态 + 条件 SPX `20D/60D` 统计）· **低频极端事件雷达**（6 事件卡 + 交互式 SPX + 200DMA 触发标注图）；旧 `/quant` 因子/策略 UI 与 `/portfolio` UI 已退役（后端 API/表保留完整） |
 

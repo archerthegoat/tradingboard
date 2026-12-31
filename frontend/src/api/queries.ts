@@ -33,7 +33,15 @@ export { getCrossAssetBreadthCounts, getCrossAssetHeatmapCells, getRegimeMap } f
 
 type S<K extends keyof components['schemas']> = components['schemas'][K]
 
-class ApiError extends Error {}
+export class ApiError extends Error {
+  readonly status?: number
+
+  constructor(message: string, status?: number) {
+    super(message)
+    this.name = 'ApiError'
+    this.status = status
+  }
+}
 
 export const PARAMETERIZED_GC_TIME_MS = 15 * 60 * 1000
 
@@ -49,14 +57,18 @@ function detail(error: unknown, fallback: string): string {
   return fallback
 }
 
-function unwrap<T>(res: { data?: T; error?: unknown }, fallback: string): T {
-  if (res.error !== undefined || res.data === undefined) throw new ApiError(detail(res.error, fallback))
+function unwrap<T>(res: { data?: T; error?: unknown; response?: Response }, fallback: string): T {
+  if (res.error !== undefined || res.data === undefined) {
+    throw new ApiError(detail(res.error, fallback), res.response?.status)
+  }
   return res.data
 }
 
 function unwrapOptional<T>(res: { data?: T; error?: unknown; response: Response }, fallback: string): T | null {
   if (res.response.status === 404 || res.response.status === 405 || res.response.status === 501) return null
-  if (res.error !== undefined || !res.response.ok) throw new ApiError(detail(res.error, fallback))
+  if (res.error !== undefined || !res.response.ok) {
+    throw new ApiError(detail(res.error, fallback), res.response.status)
+  }
   return res.data ?? null
 }
 
@@ -654,6 +666,40 @@ export type MultipleMetricKey = MultipleBandSeriesModel['metric']
 export type NaReasonCountsModel = S<'NaReasonCountsModel'>
 export type ShareBasisReportModel = S<'ShareBasisReportModel'>
 export type LivePeerMetricCellModel = S<'LivePeerMetricCellModel'>
+
+export type ValuationHarnessResponse = S<'ValuationHarnessResponse'>
+export type ArchetypeClassificationModel = S<'ArchetypeClassificationModel'>
+export type ValuationArchetypeKey = ArchetypeClassificationModel['archetype']
+export type ScorecardMetricModel = S<'ScorecardMetricModel'>
+export type ScorecardMetricRole = ScorecardMetricModel['role']
+export type ScorecardWarningCode = NonNullable<ScorecardMetricModel['warning_code']>
+export type FinancialQualityHarnessModel = S<'FinancialQualityHarnessModel'>
+export type MetricScorecardModel = S<'MetricScorecardModel'>
+export type WaccAndDurationModel = S<'WaccAndDurationModel'>
+export type Self5YExpansionPillarModel = S<'Self5YExpansionPillarModel'>
+export type LogTsrWindowModel = S<'LogTsrWindowModel'>
+export type LogTsrPillarModel = S<'LogTsrPillarModel'>
+export type ForwardPeCompressionStressModel = S<'ForwardPeCompressionStressModel'>
+export type ExpectationsBaseRatePillarModel = S<'ExpectationsBaseRatePillarModel'>
+export type SbcDilutionPillarModel = S<'SbcDilutionPillarModel'>
+export type BubbleDiagnosticsModel = S<'BubbleDiagnosticsModel'>
+export type ValuationBubbleVerdict = BubbleDiagnosticsModel['bubble_verdict']
+export type DcfScenarioCaseModel = S<'DcfScenarioCaseModel'>
+export type DcfSensitivityRowModel = S<'DcfSensitivityRowModel'>
+export type DcfHarnessResultModel = S<'DcfHarnessResultModel'>
+export type EstimatesStatusModel = S<'EstimatesStatusModel'>
+export type HarnessFactsSummaryModel = S<'HarnessFactsSummaryModel'>
+export type MultipleHistorySummaryModel = S<'MultipleHistorySummaryModel'>
+
+export type ValuationHarnessOverrides = {
+  as_of?: string | null
+  fwd_eps?: number | null
+  fwd_rev?: number | null
+  rev_g_base?: number | null
+  margin_term?: number | null
+  wacc?: number | null
+  g_term?: number | null
+}
 
 export type DossierListResponse = S<'DossierListResponse'>
 export type DossierSummaryItem = S<'DossierSummaryItem'>
@@ -1270,15 +1316,74 @@ export const valuationQuery = (symbols?: string) =>
       unwrap(await api.GET('/api/screens/valuation', { params: { query: symbols ? { symbols } : {} }, signal }), '估值研究台读取失败'),
   })
 
-export const valuationHistoryQuery = (symbol: string) =>
-  queryOptions({
-    queryKey: ['valuation-history', symbol],
+export const valuationHarnessQuery = (
+  rawSymbol: string,
+  overrides: ValuationHarnessOverrides = {},
+) => {
+  const cleaned = rawSymbol.trim().toUpperCase()
+  const asOf = overrides.as_of?.trim() || undefined
+  const numKeys = ['fwd_eps', 'fwd_rev', 'rev_g_base', 'margin_term', 'wacc', 'g_term'] as const
+  const cleanQuery: {
+    as_of?: string
+    fwd_eps?: number
+    fwd_rev?: number
+    rev_g_base?: number
+    margin_term?: number
+    wacc?: number
+    g_term?: number
+  } = {}
+  if (asOf) cleanQuery.as_of = asOf
+  for (const k of numKeys) {
+    const val = overrides[k]
+    if (typeof val === 'number' && Number.isFinite(val)) {
+      cleanQuery[k] = val
+    }
+  }
+  const hasQuery = Object.keys(cleanQuery).length > 0
+  return queryOptions({
+    queryKey: hasQuery
+      ? (['valuation-harness', cleaned, cleanQuery] as const)
+      : (['valuation-harness', cleaned] as const),
     staleTime: Infinity,
     gcTime: PARAMETERIZED_GC_TIME_MS,
     retry: false,
-    queryFn: async ({ signal }): Promise<ValuationMultipleHistoryResponse> =>
-      unwrap(await api.GET('/api/valuation/history/{symbol}', { params: { path: { symbol } }, signal }), '5 年历史估值倍数读取失败'),
+    placeholderData: keepPreviousData,
+    queryFn: async ({ signal }): Promise<ValuationHarnessResponse> =>
+      unwrap(
+        await api.GET('/api/valuation/harness/{symbol}', {
+          params: {
+            path: { symbol: cleaned },
+            ...(hasQuery ? { query: cleanQuery } : {}),
+          },
+          signal,
+        }),
+        `${cleaned} 估值与泡沫体检读取失败`,
+      ),
   })
+}
+
+export const valuationHistoryQuery = (symbol: string, asOf?: string | null) => {
+  const cleaned = symbol.trim().toUpperCase()
+  const cleanedAsOf = asOf?.trim() || ''
+  return queryOptions({
+    queryKey: cleanedAsOf ? ['valuation-history', cleaned, cleanedAsOf] : ['valuation-history', cleaned],
+    staleTime: Infinity,
+    gcTime: PARAMETERIZED_GC_TIME_MS,
+    retry: false,
+    placeholderData: keepPreviousData,
+    queryFn: async ({ signal }): Promise<ValuationMultipleHistoryResponse> =>
+      unwrap(
+        await api.GET('/api/valuation/history/{symbol}', {
+          params: {
+            path: { symbol: cleaned },
+            ...(cleanedAsOf ? { query: { as_of: cleanedAsOf } } : {}),
+          },
+          signal,
+        }),
+        '5 年历史估值倍数读取失败',
+      ),
+  })
+}
 
 export const dossiersQuery = (includeArchived = true) =>
   queryOptions({

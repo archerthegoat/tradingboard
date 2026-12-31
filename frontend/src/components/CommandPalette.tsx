@@ -77,6 +77,9 @@ const ASSET_CLASS_LABELS: Record<string, string> = {
   international: '国际权益',
 }
 
+const US_VALUATION_TICKER_RE = /^[A-Za-z]{1,6}([.-][A-Za-z])?$/
+const VALUATION_EXPLICIT_RE =
+  /^(?:估值(?:体检(?:台)?)?|val(?:uation)?)\s+([A-Za-z]{1,6}(?:[.-][A-Za-z])?)$/i
 const TICKER_QUERY_RE = /^[A-Z][A-Z0-9.-]{0,6}$/
 const TRIGGER_EXPLICIT_RE =
   /^(?:提醒|触发器?|alert|trigger)\s+([A-Za-z][A-Za-z0-9.-]{0,6})\s*(>=|<=|>|<|gt|ge|lt|le)\s*(-?[0-9]+(?:\.[0-9]+)?)(?:\s+(.*))?$/i
@@ -146,6 +149,18 @@ function buildAmbientEntry(ambientOnly: boolean): PaletteEntry {
   }
 }
 
+function buildValuationDeskEntry(symUpper: string): PaletteEntry {
+  return {
+    id: `valuation-desk:${symUpper}`,
+    kind: 'page',
+    code: 'VAL',
+    label: `估值体检台 (/valuation/${symUpper})`,
+    subtitle: '四维泡沫诊断 · 分阶段指标计分卡 · 三情景 DCF 与无状态调参',
+    badges: ['估值体检'],
+    defaultTo: `/valuation/${encodeURIComponent(symUpper)}`,
+  }
+}
+
 function rankEntries(entries: PaletteEntry[], rawQuery: string, ambientOnly: boolean): PaletteEntry[] {
   const q = rawQuery.trim()
   const ambientEntry = buildAmbientEntry(ambientOnly)
@@ -157,6 +172,8 @@ function rankEntries(entries: PaletteEntry[], rawQuery: string, ambientOnly: boo
   const upper = q.toUpperCase()
   const lower = q.toLowerCase()
   const parsedTrigger = parseQuickTriggerQuery(q)
+  const explicitValMatch = VALUATION_EXPLICIT_RE.exec(q)
+  const explicitValSym = explicitValMatch?.[1]?.toUpperCase() ?? null
 
   const scored: { entry: PaletteEntry; score: number }[] = []
   let hasExactCode = false
@@ -178,6 +195,10 @@ function rankEntries(entries: PaletteEntry[], rawQuery: string, ambientOnly: boo
 
   scored.sort((a, b) => b.score - a.score || a.entry.code.localeCompare(b.entry.code))
   const top: PaletteEntry[] = []
+
+  if (explicitValSym) {
+    top.push(buildValuationDeskEntry(explicitValSym))
+  }
 
   if (parsedTrigger) {
     top.push({
@@ -203,18 +224,31 @@ function rankEntries(entries: PaletteEntry[], rawQuery: string, ambientOnly: boo
     })
   }
 
-  top.push(...scored.slice(0, 18).map((s) => s.entry))
+  const isUsTickerQuery = !parsedTrigger && !explicitValSym && US_VALUATION_TICKER_RE.test(q)
 
-  if (!parsedTrigger && !hasExactCode && TICKER_QUERY_RE.test(upper)) {
+  const rankedMatches = scored.slice(0, 18).map((s) => s.entry)
+  if (isUsTickerQuery && hasExactCode && rankedMatches.length > 0) {
+    top.push(rankedMatches[0]!)
+    top.push(buildValuationDeskEntry(upper))
+    top.push(...rankedMatches.slice(1))
+  } else {
+    top.push(...rankedMatches)
+  }
+
+  if (!parsedTrigger && !hasExactCode && (US_VALUATION_TICKER_RE.test(q) || TICKER_QUERY_RE.test(upper))) {
     top.push({
       id: `adhoc:${upper}`,
       kind: 'stock',
       code: upper,
       label: `打开 ${upper} 标的速览`,
-      subtitle: '速览提醒 · 5Y 估值河流 · AI 买方研报',
+      subtitle: '速览提醒 · 技术面 · TA 研究档案',
       badges: ['标的速览'],
       quickFactSymbol: upper,
     })
+  }
+
+  if (isUsTickerQuery && !hasExactCode) {
+    top.push(buildValuationDeskEntry(upper))
   }
 
   if (AMBIENT_MATCH_RE.test(q)) {
@@ -559,6 +593,14 @@ function CommandPaletteDialog({ onClose }: { onClose: () => void }) {
     openQuickFact(entry.quickFactSymbol)
   }
 
+  const commitValuationDesk = (symRaw: string | undefined) => {
+    if (!symRaw) return
+    const sym = symRaw.trim().toUpperCase()
+    if (!US_VALUATION_TICKER_RE.test(sym)) return
+    onClose()
+    void navigate(`/valuation/${encodeURIComponent(sym)}`)
+  }
+
   const stockCount = searchIndex ? (searchIndex.stocks?.length ?? 0) : (momentumData?.candidates?.length ?? 0)
   const etfCount = searchIndex ? (searchIndex.etfs?.length ?? 0) : (crossAssetData?.symbols?.length ?? 0)
   const strategyCount = searchIndex?.strategies?.length ?? 0
@@ -704,6 +746,20 @@ function CommandPaletteDialog({ onClose }: { onClose: () => void }) {
                           {b}
                         </span>
                       ))}
+                      {item.quickFactSymbol && US_VALUATION_TICKER_RE.test(item.quickFactSymbol) && (
+                        <button
+                          type="button"
+                          aria-label={`打开 ${item.code} 估值体检台`}
+                          title={`直达 /valuation/${item.code} 估值与泡沫体检台`}
+                          onClick={(e) => {
+                            e.stopPropagation()
+                            commitValuationDesk(item.quickFactSymbol)
+                          }}
+                          className="inline-flex items-center rounded-md border border-accent-violet/35 bg-accent-violet/[0.08] px-2 py-0.5 text-xs font-medium text-primary transition-colors hover:bg-accent-violet/20"
+                        >
+                          <span>估值体检</span>
+                        </button>
+                      )}
                       {item.quickFactSymbol && item.defaultTo && (
                         <button
                           type="button"
