@@ -8787,6 +8787,17 @@
             },
             "type": "array",
             "title": "Notes"
+          },
+          "steady_state_margin_note": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Steady State Margin Note"
           }
         },
         "type": "object",
@@ -16394,6 +16405,16 @@
               }
             ],
             "title": "Multiple Expansion Share Pct"
+          },
+          "attribution_mode": {
+            "type": "string",
+            "enum": [
+              "aligned",
+              "offsetting",
+              "unavailable"
+            ],
+            "title": "Attribution Mode",
+            "default": "unavailable"
           }
         },
         "type": "object",

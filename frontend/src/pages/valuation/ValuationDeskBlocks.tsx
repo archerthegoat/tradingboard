@@ -39,7 +39,6 @@ import { isSafeHttpsUrl } from '@/lib/urlAndLabels'
 import { cn } from '@/lib/utils'
 import {
   BETA_SOURCE_LABELS_ZH,
-  BUBBLE_VERDICT_META,
   cleanBubbleHeadlineZh,
   convertEpsToFwdPe,
   convertFwdPeToEps,
@@ -49,6 +48,7 @@ import {
   fmtSignedPctVal,
   fmtUsdCompact,
   formatTrimmedNumber,
+  formatTsrOffsettingTakeaway,
   hasActiveNumericOverrides,
   humanizeBubbleFlag,
   humanizeCatalystType,
@@ -57,6 +57,7 @@ import {
   MODEL_FAMILY_LABELS_ZH,
   MULTIPLE_KEY_LABELS_ZH,
   type OverrideDraftFormState,
+  resolveBubbleVerdictBadge,
   RF_SOURCE_LABELS_ZH,
   ROLE_META_ZH,
   resolveForwardPeCompression,
@@ -70,64 +71,139 @@ import {
 // ---------------------------------------------------------------------------
 
 function LogTsrBarRow({ win }: { win: LogTsrWindowModel }) {
-  const hasDecomp =
+  const hasChanges =
     isFinNum(win.total_return_pct) &&
+    isFinNum(win.fundamental_change_pct) &&
+    isFinNum(win.multiple_change_pct)
+
+  const hasAlignedShares =
+    hasChanges &&
+    win.attribution_mode !== 'offsetting' &&
+    win.attribution_mode !== 'unavailable' &&
     isFinNum(win.fundamental_share_pct) &&
     isFinNum(win.multiple_expansion_share_pct)
 
-  const absFund = Math.max(0, Math.abs(win.fundamental_share_pct ?? 0))
-  const absMult = Math.max(0, Math.abs(win.multiple_expansion_share_pct ?? 0))
-  const denom = absFund + absMult
-  const fundWidthPct = denom > 0 ? Math.round((absFund / denom) * 100) : 50
-  const multWidthPct = denom > 0 ? Math.max(0, 100 - fundWidthPct) : 50
-  const multLabel = win.multiple_key ? (MULTIPLE_KEY_LABELS_ZH[win.multiple_key] ?? '估值倍数') : '估值倍数'
+  const fundChg = win.fundamental_change_pct ?? 0
+  const multChg = win.multiple_change_pct ?? 0
+  const oppositeSigns = (fundChg > 0 && multChg < 0) || (fundChg < 0 && multChg > 0)
+
+  let fundBarLeftPct = 50
+  let fundBarWidthPct = 0
+  let multBarLeftPct = 50
+  let multBarWidthPct = 0
+
+  if (hasChanges) {
+    if (oppositeSigns) {
+      const maxMag = Math.max(Math.abs(fundChg), Math.abs(multChg), 1e-6)
+      fundBarWidthPct = Number(((Math.abs(fundChg) / maxMag) * 50).toFixed(2))
+      fundBarLeftPct = fundChg >= 0 ? 50 : Number((50 - fundBarWidthPct).toFixed(2))
+      multBarWidthPct = Number(((Math.abs(multChg) / maxMag) * 50).toFixed(2))
+      multBarLeftPct = multChg >= 0 ? 50 : Number((50 - multBarWidthPct).toFixed(2))
+    } else {
+      const sumMag = Math.max(Math.abs(fundChg) + Math.abs(multChg), 1e-6)
+      fundBarWidthPct = Number(((Math.abs(fundChg) / sumMag) * 50).toFixed(2))
+      multBarWidthPct = Number(((Math.abs(multChg) / sumMag) * 50).toFixed(2))
+      if (fundChg >= 0 && multChg >= 0) {
+        fundBarLeftPct = 50
+        multBarLeftPct = Number((50 + fundBarWidthPct).toFixed(2))
+      } else {
+        fundBarLeftPct = Number((50 - fundBarWidthPct).toFixed(2))
+        multBarLeftPct = Number((50 - fundBarWidthPct - multBarWidthPct).toFixed(2))
+      }
+    }
+  }
+
+  const fundBarTone = fundChg >= 0 ? 'bg-pos/85' : 'bg-neg/85'
+  const multBarTone = oppositeSigns
+    ? multChg >= 0
+      ? 'bg-pos/85'
+      : 'bg-neg/85'
+    : multChg >= 0
+      ? 'bg-pos/50'
+      : 'bg-neg/50'
+
+  const multLabel = win.multiple_key
+    ? (MULTIPLE_KEY_LABELS_ZH[win.multiple_key] ?? '估值倍数')
+    : '估值倍数'
+  const offsettingTakeaway = !hasAlignedShares
+    ? formatTsrOffsettingTakeaway(
+        win.fundamental_change_pct,
+        win.multiple_change_pct,
+        win.total_return_pct,
+      )
+    : null
 
   return (
     <div className="space-y-1.5 rounded-lg border border-border bg-canvas/55 p-2.5 text-xs tabular-nums">
       <div className="flex flex-wrap items-center justify-between gap-1.5">
         <span className="font-semibold text-primary">
           {win.horizon === '1Y' ? '近 1 年' : '近 3 年'}累计回报
-          <span className="ml-1.5 font-normal text-muted">（口径：{multLabel}）</span>
+          <span className="ml-1.5 font-normal text-muted">（{multLabel}）</span>
         </span>
         <span className={cn('font-mono font-semibold', changeColor(win.total_return_pct ?? null))}>
           {fmtSignedPctVal(win.total_return_pct, 1)}
         </span>
       </div>
 
-      {hasDecomp ? (
+      {hasChanges ? (
         <>
           <div
-            aria-label={`${win.horizon} 基本面与拔估值贡献比例条`}
-            className="flex h-2 w-full overflow-hidden rounded-full bg-elevated"
+            data-testid={`tsr-diverging-bar-${win.horizon}`}
+            aria-label={`${win.horizon} 以 0% 为中心的基本面与估值倍数发散归因条`}
+            className="relative h-2.5 w-full overflow-hidden rounded-full bg-elevated"
           >
             <div
-              className="h-full bg-pos/80 transition-all"
-              style={{ width: `${fundWidthPct}%` }}
-              title={`基本面贡献 ${fmtPctVal(win.fundamental_share_pct, 1)}`}
+              data-testid={`tsr-bar-fund-${win.horizon}`}
+              className={cn('absolute top-0 h-full transition-all', fundBarTone)}
+              style={{ left: `${fundBarLeftPct}%`, width: `${fundBarWidthPct}%` }}
+              title={`基本面变动 ${fmtSignedPctVal(win.fundamental_change_pct, 1)}`}
             />
             <div
-              className="h-full bg-warn/85 transition-all"
-              style={{ width: `${multWidthPct}%` }}
-              title={`估值倍数扩张贡献 ${fmtPctVal(win.multiple_expansion_share_pct, 1)}`}
+              data-testid={`tsr-bar-mult-${win.horizon}`}
+              className={cn('absolute top-0 h-full transition-all', multBarTone)}
+              style={{ left: `${multBarLeftPct}%`, width: `${multBarWidthPct}%` }}
+              title={`估值倍数变动 ${fmtSignedPctVal(win.multiple_change_pct, 1)}`}
+            />
+            <span
+              aria-hidden="true"
+              className="absolute top-0 left-1/2 h-full w-px -translate-x-1/2 bg-primary/45"
             />
           </div>
+
           <div className="flex flex-wrap items-center justify-between gap-2 text-xs">
             <span className="text-secondary">
-              基本面变动 <strong className="font-mono text-pos">{fmtSignedPctVal(win.fundamental_change_pct, 1)}</strong>
-              {' '}（占 {fmtPctVal(win.fundamental_share_pct, 1)}）
+              基本面变动{' '}
+              <strong
+                data-testid={`tsr-fund-val-${win.horizon}`}
+                className={cn('font-mono', changeColor(win.fundamental_change_pct ?? null))}
+              >
+                {fmtSignedPctVal(win.fundamental_change_pct, 1)}
+              </strong>
+              {hasAlignedShares ? ` （占 ${fmtPctVal(win.fundamental_share_pct, 1)}）` : null}
             </span>
             <span className="text-secondary">
-              拔估值变动 <strong className="font-mono text-warn">{fmtSignedPctVal(win.multiple_change_pct, 1)}</strong>
-              {' '}（占 {fmtPctVal(win.multiple_expansion_share_pct, 1)}）
+              估值倍数变动{' '}
+              <strong
+                data-testid={`tsr-mult-val-${win.horizon}`}
+                className={cn('font-mono', changeColor(win.multiple_change_pct ?? null))}
+              >
+                {fmtSignedPctVal(win.multiple_change_pct, 1)}
+              </strong>
+              {hasAlignedShares ? ` （占 ${fmtPctVal(win.multiple_expansion_share_pct, 1)}）` : null}
             </span>
           </div>
+
+          {offsettingTakeaway && (
+            <div
+              data-testid={`tsr-offsetting-note-${win.horizon}`}
+              className="text-xs text-secondary"
+            >
+              {offsettingTakeaway}
+            </div>
+          )}
         </>
       ) : (
-        <div className="text-xs text-muted">
-          {isFinNum(win.total_return_pct)
-            ? `基本面变动 ${fmtSignedPctVal(win.fundamental_change_pct, 1)} · 估值变动 ${fmtSignedPctVal(win.multiple_change_pct, 1)}（总涨幅接近平盘，不拆分占比）`
-            : '历史窗口或正倍数样本不足，暂不强行归因'}
-        </div>
+        <div className="text-xs text-muted">历史窗口或正倍数样本不足，暂不强行归因</div>
       )}
     </div>
   )
@@ -149,7 +225,11 @@ export function BubbleDiagnosticsSection({
   const p2 = bub.log_tsr
   const p3 = bub.expectations_base_rate
   const p4 = bub.sbc_dilution
-  const verdictMeta = BUBBLE_VERDICT_META[bub.bubble_verdict] ?? BUBBLE_VERDICT_META.insufficient_data
+  const verdictMeta = resolveBubbleVerdictBadge(
+    bub.bubble_verdict,
+    bub.active_flags,
+    p1.percentile_5y,
+  )
   const isFinancial = data.archetype.archetype === 'FINANCIAL'
 
   const peCompression = useMemo(
@@ -179,7 +259,9 @@ export function BubbleDiagnosticsSection({
       testId="valuation-bubble-section"
       actions={
         <div className="flex flex-wrap items-center gap-1.5">
-          <StatusBadge tone={verdictMeta.tone}>{verdictMeta.label}</StatusBadge>
+          <span data-testid="bubble-section-verdict-pill">
+            <StatusBadge tone={verdictMeta.tone}>{verdictMeta.label}</StatusBadge>
+          </span>
           {(bub.active_flags ?? []).map((flag) => (
             <StatusBadge key={flag} tone="warn">
               {humanizeBubbleFlag(flag)}
@@ -301,7 +383,7 @@ export function BubbleDiagnosticsSection({
           <DraggableContextBlock
             moduleId={`valuation:bubble-p2:${symbol}`}
             kind="valuation_pillar_log_tsr"
-            title={`${symbol} 收益归因拆解（基本面 vs 拔估值）`}
+            title={`${symbol} 收益归因拆解（基本面 vs 估值倍数）`}
             asOf={asOf}
             route={route}
             symbols={[symbol]}
@@ -319,7 +401,9 @@ export function BubbleDiagnosticsSection({
           >
             <div className="flex items-start justify-between gap-2">
               <div>
-                <h3 className="text-sm font-semibold text-primary">2. 收益归因拆解（基本面 vs 拔估值）</h3>
+                <h3 className="text-sm font-semibold text-primary">
+                  2. 收益归因拆解（基本面 vs 估值倍数）
+                </h3>
                 <p className="text-xs text-muted">
                   对数总回报拆分：识别涨幅来自业绩兑现还是单纯拔高估值倍数
                 </p>
@@ -1070,6 +1154,15 @@ export function DcfAndOverridesSection({
                     currentPrice={data.price}
                     ariaLabel={`${symbol} 三情景 DCF 公允价值区间`}
                   />
+                  {dcf.steady_state_margin_note && (
+                    <div
+                      data-testid="dcf-steady-state-margin-note"
+                      className="mt-3 flex items-start gap-2 border-l-2 border-warn pl-3 text-xs leading-relaxed text-secondary"
+                    >
+                      <Info className="mt-0.5 h-3.5 w-3.5 shrink-0 text-warn" aria-hidden="true" />
+                      <span>{dcf.steady_state_margin_note}</span>
+                    </div>
+                  )}
                 </div>
 
                 <div className="grid grid-cols-1 gap-3 sm:grid-cols-3">

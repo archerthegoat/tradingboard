@@ -2573,6 +2573,8 @@ export interface components {
             missing_inputs?: string[];
             /** Notes */
             notes?: string[];
+            /** Steady State Margin Note */
+            steady_state_margin_note?: string | null;
         };
         /** DcfScenarioCaseModel */
         DcfScenarioCaseModel: {
@@ -4839,6 +4841,12 @@ export interface components {
             fundamental_share_pct?: number | null;
             /** Multiple Expansion Share Pct */
             multiple_expansion_share_pct?: number | null;
+            /**
+             * Attribution Mode
+             * @default unavailable
+             * @enum {string}
+             */
+            attribution_mode: "aligned" | "offsetting" | "unavailable";
         };
         /**
          * MacroCalendarItemModel

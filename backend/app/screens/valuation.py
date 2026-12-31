@@ -1346,6 +1346,7 @@ class LogTsrWindowModel(BaseModel):
     multiple_change_pct: float | None = None
     fundamental_share_pct: float | None = None
     multiple_expansion_share_pct: float | None = None
+    attribution_mode: vh.TsrAttributionMode = "unavailable"
 
 
 class LogTsrPillarModel(BaseModel):
@@ -1428,6 +1429,7 @@ class DcfHarnessResultModel(BaseModel):
     sensitivity_grid: list[DcfSensitivityRowModel] = Field(default_factory=list)
     missing_inputs: list[str] = Field(default_factory=list)
     notes: list[str] = Field(default_factory=list)
+    steady_state_margin_note: str | None = None
 
 
 class EstimatesStatusModel(BaseModel):

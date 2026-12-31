@@ -77,10 +77,83 @@ export const BUBBLE_VERDICT_META: Readonly<
   Record<ValuationBubbleVerdict, { label: string; tone: ObsidianBadgeTone }>
 > = {
   normal: { label: '估值常态', tone: 'pos' },
-  elevated: { label: '估值偏高', tone: 'warn' },
-  frothy: { label: '拔估值过热', tone: 'warn' },
+  elevated: { label: '预期偏高', tone: 'warn' },
+  frothy: { label: '估值偏热', tone: 'warn' },
   extreme_bubble: { label: '预期极度透支', tone: 'neg' },
   insufficient_data: { label: '数据不足', tone: 'neutral' },
+}
+
+export function resolveBubbleVerdictBadge(
+  verdict: ValuationBubbleVerdict,
+  activeFlags?: readonly string[] | null,
+  self5yPercentile?: number | null,
+): { label: string; tone: ObsidianBadgeTone } {
+  if (verdict === 'insufficient_data' || verdict === 'normal') {
+    return BUBBLE_VERDICT_META[verdict] ?? BUBBLE_VERDICT_META.insufficient_data
+  }
+  const flags = new Set(activeFlags ?? [])
+  const hasMultFroth = flags.has('MULTIPLE_LED_FROTH')
+  const hasStretched = flags.has('STRETCHED')
+  const hasBaseExtreme = flags.has('BASE_RATE_EXTREME')
+  const hasDilution = flags.has('DILUTION_DRAG')
+  const isLow5y = isFinNum(self5yPercentile) && self5yPercentile < 50
+
+  if (verdict === 'extreme_bubble') {
+    if ((hasMultFroth || hasStretched) && hasBaseExtreme) {
+      return { label: '估值与预期双透支', tone: 'neg' }
+    }
+    return BUBBLE_VERDICT_META.extreme_bubble
+  }
+
+  if (verdict === 'frothy') {
+    if (hasMultFroth || hasStretched) {
+      return { label: '拔估值过热', tone: 'warn' }
+    }
+    if (hasBaseExtreme) {
+      return { label: isLow5y ? '低位高预期' : '高隐含增长', tone: 'warn' }
+    }
+    if (hasDilution) {
+      return { label: '股权摊薄偏高', tone: 'warn' }
+    }
+    return BUBBLE_VERDICT_META.frothy
+  }
+
+  if (hasBaseExtreme && !hasStretched && !hasMultFroth) {
+    if (hasDilution) {
+      return { label: isLow5y ? '低位高预期与摊薄' : '高隐含增长与摊薄', tone: 'warn' }
+    }
+    return { label: isLow5y ? '低位高预期' : '高隐含增长', tone: 'warn' }
+  }
+  if (hasMultFroth) {
+    return { label: '拔估值过热', tone: 'warn' }
+  }
+  if (hasStretched) {
+    return { label: '5年分位偏高', tone: 'warn' }
+  }
+  if (hasDilution) {
+    return { label: '股权摊薄偏高', tone: 'warn' }
+  }
+  return BUBBLE_VERDICT_META.elevated
+}
+
+export function formatTsrOffsettingTakeaway(
+  fundamentalChangePct: number | null | undefined,
+  multipleChangePct: number | null | undefined,
+  totalReturnPct?: number | null,
+): string | null {
+  if (!isFinNum(fundamentalChangePct) || !isFinNum(multipleChangePct)) return null
+  const fundTxt = fmtSignedPctVal(fundamentalChangePct, 1)
+  const multTxt = fmtSignedPctVal(multipleChangePct, 1)
+  if (fundamentalChangePct > 0 && multipleChangePct < 0) {
+    return `基本面 ${fundTxt} 被估值倍数变动 ${multTxt} 抵消`
+  }
+  if (multipleChangePct > 0 && fundamentalChangePct < 0) {
+    return `估值倍数变动 ${multTxt} 抵消了基本面 ${fundTxt} 回落`
+  }
+  if (isFinNum(totalReturnPct) && Math.abs(totalReturnPct) < 0.05) {
+    return `基本面 ${fundTxt} 与估值倍数变动 ${multTxt} 相抵接近平盘`
+  }
+  return `基本面 ${fundTxt} 与估值倍数变动 ${multTxt} 反向抵消（不拆分同向占比）`
 }
 
 export const BUBBLE_FLAG_LABELS_ZH: Readonly<Record<string, string>> = {
