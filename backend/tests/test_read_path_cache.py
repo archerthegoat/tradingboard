@@ -573,3 +573,49 @@ def test_refresh_spx_bulk_fast_path_bumps_generation_and_materializes_baskets(en
     assert len(aidc_bars) == 261
     assert aidc_bars[-1].date == latest_day
     conn.close()
+
+
+def test_screen_cache_control_revalidates_without_swr_and_busts_etag_on_payload_change(env_db):
+    assert memo.SCREEN_CACHE_CONTROL == "private, no-cache"
+    assert "stale-while-revalidate" not in memo.SCREEN_CACHE_CONTROL
+    assert "max-age" not in memo.SCREEN_CACHE_CONTROL
+
+    conn = connect(env_db)
+    try:
+        store.bump_generation(conn)
+        conn.commit()
+        r1 = memo.cached_response(
+            None, conn, "test:reval_screen", lambda: {"version": "v24", "chips": 7}
+        )
+        assert r1.status_code == 200
+        assert r1.headers["cache-control"] == "private, no-cache"
+        etag_v24 = r1.headers["etag"]
+
+        from starlette.requests import Request
+
+        req_304 = Request(
+            {
+                "type": "http",
+                "method": "GET",
+                "path": "/api/test",
+                "headers": [(b"if-none-match", etag_v24.encode("ascii"))],
+            }
+        )
+        r304 = memo.cached_response(
+            req_304, conn, "test:reval_screen", lambda: {"version": "v24", "chips": 7}
+        )
+        assert r304.status_code == 304
+        assert r304.headers["cache-control"] == "private, no-cache"
+        assert r304.headers["etag"] == etag_v24
+
+        # Simulate a deploy/code change producing a new payload on the exact same DB generation.
+        memo.clear()
+        r_new = memo.cached_response(
+            req_304, conn, "test:reval_screen", lambda: {"version": "v25", "chips": 6}
+        )
+        assert r_new.status_code == 200
+        assert r_new.headers["cache-control"] == "private, no-cache"
+        assert r_new.headers["etag"] != etag_v24
+        assert b'"v25"' in r_new.body
+    finally:
+        conn.close()
