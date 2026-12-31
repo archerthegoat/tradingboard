@@ -13,9 +13,11 @@ import { invalidateScopesOnQueryClient, resetSidecarBaseCache } from '@/api/side
 import { AiWorkspaceProvider, TB_MODULE_MIME } from '@/components/AiWorkspaceContext'
 import { AiSynthesisDrawer } from '@/components/AiSynthesisDrawer'
 import { CommandPalette } from '@/components/CommandPalette'
+import { FairValueDumbbell } from '@/components/FairValueDumbbell'
 import { QuickFactProvider } from '@/components/QuickFactContext'
 import { QuickFactDrawer } from '@/components/QuickFactDrawer'
 import { ValuationDeskPage } from './ValuationDeskPage'
+import { formatTsrOffsettingTakeaway, resolveBubbleVerdictBadge } from './valuationDeskUtils'
 
 function json(body: unknown, status = 200) {
   return new Response(JSON.stringify(body), {
@@ -279,6 +281,7 @@ function buildInflectionHarnessFixture(
           multiple_change_pct: 50.8,
           fundamental_share_pct: 31.6,
           multiple_expansion_share_pct: 68.4,
+          attribution_mode: 'aligned',
         },
         window_3y: {
           horizon: '3Y',
@@ -290,6 +293,7 @@ function buildInflectionHarnessFixture(
           multiple_change_pct: 40.0,
           fundamental_share_pct: 62.4,
           multiple_expansion_share_pct: 37.6,
+          attribution_mode: 'aligned',
         },
         flagged: true,
         flag_code: 'MULTIPLE_LED_FROTH',
@@ -531,7 +535,8 @@ describe('ValuationDeskPage (/valuation/:symbol)', () => {
 
     // Header & overall verdict pill
     expect(await screen.findByText(/CrowdStrike Holdings, Inc\./)).toBeInTheDocument()
-    expect(screen.getByTestId('valuation-overall-verdict-pill')).toHaveTextContent('泡沫诊断：拔估值过热')
+    expect(screen.getByTestId('valuation-overall-verdict-pill')).toHaveTextContent('泡沫诊断：估值偏热')
+    expect(screen.getByTestId('bubble-section-verdict-pill')).toHaveTextContent('拔估值过热')
     expect(screen.getByText('SEC EDGAR · 10-Q')).toBeInTheDocument()
     expect(screen.getByText('$85.00B')).toBeInTheDocument()
     expect(screen.getByText('$81.80B')).toBeInTheDocument()
@@ -598,6 +603,9 @@ describe('ValuationDeskPage (/valuation/:symbol)', () => {
       'fade_fcff_10y',
       'stateless_override',
       'missing_consensus',
+      'offsetting',
+      'aligned',
+      'unavailable',
     ]
     for (const code of forbiddenRawEnums) {
       expect(bodyText).not.toContain(code)
@@ -1062,5 +1070,228 @@ describe('ValuationDeskPage (/valuation/:symbol)', () => {
     const invalidatedKeys = invSpy.mock.calls.map((c) => c[0]?.queryKey)
     expect(invalidatedKeys).toContainEqual(['valuation-harness', 'SNOW'])
     expect(invalidatedKeys).toContainEqual(['valuation-harness'])
+  })
+
+  test('v27 PR 1: renders offsetting 0-centered TSR diverging bar, low-5Y-percentile flag-derived verdict, 35% cyclical margin cap note, and true-coordinate FairValueDumbbell', async () => {
+    const base = buildInflectionHarnessFixture()
+    const cyclicalTruthFixture: ValuationHarnessResponse = {
+      ...base,
+      symbol: 'SYN_CHIP',
+      name: 'Synthetic Fabless Chip Corp.',
+      price: 136.67,
+      archetype: {
+        ...base.archetype,
+        archetype: 'CYCLICAL_CAPEX',
+        archetype_label: '强周期与资本密集制造',
+        capex_profile: 'fabless',
+        model_family: 'normalized_fcff_10y',
+      },
+      bubble_diagnostics: {
+        ...base.bubble_diagnostics,
+        bubble_verdict: 'elevated',
+        active_flags: ['BASE_RATE_EXTREME'],
+        bubble_headline:
+          '倍数处于 5Y 低位（分位 0.7%），但现价隐含 10 年增速对当前体量属极低基准率——核心风险在增长兑现而非估值扩张',
+        self_5y_expansion: {
+          ...base.bubble_diagnostics.self_5y_expansion,
+          percentile_5y: 0.7,
+          log_z_score: -2.14,
+          expansion_vs_median_ratio: 0.54,
+          flagged: false,
+          flag_code: null,
+        },
+        log_tsr: {
+          window_1y: {
+            horizon: '1Y',
+            start_date: '2025-11-06',
+            end_date: '2026-11-06',
+            multiple_key: 'ps',
+            total_return_pct: -27.1,
+            fundamental_change_pct: 95.7,
+            multiple_change_pct: -62.8,
+            fundamental_share_pct: null,
+            multiple_expansion_share_pct: null,
+            attribution_mode: 'offsetting',
+          },
+          window_3y: {
+            horizon: '3Y',
+            start_date: '2023-11-06',
+            end_date: '2026-11-06',
+            multiple_key: 'ps',
+            total_return_pct: 185.0,
+            fundamental_change_pct: 140.0,
+            multiple_change_pct: 18.8,
+            fundamental_share_pct: 83.5,
+            multiple_expansion_share_pct: 16.5,
+            attribution_mode: 'aligned',
+          },
+          flagged: false,
+          flag_code: null,
+        },
+        expectations_base_rate: {
+          ...base.bubble_diagnostics.expectations_base_rate,
+          revenue_scale_bucket: '>=$50B',
+          implied_10y_rev_cagr_pct: 20.2,
+          historical_survival_prob_pct: 0.0,
+          flagged: true,
+          flag_code: 'BASE_RATE_EXTREME',
+        },
+        sbc_dilution: {
+          ...base.bubble_diagnostics.sbc_dilution,
+          sbc_to_rev_pct: 2.1,
+          net_diluted_share_yoy_pct: -0.4,
+          flagged: false,
+          flag_code: null,
+        },
+      },
+      dcf_harness: {
+        ...base.dcf_harness,
+        model_family: 'normalized_fcff_10y',
+        model_label: '中周期正常化利润率 10Y FCFF 模型',
+        starting_margin_or_roe_pct: 66.1,
+        steady_state_margin_or_roe_pct: 35.0,
+        steady_state_margin_note:
+          '稳态营业利润率假设 35.0%（当前 TTM 66.1%，5Y 中位 39.2%，受周期股 35% 均值回归上限约束，可在参数沙箱自行调高试算）',
+        scenarios: [
+          {
+            case: 'bear',
+            label: '悲观 (Bear)',
+            yr1_growth_pct: 10.0,
+            implied_10y_cagr_pct: 6.8,
+            target_margin_or_roe_pct: 31.0,
+            fair_value_per_share: 65.4,
+            upside_pct: -52.1,
+          },
+          {
+            case: 'base',
+            label: '基准 (Base)',
+            yr1_growth_pct: 18.0,
+            implied_10y_cagr_pct: 11.2,
+            target_margin_or_roe_pct: 35.0,
+            fair_value_per_share: 81.75,
+            upside_pct: -40.2,
+          },
+          {
+            case: 'bull',
+            label: '乐观 (Bull)',
+            yr1_growth_pct: 24.0,
+            implied_10y_cagr_pct: 14.9,
+            target_margin_or_roe_pct: 39.0,
+            fair_value_per_share: 109.71,
+            upside_pct: -19.7,
+          },
+        ],
+      },
+    }
+
+    vi.stubGlobal(
+      'fetch',
+      vi.fn(async (input: RequestInfo | URL) => {
+        const url = new URL(
+          typeof input === 'string' ? input : input instanceof URL ? input.toString() : input.url,
+        )
+        if (url.pathname === '/api/valuation/harness/SYN_CHIP') return json(cyclicalTruthFixture)
+        if (url.pathname === '/api/valuation/history/SYN_CHIP') {
+          return json(buildHistoryFixture('SYN_CHIP'))
+        }
+        if (url.pathname === '/ai/health') return json({ detail: 'offline' }, 503)
+        return json({}, 404)
+      }),
+    )
+
+    renderValuationRoute('/valuation/SYN_CHIP')
+    expect(await screen.findByText(/Synthetic Fabless Chip Corp\./)).toBeInTheDocument()
+
+    // 1) Active-flag derived verdict pill: 低位高预期 (never "拔估值过热"!)
+    expect(screen.getByTestId('bubble-section-verdict-pill')).toHaveTextContent('低位高预期')
+    expect(screen.getByTestId('bubble-section-verdict-pill')).not.toHaveTextContent('拔估值过热')
+    expect(resolveBubbleVerdictBadge('frothy', ['BASE_RATE_EXTREME'], 68).label).toBe('高隐含增长')
+    expect(resolveBubbleVerdictBadge('elevated', ['BASE_RATE_EXTREME'], null).label).toBe(
+      '高隐含增长',
+    )
+    expect(resolveBubbleVerdictBadge('frothy', ['MULTIPLE_LED_FROTH'], 91).label).toBe('拔估值过热')
+
+    // 2) TSR 0-centered diverging bar: sign-driven colors, "估值倍数变动" label, crisp 1-line takeaway
+    const tsrCard = screen.getByTestId('bubble-card-log-tsr')
+    expect(tsrCard).toHaveTextContent('估值倍数变动')
+    expect(tsrCard).not.toHaveTextContent('拔估值变动')
+    expect(screen.getByTestId('tsr-fund-val-1Y')).toHaveClass('text-pos')
+    expect(screen.getByTestId('tsr-mult-val-1Y')).toHaveClass('text-neg')
+    expect(screen.getByTestId('tsr-bar-fund-1Y').style.left).toBe('50%')
+    expect(parseFloat(screen.getByTestId('tsr-bar-mult-1Y').style.left)).toBeLessThan(50)
+    expect(screen.getByTestId('tsr-offsetting-note-1Y')).toHaveTextContent(
+      '基本面 +95.7% 被估值倍数变动 -62.8% 抵消',
+    )
+    expect(formatTsrOffsettingTakeaway(0.0, 50.0, 50.0)).toContain('单边变动接近 0%')
+    expect(formatTsrOffsettingTakeaway(0.0, 50.0, 50.0)).not.toContain('反向抵消')
+    // Positive multiple change in 3Y window gets positive color (never fixed orange!)
+    expect(screen.getByTestId('tsr-mult-val-3Y')).toHaveClass('text-pos')
+
+    // 3) Explicit 35.0% cyclical steady-state margin cap disclosure
+    expect(screen.getByTestId('dcf-steady-state-margin-note')).toHaveTextContent(
+      '稳态营业利润率假设 35.0%（当前 TTM 66.1%',
+    )
+
+    // 4) DCF Dumbbell: above-track price flag, true coordinates, 3-5 axis ticks, out-of-range note
+    expect(screen.getByTestId('dumbbell-price-flag')).toHaveTextContent(
+      '现价 $136.67 · 高于乐观 +24.6%',
+    )
+    expect(screen.getByTestId('dumbbell-out-of-range-note')).toHaveTextContent('+24.6%')
+    const bearPct = parseFloat(screen.getByTestId('dumbbell-label-bear').style.left)
+    const basePct = parseFloat(screen.getByTestId('dumbbell-label-base').style.left)
+    const bullPct = parseFloat(screen.getByTestId('dumbbell-label-bull').style.left)
+    const flagPct = parseFloat(screen.getByTestId('dumbbell-price-flag').style.left)
+    expect(bearPct).toBeGreaterThan(2)
+    expect(basePct).toBeGreaterThan(bearPct)
+    expect(bullPct).toBeGreaterThan(basePct)
+    expect(flagPct).toBeGreaterThan(bullPct)
+    const ticks = screen.getAllByTestId('dumbbell-axis-tick')
+    expect(ticks.length).toBeGreaterThanOrEqual(3)
+    expect(ticks.length).toBeLessThanOrEqual(5)
+  })
+
+  test('FairValueDumbbell staggers crowded labels (<12% apart) and handles price < bear and in-range cleanly', () => {
+    // Crowded scenarios (<12% apart when currentPrice is far higher) + below-bear test
+    const { rerender } = render(
+      <FairValueDumbbell
+        bear={80}
+        base={84}
+        bull={88}
+        currentPrice={260}
+        ariaLabel="拥挤区间错位测试"
+      />,
+    )
+    const tBear = Number(screen.getByTestId('dumbbell-label-bear').getAttribute('data-tier'))
+    const tBase = Number(screen.getByTestId('dumbbell-label-base').getAttribute('data-tier'))
+    const tBull = Number(screen.getByTestId('dumbbell-label-bull').getAttribute('data-tier'))
+    expect(new Set([tBear, tBase, tBull]).size).toBe(3)
+
+    // Price strictly below Bear
+    rerender(
+      <FairValueDumbbell
+        bear={100}
+        base={130}
+        bull={165}
+        currentPrice={80}
+        ariaLabel="低于悲观测试"
+      />,
+    )
+    expect(screen.getByTestId('dumbbell-price-flag')).toHaveTextContent(
+      '现价 $80.00 · 低于悲观 -20.0%',
+    )
+    expect(screen.getByTestId('dumbbell-out-of-range-note')).toHaveTextContent('-20.0%')
+
+    // Price inside [Bear, Bull] -> clean flag, NO out-of-range note
+    rerender(
+      <FairValueDumbbell
+        bear={100}
+        base={130}
+        bull={165}
+        currentPrice={125}
+        ariaLabel="区间内测试"
+      />,
+    )
+    expect(screen.getByTestId('dumbbell-price-flag')).toHaveTextContent(/^现价 \$125\.00$/)
+    expect(screen.queryByTestId('dumbbell-out-of-range-note')).toBeNull()
   })
 })

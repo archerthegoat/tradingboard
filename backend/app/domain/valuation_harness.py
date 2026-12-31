@@ -63,6 +63,7 @@ BetaSource = Literal["ols_blume_2y", "ols_blume_1y", "default_1.0"]
 RfSource = Literal["us10y_pit", "fallback_4.25"]
 BubbleVerdict = Literal["normal", "elevated", "frothy", "extreme_bubble", "insufficient_data"]
 RevenueScaleBucket = Literal["<$0.5B", "$0.5B-$2B", "$2B-$10B", "$10B-$50B", ">=$50B"]
+TsrAttributionMode = Literal["aligned", "offsetting", "unavailable"]
 
 DEFAULT_RF_PCT = 4.25
 IMPLIED_ERP_PCT = 4.25
@@ -72,6 +73,7 @@ WACC_MIN_PCT = 6.0
 WACC_MAX_PCT = 16.0
 MAX_TERMINAL_GROWTH_CAP_PCT = 3.0
 MIN_WACC_G_SPREAD_PCT = 0.5
+CYCLICAL_STEADY_STATE_MARGIN_CAP_PCT = 35.0
 BETA_MIN = 0.30
 BETA_MAX = 2.50
 BETA_2Y_WINDOW = 504
@@ -261,6 +263,7 @@ class LogTsrWindow:
     multiple_change_pct: float | None
     fundamental_share_pct: float | None
     multiple_expansion_share_pct: float | None
+    attribution_mode: TsrAttributionMode = "unavailable"
 
 
 @dataclass(frozen=True, slots=True)
@@ -351,6 +354,7 @@ class DcfHarnessResult:
     sensitivity_grid: tuple[DcfSensitivityRow, ...]
     missing_inputs: tuple[str, ...]
     notes: tuple[str, ...]
+    steady_state_margin_note: str | None = None
 
 
 @dataclass(frozen=True, slots=True)
@@ -634,6 +638,15 @@ def lookup_mauboussin_base_rate_survival_pct(
         return probs[-1]
 
 
+def _ln_sign(val: float, *, eps: float = 1e-9) -> int:
+    if val > eps:
+        return 1
+    elif val < -eps:
+        return -1
+    else:
+        return 0
+
+
 def compute_log_tsr_decomposition(
     *,
     horizon: Literal["1Y", "3Y"],
@@ -657,7 +670,16 @@ def compute_log_tsr_decomposition(
         or mult_end <= 0.0
     ):
         return LogTsrWindow(
-            horizon, start_date, end_date, multiple_key, None, None, None, None, None
+            horizon,
+            start_date,
+            end_date,
+            multiple_key,
+            None,
+            None,
+            None,
+            None,
+            None,
+            "unavailable",
         )
     else:
         total_ratio = price_end / price_start
@@ -669,12 +691,17 @@ def compute_log_tsr_decomposition(
         total_ret_pct = (total_ratio - 1.0) * 100.0
         fund_chg_pct = (fund_ratio - 1.0) * 100.0
         mult_chg_pct = (mult_ratio - 1.0) * 100.0
-        if abs(ln_total) < 0.03:
-            fund_share: float | None = None
-            mult_share: float | None = None
+        s_total = _ln_sign(ln_total)
+        s_fund = _ln_sign(ln_fund)
+        s_mult = _ln_sign(ln_mult)
+        if abs(ln_total) > 1e-9 and s_fund == s_mult == s_total and s_total != 0:
+            mult_share: float | None = round(ln_mult / ln_total * 100.0, 2)
+            fund_share: float | None = round(ln_fund / ln_total * 100.0, 2)
+            attr_mode: TsrAttributionMode = "aligned"
         else:
-            mult_share = round(ln_mult / ln_total * 100.0, 2)
-            fund_share = round(ln_fund / ln_total * 100.0, 2)
+            fund_share = None
+            mult_share = None
+            attr_mode = "offsetting"
         return LogTsrWindow(
             horizon=horizon,
             start_date=start_date,
@@ -685,6 +712,7 @@ def compute_log_tsr_decomposition(
             multiple_change_pct=_clean_float(mult_chg_pct, 2),
             fundamental_share_pct=fund_share,
             multiple_expansion_share_pct=mult_share,
+            attribution_mode=attr_mode,
         )
 
 
@@ -1620,6 +1648,185 @@ def _solve_bisection_g1(
             return round(mid, 2), round(cagr_mid, 2)
 
 
+def _build_steady_state_margin_note(
+    *,
+    model_family: ModelFamily,
+    op_margin_ttm_pct: float,
+    median_op_margin_5y_pct: float | None,
+    m_term_base: float,
+    has_margin_override: bool,
+    cap_ceiling_pct: float,
+) -> str | None:
+    if has_margin_override:
+        if m_term_base < op_margin_ttm_pct - 1e-6:
+            return (
+                f"稳态营业利润率采用自定义调参假设 {m_term_base:.1f}%"
+                f"（低于当前 TTM {op_margin_ttm_pct:.1f}%）"
+            )
+        else:
+            return None
+    elif model_family == "normalized_fcff_10y":
+        capped_at_35 = bool(
+            m_term_base >= CYCLICAL_STEADY_STATE_MARGIN_CAP_PCT - 1e-6
+            or (
+                median_op_margin_5y_pct is not None
+                and median_op_margin_5y_pct >= CYCLICAL_STEADY_STATE_MARGIN_CAP_PCT - 1e-6
+            )
+        )
+        if capped_at_35:
+            med_txt = (
+                f"，5Y 中位 {median_op_margin_5y_pct:.1f}%"
+                if median_op_margin_5y_pct is not None
+                else ""
+            )
+            return (
+                f"稳态营业利润率假设 {m_term_base:.1f}%（当前 TTM {op_margin_ttm_pct:.1f}%"
+                f"{med_txt}，受周期股 {CYCLICAL_STEADY_STATE_MARGIN_CAP_PCT:.0f}% "
+                "均值回归上限约束，可在参数沙箱自行调高试算）"
+            )
+        elif m_term_base < op_margin_ttm_pct - 1e-6:
+            if median_op_margin_5y_pct is not None:
+                return (
+                    f"稳态营业利润率假设 {m_term_base:.1f}%（当前 TTM {op_margin_ttm_pct:.1f}%，"
+                    f"按 5Y 中周期中位 {median_op_margin_5y_pct:.1f}% 与周期股 "
+                    f"{CYCLICAL_STEADY_STATE_MARGIN_CAP_PCT:.0f}% 上限均值回归，"
+                    "可在参数沙箱自行调高试算）"
+                )
+            else:
+                return (
+                    f"稳态营业利润率假设 {m_term_base:.1f}%（当前 TTM {op_margin_ttm_pct:.1f}%，"
+                    "受周期股中周期均值回归上限约束，可在参数沙箱自行调高试算）"
+                )
+        else:
+            return None
+    elif m_term_base < op_margin_ttm_pct - 1e-6:
+        if m_term_base >= cap_ceiling_pct - 1e-6:
+            return (
+                f"稳态营业利润率假设 {m_term_base:.1f}%（低于当前 TTM {op_margin_ttm_pct:.1f}%，"
+                f"受分型稳态收敛上限 {cap_ceiling_pct:.1f}% 约束，可在参数沙箱自行调高试算）"
+            )
+        else:
+            return (
+                f"稳态营业利润率假设 {m_term_base:.1f}%（低于当前 TTM {op_margin_ttm_pct:.1f}%，"
+                "按分型稳态行业锚均值回归假设收敛，可在参数沙箱自行调高试算）"
+            )
+    else:
+        return None
+
+
+def _is_multiple_led_froth_window(w: LogTsrWindow) -> bool:
+    if w.total_return_pct is None or w.total_return_pct <= 20.0:
+        return False
+    else:
+        return bool(
+            (w.multiple_expansion_share_pct is not None and w.multiple_expansion_share_pct > 60.0)
+            or (
+                w.attribution_mode == "offsetting"
+                and w.multiple_change_pct is not None
+                and w.multiple_change_pct >= w.total_return_pct - 1e-6
+                and w.fundamental_change_pct is not None
+                and w.fundamental_change_pct <= 0.0
+            )
+        )
+
+
+def _assemble_bubble_headline(
+    *,
+    verdict: BubbleVerdict,
+    p1: Self5YExpansionPillar,
+    p2: LogTsrPillar,
+    p3: ExpectationsBaseRatePillar,
+    p4: SbcDilutionPillar,
+) -> str:
+    if verdict == "insufficient_data":
+        return "历史或财报样本不足，暂无法生成完整四维预期泡沫结论"
+    elif verdict == "normal":
+        if p1.percentile_5y is not None and p1.percentile_5y < 30.0:
+            return (
+                f"四维预期体检正常：当前估值倍数处于 5Y 低位（分位 {p1.percentile_5y:.1f}%），"
+                "隐含增长与摊薄均在历史可解释区间"
+            )
+        else:
+            return "四维预期体检正常：当前估值倍数与隐含增长率处于历史基础概率可解释区间"
+    elif verdict == "elevated":
+        if p3.flagged and not p1.flagged and not p4.flagged:
+            if p1.percentile_5y is not None and p1.percentile_5y < 50.0:
+                return (
+                    f"倍数处于 5Y 低位（分位 {p1.percentile_5y:.1f}%），"
+                    "但现价隐含 10 年增速对当前体量属极低基准率——核心风险在增长兑现而非估值扩张"
+                )
+            elif p1.percentile_5y is not None:
+                return (
+                    f"倍数处于 5Y 中高区间（分位 {p1.percentile_5y:.1f}%，未达拉伸警戒），"
+                    "但现价隐含增长率进入历史低基准率区间——核心风险在远期增长兑现"
+                )
+            else:
+                return (
+                    "历史倍数分位样本不足，但现价隐含增长率或远期市盈率消化要求处于历史低基准率区间"
+                    "——核心风险在远期增长兑现"
+                )
+        elif p3.flagged and p4.flagged:
+            if p1.percentile_5y is not None and p1.percentile_5y < 50.0:
+                return (
+                    f"倍数处于 5Y 低位（分位 {p1.percentile_5y:.1f}%），"
+                    "但现价隐含高增长预期且伴随股权激励摊薄——核心风险在增长兑现与股本摊薄而非估值扩张"
+                )
+            else:
+                return (
+                    "现价隐含增长预期偏高且伴随股权激励摊薄拖累"
+                    "——需重点核验远期增速兑现与真实自由现金流"
+                )
+        elif p1.flagged:
+            if p1.percentile_5y is not None:
+                return (
+                    f"自身估值倍数处于 5Y 高位（分位 {p1.percentile_5y:.1f}%），"
+                    "但近期回报并非单纯拔估值且隐含增速仍在历史可解释区间"
+                )
+            else:
+                return "自身估值倍数较 5Y 中枢显著抬升，需关注盈利增速能否消化当前倍数"
+        elif p4.flagged:
+            return (
+                "估值倍数与隐含增速未见泡沫化，但股权激励占比较高或股本持续净摊薄"
+                "——需以扣除股权激励后的真实自由现金流核验估值"
+            )
+        else:
+            return "单项预期或摊薄指标触发提醒，需持续核验后续基本面兑现"
+    elif verdict == "frothy":
+        if p2.flagged and p1.flagged:
+            return (
+                "估值倍数处于 5Y 高分位且近期累计回报主要由估值倍数扩张驱动，"
+                "需警惕拔估值透支后的均值回归"
+            )
+        elif p2.flagged and p4.flagged:
+            return "近期累计回报主要由估值倍数扩张驱动，且伴随较高股权激励与股本摊薄拖累"
+        elif p2.flagged:
+            return "近期累计回报主要由估值倍数扩张驱动，基本面增速落后于估值抬升幅度"
+        elif p1.flagged and p4.flagged:
+            return "估值倍数处于 5Y 高位拉伸区间，且叠加较高股权激励与股本摊薄拖累"
+        else:
+            return "估值倍数显著高于 5Y 历史中枢，安全边际收窄"
+    else:
+        parts: list[str] = []
+        if p1.flagged:
+            parts.append("5Y 历史倍数高位拉伸")
+        else:
+            pass
+        if p2.flagged:
+            parts.append("回报主要由估值扩张驱动")
+        else:
+            pass
+        if p3.flagged:
+            parts.append("现价隐含增速处于历史极低基准率尾部")
+        else:
+            pass
+        if p4.flagged:
+            parts.append("高股权激励摊薄")
+        else:
+            pass
+        joined = "、".join(parts) if parts else "历史分位拉伸与基础概率极限"
+        return f"极端预期透支：{joined}多重共振，安全边际脆弱"
+
+
 def _run_dcf_harness(
     *,
     arch: ArchetypeClassification,
@@ -1817,17 +2024,21 @@ def _run_dcf_harness(
         )
 
         col_roes = (
-            round(min(roe_term_base, max(1.0, roe_term_base - 2.0)), 1),
-            round(roe_term_base, 1),
-            round(max(roe_term_base, min(65.0, roe_term_base + 2.0)), 1),
+            min(roe_term_base, max(1.0, roe_term_base - 2.0)),
+            roe_term_base,
+            max(roe_term_base, min(65.0, roe_term_base + 2.0)),
         )
         grid_fin: list[DcfSensitivityRow] = []
         for delta_r in (-1.0, 0.0, 1.0):
-            r_row = max(g_term_pct + 0.6, round(wacc_pct + delta_r, 2))
+            r_row = (
+                wacc_pct
+                if delta_r == 0.0
+                else max(g_term_pct + MIN_WACC_G_SPREAD_PCT, wacc_pct + delta_r)
+            )
             grid_fin.append(
                 DcfSensitivityRow(
                     wacc_label=f"ke {r_row:.2f}%",
-                    wacc_pct=r_row,
+                    wacc_pct=round(r_row, 2),
                     low_col_fair_value=round(_excess_px(g_base, col_roes[0], r_row)[0], 2),
                     base_col_fair_value=round(_excess_px(g_base, col_roes[1], r_row)[0], 2),
                     high_col_fair_value=round(_excess_px(g_base, col_roes[2], r_row)[0], 2),
@@ -1864,7 +2075,7 @@ def _run_dcf_harness(
                         "基准 (Base)",
                         g_base,
                         round(cagr_base, 2),
-                        roe_term_base,
+                        round(roe_term_base, 2),
                         round(px_base, 2),
                         round((px_base / price - 1.0) * 100.0, 2),
                     ),
@@ -1972,19 +2183,23 @@ def _run_dcf_harness(
         )
         dur = compute_cashflow_duration(dur_cfs, dur_cf11, wacc_pct, g_term_pct)
 
-        gt_hi_cap = min(rf_pct, MAX_TERMINAL_GROWTH_CAP_PCT, wacc_pct - 0.6)
+        gt_hi_cap = min(rf_pct, MAX_TERMINAL_GROWTH_CAP_PCT, wacc_pct - 0.55)
         gt_cols = (
-            round(min(g_term_pct, max(-2.0, g_term_pct - 0.5)), 2),
-            round(g_term_pct, 2),
-            round(max(g_term_pct, min(gt_hi_cap, g_term_pct + 0.5)), 2),
+            min(g_term_pct, max(-2.0, g_term_pct - 0.5)),
+            g_term_pct,
+            max(g_term_pct, min(gt_hi_cap, g_term_pct + 0.5)),
         )
         grid_reit: list[DcfSensitivityRow] = []
         for delta_r in (-1.0, 0.0, 1.0):
-            r_row = max(gt_cols[2] + 0.6, round(wacc_pct + delta_r, 2))
+            r_row = (
+                wacc_pct
+                if delta_r == 0.0
+                else max(gt_cols[2] + MIN_WACC_G_SPREAD_PCT, wacc_pct + delta_r)
+            )
             grid_reit.append(
                 DcfSensitivityRow(
                     wacc_label=f"WACC {r_row:.2f}%",
-                    wacc_pct=r_row,
+                    wacc_pct=round(r_row, 2),
                     low_col_fair_value=round(_payout_px(g_base_reit, gt_cols[0], r_row)[0], 2),
                     base_col_fair_value=round(_payout_px(g_base_reit, gt_cols[1], r_row)[0], 2),
                     high_col_fair_value=round(_payout_px(g_base_reit, gt_cols[2], r_row)[0], 2),
@@ -2111,8 +2326,9 @@ def _run_dcf_harness(
             sales_to_cap = 1.2
         else:
             sales_to_cap = 1.7
+        cap_ceiling_pct = CYCLICAL_STEADY_STATE_MARGIN_CAP_PCT
         default_m_term = (
-            _clamp(median_op_margin_5y_pct, 6.0, 35.0)
+            _clamp(median_op_margin_5y_pct, 6.0, CYCLICAL_STEADY_STATE_MARGIN_CAP_PCT)
             if median_op_margin_5y_pct is not None
             else _clamp(0.5 * op_margin_ttm_pct + 7.5, 8.0, 28.0)
         )
@@ -2137,20 +2353,28 @@ def _run_dcf_harness(
         sector_anchor = 24.0 if is_soft_tech else (20.0 if arch.xl_sector == "XLV" else 15.0)
         gm_ceiling = max(10.0, gm_ttm * 0.48) if gm_ttm is not None and gm_ttm > 0.0 else 36.0
         if a == "MATURE_COMPOUNDER":
+            cap_ceiling_pct = min(38.0, gm_ceiling)
             default_m_term = _clamp(
-                0.5 * op_margin_ttm_pct + 0.5 * sector_anchor, 12.0, min(38.0, gm_ceiling)
+                0.5 * op_margin_ttm_pct + 0.5 * sector_anchor, 12.0, cap_ceiling_pct
             )
         else:
-            default_m_term = _clamp(
-                max(sector_anchor, op_margin_ttm_pct), 12.0, min(32.0, gm_ceiling)
-            )
+            cap_ceiling_pct = min(32.0, gm_ceiling)
+            default_m_term = _clamp(max(sector_anchor, op_margin_ttm_pct), 12.0, cap_ceiling_pct)
         notes.append(
             "10 年期收敛 FCFF：SBC 全额作为真实现金营业费用扣除，"
             "营收增长显式计提资本再投资（Sales-to-Capital）。"
         )
 
-    m_term_base = round(
-        overrides.margin_term if overrides.margin_term is not None else default_m_term, 2
+    m_term_base = (
+        overrides.margin_term if overrides.margin_term is not None else round(default_m_term, 2)
+    )
+    margin_note = _build_steady_state_margin_note(
+        model_family=mf,
+        op_margin_ttm_pct=op_margin_ttm_pct,
+        median_op_margin_5y_pct=median_op_margin_5y_pct,
+        m_term_base=m_term_base,
+        has_margin_override=overrides.margin_term is not None,
+        cap_ceiling_pct=cap_ceiling_pct,
     )
 
     # Base Yr-1 revenue growth anchor
@@ -2259,17 +2483,21 @@ def _run_dcf_harness(
     dur = compute_cashflow_duration(dur_cfs, dur_fcff11, wacc_pct, g_term_pct)
 
     col_margins = (
-        round(min(m_term_base, max(1.0, m_term_base - 3.0)), 1),
-        round(m_term_base, 1),
-        round(max(m_term_base, min(65.0, m_term_base + 3.0)), 1),
+        min(m_term_base, max(1.0, m_term_base - 3.0)),
+        m_term_base,
+        max(m_term_base, min(65.0, m_term_base + 3.0)),
     )
     grid_fcff: list[DcfSensitivityRow] = []
     for delta_r in (-1.0, 0.0, 1.0):
-        r_row = max(g_term_pct + 0.6, round(wacc_pct + delta_r, 2))
+        r_row = (
+            wacc_pct
+            if delta_r == 0.0
+            else max(g_term_pct + MIN_WACC_G_SPREAD_PCT, wacc_pct + delta_r)
+        )
         grid_fcff.append(
             DcfSensitivityRow(
                 wacc_label=f"WACC {r_row:.2f}%",
-                wacc_pct=r_row,
+                wacc_pct=round(r_row, 2),
                 low_col_fair_value=round(
                     _fcff_px_and_cagr(g_base_fcff, col_margins[0], r_row)[0], 2
                 ),
@@ -2309,7 +2537,7 @@ def _run_dcf_harness(
                     "基准 (Base)",
                     g_base_fcff,
                     round(cagr_base, 2),
-                    m_term_base,
+                    round(m_term_base, 2),
                     round(px_base, 2),
                     round((px_base / price - 1.0) * 100.0, 2),
                 ),
@@ -2332,6 +2560,7 @@ def _run_dcf_harness(
             sensitivity_grid=tuple(grid_fcff),
             missing_inputs=(),
             notes=tuple(notes),
+            steady_state_margin_note=margin_note,
         ),
         dur,
     )
@@ -2583,18 +2812,8 @@ def _build_bubble_diagnostics(
         (p1.log_z_score is not None and p1.log_z_score > 1.5)
         or (p1.percentile_5y is not None and p1.percentile_5y >= 85.0)
     )
-    froth_1y = bool(
-        w_1y.total_return_pct is not None
-        and w_1y.total_return_pct > 20.0
-        and w_1y.multiple_expansion_share_pct is not None
-        and w_1y.multiple_expansion_share_pct > 60.0
-    )
-    froth_3y = bool(
-        w_3y.total_return_pct is not None
-        and w_3y.total_return_pct > 20.0
-        and w_3y.multiple_expansion_share_pct is not None
-        and w_3y.multiple_expansion_share_pct > 60.0
-    )
+    froth_1y = _is_multiple_led_froth_window(w_1y)
+    froth_3y = _is_multiple_led_froth_window(w_3y)
     is_froth = bool((froth_1y or froth_3y) and elevated_mult_for_froth)
     p2 = LogTsrPillar(
         window_1y=w_1y,
@@ -2662,28 +2881,19 @@ def _build_bubble_diagnostics(
             p4.sbc_to_rev_pct is not None or p4.net_diluted_share_yoy_pct is not None,
         )
     )
+    has_mult_expansion = bool(p1.flagged or p2.flagged)
     if arch.archetype == "INSUFFICIENT_DATA" or not has_any_pillar:
         verdict: BubbleVerdict = "insufficient_data"
-    elif len(flags) >= 3 or (p3.flagged and (p1.flagged or p2.flagged)):
+    elif len(flags) >= 3 or (p3.flagged and has_mult_expansion):
         verdict = "extreme_bubble"
-    elif (
-        len(flags) == 2 or p2.flagged or (p3.flagged and surv_prob is not None and surv_prob <= 1.0)
-    ):
+    elif has_mult_expansion and (len(flags) >= 2 or p2.flagged):
         verdict = "frothy"
-    elif len(flags) == 1:
+    elif len(flags) >= 1:
         verdict = "elevated"
     else:
         verdict = "normal"
 
-    verdict_headlines: dict[BubbleVerdict, str] = {
-        "normal": "四维预期体检正常：当前估值倍数与隐含增长率处于历史基础概率可解释区间",
-        "elevated": "预期偏高（Elevated）：单项估值扩张或稀释指标触发警戒，需关注后续业绩兑现",
-        "frothy": "估值泡沫化（Frothy）：回报主要由拔估值驱动或隐含增长率进入历史极低胜率尾部",
-        "extreme_bubble": (
-            "极端预期透支（Extreme Bubble）：历史分位拉伸与基础概率极限共振，安全边际脆弱"
-        ),
-        "insufficient_data": "历史或财报样本不足，暂无法生成完整四维预期泡沫结论",
-    }
+    headline = _assemble_bubble_headline(verdict=verdict, p1=p1, p2=p2, p3=p3, p4=p4)
 
     bullets: list[str] = []
     if (
@@ -2698,17 +2908,39 @@ def _build_bubble_diagnostics(
         )
     else:
         pass
-    active_tsr = w_1y if w_1y.multiple_expansion_share_pct is not None else w_3y
+    active_tsr = w_1y if w_1y.total_return_pct is not None else w_3y
     if (
-        active_tsr.total_return_pct is not None
+        active_tsr.attribution_mode == "aligned"
+        and active_tsr.total_return_pct is not None
         and active_tsr.multiple_expansion_share_pct is not None
         and active_tsr.fundamental_share_pct is not None
     ):
         bullets.append(
             f"{active_tsr.horizon} 对数回报归因：累计涨跌 {active_tsr.total_return_pct:+.1f}%，"
-            f"其中倍数扩张贡献 {active_tsr.multiple_expansion_share_pct:.1f}%，"
-            f"每股基本面增长贡献 {active_tsr.fundamental_share_pct:.1f}%。"
+            f"其中估值倍数变动贡献 {active_tsr.multiple_expansion_share_pct:.1f}%，"
+            f"每股基本面变动贡献 {active_tsr.fundamental_share_pct:.1f}%。"
         )
+    elif (
+        active_tsr.attribution_mode == "offsetting"
+        and active_tsr.total_return_pct is not None
+        and active_tsr.fundamental_change_pct is not None
+        and active_tsr.multiple_change_pct is not None
+    ):
+        if (
+            abs(active_tsr.fundamental_change_pct) < 0.05
+            or abs(active_tsr.multiple_change_pct) < 0.05
+        ):
+            bullets.append(
+                f"{active_tsr.horizon} 对数回报归因：累计涨跌 {active_tsr.total_return_pct:+.1f}%"
+                f"（每股基本面变动 {active_tsr.fundamental_change_pct:+.1f}%，估值倍数变动 "
+                f"{active_tsr.multiple_change_pct:+.1f}%，单边变动接近 0%，不拆分同向占比）。"
+            )
+        else:
+            bullets.append(
+                f"{active_tsr.horizon} 对数回报归因：累计涨跌 {active_tsr.total_return_pct:+.1f}%"
+                f"（每股基本面变动 {active_tsr.fundamental_change_pct:+.1f}% 与估值倍数变动 "
+                f"{active_tsr.multiple_change_pct:+.1f}% 方向反向抵消，不拆分同向占比）。"
+            )
     else:
         pass
     if (
@@ -2750,7 +2982,7 @@ def _build_bubble_diagnostics(
     return BubbleDiagnostics(
         bubble_verdict=verdict,
         active_flags=tuple(flags),
-        bubble_headline=verdict_headlines[verdict],
+        bubble_headline=headline,
         bubble_bullets=tuple(bullets),
         self_5y_expansion=p1,
         log_tsr=p2,
